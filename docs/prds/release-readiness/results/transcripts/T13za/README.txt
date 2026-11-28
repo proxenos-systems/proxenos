@@ -19,10 +19,10 @@ The first batch, 2026-11-27 (CST), at e79c4000:
 - run-S1.log: the batch's output, unchanged.
 
 review1/: the second batch, for PR #887's review rounds, 2026-11-28 (CST), at 131a919f, the
-commit that rewords the pin's failure messages, its doc and the counts' comment and changes no
-statement. It replaces the batch made at f5947105 (the merge of main ea028ff8 onto 3d0b383f),
-which had the same verdicts and counts and was made again after the messages were reworded;
-that batch's files are in this folder at 194eb3e2.
+commit that rewords the pin's failure messages, its doc and the counts' comment and does not
+change what the test asserts. It replaces the batch made at f5947105 (the merge of main ea028ff8
+onto 3d0b383f), which had the same verdicts and counts and was made again after the messages
+were reworded; that batch's files are in this folder at 194eb3e2.
 
 - prediction-S2.md, prediction-S1r.md: the predictions for S2, S1r and their control, frozen
   before the batch ran and sent to the arbiter by their sha256. In line 14 of the first and

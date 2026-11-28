@@ -1,5 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-887-scope-sentence-1 | 2026-11-28 | Operator: T13za's scope sentence is replaced by a sentence approved by name: in the pin a forwarder drops each stalled dialer's later datagrams, and the pin shows a stalled handshake ended and its slot freed before the idle timeout would, not each slot freed. [§](#rr-887-scope-sentence-1--t13zas-scope-sentence) |
 | rr-887-assert-message-1 | 2026-11-28 | Operator: the pin's `started` assert's failure message is reworded to what it counts, and the proof runs are made again at that commit so the saved transcripts match the code; the arbiter: the same claim is corrected in the pin's doc comment, the counts' comment and the patience message. [§](#rr-887-assert-message-1--the-pins-started-count-message-and-its-proof-runs) |
 | rr-arb228-answered-1 | 2026-11-28 | Operator: on #887's first delta review, the pin's two asserts stay and its claim is corrected; the outside-distribution list does not change in this PR; of the two audit-crate findings, the index-pairing assert goes to #867 and the exact line-count assert stays. [§](#rr-arb228-answered-1--the-first-delta-reviews-open-findings) |
 | rr-887-delta1-triage-2 | 2026-11-28 | Spent. Arbiter: on #887's first delta review, the pin's comment no longer says its two counts show every handshake slot was held, since they do not show the table full at any one moment; the asserts stay, the cited runs stand, and the record's three files come in the PR's last commit as planned. |
@@ -68,4 +69,14 @@
 - **Question:** The pin's `started` assert's failure message said every slot was taken before the honest handshake started, which the count does not show. Is the message reworded, and are the proof runs made again?
 - **Decision:** The `started` assert's failure message is reworded to what it counts, and the proof runs are made again at that commit so the saved transcripts match the code. As the arbiter's part, the same claim is corrected in the pin's doc comment, the counts' comment and the patience message.
 - **Why:** The operator picked the recommended option and gave no reason of their own. The reason shown with it: the saved proof then matches the code.
+- **Supersedes:** none
+
+### rr-887-scope-sentence-1 — T13za's scope sentence
+
+- **Date:** 2026-11-28
+- **Decided by:** operator, approving the sentence by name
+- **Status:** in force
+- **Question:** The record check found that T13za's scope sentence said the pin's dialers go silent and that the pin shows each slot freed by the deadline. What does the sentence say instead?
+- **Decision:** "Scope: in the pin a forwarder passes each stalled dialer's first datagram and drops the rest, so the server sees a peer that goes silent; the pin shows the deadline ending a stalled handshake and freeing its slot before the idle timeout would, not a peer that keeps a handshake alive. The deadline bounds the handshake by the clock alone."
+- **Why:** The operator picked the recommended option and gave no reason of their own. The reason shown with it: a forwarder drops the later datagrams, and the pin shows one stalled handshake ended, not each slot freed.
 - **Supersedes:** none

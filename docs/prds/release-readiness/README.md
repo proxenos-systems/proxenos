@@ -5967,9 +5967,9 @@ the item below is indexed by `results/T13za.jsonl`, registered in
 `results/evidence-registry.json`, and its cited runs' verdicts are
 `results/transcripts/T13za/evidence/verdicts.jsonl`. Branch `fix/ipc-handshake-deadline` from
 main b557b947, with main ea028ff8 merged at f5947105. Every leg ran on mac-dev (macOS 27.2.1,
-arm64; panoptest 0.6.0-dev) under the mac-dev lock, on a clean tree dirty only by the splice: S1
-and its control at e79c4000, and S2, S1r and their control at 131a919f; the predictions, the
-patches and the batch logs are in `results/transcripts/T13za/` (the second batch in `review1/`).
+arm64), on a clean tree dirty only by the splice: S1 and its control at e79c4000, and S2, S1r
+and their control at 131a919f; the predictions, the patches and the batch logs are in
+`results/transcripts/T13za/` (the second cited batch in `review1/`).
 The commits after e79c4000 up to this record's rev change docs, except five: bf1a799c, which
 adds the compile-time check beside four more dial bounds in proxenos-mesh, a sentence to the
 pin's doc, and an end to its forwarder's read loop at the first receive error; 3d0b383f, which
@@ -5977,7 +5977,7 @@ adds two test-only counts to the transport and the pin's asserts on them, and re
 test's deadline assertion that could not fail; f5947105, the merge of main ea028ff8 (#885),
 which leaves `crates/proxenos-ipc/src/transport.rs` unchanged; 6a944601, which rewords one
 comment in the pin's test; and 131a919f, which rewords the pin's failure messages, its doc and
-the counts' comment. Neither of the last two changes a statement.)*
+the counts' comment. Neither of the last two changes what the test asserts.)*
 
 - **owed/release-readiness/t13/108 — An inbound mesh handshake has a deadline**
   - **What shipped** (e79c4000): `IrohTransport::accept` wraps each inbound handshake it drives
@@ -5992,10 +5992,10 @@ the counts' comment. Neither of the last two changes a statement.)*
   - **The pin, both ways** (panoptest `discriminate-package`, package `proxenos-ipc`, features
     `mesh`, filter
     `test(=transport::tests::a_handshake_that_never_completes_frees_its_slot_by_the_deadline)`,
-    the predictions frozen first). The pin starts one stalled handshake per slot, from dialers
-    that go silent after their first datagram, shortens the deadline for the test, and asserts
-    that an honest member's dial is accepted within a patience well under the QUIC idle
-    timeout; since 3d0b383f it also asserts, at the honest accept, that more than
+    the predictions frozen first). The pin starts one stalled handshake per slot, each through a
+    forwarder that passes its first datagram and drops the rest, shortens the deadline for the
+    test, and asserts that an honest member's dial is accepted within a patience well under the
+    QUIC idle timeout; since 3d0b383f it also asserts, at the honest accept, that more than
     `MAX_INFLIGHT_HANDSHAKES` handshakes were started and at least one ended by the deadline.
     - At 131a919f: splice S1r (`cf3f982f73ab6e4c`, the deadline removed; S1's mutation written
       again for the arm 3d0b383f restructured) `20261128-162531Z-53076-000000` MET, 1 selected
@@ -6012,9 +6012,10 @@ the counts' comment. Neither of the last two changes a statement.)*
     - At e79c4000, before the review's changes to the pin: splice S1 (`80e95342bf5e9fff`, the
       deadline removed) `20261128-050834Z-76552-000000` MET, 1 selected / 1 failed; control
       `20261128-050847Z-76937-000000` VIOLATED, 1 selected / 0 failed.
-  - **Scope:** the pin's stalled dialers go silent after their first datagram; it shows the
-    deadline frees each slot before the idle timeout would, not a peer that keeps a handshake
-    alive. The deadline bounds the handshake by the clock alone.
+  - **Scope:** in the pin a forwarder passes each stalled dialer's first datagram and drops the
+    rest, so the server sees a peer that goes silent; the pin shows the deadline ending a stalled
+    handshake and freeing its slot before the idle timeout would, not a peer that keeps a
+    handshake alive. The deadline bounds the handshake by the clock alone.
   - **Not pinned:** the abandoned connection's release on expiry. It was read from iroh 1.5.0's
     and noq 1.5.0's source: dropping the last handle that is not the driver's closes a
     connection not yet closed. No test pins it, so a library bump must re-read it.
