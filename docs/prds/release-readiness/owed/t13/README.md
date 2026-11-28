@@ -217,7 +217,7 @@
 
 <!-- owed/release-readiness/t13/107: unfiled -->
 
-<!-- owed/release-readiness/t13/108: unfiled -->
+**[108](./108-an-inbound-mesh-handshake-has-no-deadline.md)** an inbound mesh handshake has no deadline — Owed · defect · medium · cost.
 
 <!-- owed/release-readiness/t13/109: unfiled -->
 
