@@ -1271,6 +1271,82 @@ async fn the_answer_deadline_frees_a_permit_whose_client_never_reads() {
     rig.stop().await;
 }
 
+/// The door's shutdown ends its live handlers before `serve` returns: a
+/// handler still reading a body when the shutdown comes has given its
+/// permit back by then. On the current-thread runtime, with `serve` driven
+/// by this test's own task, the check after it returns runs before any task
+/// it merely aborted is polled again.
+#[tokio::test]
+async fn the_doors_shutdown_ends_its_live_handlers_before_serve_returns() {
+    let registry = Arc::new(SlotRegistry::new(
+        VerifierPolicy::AllowDevSoftware,
+        WARMING_SECS,
+        SLACK_SECS,
+        Arc::new(EventLog::new(None)),
+    ));
+    let transport = Arc::new(
+        IrohTransport::bind(
+            secret(DOOR_SEED),
+            vec![proxenos_mesh::SUBMIT_ALPN.to_vec()],
+            RelayMode::Disabled,
+            AdmissionHook::with_view(Arc::new(AdmitAny)),
+            true,
+            None,
+        )
+        .await
+        .expect("door binds"),
+    );
+    let bounds = DoorBounds {
+        read_deadline: Duration::from_secs(600),
+        max_conns: 1,
+        ..DoorBounds::PROVISIONAL
+    };
+    let door = SnapshotDoor::new(
+        registry,
+        vec![issuer().public_sec1()],
+        bounds,
+        Arc::new(proxenos_agora::boot::now_unix),
+    );
+    let shutdown = CancellationToken::new();
+    let serving = door.clone().serve(transport.clone(), shutdown.clone());
+    let submitting = async {
+        let client = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+            .secret_key(secret(MEMBER_SEED))
+            .relay_mode(RelayMode::Disabled)
+            .bind_addr((std::net::Ipv4Addr::LOCALHOST, 0))
+            .unwrap()
+            .bind()
+            .await
+            .unwrap();
+        let addr =
+            iroh::EndpointAddr::new(iroh::PublicKey::from_bytes(&transport.local_id()).unwrap())
+                .with_ip_addr(transport.bound_sockets()[0]);
+        let conn = client
+            .connect(addr, proxenos_mesh::SUBMIT_ALPN)
+            .await
+            .expect("connects");
+        let (mut send, recv) = conn.open_bi().await.expect("a stream");
+        send.write_all(b"part of a body").await.unwrap();
+        let start = Instant::now();
+        while door.available_permits() != 0 && start.elapsed() < PATIENCE {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(door.available_permits(), 0, "a handler holds the permit");
+        shutdown.cancel();
+        // Held past the check, so the handler cannot end on its own.
+        (client, conn, send, recv)
+    };
+    let ((), held) = tokio::join!(serving, submitting);
+    assert_eq!(
+        door.available_permits(),
+        1,
+        "serve returned with a handler still holding its permit"
+    );
+    let (client, conn, _send, _recv) = held;
+    drop(conn);
+    client.close().await;
+}
+
 /// After a door install, a member already on the coordinator path fetches the
 /// epoch the door installed; a later install that removes a member is swept
 /// off the relay.

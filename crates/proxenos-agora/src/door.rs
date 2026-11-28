@@ -548,8 +548,14 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    use proxenos_ipc::{CloseCause, MeshConn, MeshError, MeshId, MeshStream, PathMetrics};
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
+
+    use proxenos_ipc::{
+        CloseCause, MeshConn, MeshError, MeshId, MeshStream, PathMetrics, PlainMeshStream,
+    };
     use proxenos_mesh_cert::VerifierPolicy;
+    use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt as _, ReadBuf};
 
     use super::{DoorBounds, DoorRefusal, REFUSAL_CODE, SnapshotDoor};
     use crate::events::EventLog;
@@ -649,5 +655,191 @@ mod tests {
         assert_eq!(got, want);
         let distinct: std::collections::HashSet<&str> = got.iter().copied().collect();
         assert_eq!(distinct.len(), DoorRefusal::ALL.len());
+    }
+
+    /// A connection that offers one stream, then none, and records its
+    /// closes.
+    struct StreamConn {
+        stream: Mutex<Option<Box<dyn MeshStream>>>,
+        closes: Mutex<Vec<u32>>,
+    }
+
+    impl StreamConn {
+        fn new(stream: impl MeshStream + 'static) -> Arc<Self> {
+            Arc::new(Self {
+                stream: Mutex::new(Some(Box::new(stream))),
+                closes: Mutex::new(Vec::new()),
+            })
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl MeshConn for StreamConn {
+        fn peer_id(&self) -> MeshId {
+            [7; 32]
+        }
+        fn alpn(&self) -> Vec<u8> {
+            proxenos_mesh::SUBMIT_ALPN.to_vec()
+        }
+        fn path(&self) -> PathMetrics {
+            PathMetrics::default()
+        }
+        fn rx_datagrams(&self) -> u64 {
+            0
+        }
+        async fn open_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
+            Err(MeshError::Stream("one stream only".into()))
+        }
+        async fn accept_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
+            let next = self.stream.lock().unwrap().take();
+            match next {
+                Some(stream) => Ok(stream),
+                None => std::future::pending().await,
+            }
+        }
+        fn close(&self, code: u32, _reason: &[u8]) {
+            self.closes.lock().unwrap().push(code);
+        }
+        async fn closed(&self) -> CloseCause {
+            std::future::pending().await
+        }
+    }
+
+    /// A stream that gives ten bytes and then a read error, as a stream
+    /// reset in the middle of its body does.
+    #[derive(Default)]
+    struct BreaksMidBody {
+        gave: bool,
+    }
+
+    impl AsyncRead for BreaksMidBody {
+        fn poll_read(
+            mut self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+            buf: &mut ReadBuf<'_>,
+        ) -> Poll<std::io::Result<()>> {
+            if self.gave {
+                return Poll::Ready(Err(std::io::Error::new(
+                    std::io::ErrorKind::ConnectionReset,
+                    "reset mid-body",
+                )));
+            }
+            self.gave = true;
+            buf.put_slice(&[0; 10]);
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    impl AsyncWrite for BreaksMidBody {
+        fn poll_write(
+            self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+            buf: &[u8],
+        ) -> Poll<std::io::Result<usize>> {
+            Poll::Ready(Ok(buf.len()))
+        }
+        fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+        fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    impl MeshStream for BreaksMidBody {
+        fn reset(&mut self) {}
+    }
+
+    /// A door over an empty registry under `bounds`.
+    fn door_with(bounds: DoorBounds) -> Arc<SnapshotDoor> {
+        let registry = Arc::new(SlotRegistry::new(
+            VerifierPolicy::AllowDevSoftware,
+            120,
+            86_400,
+            Arc::new(EventLog::new(None)),
+        ));
+        SnapshotDoor::new(registry, Vec::new(), bounds, Arc::new(|| 0))
+    }
+
+    /// A body that never finishes is refused at the read deadline: the
+    /// deadline covers the whole read, not only the stream's arrival.
+    #[tokio::test(start_paused = true)]
+    async fn a_body_never_finished_is_refused_at_the_read_deadline() {
+        let door = door_with(DoorBounds {
+            read_deadline: Duration::from_secs(2),
+            ..DoorBounds::PROVISIONAL
+        });
+        let (mut client, server) = tokio::io::duplex(64 * 1024);
+        client.write_all(&[0; 10]).await.unwrap();
+        let conn = StreamConn::new(PlainMeshStream::new(server));
+        let permit = door.permits.clone().try_acquire_owned().unwrap();
+        let accepted = tokio::time::Instant::now();
+        let handled = tokio::time::timeout(
+            Duration::from_secs(60),
+            door.clone().handle(conn.clone(), permit, accepted),
+        )
+        .await;
+        assert!(
+            handled.is_ok(),
+            "a body never finished held its handler past the read deadline"
+        );
+        let took = accepted.elapsed();
+        assert!(
+            took >= Duration::from_secs(2) && took <= Duration::from_millis(2001),
+            "refused {took:?} after the accept, not at the 2 s deadline"
+        );
+        assert_eq!(*conn.closes.lock().unwrap(), vec![REFUSAL_CODE]);
+        assert_eq!(door.counters().refused(DoorRefusal::Unread), 1);
+        assert_eq!(door.available_permits(), DoorBounds::PROVISIONAL.max_conns);
+        drop(client);
+    }
+
+    /// A request over the cap is refused as oversize once the cap and one
+    /// byte are read, without waiting for the rest or for its end.
+    #[tokio::test(start_paused = true)]
+    async fn a_request_over_the_cap_is_refused_without_waiting_for_its_end() {
+        let door = door_with(DoorBounds {
+            request_cap: 16,
+            read_deadline: Duration::from_secs(2),
+            ..DoorBounds::PROVISIONAL
+        });
+        let (mut client, server) = tokio::io::duplex(64 * 1024);
+        client.write_all(&[0; 64]).await.unwrap();
+        let conn = StreamConn::new(PlainMeshStream::new(server));
+        let permit = door.permits.clone().try_acquire_owned().unwrap();
+        let accepted = tokio::time::Instant::now();
+        door.clone().handle(conn.clone(), permit, accepted).await;
+        assert_eq!(
+            accepted.elapsed(),
+            Duration::ZERO,
+            "the oversize refusal waited"
+        );
+        assert_eq!(door.counters().refused(DoorRefusal::Oversize), 1);
+        assert_eq!(door.counters().refused(DoorRefusal::Unread), 0);
+        assert_eq!(*conn.closes.lock().unwrap(), vec![REFUSAL_CODE]);
+        drop(client);
+    }
+
+    /// A read error in the middle of the body is refused at once, and the
+    /// handler's permit is free again.
+    #[tokio::test(start_paused = true)]
+    async fn a_read_error_mid_body_is_refused_at_once_and_frees_its_permit() {
+        let door = door_with(DoorBounds::PROVISIONAL);
+        let conn = StreamConn::new(BreaksMidBody::default());
+        let permit = door.permits.clone().try_acquire_owned().unwrap();
+        let accepted = tokio::time::Instant::now();
+        door.clone().handle(conn.clone(), permit, accepted).await;
+        assert_eq!(
+            accepted.elapsed(),
+            Duration::ZERO,
+            "the read error's refusal waited"
+        );
+        assert_eq!(door.counters().refused(DoorRefusal::Unread), 1);
+        assert_eq!(*conn.closes.lock().unwrap(), vec![REFUSAL_CODE]);
+        assert_eq!(
+            door.available_permits(),
+            DoorBounds::PROVISIONAL.max_conns,
+            "the read error's refusal kept its permit"
+        );
     }
 }

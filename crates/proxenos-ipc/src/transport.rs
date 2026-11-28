@@ -853,9 +853,9 @@ impl IrohTransport {
     /// limits of its own for a request of at most `request_cap` bytes (one
     /// bidirectional stream, no unidirectional stream, receive windows of
     /// `request_cap + 1` bytes, no incoming datagrams) and no port mapping.
-    /// The door's peers are
-    /// strangers who complete a handshake; the limits keep what one of them
-    /// can make the endpoint buffer near the request cap.
+    /// The door's peers are strangers who complete a handshake; the limits
+    /// keep what one of them can make the endpoint buffer near the request
+    /// cap.
     pub async fn bind_door(
         secret: SecretKey,
         alpn: Vec<u8>,
@@ -2258,17 +2258,19 @@ mod tests {
 
     // ---- the per-source cap (join-ceremony R2b) ------------------------------
 
-    /// Admits anyone, and counts how often the post-handshake hook asked: a
-    /// connection the cap refuses never reaches it.
+    /// Refuses its first `refuse_first` asks and admits anyone after, and
+    /// counts how often the post-handshake hook asked: a connection the cap
+    /// refuses never reaches it.
     #[derive(Debug, Default)]
     struct CountingView {
         asked: std::sync::atomic::AtomicUsize,
+        refuse_first: std::sync::atomic::AtomicUsize,
     }
 
     impl MembershipView for CountingView {
         fn admits(&self, _id: &MeshId) -> bool {
-            self.asked.fetch_add(1, Ordering::Relaxed);
-            true
+            let n = self.asked.fetch_add(1, Ordering::Relaxed);
+            n >= self.refuse_first.load(Ordering::Relaxed)
         }
     }
 
@@ -2377,11 +2379,16 @@ mod tests {
 
         /// A fresh-key raw client's dial; `Ok` holds the client's connection.
         async fn dial(&self) -> Result<(Endpoint, Connection), String> {
+            self.dial_alpn(ALPN).await
+        }
+
+        /// [`dial`](Self::dial) asking for `alpn`.
+        async fn dial_alpn(&self, alpn: &[u8]) -> Result<(Endpoint, Connection), String> {
             let client = raw_stranger_endpoint(random_secret()).await;
             let addr =
                 EndpointAddr::new(iroh::PublicKey::from_bytes(&self.server.local_id()).unwrap())
                     .with_ip_addr(self.server.bound_sockets()[0]);
-            match tokio::time::timeout(Duration::from_secs(10), client.connect(addr, ALPN)).await {
+            match tokio::time::timeout(Duration::from_secs(10), client.connect(addr, alpn)).await {
                 Ok(Ok(conn)) => Ok((client, conn)),
                 Ok(Err(e)) => Err(e.to_string()),
                 Err(_) => Err("dial timed out".into()),
@@ -2528,6 +2535,111 @@ mod tests {
         cap.set_share(0);
         let _third = rig.dial().await.expect("share 0 is off");
         rig.until_held(3).await;
+    }
+
+    /// A handshake that fails (an ALPN the server does not serve) frees its
+    /// source's share, so the address may connect again.
+    #[tokio::test]
+    async fn a_failed_handshake_frees_its_share() {
+        let cap = SourceCap::new(1);
+        let rig = CapRig::start(cap.clone()).await;
+        assert!(
+            rig.dial_alpn(b"proxenos/not-served/1").await.is_err(),
+            "a handshake for an ALPN the server does not serve completed"
+        );
+        until("the failed handshake's share released", || {
+            cap.live_sources() == 0
+        })
+        .await;
+        let _again = rig
+            .dial()
+            .await
+            .expect("the address may connect after a failed handshake");
+        rig.until_held(1).await;
+        assert_eq!(cap.refused(), 0);
+    }
+
+    /// A handshake the admission hook refuses frees its source's share, so
+    /// the address may connect again.
+    #[tokio::test]
+    async fn a_hook_refusal_frees_its_share() {
+        let cap = SourceCap::new(1);
+        let rig = CapRig::start(cap.clone()).await;
+        rig.view.refuse_first.store(1, Ordering::Relaxed);
+        // The client's side of the handshake can finish before the server's
+        // hook runs; the refusal then closes it.
+        if let Ok((_client, conn)) = rig.dial().await {
+            tokio::time::timeout(Duration::from_secs(10), conn.closed())
+                .await
+                .expect("the hook's refusal closes the connection");
+        }
+        assert_eq!(rig.asked(), 1, "the attempt reached the hook");
+        assert_eq!(
+            rig.held().await,
+            0,
+            "the hook's refusal reached the application"
+        );
+        until("the refused handshake's share released", || {
+            cap.live_sources() == 0
+        })
+        .await;
+        let _again = rig
+            .dial()
+            .await
+            .expect("the address may connect after the hook refused it");
+        rig.until_held(1).await;
+        assert_eq!(rig.asked(), 2, "both attempts reached the hook");
+        assert_eq!(cap.refused(), 0);
+    }
+
+    /// A rebind closes the old endpoint's live connections, and their
+    /// shares are freed with them: the successor admits the same address.
+    #[tokio::test]
+    async fn a_rebind_frees_the_shares_of_the_connections_it_closes() {
+        let cap = SourceCap::new(1);
+        let rig = CapRig::start(cap.clone()).await;
+        let _first = rig.dial().await.expect("first");
+        rig.until_held(1).await;
+        assert_eq!(cap.live_sources(), 1);
+        rig.server
+            .rebind(RelayMode::Disabled)
+            .await
+            .expect("an OS-chosen port rebinds");
+        until("the closed connection's share released", || {
+            cap.live_sources() == 0
+        })
+        .await;
+        let _again = rig.dial().await.expect("the successor admits the address");
+        rig.until_held(2).await;
+        assert_eq!(cap.refused(), 0);
+    }
+
+    /// At share 2, closing one of a source's two connections frees one
+    /// place, not the source's whole count: a third connection is admitted
+    /// and a fourth is still refused.
+    #[tokio::test]
+    async fn closing_one_of_a_sources_two_connections_keeps_the_other_counted() {
+        let cap = SourceCap::new(2);
+        let rig = CapRig::start(cap.clone()).await;
+        let (client, conn) = rig.dial().await.expect("first");
+        let _second = rig.dial().await.expect("second, within share 2");
+        rig.until_held(2).await;
+        conn.close(0u32.into(), b"done");
+        client.close().await;
+        let mut third = None;
+        for _ in 0..200 {
+            if let Ok(c) = rig.dial().await {
+                third = Some(c);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        let _third = third.expect("the closed connection's place admits a third");
+        rig.until_held(3).await;
+        assert!(
+            rig.dial().await.is_err(),
+            "a fourth was admitted: the close freed the source's whole count"
+        );
     }
 
     #[tokio::test]
