@@ -512,6 +512,8 @@ pub enum AuditError {
     Storage(#[from] sqlx::Error),
     #[error("chain integrity violation at sequence {0}")]
     ChainBroken(u64),
+    #[error("audit kind {0} is retired; no new row may carry it")]
+    RetiredKind(String),
 }
 ```
 

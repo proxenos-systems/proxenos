@@ -5901,6 +5901,67 @@ comment 5c6246df and 1a6ad66b change, and `crates/proxenos-mesh/src/supervisor.r
     and for the second delta review `scripts/gate.sh fast` and `scripts/gate.sh win` PASSED on
     tree 2b8da935 (18401efd), each read the same way.
 
+*Close texts (2026-11-27, release-readiness/T13z — the referenced form, as T13u's block above:
+the item below is indexed by `results/T13z.jsonl`, registered in
+`results/evidence-registry.json`, and its cited runs' verdicts are
+`results/transcripts/T13z/evidence/verdicts.jsonl`. Branch `feat/audit-retired-kind-refusal`
+from main b557b947. Every leg ran on mac-dev (macOS 27.2.1, arm64; panoptest 0.6.0-dev) under
+the mac-dev lock, on a clean tree dirty only by the splice: S1 and its control at a12f81f4, and
+the scan's re-verification (S2, S3 and their control) at 7c116dcf, and S4 and its control at
+b9712689; the predictions, the patches and the batch logs are in `results/transcripts/T13z/`
+(the second batch in `review1/`, the third in `delta1/`). The
+commits after a12f81f4 up to this record's rev change docs, except three: the local review round's
+commit, which rewords two comments in `proto/audit_events.proto` and the failure message of
+`retired_audit_kinds_are_never_constructed`, with no assertion change; and the review's fix
+commit, which adds a sentence to the `AuditLog::append` doc, gives `append_or_log` its own
+ERROR text for a refused retired kind, and adds one blank line; and the delta review's fix
+commit (b9712689), which adds the test that pins that text, rewords two comments and adds a
+dev-dependency on `tracing-subscriber` to `proxenos-audit`.)*
+
+- **owed/release-readiness/t13/105 — The audit log's write step refuses a retired kind**
+  - **What shipped** (a12f81f4): `SqliteAuditLog::append` refuses an event whose kind is in
+    `RETIRED_KINDS` with `AuditError::RetiredKind`, before the write lock and the transaction;
+    nothing is written and no sequence number is used. `query` and `verify_chain` are
+    unchanged. The source scan
+    `retired_audit_kinds_are_never_constructed` stays as the early warning; this PR changed it to
+    read its kinds from `RETIRED_KINDS` (a12f81f4) and reworded its failure message (630031a4).
+    The phase-1 `AuditError` listing,
+    the invariant and the agent guide's checklist line say so (rr-retired-kind-texts-1).
+  - **What shipped** (f258fd5f): `append_or_log` logs a refused retired kind at ERROR as "audit
+    append REFUSED: the kind is retired (a code bug); no row written", with the kind; every other
+    failed append keeps "audit append FAILED; record lost". The test
+    `append_or_log_logs_a_refused_retired_kind_with_its_own_text` (b9712689) captures the log
+    and asserts that line for each retired kind.
+  - **The pin, both ways** (panoptest `discriminate`, filter
+    `test(/(^|::)append_refuses_a_retired_kind_and_leaves_the_chain_unchanged$/)`, one
+    prediction frozen first): splice S1 (`9bac9a3a025d4ac9`, the refusal's `if` removed) at
+    a12f81f4: discriminate `20261127-231625Z-4604-000000` MET, 1 selected / 1 failed, the
+    failing test `sqlite::tests::append_refuses_a_retired_kind_and_leaves_the_chain_unchanged`;
+    control `20261127-231643Z-5427-000000` VIOLATED, 1 selected / 0 failed.
+  - **The log line's pin, both ways** (panoptest `discriminate`, filter
+    `test(/(^|::)append_or_log_logs_a_refused_retired_kind_with_its_own_text$/)`, one prediction
+    frozen first) at b9712689: splice S4 (`4a7a4ae8ac92aab1`, the `RetiredKind` arm folded into
+    the generic arm) `20261128-021836Z-81855-000000` MET, 1 selected / 1 failed, the failing test
+    `sqlite::tests::append_or_log_logs_a_refused_retired_kind_with_its_own_text`, which found only
+    the "record lost" line for each kind (`delta1/S4-failure-excerpt.txt`); control
+    `20261128-021858Z-83158-000000` VIOLATED, 1 selected / 0 failed.
+  - **The scan, re-verified after this PR's changes to it** (panoptest `discriminate`, filter
+    `test(/(^|::)retired_audit_kinds_are_never_constructed$/)`, the predictions frozen first) at
+    7c116dcf: splice S2 (a comment line naming a retired payload type in `sqlite.rs`)
+    `20261128-003712Z-85607-000000` MET, 1 selected / 1 failed; splice S3 (a comment line quoting
+    a retired kind there) `20261128-003730Z-86599-000000` MET, 1 selected / 1 failed; each failed
+    on its one predicted offender (`review1/S2-failure-excerpt.txt`, `S3-failure-excerpt.txt`);
+    control `20261128-003744Z-87288-000000` VIOLATED, 1 selected /
+    0 failed.
+  - **Not spliced:** `append_or_log_on_a_retired_kind_writes_nothing` and
+    `a_stored_retired_kind_row_still_reads_and_verifies` run in CI. The test fakes that
+    implement `AuditLog` do not refuse; they are not the log.
+  - **Deviations:** none.
+  - **Gates:** `scripts/gate.sh fast` and `scripts/gate.sh win` PASSED on a12f81f4's tree, on
+    the review round's commit's tree, on the review fix commit's tree and on b9712689's tree;
+    `cargo test --doc -p proxenos-audit` ran ok on a12f81f4's tree, on the review fix commit's
+    tree and on b9712689's tree (where it ran 0 doctests: the crate has none).
+
 ## Appendix A — W1 operator checklist (the Apple portal)
 
 1. Confirm the Proxenos Systems PBC developer membership is Active; record

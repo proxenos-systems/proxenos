@@ -1,0 +1,20 @@
+head 7c116dcff46c6e4c7d478e93066cf4415ebacab4
+unspliced crates/proxenos-audit/src/sqlite.rs sha256 9d0f6e8544f3b024c34276e53a7a63dae76429608ae1f91d302f5db6096b6536
+== S2-type-named-in-sqlite.patch spliced crates/proxenos-audit/src/sqlite.rs sha256 b61f603a3f64c4f77e5b5f14b7f250f33e38fe64193ce9d52e73d8bd188935c1
+suite discriminate: MET (strong evidence, 17.6s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261128-003712Z-85607-000000
+full output: .panoptest/runs/20261128-003712Z-85607-000000/
+rc=0
+== S3-kind-quoted-in-sqlite.patch spliced crates/proxenos-audit/src/sqlite.rs sha256 c23943c149407b7209e0a923eb617eb5debe0064022544e0411cdeeb38be893a
+suite discriminate: MET (strong evidence, 14.5s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261128-003730Z-86599-000000
+full output: .panoptest/runs/20261128-003730Z-86599-000000/
+rc=0
+== control at 7c116dcff46c6e4c7d478e93066cf4415ebacab4, crates/proxenos-audit/src/sqlite.rs sha256 9d0f6e8544f3b024c34276e53a7a63dae76429608ae1f91d302f5db6096b6536
+suite discriminate: VIOLATED (strong evidence, 18.5s, tool exit 0)
+tests: 1 run, 1 passed, 0 failed, 0 skipped
+run 20261128-003744Z-87288-000000
+full output: .panoptest/runs/20261128-003744Z-87288-000000/
+control rc=2
