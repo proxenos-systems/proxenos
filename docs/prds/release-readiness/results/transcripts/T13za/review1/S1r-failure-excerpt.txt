@@ -1,0 +1,2 @@
+    thread 'transport::tests::a_handshake_that_never_completes_frees_its_slot_by_the_deadline' (181312588) panicked at crates/proxenos-ipc/src/transport.rs:2080:14:
+    an honest dial is accepted while stalled handshakes hold every slot: Elapsed(())

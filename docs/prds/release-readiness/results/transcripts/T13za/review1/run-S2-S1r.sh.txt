@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Review-1 proof batch at the merge commit: S2, S1r, then the control (predictions 2 v3, 3 v2).
+set -u
+cd ~/workspace/proxenos-wt/handshake-deadline
+F=crates/proxenos-ipc/src/transport.rs
+HEAD_SHA=f59471056c5b5bc757b640f369e5b2958ec62572
+FILTER='test(=transport::tests::a_handshake_that_never_completes_frees_its_slot_by_the_deadline)'
+[ "$(git rev-parse HEAD)" = "$HEAD_SHA" ] || { echo "STOP: HEAD is not the merge commit"; exit 3; }
+[ -z "$(git status --porcelain)" ] || { echo "STOP: tree not clean"; exit 3; }
+clean_sha=$(shasum -a 256 $F | cut -d' ' -f1); echo "unspliced $F $clean_sha"
+
+splice() {  # id patch expected_sha256
+  local id=$1 P=$2 want=$3
+  trap 'git apply -R '"$P"' 2>/dev/null; true' EXIT
+  git apply "$P" || { echo "STOP: $id apply failed"; trap - EXIT; exit 3; }
+  git diff -- $F | cmp -s - "$P" || { echo "STOP: $id applied patch differs (offset?)"; exit 3; }
+  local got; got=$(shasum -a 256 $F | cut -d' ' -f1); echo "spliced $id $F $got"
+  [ "$got" = "$want" ] || { echo "STOP: $id spliced sha256 is not $want"; exit 3; }
+  echo "porcelain: $(git status --porcelain | tr '\n' ' ')"
+  echo "=== $id compile check"
+  cargo check -p proxenos-ipc --features mesh --tests || { echo "STOP: $id does not compile"; exit 3; }
+  echo "=== $id"
+  panoptest run discriminate-package --root "$PWD" --param package=proxenos-ipc --param features=mesh --param filter="$FILTER"; echo "$id exit $?"
+  git apply -R "$P" || { echo "STOP: $id reverse failed"; exit 3; }
+  trap - EXIT
+  [ "$(shasum -a 256 $F | cut -d' ' -f1)" = "$clean_sha" ] && [ -z "$(git status --porcelain)" ] || { echo "STOP: not back to clean after $id"; exit 3; }
+  echo "restored clean after $id"
+}
+
+splice S2 S2-forwarder-passes-nothing-3d0b383f.patch 3c366a3a0290d0f7822a8b0f1d886fd676b6a67bd73646360ebb312ccc8a0c6f
+splice S1r S1r-no-handshake-deadline.patch 618b20825da034083b8f5e43752c24ad4fbc774bc168fc0bc5527c3aa8978adb
+echo "=== control"
+panoptest run discriminate-package --root "$PWD" --param package=proxenos-ipc --param features=mesh --param filter="$FILTER"; echo "control exit $?"
+echo "final porcelain: [$(git status --porcelain)] head $(git rev-parse HEAD)"

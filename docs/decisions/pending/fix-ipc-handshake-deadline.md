@@ -2,8 +2,20 @@
 |---|---|---|
 | rr-arb227-answered-1 | 2026-11-28 | Operator: on #887's first review, no handshake-slot warning is built in this PR and owed t13/109 gains a sentence saying a fix must make a fully held seat visible at the default log level; the test-only deadline field stays and the rebind assertion that cannot fail is removed. [§](#rr-arb227-answered-1--the-first-reviews-warning-and-test-field-findings) |
 | rr-887-review1-triage-1 | 2026-11-28 | Spent. Arbiter: on #887's first review, the pin gains test-only counts that show every handshake slot was held; the missing splice citation and the missing ledger row are answered by the PR's planned last commit; the warning finding and the test-field findings went to the operator. |
+| rr-handshake-deadline-round1-1 | 2026-11-27 | Spent. Arbiter: the local review round over #887's first three commits found no correctness defect; one review-fix commit checks the four other dial bounds against the deadline, says the connection's release on expiry is read from the library's source and not pinned by a test, and stops the test's forwarder at its first receive error; three findings are not changed, and there is no second round. |
 | rr-handshake-slots-owed-1 | 2026-11-27 | Operator: the limit the handshake deadline leaves is its own owed item, t13/109, blocking the first distribution outside the PBC, with its line on the outside-distribution list. [§](#rr-handshake-slots-owed-1--the-limit-the-handshake-deadline-leaves-is-its-own-owed-item) |
 | rr-handshake-deadline-rule-1 | 2026-11-27 | Arbiter: the inbound handshake deadline is 30 s on a stated reason, not a measurement (it equals proxenos-mesh's dial bound), with a compile-time check in proxenos-mesh if one line holds it; the pinning test fills every slot with stalled dialers and asserts only the honest dial's patience. [§](#rr-handshake-deadline-rule-1--the-handshake-deadlines-basis-and-its-test) |
+| rr-arb217-answered-1 | 2026-11-27 | Operator: the missing inbound handshake deadline found in PR #867's review is fixed in its own PR against main, with a test and a splice, under an owed item that blocks the first distribution outside the PBC and that PR closes; #867 takes the fix by merging main. [§](#rr-arb217-answered-1--the-missing-handshake-deadline-is-fixed-in-its-own-pr) |
+
+### rr-arb217-answered-1 — the missing handshake deadline is fixed in its own PR
+
+- **Date:** 2026-11-27
+- **Decided by:** operator, choosing the option recommended to them
+- **Status:** in force
+- **Question:** PR #867's security review found that an inbound mesh handshake has no deadline, outside #867's scope. Is it fixed in #867, or on its own, and what does it block?
+- **Decision:** It is fixed in its own PR against main: a deadline on each inbound handshake, with a test and a splice. Its owed item blocks the first distribution outside the PBC and is closed by that PR; #867 takes the fix by merging main.
+- **Why:** The operator picked the recommended option and gave no reason of their own. The reason shown with it: the fix reaches main without waiting for #867, and #867's scope stays what it is.
+- **Supersedes:** none
 
 ### rr-handshake-deadline-rule-1 — the handshake deadline's basis and its test
 
@@ -18,11 +30,11 @@
 ### rr-handshake-slots-owed-1 — the limit the handshake deadline leaves is its own owed item
 
 - **Date:** 2026-11-27
-- **Decided by:** operator
+- **Decided by:** operator, choosing the option recommended to them
 - **Status:** in force
 - **Question:** Owed t13/108's deadline bounds how long one inbound mesh handshake holds a slot, not how many handshakes a peer opens. Where is that remaining limit recorded, and does it gate a release?
 - **Decision:** t13/108 closes Fixed for what it names. The remaining limit is a new owed item, t13/109, filed in the same PR, blocking the first distribution outside the PBC, and it has its own line, DIST-17, on the release-readiness list of what must hold before outside distribution.
-- **Why:** the deadline bounds one handshake's hold on a slot, which is what t13/108 names; the limit it leaves is a different gap, with its own fix to size.
+- **Why:** The operator picked the recommended option and gave no reason of their own. The reason shown with it: the deadline bounds one handshake's hold on a slot, which is what t13/108 names; the limit it leaves is a different gap, with its own fix to size.
 - **Supersedes:** none
 
 ### rr-arb227-answered-1 — the first review's warning and test-field findings

@@ -28,3 +28,6 @@ A limit on how many handshake slots a peer can keep that holds without trusting 
 address. Its fix is being sized. A fix that checks the source address before a slot is taken
 must also rework owed t13/108's test: its stalled dialers are unchecked sources, which would
 then never take a slot, so the test would pass without showing anything.
+
+Whatever fix is chosen, a seat whose inbound handshake slots are all held says so at the default
+log level.

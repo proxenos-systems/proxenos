@@ -5962,6 +5962,66 @@ dev-dependency on `tracing-subscriber` to `proxenos-audit`.)*
     `cargo test --doc -p proxenos-audit` ran ok on a12f81f4's tree, on the review fix commit's
     tree and on b9712689's tree (where it ran 0 doctests: the crate has none).
 
+*Close texts (2026-11-28, release-readiness/T13za — the referenced form, as T13z's block above:
+the item below is indexed by `results/T13za.jsonl`, registered in
+`results/evidence-registry.json`, and its cited runs' verdicts are
+`results/transcripts/T13za/evidence/verdicts.jsonl`. Branch `fix/ipc-handshake-deadline` from
+main b557b947, with main ea028ff8 merged at f5947105. Every leg ran on mac-dev (macOS 27.2.1,
+arm64; panoptest 0.6.0-dev) under the mac-dev lock, on a clean tree dirty only by the splice: S1
+and its control at e79c4000, and S2, S1r and their control at f5947105; the predictions, the
+patches and the batch logs are in `results/transcripts/T13za/` (the second batch in `review1/`).
+The commits after e79c4000 up to this record's rev change docs, except three: bf1a799c, which
+adds the compile-time check beside four more dial bounds in proxenos-mesh, a sentence to the
+pin's doc, and an end to its forwarder's read loop at the first receive error; 3d0b383f, which
+adds two test-only counts to the transport and the pin's asserts on them, and removes the rebind
+test's deadline assertion that could not fail; and f5947105, the merge of main ea028ff8 (#885),
+which leaves `crates/proxenos-ipc/src/transport.rs` unchanged.)*
+
+- **owed/release-readiness/t13/108 — An inbound mesh handshake has a deadline**
+  - **What shipped** (e79c4000): `IrohTransport::accept` wraps each inbound handshake it drives
+    in `INBOUND_HANDSHAKE_DEADLINE` (30 s); one not complete by it fails, is logged at debug, and
+    frees its slot, in the accept arm and in the endpoint-closed drain. The early admission, the
+    `MAX_INFLIGHT_HANDSHAKES` bound (64) and the rebind follow are unchanged. The 30 s is a
+    stated reason, not a measurement (rr-handshake-deadline-rule-1): it equals proxenos-mesh's
+    dial bounds, so an honest proxenos dial has given up by it.
+  - **What shipped** (bf1a799c): a compile-time check beside each of those dial bounds that it is
+    not above the deadline: `DIAL_BOUND` (in e79c4000), stoa's `CALL_TIMEOUT`, and
+    `FIRST_FRAME_TIMEOUT` in ssh, ssh-agent and inference.
+  - **The pin, both ways** (panoptest `discriminate-package`, package `proxenos-ipc`, features
+    `mesh`, filter
+    `test(=transport::tests::a_handshake_that_never_completes_frees_its_slot_by_the_deadline)`,
+    the predictions frozen first). The pin fills every slot with dialers that go silent after
+    their first datagram, shortens the deadline for the test, and asserts that an honest
+    member's dial is accepted within a patience well under the QUIC idle timeout; since
+    3d0b383f it also asserts, at the honest accept, that more than `MAX_INFLIGHT_HANDSHAKES`
+    handshakes were started and at least one ended by the deadline.
+    - At f5947105: splice S1r (`c544d7e5a2df648e`, the deadline removed; S1's mutation written
+      again for the arm 3d0b383f restructured) `20261128-065545Z-78787-000000` MET, 1 selected
+      / 1 failed, the pin failing at `transport.rs:2080` of the spliced file (line 2081 at
+      f5947105, the patch removing one line above it), "an honest dial is accepted while stalled
+      handshakes hold every slot"; splice S2 (`b0a3db68bbddba90`, the test's forwarders pass
+      nothing, so the stalled dialers take no slot) `20261128-065540Z-78610-000000` MET, 1
+      selected / 1 failed, the pin failing at `transport.rs:2091`, "every slot was taken before
+      the honest handshake started: 1 started" (`review1/S1r-failure-excerpt.txt`,
+      `S2-failure-excerpt.txt`); control `20261128-065558Z-79015-000000` VIOLATED, 1 selected /
+      0 failed.
+    - At e79c4000, before the review's changes to the pin: splice S1 (`80e95342bf5e9fff`, the
+      deadline removed) `20261128-050834Z-76552-000000` MET, 1 selected / 1 failed; control
+      `20261128-050847Z-76937-000000` VIOLATED, 1 selected / 0 failed.
+  - **Scope:** the pin's stalled dialers go silent after their first datagram; it shows the
+    deadline frees each slot before the idle timeout would, not a peer that keeps a handshake
+    alive. The deadline bounds the handshake by the clock alone.
+  - **Not pinned:** the abandoned connection's release on expiry. It was read from iroh 1.5.0's
+    and noq 1.5.0's source: dropping the last handle that is not the driver's closes a
+    connection not yet closed. No test pins it, so a library bump must re-read it.
+  - **Not here:** how many handshakes one peer opens; that limit is owed t13/109.
+  - **Deviations:** the constant is public, for proxenos-mesh's checks; an expired handshake logs
+    its own debug message, with the same single field; the pin asserts more than
+    `MAX_INFLIGHT_HANDSHAKES` handshakes started, not exactly one more.
+  - **Gates:** `scripts/gate.sh fast` and `scripts/gate.sh win` PASSED before each code commit,
+    e79c4000, bf1a799c and 3d0b383f, with `cargo nextest run -p proxenos-ipc --features mesh`
+    (62 run: 62 passed, 2 skipped) and its doctests (1 passed); and on f5947105's staged merge.
+
 ## Appendix A — W1 operator checklist (the Apple portal)
 
 1. Confirm the Proxenos Systems PBC developer membership is Active; record

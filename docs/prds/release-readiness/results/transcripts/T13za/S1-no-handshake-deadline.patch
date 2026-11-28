@@ -1,0 +1,20 @@
+diff --git a/crates/proxenos-ipc/src/transport.rs b/crates/proxenos-ipc/src/transport.rs
+index a966cf5f1..1661ce51d 100644
+--- a/crates/proxenos-ipc/src/transport.rs
++++ b/crates/proxenos-ipc/src/transport.rs
+@@ -957,12 +957,9 @@ impl MeshTransport for IrohTransport {
+                                     // which would tell the dialer the seat is up.
+                                     incoming.ignore();
+                                 }
+-                                Early::Handshake => inflight.push(Box::pin(
+-                                    tokio::time::timeout(
+-                                        self.handshake_deadline(),
+-                                        incoming.into_future(),
+-                                    ),
+-                                )),
++                                Early::Handshake => inflight.push(Box::pin(async move {
++                                    Ok(incoming.into_future().await)
++                                })),
+                             }
+                         }
+                         None => {

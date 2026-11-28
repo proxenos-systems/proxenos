@@ -1,14 +1,26 @@
 # owed/release-readiness/t13/108 — an inbound mesh handshake has no deadline
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** medium
 > **Owed-because:** cost
 > **Blocking:** **Gate BETA, outside distribution**: before the first distribution outside the
 > PBC (the operator's pick of 2026-11-27).
 > **Filed:** 2026-11-27 — the security review of PR #867, confirmed by a verifier; outside #867's scope, so fixed in its own PR to main; number assigned by the orchestrator
-
-*Severity medium is the filer's proposal; the severity is the operator's call, pending.*
+> **Fixed:** e79c4000 (2026-11-27), with bf1a799c (2026-11-27) and 3d0b383f (2026-11-28) — each
+> inbound handshake `IrohTransport::accept` drives has a deadline, `INBOUND_HANDSHAKE_DEADLINE`
+> (30 s, a stated reason equal to proxenos-mesh's dial bounds, not a measurement): one not
+> complete by it fails, is logged at debug and frees its slot, in the accept arm and the
+> endpoint-closed drain. A compile-time check beside each of the five dial bounds holds it not
+> above the deadline. Pinned by `a_handshake_that_never_completes_frees_its_slot_by_the_deadline`,
+> proved to discriminate at f5947105 (record T13za): splice S1r (`c544d7e5a2df648e`, the
+> deadline removed) `20261128-065545Z-78787-000000` MET, 1 selected / 1 failed; splice S2
+> (`b0a3db68bbddba90`, the stalled dialers take no slot) `20261128-065540Z-78610-000000` MET,
+> 1 selected / 1 failed; control `20261128-065558Z-79015-000000` VIOLATED, 1 selected / 0 failed.
+> Not pinned: the abandoned connection's release on expiry, read from iroh 1.5.0's and noq
+> 1.5.0's source. Deviations: the constant is public; an expired handshake logs its own
+> message; the pin asserts more than `MAX_INFLIGHT_HANDSHAKES` started, not exactly one more.
+> The full close text is T13za's (README).
 
 ## The gap
 
@@ -38,4 +50,5 @@ failed handshake, and frees its slot, in both the accept arm and the drain. A te
 proved to discriminate by a splice that removes the deadline.
 
 Not in this item: a per-source cap on handshake slots (PR #867's change) and a rate limit. The
-deadline bounds how long one handshake holds a slot, not how many a source opens.
+deadline bounds how long one handshake holds a slot, not how many a source opens; that limit is
+owed t13/109.
