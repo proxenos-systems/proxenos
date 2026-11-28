@@ -311,8 +311,9 @@ whole class of defects:
   "never cite an older head" re-collects every leg on every host. Order:
   push → every lane green → collect → commit the record → push. The one
   exception is the docs-only form (`tools/evidence/README.md`,
-  "The docs-only form"): a record built at a docs-only commit after the
-  accepted head is pushed with that commit. The local
+  "The docs-only form"): when every commit since the accepted head touches
+  only `docs/` and `changelog.d/` and none is a merge, a record built at the
+  last of them is pushed with it. The local
   cross-target check (`scripts/gate.sh win`) narrows the window but the
   accepted tree is the lanes' verdict, not a local one.
 - **Every background loop a session starts has an end.** A sampler, poller,

@@ -340,7 +340,8 @@ Order is the plan template's: push → every lane green → collect → commit �
 push. In the docs-only form (above), the record is instead built at the docs
 commit D and pushed with it, its `ci_run` naming H's run with the marker.
 Then: add the record's `anchor` to the registry; write a stub JSON with
-the author-sourced keys; `build --record … --rev <the accepted head> --base
+the author-sourced keys; `build --record … --rev <the accepted head, or D in
+the docs-only form> --base
 stub.json [--scrape-splices] > results/M….jsonl`; `verdicts --record …
 --root <the worktree the runs ran in> [--from <worktree>/.claude/runs]`;
 `validate`; commit the record, the registry line and `verdicts.jsonl`

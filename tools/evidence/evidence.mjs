@@ -536,9 +536,9 @@ function checkDocsOnly(repo, ciRun, rev) {
   if (found.length === 0) return [];
   const problems = [];
   const fail = (rule, what) => problems.push(`the docs-only marker: ${rule}: ${what}`);
-  if (found.length > 1) { fail("the marker appears once", `ci_run holds ${found.length} parentheticals of the form (accepted … docs-only)`); return problems; }
+  if (found.length > 1) { fail("the marker appears once", `ci_run holds ${found.length} parentheticals that read as the docs-only marker`); return problems; }
   const m = DOCS_ONLY_MARKER.exec(found[0]);
-  if (!m) { fail("the marker's grammar", `${JSON.stringify(found[0])} is not (accepted <H>; <H>..<D> docs-only), each of H and D 8 to 40 lowercase hex`); return problems; }
+  if (!m) { fail("the marker's grammar", `${JSON.stringify(found[0])} reads as the docs-only marker but is not its grammar, (accepted <H>; <H>..<D> docs-only), each of H and D 8 to 40 lowercase hex: write the marker exactly, or reword prose that is not meant as one`); return problems; }
   const [, h, rangeH, d] = m;
   // A malformed marker names no range to check.
   if (rangeH !== h) fail("H is spelled once", `the marker names H as ${h} and as ${rangeH}`);
@@ -1415,6 +1415,8 @@ function selfTest() {
       ["docs_only", `(accepted ${h0}; ${h0}..${dA} docs_only)`],
       ["a space before the close", `(accepted ${h0}; ${h0}..${dA} docs-only )`],
       ["a space after the open", `( accepted ${h0}; ${h0}..${dA} docs-only)`],
+      ["docs and only joined by nothing", `(accepted ${h0}; ${h0}..${dA} docsonly)`],
+      ["a tab inside the open", `(\taccepted ${h0}; ${h0}..${dA} docs-only)`],
     ]) { marked(dA, `run 1 ${text}`); expectFail(`a near-miss marker: ${what}`, "the marker's grammar"); }
     marked(dA, `run 1 (Accepted ${h0}; ${h0}..${dA} Docs-Only)`); expectFail("a marker in another case", "the marker's grammar");
     // changelog.d/ is in the set: a range adding a fragment beside docs passes.
