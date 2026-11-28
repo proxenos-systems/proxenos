@@ -6,7 +6,7 @@
 use crate::hash::{HashInput, compute_entry_hash};
 use crate::{
     AuditEntry, AuditError, AuditEvent, AuditLog, AuditQuery, ChainVerification, GENESIS_HASH,
-    genesis_hash_input,
+    RETIRED_KINDS, genesis_hash_input,
 };
 use async_trait::async_trait;
 use proxenos_types::{SandboxId, SessionId, TaskId, UserId, hex};
@@ -130,6 +130,11 @@ impl AuditRow {
 #[async_trait]
 impl AuditLog for SqliteAuditLog {
     async fn append(&self, event: AuditEvent) -> Result<AuditEntry, AuditError> {
+        // Before the lock and the transaction: a refused kind takes no
+        // sequence number and leaves the chain as it was.
+        if RETIRED_KINDS.contains(&event.kind.as_str()) {
+            return Err(AuditError::RetiredKind(event.kind));
+        }
         let _guard = self.write_lock.lock().await;
 
         // A `Transaction` guard (not a raw BEGIN on a pooled connection): if
@@ -378,6 +383,166 @@ mod tests {
             actor_sandbox: None,
             payload: Vec::new(),
         }
+    }
+
+    /// The chain's tail as stored: its sequence and entry hash.
+    async fn tail(log: &SqliteAuditLog) -> (i64, Vec<u8>) {
+        sqlx::query_as(
+            "SELECT sequence, entry_hash FROM audit_entries ORDER BY sequence DESC LIMIT 1",
+        )
+        .fetch_one(&log.pool)
+        .await
+        .unwrap()
+    }
+
+    /// The retired-kind rule's check (docs/architecture/invariants.md, Audit &
+    /// identity): `append` refuses every kind in `RETIRED_KINDS` with
+    /// `RetiredKind` naming it, writes nothing, takes no sequence number (the
+    /// next live append lands at tail + 1), and leaves the chain valid.
+    #[tokio::test]
+    async fn append_refuses_a_retired_kind_and_leaves_the_chain_unchanged() {
+        let (log, _store, _tmp) = fresh_log().await;
+        log.append(sample_event("before.refusal")).await.unwrap();
+        assert!(!RETIRED_KINDS.is_empty());
+        for kind in RETIRED_KINDS {
+            let before = tail(&log).await;
+            let err = log.append(sample_event(kind)).await.unwrap_err();
+            assert!(
+                matches!(&err, AuditError::RetiredKind(k) if k == kind),
+                "append of retired {kind} must be refused as RetiredKind, got {err:?}"
+            );
+            assert_eq!(
+                tail(&log).await,
+                before,
+                "a refused {kind} changed the chain"
+            );
+        }
+        let (last, _) = tail(&log).await;
+        let next = log.append(sample_event("after.refusal")).await.unwrap();
+        assert_eq!(
+            next.sequence,
+            last as u64 + 1,
+            "a refusal took a sequence number"
+        );
+        let v = log.verify_chain(false).await.unwrap();
+        assert!(v.valid, "chain must stay valid: {v:?}");
+        assert_eq!(v.entries_checked, 3, "genesis + the two live appends only");
+    }
+
+    /// The best-effort path on a retired kind: `append_or_log` returns (it logs
+    /// the refusal at ERROR) and no row is written.
+    #[tokio::test]
+    async fn append_or_log_on_a_retired_kind_writes_nothing() {
+        use crate::AuditLogExt;
+        let (log, _store, _tmp) = fresh_log().await;
+        for kind in RETIRED_KINDS {
+            let before = tail(&log).await;
+            log.append_or_log(sample_event(kind)).await;
+            assert_eq!(
+                tail(&log).await,
+                before,
+                "append_or_log wrote a retired {kind}"
+            );
+        }
+        let entries = log.query(AuditQuery::default()).await.unwrap();
+        assert_eq!(entries.len(), 1, "only the genesis row: {entries:?}");
+    }
+
+    /// `append_or_log` logs a refused retired kind with its own text, at ERROR
+    /// and with the kind, never as the generic loss line: the refusal is a
+    /// code bug, not a lost record.
+    #[tokio::test]
+    async fn append_or_log_logs_a_refused_retired_kind_with_its_own_text() {
+        use crate::AuditLogExt;
+        let (log, _store, _tmp) = fresh_log().await;
+        let out = tempfile::NamedTempFile::new().unwrap();
+        // Thread-local, never global: a global install panics under a
+        // shared-process runner, and a global sink would read other tests' lines.
+        let subscriber = tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .without_time()
+                .with_ansi(false)
+                .with_writer(out.reopen().unwrap())
+                .finish(),
+        );
+        for kind in RETIRED_KINDS {
+            log.append_or_log(sample_event(kind)).await;
+        }
+        drop(subscriber);
+        let text = std::fs::read_to_string(out.path()).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(
+            lines.len(),
+            RETIRED_KINDS.len(),
+            "one line per kind: {lines:#?}"
+        );
+        for kind in RETIRED_KINDS {
+            assert!(
+                lines
+                    .iter()
+                    .any(|line| line.trim_start().starts_with("ERROR")
+                        && line.contains(
+                            "audit append REFUSED: the kind is retired (a code bug); no row written"
+                        )
+                        && line.contains(&format!("kind={kind}"))),
+                "no REFUSED line at ERROR for {kind}: {lines:#?}"
+            );
+        }
+    }
+
+    /// A row of a retired kind already in the store (an older build wrote it,
+    /// here by raw SQL with a correct hash) still reads through `query` and
+    /// still verifies: the refusal is on the write step only.
+    #[tokio::test]
+    async fn a_stored_retired_kind_row_still_reads_and_verifies() {
+        let (log, _store, _tmp) = fresh_log().await;
+        for kind in RETIRED_KINDS {
+            let (seq, prev) = tail(&log).await;
+            let sequence = seq as u64 + 1;
+            let prev_hash: [u8; 32] = prev.try_into().unwrap();
+            let timestamp = "2026-01-01T00:00:00Z";
+            let payload = b"old build".to_vec();
+            let entry_hash = compute_entry_hash(&HashInput {
+                sequence,
+                timestamp,
+                event_kind: kind,
+                actor_user: None,
+                actor_session: None,
+                actor_task: None,
+                actor_sandbox: None,
+                payload: &payload,
+                prev_hash,
+            });
+            sqlx::query(
+                "INSERT INTO audit_entries (\
+                   id, sequence, timestamp, event_kind, payload, prev_hash, entry_hash\
+                 ) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            )
+            .bind(Uuid::now_v7().to_string())
+            .bind(sequence as i64)
+            .bind(timestamp)
+            .bind(*kind)
+            .bind(&payload)
+            .bind(&prev_hash[..])
+            .bind(&entry_hash[..])
+            .execute(&log.pool)
+            .await
+            .unwrap();
+        }
+        for kind in RETIRED_KINDS {
+            let rows = log
+                .query(AuditQuery {
+                    event_kind: Some((*kind).to_string()),
+                    ..Default::default()
+                })
+                .await
+                .unwrap();
+            assert_eq!(rows.len(), 1, "the stored {kind} row must read");
+            assert_eq!(rows[0].payload, b"old build");
+        }
+        let v = log.verify_chain(false).await.unwrap();
+        assert!(v.valid, "a stored retired-kind row must verify: {v:?}");
+        assert_eq!(v.entries_checked, 1 + RETIRED_KINDS.len() as u64);
     }
 
     #[tokio::test]

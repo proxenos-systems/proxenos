@@ -1,8 +1,22 @@
 # owed/release-readiness/t13/105 — the audit log does not itself refuse a retired kind
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** hardening
 > **Owed-because:** cost
 > **Filed:** 2026-11-27 — the stoa lane, from the local review round over its fixes; number assigned by the orchestrator
+> **Fixed:** a12f81f4 (2026-11-27) — `SqliteAuditLog::append` refuses an event whose kind is in
+> the new `RETIRED_KINDS` list with the new `AuditError::RetiredKind`, before it takes the write
+> lock or opens the transaction, so nothing is written and no sequence number is used; `query`
+> and `verify_chain` are unchanged, so a stored row of a retired kind still reads and verifies.
+> The source scan `retired_audit_kinds_are_never_constructed` stays as the early warning, its
+> kinds now read from `RETIRED_KINDS`. The phase-1 `AuditError` listing, the invariant and the
+> agent guide's checklist line say so (rr-retired-kind-texts-1). Pinned by
+> `append_refuses_a_retired_kind_and_leaves_the_chain_unchanged`, proved to discriminate at
+> a12f81f4 (record T13z): splice S1 (`9bac9a3a025d4ac9`, the refusal's `if` removed) discriminate
+> `20261127-231625Z-4604-000000` MET, 1 selected / 1 failed; control
+> `20261127-231643Z-5427-000000` VIOLATED, 1 selected / 0 failed. Its siblings
+> `append_or_log_on_a_retired_kind_writes_nothing` and
+> `a_stored_retired_kind_row_still_reads_and_verifies` run in CI, not spliced. Not here: the
+> test fakes that implement `AuditLog` do not refuse (they are not the log). Deviation: none.
 > **Blocking:** None (the operator's ruling rr-arb203-answered-1, 2026-11-27): not a release gate.
 
 A retired audit kind stays registered and counted, so rows that carry it still decode, and no
