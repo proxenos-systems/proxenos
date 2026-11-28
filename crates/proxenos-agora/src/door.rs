@@ -459,17 +459,13 @@ impl SnapshotDoor {
             if body.len() > self.bounds.request_cap {
                 return Err(DoorRefusal::Oversize);
             }
-            Ok(body)
+            Ok((stream, body))
         })
         .await;
-        let body = match read {
-            Ok(Ok(body)) => body,
+        let (stream, body) = match read {
+            Ok(Ok(read)) => read,
             Ok(Err(step)) => return self.refuse(&*conn, None, step),
             Err(_) => return self.refuse(&*conn, None, DoorRefusal::Unread),
-        };
-        let Some(stream) = held.as_mut() else {
-            // A complete read holds its stream.
-            return self.refuse(&*conn, None, DoorRefusal::Unread);
         };
         let (slot, decided) = self.decide_attributed(submitter, &body);
         let answer = match decided {
@@ -682,18 +678,74 @@ mod tests {
     }
 
     /// A connection that offers one stream, then none, and records its
-    /// closes.
+    /// closes, each also as "close" in `log`.
     struct StreamConn {
         stream: Mutex<Option<Box<dyn MeshStream>>>,
         closes: Mutex<Vec<u32>>,
+        log: Log,
     }
+
+    /// The order of a connection's close and its stream's drop.
+    type Log = Arc<Mutex<Vec<&'static str>>>;
 
     impl StreamConn {
         fn new(stream: impl MeshStream + 'static) -> Arc<Self> {
+            Self::logged(stream, Log::default())
+        }
+
+        fn logged(stream: impl MeshStream + 'static, log: Log) -> Arc<Self> {
             Arc::new(Self {
                 stream: Mutex::new(Some(Box::new(stream))),
                 closes: Mutex::new(Vec::new()),
+                log,
             })
+        }
+    }
+
+    /// A stream that records "drop" in `log` when it is dropped.
+    struct DropLogged<S> {
+        inner: S,
+        log: Log,
+    }
+
+    impl<S> Drop for DropLogged<S> {
+        fn drop(&mut self) {
+            self.log.lock().unwrap().push("drop");
+        }
+    }
+
+    impl<S: AsyncRead + Unpin> AsyncRead for DropLogged<S> {
+        fn poll_read(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            buf: &mut ReadBuf<'_>,
+        ) -> Poll<std::io::Result<()>> {
+            Pin::new(&mut self.inner).poll_read(cx, buf)
+        }
+    }
+
+    impl<S: AsyncWrite + Unpin> AsyncWrite for DropLogged<S> {
+        fn poll_write(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            buf: &[u8],
+        ) -> Poll<std::io::Result<usize>> {
+            Pin::new(&mut self.inner).poll_write(cx, buf)
+        }
+        fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Pin::new(&mut self.inner).poll_flush(cx)
+        }
+        fn poll_shutdown(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+        ) -> Poll<std::io::Result<()>> {
+            Pin::new(&mut self.inner).poll_shutdown(cx)
+        }
+    }
+
+    impl<S: MeshStream> MeshStream for DropLogged<S> {
+        fn reset(&mut self) {
+            self.inner.reset();
         }
     }
 
@@ -723,6 +775,7 @@ mod tests {
         }
         fn close(&self, code: u32, _reason: &[u8]) {
             self.closes.lock().unwrap().push(code);
+            self.log.lock().unwrap().push("close");
         }
         async fn closed(&self) -> CloseCause {
             std::future::pending().await
@@ -842,6 +895,41 @@ mod tests {
         assert_eq!(door.counters().refused(DoorRefusal::Unread), 0);
         assert_eq!(*conn.closes.lock().unwrap(), vec![REFUSAL_CODE]);
         drop(client);
+    }
+
+    /// A refusal closes the connection BEFORE the request's stream drops
+    /// (#867's first review round, 72676962; its first delta review): the
+    /// handler holds the stream until it returns, so a stream dropped first
+    /// cannot queue its own FIN or STOP_SENDING ahead of the refusal. Pinned
+    /// for a request read whole and refused at a later step (its framing,
+    /// Malformed) and for one refused as it is read (Oversize). Frame order
+    /// is not observable on loopback, so the order is read off the mock.
+    #[tokio::test(start_paused = true)]
+    async fn a_refusal_closes_the_connection_before_its_stream_drops() {
+        for (what, body, step) in [
+            ("read whole", vec![0xff], DoorRefusal::Malformed),
+            ("over the cap", vec![0; 64], DoorRefusal::Oversize),
+        ] {
+            let door = door_with(DoorBounds {
+                request_cap: 16,
+                ..DoorBounds::PROVISIONAL
+            });
+            let (mut client, server) = tokio::io::duplex(64 * 1024);
+            client.write_all(&body).await.unwrap();
+            client.shutdown().await.unwrap();
+            let log = Log::default();
+            let stream = DropLogged {
+                inner: PlainMeshStream::new(server),
+                log: log.clone(),
+            };
+            let conn = StreamConn::logged(stream, log.clone());
+            let permit = door.permits.clone().try_acquire_owned().unwrap();
+            door.clone()
+                .handle(conn.clone(), permit, tokio::time::Instant::now())
+                .await;
+            assert_eq!(door.counters().refused(step), 1, "{what}");
+            assert_eq!(*log.lock().unwrap(), vec!["close", "drop"], "{what}");
+        }
     }
 
     /// A read error in the middle of the body is refused at once, and the

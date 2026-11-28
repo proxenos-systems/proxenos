@@ -671,10 +671,12 @@ fn early_admission(addr: &IncomingAddr, hook: &AdmissionHook) -> Early {
 
 /// The snapshot door's QUIC limits, for a request of at most `request_cap`
 /// bytes: one bidirectional stream, no unidirectional stream, receive
-/// windows (the stream's and the connection's) of `request_cap + 1` bytes,
-/// so a request one byte over the cap is still seen and refused as
-/// oversize, and no incoming datagram buffer. iroh's other defaults (its
-/// path keep-alive and multipath settings) are kept. By reading, not
+/// windows (the stream's and the connection's) of `request_cap + 1` bytes:
+/// the most one connection can make the endpoint buffer unread. The door
+/// reads as data arrives, so the windows bound buffering, not a request's
+/// size; the cap is the door's own read limit. No incoming datagram
+/// buffer. iroh's other defaults (its path keep-alive and multipath
+/// settings) are kept. By reading, not
 /// measured: a peer can make one connection buffer about `request_cap + 1`
 /// bytes of stream data plus the library's handshake buffer, against the
 /// defaults' 100 + 100 streams of about 1.25 MB each, an unbounded
@@ -850,7 +852,7 @@ impl IrohTransport {
 
     /// The hosted relay's snapshot door: [`bind_at`](Self::bind_at) at
     /// exactly `addr`, one protocol, no relay and no discovery, with QUIC
-    /// limits of its own for a request of at most `request_cap` bytes (one
+    /// limits of its own, sized from `request_cap` (one
     /// bidirectional stream, no unidirectional stream, receive windows of
     /// `request_cap + 1` bytes, no incoming datagrams) and no port mapping.
     /// The door's peers are strangers who complete a handshake; the limits

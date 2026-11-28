@@ -1,6 +1,7 @@
 | Id | Date | Decision |
 |---|---|---|
-| rr-867-delta1-triage-1 | 2026-11-28 | Spent. Arbiter: triaged the relay door's first delta review: the door is bound before the relay and the coordinator and serves only once both are up; a test at the request cap through the door's own limits; the port-0 refusal moves to the hosted start; a dead refusal arm goes; the record and the batch's texts follow in the next docs commit. |
+| rr-867-delta1-lock-decline-1 | 2026-11-28 | Operator: the door keeps its second read under the decision lock for an offer at the installed epoch; the first delta review's suggestion to make it one earlier read is declined. [§](#rr-867-delta1-lock-decline-1--the-equal-epoch-re-check-stays) |
+| rr-867-delta1-triage-1 | 2026-11-28 | Spent. Arbiter: triaged the relay door's first delta review: the door is bound before the relay and the coordinator and serves only once both are up; a test at the request cap through the door's own limits; the port-0 refusal is also made at the hosted start; a dead refusal arm goes; the record and the batch's texts follow in the next docs commit. |
 | rr-door-rule6-undelivered-1 | 2026-11-27 | Operator: rule 6 of ADR 0028's door amendment gains a sentence: an answer the door could not deliver closes as the same refusal with its decision standing, so a refusal does not always mean nothing was installed. [§](#rr-door-rule6-undelivered-1--rule-6-names-the-undelivered-answer) |
 | rr-door-transport-defaults-1 | 2026-11-27 | Operator: rule 5 of ADR 0028's door amendment gains a sentence saying that two transport behaviours of the QUIC library cannot be turned off at its pinned version, and an owed item records both behaviours on every endpoint. [§](#rr-door-transport-defaults-1--rule-5-names-the-librarys-two-behaviours) |
 | rr-door-relay-lag-1 | 2026-11-27 | Operator: rule 3 of ADR 0028's door amendment gains a sentence on a relay that has not seen a later snapshot, and an owed item records how a revocation reaches the relay, with the direction that the phone delivers it, retries and shows whether it arrived. [§](#rr-door-relay-lag-1--rule-3-names-a-lagging-relay) |
@@ -32,6 +33,16 @@
 | rr-door-approve-1 | 2026-11-17 | Operator: the join ceremony's relay door (plan 2) is approved as behaviour in form 2b, the door under its own key. [§](#rr-door-approve-1--the-relay-door-approved-as-behaviour-form-2b) |
 
 
+
+### rr-867-delta1-lock-decline-1 — the equal-epoch re-check stays
+
+- **Date:** 2026-11-28
+- **Decided by:** operator, choosing the option recommended to them
+- **Status:** in force
+- **Question:** The relay door's first delta review found that the door takes the slot's decision lock twice for an offer at the installed epoch (its step 5, then again at step 7) and suggested one earlier read of the epoch and the decision. Is it made one read?
+- **Decision:** No. The second read stays. Another member's offer of the same bytes can be installed between step 5 and step 7, and step 7 comes after step 6's signature check on purpose, so one earlier read would be stale.
+- **Why:** The operator picked the recommended option and gave no reason of their own. The reason shown with it: the second read is the first round's fix for a race, and it sits after the signature check on purpose.
+- **Supersedes:** none
 
 ### rr-door-rule6-undelivered-1 — rule 6 names the undelivered answer
 

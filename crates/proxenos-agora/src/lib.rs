@@ -117,6 +117,9 @@ mod run_loop {
                      coordinator publish — a gate with no fill channel strands every slot empty"
                 );
             }
+            // Also checked at load; here too, so a `Config` built any
+            // other way is refused before anything binds.
+            config.refuse_a_door_at_port_0()?;
             return run_hosted(config, policy, root_pub).await;
         }
         if config.transport.is_some() {

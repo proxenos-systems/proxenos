@@ -274,7 +274,8 @@ pub struct DoorSection {
     /// A joining machine dials the relay host's resolved address at the
     /// door's fixed port, the one ADR 0028's door amendment records and the
     /// join step uses, so this port must be that port: port 0 is refused at
-    /// load. The address serves its own family only (iroh's IPv6 sockets are
+    /// load, and at the hosted relay's start for a `Config` built another
+    /// way. The address serves its own family only (iroh's IPv6 sockets are
     /// v6-only; owed t9/59).
     pub bind: SocketAddr,
     /// The door's own deployment-INJECTED transport key (64 hex chars, mode
@@ -309,22 +310,35 @@ impl Config {
             .map_err(|e| anyhow::anyhow!("read config {}: {e}", path.display()))?;
         let mut config: Self =
             toml::from_str(&text).map_err(|e| anyhow::anyhow!("parse {}: {e}", path.display()))?;
-        if let Some(door) = config
+        config.path = Some(path.to_path_buf());
+        config.refuse_a_door_at_port_0()?;
+        Ok(config)
+    }
+
+    /// The door's bind must be a fixed port: port 0 is refused. Called at
+    /// load, so a loaded or re-read file is refused there, and at the hosted
+    /// relay's start, so a `Config` built another way is refused before
+    /// anything binds. The refusal names the file when there is one.
+    pub(crate) fn refuse_a_door_at_port_0(&self) -> anyhow::Result<()> {
+        if let Some(door) = self
             .relay
             .as_ref()
             .and_then(|r| r.entitlement.as_ref())
             .and_then(|e| e.door.as_ref())
             && door.bind.port() == 0
         {
+            let file = self
+                .path
+                .as_ref()
+                .map(|p| format!("{}: ", p.display()))
+                .unwrap_or_default();
             anyhow::bail!(
-                "{}: [relay.entitlement.door] bind = {}: the door needs a fixed port, the one \
+                "{file}[relay.entitlement.door] bind = {}: the door needs a fixed port, the one \
                  joining machines dial; port 0 picks a new port at every start",
-                path.display(),
                 door.bind
             );
         }
-        config.path = Some(path.to_path_buf());
-        Ok(config)
+        Ok(())
     }
 
     /// The coordinator endpoint's cap in force: its `[transport]` key, or
@@ -605,20 +619,37 @@ issuer_pubs = ["/i.sec1"]
 transport_key = "/k"
 "#;
 
-    /// The door's fixed port is refused as 0 at load: an ephemeral port is
-    /// one no joining machine can dial, and start-up would succeed on it.
-    #[test]
-    fn a_door_bind_at_port_0_is_refused_at_load() {
+    /// The door's fixed port is refused as 0 (an ephemeral port is one no
+    /// joining machine can dial, and start-up would succeed on it): at load,
+    /// with the file's name, as before; and at the hosted relay's start for
+    /// a `Config` built from text, which names no file (#867's first delta
+    /// review).
+    #[tokio::test]
+    async fn a_door_bind_at_port_0_is_refused_at_load_and_at_the_hosted_start() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("agora.toml");
+        let root_pub = dir.path().join("r.sec1");
+        std::fs::write(&root_pub, b"r").unwrap();
         let door = |bind: &str| {
             format!(
-                "{HOSTED}\n[relay.entitlement.door]\nbind = \"{bind}\"\ntransport_key = \"/d\"\n"
+                "root_pub = {root_pub:?}\nboot_snapshot = \"/s.bin\"\n[relay]\n\
+                 http_bind = \"0.0.0.0:3340\"\n[relay.entitlement]\n\
+                 issuer_pubs = [\"/i.sec1\"]\n[coordinator]\ntransport_key = \"/k\"\n\
+                 [relay.entitlement.door]\nbind = \"{bind}\"\ntransport_key = \"/d\"\n"
             )
         };
+        let refusal = "[relay.entitlement.door] bind = 0.0.0.0:0: the door needs a fixed port, \
+                       the one joining machines dial; port 0 picks a new port at every start";
+        let path = dir.path().join("agora.toml");
         std::fs::write(&path, door("0.0.0.0:0")).unwrap();
         let err = Config::load(&path).expect_err("port 0").to_string();
-        assert!(err.contains("the door needs a fixed port"), "{err}");
+        assert_eq!(err, format!("{}: {refusal}", path.display()));
+        let built: Config = toml::from_str(&door("0.0.0.0:0")).unwrap();
+        let started = tokio::time::timeout(std::time::Duration::from_secs(10), crate::run(built))
+            .await
+            .expect("start-up returns before anything serves")
+            .expect_err("port 0")
+            .to_string();
+        assert_eq!(started, refusal);
         std::fs::write(&path, door("0.0.0.0:443")).unwrap();
         Config::load(&path).expect("a fixed port loads");
     }

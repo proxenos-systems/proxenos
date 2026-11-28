@@ -1081,6 +1081,59 @@ async fn a_bound_door_dropped_unserved_frees_its_address() {
     rig.stop().await;
 }
 
+/// A request of exactly the cap reaches the door whole through the door's
+/// own QUIC limits, and one a byte over it is refused as oversize (#867's
+/// first delta review). The limits' receive windows bound what a
+/// connection can make the door buffer unread, not a request's size: the
+/// door reads as data arrives. Through `door::bind`, not `Rig::door`, which
+/// binds without those limits. The at-cap request's snapshot is zeros, so
+/// it is refused at a step after the read; what is pinned is that it was
+/// read whole, not refused Unread at the read deadline.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_door_limits_carry_a_request_at_the_cap_and_refuse_one_over_it() {
+    let rig = Rig::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let shutdown = CancellationToken::new();
+    let running = wired_door(&rig, dir.path(), proxenos_ipc::SourceCap::off(), &shutdown).await;
+    let (door_id, hints) = (
+        running.transport.local_id(),
+        running.transport.bound_sockets(),
+    );
+    let joiner = rig
+        .seat(JOINER_SEED, SeatHook::Any, Posture::default())
+        .await;
+    let cap = bounds().request_cap;
+    let at_cap = encode_request(&rig.token, &vec![0u8; cap - 2 - rig.token.len()]);
+    assert_eq!(at_cap.len(), cap);
+    assert_eq!(
+        submit(&joiner, door_id, &hints, &at_cap).await,
+        the_refusal()
+    );
+    let counters = running.door.counters();
+    let after_the_read: u64 = DoorRefusal::ALL
+        .iter()
+        .filter(|step| !matches!(step, DoorRefusal::Unread | DoorRefusal::Oversize))
+        .map(|step| counters.refused(*step))
+        .sum();
+    assert_eq!(
+        (
+            counters.refused(DoorRefusal::Unread),
+            counters.refused(DoorRefusal::Oversize),
+            after_the_read
+        ),
+        (0, 0, 1),
+        "the request at the cap was not read whole"
+    );
+    assert_eq!(
+        submit(&joiner, door_id, &hints, &vec![0u8; cap + 1]).await,
+        the_refusal()
+    );
+    assert_eq!(counters.refused(DoorRefusal::Oversize), 1);
+    assert_eq!(counters.refused(DoorRefusal::Unread), 0);
+    shutdown.cancel();
+    rig.stop().await;
+}
+
 /// Through the wiring: a newer snapshot that does not name its submitter is
 /// the one refusal; an install by a machine it names is installed, and the
 /// same bytes again are already current; each decision's event line
