@@ -1,5 +1,7 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-arb227-answered-1 | 2026-11-28 | Operator: on #887's first review, no handshake-slot warning is built in this PR and owed t13/109 gains a sentence saying a fix must make a fully held seat visible at the default log level; the test-only deadline field stays and the rebind assertion that cannot fail is removed. [§](#rr-arb227-answered-1--the-first-reviews-warning-and-test-field-findings) |
+| rr-887-review1-triage-1 | 2026-11-28 | Spent. Arbiter: on #887's first review, the pin gains test-only counts that show every handshake slot was held; the missing splice citation and the missing ledger row are answered by the PR's planned last commit; the warning finding and the test-field findings went to the operator. |
 | rr-handshake-slots-owed-1 | 2026-11-27 | Operator: the limit the handshake deadline leaves is its own owed item, t13/109, blocking the first distribution outside the PBC, with its line on the outside-distribution list. [§](#rr-handshake-slots-owed-1--the-limit-the-handshake-deadline-leaves-is-its-own-owed-item) |
 | rr-handshake-deadline-rule-1 | 2026-11-27 | Arbiter: the inbound handshake deadline is 30 s on a stated reason, not a measurement (it equals proxenos-mesh's dial bound), with a compile-time check in proxenos-mesh if one line holds it; the pinning test fills every slot with stalled dialers and asserts only the honest dial's patience. [§](#rr-handshake-deadline-rule-1--the-handshake-deadlines-basis-and-its-test) |
 
@@ -21,4 +23,14 @@
 - **Question:** Owed t13/108's deadline bounds how long one inbound mesh handshake holds a slot, not how many handshakes a peer opens. Where is that remaining limit recorded, and does it gate a release?
 - **Decision:** t13/108 closes Fixed for what it names. The remaining limit is a new owed item, t13/109, filed in the same PR, blocking the first distribution outside the PBC, and it has its own line, DIST-17, on the release-readiness list of what must hold before outside distribution.
 - **Why:** the deadline bounds one handshake's hold on a slot, which is what t13/108 names; the limit it leaves is a different gap, with its own fix to size.
+- **Supersedes:** none
+
+### rr-arb227-answered-1 — the first review's warning and test-field findings
+
+- **Date:** 2026-11-28
+- **Decided by:** operator, choosing the options recommended to them
+- **Status:** in force
+- **Question:** PR #887's first review asked for a warning when a seat's inbound handshake slots are all held, and found the rebind test's deadline assertion could not fail while the test-only deadline could be a plain field. Is the warning built in this PR, and which form does the test take?
+- **Decision:** No warning is built in this PR; owed t13/109 gains the sentence "Whatever fix is chosen, a seat whose inbound handshake slots are all held says so at the default log level." The test-only deadline stays a `cfg(test)` field, and the rebind assertion that cannot fail is removed, with a comment that the production deadline is the constant by construction.
+- **Why:** The operator picked the recommended options and gave no reason of their own. The reasons shown with them: a warning built now may be reshaped by t13/109's fix, and the plan keeps new mechanisms out of this fix; a production build reads the constant and holds no deadline value anything could change.
 - **Supersedes:** none

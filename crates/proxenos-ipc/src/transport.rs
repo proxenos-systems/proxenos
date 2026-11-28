@@ -569,6 +569,12 @@ pub struct IrohTransport {
     // every non-test build, where the constant is the only value.
     #[cfg(test)]
     handshake_deadline: Duration,
+    // Test-only counts of the handshakes the accept loop started and of those
+    // that ended by the deadline, so a test can show the slots were full.
+    #[cfg(test)]
+    handshakes_started: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
+    handshakes_expired: std::sync::atomic::AtomicUsize,
 }
 
 impl IrohTransport {
@@ -649,6 +655,10 @@ impl IrohTransport {
             rebind_serial: tokio::sync::Mutex::new(()),
             #[cfg(test)]
             handshake_deadline: INBOUND_HANDSHAKE_DEADLINE,
+            #[cfg(test)]
+            handshakes_started: std::sync::atomic::AtomicUsize::new(0),
+            #[cfg(test)]
+            handshakes_expired: std::sync::atomic::AtomicUsize::new(0),
         })
     }
 
@@ -958,12 +968,14 @@ impl MeshTransport for IrohTransport {
                                     // which would tell the dialer the seat is up.
                                     incoming.ignore();
                                 }
-                                Early::Handshake => inflight.push(Box::pin(
-                                    tokio::time::timeout(
+                                Early::Handshake => {
+                                    #[cfg(test)]
+                                    self.handshakes_started.fetch_add(1, Ordering::Relaxed);
+                                    inflight.push(Box::pin(tokio::time::timeout(
                                         self.handshake_deadline(),
                                         incoming.into_future(),
-                                    ),
-                                )),
+                                    )))
+                                }
                             }
                         }
                         None => {
@@ -981,10 +993,14 @@ impl MeshTransport for IrohTransport {
                                         error = %e,
                                         "mesh inbound handshake failed (admission reject or transport error)"
                                     ),
-                                    Err(e) => tracing::debug!(
-                                        error = %e,
-                                        "mesh inbound handshake failed (its deadline elapsed)"
-                                    ),
+                                    Err(e) => {
+                                        #[cfg(test)]
+                                        self.handshakes_expired.fetch_add(1, Ordering::Relaxed);
+                                        tracing::debug!(
+                                            error = %e,
+                                            "mesh inbound handshake failed (its deadline elapsed)"
+                                        )
+                                    }
                                 }
                             }
                             let (successor, current_generation) = self.current_with_generation();
@@ -1006,10 +1022,14 @@ impl MeshTransport for IrohTransport {
                         error = %e,
                         "mesh inbound handshake failed (admission reject or transport error)"
                     ),
-                    Err(e) => tracing::debug!(
-                        error = %e,
-                        "mesh inbound handshake failed (its deadline elapsed)"
-                    ),
+                    Err(e) => {
+                        #[cfg(test)]
+                        self.handshakes_expired.fetch_add(1, Ordering::Relaxed);
+                        tracing::debug!(
+                            error = %e,
+                            "mesh inbound handshake failed (its deadline elapsed)"
+                        )
+                    }
                 },
             }
         }
@@ -1825,11 +1845,7 @@ mod tests {
         // The rebind: same identity, fresh endpoint (and, on loopback,
         // fresh ephemeral ports).
         a.rebind(RelayMode::Disabled).await.unwrap();
-        assert_eq!(
-            a.handshake_deadline(),
-            INBOUND_HANDSHAKE_DEADLINE,
-            "a rebind keeps the production handshake deadline"
-        );
+        // The production handshake deadline is the constant by construction; no rebind changes it.
         assert_eq!(a.local_id(), id_a, "identity is permanent across rebinds");
 
         // The dial targets the NEW sockets — a peer re-learning the seat's
@@ -2047,7 +2063,12 @@ mod tests {
         }
         drop(passed_tx);
 
-        let server = tokio::spawn(async move { a.accept().await.map(|conn| conn.peer_id()) });
+        let server = tokio::spawn(async move {
+            let peer = a.accept().await.map(|conn| conn.peer_id());
+            let started = a.handshakes_started.load(Ordering::Relaxed);
+            let expired = a.handshakes_expired.load(Ordering::Relaxed);
+            (peer, started, expired)
+        });
         for _ in 0..MAX_INFLIGHT_HANDSHAKES {
             tokio::time::timeout(PATIENCE, passed_rx.recv())
                 .await
@@ -2060,12 +2081,18 @@ mod tests {
             .expect("an honest dial is accepted while stalled handshakes hold every slot")
             .expect("the honest dial is admitted");
         assert_eq!(conn.peer_id(), id_a);
-        let accepted = tokio::time::timeout(PATIENCE, server)
+        let (accepted, started, expired) = tokio::time::timeout(PATIENCE, server)
             .await
             .expect("accept returns the honest connection")
-            .unwrap()
             .unwrap();
-        assert_eq!(accepted, id_b);
+        assert_eq!(accepted.unwrap(), id_b);
+        // The guard lets a handshake past the slot count start only after one
+        // ended, so these two show every slot was held when the honest dial came.
+        assert!(
+            started > MAX_INFLIGHT_HANDSHAKES,
+            "every slot was taken before the honest handshake started: {started} started"
+        );
+        assert!(expired >= 1, "a stalled handshake ended by the deadline");
         rig.abort_all();
     }
 }
