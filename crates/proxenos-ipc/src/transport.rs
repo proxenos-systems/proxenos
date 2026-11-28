@@ -570,7 +570,8 @@ pub struct IrohTransport {
     #[cfg(test)]
     handshake_deadline: Duration,
     // Test-only counts of the handshakes the accept loop started and of those
-    // that ended by the deadline, so a test can show the slots were full.
+    // that ended by the deadline, so a test can check that more started than
+    // there are slots and that the deadline ended one.
     #[cfg(test)]
     handshakes_started: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
@@ -2002,16 +2003,16 @@ mod tests {
     }
 
     /// Owed release-readiness/t13/108: an inbound handshake that never
-    /// completes gives its slot back by the deadline, so with every slot taken
-    /// by such handshakes an honest member's dial is still accepted. Each
-    /// stalled dialer reaches the server through a forwarder that passes the
-    /// first datagram and drops the rest. The deadline is shortened through the
-    /// test-only field; the one time bound asserted is the honest dial's
-    /// patience, well under the QUIC idle timeout, so without the deadline the
-    /// honest dial is what fails, not a slot freeing itself. The abandoned
-    /// connection's release on expiry is read from the library's source at the
-    /// pinned version and is NOT pinned by this test, so a library bump must
-    /// re-read it.
+    /// completes gives its slot back by the deadline, so after as many such
+    /// handshakes have started as there are slots, an honest member's dial is
+    /// still accepted. Each stalled dialer reaches the server through a
+    /// forwarder that passes the first datagram and drops the rest. The
+    /// deadline is shortened through the test-only field; the one time bound
+    /// asserted is the honest dial's patience, well under the QUIC idle
+    /// timeout, so without the deadline the honest dial is what fails, not a
+    /// slot freeing itself. The abandoned connection's release on expiry is
+    /// read from the library's source at the pinned version and is NOT pinned
+    /// by this test, so a library bump must re-read it.
     #[tokio::test]
     async fn a_handshake_that_never_completes_frees_its_slot_by_the_deadline() {
         const PATIENCE: Duration = Duration::from_secs(10);
@@ -2078,7 +2079,7 @@ mod tests {
 
         let conn = tokio::time::timeout(PATIENCE, b.dial(id_a, &a_hints, ALPN))
             .await
-            .expect("an honest dial is accepted while stalled handshakes hold every slot")
+            .expect("an honest dial is accepted after a stalled handshake started for each slot")
             .expect("the honest dial is admitted");
         assert_eq!(conn.peer_id(), id_a);
         let (accepted, started, expired) = tokio::time::timeout(PATIENCE, server)
@@ -2091,7 +2092,7 @@ mod tests {
         // do not show the table was full at any one moment.
         assert!(
             started > MAX_INFLIGHT_HANDSHAKES,
-            "every slot was taken before the honest handshake started: {started} started"
+            "more handshakes started than there are slots: {started} started"
         );
         assert!(expired >= 1, "a stalled handshake ended by the deadline");
         rig.abort_all();

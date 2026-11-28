@@ -1,5 +1,7 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-887-assert-message-1 | 2026-11-28 | Operator: the pin's `started` assert's failure message is reworded to what it counts, and the proof runs are made again at that commit so the saved transcripts match the code; the arbiter: the same claim is corrected in the pin's doc comment, the counts' comment and the patience message. [§](#rr-887-assert-message-1--the-pins-started-count-message-and-its-proof-runs) |
+| rr-arb228-answered-1 | 2026-11-28 | Operator: on #887's first delta review, the pin's two asserts stay and its claim is corrected; the outside-distribution list does not change in this PR; of the two audit-crate findings, the index-pairing assert goes to #867 and the exact line-count assert stays. [§](#rr-arb228-answered-1--the-first-delta-reviews-open-findings) |
 | rr-887-delta1-triage-2 | 2026-11-28 | Spent. Arbiter: on #887's first delta review, the pin's comment no longer says its two counts show every handshake slot was held, since they do not show the table full at any one moment; the asserts stay, the cited runs stand, and the record's three files come in the PR's last commit as planned. |
 | rr-arb227-answered-1 | 2026-11-28 | Operator: on #887's first review, no handshake-slot warning is built in this PR and owed t13/109 gains a sentence saying a fix must make a fully held seat visible at the default log level; the test-only deadline field stays and the rebind assertion that cannot fail is removed. [§](#rr-arb227-answered-1--the-first-reviews-warning-and-test-field-findings) |
 | rr-887-review1-triage-1 | 2026-11-28 | Spent. Arbiter: on #887's first review, the pin gains test-only counts of the handshakes started and of those the deadline ended; the missing splice citation and the missing ledger row are answered by the PR's planned last commit; the warning finding and the test-field findings went to the operator. |
@@ -46,4 +48,24 @@
 - **Question:** PR #887's first review asked for a warning when a seat's inbound handshake slots are all held, and found the rebind test's deadline assertion could not fail while the test-only deadline could be a plain field. Is the warning built in this PR, and which form does the test take?
 - **Decision:** No warning is built in this PR; owed t13/109 gains the sentence "Whatever fix is chosen, a seat whose inbound handshake slots are all held says so at the default log level." The test-only deadline stays a `cfg(test)` field, and the rebind assertion that cannot fail is removed, with a comment that the production deadline is the constant by construction.
 - **Why:** The operator picked the recommended options and gave no reason of their own. The reasons shown with them: a warning built now may be reshaped by t13/109's fix, and the plan keeps new mechanisms out of this fix; a production build reads the constant and holds no deadline value anything could change.
+- **Supersedes:** none
+
+### rr-arb228-answered-1 — the first delta review's open findings
+
+- **Date:** 2026-11-28
+- **Decided by:** operator, choosing the options recommended to them
+- **Status:** in force
+- **Question:** PR #887's first delta review found that the pin's comment claimed more than its two asserts show, that the outside-distribution list skips a number, and two asserts in the audit crate that came in with main: one pairs two tables by index, one counts captured log lines exactly. Is the pin's claim corrected or a stronger assert added, and what happens to the other three?
+- **Decision:** The pin's two asserts stay and the claim is corrected. The outside-distribution list does not change in this PR. Of the two audit-crate findings, the index-pairing assert goes to #867, and the exact line-count assert stays.
+- **Why:** The operator picked the recommended options and gave no reason of their own. The reasons shown with them: the test still fails with the deadline removed and with a stall that takes no slot; the list's number is held by a line that lands with the next docs change; that crate's record is rebuilt in #867 anyway, and the count assert fails loudly on a change someone is making.
+- **Supersedes:** none
+
+### rr-887-assert-message-1 — the pin's started-count message and its proof runs
+
+- **Date:** 2026-11-28
+- **Decided by:** operator, choosing the option recommended to them
+- **Status:** in force
+- **Question:** The pin's `started` assert's failure message said every slot was taken before the honest handshake started, which the count does not show. Is the message reworded, and are the proof runs made again?
+- **Decision:** The `started` assert's failure message is reworded to what it counts, and the proof runs are made again at that commit so the saved transcripts match the code. As the arbiter's part, the same claim is corrected in the pin's doc comment, the counts' comment and the patience message.
+- **Why:** The operator picked the recommended option and gave no reason of their own. The reason shown with it: the saved proof then matches the code.
 - **Supersedes:** none
