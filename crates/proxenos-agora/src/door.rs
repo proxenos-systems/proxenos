@@ -388,7 +388,11 @@ impl SnapshotDoor {
                 res = transport.accept() => match res {
                     Ok(conn) => match self.permits.clone().try_acquire_owned() {
                         Ok(permit) => {
-                            tasks.spawn(self.clone().handle(Arc::from(conn), permit));
+                            // The read deadline runs from here, not from the
+                            // handler's first poll: the permit is held from
+                            // now.
+                            let accepted = tokio::time::Instant::now();
+                            tasks.spawn(self.clone().handle(Arc::from(conn), permit, accepted));
                         }
                         Err(_) => {
                             self.refuse(&*conn, None, DoorRefusal::OverBound);
@@ -402,17 +406,29 @@ impl SnapshotDoor {
         while tasks.join_next().await.is_some() {}
     }
 
-    /// One connection. The permit is dropped when this returns, on every
-    /// path.
-    async fn handle(self: Arc<Self>, conn: Arc<dyn MeshConn>, _permit: OwnedSemaphorePermit) {
+    /// One connection, accepted at `accepted`. The permit is dropped when
+    /// this returns, on every path.
+    ///
+    /// The request's stream is held until the function returns, so every
+    /// refusal closes the connection BEFORE the stream drops: a stream dropped
+    /// first queues its own FIN or STOP_SENDING, which a refusal at another
+    /// step would not show.
+    async fn handle(
+        self: Arc<Self>,
+        conn: Arc<dyn MeshConn>,
+        _permit: OwnedSemaphorePermit,
+        accepted: tokio::time::Instant,
+    ) {
         let submitter = conn.peer_id();
-        let read = tokio::time::timeout(self.bounds.read_deadline, async {
-            let mut stream = conn
-                .accept_stream()
-                .await
-                .map_err(|_| DoorRefusal::Unread)?;
+        let mut held = None;
+        let read = tokio::time::timeout_at(accepted + self.bounds.read_deadline, async {
+            let stream = held.insert(
+                conn.accept_stream()
+                    .await
+                    .map_err(|_| DoorRefusal::Unread)?,
+            );
             let mut body = Vec::new();
-            (&mut stream)
+            (&mut *stream)
                 .take(self.bounds.request_cap as u64 + 1)
                 .read_to_end(&mut body)
                 .await
@@ -420,13 +436,17 @@ impl SnapshotDoor {
             if body.len() > self.bounds.request_cap {
                 return Err(DoorRefusal::Oversize);
             }
-            Ok((stream, body))
+            Ok(body)
         })
         .await;
-        let (mut stream, body) = match read {
-            Ok(Ok(read)) => read,
+        let body = match read {
+            Ok(Ok(body)) => body,
             Ok(Err(step)) => return self.refuse(&*conn, None, step),
             Err(_) => return self.refuse(&*conn, None, DoorRefusal::Unread),
+        };
+        let Some(stream) = held.as_mut() else {
+            // A complete read holds its stream.
+            return self.refuse(&*conn, None, DoorRefusal::Unread);
         };
         let (slot, decided) = self.decide_attributed(submitter, &body);
         let answer = match decided {
@@ -446,7 +466,9 @@ impl SnapshotDoor {
         conn.close(0, b"");
     }
 
+    /// The close comes first, so a slow event sink never delays it.
     fn refuse(&self, conn: &dyn MeshConn, slot: Option<[u8; 32]>, step: DoorRefusal) {
+        conn.close(REFUSAL_CODE, b"");
         self.counters.refuse(step);
         self.events.emit_slot(
             "door_refused",
@@ -455,7 +477,6 @@ impl SnapshotDoor {
             slot,
             Some(step.as_str().to_string()),
         );
-        conn.close(REFUSAL_CODE, b"");
     }
 
     /// Steps 2 to 9 on a complete, capped request; the answer byte or the
@@ -520,7 +541,80 @@ fn split_request(body: &[u8]) -> Option<(&[u8], &[u8])> {
 
 #[cfg(test)]
 mod tests {
-    use super::DoorRefusal;
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use proxenos_ipc::{CloseCause, MeshConn, MeshError, MeshId, MeshStream, PathMetrics};
+    use proxenos_mesh_cert::VerifierPolicy;
+
+    use super::{DoorBounds, DoorRefusal, REFUSAL_CODE, SnapshotDoor};
+    use crate::events::EventLog;
+    use crate::slots::SlotRegistry;
+
+    /// A connection that never opens a stream and records its closes.
+    #[derive(Default)]
+    struct SilentConn {
+        closes: Mutex<Vec<u32>>,
+    }
+
+    #[async_trait::async_trait]
+    impl MeshConn for SilentConn {
+        fn peer_id(&self) -> MeshId {
+            [7; 32]
+        }
+        fn alpn(&self) -> Vec<u8> {
+            proxenos_mesh::SUBMIT_ALPN.to_vec()
+        }
+        fn path(&self) -> PathMetrics {
+            PathMetrics::default()
+        }
+        fn rx_datagrams(&self) -> u64 {
+            0
+        }
+        async fn open_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
+            Err(MeshError::Stream("silent".into()))
+        }
+        async fn accept_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
+            std::future::pending().await
+        }
+        fn close(&self, code: u32, _reason: &[u8]) {
+            self.closes.lock().unwrap().push(code);
+        }
+        async fn closed(&self) -> CloseCause {
+            std::future::pending().await
+        }
+    }
+
+    /// The read deadline runs from the accept, where the permit is taken,
+    /// not from the handler's first poll. On the paused clock, a handler
+    /// first polled 1.8 s after its accept, under a 2 s deadline, closes at
+    /// the 0.2 s left, not at a whole deadline after its first poll.
+    #[tokio::test(start_paused = true)]
+    async fn the_read_deadline_runs_from_the_accept_not_the_first_poll() {
+        let registry = Arc::new(SlotRegistry::new(
+            VerifierPolicy::AllowDevSoftware,
+            120,
+            86_400,
+            Arc::new(EventLog::new(None)),
+        ));
+        let bounds = DoorBounds {
+            read_deadline: Duration::from_secs(2),
+            ..DoorBounds::PROVISIONAL
+        };
+        let door = SnapshotDoor::new(registry, Vec::new(), bounds, Arc::new(|| 0));
+        let permit = door.permits.clone().try_acquire_owned().unwrap();
+        let conn = Arc::new(SilentConn::default());
+        let first_poll = tokio::time::Instant::now();
+        let accepted = first_poll - Duration::from_millis(1800);
+        door.clone().handle(conn.clone(), permit, accepted).await;
+        let took = first_poll.elapsed();
+        assert!(
+            took >= Duration::from_millis(200) && took <= Duration::from_millis(201),
+            "the read deadline ran from the first poll: closed {took:?} after it"
+        );
+        assert_eq!(*conn.closes.lock().unwrap(), vec![REFUSAL_CODE]);
+        assert_eq!(door.counters().refused(DoorRefusal::Unread), 1);
+    }
 
     /// Every refusal step has its fixed name on the event line (the table is
     /// the mapping's pin: a changed or swapped string fails here), and the
