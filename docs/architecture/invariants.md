@@ -179,9 +179,11 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   the fleet operations' request and serving records on `proxenos/stoa/1`, the a2a pair's
   payloads field for field; `mesh.a2a_requested` and `mesh.a2a_served` RETIRED, still registered
   and counted). New kinds extend the registry; they never rename or renumber. A RETIRED kind
-  stays registered and counted, so rows that carry it still decode, and no code path writes it
-  (`retired_audit_kinds_are_never_constructed`); a retired kind's name never takes a new
-  meaning.
+  stays registered and counted, so rows that carry it still decode, and the audit log refuses
+  to write it (`AuditError::RetiredKind`, test
+  `append_refuses_a_retired_kind_and_leaves_the_chain_unchanged`); the source scan
+  `retired_audit_kinds_are_never_constructed` is the early warning; a retired kind's name never
+  takes a new meaning.
 - **Mounts are audited facts on both carrying payloads (byzantion/9.1, ADR 0026
   decision 7).** `SandboxCreatedPayload.mounts` (tag 8 — backend truth, emitted at
   all four backend create sites) and `RecipeLaunchedPayload.mounts` (tag 7 —

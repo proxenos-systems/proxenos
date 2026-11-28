@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+set -u
+cd ~/workspace/proxenos-wt/audit-refusal
+P=S1-drop-retired-refusal.patch
+F=crates/proxenos-audit/src/sqlite.rs
+FILTER='test(/(^|::)append_refuses_a_retired_kind_and_leaves_the_chain_unchanged$/)'
+[ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "STOP: tree not clean"; exit 9; }
+echo "head $(git rev-parse HEAD)"
+git apply "$P" || { echo "STOP: apply failed"; exit 9; }
+trap 'git apply -R "$P"; echo "reversed; status: $(git status --porcelain --untracked-files=no | wc -l | tr -d " ") dirty"' EXIT
+git diff -- "$F" | cmp -s - "$P" || { echo "STOP: patch did not land as made"; exit 9; }
+echo "spliced $F sha256 $(shasum -a 256 "$F" | cut -d' ' -f1)"
+panoptest run discriminate --root "$PWD" --param filter="$FILTER"
+echo "splice rc=$?"
+git apply -R "$P"; trap - EXIT
+[ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "STOP: not clean after reverse"; exit 9; }
+echo "control at $(git rev-parse HEAD), unspliced $F sha256 $(shasum -a 256 "$F" | cut -d' ' -f1)"
+panoptest run discriminate --root "$PWD" --param filter="$FILTER"
+echo "control rc=$?"
