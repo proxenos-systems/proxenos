@@ -4596,6 +4596,7 @@ impl SupervisorCore {
 /// would hang is still open). Past the bound the attempt counts as a failure and the
 /// caller's backoff re-dials.
 pub(crate) const DIAL_BOUND: Duration = Duration::from_secs(30);
+const _: () = assert!(DIAL_BOUND.as_nanos() <= proxenos_ipc::INBOUND_HANDSHAKE_DEADLINE.as_nanos());
 
 /// Exponential redial backoff: attempt 0 dials immediately; failures back off
 /// 1 s → 60 s (capped), jittered by up to +25% so a fleet of dialers does not
