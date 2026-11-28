@@ -34,3 +34,16 @@ mac-dev (arm64, macOS 27.2.1), 2026-11-27, at 7c116dcf.
   the patch path by one substitution, and nothing else is changed:
   original sha256 86fef4edf6f69e0958ff69f4a3f243675a1f6f013489b5b206697d8ffcdfc7bc,
   copy sha256     79aff46693ef6bc232f22eeff4f82194fa5fff5c1603ee78ed4821cd27fa3d54.
+- S2-failure-excerpt.txt, S3-failure-excerpt.txt: the failing test's panic, as printed, from
+  each splice run's stored output (`stderr.log` in the run's panoptest directory), lines 36-39:
+  the `panicked at` line, the assertion message, the one offender line and the closing bracket.
+  In line 3 of each the worktree's path prefix is shortened to `<worktree>/` by one
+  substitution, and nothing else is changed:
+  S2 (20261128-003712Z-85607-000000): stderr.log sha256
+  2b51458beb1f6aaa33b4d74f417cd383a96de5c34a3168cb3ba4472e7a378c83; lines 36-39 sha256
+  0f5d93cf21b751be11dc612b467e1fe89e4b2ff4da6e5321a6a0eb5e6609c52d; copy sha256
+  e955415a20630f607644bfcb991fca526175762af81ed2f517a3741ce46cd32f.
+  S3 (20261128-003730Z-86599-000000): stderr.log sha256
+  2d10050655926edb36e3a632de003f9de6aee52a361518d5e949e2c9be795c58; lines 36-39 sha256
+  b379ee0150abe178aa66123b4876fdc993bf1837a6d1e34d478a2ff6d1f233b0; copy sha256
+  ef834fd0df0dfb6d4d111dc18b62b3bc0bfb1494bb186becd636039dc664cd48.

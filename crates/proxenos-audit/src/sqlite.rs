@@ -448,6 +448,48 @@ mod tests {
         assert_eq!(entries.len(), 1, "only the genesis row: {entries:?}");
     }
 
+    /// `append_or_log` logs a refused retired kind with its own text, at ERROR
+    /// and with the kind, never as the generic loss line: the refusal is a
+    /// code bug, not a lost record.
+    #[tokio::test]
+    async fn append_or_log_logs_a_refused_retired_kind_with_its_own_text() {
+        use crate::AuditLogExt;
+        let (log, _store, _tmp) = fresh_log().await;
+        let out = tempfile::NamedTempFile::new().unwrap();
+        // Thread-local, never global: a global install panics under a
+        // shared-process runner, and a global sink would read other tests' lines.
+        let subscriber = tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .without_time()
+                .with_ansi(false)
+                .with_writer(out.reopen().unwrap())
+                .finish(),
+        );
+        for kind in RETIRED_KINDS {
+            log.append_or_log(sample_event(kind)).await;
+        }
+        drop(subscriber);
+        let text = std::fs::read_to_string(out.path()).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(
+            lines.len(),
+            RETIRED_KINDS.len(),
+            "one line per kind: {lines:#?}"
+        );
+        for kind in RETIRED_KINDS {
+            assert!(
+                lines
+                    .iter()
+                    .any(|line| line.trim_start().starts_with("ERROR")
+                        && line.contains(
+                            "audit append REFUSED: the kind is retired (a code bug); no row written"
+                        )
+                        && line.contains(&format!("kind={kind}"))),
+                "no REFUSED line at ERROR for {kind}: {lines:#?}"
+            );
+        }
+    }
+
     /// A row of a retired kind already in the store (an older build wrote it,
     /// here by raw SQL with a correct hash) still reads through `query` and
     /// still verifies: the refusal is on the write step only.

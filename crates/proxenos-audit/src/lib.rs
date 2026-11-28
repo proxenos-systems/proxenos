@@ -208,8 +208,8 @@ pub trait AuditLogExt: AuditLog {
 
 // Blanket impl: coherence forbids any other impl, so no implementor can
 // override (and weaken) the loss-logging policy. A caller that must know
-// whether its row landed calls `append` itself and logs a loss the same way
-// (`proxenos-daemon`'s `grants::install::audit_rejection`).
+// whether its row landed calls `append` itself and logs the failure with its
+// own text (`proxenos-daemon`'s `grants::install::audit_rejection`).
 impl<T: AuditLog + ?Sized> AuditLogExt for T {}
 
 /// Binding between an audit event kind string and its canonical
@@ -2289,9 +2289,10 @@ mod tests {
     /// Audit & identity). The rule's check is the write step's refusal
     /// (`AuditError::RetiredKind`, pinned by the `sqlite` tests
     /// `append_refuses_a_retired_kind_and_leaves_the_chain_unchanged` and its
-    /// two siblings); it fires only when a path runs. This scan fails at
-    /// authoring time instead, on every `nextest` run, and is kept FROZEN: a
-    /// gap found in it later is not patched, because the refusal covers it.
+    /// three siblings); it fires only when a path runs. This scan fails at
+    /// authoring time instead, on every `nextest` run, and its checks are not
+    /// extended: a gap found in it later is not patched, because the refusal
+    /// covers it.
     /// What it checks: each kind in `RETIRED_KINDS` stays registered, so rows
     /// that carry it still decode; no line under `crates/`, tests included,
     /// NAMES a retired payload type unless the line decodes it
