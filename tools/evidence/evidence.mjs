@@ -522,10 +522,12 @@ export function validate({ repo = REPO, scopes = SCOPES, preVerdicts = PRE_VERDI
 // The docs-only form (README "The docs-only form"): a record built at a docs
 // commit D, whose code CI last accepted at H, names H's run in `ci_run` with
 // this exact parenthetical. Text that reads as one (the loose form: any
-// parenthetical opening `(accepted ` and closing `docs-only)`, in any case) is
-// held to it, so a near-miss or a second copy is refused, never read as prose;
-// a record with no such text takes none of the checks below.
-const DOCS_ONLY_LOOSE = /\(accepted [^()]*docs-only\)/gi;
+// parenthetical holding no parenthesis that opens with the word `accepted` and
+// closes with `docs` and `only`, joined by `-`, `_`, whitespace or nothing, in
+// any case and with spaces inside either end) is held to it, so a near-miss or
+// a second copy is refused, never read as prose; a record with no such text
+// takes none of the checks below.
+const DOCS_ONLY_LOOSE = /\(\s*accepted\b[^()]*\bdocs[\s_-]*only\s*\)/gi;
 const DOCS_ONLY_MARKER = /^\(accepted ([0-9a-f]{8,40}); ([0-9a-f]{8,40})\.\.([0-9a-f]{8,40}) docs-only\)$/;
 const DOCS_ONLY_DIRS = ["docs/", "changelog.d/"];
 
@@ -1406,6 +1408,19 @@ function selfTest() {
     g("mv", "--", "crates/x/src/lib.rs", "docs/moved.rs"); g("commit", "-qm", "code moved into docs");
     const dR = g("rev-parse", "--short=8", "HEAD");
     marked(dR, marker(hR, dR)); expectFail("a code file moved into docs/", `the net diff changes "crates/x/src/lib.rs"`);
+    // The loose form's other spellings are held to the grammar too.
+    for (const [what, text] of [
+      ["a colon after accepted", `(accepted: ${h0}; ${h0}..${dA} docs-only)`],
+      ["docs only, unhyphenated", `(accepted ${h0}; ${h0}..${dA} docs only)`],
+      ["docs_only", `(accepted ${h0}; ${h0}..${dA} docs_only)`],
+      ["a space before the close", `(accepted ${h0}; ${h0}..${dA} docs-only )`],
+      ["a space after the open", `( accepted ${h0}; ${h0}..${dA} docs-only)`],
+    ]) { marked(dA, `run 1 ${text}`); expectFail(`a near-miss marker: ${what}`, "the marker's grammar"); }
+    marked(dA, `run 1 (Accepted ${h0}; ${h0}..${dA} Docs-Only)`); expectFail("a marker in another case", "the marker's grammar");
+    // changelog.d/ is in the set: a range adding a fragment beside docs passes.
+    const hL = g("rev-parse", "--short=8", "HEAD");
+    const dL = step({ "changelog.d/x.md": "fragment\n", "docs/h.md": "h\n" }, "a changelog fragment and docs");
+    marked(dL, marker(hL, dL)); expectPass("a changelog.d/ fragment beside docs under the marker");
     base();
 
     // The build-side refusals, against PRDs committed on top.

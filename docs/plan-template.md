@@ -309,7 +309,10 @@ whole class of defects:
 - **An evidence record is collected only on a tree CI has already accepted.**
   A record pins a head; a fix after the collection moves the head and the rule
   "never cite an older head" re-collects every leg on every host. Order:
-  push → every lane green → collect → commit the record → push. The local
+  push → every lane green → collect → commit the record → push. The one
+  exception is the docs-only form (`tools/evidence/README.md`,
+  "The docs-only form"): a record built at a docs-only commit after the
+  accepted head is pushed with that commit. The local
   cross-target check (`scripts/gate.sh win`) narrows the window but the
   accepted tree is the lanes' verdict, not a local one.
 - **Every background loop a session starts has an end.** A sampler, poller,

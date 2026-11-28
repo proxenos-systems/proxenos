@@ -225,11 +225,13 @@ anywhere in its text and exactly once, the parenthetical
 `(accepted <H>; <H>..<D> docs-only)`: each of `<H>` and `<D>` is 8–40 lowercase
 hex digits, and `<D>` is spelled as the rev is.
 
-Any parenthetical in `ci_run` that opens `(accepted `, closes `docs-only)` and
-holds no parenthesis, in any case, is read as a marker: a second one is
-refused, and so is one off the grammar (a 7-hex H, uppercase hex). Text outside
-that form, such as prose that only says "docs-only", is prose, and a record
-with none takes none of these checks. With a marker, `validate` refuses: two
+Any parenthetical in `ci_run` that holds no parenthesis, opens with the word
+`accepted` and closes with `docs` and `only` (joined by `-`, `_`, whitespace or
+nothing), in any case and with spaces allowed inside either end, is read as a
+marker (`/\(\s*accepted\b[^()]*\bdocs[\s_-]*only\s*\)/gi`): a second one is
+refused, and so is one off the grammar (`(accepted: …`, `docs only`, a 7-hex
+H, uppercase hex). Text outside that form is prose and takes no check, such as
+prose that only says "docs-only". With a marker, `validate` refuses: two
 spellings of `<H>` · a `<D>` that is not the rev · an `<H>` that does not
 resolve to one commit, or is D · an `<H>` that is not an ancestor of D · a
 merge commit in H..D (`git rev-list --merges`; a merge of main brings code) · a
@@ -244,12 +246,15 @@ content of a file in the range.
 
 The form changes only what the record cites, never the gate: D's own CI still
 runs and must be green before any merge, which the merge queue enforces,
-because tests read files under `docs/` (`proxenos-audit`'s tests read
-`docs/architecture/invariants.md` and `docs/versioning.md`), so a docs-only
-commit can change a test's result. Once a merged record uses the form, the
-check is permanent like the format's other keys: removing it would leave that
-record's marker unchecked, and a later record could then claim the form
-falsely.
+because CI reads files under `docs/` (`proxenos-audit`'s tests read
+`docs/architecture/invariants.md` and `docs/versioning.md`, and the
+docs-tracker job lints, cites and validates the tree), so a docs-only commit
+can change CI's result. Once a merged record uses the form, the check is
+permanent like the format's other keys: removing it would leave that record's
+marker unchecked, and a later record could then claim the form falsely. The
+check reads only a record that carries a marker: a record with none is checked
+as before the form existed, and `validate` has never known which head CI
+accepted.
 
 ## The parse defences (do not re-derive them)
 
@@ -332,7 +337,9 @@ inspected is a real edit.
 ## Collecting a new record
 
 Order is the plan template's: push → every lane green → collect → commit →
-push. Then: add the record's `anchor` to the registry; write a stub JSON with
+push. In the docs-only form (above), the record is instead built at the docs
+commit D and pushed with it, its `ci_run` naming H's run with the marker.
+Then: add the record's `anchor` to the registry; write a stub JSON with
 the author-sourced keys; `build --record … --rev <the accepted head> --base
 stub.json [--scrape-splices] > results/M….jsonl`; `verdicts --record …
 --root <the worktree the runs ran in> [--from <worktree>/.claude/runs]`;
