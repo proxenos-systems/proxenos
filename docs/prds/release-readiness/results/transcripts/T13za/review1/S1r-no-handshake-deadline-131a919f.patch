@@ -1,8 +1,8 @@
 diff --git a/crates/proxenos-ipc/src/transport.rs b/crates/proxenos-ipc/src/transport.rs
-index dffdded29..7a2553f80 100644
+index 0896443f8..ad43c479c 100644
 --- a/crates/proxenos-ipc/src/transport.rs
 +++ b/crates/proxenos-ipc/src/transport.rs
-@@ -971,10 +971,9 @@ impl MeshTransport for IrohTransport {
+@@ -972,10 +972,9 @@ impl MeshTransport for IrohTransport {
                                  Early::Handshake => {
                                      #[cfg(test)]
                                      self.handshakes_started.fetch_add(1, Ordering::Relaxed);

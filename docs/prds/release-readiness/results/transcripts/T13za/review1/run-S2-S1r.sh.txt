@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Review-1 proof batch at the merge commit: S2, S1r, then the control (predictions 2 v3, 3 v2).
+# Reword proof batch at 131a919f: S2, S1r, then the control (predictions 4, 5).
 set -u
 cd ~/workspace/proxenos-wt/handshake-deadline
 F=crates/proxenos-ipc/src/transport.rs
-HEAD_SHA=f59471056c5b5bc757b640f369e5b2958ec62572
+HEAD_SHA=131a919f33ce485b23c6dff18e7fcf0a6b02a002
 FILTER='test(=transport::tests::a_handshake_that_never_completes_frees_its_slot_by_the_deadline)'
-[ "$(git rev-parse HEAD)" = "$HEAD_SHA" ] || { echo "STOP: HEAD is not the merge commit"; exit 3; }
+[ "$(git rev-parse HEAD)" = "$HEAD_SHA" ] || { echo "STOP: HEAD is not 131a919f"; exit 3; }
 [ -z "$(git status --porcelain)" ] || { echo "STOP: tree not clean"; exit 3; }
 clean_sha=$(shasum -a 256 $F | cut -d' ' -f1); echo "unspliced $F $clean_sha"
 
@@ -27,8 +27,8 @@ splice() {  # id patch expected_sha256
   echo "restored clean after $id"
 }
 
-splice S2 S2-forwarder-passes-nothing-3d0b383f.patch 3c366a3a0290d0f7822a8b0f1d886fd676b6a67bd73646360ebb312ccc8a0c6f
-splice S1r S1r-no-handshake-deadline.patch 618b20825da034083b8f5e43752c24ad4fbc774bc168fc0bc5527c3aa8978adb
+splice S2 S2-forwarder-passes-nothing-131a919f.patch cc56c3c09e1b7dc64debdc9edf5f64fb4b7014c1c06e92c92b75f2101af5a925
+splice S1r S1r-no-handshake-deadline-131a919f.patch c38845fab60a8eceadeb7eb1092cb78208d2e73b7483177d24b55316cb216b40
 echo "=== control"
 panoptest run discriminate-package --root "$PWD" --param package=proxenos-ipc --param features=mesh --param filter="$FILTER"; echo "control exit $?"
 echo "final porcelain: [$(git status --porcelain)] head $(git rev-parse HEAD)"

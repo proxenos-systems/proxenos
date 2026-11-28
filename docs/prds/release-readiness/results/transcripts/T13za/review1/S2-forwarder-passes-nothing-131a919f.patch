@@ -1,8 +1,8 @@
 diff --git a/crates/proxenos-ipc/src/transport.rs b/crates/proxenos-ipc/src/transport.rs
-index dffdded29..7f05dcd72 100644
+index 0896443f8..a11aa9175 100644
 --- a/crates/proxenos-ipc/src/transport.rs
 +++ b/crates/proxenos-ipc/src/transport.rs
-@@ -2050,7 +2050,7 @@ mod tests {
+@@ -2051,7 +2051,7 @@ mod tests {
              rig.spawn(async move {
                  let mut buf = vec![0u8; 65_535];
                  let (n, _) = forwarder.recv_from(&mut buf).await.unwrap();

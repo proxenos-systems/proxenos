@@ -1,101 +1,59 @@
-2026-11-28 00:55:31 CST
-unspliced crates/proxenos-ipc/src/transport.rs 7e678471b589418324221d7816970d8b6c6126f951e103322a89a7b76839f70d
-spliced S2 crates/proxenos-ipc/src/transport.rs 3c366a3a0290d0f7822a8b0f1d886fd676b6a67bd73646360ebb312ccc8a0c6f
+2026-11-28 10:25:21 CST
+unspliced crates/proxenos-ipc/src/transport.rs 0553ddcca5c6287c0d0c4e2d0bd02f0441e4f7d71b949d7457d8530384fae2a5
+spliced S2 crates/proxenos-ipc/src/transport.rs cc56c3c09e1b7dc64debdc9edf5f64fb4b7014c1c06e92c92b75f2101af5a925
 porcelain:  M crates/proxenos-ipc/src/transport.rs 
 === S2 compile check
-    Checking tokio v1.53.3
-    Checking tracing-core v0.1.36
-    Checking rustls v0.23.46
-    Checking lazy_static v1.5.0
-   Compiling proxenos-proto v0.31.0 (<worktree>/crates/proxenos-proto)
-    Checking tempfile v3.27.0
-    Checking sharded-slab v0.1.7
-    Checking tracing v0.1.44
-    Checking tracing-log v0.2.0
-    Checking noq-udp v1.5.0
-    Checking iroh-metrics v1.0.2
-    Checking iroh-base v1.5.0
-    Checking hickory-proto v0.26.1
-    Checking proxenos-mesh-cert v0.31.0 (<worktree>/crates/proxenos-mesh-cert)
-    Checking tracing-subscriber v0.3.23
-    Checking rustls-platform-verifier v0.7.0
-    Checking noq-proto v1.5.0
-    Checking tokio-util v0.7.18
-    Checking tokio-rustls v0.26.4
-    Checking tower v0.5.3
-    Checking backon v1.6.0
-    Checking acto v0.8.2
-    Checking tower-http v0.6.11
-    Checking swarm-discovery v0.6.3
-    Checking h2 v0.4.19
-    Checking n0-future v0.3.2
-    Checking tokio-stream v0.1.18
-    Checking tokio-websockets v0.13.3
-    Checking n0-watcher v1.0.0
-    Checking netwatch v0.20.2
-    Checking noq v1.5.0
-    Checking hyper v1.10.1
-    Checking hyper-util v0.1.20
-    Checking hyper-rustls v0.27.9
-    Checking igd-next v0.18.0
-    Checking reqwest v0.13.4
-    Checking portmapper v0.20.2
-    Checking n0-dns-resolver v0.1.0
-    Checking iroh-dns v1.5.0
-    Checking iroh-relay v1.5.0
-    Checking iroh v1.5.0
-    Checking iroh-mdns-address-lookup v0.4.0
     Checking proxenos-ipc v0.31.0 (<worktree>/crates/proxenos-ipc)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 7.95s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.36s
 === S2
-suite discriminate-package: MET (strong evidence, 4.2s, tool exit 100)
+suite discriminate-package: MET (strong evidence, 4.4s, tool exit 100)
 tests: 1 run, 0 passed, 1 failed, 0 skipped
-run 20261128-065540Z-78610-000000
-full output: .panoptest/runs/20261128-065540Z-78610-000000/
+run 20261128-162525Z-52933-000000
+full output: .panoptest/runs/20261128-162525Z-52933-000000/
 S2 exit 0
 restored clean after S2
-spliced S1r crates/proxenos-ipc/src/transport.rs 618b20825da034083b8f5e43752c24ad4fbc774bc168fc0bc5527c3aa8978adb
+spliced S1r crates/proxenos-ipc/src/transport.rs c38845fab60a8eceadeb7eb1092cb78208d2e73b7483177d24b55316cb216b40
 porcelain:  M crates/proxenos-ipc/src/transport.rs 
 === S1r compile check
     Checking proxenos-ipc v0.31.0 (<worktree>/crates/proxenos-ipc)
 warning: method `handshake_deadline` is never used
-   --> crates/proxenos-ipc/src/transport.rs:671:8
+   --> crates/proxenos-ipc/src/transport.rs:672:8
     |
-580 | impl IrohTransport {
+581 | impl IrohTransport {
     | ------------------ method in this implementation
 ...
-671 |     fn handshake_deadline(&self) -> Duration {
+672 |     fn handshake_deadline(&self) -> Duration {
     |        ^^^^^^^^^^^^^^^^^^
     |
     = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
 
 warning: `proxenos-ipc` (lib) generated 1 warning
 warning: method `handshake_deadline` is never used
-   --> crates/proxenos-ipc/src/transport.rs:666:8
+   --> crates/proxenos-ipc/src/transport.rs:667:8
     |
-580 | impl IrohTransport {
+581 | impl IrohTransport {
     | ------------------ method in this implementation
 ...
-666 |     fn handshake_deadline(&self) -> Duration {
+667 |     fn handshake_deadline(&self) -> Duration {
     |        ^^^^^^^^^^^^^^^^^^
     |
     = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
 
 warning: `proxenos-ipc` (lib test) generated 1 warning
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.82s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.87s
 === S1r
-suite discriminate-package: MET (strong evidence, 13.4s, tool exit 100)
+suite discriminate-package: MET (strong evidence, 13.6s, tool exit 100)
 tests: 1 run, 0 passed, 1 failed, 0 skipped
-run 20261128-065545Z-78787-000000
-full output: .panoptest/runs/20261128-065545Z-78787-000000/
+run 20261128-162531Z-53076-000000
+full output: .panoptest/runs/20261128-162531Z-53076-000000/
 S1r exit 0
 restored clean after S1r
 === control
-suite discriminate-package: VIOLATED (strong evidence, 3.9s, tool exit 0)
+suite discriminate-package: VIOLATED (strong evidence, 4.1s, tool exit 0)
 tests: 1 run, 1 passed, 0 failed, 0 skipped
-run 20261128-065558Z-79015-000000
-full output: .panoptest/runs/20261128-065558Z-79015-000000/
+run 20261128-162544Z-53274-000000
+full output: .panoptest/runs/20261128-162544Z-53274-000000/
 control exit 2
-final porcelain: [] head f59471056c5b5bc757b640f369e5b2958ec62572
-lock exit=0
-2026-11-28 00:56:02 CST
+final porcelain: [] head 131a919f33ce485b23c6dff18e7fcf0a6b02a002
+batch exit=0
+2026-11-28 10:25:49 CST
