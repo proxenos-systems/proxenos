@@ -5970,12 +5970,13 @@ main b557b947, with main ea028ff8 merged at f5947105. Every leg ran on mac-dev (
 arm64; panoptest 0.6.0-dev) under the mac-dev lock, on a clean tree dirty only by the splice: S1
 and its control at e79c4000, and S2, S1r and their control at f5947105; the predictions, the
 patches and the batch logs are in `results/transcripts/T13za/` (the second batch in `review1/`).
-The commits after e79c4000 up to this record's rev change docs, except three: bf1a799c, which
+The commits after e79c4000 up to this record's rev change docs, except four: bf1a799c, which
 adds the compile-time check beside four more dial bounds in proxenos-mesh, a sentence to the
 pin's doc, and an end to its forwarder's read loop at the first receive error; 3d0b383f, which
 adds two test-only counts to the transport and the pin's asserts on them, and removes the rebind
-test's deadline assertion that could not fail; and f5947105, the merge of main ea028ff8 (#885),
-which leaves `crates/proxenos-ipc/src/transport.rs` unchanged.)*
+test's deadline assertion that could not fail; f5947105, the merge of main ea028ff8 (#885),
+which leaves `crates/proxenos-ipc/src/transport.rs` unchanged; and the commit that follows
+194eb3e2, which rewords one comment in the pin's test and changes no statement.)*
 
 - **owed/release-readiness/t13/108 — An inbound mesh handshake has a deadline**
   - **What shipped** (e79c4000): `IrohTransport::accept` wraps each inbound handshake it drives

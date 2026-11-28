@@ -2086,8 +2086,9 @@ mod tests {
             .expect("accept returns the honest connection")
             .unwrap();
         assert_eq!(accepted.unwrap(), id_b);
-        // The guard lets a handshake past the slot count start only after one
-        // ended, so these two show every slot was held when the honest dial came.
+        // More handshakes started than there are slots, and the deadline ended
+        // at least one of them before the honest connection was accepted. These
+        // do not show the table was full at any one moment.
         assert!(
             started > MAX_INFLIGHT_HANDSHAKES,
             "every slot was taken before the honest handshake started: {started} started"
