@@ -1,14 +1,14 @@
 {
   "suite": "discriminate-package",
   "polarity": "discriminate",
-  "head": "0191b79474251565171a399edb2c6feb4d629ce3",
+  "head": "33cf64d7a80e3733731d57eeb0e6f52bcedc17e1",
   "rows": [
     {
       "label": "control-ipc-quiet",
       "kind": "control",
-      "run_id": "20261118-023501Z-60265-000000",
+      "run_id": "20261127-233203Z-35483-000000",
       "verdict": "violated",
-      "head": "0191b79474251565171a399edb2c6feb4d629ce3",
+      "head": "33cf64d7a80e3733731d57eeb0e6f52bcedc17e1",
       "test": "test(=transport::tests::a_closed_connection_frees_its_share) | test(=transport::tests::the_server_dropping_a_connection_frees_its_share)",
       "counts": {
         "run": 2,
@@ -20,9 +20,9 @@
     {
       "label": "S4-quiet",
       "kind": "splice",
-      "run_id": "20261118-023503Z-60501-000000",
+      "run_id": "20261127-233206Z-35871-000000",
       "verdict": "met",
-      "head": "0191b79474251565171a399edb2c6feb4d629ce3",
+      "head": "33cf64d7a80e3733731d57eeb0e6f52bcedc17e1",
       "test": "test(=transport::tests::a_closed_connection_frees_its_share)",
       "counts": {
         "run": 1,
@@ -34,15 +34,15 @@
       ],
       "splice": "S4",
       "patch": "S4.patch",
-      "spliced_sha256": "2046eee927d3b599125a639546fb1e0756590dda57e15841cdef48ffc37067a7",
-      "first_issue": "crates/proxenos-ipc/src/transport.rs:2127"
+      "spliced_sha256": "513fa109807d4e9a689112f40f58d2e3c01d201084e4bcc2b9aa9134160300bd",
+      "first_issue": "crates/proxenos-ipc/src/transport.rs:2267"
     },
     {
       "label": "S4b-quiet",
       "kind": "splice",
-      "run_id": "20261118-023511Z-60940-000000",
+      "run_id": "20261127-233214Z-37783-000000",
       "verdict": "met",
-      "head": "0191b79474251565171a399edb2c6feb4d629ce3",
+      "head": "33cf64d7a80e3733731d57eeb0e6f52bcedc17e1",
       "test": "test(=transport::tests::the_server_dropping_a_connection_frees_its_share)",
       "counts": {
         "run": 1,
@@ -54,15 +54,15 @@
       ],
       "splice": "S4b",
       "patch": "S4b.patch",
-      "spliced_sha256": "363c8d1772fd1e5315118cb16845135389c68f59bed48b4506c8ab772aba15ac",
-      "first_issue": "crates/proxenos-ipc/src/transport.rs:2127"
+      "spliced_sha256": "0b24110e7e03dbb809226653bd0e592cf0e1d0cb06f8ffcbfb72555b72ceff50",
+      "first_issue": "crates/proxenos-ipc/src/transport.rs:2267"
     },
     {
       "label": "control-agora-quiet",
       "kind": "control",
-      "run_id": "20261118-023520Z-61293-000000",
+      "run_id": "20261127-233439Z-64775-000000",
       "verdict": "violated",
-      "head": "0191b79474251565171a399edb2c6feb4d629ce3",
+      "head": "33cf64d7a80e3733731d57eeb0e6f52bcedc17e1",
       "test": "test(=door::the_answer_deadline_frees_a_permit_whose_client_never_reads) | test(=door::the_bound_and_the_deadline_are_released_on_every_exit_path)",
       "counts": {
         "run": 2,
@@ -74,9 +74,9 @@
     {
       "label": "S15-quiet",
       "kind": "splice",
-      "run_id": "20261118-023527Z-61830-000000",
+      "run_id": "20261127-233447Z-65125-000000",
       "verdict": "met",
-      "head": "0191b79474251565171a399edb2c6feb4d629ce3",
+      "head": "33cf64d7a80e3733731d57eeb0e6f52bcedc17e1",
       "test": "test(=door::the_answer_deadline_frees_a_permit_whose_client_never_reads)",
       "counts": {
         "run": 1,
@@ -88,15 +88,15 @@
       ],
       "splice": "S15",
       "patch": "S15.patch",
-      "spliced_sha256": "53a7f472956b5478c378c02614d0d0746131078029dd2e8b3672d56d358bf166",
-      "first_issue": "crates/proxenos-agora/tests/coord/door.rs:1248"
+      "spliced_sha256": "279bc51253a514e65b294de869b7cee9b92c0a1fdce51a2874edfeb938228857",
+      "first_issue": "crates/proxenos-agora/tests/coord/door.rs:1253"
     },
     {
       "label": "V10b-quiet",
       "kind": "splice",
-      "run_id": "20261118-023541Z-62585-000000",
+      "run_id": "20261127-233502Z-65557-000000",
       "verdict": "met",
-      "head": "0191b79474251565171a399edb2c6feb4d629ce3",
+      "head": "33cf64d7a80e3733731d57eeb0e6f52bcedc17e1",
       "test": "test(=door::the_bound_and_the_deadline_are_released_on_every_exit_path)",
       "counts": {
         "run": 1,
@@ -108,8 +108,8 @@
       ],
       "splice": "V10b",
       "patch": "V10b.patch",
-      "spliced_sha256": "b71b1010c1c28197494b4803fc6d4f1bcebbba1242295288cdbdf8290ce8d458",
-      "first_issue": "crates/proxenos-agora/tests/coord/door.rs:815"
+      "spliced_sha256": "5c0e776e70acbee64db48b48f5de8e326f52488d12eb71921aad5720efca8ead",
+      "first_issue": "crates/proxenos-agora/tests/coord/door.rs:811"
     }
   ]
 }

@@ -1,11 +1,11 @@
-prediction file quiet: sha256 ac9b1bc815c4166c246edc76714e27f50117087ff1164591fec63cc958dcbdb7
-table sha256 3cba9706ef4600de1830544f3439fe6a2ef2b3752f3da9a66c4ac593e4b67a1d; polarity discriminate; suite discriminate-package; head 0191b79474251565171a399edb2c6feb4d629ce3 (from --head)
-OK   row 1 control-ipc-quiet 20261118-023501Z-60265-000000 violated
-OK   row 2 S4-quiet 20261118-023503Z-60501-000000 met
-OK   row 3 S4b-quiet 20261118-023511Z-60940-000000 met
-OK   row 4 control-agora-quiet 20261118-023520Z-61293-000000 violated
-OK   row 5 S15-quiet 20261118-023527Z-61830-000000 met
-OK   row 6 V10b-quiet 20261118-023541Z-62585-000000 met
+prediction file quiet: sha256 73db26c96cadc98929b7e64cfa4ff2c4a2f9e013fd86b76b762582c9c5f15a9a
+table sha256 8c1fb6d3962c64cf073da8fa30da8cb0f19a5f6c84f667f2cfbb32ff6dc44b72; polarity discriminate; suite discriminate-package; head 33cf64d7a80e3733731d57eeb0e6f52bcedc17e1 (from --head)
+OK   row 1 control-ipc-quiet 20261127-233203Z-35483-000000 violated
+OK   row 2 S4-quiet 20261127-233206Z-35871-000000 met
+OK   row 3 S4b-quiet 20261127-233214Z-37783-000000 met
+OK   row 4 control-agora-quiet 20261127-233439Z-64775-000000 violated
+OK   row 5 S15-quiet 20261127-233447Z-65125-000000 met
+OK   row 6 V10b-quiet 20261127-233502Z-65557-000000 met
 run ids unique: 6 of 6
 SKIPPED --applied-dir: applied patches were NOT compared with the frozen patches
 SKIPPED --base-file/--target-path: spliced-file hashes were NOT recomputed

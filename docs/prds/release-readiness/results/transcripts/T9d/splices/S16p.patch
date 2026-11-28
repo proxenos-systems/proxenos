@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-agora/src/slots.rs b/crates/proxenos-agora/src/slots.rs
+--- a/crates/proxenos-agora/src/slots.rs
++++ b/crates/proxenos-agora/src/slots.rs
+@@ -362,7 +362,7 @@ impl MeshSlot {
+         // This check is early and cheap; the exact one is the gate's, under
+         // the decision lock prune also takes (the fence), which also reads
+         // and advances the floor.
+-        if self.detached() || self.reclaim_pending(now) {
++        if self.detached() {
+             return InstallOutcome::Invalid {
+                 reason: SLOT_DETACHED_REASON.to_string(),
+             };

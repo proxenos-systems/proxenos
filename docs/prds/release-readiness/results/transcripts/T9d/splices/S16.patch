@@ -1,11 +1,11 @@
 diff --git a/crates/proxenos-agora/src/slots.rs b/crates/proxenos-agora/src/slots.rs
 --- a/crates/proxenos-agora/src/slots.rs
 +++ b/crates/proxenos-agora/src/slots.rs
-@@ -374,7 +374,7 @@
-     /// follow.
+@@ -400,7 +400,7 @@ impl MeshSlot {
      pub(crate) fn door_offer(&self, bytes: &[u8], submitter: [u8; 32], now: u64) -> DoorDecision {
-         // A slot marked for reclaim takes no new decision (owed t9/47).
--        if self.prune_pending.load(Ordering::Acquire) {
+         // A slot marked for reclaim, and still due, takes no new decision
+         // (owed t9/47).
+-        if self.reclaim_pending(now) {
 +        if false {
              return DoorDecision::Refused(crate::door::DoorRefusal::SlotDetached);
          }

@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-agora/src/store.rs b/crates/proxenos-agora/src/store.rs
+--- a/crates/proxenos-agora/src/store.rs
++++ b/crates/proxenos-agora/src/store.rs
+@@ -841,7 +841,7 @@ impl AgoraState {
+         ) {
+             Ok(payload) => payload,
+             Err(proxenos_mesh_cert::CertError::BadPayload) => {
+-                return DoorDecision::Refused(R::Decode);
++                return DoorDecision::Refused(R::Signature);
+             }
+             Err(_) => return DoorDecision::Refused(R::Signature),
+         };
