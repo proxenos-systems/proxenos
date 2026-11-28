@@ -473,8 +473,8 @@ impl EndpointHooks for AdmissionHook {
 /// many addresses still defeats it.
 ///
 /// Counts live connections only: a source's count falls when its handshake
-/// fails or its connection closes, and an address with no live connection
-/// is forgotten. A share of 0 is off: the accept path is then exactly the
+/// fails, its deadline ends it, or its connection closes, and an address
+/// with no live connection is forgotten. A share of 0 is off: the accept path is then exactly the
 /// uncapped one, and nothing is counted. The share is changed live through
 /// any clone ([`set_share`](Self::set_share)); it applies to the next
 /// connection, so a cap turned on counts only the connections accepted
@@ -2676,6 +2676,119 @@ mod tests {
         rig.until_held(1).await;
         assert_eq!(rig.asked(), 2, "both attempts reached the hook");
         assert_eq!(cap.refused(), 0);
+    }
+
+    /// The handshake deadline frees the share of the source whose handshake
+    /// it ends. One dialer from 127.0.0.1 proves its address: its forwarder
+    /// relays every datagram the dialer sends and only the server's first
+    /// (the cap's Retry), so the server takes the source's one share and its
+    /// handshake reply never reaches the dialer. Only the deadline ends that
+    /// handshake. The share is then free well under the QUIC idle timeout,
+    /// and a fresh dial from the same address is admitted. The test-only
+    /// counters show exactly one handshake started and exactly one ended by
+    /// the deadline, so the test cannot pass with no share taken (the Retry
+    /// not relayed) or with the handshake ending by a failure. It reads no
+    /// count while the stalled handshake is live: that read would race the
+    /// deadline.
+    #[tokio::test]
+    async fn a_handshake_the_deadline_ends_frees_its_share() {
+        let cap = SourceCap::new(1);
+        let view = Arc::new(CountingView::default());
+        let mut server = IrohTransport::bind_at(
+            random_secret(),
+            vec![ALPN.to_vec()],
+            RelayMode::Disabled,
+            AdmissionHook::with_view(view.clone()),
+            BindAddr::Exactly(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))),
+            None,
+            cap.clone(),
+        )
+        .await
+        .unwrap();
+        server.handshake_deadline = Duration::from_millis(500);
+        let server = Arc::new(server);
+        let server_addr = server.bound_sockets()[0];
+        let server_key = iroh::PublicKey::from_bytes(&server.local_id()).unwrap();
+        let held = Arc::new(tokio::sync::Mutex::new(Vec::new()));
+        let accept_loop = {
+            let (s, h) = (server.clone(), held.clone());
+            tokio::spawn(async move {
+                while let Ok(conn) = s.accept().await {
+                    h.lock().await.push(conn);
+                }
+            })
+        };
+
+        let forwarder = tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let forwarder_addr = forwarder.local_addr().unwrap();
+        let relay = tokio::spawn(async move {
+            let mut buf = vec![0u8; 65_535];
+            let mut dialer = None;
+            let mut server_sent = 0usize;
+            while let Ok((n, from)) = forwarder.recv_from(&mut buf).await {
+                if from == server_addr {
+                    server_sent += 1;
+                    if server_sent == 1
+                        && let Some(dialer) = dialer
+                    {
+                        let _ = forwarder.send_to(&buf[..n], dialer).await;
+                    }
+                } else {
+                    dialer = Some(from);
+                    let _ = forwarder.send_to(&buf[..n], server_addr).await;
+                }
+            }
+        });
+        let stalled = raw_stranger_endpoint(random_secret()).await;
+        let target = EndpointAddr::new(server_key).with_ip_addr(forwarder_addr);
+        let stalled_dial = tokio::spawn(async move {
+            let _ = stalled.connect(target, ALPN).await;
+            std::future::pending::<()>().await;
+        });
+
+        until("the stalled handshake ended by the deadline", || {
+            server.handshakes_expired.load(Ordering::Relaxed) == 1
+        })
+        .await;
+        assert_eq!(
+            server.handshakes_started.load(Ordering::Relaxed),
+            1,
+            "exactly one handshake started: the stalled dialer's, after its Retry"
+        );
+        assert!(cap.retried() >= 1, "the stalled dialer was asked to retry");
+        // The dialer keeps re-sending after its handshake has ended, and a
+        // re-sent Initial with its proved token could open a second one:
+        // stop the stalled side before the share is read.
+        stalled_dial.abort();
+        relay.abort();
+        let _ = stalled_dial.await;
+        let _ = relay.await;
+        until("the expired handshake's share released", || {
+            cap.live_sources() == 0
+        })
+        .await;
+        assert_eq!(
+            held.lock().await.len(),
+            0,
+            "the stalled handshake was accepted"
+        );
+
+        let client = raw_stranger_endpoint(random_secret()).await;
+        let addr = EndpointAddr::new(server_key).with_ip_addr(server_addr);
+        let _conn = tokio::time::timeout(Duration::from_secs(10), client.connect(addr, ALPN))
+            .await
+            .expect("the fresh dial timed out")
+            .expect("the address may connect again after the deadline freed its share");
+        until("the fresh connection accepted", || {
+            held.try_lock().is_ok_and(|h| h.len() == 1)
+        })
+        .await;
+        assert_eq!(cap.refused(), 0);
+        assert_eq!(server.handshakes_expired.load(Ordering::Relaxed), 1);
+
+        accept_loop.abort();
     }
 
     /// A rebind closes the old endpoint's live connections, and their
