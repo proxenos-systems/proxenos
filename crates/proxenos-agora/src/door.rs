@@ -449,15 +449,20 @@ impl SnapshotDoor {
             Ok(answer) => answer,
             Err(step) => return self.refuse(&*conn, slot, step),
         };
-        // The write and the shutdown under one deadline: past it, the
-        // connection is closed and the permit released (the answer was
-        // decided and counted; a submitter that never read it lost nothing
-        // it lacked).
-        let _ = tokio::time::timeout(self.bounds.answer_deadline, async {
+        // The write and the shutdown under one deadline. An answer not
+        // delivered within it (a submitter that gives no credit, or never
+        // reads) closes with the refusal code, so a peer sees one of two
+        // outcomes: an answer, or the refusal. The decision stays counted; a
+        // submitter that never read it lost nothing it lacked.
+        let delivered = tokio::time::timeout(self.bounds.answer_deadline, async {
             stream.write_all(&[answer]).await?;
             stream.shutdown().await
         })
         .await;
+        if !matches!(delivered, Ok(Ok(()))) {
+            conn.close(REFUSAL_CODE, b"");
+            return;
+        }
         let _ = tokio::time::timeout(ANSWER_LINGER, conn.closed()).await;
         conn.close(0, b"");
     }

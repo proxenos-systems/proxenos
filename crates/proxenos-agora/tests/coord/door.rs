@@ -1254,6 +1254,18 @@ async fn the_answer_deadline_frees_a_permit_whose_client_never_reads() {
         freed.is_ok(),
         "a submitter that never reads still holds the door's permit"
     );
+    // What the submitter sees: the refusal, not a close with no answer.
+    let closed = tokio::time::timeout(PATIENCE, conn.closed())
+        .await
+        .expect("the door closed the connection");
+    match closed {
+        iroh::endpoint::ConnectionError::ApplicationClosed(close) => assert_eq!(
+            close.error_code.into_inner(),
+            u64::from(REFUSAL_CODE),
+            "an undelivered answer closes with the refusal code"
+        ),
+        other => panic!("the door's close was not an application close: {other:?}"),
+    }
     drop(conn);
     client.close().await;
     rig.stop().await;
