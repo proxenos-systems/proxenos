@@ -77,6 +77,7 @@ This item stays Owed: its production part closes at the `future/0325` redeploy
   seat-config template: its managed suffix is
   `relay.beta.proxenos.systems` (`docs/beta/seat-config.toml:17`) and its
   coordinator's relay is `https://usw1-1.relay.beta.proxenos.systems` (`:24`).
+  Both steps not shown are `owed/release-readiness/t13/107`.
 - **Issuer-key custody ("Open for the operator"): answered for the beta.**
   `future/0325`, filed on the operator's ruling of 2026-11-04, requires of each
   ring's new entitlementd its own `keygen`, an old issuer key file that was

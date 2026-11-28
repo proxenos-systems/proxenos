@@ -1753,7 +1753,8 @@ with a per-item line here: what shipped, the deviation, and the pinning test
   run in a US region (rr-dist2-us-hosts-1). Deviation: two of
   `owed/release-readiness/t13/64`'s beta bullets, the relays' voucher-issuer
   pin and the app's default managed-relay set, are not shown (its 2026-11-27
-  note); that item stays Owed. No pin: a fact about hosts.
+  note; `owed/release-readiness/t13/107`); that item stays Owed. No pin: a
+  fact about hosts.
 
 - **DIST-7 (docs-lane-j, 2026-11-27):** `owed/release-readiness/t13/70` is
   Fixed (its header holds the close text and the sweep). No pin: text only.
