@@ -7,6 +7,7 @@
 | rr-k2-recheck-fail-closed-1 | 2026-11-29 | Operator: a live host ssh relay whose re-check fails for any reason other than revocation or expiry, a failed audit append included, closes with `error`, fail-closed, as the egress tunnels do. [§](#rr-k2-recheck-fail-closed-1--any-other-re-check-failure-cuts-the-relay) |
 | rr-k2-review1-picks-1 | 2026-11-29 | Operator: from the host ssh relay fix's first review, the changelog entry moves to Security with an approved body; the copied expiry wait is filed as owed t13/115, fixed with t13/113; the mesh rules headline and future/0111's header are corrected in approved wording; the expiry pin's 6 s wait stays. [§](#rr-k2-review1-picks-1--the-other-picks-from-the-first-review) |
 | rr-k2-delta1-picks-1 | 2026-11-29 | Operator: from the host ssh relay fix's first delta review, the gap that `attenuate` bounds only the grant, not a child's expiry or binding, is filed as owed t13/117, which blocks the release; t13/14's close says the expiry that ends a relay is the dialed capability's own; the changelog names the start of the stderr line. [§](#rr-k2-delta1-picks-1--attenuates-unbounded-expiry-and-binding-and-the-stderr-line) |
+| rr-k2-delta2-picks-1 | 2026-11-29 | Operator: owed t13/117 is not blocking, as future/0175 is, because attenuating adds no authority while `CapabilityIssue` is unbounded in v1; it keeps the expiry axis and cites 0175 for the binding axis. Supersedes rr-k2-delta1-picks-1 in part. [§](#rr-k2-delta2-picks-1--owed-t13117-is-not-blocking-as-future0175) |
 
 ### rr-k2-close-reasons-1 — how a host ssh session ended by its dial capability closes
 
@@ -72,8 +73,18 @@
 
 - **Date:** 2026-11-29
 - **Decided by:** operator, choosing the options recommended to them, and approving the new item's `Blocking:` wording by name
-- **Status:** in force
+- **Status:** partly superseded by rr-k2-delta2-picks-1
 - **Question:** The first delta review of the host ssh relay fix (owed/release-readiness/t13/14) found that a child capability made by `attenuate` is not bounded by its parent's expiry, that neither live door reads an ancestor's expiry, that a child's binding may differ from its parent's, and that the changelog's stderr line is only the start of the line the client prints. What does the change do with each?
 - **Decision:** The expiry and binding findings are filed together as owed release-readiness/t13/117, Gate RELEASE, Severity low, with its `Blocking:` line in wording the operator approved by name; nothing in the engine changes in this PR. t13/14's close gains one clause: the expiry that ends a relay is the dialed capability's own, and an ancestor's is t13/117's. The changelog says the client prints a line starting `proxenos-ssh: relay closed: capability_revoked`, in wording the operator approved by name. The review's other findings are answered without a change.
 - **Why:** The operator picked the recommended options and gave no reason of their own. The reasons shown with them: both gaps are older than this change and reach every capability door, so a fix is an engine decision of its own, with one open decision per axis; the relay's own expiry arm is correct as written; the client's real line carries the byte counts after the reason.
 - **Supersedes:** none
+
+### rr-k2-delta2-picks-1 — owed t13/117 is not blocking, as future/0175
+
+- **Date:** 2026-11-29
+- **Decided by:** operator, choosing the option recommended to them, and approving the new `Blocking:` wording by name
+- **Status:** in force
+- **Question:** The second delta review of the host ssh relay fix found that future/0175 already tracks the binding half of owed t13/117 as not blocking, because attenuating needs the owner's `CapabilityIssue`, which is unbounded in v1 (ADR 0007 D2) and can mint the same child directly; the same holds for the expiry half. Does t13/117 still gate the release?
+- **Decision:** No; this supersedes rr-k2-delta1-picks-1's Gate RELEASE line for t13/117. t13/117's `Blocking:` line is "Not blocking; no gain in v1." with that reason and the trigger of a bounded `CapabilityIssue`, in wording the operator approved by name. The item keeps the expiry axis; its binding half is one sentence that cites future/0175. Its bounds gain the no-new-authority sentence and say a session close reaches the children only when it runs (a crash leaves it unrevoked, future/0175), and it lists foundation/phase-2's non-goal as related. t13/14's clause stays. The review's two other findings are answered without a change, and there is no third delta.
+- **Why:** The operator picked the recommended option and gave no reason of their own. The reasons shown with it: the earlier pick was made without future/0175 in view; no one but the owner can attenuate in v1, and the owner can already issue the same capability directly.
+- **Supersedes:** rr-k2-delta1-picks-1 (in part: t13/117's Gate RELEASE line and its binding text)
