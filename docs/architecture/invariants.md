@@ -5089,7 +5089,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   `a_live_ssh_relay_is_cut_when_its_dial_capability_is_revoked_from_another_session`,
   `a_revoke_during_the_dial_refuses_before_the_switch`,
   `a_revoke_elsewhere_leaves_a_live_ssh_relay_up`,
-  `a_live_ssh_relay_is_cut_when_its_dial_capability_expires`, the pin-semantics wire test,
+  `a_live_ssh_relay_is_cut_when_its_dial_capability_expires`,
+  `revoking_the_parent_of_the_dial_capability_cuts_a_live_ssh_relay`,
+  `closing_the_session_that_holds_the_parent_cuts_a_live_ssh_relay`, the pin-semantics wire test,
   `ssh_dial_error_wire_codes_are_the_pinned_table`,
   `refused_reason_relay_is_registry_gated`, and the mesh-less daemon e2e
   (tag 103 answers EMPTY, tag 102 answers `unavailable`).
