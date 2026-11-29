@@ -1092,6 +1092,43 @@ async fn denied_reasons(rig: &Rig, cap: &str) -> Vec<String> {
         .collect()
 }
 
+/// The `operation_summary` of every `capability.checked` row for `cap`, in
+/// chain order, once there are at least `n` (the relay writes its re-check's
+/// row on its own task).
+async fn await_checked_summaries(rig: &Rig, cap: &str, n: usize) -> Vec<String> {
+    use prost::Message as _;
+    tokio::time::timeout(PATIENCE, async {
+        loop {
+            let mut rows = rig
+                .h
+                .kernel
+                .audit
+                .query(proxenos_audit::AuditQuery {
+                    event_kind: Some("capability.checked".into()),
+                    ..Default::default()
+                })
+                .await
+                .unwrap();
+            rows.sort_by_key(|e| e.sequence);
+            let summaries: Vec<String> = rows
+                .iter()
+                .map(|e| {
+                    proxenos_proto::audit::CapabilityCheckedPayload::decode(e.payload.as_slice())
+                        .unwrap()
+                })
+                .filter(|p| p.capability_id == cap)
+                .map(|p| p.operation_summary)
+                .collect();
+            if summaries.len() >= n {
+                return summaries;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the capability.checked rows did not land within 5s")
+}
+
 /// Bytes both ways over a live relay: proves it is still up.
 async fn relay_round_trip(conn: &mut Connection, far: &mut DuplexStream, up: &[u8], down: &[u8]) {
     conn.send(&stdin_frame(up)).await.unwrap();
@@ -1177,7 +1214,9 @@ async fn a_revoke_during_the_dial_refuses_before_the_switch() {
 
 /// The control: a revocation ELSEWHERE moves the generation, the relay
 /// re-checks, passes, and keeps carrying bytes both ways; a later target EOF
-/// still closes `eof`.
+/// still closes `eof`. The re-check's own `capability.checked` row is awaited
+/// before the round trip, so a relay that never re-checks fails here, and one
+/// that cuts on a passing re-check has cut before the bytes move.
 #[tokio::test]
 async fn a_revoke_elsewhere_leaves_a_live_ssh_relay_up() {
     let rig = start_rig(true, true).await;
@@ -1191,6 +1230,11 @@ async fn a_revoke_elsewhere_leaves_a_live_ssh_relay_up() {
     let mut owner = rig.h.connect().await;
     open_session(&mut owner).await;
     revoke(&mut owner, 2, &other).await;
+    assert_eq!(
+        await_checked_summaries(&rig, &cap, 2).await,
+        vec!["ssh_dial".to_owned(), "ssh_dial re-check".to_owned()],
+        "the dial's check, then the relay's passing re-check"
+    );
 
     relay_round_trip(&mut relay, &mut far, b"after", b"revoke").await;
     drop(far);
