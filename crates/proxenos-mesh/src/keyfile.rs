@@ -11,7 +11,10 @@
 //!   chmod-after-write; Windows: `proxenos_ipc::create_owner_only_file` — a
 //!   share-nothing handle whose protected owner-only DACL is set while nobody
 //!   else can open the file at all);
-//! - startup HARD-REFUSES a key file readable beyond its owner;
+//! - startup HARD-REFUSES a key file readable beyond its owner, and on unix
+//!   one owned by any user but the process's effective user (root included:
+//!   a root process's own files pass, and a non-root process reads a
+//!   root-owned key only through a grant beyond its mode);
 //! - `Zeroizing` in memory; never logged (the `EndpointId` is what's logged).
 //!
 //! **Custody equivalence (byzantion/7.3, `future/0036` half b — stated
@@ -136,6 +139,22 @@ pub enum KeyfileError {
         /// present — account names are locale-dependent).
         #[cfg(windows)]
         principal: String,
+    },
+    /// Unix: the key file is owned by a user other than the process's
+    /// effective user, so that user can rewrite or re-grant it — refused
+    /// wholesale, as a mode beyond the owner is. Fix the owner (chown it to
+    /// the user the service runs as) or re-provision.
+    #[cfg(unix)]
+    #[error(
+        "mesh key at {path} is owned by uid {owner}, not this process's user (uid {euid}); refusing"
+    )]
+    ForeignOwner {
+        /// The offending path.
+        path: String,
+        /// The file's owner.
+        owner: u32,
+        /// The process's effective user.
+        euid: u32,
     },
     /// The key file is not 64 hex chars encoding 32 bytes (a write cut
     /// short included): never read, never replaced.
@@ -263,20 +282,15 @@ pub fn load_or_create_capability_key(
 }
 
 /// The sshd-posture refusal: a key file readable beyond its owner is never
-/// read (the custody equivalence in the module docs). Check-then-read has
-/// the same TOCTOU shape on both platforms (`metadata`/ACL read, then a
-/// fresh open) — deliberate parity with the unix arm, not a Windows gap.
+/// read (the custody equivalence in the module docs), nor on unix one owned
+/// by another user. Check-then-read has the same TOCTOU shape on both
+/// platforms (`metadata`/ACL read, then a fresh open) — deliberate parity
+/// with the unix arm, not a Windows gap.
 fn check_permissions(path: &Path, meta: &std::fs::Metadata) -> Result<(), KeyfileError> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        let mode = meta.mode();
-        if mode & 0o077 != 0 {
-            return Err(KeyfileError::InsecurePermissions {
-                path: path.display().to_string(),
-                mode: mode & 0o777,
-            });
-        }
+        check_unix(path, meta.mode(), meta.uid(), rustix::process::geteuid())?;
     }
     #[cfg(windows)]
     {
@@ -298,6 +312,34 @@ fn check_permissions(path: &Path, meta: &std::fs::Metadata) -> Result<(), Keyfil
          unix and an owner-only DACL on Windows. A new target must add its arm here - \
          never fall through to Ok(())."
     );
+    Ok(())
+}
+
+/// The unix rule on a file's `mode` and `owner` for a process whose
+/// effective user is `euid`: no group/world bit (checked first), and the
+/// owner is `euid` itself. Root is not also accepted: a root process's
+/// own files pass, and a non-root process reads a root-owned key only
+/// through a grant beyond its mode, the case this refuses.
+#[cfg(unix)]
+fn check_unix(
+    path: &Path,
+    mode: u32,
+    owner: u32,
+    euid: rustix::process::Uid,
+) -> Result<(), KeyfileError> {
+    if mode & 0o077 != 0 {
+        return Err(KeyfileError::InsecurePermissions {
+            path: path.display().to_string(),
+            mode: mode & 0o777,
+        });
+    }
+    if owner != euid.as_raw() {
+        return Err(KeyfileError::ForeignOwner {
+            path: path.display().to_string(),
+            owner,
+            euid: euid.as_raw(),
+        });
+    }
     Ok(())
 }
 
@@ -595,6 +637,64 @@ mod tests {
             err,
             KeyfileError::InsecurePermissions { mode: 0o640, .. }
         ));
+    }
+
+    /// A key file owned by another user is refused, root included, with the
+    /// mode check first (owed release-readiness/t9/103). The rule is read
+    /// through `check_unix` on values, since a test cannot make a file owned
+    /// by another user; the first row is a real file's mode and owner. Not
+    /// pinned here: that `check_permissions` passes the process's real
+    /// effective user (its one `geteuid` call); the load tests above load
+    /// keys this process wrote, which a wrong user there would refuse.
+    #[cfg(unix)]
+    #[test]
+    fn a_key_file_owned_by_another_user_is_refused() {
+        use rustix::process::Uid;
+        use std::os::unix::fs::MetadataExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("transport.key");
+        load_or_create_transport_key(&path).unwrap();
+        let meta = std::fs::metadata(&path).unwrap();
+        let (mode, me) = (meta.mode(), meta.uid());
+        let other = me.wrapping_add(1);
+        assert!(check_unix(&path, mode, me, Uid::from_raw(me)).is_ok());
+        let err = check_unix(&path, mode, other, Uid::from_raw(me))
+            .expect_err("a key owned by another user");
+        assert!(
+            matches!(err, KeyfileError::ForeignOwner { owner, euid, .. } if owner == other && euid == me),
+            "{err:?}"
+        );
+        assert_eq!(
+            err.to_string(),
+            format!(
+                "mesh key at {} is owned by uid {other}, not this process's user (uid {me}); refusing",
+                path.display()
+            )
+        );
+        for (mode, owner, euid, refused) in [
+            (0o100600, 0, 1000, "root's key, for another user"),
+            (0o100600, 1000, 0, "another user's key, for root"),
+            (
+                0o100640,
+                1001,
+                1000,
+                "a mode beyond the owner, checked first",
+            ),
+        ] {
+            let err = check_unix(&path, mode, owner, Uid::from_raw(euid)).expect_err(refused);
+            if mode & 0o077 != 0 {
+                assert!(
+                    matches!(err, KeyfileError::InsecurePermissions { .. }),
+                    "{refused}: {err:?}"
+                );
+            } else {
+                assert!(
+                    matches!(err, KeyfileError::ForeignOwner { .. }),
+                    "{refused}: {err:?}"
+                );
+            }
+        }
+        assert!(check_unix(&path, 0o100600, 0, Uid::from_raw(0)).is_ok());
     }
 
     /// The `group_or_world_accessible_key_is_refused` twin (chmod 0640 ↔ an

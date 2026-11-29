@@ -1,5 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-867-t9-103-plan-1 | 2026-11-28 | Operator, then arbiter: the mesh key-file owner fix (owed t9/103) rides the relay door's PR ahead of its proof batch; on Unix a mesh key file must be owned by the process's effective user, checked after its mode, and root is not also accepted. [§](#rr-867-t9-103-plan-1--a-mesh-key-file-must-be-owned-by-the-effective-user) |
 | rr-867-delta1-lock-decline-1 | 2026-11-28 | Operator: the door keeps its second read under the decision lock for an offer at the installed epoch; the first delta review's suggestion to make it one earlier read is declined. [§](#rr-867-delta1-lock-decline-1--the-equal-epoch-re-check-stays) |
 | rr-867-delta1-triage-1 | 2026-11-28 | Spent. Arbiter: triaged the relay door's first delta review: the door is bound before the relay and the coordinator and serves only once both are up; a test at the request cap through the door's own limits; the port-0 refusal is also made at the hosted start; a dead refusal arm goes; the record and the batch's texts follow in the next docs commit. |
 | rr-door-rule6-undelivered-1 | 2026-11-27 | Operator: rule 6 of ADR 0028's door amendment gains a sentence: an answer the door could not deliver closes as the same refusal with its decision standing, so a refusal does not always mean nothing was installed. [§](#rr-door-rule6-undelivered-1--rule-6-names-the-undelivered-answer) |
@@ -33,6 +34,16 @@
 | rr-door-approve-1 | 2026-11-17 | Operator: the join ceremony's relay door (plan 2) is approved as behaviour in form 2b, the door under its own key. [§](#rr-door-approve-1--the-relay-door-approved-as-behaviour-form-2b) |
 
 
+
+### rr-867-t9-103-plan-1 — a mesh key file must be owned by the effective user
+
+- **Date:** 2026-11-28
+- **Decided by:** operator, that the fix rides this PR ahead of its proof batch; arbiter, the fix's shape, provisional pending the review
+- **Status:** in force
+- **Question:** Owed t9/103 found that the shared mesh key-file loader checks a key file's mode but not its owner. Does its fix ride this PR, and which owner does the check accept?
+- **Decision:** The fix rides this PR as one commit, before the proof batch runs. On Unix a key file must be owned by the process's effective user, checked after the mode; root is not also accepted. The Windows check, which reads the file's access list, is unchanged.
+- **Why:** The relay door's and the coordinator's keys load through this loader, so a later change there would sit under the batch's tests. Root is not also accepted because a root process's own key files pass anyway, and a non-root process can read a root-owned key whose mode has no group or world bits only through a grant beyond its mode, which is what the check refuses.
+- **Supersedes:** none
 
 ### rr-867-delta1-lock-decline-1 — the equal-epoch re-check stays
 
