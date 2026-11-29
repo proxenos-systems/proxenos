@@ -2409,11 +2409,7 @@ impl SupervisorCore {
         }
         if every_other_lapsed && !self.lapse_reported.every_other {
             self.lapse_reported.every_other = true;
-            tracing::error!(
-                target: "mesh",
-                "every other member's certificate has expired; this seat can reach no peer \
-                 until a newer membership snapshot installs (re-run the ceremony)"
-            );
+            tracing::error!(target: "mesh", "{EVERY_OTHER_MEMBER_LAPSED}");
         }
     }
 
@@ -4816,6 +4812,15 @@ pub(crate) struct LapseReported {
     members: HashSet<MeshId>,
     every_other: bool,
 }
+
+/// The ERROR a seat logs once every other member's cert has lapsed. It names
+/// the one remedy that still reaches the seat: with every peer refused at the
+/// handshake, no snapshot arrives over the mesh, so the new one installs from
+/// the snapshot file (`tools/fleet/test-mesh.md`, "Install without a
+/// restart").
+const EVERY_OTHER_MEMBER_LAPSED: &str = "every other member's certificate has expired: this seat \
+    can reach no peer, and no snapshot can reach it over the mesh; re-run the ceremony and copy \
+    the new snapshot file onto each seat";
 
 /// The members of `set` whose cert has lapsed at `now` (in the set, not a
 /// member at `now`), each with its device uuid and expiry; and whether every
@@ -12348,6 +12353,14 @@ mod tests {
             !lapsed_members(&alone, me, now).1,
             "no other member: never the fleet error"
         );
+        // The fleet error names how the remedy reaches the seat: the mesh
+        // cannot carry it, so the snapshot file, on every seat.
+        for words in ["over the mesh", "snapshot file", "each seat"] {
+            assert!(
+                EVERY_OTHER_MEMBER_LAPSED.contains(words),
+                "the fleet error says {words:?}: {EVERY_OTHER_MEMBER_LAPSED}"
+            );
+        }
     }
 
     /// gortyn/4.6 review F-15: a requester whose cert has LAPSED, while the
