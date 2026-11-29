@@ -1042,22 +1042,20 @@ async fn ssh_known_hosts_is_system_metadata_gated_and_tolerates_both_host_forms(
 
 // --- owed/release-readiness/t13/14: the relay re-judges its `SshDial` ---
 
-fn revoke_frame(req_id: u64, capability_id: &str) -> proto::ClientFrame {
-    proto::ClientFrame {
-        request_id: req_id,
-        body: Some(proto::client_frame::Body::RevokeCapability(
-            proto::RevokeCapabilityRequest {
-                capability_id: capability_id.into(),
-                reason: "t13/14".into(),
-            },
-        )),
-    }
-}
-
 /// Revoke `cap` from `conn`'s session (the owner's, a DIFFERENT session from
 /// the relay's) and expect the success frame.
 async fn revoke(conn: &mut Connection, req_id: u64, cap: &str) {
-    conn.send(&revoke_frame(req_id, cap)).await.unwrap();
+    conn.send(&proto::ClientFrame {
+        request_id: req_id,
+        body: Some(proto::client_frame::Body::RevokeCapability(
+            proto::RevokeCapabilityRequest {
+                capability_id: cap.into(),
+                reason: "t13/14".into(),
+            },
+        )),
+    })
+    .await
+    .unwrap();
     let frame = recv_frame(conn).await;
     assert!(
         matches!(
@@ -1301,5 +1299,89 @@ async fn a_live_ssh_relay_is_cut_when_its_dial_capability_expires() {
     expect_connection_end(&mut relay).await;
     expect_far_eof(&mut far).await;
     assert_eq!(denied_reasons(&rig, &cap).await, vec!["expired".to_owned()]);
+    rig.h.shutdown().await;
+}
+
+/// Attenuate `parent` into a child `SshDial` with the same targets, bound to
+/// `conn`'s session, and return the child's id.
+async fn attenuate(conn: &mut Connection, req_id: u64, parent: &str) -> String {
+    conn.send(&proto::ClientFrame {
+        request_id: req_id,
+        body: Some(proto::client_frame::Body::AttenuateCapability(
+            proto::AttenuateCapabilityRequest {
+                parent_id: parent.into(),
+                child_grant_payload: proxenos_capabilities::encode_grant(&dial_grant(&[SEAT])),
+                binding: "session".into(),
+                expires_at: String::new(),
+                label: "ssh-test.child".into(),
+            },
+        )),
+    })
+    .await
+    .unwrap();
+    match recv_frame(conn).await.body {
+        Some(proto::server_frame::Body::AttenuateCapability(r)) => r.capability_id,
+        other => panic!("expected AttenuateCapability, got {other:?}"),
+    }
+}
+
+/// The cascade reaches the dial's capability: revoking the PARENT of the
+/// `SshDial` a live relay was dialed with, from another session, cuts the
+/// relay with `closed{capability_revoked}`; the re-check of the child wrote
+/// the `revoked` denial.
+#[tokio::test]
+async fn revoking_the_parent_of_the_dial_capability_cuts_a_live_ssh_relay() {
+    let rig = start_rig(true, true).await;
+    let mut relay = rig.h.connect().await;
+    open_session(&mut relay).await;
+    let parent = mint(&mut relay, 2, &dial_grant(&[SEAT])).await;
+    let child = attenuate(&mut relay, 3, &parent).await;
+    dial_and_switch(&mut relay, 4, SEAT, &child).await;
+    let mut far = rig.dialer.take_far_end();
+    relay_round_trip(&mut relay, &mut far, b"up", b"down").await;
+
+    let mut owner = rig.h.connect().await;
+    open_session(&mut owner).await;
+    revoke(&mut owner, 2, &parent).await;
+
+    let closed = expect_closed(&mut relay).await;
+    assert_eq!(closed.reason, "capability_revoked");
+    expect_connection_end(&mut relay).await;
+    expect_far_eof(&mut far).await;
+    assert_eq!(
+        denied_reasons(&rig, &child).await,
+        vec!["revoked".to_owned()]
+    );
+    rig.h.shutdown().await;
+}
+
+/// A session close that is not the relay's own: the parent is bound to
+/// ANOTHER session, the relay dials with a child bound to its own, and that
+/// other session's close revokes its root and the cascade reaches the child,
+/// so the live relay is cut with `closed{capability_revoked}`.
+#[tokio::test]
+async fn closing_the_session_that_holds_the_parent_cuts_a_live_ssh_relay() {
+    let rig = start_rig(true, true).await;
+    let mut owner = rig.h.connect().await;
+    open_session(&mut owner).await;
+    let parent = mint(&mut owner, 2, &dial_grant(&[SEAT])).await;
+
+    let mut relay = rig.h.connect().await;
+    open_session(&mut relay).await;
+    let child = attenuate(&mut relay, 2, &parent).await;
+    dial_and_switch(&mut relay, 3, SEAT, &child).await;
+    let mut far = rig.dialer.take_far_end();
+    relay_round_trip(&mut relay, &mut far, b"up", b"down").await;
+
+    drop(owner);
+
+    let closed = expect_closed(&mut relay).await;
+    assert_eq!(closed.reason, "capability_revoked");
+    expect_connection_end(&mut relay).await;
+    expect_far_eof(&mut far).await;
+    assert_eq!(
+        denied_reasons(&rig, &child).await,
+        vec!["revoked".to_owned()]
+    );
     rig.h.shutdown().await;
 }

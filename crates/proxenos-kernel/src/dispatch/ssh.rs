@@ -226,7 +226,11 @@ pub(crate) async fn handle_ssh_dial(
     // keeps the tag-91 contract (an Error frame, the connection still in RPC
     // mode). Marked seen BEFORE the check: a revocation during it reaches
     // the relay.
-    if revocations.has_changed().unwrap_or(true) || judge.expired() {
+    if revocations.has_changed().unwrap_or(true)
+        || judge
+            .expires_at
+            .is_some_and(|at| !(at - OffsetDateTime::now_utc()).is_positive())
+    {
         revocations.borrow_and_update();
         if let Err(e) = judge.check().await {
             drop(dialed);
@@ -276,11 +280,6 @@ impl DialJudge<'_> {
             .capabilities
             .check(self.capability, &self.required, ctx)
             .await
-    }
-
-    fn expired(&self) -> bool {
-        self.expires_at
-            .is_some_and(|at| !(at - OffsetDateTime::now_utc()).is_positive())
     }
 
     /// Resolves only on a refusal, with the close reason: waits for a
