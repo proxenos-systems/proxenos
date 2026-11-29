@@ -1606,7 +1606,7 @@ message SshServerFrame {
 }
 
 message SshClosed {
-  string reason = 1;    // "eof" | "error" | "shutdown" (append-only)
+  string reason = 1;    // "eof" | "error" | "shutdown" | "capability_revoked" | "capability_expired" (append-only)
   uint64 bytes_up = 2;  // client → target payload bytes relayed
   uint64 bytes_down = 3;  // target → client payload bytes relayed
 }

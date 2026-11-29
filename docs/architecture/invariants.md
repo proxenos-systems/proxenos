@@ -5046,7 +5046,12 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   `ssh-keygen -R` remedy — `failed_precondition` does not exist: the eight
   wire codes are append-only and this is a trust refusal, not a transient;
   the dialed stream is dropped pre-splice, landing the zero-byte
-  `clean = false` flow row by design). A `Refused` reason reaches the
+  `clean = false` flow row by design); then, only when a revocation moved the
+  capability engine's generation or the pass's expiry passed since the
+  capability rung, the same capability re-checked → its own codes, the dialed
+  stream dropped pre-splice (owed/release-readiness/t13/14; the door subscribes
+  to the generation before the capability rung, and a first-seen host key the
+  pin rung wrote stays pinned). A `Refused` reason reaches the
   operator BYTE-EXACT iff it is a registered `DenyReason` string
   (`GRANT_DENIAL_REASONS`) that a target can honestly author — gortyn/1.1's
   twelve. The four local-only approval outcomes (`LOCAL_ONLY_REASONS`,
@@ -5061,8 +5066,13 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   `output_chunk` ends it CLIENT-side with no frame at all (`SshClientFrame`
   has no close arm) and the client exits 255, which ssh reports as "proxy
   command exited with status 255"; `SshClosed.reason` ∈ {`eof`, `error`,
-  `shutdown`} is
-  append-only and `closed` is always the final frame; the byte counts are
+  `shutdown`, `capability_revoked`, `capability_expired`} is
+  append-only and `closed` is always the final frame; the last two since
+  owed/release-readiness/t13/14: the relay re-runs the door's capability check
+  whenever a revocation moves the engine's generation and once the pass's
+  expiry passes (wall-clock slices of at most 1 s); a `revoked` refusal closes
+  `capability_revoked`, an `expired` one `capability_expired`, any other
+  refusal `error`; the byte counts are
   the door's own tallies; a vanished client gets no frame and the door
   FINs the mesh stream. The relay runs INLINE on the connection task (the
   attach-relay precedent) so the dialed stream's flow-audit guard drops
@@ -5075,7 +5085,11 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   Pinned by `ssh_dial_refusals_come_before_any_mode_switch` (every rung's
   code AND message — the self rung's included, with a non-covering
   capability — then a `Ping` still answers), `two_door_self_target`, the unset-seam tests, the
-  relay/counts/EOF/shutdown/oversize tests, the pin-semantics wire test,
+  relay/counts/EOF/shutdown/oversize tests,
+  `a_live_ssh_relay_is_cut_when_its_dial_capability_is_revoked_from_another_session`,
+  `a_revoke_during_the_dial_refuses_before_the_switch`,
+  `a_revoke_elsewhere_leaves_a_live_ssh_relay_up`,
+  `a_live_ssh_relay_is_cut_when_its_dial_capability_expires`, the pin-semantics wire test,
   `ssh_dial_error_wire_codes_are_the_pinned_table`,
   `refused_reason_relay_is_registry_gated`, and the mesh-less daemon e2e
   (tag 103 answers EMPTY, tag 102 answers `unavailable`).
