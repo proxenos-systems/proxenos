@@ -1038,36 +1038,7 @@ impl FirecrackerBackend {
                     let _ = killpg_sigkill(pgid);
                 }
                 backend.attribution.unregister_vsock(cid).await;
-                backend
-                    .control
-                    .pending_nonces
-                    .write()
-                    .await
-                    .remove(&sandbox_id);
-                backend
-                    .control
-                    .pending_credentials
-                    .write()
-                    .await
-                    .remove(&sandbox_id);
-                backend
-                    .control
-                    .pending_client_files
-                    .write()
-                    .await
-                    .remove(&sandbox_id);
-                backend
-                    .control
-                    .pending_notices
-                    .write()
-                    .await
-                    .remove(&sandbox_id);
-                backend
-                    .control
-                    .pending_egress_notices
-                    .write()
-                    .await
-                    .remove(&sandbox_id);
+                backend.forfeit_pending_handshake(sandbox_id).await;
                 let _ = std::fs::remove_dir_all(&dir);
             }
         };
@@ -1503,30 +1474,94 @@ impl FirecrackerBackend {
         let event =
             proxenos_audit::build_event(payload, Some(owner), Some(by_session), owning_task, None);
         if let Err(e) = self.audit.append(event).await {
-            // future/0155: the caller never learns this id. Unregister the
-            // egress entry first, then `destroy()`'s own gated close; no
-            // terminal event (the store just refused one, and there is no
-            // `sandbox.created` for it to close). The supervisor still owns
-            // the reap, as on every destroy.
-            if let Some(egress) = &self.egress {
-                egress.unregister_sandbox_policy(sandbox_id).await;
-            }
-            if let Err(close) = self.close_vm(sandbox_id).await {
-                // An Unconfirmed stop (nothing claimed: the supervisor and the
-                // wall clock still own it) or a row write that failed after
-                // the VMM was observed dead (stopped; the row stays ACTIVE
-                // until reconcile).
-                tracing::warn!(
-                    sandbox_id = %sandbox_id,
-                    error = %close,
-                    "create: the sandbox.created append failed and the rollback did not close \
-                     the row; egress is unregistered (future/0155)"
-                );
-            }
-            return Err(SandboxError::Backend(format!("audit append: {e}")));
+            return Err(self.roll_back_failed_append(sandbox_id, e).await);
         }
 
         Ok(sandbox)
+    }
+
+    /// future/0155: `create`'s rollback when its `sandbox.created` append
+    /// fails, after the row, the active entry, the supervisor and the egress
+    /// policy exist. The caller never learns this id. First, before any stop:
+    /// unregister the egress entry (a sandbox nobody holds must not keep its
+    /// network) and forfeit the pending handshake, so a hello from here on,
+    /// in `close_vm`'s observation window included, cannot complete and is
+    /// sent nothing (owed/release-readiness/t11/09, the #773 shape). A hello
+    /// that took the nonce first keeps its channel (t11/10). Then
+    /// `destroy()`'s own gated close: an Unconfirmed stop claims nothing and
+    /// leaves the sandbox ACTIVE with its entry for its supervisor and wall
+    /// clock. No terminal event is appended: the store just refused one, and
+    /// there is no `sandbox.created` for it to close. The supervisor still
+    /// owns the reap, as on every destroy. Returns the error `create` returns:
+    /// the audit error, naming the sandbox as possibly still running while its
+    /// entry survives the close (the other three tiers' words).
+    async fn roll_back_failed_append(
+        &self,
+        sandbox_id: SandboxId,
+        audit_err: impl std::fmt::Display,
+    ) -> SandboxError {
+        // Released here, ahead of the close, on purpose: the close and the
+        // supervisor release both again on their exits, and both are
+        // idempotent.
+        if let Some(egress) = &self.egress {
+            egress.unregister_sandbox_policy(sandbox_id).await;
+        }
+        self.forfeit_pending_handshake(sandbox_id).await;
+        let Err(close) = self.close_vm(sandbox_id).await else {
+            return SandboxError::Backend(format!("audit append: {audit_err}"));
+        };
+        // An Unconfirmed stop (nothing claimed: the supervisor and the wall
+        // clock still own it) or a row write that failed after the VMM was
+        // observed dead (stopped; the row stays ACTIVE until reconcile).
+        tracing::warn!(
+            sandbox_id = %sandbox_id,
+            error = %close,
+            "create: the sandbox.created append failed and the rollback did not close \
+             the row; egress is unregistered (future/0155)"
+        );
+        // The caller never learns this id; say what may be left. An
+        // Unconfirmed stop keeps the entry; a confirmed stop whose row write
+        // failed released it. The other three tiers' words.
+        if self.active_vms.read().await.contains_key(&sandbox_id) {
+            return SandboxError::Backend(format!(
+                "audit append: {audit_err}; sandbox {sandbox_id} may still be running; its row \
+                 stays active for its supervisor and wall clock"
+            ));
+        }
+        SandboxError::Backend(format!("audit append: {audit_err}"))
+    }
+
+    /// Drop a sandbox's pending handshake: the nonce, so no hello from then
+    /// on completes, and the four post-hello deliveries (credentials, client
+    /// files, the agent and egress refusal notices), so none is sent. ONE
+    /// list for every remover on this backend but the supervisor (which holds
+    /// the maps, not the backend), so a new pending map is added once.
+    async fn forfeit_pending_handshake(&self, sandbox_id: SandboxId) {
+        self.control
+            .pending_nonces
+            .write()
+            .await
+            .remove(&sandbox_id);
+        self.control
+            .pending_credentials
+            .write()
+            .await
+            .remove(&sandbox_id);
+        self.control
+            .pending_client_files
+            .write()
+            .await
+            .remove(&sandbox_id);
+        self.control
+            .pending_notices
+            .write()
+            .await
+            .remove(&sandbox_id);
+        self.control
+            .pending_egress_notices
+            .write()
+            .await
+            .remove(&sandbox_id);
     }
 
     async fn audit_create_failed(
@@ -1809,31 +1844,7 @@ impl FirecrackerBackend {
         }
 
         self.attribution.unregister_vsock(active.cid).await;
-        self.control
-            .pending_nonces
-            .write()
-            .await
-            .remove(&sandbox_id);
-        self.control
-            .pending_credentials
-            .write()
-            .await
-            .remove(&sandbox_id);
-        self.control
-            .pending_client_files
-            .write()
-            .await
-            .remove(&sandbox_id);
-        self.control
-            .pending_notices
-            .write()
-            .await
-            .remove(&sandbox_id);
-        self.control
-            .pending_egress_notices
-            .write()
-            .await
-            .remove(&sandbox_id);
+        self.forfeit_pending_handshake(sandbox_id).await;
         self.control
             .live_control_channels
             .write()
@@ -3059,6 +3070,121 @@ mod tests {
         );
         fixture.assert_active().await;
         assert!(!fixture.pidfd_closed());
+        fixture.finish_with_external_sigkill().await;
+    }
+
+    /// owed/release-readiness/t11/09: create's future/0155 rollback forfeits
+    /// all five pending maps BEFORE its close, so a hello in the close's
+    /// observation window, or after an Unconfirmed close, is refused and sent
+    /// nothing; the Unconfirmed close then keeps the sandbox for its
+    /// supervisor and wall clock. The test holds the close's own gate, so the
+    /// close cannot pass it while the maps and the hello are checked: the
+    /// order is by construction, and the bounded wait only sets how long a red
+    /// takes. The unwatchable pidfd (as in
+    /// `destroy_unwatchable_pidfd_keeps_the_entry_and_observer`) makes the
+    /// close Unconfirmed once released.
+    ///
+    /// Discrimination: with the forfeit after the close, the nonce stays while
+    /// the close is held; with a forfeit of fewer maps, one entry stays; with
+    /// the suffix's entry check inverted, the caller's error lacks it.
+    #[tokio::test]
+    async fn an_unconfirmed_create_rollback_forfeits_the_handshake_before_its_close() {
+        use super::super::NativeSandboxBackend as _;
+        let mut fixture = destroy_fixture().await;
+        let file = std::fs::File::create(fixture.dir.join("not-a-pidfd")).unwrap();
+        fixture.replace_pidfd(file.into()).await;
+        let id = fixture.id;
+        let control = &fixture.backend.control;
+        let nonce = [9u8; 32];
+        control.pending_nonces.write().await.insert(id, nonce);
+        control.pending_credentials.write().await.insert(
+            id,
+            PendingCredentials {
+                owning_task: None,
+                entries: Vec::new(),
+            },
+        );
+        control.pending_client_files.write().await.insert(
+            id,
+            PendingClientFiles::bounded(crate::ssh_plumbing::Plumbing {
+                ssh_config: "Host *\n".into(),
+                known_hosts: "github.com ssh-ed25519 AAAA\n".into(),
+                ordinary: 1,
+                pins: 0,
+                skipped: vec![],
+            })
+            .unwrap(),
+        );
+        let (_agent_notice, agent_slot) = crate::agent::RefusalNotice::slot();
+        control.pending_notices.write().await.insert(id, agent_slot);
+        let (_egress_notice, egress_slot) = crate::egress::EgressNotice::slot();
+        control
+            .pending_egress_notices
+            .write()
+            .await
+            .insert(id, egress_slot);
+        fixture.backend.attribution.register_vsock(42, id).await;
+
+        let held = fixture.gate.cleanup_in_progress.lock().await;
+        let backend = Arc::clone(&fixture.backend);
+        let rollback =
+            tokio::spawn(async move { backend.roll_back_failed_append(id, "refused").await });
+        let forfeited = tokio::time::timeout(Duration::from_secs(5), async {
+            while control.pending_nonces.read().await.contains_key(&id) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await;
+        assert!(
+            forfeited.is_ok(),
+            "the nonce must be forfeited while the close is held at its gate"
+        );
+        let no_pending = |snap: super::super::TeardownSnapshot| {
+            !snap.pending_nonce
+                && !snap.pending_credentials
+                && !snap.pending_client_files
+                && !snap.pending_notices
+                && !snap.pending_egress_notices
+        };
+        let held_snap = fixture.backend.teardown_snapshot(id).await;
+        assert!(
+            no_pending(held_snap),
+            "while the close is held: {held_snap:?}"
+        );
+        assert!(!rollback.is_finished(), "the close is held at its gate");
+
+        // Ordering (i): a hello that lands while the close is held is refused.
+        let (daemon_end, _guest_end) = tokio::net::UnixStream::pair().unwrap();
+        let hello = fixture
+            .backend
+            .accept_control_handshake(
+                Connection::from_uds_with_cid(daemon_end, 42),
+                SandboxControlHello {
+                    sandbox_id: id,
+                    nonce,
+                    request_id: 1,
+                },
+            )
+            .await;
+        assert!(
+            matches!(hello, Err(SandboxError::Backend(ref e)) if e == "nonce_mismatch"),
+            "{hello:?}"
+        );
+        assert!(!control.has_live_control_channel(id).await);
+
+        drop(held);
+        let err = rollback.await.unwrap();
+        let expected = format!(
+            "audit append: refused; sandbox {id} may still be running; its row stays active for \
+             its supervisor and wall clock"
+        );
+        assert!(
+            matches!(err, SandboxError::Backend(ref e) if *e == expected),
+            "{err:?}"
+        );
+        fixture.assert_active().await;
+        let after = fixture.backend.teardown_snapshot(id).await;
+        assert!(no_pending(after), "after the close: {after:?}");
         fixture.finish_with_external_sigkill().await;
     }
 
