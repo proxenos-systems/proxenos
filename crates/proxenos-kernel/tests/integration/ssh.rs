@@ -1250,9 +1250,9 @@ async fn a_revoke_elsewhere_leaves_a_live_ssh_relay_up() {
 /// dial's own pass read; the engine's re-check wrote the `expired` denial.
 ///
 /// The capability lives [`EXPIRY_WINDOW`]: the mint, the dial, the switch and
-/// one round trip must all land inside it, and a 3 s stall under the gate's
-/// shared load has been seen (owed/release-readiness/t13/112), so
-/// 6 s keeps that work inside the window with room to spare. The close then
+/// one round trip must all land inside it, and a daemon test has overrun a
+/// 3 s deadline under the gate's shared load (owed/release-readiness/t13/112),
+/// so 6 s keeps that work inside the window with room to spare. The close then
 /// lands at the expiry, or at most one 1 s poll slice after it when a re-check
 /// at the edge still passes, so its wait is bounded by the window, that slice
 /// and [`PATIENCE`], not by `PATIENCE` alone.
