@@ -16,14 +16,15 @@
 > the same way, bounded only by grant TTLs and the 90-day set staleness
 > ceiling. Surfaced 2026-09-17 by the gortyn/phase-4 threat-model review
 > (relay lens) and verified against the tree at `6e468555`.
-> **Resolved:** release-readiness, a872dd2d and c8d42a05 (2026-11-29) — membership is judged at the
+> **Resolved:** release-readiness, a872dd2d, c8d42a05 and 0c33ab60 (2026-11-29) — membership is judged at the
 > seat's clock wherever a seat judges it: `AuthorizedSet::contains_at` (in until the end of the
 > cert's `not_after_unix` second, no skew tolerance, rr-k1-lapse-handling-1) backs the transport
 > gate and its early refusal, the supervisor's sweep, dial targets, redials, the coordinator
 > reconcile, the registration and agent re-checks, and the grant plane's `peer_is_member`; a lapsed
 > member's connections close revoked (2); each lapse is a WARN, and every other member's lapse is
-> one ERROR naming the remedy; deviations: agora's own checks are unchanged (owed
-> release-readiness/t13/111), no warning comes before a lapse (owed release-readiness/t13/110), the
+> one ERROR naming the remedy; deviations: agora's own checks are unchanged, and so are the
+> directory checks of a seat's embedded coordinator, which share agora's code (the operator's
+> pick; both owed release-readiness/t13/111), no warning comes before a lapse (owed release-readiness/t13/110), the
 > mesh-status read's membership flag stays advisory and time-blind, and after a whole-fleet lapse no
 > mesh path delivers a member list, so the new one installs from each seat's snapshot file; pins, at
 > a872dd2d against the controls 20261129-054429Z-56447-000000, 20261129-054456Z-57402-000000 and
@@ -36,7 +37,11 @@
 > MET, 2 / 1; S1, with the lapsed-members table: 20261129-054541Z-59877-000000 MET, 2 / 2),
 > `peer_is_member_ends_a_dialer_at_its_cert_expiry` (S4: 20261129-054555Z-61300-000000 MET, 3 / 1),
 > and the ERROR's wording at c8d42a05 by `lapsed_members_names_each_lapse_and_the_whole_fleet_lapse`
-> (U1: 20261129-063438Z-28310-000000 MET, 1 / 1; control 20261129-063430Z-27853-000000).
+> (U1: 20261129-063438Z-28310-000000 MET, 1 / 1; control 20261129-063430Z-27853-000000); the
+> proptest twin moved at 0c33ab60 to crates/proxenos-mesh-cert/tests/membership_clock_proptest.rs
+> (same name, body and cases), its seed beside it at 46065f2e, and was proved again at c078fc44
+> against the control 20261129-215001Z-5197-000000 (VIOLATED, 1 selected / 0 failed): S1
+> 20261129-215028Z-6311-000000 MET, 1 / 1 (the a872dd2d run above stays its first proof).
 > **Related:** [gortyn/phase-4 PRD](../prds/gortyn/phase-4-mesh-agent-forwarding.md)
 > (locked decisions 3 and 7; P4-13),
 > [the phase-4 threat-model review](../prds/gortyn/phase-4-threat-model-review.md)

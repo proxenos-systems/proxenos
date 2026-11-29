@@ -28,8 +28,19 @@ uses the same `is_member`. Each slot holds an ordinary `AuthorizedSet`, whose me
 `not_after_unix` that `contains_at` reads, so no new state is needed.
 
 **The single-mesh mode.** Its transport hook is `AdmissionHook::new`, which since the fix refuses a
-lapsed member's NEW handshake. Its existing connections are swept by `MeshAccessControl::sweep`
-(`crates/proxenos-agora/src/access.rs`), which uses `contains` and stays time-blind.
+lapsed member's NEW handshake. Its relay's access control does not: `MeshAccessControl::on_connect`
+(`crates/proxenos-agora/src/access.rs`) admits a new relay connection when `contains` holds, so a
+lapsed member can still open one. Its existing connections are swept by `MeshAccessControl::sweep`,
+which also uses `contains` and stays time-blind.
+
+**A seat's embedded coordinator.** A seat with `serve_coordinator` on serves the coordinator half
+from the same code agora uses (`crates/proxenos-mesh/src/coord_server.rs`):
+`CoordServerState::is_member` (the per-connection re-check and the directory publish) and
+`prune_directory` use `contains`. The seat's own transport gate and sweep judge at the clock, so a
+member that lapses between installs has its coordinator connection closed within a tick, and no
+member dials it. Until the next install, though, its directory entry stays listed to every member,
+and before that tick it can still publish one. No row reaches a non-member. Left unchanged by the
+operator's pick (2026-11-29), and scoped here because the fix is in the same shared code.
 
 **What a lapsed member keeps** (read): until a newer member list installs into its slot, the slot's
 entitlement lapses, or agora restarts, it stays admitted and unswept at agora. It can hold its
@@ -40,9 +51,11 @@ closes what it has within a tick.
 
 ## What is owed
 
-Agora's hosted gate and slot sweep, and its single-mesh sweep, judge membership at the clock as the
-seats do (`contains_at` at the callers of `is_member` and in `MeshAccessControl::sweep`), with pins
-proved to discriminate in both modes. The fix also moves the test fixtures in `slots.rs` and
+Agora's hosted gate and slot sweep, and its single-mesh relay admission and sweep, judge membership
+at the clock as the seats do (`contains_at` at the callers of `is_member`, in
+`MeshAccessControl::on_connect` and in `MeshAccessControl::sweep`), and so do the shared
+coordinator's `CoordServerState::is_member` and `prune_directory`, for agora and a seat's embedded
+coordinator alike, with pins proved to discriminate in both of agora's modes and on a seat. The fix also moves the test fixtures in `slots.rs` and
 `access.rs` that pass a fixed time (around 1,800,000,000) to the real clock, so a time-aware check does
 not refuse them once that time has passed.
 

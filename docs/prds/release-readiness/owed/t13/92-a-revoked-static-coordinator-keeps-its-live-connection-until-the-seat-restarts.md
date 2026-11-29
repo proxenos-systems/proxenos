@@ -11,19 +11,27 @@
 > **Filed:** 2026-11-15 — proxenos-cf, on rr-arbiter-session's direction (from the
 > coordinator-roles design's first read) and the operator's ruling rr-t13-92-blocking-1; number
 > assigned by proxenos-cf
-> **Fixed:** 4fe8d6e9 and c8d42a05 (2026-11-29) — shipped: each coordinator client, static or
-> derived, checks before every dial and every request that its coordinator is a member at this
-> instant (crates/proxenos-mesh/src/coordinator.rs, `Gate`); a removed coordinator's session closes
-> revoked (2) before any further request and the client parks until a later member list names it; a
+> **Fixed:** 4fe8d6e9, c8d42a05, 0c33ab60, 951695a8, 5fded34a and c078fc44 (2026-11-29) — shipped:
+> each coordinator client, static or derived, checks before every dial and every request that its
+> coordinator is a member at this instant (crates/proxenos-mesh/src/coordinator.rs, `Gate`); a
+> removed coordinator's session closes revoked (2) before any further request and the client parks
+> until a later member list names it; a derived client the seat cancels for non-membership closes
+> revoked too (951695a8); a cancel ends a session even while a request waits on an answer
+> (5fded34a); a session held in a read, a request's answer or a Notify stream, re-checks the gate
+> once per poll interval and closes with the refusal's own code (c078fc44), so a static client,
+> which nothing cancels, is closed within one poll interval of its coordinator's removal; a
 > live session whose selected path transits a relay outside the ceiling closes relay-deauthorized
-> (5) and redials; a directory listing from a non-member is dropped, and a non-member static
+> (5) and redials, with a wait that grows after each such close to 60 s plus up to 15 s of jitter
+> (0c33ab60); a directory listing from a non-member is dropped, and a non-member static
 > coordinator's session and directory slice are pruned (rr-k1-coordinator-gate-1); deviations: a
 > valid newer member list that a removed coordinator already had in flight at the install still
 > installs, since every source feeds the one install gate, which judges the list against the seat's
 > own pinned root, and the seat sends that coordinator nothing after the install; the live-path
 > relay check is pinned with a stub's path report, and a live connection through a dropped relay was
 > NOT run (a hermetic relay needs a certificate the rig cannot make); after a whole-fleet
-> certificate lapse no mesh path delivers a member list (`future/0120`); pins, proved at 4fe8d6e9
+> certificate lapse no mesh path delivers a member list (`future/0120`); a coordinator that stays a
+> member and never answers still stalls that client's polling, with no time bound (owed
+> release-readiness/t13/116); pins, proved at 4fe8d6e9
 > against the control 20261129-062659Z-71620-000000 (VIOLATED, 5 selected / 0 failed; a first
 > control run recorded dirty from an untracked file):
 > `a_static_coordinator_a_snapshot_removes_gets_no_request_and_is_closed_revoked` and
@@ -36,7 +44,18 @@
 > 20261129-062301Z-43467-000000 MET, 5 / 1), and
 > `a_removed_static_coordinators_listing_adds_nothing_and_its_slice_is_pruned` (T4, the listing drop
 > removed: 20261129-062310Z-43956-000000 MET, 5 / 1; T5, the prune removed:
-> 20261129-062319Z-44532-000000 MET, 5 / 1).
+> 20261129-062319Z-44532-000000 MET, 5 / 1); and at c078fc44 against the control
+> 20261129-215015Z-5782-000000 (VIOLATED, 5 selected / 0 failed), one splice and one pin per run,
+> each MET, 1 selected / 1 failed:
+> `a_coordinator_only_reachable_over_a_dropped_relay_is_redialed_with_a_growing_backoff` (B, the
+> wait reset after a relay-deauthorized close: 20261129-215121Z-8569-000000),
+> `a_derived_client_cancelled_for_non_membership_closes_revoked` (R1, every cancel closing shutdown:
+> 20261129-215139Z-9318-000000),
+> `a_coordinator_request_that_is_never_answered_does_not_outlive_the_cancel` (R5, the cancel racing
+> only the pass's branch futures: 20261129-215230Z-11406-000000), and
+> `a_static_coordinator_that_never_answers_a_fetch_is_closed_at_the_next_recheck` and
+> `a_static_coordinator_that_never_finishes_a_notify_is_closed_at_the_next_recheck` (P4, the re-check
+> removed: 20261129-215304Z-13382-000000 and 20261129-215319Z-14317-000000).
 
 *Severity medium is the filer's proposal; the severity is the operator's call, pending.*
 
