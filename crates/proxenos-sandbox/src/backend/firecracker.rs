@@ -1534,10 +1534,11 @@ impl FirecrackerBackend {
     /// Drop a sandbox's pending handshake: the nonce, so no hello from then
     /// on completes, and the four post-hello deliveries (credentials, client
     /// files, the agent and egress refusal notices), so none is sent. One
-    /// list for this backend's removers. The same five maps are also listed
-    /// in `NativeMacOsVmBackend::forfeit_pending_handshake` and in the
-    /// fc_supervisor_task and vm_supervisor_task walk-backs, so a new pending
-    /// map is added to each.
+    /// list for this backend's own removers: the create rollback,
+    /// `close_vm`'s claimed path and the pre-start rollback. The same five
+    /// maps are also listed in `NativeMacOsVmBackend::forfeit_pending_handshake`
+    /// and in the fc_supervisor_task and vm_supervisor_task walk-backs, so a
+    /// new pending map is added to each.
     async fn forfeit_pending_handshake(&self, sandbox_id: SandboxId) {
         self.control
             .pending_nonces
@@ -3284,16 +3285,20 @@ mod tests {
     /// `sandbox.created` append, and first swaps the one live entry's pidfd
     /// for a regular file, so the rollback's close cannot observe the VMM
     /// (Unconfirmed, as in `destroy_unwatchable_pidfd_keeps_the_entry_and_observer`).
-    /// It records the VMM's pid first, for the test's [`KillGroupOnDrop`].
-    /// Everything else goes to the real log.
+    /// It records the VMM's pid first, for the test's [`KillGroupOnDrop`],
+    /// then asserts the sandbox's nonce is still pending, so the test cannot
+    /// pass because the nonce was never armed. Everything else goes to the
+    /// real log.
     struct SwapsPidfdThenRefusesCreated {
         inner: Arc<dyn AuditLog>,
         vms: Arc<std::sync::OnceLock<ActiveVms>>,
+        nonces: Arc<std::sync::OnceLock<PendingNonces>>,
         vmm_pid: Arc<std::sync::OnceLock<i32>>,
         not_a_pidfd: PathBuf,
     }
 
     type ActiveVms = Arc<RwLock<HashMap<SandboxId, ActiveVm>>>;
+    type PendingNonces = Arc<RwLock<HashMap<SandboxId, [u8; 32]>>>;
 
     #[async_trait::async_trait]
     impl AuditLog for SwapsPidfdThenRefusesCreated {
@@ -3306,10 +3311,18 @@ mod tests {
             }
             let vms = self.vms.get().expect("the test sets the entry map first");
             let mut vms = vms.write().await;
-            let mut entries = vms.values_mut();
-            let vm = entries.next().expect("create inserted its entry first");
+            let mut entries = vms.iter_mut();
+            let (id, vm) = entries.next().expect("create inserted its entry first");
             let _ = self.vmm_pid.set(vm.pid);
             assert!(entries.next().is_none(), "one sandbox in this backend");
+            let nonces = self
+                .nonces
+                .get()
+                .expect("the test sets the nonce map first");
+            assert!(
+                nonces.read().await.contains_key(id),
+                "the nonce is pending at the refused sandbox.created append"
+            );
             let file = std::fs::File::create(&self.not_a_pidfd).unwrap();
             vm.pidfd = Arc::new(file.into());
             Err(proxenos_audit::AuditError::ChainBroken(0))
@@ -3388,6 +3401,8 @@ mod tests {
         let scratch = tempfile::TempDir::new().unwrap();
         let vms = Arc::new(std::sync::OnceLock::new());
         let wrapper_vms = vms.clone();
+        let nonces = Arc::new(std::sync::OnceLock::new());
+        let wrapper_nonces = nonces.clone();
         let vmm_pid = Arc::new(std::sync::OnceLock::new());
         let wrapper_vmm_pid = vmm_pid.clone();
         let not_a_pidfd = scratch.path().join("not-a-pidfd");
@@ -3401,12 +3416,16 @@ mod tests {
             Arc::new(SwapsPidfdThenRefusesCreated {
                 inner,
                 vms: wrapper_vms,
+                nonces: wrapper_nonces,
                 vmm_pid: wrapper_vmm_pid,
                 not_a_pidfd,
             })
         })
         .await;
         if vms.set(backend.active_vms.clone()).is_err() {
+            unreachable!("set once");
+        }
+        if nonces.set(backend.control.pending_nonces.clone()).is_err() {
             unreachable!("set once");
         }
         let spec = SandboxSpec {
