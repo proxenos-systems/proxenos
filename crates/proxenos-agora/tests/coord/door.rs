@@ -1343,13 +1343,13 @@ async fn the_door_and_the_coordinator_count_a_source_separately() {
 /// The answer's deadline: a submitter that never reads, behind a zero stream
 /// receive window, cannot hold the door's permit past it. The door decides
 /// and counts the answer, the write cannot proceed, the deadline closes the
-/// connection, and the permit comes back.
+/// connection at once, with no linger, and the permit comes back.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_answer_deadline_frees_a_permit_whose_client_never_reads() {
     let mut rig = Rig::start().await;
     let bounds = DoorBounds {
         read_deadline: Duration::from_secs(600),
-        answer_deadline: Duration::from_secs(1),
+        answer_deadline: Duration::from_millis(500),
         max_conns: 1,
         ..DoorBounds::PROVISIONAL
     };
@@ -1382,10 +1382,14 @@ async fn the_answer_deadline_frees_a_permit_whose_client_never_reads() {
     while door.counters().already_current() == 0 && start.elapsed() < PATIENCE {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+    let decided = Instant::now();
     assert_eq!(door.counters().already_current(), 1, "the door decided");
-    // The deadline (1 s; an undelivered answer closes at once, no linger),
-    // with room: short of any idle timeout, which would free it without it.
-    let freed = tokio::time::timeout(Duration::from_secs(10), async {
+    // The bound is halfway between the answer deadline (0.5 s) and the
+    // deadline plus the door's 2 s linger (2.5 s), so an undelivered answer
+    // that lingered before its close fails it, with 1 s of room on each side
+    // for a loaded scheduler; and it is far short of any idle timeout, which
+    // would free the permit without the deadline.
+    let freed = tokio::time::timeout(Duration::from_millis(1500), async {
         while door.available_permits() != 1 {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
@@ -1393,7 +1397,9 @@ async fn the_answer_deadline_frees_a_permit_whose_client_never_reads() {
     .await;
     assert!(
         freed.is_ok(),
-        "a submitter that never reads still holds the door's permit"
+        "the door's permit was still held {:?} after the decision: past the \
+         answer deadline, as if the undelivered answer lingered",
+        decided.elapsed()
     );
     // What the submitter sees: the refusal, not a close with no answer.
     let closed = tokio::time::timeout(PATIENCE, conn.closed())
