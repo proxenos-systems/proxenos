@@ -26,6 +26,16 @@
 //! liveness is fetch success, and a lost connection redials with the
 //! standard backoff. Steady-state fleet operation does not depend on the
 //! coordinator at all (members keep installed sets and keep meshing).
+//!
+//! Membership gates this client too (t13/92), static entries included: once
+//! a snapshot has installed, every request and every dial first asks whether
+//! the coordinator is a current member at this instant (`contains_at`). A
+//! session whose coordinator is not ends with a revoked close (2) and the
+//! client PARKS, re-checking once per poll interval and dialing again only
+//! when a later snapshot names it again; a session whose selected path
+//! transits a relay outside the ceiling closes relay-deauthorized (5) and
+//! redials with the backoff (the configured hint stripped if it names that
+//! relay). The epoch-0 bootstrap window gates nothing.
 
 use std::future::Future;
 use std::net::SocketAddr;
@@ -33,7 +43,8 @@ use std::pin::Pin;
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
-use proxenos_ipc::{IrohTransport, MeshConn, MeshError, MeshId, MeshTransport};
+use proxenos_ipc::{IrohTransport, MeshConn, MeshError, MeshId, MeshTransport, PathKind};
+use proxenos_mesh_cert::AuthorizedSet;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
@@ -53,6 +64,71 @@ type DialFuture = Pin<Box<dyn Future<Output = Result<Box<dyn MeshConn>, MeshErro
 /// the direct hints. A seam only so the bound can be tested without iroh.
 type Dial = Box<dyn Fn(MeshId, Option<String>, Vec<SocketAddr>) -> DialFuture + Send + Sync>;
 
+/// Why this seat must stop talking to a coordinator (t13/92).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Refusal {
+    /// The coordinator is not a current member: removed, or its cert has
+    /// lapsed (`future/0120`).
+    NotMember,
+    /// The live connection's selected path transits a relay outside the
+    /// effective ceiling: the dial-time strip, held for the session's life.
+    RelayDeauthorized,
+}
+
+impl Refusal {
+    /// The close the registry sweep uses for the same condition.
+    fn close(self) -> (u32, &'static [u8]) {
+        match self {
+            Self::NotMember => (crate::CLOSE_REVOKED, b"revoked"),
+            Self::RelayDeauthorized => (crate::CLOSE_RELAY_DEAUTHORIZED, b"relay-deauthorized"),
+        }
+    }
+}
+
+/// The checks one coordinator client runs before every dial and request:
+/// the shared state they read, written only by the ONE install gate and
+/// never held across an await.
+struct Gate {
+    target: MeshId,
+    installed: Arc<RwLock<InstalledSnapshot>>,
+    authorized: Arc<RwLock<AuthorizedSet>>,
+    ceiling: Arc<RwLock<RelayCeiling>>,
+}
+
+impl Gate {
+    /// Not a member at this instant. Nothing installed (epoch 0, the
+    /// bootstrap window) means no set to judge by: never refused.
+    fn not_member(&self) -> bool {
+        let epoch = self
+            .installed
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .epoch;
+        epoch > 0
+            && !self
+                .authorized
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .contains_at(&self.target, now_unix())
+    }
+
+    /// What, if anything, ends a live session before its next request.
+    fn refusal(&self, conn: &dyn MeshConn) -> Option<Refusal> {
+        if self.not_member() {
+            return Some(Refusal::NotMember);
+        }
+        let path = conn.path();
+        let ceiling = self.ceiling.read().unwrap_or_else(PoisonError::into_inner);
+        (ceiling.active()
+            && matches!(path.path_kind, PathKind::Relay | PathKind::Mixed)
+            && path
+                .relay_url
+                .as_deref()
+                .is_some_and(|u| !ceiling.permits(u)))
+        .then_some(Refusal::RelayDeauthorized)
+    }
+}
+
 /// The long-running client for one configured coordinator. Dial → session →
 /// (on loss) backoff → redial, until shutdown.
 ///
@@ -70,6 +146,7 @@ pub(crate) async fn client(
     authority: Vec<u8>,
     self_addr: NodeAddr,
     installed: Arc<RwLock<InstalledSnapshot>>,
+    authorized: Arc<RwLock<AuthorizedSet>>,
     ceiling: Arc<RwLock<RelayCeiling>>,
     poll: Duration,
     tx: mpsc::Sender<Event>,
@@ -89,7 +166,8 @@ pub(crate) async fn client(
         })
     });
     run(
-        dial, DIAL_BOUND, target, authority, self_addr, installed, ceiling, poll, tx, shutdown,
+        dial, DIAL_BOUND, target, authority, self_addr, installed, authorized, ceiling, poll, tx,
+        shutdown,
     )
     .await;
 }
@@ -103,12 +181,20 @@ async fn run(
     authority: Vec<u8>,
     self_addr: NodeAddr,
     installed: Arc<RwLock<InstalledSnapshot>>,
+    authorized: Arc<RwLock<AuthorizedSet>>,
     ceiling: Arc<RwLock<RelayCeiling>>,
     poll: Duration,
     tx: mpsc::Sender<Event>,
     shutdown: CancellationToken,
 ) {
+    let gate = Gate {
+        target: target.id,
+        installed,
+        authorized,
+        ceiling,
+    };
     let mut attempt: u32 = 0;
+    let mut parked = false;
     // The relay_hint_stripped dedup — once per epoch (this task's local
     // slice of the supervisor's once-per-(peer, epoch) contract).
     let mut stripped_at_epoch: Option<u64> = None;
@@ -124,10 +210,31 @@ async fn run(
                 _ = tokio::time::sleep(delay) => {}
             }
         }
+        // A coordinator that is not a member is never dialed: the client
+        // parks, re-checking once per poll interval, and a static entry
+        // (config) comes back without a restart once a later snapshot
+        // names it again.
+        if gate.not_member() {
+            if !parked {
+                parked = true;
+                tracing::info!(target: "mesh", coordinator = %hex(&target.id), "coordinator_parked: not a member");
+            }
+            tokio::select! {
+                biased;
+                _ = shutdown.cancelled() => return,
+                _ = tokio::time::sleep(poll) => {}
+            }
+            attempt = 0;
+            continue;
+        }
+        if parked {
+            parked = false;
+            tracing::info!(target: "mesh", coordinator = %hex(&target.id), "coordinator_unparked: a member again");
+        }
         let relay_hint: Option<String> = match &target.relay_url {
             Some(url) => {
                 let (permitted, epoch) = {
-                    let c = ceiling.read().unwrap_or_else(PoisonError::into_inner);
+                    let c = gate.ceiling.read().unwrap_or_else(PoisonError::into_inner);
                     (c.permits(url), c.epoch)
                 };
                 if permitted {
@@ -180,10 +287,7 @@ async fn run(
                 connected: true,
             })
             .await;
-        session(
-            &conn, target.id, &authority, &self_addr, &installed, &ceiling, poll, &tx, &shutdown,
-        )
-        .await;
+        session(&conn, &gate, &authority, &self_addr, poll, &tx, &shutdown).await;
         let _ = tx
             .send(Event::CoordinatorSession {
                 id: target.id,
@@ -205,11 +309,9 @@ async fn run(
 #[allow(clippy::too_many_arguments)]
 async fn session(
     conn: &Arc<dyn MeshConn>,
-    coordinator: MeshId,
+    gate: &Gate,
     authority: &[u8],
     self_addr: &NodeAddr,
-    installed: &Arc<RwLock<InstalledSnapshot>>,
-    ceiling: &Arc<RwLock<RelayCeiling>>,
     poll: Duration,
     tx: &mpsc::Sender<Event>,
     shutdown: &CancellationToken,
@@ -232,14 +334,11 @@ async fn session(
             biased;
             _ = shutdown.cancelled() => return,
             _ = tick.tick() => {
-                if poll_once(conn, coordinator, authority, installed, tx)
-                    .await
-                    .is_err()
-                {
+                if poll_once(conn, gate, authority, tx).await.is_err() {
                     return;
                 }
                 if !published {
-                    if publish_self(conn, self_addr, ceiling).await.is_err() {
+                    if publish_self(conn, gate, self_addr).await.is_err() {
                         return;
                     }
                     published = true;
@@ -252,10 +351,7 @@ async fn session(
                 match read_frame::<_, Notify>(&mut stream).await {
                     Ok(n) => {
                         tracing::debug!(target: "mesh", epoch = n.epoch, "coordinator_notify");
-                        if poll_once(conn, coordinator, authority, installed, tx)
-                            .await
-                            .is_err()
-                        {
+                        if poll_once(conn, gate, authority, tx).await.is_err() {
                             return;
                         }
                     }
@@ -275,12 +371,13 @@ async fn session(
 /// before. `Err(())` = the connection is unusable; the caller redials.
 async fn publish_self(
     conn: &Arc<dyn MeshConn>,
+    gate: &Gate,
     self_addr: &NodeAddr,
-    ceiling: &Arc<RwLock<RelayCeiling>>,
 ) -> Result<(), ()> {
     let entry = NodeAddr {
         published_at_unix: now_unix(),
-        relay_url: ceiling
+        relay_url: gate
+            .ceiling
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .self_relay_url(),
@@ -288,6 +385,7 @@ async fn publish_self(
     };
     let resp = request(
         conn,
+        gate,
         CoordRequest {
             body: Some(coord_request::Body::DirPublish(DirectoryPublish {
                 entry: Some(entry),
@@ -305,17 +403,19 @@ async fn publish_self(
 /// query. `Err(())` = the connection is unusable; the caller redials.
 async fn poll_once(
     conn: &Arc<dyn MeshConn>,
-    coordinator: MeshId,
+    gate: &Gate,
     authority: &[u8],
-    installed: &Arc<RwLock<InstalledSnapshot>>,
     tx: &mpsc::Sender<Event>,
 ) -> Result<(), ()> {
-    let claimed_epoch = installed
+    let coordinator = gate.target;
+    let claimed_epoch = gate
+        .installed
         .read()
         .unwrap_or_else(PoisonError::into_inner)
         .epoch;
     let resp = request(
         conn,
+        gate,
         CoordRequest {
             body: Some(coord_request::Body::Fetch(FetchRequest {
                 authority_key_sec1: authority.to_vec(),
@@ -339,7 +439,8 @@ async fn poll_once(
         Some(coord_response::Body::SendMeYours(_)) => {
             // The coordinator is behind us — re-feed it (the artifact is
             // self-authenticating; the coordinator re-verifies on ingest).
-            let bytes = installed
+            let bytes = gate
+                .installed
                 .read()
                 .unwrap_or_else(PoisonError::into_inner)
                 .bytes
@@ -347,6 +448,7 @@ async fn poll_once(
             if let Some(snapshot) = bytes {
                 let resp = request(
                     conn,
+                    gate,
                     CoordRequest {
                         body: Some(coord_request::Body::Publish(PublishRequest { snapshot })),
                     },
@@ -367,6 +469,7 @@ async fn poll_once(
     // The directory ride-along (advisory; feeds derived dialing).
     let resp = request(
         conn,
+        gate,
         CoordRequest {
             body: Some(coord_request::Body::DirQuery(DirectoryQuery {})),
         },
@@ -387,8 +490,21 @@ async fn poll_once(
 }
 
 /// One request/response round-trip on a fresh stream. `Err(())` = the
-/// connection is unusable.
-async fn request(conn: &Arc<dyn MeshConn>, req: CoordRequest) -> Result<CoordResponse, ()> {
+/// connection is unusable — or, checked first, refused (t13/92): the
+/// session closes with the refusal's code before any stream opens, so a
+/// removed coordinator receives no request after the install that removed
+/// it, whether a poll tick or its own `Notify` prompted the request.
+async fn request(
+    conn: &Arc<dyn MeshConn>,
+    gate: &Gate,
+    req: CoordRequest,
+) -> Result<CoordResponse, ()> {
+    if let Some(refusal) = gate.refusal(conn.as_ref()) {
+        let (code, reason) = refusal.close();
+        tracing::info!(target: "mesh", coordinator = %hex(&gate.target), ?refusal, "coordinator session closed");
+        conn.close(code, reason);
+        return Err(());
+    }
     let mut stream = conn.open_stream().await.map_err(|_| ())?;
     write_frame(&mut stream, &req).await.map_err(|_| ())?;
     read_frame(&mut stream).await.map_err(|_| ())
@@ -397,8 +513,294 @@ async fn request(conn: &Arc<dyn MeshConn>, req: CoordRequest) -> Result<CoordRes
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proxenos_ipc::{CloseCause, MeshStream, PathMetrics};
+    use proxenos_mesh_cert::{CertPayload, MeshRoot, VerifierPolicy};
 
     const PATIENCE: Duration = Duration::from_secs(15);
+
+    /// An installed set naming `id` as its one member (a live-fleet-shaped
+    /// cert lifetime at the real clock).
+    fn set_naming(id: MeshId) -> AuthorizedSet {
+        let root = MeshRoot::generate();
+        let cert = root
+            .mint(CertPayload {
+                endpoint_id: id.to_vec(),
+                device_uuid: "00000000-0000-4000-8000-0000000000c0".to_string(),
+                user_id: "u".to_string(),
+                role: "member".to_string(),
+                chain_depth: 1,
+                allowed_routes: vec![],
+                not_after_unix: now_unix() + 30 * 86_400,
+                format_version: 0,
+                capability_pubkey: vec![],
+                transport_key_kind: 0,
+                not_before_unix: 0,
+                key_provenance: 0,
+                issuer_key_sec1: vec![],
+            })
+            .unwrap();
+        AuthorizedSet::from_snapshot(
+            &root.sign_snapshot(1, &[cert], &[]).unwrap(),
+            &root.root_public_sec1(),
+            now_unix(),
+            VerifierPolicy::AllowDevSoftware,
+        )
+        .unwrap()
+    }
+
+    fn installed_at(epoch: u64) -> Arc<RwLock<InstalledSnapshot>> {
+        Arc::new(RwLock::new(InstalledSnapshot { bytes: None, epoch }))
+    }
+
+    type CloseRecord = Vec<(u32, Vec<u8>)>;
+
+    /// A coordinator connection that answers nothing: it reports `metrics`
+    /// as its path, records each close (and signals it), and counts every
+    /// stream the client tries to open (each refused).
+    #[derive(Clone)]
+    struct StubConn {
+        metrics: PathMetrics,
+        closes: Arc<std::sync::Mutex<CloseRecord>>,
+        closed_tx: mpsc::UnboundedSender<()>,
+        opens: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    #[async_trait::async_trait]
+    impl MeshConn for StubConn {
+        fn peer_id(&self) -> MeshId {
+            [7; 32]
+        }
+        fn alpn(&self) -> Vec<u8> {
+            COORD_ALPN.to_vec()
+        }
+        fn path(&self) -> PathMetrics {
+            self.metrics.clone()
+        }
+        fn rx_datagrams(&self) -> u64 {
+            0
+        }
+        async fn open_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
+            self.opens.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Err(MeshError::Stream("stub".into()))
+        }
+        async fn accept_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
+            std::future::pending().await
+        }
+        fn close(&self, code: u32, reason: &[u8]) {
+            self.closes.lock().unwrap().push((code, reason.to_vec()));
+            let _ = self.closed_tx.send(());
+        }
+        async fn closed(&self) -> CloseCause {
+            std::future::pending().await
+        }
+    }
+
+    fn stub(metrics: PathMetrics) -> (StubConn, mpsc::UnboundedReceiver<()>) {
+        let (closed_tx, closed_rx) = mpsc::unbounded_channel();
+        (
+            StubConn {
+                metrics,
+                closes: Arc::default(),
+                closed_tx,
+                opens: Arc::default(),
+            },
+            closed_rx,
+        )
+    }
+
+    /// t13/92 (re-admission): a client whose coordinator is not a member
+    /// never dials it, however long it waits, and dials again within one
+    /// poll interval once a snapshot names the coordinator again. A static
+    /// entry is config: it must come back without a restart. Paused time.
+    #[tokio::test(start_paused = true)]
+    async fn a_parked_coordinator_client_dials_again_once_its_target_is_a_member() {
+        let target = [7u8; 32];
+        let (calls_tx, mut calls_rx) = mpsc::unbounded_channel::<()>();
+        let dial: Dial = Box::new(move |_, _, _| {
+            let _ = calls_tx.send(());
+            Box::pin(async { Err(MeshError::Dial("stub".into())) })
+        });
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let (tx, mut events) = mpsc::channel(8);
+        let shutdown = CancellationToken::new();
+        let poll = Duration::from_secs(60);
+        let task = tokio::spawn(run(
+            dial,
+            Duration::from_millis(50),
+            CoordinatorPeer {
+                id: target,
+                relay_url: None,
+                hints: vec![],
+            },
+            vec![],
+            NodeAddr::default(),
+            installed_at(1),
+            authorized.clone(),
+            Arc::default(),
+            poll,
+            tx,
+            shutdown.clone(),
+        ));
+
+        // A dial is a Some; a timeout (or a loop that ended) is not.
+        assert!(
+            !matches!(
+                tokio::time::timeout(poll * 3, calls_rx.recv()).await,
+                Ok(Some(()))
+            ),
+            "a coordinator that is not a member is never dialed"
+        );
+        assert!(events.try_recv().is_err(), "a parked client has no session");
+
+        *authorized.write().unwrap() = set_naming(target);
+        tokio::time::timeout(poll + PATIENCE, calls_rx.recv())
+            .await
+            .expect("re-admitted, the parked client dials within one poll interval")
+            .expect("dial closure alive");
+
+        shutdown.cancel();
+        tokio::time::timeout(PATIENCE, task)
+            .await
+            .expect("the loop honours shutdown")
+            .unwrap();
+    }
+
+    /// t13/92 (removal mid-session): a coordinator that stops being a member
+    /// once the session is up gets no request: the session closes revoked
+    /// (2) before any stream opens, and the client parks rather than
+    /// redialing. The dial itself removes the target, so the first request
+    /// is the first check after the removal.
+    #[tokio::test(start_paused = true)]
+    async fn a_coordinator_removed_mid_session_gets_no_request_and_is_not_redialed() {
+        let target = [7u8; 32];
+        let authorized = Arc::new(RwLock::new(set_naming(target)));
+        let (conn, mut closed_rx) = stub(PathMetrics::default());
+        let (calls_tx, mut calls_rx) = mpsc::unbounded_channel::<()>();
+        let dial: Dial = {
+            let (conn, authorized) = (conn.clone(), authorized.clone());
+            Box::new(move |_, _, _| {
+                let _ = calls_tx.send(());
+                *authorized.write().unwrap() = AuthorizedSet::default();
+                let conn: Box<dyn MeshConn> = Box::new(conn.clone());
+                Box::pin(async move { Ok(conn) })
+            })
+        };
+        let (tx, _events) = mpsc::channel(8);
+        let shutdown = CancellationToken::new();
+        let poll = Duration::from_secs(60);
+        let task = tokio::spawn(run(
+            dial,
+            Duration::from_millis(50),
+            CoordinatorPeer {
+                id: target,
+                relay_url: None,
+                hints: vec![],
+            },
+            vec![],
+            NodeAddr::default(),
+            installed_at(1),
+            authorized,
+            Arc::default(),
+            poll,
+            tx,
+            shutdown.clone(),
+        ));
+
+        tokio::time::timeout(PATIENCE, closed_rx.recv())
+            .await
+            .expect("the session closes")
+            .expect("stub alive");
+        assert_eq!(
+            conn.closes.lock().unwrap().clone(),
+            vec![(2, b"revoked".to_vec())]
+        );
+        assert_eq!(
+            conn.opens.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "no request reaches a removed coordinator"
+        );
+        calls_rx.recv().await.expect("the one dial");
+        assert!(
+            !matches!(
+                tokio::time::timeout(poll * 3, calls_rx.recv()).await,
+                Ok(Some(()))
+            ),
+            "a removed coordinator is not redialed"
+        );
+
+        shutdown.cancel();
+        tokio::time::timeout(PATIENCE, task)
+            .await
+            .expect("the loop honours shutdown")
+            .unwrap();
+    }
+
+    /// t13/92 case 2: a member coordinator whose live session's selected
+    /// path transits a relay outside the installed ceiling closes
+    /// relay-deauthorized (5) before its next request, as the registry
+    /// sweep closes a seat connection on the same path. The relay here is a
+    /// stub's report, not a relay: no live relayed path is run.
+    #[tokio::test(start_paused = true)]
+    async fn a_coordinator_session_on_a_relay_outside_the_ceiling_closes_relay_deauthorized() {
+        let target = [7u8; 32];
+        let (conn, mut closed_rx) = stub(PathMetrics {
+            path_kind: PathKind::Relay,
+            relay_url: Some("https://relay.example.test/".to_string()),
+            ..PathMetrics::default()
+        });
+        let dial: Dial = {
+            let conn = conn.clone();
+            Box::new(move |_, _, _| {
+                let conn: Box<dyn MeshConn> = Box::new(conn.clone());
+                Box::pin(async move { Ok(conn) })
+            })
+        };
+        // Installed with an empty effective set: the signed LAN-only
+        // posture, where every relay is outside the ceiling.
+        let ceiling = Arc::new(RwLock::new(RelayCeiling {
+            epoch: 1,
+            ..RelayCeiling::default()
+        }));
+        let (tx, _events) = mpsc::channel(64);
+        let shutdown = CancellationToken::new();
+        let task = tokio::spawn(run(
+            dial,
+            Duration::from_millis(50),
+            CoordinatorPeer {
+                id: target,
+                relay_url: None,
+                hints: vec![],
+            },
+            vec![],
+            NodeAddr::default(),
+            installed_at(1),
+            Arc::new(RwLock::new(set_naming(target))),
+            ceiling,
+            Duration::from_secs(60),
+            tx,
+            shutdown.clone(),
+        ));
+
+        tokio::time::timeout(PATIENCE, closed_rx.recv())
+            .await
+            .expect("the session closes")
+            .expect("stub alive");
+        assert_eq!(
+            conn.closes.lock().unwrap().first().cloned(),
+            Some((5, b"relay-deauthorized".to_vec()))
+        );
+        assert_eq!(
+            conn.opens.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "no request rides a de-authorized relay"
+        );
+
+        shutdown.cancel();
+        tokio::time::timeout(PATIENCE, task)
+            .await
+            .expect("the loop honours shutdown")
+            .unwrap();
+    }
 
     /// Reports its own drop: a timed-out attempt must be DROPPED (its
     /// connection with it), never detached and left running.
@@ -438,6 +840,7 @@ mod tests {
             },
             vec![],
             NodeAddr::default(),
+            Arc::default(),
             Arc::default(),
             Arc::default(),
             Duration::from_secs(60),

@@ -2735,6 +2735,7 @@ impl SupervisorCore {
     /// The semantic bar: a seat that reaches ANY one coordinator learns the
     /// others with zero config.
     fn reconcile_coordinator_clients(&mut self) {
+        self.prune_static_coordinators();
         let Some(shutdown) = self.coord_shutdown.clone() else {
             return; // the loop is not running (deterministic-test posture)
         };
@@ -2810,11 +2811,45 @@ impl SupervisorCore {
                     published_at_unix: 0,
                 },
                 self.installed.clone(),
+                self.authorized.clone(),
                 self.ceiling.clone(),
                 self.poll_interval,
                 self.tx.clone(),
                 token,
             ));
+        }
+    }
+
+    /// A static `[[mesh.coordinators]]` client is config and is never
+    /// cancelled: when its coordinator stops being a member it parks itself
+    /// (t13/92). Its advisory session entry and its directory slice go here,
+    /// as a dropped derived client's do (M8/R29): nothing a non-member says
+    /// keeps deriving dials. Epoch 0 prunes nothing (no set to judge by).
+    /// Whether a coordinator's word is still taken: a current member at
+    /// this instant, or anyone before the first install (epoch 0).
+    fn coordinator_admitted(&self, id: &MeshId) -> bool {
+        self.installed
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .epoch
+            == 0
+            || self
+                .authorized
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .contains_at(id, now_unix())
+    }
+
+    fn prune_static_coordinators(&mut self) {
+        let gone: Vec<MeshId> = self
+            .static_coordinator_ids
+            .iter()
+            .filter(|id| !self.coordinator_admitted(id))
+            .copied()
+            .collect();
+        for id in gone {
+            self.coordinator_sessions.remove(&id);
+            self.directory.remove(&id);
         }
     }
 
@@ -3350,6 +3385,14 @@ impl SupervisorCore {
                 self.sweep();
             }
             Event::DirectoryListing { source, entries } => {
+                // A listing from a coordinator that is no longer a member
+                // (one in flight when the install removed it, t13/92) adds
+                // nothing: its slice was pruned, and a non-member's rows
+                // must not derive dials.
+                if !self.coordinator_admitted(&source) {
+                    tracing::debug!(target: "mesh", coordinator = %hex(&source), "directory listing from a non-member dropped");
+                    return;
+                }
                 // Advisory; malformed ids are dropped (the directory can
                 // never widen anything — membership gates at dial AND
                 // admission). Replaced per SOURCE, not wholesale (M8/R29),
@@ -5429,6 +5472,7 @@ impl MeshSupervisor {
                     published_at_unix: 0, // stamped per publish
                 },
                 core.installed.clone(),
+                core.authorized.clone(),
                 core.ceiling.clone(),
                 poll_interval,
                 core.tx.clone(),
@@ -8508,6 +8552,8 @@ mod tests {
         let members = [
             (id_a, "00000000-0000-4000-8000-0000000000da"),
             (id_p, "00000000-0000-4000-8000-0000000000d3"),
+            // The listing source is a member: a listing only comes from one (t13/92).
+            (TEST_COORD, "00000000-0000-4000-8000-0000000000c0"),
         ];
         let snap =
             snapshot_bytes_with_relays(&root, 1, &members, &[("fsn1", "https://127.0.0.1:9092")]);
@@ -9387,6 +9433,8 @@ mod tests {
             (id_m, "00000000-0000-4000-8000-0000000000d2"),
             (id_n, "00000000-0000-4000-8000-6e0000000000"),
             (id_s, "00000000-0000-4000-8000-0000000000d4"),
+            // The listing source is a member: a listing only comes from one (t13/92).
+            (TEST_COORD, "00000000-0000-4000-8000-0000000000c0"),
         ];
         let snap1 = snapshot_bytes_with_relays(
             &root,
@@ -9486,6 +9534,9 @@ mod tests {
             (id_self, "00000000-0000-4000-8000-00000000d5e1"),
             (id_m, "00000000-0000-4000-8000-0000000000d2"),
             (id_n, "00000000-0000-4000-8000-0000000000d3"),
+            // The listing source is a member: a listing only comes from one (t13/92).
+            (coord_a, "00000000-0000-4000-8000-00000000c0a1"),
+            (coord_b, "00000000-0000-4000-8000-00000000c0b2"),
         ];
         let snap1 = snapshot_bytes(&root, 1, &members, &[]);
         let paths = write_paths(dir.path(), &root, &snap1);
@@ -9585,6 +9636,8 @@ mod tests {
         let members = [
             (id_self, "00000000-0000-4000-8000-00000000d5e1"),
             (id_m, "00000000-0000-4000-8000-0000000000d2"),
+            // The listing source is a member: a listing only comes from one (t13/92).
+            (TEST_COORD, "00000000-0000-4000-8000-0000000000c0"),
         ];
         let snap1 =
             snapshot_bytes_with_relays(&root, 1, &members, &[("dir", "https://dir.example")]);
@@ -9657,6 +9710,8 @@ mod tests {
         let members = [
             (id_self, "00000000-0000-4000-8000-00000000d5e1"),
             (id_m, "00000000-0000-4000-8000-0000000000d2"),
+            // The listing source is a member: a listing only comes from one (t13/92).
+            (TEST_COORD, "00000000-0000-4000-8000-0000000000c0"),
         ];
         let snap1 =
             snapshot_bytes_with_relays(&root, 1, &members, &[("dir", "https://dir.example")]);
@@ -15282,6 +15337,107 @@ mod tests {
         );
     }
 
+    /// owed t13/92: a static coordinator that an installed snapshot removes
+    /// stops shaping this seat's directory. A listing it sends afterwards (one
+    /// already in flight at the install) adds no rows and derives no client,
+    /// and the reconcile prunes its session entry and the slice it sent while
+    /// a member. While it was a member, the same listing derived a client.
+    #[tokio::test]
+    async fn a_removed_static_coordinators_listing_adds_nothing_and_its_slice_is_pruned() {
+        let sk = random_secret();
+        let id_self = *sk.public().as_bytes();
+        let (id_static, id_m) = (
+            *random_secret().public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        let snap = |epoch: u64, with_static: bool| {
+            let mut members = vec![
+                (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+                (id_m, "00000000-0000-4000-8000-0000000000d2"),
+            ];
+            if with_static {
+                members.push((id_static, "00000000-0000-4000-8000-737461746963"));
+            }
+            snapshot_bytes(&root, epoch, &members, &[])
+        };
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized.clone(),
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        core.static_coordinator_ids = [id_static].into_iter().collect();
+        core.coord_shutdown = Some(CancellationToken::new());
+        let listing = || Event::DirectoryListing {
+            source: id_static,
+            entries: vec![crate::coord::NodeAddr {
+                endpoint_id: id_m.to_vec(),
+                services: vec![crate::COORD_SERVICE.to_string()],
+                relay_url: None,
+                published_at_unix: 1,
+            }],
+        };
+
+        assert!(
+            core.try_install(&snap(1, true), SnapshotSource::File, now_unix())
+                .installed()
+        );
+        core.on_event(Event::CoordinatorSession {
+            id: id_static,
+            connected: true,
+        });
+        core.on_event(listing());
+        core.reconcile_coordinator_clients();
+        assert!(
+            core.directory.contains_key(&id_static),
+            "a member's listing lands"
+        );
+        assert_eq!(
+            core.coord_clients.keys().copied().collect::<Vec<_>>(),
+            vec![id_m],
+            "a member's listing derives a client"
+        );
+
+        assert!(
+            core.try_install(&snap(2, false), SnapshotSource::File, now_unix())
+                .installed()
+        );
+        core.reconcile_coordinator_clients();
+        assert!(
+            !core.directory.contains_key(&id_static),
+            "the removed coordinator's slice is pruned"
+        );
+        assert!(
+            !core.coordinator_sessions.contains(&id_static),
+            "and its session entry"
+        );
+        assert!(
+            core.coord_clients.is_empty(),
+            "nothing derives from its rows"
+        );
+
+        // Asserted before the reconcile, whose prune would hide the rows.
+        core.on_event(listing());
+        assert!(
+            !core.directory.contains_key(&id_static),
+            "a listing from a removed coordinator adds no rows"
+        );
+        core.reconcile_coordinator_clients();
+        assert!(core.coord_clients.is_empty(), "and derives no client");
+    }
+
     /// Derived coordinator reconcile rules (byzantion/5.4): targets =
     /// membership ∩ directory-`coord` (client directory ∪ serving
     /// directory), never self, never a static coordinator id (static wins);
@@ -15302,6 +15458,8 @@ mod tests {
             (id_static, "00000000-0000-4000-8000-737461746963"),
             (id_derived, "00000000-0000-4000-8000-646572697665"),
             (id_srv, "00000000-0000-4000-8000-737276000000"),
+            // The listing source is a member: a listing only comes from one (t13/92).
+            (TEST_COORD, "00000000-0000-4000-8000-0000000000c0"),
         ];
         let snap1 = snapshot_bytes(&root, 1, &members, &[]);
         let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
