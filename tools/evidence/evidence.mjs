@@ -519,6 +519,67 @@ export function validate({ repo = REPO, scopes = SCOPES, preVerdicts = PRE_VERDI
   return problems;
 }
 
+// The docs-only form (README "The docs-only form"): a record built at a docs
+// commit D, whose code CI last accepted at H, names H's run in `ci_run` with
+// this exact parenthetical. Text that reads as one (the loose form: any
+// parenthetical holding no parenthesis that opens with the word `accepted` and
+// closes with `docs` and `only`, joined by `-`, `_`, whitespace or nothing, in
+// any case and with spaces inside either end) is held to it, so a near-miss or
+// a second copy is refused, never read as prose; a record with no such text
+// takes none of the checks below.
+const DOCS_ONLY_LOOSE = /\(\s*accepted\b[^()]*\bdocs[\s_-]*only\s*\)/gi;
+const DOCS_ONLY_MARKER = /^\(accepted ([0-9a-f]{8,40}); ([0-9a-f]{8,40})\.\.([0-9a-f]{8,40}) docs-only\)$/;
+const DOCS_ONLY_DIRS = ["docs/", "changelog.d/"];
+
+function checkDocsOnly(repo, ciRun, rev) {
+  const found = typeof ciRun === "string" ? ciRun.match(DOCS_ONLY_LOOSE) ?? [] : [];
+  if (found.length === 0) return [];
+  const problems = [];
+  const fail = (rule, what) => problems.push(`the docs-only marker: ${rule}: ${what}`);
+  if (found.length > 1) { fail("the marker appears once", `ci_run holds ${found.length} parentheticals that read as the docs-only marker`); return problems; }
+  const m = DOCS_ONLY_MARKER.exec(found[0]);
+  if (!m) { fail("the marker's grammar", `${JSON.stringify(found[0])} reads as the docs-only marker but is not its grammar, (accepted <H>; <H>..<D> docs-only), each of H and D 8 to 40 lowercase hex: write the marker exactly, or reword prose that is not meant as one`); return problems; }
+  const [, h, rangeH, d] = m;
+  // A malformed marker names no range to check.
+  if (rangeH !== h) fail("H is spelled once", `the marker names H as ${h} and as ${rangeH}`);
+  if (d !== rev) fail("D is the record's rev", `the marker's D is ${d}, criteria_source.rev is ${rev}`);
+  if (problems.length) return problems;
+  const commit = (x) => {
+    const r = git(repo, ["rev-parse", "--verify", "--quiet", `${x}^{commit}`]);
+    return r.status === 0 ? r.stdout.trim() : null;
+  };
+  const hSha = commit(h), dSha = commit(rev);
+  if (hSha === null) { fail("H resolves", `${h} does not resolve to one commit`); return problems; }
+  if (hSha === dSha) { fail("H is not D", `${h} is the docs commit itself`); return problems; }
+  if (git(repo, ["merge-base", "--is-ancestor", hSha, dSha]).status !== 0) { fail("H is an ancestor of D", `${h} is not an ancestor of ${rev}`); return problems; }
+  const list = (args) => {
+    const r = git(repo, args);
+    if (r.status !== 0) { fail("the range is readable", `git ${args[0]} failed: ${r.stderr.trim()}`); return null; }
+    return r.stdout.split(args.includes("-z") ? "\0" : "\n").filter(Boolean);
+  };
+  const range = `${hSha}..${dSha}`;
+  // A merge of main brings code that no CI run on H saw.
+  const merges = list(["rev-list", "--reverse", "--merges", range]);
+  if (merges?.length) fail("no merge commit in H..D", `${merges[0]} is a merge`);
+  // `--no-renames`: a code file renamed into docs/ would otherwise list only
+  // its new name. `-z`: a path is matched as git stores it, never quoted.
+  const outside = (p) => !DOCS_ONLY_DIRS.some((dir) => p.startsWith(dir));
+  const net = list(["diff", "--name-only", "--no-renames", "-z", hSha, dSha]);
+  if (net !== null) {
+    if (net.length === 0) fail("H..D changes docs", `the net diff ${h}..${rev} is empty`);
+    const first = net.find(outside);
+    if (first !== undefined) fail("every path is under docs/ or changelog.d/", `the net diff changes ${JSON.stringify(first)}`);
+  }
+  // Each commit's own paths too: a code path added and later removed leaves
+  // the net diff clean while a commit in the range was never accepted.
+  for (const c of list(["rev-list", "--reverse", range]) ?? []) {
+    const paths = list(["diff-tree", "-r", "--no-commit-id", "--name-only", "--no-renames", "-z", c]);
+    const first = paths?.find(outside);
+    if (first !== undefined) { fail("every path is under docs/ or changelog.d/", `commit ${c} changes ${JSON.stringify(first)}`); break; }
+  }
+  return problems;
+}
+
 function validateRecord(repo, scope, reg, name, preVerdicts) {
   const problems = [];
   const fail = (m) => problems.push(m);
@@ -559,6 +620,7 @@ function validateRecord(repo, scope, reg, name, preVerdicts) {
   if (git(repo, ["rev-parse", "--verify", "--quiet", `${src.rev}^{commit}`]).status !== 0) return [...problems, `rev ${src.rev} does not resolve to one commit`];
   // A reference into an unreachable tree is unresolvable for the next reader.
   if (git(repo, ["merge-base", "--is-ancestor", src.rev, "HEAD"]).status !== 0) fail(`rev ${src.rev} is not an ancestor of HEAD`);
+  for (const p of checkDocsOnly(repo, rec.ci_run, src.rev)) fail(p);
 
   let prd, derived;
   try {
@@ -1284,6 +1346,84 @@ function selfTest() {
     const orphan = g("rev-parse", "--short=8", "HEAD");
     g("checkout", "-q", "-f", "main");
     mutate("T1.1", (r) => { r.criteria_source.rev = orphan; }); expectFail("a non-ancestor rev", "is not an ancestor of HEAD");
+
+    // The docs-only marker. Each range is a run of commits on main, so every
+    // D is an ancestor of HEAD; T1.1 is rebuilt at each D, where the PRD has
+    // moved, so only the marker decides.
+    base();
+    const step = (files, msg) => {
+      for (const [p, s] of Object.entries(files)) {
+        if (s === null) g("rm", "-q", "--", p); else { w(p, s); g("add", "--", p); }
+      }
+      g("commit", "-qm", msg);
+      return g("rev-parse", "--short=8", "HEAD");
+    };
+    const h0 = g("rev-parse", "--short=8", "HEAD");
+    const dA = step({ "docs/a.md": "a\n" }, "docs only");
+    step({ "crates/x/src/lib.rs": "// code\n" }, "code");
+    const dB = step({ "docs/b.md": "b\n" }, "docs after code");
+    step({ "CLAUDE.md": "guide\n" }, "the agent guide");
+    const dC = step({ "docs/c.md": "c\n" }, "docs after the guide");
+    step({ "crates/y/src/lib.rs": "// code\n" }, "code added");
+    const dD = step({ "crates/y/src/lib.rs": null, "docs/d.md": "d\n" }, "code removed, docs added");
+    step({ "docs/e.md": "e\n" }, "docs added");
+    const dE = step({ "docs/e.md": null }, "docs removed");
+    g("checkout", "-q", "-b", "side2");
+    step({ "docs/f.md": "f\n" }, "docs on a side branch");
+    g("checkout", "-q", "main");
+    step({ "docs/g.md": "g\n" }, "docs on main");
+    g("merge", "-q", "--no-ff", "-m", "a merge", "side2");
+    const dM = g("rev-parse", "--short=8", "HEAD");
+    const marked = (d, ciRun) => {
+      base();
+      const rec = JSON.parse(build({ ...opts, record: "T1.1", rev: d, base: built["T1.1"], scrapeSplices: true }));
+      rec.ci_run = ciRun;
+      save("T1.1", rec);
+    };
+    const marker = (h, d, rangeH = h) => `run 1 on the code head (accepted ${h}; ${rangeH}..${d} docs-only), then prose`;
+    const expectPass = (label) => {
+      const p = validate(opts);
+      if (p.length) throw new Error(`self-test: ${label} was refused: ${JSON.stringify(p)}`);
+    };
+    marked(dA, marker(h0, dA)); expectPass("(a) a docs-only range under the marker");
+    marked(dB, marker(dA, dB)); expectFail("(b) a crates/ path in H..D", `the net diff changes "crates/x/src/lib.rs"`);
+    marked(dC, marker(dB, dC)); expectFail("(c) a CLAUDE.md path in H..D", `the net diff changes "CLAUDE.md"`);
+    marked(dM, marker(dE, dM)); expectFail("(d) a merge commit in H..D", "no merge commit in H..D");
+    marked(dA, marker(orphan, dA)); expectFail("(e) H not an ancestor of D", `${orphan} is not an ancestor of ${dA}`);
+    marked(dB, marker(h0, dA)); expectFail("(f) the marker's D is not the rev", `the marker's D is ${dA}, criteria_source.rev is ${dB}`);
+    marked(dA, marker("deadbeef", dA)); expectFail("(g) an unresolvable H", "deadbeef does not resolve to one commit");
+    marked(dA, marker(dA, dA)); expectFail("(h) H equal to D", "is the docs commit itself");
+    marked(dB, `run 1, docs-only (accepted ${dA}): prose that does not match the grammar`); expectPass("(i) an unmarked record over a code range");
+    // Each refusal the plan's six checks name beyond (a) to (i).
+    marked(dA, marker(h0, dA, g("rev-parse", "--short=12", h0))); expectFail("two spellings of H", "the marker names H as");
+    marked(dD, marker(dC, dD)); expectFail("a code path added and removed inside H..D", `changes "crates/y/src/lib.rs"`);
+    marked(dE, marker(dD, dE)); expectFail("an empty net diff", "is empty");
+    // Text that reads as a marker is held to the grammar, never read as prose.
+    marked(dA, `${marker(h0, dA)}; ${marker(h0, dA)}`); expectFail("a second marker", "the marker appears once");
+    marked(dA, marker(h0.slice(0, 7), dA)); expectFail("a 7-hex H", "the marker's grammar");
+    // A fixed spelling: an uppercased sha with no letter in it would not change.
+    marked(dA, marker("DEADBEEF", dA)); expectFail("an uppercase-hex marker", "the marker's grammar");
+    // A code file moved into docs/ is a delete outside the set: renames are not followed.
+    const hR = g("rev-parse", "--short=8", "HEAD");
+    g("mv", "--", "crates/x/src/lib.rs", "docs/moved.rs"); g("commit", "-qm", "code moved into docs");
+    const dR = g("rev-parse", "--short=8", "HEAD");
+    marked(dR, marker(hR, dR)); expectFail("a code file moved into docs/", `the net diff changes "crates/x/src/lib.rs"`);
+    // The loose form's other spellings are held to the grammar too.
+    for (const [what, text] of [
+      ["a colon after accepted", `(accepted: ${h0}; ${h0}..${dA} docs-only)`],
+      ["docs only, unhyphenated", `(accepted ${h0}; ${h0}..${dA} docs only)`],
+      ["docs_only", `(accepted ${h0}; ${h0}..${dA} docs_only)`],
+      ["a space before the close", `(accepted ${h0}; ${h0}..${dA} docs-only )`],
+      ["a space after the open", `( accepted ${h0}; ${h0}..${dA} docs-only)`],
+      ["docs and only joined by nothing", `(accepted ${h0}; ${h0}..${dA} docsonly)`],
+      ["a tab inside the open", `(\taccepted ${h0}; ${h0}..${dA} docs-only)`],
+    ]) { marked(dA, `run 1 ${text}`); expectFail(`a near-miss marker: ${what}`, "the marker's grammar"); }
+    marked(dA, `run 1 (Accepted ${h0}; ${h0}..${dA} Docs-Only)`); expectFail("a marker in another case", "the marker's grammar");
+    // changelog.d/ is in the set: a range adding a fragment beside docs passes.
+    const hL = g("rev-parse", "--short=8", "HEAD");
+    const dL = step({ "changelog.d/x.md": "fragment\n", "docs/h.md": "h\n" }, "a changelog fragment and docs");
+    marked(dL, marker(hL, dL)); expectPass("a changelog.d/ fragment beside docs under the marker");
+    base();
 
     // The build-side refusals, against PRDs committed on top.
     base();
