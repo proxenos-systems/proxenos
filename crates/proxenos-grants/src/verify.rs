@@ -453,7 +453,10 @@ fn set_scope_binds_local(ctx: &VerifyCtx<'_>, local_device_uuid: &str) -> bool {
         .is_none_or(|scope| scope == local_device_uuid)
 }
 
-/// Is the peer this operation names still a current member?
+/// Is the peer this operation names still a current member, at `now_unix`?
+/// The snapshot judged the peer's cert when it installed; this judges it again
+/// at the verifier's clock, so a cert that lapsed since then denies
+/// (`future/0120`).
 fn peer_is_member(op: &ClassOperation<'_>, ctx: &VerifyCtx<'_>, local_device_uuid: &str) -> bool {
     let peer = match op {
         ClassOperation::SshAdmission { dialer, .. } => Some(*dialer),
@@ -464,7 +467,10 @@ fn peer_is_member(op: &ClassOperation<'_>, ctx: &VerifyCtx<'_>, local_device_uui
         _ => None,
     };
     match peer {
-        Some(uuid) => ctx.snapshot.endpoint_of(uuid).is_some(),
+        Some(uuid) => ctx
+            .snapshot
+            .endpoint_of(uuid)
+            .is_some_and(|id| ctx.snapshot.contains_at(&id, ctx.now_unix)),
         None => true,
     }
 }
@@ -1420,6 +1426,32 @@ mod tests {
             DenyReason::SubjectSeatNotMember.max_by(DenyReason::PeerNotMember),
             DenyReason::SubjectSeatNotMember
         );
+    }
+
+    /// future/0120: a dialer the installed snapshot still binds stops being a
+    /// member once its cert lapses, at the verifier's clock, inclusive of the
+    /// instant (`snapshot_with`'s certs lapse at `NOW + 86_400`).
+    #[test]
+    fn peer_is_member_ends_a_dialer_at_its_cert_expiry() {
+        const DIALER: &str = "00000000-0000-4000-8000-00000000d1a1";
+        let root = MeshRoot::generate();
+        let snap = snapshot_with(&root, &[SEAT, DIALER]);
+        let op = ClassOperation::SshAdmission {
+            dialer: DIALER,
+            target_service: "ssh",
+        };
+        for (now, want) in [(NOW, true), (NOW + 86_400, true), (NOW + 86_401, false)] {
+            let ctx = VerifyCtx {
+                snapshot: &snap,
+                set: None,
+                subject_user: "unused",
+                local_device_uuid: SEAT,
+                local_endpoint_id: [1u8; 32],
+                now_unix: now,
+                max_set_staleness_secs: crate::DEFAULT_MAX_SET_STALENESS_SECS,
+            };
+            assert_eq!(peer_is_member(&op, &ctx, SEAT), want, "at {now}");
+        }
     }
 
     #[test]

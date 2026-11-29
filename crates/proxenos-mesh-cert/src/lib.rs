@@ -2148,6 +2148,26 @@ impl AuthorizedSet {
         self.ids.contains(id)
     }
 
+    /// Whether `id` is a member AT `now_unix`: in the set, and the cert that
+    /// binds it has not lapsed since the set was built (`future/0120`).
+    /// [`contains`](Self::contains) answers for the install instant only;
+    /// every gate that judges a live peer asks this instead, so a cert that
+    /// lapses between snapshot installs ends that member's authorization at
+    /// its own `not_after_unix` rather than at the next install or restart.
+    ///
+    /// The instant is inclusive, exactly as [`verify_cert`] reads it at
+    /// install (`not_after_unix < now_unix` is expired). No clock-skew
+    /// tolerance: the caller's wall clock decides, so a seat whose clock runs
+    /// ahead drops a member early by its skew; a clock stepped backwards
+    /// re-admits until it passes the instant again.
+    pub fn contains_at(&self, id: &[u8; 32], now_unix: u64) -> bool {
+        self.ids.contains(id)
+            && self
+                .members
+                .values()
+                .any(|m| &m.endpoint_id == id && now_unix <= m.not_after_unix)
+    }
+
     /// Number of authorized endpoints.
     pub fn len(&self) -> usize {
         self.ids.len()
@@ -2365,6 +2385,70 @@ mod tests {
             "a device the snapshot does not bind has no deadline to report — \
              never an expiry of zero"
         );
+    }
+
+    /// future/0120: membership at an instant. The set is built while the cert
+    /// is in window; `contains` keeps answering for that build, `contains_at`
+    /// ends the member at its own expiry, inclusive of the instant.
+    #[test]
+    fn contains_at_ends_a_member_at_its_own_expiry() {
+        let root = MeshRoot::generate();
+        let (member, loser, stranger) = ([3u8; 32], [4u8; 32], [5u8; 32]);
+        let set = AuthorizedSet::from_snapshot(
+            &snapshot_for(
+                &root,
+                1,
+                &[
+                    (member, "00000000-0000-4000-8000-0000000000e1"),
+                    (loser, "00000000-0000-4000-8000-0000000000e1"),
+                ],
+                &[],
+            ),
+            &root.root_public_sec1(),
+            NOW,
+            POLICY,
+        )
+        .unwrap();
+
+        for (id, now, want, why) in [
+            (member, NOW, true, "in window at the build"),
+            (member, VALID_UNTIL, true, "the expiry instant is inclusive"),
+            (member, VALID_UNTIL + 1, false, "lapsed one second after"),
+            (member, u64::MAX, false, "far past"),
+            (loser, NOW, false, "a dropped duplicate is never a member"),
+            (stranger, NOW, false, "a stranger is never a member"),
+        ] {
+            assert_eq!(set.contains_at(&id, now), want, "{why}");
+        }
+        assert!(
+            set.contains(&member),
+            "contains stays the install-time answer"
+        );
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(64))]
+        /// The twin of the table above: for every instant, `contains_at` is
+        /// `contains` AND the instant is within the cert.
+        #[test]
+        fn contains_at_is_contains_within_the_cert(now in 0u64..=u64::MAX) {
+            let root = MeshRoot::generate();
+            let member = [3u8; 32];
+            let set = AuthorizedSet::from_snapshot(
+                &snapshot_for(
+                    &root,
+                    1,
+                    &[(member, "00000000-0000-4000-8000-0000000000e1")],
+                    &[],
+                ),
+                &root.root_public_sec1(),
+                NOW,
+                POLICY,
+            )
+            .unwrap();
+            proptest::prop_assert_eq!(set.contains_at(&member, now), now <= VALID_UNTIL);
+            proptest::prop_assert!(!set.contains_at(&[5u8; 32], now));
+        }
     }
 
     #[test]

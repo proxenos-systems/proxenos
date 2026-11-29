@@ -375,9 +375,10 @@ impl Inner {
     ///
     /// Two refusals share one reason by ruling: a peer the snapshot does not
     /// bind, and a peer whose cert has EXPIRED per that same snapshot. The
-    /// second exists because membership is otherwise time-blind between
-    /// snapshot installs (`future/0120`), and a path attacker can delay the
-    /// snapshot that would detach a seat.
+    /// second keeps the tenant's own resolution as strict as the transport
+    /// gate, which since `future/0120` also judges each member at the clock:
+    /// a path attacker can delay the snapshot that would detach a seat, so
+    /// expiry is checked here, per request, without waiting for one.
     ///
     /// Retention resolves through here too ([`SshAgentHandler::retains_key`]),
     /// so the expiry is re-checked by the SWEEP as well as at open and per

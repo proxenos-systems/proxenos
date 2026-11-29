@@ -373,13 +373,20 @@ pub trait MembershipView: Send + Sync + std::fmt::Debug {
     fn admits(&self, id: &MeshId) -> bool;
 }
 
-/// The single-mesh view: admit iff `id` is in the one phone-rooted set. This is
-/// byte-identical to the gate [`AdmissionHook`] held before the view seam, so
-/// every seat / supervisor / BYO-relay caller of [`AdmissionHook::new`] is
-/// unchanged — an `Arc<RwLock<AuthorizedSet>>` coerces straight through it.
+/// The single-mesh view: admit iff `id` is a member of the one phone-rooted
+/// set AT THIS INSTANT ([`AuthorizedSet::contains_at`] on the wall clock), so a
+/// cert that lapsed since the install is refused here, on both sides of every
+/// handshake and before it (`future/0120`). Every seat / supervisor /
+/// BYO-relay caller of [`AdmissionHook::new`] gets it through this impl — an
+/// `Arc<RwLock<AuthorizedSet>>` coerces straight through it.
 impl MembershipView for RwLock<AuthorizedSet> {
     fn admits(&self, id: &MeshId) -> bool {
-        self.read().map(|s| s.contains(id)).unwrap_or(false)
+        // A clock before the epoch reads 0, which admits every in-set member:
+        // the install itself judged those certs, so 0 widens nothing.
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        self.read().map(|s| s.contains_at(id, now)).unwrap_or(false)
     }
 }
 
@@ -1158,8 +1165,15 @@ mod tests {
     use std::time::Duration;
 
     const ALPN: &[u8] = b"proxenos-mesh-test/0";
-    const NOW: u64 = 1;
-    const VALID_UNTIL: u64 = NOW + 30 * 86_400;
+    /// The real clock: the single-mesh hook judges a member at the wall
+    /// clock (`future/0120`), so a set these tests gate on must be built, and
+    /// its certs dated, at that same clock.
+    fn now() -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+    }
 
     fn random_secret() -> SecretKey {
         let mut seed = [0u8; 32];
@@ -1175,6 +1189,40 @@ mod tests {
         fn admits(&self, id: &MeshId) -> bool {
             *id == self.0
         }
+    }
+
+    /// future/0120: the single-mesh view judges membership at the wall clock.
+    /// The set is built a day before a cert lapsed (so the install admitted
+    /// it and `contains` still does); the hook refuses it now, on the ONE
+    /// decision both `after_handshake` sides and `early_admission` ask.
+    #[test]
+    fn the_single_mesh_view_refuses_a_member_whose_cert_lapsed_after_the_install() {
+        let (lapsed, live) = (
+            *random_secret().public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let mut lapsed_cert = member_payload(lapsed, "00000000-0000-4000-8000-0000000000da");
+        lapsed_cert.not_after_unix = now() - 86_400;
+        let root = MeshRoot::generate();
+        let certs = vec![
+            root.mint(lapsed_cert).unwrap(),
+            root.mint(member_payload(live, "00000000-0000-4000-8000-0000000000db"))
+                .unwrap(),
+        ];
+        let set = AuthorizedSet::from_snapshot(
+            &root.sign_snapshot(1, &certs, &[]).unwrap(),
+            &root.root_public_sec1(),
+            now() - 2 * 86_400,
+            VerifierPolicy::AllowDevSoftware,
+        )
+        .unwrap();
+        assert!(set.contains(&lapsed), "the rig: the install admitted it");
+        let view = RwLock::new(set);
+        assert!(!view.admits(&lapsed), "a lapsed member is refused");
+        assert!(view.admits(&live), "an in-window member is admitted");
+        let hook = AdmissionHook::new(Arc::new(view));
+        assert!(hook.refuses_non_member(&lapsed));
+        assert!(!hook.refuses_non_member(&live));
     }
 
     /// The pre-handshake decision (owed release-readiness/t8/11), row by row:
@@ -1340,7 +1388,7 @@ mod tests {
             role: "member".to_string(),
             chain_depth: 1,
             allowed_routes: vec![],
-            not_after_unix: VALID_UNTIL,
+            not_after_unix: now() + 30 * 86_400,
             format_version: 0, // stamped by mint
             capability_pubkey: vec![],
             transport_key_kind: 0, // stamped by mint
@@ -1371,7 +1419,7 @@ mod tests {
         let set = AuthorizedSet::from_snapshot(
             &snapshot,
             &root.root_public_sec1(),
-            NOW,
+            now(),
             VerifierPolicy::AllowDevSoftware,
         )
         .unwrap();
@@ -1451,7 +1499,7 @@ mod tests {
         let set = AuthorizedSet::from_snapshot(
             &snapshot,
             &root.root_public_sec1(),
-            NOW,
+            now(),
             VerifierPolicy::AllowDevSoftware,
         )
         .unwrap();
@@ -1547,7 +1595,7 @@ mod tests {
         let set = AuthorizedSet::from_snapshot(
             &snapshot,
             &root.root_public_sec1(),
-            NOW,
+            now(),
             VerifierPolicy::AllowDevSoftware,
         )
         .unwrap();
@@ -1798,7 +1846,7 @@ mod tests {
         let set = AuthorizedSet::from_snapshot(
             &snapshot,
             &root.root_public_sec1(),
-            NOW,
+            now(),
             VerifierPolicy::AllowDevSoftware,
         )
         .unwrap();
@@ -1929,7 +1977,7 @@ mod tests {
         let set = AuthorizedSet::from_snapshot(
             &snapshot,
             &root.root_public_sec1(),
-            NOW,
+            now(),
             VerifierPolicy::AllowDevSoftware,
         )
         .unwrap();

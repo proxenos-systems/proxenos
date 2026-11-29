@@ -1327,6 +1327,10 @@ pub(crate) struct SupervisorCore {
     /// The static coordinator ids (the derived reconcile's exclusion set —
     /// a static entry always wins its derived twin).
     static_coordinator_ids: HashSet<MeshId>,
+    /// What the lapse report has already said for the INSTALLED epoch
+    /// (`future/0120`): one WARN per lapsed member, one ERROR when every other
+    /// member has lapsed. Cleared when the epoch moves.
+    lapse_reported: LapseReported,
     /// The seat's self-published directory services (composed in `start()`
     /// — `run()`'s session publishes and the serving-directory self-seed
     /// share it).
@@ -1882,6 +1886,7 @@ impl SupervisorCore {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .refill();
+        self.report_lapsed_members(now);
         self.sweep();
         self.reconcile_redials();
         self.reconcile_coordinator_clients();
@@ -2197,6 +2202,9 @@ impl SupervisorCore {
         epoch_moved: bool,
     ) {
         self.stripped_hint_warned.retain(|(_, e)| *e == epoch);
+        if epoch_moved {
+            self.lapse_reported = LapseReported::default();
+        }
         #[cfg(test)]
         self.tap(TapEvent::SnapshotInstalled { epoch, source });
         // Same bytes carry the same relays, so a heal has nothing to
@@ -2376,7 +2384,44 @@ impl SupervisorCore {
     /// Clause order is load-bearing: membership runs FIRST, so by the time the
     /// grant clause runs it only ever sees peers that are still members and
     /// can attribute its own kills to coverage loss alone.
+    /// The loud half of `future/0120`: a lapse ends a member's connections
+    /// within a tick, so it is reported where an operator looks, once per
+    /// installed epoch. Log only (no audit kind, no wire field).
+    fn report_lapsed_members(&mut self, now: u64) {
+        let (lapsed, every_other_lapsed) = {
+            let set = self
+                .authorized
+                .read()
+                .unwrap_or_else(PoisonError::into_inner);
+            lapsed_members(&set, self.local_id, now)
+        };
+        for (id, device_uuid, not_after_unix) in lapsed {
+            if self.lapse_reported.members.insert(id) {
+                tracing::warn!(
+                    target: "mesh",
+                    peer = %hex(&id),
+                    device_uuid = device_uuid.as_deref().unwrap_or(""),
+                    not_after_unix,
+                    own = id == self.local_id,
+                    "member cert expired; its mesh connections are closed and refused"
+                );
+            }
+        }
+        if every_other_lapsed && !self.lapse_reported.every_other {
+            self.lapse_reported.every_other = true;
+            tracing::error!(
+                target: "mesh",
+                "every other member's certificate has expired; this seat can reach no peer \
+                 until a newer membership snapshot installs (re-run the ceremony)"
+            );
+        }
+    }
+
     fn sweep(&mut self) {
+        // The membership clause judges each peer at THIS instant: a member
+        // whose cert lapsed since the install has left the set (future/0120),
+        // closed `revoked` like a removal (expiry is membership, ruling 3).
+        let now = now_unix();
         let kill: Vec<ConnKey> = {
             let set = self
                 .authorized
@@ -2384,7 +2429,7 @@ impl SupervisorCore {
                 .unwrap_or_else(PoisonError::into_inner);
             self.registry
                 .iter()
-                .filter(|(peer, _)| !set.contains(peer))
+                .filter(|(peer, _)| !set.contains_at(peer, now))
                 .flat_map(|(peer, conns)| {
                     conns.iter().map(|c| ConnKey {
                         peer: *peer,
@@ -2512,11 +2557,12 @@ impl SupervisorCore {
         // spends and a count-of-1 record's connection survives exhaustion.
         // An unresolvable peer retains nothing. A peer outside the set has
         // already been closed by the membership clause above, which is why
-        // clause order is load-bearing here too. A peer still IN the set
-        // whose cert has lapsed is not: `contains` is time-blind between
-        // installs (`future/0120`), so it reaches this clause, and the
-        // handler's resolution (which refuses a lapsed cert) retains nothing
-        // for it. That close is attributed `revoked`, not `grant-revoked`:
+        // clause order is load-bearing here too. A peer whose cert has
+        // lapsed is closed there as well, since that clause judges at the
+        // clock (`future/0120`). This clause still meets a lapse when the
+        // cert lapses between that clause's clock read and the handler's
+        // (the handler's resolution refuses a lapsed cert, so it retains
+        // nothing). That close is attributed `revoked`, not `grant-revoked`:
         // expiry is membership loss (threat-model ruling 3), and
         // `grant-revoked` is reserved for grant omission (ruling 2). The
         // expiry test is here rather than inside `retains_key`, so that seam
@@ -2610,6 +2656,7 @@ impl SupervisorCore {
     fn dial_targets(&mut self) -> Vec<StaticPeer> {
         let mut targets = self.static_peers.clone();
         let mut seen: HashSet<MeshId> = targets.iter().map(|p| p.id).collect();
+        let now = now_unix();
         {
             let set = self
                 .authorized
@@ -2619,7 +2666,7 @@ impl SupervisorCore {
                 if id == self.local_id
                     || seen.contains(&id)
                     || !entry.presence
-                    || !set.contains(&id)
+                    || !set.contains_at(&id, now)
                 {
                     continue;
                 }
@@ -2635,7 +2682,11 @@ impl SupervisorCore {
             // dial targets even when it polls no upstream. Client-directory
             // and static entries win the same-peer conflict (already `seen`).
             for (id, presence, relay_url) in self.serving_directory_view() {
-                if id == self.local_id || seen.contains(&id) || !presence || !set.contains(&id) {
+                if id == self.local_id
+                    || seen.contains(&id)
+                    || !presence
+                    || !set.contains_at(&id, now)
+                {
                     continue;
                 }
                 seen.insert(id);
@@ -2688,13 +2739,14 @@ impl SupervisorCore {
             return; // the loop is not running (deterministic-test posture)
         };
         let mut desired: HashMap<MeshId, Option<String>> = HashMap::new();
+        let now = now_unix();
         {
             let set = self
                 .authorized
                 .read()
                 .unwrap_or_else(PoisonError::into_inner);
             for (id, entry) in self.directory_union() {
-                if entry.coord && id != self.local_id && set.contains(&id) {
+                if entry.coord && id != self.local_id && set.contains_at(&id, now) {
                     desired.insert(id, entry.relay_url.clone());
                 }
             }
@@ -2704,7 +2756,7 @@ impl SupervisorCore {
                         continue;
                     };
                     if id != self.local_id
-                        && set.contains(&id)
+                        && set.contains_at(&id, now)
                         && e.services.iter().any(|s| s == crate::COORD_SERVICE)
                     {
                         desired.entry(id).or_insert(e.relay_url);
@@ -2788,7 +2840,7 @@ impl SupervisorCore {
             let authorized = self
                 .authorized
                 .read()
-                .map(|s| s.contains(&peer))
+                .map(|s| s.contains_at(&peer, now_unix()))
                 .unwrap_or(false);
             if !authorized {
                 continue;
@@ -2810,7 +2862,7 @@ impl SupervisorCore {
                 // backed off.
                 let still_member = authorized
                     .read()
-                    .map(|s| s.contains(&target.id))
+                    .map(|s| s.contains_at(&target.id, now_unix()))
                     .unwrap_or(false);
                 if !still_member {
                     let _ = tx
@@ -3180,7 +3232,7 @@ impl SupervisorCore {
         let authorized = self
             .authorized
             .read()
-            .map(|s| s.contains(&peer))
+            .map(|s| s.contains_at(&peer, now_unix()))
             .unwrap_or(false);
         if !authorized {
             self.terminate(key, Input::Revoked, None);
@@ -3800,7 +3852,7 @@ impl SupervisorCore {
                 .read()
                 .unwrap_or_else(PoisonError::into_inner);
             let ceiling = self.ceiling.read().unwrap_or_else(PoisonError::into_inner);
-            if !set.contains(&key.peer) {
+            if !set.contains_at(&key.peer, now_unix()) {
                 Some(Input::Revoked)
             } else if ceiling.active() && relay_deauthorized(c, &ceiling) {
                 Some(Input::RelayDeauthorized)
@@ -4715,6 +4767,42 @@ fn agent_coverage_close(
     })
 }
 
+/// See [`SupervisorCore::lapse_reported`].
+#[derive(Debug, Default)]
+pub(crate) struct LapseReported {
+    members: HashSet<MeshId>,
+    every_other: bool,
+}
+
+/// The members of `set` whose cert has lapsed at `now` (in the set, not a
+/// member at `now`), each with its device uuid and expiry; and whether every
+/// member OTHER than `local` has lapsed (false when there is no other member).
+fn lapsed_members(
+    set: &AuthorizedSet,
+    local: MeshId,
+    now: u64,
+) -> (Vec<(MeshId, Option<String>, u64)>, bool) {
+    let mut lapsed = Vec::new();
+    let (mut others, mut others_lapsed) = (0usize, 0usize);
+    for id in set.member_ids() {
+        let gone = !set.contains_at(id, now);
+        if *id != local {
+            others += 1;
+            others_lapsed += usize::from(gone);
+        }
+        if gone {
+            let uuid = set.sole_device_uuid_of(id).map(str::to_owned);
+            let not_after = uuid
+                .as_deref()
+                .and_then(|u| set.not_after_of(u))
+                .unwrap_or(0);
+            lapsed.push((*id, uuid, not_after));
+        }
+    }
+    lapsed.sort_unstable_by_key(|(id, _, _)| *id);
+    (lapsed, others > 0 && others == others_lapsed)
+}
+
 pub(crate) fn now_unix() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -5050,6 +5138,7 @@ impl MeshSupervisor {
             coord,
             coord_clients: HashMap::new(),
             static_coordinator_ids: cfg.coordinators.iter().map(|c| c.id).collect(),
+            lapse_reported: LapseReported::default(),
             services,
             poll_interval: cfg.poll_interval,
             coord_shutdown: None,
@@ -7033,6 +7122,7 @@ mod tests {
             coord: None,
             coord_clients: HashMap::new(),
             static_coordinator_ids: HashSet::new(),
+            lapse_reported: LapseReported::default(),
             services: vec![],
             poll_interval: Duration::from_millis(50),
             coord_shutdown: None,
@@ -7167,6 +7257,7 @@ mod tests {
             coord: None,
             coord_clients: HashMap::new(),
             static_coordinator_ids: HashSet::new(),
+            lapse_reported: LapseReported::default(),
             services: vec![],
             poll_interval: Duration::from_millis(50),
             coord_shutdown: None,
@@ -8445,6 +8536,7 @@ mod tests {
             coord: None,
             coord_clients: HashMap::new(),
             static_coordinator_ids: HashSet::new(),
+            lapse_reported: LapseReported::default(),
             services: vec![],
             poll_interval: Duration::from_millis(50),
             coord_shutdown: None,
@@ -8587,6 +8679,7 @@ mod tests {
             coord: None,
             coord_clients: HashMap::new(),
             static_coordinator_ids: HashSet::new(),
+            lapse_reported: LapseReported::default(),
             services: vec![],
             poll_interval: Duration::from_millis(50),
             coord_shutdown: None,
@@ -8837,6 +8930,7 @@ mod tests {
             coord: None,
             coord_clients: HashMap::new(),
             static_coordinator_ids: HashSet::new(),
+            lapse_reported: LapseReported::default(),
             services: vec![],
             poll_interval: Duration::from_millis(50),
             coord_shutdown: None,
@@ -9934,6 +10028,7 @@ mod tests {
             coord: None,
             coord_clients: HashMap::new(),
             static_coordinator_ids: HashSet::new(),
+            lapse_reported: LapseReported::default(),
             services: vec![],
             poll_interval: Duration::from_millis(50),
             coord_shutdown: None,
@@ -12063,17 +12158,155 @@ mod tests {
         );
     }
 
+    /// future/0120: the membership sweep judges at the clock. D's cert lapsed
+    /// a minute ago while the installed set (built an hour ago, the cert then
+    /// in window) still carries it: the sweep closes D's live connection as a
+    /// revocation and drops its entry, with no new install. E (in window) is
+    /// untouched.
+    #[tokio::test]
+    async fn the_sweep_closes_a_member_whose_cert_lapsed_since_the_install() {
+        let sk = random_secret();
+        let (id_self, id_d, id_e) = (
+            *sk.public().as_bytes(),
+            *random_secret().public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        let members = [
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (id_d, "00000000-0000-4000-8000-0000000000dd"),
+            (id_e, "00000000-0000-4000-8000-0000000000ee"),
+        ];
+        let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized.clone(),
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        assert!(
+            core.try_install(&snap1, SnapshotSource::File, now_unix())
+                .installed()
+        );
+        let (d, e) = (
+            StubConn::with_alpn(id_d, PRESENCE_ALPN),
+            StubConn::with_alpn(id_e, PRESENCE_ALPN),
+        );
+        core.register(Arc::new(d.clone()), Direction::WeDialed);
+        core.register(Arc::new(e.clone()), Direction::WeDialed);
+
+        let now = now_unix();
+        let certs: Vec<_> = members
+            .iter()
+            .map(|(id, dev)| {
+                let mut payload = member_payload(*id, dev);
+                if *id == id_d {
+                    payload.not_after_unix = now - 60;
+                }
+                root.mint(payload).unwrap()
+            })
+            .collect();
+        let lapsed = AuthorizedSet::from_snapshot(
+            &root.sign_snapshot(1, &certs, &[]).unwrap(),
+            &root.root_public_sec1(),
+            now - 3600,
+            VerifierPolicy::AllowDevSoftware,
+        )
+        .unwrap();
+        assert!(lapsed.contains(&id_d), "the rig: D is still IN the set");
+        *authorized.write().unwrap() = lapsed;
+
+        core.sweep();
+
+        assert_eq!(
+            d.closes(),
+            vec![(CLOSE_REVOKED, b"revoked".to_vec())],
+            "a lapsed member's live connection closes as a revocation"
+        );
+        assert!(e.closes().is_empty(), "an in-window member is untouched");
+        assert!(!core.registry.contains_key(&id_d), "D's entry is gone");
+        assert!(core.registry.contains_key(&id_e));
+    }
+
+    /// The lapse report's decision (`future/0120`, the loud half), row by row:
+    /// who has lapsed at an instant, and whether every OTHER member has.
+    #[test]
+    fn lapsed_members_names_each_lapse_and_the_whole_fleet_lapse() {
+        let root = MeshRoot::generate();
+        let (me, a, b) = ([1u8; 32], [2u8; 32], [3u8; 32]);
+        let now = now_unix();
+        let cert = |id: [u8; 32], dev: &str, not_after: u64| {
+            let mut p = member_payload(id, dev);
+            p.not_after_unix = not_after;
+            root.mint(p).unwrap()
+        };
+        let certs = vec![
+            cert(me, "00000000-0000-4000-8000-0000000000a0", now + 1000),
+            cert(a, "00000000-0000-4000-8000-0000000000a1", now + 100),
+            cert(b, "00000000-0000-4000-8000-0000000000a2", now + 200),
+        ];
+        let set = AuthorizedSet::from_snapshot(
+            &root.sign_snapshot(1, &certs, &[]).unwrap(),
+            &root.root_public_sec1(),
+            now,
+            VerifierPolicy::AllowDevSoftware,
+        )
+        .unwrap();
+        let ids = |v: &[(MeshId, Option<String>, u64)]| v.iter().map(|r| r.0).collect::<Vec<_>>();
+
+        let (l, all) = lapsed_members(&set, me, now + 100);
+        assert!(l.is_empty() && !all, "the instant itself is in window");
+        let (l, all) = lapsed_members(&set, me, now + 101);
+        assert_eq!((ids(&l), all), (vec![a], false), "one lapse");
+        assert_eq!(
+            l[0].1.as_deref(),
+            Some("00000000-0000-4000-8000-0000000000a1")
+        );
+        assert_eq!(l[0].2, now + 100);
+        let (l, all) = lapsed_members(&set, me, now + 201);
+        assert_eq!((ids(&l), all), (vec![a, b], true), "every other member");
+        let (l, all) = lapsed_members(&set, me, now + 1001);
+        assert_eq!(
+            (ids(&l), all),
+            (vec![me, a, b], true),
+            "this seat's own too"
+        );
+        let alone = AuthorizedSet::from_snapshot(
+            &root.sign_snapshot(1, &certs[..1], &[]).unwrap(),
+            &root.root_public_sec1(),
+            now,
+            VerifierPolicy::AllowDevSoftware,
+        )
+        .unwrap();
+        assert!(
+            !lapsed_members(&alone, me, now).1,
+            "no other member: never the fleet error"
+        );
+    }
+
     /// gortyn/4.6 review F-15: a requester whose cert has LAPSED, while the
-    /// installed set still carries it (membership is time-blind between
-    /// installs, `future/0120`), loses its served keys through the agent
-    /// clause — and that close is attributed to MEMBERSHIP (`revoked`),
-    /// never to grant omission (`grant-revoked`). Threat-model rulings 2
-    /// and 3.
+    /// installed set still carries it, has its agent connection closed as
+    /// MEMBERSHIP loss (`revoked`), never as grant omission (`grant-revoked`).
+    /// Threat-model rulings 2 and 3.
     ///
+    /// Since `future/0120` the membership clause judges at the clock, so it
+    /// is that clause, not the agent clause, that closes D here; both say
+    /// `revoked`. The agent clause's own lapse attribution (the clock-read
+    /// straddle) is pinned with an injected clock by
+    /// `the_lapse_attribution_holds_at_its_boundaries_and_across_the_expiry_second`.
     /// The control is a second, in-window requester whose key lost coverage
-    /// in the same sweep: it keeps `grant-revoked`. The `contains`
-    /// assertion is what makes this the agent clause's attribution and not
-    /// the membership clause's: that clause would also say `revoked`.
+    /// in the same sweep: it keeps `grant-revoked`.
     #[tokio::test]
     async fn a_lapsed_requesters_agent_conn_closes_revoked_not_grant_revoked() {
         const KEY_D: &str = "SHA256:ddddddddddddddddddddddddddddddddddddddddddd";
@@ -12154,8 +12387,7 @@ mod tests {
         .unwrap();
         assert!(
             lapsed.contains(&id_d),
-            "the lapsed requester must still be IN the set, or the membership \
-             clause (not the agent clause) is what closes it"
+            "the rig: the lapsed requester is still IN the installed set"
         );
         *authorized.write().unwrap() = lapsed;
 
@@ -16228,6 +16460,7 @@ mod tests {
                 coord: None,
                 coord_clients: HashMap::new(),
                 static_coordinator_ids: HashSet::new(),
+                lapse_reported: LapseReported::default(),
                 services: vec![],
                 poll_interval: Duration::from_millis(50),
                 coord_shutdown: None,
