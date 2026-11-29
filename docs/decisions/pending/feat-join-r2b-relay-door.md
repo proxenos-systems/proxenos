@@ -1,5 +1,7 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-867-outside2-1 | 2026-11-29 | Operator: four findings of the relay door's second outside round are stated limits, not code changes; one is declined as already documented; the waiting-attempt queue's numbers join owed t9/96, and moving the event sink's writes off the runtime's workers is owed. [§](#rr-867-outside2-1--four-stated-limits-and-two-owed-clauses) |
+| rr-867-outside2-triage-1 | 2026-11-29 | Spent. Arbiter: triaged the relay door's second outside round: the door's answer after its linger and a handler ended by shutdown close with the refusal code, the reclaim mark is read in one hold, a failed coordinator bind shuts the relay down, the request cap's window cannot overflow, and four tests are tightened; a stalled event sink holding a successful answer was then ruled a stated limit with an owed item, on the operator's pick. |
 | rr-867-round1-precheck-1 | 2026-11-29 | Spent. Arbiter: accepted the pre-check of the relay door's local review round after its second delta, with one correction; owed t13/114 says its dial-site search ran over `crates/` and names the hits outside it, the batch's head sentence names the three runs re-run at the fix commit, and no second round is run. |
 | rr-867-delta2-pin-decline-1 | 2026-11-29 | Operator: the agora config test keeps its exact compare against the startup refusal's text; the second delta review's suggestion to check only that the text is contained is declined. [§](#rr-867-delta2-pin-decline-1--the-config-test-keeps-its-exact-compare) |
 | rr-867-delta2-triage-1 | 2026-11-29 | Spent. Arbiter: triaged the relay door's second delta review: the deadline test cuts its forwarder once the stalled handshake starts, and a long doc line is rewrapped; the two record findings are answered by the last record rebuild, with owed t9/103 gaining its criterion bullet in the batch's close text; the hand-listed dial bounds become an owed item and the exact-compare finding is declined, each on the operator's pick; the order of the work. |
@@ -40,6 +42,16 @@
 | rr-door-approve-1 | 2026-11-17 | Operator: the join ceremony's relay door (plan 2) is approved as behaviour in form 2b, the door under its own key. [§](#rr-door-approve-1--the-relay-door-approved-as-behaviour-form-2b) |
 
 
+
+### rr-867-outside2-1 — four stated limits and two owed clauses
+
+- **Date:** 2026-11-29
+- **Decided by:** operator, choosing the option recommended to them for each
+- **Status:** in force
+- **Question:** The relay door's second outside round found, among others: a request complete just after the read deadline is still served; a closed connection's share is freed one task wake after the close, so an attempt in that wake is refused; the public bind takes port 0; the key file's checks and its read open it separately; the endpoint's queue of waiting attempts is larger than the door's stated bound; and a stalled opt-in event sink can hold a successful answer before it is sent. Which are changed in code?
+- **Decision:** None of these is changed in code. The read deadline bounds the wait, the close's release runs on a task the close wakes, and port 0 is the caller's to refuse: each is a stated limit, one doc sentence each. The key file's check-then-read is declined as already documented, with no owed item. The door's doc names the waiting-attempt queue and the library's defaults, and owed t9/96 gains them, unmeasured. The event sink's limit is widened to successful answers in the door's doc, and moving the sink's writes off the runtime's workers is a new owed item, after 1.0.
+- **Why:** The operator gave no reason of their own. The reasons shown with the recommended options: no invariant rests on a hard read cutoff; the late release fails closed and the peer can retry; the configuration path already refuses port 0; the key file's shape is documented since main and needs write access to the key's directory; the library version exposes no setting for the queue; and for the event sink, an off-worker write would answer it for every event, so it is owed rather than patched at one site.
+- **Supersedes:** none
 
 ### rr-867-delta2-pin-decline-1 — the config test keeps its exact compare
 

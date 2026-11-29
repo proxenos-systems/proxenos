@@ -484,9 +484,10 @@ mod run_loop {
             tokio::signal::unix::signal(tokio::signal::unix::SignalKind::user_defined1())?;
 
         // One token for every task started below. A setup step that fails
-        // after one of them started returns through `?`, and the guard
-        // cancels it on the way out: nothing is left serving after start-up
-        // reported failure.
+        // after one of them started returns early, and the guard cancels
+        // those tasks on the way out. The relay server is not under it: the
+        // one step that can fail after it serves, the coordinator's bind,
+        // shuts it down on its error arm before returning.
         let shutdown = CancellationToken::new();
         let _cancel_on_return = shutdown.clone().drop_guard();
         // Two counts, one per endpoint (rr-door-cap-split-1): a source's
@@ -540,18 +541,25 @@ mod run_loop {
         // The coordinator half — admission over the registry view (any slot ∪
         // warming), served via the slot-resolving router.
         let view: Arc<dyn MembershipView> = registry.clone();
-        let transport = Arc::new(
-            proxenos_mesh::endpoint::bind_endpoint_view(
-                &key,
-                vec![COORD_ALPN.to_vec()],
-                &coord_section.relay_urls,
-                view,
-                false,
-                coord_section.lan_discovery.unwrap_or(true),
-                caps.coordinator.clone(),
-            )
-            .await?,
-        );
+        let transport = match proxenos_mesh::endpoint::bind_endpoint_view(
+            &key,
+            vec![COORD_ALPN.to_vec()],
+            &coord_section.relay_urls,
+            view,
+            false,
+            coord_section.lan_discovery.unwrap_or(true),
+            caps.coordinator.clone(),
+        )
+        .await
+        {
+            Ok(transport) => Arc::new(transport),
+            // The relay serves already and is not under the token: a client
+            // it admitted would outlive this error without its shutdown.
+            Err(e) => {
+                let _ = server.shutdown().await;
+                return Err(e.into());
+            }
+        };
         tracing::info!(
             coordinator_id = %hex(&endpoint_id),
             policy = ?policy,
@@ -907,6 +915,37 @@ mod run_loop {
             assert!(
                 at(concat!("bound.", "serve(")) > relay.max(coordinator),
                 "the door serves before the relay and the coordinator are up"
+            );
+        }
+
+        /// A coordinator bind that fails after the relay serves shuts the
+        /// relay down before it returns: the relay is not under the start-up
+        /// token, so a client it admitted would outlive the error. Scraped,
+        /// as above: the bind's error arm, up to its return, awaits the
+        /// relay's shutdown (the loop's own shutdown is past `serve_hosted(`).
+        #[test]
+        fn run_hosted_shuts_the_relay_down_when_the_coordinator_bind_fails() {
+            let code: String = include_str!("lib.rs")
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("//"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let start = code
+                .find(concat!("async fn run_", "hosted("))
+                .expect("run_hosted");
+            let f = &code[start..];
+            let f = &f[..f.find("\n    }\n").expect("run_hosted closes")];
+            let bind = &f[f
+                .find(concat!("bind_endpoint", "_view("))
+                .expect("the coordinator's bind")..];
+            let bind = &bind[..bind
+                .find(concat!("serve_", "hosted("))
+                .expect("the coordinator serves")];
+            let arm = &bind[bind.find("Err(").expect("the bind's error arm")..];
+            let arm = &arm[..arm.find("return ").expect("the error arm returns")];
+            assert!(
+                arm.contains(concat!("server.", "shutdown().await")),
+                "the coordinator bind's error returns with the relay serving:{arm}"
             );
         }
 

@@ -1086,9 +1086,10 @@ async fn a_bound_door_dropped_unserved_frees_its_address() {
 /// first delta review). The limits' receive windows bound what a
 /// connection can make the door buffer unread, not a request's size: the
 /// door reads as data arrives. Through `door::bind`, not `Rig::door`, which
-/// binds without those limits. The at-cap request's snapshot is zeros, so
-/// it is refused at a step after the read; what is pinned is that it was
-/// read whole, not refused Unread at the read deadline.
+/// binds without those limits. The at-cap request is all voucher token,
+/// under a length that needs every byte of it: read whole it is refused at
+/// the voucher, and a byte short it would be refused at the framing
+/// (Malformed), so what is pinned is that it was read whole.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_door_limits_carry_a_request_at_the_cap_and_refuse_one_over_it() {
     let rig = Rig::start().await;
@@ -1103,25 +1104,22 @@ async fn the_door_limits_carry_a_request_at_the_cap_and_refuse_one_over_it() {
         .seat(JOINER_SEED, SeatHook::Any, Posture::default())
         .await;
     let cap = bounds().request_cap;
-    let at_cap = encode_request(&rig.token, &vec![0u8; cap - 2 - rig.token.len()]);
-    assert_eq!(at_cap.len(), cap);
+    let mut at_cap = u16::try_from(cap - 2).unwrap().to_be_bytes().to_vec();
+    at_cap.resize(cap, b'x');
     assert_eq!(
         submit(&joiner, door_id, &hints, &at_cap).await,
         the_refusal()
     );
     let counters = running.door.counters();
-    let after_the_read: u64 = DoorRefusal::ALL
-        .iter()
-        .filter(|step| !matches!(step, DoorRefusal::Unread | DoorRefusal::Oversize))
-        .map(|step| counters.refused(*step))
-        .sum();
     assert_eq!(
         (
             counters.refused(DoorRefusal::Unread),
             counters.refused(DoorRefusal::Oversize),
-            after_the_read
+            counters.refused(DoorRefusal::Malformed),
+            counters.refused(DoorRefusal::Voucher),
+            counters.refused_total()
         ),
-        (0, 0, 1),
+        (0, 0, 0, 1, 1),
         "the request at the cap was not read whole"
     );
     assert_eq!(
@@ -1418,7 +1416,9 @@ async fn the_answer_deadline_frees_a_permit_whose_client_never_reads() {
 /// handler still reading a body when the shutdown comes has given its
 /// permit back by then. On the current-thread runtime, with `serve` driven
 /// by this test's own task, the check after it returns runs before any task
-/// it merely aborted is polled again.
+/// it merely aborted is polled again. The submitter sees the refusal's
+/// close, not the code 0 of a connection dropped unclosed (#867's second
+/// outside review).
 #[tokio::test]
 async fn the_doors_shutdown_ends_its_live_handlers_before_serve_returns() {
     let registry = Arc::new(SlotRegistry::new(
@@ -1486,8 +1486,67 @@ async fn the_doors_shutdown_ends_its_live_handlers_before_serve_returns() {
         "serve returned with a handler still holding its permit"
     );
     let (client, conn, _send, _recv) = held;
+    let closed = tokio::time::timeout(PATIENCE, conn.closed())
+        .await
+        .expect("the door closed the connection");
+    match closed {
+        iroh::endpoint::ConnectionError::ApplicationClosed(close) => assert_eq!(
+            close.error_code.into_inner(),
+            u64::from(REFUSAL_CODE),
+            "a handler ended by the shutdown closes with the refusal code"
+        ),
+        other => panic!("the door's close was not an application close: {other:?}"),
+    }
     drop(conn);
     client.close().await;
+}
+
+/// A submitter that reads its answer and never closes sees the byte, then
+/// the refusal code once the linger has passed (#867's second outside review):
+/// the door cannot tell the byte arrived, so it never closes with a code a
+/// submitter without the byte would read as success.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_answered_submitter_that_never_closes_sees_the_refusal_code_after_the_linger() {
+    let mut rig = Rig::start().await;
+    let (door_t, _door) = rig.door(Form::OwnKey, Posture::default(), bounds()).await;
+    let joiner = rig
+        .seat(JOINER_SEED, SeatHook::Any, Posture::default())
+        .await;
+    let conn: Arc<dyn MeshConn> = Arc::from(
+        joiner
+            .dial(
+                door_t.local_id(),
+                &door_t.bound_sockets(),
+                proxenos_mesh::SUBMIT_ALPN,
+            )
+            .await
+            .expect("dial"),
+    );
+    let mut stream = conn.open_stream().await.expect("a stream");
+    stream
+        .write_all(&encode_request(&rig.token, &rig.snap2()))
+        .await
+        .unwrap();
+    stream.shutdown().await.unwrap();
+    let mut got = Vec::new();
+    tokio::time::timeout(PATIENCE, stream.read_to_end(&mut got))
+        .await
+        .expect("the answer within patience")
+        .expect("the answer's stream");
+    assert_eq!(got, vec![ANSWER_INSTALLED]);
+    let cause = tokio::time::timeout(PATIENCE, conn.closed())
+        .await
+        .expect("the door closed the connection");
+    assert_eq!(
+        cause,
+        CloseCause::Peer {
+            code: u64::from(REFUSAL_CODE),
+            reason: vec![]
+        },
+        "after the linger the door closes with the refusal code"
+    );
+    drop(stream);
+    rig.stop().await;
 }
 
 /// After a door install, a member already on the coordinator path fetches the

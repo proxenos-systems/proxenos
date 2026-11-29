@@ -17,7 +17,9 @@
 //!    connections ([`DoorBounds::max_conns`]): over it, the connection is
 //!    refused before anything is read. One request per connection, under one
 //!    read deadline from accept to a complete request; the answer's write and
-//!    the stream's shutdown under [`DoorBounds::answer_deadline`].
+//!    the stream's shutdown under [`DoorBounds::answer_deadline`]. The read
+//!    deadline bounds the wait: a request already complete when it passes is
+//!    served.
 //! 2. The request is capped at [`DoorBounds::request_cap`] bytes before any
 //!    of it is parsed.
 //! 3. The voucher verifies against the pinned issuers (`tier=paid`).
@@ -36,14 +38,21 @@
 //! connection closed with [`REFUSAL_CODE`] and an empty reason, with no
 //! stream bytes. An answer not delivered within the answer deadline closes
 //! the same way, and its decision stands, so the refusal code does not always
-//! mean nothing was installed.
+//! mean nothing was installed. A delivered answer is followed by the same
+//! close once the submitter has closed or a short linger has passed, since
+//! the door cannot tell that the byte arrived: a client reads the answer byte
+//! first, and the code after an answer byte is not a refusal. A handler ended
+//! by the door's shutdown closes the same way.
 //!
 //! Refusals are counted by step in memory. Each decision also emits one
 //! `door_installed`, `door_already_current` or `door_refused` event at
 //! `debug` (and to the opt-in
 //! JSONL sink), naming the submitter's endpoint, the slot, and on a refusal
 //! the refusing step's name ([`DoorRefusal::as_str`]), never a source
-//! address. Nothing else about a submission is kept by this type.
+//! address. Nothing else about a submission is kept by this type. The sink's
+//! write is synchronous on a runtime worker, so a stalled sink can hold a
+//! door permit: a refusal's after its close, and a successful answer, with
+//! its permit, before it is sent.
 //!
 //! It admits nobody: its handshake accepts any endpoint (that is what lets a
 //! machine the relay refuses reach it), and nothing it decides touches relay
@@ -72,7 +81,7 @@ pub const ANSWER_INSTALLED: u8 = 0x01;
 /// The answer byte for "already current" (wire, permanent).
 pub const ANSWER_ALREADY_CURRENT: u8 = 0x02;
 /// How long the door waits for a submitter to close after an answer before
-/// closing itself. The permit is held until then.
+/// closing itself, with [`REFUSAL_CODE`]. The permit is held until then.
 const ANSWER_LINGER: Duration = Duration::from_secs(2);
 
 /// The step a refusal came from. Counts only, never returned on the wire.
@@ -179,7 +188,8 @@ impl DoorRefusal {
 pub struct DoorBounds {
     /// Bytes per request, checked before any parse.
     pub request_cap: usize,
-    /// From accept to a complete request.
+    /// From accept to a complete request. It bounds the wait: a request
+    /// already complete when it passes is served.
     pub read_deadline: Duration,
     /// The answer's write and the stream's shutdown: a submitter that never
     /// reads (a zero stream window) cannot hold its permit past it.
@@ -296,7 +306,8 @@ pub struct RunningDoor {
 /// ([`crate::config::BoxCaps::door`]). It serves nothing until
 /// [`BoundDoor::serve`]: start-up binds it before anything serves, so a
 /// door misconfiguration refuses start-up, and serves it only once the relay
-/// and the coordinator are up.
+/// and the coordinator are up. Port 0 is the caller's to refuse, as `run`
+/// does through its `Config` check: this binds whatever port it is given.
 pub async fn bind(
     section: Option<&DoorSection>,
     coordinator_id: [u8; 32],
@@ -444,6 +455,9 @@ impl SnapshotDoor {
     ) {
         let submitter = conn.peer_id();
         let mut held = None;
+        // Declared after `held`, so it drops first: an abort closes the
+        // connection before the stream drops, as a refusal does.
+        let mut unclosed = RefuseOnDrop(Some(conn.clone()));
         let read = tokio::time::timeout_at(accepted + self.bounds.read_deadline, async {
             let stream = held.insert(
                 conn.accept_stream()
@@ -452,7 +466,7 @@ impl SnapshotDoor {
             );
             let mut body = Vec::new();
             (&mut *stream)
-                .take(self.bounds.request_cap as u64 + 1)
+                .take((self.bounds.request_cap as u64).saturating_add(1))
                 .read_to_end(&mut body)
                 .await
                 .map_err(|_| DoorRefusal::Unread)?;
@@ -464,36 +478,50 @@ impl SnapshotDoor {
         .await;
         let (stream, body) = match read {
             Ok(Ok(read)) => read,
-            Ok(Err(step)) => return self.refuse(&*conn, None, step),
-            Err(_) => return self.refuse(&*conn, None, DoorRefusal::Unread),
+            Ok(Err(step)) => {
+                unclosed.disarm();
+                return self.refuse(&*conn, None, step);
+            }
+            Err(_) => {
+                unclosed.disarm();
+                return self.refuse(&*conn, None, DoorRefusal::Unread);
+            }
         };
         let (slot, decided) = self.decide_attributed(submitter, &body);
         let answer = match decided {
             Ok(answer) => answer,
-            Err(step) => return self.refuse(&*conn, slot, step),
+            Err(step) => {
+                unclosed.disarm();
+                return self.refuse(&*conn, slot, step);
+            }
         };
         // The write and the shutdown under one deadline. An answer not
         // delivered within it (a submitter that gives no credit, or never
-        // reads) closes with the refusal code, so a peer sees one of two
-        // outcomes: an answer, or the refusal. The decision stays counted; a
-        // submitter that never read it lost nothing it lacked.
+        // reads) closes with the refusal code at once; a delivered one closes
+        // with it after the linger. A peer sees an answer byte, then that
+        // code, or the code alone. The decision stays counted; a submitter
+        // that never read it lost nothing it lacked.
         let delivered = tokio::time::timeout(self.bounds.answer_deadline, async {
             stream.write_all(&[answer]).await?;
             stream.shutdown().await
         })
         .await;
         if !matches!(delivered, Ok(Ok(()))) {
+            unclosed.disarm();
             conn.close(REFUSAL_CODE, b"");
             return;
         }
         let _ = tokio::time::timeout(ANSWER_LINGER, conn.closed()).await;
-        conn.close(0, b"");
+        unclosed.disarm();
+        conn.close(REFUSAL_CODE, b"");
     }
 
-    /// The close comes first, so a slow event sink never delays it.
+    /// The count comes first, so a reader that sees the close sees it
+    /// counted; the close comes before the event, so a slow event sink never
+    /// delays it.
     fn refuse(&self, conn: &dyn MeshConn, slot: Option<[u8; 32]>, step: DoorRefusal) {
-        conn.close(REFUSAL_CODE, b"");
         self.counters.refuse(step);
+        conn.close(REFUSAL_CODE, b"");
         self.events.emit_slot(
             "door_refused",
             Some(conn.peer_id()),
@@ -555,6 +583,27 @@ impl SnapshotDoor {
     }
 }
 
+/// A handler's connection, closed with [`REFUSAL_CODE`] if the handler ends
+/// without closing it itself: the door's shutdown aborts its handlers
+/// (`abort_all`), and the last handle on a connection dropped unclosed
+/// closes it with code 0, which is neither of a submitter's two outcomes.
+struct RefuseOnDrop(Option<Arc<dyn MeshConn>>);
+
+impl RefuseOnDrop {
+    /// The handler closes the connection itself from here.
+    fn disarm(&mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for RefuseOnDrop {
+    fn drop(&mut self) {
+        if let Some(conn) = self.0.take() {
+            conn.close(REFUSAL_CODE, b"");
+        }
+    }
+}
+
 /// The request: a big-endian `u16` voucher-token length, the token's bytes,
 /// then the snapshot's bytes to the end (the wire, permanent).
 fn split_request(body: &[u8]) -> Option<(&[u8], &[u8])> {
@@ -577,14 +626,17 @@ mod tests {
     use proxenos_mesh_cert::VerifierPolicy;
     use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt as _, ReadBuf};
 
-    use super::{DoorBounds, DoorRefusal, REFUSAL_CODE, SnapshotDoor};
+    use super::{DoorBounds, DoorCounters, DoorRefusal, REFUSAL_CODE, SnapshotDoor};
     use crate::events::EventLog;
     use crate::slots::SlotRegistry;
 
-    /// A connection that never opens a stream and records its closes.
+    /// A connection that never opens a stream and records its closes, and,
+    /// given `counters`, the refusals counted when each close came.
     #[derive(Default)]
     struct SilentConn {
         closes: Mutex<Vec<u32>>,
+        counters: Option<Arc<DoorCounters>>,
+        counted: Mutex<Vec<u64>>,
     }
 
     #[async_trait::async_trait]
@@ -609,6 +661,9 @@ mod tests {
         }
         fn close(&self, code: u32, _reason: &[u8]) {
             self.closes.lock().unwrap().push(code);
+            if let Some(counters) = &self.counters {
+                self.counted.lock().unwrap().push(counters.refused_total());
+            }
         }
         async fn closed(&self) -> CloseCause {
             std::future::pending().await
@@ -953,5 +1008,84 @@ mod tests {
             DoorBounds::PROVISIONAL.max_conns,
             "the read error's refusal kept its permit"
         );
+    }
+
+    /// A refusal is counted before its close: a
+    /// reader that sees the close, as a submitter does, sees it counted.
+    #[tokio::test(start_paused = true)]
+    async fn a_refusal_is_counted_before_its_close() {
+        let door = door_with(DoorBounds {
+            read_deadline: Duration::from_secs(2),
+            ..DoorBounds::PROVISIONAL
+        });
+        let conn = Arc::new(SilentConn {
+            counters: Some(door.counters.clone()),
+            ..SilentConn::default()
+        });
+        let permit = door.permits.clone().try_acquire_owned().unwrap();
+        door.clone()
+            .handle(conn.clone(), permit, tokio::time::Instant::now())
+            .await;
+        assert_eq!(*conn.closes.lock().unwrap(), vec![REFUSAL_CODE]);
+        assert_eq!(
+            *conn.counted.lock().unwrap(),
+            vec![1],
+            "the refusal was not counted when its close came"
+        );
+    }
+
+    /// A handler dropped mid-read, as the door's shutdown aborts its
+    /// handlers, closes its connection with the refusal code, once, before
+    /// its stream drops, not with the code 0 of
+    /// a connection's last handle dropped unclosed. Nothing is counted, and
+    /// the permit is back.
+    #[tokio::test(start_paused = true)]
+    async fn a_handler_dropped_mid_read_closes_with_the_refusal_code_before_its_stream_drops() {
+        let door = door_with(DoorBounds {
+            read_deadline: Duration::from_secs(600),
+            ..DoorBounds::PROVISIONAL
+        });
+        let (mut client, server) = tokio::io::duplex(64 * 1024);
+        client.write_all(b"part of a body").await.unwrap();
+        let log = Log::default();
+        let stream = DropLogged {
+            inner: PlainMeshStream::new(server),
+            log: log.clone(),
+        };
+        let conn = StreamConn::logged(stream, log.clone());
+        let permit = door.permits.clone().try_acquire_owned().unwrap();
+        let handled = tokio::time::timeout(
+            Duration::from_secs(1),
+            door.clone()
+                .handle(conn.clone(), permit, tokio::time::Instant::now()),
+        )
+        .await;
+        assert!(handled.is_err(), "the handler ended before it was dropped");
+        assert_eq!(*conn.closes.lock().unwrap(), vec![REFUSAL_CODE]);
+        assert_eq!(*log.lock().unwrap(), vec!["close", "drop"]);
+        assert_eq!(door.counters().refused_total(), 0);
+        assert_eq!(door.available_permits(), DoorBounds::PROVISIONAL.max_conns);
+        drop(client);
+    }
+
+    /// A request cap of `usize::MAX` still reads and decides a small body
+    /// (#867's second outside review): the read's limit, the cap and one byte,
+    /// saturates instead of overflowing.
+    #[tokio::test(start_paused = true)]
+    async fn a_request_cap_of_usize_max_still_reads_and_decides_a_small_body() {
+        let door = door_with(DoorBounds {
+            request_cap: usize::MAX,
+            ..DoorBounds::PROVISIONAL
+        });
+        let (mut client, server) = tokio::io::duplex(64 * 1024);
+        client.write_all(&[0xff]).await.unwrap();
+        client.shutdown().await.unwrap();
+        let conn = StreamConn::new(PlainMeshStream::new(server));
+        let permit = door.permits.clone().try_acquire_owned().unwrap();
+        door.clone()
+            .handle(conn.clone(), permit, tokio::time::Instant::now())
+            .await;
+        assert_eq!(door.counters().refused(DoorRefusal::Malformed), 1);
+        assert_eq!(*conn.closes.lock().unwrap(), vec![REFUSAL_CODE]);
     }
 }

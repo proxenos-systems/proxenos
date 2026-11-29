@@ -473,13 +473,14 @@ impl EndpointHooks for AdmissionHook {
 /// many addresses still defeats it.
 ///
 /// Counts live connections only: a source's count falls when its handshake
-/// fails, its deadline ends it, or its connection closes, and an address
-/// with no live connection is forgotten. A share of 0 is off: the accept
-/// path is then exactly the uncapped one, and nothing is counted. The share
-/// is changed live through any clone ([`set_share`](Self::set_share)); it
-/// applies to the next connection, so a cap turned on counts only the
-/// connections accepted after it, and a source's connections from while it
-/// was off are not in its count.
+/// fails, its deadline ends it, or its connection closes, and an address with
+/// no live connection is forgotten. The release runs on a task woken by the
+/// close; an attempt gated inside that wake is refused as if the connection
+/// were live. A share of 0 is off: the accept path is then exactly the uncapped
+/// one, and nothing is counted. The share is changed live through any clone
+/// ([`set_share`](Self::set_share)); it applies to the next connection, so a
+/// cap turned on counts only the connections accepted after it, and a source's
+/// connections from while it was off are not in its count.
 ///
 /// A connection keeps charging the address that admitted it, even after it
 /// moves to another path. A handshake in flight holds its source's charge
@@ -487,8 +488,7 @@ impl EndpointHooks for AdmissionHook {
 /// if a caller drops that future and keeps the transport, a handshake that
 /// then fails keeps its source charged until `accept` is polled again or the
 /// transport is dropped. Every agora accept loop polls until its shutdown
-/// and then drops its transport.
-/// Seats bind with [`SourceCap::off`].
+/// and then drops its transport. Seats bind with [`SourceCap::off`].
 #[derive(Clone, Debug, Default)]
 pub struct SourceCap {
     inner: Arc<SourceCapInner>,
@@ -689,18 +689,18 @@ fn early_admission(addr: &IncomingAddr, hook: &AdmissionHook) -> Early {
 
 /// The snapshot door's QUIC limits, for a request of at most `request_cap`
 /// bytes: one bidirectional stream, no unidirectional stream, receive
-/// windows (the stream's and the connection's) of `request_cap + 1` bytes:
-/// the most one connection can make the endpoint buffer unread. The door
-/// reads as data arrives, so the windows bound buffering, not a request's
-/// size; the cap is the door's own read limit. No incoming datagram
-/// buffer. iroh's other defaults (its path keep-alive and multipath
-/// settings) are kept. By reading, not
-/// measured: a peer can make one connection buffer about `request_cap + 1`
-/// bytes of stream data plus the library's handshake buffer, against the
-/// defaults' 100 + 100 streams of about 1.25 MB each, an unbounded
-/// connection window and a 1.25 MB datagram buffer.
+/// windows (the stream's and the connection's) of `request_cap + 1` bytes
+/// and no incoming datagram buffer; iroh's other defaults are kept. The door
+/// reads as data arrives, so the windows bound the stream data a peer may
+/// send unread (the defaults: 100 + 100 streams of about 1.25 MB each, an
+/// unbounded connection window), not a request's size. They do not reach the
+/// queue of waiting attempts, at noq-proto 1.5.0's defaults (config/mod.rs
+/// 254-256) 10 MiB per waiting attempt and 100 MiB and 65,536 attempts per
+/// endpoint: attempts wait there from the bind to the first accept, and while
+/// `MAX_INFLIGHT_HANDSHAKES` (64) handshakes are in flight, as accept is then
+/// not polled. iroh 1.5.0 exposes no setting for it. Unmeasured.
 fn door_transport_config(request_cap: usize) -> iroh::endpoint::QuicTransportConfig {
-    let window = iroh::endpoint::VarInt::from_u64(request_cap as u64 + 1)
+    let window = iroh::endpoint::VarInt::from_u64((request_cap as u64).saturating_add(1))
         .unwrap_or(iroh::endpoint::VarInt::MAX);
     iroh::endpoint::QuicTransportConfig::builder()
         .max_concurrent_bidi_streams(1u32.into())
@@ -893,9 +893,9 @@ impl IrohTransport {
     /// limits of its own, sized from `request_cap` (one
     /// bidirectional stream, no unidirectional stream, receive windows of
     /// `request_cap + 1` bytes, no incoming datagrams) and no port mapping.
-    /// The door's peers are strangers who complete a handshake; the limits
-    /// keep what one of them can make the endpoint buffer near the request
-    /// cap.
+    /// The door's peers are strangers; the limits bound the stream data one
+    /// of them may send, not the endpoint's queue of waiting attempts (noq's
+    /// defaults, not settable at iroh 1.5.0; see `door_transport_config`).
     pub async fn bind_door(
         secret: SecretKey,
         alpn: Vec<u8>,
@@ -2684,12 +2684,12 @@ mod tests {
     /// (the cap's Retry), so the server takes the source's one share and its
     /// handshake reply never reaches the dialer. Only the deadline ends that
     /// handshake. The share is then free well under the QUIC idle timeout,
-    /// and a fresh dial from the same address is admitted. The test-only
-    /// counters show exactly one handshake started and exactly one ended by
-    /// the deadline, so the test cannot pass with no share taken (the Retry
-    /// not relayed) or with the handshake ending by a failure. It cuts the
-    /// forwarder once that handshake starts, so a re-sent Initial cannot open
-    /// a second one, and it reads the counts only after the deadline.
+    /// and a fresh dial from the same address is admitted. The share is read as
+    /// held during the stall, and the test-only counters show exactly one
+    /// handshake started and one ended by the deadline, so the test cannot pass
+    /// with no share taken (the Retry not relayed), the share freed at the
+    /// start, or the handshake ending by a failure. It cuts the forwarder once
+    /// that handshake starts, so a re-sent Initial cannot open a second one.
     #[tokio::test]
     async fn a_handshake_the_deadline_ends_frees_its_share() {
         let cap = SourceCap::new(1);
@@ -2752,6 +2752,11 @@ mod tests {
             server.handshakes_started.load(Ordering::Relaxed) >= 1
         })
         .await;
+        assert_eq!(
+            cap.live_sources(),
+            1,
+            "the stalled handshake holds its source's share"
+        );
         // The dialer keeps re-sending, and a re-sent Initial with its proved
         // token could open a second handshake: cut the path now. The one
         // started still stalls until the deadline ends it.
@@ -2839,9 +2844,15 @@ mod tests {
         }
         let _third = third.expect("the closed connection's place admits a third");
         rig.until_held(3).await;
+        let before = cap.refused();
         assert!(
             rig.dial().await.is_err(),
             "a fourth was admitted: the close freed the source's whole count"
+        );
+        assert_eq!(
+            cap.refused(),
+            before + 1,
+            "the fourth dial's failure is the cap's refusal"
         );
     }
 
@@ -2984,5 +2995,14 @@ mod tests {
         );
         assert!(expired >= 1, "a stalled handshake ended by the deadline");
         rig.abort_all();
+    }
+
+    /// The door's window is `request_cap + 1`, which overflows at the
+    /// largest cap a library caller can pass; the window then falls back to
+    /// QUIC's largest. The test profile checks overflow, so the unchecked
+    /// sum panics here. The config has no getters, so only the call is pinned.
+    #[test]
+    fn the_door_config_takes_the_largest_request_cap_without_overflow() {
+        let _ = door_transport_config(usize::MAX);
     }
 }

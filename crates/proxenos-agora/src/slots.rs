@@ -279,14 +279,21 @@ impl MeshSlot {
     /// decision the tick could not wait for may have filled the slot, a
     /// voucher may have moved its horizon, or a connection may have been
     /// seated since, so the mark alone is not a reason to refuse.
+    ///
+    /// Both reads are made under ONE hold of `live`, as prune makes them
+    /// (lock order: `live`, then the membership). Read apart, a connection
+    /// seated after the first and a membership emptied before the second
+    /// combine into a slot prune never sees, and refuse an intake on a slot
+    /// prune would keep.
     fn reclaim_pending(&self, now: u64) -> bool {
-        self.prune_pending.load(Ordering::Acquire)
-            && self
-                .live
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .is_empty()
-            && self.due_for_reclaim(now)
+        if !self.prune_pending.load(Ordering::Acquire) {
+            return false;
+        }
+        let live = self.live.lock().unwrap_or_else(PoisonError::into_inner);
+        let idle = live.is_empty();
+        #[cfg(test)]
+        self.state.stage(crate::store::Stage::ReclaimBetweenReads);
+        idle && self.due_for_reclaim(now)
     }
 
     /// May `peer` hold a session on this slot right now? The singular
@@ -2938,6 +2945,77 @@ mod tests {
             slot.prune_pending.store(true, Ordering::Release);
             assert!(reg.record_live(&slot, other, conn(other)), "seated");
             the_next_intakes_are_decided(&slot, &root, (sub, other), until, T0);
+        }
+
+        /// How long the hook below waits for its racer. The fixed path spends
+        /// all of it on every run (the racer waits on the held `live`); the
+        /// unfixed path must see the racer finish inside it (one seat and one
+        /// verification), or the pin passes without the fix.
+        const RACER_PATIENCE: std::time::Duration = std::time::Duration::from_secs(2);
+
+        /// The mark is read in ONE observation of the slot: a racer that
+        /// seats a connection and then empties the membership, started
+        /// between the intake's two reads, cannot make the intake see "no
+        /// connection" from before the seat and "due" from after the
+        /// emptying. Prune would keep the slot at each moment (filled, then
+        /// live), so the member's publish is decided, not refused as pruned.
+        #[test]
+        fn a_mark_is_read_in_one_observation_of_the_slot() {
+            let reg = Arc::new(registry());
+            let root = MeshRoot::generate();
+            let other = ids(2)[1];
+            let until = T0 + 30 * DAY;
+            let past_window = T0 + WARMING;
+            let slot = filled(&reg, &root, &[(other, OTHER, until)], T0);
+            slot.prune_pending.store(true, Ordering::Release);
+            assert!(!slot.due_for_reclaim(past_window), "filled, not lapsed");
+            assert_eq!(slot.live_conn_count(), 0);
+            type Racer = Arc<Mutex<Option<std::thread::JoinHandle<()>>>>;
+            let racer: Racer = Arc::default();
+            let (seats, seat, handle) = (reg.clone(), slot.clone(), racer.clone());
+            let emptying = snap(&root, 2, &[]);
+            once(&slot, Stage::ReclaimBetweenReads, move || {
+                let (reg, slot, emptying) = (seats.clone(), seat.clone(), emptying.clone());
+                let (done, finished) = std::sync::mpsc::channel();
+                *handle.lock().unwrap() = Some(std::thread::spawn(move || {
+                    assert!(reg.record_live(&slot, other, conn(other)), "seated");
+                    let _ = slot.install_by(
+                        Intake::Offer {
+                            bytes: &emptying,
+                            source: IngestSource::Publish,
+                        },
+                        None,
+                        past_window,
+                    );
+                    let _ = done.send(());
+                }));
+                let _ = finished.recv_timeout(RACER_PATIENCE);
+            });
+            let publish = snap(&root, 3, &[(other, OTHER, until)]);
+            let published = slot.install_by(
+                Intake::Offer {
+                    bytes: &publish,
+                    source: IngestSource::Publish,
+                },
+                Some(other),
+                past_window,
+            );
+            racer
+                .lock()
+                .unwrap()
+                .take()
+                .expect("the hook started the racer")
+                .join()
+                .expect("the racer ran");
+            slot.state.set_stage_hook(None);
+            let refused = matches!(
+                &published,
+                InstallOutcome::Invalid { reason } if reason == SLOT_DETACHED_REASON
+            );
+            assert!(
+                !refused,
+                "a publish to a slot prune would keep was refused as pruned"
+            );
         }
 
         /// Two named members offer the door the same next snapshot, and one

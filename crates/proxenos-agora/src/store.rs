@@ -245,6 +245,9 @@ pub(crate) enum Stage {
     InDecision,
     /// A commit's tail, still inside the decision.
     Committed,
+    /// A slot intake's read of the reclaim mark, with `live` held, between
+    /// its "no live connection" read and its "due" read.
+    ReclaimBetweenReads,
 }
 
 #[cfg(test)]
@@ -338,7 +341,7 @@ impl AgoraState {
     }
 
     #[cfg(test)]
-    fn stage(&self, stage: Stage) {
+    pub(crate) fn stage(&self, stage: Stage) {
         let hook = self
             .stage_hook
             .lock()
