@@ -378,12 +378,38 @@ async fn session(
             };
             res
         };
-        tokio::select! {
-            biased;
-            _ = shutdown.cancelled() => return,
-            res = pass => if res.is_err() { return },
+        tokio::pin!(pass);
+        // The gate, re-checked once per poll interval while the pass is
+        // pending (t13/92): a static client is never cancelled, so a
+        // removed coordinator that holds a read open would otherwise never
+        // reach the next request's check. Mid-fetch it is that same check.
+        let mut recheck = tokio::time::interval_at(tokio::time::Instant::now() + poll, poll);
+        loop {
+            tokio::select! {
+                biased;
+                _ = shutdown.cancelled() => return,
+                res = &mut pass => {
+                    if res.is_err() {
+                        return;
+                    }
+                    break;
+                }
+                _ = recheck.tick() => {
+                    if let Some(refusal) = gate.refusal(conn.as_ref()) {
+                        close_refused(conn.as_ref(), gate, refusal);
+                        return;
+                    }
+                }
+            }
         }
     }
+}
+
+/// Close a refused session with the refusal's own code (t13/92).
+fn close_refused(conn: &dyn MeshConn, gate: &Gate, refusal: Refusal) {
+    let (code, reason) = refusal.close();
+    tracing::info!(target: "mesh", coordinator = %hex(&gate.target), ?refusal, "coordinator session closed");
+    conn.close(code, reason);
 }
 
 /// The NodeAddr self-publish — "presence" only; a refusal is advisory-layer
@@ -522,9 +548,7 @@ async fn request(
     req: CoordRequest,
 ) -> Result<CoordResponse, ()> {
     if let Some(refusal) = gate.refusal(conn.as_ref()) {
-        let (code, reason) = refusal.close();
-        tracing::info!(target: "mesh", coordinator = %hex(&gate.target), ?refusal, "coordinator session closed");
-        conn.close(code, reason);
+        close_refused(conn.as_ref(), gate, refusal);
         return Err(());
     }
     let mut stream = conn.open_stream().await.map_err(|_| ())?;
@@ -843,6 +867,9 @@ mod tests {
         far_tx: mpsc::UnboundedSender<tokio::io::DuplexStream>,
         closes: Arc<std::sync::Mutex<CloseRecord>>,
         closed_tx: mpsc::UnboundedSender<()>,
+        /// Streams the coordinator opens (a Notify); none once its sender
+        /// is gone.
+        inbound: Arc<tokio::sync::Mutex<mpsc::UnboundedReceiver<tokio::io::DuplexStream>>>,
     }
 
     #[async_trait::async_trait]
@@ -865,7 +892,10 @@ mod tests {
             Ok(Box::new(proxenos_ipc::PlainMeshStream::new(near)))
         }
         async fn accept_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
-            std::future::pending().await
+            match self.inbound.lock().await.recv().await {
+                Some(near) => Ok(Box::new(proxenos_ipc::PlainMeshStream::new(near))),
+                None => std::future::pending().await,
+            }
         }
         fn close(&self, code: u32, reason: &[u8]) {
             self.closes.lock().unwrap().push((code, reason.to_vec()));
@@ -895,6 +925,7 @@ mod tests {
                 far_tx,
                 closes: Arc::default(),
                 closed_tx,
+                inbound: Arc::new(tokio::sync::Mutex::new(mpsc::unbounded_channel().1)),
             };
             let dial: Dial = {
                 let conn = conn.clone();
@@ -936,6 +967,19 @@ mod tests {
                 *authorized.write().unwrap() = AuthorizedSet::default();
             }
             shutdown.cancel();
+            // The late answer, written after the cancel but before the
+            // client task runs again: it is already readable when the
+            // session wakes, so only the cancel winning the race keeps it
+            // unread (a session that finished the request would push a
+            // snapshot event, which the drain below refuses).
+            let late = CoordResponse {
+                body: Some(coord_response::Body::Newer(crate::coord::FetchNewer {
+                    snapshot: vec![1],
+                })),
+            };
+            write_frame(&mut far, &late)
+                .await
+                .expect("the near end is still open until the session wakes");
             tokio::time::timeout(PATIENCE, closed_rx.recv())
                 .await
                 .expect("the session closes")
@@ -950,14 +994,6 @@ mod tests {
                 .expect("the loop honours shutdown")
                 .unwrap();
 
-            // The late answer: the cancelled pass dropped its end of the
-            // pipe, so nothing reads it and no event follows.
-            let late = CoordResponse {
-                body: Some(coord_response::Body::Newer(crate::coord::FetchNewer {
-                    snapshot: vec![1],
-                })),
-            };
-            let _ = write_frame(&mut far, &late).await;
             while let Ok(event) = events.try_recv() {
                 assert!(
                     matches!(event, Event::CoordinatorSession { .. }),
@@ -965,6 +1001,123 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// t13/92 (a static client, never cancelled): a coordinator that holds
+    /// a fetch open, never answering it, is still closed revoked (2) after a
+    /// snapshot removes it, at the session's next re-check, and the client
+    /// parks rather than redialing.
+    #[tokio::test(start_paused = true)]
+    async fn a_static_coordinator_that_never_answers_a_fetch_is_closed_at_the_next_recheck() {
+        static_coordinator_that_never_answers(false).await;
+    }
+
+    /// The same for a Notify stream the coordinator opens and never writes a
+    /// frame on: the session sits in the Notify read, which no request
+    /// follows, so only the re-check closes it.
+    #[tokio::test(start_paused = true)]
+    async fn a_static_coordinator_that_never_finishes_a_notify_is_closed_at_the_next_recheck() {
+        static_coordinator_that_never_answers(true).await;
+    }
+
+    /// The two tests above: `notify` picks the read the session is held in.
+    async fn static_coordinator_that_never_answers(notify: bool) {
+        let answer = CoordResponse {
+            body: Some(coord_response::Body::NotNewer(
+                crate::coord::FetchNotNewer {},
+            )),
+        };
+        let target = [7u8; 32];
+        let authorized = Arc::new(RwLock::new(set_naming(target)));
+        let (far_tx, mut far_rx) = mpsc::unbounded_channel();
+        let (closed_tx, mut closed_rx) = mpsc::unbounded_channel();
+        let (inbound_tx, inbound_rx) = mpsc::unbounded_channel();
+        let conn = PipeConn {
+            far_tx,
+            closes: Arc::default(),
+            closed_tx,
+            inbound: Arc::new(tokio::sync::Mutex::new(inbound_rx)),
+        };
+        let (calls_tx, mut calls_rx) = mpsc::unbounded_channel::<()>();
+        let dial: Dial = {
+            let conn = conn.clone();
+            Box::new(move |_, _, _| {
+                let _ = calls_tx.send(());
+                let conn: Box<dyn MeshConn> = Box::new(conn.clone());
+                Box::pin(async move { Ok(conn) })
+            })
+        };
+        let (tx, _events) = mpsc::channel(8);
+        let shutdown = CancellationToken::new();
+        let poll = Duration::from_secs(60);
+        let task = tokio::spawn(run(
+            dial,
+            Duration::from_millis(50),
+            CoordinatorPeer {
+                id: target,
+                relay_url: None,
+                hints: vec![],
+            },
+            vec![],
+            NodeAddr::default(),
+            installed_at(1),
+            authorized.clone(),
+            Arc::default(),
+            poll,
+            tx,
+            shutdown.clone(),
+        ));
+        calls_rx.recv().await.expect("the one dial");
+
+        // The request case leaves the first fetch unanswered. The Notify
+        // case answers the first pass (fetch, directory query, publish),
+        // then opens a Notify stream and never writes on it.
+        let mut held = Vec::new();
+        let requests = if notify { 3 } else { 1 };
+        for _ in 0..requests {
+            let mut far = tokio::time::timeout(PATIENCE, far_rx.recv())
+                .await
+                .expect("a request opens a stream")
+                .expect("conn alive");
+            let _: CoordRequest = tokio::time::timeout(PATIENCE, read_frame(&mut far))
+                .await
+                .expect("the request is written")
+                .expect("a request frame");
+            if notify {
+                write_frame(&mut far, &answer).await.expect("answered");
+            }
+            held.push(far);
+        }
+        if notify {
+            let (near, far) = tokio::io::duplex(64 * 1024);
+            inbound_tx.send(near).expect("conn alive");
+            held.push(far);
+        }
+
+        *authorized.write().unwrap() = AuthorizedSet::default();
+        tokio::time::timeout(poll + PATIENCE, closed_rx.recv())
+            .await
+            .expect("the session closes")
+            .expect("conn alive");
+        assert_eq!(
+            conn.closes.lock().unwrap().clone(),
+            vec![(crate::CLOSE_REVOKED, b"revoked".to_vec())],
+            "notify={notify}"
+        );
+        assert!(
+            !matches!(
+                tokio::time::timeout(poll * 3, calls_rx.recv()).await,
+                Ok(Some(()))
+            ),
+            "notify={notify}: a removed coordinator is not redialed"
+        );
+
+        shutdown.cancel();
+        tokio::time::timeout(PATIENCE, task)
+            .await
+            .expect("the loop honours shutdown")
+            .unwrap();
+        drop(held);
     }
 
     /// t13/92 case 2: a member coordinator whose live session's selected
