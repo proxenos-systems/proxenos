@@ -803,9 +803,10 @@ async fn an_unresolvable_peer_is_refused_at_open_with_its_presenting_endpoint() 
 /// **P4-13.** A requester whose cert has EXPIRED per the request's snapshot is
 /// refused `peer_not_member` — the first per-peer expiry check in the tree.
 ///
-/// Membership is otherwise time-blind between snapshot installs
-/// (`future/0120`), and a path attacker can delay the snapshot that would
-/// detach a seat, so the seat checks the deadline the snapshot already carries.
+/// The transport gate and sweep also judge expiry since `future/0120`'s fix;
+/// this per-request check is the tenant's own, on the request's snapshot, so
+/// a path attacker who delays the detaching snapshot still cannot outlast the
+/// cert.
 ///
 /// The control leg is what makes this a check rather than a coincidence: the
 /// SAME peer with an unexpired cert is served.

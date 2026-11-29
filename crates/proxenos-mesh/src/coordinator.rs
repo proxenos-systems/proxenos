@@ -288,6 +288,13 @@ async fn run(
             })
             .await;
         session(&conn, &gate, &authority, &self_addr, poll, &tx, &shutdown).await;
+        // A session the relay ceiling ended escalates the backoff instead of
+        // resetting it: a coordinator reachable only over a de-authorized
+        // relay would otherwise be redialed and closed every ~second forever.
+        let relay_refused = matches!(
+            gate.refusal(conn.as_ref()),
+            Some(Refusal::RelayDeauthorized)
+        );
         let _ = tx
             .send(Event::CoordinatorSession {
                 id: target.id,
@@ -300,7 +307,11 @@ async fn run(
         }
         tracing::info!(target: "mesh", coordinator = %hex(&target.id), "coordinator_disconnected");
         // Reconnect after loss with backoff (never a tight loop).
-        attempt = 1;
+        attempt = if relay_refused {
+            attempt.saturating_add(1).clamp(1, 16)
+        } else {
+            1
+        };
     }
 }
 
@@ -793,6 +804,81 @@ mod tests {
             conn.opens.load(std::sync::atomic::Ordering::SeqCst),
             0,
             "no request rides a de-authorized relay"
+        );
+
+        shutdown.cancel();
+        tokio::time::timeout(PATIENCE, task)
+            .await
+            .expect("the loop honours shutdown")
+            .unwrap();
+    }
+
+    /// t13/92 case 2, over time: a coordinator reachable only over a relay
+    /// outside the ceiling is redialed with a GROWING backoff, so each close
+    /// costs more wait than the last. Reset to attempt 1 after every such
+    /// close, the client dials and closes about once a second for good.
+    /// Paused time: 70 s of backoff (1, 2, 4, 8, 16, 32 s bases, jittered)
+    /// leaves room for at most 7 dials; a reset backoff makes more than 50.
+    #[tokio::test(start_paused = true)]
+    async fn a_coordinator_only_reachable_over_a_dropped_relay_is_redialed_with_a_growing_backoff()
+    {
+        let target = [7u8; 32];
+        let (conn, _closed_rx) = stub(PathMetrics {
+            path_kind: PathKind::Relay,
+            relay_url: Some("https://relay.example.test/".to_string()),
+            ..PathMetrics::default()
+        });
+        let dials = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let dial: Dial = {
+            let conn = conn.clone();
+            let dials = dials.clone();
+            Box::new(move |_, _, _| {
+                dials.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let conn: Box<dyn MeshConn> = Box::new(conn.clone());
+                Box::pin(async move { Ok(conn) })
+            })
+        };
+        let ceiling = Arc::new(RwLock::new(RelayCeiling {
+            epoch: 1,
+            ..RelayCeiling::default()
+        }));
+        let (tx, _events) = mpsc::channel(256);
+        let shutdown = CancellationToken::new();
+        let task = tokio::spawn(run(
+            dial,
+            Duration::from_millis(50),
+            CoordinatorPeer {
+                id: target,
+                relay_url: None,
+                hints: vec![],
+            },
+            vec![],
+            NodeAddr::default(),
+            installed_at(1),
+            Arc::new(RwLock::new(set_naming(target))),
+            ceiling,
+            Duration::from_secs(60),
+            tx,
+            shutdown.clone(),
+        ));
+
+        tokio::time::sleep(Duration::from_secs(70)).await;
+        let n = dials.load(std::sync::atomic::Ordering::SeqCst);
+        assert!(
+            n >= 2,
+            "a relay-deauthorized close is redialed: {n} dial(s)"
+        );
+        assert!(
+            n <= 7,
+            "the backoff grows after each relay-deauthorized close: {n} dials in 70 s"
+        );
+        assert!(
+            conn.closes
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|c| *c == (5, b"relay-deauthorized".to_vec())),
+            "every session closes relay-deauthorized"
         );
 
         shutdown.cancel();

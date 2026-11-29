@@ -2388,7 +2388,7 @@ impl SupervisorCore {
     /// within a tick, so it is reported where an operator looks, once per
     /// installed epoch. Log only (no audit kind, no wire field).
     fn report_lapsed_members(&mut self, now: u64) {
-        let (lapsed, every_other_lapsed) = {
+        let (lapsed, every_other_lapsed, own_lapsed) = {
             let set = self
                 .authorized
                 .read()
@@ -2400,7 +2400,9 @@ impl SupervisorCore {
                 tracing::warn!(
                     target: "mesh",
                     peer = %hex(&id),
-                    device_uuid = device_uuid.as_deref().unwrap_or(""),
+                    // Each logged only when known (an Option field records
+                    // nothing for None).
+                    device_uuid = device_uuid.as_deref(),
                     not_after_unix,
                     own = id == self.local_id,
                     "member cert expired; its mesh connections are closed and refused"
@@ -2410,6 +2412,10 @@ impl SupervisorCore {
         if every_other_lapsed && !self.lapse_reported.every_other {
             self.lapse_reported.every_other = true;
             tracing::error!(target: "mesh", "{EVERY_OTHER_MEMBER_LAPSED}");
+        }
+        if own_lapsed && !self.lapse_reported.own {
+            self.lapse_reported.own = true;
+            tracing::error!(target: "mesh", "{OWN_CERT_LAPSED}");
         }
     }
 
@@ -4811,6 +4817,7 @@ fn agent_coverage_close(
 pub(crate) struct LapseReported {
     members: HashSet<MeshId>,
     every_other: bool,
+    own: bool,
 }
 
 /// The ERROR a seat logs once every other member's cert has lapsed. It names
@@ -4822,33 +4829,43 @@ const EVERY_OTHER_MEMBER_LAPSED: &str = "every other member's certificate has ex
     can reach no peer, and no snapshot can reach it over the mesh; re-run the ceremony and copy \
     the new snapshot file onto each seat";
 
+/// The ERROR a seat logs once its OWN cert has lapsed: every peer refuses it
+/// at the handshake, so, as when every other member has lapsed, no snapshot
+/// arrives over the mesh and the new one installs from the snapshot file on
+/// this seat (`tools/fleet/test-mesh.md`, "Install without a restart").
+const OWN_CERT_LAPSED: &str = "this seat's own certificate has expired: every peer refuses it, \
+    and no snapshot can reach it over the mesh; re-run the ceremony and copy the new snapshot \
+    file onto this seat";
+
+/// One lapsed member: its id, and its sole device uuid and expiry when known.
+type Lapse = (MeshId, Option<String>, Option<u64>);
+
 /// The members of `set` whose cert has lapsed at `now` (in the set, not a
-/// member at `now`), each with its device uuid and expiry; and whether every
-/// member OTHER than `local` has lapsed (false when there is no other member).
-fn lapsed_members(
-    set: &AuthorizedSet,
-    local: MeshId,
-    now: u64,
-) -> (Vec<(MeshId, Option<String>, u64)>, bool) {
+/// member at `now`), each with its device uuid and expiry when
+/// `sole_device_uuid_of` names one (a set this crate builds always does: a
+/// snapshot binding one endpoint under two uuids is refused whole), never a
+/// blank uuid or an expiry of zero; whether every member OTHER than `local`
+/// has lapsed (false when there is no other member); and whether `local`
+/// itself has.
+fn lapsed_members(set: &AuthorizedSet, local: MeshId, now: u64) -> (Vec<Lapse>, bool, bool) {
     let mut lapsed = Vec::new();
-    let (mut others, mut others_lapsed) = (0usize, 0usize);
+    let (mut others, mut others_lapsed, mut own_lapsed) = (0usize, 0usize, false);
     for id in set.member_ids() {
         let gone = !set.contains_at(id, now);
-        if *id != local {
+        if *id == local {
+            own_lapsed = gone;
+        } else {
             others += 1;
             others_lapsed += usize::from(gone);
         }
         if gone {
             let uuid = set.sole_device_uuid_of(id).map(str::to_owned);
-            let not_after = uuid
-                .as_deref()
-                .and_then(|u| set.not_after_of(u))
-                .unwrap_or(0);
+            let not_after = uuid.as_deref().and_then(|u| set.not_after_of(u));
             lapsed.push((*id, uuid, not_after));
         }
     }
     lapsed.sort_unstable_by_key(|(id, _, _)| *id);
-    (lapsed, others > 0 && others == others_lapsed)
+    (lapsed, others > 0 && others == others_lapsed, own_lapsed)
 }
 
 pub(crate) fn now_unix() -> u64 {
@@ -12323,23 +12340,30 @@ mod tests {
             VerifierPolicy::AllowDevSoftware,
         )
         .unwrap();
-        let ids = |v: &[(MeshId, Option<String>, u64)]| v.iter().map(|r| r.0).collect::<Vec<_>>();
+        let ids = |v: &[Lapse]| v.iter().map(|r| r.0).collect::<Vec<_>>();
 
-        let (l, all) = lapsed_members(&set, me, now + 100);
-        assert!(l.is_empty() && !all, "the instant itself is in window");
-        let (l, all) = lapsed_members(&set, me, now + 101);
-        assert_eq!((ids(&l), all), (vec![a], false), "one lapse");
+        let (l, all, own) = lapsed_members(&set, me, now + 100);
+        assert!(
+            l.is_empty() && !all && !own,
+            "the instant itself is in window"
+        );
+        let (l, all, own) = lapsed_members(&set, me, now + 101);
+        assert_eq!((ids(&l), all, own), (vec![a], false, false), "one lapse");
         assert_eq!(
             l[0].1.as_deref(),
             Some("00000000-0000-4000-8000-0000000000a1")
         );
-        assert_eq!(l[0].2, now + 100);
-        let (l, all) = lapsed_members(&set, me, now + 201);
-        assert_eq!((ids(&l), all), (vec![a, b], true), "every other member");
-        let (l, all) = lapsed_members(&set, me, now + 1001);
+        assert_eq!(l[0].2, Some(now + 100));
+        let (l, all, own) = lapsed_members(&set, me, now + 201);
         assert_eq!(
-            (ids(&l), all),
-            (vec![me, a, b], true),
+            (ids(&l), all, own),
+            (vec![a, b], true, false),
+            "every other member"
+        );
+        let (l, all, own) = lapsed_members(&set, me, now + 1001);
+        assert_eq!(
+            (ids(&l), all, own),
+            (vec![me, a, b], true, true),
             "this seat's own too"
         );
         let alone = AuthorizedSet::from_snapshot(
@@ -12353,12 +12377,24 @@ mod tests {
             !lapsed_members(&alone, me, now).1,
             "no other member: never the fleet error"
         );
+        let (_, all, own) = lapsed_members(&alone, me, now + 1001);
+        assert!(
+            own && !all,
+            "a lone seat's own lapse: the own error, never the fleet error"
+        );
         // The fleet error names how the remedy reaches the seat: the mesh
         // cannot carry it, so the snapshot file, on every seat.
         for words in ["over the mesh", "snapshot file", "each seat"] {
             assert!(
                 EVERY_OTHER_MEMBER_LAPSED.contains(words),
                 "the fleet error says {words:?}: {EVERY_OTHER_MEMBER_LAPSED}"
+            );
+        }
+        // The own error names the same remedy, for this seat.
+        for words in ["this seat", "over the mesh", "snapshot file"] {
+            assert!(
+                OWN_CERT_LAPSED.contains(words),
+                "the own error says {words:?}: {OWN_CERT_LAPSED}"
             );
         }
     }

@@ -2426,31 +2426,6 @@ mod tests {
         );
     }
 
-    proptest::proptest! {
-        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(64))]
-        /// The twin of the table above: for every instant, `contains_at` is
-        /// `contains` AND the instant is within the cert.
-        #[test]
-        fn contains_at_is_contains_within_the_cert(now in 0u64..=u64::MAX) {
-            let root = MeshRoot::generate();
-            let member = [3u8; 32];
-            let set = AuthorizedSet::from_snapshot(
-                &snapshot_for(
-                    &root,
-                    1,
-                    &[(member, "00000000-0000-4000-8000-0000000000e1")],
-                    &[],
-                ),
-                &root.root_public_sec1(),
-                NOW,
-                POLICY,
-            )
-            .unwrap();
-            proptest::prop_assert_eq!(set.contains_at(&member, now), now <= VALID_UNTIL);
-            proptest::prop_assert!(!set.contains_at(&[5u8; 32], now));
-        }
-    }
-
     #[test]
     fn sole_device_uuid_of_resolves_the_one_bound_name_and_nothing_else() {
         let root = MeshRoot::generate();
