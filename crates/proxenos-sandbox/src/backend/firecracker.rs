@@ -3330,10 +3330,11 @@ mod tests {
         }
     }
 
-    /// Kills a VMM's process group when dropped, once its pid is recorded,
-    /// so a red assert or a panic anywhere after the spawn does not leave the
-    /// fake VMM running: it is spawned `kill_on_drop(false)` and never exits
-    /// on its own.
+    /// Kills a VMM's process group when dropped, once its pid is recorded
+    /// (at the refused append, or from the entry on an unexpected `Ok`), so a
+    /// red assert or a panic after that does not leave the fake VMM running:
+    /// it is spawned `kill_on_drop(false)` and never exits on its own. A
+    /// panic between the spawn and the append records nothing and leaves it.
     struct KillGroupOnDrop(Arc<std::sync::OnceLock<i32>>);
 
     impl Drop for KillGroupOnDrop {
@@ -3451,8 +3452,19 @@ mod tests {
                     ))
                 },
             )
-            .await
-            .expect_err("the sandbox.created append was refused");
+            .await;
+        let err = match err {
+            Err(err) => err,
+            Ok(_) => {
+                // The wrapper never saw the append, so the guard holds no pid
+                // yet: record the live VMM's before the red, or it is left
+                // running.
+                if let Some(vm) = backend.active_vms.read().await.values().next() {
+                    let _ = vmm_pid.set(vm.pid);
+                }
+                panic!("create succeeded: the sandbox.created append was not refused");
+            }
+        };
         let (id, pid) = {
             let vms = backend.active_vms.read().await;
             let (id, vm) = vms
