@@ -16,9 +16,13 @@ deadline. Those five checks are written by hand, one beside each bound. A new me
 with a bound of its own gets no check unless its author adds one, and nothing fails when no
 one does.
 
-What was read at 5d3d0c4a: no non-test mesh dial site falls outside the five. The search ran
-over every tracked non-test `*.rs` file (test modules after `#[cfg(test)] mod` left out), for
-`.dial(`, `dial_with_relay(`, `.connect(addr` and `connect_with(`.
+What was read at 5d3d0c4a: no non-test mesh dial site in `crates/` falls outside the five. The
+search ran over every tracked non-test `*.rs` file under `crates/` (test modules after
+`#[cfg(test)] mod` left out), for `.dial(`, `dial_with_relay(`, `.connect(addr` and
+`connect_with(`. Outside `crates/`, the same patterns hit spike and tool binaries that are not
+workspace members and do not ship (`spikes/iroh-mesh`, nine hits through this transport and one
+raw iroh; `spikes/context-delta` and `tools/iroh-interop`, raw iroh; each raw dial under its own
+timeout) and one SQLite pool in `ee/`.
 - coordinator.rs and supervisor.rs (presence) dial under `DIAL_BOUND`.
 - stoa.rs dials under `CALL_TIMEOUT`.
 - ssh.rs, ssh_agent.rs and inference.rs each dial under their `FIRST_FRAME_TIMEOUT`.

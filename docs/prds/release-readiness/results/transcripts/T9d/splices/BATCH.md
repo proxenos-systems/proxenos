@@ -9,8 +9,9 @@ reverted, and the tree checked clean at the head again before the next row. Each
 the tables is the hash of its spliced file. Patch hashes: `splices/PATCH-SHA256SUMS` (72 patches,
 `13c019fc…`).
 
-**The head and CI.** Every run of this batch was made at `a8efbe2ed8d5434f228da1fe72092f0c3824a86f`; each
-run's `meta.json` names it. The commits after it on this branch change these paths outside `docs/` and
+**The head and CI.** Every run of this batch was made at `a8efbe2ed8d5434f228da1fe72092f0c3824a86f`, except
+the three re-run at 51fae5b4 (the last section); each run's `meta.json` names its head. The commits after
+a8efbe2e on this branch change these paths outside `docs/` and
 `changelog.d/`: `crates/proxenos-audit/src/lib.rs` (cb97b4cf), `tools/evidence/README.md` and
 `tools/evidence/evidence.mjs` (740c0d75, the merge of main), `crates/proxenos-mesh/README.md` (d6dda27a, a
 prose correction), and `crates/proxenos-ipc/src/transport.rs` (51fae5b4: the order of X1's and X2's test and
