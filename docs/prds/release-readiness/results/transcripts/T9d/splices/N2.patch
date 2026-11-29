@@ -1,13 +1,11 @@
-diff --git a/crates/proxenos-agora/src/lib.rs b/crates/proxenos-agora/src/lib.rs
-index f55035654..fd042ba69 100644
 --- a/crates/proxenos-agora/src/lib.rs
 +++ b/crates/proxenos-agora/src/lib.rs
-@@ -507,7 +507,7 @@ mod run_loop {
+@@ -512,7 +512,7 @@
              registry.clone(),
              issuers.clone(),
              events.clone(),
 -            caps.door.clone(),
 +            caps.coordinator.clone(),
-             shutdown.child_token(),
          )
          .await?;
+         let mut door_counts = (0u64, 0u64, 0u64);

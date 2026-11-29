@@ -31,7 +31,7 @@ the request cap (`door_transport_config`, `crates/proxenos-ipc/src/transport.rs`
 |---|---|---|
 | Bidirectional streams per connection | 1 | Chosen: a request is one stream |
 | Unidirectional streams per connection | 0 | Chosen: the door uses none |
-| Stream and connection receive windows | the request cap + 1 byte | Derived, so a request one byte over the cap is still seen and refused as oversize |
+| Stream and connection receive windows | the request cap + 1 byte | Derived from the cap: the most one connection can make the door buffer unread. The windows bound buffering, not a request's size (the cap is the door's read limit). |
 | Incoming datagram buffer | none | Chosen: the door uses no datagrams |
 
 By reading the settings and the library's source, not measured: one connection can then hold about

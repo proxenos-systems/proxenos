@@ -1,11 +1,12 @@
 # owed/release-readiness/t9/103 — The shared key-file loader checks the mode, not the owner
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** cost
 > **Blocking:** None
 > **Filed:** 2026-11-28 — join-r2b, from #867's first review round (the security review), on the operator's ruling rr-867-round1-triage-1; number assigned by the orchestrator
+> **Fixed:** PR #867, a8efbe2e (2026-11-28) — on Unix the shared loader also refuses a key file whose owner is not the process's effective user, after the mode check, with its own error (`KeyfileError::ForeignOwner`); deviation: the item's option text accepts root too, and this does not: a root-owned file is refused for a non-root process. Proved to discriminate by the T9d batch at a8efbe2e: `a_key_file_owned_by_another_user_is_refused` (T1, the owner check removed from `check_unix`: `20261129-012412Z-64433-000000` MET, 1 run, 1 failed, at its predicted line, `keyfile.rs:655`); the mesh control `20261129-012344Z-63910-000000` VIOLATED, 1 run, 1 passed. Not pinned: the one line that passes the process's real effective user to the check; the Windows arm is unchanged. Release-readiness README, T9d's close text.
 
 *Severity low is the filer's proposal; the severity is the operator's call, pending.*
 

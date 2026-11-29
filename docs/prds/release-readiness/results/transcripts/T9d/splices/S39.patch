@@ -1,8 +1,8 @@
 diff --git a/crates/proxenos-agora/src/door.rs b/crates/proxenos-agora/src/door.rs
-index fa35b55f3..f65a8dc1e 100644
+index ef87bdd78..a179750d7 100644
 --- a/crates/proxenos-agora/src/door.rs
 +++ b/crates/proxenos-agora/src/door.rs
-@@ -401,8 +401,6 @@ impl SnapshotDoor {
+@@ -425,8 +425,6 @@ impl SnapshotDoor {
                  },
              }
          }

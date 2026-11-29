@@ -1,5 +1,5 @@
 diff --git a/crates/proxenos-agora/src/config.rs b/crates/proxenos-agora/src/config.rs
-index ab4c03c94..32af90230 100644
+index e977bc98f..a80241415 100644
 --- a/crates/proxenos-agora/src/config.rs
 +++ b/crates/proxenos-agora/src/config.rs
 @@ -170,7 +170,7 @@ impl BoxCaps {

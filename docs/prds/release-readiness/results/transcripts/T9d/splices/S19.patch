@@ -1,8 +1,8 @@
 diff --git a/crates/proxenos-agora/src/door.rs b/crates/proxenos-agora/src/door.rs
-index fa35b55f3..f2cfab316 100644
+index ef87bdd78..e8b11b18e 100644
 --- a/crates/proxenos-agora/src/door.rs
 +++ b/crates/proxenos-agora/src/door.rs
-@@ -279,7 +279,7 @@ pub async fn start(
+@@ -309,7 +309,7 @@ pub async fn bind(
          return Ok(None);
      };
      let key = proxenos_mesh::load_transport_key(&section.transport_key)?;

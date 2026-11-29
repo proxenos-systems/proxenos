@@ -1,8 +1,6 @@
-diff --git a/crates/proxenos-agora/src/door.rs b/crates/proxenos-agora/src/door.rs
-index fa35b55f3..1b200e502 100644
 --- a/crates/proxenos-agora/src/door.rs
 +++ b/crates/proxenos-agora/src/door.rs
-@@ -420,24 +420,33 @@ impl SnapshotDoor {
+@@ -444,26 +444,35 @@
      ) {
          let submitter = conn.peer_id();
          let mut held = None;
@@ -23,7 +21,7 @@ index fa35b55f3..1b200e502 100644
 -            if body.len() > self.bounds.request_cap {
 -                return Err(DoorRefusal::Oversize);
 -            }
--            Ok(body)
+-            Ok((stream, body))
 +            Ok::<(), DoorRefusal>(())
          })
          .await;
@@ -45,6 +43,9 @@ index fa35b55f3..1b200e502 100644
 +            Ok(Err(step)) => Ok(Err(step)),
 +            Err(elapsed) => Err(elapsed),
 +        };
-         let body = match read {
-             Ok(Ok(body)) => body,
+         let (stream, body) = match read {
+-            Ok(Ok(read)) => read,
++            Ok(Ok(body)) => (held.as_mut().expect("the stream arrived"), body),
              Ok(Err(step)) => return self.refuse(&*conn, None, step),
+             Err(_) => return self.refuse(&*conn, None, DoorRefusal::Unread),
+         };

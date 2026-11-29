@@ -428,5 +428,47 @@
    "test(=door::the_doors_shutdown_ends_its_live_handlers_before_serve_returns)"
   ],
   "patch": "S39.patch"
+ },
+ {
+  "splice": "S40",
+  "tests": [
+   "test(=logging::tests::the_cap_re_read_line_prints_both_shares)"
+  ],
+  "patch": "S40.patch"
+ },
+ {
+  "splice": "S41",
+  "tests": [
+   "test(=run_loop::tests::run_hosted_starts_its_signals_and_the_door_before_anything_serves)"
+  ],
+  "patch": "S41.patch"
+ },
+ {
+  "splice": "S45a",
+  "tests": [
+   "test(=config::tests::a_door_bind_at_port_0_is_refused_at_load_and_at_the_hosted_start)"
+  ],
+  "patch": "S45a.patch"
+ },
+ {
+  "splice": "S45b",
+  "tests": [
+   "test(=config::tests::a_door_bind_at_port_0_is_refused_at_load_and_at_the_hosted_start)"
+  ],
+  "patch": "S45b.patch"
+ },
+ {
+  "splice": "S46",
+  "tests": [
+   "test(=door::tests::a_refusal_closes_the_connection_before_its_stream_drops)"
+  ],
+  "patch": "S46.patch"
+ },
+ {
+  "splice": "T1",
+  "tests": [
+   "test(=keyfile::tests::a_key_file_owned_by_another_user_is_refused)"
+  ],
+  "patch": "T1.patch"
  }
 ]

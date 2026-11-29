@@ -1,5 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-867-t9-103-close-1 | 2026-11-28 | Operator: owed t9/103 closes Fixed in the relay door's PR, with root not accepted as a key file's owner; the key-custody invariant names the owner in both passages, the transport key's and the capability key's, in wording approved by name. [§](#rr-867-t9-103-close-1--t9103-closed-the-owner-named-in-the-invariant) |
 | rr-audit-pairing-assert-1 | 2026-11-28 | Operator: the audit test that pairs the retired payload types with the retired kinds by position also asserts each pair; the assert is added in the relay-door PR. The exact line-count assert in the SQLite log's test stays as it is. [§](#rr-audit-pairing-assert-1--the-retired-kind-test-asserts-each-pair) |
 | rr-867-t9-103-plan-1 | 2026-11-28 | Operator, then arbiter: the mesh key-file owner fix (owed t9/103) rides the relay door's PR ahead of its proof batch; on Unix a mesh key file must be owned by the process's effective user, checked after its mode, and root is not also accepted. [§](#rr-867-t9-103-plan-1--a-mesh-key-file-must-be-owned-by-the-effective-user) |
 | rr-867-delta1-lock-decline-1 | 2026-11-28 | Operator: the door keeps its second read under the decision lock for an offer at the installed epoch; the first delta review's suggestion to make it one earlier read is declined. [§](#rr-867-delta1-lock-decline-1--the-equal-epoch-re-check-stays) |
@@ -35,6 +36,16 @@
 | rr-door-approve-1 | 2026-11-17 | Operator: the join ceremony's relay door (plan 2) is approved as behaviour in form 2b, the door under its own key. [§](#rr-door-approve-1--the-relay-door-approved-as-behaviour-form-2b) |
 
 
+
+### rr-867-t9-103-close-1 — t9/103 closed, the owner named in the invariant
+
+- **Date:** 2026-11-28
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The relay door's PR fixes owed t9/103: on Unix the shared key-file loader also refuses a key file whose owner is not the process's effective user. Does the item close in this PR, and does the key-custody invariant name the owner?
+- **Decision:** Owed t9/103 closes Fixed in the relay door's PR, with root not accepted as a key file's owner. The key-custody invariant names the owner in both of its passages, the transport key's and the capability key's, in wording the operator approved by name.
+- **Why:** The item states that the loader read only a key file's mode, so a key file with mode 0600 owned by another user passed the check.
+- **Supersedes:** none
 
 ### rr-audit-pairing-assert-1 — the retired-kind test asserts each pair
 

@@ -1,8 +1,8 @@
 diff --git a/crates/proxenos-ipc/src/transport.rs b/crates/proxenos-ipc/src/transport.rs
-index 829cfb136..1bce9f182 100644
+index d978159bd..cb5b2cbca 100644
 --- a/crates/proxenos-ipc/src/transport.rs
 +++ b/crates/proxenos-ipc/src/transport.rs
-@@ -613,7 +613,7 @@ fn source_of(ip: IpAddr) -> IpAddr {
+@@ -614,7 +614,7 @@ fn source_of(ip: IpAddr) -> IpAddr {
          IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
              Some(v4) => IpAddr::V4(v4),
              None => {

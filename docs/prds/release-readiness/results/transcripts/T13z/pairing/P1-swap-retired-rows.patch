@@ -1,0 +1,24 @@
+--- a/crates/proxenos-audit/src/lib.rs
++++ b/crates/proxenos-audit/src/lib.rs
+@@ -2308,16 +2308,16 @@
+         // (retired payload type, its kind from its own impl, the type that
+         // replaced it), one row per `RETIRED_KINDS` entry, in its order.
+         const RETIRED_TYPES: &[(&str, &str, &str)] = &[
+-            (
+-                "MeshA2aRequestedPayload",
+-                <proxenos_proto::audit::MeshA2aRequestedPayload as AuditPayload>::KIND,
+-                "MeshStoaRequestedPayload",
+-            ),
+             (
+                 "MeshA2aServedPayload",
+                 <proxenos_proto::audit::MeshA2aServedPayload as AuditPayload>::KIND,
+                 "MeshStoaServedPayload",
+             ),
++            (
++                "MeshA2aRequestedPayload",
++                <proxenos_proto::audit::MeshA2aRequestedPayload as AuditPayload>::KIND,
++                "MeshStoaRequestedPayload",
++            ),
+         ];
+         assert_eq!(
+             RETIRED_TYPES.len(),

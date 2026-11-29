@@ -1,8 +1,8 @@
 diff --git a/crates/proxenos-ipc/src/transport.rs b/crates/proxenos-ipc/src/transport.rs
-index 829cfb136..fcec29187 100644
+index d978159bd..03be06e5f 100644
 --- a/crates/proxenos-ipc/src/transport.rs
 +++ b/crates/proxenos-ipc/src/transport.rs
-@@ -523,7 +523,7 @@ impl Drop for SourceSlot {
+@@ -524,7 +524,7 @@ impl Drop for SourceSlot {
      fn drop(&mut self) {
          let mut live = self.cap.live.lock().unwrap_or_else(PoisonError::into_inner);
          if let Some(n) = live.get_mut(&self.source) {

@@ -1,8 +1,8 @@
 diff --git a/crates/proxenos-ipc/src/transport.rs b/crates/proxenos-ipc/src/transport.rs
-index 829cfb136..3cd810e89 100644
+index d978159bd..131bc9761 100644
 --- a/crates/proxenos-ipc/src/transport.rs
 +++ b/crates/proxenos-ipc/src/transport.rs
-@@ -952,7 +952,7 @@ impl IrohTransport {
+@@ -1008,7 +1008,7 @@ impl IrohTransport {
              // and `[::]`) are dropped first.
              BindAddr::Exactly(addr) => {
                  builder = builder

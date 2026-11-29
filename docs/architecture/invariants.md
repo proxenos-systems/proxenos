@@ -4803,7 +4803,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   policy). The transport secret is file-custodied
   (`<state_dir>/mesh/transport.key`, never logged) with owner-only custody
   ENFORCED at startup on both platforms (byzantion/7.3, `future/0036`
-  discharged): unix `0600` + refuse-group/world ↔ Windows owner-only DACL +
+  discharged): unix `0600` + refuse-group/world + refuse a file whose owner
+  is not the process's effective user (a root-owned file included; owed
+  t9/103) ↔ Windows owner-only DACL +
   refuse any grant beyond owner/SYSTEM/Administrators (the Win32-OpenSSH
   posture; the check cannot exclude SYSTEM/Administrators — a file ACL is no
   boundary against the OS TCB; same `InsecurePermissions` refusal, the error
@@ -5706,9 +5708,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   state; no subsequent import — including the monotonic-guard replay —
   may clobber a signed snapshot's export. Capability-key custody is the
   transport-key idiom: `<state_dir>/mesh/capability.key`, hex-seed, never
-  logged, the same owner-only enforcement on both platforms (0600 /
-  owner-only DACL — byzantion/7.3, the same functions); the at-rest-wrap
-  tier is `future/0032`.
+  logged, the same owner-only enforcement on both platforms (0600 and
+  owned by the process's effective user / owner-only DACL — byzantion/7.3,
+  the same functions); the at-rest-wrap tier is `future/0032`.
   The app carries a SECOND composer (byzantion/6.4, ceiling-only over
   the unchanged membership): it emits the same v5 schema — `existing[]`
   verbatim from tag 98 plus the tag-98 `installed_epoch`, `new` always

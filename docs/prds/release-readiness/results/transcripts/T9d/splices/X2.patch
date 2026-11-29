@@ -1,0 +1,11 @@
+--- a/crates/proxenos-ipc/src/transport.rs	2026-11-28 16:57:20
++++ b/crates/proxenos-ipc/src/transport.rs	2026-11-28 16:57:20
+@@ -2705,7 +2705,7 @@
+         )
+         .await
+         .unwrap();
+-        server.handshake_deadline = Duration::from_millis(500);
++        server.handshake_deadline = INBOUND_HANDSHAKE_DEADLINE;
+         let server = Arc::new(server);
+         let server_addr = server.bound_sockets()[0];
+         let server_key = iroh::PublicKey::from_bytes(&server.local_id()).unwrap();

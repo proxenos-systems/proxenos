@@ -1,8 +1,8 @@
 diff --git a/crates/proxenos-ipc/src/transport.rs b/crates/proxenos-ipc/src/transport.rs
-index 829cfb136..a84380d19 100644
+index d978159bd..bd3ec133c 100644
 --- a/crates/proxenos-ipc/src/transport.rs
 +++ b/crates/proxenos-ipc/src/transport.rs
-@@ -592,7 +592,7 @@ impl SourceCap {
+@@ -593,7 +593,7 @@ impl SourceCap {
              .lock()
              .unwrap_or_else(PoisonError::into_inner);
          let n = live.entry(source).or_insert(0);

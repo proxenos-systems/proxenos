@@ -1,8 +1,8 @@
 diff --git a/crates/proxenos-agora/src/door.rs b/crates/proxenos-agora/src/door.rs
-index fa35b55f3..2b2e8d412 100644
+index ef87bdd78..13b00073f 100644
 --- a/crates/proxenos-agora/src/door.rs
 +++ b/crates/proxenos-agora/src/door.rs
-@@ -457,7 +457,7 @@ impl SnapshotDoor {
+@@ -477,7 +477,7 @@ impl SnapshotDoor {
          // reads) closes with the refusal code, so a peer sees one of two
          // outcomes: an answer, or the refusal. The decision stays counted; a
          // submitter that never read it lost nothing it lacked.

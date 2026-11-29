@@ -1,8 +1,8 @@
 diff --git a/crates/proxenos-agora/src/door.rs b/crates/proxenos-agora/src/door.rs
-index fa35b55f3..b4ee8a336 100644
+index ef87bdd78..5f5781ffc 100644
 --- a/crates/proxenos-agora/src/door.rs
 +++ b/crates/proxenos-agora/src/door.rs
-@@ -428,7 +428,6 @@ impl SnapshotDoor {
+@@ -452,7 +452,6 @@ impl SnapshotDoor {
              );
              let mut body = Vec::new();
              (&mut *stream)

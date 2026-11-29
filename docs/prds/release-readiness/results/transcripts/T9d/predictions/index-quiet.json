@@ -26,5 +26,40 @@
    "test(=door::the_bound_and_the_deadline_are_released_on_every_exit_path)"
   ],
   "patch": "V10b.patch"
+ },
+ {
+  "splice": "S42",
+  "tests": [
+   "test(=door::a_bound_door_answers_nothing_until_it_serves)"
+  ],
+  "patch": "S42.patch"
+ },
+ {
+  "splice": "S43",
+  "tests": [
+   "test(=door::a_bound_door_dropped_unserved_frees_its_address)"
+  ],
+  "patch": "S43.patch"
+ },
+ {
+  "splice": "S44",
+  "tests": [
+   "test(=door::the_door_limits_carry_a_request_at_the_cap_and_refuse_one_over_it)"
+  ],
+  "patch": "S44.patch"
+ },
+ {
+  "splice": "X1",
+  "tests": [
+   "test(=transport::tests::a_handshake_the_deadline_ends_frees_its_share)"
+  ],
+  "patch": "X1.patch"
+ },
+ {
+  "splice": "X2",
+  "tests": [
+   "test(=transport::tests::a_handshake_the_deadline_ends_frees_its_share)"
+  ],
+  "patch": "X2.patch"
  }
 ]

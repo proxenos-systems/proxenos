@@ -1,8 +1,8 @@
 diff --git a/crates/proxenos-agora/src/lib.rs b/crates/proxenos-agora/src/lib.rs
-index f55035654..ed0d3fd4a 100644
+index 94b8a52c9..336e7dc48 100644
 --- a/crates/proxenos-agora/src/lib.rs
 +++ b/crates/proxenos-agora/src/lib.rs
-@@ -587,7 +587,7 @@ mod run_loop {
+@@ -593,7 +593,7 @@ mod run_loop {
                  _ = usr1 => {
                      // The per-source caps' own re-read (rr-door-cap-reread-1):
                      // it touches nothing but the two caps.

@@ -1,5 +1,5 @@
 diff --git a/crates/proxenos-agora/src/config.rs b/crates/proxenos-agora/src/config.rs
-index ab4c03c94..9a8cab467 100644
+index e977bc98f..2dcff32cf 100644
 --- a/crates/proxenos-agora/src/config.rs
 +++ b/crates/proxenos-agora/src/config.rs
 @@ -263,10 +263,11 @@ pub struct EntitlementSection {

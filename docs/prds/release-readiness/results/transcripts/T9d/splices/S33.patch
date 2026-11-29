@@ -1,19 +1,17 @@
-diff --git a/crates/proxenos-ipc/src/transport.rs b/crates/proxenos-ipc/src/transport.rs
-index 829cfb136..c49f7ead4 100644
 --- a/crates/proxenos-ipc/src/transport.rs
 +++ b/crates/proxenos-ipc/src/transport.rs
-@@ -1219,7 +1219,13 @@ impl MeshTransport for IrohTransport {
-                                 }
-                                 Early::Handshake => match self.recipe.source_cap.gate(&incoming) {
-                                     SourceGate::Take(slot) => inflight.push(Box::pin(async move {
--                                        incoming.await.map(|conn| (conn, slot))
-+                                        match incoming.await {
-+                                            Ok(conn) => Ok((conn, slot)),
-+                                            Err(e) => {
-+                                                std::mem::forget(slot);
-+                                                Err(e)
-+                                            }
-+                                        }
-                                     })),
+@@ -1287,7 +1287,13 @@
+                                         // dropped when the block ends: on the
+                                         // deadline's expiry as on a failed handshake.
+                                         inflight.push(Box::pin(async move {
+-                                            handshake.await.map(|h| h.map(|conn| (conn, slot)))
++                                            handshake.await.map(|h| match h {
++                                                Ok(conn) => Ok((conn, slot)),
++                                                Err(e) => {
++                                                    std::mem::forget(slot);
++                                                    Err(e)
++                                                }
++                                            })
+                                         }))
+                                     }
                                      SourceGate::Retry => {
-                                         self.recipe.source_cap.inner.retried.fetch_add(1, Ordering::Relaxed);

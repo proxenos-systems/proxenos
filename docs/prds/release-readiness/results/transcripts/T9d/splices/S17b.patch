@@ -1,8 +1,8 @@
 diff --git a/crates/proxenos-agora/src/door.rs b/crates/proxenos-agora/src/door.rs
-index fa35b55f3..57367482d 100644
+index ef87bdd78..85d0d2a44 100644
 --- a/crates/proxenos-agora/src/door.rs
 +++ b/crates/proxenos-agora/src/door.rs
-@@ -525,8 +525,8 @@ impl SnapshotDoor {
+@@ -545,8 +545,8 @@ impl SnapshotDoor {
                  self.counters
                      .already_current
                      .fetch_add(1, Ordering::Relaxed);

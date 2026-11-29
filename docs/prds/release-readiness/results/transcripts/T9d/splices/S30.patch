@@ -1,8 +1,8 @@
 diff --git a/crates/proxenos-agora/src/door.rs b/crates/proxenos-agora/src/door.rs
-index fa35b55f3..a087ba4b0 100644
+index ef87bdd78..4333c73fa 100644
 --- a/crates/proxenos-agora/src/door.rs
 +++ b/crates/proxenos-agora/src/door.rs
-@@ -462,10 +462,7 @@ impl SnapshotDoor {
+@@ -482,10 +482,7 @@ impl SnapshotDoor {
              stream.shutdown().await
          })
          .await;

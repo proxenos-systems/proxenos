@@ -1,8 +1,8 @@
 diff --git a/crates/proxenos-ipc/src/transport.rs b/crates/proxenos-ipc/src/transport.rs
-index 829cfb136..27618ae55 100644
+index d978159bd..a679eb160 100644
 --- a/crates/proxenos-ipc/src/transport.rs
 +++ b/crates/proxenos-ipc/src/transport.rs
-@@ -930,7 +930,10 @@ impl IrohTransport {
+@@ -986,7 +986,10 @@ impl IrohTransport {
              .hooks(admission);
          if let Some(request_cap) = door_request_cap {
              builder = builder

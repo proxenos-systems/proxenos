@@ -1,5 +1,5 @@
 diff --git a/crates/proxenos-agora/src/door.rs b/crates/proxenos-agora/src/door.rs
-index fa35b55f3..75914aafc 100644
+index ef87bdd78..d3d40f4be 100644
 --- a/crates/proxenos-agora/src/door.rs
 +++ b/crates/proxenos-agora/src/door.rs
 @@ -138,8 +138,8 @@ impl DoorRefusal {

@@ -1,8 +1,8 @@
 diff --git a/crates/proxenos-ipc/src/transport.rs b/crates/proxenos-ipc/src/transport.rs
-index 829cfb136..f273a159a 100644
+index d978159bd..605c7e3e1 100644
 --- a/crates/proxenos-ipc/src/transport.rs
 +++ b/crates/proxenos-ipc/src/transport.rs
-@@ -1287,9 +1287,9 @@ impl IrohConn {
+@@ -1372,9 +1372,9 @@ impl IrohConn {
      /// held application handle nor the watch keeps it alive.
      fn admitted(conn: Connection, slot: Option<SourceSlot>) -> Self {
          if let Some(slot) = slot {

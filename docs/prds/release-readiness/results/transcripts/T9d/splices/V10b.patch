@@ -1,8 +1,8 @@
 diff --git a/crates/proxenos-agora/src/door.rs b/crates/proxenos-agora/src/door.rs
-index fa35b55f3..a37ae0397 100644
+index ef87bdd78..eb44af822 100644
 --- a/crates/proxenos-agora/src/door.rs
 +++ b/crates/proxenos-agora/src/door.rs
-@@ -420,7 +420,7 @@ impl SnapshotDoor {
+@@ -444,7 +444,7 @@ impl SnapshotDoor {
      ) {
          let submitter = conn.peer_id();
          let mut held = None;

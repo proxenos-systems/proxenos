@@ -1,8 +1,8 @@
 diff --git a/crates/proxenos-ipc/src/transport.rs b/crates/proxenos-ipc/src/transport.rs
-index 829cfb136..8f793ecd8 100644
+index d978159bd..0c086749f 100644
 --- a/crates/proxenos-ipc/src/transport.rs
 +++ b/crates/proxenos-ipc/src/transport.rs
-@@ -575,7 +575,7 @@ impl SourceCap {
+@@ -576,7 +576,7 @@ impl SourceCap {
      }
  
      fn gate(&self, incoming: &Incoming) -> SourceGate {
