@@ -3132,7 +3132,7 @@ mod tests {
     /// `destroy_unwatchable_pidfd_keeps_the_entry_and_observer`) makes the
     /// close Unconfirmed once released. The sandbox's egress policy is
     /// registered too, and must be gone while the close is held (the
-    /// future/0155 order: egress first, then the forfeit, then the close).
+    /// future/0155 order: egress and the forfeit, both before the close).
     ///
     /// Discrimination: with the forfeit after the close, the nonce stays while
     /// the close is held; with a forfeit of fewer maps, one entry stays; with
@@ -3284,10 +3284,12 @@ mod tests {
     /// `sandbox.created` append, and first swaps the one live entry's pidfd
     /// for a regular file, so the rollback's close cannot observe the VMM
     /// (Unconfirmed, as in `destroy_unwatchable_pidfd_keeps_the_entry_and_observer`).
+    /// It records the VMM's pid first, for the test's [`KillGroupOnDrop`].
     /// Everything else goes to the real log.
     struct SwapsPidfdThenRefusesCreated {
         inner: Arc<dyn AuditLog>,
         vms: Arc<std::sync::OnceLock<ActiveVms>>,
+        vmm_pid: Arc<std::sync::OnceLock<i32>>,
         not_a_pidfd: PathBuf,
     }
 
@@ -3306,6 +3308,7 @@ mod tests {
             let mut vms = vms.write().await;
             let mut entries = vms.values_mut();
             let vm = entries.next().expect("create inserted its entry first");
+            let _ = self.vmm_pid.set(vm.pid);
             assert!(entries.next().is_none(), "one sandbox in this backend");
             let file = std::fs::File::create(&self.not_a_pidfd).unwrap();
             vm.pidfd = Arc::new(file.into());
@@ -3327,16 +3330,22 @@ mod tests {
         }
     }
 
-    /// Kills a VMM's process group when dropped, so a red assert does not
-    /// leave the fake VMM running.
-    struct KillGroupOnDrop(i32);
+    /// Kills a VMM's process group when dropped, once its pid is recorded,
+    /// so a red assert or a panic anywhere after the spawn does not leave the
+    /// fake VMM running: it is spawned `kill_on_drop(false)` and never exits
+    /// on its own.
+    struct KillGroupOnDrop(Arc<std::sync::OnceLock<i32>>);
 
     impl Drop for KillGroupOnDrop {
         fn drop(&mut self) {
-            let _ = rustix::process::kill_process_group(
-                rustix::process::Pid::from_raw(self.0).unwrap(),
-                rustix::process::Signal::KILL,
-            );
+            if let Some(pid) = self
+                .0
+                .get()
+                .copied()
+                .and_then(rustix::process::Pid::from_raw)
+            {
+                let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+            }
         }
     }
 
@@ -3345,9 +3354,10 @@ mod tests {
     /// `sandbox.created` append reaches it. The crate's fake VMM answers the
     /// API and never binds the guest vsock, so the sandbox's nonce stays
     /// pending until the rollback forfeits it; the audit log above makes the
-    /// close Unconfirmed. Once `create` returns, the five maps are gone, the
-    /// caller's error carries the suffix, and the row, the entry and the VMM
-    /// are kept for the supervisor and the wall clock.
+    /// close Unconfirmed. Once `create` returns, the nonce is gone (the one map
+    /// this spec arms; the other four are checked absent), the caller's error
+    /// carries the suffix, and the row, the entry and the VMM are kept for the
+    /// supervisor and the wall clock.
     ///
     /// The fake VMM is found beside this test binary (Cargo sets
     /// `CARGO_BIN_EXE_*` for integration tests only); a workspace nextest
@@ -3377,6 +3387,8 @@ mod tests {
         let scratch = tempfile::TempDir::new().unwrap();
         let vms = Arc::new(std::sync::OnceLock::new());
         let wrapper_vms = vms.clone();
+        let vmm_pid = Arc::new(std::sync::OnceLock::new());
+        let wrapper_vmm_pid = vmm_pid.clone();
         let not_a_pidfd = scratch.path().join("not-a-pidfd");
         let BackendRig {
             backend,
@@ -3388,6 +3400,7 @@ mod tests {
             Arc::new(SwapsPidfdThenRefusesCreated {
                 inner,
                 vms: wrapper_vms,
+                vmm_pid: wrapper_vmm_pid,
                 not_a_pidfd,
             })
         })
@@ -3422,6 +3435,8 @@ mod tests {
             name_hint: "t11-09-through-create".into(),
         };
 
+        // Armed before the spawn: the pid is recorded at the refused append.
+        let vmm_group = KillGroupOnDrop(vmm_pid.clone());
         let err = backend
             .create_with_placement(
                 pass,
@@ -3446,7 +3461,7 @@ mod tests {
                 .expect("the Unconfirmed close keeps the entry");
             (*id, vm.pid)
         };
-        let vmm_group = KillGroupOnDrop(pid);
+        assert_eq!(vmm_pid.get(), Some(&pid), "the guard holds this VMM's pid");
 
         let snap = backend.teardown_snapshot(id).await;
         assert!(

@@ -11,8 +11,11 @@
 The control host keeps five pending-handshake maps per sandbox: the nonce
 (`pending_nonces`), the credentials (`pending_credentials`), the SSH client
 files (`pending_client_files`), and the agent and egress refusal-notice slots
-(`pending_notices`, `pending_egress_notices`). Every insert is in
-`control_host.rs`. Each remover lists the maps it drops on its own:
+(`pending_notices`, `pending_egress_notices`). Each backend's `create` arms
+the maps its tier uses: firecracker.rs:975-1023 and native_macos_vm.rs:1042-1094
+all five, native_linux.rs:690-712 and native_windows_vm.rs:880-891 the first
+two. So the insert side repeats per tier too, and each remover lists the maps
+it drops on its own:
 
 - `FirecrackerBackend::forfeit_pending_handshake` (firecracker.rs:1541), five
   maps;
@@ -41,8 +44,8 @@ The closes and the suffix's last words differ per tier.
 
 ## What a missed copy brings back
 
-A sixth pending map added to `control_host.rs` and to some removers but not
-all would leave it armed on the tiers that missed it: a sandbox whose create
+A sixth pending map armed in a tier's `create` but missed in one of that
+tier's removers would leave it armed there: a sandbox whose create
 was reported failed could still be sent that delivery in its close's
 observation window, which is t11/09's shape. A tier whose rollback drifted
 from the order (the forfeit, or the egress unregister, after the close) would
@@ -53,6 +56,7 @@ but nothing checks the copies against each other.
 
 - One list on the control host (a `ControlHost::forfeit_pending_handshake`,
   and a free function over the cloned maps for the supervisors, as
-  `flush_harness_image_on` does), called by every remover.
+  `flush_harness_image_on` does), called by every remover, beside the
+  per-tier inserts in `create`.
 - A shared rollback order, or one pinned per tier against the same list. A
   change across tiers needs each tier's proof, HCS's on the Windows seat.

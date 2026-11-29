@@ -217,5 +217,7 @@ Pinned hermetically (`cfg(target_os = "linux")`, odin) in
   ACTIVE row and the kept entry;
 - `an_unconfirmed_created_append_forfeits_the_handshake_through_create`:
   `create` itself with the fake VMM and an audit log that refuses only
-  `sandbox.created` and makes the close Unconfirmed, then the five maps, the
-  suffix, and the kept row, entry and VMM.
+  `sandbox.created` and makes the close Unconfirmed, then the nonce gone (the
+  one map its spec arms; the other four are checked absent), the suffix, and
+  the kept row, entry and VMM. It registers no egress policy: the egress step
+  is pinned by the first test.
