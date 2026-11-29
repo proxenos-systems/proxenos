@@ -66,6 +66,17 @@ pub(crate) struct FakeSshDialer {
     far_ends: Mutex<Vec<DuplexStream>>,
     calls: Mutex<Vec<Call>>,
     during_dial: Mutex<Option<DuringDial>>,
+    hold: Mutex<Option<Arc<DialHold>>>,
+}
+
+/// A dial parked inside the fake until released — how a test revokes from
+/// another session between the door's capability rung and its switch
+/// (owed/release-readiness/t13/14). `during_next_dial` is sync, so it
+/// cannot await a revoke.
+#[derive(Default)]
+pub(crate) struct DialHold {
+    pub(crate) entered: tokio::sync::Notify,
+    pub(crate) release: tokio::sync::Notify,
 }
 
 impl FakeSshDialer {
@@ -75,7 +86,15 @@ impl FakeSshDialer {
             far_ends: Mutex::new(Vec::new()),
             calls: Mutex::new(Vec::new()),
             during_dial: Mutex::new(None),
+            hold: Mutex::new(None),
         })
+    }
+
+    /// Park the NEXT dial inside the fake until `release` is notified.
+    pub(crate) fn hold_next_dial(&self) -> Arc<DialHold> {
+        let hold = Arc::new(DialHold::default());
+        *self.hold.lock().unwrap() = Some(hold.clone());
+        hold
     }
 
     /// Rotate the host keys the target serves from now on.
@@ -162,6 +181,11 @@ impl SshDialer for FakeSshDialer {
         let hook = self.during_dial.lock().unwrap().take();
         if let Some(hook) = hook {
             hook();
+        }
+        let hold = self.hold.lock().unwrap().take();
+        if let Some(hold) = hold {
+            hold.entered.notify_one();
+            hold.release.notified().await;
         }
         // A failed dial drops `slot` here, with the dial's work.
         match peer_device_uuid.as_str() {
@@ -1013,5 +1037,204 @@ async fn ssh_known_hosts_is_system_metadata_gated_and_tolerates_both_host_forms(
     expect_error(&mut conn, 11, error_codes::PERMISSION_DENIED).await;
 
     drop(conn);
+    rig.h.shutdown().await;
+}
+
+// --- owed/release-readiness/t13/14: the relay re-judges its `SshDial` ---
+
+fn revoke_frame(req_id: u64, capability_id: &str) -> proto::ClientFrame {
+    proto::ClientFrame {
+        request_id: req_id,
+        body: Some(proto::client_frame::Body::RevokeCapability(
+            proto::RevokeCapabilityRequest {
+                capability_id: capability_id.into(),
+                reason: "t13/14".into(),
+            },
+        )),
+    }
+}
+
+/// Revoke `cap` from `conn`'s session (the owner's, a DIFFERENT session from
+/// the relay's) and expect the success frame.
+async fn revoke(conn: &mut Connection, req_id: u64, cap: &str) {
+    conn.send(&revoke_frame(req_id, cap)).await.unwrap();
+    let frame = recv_frame(conn).await;
+    assert!(
+        matches!(
+            frame.body,
+            Some(proto::server_frame::Body::RevokeCapability(_))
+        ),
+        "the owner's revoke from another session is accepted, got {:?}",
+        frame.body
+    );
+}
+
+/// The `capability.denied` reasons the engine wrote for `cap`, in chain order.
+async fn denied_reasons(rig: &Rig, cap: &str) -> Vec<String> {
+    use prost::Message as _;
+    let mut rows = rig
+        .h
+        .kernel
+        .audit
+        .query(proxenos_audit::AuditQuery {
+            event_kind: Some("capability.denied".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    rows.sort_by_key(|e| e.sequence);
+    rows.iter()
+        .map(|e| {
+            proxenos_proto::audit::CapabilityDeniedPayload::decode(e.payload.as_slice()).unwrap()
+        })
+        .filter(|p| p.capability_id == cap)
+        .map(|p| p.reason)
+        .collect()
+}
+
+/// Bytes both ways over a live relay: proves it is still up.
+async fn relay_round_trip(conn: &mut Connection, far: &mut DuplexStream, up: &[u8], down: &[u8]) {
+    conn.send(&stdin_frame(up)).await.unwrap();
+    let mut buf = vec![0u8; up.len()];
+    tokio::time::timeout(PATIENCE, far.read_exact(&mut buf))
+        .await
+        .expect("stdin chunk did not reach the target")
+        .unwrap();
+    assert_eq!(buf, up);
+    far.write_all(down).await.unwrap();
+    match recv_ssh(conn).await.body {
+        Some(proto::ssh_server_frame::Body::OutputChunk(chunk)) => assert_eq!(chunk, down),
+        other => panic!("expected OutputChunk, got {other:?}"),
+    }
+}
+
+/// The far end reads EOF: the door dropped (or FIN'd) the dialed stream.
+async fn expect_far_eof(far: &mut DuplexStream) {
+    let mut buf = [0u8; 16];
+    let n = tokio::time::timeout(PATIENCE, far.read(&mut buf))
+        .await
+        .expect("the target did not see EOF within 5s")
+        .unwrap();
+    assert_eq!(n, 0, "the target reads EOF, not bytes");
+}
+
+/// The ordering AFTER the switch: an owner's revoke from ANOTHER session
+/// cuts a live relay with `closed{capability_revoked}` and the door's counts;
+/// the target reads EOF; the engine's re-check wrote the `revoked` denial.
+#[tokio::test]
+async fn a_live_ssh_relay_is_cut_when_its_dial_capability_is_revoked_from_another_session() {
+    let rig = start_rig(true, true).await;
+    let mut relay = rig.h.connect().await;
+    open_session(&mut relay).await;
+    let cap = mint(&mut relay, 2, &dial_grant(&[SEAT])).await;
+    dial_and_switch(&mut relay, 3, SEAT, &cap).await;
+    let mut far = rig.dialer.take_far_end();
+    relay_round_trip(&mut relay, &mut far, b"hello", b"world!!").await;
+
+    let mut owner = rig.h.connect().await;
+    open_session(&mut owner).await;
+    revoke(&mut owner, 2, &cap).await;
+
+    let closed = expect_closed(&mut relay).await;
+    assert_eq!(closed.reason, "capability_revoked");
+    assert_eq!(closed.bytes_up, 5);
+    assert_eq!(closed.bytes_down, 7);
+    expect_connection_end(&mut relay).await;
+    expect_far_eof(&mut far).await;
+    assert_eq!(denied_reasons(&rig, &cap).await, vec!["revoked".to_owned()]);
+    rig.h.shutdown().await;
+}
+
+/// The ordering BEFORE the switch: a revoke landing while the dial is in
+/// flight (past the capability rung) is judged before the OK — an Error
+/// frame `revoked`, no switch, the connection still dispatching, and the
+/// dialed stream dropped pre-splice.
+#[tokio::test]
+async fn a_revoke_during_the_dial_refuses_before_the_switch() {
+    let rig = start_rig(true, true).await;
+    let mut relay = rig.h.connect().await;
+    open_session(&mut relay).await;
+    let cap = mint(&mut relay, 2, &dial_grant(&[SEAT])).await;
+    let hold = rig.dialer.hold_next_dial();
+    relay.send(&dial_frame(3, SEAT, "", &cap)).await.unwrap();
+    tokio::time::timeout(PATIENCE, hold.entered.notified())
+        .await
+        .expect("the dial reaches the seam");
+
+    let mut owner = rig.h.connect().await;
+    open_session(&mut owner).await;
+    revoke(&mut owner, 2, &cap).await;
+    hold.release.notify_one();
+
+    let message = expect_error(&mut relay, 3, error_codes::REVOKED).await;
+    assert_eq!(message, "capability revoked");
+    ping_answers(&mut relay, 4).await;
+    let mut far = rig.dialer.take_far_end();
+    expect_far_eof(&mut far).await;
+    assert_eq!(denied_reasons(&rig, &cap).await, vec!["revoked".to_owned()]);
+    rig.h.shutdown().await;
+}
+
+/// The control: a revocation ELSEWHERE moves the generation, the relay
+/// re-checks, passes, and keeps carrying bytes both ways; a later target EOF
+/// still closes `eof`.
+#[tokio::test]
+async fn a_revoke_elsewhere_leaves_a_live_ssh_relay_up() {
+    let rig = start_rig(true, true).await;
+    let mut relay = rig.h.connect().await;
+    open_session(&mut relay).await;
+    let cap = mint(&mut relay, 2, &dial_grant(&[SEAT])).await;
+    let other = mint(&mut relay, 3, &dial_grant(&[SEAT])).await;
+    dial_and_switch(&mut relay, 4, SEAT, &cap).await;
+    let mut far = rig.dialer.take_far_end();
+
+    let mut owner = rig.h.connect().await;
+    open_session(&mut owner).await;
+    revoke(&mut owner, 2, &other).await;
+
+    relay_round_trip(&mut relay, &mut far, b"after", b"revoke").await;
+    drop(far);
+    let closed = expect_closed(&mut relay).await;
+    assert_eq!(closed.reason, "eof");
+    expect_connection_end(&mut relay).await;
+    assert!(denied_reasons(&rig, &cap).await.is_empty());
+    rig.h.shutdown().await;
+}
+
+/// The expiry arm: a relay whose `SshDial` expires mid-session is cut with
+/// `closed{capability_expired}` once the wall clock passes the expiry the
+/// dial's own pass read; the engine's re-check wrote the `expired` denial.
+#[tokio::test]
+async fn a_live_ssh_relay_is_cut_when_its_dial_capability_expires() {
+    use time::format_description::well_known::Rfc3339;
+    let rig = start_rig(true, true).await;
+    let mut relay = rig.h.connect().await;
+    open_session(&mut relay).await;
+    let expires_at = (time::OffsetDateTime::now_utc() + time::Duration::seconds(2))
+        .format(&Rfc3339)
+        .unwrap();
+    relay
+        .send(&issue_capability_frame(
+            2,
+            &dial_grant(&[SEAT]),
+            "session",
+            &expires_at,
+            "ssh-test",
+        ))
+        .await
+        .unwrap();
+    let cap = match recv_frame(&mut relay).await.body {
+        Some(proto::server_frame::Body::IssueCapability(r)) => r.capability_id,
+        other => panic!("expected IssueCapability, got {other:?}"),
+    };
+    dial_and_switch(&mut relay, 3, SEAT, &cap).await;
+    let mut far = rig.dialer.take_far_end();
+    relay_round_trip(&mut relay, &mut far, b"hi", b"there").await;
+
+    let closed = expect_closed(&mut relay).await;
+    assert_eq!(closed.reason, "capability_expired");
+    expect_connection_end(&mut relay).await;
+    expect_far_eof(&mut far).await;
+    assert_eq!(denied_reasons(&rig, &cap).await, vec!["expired".to_owned()]);
     rig.h.shutdown().await;
 }
