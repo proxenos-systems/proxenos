@@ -1,6 +1,6 @@
 # future/0120 — mesh membership is time-blind between snapshot installs
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** hardening
 > **Blocking:** Not blocking. A member cert's `not_after_unix` is judged ONCE,
 > when a snapshot installs: `AuthorizedSet::from_snapshot` takes `now_unix` and
@@ -16,6 +16,27 @@
 > the same way, bounded only by grant TTLs and the 90-day set staleness
 > ceiling. Surfaced 2026-09-17 by the gortyn/phase-4 threat-model review
 > (relay lens) and verified against the tree at `6e468555`.
+> **Resolved:** release-readiness, a872dd2d and c8d42a05 (2026-11-29) — membership is judged at the
+> seat's clock wherever a seat judges it: `AuthorizedSet::contains_at` (in until the end of the
+> cert's `not_after_unix` second, no skew tolerance, rr-k1-lapse-handling-1) backs the transport
+> gate and its early refusal, the supervisor's sweep, dial targets, redials, the coordinator
+> reconcile, the registration and agent re-checks, and the grant plane's `peer_is_member`; a lapsed
+> member's connections close revoked (2); each lapse is a WARN, and every other member's lapse is
+> one ERROR naming the remedy; deviations: agora's own checks are unchanged (owed
+> release-readiness/t13/111), no warning comes before a lapse (owed release-readiness/t13/110), the
+> mesh-status read's membership flag stays advisory and time-blind, and after a whole-fleet lapse no
+> mesh path delivers a member list, so the new one installs from each seat's snapshot file; pins, at
+> a872dd2d against the controls 20261129-054429Z-56447-000000, 20261129-054456Z-57402-000000 and
+> 20261129-054511Z-58047-000000 (VIOLATED, clean): `contains_at_ends_a_member_at_its_own_expiry` and
+> its proptest twin `contains_at_is_contains_within_the_cert` (splice S1, `contains_at` without the
+> clock: 20261129-054523Z-58478-000000 MET, 3 selected / 3 failed, with the grant-plane pin),
+> `the_single_mesh_view_refuses_a_member_whose_cert_lapsed_after_the_install` (S3:
+> 20261129-054551Z-60842-000000 MET, 1 / 1; S1: 20261129-054539Z-59479-000000 MET, 1 / 1),
+> `the_sweep_closes_a_member_whose_cert_lapsed_since_the_install` (S2: 20261129-054546Z-60348-000000
+> MET, 2 / 1; S1, with the lapsed-members table: 20261129-054541Z-59877-000000 MET, 2 / 2),
+> `peer_is_member_ends_a_dialer_at_its_cert_expiry` (S4: 20261129-054555Z-61300-000000 MET, 3 / 1),
+> and the ERROR's wording at c8d42a05 by `lapsed_members_names_each_lapse_and_the_whole_fleet_lapse`
+> (U1: 20261129-063438Z-28310-000000 MET, 1 / 1; control 20261129-063430Z-27853-000000).
 > **Related:** [gortyn/phase-4 PRD](../prds/gortyn/phase-4-mesh-agent-forwarding.md)
 > (locked decisions 3 and 7; P4-13),
 > [the phase-4 threat-model review](../prds/gortyn/phase-4-threat-model-review.md)

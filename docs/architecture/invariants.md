@@ -6042,8 +6042,10 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   — cannot become `ForwardAgent yes` to the whole fleet. Retention does not
   collapse either: coverage loss closes the connection at EVERY posture.
   **The snapshot (decision 3).** ONE `AuthorizedSet` per request serves the
-  requester resolution, the cert-EXPIRY check (membership is otherwise
-  time-blind between installs, `future/0120`), the naming gate, the identities
+  requester resolution, the cert-EXPIRY check (the tenant's own, on the
+  request's snapshot; since `future/0120`'s fix the transport gate, the sweep
+  and the grant plane's peer check also judge expiry at the seat's clock), the
+  naming gate, the identities
   coverage filter and the verdict's membership. The session holds NO resolved
   uuid: a newer set that re-bound the endpoint to another device must change
   the next request's verdict on the SAME stream. The `_against(set)` siblings

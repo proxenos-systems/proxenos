@@ -185,7 +185,7 @@
 
 **[91](./91-two-direct-simulator-runs-can-share-one-fresh-work-dir.md)** two direct simulator runs can share one fresh work dir — Owed · defect · low · cost.
 
-**[92](./92-a-revoked-static-coordinator-keeps-its-live-connection-until-the-seat-restarts.md)** A revoked static coordinator keeps its live connection until the seat restarts — Owed · defect · medium · later-phase.
+**[92](./92-a-revoked-static-coordinator-keeps-its-live-connection-until-the-seat-restarts.md)** A revoked static coordinator keeps its live connection until the seat restarts — Fixed · defect · medium · later-phase. Fixed: 4fe8d6e9 and c8d42a05 (2026-11-29) — shipped: each coordinator client, static or derived, checks before every dial and every request that its coordinator is a member at this instant (crates/proxenos-mesh/src/coordinator.rs, `Gate`); a removed coordinator's session closes revoked (2) before any further request and the client parks until a later member list names it; a live session whose selected path transits a relay outside the ceiling closes relay-deauthorized (5) and redials; a directory listing from a non-member is dropped, and a non-member static coordinator's session and directory slice are pruned (rr-k1-coordinator-gate-1); deviations: a valid newer member list that a removed coordinator already had in flight at the install still installs, since every source feeds the one install gate, which judges the list against the seat's own pinned root, and the seat sends that coordinator nothing after the install; the live-path relay check is pinned with a stub's path report, and a live connection through a dropped relay was NOT run (a hermetic relay needs a certificate the rig cannot make); after a whole-fleet certificate lapse no mesh path delivers a member list (`future/0120`); pins, proved at 4fe8d6e9 against the control 20261129-062659Z-71620-000000 (VIOLATED, 5 selected / 0 failed; a first control run recorded dirty from an untracked file): `a_static_coordinator_a_snapshot_removes_gets_no_request_and_is_closed_revoked` and `a_coordinator_removed_mid_session_gets_no_request_and_is_not_redialed` (splice T1, the per-request membership check removed: 20261129-062227Z-41848-000000 MET, 5 selected / 2 failed), `a_parked_coordinator_client_dials_again_once_its_target_is_a_member` (T2, the park returning: 20261129-062252Z-42869-000000 MET, 5 / 1; T6, the park's own check removed: 20261129-062338Z-45664-000000 MET, 1 / 1), `a_coordinator_session_on_a_relay_outside_the_ceiling_closes_relay_deauthorized` (T3: 20261129-062301Z-43467-000000 MET, 5 / 1), and `a_removed_static_coordinators_listing_adds_nothing_and_its_slice_is_pruned` (T4, the listing drop removed: 20261129-062310Z-43956-000000 MET, 5 / 1; T5, the prune removed: 20261129-062319Z-44532-000000 MET, 5 / 1).
 
 **[93](./93-rebuilding-a-mesh-is-leave-then-join-on-every-machine.md)** Rebuilding a mesh is leave, then join, on every machine — Owed · deferred-feature · later-phase.
 
@@ -221,9 +221,9 @@
 
 **[109](./109-a-peer-that-keeps-opening-handshakes-can-still-fill-an-endpoints-handshake-slots.md)** a peer that keeps opening handshakes can still fill an endpoint's handshake slots — Owed · defect · medium · cost.
 
-<!-- owed/release-readiness/t13/110: unfiled -->
+**[110](./110-a-seat-gives-no-warning-before-the-mesh-certificates-lapse.md)** A seat gives no warning before the mesh certificates lapse — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t13/111: unfiled -->
+**[111](./111-agora-still-judges-mesh-membership-without-the-clock.md)** Agora still judges mesh membership without the clock — Owed · defect · medium · later-phase.
 
 <!-- owed/release-readiness/t13/112: unfiled -->
 
@@ -242,6 +242,26 @@
 <!-- owed/release-readiness/t13/119: unfiled -->
 
 <!-- owed/release-readiness/t13/120: unfiled -->
+
+<!-- owed/release-readiness/t13/121: unfiled -->
+
+<!-- owed/release-readiness/t13/122: unfiled -->
+
+<!-- owed/release-readiness/t13/123: unfiled -->
+
+<!-- owed/release-readiness/t13/124: unfiled -->
+
+<!-- owed/release-readiness/t13/125: unfiled -->
+
+<!-- owed/release-readiness/t13/126: unfiled -->
+
+<!-- owed/release-readiness/t13/127: unfiled -->
+
+<!-- owed/release-readiness/t13/128: unfiled -->
+
+<!-- owed/release-readiness/t13/129: unfiled -->
+
+<!-- owed/release-readiness/t13/130: unfiled -->
 
 <!-- tracker:index:end -->
 

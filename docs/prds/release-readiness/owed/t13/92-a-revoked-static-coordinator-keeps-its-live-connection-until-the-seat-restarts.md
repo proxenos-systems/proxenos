@@ -1,6 +1,6 @@
 # owed/release-readiness/t13/92 — A revoked static coordinator keeps its live connection until the seat restarts
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** medium
 > **Owed-because:** later-phase
@@ -11,6 +11,32 @@
 > **Filed:** 2026-11-15 — proxenos-cf, on rr-arbiter-session's direction (from the
 > coordinator-roles design's first read) and the operator's ruling rr-t13-92-blocking-1; number
 > assigned by proxenos-cf
+> **Fixed:** 4fe8d6e9 and c8d42a05 (2026-11-29) — shipped: each coordinator client, static or
+> derived, checks before every dial and every request that its coordinator is a member at this
+> instant (crates/proxenos-mesh/src/coordinator.rs, `Gate`); a removed coordinator's session closes
+> revoked (2) before any further request and the client parks until a later member list names it; a
+> live session whose selected path transits a relay outside the ceiling closes relay-deauthorized
+> (5) and redials; a directory listing from a non-member is dropped, and a non-member static
+> coordinator's session and directory slice are pruned (rr-k1-coordinator-gate-1); deviations: a
+> valid newer member list that a removed coordinator already had in flight at the install still
+> installs, since every source feeds the one install gate, which judges the list against the seat's
+> own pinned root, and the seat sends that coordinator nothing after the install; the live-path
+> relay check is pinned with a stub's path report, and a live connection through a dropped relay was
+> NOT run (a hermetic relay needs a certificate the rig cannot make); after a whole-fleet
+> certificate lapse no mesh path delivers a member list (`future/0120`); pins, proved at 4fe8d6e9
+> against the control 20261129-062659Z-71620-000000 (VIOLATED, 5 selected / 0 failed; a first
+> control run recorded dirty from an untracked file):
+> `a_static_coordinator_a_snapshot_removes_gets_no_request_and_is_closed_revoked` and
+> `a_coordinator_removed_mid_session_gets_no_request_and_is_not_redialed` (splice T1, the
+> per-request membership check removed: 20261129-062227Z-41848-000000 MET, 5 selected / 2 failed),
+> `a_parked_coordinator_client_dials_again_once_its_target_is_a_member` (T2, the park returning:
+> 20261129-062252Z-42869-000000 MET, 5 / 1; T6, the park's own check removed:
+> 20261129-062338Z-45664-000000 MET, 1 / 1),
+> `a_coordinator_session_on_a_relay_outside_the_ceiling_closes_relay_deauthorized` (T3:
+> 20261129-062301Z-43467-000000 MET, 5 / 1), and
+> `a_removed_static_coordinators_listing_adds_nothing_and_its_slice_is_pruned` (T4, the listing drop
+> removed: 20261129-062310Z-43956-000000 MET, 5 / 1; T5, the prune removed:
+> 20261129-062319Z-44532-000000 MET, 5 / 1).
 
 *Severity medium is the filer's proposal; the severity is the operator's call, pending.*
 
