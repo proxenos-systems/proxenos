@@ -350,36 +350,38 @@ async fn session(
     let mut tick = tokio::time::interval(poll);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
+        // One pass, a poll tick or a Notify, raced WHOLE against the cancel:
+        // a coordinator that takes a request and never answers cannot hold
+        // this task or its connection past it, and an answer after the
+        // cancel is never read, so it pushes no event.
+        let pass = async {
+            let res: Result<(), ()> = tokio::select! {
+                biased;
+                _ = tick.tick() => {
+                    poll_once(conn, gate, authority, tx).await?;
+                    if !published {
+                        publish_self(conn, gate, self_addr).await?;
+                        published = true;
+                    }
+                    Ok(())
+                }
+                res = conn.accept_stream() => {
+                    // The one server-initiated stream: Notify. The client
+                    // answers by running the SAME fetch path it polls on.
+                    // A malformed one drops the connection (protocol
+                    // error), and the client redials fresh.
+                    let mut stream = res.map_err(|_| ())?;
+                    let n = read_frame::<_, Notify>(&mut stream).await.map_err(|_| ())?;
+                    tracing::debug!(target: "mesh", epoch = n.epoch, "coordinator_notify");
+                    poll_once(conn, gate, authority, tx).await
+                }
+            };
+            res
+        };
         tokio::select! {
             biased;
             _ = shutdown.cancelled() => return,
-            _ = tick.tick() => {
-                if poll_once(conn, gate, authority, tx).await.is_err() {
-                    return;
-                }
-                if !published {
-                    if publish_self(conn, gate, self_addr).await.is_err() {
-                        return;
-                    }
-                    published = true;
-                }
-            }
-            res = conn.accept_stream() => {
-                // The one server-initiated stream: Notify. The client
-                // answers by running the SAME fetch path it polls on.
-                let Ok(mut stream) = res else { return };
-                match read_frame::<_, Notify>(&mut stream).await {
-                    Ok(n) => {
-                        tracing::debug!(target: "mesh", epoch = n.epoch, "coordinator_notify");
-                        if poll_once(conn, gate, authority, tx).await.is_err() {
-                            return;
-                        }
-                    }
-                    // A malformed server-initiated stream: drop the
-                    // connection (protocol error), redial fresh.
-                    Err(_) => return,
-                }
-            }
+            res = pass => if res.is_err() { return },
         }
     }
 }
@@ -809,7 +811,9 @@ mod tests {
                 *authorized.write().unwrap() = AuthorizedSet::default();
             }
             shutdown.cancel();
-            while events.recv().await.is_some() {}
+            tokio::time::timeout(PATIENCE, async { while events.recv().await.is_some() {} })
+                .await
+                .expect("the loop drops its event sender");
             tokio::time::timeout(PATIENCE, closed_rx.recv())
                 .await
                 .expect("the session closes")
@@ -828,6 +832,138 @@ mod tests {
                 .await
                 .expect("the loop honours shutdown")
                 .unwrap();
+        }
+    }
+
+    /// A coordinator connection whose every stream is one end of an
+    /// in-memory pipe: the test holds the far end, so it reads each request
+    /// and answers it, late, or never.
+    #[derive(Clone)]
+    struct PipeConn {
+        far_tx: mpsc::UnboundedSender<tokio::io::DuplexStream>,
+        closes: Arc<std::sync::Mutex<CloseRecord>>,
+        closed_tx: mpsc::UnboundedSender<()>,
+    }
+
+    #[async_trait::async_trait]
+    impl MeshConn for PipeConn {
+        fn peer_id(&self) -> MeshId {
+            [7; 32]
+        }
+        fn alpn(&self) -> Vec<u8> {
+            COORD_ALPN.to_vec()
+        }
+        fn path(&self) -> PathMetrics {
+            PathMetrics::default()
+        }
+        fn rx_datagrams(&self) -> u64 {
+            0
+        }
+        async fn open_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
+            let (near, far) = tokio::io::duplex(64 * 1024);
+            let _ = self.far_tx.send(far);
+            Ok(Box::new(proxenos_ipc::PlainMeshStream::new(near)))
+        }
+        async fn accept_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
+            std::future::pending().await
+        }
+        fn close(&self, code: u32, reason: &[u8]) {
+            self.closes.lock().unwrap().push((code, reason.to_vec()));
+            let _ = self.closed_tx.send(());
+        }
+        async fn closed(&self) -> CloseCause {
+            std::future::pending().await
+        }
+    }
+
+    /// t13/92 (an unanswered request): a coordinator that takes the fetch
+    /// and never answers cannot hold the client past its cancel. The cancel
+    /// ends the session mid-request with the close any cancel gets (revoked
+    /// (2) for a non-member, shutdown (0) for a member), and an answer that
+    /// comes after it is never read: no snapshot or listing event.
+    #[tokio::test(start_paused = true)]
+    async fn a_coordinator_request_that_is_never_answered_does_not_outlive_the_cancel() {
+        for (member, want) in [
+            (true, (crate::CLOSE_SHUTDOWN, b"shutdown".to_vec())),
+            (false, (crate::CLOSE_REVOKED, b"revoked".to_vec())),
+        ] {
+            let target = [7u8; 32];
+            let authorized = Arc::new(RwLock::new(set_naming(target)));
+            let (far_tx, mut far_rx) = mpsc::unbounded_channel();
+            let (closed_tx, mut closed_rx) = mpsc::unbounded_channel();
+            let conn = PipeConn {
+                far_tx,
+                closes: Arc::default(),
+                closed_tx,
+            };
+            let dial: Dial = {
+                let conn = conn.clone();
+                Box::new(move |_, _, _| {
+                    let conn: Box<dyn MeshConn> = Box::new(conn.clone());
+                    Box::pin(async move { Ok(conn) })
+                })
+            };
+            let (tx, mut events) = mpsc::channel(8);
+            let shutdown = CancellationToken::new();
+            let task = tokio::spawn(run(
+                dial,
+                Duration::from_millis(50),
+                CoordinatorPeer {
+                    id: target,
+                    relay_url: None,
+                    hints: vec![],
+                },
+                vec![],
+                NodeAddr::default(),
+                installed_at(1),
+                authorized.clone(),
+                Arc::default(),
+                Duration::from_secs(60),
+                tx,
+                shutdown.clone(),
+            ));
+
+            let mut far = tokio::time::timeout(PATIENCE, far_rx.recv())
+                .await
+                .expect("the fetch opens a stream")
+                .expect("conn alive");
+            let req: CoordRequest = tokio::time::timeout(PATIENCE, read_frame(&mut far))
+                .await
+                .expect("the fetch is written")
+                .expect("a request frame");
+            assert!(matches!(req.body, Some(coord_request::Body::Fetch(_))));
+            if !member {
+                *authorized.write().unwrap() = AuthorizedSet::default();
+            }
+            shutdown.cancel();
+            tokio::time::timeout(PATIENCE, closed_rx.recv())
+                .await
+                .expect("the session closes")
+                .expect("conn alive");
+            assert_eq!(
+                conn.closes.lock().unwrap().clone(),
+                vec![want],
+                "member={member}"
+            );
+            tokio::time::timeout(PATIENCE, task)
+                .await
+                .expect("the loop honours shutdown")
+                .unwrap();
+
+            // The late answer: the cancelled pass dropped its end of the
+            // pipe, so nothing reads it and no event follows.
+            let late = CoordResponse {
+                body: Some(coord_response::Body::Newer(crate::coord::FetchNewer {
+                    snapshot: vec![1],
+                })),
+            };
+            let _ = write_frame(&mut far, &late).await;
+            while let Ok(event) = events.try_recv() {
+                assert!(
+                    matches!(event, Event::CoordinatorSession { .. }),
+                    "member={member}: only the session edges, no snapshot or listing"
+                );
+            }
         }
     }
 
