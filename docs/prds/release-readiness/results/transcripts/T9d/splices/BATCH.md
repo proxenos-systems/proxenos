@@ -110,8 +110,8 @@ READMEs for `0600`, wrapped phrases included:
 - `crates/proxenos-agora/README.md`, the door key's example (`0600`), ADR 0033's storage row,
   `docs/prds/repo-correctness-hardening.md`'s two key rows, `docs/future/0075` and `docs/future/0056`'s
   minted keys, and the invariants' custody at creation: the file's mode, not the rule; true as written;
-- `docs/future/0036`, `docs/prds/byzantion/phase-7-windows-seat.md`, `docs/future/0307`, the follow-ups'
-  `future/0036` entry and the invariants' Windows refusal: the Windows arm; unchanged;
+- `docs/future/0036`, `docs/prds/byzantion/phase-7-windows-seat.md`, `docs/future/0307` and the follow-ups'
+  `future/0036` entry: the Windows arm; unchanged;
 - `docs/release-engineering-followups.md`, the entitlement service's App Store key, and the entitlement
   service's own key loader (its `signer.rs`, `main.rs`, `appstore/client.rs`, README and compose file under
   `ee/crates/proxenos-entitlementd/`; its keys in ADRs 0028 and 0036,

@@ -1,5 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-867-custody-wording-1 | 2026-11-28 | Operator: the transport-key custody passage's Windows bracket says which unix refusal its `InsecurePermissions` refusal is the same as, the mode check, since the owner refusal added beside it returns its own error. [§](#rr-867-custody-wording-1--the-windows-refusal-names-the-unix-check-it-matches) |
 | rr-867-t9-103-close-1 | 2026-11-28 | Operator: owed t9/103 closes Fixed in the relay door's PR, with root not accepted as a key file's owner; the key-custody invariant names the owner in both passages, the transport key's and the capability key's, in wording approved by name. [§](#rr-867-t9-103-close-1--t9103-closed-the-owner-named-in-the-invariant) |
 | rr-audit-pairing-assert-1 | 2026-11-28 | Operator: the audit test that pairs the retired payload types with the retired kinds by position also asserts each pair; the assert is added in the relay-door PR. The exact line-count assert in the SQLite log's test stays as it is. [§](#rr-audit-pairing-assert-1--the-retired-kind-test-asserts-each-pair) |
 | rr-867-t9-103-plan-1 | 2026-11-28 | Operator, then arbiter: the mesh key-file owner fix (owed t9/103) rides the relay door's PR ahead of its proof batch; on Unix a mesh key file must be owned by the process's effective user, checked after its mode, and root is not also accepted. [§](#rr-867-t9-103-plan-1--a-mesh-key-file-must-be-owned-by-the-effective-user) |
@@ -36,6 +37,16 @@
 | rr-door-approve-1 | 2026-11-17 | Operator: the join ceremony's relay door (plan 2) is approved as behaviour in form 2b, the door under its own key. [§](#rr-door-approve-1--the-relay-door-approved-as-behaviour-form-2b) |
 
 
+
+### rr-867-custody-wording-1 — the Windows refusal names the unix check it matches
+
+- **Date:** 2026-11-28
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The key-custody invariant's transport-key passage now names the owner refusal on unix, and its Windows bracket says the Windows check gives the same `InsecurePermissions` refusal. The owner refusal returns its own error. Does the bracket say which unix refusal it means?
+- **Decision:** Yes. The Windows bracket says which unix refusal its `InsecurePermissions` refusal is the same as: the mode check.
+- **Why:** The owner refusal added beside the bracket returns its own error, so the bracket could be read as covering it.
+- **Supersedes:** none
 
 ### rr-867-t9-103-close-1 — t9/103 closed, the owner named in the invariant
 
