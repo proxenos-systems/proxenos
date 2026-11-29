@@ -24,10 +24,16 @@ it drops on its own:
 - the Firecracker supervisor's walk-back (fc_supervisor_task.rs:339-357), five
   maps;
 - the AVF supervisor's walk-back (vm_supervisor_task.rs:540-560), five maps;
+- `NativeMacOsVmBackend::rollback_pre_start_registrations` (native_macos_vm.rs:696),
+  five maps;
 - `NativeLinuxBackend::forfeit_pending_handshake` (native_linux.rs:1177), two
   maps (the nonce and the credentials);
+- `HostState::teardown` (native_linux.rs:198-199), two maps;
 - `NativeWindowsVmBackend::forfeit_pending_handshake` (native_windows_vm.rs:1281),
   two maps;
+- `NativeWindowsVmBackend::create`'s failure arms after `start_uvm`
+  (native_windows_vm.rs:914-923) and after `insert_sandbox` (:974-983), two maps
+  each;
 - the HCS supervisor's walk-back (windows_uvm_supervisor_task.rs:224 and
   :240-243), two maps.
 

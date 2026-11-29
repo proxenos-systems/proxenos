@@ -3,7 +3,7 @@
 > **Status:** Resolved
 > **Resolved:** release-readiness T13e (2026-10-29) — the AVF and HCS arms, each pin proved
 > to discriminate (docs/prds/release-readiness/README.md, the T13e close texts); native Linux
-> and Firecracker at T7a (2026-10-12).
+> and Firecracker at T7a (2026-10-12); Firecracker's handshake forfeit at #889 (2026-11-29, owed t11/09).
 > **Kind:** defect
 > **Severity:** minor
 > **Blocking:** **Gate RELEASE** of the release-readiness PRD
