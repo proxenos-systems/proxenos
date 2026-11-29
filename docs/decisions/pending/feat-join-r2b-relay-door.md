@@ -1,5 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-audit-pairing-assert-1 | 2026-11-28 | Operator: the audit test that pairs the retired payload types with the retired kinds by position also asserts each pair; the assert is added in the relay-door PR. The exact line-count assert in the SQLite log's test stays as it is. [§](#rr-audit-pairing-assert-1--the-retired-kind-test-asserts-each-pair) |
 | rr-867-t9-103-plan-1 | 2026-11-28 | Operator, then arbiter: the mesh key-file owner fix (owed t9/103) rides the relay door's PR ahead of its proof batch; on Unix a mesh key file must be owned by the process's effective user, checked after its mode, and root is not also accepted. [§](#rr-867-t9-103-plan-1--a-mesh-key-file-must-be-owned-by-the-effective-user) |
 | rr-867-delta1-lock-decline-1 | 2026-11-28 | Operator: the door keeps its second read under the decision lock for an offer at the installed epoch; the first delta review's suggestion to make it one earlier read is declined. [§](#rr-867-delta1-lock-decline-1--the-equal-epoch-re-check-stays) |
 | rr-867-delta1-triage-1 | 2026-11-28 | Spent. Arbiter: triaged the relay door's first delta review: the door is bound before the relay and the coordinator and serves only once both are up; a test at the request cap through the door's own limits; the port-0 refusal is also made at the hosted start; a dead refusal arm goes; the record and the batch's texts follow in the next docs commit. |
@@ -34,6 +35,16 @@
 | rr-door-approve-1 | 2026-11-17 | Operator: the join ceremony's relay door (plan 2) is approved as behaviour in form 2b, the door under its own key. [§](#rr-door-approve-1--the-relay-door-approved-as-behaviour-form-2b) |
 
 
+
+### rr-audit-pairing-assert-1 — the retired-kind test asserts each pair
+
+- **Date:** 2026-11-28
+- **Decided by:** operator, choosing the option recommended to them
+- **Status:** in force
+- **Question:** The audit test that scans for the retired payload types pairs each type with its retired kind by position, and asserts only that the two lists have the same length. Does it also assert each pair, and does the exact line-count assert in the SQLite log's test change?
+- **Decision:** The audit test that pairs the retired payload types with the retired kinds by position also asserts each pair; the assert is added in the relay-door PR. The exact line-count assert in the SQLite log's test stays as it is.
+- **Why:** The operator picked the recommended option and gave no reason of their own.
+- **Supersedes:** none
 
 ### rr-867-t9-103-plan-1 — a mesh key file must be owned by the effective user
 
