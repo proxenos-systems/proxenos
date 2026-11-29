@@ -5545,11 +5545,11 @@ building session.)*
     driver's one-line fix is `run_odin-v2.sh`.
 
 *Close texts (2026-11-17, release-readiness/T9d — the referenced form, as T9c's block above: the
-item below is indexed by `results/T9d.jsonl`, registered in `results/evidence-registry.json`, and
+items below are indexed by `results/T9d.jsonl`, registered in `results/evidence-registry.json`, and
 its cited runs' verdicts are `results/transcripts/T9d/evidence/verdicts.jsonl`. Branch
 `feat/join-r2b-relay-door` from main 024850cb, PR #867 (draft). The batch's head is a8efbe2e, a
 code commit of #867's second review round; BATCH.md names the commits after it. The record's rev,
-named in the record, is the CI-accepted head that carries this block. The item's fate is recorded in its own
+named in the record, is the CI-accepted head that carries this block. Each item's fate is recorded in its own
 header. panoptest `discriminate-package` (cargo-nextest) on mac-dev, so a splice reads MET (its one
 test fails) and a control VIOLATED (its tests pass). Every row, with its patch hash, run id, counts
 and first issue, is in `results/transcripts/T9d/splices/BATCH.md`. The frozen predictions and
@@ -5584,10 +5584,17 @@ were authored by the building session.)*
   - **Deviations:** the mark is read outside the registry lock, as a hint; the detach is still
     decided under the lock. Each intake's read of the mark has its own splice: the door's
     (`slots.rs:410`, S16) and the publish path's (`slots.rs:372`, S16p).
+- **owed/release-readiness/t9/103 — The shared key-file loader checks the mode, not the owner**
+  - **The pin, proved to discriminate** (head a8efbe2e): `a_key_file_owned_by_another_user_is_refused`
+    (`proxenos-mesh --features mesh`). T1 (the owner check removed from `check_unix`)
+    `20261129-012412Z-64433-000000` MET, 1 run, 1 failed, at its predicted line (`keyfile.rs:655`);
+    the control `20261129-012344Z-63910-000000` VIOLATED, 1 run, 1 passed.
+  - **The close:** the item is Fixed in this PR; its `Fixed:` line holds what shipped and the
+    deviation.
 
 **Recorded with this batch, not items of this PRD.** The join ceremony's relay door (its PRD's R2b
 row, on the design branch) owes pins at the build, and #867's review rounds and its merge of main
-at 8943b618 (#887) added more. Each was proved to discriminate in the same batch at a8efbe2e. The
+at 8943b618 (#887) added more. Each was proved to discriminate in the same batch at a8efbe2e, and X1 and X2 again at 51fae5b4 (below). The
 controls, each VIOLATED: `proxenos-mesh-cert` `20261129-011551Z-49708-000000` (2 run, 2 passed), `proxenos-ipc --features
 mesh` `20261129-011607Z-50400-000000` (14/14) and `proxenos-agora --features mesh` `20261129-011701Z-52031-000000` (42/42). Every splice row
 below read MET with 1 run and 1 failed. The checker (`proof_table_check.py` v6.3) reads `ok=73
@@ -5600,7 +5607,7 @@ the controls `20261129-012419Z-64713-000000` and `20261129-012444Z-65616-000000`
     - The per-source cap and the exact bind (ipc): S2 (`a_source_over_its_share_is_refused_before_any_handshake`) `20261129-011622Z-50739-000000`; S3 (`an_unvalidated_source_is_asked_to_retry_then_admitted`) `20261129-011626Z-50878-000000`; S4 (`a_closed_connection_frees_its_share`) `20261129-011629Z-51030-000000`; S4b (`the_server_dropping_a_connection_frees_its_share`) `20261129-011638Z-51211-000000`; S5 (`with_the_cap_off_the_accept_path_is_unchanged`) `20261129-011647Z-51433-000000`; S6 (`a_changed_share_takes_effect_on_the_next_connection`) `20261129-011651Z-51578-000000`; S7 (`a_fixed_address_binds_there_and_a_rebind_cannot_move_it`) `20261129-011654Z-51704-000000`; S8 (`a_source_is_an_ipv4_address_or_an_ipv6_slash_64`) `20261129-011658Z-51857-000000`; S9 (`a_relayed_coordinator_connection_is_not_counted_and_a_direct_one_is`) `20261129-011728Z-52523-000000`.
     - The door's own QUIC limits and no port mapping (ipc, round 1): S31 (`the_door_endpoint_bounds_a_strangers_buffering_near_its_request_cap`) `20261129-012204Z-61040-000000`; S32 (`the_door_endpoint_maps_no_port`) `20261129-012209Z-61201-000000`.
     - The cap's release paths (ipc, round 1): S33 (`a_failed_handshake_frees_its_share`) `20261129-012213Z-61359-000000`; S33h (`a_hook_refusal_frees_its_share`) `20261129-012224Z-61579-000000`; S34 (`a_rebind_frees_the_shares_of_the_connections_it_closes`) `20261129-012233Z-61831-000000`; S35 (`closing_one_of_a_sources_two_connections_keeps_the_other_counted`) `20261129-012243Z-62074-000000`.
-    - The handshake deadline's release of a source's share (ipc, the merge of #887): X1 (`a_handshake_the_deadline_ends_frees_its_share`) `20261129-012608Z-67862-000000` *quiet*; X2 (`a_handshake_the_deadline_ends_frees_its_share`) `20261129-012619Z-68170-000000` *quiet*.
+    - The handshake deadline's release of a source's share (ipc, the merge of #887), re-run at 51fae5b4, the fix of #867's second delta review, which reorders the test: X1 (`a_handshake_the_deadline_ends_frees_its_share`) `20261129-075211Z-40679-000000` *quiet*; X2 (`a_handshake_the_deadline_ends_frees_its_share`) `20261129-075238Z-43659-000000` *quiet*; their control `20261129-075249Z-48801-000000` VIOLATED, 3 run, 3 passed. Their runs at a8efbe2e stay in BATCH.md as run.
     - The cap as its own setting, its re-read and the two counts (agora config and wiring): S10 (`sigusr1_re_reads_the_cap_and_nothing_else`) `20261129-011736Z-52737-000000`; S11 (`the_cap_re_read_sets_the_share_and_keeps_it_on_a_bad_file`) `20261129-011742Z-52901-000000`; S12 (`the_cap_is_its_own_key_a_share_or_off`) `20261129-011747Z-53086-000000`; S22 (`the_door_table_is_absent_unless_written_and_parses_when_it_is`) `20261129-011919Z-56172-000000`; N1 (`the_cap_is_its_own_key_a_share_or_off`) `20261129-011924Z-56349-000000`; N2 (`run_hosted_gives_each_endpoint_its_own_count`) `20261129-011929Z-56501-000000`; N3 (`box_caps_read_two_keys_and_an_absent_door_key_is_four`) `20261129-011934Z-56692-000000`; N4 (`the_cap_re_read_sets_the_share_and_keeps_it_on_a_bad_file`) `20261129-011939Z-56861-000000`.
     - The journal's cap re-read line (agora, round 1): S40 (`the_cap_re_read_line_prints_both_shares`) `20261129-012315Z-62998-000000`.
     - The door's port-0 refusal at load and at the hosted start (agora, round 2): S45a (`a_door_bind_at_port_0_is_refused_at_load_and_at_the_hosted_start`) `20261129-012327Z-63368-000000`; S45b (`a_door_bind_at_port_0_is_refused_at_load_and_at_the_hosted_start`) `20261129-012332Z-63554-000000`.
@@ -5627,11 +5634,6 @@ the controls `20261129-012419Z-64713-000000` and `20261129-012444Z-65616-000000`
   - **This batch replaces the one at 5bee39fa** (#867's first review round). All 61 of that batch's
     patches were cut again at the new code, 56 mechanically and 5 by hand, and 11 patches and 12
     rows were added; BATCH.md has the reasons.
-
-**Owed t9/103's pin, in this batch.** `a_key_file_owned_by_another_user_is_refused`
-(`proxenos-mesh --features mesh`): T1 (the owner check removed from `check_unix`) `20261129-012412Z-64433-000000` MET at its
-predicted line (`keyfile.rs:655`); the control `20261129-012344Z-63910-000000` VIOLATED, 1 run, 1 passed. The item is Fixed in this
-PR; its `Fixed:` line holds the close.
 
 **Not closed by this batch.** Owed t9/43 (the coordinator handshakes before it refuses a stranger)
 stays open. The per-source cap is built for that endpoint, and with the key absent the coordinator

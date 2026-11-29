@@ -229,7 +229,7 @@
 
 <!-- owed/release-readiness/t13/113: unfiled -->
 
-<!-- owed/release-readiness/t13/114: unfiled -->
+**[114](./114-the-handshake-deadlines-dial-bound-checks-name-each-dial-site-by-hand.md)** the handshake deadline's dial-bound checks name each dial site by hand — Owed · hardening · later-phase.
 
 <!-- owed/release-readiness/t13/115: unfiled -->
 
@@ -242,6 +242,26 @@
 <!-- owed/release-readiness/t13/119: unfiled -->
 
 <!-- owed/release-readiness/t13/120: unfiled -->
+
+<!-- owed/release-readiness/t13/121: unfiled -->
+
+<!-- owed/release-readiness/t13/122: unfiled -->
+
+<!-- owed/release-readiness/t13/123: unfiled -->
+
+<!-- owed/release-readiness/t13/124: unfiled -->
+
+<!-- owed/release-readiness/t13/125: unfiled -->
+
+<!-- owed/release-readiness/t13/126: unfiled -->
+
+<!-- owed/release-readiness/t13/127: unfiled -->
+
+<!-- owed/release-readiness/t13/128: unfiled -->
+
+<!-- owed/release-readiness/t13/129: unfiled -->
+
+<!-- owed/release-readiness/t13/130: unfiled -->
 
 <!-- tracker:index:end -->
 

@@ -1,5 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-867-delta2-pin-decline-1 | 2026-11-29 | Operator: the agora config test keeps its exact compare against the startup refusal's text; the second delta review's suggestion to check only that the text is contained is declined. [§](#rr-867-delta2-pin-decline-1--the-config-test-keeps-its-exact-compare) |
 | rr-867-delta2-triage-1 | 2026-11-29 | Spent. Arbiter: triaged the relay door's second delta review: the deadline test cuts its forwarder once the stalled handshake starts, and a long doc line is rewrapped; the two record findings are answered by the last record rebuild, with owed t9/103 gaining its criterion bullet in the batch's close text; the hand-listed dial bounds become an owed item and the exact-compare finding is declined, each on the operator's pick; the order of the work. |
 | rr-867-custody-wording-1 | 2026-11-28 | Operator: the transport-key custody passage's Windows bracket says which unix refusal its `InsecurePermissions` refusal is the same as, the mode check, since the owner refusal added beside it returns its own error. [§](#rr-867-custody-wording-1--the-windows-refusal-names-the-unix-check-it-matches) |
 | rr-867-t9-103-close-1 | 2026-11-28 | Operator: owed t9/103 closes Fixed in the relay door's PR, with root not accepted as a key file's owner; the key-custody invariant names the owner in both passages, the transport key's and the capability key's, in wording approved by name. [§](#rr-867-t9-103-close-1--t9103-closed-the-owner-named-in-the-invariant) |
@@ -38,6 +39,16 @@
 | rr-door-approve-1 | 2026-11-17 | Operator: the join ceremony's relay door (plan 2) is approved as behaviour in form 2b, the door under its own key. [§](#rr-door-approve-1--the-relay-door-approved-as-behaviour-form-2b) |
 
 
+
+### rr-867-delta2-pin-decline-1 — the config test keeps its exact compare
+
+- **Date:** 2026-11-29
+- **Decided by:** operator, choosing the option recommended to them
+- **Status:** in force
+- **Question:** The relay door's second delta review found that a test in the agora config compares the refusal it builds byte for byte with the error the startup returns, so a reordering that put another failing check first would fail the test, and suggested checking only that the error contains the refusal. Is the compare loosened?
+- **Decision:** No. The exact compare stays.
+- **Why:** The operator picked the recommended option and gave no reason of their own. The reason shown with it: the exact compare is deliberate; it also shows that a configuration with no file gets the refusal without a file-name prefix, which a contains check would not; and a failure prints both strings.
+- **Supersedes:** none
 
 ### rr-867-custody-wording-1 — the Windows refusal names the unix check it matches
 

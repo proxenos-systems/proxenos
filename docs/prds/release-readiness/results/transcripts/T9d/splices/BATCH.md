@@ -12,8 +12,9 @@ the tables is the hash of its spliced file. Patch hashes: `splices/PATCH-SHA256S
 **The head and CI.** Every run of this batch was made at `a8efbe2ed8d5434f228da1fe72092f0c3824a86f`; each
 run's `meta.json` names it. The commits after it on this branch change these paths outside `docs/` and
 `changelog.d/`: `crates/proxenos-audit/src/lib.rs` (cb97b4cf), `tools/evidence/README.md` and
-`tools/evidence/evidence.mjs` (740c0d75, the merge of main), and `crates/proxenos-mesh/README.md` (this
-commit, a prose correction). The CI run of the pushed head is named in the record, which is rebuilt after the
+`tools/evidence/evidence.mjs` (740c0d75, the merge of main), `crates/proxenos-mesh/README.md` (d6dda27a, a
+prose correction), and `crates/proxenos-ipc/src/transport.rs` (51fae5b4: the order of X1's and X2's test and
+one doc line's wrap; X1 and X2 are re-run at it, the last section). The CI run of the pushed head is named in the record, which is rebuilt after the
 push.
 
 **The splice set.** #867's merge of main at 8943b618 (#887) and its second review round moved the code under
@@ -225,3 +226,21 @@ READMEs for `0600`, wrapped phrases included:
 | S44 | the door's QUIC receive windows are 0 | `c63e9b8f6e875cde` | `20261129-012550Z-67447-000000` | MET | 1/0/1 | `crates/proxenos-agora/tests/coord/door.rs:1118` | matched |
 | X1 | a handshake the deadline ends keeps its source's share | `cc76b1e8ff0a89e6` | `20261129-012608Z-67862-000000` | MET | 1/0/1 | `crates/proxenos-ipc/src/transport.rs:2523` | matched |
 | X2 | the test's handshake deadline is the production 30 s | `e3d77fea1436bedb` | `20261129-012619Z-68170-000000` | MET | 1/0/1 | `crates/proxenos-ipc/src/transport.rs:2517` | matched |
+
+## Re-run at 51fae5b4 (quiet class): `tables/table-quiet-51fae5b4.json`
+
+51fae5b4cd1515487c05954a361acf9c3b197151, the fix of #867's second delta review, changes the test X1 and X2
+pin: it cuts the stalled dialer's path once its handshake starts, then reads the counts after the deadline. X1
+and X2 were run again at it, with the quiet control that selects that test, by the same procedure but for the
+restore (each splice restored from a backup checked against the head's blob). Their patches are the ones above,
+unchanged; `git apply --check -v` reported no offset. The predictions were frozen before the run;
+`predictions/predictions-quiet-51fae5b4.json`, beside the table, holds them in the tree's form, written after
+the run from the frozen text. The checker (`proof_table_check.py` v6.3), run on that pair without an index,
+prints `TOTAL rows=3 ok=3 DIFF=0 skipped-checks=4 splice-rows-caught=2 of 2`
+(`tables/check-quiet-51fae5b4.txt`). No run carries a leak mark. The rows at a8efbe2e above stay as run.
+
+| row | what the splice breaks | patch sha256 (16) | run id | verdict | run/passed/failed | first issue | predicted |
+|---|---|---|---|---|---|---|---|
+| control-ipc-quiet | control: the unspliced head, a union of the package's pinned tests | — | `20261129-075249Z-48801-000000` | VIOLATED | 3/3/0 | — | matched |
+| X1 | a handshake the deadline ends keeps its source's share | `cc76b1e8ff0a89e6` | `20261129-075211Z-40679-000000` | MET | 1/0/1 | `crates/proxenos-ipc/src/transport.rs:2523` | matched |
+| X2 | the test's handshake deadline is the production 30 s | `e3d77fea1436bedb` | `20261129-075238Z-43659-000000` | MET | 1/0/1 | `crates/proxenos-ipc/src/transport.rs:2517` | matched |
