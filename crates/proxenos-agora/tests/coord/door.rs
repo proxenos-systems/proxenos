@@ -1343,13 +1343,16 @@ async fn the_door_and_the_coordinator_count_a_source_separately() {
 /// The answer's deadline: a submitter that never reads, behind a zero stream
 /// receive window, cannot hold the door's permit past it. The door decides
 /// and counts the answer, the write cannot proceed, the deadline closes the
-/// connection at once, with no linger, and the permit comes back.
+/// connection at once, with no linger, and the permit comes back. The linger
+/// is set far past the test's wait, so a door that lingered here would still
+/// hold the permit when the wait ends.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_answer_deadline_frees_a_permit_whose_client_never_reads() {
     let mut rig = Rig::start().await;
     let bounds = DoorBounds {
         read_deadline: Duration::from_secs(600),
         answer_deadline: Duration::from_millis(500),
+        answer_linger: Duration::from_secs(600),
         max_conns: 1,
         ..DoorBounds::PROVISIONAL
     };
@@ -1384,16 +1387,13 @@ async fn the_answer_deadline_frees_a_permit_whose_client_never_reads() {
     }
     let decided = Instant::now();
     assert_eq!(door.counters().already_current(), 1, "the door decided");
-    // The slack is on the passing side. A correct door frees the permit at
-    // the answer deadline (0.5 s), so the 2 s bound leaves it about 1.5 s
-    // for a loaded scheduler. An undelivered answer that lingered cannot
-    // free it before the deadline plus the door's 2 s linger (2.5 s) under
-    // any load, since the client never closes; only the lag between the
-    // decision and the poll that sets `decided` moves it toward the bound,
-    // so it has 0.5 s of allowance, and a miss there fails to catch the
-    // mutant, never a correct tree. Far short of any idle timeout, which
-    // would free the permit without the deadline.
-    let freed = tokio::time::timeout(Duration::from_secs(2), async {
+    // A correct door frees the permit at the answer deadline (0.5 s), so the
+    // wait (15 s) leaves it more than 14 s for a loaded scheduler. A door
+    // that lingered on the undelivered answer holds the permit through the
+    // 600 s linger, since the client never closes, and the transport's idle
+    // timeout (30 s, kept off by its keep-alives) cannot end the connection
+    // inside the wait, so no scheduler lag short of that lets it pass.
+    let freed = tokio::time::timeout(PATIENCE, async {
         while door.available_permits() != 1 {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
@@ -1554,6 +1554,68 @@ async fn an_answered_submitter_that_never_closes_sees_the_refusal_code_after_the
             reason: vec![]
         },
         "after the linger the door closes with the refusal code"
+    );
+    drop(stream);
+    rig.stop().await;
+}
+
+/// The answer linger is the configured one: with a linger far past the test's
+/// wait, a submitter that reads its answer and never closes keeps the
+/// connection open and the door's permit held past the build's 2 s; when it
+/// closes, the door closes and the permit comes back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_delivered_answer_holds_its_permit_through_the_configured_linger() {
+    let mut rig = Rig::start().await;
+    let bounds = DoorBounds {
+        answer_linger: Duration::from_secs(600),
+        max_conns: 1,
+        ..DoorBounds::PROVISIONAL
+    };
+    let (door_t, door) = rig.door(Form::OwnKey, Posture::default(), bounds).await;
+    let joiner = rig
+        .seat(JOINER_SEED, SeatHook::Any, Posture::default())
+        .await;
+    let conn: Arc<dyn MeshConn> = Arc::from(
+        joiner
+            .dial(
+                door_t.local_id(),
+                &door_t.bound_sockets(),
+                proxenos_mesh::SUBMIT_ALPN,
+            )
+            .await
+            .expect("dial"),
+    );
+    let mut stream = conn.open_stream().await.expect("a stream");
+    stream
+        .write_all(&encode_request(&rig.token, &rig.snap2()))
+        .await
+        .unwrap();
+    stream.shutdown().await.unwrap();
+    let mut got = Vec::new();
+    tokio::time::timeout(PATIENCE, stream.read_to_end(&mut got))
+        .await
+        .expect("the answer within patience")
+        .expect("the answer's stream");
+    assert_eq!(got, vec![ANSWER_INSTALLED]);
+    // Twice the build's 2 s: a door that ignored the field closes at 2 s,
+    // and the wait sees that close even when it came before the wait began.
+    // A correct door cannot close before 600 s.
+    let early = tokio::time::timeout(Duration::from_secs(4), conn.closed()).await;
+    assert!(
+        early.is_err(),
+        "the door closed {early:?} before its configured linger"
+    );
+    assert_eq!(door.available_permits(), 0, "the linger holds the permit");
+    conn.close(0, b"");
+    let freed = tokio::time::timeout(PATIENCE, async {
+        while door.available_permits() != 1 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(
+        freed.is_ok(),
+        "the submitter's close did not end the linger"
     );
     drop(stream);
     rig.stop().await;

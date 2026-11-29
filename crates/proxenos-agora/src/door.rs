@@ -39,7 +39,8 @@
 //! stream bytes. An answer not delivered within the answer deadline closes
 //! the same way, and its decision stands, so the refusal code does not always
 //! mean nothing was installed. A delivered answer is followed by the same
-//! close once the submitter has closed or a short linger has passed, since
+//! close once the submitter has closed or the answer linger
+//! ([`DoorBounds::answer_linger`]) has passed, since
 //! the door cannot tell that the byte arrived: a client reads the answer byte
 //! first, and the code after an answer byte is not a refusal. A handler ended
 //! by the door's shutdown closes the same way.
@@ -80,9 +81,6 @@ pub const REFUSAL_CODE: u32 = 7;
 pub const ANSWER_INSTALLED: u8 = 0x01;
 /// The answer byte for "already current" (wire, permanent).
 pub const ANSWER_ALREADY_CURRENT: u8 = 0x02;
-/// How long the door waits for a submitter to close after an answer before
-/// closing itself, with [`REFUSAL_CODE`]. The permit is held until then.
-const ANSWER_LINGER: Duration = Duration::from_secs(2);
 
 /// The step a refusal came from. Counts only, never returned on the wire.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -195,6 +193,12 @@ pub struct DoorBounds {
     /// reads (a zero stream window) cannot hold its permit past it (a delivered
     /// answer's permit is held on through its linger).
     pub answer_deadline: Duration,
+    /// After a delivered answer, how long the door waits for the submitter to
+    /// close before closing itself with [`REFUSAL_CODE`]. The permit is held
+    /// through it, so a submitter that reads its answer and never closes holds
+    /// its permit this long. An answer not delivered within the answer
+    /// deadline has no linger.
+    pub answer_linger: Duration,
     /// Live door connections on the box.
     pub max_conns: usize,
 }
@@ -202,11 +206,13 @@ pub struct DoorBounds {
 impl DoorBounds {
     /// The build's values, provisional (the PRD's §Bounds): a request of 16
     /// KiB holds a 67-member snapshot (59 with capability keys); a 10 s read
-    /// deadline; a 5 s answer deadline; 16 live connections.
+    /// deadline; a 5 s answer deadline; a 2 s answer linger; 16 live
+    /// connections.
     pub const PROVISIONAL: Self = Self {
         request_cap: 16 * 1024,
         read_deadline: Duration::from_secs(10),
         answer_deadline: Duration::from_secs(5),
+        answer_linger: Duration::from_secs(2),
         max_conns: 16,
     };
 }
@@ -527,7 +533,7 @@ impl SnapshotDoor {
             conn.close(REFUSAL_CODE, b"");
             return;
         }
-        let _ = tokio::time::timeout(ANSWER_LINGER, conn.closed()).await;
+        let _ = tokio::time::timeout(self.bounds.answer_linger, conn.closed()).await;
         unclosed.disarm();
         conn.close(REFUSAL_CODE, b"");
     }
