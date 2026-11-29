@@ -1383,8 +1383,8 @@ async fn the_answer_deadline_frees_a_permit_whose_client_never_reads() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     assert_eq!(door.counters().already_current(), 1, "the door decided");
-    // The deadline (1 s) plus the answer's linger (2 s), with room: well
-    // short of any idle timeout, which would free it without the deadline.
+    // The deadline (1 s; an undelivered answer closes at once, no linger),
+    // with room: short of any idle timeout, which would free it without it.
     let freed = tokio::time::timeout(Duration::from_secs(10), async {
         while door.available_permits() != 1 {
             tokio::time::sleep(Duration::from_millis(20)).await;

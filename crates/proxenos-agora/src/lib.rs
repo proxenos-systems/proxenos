@@ -486,8 +486,8 @@ mod run_loop {
         // One token for every task started below. A setup step that fails
         // after one of them started returns early, and the guard cancels
         // those tasks on the way out. The relay server is not under it: the
-        // one step that can fail after it serves, the coordinator's bind,
-        // shuts it down on its error arm before returning.
+        // one step that can return an error after it serves, the coordinator's
+        // bind, shuts it down on its error arm before returning.
         let shutdown = CancellationToken::new();
         let _cancel_on_return = shutdown.clone().drop_guard();
         // Two counts, one per endpoint (rr-door-cap-split-1): a source's

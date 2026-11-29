@@ -192,7 +192,8 @@ pub struct DoorBounds {
     /// already complete when it passes is served.
     pub read_deadline: Duration,
     /// The answer's write and the stream's shutdown: a submitter that never
-    /// reads (a zero stream window) cannot hold its permit past it.
+    /// reads (a zero stream window) cannot hold its permit past it (a delivered
+    /// answer's permit is held on through its linger).
     pub answer_deadline: Duration,
     /// Live door connections on the box.
     pub max_conns: usize,
@@ -440,24 +441,39 @@ impl SnapshotDoor {
         while tasks.join_next().await.is_some() {}
     }
 
-    /// One connection, accepted at `accepted`. The permit is dropped when
-    /// this returns, on every path.
+    /// One connection's handler, accepted at `accepted`. Its guard is built
+    /// here, before the handler is first polled: a handler the door's
+    /// shutdown aborts before it runs holds only its arguments, so a guard
+    /// built inside it would not exist yet.
+    fn handle(
+        self: Arc<Self>,
+        conn: Arc<dyn MeshConn>,
+        permit: OwnedSemaphorePermit,
+        accepted: tokio::time::Instant,
+    ) -> impl Future<Output = ()> + Send + 'static {
+        let unclosed = RefuseOnDrop(Some(conn.clone()));
+        self.handle_guarded(conn, unclosed, permit, accepted)
+    }
+
+    /// [`handle`](Self::handle)'s body. The permit is dropped when this
+    /// returns, on every path.
     ///
     /// The request's stream is held until the function returns, so every
     /// refusal closes the connection BEFORE the stream drops: a stream dropped
     /// first queues its own FIN or STOP_SENDING, which a refusal at another
     /// step would not show.
-    async fn handle(
+    async fn handle_guarded(
         self: Arc<Self>,
         conn: Arc<dyn MeshConn>,
+        unclosed: RefuseOnDrop,
         _permit: OwnedSemaphorePermit,
         accepted: tokio::time::Instant,
     ) {
         let submitter = conn.peer_id();
         let mut held = None;
-        // Declared after `held`, so it drops first: an abort closes the
+        // Moved after `held`, so it drops first: an abort closes the
         // connection before the stream drops, as a refusal does.
-        let mut unclosed = RefuseOnDrop(Some(conn.clone()));
+        let mut unclosed = unclosed;
         let read = tokio::time::timeout_at(accepted + self.bounds.read_deadline, async {
             let stream = held.insert(
                 conn.accept_stream()
@@ -614,6 +630,7 @@ fn split_request(body: &[u8]) -> Option<(&[u8], &[u8])> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
@@ -631,12 +648,14 @@ mod tests {
     use crate::slots::SlotRegistry;
 
     /// A connection that never opens a stream and records its closes, and,
-    /// given `counters`, the refusals counted when each close came.
+    /// given `counters`, the refusals counted when each close came; `asked`
+    /// is set once a handler asks it for a stream.
     #[derive(Default)]
     struct SilentConn {
         closes: Mutex<Vec<u32>>,
         counters: Option<Arc<DoorCounters>>,
         counted: Mutex<Vec<u64>>,
+        asked: AtomicBool,
     }
 
     #[async_trait::async_trait]
@@ -657,6 +676,7 @@ mod tests {
             Err(MeshError::Stream("silent".into()))
         }
         async fn accept_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
+            self.asked.store(true, Ordering::Relaxed);
             std::future::pending().await
         }
         fn close(&self, code: u32, _reason: &[u8]) {
@@ -1066,6 +1086,33 @@ mod tests {
         assert_eq!(door.counters().refused_total(), 0);
         assert_eq!(door.available_permits(), DoorBounds::PROVISIONAL.max_conns);
         drop(client);
+    }
+
+    /// A handler the door's shutdown aborts before its first poll still
+    /// closes its connection with the refusal code: `serve`'s spawn and
+    /// abort, on a current-thread runtime that never yields between them, so
+    /// the task is dropped unpolled. Nothing is counted, and the permit is
+    /// back.
+    #[tokio::test]
+    async fn a_handler_aborted_before_its_first_poll_closes_with_the_refusal_code() {
+        let door = door_with(DoorBounds::PROVISIONAL);
+        let conn = Arc::new(SilentConn::default());
+        let permit = door.permits.clone().try_acquire_owned().unwrap();
+        let mut tasks = tokio::task::JoinSet::new();
+        tasks.spawn(
+            door.clone()
+                .handle(conn.clone(), permit, tokio::time::Instant::now()),
+        );
+        tasks.abort_all();
+        let ended = tasks.join_next().await.expect("one task");
+        assert!(ended.is_err_and(|e| e.is_cancelled()));
+        assert!(
+            !conn.asked.load(Ordering::Relaxed),
+            "the handler ran before the abort, so this did not test an unpolled one"
+        );
+        assert_eq!(*conn.closes.lock().unwrap(), vec![REFUSAL_CODE]);
+        assert_eq!(door.counters().refused_total(), 0);
+        assert_eq!(door.available_permits(), DoorBounds::PROVISIONAL.max_conns);
     }
 
     /// A request cap of `usize::MAX` still reads and decides a small body
