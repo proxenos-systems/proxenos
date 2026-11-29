@@ -17,7 +17,10 @@ session-close cascade revokes the closing session's capabilities. So every
 revocation, a routine session close included (a CLI command finishing, the
 short session `proxenos-ssh` opens to read host keys), makes every live relay
 and tunnel run `check` once. A check that passes writes one
-`capability.checked` row and moves nothing on the wire.
+`capability.checked` row and moves nothing on the wire. A re-check that fails
+for a reason other than its capability being revoked or expired, a transient
+store error included, cuts every live relay (`SshClosed` reason `error`) and
+every live tunnel that re-checked.
 
 This is read from the code, not measured.
 
@@ -32,6 +35,7 @@ This is read from the code, not measured.
 
 - First, measure: the rows written per session close per live relay or
   tunnel, and a day's growth with a few relays and tunnels held open.
+- Measure how often a re-check fails for a reason other than a revoked or expired capability; the candidate fix is a short, bounded retry before the cut, on both doors.
 - Then bound it; the shape is this item's to propose. The fix keeps every
   re-check that can refuse: it never lets a revocation that reaches a live
   relay's or tunnel's capability go unjudged.

@@ -1248,13 +1248,23 @@ async fn a_revoke_elsewhere_leaves_a_live_ssh_relay_up() {
 /// The expiry arm: a relay whose `SshDial` expires mid-session is cut with
 /// `closed{capability_expired}` once the wall clock passes the expiry the
 /// dial's own pass read; the engine's re-check wrote the `expired` denial.
+///
+/// The capability lives [`EXPIRY_WINDOW`]: the mint, the dial, the switch and
+/// one round trip must all land inside it, and a 3 s stall under the gate's
+/// shared load has been seen (owed/release-readiness/t13/112), so
+/// 6 s keeps that work inside the window with room to spare. The close then
+/// lands at the expiry, or at most one 1 s poll slice after it when a re-check
+/// at the edge still passes, so its wait is bounded by the window, that slice
+/// and [`PATIENCE`], not by `PATIENCE` alone.
 #[tokio::test]
 async fn a_live_ssh_relay_is_cut_when_its_dial_capability_expires() {
     use time::format_description::well_known::Rfc3339;
+    const EXPIRY_WINDOW: Duration = Duration::from_secs(6);
+    const EXPIRY_SLICE: Duration = Duration::from_secs(1);
     let rig = start_rig(true, true).await;
     let mut relay = rig.h.connect().await;
     open_session(&mut relay).await;
-    let expires_at = (time::OffsetDateTime::now_utc() + time::Duration::seconds(2))
+    let expires_at = (time::OffsetDateTime::now_utc() + EXPIRY_WINDOW)
         .format(&Rfc3339)
         .unwrap();
     relay
@@ -1275,7 +1285,18 @@ async fn a_live_ssh_relay_is_cut_when_its_dial_capability_expires() {
     let mut far = rig.dialer.take_far_end();
     relay_round_trip(&mut relay, &mut far, b"hi", b"there").await;
 
-    let closed = expect_closed(&mut relay).await;
+    let frame = tokio::time::timeout(
+        EXPIRY_WINDOW + EXPIRY_SLICE + PATIENCE,
+        relay.recv::<proto::SshServerFrame>(),
+    )
+    .await
+    .expect("no closed frame within the expiry window, one poll slice and the patience")
+    .unwrap()
+    .expect("connection closed before the closed frame");
+    let closed = match frame.body {
+        Some(proto::ssh_server_frame::Body::Closed(c)) => c,
+        other => panic!("expected Closed, got {other:?}"),
+    };
     assert_eq!(closed.reason, "capability_expired");
     expect_connection_end(&mut relay).await;
     expect_far_eof(&mut far).await;
