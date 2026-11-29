@@ -474,12 +474,12 @@ impl EndpointHooks for AdmissionHook {
 ///
 /// Counts live connections only: a source's count falls when its handshake
 /// fails, its deadline ends it, or its connection closes, and an address
-/// with no live connection is forgotten. A share of 0 is off: the accept path is then exactly the
-/// uncapped one, and nothing is counted. The share is changed live through
-/// any clone ([`set_share`](Self::set_share)); it applies to the next
-/// connection, so a cap turned on counts only the connections accepted
-/// after it, and a source's connections from while it was off are not in
-/// its count.
+/// with no live connection is forgotten. A share of 0 is off: the accept
+/// path is then exactly the uncapped one, and nothing is counted. The share
+/// is changed live through any clone ([`set_share`](Self::set_share)); it
+/// applies to the next connection, so a cap turned on counts only the
+/// connections accepted after it, and a source's connections from while it
+/// was off are not in its count.
 ///
 /// A connection keeps charging the address that admitted it, even after it
 /// moves to another path. A handshake in flight holds its source's charge
@@ -2687,9 +2687,9 @@ mod tests {
     /// and a fresh dial from the same address is admitted. The test-only
     /// counters show exactly one handshake started and exactly one ended by
     /// the deadline, so the test cannot pass with no share taken (the Retry
-    /// not relayed) or with the handshake ending by a failure. It reads no
-    /// count while the stalled handshake is live: that read would race the
-    /// deadline.
+    /// not relayed) or with the handshake ending by a failure. It cuts the
+    /// forwarder once that handshake starts, so a re-sent Initial cannot open
+    /// a second one, and it reads the counts only after the deadline.
     #[tokio::test]
     async fn a_handshake_the_deadline_ends_frees_its_share() {
         let cap = SourceCap::new(1);
@@ -2748,6 +2748,15 @@ mod tests {
             std::future::pending::<()>().await;
         });
 
+        until("the stalled handshake started", || {
+            server.handshakes_started.load(Ordering::Relaxed) >= 1
+        })
+        .await;
+        // The dialer keeps re-sending, and a re-sent Initial with its proved
+        // token could open a second handshake: cut the path now. The one
+        // started still stalls until the deadline ends it.
+        relay.abort();
+        let _ = relay.await;
         until("the stalled handshake ended by the deadline", || {
             server.handshakes_expired.load(Ordering::Relaxed) == 1
         })
@@ -2758,13 +2767,8 @@ mod tests {
             "exactly one handshake started: the stalled dialer's, after its Retry"
         );
         assert!(cap.retried() >= 1, "the stalled dialer was asked to retry");
-        // The dialer keeps re-sending after its handshake has ended, and a
-        // re-sent Initial with its proved token could open a second one:
-        // stop the stalled side before the share is read.
         stalled_dial.abort();
-        relay.abort();
         let _ = stalled_dial.await;
-        let _ = relay.await;
         until("the expired handshake's share released", || {
             cap.live_sources() == 0
         })
