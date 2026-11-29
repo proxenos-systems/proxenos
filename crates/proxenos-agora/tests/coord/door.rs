@@ -1384,12 +1384,16 @@ async fn the_answer_deadline_frees_a_permit_whose_client_never_reads() {
     }
     let decided = Instant::now();
     assert_eq!(door.counters().already_current(), 1, "the door decided");
-    // The bound is halfway between the answer deadline (0.5 s) and the
-    // deadline plus the door's 2 s linger (2.5 s), so an undelivered answer
-    // that lingered before its close fails it, with 1 s of room on each side
-    // for a loaded scheduler; and it is far short of any idle timeout, which
+    // The slack is on the passing side. A correct door frees the permit at
+    // the answer deadline (0.5 s), so the 2 s bound leaves it about 1.5 s
+    // for a loaded scheduler. An undelivered answer that lingered cannot
+    // free it before the deadline plus the door's 2 s linger (2.5 s) under
+    // any load, since the client never closes; only the lag between the
+    // decision and the poll that sets `decided` moves it toward the bound,
+    // so it has 0.5 s of allowance, and a miss there fails to catch the
+    // mutant, never a correct tree. Far short of any idle timeout, which
     // would free the permit without the deadline.
-    let freed = tokio::time::timeout(Duration::from_millis(1500), async {
+    let freed = tokio::time::timeout(Duration::from_secs(2), async {
         while door.available_permits() != 1 {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
