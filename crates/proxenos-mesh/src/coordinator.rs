@@ -302,7 +302,16 @@ async fn run(
             })
             .await;
         if shutdown.is_cancelled() {
-            conn.close(crate::CLOSE_SHUTDOWN, b"shutdown");
+            // The supervisor cancels a derived client when its coordinator
+            // stops being a member (removed or lapsed), usually before this
+            // session's next request: that close is a revocation, as the
+            // gate's own would be (t13/92).
+            let (code, reason) = if gate.not_member() {
+                Refusal::NotMember.close()
+            } else {
+                (crate::CLOSE_SHUTDOWN, &b"shutdown"[..])
+            };
+            conn.close(code, reason);
             return;
         }
         tracing::info!(target: "mesh", coordinator = %hex(&target.id), "coordinator_disconnected");
@@ -744,6 +753,82 @@ mod tests {
             .await
             .expect("the loop honours shutdown")
             .unwrap();
+    }
+
+    /// t13/92 (a derived client): the supervisor cancels a derived client
+    /// whose coordinator stops being a member, usually before the session's
+    /// next request, so the gate never runs. That close is still revoked
+    /// (2); a cancel while the coordinator is a member (a directory drop, a
+    /// seat shutdown) stays shutdown (0). A full event channel holds the
+    /// client at its connected edge, so the cancel lands mid-session.
+    #[tokio::test(start_paused = true)]
+    async fn a_derived_client_cancelled_for_non_membership_closes_revoked() {
+        for (member, want) in [
+            (true, (crate::CLOSE_SHUTDOWN, b"shutdown".to_vec())),
+            (false, (crate::CLOSE_REVOKED, b"revoked".to_vec())),
+        ] {
+            let target = [7u8; 32];
+            let authorized = Arc::new(RwLock::new(set_naming(target)));
+            let (conn, mut closed_rx) = stub(PathMetrics::default());
+            let (calls_tx, mut calls_rx) = mpsc::unbounded_channel::<()>();
+            let dial: Dial = {
+                let conn = conn.clone();
+                Box::new(move |_, _, _| {
+                    let _ = calls_tx.send(());
+                    let conn: Box<dyn MeshConn> = Box::new(conn.clone());
+                    Box::pin(async move { Ok(conn) })
+                })
+            };
+            let (tx, mut events) = mpsc::channel(1);
+            tx.try_send(Event::CoordinatorSession {
+                id: target,
+                connected: false,
+            })
+            .unwrap();
+            let shutdown = CancellationToken::new();
+            let task = tokio::spawn(run(
+                dial,
+                Duration::from_millis(50),
+                CoordinatorPeer {
+                    id: target,
+                    relay_url: None,
+                    hints: vec![],
+                },
+                vec![],
+                NodeAddr::default(),
+                installed_at(1),
+                authorized.clone(),
+                Arc::default(),
+                Duration::from_secs(60),
+                tx,
+                shutdown.clone(),
+            ));
+
+            calls_rx.recv().await.expect("the one dial");
+            if !member {
+                *authorized.write().unwrap() = AuthorizedSet::default();
+            }
+            shutdown.cancel();
+            while events.recv().await.is_some() {}
+            tokio::time::timeout(PATIENCE, closed_rx.recv())
+                .await
+                .expect("the session closes")
+                .expect("stub alive");
+            assert_eq!(
+                conn.closes.lock().unwrap().clone(),
+                vec![want],
+                "member={member}"
+            );
+            assert_eq!(
+                conn.opens.load(std::sync::atomic::Ordering::SeqCst),
+                0,
+                "the cancel lands before any request"
+            );
+            tokio::time::timeout(PATIENCE, task)
+                .await
+                .expect("the loop honours shutdown")
+                .unwrap();
+        }
     }
 
     /// t13/92 case 2: a member coordinator whose live session's selected

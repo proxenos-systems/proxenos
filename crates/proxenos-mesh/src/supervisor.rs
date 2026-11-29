@@ -2354,6 +2354,53 @@ impl SupervisorCore {
         None
     }
 
+    /// The loud half of `future/0120`: a lapse ends a member's connections
+    /// within a tick, so it is reported where an operator looks, once per
+    /// installed epoch. Log only (no audit kind, no wire field).
+    fn report_lapsed_members(&mut self, now: u64) {
+        let (lapsed, every_other_lapsed, own_lapsed) = {
+            let set = self
+                .authorized
+                .read()
+                .unwrap_or_else(PoisonError::into_inner);
+            lapsed_members(&set, self.local_id, now)
+        };
+        for (id, device_uuid, not_after_unix) in lapsed {
+            if !self.lapse_reported.members.insert(id) {
+                continue;
+            }
+            // The uuid and expiry are each logged only when known (an Option
+            // field records nothing for None).
+            if id == self.local_id {
+                // This seat closes nothing for its own lapse: its peers
+                // refuse it. OWN_CERT_LAPSED below names the remedy.
+                tracing::warn!(
+                    target: "mesh",
+                    peer = %hex(&id),
+                    device_uuid = device_uuid.as_deref(),
+                    not_after_unix,
+                    "this seat's own member cert expired; every peer refuses it"
+                );
+            } else {
+                tracing::warn!(
+                    target: "mesh",
+                    peer = %hex(&id),
+                    device_uuid = device_uuid.as_deref(),
+                    not_after_unix,
+                    "member cert expired; its mesh connections are closed and refused"
+                );
+            }
+        }
+        if every_other_lapsed && !self.lapse_reported.every_other {
+            self.lapse_reported.every_other = true;
+            tracing::error!(target: "mesh", "{EVERY_OTHER_MEMBER_LAPSED}");
+        }
+        if own_lapsed && !self.lapse_reported.own {
+            self.lapse_reported.own = true;
+            tracing::error!(target: "mesh", "{OWN_CERT_LAPSED}");
+        }
+    }
+
     /// Close every registered connection whose peer is not in the installed
     /// set, then every survivor whose SELECTED path transits a relay outside
     /// the effective ceiling (byzantion/5.3). Runs EVERY tick (see the
@@ -2384,41 +2431,6 @@ impl SupervisorCore {
     /// Clause order is load-bearing: membership runs FIRST, so by the time the
     /// grant clause runs it only ever sees peers that are still members and
     /// can attribute its own kills to coverage loss alone.
-    /// The loud half of `future/0120`: a lapse ends a member's connections
-    /// within a tick, so it is reported where an operator looks, once per
-    /// installed epoch. Log only (no audit kind, no wire field).
-    fn report_lapsed_members(&mut self, now: u64) {
-        let (lapsed, every_other_lapsed, own_lapsed) = {
-            let set = self
-                .authorized
-                .read()
-                .unwrap_or_else(PoisonError::into_inner);
-            lapsed_members(&set, self.local_id, now)
-        };
-        for (id, device_uuid, not_after_unix) in lapsed {
-            if self.lapse_reported.members.insert(id) {
-                tracing::warn!(
-                    target: "mesh",
-                    peer = %hex(&id),
-                    // Each logged only when known (an Option field records
-                    // nothing for None).
-                    device_uuid = device_uuid.as_deref(),
-                    not_after_unix,
-                    own = id == self.local_id,
-                    "member cert expired; its mesh connections are closed and refused"
-                );
-            }
-        }
-        if every_other_lapsed && !self.lapse_reported.every_other {
-            self.lapse_reported.every_other = true;
-            tracing::error!(target: "mesh", "{EVERY_OTHER_MEMBER_LAPSED}");
-        }
-        if own_lapsed && !self.lapse_reported.own {
-            self.lapse_reported.own = true;
-            tracing::error!(target: "mesh", "{OWN_CERT_LAPSED}");
-        }
-    }
-
     fn sweep(&mut self) {
         // The membership clause judges each peer at THIS instant: a member
         // whose cert lapsed since the install has left the set (future/0120),
@@ -2822,11 +2834,6 @@ impl SupervisorCore {
         }
     }
 
-    /// A static `[[mesh.coordinators]]` client is config and is never
-    /// cancelled: when its coordinator stops being a member it parks itself
-    /// (t13/92). Its advisory session entry and its directory slice go here,
-    /// as a dropped derived client's do (M8/R29): nothing a non-member says
-    /// keeps deriving dials. Epoch 0 prunes nothing (no set to judge by).
     /// Whether a coordinator's word is still taken: a current member at
     /// this instant, or anyone before the first install (epoch 0).
     fn coordinator_admitted(&self, id: &MeshId) -> bool {
@@ -2842,6 +2849,11 @@ impl SupervisorCore {
                 .contains_at(id, now_unix())
     }
 
+    /// A static `[[mesh.coordinators]]` client is config and is never
+    /// cancelled: when its coordinator stops being a member it parks itself
+    /// (t13/92). Its advisory session entry and its directory slice go here,
+    /// as a dropped derived client's do (M8/R29): nothing a non-member says
+    /// keeps deriving dials. Epoch 0 prunes nothing (no set to judge by).
     fn prune_static_coordinators(&mut self) {
         let gone: Vec<MeshId> = self
             .static_coordinator_ids

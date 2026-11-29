@@ -41,7 +41,11 @@ proptest! {
     /// The twin of the table in `src/lib.rs`: for every instant,
     /// `contains_at` is `contains` AND the instant is within the cert.
     #[test]
-    fn contains_at_is_contains_within_the_cert(now in 0u64..=u64::MAX) {
+    // Half the cases land within a few seconds of the expiry: a uniform
+    // draw over all of u64 almost never comes near it.
+    fn contains_at_is_contains_within_the_cert(
+        now in prop_oneof![0u64..=u64::MAX, (VALID_UNTIL - 4)..=(VALID_UNTIL + 4)],
+    ) {
         let root = MeshRoot::generate();
         let member = [3u8; 32];
         let cert = root
