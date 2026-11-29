@@ -23,7 +23,8 @@
 > `backend::firecracker::tests::an_unconfirmed_created_append_forfeits_the_handshake_through_create` (`create`
 > itself, with the fake VMM and an audit log that refuses only `sandbox.created` and makes the close
 > Unconfirmed; no production hook, rr-889-review1-1), both `proxenos-sandbox`, `cfg(target_os = "linux")`,
-> proved to discriminate on odin by panoptest 0.6.0-dev's `discriminate` suite at 16402cc0, one test per run,
+> proved to discriminate on odin by panoptest 0.6.0-dev's `discriminate` suite, one test per run, at 16402cc0
+> but for the second pin's two runs, re-run at 0489e98b after the local review rounds edited its kill guard,
 > each first failure read in the run's `stderr.log` at its line in the spliced file: splice r2-S1
 > (`692014561cf5fc89`, the forfeit after `close_vm`) `20261129-065241Z-56233-000000` MET, 1 selected / 1
 > failed, at `firecracker.rs:3230` (the nonce not forfeited while the close is held); r2-S2
@@ -32,10 +33,10 @@
 > notices left out) `20261129-065357Z-72449-000000` MET, 1 / 1 failed, at `:3237`; r2-S4
 > (`c4bce145e11ba531`, the suffix's entry check inverted) `20261129-065421Z-80049-000000` MET, 1 / 1 failed, at
 > `:3273` (the bare error); r2-S5 (`6ebca98b1f5e0a8f`, `create`'s arm restored to the base's inline body)
-> `20261129-065447Z-87199-000000` MET, 1 / 1 failed, at `:3472` (the nonce pending once `create` returns);
+> `20261129-185607Z-3068323-000000` MET, 1 / 1 failed, at `:3499` (the nonce pending once `create` returns);
 > r2-S6 (`d5ffda25b3297151`, the egress unregister moved after `close_vm`) `20261129-065515Z-94249-000000` MET,
 > 1 / 1 failed, at `:3243` (the policy registered while the close is held); controls
-> `20261129-065204Z-52729-000000` (the first pin) and `20261129-065218Z-54373-000000` (the second) VIOLATED, 1
+> `20261129-065204Z-52729-000000` (the first pin) and `20261129-185426Z-3061339-000000` (the second) VIOLATED, 1
 > selected / 1 passed. The odin tree has no `.git`, so no run records a head or a dirty flag: each is tied to
 > Form 1's clean head before its sync and to the file's sha256 after the apply and after the reverse. The first
 > pin was first proved at 51c40ff3, before it registered egress: S1 to S4 (`f9bc9019c6348aba`,
