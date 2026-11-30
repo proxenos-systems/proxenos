@@ -1138,10 +1138,10 @@ mod run_loop {
         /// its local round): its handle is already joined, and shutting the
         /// relay down polls it a second time; a service manager restarts on
         /// a failure status. Scraped, as above: each loop's relay-ended arm
-        /// comes before its interrupt arm in the biased select, so a stop
-        /// signal ready on the same poll does not hide an ended relay
-        /// (#867's fifth outside review); it sets the mark before it breaks
-        /// (`run` also takes the relay), each
+        /// comes before its interrupt and terminate arms in the biased
+        /// select, so a stop signal ready on the same poll does not hide an
+        /// ended relay (#867's fifth outside review); it sets the mark before
+        /// it breaks (`run` also takes the relay), each
         /// mode returns an error on the mark after its stop's last join (the
         /// coordinator's task in both), and `run_hosted` returns it before
         /// shutting the relay down.
@@ -1188,13 +1188,25 @@ mod run_loop {
                 let start = code.find(sig).expect(sig);
                 let f = &code[start..];
                 let f = &f[..f.find("\n    }\n").expect("the mode closes")];
+                let ended = f
+                    .find(concat!("\"relay server task ", "ended\");"))
+                    .expect("the relay-ended arm");
+                let select = f[..ended]
+                    .rfind(concat!("tokio::", "select! {"))
+                    .unwrap_or_else(|| panic!("the {mode} loop's select"));
                 assert!(
-                    f.find(concat!("\"relay server task ", "ended\");"))
-                        .expect("the relay-ended arm")
-                        < f.find(concat!("_ = int", " => break,"))
-                            .expect("the interrupt arm"),
-                    "the {mode} loop polls a stop signal before the relay's end"
+                    f[select..ended].contains(concat!("biased", ";")),
+                    "the {mode} loop's select is not biased, so its arm order is not its poll order"
                 );
+                for (arm, name) in [
+                    (concat!("_ = int", " => break,"), "interrupt"),
+                    (concat!("_ = term", " => break,"), "terminate"),
+                ] {
+                    assert!(
+                        ended < f.find(arm).unwrap_or_else(|| panic!("the {name} arm")),
+                        "the {mode} loop polls its {name} arm before the relay's end"
+                    );
+                }
                 let mark = f
                     .rfind(concat!("if relay_", "ended {"))
                     .unwrap_or_else(|| panic!("the {mode} stop does not read the mark"));
