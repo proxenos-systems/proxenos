@@ -98,17 +98,19 @@ struct Gate {
 /// Whether a coordinator's word is taken: a current member at this instant,
 /// or anyone before the first install (epoch 0, the bootstrap window, has no
 /// set to judge by). The one rule for this client's gate and for the
-/// supervisor's handling of what a coordinator sends.
+/// supervisor's handling of what a coordinator sends. The `installed` guard
+/// drops before `authorized` is read: the install gate holds `authorized`'s
+/// write guard while it reads `installed`, so the two are never nested here.
 pub(crate) fn admitted(
     installed: &RwLock<InstalledSnapshot>,
     authorized: &RwLock<AuthorizedSet>,
     id: &MeshId,
 ) -> bool {
-    installed
+    let epoch = installed
         .read()
         .unwrap_or_else(PoisonError::into_inner)
-        .epoch
-        == 0
+        .epoch;
+    epoch == 0
         || authorized
             .read()
             .unwrap_or_else(PoisonError::into_inner)
@@ -327,7 +329,8 @@ async fn run(
 
 /// Why a session's request or pass stopped: `Some` = the gate refused and the
 /// session closed with that refusal's code; `None` = the connection is
-/// unusable (or a protocol error), and the caller redials.
+/// unusable (or a protocol error), the event channel closed, or shutdown
+/// cancelled the session (which `run` handles first); no refusal closed it.
 type Ended = Option<Refusal>;
 
 /// One connected session: poll + notify until the connection dies or shutdown
