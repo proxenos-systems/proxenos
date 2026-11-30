@@ -554,7 +554,10 @@ mod run_loop {
         {
             Ok(transport) => Arc::new(transport),
             // The relay serves already and is not under the token: a client
-            // it admitted would outlive this error without its shutdown.
+            // it admitted would outlive this error without its shutdown. The
+            // library's shutdown is not a drain: a client still registering
+            // as it runs can outlive it, in a caller that keeps its runtime
+            // (owed t9/108).
             Err(e) => {
                 let _ = server.shutdown().await;
                 return Err(e.into());

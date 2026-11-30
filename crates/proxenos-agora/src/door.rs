@@ -36,13 +36,17 @@
 //! one byte each on the request's stream ([`ANSWER_INSTALLED`],
 //! [`ANSWER_ALREADY_CURRENT`]); every refusal, at every step, is the
 //! connection closed with [`REFUSAL_CODE`] and an empty reason, with no
-//! stream bytes. An answer not delivered within the answer deadline closes
-//! the same way, and its decision stands, so the refusal code does not always
-//! mean nothing was installed. A delivered answer is followed by the same
-//! close once the submitter has closed or the answer linger
+//! stream bytes. "Delivered" below means written and the stream finished:
+//! handed to QUIC, not known received. An answer not delivered within the
+//! answer deadline closes the same way, and its decision stands, so the
+//! refusal code does not always mean nothing was installed. Like the read
+//! deadline, the answer deadline bounds the wait, not the write: an answer
+//! whose write completes as it passes is kept. A delivered answer is followed
+//! by the same close once the submitter has closed or the answer linger
 //! ([`DoorBounds::answer_linger`]) has passed, since
 //! the door cannot tell that the byte arrived: a client reads the answer byte
-//! first, and the code after an answer byte is not a refusal. A handler ended
+//! first, and the code after an answer byte is not a refusal. A submitter
+//! that closes first sees its own close, not the code. A handler ended
 //! by the door's shutdown closes the same way.
 //!
 //! Refusals are counted by step in memory. Each decision also emits one
@@ -416,6 +420,9 @@ impl SnapshotDoor {
     /// binds the endpoint; its form (the coordinator's key or the door's own)
     /// is the caller's. On return the endpoint is closed: its handlers'
     /// closes are flushed first, waiting at most the library's close timeout.
+    /// A connection whose handshake completes after the door stops accepting
+    /// never reaches a handler: the endpoint's close ends it with code 0 and
+    /// no answer byte.
     pub async fn serve(
         self: Arc<Self>,
         transport: Arc<IrohTransport>,
@@ -525,12 +532,15 @@ impl SnapshotDoor {
                 return self.refuse(&*conn, slot, step);
             }
         };
-        // The write and the shutdown under one deadline. An answer not
-        // delivered within it (a submitter that gives no credit, or never
-        // reads) closes with the refusal code at once; a delivered one closes
-        // with it after the linger. A peer sees an answer byte, then that
-        // code, or the code alone. The decision stays counted; a submitter
-        // that never read it lost nothing it lacked.
+        // The write and the shutdown under one deadline, which bounds the
+        // wait, not the write: a write that completes as it passes is kept.
+        // Delivered means written and the stream finished, handed to QUIC,
+        // not known received. An answer not delivered within it (a submitter
+        // that gives no credit, or never reads) closes with the refusal code
+        // at once; a delivered one closes with it after the linger. A peer
+        // sees an answer byte, then that code, or the code alone, unless it
+        // closed first and so sees its own close. The decision stays counted;
+        // a submitter that never read it lost nothing it lacked.
         let delivered = tokio::time::timeout(self.bounds.answer_deadline, async {
             stream.write_all(&[answer]).await?;
             stream.shutdown().await
