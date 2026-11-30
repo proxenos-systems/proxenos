@@ -37,12 +37,11 @@
 //! [`ANSWER_ALREADY_CURRENT`]); every refusal after the handshake, at every
 //! step, is the connection closed with [`REFUSAL_CODE`] and an empty reason,
 //! with no stream bytes. Step 1's per-source cap refuses before any
-//! handshake, so its refusal is the transport's. A connection whose
-//! handshake the transport's deadline ends before `serve` takes it, or one
-//! closed because its peer broke the QUIC rules it was given (more
-//! NAT-traversal addresses than the endpoint allows), is the transport's
-//! close too, code 0 or a transport error, and says nothing of the door's
-//! decision. "Delivered" below means the write and the stream's
+//! handshake, so its refusal is the transport's. The close of a connection
+//! whose handshake the transport's deadline ends before `serve` takes it, or
+//! of one closed because its peer broke the QUIC rules it was given (more
+//! NAT-traversal addresses than the endpoint allows), says nothing of the
+//! door's decision. "Delivered" below means the write and the stream's
 //! shutdown returned: handed to QUIC, not known received. A stream the peer
 //! stopped after the write returns the same way, so its answer counts as
 //! delivered and holds its permit through the linger. An answer not

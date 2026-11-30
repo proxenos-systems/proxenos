@@ -1,5 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-867-outside7-1 | 2026-11-30 | Arbiter, on the relay door's seventh outside round: four of the six narrowed texts were found true and two false in one ordering each; those two are cut to what holds in every case (the door's doc no longer says whose close it is or its code, and the stalled-handshake test's doc says what its assert reads), and one more comment on iroh's bind is brought in line; no code changes. [§](#rr-867-outside7-1--the-seventh-outside-rounds-cuts) |
 | rr-867-outside6-1 | 2026-11-30 | Arbiter, on the relay door's sixth outside round: the round confirmed the code and found no behaviour defect; three sentences of the door's doc and README, two test comments and one doc comment are narrowed to what the code does; four points on what tests can observe are notes, with no change. [§](#rr-867-outside6-1--the-sixth-outside-rounds-text-fixes) |
 | rr-867-outside5-1 | 2026-11-30 | Operator, on the arbiter's triage of the relay door's fifth outside round: a relay that has ended is no longer hidden by a stop signal arriving with it, so agora still exits with an error; the README's epoch-refusal sentence and the door's close-bound sentence are corrected; one sentence says the transport's own closes say nothing of the door's decision; a stop held by a stalled reload or an undrained standard output is a stated limit carried by owed items; five tests are tightened; a sixth outside round runs. [§](#rr-867-outside5-1--the-fifth-outside-rounds-fixes-and-limits) |
 | rr-867-secreview-d1-1 | 2026-11-30 | Operator, on the arbiter's triage of the relay door's second security review: a service manager's stop runs agora's ordered shutdown, the door's endpoint close is bounded, the door takes the fewest addresses a peer may name for NAT traversal, four tests are added and several docs are corrected; a stalled event sink holding the door's accept loop is a stated limit; the rest is declined or carried by owed items. [§](#rr-867-secreview-d1-1--the-second-security-reviews-fixes-limits-and-declines) |
@@ -51,6 +52,16 @@
 | rr-door-approve-1 | 2026-11-17 | Operator: the join ceremony's relay door (plan 2) is approved as behaviour in form 2b, the door under its own key. [§](#rr-door-approve-1--the-relay-door-approved-as-behaviour-form-2b) |
 
 
+
+### rr-867-outside7-1 — the seventh outside round's cuts
+
+- **Date:** 2026-11-30
+- **Decided by:** arbiter, the plain fixes in wording it dictated
+- **Status:** in force
+- **Question:** The relay door's seventh outside round asked of each of the six texts the sixth round narrowed whether it is true in every case the code allows. It found four true and two false in one ordering each: the door's doc said the close of a connection whose handshake the transport's deadline ends is the transport's, code 0 or a transport error, but a peer that closes such a connection first owns its close, with its own code; and the stalled-handshake test's doc said the test cannot pass with a deadline that ends the handshake under 2 s after the stall was seen, but the test reads that end only when it next samples, so one ended just under 2 s can be read just over. A comment in the transport's bind said iroh's IPv6 socket stays bound. Which are changed?
+- **Decision:** The two texts are cut to what holds in every case, text only: the door's doc says only that such a close says nothing of the door's decision, not whose close it is or its code; the test's doc says that when the loop waiting for the end exits, at least 2 s must have passed since the stall was seen, and the early-deadline item leaves its list. The test's 2 s floor, its sampling and its assert message are not changed. The bind comment says iroh's IPv6 `[::]` bind is left as it is.
+- **Why:** Each of the last rounds found a case in the previous round's new words; removing a claim the code does not need ends that, where narrowing it again would not. A timestamp in the test's counters would let its doc claim more, but it is code, and the claim is not needed.
+- **Supersedes:** rr-867-outside6-1 (in part: the door doc's sentence and the stalled-handshake test's doc)
 
 ### rr-867-outside6-1 — the sixth outside round's text fixes
 

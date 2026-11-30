@@ -1006,8 +1006,8 @@ impl IrohTransport {
         }
         match bind_addr {
             BindAddr::Default => {}
-            // Replaces only the IPv4 default: iroh's IPv6 `[::]` socket stays
-            // bound (today's behaviour, unchanged here).
+            // Replaces only the IPv4 default: iroh's IPv6 `[::]` bind is left
+            // as it is (today's behaviour, unchanged here).
             BindAddr::LoopbackOnly => {
                 builder = builder
                     .bind_addr((Ipv4Addr::LOCALHOST, 0))
@@ -2742,14 +2742,14 @@ mod tests {
     /// handshake. The share is then free well under the QUIC idle timeout,
     /// and a fresh dial from the same address is admitted. The share is read as
     /// held at the stall's start and every 25 ms or more after until the
-    /// deadline ends the handshake; that end must come at least 2 s after the
-    /// stall was seen to start, and the test-only counters show exactly one
-    /// handshake started and one ended by the deadline. So the test cannot
-    /// pass with no share taken (the Retry not relayed), the share freed
-    /// before the deadline (bar a release inside the last sampling interval),
-    /// a deadline that ends the handshake under 2 s after the stall was seen,
-    /// or the handshake ending by a failure. It cuts the forwarder once that
-    /// handshake starts, so a re-sent Initial cannot open a second one.
+    /// deadline ends the handshake; when the loop that waits for that end
+    /// exits, at least 2 s must have passed since the stall was seen to start,
+    /// and the test-only counters show exactly one handshake started and one
+    /// ended by the deadline. So the test cannot pass with no share taken (the
+    /// Retry not relayed), the share freed before the deadline (bar a release
+    /// inside the last sampling interval), or the handshake ending by a
+    /// failure. It cuts the forwarder once that handshake starts, so a re-sent
+    /// Initial cannot open a second one.
     #[tokio::test]
     async fn a_handshake_the_deadline_ends_frees_its_share() {
         let cap = SourceCap::new(1);
