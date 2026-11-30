@@ -66,8 +66,9 @@
 //! door permit: a refusal's after its close, and a successful answer, with
 //! its permit, before it is sent. An over-bound refusal is written by
 //! `serve` itself, so a stalled sink there also holds the door's accept loop
-//! and its stop (owed t9/106). A stalled write inside a handler holds the
-//! door's stop too, since the stop joins its handlers.
+//! and its stop (owed t9/106). A stalled sink write inside a handler holds
+//! the door's stop too: the stop's abort cannot interrupt a synchronous
+//! write, and the stop joins its handlers.
 //!
 //! It admits nobody: its handshake accepts any endpoint (that is what lets a
 //! machine the relay refuses reach it), and nothing it decides touches relay

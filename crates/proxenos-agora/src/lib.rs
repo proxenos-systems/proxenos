@@ -84,7 +84,7 @@ mod run_loop {
     use crate::slots::SlotRegistry;
     use crate::store::{AgoraState, IngestSource, InstallOutcome};
 
-    /// Bring agora up from a parsed config and serve until ctrl-c.
+    /// Bring agora up from a parsed config and serve until it is stopped.
     ///
     /// Startup is the hard verification gate: the pinned root key and a
     /// VERIFYING boot snapshot are required before anything binds (never an
@@ -166,13 +166,15 @@ mod run_loop {
             anyhow::bail!("config enables no role: add a [relay] and/or [coordinator] section");
         }
 
-        // The signals first, before anything binds, as in `run_hosted`: a
-        // SIGHUP, SIGINT or SIGTERM sent once the relay or the coordinator
-        // says it is up reaches its arm in the loop below, not the default
-        // disposition, which ends the process. A service manager stops agora
-        // with SIGTERM; unheard, the stop after the loop never runs. The
+        // On Unix, the signals first, before anything binds, as in
+        // `run_hosted`: a SIGHUP, SIGINT or SIGTERM sent once the relay or the
+        // coordinator says it is up reaches its arm in the loop below, not the
+        // default disposition, which ends the process. A service manager stops
+        // agora with SIGTERM; unheard, the stop after the loop never runs. The
         // interrupt's listener lives as long as the loop, so one sent while
-        // another arm runs is kept for the next poll.
+        // another arm runs is kept for the next poll. A non-Unix build
+        // registers nothing before the bind and makes tokio's ctrl_c() in the
+        // loop on each pass.
         #[cfg(unix)]
         let mut hangup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
         #[cfg(unix)]
@@ -506,13 +508,14 @@ mod run_loop {
         let key = proxenos_mesh::load_transport_key(&coord_section.transport_key)?;
         let endpoint_id = key.endpoint_id();
 
-        // The signals first, before anything binds: a SIGHUP, SIGUSR1, SIGINT
-        // or SIGTERM sent once the relay or the coordinator says it is up
-        // reaches its arm in the loop below, not the default disposition,
-        // which ends the process. SIGTERM is a service manager's stop: its arm
-        // runs the same stop as an interrupt. The interrupt's listener lives as
-        // long as the loop, so one sent while another arm runs is kept for the
-        // next poll.
+        // On Unix, the signals first, before anything binds: a SIGHUP,
+        // SIGUSR1, SIGINT or SIGTERM sent once the relay or the coordinator
+        // says it is up reaches its arm in the loop below, not the default
+        // disposition, which ends the process. SIGTERM is a service manager's
+        // stop: its arm runs the same stop as an interrupt. The interrupt's
+        // listener lives as long as the loop, so one sent while another arm
+        // runs is kept for the next poll. A non-Unix build registers nothing
+        // before the bind and makes tokio's ctrl_c() in the loop on each pass.
         #[cfg(unix)]
         let mut hangup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
         #[cfg(unix)]
@@ -1028,9 +1031,11 @@ mod run_loop {
         /// interrupt does, so the ordered stop after each loop runs (#867's
         /// security review). Scraped, as above: in each loop the interrupt's
         /// arm is followed at once by a `break` on the terminate listener,
-        /// and each mode registers both listeners once, before its loop, and
-        /// polls them (an interrupt listener made inside the loop misses one
-        /// sent before the loop's first poll or while another arm runs).
+        /// and both listeners are registered once per mode and polled by its
+        /// loop (an interrupt listener made inside the loop misses one sent
+        /// before the loop's first poll or while another arm runs). This test
+        /// only counts them; the two start-up pins above hold their place
+        /// before anything serves.
         #[test]
         fn both_run_loops_stop_on_sigterm_as_on_an_interrupt() {
             let code: String = include_str!("lib.rs")
@@ -1127,8 +1132,9 @@ mod run_loop {
         /// relay down polls it a second time; a service manager restarts on
         /// a failure status. Scraped, as above: each loop's relay-ended arm
         /// sets the mark before it breaks (`run` also takes the relay), each
-        /// mode returns an error on the mark after its stop, and
-        /// `run_hosted` returns it before shutting the relay down.
+        /// mode returns an error on the mark after its stop's last join (the
+        /// coordinator's task in both), and `run_hosted` returns it before
+        /// shutting the relay down.
         #[test]
         fn a_relay_that_ended_is_not_shut_down_again() {
             let code: String = include_str!("lib.rs")
@@ -1157,9 +1163,17 @@ mod run_loop {
                 single.contains(concat!("server.", "take();")),
                 "the single-mesh arm leaves its relay for the stop:{single}"
             );
-            for (mode, sig) in [
-                ("single-mesh", concat!("pub async fn ", "run(")),
-                ("hosted", concat!("async fn run_", "hosted(")),
+            for (mode, sig, last_join) in [
+                (
+                    "single-mesh",
+                    concat!("pub async fn ", "run("),
+                    concat!("let _ = ", "task.await;"),
+                ),
+                (
+                    "hosted",
+                    concat!("async fn run_", "hosted("),
+                    concat!("coord_task", ".await"),
+                ),
             ] {
                 let start = code.find(sig).expect(sig);
                 let f = &code[start..];
@@ -1177,10 +1191,8 @@ mod run_loop {
                     "the {mode} stop returns Ok after the relay ended"
                 );
                 assert!(
-                    mark > f
-                        .rfind(concat!("shutdown.", "cancel();"))
-                        .expect("the stop"),
-                    "the {mode} stop's error comes before the stop has run"
+                    mark > f.rfind(last_join).expect("the stop's last join"),
+                    "the {mode} stop's error comes before the joins"
                 );
             }
             let start = code
