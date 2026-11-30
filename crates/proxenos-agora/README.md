@@ -183,6 +183,8 @@ transport_key = "/etc/proxenos-agora/door-transport.key" # the door's own key (6
   emits, so a stalled sink can hold a door permit: a refusal's after its
   close, and a successful answer's before it is sent; an over-bound
   refusal's also holds the door's accept loop and its stop (owed t9/106).
+  A stalled write inside a handler holds the door's stop too, since the stop
+  joins its handlers.
 - **Deploy the binary before writing the table** (the config refuses unknown
   tables). No relay runs the door before its security review.
 

@@ -166,6 +166,22 @@ mod run_loop {
             anyhow::bail!("config enables no role: add a [relay] and/or [coordinator] section");
         }
 
+        // The signals first, before anything binds, as in `run_hosted`: a
+        // SIGHUP, SIGINT or SIGTERM sent once the relay or the coordinator
+        // says it is up reaches its arm in the loop below, not the default
+        // disposition, which ends the process. A service manager stops agora
+        // with SIGTERM; unheard, the stop after the loop never runs. The
+        // interrupt's listener lives as long as the loop, so one sent while
+        // another arm runs is kept for the next poll.
+        #[cfg(unix)]
+        let mut hangup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
+        #[cfg(unix)]
+        let mut interrupt =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
+        #[cfg(unix)]
+        let mut terminate =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+
         // The relay half.
         let gate = Arc::new(MeshAccessControl::new(
             shared.clone(),
@@ -227,13 +243,6 @@ mod run_loop {
             )));
         }
 
-        #[cfg(unix)]
-        let mut hangup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
-        // A service manager stops agora with SIGTERM. Unheard, its default
-        // disposition ends the process, and the stop after the loop never runs.
-        #[cfg(unix)]
-        let mut terminate =
-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
         // The certificate check starts after the last setup step that can
         // fail, so no early return leaves it running.
         if let (Some(section), Some(server)) = (&config.relay, &server) {
@@ -243,23 +252,33 @@ mod run_loop {
         let _ = *epoch_rx.borrow_and_update();
         let mut tick = tokio::time::interval(sweep_interval);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut relay_ended = false;
         loop {
             #[cfg(unix)]
             let hup = hangup.recv();
             #[cfg(not(unix))]
             let hup = std::future::pending::<Option<()>>();
             #[cfg(unix)]
+            let int = interrupt.recv();
+            #[cfg(not(unix))]
+            let int = tokio::signal::ctrl_c();
+            #[cfg(unix)]
             let term = terminate.recv();
             #[cfg(not(unix))]
             let term = std::future::pending::<Option<()>>();
             tokio::select! {
                 biased;
-                _ = tokio::signal::ctrl_c() => break,
+                _ = int => break,
                 _ = term => break,
                 res = async { server.as_mut().expect("guarded by is_some").join().await },
                     if server.is_some() =>
                 {
                     tracing::error!(?res, "relay server task ended");
+                    // Its task is joined: the stop below does not shut it
+                    // down again, which would poll the joined task, and
+                    // agora ends with an error once the stop has run.
+                    server.take();
+                    relay_ended = true;
                     break;
                 }
                 _ = hup => {
@@ -324,6 +343,9 @@ mod run_loop {
         }
         if let Some(server) = server.take() {
             server.shutdown().await?;
+        }
+        if relay_ended {
+            anyhow::bail!("the relay server task ended on its own; agora stopped");
         }
         Ok(())
     }
@@ -484,16 +506,21 @@ mod run_loop {
         let key = proxenos_mesh::load_transport_key(&coord_section.transport_key)?;
         let endpoint_id = key.endpoint_id();
 
-        // The signals first, before anything binds: a SIGHUP, SIGUSR1 or
-        // SIGTERM sent once the relay or the coordinator says it is up reaches
-        // its arm in the loop below, not the default disposition, which ends
-        // the process. SIGTERM is a service manager's stop: its arm runs the
-        // same stop as an interrupt.
+        // The signals first, before anything binds: a SIGHUP, SIGUSR1, SIGINT
+        // or SIGTERM sent once the relay or the coordinator says it is up
+        // reaches its arm in the loop below, not the default disposition,
+        // which ends the process. SIGTERM is a service manager's stop: its arm
+        // runs the same stop as an interrupt. The interrupt's listener lives as
+        // long as the loop, so one sent while another arm runs is kept for the
+        // next poll.
         #[cfg(unix)]
         let mut hangup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
         #[cfg(unix)]
         let mut user1 =
             tokio::signal::unix::signal(tokio::signal::unix::SignalKind::user_defined1())?;
+        #[cfg(unix)]
+        let mut interrupt =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
         #[cfg(unix)]
         let mut terminate =
             tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
@@ -600,6 +627,7 @@ mod run_loop {
         // After the last setup step that can fail, as in `run`.
         crate::cert::spawn(relay_section, server.https_addr(), shutdown.child_token());
 
+        let mut relay_ended = false;
         loop {
             #[cfg(unix)]
             let hup = hangup.recv();
@@ -610,15 +638,23 @@ mod run_loop {
             #[cfg(not(unix))]
             let usr1 = std::future::pending::<Option<()>>();
             #[cfg(unix)]
+            let int = interrupt.recv();
+            #[cfg(not(unix))]
+            let int = tokio::signal::ctrl_c();
+            #[cfg(unix)]
             let term = terminate.recv();
             #[cfg(not(unix))]
             let term = std::future::pending::<Option<()>>();
             tokio::select! {
                 biased;
-                _ = tokio::signal::ctrl_c() => break,
+                _ = int => break,
                 _ = term => break,
                 res = server.join() => {
                     tracing::error!(?res, "relay server task ended");
+                    // Its task is joined: the stop below does not shut it
+                    // down again, which would poll the joined task, and
+                    // agora ends with an error once the stop has run.
+                    relay_ended = true;
                     break;
                 }
                 _ = usr1 => {
@@ -693,6 +729,9 @@ mod run_loop {
             let _ = running.task.await;
         }
         let _ = coord_task.await;
+        if relay_ended {
+            anyhow::bail!("the relay server task ended on its own; agora stopped");
+        }
         server.shutdown().await?;
         Ok(())
     }
@@ -928,6 +967,10 @@ mod run_loop {
                     concat!("SignalKind::", "user_defined1()"),
                 ),
                 (
+                    "the SIGINT listener",
+                    concat!("SignalKind::", "interrupt()"),
+                ),
+                (
                     "the SIGTERM listener",
                     concat!("SignalKind::", "terminate()"),
                 ),
@@ -945,11 +988,49 @@ mod run_loop {
             );
         }
 
+        /// `run`'s signals are registered before anything serves (#867's
+        /// security review, its local rounds): a SIGTERM, SIGINT or SIGHUP sent once
+        /// the relay or the coordinator is up reaches its arm in the loop,
+        /// not the default disposition, which ends the process before the
+        /// stop runs. Scraped, as above.
+        #[test]
+        fn run_registers_its_signals_before_anything_serves() {
+            let code: String = include_str!("lib.rs")
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("//"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let start = code.find(concat!("pub async fn ", "run(")).expect("run");
+            let f = &code[start..];
+            let f = &f[..f.find("\n    }\n").expect("run closes")];
+            let at = |needle: &str| f.find(needle).unwrap_or_else(|| panic!("no `{needle}`"));
+            let first_serve = at(concat!("crate::relay::", "spawn("))
+                .min(at(concat!("endpoint::", "bind_endpoint(")));
+            for (what, needle) in [
+                ("the SIGHUP listener", concat!("SignalKind::", "hangup()")),
+                (
+                    "the SIGINT listener",
+                    concat!("SignalKind::", "interrupt()"),
+                ),
+                (
+                    "the SIGTERM listener",
+                    concat!("SignalKind::", "terminate()"),
+                ),
+            ] {
+                assert!(
+                    at(needle) < first_serve,
+                    "{what} comes after something serves"
+                );
+            }
+        }
+
         /// A service manager's stop (SIGTERM) ends both run loops as an
         /// interrupt does, so the ordered stop after each loop runs (#867's
         /// security review). Scraped, as above: in each loop the interrupt's
         /// arm is followed at once by a `break` on the terminate listener,
-        /// and each mode registers that listener and polls it.
+        /// and each mode registers both listeners once, before its loop, and
+        /// polls them (an interrupt listener made inside the loop misses one
+        /// sent before the loop's first poll or while another arm runs).
         #[test]
         fn both_run_loops_stop_on_sigterm_as_on_an_interrupt() {
             let code: String = include_str!("lib.rs")
@@ -958,7 +1039,7 @@ mod run_loop {
                 .collect::<Vec<_>>()
                 .join("\n");
             let arms: Vec<&str> = code
-                .split(concat!("_ = tokio::signal::", "ctrl_c() => break,"))
+                .split(concat!("_ = int", " => break,"))
                 .skip(1)
                 .collect();
             assert_eq!(
@@ -974,6 +1055,8 @@ mod run_loop {
                 );
             }
             for needle in [
+                concat!("SignalKind::", "interrupt()"),
+                concat!("let int = ", "interrupt.recv();"),
                 concat!("SignalKind::", "terminate()"),
                 concat!("let term = ", "terminate.recv();"),
             ] {
@@ -1009,6 +1092,107 @@ mod run_loop {
             assert!(
                 steps.windows(2).all(|w| w[0] < w[1]),
                 "the stop is not cancel, door, coordinator, relay: {steps:?}"
+            );
+        }
+
+        /// `run`'s stop after its loop (#867's security review, its local
+        /// round): the token is cancelled, then the coordinator's task is
+        /// joined, and only then is the relay shut down. Scraped, as above,
+        /// from the last occurrence of each.
+        #[test]
+        fn run_stops_the_coordinator_then_the_relay() {
+            let code: String = include_str!("lib.rs")
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("//"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let start = code.find(concat!("pub async fn ", "run(")).expect("run");
+            let f = &code[start..];
+            let f = &f[..f.find("\n    }\n").expect("run closes")];
+            let last = |needle: &str| f.rfind(needle).unwrap_or_else(|| panic!("no `{needle}`"));
+            let steps = [
+                last(concat!("shutdown.", "cancel();")),
+                last(concat!("let _ = ", "task.await;")),
+                last(concat!("server.shutdown()", ".await")),
+            ];
+            assert!(
+                steps.windows(2).all(|w| w[0] < w[1]),
+                "the stop is not cancel, coordinator, relay: {steps:?}"
+            );
+        }
+
+        /// A relay task that ends on its own is not shut down again by the
+        /// stop, and agora still ends with an error (#867's security review,
+        /// its local round): its handle is already joined, and shutting the
+        /// relay down polls it a second time; a service manager restarts on
+        /// a failure status. Scraped, as above: each loop's relay-ended arm
+        /// sets the mark before it breaks (`run` also takes the relay), each
+        /// mode returns an error on the mark after its stop, and
+        /// `run_hosted` returns it before shutting the relay down.
+        #[test]
+        fn a_relay_that_ended_is_not_shut_down_again() {
+            let code: String = include_str!("lib.rs")
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("//"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let arms: Vec<&str> = code
+                .split(concat!("\"relay server task ", "ended\");"))
+                .skip(1)
+                .map(|arm| &arm[..arm.find("break;").expect("the arm breaks")])
+                .collect();
+            let [single, hosted] = arms.as_slice() else {
+                panic!(
+                    "the single-mesh and the hosted relay-ended arm, got {}",
+                    arms.len()
+                );
+            };
+            for (mode, arm) in [("single-mesh", single), ("hosted", hosted)] {
+                assert!(
+                    arm.contains(concat!("relay_ended = ", "true;")),
+                    "the {mode} arm does not mark the relay as ended:{arm}"
+                );
+            }
+            assert!(
+                single.contains(concat!("server.", "take();")),
+                "the single-mesh arm leaves its relay for the stop:{single}"
+            );
+            for (mode, sig) in [
+                ("single-mesh", concat!("pub async fn ", "run(")),
+                ("hosted", concat!("async fn run_", "hosted(")),
+            ] {
+                let start = code.find(sig).expect(sig);
+                let f = &code[start..];
+                let f = &f[..f.find("\n    }\n").expect("the mode closes")];
+                let mark = f
+                    .rfind(concat!("if relay_", "ended {"))
+                    .unwrap_or_else(|| panic!("the {mode} stop does not read the mark"));
+                assert!(
+                    f[mark..]
+                        .split_once('{')
+                        .expect("the mark's block")
+                        .1
+                        .trim_start()
+                        .starts_with(concat!("anyhow::", "bail!(")),
+                    "the {mode} stop returns Ok after the relay ended"
+                );
+                assert!(
+                    mark > f
+                        .rfind(concat!("shutdown.", "cancel();"))
+                        .expect("the stop"),
+                    "the {mode} stop's error comes before the stop has run"
+                );
+            }
+            let start = code
+                .find(concat!("async fn run_", "hosted("))
+                .expect("run_hosted");
+            let f = &code[start..];
+            let f = &f[..f.find("\n    }\n").expect("run_hosted closes")];
+            assert!(
+                f.rfind(concat!("if relay_", "ended {")).expect("the mark")
+                    < f.rfind(concat!("server.shutdown()", ".await?;"))
+                        .expect("the relay's shutdown"),
+                "the hosted stop shuts an ended relay down again"
             );
         }
 

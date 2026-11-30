@@ -66,7 +66,8 @@
 //! door permit: a refusal's after its close, and a successful answer, with
 //! its permit, before it is sent. An over-bound refusal is written by
 //! `serve` itself, so a stalled sink there also holds the door's accept loop
-//! and its stop (owed t9/106).
+//! and its stop (owed t9/106). A stalled write inside a handler holds the
+//! door's stop too, since the stop joins its handlers.
 //!
 //! It admits nobody: its handshake accepts any endpoint (that is what lets a
 //! machine the relay refuses reach it), and nothing it decides touches relay
@@ -438,10 +439,11 @@ impl SnapshotDoor {
     /// is the caller's. On return the endpoint's close has started: it
     /// flushes the handlers' closes, and `serve` waits for it for at most
     /// `ENDPOINT_CLOSE_BOUND`, since the library's own wait for its peers
-    /// has no bound. A close still unfinished at the bound is left to run:
-    /// the library logs one error line when the endpoint is then dropped, and
-    /// its connection drivers run on until those connections drain or the
-    /// runtime ends, so a caller that keeps its runtime keeps them.
+    /// has no bound. A close still unfinished at the bound is abandoned, not
+    /// resumed: the library logs one error line when the endpoint is then
+    /// dropped, and its connection drivers run on until those connections
+    /// drain or the runtime ends, so a caller that keeps its runtime keeps
+    /// them.
     /// A connection `serve` has not yet taken from the transport when it stops
     /// accepting, its handshake complete, never reaches a handler: the
     /// endpoint's close ends it with code 0 and no answer byte. If another
@@ -1279,5 +1281,34 @@ mod tests {
         .await;
         assert!(bounded.is_ok(), "the close outlived its bound");
         assert_eq!(started.elapsed(), ENDPOINT_CLOSE_BOUND);
+    }
+
+    /// `serve` closes its endpoint through the bound (#867's security review,
+    /// its local round), the call the pin above leaves unobserved. Scraped:
+    /// no test rig serves a transport whose close never finishes. Comment
+    /// lines are dropped first.
+    #[test]
+    fn serve_closes_its_endpoint_through_the_bound() {
+        let code: String = include_str!("door.rs")
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let start = code
+            .find(concat!("pub async fn ", "serve("))
+            .expect("serve");
+        let f = &code[start..];
+        let f = &f[..f.find("\n    }\n").expect("serve closes")];
+        assert!(
+            f.contains(concat!(
+                "close_within(ENDPOINT_CLOSE_BOUND, ",
+                "transport.endpoint().close())"
+            )),
+            "serve does not close its endpoint through the bound"
+        );
+        assert!(
+            !f.contains(concat!("endpoint().close()", ".await")),
+            "serve awaits its endpoint's close with no bound"
+        );
     }
 }
