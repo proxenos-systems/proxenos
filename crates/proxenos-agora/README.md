@@ -177,9 +177,10 @@ transport_key = "/etc/proxenos-agora/door-transport.key" # the door's own key (6
   whatever the step. At `info`, a `door counts` line when the counts move.
   A door install also logs the store's `snapshot_installed` line with
   `source=door` at `info`; a door candidate refused on its epoch at the
-  gate's final check (after its certificates verified) logs the store's
+  gate's final check (after its certificate pass) logs the store's
   `snapshot_rollback_refused` line at `warn`, and one refused on its epoch
-  before that logs no `warn` line. Neither names the submitter.
+  before that logs no `snapshot_rollback_refused` line. Neither names the
+  submitter.
   Debug is off by default. The opt-in sink writes on the runtime worker that
   emits, so a stalled sink can hold a door permit: a refusal's after its
   close, and a successful answer's before it is sent; an over-bound

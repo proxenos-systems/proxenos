@@ -1,5 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-867-outside6-1 | 2026-11-30 | Arbiter, on the relay door's sixth outside round: the round confirmed the code and found no behaviour defect; three sentences of the door's doc and README, two test comments and one doc comment are narrowed to what the code does; four points on what tests can observe are notes, with no change. [§](#rr-867-outside6-1--the-sixth-outside-rounds-text-fixes) |
 | rr-867-outside5-1 | 2026-11-30 | Operator, on the arbiter's triage of the relay door's fifth outside round: a relay that has ended is no longer hidden by a stop signal arriving with it, so agora still exits with an error; the README's epoch-refusal sentence and the door's close-bound sentence are corrected; one sentence says the transport's own closes say nothing of the door's decision; a stop held by a stalled reload or an undrained standard output is a stated limit carried by owed items; five tests are tightened; a sixth outside round runs. [§](#rr-867-outside5-1--the-fifth-outside-rounds-fixes-and-limits) |
 | rr-867-secreview-d1-1 | 2026-11-30 | Operator, on the arbiter's triage of the relay door's second security review: a service manager's stop runs agora's ordered shutdown, the door's endpoint close is bounded, the door takes the fewest addresses a peer may name for NAT traversal, four tests are added and several docs are corrected; a stalled event sink holding the door's accept loop is a stated limit; the rest is declined or carried by owed items. [§](#rr-867-secreview-d1-1--the-second-security-reviews-fixes-limits-and-declines) |
 | rr-867-outside4-answered-1 | 2026-11-30 | Spent. Operator: answered the rest of the relay door's fourth outside round. Another holder of the transport closing or rebinding its endpoint while the door serves is a stated limit in the door's doc, not a code change. What "delivered" and "a peer sees" mean is narrowed in the door's doc (a stream the peer stopped after the write counts as delivered; a close whose frames are lost reads to the peer as an idle timeout); ADR 0028's linger bullet is unchanged. One further outside round covers only the changes since the fourth, and a security review of the changes since the first one runs before the merge. |
@@ -50,6 +51,16 @@
 | rr-door-approve-1 | 2026-11-17 | Operator: the join ceremony's relay door (plan 2) is approved as behaviour in form 2b, the door under its own key. [§](#rr-door-approve-1--the-relay-door-approved-as-behaviour-form-2b) |
 
 
+
+### rr-867-outside6-1 — the sixth outside round's text fixes
+
+- **Date:** 2026-11-30
+- **Decided by:** arbiter, the plain fixes in wording it dictated; the notes told to the operator
+- **Status:** in force
+- **Question:** The relay door's sixth outside round, over the fifth round's fix, confirmed the code and found three sentences that claim more than the code does: the door's doc puts every close made before a handler holds a connection with the transport's, but the door's own over-bound refusal is one, with the refusal code; the README says an early epoch refusal logs no warning, but a failing event sink warns; and it says a refusal at the gate's final check comes after the candidate's certificates verified, but the certificate pass drops a certificate that fails and goes on. Two test comments also claim more: the stalled-handshake test is said to fail an early deadline, but it checks only 2 s of 3 s; and two comments say iroh's IPv6 socket is bound, but iroh lets that bind fail. Four points say what tests cannot observe. Which are changed?
+- **Decision:** The three sentences and the three comments are narrowed, text only: the door's doc names a handshake the transport's deadline ends before the door takes it; the README says the early refusal logs no `snapshot_rollback_refused` line, and that the final check comes after the candidate's certificate pass; the test's doc names a deadline under 2 s after the stall was seen, and the 2 s floor stays; the two comments say iroh's `[::]` bind is left as it is. The four points are notes, with no change: the run-loop order test compares source positions, not the relay arm's guard; the seat test's rig binds on loopback only while the daemon does not, and the cap is off either way; the equal-epoch test observes the refusal, not that the certificate pass never started; and the linger test cannot tell the stop's close from the linger's own, which is the same close.
+- **Why:** Each narrowed text claimed a case the code does not have; narrowing it is the least change that makes it true. The notes name no false claim, and each test still pins what its comment says.
+- **Supersedes:** none
 
 ### rr-867-outside5-1 — the fifth outside round's fixes and limits
 

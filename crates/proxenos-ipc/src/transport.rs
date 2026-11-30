@@ -628,7 +628,7 @@ pub enum BindAddr {
     /// iroh's defaults: `0.0.0.0` and `[::]`, each at an OS-chosen port.
     Default,
     /// `127.0.0.1` at an OS-chosen port in place of `0.0.0.0`; iroh's `[::]`
-    /// socket is still bound (as `bind`'s `loopback_only` always has).
+    /// bind is left as it is (as `bind`'s `loopback_only` always has).
     LoopbackOnly,
     /// Exactly this one socket and no other IP socket (the relay's snapshot
     /// door at its fixed address).
@@ -2461,8 +2461,8 @@ mod tests {
         }
 
         /// A seat's endpoint, bound as a seat binds it (`bind`, its IPv4
-        /// socket on loopback; iroh's IPv6 socket stays bound), with no cap
-        /// handle given to the caller.
+        /// socket on loopback; iroh's `[::]` bind is left as it is), with no
+        /// cap handle given to the caller.
         async fn start_seat() -> Self {
             let view = Arc::new(CountingView::default());
             let server = Arc::new(
@@ -2747,9 +2747,9 @@ mod tests {
     /// handshake started and one ended by the deadline. So the test cannot
     /// pass with no share taken (the Retry not relayed), the share freed
     /// before the deadline (bar a release inside the last sampling interval),
-    /// a deadline that ends the handshake early, or the handshake ending by a
-    /// failure. It cuts the forwarder once that handshake starts, so a
-    /// re-sent Initial cannot open a second one.
+    /// a deadline that ends the handshake under 2 s after the stall was seen,
+    /// or the handshake ending by a failure. It cuts the forwarder once that
+    /// handshake starts, so a re-sent Initial cannot open a second one.
     #[tokio::test]
     async fn a_handshake_the_deadline_ends_frees_its_share() {
         let cap = SourceCap::new(1);
