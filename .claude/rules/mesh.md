@@ -198,7 +198,8 @@ launch-defaults config bullets).**
   (`docs/future/0138`); RETAINED at p95 5,482 µs against 5 ms.
 - Counted budgets were MEASURED live: a use is spent at the VERDICT (a lost
   reply still consumes it), and no set installs mid-leg (`docs/future/0111`:
-  the row's `counted` flag can follow a newer set).
+  the row's `counted` flag now comes from the verdict's own spend; that fix's
+  audit is open).
 - Revocation on the fleet is an ATTRIBUTED close: the key holder's
   `mesh_closed` row and the dialer's log line naming the peer, code 2 and the
   reason, asserted before the held upstream releases.

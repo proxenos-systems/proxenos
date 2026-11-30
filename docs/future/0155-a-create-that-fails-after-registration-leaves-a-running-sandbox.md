@@ -3,7 +3,7 @@
 > **Status:** Resolved
 > **Resolved:** release-readiness T13e (2026-10-29) — the AVF and HCS arms, each pin proved
 > to discriminate (docs/prds/release-readiness/README.md, the T13e close texts); native Linux
-> and Firecracker at T7a (2026-10-12).
+> and Firecracker at T7a (2026-10-12); the owed t11/09 residual, fixed at #889 (2026-11-29).
 > **Kind:** defect
 > **Severity:** minor
 > **Blocking:** **Gate RELEASE** of the release-readiness PRD
@@ -57,9 +57,9 @@ Unconfirmed ⇒ the row stays ACTIVE with one WARN naming the id; a row write
 that fails after the stop was observed leaves the sandbox stopped, its pid
 and state released, and the row ACTIVE until the next start's reconcile
 orphans it, with the same WARN), appends no
-audit event itself, and returns the original audit error (on native Linux since
-2026-10-29, with a suffix naming the sandbox while its entry survives,
-t11/07), so `recipe_launch` still
+audit event itself, and returns the original audit error (with a suffix naming
+the sandbox when the close fails and its entry survives: on native Linux since 2026-10-29, t11/07,
+and on Firecracker since 2026-11-29, t11/09), so `recipe_launch` still
 revokes its pre-issues. Firecracker keeps its identity check before claiming
 and its reap outside the gate. Ruling P3 (arbiter, operator `away`) is listed
 for the operator's veto. The operator ruled on 2026-10-12 that a rollback
@@ -77,8 +77,9 @@ On native Linux the arm's body is `roll_back_failed_append` (2026-10-29, #773):
 before the stop it unregisters the egress entry and forfeits the pending
 handshake (nonce and credentials), so a hello after that cannot complete; a
 hello that took the nonce earlier keeps its channel
-(`owed/release-readiness/t11/10`). The AVF and HCS arms still owed here
-should forfeit the same way, before their stop.
+(`owed/release-readiness/t11/10`). The AVF and HCS arms forfeit the same way
+since T13, and Firecracker's since 2026-11-29 (`owed/release-readiness/t11/09`):
+their as-builts below.
 
 Pinned by `firecracker::a_failed_created_append_tears_the_sandbox_down`
 (hermetic fake VMM: `Err`, VMM dead and reaped, row closed,
@@ -98,8 +99,9 @@ rr-audit-attribution-2, 2026-10-29). Before any stop it unregisters the egress
 policy and forfeits the pending handshake, then runs that close and returns
 the original audit error, appending nothing.
 
-This tier holds four pending maps per sandbox, and the forfeit drops all four:
-the nonce, credentials, client files and notices. All three post-hello
+This tier holds five pending maps per sandbox, and the forfeit drops all five:
+the nonce, credentials, client files, and the agent and egress refusal notices
+(the egress notices since `8e9974c0`, 2026-11-04). All four post-hello
 deliveries are forfeited with the nonce; the container tier holds only the
 first two.
 
@@ -130,7 +132,7 @@ Pinned live (`PROXENOS_LIVE_AVF_TESTS`, a signed test binary) in
 - `a_failed_created_append_stops_the_vm_and_releases_its_egress`: `create` with
   an audit log refusing only `sandbox.created`, against a real VM;
 - `the_create_rollback_forfeits_the_handshake_before_its_stop`: the stop seam
-  records the four maps at the stop;
+  records the five maps at the stop;
 - `an_unconfirmed_create_rollback_keeps_the_vm_for_its_supervisor`.
 
 ## As-built: HCS (release-readiness T13, 2026-10-29)
@@ -174,3 +176,48 @@ entry until the next start's reconcile, as on AVF.
 A hermetic `create` cannot reach the append, because the HvSocket bind needs a
 real compute system. So `create`'s call into the rollback has no pin; it is
 `owed/release-readiness/t13/30`.
+
+## As-built: Firecracker's forfeit (owed/release-readiness/t11/09, 2026-11-29, #889)
+
+T7a's arm unregistered egress and ran `close_vm`, but forfeited nothing before it: on an
+Unconfirmed stop the VM's pending handshake stayed armed, so a guest whose
+create was reported failed could still complete its hello and be sent its
+credentials and SSH client files. The arm is now
+`FirecrackerBackend::roll_back_failed_append` (native Linux's shape): it
+unregisters egress and forfeits the pending handshake before `close_vm`, then
+closes and returns the original audit error, appending nothing.
+
+The forfeit is `forfeit_pending_handshake`: the five maps AVF drops (the
+nonce, credentials, client files, and the agent and egress refusal notices).
+`close_vm`'s claimed path and the pre-start rollback call it too, with no
+behaviour change; the supervisor's walk-back keeps its own list
+(`owed/release-readiness/t11/12`). A hello from the forfeit on, in the close's
+observation window included, finds no nonce and is refused.
+
+How the stop maps:
+- **An observed stop:** as T7a, the row closes `Killed { 9 }` and the caller
+  reads the bare audit error.
+- **An Unconfirmed stop:** it claims nothing. The row and entry stay ACTIVE for
+  the supervisor and the wall clock, and the caller's error now adds that the
+  sandbox may still be running (the other three tiers' words). Egress is
+  already unregistered and the handshake forfeited; as on AVF, unregistering
+  refuses only new connections.
+- **An observed stop whose row write then fails:** the entry is released, so
+  the caller reads the bare audit error and the row stays ACTIVE until the next
+  start's reconcile, as before.
+
+The T7a residuals carry over unchanged, and a hello that took the nonce before
+the forfeit keeps its channel (`owed/release-readiness/t11/10`).
+
+Pinned hermetically (`cfg(target_os = "linux")`, odin) in
+`firecracker::tests`:
+- `an_unconfirmed_create_rollback_forfeits_the_handshake_before_its_close`:
+  holds the close at its gate, and checks the five maps and the egress policy
+  are gone and a real hello is refused while it is held, then the suffix, the
+  ACTIVE row and the kept entry;
+- `an_unconfirmed_created_append_forfeits_the_handshake_through_create`:
+  `create`'s body, `create_with_placement`, with the fake VMM and an audit log that refuses only
+  `sandbox.created` and makes the close Unconfirmed, then the nonce gone (the
+  one map its spec arms; the other four are checked absent), the suffix, and
+  the kept row, entry and VMM. It registers no egress policy: the egress step
+  is pinned by the first test.
