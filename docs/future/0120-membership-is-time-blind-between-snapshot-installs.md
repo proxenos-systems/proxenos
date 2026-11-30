@@ -16,7 +16,7 @@
 > the same way, bounded only by grant TTLs and the 90-day set staleness
 > ceiling. Surfaced 2026-09-17 by the gortyn/phase-4 threat-model review
 > (relay lens) and verified against the tree at `6e468555`.
-> **Resolved:** release-readiness, a872dd2d, c8d42a05 and 0c33ab60 (2026-11-29), and 91809efd (2026-11-30) —
+> **Resolved:** release-readiness, a872dd2d, c8d42a05 and 0c33ab60 (2026-11-29), and 91809efd, e02de1da and 9bc3be38 (2026-11-30) —
 > membership is judged at the seat's clock wherever a seat judges it: `AuthorizedSet::contains_at` (in until the end of the
 > cert's `not_after_unix` second, no skew tolerance, rr-k1-lapse-handling-1) backs the transport
 > gate and its early refusal, the supervisor's sweep, dial targets, redials, the coordinator
@@ -62,6 +62,23 @@
 > and `low_order_capability_key_cannot_be_forged_under`, whose hand-built set now carries an in-window
 > expiry so clause 2's clock does not refuse its issuer first (`verify_strict` made the permissive
 > check: 20261130-082156Z-65955-000000).
+> Since e02de1da and 9bc3be38 (rr-891-delta1-1), a seat that is not a member at its own clock (its cert
+> lapsed, or the installed set no longer binds it) labels the closes its grant and agent clauses and the
+> record-time re-check make `revoked`, not `grant-revoked`; it closes nothing the sweep did not close
+> before, and the seat's proof of its own membership reads its own record's expiry; pinned at 9bc3be38
+> against the controls 20261130-180927Z-76139-000000 (2 selected / 0 failed, `--features mesh`) and
+> 20261130-181012Z-77272-000000 (1 / 0), both VIOLATED and clean, one splice per run, each MET, 1
+> selected / 1 failed: `a_seat_that_is_not_a_member_closes_its_covered_conns_revoked` (the grant
+> clause's label: 20261130-181023Z-77930-000000; the agent clause's: 20261130-181050Z-78801-000000; the
+> record-time re-check's seat: 20261130-181108Z-79468-000000; the removal case, grant and agent:
+> 20261130-181140Z-80291-000000 and 20261130-181156Z-81036-000000; the label forced on a member seat:
+> 20261130-181212Z-81632-000000) and `the_seats_own_lapse_denies_subject_seat_not_member_at_the_clock`
+> (the seat proof without its clock, re-cut: 20261130-181228Z-82220-000000). A verifier whose own
+> certificate has lapsed records each refused envelope as `audience_mismatch` with the presenting peer's
+> endpoint and the claimed issuer, and nothing in the row says the cause is the verifier's own lapse (a
+> stated limitation; no reason string is added). A peer closed `revoked` by a seat cannot tell from the
+> reason alone whether its own membership or the closing seat's ended; a lapse is named in each side's
+> lapse report, a removal in none.
 > **Related:** [gortyn/phase-4 PRD](../prds/gortyn/phase-4-mesh-agent-forwarding.md)
 > (locked decisions 3 and 7; P4-13),
 > [the phase-4 threat-model review](../prds/gortyn/phase-4-threat-model-review.md)

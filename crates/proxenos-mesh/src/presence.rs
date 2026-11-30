@@ -203,8 +203,9 @@ impl ConnMachine {
             // Shares CLOSE_REVOKED with membership revocation; the reason bytes
             // stay distinguishable, so a peer reading its close reason can tell
             // a membership loss (`revoked`: its own, or the closing seat's)
-            // from a grant omission (`grant-revoked`). Whose membership ended
-            // is in each side's lapse report, not in the reason.
+            // from a grant omission (`grant-revoked`). Whose cert lapsed is in
+            // each side's lapse report, not in the reason; a removal is in no
+            // lapse report.
             Input::GrantRevoked => {
                 self.health = ConnHealth::Gone(GoneReason::GrantRevoked);
                 close = Some((CLOSE_REVOKED, b"grant-revoked" as &[u8]));

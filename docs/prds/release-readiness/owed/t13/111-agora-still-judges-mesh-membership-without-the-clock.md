@@ -39,7 +39,11 @@ from the same code agora uses (`crates/proxenos-mesh/src/coord_server.rs`):
 `prune_directory` use `contains`. The seat's own transport gate and sweep judge at the clock, so a
 member that lapses between installs has its coordinator connection closed within a tick, and no
 member dials it. Until the next install, though, its directory entry stays listed to every member,
-and before that tick it can still publish one. No row reaches a non-member. Left unchanged by the
+and before that tick it can still publish one. No row reaches a non-member. The same code has no
+check on the HOST seat's own membership: when that seat's certificate lapses, or a newer member list
+without it installs there, its coordinator keeps serving the members still connected to it until
+each member's own sweep closes that connection, within a tick of that member's clock passing the
+lapse, or when that member installs the newer list (read, not measured). Left unchanged by the
 operator's pick (2026-11-29), and scoped here because the fix is in the same shared code.
 
 **What a lapsed member keeps** (read): until a newer member list installs into its slot, the slot's
