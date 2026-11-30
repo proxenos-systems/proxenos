@@ -2837,16 +2837,7 @@ impl SupervisorCore {
     /// Whether a coordinator's word is still taken: a current member at
     /// this instant, or anyone before the first install (epoch 0).
     fn coordinator_admitted(&self, id: &MeshId) -> bool {
-        self.installed
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .epoch
-            == 0
-            || self
-                .authorized
-                .read()
-                .unwrap_or_else(PoisonError::into_inner)
-                .contains_at(id, now_unix())
+        crate::coordinator::admitted(&self.installed, &self.authorized, id)
     }
 
     /// A static `[[mesh.coordinators]]` client is config and is never
@@ -4781,9 +4772,7 @@ pub(crate) use proxenos_types::hex;
 /// The relay-ceiling clause's predicate, for one connection: its SELECTED
 /// path transits a relay outside the effective set. See `sweep()`.
 fn relay_deauthorized(c: &SupervisedConn, ceiling: &RelayCeiling) -> bool {
-    let m = c.conn.path();
-    matches!(m.path_kind, PathKind::Relay | PathKind::Mixed)
-        && m.relay_url.as_deref().is_some_and(|u| !ceiling.permits(u))
+    ceiling.excludes(&c.conn.path())
 }
 
 /// The agent key-coverage clause's verdict, for one connection: `None`

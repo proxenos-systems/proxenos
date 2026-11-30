@@ -22,7 +22,9 @@
 > gate and its early refusal, the supervisor's sweep, dial targets, redials, the coordinator
 > reconcile, the registration and agent re-checks, and the grant plane's `peer_is_member`; a lapsed
 > member's connections close revoked (2); each lapse is a WARN, and every other member's lapse is
-> one ERROR naming the remedy; deviations: agora's own checks are unchanged, and so are the
+> one ERROR naming the remedy; deviations: agora's relay access control and slot checks are
+> unchanged (single-mesh agora's new coordinator handshake does judge at the clock, through the
+> transport hook it shares with the seat), and so are the
 > directory checks of a seat's embedded coordinator, which share agora's code (the operator's
 > pick; both owed release-readiness/t13/111), no warning comes before a lapse (owed release-readiness/t13/110), the
 > mesh-status read's membership flag stays advisory and time-blind, and after a whole-fleet lapse no

@@ -43,7 +43,7 @@ use std::pin::Pin;
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
-use proxenos_ipc::{IrohTransport, MeshConn, MeshError, MeshId, MeshTransport, PathKind};
+use proxenos_ipc::{IrohTransport, MeshConn, MeshError, MeshId, MeshTransport};
 use proxenos_mesh_cert::AuthorizedSet;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -95,21 +95,30 @@ struct Gate {
     ceiling: Arc<RwLock<RelayCeiling>>,
 }
 
-impl Gate {
-    /// Not a member at this instant. Nothing installed (epoch 0, the
-    /// bootstrap window) means no set to judge by: never refused.
-    fn not_member(&self) -> bool {
-        let epoch = self
-            .installed
+/// Whether a coordinator's word is taken: a current member at this instant,
+/// or anyone before the first install (epoch 0, the bootstrap window, has no
+/// set to judge by). The one rule for this client's gate and for the
+/// supervisor's handling of what a coordinator sends.
+pub(crate) fn admitted(
+    installed: &RwLock<InstalledSnapshot>,
+    authorized: &RwLock<AuthorizedSet>,
+    id: &MeshId,
+) -> bool {
+    installed
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .epoch
+        == 0
+        || authorized
             .read()
             .unwrap_or_else(PoisonError::into_inner)
-            .epoch;
-        epoch > 0
-            && !self
-                .authorized
-                .read()
-                .unwrap_or_else(PoisonError::into_inner)
-                .contains_at(&self.target, now_unix())
+            .contains_at(id, now_unix())
+}
+
+impl Gate {
+    /// Not a member at this instant (see [`admitted`]).
+    fn not_member(&self) -> bool {
+        !admitted(&self.installed, &self.authorized, &self.target)
     }
 
     /// What, if anything, ends a live session before its next request.
@@ -117,15 +126,8 @@ impl Gate {
         if self.not_member() {
             return Some(Refusal::NotMember);
         }
-        let path = conn.path();
         let ceiling = self.ceiling.read().unwrap_or_else(PoisonError::into_inner);
-        (ceiling.active()
-            && matches!(path.path_kind, PathKind::Relay | PathKind::Mixed)
-            && path
-                .relay_url
-                .as_deref()
-                .is_some_and(|u| !ceiling.permits(u)))
-        .then_some(Refusal::RelayDeauthorized)
+        (ceiling.active() && ceiling.excludes(&conn.path())).then_some(Refusal::RelayDeauthorized)
     }
 }
 
@@ -287,14 +289,13 @@ async fn run(
                 connected: true,
             })
             .await;
-        session(&conn, &gate, &authority, &self_addr, poll, &tx, &shutdown).await;
+        let ended_by = session(&conn, &gate, &authority, &self_addr, poll, &tx, &shutdown).await;
         // A session the relay ceiling ended escalates the backoff instead of
         // resetting it: a coordinator reachable only over a de-authorized
         // relay would otherwise be redialed and closed every ~second forever.
-        let relay_refused = matches!(
-            gate.refusal(conn.as_ref()),
-            Some(Refusal::RelayDeauthorized)
-        );
+        // The refusal that closed the session decides, never a fresh read of
+        // a path or ceiling that may have moved since.
+        let relay_refused = ended_by == Some(Refusal::RelayDeauthorized);
         let _ = tx
             .send(Event::CoordinatorSession {
                 id: target.id,
@@ -324,8 +325,14 @@ async fn run(
     }
 }
 
+/// Why a session's request or pass stopped: `Some` = the gate refused and the
+/// session closed with that refusal's code; `None` = the connection is
+/// unusable (or a protocol error), and the caller redials.
+type Ended = Option<Refusal>;
+
 /// One connected session: poll + notify until the connection dies or shutdown
 /// cancels, self-publishing once the first fetch has bound the session.
+/// Returns the refusal that closed it, if one did.
 #[allow(clippy::too_many_arguments)]
 async fn session(
     conn: &Arc<dyn MeshConn>,
@@ -335,7 +342,7 @@ async fn session(
     poll: Duration,
     tx: &mpsc::Sender<Event>,
     shutdown: &CancellationToken,
-) {
+) -> Ended {
     // The self-publish follows the FIRST successful fetch, never precedes it:
     // the hosted router (byzantion/10.2) refuses every directory op until a
     // fetch binds the session's slot, and this publish is issued once per
@@ -355,7 +362,7 @@ async fn session(
         // this task or its connection past it, and an answer after the
         // cancel is never read, so it pushes no event.
         let pass = async {
-            let res: Result<(), ()> = tokio::select! {
+            let res: Result<(), Ended> = tokio::select! {
                 biased;
                 _ = tick.tick() => {
                     poll_once(conn, gate, authority, tx).await?;
@@ -370,8 +377,8 @@ async fn session(
                     // answers by running the SAME fetch path it polls on.
                     // A malformed one drops the connection (protocol
                     // error), and the client redials fresh.
-                    let mut stream = res.map_err(|_| ())?;
-                    let n = read_frame::<_, Notify>(&mut stream).await.map_err(|_| ())?;
+                    let mut stream = res.map_err(|_| None)?;
+                    let n = read_frame::<_, Notify>(&mut stream).await.map_err(|_| None)?;
                     tracing::debug!(target: "mesh", epoch = n.epoch, "coordinator_notify");
                     poll_once(conn, gate, authority, tx).await
                 }
@@ -387,17 +394,17 @@ async fn session(
         loop {
             tokio::select! {
                 biased;
-                _ = shutdown.cancelled() => return,
+                _ = shutdown.cancelled() => return None,
                 res = &mut pass => {
-                    if res.is_err() {
-                        return;
+                    if let Err(ended) = res {
+                        return ended;
                     }
                     break;
                 }
                 _ = recheck.tick() => {
                     if let Some(refusal) = gate.refusal(conn.as_ref()) {
                         close_refused(conn.as_ref(), gate, refusal);
-                        return;
+                        return Some(refusal);
                     }
                 }
             }
@@ -416,12 +423,12 @@ fn close_refused(conn: &dyn MeshConn, gate: &Gate, refusal: Refusal) {
 /// noise, never fatal to the membership channel. The published relay_url
 /// derives LIVE from the ceiling (byzantion/5.3): the effective set's first
 /// entry once installed (LAN-only publishes none), the bootstrap config relay
-/// before. `Err(())` = the connection is unusable; the caller redials.
+/// before. `Err` = the session ends (see [`Ended`]); the caller redials.
 async fn publish_self(
     conn: &Arc<dyn MeshConn>,
     gate: &Gate,
     self_addr: &NodeAddr,
-) -> Result<(), ()> {
+) -> Result<(), Ended> {
     let entry = NodeAddr {
         published_at_unix: now_unix(),
         relay_url: gate
@@ -448,13 +455,13 @@ async fn publish_self(
 }
 
 /// One poll pass: fetch (+ the reconciliation answer) and the directory
-/// query. `Err(())` = the connection is unusable; the caller redials.
+/// query. `Err` = the session ends (see [`Ended`]); the caller redials.
 async fn poll_once(
     conn: &Arc<dyn MeshConn>,
     gate: &Gate,
     authority: &[u8],
     tx: &mpsc::Sender<Event>,
-) -> Result<(), ()> {
+) -> Result<(), Ended> {
     let coordinator = gate.target;
     let claimed_epoch = gate
         .installed
@@ -481,7 +488,7 @@ async fn poll_once(
                 .await
                 .is_err()
             {
-                return Err(());
+                return Err(None);
             }
         }
         Some(coord_response::Body::SendMeYours(_)) => {
@@ -511,7 +518,7 @@ async fn poll_once(
         Some(coord_response::Body::FetchRefused(r)) => {
             tracing::warn!(target: "mesh", reason = %r.reason, "coordinator fetch refused");
         }
-        _ => return Err(()), // protocol error — drop the connection
+        _ => return Err(None), // protocol error — drop the connection
     }
 
     // The directory ride-along (advisory; feeds derived dialing).
@@ -532,13 +539,13 @@ async fn poll_once(
             .await
             .is_err()
     {
-        return Err(());
+        return Err(None);
     }
     Ok(())
 }
 
-/// One request/response round-trip on a fresh stream. `Err(())` = the
-/// connection is unusable — or, checked first, refused (t13/92): the
+/// One request/response round-trip on a fresh stream. `Err(None)` = the
+/// connection is unusable — or, checked first, refused (t13/92, `Err(Some(_))`): the
 /// session closes with the refusal's code before any stream opens, so a
 /// removed coordinator receives no request after the install that removed
 /// it, whether a poll tick or its own `Notify` prompted the request.
@@ -546,20 +553,20 @@ async fn request(
     conn: &Arc<dyn MeshConn>,
     gate: &Gate,
     req: CoordRequest,
-) -> Result<CoordResponse, ()> {
+) -> Result<CoordResponse, Ended> {
     if let Some(refusal) = gate.refusal(conn.as_ref()) {
         close_refused(conn.as_ref(), gate, refusal);
-        return Err(());
+        return Err(Some(refusal));
     }
-    let mut stream = conn.open_stream().await.map_err(|_| ())?;
-    write_frame(&mut stream, &req).await.map_err(|_| ())?;
-    read_frame(&mut stream).await.map_err(|_| ())
+    let mut stream = conn.open_stream().await.map_err(|_| None)?;
+    write_frame(&mut stream, &req).await.map_err(|_| None)?;
+    read_frame(&mut stream).await.map_err(|_| None)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use proxenos_ipc::{CloseCause, MeshStream, PathMetrics};
+    use proxenos_ipc::{CloseCause, MeshStream, PathKind, PathMetrics};
     use proxenos_mesh_cert::{CertPayload, MeshRoot, VerifierPolicy};
 
     const PATIENCE: Duration = Duration::from_secs(15);
@@ -602,13 +609,24 @@ mod tests {
 
     /// A coordinator connection that answers nothing: it reports `metrics`
     /// as its path, records each close (and signals it), and counts every
-    /// stream the client tries to open (each refused).
+    /// stream the client tries to open (each refused). With `then` set, the
+    /// first close or refused open moves the reported path to it: the path
+    /// a dead connection reads after its session ended.
     #[derive(Clone)]
     struct StubConn {
-        metrics: PathMetrics,
+        metrics: Arc<std::sync::Mutex<PathMetrics>>,
+        then: Option<PathMetrics>,
         closes: Arc<std::sync::Mutex<CloseRecord>>,
         closed_tx: mpsc::UnboundedSender<()>,
         opens: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl StubConn {
+        fn move_path(&self) {
+            if let Some(then) = &self.then {
+                *self.metrics.lock().unwrap() = then.clone();
+            }
+        }
     }
 
     #[async_trait::async_trait]
@@ -620,13 +638,14 @@ mod tests {
             COORD_ALPN.to_vec()
         }
         fn path(&self) -> PathMetrics {
-            self.metrics.clone()
+            self.metrics.lock().unwrap().clone()
         }
         fn rx_datagrams(&self) -> u64 {
             0
         }
         async fn open_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
             self.opens.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.move_path();
             Err(MeshError::Stream("stub".into()))
         }
         async fn accept_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
@@ -634,6 +653,7 @@ mod tests {
         }
         fn close(&self, code: u32, reason: &[u8]) {
             self.closes.lock().unwrap().push((code, reason.to_vec()));
+            self.move_path();
             let _ = self.closed_tx.send(());
         }
         async fn closed(&self) -> CloseCause {
@@ -645,7 +665,8 @@ mod tests {
         let (closed_tx, closed_rx) = mpsc::unbounded_channel();
         (
             StubConn {
-                metrics,
+                metrics: Arc::new(std::sync::Mutex::new(metrics)),
+                then: None,
                 closes: Arc::default(),
                 closed_tx,
                 opens: Arc::default(),
@@ -1260,6 +1281,112 @@ mod tests {
             .await
             .expect("the loop honours shutdown")
             .unwrap();
+    }
+
+    /// Runs one client against `conn` for 70 s of paused time under an
+    /// installed LAN-only ceiling (every relay outside it), each dial handing
+    /// back `conn` with its path reset to `at_dial`; returns the dial count.
+    async fn dials_in_70s(conn: StubConn, at_dial: PathMetrics) -> usize {
+        let target = [7u8; 32];
+        let dials = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let dial: Dial = {
+            let dials = dials.clone();
+            Box::new(move |_, _, _| {
+                dials.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                *conn.metrics.lock().unwrap() = at_dial.clone();
+                let conn: Box<dyn MeshConn> = Box::new(conn.clone());
+                Box::pin(async move { Ok(conn) })
+            })
+        };
+        let ceiling = Arc::new(RwLock::new(RelayCeiling {
+            epoch: 1,
+            ..RelayCeiling::default()
+        }));
+        let (tx, _events) = mpsc::channel(256);
+        let shutdown = CancellationToken::new();
+        let task = tokio::spawn(run(
+            dial,
+            Duration::from_millis(50),
+            CoordinatorPeer {
+                id: target,
+                relay_url: None,
+                hints: vec![],
+            },
+            vec![],
+            NodeAddr::default(),
+            installed_at(1),
+            Arc::new(RwLock::new(set_naming(target))),
+            ceiling,
+            Duration::from_secs(60),
+            tx,
+            shutdown.clone(),
+        ));
+        tokio::time::sleep(Duration::from_secs(70)).await;
+        let n = dials.load(std::sync::atomic::Ordering::SeqCst);
+        shutdown.cancel();
+        tokio::time::timeout(PATIENCE, task)
+            .await
+            .expect("the loop honours shutdown")
+            .unwrap();
+        n
+    }
+
+    /// The backoff follows the refusal that CLOSED the session, not a fresh
+    /// read of the path afterwards: a session closed relay-deauthorized
+    /// still grows the wait when the dead connection's path then reads
+    /// direct. Read again, the reset makes about one dial a second.
+    #[tokio::test(start_paused = true)]
+    async fn a_relay_refusal_grows_the_wait_even_if_the_path_then_reads_direct() {
+        let relay = PathMetrics {
+            path_kind: PathKind::Relay,
+            relay_url: Some("https://relay.example.test/".to_string()),
+            ..PathMetrics::default()
+        };
+        let (mut conn, _closed_rx) = stub(relay.clone());
+        conn.then = Some(PathMetrics {
+            path_kind: PathKind::Direct,
+            ..PathMetrics::default()
+        });
+        let n = dials_in_70s(conn.clone(), relay).await;
+        assert!(
+            (2..=7).contains(&n),
+            "a relay-deauthorized close grows the wait: {n} dials in 70 s"
+        );
+        assert!(
+            conn.closes
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|c| *c == (5, b"relay-deauthorized".to_vec())),
+            "every session closes relay-deauthorized"
+        );
+    }
+
+    /// The other way round: a session that ended on a lost connection, with
+    /// no refusal, resets the wait even when the dead connection's path then
+    /// reads as a relay outside the ceiling. Read again, that loss would
+    /// count as a relay refusal and the wait would grow.
+    #[tokio::test(start_paused = true)]
+    async fn a_lost_session_resets_the_wait_even_if_the_path_then_reads_a_dropped_relay() {
+        let direct = PathMetrics {
+            path_kind: PathKind::Direct,
+            ..PathMetrics::default()
+        };
+        let (mut conn, _closed_rx) = stub(direct.clone());
+        conn.then = Some(PathMetrics {
+            path_kind: PathKind::Relay,
+            relay_url: Some("https://relay.example.test/".to_string()),
+            ..PathMetrics::default()
+        });
+        let n = dials_in_70s(conn.clone(), direct).await;
+        assert!(
+            n >= 30,
+            "a lost session resets the wait to about a second: {n} dials in 70 s"
+        );
+        assert!(
+            conn.closes.lock().unwrap().is_empty(),
+            "no session was refused"
+        );
     }
 
     /// Reports its own drop: a timed-out attempt must be DROPPED (its

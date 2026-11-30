@@ -77,6 +77,16 @@ impl RelayCeiling {
             self.bootstrap_self.clone()
         }
     }
+
+    /// Whether a connection's SELECTED path transits a relay this ceiling
+    /// does not permit: the one relay-transit predicate, read by the
+    /// registry sweep and by a coordinator client's gate alike.
+    pub(crate) fn excludes(&self, path: &proxenos_ipc::PathMetrics) -> bool {
+        matches!(
+            path.path_kind,
+            proxenos_ipc::PathKind::Relay | proxenos_ipc::PathKind::Mixed
+        ) && path.relay_url.as_deref().is_some_and(|u| !self.permits(u))
+    }
 }
 
 /// Compute the effective set: `authorized` (the verify-side already dropped

@@ -3,7 +3,9 @@
 
 //! Property test for membership at an instant (`future/0120`): for every
 //! instant, `AuthorizedSet::contains_at` is `contains` AND the instant is
-//! within the member's cert. The deterministic table twin,
+//! not past the end of the member's cert (`not_after_unix`, inclusive). No
+//! start bound is asserted, since `contains_at` checks none: the install gate
+//! already refused a cert that was not yet valid. The deterministic table twin,
 //! `contains_at_ends_a_member_at_its_own_expiry`, lives beside the code in
 //! `src/lib.rs`'s tests (it shares the crate's private fixtures).
 //!

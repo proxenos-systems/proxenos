@@ -2389,7 +2389,8 @@ mod tests {
 
     /// future/0120: membership at an instant. The set is built while the cert
     /// is in window; `contains` keeps answering for that build, `contains_at`
-    /// ends the member at its own expiry, inclusive of the instant.
+    /// ends the member at its own expiry, inclusive of the instant. Only the end
+    /// is judged: the install gate already refused a cert not yet valid.
     #[test]
     fn contains_at_ends_a_member_at_its_own_expiry() {
         let root = MeshRoot::generate();
