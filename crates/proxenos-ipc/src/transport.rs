@@ -2689,12 +2689,13 @@ mod tests {
     /// handshake reply never reaches the dialer. Only the deadline ends that
     /// handshake. The share is then free well under the QUIC idle timeout,
     /// and a fresh dial from the same address is admitted. The share is read as
-    /// held twice during the stall, at its start and a second later, and the
-    /// test-only counters show exactly one handshake started and one ended by
-    /// the deadline, so the test cannot pass with no share taken (the Retry
-    /// not relayed), the share freed at the start or before the deadline, or
-    /// the handshake ending by a failure. It cuts the forwarder once
-    /// that handshake starts, so a re-sent Initial cannot open a second one.
+    /// held at the stall's start and every 25 ms after until the deadline ends
+    /// the handshake, and the test-only counters show exactly one handshake
+    /// started and one ended by the deadline, so the test cannot pass with no
+    /// share taken (the Retry not relayed), the share freed before the
+    /// deadline (bar a release inside the last 25 ms), or the handshake
+    /// ending by a failure. It cuts the forwarder once that handshake starts,
+    /// so a re-sent Initial cannot open a second one.
     #[tokio::test]
     async fn a_handshake_the_deadline_ends_frees_its_share() {
         let cap = SourceCap::new(1);
@@ -2710,8 +2711,8 @@ mod tests {
         )
         .await
         .unwrap();
-        // 3 s: the room for both reads of the held share (#867's third
-        // outside review).
+        // 3 s: room to sample the held share through the stall (#867's third
+        // and fourth outside reviews).
         server.handshake_deadline = Duration::from_secs(3);
         let server = Arc::new(server);
         let server_addr = server.bound_sockets()[0];
@@ -2769,23 +2770,25 @@ mod tests {
         // started still stalls until the deadline ends it.
         relay.abort();
         let _ = relay.await;
-        // Read again a second into the stall: a share freed after the first
-        // read and before the deadline fails here.
-        tokio::time::sleep(Duration::from_secs(1)).await;
-        assert_eq!(
-            server.handshakes_expired.load(Ordering::Relaxed),
-            0,
-            "the deadline ended the handshake before the second read"
-        );
-        assert_eq!(
-            cap.live_sources(),
-            1,
-            "the stalled handshake still holds its source's share"
-        );
-        until("the stalled handshake ended by the deadline", || {
-            server.handshakes_expired.load(Ordering::Relaxed) == 1
-        })
-        .await;
+        // Sampled every 25 ms until the deadline ends the handshake: while the
+        // expiry count reads 0, the share must read 1. The share's release and
+        // the count are one poll of `accept`, and this runtime runs one task
+        // at a time, so a correct transport cannot fail here. A release inside
+        // the last interval before the deadline is not seen.
+        let mut samples = 0;
+        while server.handshakes_expired.load(Ordering::Relaxed) == 0 {
+            assert_eq!(
+                cap.live_sources(),
+                1,
+                "the share was freed before the deadline ended the handshake"
+            );
+            samples += 1;
+            assert!(
+                samples < 400,
+                "never: the stalled handshake ended by the deadline"
+            );
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
         assert_eq!(
             server.handshakes_started.load(Ordering::Relaxed),
             1,

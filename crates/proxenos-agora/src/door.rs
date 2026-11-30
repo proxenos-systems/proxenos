@@ -191,7 +191,10 @@ pub struct DoorBounds {
     /// Bytes per request, checked before any parse.
     pub request_cap: usize,
     /// From accept to a complete request. It bounds the wait: a request
-    /// already complete when it passes is served.
+    /// already complete when it passes is served. A bound whose sum with the
+    /// accept's instant the clock cannot represent (one near `Duration::MAX`)
+    /// is no deadline: the read then waits for the request however long it
+    /// takes.
     pub read_deadline: Duration,
     /// The answer's write and the stream's shutdown: a submitter that never
     /// reads (a zero stream window) cannot hold its permit past it (a delivered
@@ -420,9 +423,9 @@ impl SnapshotDoor {
     /// binds the endpoint; its form (the coordinator's key or the door's own)
     /// is the caller's. On return the endpoint is closed: its handlers'
     /// closes are flushed first, waiting at most the library's close timeout.
-    /// A connection whose handshake completes after the door stops accepting
-    /// never reaches a handler: the endpoint's close ends it with code 0 and
-    /// no answer byte.
+    /// A connection `serve` has not yet taken from the transport when it stops
+    /// accepting, its handshake complete, never reaches a handler: the
+    /// endpoint's close ends it with code 0 and no answer byte.
     pub async fn serve(
         self: Arc<Self>,
         transport: Arc<IrohTransport>,
@@ -492,10 +495,7 @@ impl SnapshotDoor {
         // Moved after `held`, so it drops first: an abort closes the
         // connection before the stream drops, as a refusal does.
         let mut unclosed = unclosed;
-        // The time left, not `accepted + read_deadline`: that sum panics for
-        // a deadline near `Duration::MAX`, and `timeout` saturates its own.
-        let left = self.bounds.read_deadline.saturating_sub(accepted.elapsed());
-        let read = tokio::time::timeout(left, async {
+        let reading = async {
             let stream = held.insert(
                 conn.accept_stream()
                     .await
@@ -511,8 +511,14 @@ impl SnapshotDoor {
                 return Err(DoorRefusal::Oversize);
             }
             Ok((stream, body))
-        })
-        .await;
+        };
+        // One instant from the accept, with no second clock read. A sum the
+        // clock cannot represent is no deadline: `+` would panic, and the
+        // timer library's own fallback is a finite far-future instant.
+        let read = match accepted.checked_add(self.bounds.read_deadline) {
+            Some(deadline) => tokio::time::timeout_at(deadline, reading).await,
+            None => Ok(reading.await),
+        };
         let (stream, body) = match read {
             Ok(Ok(read)) => read,
             Ok(Err(step)) => {
@@ -1143,7 +1149,9 @@ mod tests {
     /// (#867's second outside review): the read's limit, the cap and one byte,
     /// saturates instead of overflowing. The body is well formed and its
     /// voucher fails, so a read that took nothing (refused as malformed)
-    /// differs from one that took the body (#867's third outside review).
+    /// differs from one that took the body (#867's third outside review). Its
+    /// length prefix names every byte after it, so a read that took only part
+    /// of the body is refused as malformed too (#867's fourth outside review).
     #[tokio::test(start_paused = true)]
     async fn a_request_cap_of_usize_max_still_reads_and_decides_a_small_body() {
         let door = door_with(DoorBounds {
@@ -1151,8 +1159,9 @@ mod tests {
             ..DoorBounds::PROVISIONAL
         });
         let (mut client, server) = tokio::io::duplex(64 * 1024);
-        // A one-byte token, "x", then one snapshot byte.
-        client.write_all(&[0x00, 0x01, b'x', 0xff]).await.unwrap();
+        // A two-byte token, "!!", outside the token's alphabet, and an empty
+        // snapshot.
+        client.write_all(&[0x00, 0x02, b'!', b'!']).await.unwrap();
         client.shutdown().await.unwrap();
         let conn = StreamConn::new(PlainMeshStream::new(server));
         let permit = door.permits.clone().try_acquire_owned().unwrap();
@@ -1164,8 +1173,8 @@ mod tests {
     }
 
     /// A read deadline of `Duration::MAX` still reads and decides a small
-    /// body (#867's third outside review): the deadline is the time left
-    /// since the accept, so no `Instant` sum can overflow.
+    /// body (#867's third outside review): its sum with the accept's instant
+    /// is not formed with `+`, which would panic.
     #[tokio::test(start_paused = true)]
     async fn a_read_deadline_of_duration_max_still_reads_and_decides_a_small_body() {
         let door = door_with(DoorBounds {
@@ -1182,5 +1191,43 @@ mod tests {
             .await;
         assert_eq!(door.counters().refused(DoorRefusal::Voucher), 1);
         assert_eq!(*conn.closes.lock().unwrap(), vec![REFUSAL_CODE]);
+    }
+
+    /// A read deadline whose sum with the accept's instant the clock cannot
+    /// represent is no deadline (#867's fourth outside review): a body never
+    /// finished is still being read after 31 years of the paused clock, so
+    /// neither a zero deadline nor the timer library's 30-year fallback
+    /// stands in for it.
+    #[tokio::test(start_paused = true)]
+    async fn a_read_deadline_past_the_clocks_last_instant_is_no_deadline() {
+        let door = door_with(DoorBounds {
+            read_deadline: Duration::MAX,
+            ..DoorBounds::PROVISIONAL
+        });
+        let (mut client, server) = tokio::io::duplex(64 * 1024);
+        // Part of a body, never finished: the client's half stays open.
+        client.write_all(&[0x00, 0x02, b'!']).await.unwrap();
+        let conn = StreamConn::new(PlainMeshStream::new(server));
+        let permit = door.permits.clone().try_acquire_owned().unwrap();
+        let handling = tokio::spawn(door.clone().handle(
+            conn.clone(),
+            permit,
+            tokio::time::Instant::now(),
+        ));
+        for _ in 0..8 {
+            tokio::task::yield_now().await;
+        }
+        tokio::time::advance(Duration::from_secs(31 * 365 * 86_400)).await;
+        for _ in 0..8 {
+            tokio::task::yield_now().await;
+        }
+        assert!(
+            !handling.is_finished(),
+            "the read ended although its deadline is unrepresentable"
+        );
+        assert_eq!(door.counters().refused_total(), 0);
+        assert!(conn.closes.lock().unwrap().is_empty());
+        handling.abort();
+        drop(client);
     }
 }

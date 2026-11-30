@@ -1424,16 +1424,17 @@ async fn the_answer_deadline_frees_a_permit_whose_client_never_reads() {
 
 /// The door's shutdown ends its live handlers before `serve` returns: a
 /// handler still reading a body when the shutdown comes has given its
-/// permit back by then. On the current-thread runtime, with `serve` driven
-/// by this test's own task, the check after it returns runs before any task
-/// it merely aborted is polled again. The submitter sees the refusal's
+/// permit back by then. The submitter sees the refusal's
 /// close, not the code 0 of a connection dropped unclosed (#867's second
 /// outside review). It pins that `serve` closes the door's endpoint before
 /// it returns (#867's third outside review): left to its last handle's drop,
 /// the endpoint is aborted, and a close queued just before can be lost. It
 /// does not observe that production ordering, since the test's own handle
 /// keeps the endpoint alive; that the close then reaches the submitter rests
-/// on iroh's close, read, not run.
+/// on iroh's close, read, not run. Nor does it tell `serve` with the join
+/// from `serve` without it: the endpoint's close reaches each connection as
+/// an event its driver applies later, so an aborted handler not yet joined
+/// can still close first (#867's fourth outside review).
 #[tokio::test]
 async fn the_doors_shutdown_ends_its_live_handlers_before_serve_returns() {
     let registry = Arc::new(SlotRegistry::new(
