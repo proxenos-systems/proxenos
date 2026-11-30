@@ -414,7 +414,8 @@ impl SnapshotDoor {
 
     /// Serve `transport` until `shutdown` or the endpoint closes. The caller
     /// binds the endpoint; its form (the coordinator's key or the door's own)
-    /// is the caller's.
+    /// is the caller's. On return the endpoint is closed: its handlers'
+    /// closes are flushed first, waiting at most the library's close timeout.
     pub async fn serve(
         self: Arc<Self>,
         transport: Arc<IrohTransport>,
@@ -445,6 +446,10 @@ impl SnapshotDoor {
         }
         tasks.abort_all();
         while tasks.join_next().await.is_some() {}
+        // Closed, not left to drop: the last handle dropped aborts the
+        // endpoint's tasks, and the refusal close an aborted handler queued
+        // can be lost with them.
+        transport.endpoint().close().await;
     }
 
     /// One connection's handler, accepted at `accepted`. Its guard is built
@@ -480,7 +485,10 @@ impl SnapshotDoor {
         // Moved after `held`, so it drops first: an abort closes the
         // connection before the stream drops, as a refusal does.
         let mut unclosed = unclosed;
-        let read = tokio::time::timeout_at(accepted + self.bounds.read_deadline, async {
+        // The time left, not `accepted + read_deadline`: that sum panics for
+        // a deadline near `Duration::MAX`, and `timeout` saturates its own.
+        let left = self.bounds.read_deadline.saturating_sub(accepted.elapsed());
+        let read = tokio::time::timeout(left, async {
             let stream = held.insert(
                 conn.accept_stream()
                     .await
@@ -1123,7 +1131,9 @@ mod tests {
 
     /// A request cap of `usize::MAX` still reads and decides a small body
     /// (#867's second outside review): the read's limit, the cap and one byte,
-    /// saturates instead of overflowing.
+    /// saturates instead of overflowing. The body is well formed and its
+    /// voucher fails, so a read that took nothing (refused as malformed)
+    /// differs from one that took the body (#867's third outside review).
     #[tokio::test(start_paused = true)]
     async fn a_request_cap_of_usize_max_still_reads_and_decides_a_small_body() {
         let door = door_with(DoorBounds {
@@ -1131,14 +1141,36 @@ mod tests {
             ..DoorBounds::PROVISIONAL
         });
         let (mut client, server) = tokio::io::duplex(64 * 1024);
-        client.write_all(&[0xff]).await.unwrap();
+        // A one-byte token, "x", then one snapshot byte.
+        client.write_all(&[0x00, 0x01, b'x', 0xff]).await.unwrap();
         client.shutdown().await.unwrap();
         let conn = StreamConn::new(PlainMeshStream::new(server));
         let permit = door.permits.clone().try_acquire_owned().unwrap();
         door.clone()
             .handle(conn.clone(), permit, tokio::time::Instant::now())
             .await;
-        assert_eq!(door.counters().refused(DoorRefusal::Malformed), 1);
+        assert_eq!(door.counters().refused(DoorRefusal::Voucher), 1);
+        assert_eq!(*conn.closes.lock().unwrap(), vec![REFUSAL_CODE]);
+    }
+
+    /// A read deadline of `Duration::MAX` still reads and decides a small
+    /// body (#867's third outside review): the deadline is the time left
+    /// since the accept, so no `Instant` sum can overflow.
+    #[tokio::test(start_paused = true)]
+    async fn a_read_deadline_of_duration_max_still_reads_and_decides_a_small_body() {
+        let door = door_with(DoorBounds {
+            read_deadline: Duration::MAX,
+            ..DoorBounds::PROVISIONAL
+        });
+        let (mut client, server) = tokio::io::duplex(64 * 1024);
+        client.write_all(&[0x00, 0x01, b'x', 0xff]).await.unwrap();
+        client.shutdown().await.unwrap();
+        let conn = StreamConn::new(PlainMeshStream::new(server));
+        let permit = door.permits.clone().try_acquire_owned().unwrap();
+        door.clone()
+            .handle(conn.clone(), permit, tokio::time::Instant::now())
+            .await;
+        assert_eq!(door.counters().refused(DoorRefusal::Voucher), 1);
         assert_eq!(*conn.closes.lock().unwrap(), vec![REFUSAL_CODE]);
     }
 }

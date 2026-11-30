@@ -475,8 +475,9 @@ impl EndpointHooks for AdmissionHook {
 /// Counts live connections only: a source's count falls when its handshake
 /// fails, its deadline ends it, or its connection closes, and an address with
 /// no live connection is forgotten. The release runs on a task woken by the
-/// close; an attempt gated inside that wake is refused as if the connection
-/// were live. A share of 0 is off: the accept path is then exactly the uncapped
+/// close; an attempt gated inside that wake still counts the closed
+/// connection, and is refused if that leaves its source at its share. A
+/// share of 0 is off: the accept path is then exactly the uncapped
 /// one, and nothing is counted. The share is changed live through any clone
 /// ([`set_share`](Self::set_share)); it applies to the next connection, so a
 /// cap turned on counts only the connections accepted after it, and a source's
@@ -689,14 +690,16 @@ fn early_admission(addr: &IncomingAddr, hook: &AdmissionHook) -> Early {
 
 /// The snapshot door's QUIC limits, for a request of at most `request_cap`
 /// bytes: one bidirectional stream, no unidirectional stream, receive
-/// windows (the stream's and the connection's) of `request_cap + 1` bytes
-/// and no incoming datagram buffer; iroh's other defaults are kept. The door
-/// reads as data arrives, so the windows bound the stream data a peer may
-/// send unread (the defaults: 100 + 100 streams of about 1.25 MB each, an
-/// unbounded connection window), not a request's size. They do not reach the
-/// queue of waiting attempts, at noq-proto 1.5.0's defaults (config/mod.rs
-/// 254-256) 10 MiB per waiting attempt and 100 MiB and 65,536 attempts per
-/// endpoint: attempts wait there from the bind to the first accept, and while
+/// windows (the stream's and the connection's) of `request_cap + 1` bytes,
+/// or QUIC's largest value where that is larger, and no incoming datagram
+/// buffer; iroh's other defaults are kept. The door reads as data arrives,
+/// so the windows bound the stream data a peer may send unread (the
+/// defaults: 100 + 100 streams of about 1.25 MB each, an unbounded
+/// connection window), not a request's size. They do not reach the queue of
+/// waiting attempts: at noq-proto 1.5.0's defaults (config/mod.rs 254-256)
+/// 65,536 attempts per endpoint, each holding its first datagram, and a
+/// buffer for the datagrams after it of 10 MiB per attempt and 100 MiB per
+/// endpoint. Attempts wait there from the bind to the first accept, and while
 /// `MAX_INFLIGHT_HANDSHAKES` (64) handshakes are in flight, as accept is then
 /// not polled. iroh 1.5.0 exposes no setting for it. Unmeasured.
 fn door_transport_config(request_cap: usize) -> iroh::endpoint::QuicTransportConfig {
@@ -892,10 +895,11 @@ impl IrohTransport {
     /// exactly `addr`, one protocol, no relay and no discovery, with QUIC
     /// limits of its own, sized from `request_cap` (one
     /// bidirectional stream, no unidirectional stream, receive windows of
-    /// `request_cap + 1` bytes, no incoming datagrams) and no port mapping.
-    /// The door's peers are strangers; the limits bound the stream data one
-    /// of them may send, not the endpoint's queue of waiting attempts (noq's
-    /// defaults, not settable at iroh 1.5.0; see `door_transport_config`).
+    /// `request_cap + 1` bytes or QUIC's largest value, no incoming
+    /// datagrams) and no port mapping. The door's peers are strangers; the
+    /// limits bound the stream data one of them may send unread, not the
+    /// endpoint's queue of waiting attempts (noq's defaults, not settable at
+    /// iroh 1.5.0; see `door_transport_config`).
     pub async fn bind_door(
         secret: SecretKey,
         alpn: Vec<u8>,
@@ -2685,10 +2689,11 @@ mod tests {
     /// handshake reply never reaches the dialer. Only the deadline ends that
     /// handshake. The share is then free well under the QUIC idle timeout,
     /// and a fresh dial from the same address is admitted. The share is read as
-    /// held during the stall, and the test-only counters show exactly one
-    /// handshake started and one ended by the deadline, so the test cannot pass
-    /// with no share taken (the Retry not relayed), the share freed at the
-    /// start, or the handshake ending by a failure. It cuts the forwarder once
+    /// held twice during the stall, at its start and a second later, and the
+    /// test-only counters show exactly one handshake started and one ended by
+    /// the deadline, so the test cannot pass with no share taken (the Retry
+    /// not relayed), the share freed at the start or before the deadline, or
+    /// the handshake ending by a failure. It cuts the forwarder once
     /// that handshake starts, so a re-sent Initial cannot open a second one.
     #[tokio::test]
     async fn a_handshake_the_deadline_ends_frees_its_share() {
@@ -2705,7 +2710,9 @@ mod tests {
         )
         .await
         .unwrap();
-        server.handshake_deadline = Duration::from_millis(500);
+        // 3 s: the room for both reads of the held share (#867's third
+        // outside review).
+        server.handshake_deadline = Duration::from_secs(3);
         let server = Arc::new(server);
         let server_addr = server.bound_sockets()[0];
         let server_key = iroh::PublicKey::from_bytes(&server.local_id()).unwrap();
@@ -2762,6 +2769,19 @@ mod tests {
         // started still stalls until the deadline ends it.
         relay.abort();
         let _ = relay.await;
+        // Read again a second into the stall: a share freed after the first
+        // read and before the deadline fails here.
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(
+            server.handshakes_expired.load(Ordering::Relaxed),
+            0,
+            "the deadline ended the handshake before the second read"
+        );
+        assert_eq!(
+            cap.live_sources(),
+            1,
+            "the stalled handshake still holds its source's share"
+        );
         until("the stalled handshake ended by the deadline", || {
             server.handshakes_expired.load(Ordering::Relaxed) == 1
         })

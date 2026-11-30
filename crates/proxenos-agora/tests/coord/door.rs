@@ -1428,7 +1428,12 @@ async fn the_answer_deadline_frees_a_permit_whose_client_never_reads() {
 /// by this test's own task, the check after it returns runs before any task
 /// it merely aborted is polled again. The submitter sees the refusal's
 /// close, not the code 0 of a connection dropped unclosed (#867's second
-/// outside review).
+/// outside review). It pins that `serve` closes the door's endpoint before
+/// it returns (#867's third outside review): left to its last handle's drop,
+/// the endpoint is aborted, and a close queued just before can be lost. It
+/// does not observe that production ordering, since the test's own handle
+/// keeps the endpoint alive; that the close then reaches the submitter rests
+/// on iroh's close, read, not run.
 #[tokio::test]
 async fn the_doors_shutdown_ends_its_live_handlers_before_serve_returns() {
     let registry = Arc::new(SlotRegistry::new(
@@ -1461,6 +1466,9 @@ async fn the_doors_shutdown_ends_its_live_handlers_before_serve_returns() {
         Arc::new(proxenos_agora::boot::now_unix),
     );
     let shutdown = CancellationToken::new();
+    let door_addr =
+        iroh::EndpointAddr::new(iroh::PublicKey::from_bytes(&transport.local_id()).unwrap())
+            .with_ip_addr(transport.bound_sockets()[0]);
     let serving = door.clone().serve(transport.clone(), shutdown.clone());
     let submitting = async {
         let client = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
@@ -1471,11 +1479,8 @@ async fn the_doors_shutdown_ends_its_live_handlers_before_serve_returns() {
             .bind()
             .await
             .unwrap();
-        let addr =
-            iroh::EndpointAddr::new(iroh::PublicKey::from_bytes(&transport.local_id()).unwrap())
-                .with_ip_addr(transport.bound_sockets()[0]);
         let conn = client
-            .connect(addr, proxenos_mesh::SUBMIT_ALPN)
+            .connect(door_addr, proxenos_mesh::SUBMIT_ALPN)
             .await
             .expect("connects");
         let (mut send, recv) = conn.open_bi().await.expect("a stream");
@@ -1494,6 +1499,10 @@ async fn the_doors_shutdown_ends_its_live_handlers_before_serve_returns() {
         door.available_permits(),
         1,
         "serve returned with a handler still holding its permit"
+    );
+    assert!(
+        transport.endpoint().is_closed(),
+        "serve returned without closing the door's endpoint"
     );
     let (client, conn, _send, _recv) = held;
     let closed = tokio::time::timeout(PATIENCE, conn.closed())
