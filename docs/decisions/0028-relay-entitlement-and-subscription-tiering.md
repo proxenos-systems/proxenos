@@ -942,6 +942,8 @@ rule does not change.
      holds a 67-member snapshot, or 59 members with capability keys;
    - the read deadline, 10 s: chosen, with no measured basis;
    - the answer deadline, 5 s: chosen, with no measured basis;
+   - the answer linger, 2 s, the wait for a submitter's close after a delivered answer,
+     with its connection's permit held through it: chosen, with no measured basis;
    - the bound on live door connections for the box, 16: chosen, with no measured basis.
    [OPEN, their measured basis: owed/release-readiness/t9/96.]
 8. **Logging and state.** A line that names an endpoint, a slot or a source address is

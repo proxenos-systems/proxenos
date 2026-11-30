@@ -1,5 +1,7 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-867-door-linger-1 | 2026-11-29 | Operator: the door's answer linger after a delivered answer becomes one of its bounds, 2 s by default, so the answer-deadline test can set it; ADR 0028's list of the door's numbers gains it in wording approved by name. The door has five bounds; the entry that named four stands as written. [§](#rr-867-door-linger-1--the-doors-answer-linger-is-one-of-its-bounds) |
+| rr-867-owed-106-108-1 | 2026-11-29 | Operator: owed t9/106 (the event sink's writes) and owed t9/108 (the single-mesh run path's relay after its coordinator fails to start) are hardening items, each Blocking After 1.0., in wording approved by name. [§](#rr-867-owed-106-108-1--t9106-and-t9108-wait-until-after-10) |
 | rr-867-outside2-1 | 2026-11-29 | Operator: four findings of the relay door's second outside round are stated limits, not code changes; one is declined as already documented; the waiting-attempt queue's numbers join owed t9/96, and moving the event sink's writes off the runtime's workers is owed. [§](#rr-867-outside2-1--four-stated-limits-and-two-owed-clauses) |
 | rr-867-outside2-triage-1 | 2026-11-29 | Spent. Arbiter: triaged the relay door's second outside round: the door's answer after its linger and a handler ended by shutdown close with the refusal code, the reclaim mark is read in one hold, a failed coordinator bind shuts the relay down, the request cap's window cannot overflow, and four tests are tightened; a stalled event sink holding a successful answer was then ruled a stated limit with an owed item, on the operator's pick. |
 | rr-867-round1-precheck-1 | 2026-11-29 | Spent. Arbiter: accepted the pre-check of the relay door's local review round after its second delta, with one correction; owed t13/114 says its dial-site search ran over `crates/` and names the hits outside it, the batch's head sentence names the three runs re-run at the fix commit, and no second round is run. |
@@ -41,6 +43,27 @@
 | rr-door-cap-setting-1 | 2026-11-17 | Operator: the per-source cap is a relay setting of its own, separate from the door's table, with its own off, changeable without a new build. [§](#rr-door-cap-setting-1--the-per-source-cap-is-its-own-relay-setting) |
 | rr-door-approve-1 | 2026-11-17 | Operator: the join ceremony's relay door (plan 2) is approved as behaviour in form 2b, the door under its own key. [§](#rr-door-approve-1--the-relay-door-approved-as-behaviour-form-2b) |
 
+
+
+### rr-867-door-linger-1 — the door's answer linger is one of its bounds
+
+- **Date:** 2026-11-29
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The relay door's local review round after its second outside round found that the answer-deadline test splits one fixed budget between a correct door's room under a loaded scheduler and the room to catch a door that lingers on an undelivered answer: the linger after a delivered answer was a private 2 s constant, so no change to the test's numbers could widen one side without narrowing the other. Does the linger become a setting the test can change, or does the test stay as it is with its limit stated?
+- **Decision:** The linger becomes a field of the door's bounds, 2 s by default, so a relay's behaviour does not change, and the answer-deadline test sets it far past its wait. ADR 0028's list of the door's numbers gains the linger, in wording the operator approved by name. The door now has five bounds; the earlier entry that names owed t9/96 as covering four stands as written, and t9/96 says five.
+- **Why:** The operator gave no reason of their own. With the linger set long, neither a correct door nor a lingering one depends on scheduler timing in that test.
+- **Supersedes:** none
+
+### rr-867-owed-106-108-1 — t9/106 and t9/108 wait until after 1.0
+
+- **Date:** 2026-11-29
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Moving the opt-in event sink's writes off the runtime's workers is owed under rr-867-outside2-1. The same round's fix shut the hosted relay down when its coordinator fails to start, and left the single-mesh run path, which also starts its relay first, returning on that failure with its relay still serving. What are the two items' kinds and Blocking lines?
+- **Decision:** Both are owed hardening items, t9/106 for the event sink and t9/108 for the single-mesh run path, each with the Blocking line "After 1.0.", in wording the operator approved by name.
+- **Why:** The operator gave no reason of their own.
+- **Supersedes:** none
 
 
 ### rr-867-outside2-1 — four stated limits and two owed clauses

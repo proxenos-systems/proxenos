@@ -194,7 +194,7 @@
 
 **[95](./95-a-hosted-slot-s-install-decisions-run-on-the-relay-s-runtime-workers.md)** A hosted slot's install decisions run on the relay's runtime workers — Owed · hardening · minor · cost.
 
-**[96](./96-the-relay-door-s-four-bounds-have-no-measured-basis.md)** The relay door's four bounds have no measured basis — Owed · hardening · later-phase.
+**[96](./96-the-relay-door-s-four-bounds-have-no-measured-basis.md)** The relay door's five bounds have no measured basis — Owed · hardening · later-phase.
 
 <!-- owed/release-readiness/t9/97: unfiled -->
 
@@ -214,11 +214,11 @@
 
 **[105](./105-membership-after-a-certificate-s-expiry-on-the-relay.md)** Membership after a certificate's expiry on the relay — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t9/106: unfiled -->
+**[106](./106-the-relay-s-opt-in-event-sink-writes-on-the-runtime-s-workers.md)** The relay's opt-in event sink writes on the runtime's workers — Owed · hardening · later-phase.
 
 <!-- owed/release-readiness/t9/107: unfiled -->
 
-<!-- owed/release-readiness/t9/108: unfiled -->
+**[108](./108-the-single-mesh-run-leaves-its-relay-serving-when-the-coordinator-fails-to-start.md)** The single-mesh `run` leaves its relay serving when the coordinator fails to start — Owed · hardening · later-phase.
 
 <!-- owed/release-readiness/t9/109: unfiled -->
 

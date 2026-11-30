@@ -1,0 +1,11 @@
+--- a/crates/proxenos-ipc/src/transport.rs
++++ b/crates/proxenos-ipc/src/transport.rs
+@@ -1276,7 +1276,7 @@
+                                     incoming.ignore();
+                                 }
+                                 Early::Handshake => match self.recipe.source_cap.gate(&incoming) {
+-                                    SourceGate::Take(slot) => {
++                                    SourceGate::Take(freed) => { drop(freed); let slot: Option<SourceSlot> = None;
+                                         #[cfg(test)]
+                                         self.handshakes_started.fetch_add(1, Ordering::Relaxed);
+                                         let handshake = tokio::time::timeout(

@@ -1,9 +1,11 @@
+diff --git a/crates/proxenos-agora/src/door.rs b/crates/proxenos-agora/src/door.rs
+index 5177bee..f3b98a8 100644
 --- a/crates/proxenos-agora/src/door.rs
 +++ b/crates/proxenos-agora/src/door.rs
-@@ -444,26 +444,35 @@
-     ) {
-         let submitter = conn.peer_id();
-         let mut held = None;
+@@ -480,26 +480,35 @@ impl SnapshotDoor {
+         // Moved after `held`, so it drops first: an abort closes the
+         // connection before the stream drops, as a refusal does.
+         let mut unclosed = unclosed;
 -        let read = tokio::time::timeout_at(accepted + self.bounds.read_deadline, async {
 -            let stream = held.insert(
 +        let arrived = tokio::time::timeout_at(accepted + self.bounds.read_deadline, async {
@@ -14,7 +16,7 @@
              );
 -            let mut body = Vec::new();
 -            (&mut *stream)
--                .take(self.bounds.request_cap as u64 + 1)
+-                .take((self.bounds.request_cap as u64).saturating_add(1))
 -                .read_to_end(&mut body)
 -                .await
 -                .map_err(|_| DoorRefusal::Unread)?;
@@ -30,7 +32,7 @@
 +                let stream = held.as_mut().expect("the stream arrived");
 +                let mut body = Vec::new();
 +                (&mut *stream)
-+                    .take(self.bounds.request_cap as u64 + 1)
++                    .take((self.bounds.request_cap as u64).saturating_add(1))
 +                    .read_to_end(&mut body)
 +                    .await
 +                    .map_err(|_| DoorRefusal::Unread)?;
@@ -46,6 +48,6 @@
          let (stream, body) = match read {
 -            Ok(Ok(read)) => read,
 +            Ok(Ok(body)) => (held.as_mut().expect("the stream arrived"), body),
-             Ok(Err(step)) => return self.refuse(&*conn, None, step),
-             Err(_) => return self.refuse(&*conn, None, DoorRefusal::Unread),
-         };
+             Ok(Err(step)) => {
+                 unclosed.disarm();
+                 return self.refuse(&*conn, None, step);

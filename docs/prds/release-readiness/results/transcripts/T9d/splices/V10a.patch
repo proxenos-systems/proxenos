@@ -1,11 +1,12 @@
+diff --git a/crates/proxenos-agora/src/door.rs b/crates/proxenos-agora/src/door.rs
+index 5177bee..32216ca 100644
 --- a/crates/proxenos-agora/src/door.rs
 +++ b/crates/proxenos-agora/src/door.rs
-@@ -464,7 +464,7 @@
-         .await;
-         let (stream, body) = match read {
+@@ -502,6 +502,7 @@ impl SnapshotDoor {
              Ok(Ok(read)) => read,
--            Ok(Err(step)) => return self.refuse(&*conn, None, step),
-+            Ok(Err(step)) => { std::mem::forget(_permit); return self.refuse(&*conn, None, step) }
-             Err(_) => return self.refuse(&*conn, None, DoorRefusal::Unread),
-         };
-         let (slot, decided) = self.decide_attributed(submitter, &body);
+             Ok(Err(step)) => {
+                 unclosed.disarm();
++                std::mem::forget(_permit);
+                 return self.refuse(&*conn, None, step);
+             }
+             Err(_) => {

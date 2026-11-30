@@ -1,24 +1,20 @@
+diff --git a/crates/proxenos-agora/src/door.rs b/crates/proxenos-agora/src/door.rs
+index 5177bee..28f76bb 100644
 --- a/crates/proxenos-agora/src/door.rs
 +++ b/crates/proxenos-agora/src/door.rs
-@@ -464,13 +464,19 @@
-         .await;
-         let (stream, body) = match read {
+@@ -502,6 +502,7 @@ impl SnapshotDoor {
              Ok(Ok(read)) => read,
--            Ok(Err(step)) => return self.refuse(&*conn, None, step),
-+            Ok(Err(step)) => {
+             Ok(Err(step)) => {
+                 unclosed.disarm();
 +                drop(held);
-+                return self.refuse(&*conn, None, step);
-+            }
-             Err(_) => return self.refuse(&*conn, None, DoorRefusal::Unread),
-         };
-         let (slot, decided) = self.decide_attributed(submitter, &body);
-         let answer = match decided {
+                 return self.refuse(&*conn, None, step);
+             }
+             Err(_) => {
+@@ -514,6 +515,7 @@ impl SnapshotDoor {
              Ok(answer) => answer,
--            Err(step) => return self.refuse(&*conn, slot, step),
-+            Err(step) => {
+             Err(step) => {
+                 unclosed.disarm();
 +                drop(held);
-+                return self.refuse(&*conn, slot, step);
-+            }
+                 return self.refuse(&*conn, slot, step);
+             }
          };
-         // The write and the shutdown under one deadline. An answer not
-         // delivered within it (a submitter that gives no credit, or never

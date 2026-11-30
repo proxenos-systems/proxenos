@@ -1,0 +1,13 @@
+--- a/crates/proxenos-agora/src/door.rs
++++ b/crates/proxenos-agora/src/door.rs
+@@ -620,9 +620,7 @@
+ 
+ impl Drop for RefuseOnDrop {
+     fn drop(&mut self) {
+-        if let Some(conn) = self.0.take() {
+-            conn.close(REFUSAL_CODE, b"");
+-        }
++        self.0 = None;
+     }
+ }
+ 

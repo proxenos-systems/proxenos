@@ -1,8 +1,8 @@
 diff --git a/crates/proxenos-agora/src/door.rs b/crates/proxenos-agora/src/door.rs
-index ef87bdd78..a179750d7 100644
+index 5177bee..7d8a63b 100644
 --- a/crates/proxenos-agora/src/door.rs
 +++ b/crates/proxenos-agora/src/door.rs
-@@ -425,8 +425,6 @@ impl SnapshotDoor {
+@@ -443,8 +443,6 @@ impl SnapshotDoor {
                  },
              }
          }
@@ -10,4 +10,4 @@ index ef87bdd78..a179750d7 100644
 -        while tasks.join_next().await.is_some() {}
      }
  
-     /// One connection, accepted at `accepted`. The permit is dropped when
+     /// One connection's handler, accepted at `accepted`. Its guard is built

@@ -1,4 +1,4 @@
-# owed/release-readiness/t9/96 — The relay door's four bounds have no measured basis
+# owed/release-readiness/t9/96 — The relay door's five bounds have no measured basis
 
 > **Status:** Owed
 > **Kind:** hardening
@@ -8,18 +8,20 @@
 
 ## The gap
 
-The snapshot door's four bounds are the build's values, marked provisional
+The snapshot door's five bounds are the build's values, marked provisional
 in code (`DoorBounds::PROVISIONAL`, `crates/proxenos-agora/src/door.rs:189-198`
-at f30504e3):
+at f30504e3; the answer linger, a private constant until then, joined it at
+e33910e4, `door.rs:206-219`):
 
 | Bound | Value | Basis |
 |---|---|---|
 | Request size, capped before any parse | 16 KiB | Chosen. The code's doc says it holds a 67-member snapshot, or 59 members with capability keys (`door.rs:190-192`). |
 | Read deadline, accept to a complete request | 10 s | Chosen |
 | Answer deadline, the answer's write and the stream's shutdown | 5 s | Chosen |
+| Answer linger, the wait for the submitter's close after a delivered answer, its permit held through it | 2 s | Chosen |
 | Live door connections on the box | 16 | Chosen |
 
-None of the four was measured. The door's default per-source share of 4
+None of the five was measured. The door's default per-source share of 4
 (`DOOR_CAP_WHEN_ABSENT`, `crates/proxenos-agora/src/config.rs`) is computed
 from the last: a quarter of 16. ADR 0028's door amendment, rule 7, says so
 and names this item.
@@ -39,6 +41,13 @@ By reading the settings and the library's source, not measured: one connection c
 (`the_door_endpoint_bounds_a_strangers_buffering_near_its_request_cap`) shows only that a 1 KiB
 write stays blocked for a second against a 16-byte cap, and that a second stream cannot open.
 
+Those limits do not reach the endpoint's queue of waiting attempts (#867's second outside round,
+rr-867-outside2-1). At noq-proto 1.5.0's defaults (`config/mod.rs` 254-256) it holds 10 MiB per
+waiting attempt, and 100 MiB and 65,536 attempts per endpoint. Attempts wait there from the bind to
+the first accept, and while `MAX_INFLIGHT_HANDSHAKES` (64) handshakes are in flight, as accept is
+then not polled. iroh 1.5.0 exposes no setting for it. Read from the library's source, unmeasured;
+the door's endpoint doc (`door_transport_config`) says the same.
+
 This item is a reading of the code and the held ADR text. Nothing in it was
 measured.
 
@@ -50,8 +59,12 @@ measured.
    - the read deadline against a join's time from accept to a complete
      request over a real relay path;
    - the answer deadline against a joining machine's read of the answer;
+   - the answer linger against a joining machine's close after it reads
+     the answer;
    - the box-wide bound against what concurrent joins need, and the door's
-     memory per connection, its QUIC limits' per-connection figure included.
+     memory per connection, its QUIC limits' per-connection figure included;
+   - the waiting-attempt queue's memory per endpoint, before the first
+     accept and at the handshake bound.
 2. Any bound the measurement moves is changed in code with a pin, and the
    door's default share is recomputed if the box-wide bound moves.
 3. Each measurement is cited by run id in rule 7's text and in this item's

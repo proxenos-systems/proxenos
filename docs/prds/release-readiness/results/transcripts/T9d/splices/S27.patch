@@ -1,11 +1,11 @@
 diff --git a/crates/proxenos-agora/src/door.rs b/crates/proxenos-agora/src/door.rs
-index ef87bdd78..8ad9efe37 100644
+index 5177bee..5903c89 100644
 --- a/crates/proxenos-agora/src/door.rs
 +++ b/crates/proxenos-agora/src/door.rs
-@@ -444,7 +444,7 @@ impl SnapshotDoor {
-     ) {
-         let submitter = conn.peer_id();
-         let mut held = None;
+@@ -480,7 +480,7 @@ impl SnapshotDoor {
+         // Moved after `held`, so it drops first: an abort closes the
+         // connection before the stream drops, as a refusal does.
+         let mut unclosed = unclosed;
 -        let read = tokio::time::timeout_at(accepted + self.bounds.read_deadline, async {
 +        let read = tokio::time::timeout(self.bounds.read_deadline, async {
              let stream = held.insert(

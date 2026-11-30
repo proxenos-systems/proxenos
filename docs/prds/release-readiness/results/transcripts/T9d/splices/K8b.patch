@@ -1,0 +1,10 @@
+--- a/crates/proxenos-agora/src/lib.rs
++++ b/crates/proxenos-agora/src/lib.rs
+@@ -556,7 +556,6 @@
+             // The relay serves already and is not under the token: a client
+             // it admitted would outlive this error without its shutdown.
+             Err(e) => {
+-                let _ = server.shutdown().await;
+                 return Err(e.into());
+             }
+         };

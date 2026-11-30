@@ -1,5 +1,5 @@
 diff --git a/crates/proxenos-agora/src/lib.rs b/crates/proxenos-agora/src/lib.rs
-index 94b8a52c9..900b0a0aa 100644
+index e2906a8..ed76a8b 100644
 --- a/crates/proxenos-agora/src/lib.rs
 +++ b/crates/proxenos-agora/src/lib.rs
 @@ -477,11 +477,6 @@ mod run_loop {
@@ -13,8 +13,8 @@ index 94b8a52c9..900b0a0aa 100644
 -            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::user_defined1())?;
  
          // One token for every task started below. A setup step that fails
-         // after one of them started returns through `?`, and the guard
-@@ -536,6 +531,11 @@ mod run_loop {
+         // after one of them started returns early, and the guard cancels
+@@ -537,6 +532,11 @@ mod run_loop {
              .relay_service()
              .expect("relay service was configured")
              .clone();

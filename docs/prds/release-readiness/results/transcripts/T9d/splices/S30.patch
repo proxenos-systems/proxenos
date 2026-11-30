@@ -1,16 +1,16 @@
 diff --git a/crates/proxenos-agora/src/door.rs b/crates/proxenos-agora/src/door.rs
-index ef87bdd78..4333c73fa 100644
 --- a/crates/proxenos-agora/src/door.rs
 +++ b/crates/proxenos-agora/src/door.rs
-@@ -482,10 +482,7 @@ impl SnapshotDoor {
+@@ -528,11 +528,7 @@ impl SnapshotDoor {
              stream.shutdown().await
          })
          .await;
 -        if !matches!(delivered, Ok(Ok(()))) {
+-            unclosed.disarm();
 -            conn.close(REFUSAL_CODE, b"");
 -            return;
 -        }
 +        let _ = delivered;
-         let _ = tokio::time::timeout(ANSWER_LINGER, conn.closed()).await;
-         conn.close(0, b"");
-     }
+         let _ = tokio::time::timeout(self.bounds.answer_linger, conn.closed()).await;
+         unclosed.disarm();
+         conn.close(REFUSAL_CODE, b"");

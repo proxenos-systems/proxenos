@@ -1,11 +1,11 @@
 diff --git a/crates/proxenos-agora/src/door.rs b/crates/proxenos-agora/src/door.rs
-index ef87bdd78..13b00073f 100644
+index 5177bee..3742f4a 100644
 --- a/crates/proxenos-agora/src/door.rs
 +++ b/crates/proxenos-agora/src/door.rs
-@@ -477,7 +477,7 @@ impl SnapshotDoor {
-         // reads) closes with the refusal code, so a peer sees one of two
-         // outcomes: an answer, or the refusal. The decision stays counted; a
-         // submitter that never read it lost nothing it lacked.
+@@ -523,7 +523,7 @@ impl SnapshotDoor {
+         // with it after the linger. A peer sees an answer byte, then that
+         // code, or the code alone. The decision stays counted; a submitter
+         // that never read it lost nothing it lacked.
 -        let delivered = tokio::time::timeout(self.bounds.answer_deadline, async {
 +        let delivered = tokio::time::timeout(Duration::from_secs(86_400), async {
              stream.write_all(&[answer]).await?;

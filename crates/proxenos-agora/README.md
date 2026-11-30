@@ -172,7 +172,9 @@ transport_key = "/etc/proxenos-agora/door-transport.key" # the door's own key (6
   the slot only, and on a refusal the refusing step's name (e.g.
   `signature`), which identifies nobody; the client's one answer is the same
   whatever the step. At `info`, a `door counts` line when the counts move.
-  Debug is off by default.
+  Debug is off by default. The opt-in sink writes on the runtime worker that
+  emits, so a stalled sink can hold a door permit: a refusal's after its
+  close, and a successful answer's before it is sent (owed t9/106).
 - **Deploy the binary before writing the table** (the config refuses unknown
   tables). No relay runs the door before its security review.
 
