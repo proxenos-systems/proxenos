@@ -433,11 +433,16 @@ fn signing_requester_covered(
 /// cert has lapsed since the snapshot installed is no longer a member, so it
 /// authorizes nothing, exactly as its peers already refuse it. This is the
 /// promise [`AuthorizedSet::not_after_of`]'s doc makes for the seat's own cert.
+/// The seat's own record is read directly: the name is proved bound to this
+/// endpoint on the line before, and a set built by `from_snapshot` binds an
+/// endpoint under one name only, so this is `contains_at`'s answer without its
+/// scan over every member.
 fn local_device_uuid<'a>(ctx: &VerifyCtx<'a>) -> Option<&'a str> {
     (ctx.snapshot.endpoint_of(ctx.local_device_uuid) == Some(ctx.local_endpoint_id)
         && ctx
             .snapshot
-            .contains_at(&ctx.local_endpoint_id, ctx.now_unix))
+            .not_after_of(ctx.local_device_uuid)
+            .is_some_and(|not_after| ctx.now_unix <= not_after))
     .then_some(ctx.local_device_uuid)
 }
 

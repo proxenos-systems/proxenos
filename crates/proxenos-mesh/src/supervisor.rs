@@ -2384,8 +2384,10 @@ impl SupervisorCore {
             // The uuid and expiry are each logged only when known (an Option
             // field records nothing for None).
             if id == self.local_id {
-                // This seat closes nothing for its own lapse: its peers
-                // refuse it. OWN_CERT_LAPSED below names the remedy.
+                // Its peers refuse this seat, and its own sweep's grant and
+                // agent clauses end the served connections they judge as
+                // `revoked`.
+                // OWN_CERT_LAPSED below names the remedy.
                 tracing::warn!(
                     target: "mesh",
                     peer = %hex(&id),
@@ -2521,7 +2523,7 @@ impl SupervisorCore {
         // either loses coverage, because there is no per-stream teardown
         // primitive here and keeping the connection up would keep the
         // uncovered stream up with it.
-        let grant_kill: Vec<ConnKey> = match &self.ssh_handler {
+        let grant_kill: Vec<(ConnKey, Input)> = match &self.ssh_handler {
             // No handler means no ALPN means no SERVING `ConnKind::Ssh` entry
             // can exist (an outbound dial-leg entry can — and is exactly what
             // the direction conjunct excludes), so on a dialer-only seat this
@@ -2532,7 +2534,8 @@ impl SupervisorCore {
                     .authorized
                     .read()
                     .unwrap_or_else(PoisonError::into_inner);
-                self.registry
+                let kill = self
+                    .registry
                     .iter()
                     .flat_map(|(peer, conns)| {
                         conns
@@ -2549,11 +2552,31 @@ impl SupervisorCore {
                                 id: c.id,
                             })
                     })
+                    .collect::<Vec<_>>();
+                // A seat that is not a member at its own clock (its cert
+                // lapsed, or the installed set no longer binds it) retains
+                // nothing, and that is a membership loss: these closes read
+                // `revoked`, never `grant-revoked`, which is omission's
+                // (threat-model rulings 2 and 3; rr-k1-lapse-handling-1). Only
+                // the label depends on it; what closes is the handler's
+                // answer, and at posture `audit` the ssh handler retains
+                // everything, so nothing closes here. Read after the handler
+                // has answered.
+                let own = !set.contains_at(&self.local_id, now_unix());
+                kill.into_iter()
+                    .map(|key| {
+                        let input = if own {
+                            Input::Revoked
+                        } else {
+                            Input::GrantRevoked
+                        };
+                        (key, input)
+                    })
                     .collect()
             }
         };
-        for key in grant_kill {
-            self.terminate(key, Input::GrantRevoked, None);
+        for (key, input) in grant_kill {
+            self.terminate(key, input, None);
         }
         // The agent key-coverage clause (gortyn/4.1), SCOPED to
         // `ConnKind::SshAgent` AND `Direction::TheyDialed` — target-side by
@@ -2592,7 +2615,11 @@ impl SupervisorCore {
         // (the handler's resolution refuses a lapsed cert, so it retains
         // nothing). That close is attributed `revoked`, not `grant-revoked`:
         // expiry is membership loss (threat-model ruling 3), and
-        // `grant-revoked` is reserved for grant omission (ruling 2). The
+        // `grant-revoked` is reserved for grant omission (ruling 2). This
+        // seat's OWN loss of membership (its cert lapsed, or the set no
+        // longer binds it) meets this clause too (its seat proof fails, so
+        // the handler retains nothing for any peer) and is attributed
+        // `revoked` for the same reason, as the grant clause above does. The
         // expiry test is here rather than inside `retains_key`, so that seam
         // keeps its one question (is this key still covered?).
         let agent_kill: Vec<(ConnKey, Input)> = match &self.ssh_agent_handler {
@@ -2611,15 +2638,17 @@ impl SupervisorCore {
                     .iter()
                     .flat_map(|(peer, conns)| {
                         conns.iter().filter_map(|c| {
-                            agent_coverage_close(&**h, *peer, c, &set, now_unix).map(|input| {
-                                (
-                                    ConnKey {
-                                        peer: *peer,
-                                        id: c.id,
-                                    },
-                                    input,
-                                )
-                            })
+                            agent_coverage_close(&**h, *peer, self.local_id, c, &set, now_unix).map(
+                                |input| {
+                                    (
+                                        ConnKey {
+                                            peer: *peer,
+                                            id: c.id,
+                                        },
+                                        input,
+                                    )
+                                },
+                            )
                         })
                     })
                     .collect()
@@ -3921,9 +3950,9 @@ impl SupervisorCore {
             } else if ceiling.active() && relay_deauthorized(c, &ceiling) {
                 Some(Input::RelayDeauthorized)
             } else {
-                self.ssh_agent_handler
-                    .as_deref()
-                    .and_then(|h| agent_coverage_close(h, key.peer, c, &set, now_unix))
+                self.ssh_agent_handler.as_deref().and_then(|h| {
+                    agent_coverage_close(h, key.peer, self.local_id, c, &set, now_unix)
+                })
             }
         };
         if let Some(input) = input {
@@ -4794,10 +4823,15 @@ fn relay_deauthorized(c: &SupervisedConn, ceiling: &RelayCeiling) -> bool {
 /// The agent key-coverage clause's verdict, for one connection: `None`
 /// spares it; otherwise the input it closes with — `Revoked` for a
 /// requester whose cert has lapsed (membership, not grant omission; F-15),
-/// `GrantRevoked` for every other coverage loss. See `sweep()`.
+/// `GrantRevoked` for every other coverage loss — and `Revoked` too when this
+/// seat itself is not a member at the clock (its cert lapsed, or the set no
+/// longer binds it: a membership loss on this side). The label is all it
+/// changes: whether the connection closes is the handler's answer alone.
+/// See `sweep()`.
 fn agent_coverage_close(
     h: &dyn crate::ssh_agent::SshAgentHandler,
     peer: MeshId,
+    local: MeshId,
     c: &SupervisedConn,
     set: &AuthorizedSet,
     now: impl Fn() -> u64,
@@ -4822,7 +4856,7 @@ fn agent_coverage_close(
         .sole_device_uuid_of(&peer)
         .and_then(|uuid| set.not_after_of(uuid))
         .is_some_and(|not_after| not_after < now);
-    Some(if lapsed {
+    Some(if lapsed || !set.contains_at(&local, now) {
         Input::Revoked
     } else {
         Input::GrantRevoked
@@ -12787,8 +12821,17 @@ mod tests {
         );
 
         // (row, the set, the clock before judging, a clock move while the
-        // handler judges, the expected close).
-        let unbound = AuthorizedSet::default();
+        // handler judges, the expected close). This seat is bound and in
+        // window in every set, so each row judges the PEER's term alone; the
+        // "unbound" set binds this seat and not D.
+        let unbound = AuthorizedSet::from_snapshot(
+            &root.sign_snapshot(1, &certs[..1], &[]).unwrap(),
+            &root.root_public_sec1(),
+            x - 3600,
+            VerifierPolicy::AllowDevSoftware,
+        )
+        .unwrap();
+        assert!(unbound.contains(&id_self) && unbound.sole_device_uuid_of(&id_d).is_none());
         let rows: [(&str, &AuthorizedSet, u64, Option<u64>, Input); 4] = [
             (
                 "AT not_after: still in window",
@@ -12819,9 +12862,243 @@ mod tests {
                 clock: clock.clone(),
                 advance_to,
             };
-            let got = agent_coverage_close(&handler, id_d, conn, set, || clock.load(SeqCst));
+            let got =
+                agent_coverage_close(&handler, id_d, id_self, conn, set, || clock.load(SeqCst));
             assert_eq!(got, Some(expected), "{row}");
         }
+    }
+
+    /// `future/0120`: a seat that is not a member at its own clock (its cert
+    /// lapsed, or a newer set no longer binds it) fails its seat proof, so its
+    /// handlers retain nothing for any peer. The grant and agent clauses then
+    /// close the served connections they judge (an ssh connection holding an
+    /// admission, an agent connection holding a recorded key) `revoked`, a
+    /// membership loss on this side, never `grant-revoked`, which is grant
+    /// omission's. Only the label is this seat's membership; whether a
+    /// connection closes stays the handler's answer (at posture `audit` the
+    /// real ssh handler retains everything, so no ssh connection closes).
+    /// Served connections of other kinds, and ones with nothing admitted or
+    /// recorded, are not closed by this seat. The handlers here are scripted
+    /// per peer: each row withdraws exactly the peer it judges.
+    ///
+    /// Rows: (1) nothing lost; (2) a peer's coverage withdrawn while this seat
+    /// is a member in window keeps `grant-revoked` on both clauses; (3) this
+    /// seat's cert lapsed; (4) the record-time re-check at that lapse, the
+    /// sweep's other caller; (5) this seat removed from the set.
+    #[tokio::test]
+    async fn a_seat_that_is_not_a_member_closes_its_covered_conns_revoked() {
+        /// Retains every admitted service except a scripted peer's.
+        struct PeerSsh {
+            losing: std::sync::Mutex<HashSet<MeshId>>,
+        }
+        #[async_trait::async_trait]
+        impl crate::ssh::SshHandler for PeerSsh {
+            async fn admit(
+                &self,
+                _peer: MeshId,
+                _set: AuthorizedSet,
+                _open: crate::ssh::SshOpen,
+            ) -> crate::ssh::SshAdmission {
+                crate::ssh::SshAdmission::Refused {
+                    reason: "stub".into(),
+                }
+            }
+            fn retains(&self, peer: MeshId, _set: &AuthorizedSet, _target_service: &str) -> bool {
+                !self.losing.lock().unwrap().contains(&peer)
+            }
+            fn stream_closed(&self, _peer: MeshId, _info: crate::ssh::SshStreamClosed) {}
+        }
+
+        const KEY_D: &str = "SHA256:ddddddddddddddddddddddddddddddddddddddddddd";
+        const KEY_E: &str = "SHA256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+        const KEY_F: &str = "SHA256:fffffffffffffffffffffffffffffffffffffffffff";
+        let sk = random_secret();
+        let (id_self, id_d, id_e, id_f) = (
+            *sk.public().as_bytes(),
+            *random_secret().public().as_bytes(),
+            *random_secret().public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        let members = [
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (id_d, "00000000-0000-4000-8000-0000000000dd"),
+            (id_e, "00000000-0000-4000-8000-0000000000ee"),
+            (id_f, "00000000-0000-4000-8000-0000000000ff"),
+        ];
+        let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized.clone(),
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        assert!(
+            core.try_install(&snap1, SnapshotSource::File, now_unix())
+                .installed()
+        );
+        let ssh = Arc::new(PeerSsh {
+            losing: std::sync::Mutex::new(HashSet::new()),
+        });
+        core.ssh_handler = Some(ssh.clone());
+        let agent = StubAgent::retaining(&[KEY_D, KEY_E, KEY_F]);
+        core.ssh_agent_handler = Some(agent.clone());
+
+        // A served agent connection for `peer`, registered through the
+        // production path; returns its stub and key.
+        let register_agent = |core: &mut SupervisorCore, peer: MeshId| {
+            let conn = StubConn::with_alpn(peer, crate::SSH_AGENT_ALPN);
+            core.register(Arc::new(conn.clone()), Direction::TheyDialed);
+            let key = ConnKey {
+                peer,
+                id: core.registry[&peer]
+                    .iter()
+                    .find(|c| c.kind == ConnKind::SshAgent)
+                    .unwrap()
+                    .id,
+            };
+            (conn, key)
+        };
+        // Per peer: a served ssh connection holding an admission, and a
+        // served agent connection holding a recorded key, both through the
+        // production events.
+        let mut conns = HashMap::new();
+        for (peer, served) in [(id_d, KEY_D), (id_e, KEY_E), (id_f, KEY_F)] {
+            let ssh_conn = StubConn::with_alpn(peer, SSH_ALPN);
+            core.register(Arc::new(ssh_conn.clone()), Direction::TheyDialed);
+            let ssh_key = ConnKey {
+                peer,
+                id: core.registry[&peer]
+                    .iter()
+                    .find(|c| c.kind == ConnKind::Ssh)
+                    .unwrap()
+                    .id,
+            };
+            core.on_event(Event::SshAdmitted {
+                key: ssh_key,
+                target_service: "ssh".into(),
+            });
+            let (agent_conn, agent_key) = register_agent(&mut core, peer);
+            assert_eq!(
+                core.record_served_key(agent_key, served.to_string()),
+                Ok(())
+            );
+            assert!(
+                core.registry[&peer]
+                    .iter()
+                    .any(|c| c.kind == ConnKind::Ssh && !c.admitted_services.is_empty()),
+                "the rig: the ssh connection holds an admission"
+            );
+            conns.insert(peer, (ssh_conn, agent_conn));
+        }
+        let closes = |peer: &MeshId| (conns[peer].0.closes(), conns[peer].1.closes());
+        let revoked = vec![(CLOSE_REVOKED, b"revoked".to_vec())];
+        let grant_revoked = vec![(CLOSE_REVOKED, b"grant-revoked".to_vec())];
+        // A set of `members` built an hour ago, when every cert in it was in
+        // window: the shape of a set installed before a lapse and not yet
+        // replaced.
+        let set_of = |members: &[([u8; 32], &str)], lapsed: Option<MeshId>| {
+            let now = now_unix();
+            let certs: Vec<_> = members
+                .iter()
+                .map(|(id, dev)| {
+                    let mut payload = member_payload(*id, dev);
+                    if Some(*id) == lapsed {
+                        payload.not_after_unix = now - 60;
+                    }
+                    root.mint(payload).unwrap()
+                })
+                .collect();
+            AuthorizedSet::from_snapshot(
+                &root.sign_snapshot(1, &certs, &[]).unwrap(),
+                &root.root_public_sec1(),
+                now - 3600,
+                VerifierPolicy::AllowDevSoftware,
+            )
+            .unwrap()
+        };
+
+        // Row 1, the control: everything covered, every cert in window.
+        core.sweep(now_unix());
+        for peer in [id_d, id_e, id_f] {
+            assert_eq!(closes(&peer), (vec![], vec![]), "row 1: nothing closes");
+        }
+
+        // Row 2, the control: E's coverage withdrawn, this seat a member in
+        // window.
+        ssh.losing.lock().unwrap().insert(id_e);
+        agent.revoke(KEY_E);
+        core.sweep(now_unix());
+        assert_eq!(
+            closes(&id_e),
+            (grant_revoked.clone(), grant_revoked),
+            "row 2: a member seat's coverage loss stays grant-revoked"
+        );
+        assert_eq!(closes(&id_d), (vec![], vec![]), "row 2: D untouched");
+
+        // Row 3: THIS seat's cert lapsed a minute ago, D's in window; D's
+        // coverage withdrawn, as the real handlers withdraw it when the seat
+        // proof fails.
+        let lapsed = set_of(&members, Some(id_self));
+        assert!(
+            lapsed.contains(&id_self)
+                && !lapsed.contains_at(&id_self, now_unix())
+                && lapsed.contains_at(&id_d, now_unix()),
+            "the rig: this seat is still IN the installed set but lapsed, D in window"
+        );
+        *authorized.write().unwrap() = lapsed;
+        ssh.losing.lock().unwrap().insert(id_d);
+        agent.revoke(KEY_D);
+        core.sweep(now_unix());
+        assert_eq!(
+            closes(&id_d),
+            (revoked.clone(), revoked.clone()),
+            "row 3: at this seat's own lapse its covered ssh and agent connections close revoked"
+        );
+
+        // Row 4: the record-time re-check, at the same lapse. A fresh served
+        // agent connection records a key the handler does not retain; the
+        // re-check closes it at once, with no sweep.
+        let (late, late_key) = register_agent(&mut core, id_d);
+        assert!(late.closes().is_empty(), "the rig: D in window registers");
+        assert_eq!(
+            core.record_served_key(late_key, KEY_D.to_string()),
+            Err(crate::ssh_agent::AgentKeySinkError::ConnectionGone)
+        );
+        assert_eq!(
+            late.closes(),
+            revoked,
+            "row 4: the record-time re-check closes revoked at this seat's own lapse"
+        );
+
+        // Row 5: a newer set without this seat (every cert in window); F's
+        // coverage withdrawn, as the real handlers withdraw it when the seat
+        // is unbound.
+        let removed = set_of(&members[1..], None);
+        assert!(
+            !removed.contains(&id_self) && removed.contains_at(&id_f, now_unix()),
+            "the rig: this seat is out of the set, F in window"
+        );
+        *authorized.write().unwrap() = removed;
+        ssh.losing.lock().unwrap().insert(id_f);
+        agent.revoke(KEY_F);
+        core.sweep(now_unix());
+        assert_eq!(
+            closes(&id_f),
+            (revoked.clone(), revoked),
+            "row 5: with this seat removed its covered ssh and agent connections close revoked"
+        );
     }
 
     /// gortyn/4.1 P4-10: the WRITE-SITE GUARD, discriminated separately.

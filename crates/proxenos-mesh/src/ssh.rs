@@ -220,7 +220,8 @@ pub struct SshStreamClosed {
     /// W33; the ssh e2e baselines record it and never require it). So `clean`
     /// cannot tell a grant sweep's kill from a normal end. A sweep kill is
     /// distinguishable only in the daemon log (the mesh supervisor's
-    /// `grant_revoked` reason), not in this row.
+    /// `grant_revoked` reason, or `revoked` when this seat itself is no
+    /// longer a member), not in this row.
     pub clean: bool,
 }
 
