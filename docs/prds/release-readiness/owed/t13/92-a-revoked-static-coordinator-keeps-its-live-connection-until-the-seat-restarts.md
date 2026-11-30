@@ -11,7 +11,8 @@
 > **Filed:** 2026-11-15 — proxenos-cf, on rr-arbiter-session's direction (from the
 > coordinator-roles design's first read) and the operator's ruling rr-t13-92-blocking-1; number
 > assigned by proxenos-cf
-> **Fixed:** 4fe8d6e9, c8d42a05, 0c33ab60, 951695a8, 5fded34a, c078fc44, b1e4eb32 and 7ab7ea20 (2026-11-29) —
+> **Fixed:** 4fe8d6e9, c8d42a05, 0c33ab60, 951695a8, 5fded34a, c078fc44, b1e4eb32 and 7ab7ea20 (2026-11-29), and
+> 91809efd (2026-11-30) —
 > shipped:
 > each coordinator client, static or derived, checks before every dial and every request that its
 > coordinator is a member at this instant (crates/proxenos-mesh/src/coordinator.rs, `Gate`); a
@@ -24,7 +25,8 @@
 > live session whose selected path transits a relay outside the ceiling closes relay-deauthorized
 > (5) and redials, with a wait that grows after each such close to 60 s plus up to 15 s of jitter
 > (0c33ab60), decided by the refusal that closed the session, never a fresh read of the path or
-> the ceiling (b1e4eb32); a directory listing from a non-member is dropped, and a non-member static
+> the ceiling (b1e4eb32), and a session a refusal closed is not closed a second time when shutdown
+> lands at the same moment (91809efd); a directory listing from a non-member is dropped, and a non-member static
 > coordinator's session and directory slice are pruned (rr-k1-coordinator-gate-1); deviations: a
 > valid newer member list that a removed coordinator already had in flight at the install still
 > installs, since every source feeds the one install gate, which judges the list against the seat's
@@ -74,7 +76,10 @@
 > 20261130-024117Z-17696-000000 and T5 20261130-024134Z-21259-000000 (the earlier runs stay their
 > first proofs); one stated deviation from the frozen predictions: T1's first-pin run
 > 20261130-023342Z-82304-000000 panicked at tests/coord_serving.rs:1067, the next line of the same
-> statement, where the prediction said :1066 (a miscount inside the predicted statement).
+> statement, where the prediction said :1066 (a miscount inside the predicted statement); and at
+> 05c1443b against the control 20261130-081246Z-24325-000000 (VIOLATED, 3 selected / 0 failed):
+> `a_refused_session_is_closed_once_when_shutdown_lands_with_the_refusal` (the guard removed, so the
+> shutdown branch closes again: 20261130-082109Z-63167-000000 MET, 1 selected / 1 failed).
 
 *Severity medium is the filer's proposal; the severity is the operator's call, pending.*
 

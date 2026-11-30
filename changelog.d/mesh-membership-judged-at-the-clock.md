@@ -11,3 +11,9 @@ section: Security
   happens no member list can reach it over the mesh, so the new one is copied
   onto each seat as its snapshot file. A coordinator client parks while its
   coordinator is not a member and comes back when a later list names it.
+  A capability envelope signed by a member whose certificate has lapsed is
+  refused. When a seat's own certificate lapses, the seat stops authorizing on
+  both planes: its local grant verdicts, signing at its own agent door
+  included, are denied (`subject_seat_not_member`), and it refuses every
+  envelope addressed to it (`audience_mismatch`), until a new member list with
+  a fresh certificate installs from its snapshot file.

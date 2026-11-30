@@ -16,11 +16,16 @@
 > the same way, bounded only by grant TTLs and the 90-day set staleness
 > ceiling. Surfaced 2026-09-17 by the gortyn/phase-4 threat-model review
 > (relay lens) and verified against the tree at `6e468555`.
-> **Resolved:** release-readiness, a872dd2d, c8d42a05 and 0c33ab60 (2026-11-29) — membership is judged at the
-> seat's clock wherever a seat judges it: `AuthorizedSet::contains_at` (in until the end of the
+> **Resolved:** release-readiness, a872dd2d, c8d42a05 and 0c33ab60 (2026-11-29), and 91809efd (2026-11-30) —
+> membership is judged at the seat's clock wherever a seat judges it: `AuthorizedSet::contains_at` (in until the end of the
 > cert's `not_after_unix` second, no skew tolerance, rr-k1-lapse-handling-1) backs the transport
 > gate and its early refusal, the supervisor's sweep, dial targets, redials, the coordinator
-> reconcile, the registration and agent re-checks, and the grant plane's `peer_is_member`; a lapsed
+> reconcile, the registration and agent re-checks, and the grant plane's `peer_is_member`; since
+> 91809efd (rr-891-review2-1) also the grant plane's proof of the seat's own membership, so a seat
+> whose own cert has lapsed denies `subject_seat_not_member`, and the capability envelope's clauses 2
+> and 4, so a lapsed issuer is refused `unknown_issuer` and a seat whose own cert has lapsed refuses
+> every envelope addressed to it `audience_mismatch`; the sweep judges at its tick's own instant, and
+> a member that lapses again in one epoch after a backward clock step is reported again; a lapsed
 > member's connections close revoked (2); each lapse is a WARN, and every other member's lapse is
 > one ERROR naming the remedy; deviations: agora's relay access control and slot checks are
 > unchanged (single-mesh agora's new coordinator handshake does judge at the clock, through the
@@ -43,7 +48,20 @@
 > proptest twin moved at 0c33ab60 to crates/proxenos-mesh-cert/tests/membership_clock_proptest.rs
 > (same name, body and cases), its seed beside it at 46065f2e, and was proved again at c078fc44
 > against the control 20261129-215001Z-5197-000000 (VIOLATED, 1 selected / 0 failed): S1
-> 20261129-215028Z-6311-000000 MET, 1 / 1 (the a872dd2d run above stays its first proof).
+> 20261129-215028Z-6311-000000 MET, 1 / 1 (the a872dd2d run above stays its first proof); and at 05c1443b
+> against the controls 20261130-081237Z-23557-000000 (4 selected / 0 failed) and
+> 20261130-081246Z-24325-000000 (3 / 0, `--features mesh`), both VIOLATED and clean, one splice and one
+> pin per run, each MET, 1 selected / 1 failed: `a_lapsed_issuer_is_refused_unknown_issuer_at_the_verifiers_clock`
+> (clause 2 without the clock: 20261130-081724Z-45979-000000),
+> `a_verifier_whose_own_cert_lapsed_refuses_audience_mismatch_at_its_clock` (clause 4 without the clock:
+> 20261130-081812Z-50041-000000), `the_seats_own_lapse_denies_subject_seat_not_member_at_the_clock` (the
+> seat proof without `contains_at`: 20261130-081911Z-56844-000000),
+> `the_tick_sweeps_at_its_own_instant_not_a_second_clock_read` (the sweep reading the wall clock again:
+> 20261130-082047Z-62318-000000), `a_second_lapse_in_one_epoch_is_reported_again` (the member and fleet
+> resets removed: 20261130-082124Z-63949-000000; the own-lapse reset alone: 20261130-082140Z-65073-000000),
+> and `low_order_capability_key_cannot_be_forged_under`, whose hand-built set now carries an in-window
+> expiry so clause 2's clock does not refuse its issuer first (`verify_strict` made the permissive
+> check: 20261130-082156Z-65955-000000).
 > **Related:** [gortyn/phase-4 PRD](../prds/gortyn/phase-4-mesh-agent-forwarding.md)
 > (locked decisions 3 and 7; P4-13),
 > [the phase-4 threat-model review](../prds/gortyn/phase-4-threat-model-review.md)
