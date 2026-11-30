@@ -16,7 +16,7 @@
 > the same way, bounded only by grant TTLs and the 90-day set staleness
 > ceiling. Surfaced 2026-09-17 by the gortyn/phase-4 threat-model review
 > (relay lens) and verified against the tree at `6e468555`.
-> **Resolved:** release-readiness, a872dd2d, c8d42a05 and 0c33ab60 (2026-11-29), and 91809efd, e02de1da and 9bc3be38 (2026-11-30) —
+> **Resolved:** release-readiness, a872dd2d, c8d42a05 and 0c33ab60 (2026-11-29), and 91809efd, e02de1da, 9bc3be38 and ebe55212 (2026-11-30) —
 > membership is judged at the seat's clock wherever a seat judges it: `AuthorizedSet::contains_at` (in until the end of the
 > cert's `not_after_unix` second, no skew tolerance, rr-k1-lapse-handling-1) backs the transport
 > gate and its early refusal, the supervisor's sweep, dial targets, redials, the coordinator
@@ -64,8 +64,10 @@
 > check: 20261130-082156Z-65955-000000).
 > Since e02de1da and 9bc3be38 (rr-891-delta1-1), a seat that is not a member at its own clock (its cert
 > lapsed, or the installed set no longer binds it) labels the closes its grant and agent clauses and the
-> record-time re-check make `revoked`, not `grant-revoked`; it closes nothing the sweep did not close
-> before, and the seat's proof of its own membership reads its own record's expiry; pinned at 9bc3be38
+> record-time re-check make `revoked`, not `grant-revoked` (at ssh grant enforcement `audit` the ssh
+> handler retains every connection, so the grant clause closes nothing); it closes nothing the sweep did
+> not close before, and the seat's proof of its own membership reads its own record's expiry; pinned at
+> 9bc3be38
 > against the controls 20261130-180927Z-76139-000000 (2 selected / 0 failed, `--features mesh`) and
 > 20261130-181012Z-77272-000000 (1 / 0), both VIOLATED and clean, one splice per run, each MET, 1
 > selected / 1 failed: `a_seat_that_is_not_a_member_closes_its_covered_conns_revoked` (the grant
@@ -79,6 +81,24 @@
 > stated limitation; no reason string is added). A peer closed `revoked` by a seat cannot tell from the
 > reason alone whether its own membership or the closing seat's ended; a lapse is named in each side's
 > lapse report, a removal in none.
+> Since ebe55212 (rr-891-delta2-1), one instant decides a sweep and the record-time re-check: the ssh and
+> agent retention handlers judge at the instant they are passed and read no clock of their own, and the
+> peer's membership, this seat's own membership and every close label are judged at that instant, from
+> the set the handler reads; what closes is unchanged. Pinned at ebe55212 against the control
+> 20261130-205107Z-18927-000000 (VIOLATED and clean, 4 selected / 0 failed, `--features mesh`), one
+> splice per run, each MET, 1 selected / 1 failed:
+> `a_seat_that_is_not_a_member_closes_its_covered_conns_revoked` (the six splices above, re-cut: the
+> grant clause's label 20261130-205125Z-22468-000000; the agent clause's 20261130-205143Z-26946-000000;
+> the record-time re-check's seat 20261130-205200Z-27524-000000; the removal case, grant and agent,
+> 20261130-205215Z-28191-000000 and 20261130-205245Z-35738-000000; the label forced on a member seat
+> 20261130-205259Z-36274-000000), `the_sweep_asks_both_handlers_and_labels_at_its_given_instant` (at the
+> wall clock: the ssh handler's instant 20261130-205314Z-38535-000000; the agent handler's
+> 20261130-205329Z-44306-000000; the grant clause's own membership 20261130-205344Z-44885-000000; the
+> agent clause's 20261130-205358Z-45546-000000) and
+> `the_record_time_recheck_asks_and_labels_at_its_given_instant` (at the wall clock: the re-check's own
+> membership 20261130-205413Z-46117-000000; its handler call 20261130-205427Z-46609-000000; its peer's
+> membership 20261130-205441Z-47104-000000); the seat proof's clock pin stands from 9bc3be38
+> (20261130-181228Z-82220-000000; crates/proxenos-grants unchanged since).
 > **Related:** [gortyn/phase-4 PRD](../prds/gortyn/phase-4-mesh-agent-forwarding.md)
 > (locked decisions 3 and 7; P4-13),
 > [the phase-4 threat-model review](../prds/gortyn/phase-4-threat-model-review.md)
