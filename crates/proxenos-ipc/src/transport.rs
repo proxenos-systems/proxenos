@@ -2460,8 +2460,9 @@ mod tests {
             Self::around(server, view)
         }
 
-        /// A seat's endpoint, bound as a seat binds it (`bind`, loopback
-        /// only), whose cap the caller cannot reach.
+        /// A seat's endpoint, bound as a seat binds it (`bind`, its IPv4
+        /// socket on loopback; iroh's IPv6 socket stays bound), with no cap
+        /// handle given to the caller.
         async fn start_seat() -> Self {
             let view = Arc::new(CountingView::default());
             let server = Arc::new(
@@ -2639,11 +2640,14 @@ mod tests {
 
     /// A seat's endpoint binds with the cap off (#867's security review): one
     /// address holds more live connections than any share the relay box
-    /// defaults to. The seat's cap is not reachable from here, so the pin is
-    /// the admissions themselves, five from 127.0.0.1.
+    /// defaults to. `bind` hands its caller no cap handle; this module reads
+    /// the seat's own cap from its recipe: its share is 0 (off), and after
+    /// five connections from 127.0.0.1 it has retried and refused none.
     #[tokio::test]
     async fn a_seats_endpoint_admits_more_connections_from_one_address_than_a_box_share() {
         let rig = CapRig::start_seat().await;
+        let cap = rig.server.recipe.source_cap.clone();
+        assert_eq!(cap.share(), 0, "a seat's cap is off");
         let mut kept = Vec::new();
         for n in 1..=5 {
             kept.push(
@@ -2654,6 +2658,7 @@ mod tests {
         }
         rig.until_held(5).await;
         assert_eq!(rig.asked(), 5);
+        assert_eq!((cap.retried(), cap.refused()), (0, 0));
     }
 
     #[tokio::test]
@@ -2736,13 +2741,15 @@ mod tests {
     /// handshake reply never reaches the dialer. Only the deadline ends that
     /// handshake. The share is then free well under the QUIC idle timeout,
     /// and a fresh dial from the same address is admitted. The share is read as
-    /// held at the stall's start and every 25 ms after until the deadline ends
-    /// the handshake, and the test-only counters show exactly one handshake
-    /// started and one ended by the deadline, so the test cannot pass with no
-    /// share taken (the Retry not relayed), the share freed before the
-    /// deadline (bar a release inside the last 25 ms), or the handshake
-    /// ending by a failure. It cuts the forwarder once that handshake starts,
-    /// so a re-sent Initial cannot open a second one.
+    /// held at the stall's start and every 25 ms or more after until the
+    /// deadline ends the handshake; that end must come at least 2 s after the
+    /// stall was seen to start, and the test-only counters show exactly one
+    /// handshake started and one ended by the deadline. So the test cannot
+    /// pass with no share taken (the Retry not relayed), the share freed
+    /// before the deadline (bar a release inside the last sampling interval),
+    /// a deadline that ends the handshake early, or the handshake ending by a
+    /// failure. It cuts the forwarder once that handshake starts, so a
+    /// re-sent Initial cannot open a second one.
     #[tokio::test]
     async fn a_handshake_the_deadline_ends_frees_its_share() {
         let cap = SourceCap::new(1);
@@ -2807,6 +2814,7 @@ mod tests {
             server.handshakes_started.load(Ordering::Relaxed) >= 1
         })
         .await;
+        let stall_seen = std::time::Instant::now();
         assert_eq!(
             cap.live_sources(),
             1,
@@ -2821,7 +2829,8 @@ mod tests {
         // expiry count reads 0, the share must read 1. The share's release and
         // the count are one poll of `accept`, and this runtime runs one task
         // at a time, so a correct transport cannot fail here. A release inside
-        // the last interval before the deadline is not seen.
+        // the last sampling interval (25 ms or more: the sleep sets no upper
+        // bound) before the deadline is not seen.
         let mut samples = 0;
         while server.handshakes_expired.load(Ordering::Relaxed) == 0 {
             assert_eq!(
@@ -2836,6 +2845,11 @@ mod tests {
             );
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
+        assert!(
+            stall_seen.elapsed() >= Duration::from_secs(2),
+            "the deadline ended the stalled handshake {:?} after it was seen to start, under 2 s of its 3 s",
+            stall_seen.elapsed()
+        );
         assert_eq!(
             server.handshakes_started.load(Ordering::Relaxed),
             1,

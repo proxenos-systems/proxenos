@@ -3057,7 +3057,9 @@ mod tests {
         /// at step 7 and never reaches the certificate pass (#867's security
         /// review; ADR 0028 rule 7's cost). The race above passes without
         /// step 7's equal-epoch check, through step 9's identical-bytes arm,
-        /// so this pin is that check's own.
+        /// so this pin is that check's own. The twin would also fail the
+        /// certificate pass (one endpoint under two names), so a pass run
+        /// before step 7 refuses it as `Verify`, not `EarlyEpoch`.
         #[test]
         fn a_door_offer_at_the_installed_epoch_in_other_bytes_is_refused_as_early() {
             let reg = registry();
@@ -3065,8 +3067,16 @@ mod tests {
             let (sub, other) = (ids(2)[0], ids(2)[1]);
             let until = T0 + 30 * DAY;
             let slot = filled(&reg, &root, &[(sub, SUB, until), (other, OTHER, until)], T0);
-            // Epoch 1, as installed, without `other`: the same epoch, other bytes.
-            let twin = snap(&root, 1, &[(sub, SUB, until)]);
+            // Epoch 1, as installed, in other bytes that the certificate pass
+            // refuses: `sub` under two names.
+            let twin = snap(
+                &root,
+                1,
+                &[
+                    (sub, SUB, until),
+                    (sub, "00000000-0000-4000-8000-0000000000a9", until),
+                ],
+            );
             assert_eq!(
                 slot.door_offer(&twin, sub, T0),
                 DoorDecision::Refused(R::EarlyEpoch)

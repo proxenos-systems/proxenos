@@ -172,9 +172,10 @@ mod run_loop {
         // default disposition, which ends the process. A service manager stops
         // agora with SIGTERM; unheard, the stop after the loop never runs. The
         // interrupt's listener lives as long as the loop, so one sent while
-        // another arm runs is kept for the next poll. A non-Unix build
-        // registers nothing before the bind and makes tokio's ctrl_c() in the
-        // loop on each pass.
+        // another arm runs is kept for the next poll; an arm that blocks, such
+        // as a SIGHUP re-read whose file read stalls, holds it until that arm
+        // returns. A non-Unix build registers nothing before the bind and
+        // makes tokio's ctrl_c() in the loop on each pass.
         #[cfg(unix)]
         let mut hangup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
         #[cfg(unix)]
@@ -270,19 +271,21 @@ mod run_loop {
             let term = std::future::pending::<Option<()>>();
             tokio::select! {
                 biased;
-                _ = int => break,
-                _ = term => break,
                 res = async { server.as_mut().expect("guarded by is_some").join().await },
                     if server.is_some() =>
                 {
                     tracing::error!(?res, "relay server task ended");
                     // Its task is joined: the stop below does not shut it
                     // down again, which would poll the joined task, and
-                    // agora ends with an error once the stop has run.
+                    // agora ends with an error once the stop has run. Polled
+                    // first, so a stop signal ready on the same poll does
+                    // not hide a relay that has already ended.
                     server.take();
                     relay_ended = true;
                     break;
                 }
+                _ = int => break,
+                _ = term => break,
                 _ = hup => {
                     // The deploy channel: re-read the read-only boot file
                     // through the ONE install gate. Byte-identical re-reads
@@ -514,8 +517,10 @@ mod run_loop {
         // disposition, which ends the process. SIGTERM is a service manager's
         // stop: its arm runs the same stop as an interrupt. The interrupt's
         // listener lives as long as the loop, so one sent while another arm
-        // runs is kept for the next poll. A non-Unix build registers nothing
-        // before the bind and makes tokio's ctrl_c() in the loop on each pass.
+        // runs is kept for the next poll; an arm that blocks, such as a SIGHUP
+        // or SIGUSR1 re-read whose file read stalls, holds it until that arm
+        // returns. A non-Unix build registers nothing before the bind and
+        // makes tokio's ctrl_c() in the loop on each pass.
         #[cfg(unix)]
         let mut hangup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
         #[cfg(unix)]
@@ -650,16 +655,18 @@ mod run_loop {
             let term = std::future::pending::<Option<()>>();
             tokio::select! {
                 biased;
-                _ = int => break,
-                _ = term => break,
                 res = server.join() => {
                     tracing::error!(?res, "relay server task ended");
                     // Its task is joined: the stop below does not shut it
                     // down again, which would poll the joined task, and
-                    // agora ends with an error once the stop has run.
+                    // agora ends with an error once the stop has run. Polled
+                    // first, so a stop signal ready on the same poll does
+                    // not hide a relay that has already ended.
                     relay_ended = true;
                     break;
                 }
+                _ = int => break,
+                _ = term => break,
                 _ = usr1 => {
                     // The per-source caps' own re-read (rr-door-cap-reread-1):
                     // it touches nothing but the two caps.
@@ -1131,7 +1138,10 @@ mod run_loop {
         /// its local round): its handle is already joined, and shutting the
         /// relay down polls it a second time; a service manager restarts on
         /// a failure status. Scraped, as above: each loop's relay-ended arm
-        /// sets the mark before it breaks (`run` also takes the relay), each
+        /// comes before its interrupt arm in the biased select, so a stop
+        /// signal ready on the same poll does not hide an ended relay
+        /// (#867's fifth outside review); it sets the mark before it breaks
+        /// (`run` also takes the relay), each
         /// mode returns an error on the mark after its stop's last join (the
         /// coordinator's task in both), and `run_hosted` returns it before
         /// shutting the relay down.
@@ -1178,6 +1188,13 @@ mod run_loop {
                 let start = code.find(sig).expect(sig);
                 let f = &code[start..];
                 let f = &f[..f.find("\n    }\n").expect("the mode closes")];
+                assert!(
+                    f.find(concat!("\"relay server task ", "ended\");"))
+                        .expect("the relay-ended arm")
+                        < f.find(concat!("_ = int", " => break,"))
+                            .expect("the interrupt arm"),
+                    "the {mode} loop polls a stop signal before the relay's end"
+                );
                 let mark = f
                     .rfind(concat!("if relay_", "ended {"))
                     .unwrap_or_else(|| panic!("the {mode} stop does not read the mark"));

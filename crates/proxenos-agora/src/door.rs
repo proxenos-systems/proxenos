@@ -37,7 +37,12 @@
 //! [`ANSWER_ALREADY_CURRENT`]); every refusal after the handshake, at every
 //! step, is the connection closed with [`REFUSAL_CODE`] and an empty reason,
 //! with no stream bytes. Step 1's per-source cap refuses before any
-//! handshake, so its refusal is the transport's. "Delivered" below means the write and the stream's
+//! handshake, so its refusal is the transport's. A connection closed before a
+//! handler holds it (a handshake the transport's deadline ends), or because
+//! its peer broke the QUIC rules it was given (more NAT-traversal
+//! addresses than the endpoint allows), is the transport's
+//! close too, code 0 or a transport error, and says nothing of the door's
+//! decision. "Delivered" below means the write and the stream's
 //! shutdown returned: handed to QUIC, not known received. A stream the peer
 //! stopped after the write returns the same way, so its answer counts as
 //! delivered and holds its permit through the linger. An answer not
@@ -440,7 +445,7 @@ impl SnapshotDoor {
     /// is the caller's. On return the endpoint's close has started: it
     /// flushes the handlers' closes, and `serve` waits for it for at most
     /// `ENDPOINT_CLOSE_BOUND`, since the library's own wait for its peers
-    /// has no bound. A close still unfinished at the bound is abandoned, not
+    /// has no bound. A close the bound's timer ends is abandoned, not
     /// resumed: the library logs one error line when the endpoint is then
     /// dropped, and its connection drivers run on until those connections
     /// drain or the runtime ends, so a caller that keeps its runtime keeps

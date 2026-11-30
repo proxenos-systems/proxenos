@@ -1634,15 +1634,18 @@ async fn a_delivered_answer_holds_its_permit_through_the_configured_linger() {
 /// A handler the door's shutdown ends during the answer's linger still
 /// closes with the refusal code (#867's security review): its guard is
 /// disarmed only once the handler closes the connection itself, so the
-/// endpoint's code 0 never reaches an answered submitter.
+/// endpoint's code 0 never reaches an answered submitter. Before the
+/// shutdown the handler is seen in the linger: it holds the door's one
+/// permit and the connection is still open a second after the answer.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_submitter_in_the_linger_sees_the_refusal_code_when_the_door_shuts_down() {
     let mut rig = Rig::start().await;
     let bounds = DoorBounds {
         answer_linger: Duration::from_secs(600),
+        max_conns: 1,
         ..DoorBounds::PROVISIONAL
     };
-    let (door_t, _door) = rig.door(Form::OwnKey, Posture::default(), bounds).await;
+    let (door_t, door) = rig.door(Form::OwnKey, Posture::default(), bounds).await;
     let joiner = rig
         .seat(JOINER_SEED, SeatHook::Any, Posture::default())
         .await;
@@ -1669,6 +1672,12 @@ async fn a_submitter_in_the_linger_sees_the_refusal_code_when_the_door_shuts_dow
         .expect("the answer's stream");
     assert_eq!(got, vec![ANSWER_INSTALLED]);
     // In the 600 s linger now: only the shutdown can end the handler.
+    let early = tokio::time::timeout(Duration::from_secs(1), conn.closed()).await;
+    assert!(
+        early.is_err(),
+        "the door closed {early:?} before the shutdown, in its linger"
+    );
+    assert_eq!(door.available_permits(), 0, "the linger holds the permit");
     rig.shutdown.cancel();
     let cause = tokio::time::timeout(PATIENCE, conn.closed())
         .await
