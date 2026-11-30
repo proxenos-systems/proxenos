@@ -58,7 +58,7 @@ that fails after the stop was observed leaves the sandbox stopped, its pid
 and state released, and the row ACTIVE until the next start's reconcile
 orphans it, with the same WARN), appends no
 audit event itself, and returns the original audit error (with a suffix naming
-the sandbox while its entry survives: on native Linux since 2026-10-29, t11/07,
+the sandbox when the close fails and its entry survives: on native Linux since 2026-10-29, t11/07,
 and on Firecracker since 2026-11-29, t11/09), so `recipe_launch` still
 revokes its pre-issues. Firecracker keeps its identity check before claiming
 and its reap outside the gate. Ruling P3 (arbiter, operator `away`) is listed
@@ -179,7 +179,7 @@ real compute system. So `create`'s call into the rollback has no pin; it is
 
 ## As-built: Firecracker's forfeit (owed/release-readiness/t11/09, 2026-11-29, #889)
 
-T7a's arm unregistered egress and ran `close_vm`, but forfeited nothing: on an
+T7a's arm unregistered egress and ran `close_vm`, but forfeited nothing before it: on an
 Unconfirmed stop the VM's pending handshake stayed armed, so a guest whose
 create was reported failed could still complete its hello and be sent its
 credentials and SSH client files. The arm is now
@@ -216,7 +216,7 @@ Pinned hermetically (`cfg(target_os = "linux")`, odin) in
   are gone and a real hello is refused while it is held, then the suffix, the
   ACTIVE row and the kept entry;
 - `an_unconfirmed_created_append_forfeits_the_handshake_through_create`:
-  `create` itself with the fake VMM and an audit log that refuses only
+  `create`'s body, `create_with_placement`, with the fake VMM and an audit log that refuses only
   `sandbox.created` and makes the close Unconfirmed, then the nonce gone (the
   one map its spec arms; the other four are checked absent), the suffix, and
   the kept row, entry and VMM. It registers no egress policy: the egress step

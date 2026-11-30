@@ -10,18 +10,18 @@
 > pending handshake at the rollback, which leaves only the short window t11/10 states
 > (rr-owed-gates-1117-1).
 > **Filed:** 2026-10-29 — PR #773's `/review high fable` (run 40939116507, finding at native_linux.rs:1419) raised it for native Linux, fixed there; this is the Firecracker twin, out of #773's scope; arbiter ruling rr-t11-07-6; number claimed by proxenos-cf
-> **Fixed:** PR #889, 51c40ff3 and 16402cc0 (2026-11-29) — the item's first candidate fix: create's
+> **Fixed:** PR #889, 51c40ff3 (2026-11-28) and 16402cc0 (2026-11-29) — the item's first candidate fix: create's
 > future/0155 arm becomes `roll_back_failed_append`, which unregisters egress and forfeits the pending
 > handshake BEFORE `close_vm`, through one `forfeit_pending_handshake` that `close_vm`'s claimed path and the
-> pre-start rollback also call, with no behaviour change there; while the entry survives the close, the
+> pre-start rollback also call, with no behaviour change there; when the close fails and the entry survives it, the
 > caller's error adds the other three tiers' "may still be running" words, and a VM confirmed gone keeps the
 > bare audit error; deviation: the forfeit drops five maps, not the four named here (the egress refusal-notice
 > map was added after the item was filed), and the caller's suffix is new (rr-k3-t11-09-plan-1). Pinned by
 > `backend::firecracker::tests::an_unconfirmed_create_rollback_forfeits_the_handshake_before_its_close` (the
 > close held at its gate: the five maps and the egress policy gone, a real hello refused, then the suffix, the
 > ACTIVE row and the kept entry) and
-> `backend::firecracker::tests::an_unconfirmed_created_append_forfeits_the_handshake_through_create` (`create`
-> itself, with the fake VMM and an audit log that refuses only `sandbox.created` and makes the close
+> `backend::firecracker::tests::an_unconfirmed_created_append_forfeits_the_handshake_through_create` (`create`'s
+> body, `create_with_placement`, with the fake VMM and an audit log that refuses only `sandbox.created` and makes the close
 > Unconfirmed, after asserting the nonce is pending there; no production hook, rr-889-review1-1,
 > rr-889-delta1-1), both `proxenos-sandbox`, `cfg(target_os = "linux")`,
 > proved to discriminate on odin by panoptest 0.6.0-dev's `discriminate` suite, one test per run, at 16402cc0
