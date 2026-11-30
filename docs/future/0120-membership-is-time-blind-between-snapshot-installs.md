@@ -84,7 +84,7 @@
 > Since ebe55212 (rr-891-delta2-1), one instant decides a sweep and the record-time re-check: the ssh and
 > agent retention handlers judge at the instant they are passed and read no clock of their own, and the
 > peer's membership, this seat's own membership and every close label are judged at that instant, from
-> the set the handler reads; what closes is unchanged. Pinned at ebe55212 against the control
+> the set the handler reads. Pinned at ebe55212 against the control
 > 20261130-205107Z-18927-000000 (VIOLATED and clean, 4 selected / 0 failed, `--features mesh`), one
 > splice per run, each MET, 1 selected / 1 failed:
 > `a_seat_that_is_not_a_member_closes_its_covered_conns_revoked` (the six splices above, re-cut: the
