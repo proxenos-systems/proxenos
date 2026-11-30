@@ -691,9 +691,10 @@ fn early_admission(addr: &IncomingAddr, hook: &AdmissionHook) -> Early {
 /// The snapshot door's QUIC limits, for a request of at most `request_cap`
 /// bytes: one bidirectional stream, no unidirectional stream, receive
 /// windows (the stream's and the connection's) of `request_cap + 1` bytes,
-/// or QUIC's largest value where that is larger, and no incoming datagram
-/// buffer; iroh's other defaults are kept. The door reads as data arrives,
-/// so the windows bound the stream data a peer may send unread (the
+/// or QUIC's largest value where that is larger, no incoming datagram
+/// buffer, and the fewest NAT-traversal addresses a peer may name (8, the
+/// library's floor); iroh's other defaults are kept. The door reads as data
+/// arrives, so the windows bound the stream data a peer may send unread (the
 /// defaults: 100 + 100 streams of about 1.25 MB each, an unbounded
 /// connection window), not a request's size. They do not reach the queue of
 /// waiting attempts: at noq-proto 1.5.0's defaults (config/mod.rs 254-256)
@@ -711,6 +712,9 @@ fn door_transport_config(request_cap: usize) -> iroh::endpoint::QuicTransportCon
         .stream_receive_window(window)
         .receive_window(window)
         .datagram_receive_buffer_size(None)
+        // The fewest addresses a peer may name for NAT traversal: the door
+        // is dialled directly and gains nothing from more (owed t9/100).
+        .max_remote_nat_traversal_addresses(8)
         .build()
 }
 
@@ -896,7 +900,8 @@ impl IrohTransport {
     /// limits of its own, sized from `request_cap` (one
     /// bidirectional stream, no unidirectional stream, receive windows of
     /// `request_cap + 1` bytes or QUIC's largest value, no incoming
-    /// datagrams) and no port mapping. The door's peers are strangers; the
+    /// datagrams, eight NAT-traversal addresses) and no port mapping. The
+    /// door's peers are strangers; the
     /// limits bound the stream data one of them may send unread, not the
     /// endpoint's queue of waiting attempts (noq's defaults, not settable at
     /// iroh 1.5.0; see `door_transport_config`).
@@ -2452,6 +2457,29 @@ mod tests {
                 .await
                 .unwrap(),
             );
+            Self::around(server, view)
+        }
+
+        /// A seat's endpoint, bound as a seat binds it (`bind`, loopback
+        /// only), whose cap the caller cannot reach.
+        async fn start_seat() -> Self {
+            let view = Arc::new(CountingView::default());
+            let server = Arc::new(
+                IrohTransport::bind(
+                    random_secret(),
+                    vec![ALPN.to_vec()],
+                    RelayMode::Disabled,
+                    AdmissionHook::with_view(view.clone()),
+                    true,
+                    None,
+                )
+                .await
+                .unwrap(),
+            );
+            Self::around(server, view)
+        }
+
+        fn around(server: Arc<IrohTransport>, view: Arc<CountingView>) -> Self {
             let held = Arc::new(tokio::sync::Mutex::new(Vec::new()));
             let (s, h) = (server.clone(), held.clone());
             let task = tokio::spawn(async move {
@@ -2607,6 +2635,25 @@ mod tests {
             (0, 0, 0)
         );
         assert_eq!(rig.asked(), 4);
+    }
+
+    /// A seat's endpoint binds with the cap off (#867's security review): one
+    /// address holds more live connections than any share the relay box
+    /// defaults to. The seat's cap is not reachable from here, so the pin is
+    /// the admissions themselves, five from 127.0.0.1.
+    #[tokio::test]
+    async fn a_seats_endpoint_admits_more_connections_from_one_address_than_a_box_share() {
+        let rig = CapRig::start_seat().await;
+        let mut kept = Vec::new();
+        for n in 1..=5 {
+            kept.push(
+                rig.dial()
+                    .await
+                    .unwrap_or_else(|e| panic!("connection {n} from one address: {e}")),
+            );
+        }
+        rig.until_held(5).await;
+        assert_eq!(rig.asked(), 5);
     }
 
     #[tokio::test]
@@ -3027,5 +3074,17 @@ mod tests {
     #[test]
     fn the_door_config_takes_the_largest_request_cap_without_overflow() {
         let _ = door_transport_config(usize::MAX);
+    }
+
+    /// The door takes the fewest NAT-traversal addresses the library allows
+    /// (#867's security review), not its default of 32. Read back through
+    /// the config's `Debug`, which prints the field.
+    #[test]
+    fn the_door_config_takes_eight_nat_traversal_addresses() {
+        let shown = format!("{:?}", door_transport_config(1024));
+        assert!(
+            shown.contains("max_remote_nat_traversal_addresses: Some(8),"),
+            "{shown}"
+        );
     }
 }

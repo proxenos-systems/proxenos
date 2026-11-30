@@ -272,14 +272,15 @@ pub struct EntitlementSection {
 pub struct DoorSection {
     /// The one UDP address the door binds (`0.0.0.0:<port>`), and no other.
     /// A joining machine dials the relay host's resolved address at the
-    /// door's fixed port, the one ADR 0028's door amendment records and the
-    /// join step uses, so this port must be that port: port 0 is refused at
-    /// load, and at the hosted relay's start for a `Config` built another
-    /// way. The address serves its own family only (iroh's IPv6 sockets are
+    /// door's fixed port, the one the join step uses, so this port must be
+    /// that port (not chosen yet: ADR 0028's door amendment records it when it
+    /// is): port 0 is refused at load, and at the hosted relay's start for a
+    /// `Config` built another way. The address serves its own family only (iroh's IPv6 sockets are
     /// v6-only; owed t9/59).
     pub bind: SocketAddr,
     /// The door's own deployment-INJECTED transport key (64 hex chars, mode
-    /// 0600), distinct from the coordinator's. Load-only, as the
+    /// 0600, owned by the user agora runs as), distinct from the
+    /// coordinator's. Load-only, as the
     /// coordinator's: agora never generates an identity.
     pub transport_key: PathBuf,
 }
@@ -288,7 +289,8 @@ pub struct DoorSection {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CoordinatorSection {
-    /// The deployment-INJECTED transport key (64 hex chars, mode 0600).
+    /// The deployment-INJECTED transport key (64 hex chars, mode 0600, owned
+    /// by the user agora runs as).
     /// Load-only: agora never generates its own identity — a fresh box
     /// silently minting a key would mint an identity nobody certified.
     pub transport_key: PathBuf,

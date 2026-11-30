@@ -204,7 +204,7 @@ pub fn load_transport_key(path: &Path) -> Result<TransportKey, KeyfileError> {
             source: std::io::Error::new(
                 e.kind(),
                 format!(
-                    "{e} (this loader never generates a key; provision one — 64 hex chars encoding the Ed25519 seed, mode 0600)"
+                    "{e} (this loader never generates a key; provision one — 64 hex chars encoding the Ed25519 seed, mode 0600, owned by the user this process runs as)"
                 ),
             ),
         }),

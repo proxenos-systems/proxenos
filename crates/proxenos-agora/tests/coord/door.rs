@@ -1631,6 +1631,60 @@ async fn a_delivered_answer_holds_its_permit_through_the_configured_linger() {
     rig.stop().await;
 }
 
+/// A handler the door's shutdown ends during the answer's linger still
+/// closes with the refusal code (#867's security review): its guard is
+/// disarmed only once the handler closes the connection itself, so the
+/// endpoint's code 0 never reaches an answered submitter.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_submitter_in_the_linger_sees_the_refusal_code_when_the_door_shuts_down() {
+    let mut rig = Rig::start().await;
+    let bounds = DoorBounds {
+        answer_linger: Duration::from_secs(600),
+        ..DoorBounds::PROVISIONAL
+    };
+    let (door_t, _door) = rig.door(Form::OwnKey, Posture::default(), bounds).await;
+    let joiner = rig
+        .seat(JOINER_SEED, SeatHook::Any, Posture::default())
+        .await;
+    let conn: Arc<dyn MeshConn> = Arc::from(
+        joiner
+            .dial(
+                door_t.local_id(),
+                &door_t.bound_sockets(),
+                proxenos_mesh::SUBMIT_ALPN,
+            )
+            .await
+            .expect("dial"),
+    );
+    let mut stream = conn.open_stream().await.expect("a stream");
+    stream
+        .write_all(&encode_request(&rig.token, &rig.snap2()))
+        .await
+        .unwrap();
+    stream.shutdown().await.unwrap();
+    let mut got = Vec::new();
+    tokio::time::timeout(PATIENCE, stream.read_to_end(&mut got))
+        .await
+        .expect("the answer within patience")
+        .expect("the answer's stream");
+    assert_eq!(got, vec![ANSWER_INSTALLED]);
+    // In the 600 s linger now: only the shutdown can end the handler.
+    rig.shutdown.cancel();
+    let cause = tokio::time::timeout(PATIENCE, conn.closed())
+        .await
+        .expect("the door closed the connection");
+    assert_eq!(
+        cause,
+        CloseCause::Peer {
+            code: u64::from(REFUSAL_CODE),
+            reason: vec![]
+        },
+        "a handler the shutdown ends in the linger closes with the refusal code"
+    );
+    drop(stream);
+    rig.stop().await;
+}
+
 /// After a door install, a member already on the coordinator path fetches the
 /// epoch the door installed; a later install that removes a member is swept
 /// off the relay.

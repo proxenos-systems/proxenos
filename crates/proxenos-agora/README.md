@@ -153,7 +153,7 @@ everything else with one identical answer.
 ```toml
 [relay.entitlement.door]
 bind = "0.0.0.0:<the door's port>"                      # one UDP address, its family only
-transport_key = "/etc/proxenos-agora/door-transport.key" # the door's own key (64 hex, 0600)
+transport_key = "/etc/proxenos-agora/door-transport.key" # the door's own key (64 hex, 0600, owned by agora's user)
 ```
 
 - **Absent table: no door.** Nothing else changes. The door's key must not
@@ -163,6 +163,9 @@ transport_key = "/etc/proxenos-agora/door-transport.key" # the door's own key (6
   records it when it is (whether UDP 443 is free on a relay is unrun).
 - **One address family:** an IPv4 address serves IPv4 only, an IPv6 address
   IPv6 only (owed t9/59).
+- **The bind address:** `0.0.0.0` listens on every IPv4 interface, and the
+  endpoint tells a peer the machine's interface addresses; binding one
+  specific address narrows what it tells (owed t9/100).
 - **The door's per-source cap** is `[transport]`'s
   `door_per_source_live_conns` (above), on at 4 when absent, counted apart
   from the coordinator's.
@@ -172,9 +175,14 @@ transport_key = "/etc/proxenos-agora/door-transport.key" # the door's own key (6
   the slot only, and on a refusal the refusing step's name (e.g.
   `signature`), which identifies nobody; the client's one answer is the same
   whatever the step. At `info`, a `door counts` line when the counts move.
+  A door install also logs the store's `snapshot_installed` line with
+  `source=door` at `info`; a door candidate the gate refuses on its epoch
+  logs the store's `snapshot_rollback_refused` line at `warn`. Neither names
+  the submitter.
   Debug is off by default. The opt-in sink writes on the runtime worker that
   emits, so a stalled sink can hold a door permit: a refusal's after its
-  close, and a successful answer's before it is sent (owed t9/106).
+  close, and a successful answer's before it is sent; an over-bound
+  refusal's also holds the door's accept loop and its stop (owed t9/106).
 - **Deploy the binary before writing the table** (the config refuses unknown
   tables). No relay runs the door before its security review.
 

@@ -34,9 +34,10 @@
 //! name): the request is a big-endian `u16` voucher-token length, the
 //! token's bytes, then the snapshot's bytes to the end. The two answers are
 //! one byte each on the request's stream ([`ANSWER_INSTALLED`],
-//! [`ANSWER_ALREADY_CURRENT`]); every refusal, at every step, is the
-//! connection closed with [`REFUSAL_CODE`] and an empty reason, with no
-//! stream bytes. "Delivered" below means the write and the stream's
+//! [`ANSWER_ALREADY_CURRENT`]); every refusal after the handshake, at every
+//! step, is the connection closed with [`REFUSAL_CODE`] and an empty reason,
+//! with no stream bytes. Step 1's per-source cap refuses before any
+//! handshake, so its refusal is the transport's. "Delivered" below means the write and the stream's
 //! shutdown returned: handed to QUIC, not known received. A stream the peer
 //! stopped after the write returns the same way, so its answer counts as
 //! delivered and holds its permit through the linger. An answer not
@@ -51,7 +52,8 @@
 //! first, and the code after an answer byte is not a refusal. A submitter
 //! that closes first sees its own close, not the code. A peer sees any of
 //! these closes only if the close's frames reach it: one the network loses
-//! reads to the peer as an idle timeout. A handler ended
+//! reads to the peer as an idle timeout, or as a reset if it sends again
+//! while the door still runs. A handler ended
 //! by the door's shutdown closes as a refusal does.
 //!
 //! Refusals are counted by step in memory. Each decision also emits one
@@ -62,7 +64,9 @@
 //! address. Nothing else about a submission is kept by this type. The sink's
 //! write is synchronous on a runtime worker, so a stalled sink can hold a
 //! door permit: a refusal's after its close, and a successful answer, with
-//! its permit, before it is sent.
+//! its permit, before it is sent. An over-bound refusal is written by
+//! `serve` itself, so a stalled sink there also holds the door's accept loop
+//! and its stop (owed t9/106).
 //!
 //! It admits nobody: its handshake accepts any endpoint (that is what lets a
 //! machine the relay refuses reach it), and nothing it decides touches relay
@@ -90,6 +94,11 @@ pub const REFUSAL_CODE: u32 = 7;
 pub const ANSWER_INSTALLED: u8 = 0x01;
 /// The answer byte for "already current" (wire, permanent).
 pub const ANSWER_ALREADY_CURRENT: u8 = 0x02;
+
+/// How long `serve` waits for its endpoint's close. Provisional and
+/// unmeasured: the library's own comment puts its probe timeout at "usually
+/// 3 seconds" (owed t9/96).
+const ENDPOINT_CLOSE_BOUND: Duration = Duration::from_secs(3);
 
 /// The step a refusal came from. Counts only, never returned on the wire.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -426,8 +435,13 @@ impl SnapshotDoor {
 
     /// Serve `transport` until `shutdown` or the endpoint closes. The caller
     /// binds the endpoint; its form (the coordinator's key or the door's own)
-    /// is the caller's. On return the endpoint is closed: its handlers'
-    /// closes are flushed first, waiting at most the library's close timeout.
+    /// is the caller's. On return the endpoint's close has started: it
+    /// flushes the handlers' closes, and `serve` waits for it for at most
+    /// `ENDPOINT_CLOSE_BOUND`, since the library's own wait for its peers
+    /// has no bound. A close still unfinished at the bound is left to run:
+    /// the library logs one error line when the endpoint is then dropped, and
+    /// its connection drivers run on until those connections drain or the
+    /// runtime ends, so a caller that keeps its runtime keeps them.
     /// A connection `serve` has not yet taken from the transport when it stops
     /// accepting, its handshake complete, never reaches a handler: the
     /// endpoint's close ends it with code 0 and no answer byte. If another
@@ -467,7 +481,7 @@ impl SnapshotDoor {
         // Closed, not left to drop: the last handle dropped aborts the
         // endpoint's tasks, and the refusal close an aborted handler queued
         // can be lost with them.
-        transport.endpoint().close().await;
+        close_within(ENDPOINT_CLOSE_BOUND, transport.endpoint().close()).await;
     }
 
     /// One connection's handler, accepted at `accepted`. Its guard is built
@@ -555,8 +569,9 @@ impl SnapshotDoor {
         // at once; a delivered one closes with it after the linger. A peer
         // sees an answer byte, then that code, or the code alone, unless it
         // closed first and so sees its own close, or the close's frames are
-        // lost, which it reads as an idle timeout. The decision stays counted;
-        // a submitter that never read it lost nothing it lacked.
+        // lost, which it reads as an idle timeout, or as a reset if it sends
+        // again. The decision stays counted; a submitter that never read it
+        // lost nothing it lacked.
         let delivered = tokio::time::timeout(self.bounds.answer_deadline, async {
             stream.write_all(&[answer]).await?;
             stream.shutdown().await
@@ -639,6 +654,12 @@ impl SnapshotDoor {
     }
 }
 
+/// Awaits `close` for at most `bound`, then returns whether or not it
+/// finished: `serve`'s endpoint close, whose own wait has no bound.
+async fn close_within(bound: Duration, close: impl std::future::Future<Output = ()>) {
+    let _ = tokio::time::timeout(bound, close).await;
+}
+
 /// A handler's connection, closed with [`REFUSAL_CODE`] if the handler ends
 /// without closing it itself: the door's shutdown aborts its handlers
 /// (`abort_all`), and the last handle on a connection dropped unclosed
@@ -683,7 +704,10 @@ mod tests {
     use proxenos_mesh_cert::VerifierPolicy;
     use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt as _, ReadBuf};
 
-    use super::{DoorBounds, DoorCounters, DoorRefusal, REFUSAL_CODE, SnapshotDoor};
+    use super::{
+        DoorBounds, DoorCounters, DoorRefusal, ENDPOINT_CLOSE_BOUND, REFUSAL_CODE, SnapshotDoor,
+        close_within,
+    };
     use crate::events::EventLog;
     use crate::slots::SlotRegistry;
 
@@ -1239,5 +1263,21 @@ mod tests {
         assert!(conn.closes.lock().unwrap().is_empty());
         handling.abort();
         drop(client);
+    }
+
+    /// The endpoint's close is bounded (#867's security review): the
+    /// library's own wait for its peers has no bound, so a close that never
+    /// finishes still lets `serve` return at [`ENDPOINT_CLOSE_BOUND`]. The pin
+    /// is on the bounding fn; `serve`'s one call of it goes unobserved here.
+    #[tokio::test(start_paused = true)]
+    async fn an_endpoint_close_that_never_finishes_returns_at_the_bound() {
+        let started = tokio::time::Instant::now();
+        let bounded = tokio::time::timeout(
+            ENDPOINT_CLOSE_BOUND * 2,
+            close_within(ENDPOINT_CLOSE_BOUND, std::future::pending::<()>()),
+        )
+        .await;
+        assert!(bounded.is_ok(), "the close outlived its bound");
+        assert_eq!(started.elapsed(), ENDPOINT_CLOSE_BOUND);
     }
 }

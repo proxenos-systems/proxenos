@@ -3053,6 +3053,27 @@ mod tests {
             assert_eq!(slot.state.epoch(), 2);
         }
 
+        /// An offer at the installed epoch in other bytes is refused as early
+        /// at step 7 and never reaches the certificate pass (#867's security
+        /// review; ADR 0028 rule 7's cost). The race above passes without
+        /// step 7's equal-epoch check, through step 9's identical-bytes arm,
+        /// so this pin is that check's own.
+        #[test]
+        fn a_door_offer_at_the_installed_epoch_in_other_bytes_is_refused_as_early() {
+            let reg = registry();
+            let root = MeshRoot::generate();
+            let (sub, other) = (ids(2)[0], ids(2)[1]);
+            let until = T0 + 30 * DAY;
+            let slot = filled(&reg, &root, &[(sub, SUB, until), (other, OTHER, until)], T0);
+            // Epoch 1, as installed, without `other`: the same epoch, other bytes.
+            let twin = snap(&root, 1, &[(sub, SUB, until)]);
+            assert_eq!(
+                slot.door_offer(&twin, sub, T0),
+                DoorDecision::Refused(R::EarlyEpoch)
+            );
+            assert_eq!(slot.state.epoch(), 1);
+        }
+
         /// After a mark the slot no longer warrants: a member's publish
         /// installs the next epoch, and a door offer naming `sub` the one
         /// after it.
