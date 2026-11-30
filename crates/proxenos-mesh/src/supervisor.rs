@@ -1329,7 +1329,9 @@ pub(crate) struct SupervisorCore {
     static_coordinator_ids: HashSet<MeshId>,
     /// What the lapse report has already said for the INSTALLED epoch
     /// (`future/0120`): one WARN per lapsed member, one ERROR when every other
-    /// member has lapsed. Cleared when the epoch moves.
+    /// member has lapsed. A member back in window (a clock stepped backwards)
+    /// is forgotten, so its next lapse reports again. Cleared when the epoch
+    /// moves.
     lapse_reported: LapseReported,
     /// The seat's self-published directory services (composed in `start()`
     /// — `run()`'s session publishes and the serving-directory self-seed
@@ -1868,7 +1870,8 @@ impl SupervisorCore {
     /// clients (byzantion/5.4). `bytes` is the snapshot file's current
     /// content (`None` = absent/unreadable — keep the installed set and
     /// keep polling). `now` is the tick's one clock: the install, the
-    /// re-evaluate and the relay-health sample all read it.
+    /// re-evaluate, the lapse report, the sweep and the relay-health sample
+    /// all read it.
     pub(crate) fn on_tick(&mut self, bytes: Option<Vec<u8>>, now: u64) {
         if let Some(bytes) = bytes
             && self.last_snapshot_bytes.as_deref() != Some(bytes.as_slice())
@@ -1887,7 +1890,7 @@ impl SupervisorCore {
             .unwrap_or_else(PoisonError::into_inner)
             .refill();
         self.report_lapsed_members(now);
-        self.sweep();
+        self.sweep(now);
         self.reconcile_redials();
         self.reconcile_coordinator_clients();
         // byzantion/10.5a: sampled where the tick already runs, never as a
@@ -2356,7 +2359,7 @@ impl SupervisorCore {
 
     /// The loud half of `future/0120`: a lapse ends a member's connections
     /// within a tick, so it is reported where an operator looks, once per
-    /// installed epoch. Log only (no audit kind, no wire field).
+    /// lapse in an installed epoch. Log only (no audit kind, no wire field).
     fn report_lapsed_members(&mut self, now: u64) {
         let (lapsed, every_other_lapsed, own_lapsed) = {
             let set = self
@@ -2365,6 +2368,15 @@ impl SupervisorCore {
                 .unwrap_or_else(PoisonError::into_inner);
             lapsed_members(&set, self.local_id, now)
         };
+        // Forget whatever is back in window (a clock stepped backwards
+        // re-admits, `AuthorizedSet::contains_at`), so a second lapse in the
+        // same epoch is reported like the first.
+        let lapsed_now: HashSet<MeshId> = lapsed.iter().map(|(id, _, _)| *id).collect();
+        self.lapse_reported
+            .members
+            .retain(|id| lapsed_now.contains(id));
+        self.lapse_reported.every_other &= every_other_lapsed;
+        self.lapse_reported.own &= own_lapsed;
         for (id, device_uuid, not_after_unix) in lapsed {
             if !self.lapse_reported.members.insert(id) {
                 continue;
@@ -2431,11 +2443,13 @@ impl SupervisorCore {
     /// Clause order is load-bearing: membership runs FIRST, so by the time the
     /// grant clause runs it only ever sees peers that are still members and
     /// can attribute its own kills to coverage loss alone.
-    fn sweep(&mut self) {
-        // The membership clause judges each peer at THIS instant: a member
-        // whose cert lapsed since the install has left the set (future/0120),
+    ///
+    /// `now` is the caller's instant: the tick's one clock on a tick, else
+    /// the instant the waking install read.
+    fn sweep(&mut self, now: u64) {
+        // The membership clause judges each peer at `now`: a member whose
+        // cert lapsed since the install has left the set (future/0120),
         // closed `revoked` like a removal (expiry is membership, ruling 3).
-        let now = now_unix();
         let kill: Vec<ConnKey> = {
             let set = self
                 .authorized
@@ -3357,11 +3371,12 @@ impl SupervisorCore {
                 // sweep IMMEDIATELY — a coordinator-delivered revocation
                 // must not wait out a poll tick (the every-tick sweep
                 // remains the load-bearing backstop).
+                let now = now_unix();
                 if self
-                    .try_install(&bytes, SnapshotSource::Coordinator, now_unix())
+                    .try_install(&bytes, SnapshotSource::Coordinator, now)
                     .installed()
                 {
-                    self.sweep();
+                    self.sweep(now);
                 }
             }
             Event::InboundPublish { bytes, reply } => {
@@ -3370,9 +3385,10 @@ impl SupervisorCore {
                 // publish sweeps immediately (a published revocation must
                 // not wait out a poll tick). The disposition rides back to
                 // the serving task's response frame.
-                let disposition = self.try_install(&bytes, SnapshotSource::Publish, now_unix());
+                let now = now_unix();
+                let disposition = self.try_install(&bytes, SnapshotSource::Publish, now);
                 if disposition.installed() {
-                    self.sweep();
+                    self.sweep(now);
                 }
                 let _ = reply.send(disposition);
             }
@@ -3387,7 +3403,7 @@ impl SupervisorCore {
                 // backstop. Idempotent by construction: the sweep re-derives
                 // everything from live state, so a spurious wake closes
                 // nothing a tick would not have.
-                self.sweep();
+                self.sweep(now_unix());
             }
             Event::DirectoryListing { source, entries } => {
                 // A listing from a coordinator that is no longer a member
@@ -3639,7 +3655,7 @@ impl SupervisorCore {
                     // both event orders consult the new set with the admitted
                     // service visible. Idempotence makes the common
                     // admission-before-wake ordering harmlessly redundant.
-                    self.sweep();
+                    self.sweep(now_unix());
                 }
             }
             Event::SshAgentKeyServed { key, key_fp, ack } => {
@@ -11977,7 +11993,7 @@ mod tests {
                 agent
                     .retains
                     .store(false, std::sync::atomic::Ordering::SeqCst);
-                core.sweep();
+                core.sweep(now_unix());
                 assert_eq!(
                     conn.closes.lock().unwrap().clone(),
                     vec![(CLOSE_REVOKED, b"grant-revoked".to_vec())]
@@ -12186,7 +12202,7 @@ mod tests {
 
         // Revoke coverage for the agent key and sweep.
         agent.revoke(KEY);
-        core.sweep();
+        core.sweep(now_unix());
 
         assert_eq!(
             target.closes(),
@@ -12229,7 +12245,7 @@ mod tests {
         );
         core.tasks.abort_all();
         while core.tasks.join_next().await.is_some() {}
-        core.sweep();
+        core.sweep(now_unix());
         assert!(
             !core.agent_slots.contains_key(&id_d),
             "the slot counter is dropped once its last holder has ended"
@@ -12305,7 +12321,7 @@ mod tests {
         assert!(lapsed.contains(&id_d), "the rig: D is still IN the set");
         *authorized.write().unwrap() = lapsed;
 
-        core.sweep();
+        core.sweep(now_unix());
 
         assert_eq!(
             d.closes(),
@@ -12315,6 +12331,79 @@ mod tests {
         assert!(e.closes().is_empty(), "an in-window member is untouched");
         assert!(!core.registry.contains_key(&id_d), "D's entry is gone");
         assert!(core.registry.contains_key(&id_e));
+    }
+
+    /// The tick's sweep judges at the tick's own instant (`on_tick`'s `now`),
+    /// never at a second read of the wall clock: D's cert is in window by the
+    /// real clock and lapsed at the instant the tick is given, so only a
+    /// sweep that takes the tick's `now` closes D on this tick.
+    #[tokio::test]
+    async fn the_tick_sweeps_at_its_own_instant_not_a_second_clock_read() {
+        let sk = random_secret();
+        let (id_self, id_d, id_e) = (
+            *sk.public().as_bytes(),
+            *random_secret().public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        let members = [
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (id_d, "00000000-0000-4000-8000-0000000000dd"),
+            (id_e, "00000000-0000-4000-8000-0000000000ee"),
+        ];
+        let now = now_unix();
+        let certs: Vec<_> = members
+            .iter()
+            .map(|(id, dev)| {
+                let mut payload = member_payload(*id, dev);
+                if *id == id_d {
+                    payload.not_after_unix = now + 3600;
+                }
+                root.mint(payload).unwrap()
+            })
+            .collect();
+        let snap = root.sign_snapshot(1, &certs, &[]).unwrap().encode_to_vec();
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized.clone(),
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        assert!(
+            core.try_install(&snap, SnapshotSource::File, now)
+                .installed()
+        );
+        let (d, e) = (
+            StubConn::with_alpn(id_d, PRESENCE_ALPN),
+            StubConn::with_alpn(id_e, PRESENCE_ALPN),
+        );
+        core.register(Arc::new(d.clone()), Direction::WeDialed);
+        core.register(Arc::new(e.clone()), Direction::WeDialed);
+
+        core.on_tick(None, now + 3600);
+        assert!(
+            d.closes().is_empty(),
+            "the expiry instant itself is in window"
+        );
+
+        core.on_tick(None, now + 3601);
+        assert_eq!(
+            d.closes(),
+            vec![(CLOSE_REVOKED, b"revoked".to_vec())],
+            "the tick's own instant decides: D lapsed at it, so D closes on this tick"
+        );
+        assert!(e.closes().is_empty(), "an in-window member is untouched");
     }
 
     /// The lapse report's decision (`future/0120`, the loud half), row by row:
@@ -12398,6 +12487,69 @@ mod tests {
                 "the own error says {words:?}: {OWN_CERT_LAPSED}"
             );
         }
+    }
+
+    /// A lapse is reported once per lapse, not once per epoch: a member back
+    /// in window (a clock stepped backwards, which `contains_at` re-admits) is
+    /// forgotten, so its second lapse in the same epoch reports again, and so
+    /// does the whole-fleet ERROR.
+    #[tokio::test]
+    async fn a_second_lapse_in_one_epoch_is_reported_again() {
+        let sk = random_secret();
+        let (id_self, id_d) = (
+            *sk.public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        let now = now_unix();
+        let mut own = member_payload(id_self, "00000000-0000-4000-8000-00000000d5e1");
+        own.not_after_unix = now + 1000;
+        let mut other = member_payload(id_d, "00000000-0000-4000-8000-0000000000dd");
+        other.not_after_unix = now + 100;
+        let certs = vec![root.mint(own).unwrap(), root.mint(other).unwrap()];
+        let snap = root.sign_snapshot(1, &certs, &[]).unwrap().encode_to_vec();
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized.clone(),
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        assert!(
+            core.try_install(&snap, SnapshotSource::File, now)
+                .installed()
+        );
+        let reported = |core: &SupervisorCore| {
+            (
+                core.lapse_reported.members.contains(&id_d),
+                core.lapse_reported.every_other,
+            )
+        };
+
+        core.report_lapsed_members(now + 101);
+        assert_eq!(reported(&core), (true, true), "the first lapse is reported");
+        core.report_lapsed_members(now + 50);
+        assert_eq!(
+            reported(&core),
+            (false, false),
+            "back in window (the clock stepped back): forgotten"
+        );
+        core.report_lapsed_members(now + 101);
+        assert_eq!(
+            reported(&core),
+            (true, true),
+            "the second lapse in the same epoch is reported again"
+        );
     }
 
     /// gortyn/4.6 review F-15: a requester whose cert has LAPSED, while the
@@ -12500,7 +12652,7 @@ mod tests {
         // lapsed cert), E's key lost its grant.
         agent.revoke(KEY_D);
         agent.revoke(KEY_E);
-        core.sweep();
+        core.sweep(now_unix());
 
         assert_eq!(
             conns[0].closes(),
@@ -12793,7 +12945,7 @@ mod tests {
         core.ssh_agent_handler = Some(StubAgent::retaining(&[]));
         let conn = StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN);
         core.register(Arc::new(conn.clone()), Direction::TheyDialed);
-        core.sweep();
+        core.sweep(now_unix());
         assert!(
             conn.closes().is_empty(),
             "zero records means nothing was consumed: the connection survives"
@@ -12858,7 +13010,7 @@ mod tests {
             entry.served_keys.push(KEY.to_string());
         }
 
-        core.sweep();
+        core.sweep(now_unix());
         for (label, conn) in [
             ("a presence entry", &presence),
             ("an ssh entry", &ssh),
@@ -13024,7 +13176,7 @@ mod tests {
         assert!(conns[0].closes().is_empty());
 
         // The sweep is what closes E.
-        core.sweep();
+        core.sweep(now_unix());
         assert_eq!(
             conns[1].closes(),
             vec![(CLOSE_REVOKED, b"grant-revoked".to_vec())]
@@ -13255,7 +13407,7 @@ mod tests {
         assert_eq!(core.record_served_key(both_key, KEEP.to_string()), Ok(()));
         assert_eq!(core.record_served_key(both_key, LOSE.to_string()), Ok(()));
 
-        core.sweep();
+        core.sweep(now_unix());
         for (name, conn) in [("keeper", &keeper), ("loser", &loser), ("both", &both)] {
             assert!(
                 conn.closes().is_empty(),
@@ -13264,7 +13416,7 @@ mod tests {
         }
 
         agent.revoke(LOSE);
-        core.sweep();
+        core.sweep(now_unix());
         assert_eq!(
             both.closes(),
             vec![(CLOSE_REVOKED, b"grant-revoked".to_vec())],

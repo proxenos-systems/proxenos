@@ -169,7 +169,8 @@ pub enum DenyReason {
     /// The dialing or requesting peer is not a current member.
     PeerNotMember,
     /// The snapshot does not currently bind this enforcing subject seat's
-    /// `device_uuid` to its actual `EndpointId`. Distinct from
+    /// `device_uuid` to its actual `EndpointId`, or the seat's own cert has
+    /// lapsed at the verifier's clock (`future/0120`). Distinct from
     /// [`Self::PeerNotMember`]: losing the local seat and losing the remote
     /// caller require different operator actions.
     SubjectSeatNotMember,
@@ -427,9 +428,17 @@ fn signing_requester_covered(
 /// A seat that needs to *find* its own name reverses through
 /// [`AuthorizedSet::sole_device_uuid_of`], which fails closed on a tie; this
 /// function is where that name is then *earned*.
+///
+/// The proof is judged at `now_unix` as well (`future/0120`): a seat whose own
+/// cert has lapsed since the snapshot installed is no longer a member, so it
+/// authorizes nothing, exactly as its peers already refuse it. This is the
+/// promise [`AuthorizedSet::not_after_of`]'s doc makes for the seat's own cert.
 fn local_device_uuid<'a>(ctx: &VerifyCtx<'a>) -> Option<&'a str> {
-    (ctx.snapshot.endpoint_of(ctx.local_device_uuid) == Some(ctx.local_endpoint_id))
-        .then_some(ctx.local_device_uuid)
+    (ctx.snapshot.endpoint_of(ctx.local_device_uuid) == Some(ctx.local_endpoint_id)
+        && ctx
+            .snapshot
+            .contains_at(&ctx.local_endpoint_id, ctx.now_unix))
+    .then_some(ctx.local_device_uuid)
 }
 
 /// Does the installed set's OUTER scope (if any) name the snapshot-proved
@@ -1451,6 +1460,37 @@ mod tests {
                 max_set_staleness_secs: crate::DEFAULT_MAX_SET_STALENESS_SECS,
             };
             assert_eq!(peer_is_member(&op, &ctx, SEAT), want, "at {now}");
+        }
+    }
+
+    /// future/0120: the seat's OWN membership is judged at the verifier's
+    /// clock too. Seat and dialer lapse together (`snapshot_with`'s certs
+    /// lapse at `NOW + 86_400`), and the seat's proof runs first, so past the
+    /// instant the gates deny `subject_seat_not_member`, not the peer reason.
+    #[test]
+    fn the_seats_own_lapse_denies_subject_seat_not_member_at_the_clock() {
+        const DIALER: &str = "00000000-0000-4000-8000-00000000d1a1";
+        let root = MeshRoot::generate();
+        let snap = snapshot_with(&root, &[SEAT, DIALER]);
+        let op = ClassOperation::SshAdmission {
+            dialer: DIALER,
+            target_service: "ssh",
+        };
+        for (now, want) in [
+            (NOW, Ok(SEAT)),
+            (NOW + 86_400, Ok(SEAT)),
+            (NOW + 86_401, Err(DenyReason::SubjectSeatNotMember)),
+        ] {
+            let ctx = VerifyCtx {
+                snapshot: &snap,
+                set: None,
+                subject_user: "unused",
+                local_device_uuid: SEAT,
+                local_endpoint_id: snap.endpoint_of(SEAT).unwrap(),
+                now_unix: now,
+                max_set_staleness_secs: crate::DEFAULT_MAX_SET_STALENESS_SECS,
+            };
+            assert_eq!(set_and_seat_gates(&op, &ctx), want, "at {now}");
         }
     }
 

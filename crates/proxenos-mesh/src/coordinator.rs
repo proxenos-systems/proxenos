@@ -305,6 +305,12 @@ async fn run(
             })
             .await;
         if shutdown.is_cancelled() {
+            // A refusal that ended the session already closed it with its
+            // own code; a second close would name a reason chosen from a
+            // fresh read, the rule the backoff above keeps too.
+            if ended_by.is_some() {
+                return;
+            }
             // The supervisor cancels a derived client when its coordinator
             // stops being a member (removed or lapsed), usually before this
             // session's next request: that close is a revocation, as the
@@ -614,11 +620,14 @@ mod tests {
     /// as its path, records each close (and signals it), and counts every
     /// stream the client tries to open (each refused). With `then` set, the
     /// first close or refused open moves the reported path to it: the path
-    /// a dead connection reads after its session ended.
+    /// a dead connection reads after its session ended. With `cancel_on_close`
+    /// set, the first close also cancels that token: a shutdown landing just
+    /// as a refusal closes the session.
     #[derive(Clone)]
     struct StubConn {
         metrics: Arc<std::sync::Mutex<PathMetrics>>,
         then: Option<PathMetrics>,
+        cancel_on_close: Option<CancellationToken>,
         closes: Arc<std::sync::Mutex<CloseRecord>>,
         closed_tx: mpsc::UnboundedSender<()>,
         opens: Arc<std::sync::atomic::AtomicUsize>,
@@ -657,6 +666,9 @@ mod tests {
         fn close(&self, code: u32, reason: &[u8]) {
             self.closes.lock().unwrap().push((code, reason.to_vec()));
             self.move_path();
+            if let Some(token) = &self.cancel_on_close {
+                token.cancel();
+            }
             let _ = self.closed_tx.send(());
         }
         async fn closed(&self) -> CloseCause {
@@ -670,6 +682,7 @@ mod tests {
             StubConn {
                 metrics: Arc::new(std::sync::Mutex::new(metrics)),
                 then: None,
+                cancel_on_close: None,
                 closes: Arc::default(),
                 closed_tx,
                 opens: Arc::default(),
@@ -1209,6 +1222,62 @@ mod tests {
             .await
             .expect("the loop honours shutdown")
             .unwrap();
+    }
+
+    /// A refusal that closed the session is the session's ONE close, even
+    /// when shutdown is cancelled at that same moment: `run` adds no second
+    /// close with a code chosen from a fresh read. The stub cancels shutdown
+    /// inside the refusal's own close, so the cancel lands between that
+    /// close and `run`'s shutdown check every time.
+    #[tokio::test(start_paused = true)]
+    async fn a_refused_session_is_closed_once_when_shutdown_lands_with_the_refusal() {
+        let target = [7u8; 32];
+        let shutdown = CancellationToken::new();
+        let (mut conn, _closed_rx) = stub(PathMetrics {
+            path_kind: PathKind::Relay,
+            relay_url: Some("https://relay.example.test/".to_string()),
+            ..PathMetrics::default()
+        });
+        conn.cancel_on_close = Some(shutdown.clone());
+        let dial: Dial = {
+            let conn = conn.clone();
+            Box::new(move |_, _, _| {
+                let conn: Box<dyn MeshConn> = Box::new(conn.clone());
+                Box::pin(async move { Ok(conn) })
+            })
+        };
+        let ceiling = Arc::new(RwLock::new(RelayCeiling {
+            epoch: 1,
+            ..RelayCeiling::default()
+        }));
+        let (tx, _events) = mpsc::channel(64);
+        let task = tokio::spawn(run(
+            dial,
+            Duration::from_millis(50),
+            CoordinatorPeer {
+                id: target,
+                relay_url: None,
+                hints: vec![],
+            },
+            vec![],
+            NodeAddr::default(),
+            installed_at(1),
+            Arc::new(RwLock::new(set_naming(target))),
+            ceiling,
+            Duration::from_secs(60),
+            tx,
+            shutdown.clone(),
+        ));
+
+        tokio::time::timeout(PATIENCE, task)
+            .await
+            .expect("the loop honours shutdown")
+            .unwrap();
+        assert_eq!(
+            *conn.closes.lock().unwrap(),
+            vec![(5, b"relay-deauthorized".to_vec())],
+            "the refusal's close is the only close"
+        );
     }
 
     /// t13/92 case 2, over time: a coordinator reachable only over a relay
