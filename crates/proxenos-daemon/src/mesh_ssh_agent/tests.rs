@@ -907,13 +907,19 @@ async fn a_lapsed_requester_is_refused_per_request_and_retains_nothing() {
         "{}",
         describe(&served)
     );
-    assert!(rig.handler.retains_key(endpoint(2), &rig.snapshot(), &key));
+    assert!(
+        rig.handler
+            .retains_key(endpoint(2), &rig.snapshot(), &key, now_unix())
+    );
     rig.seen.lock().unwrap().clear();
 
     // Control for the retention half: the SAME re-signed epoch with a live
     // cert still retains, so only the lapse can be what drops the key.
     let renewed = membership_with_peer_cert(&rig, now_unix() + 3600);
-    assert!(rig.handler.retains_key(endpoint(2), &renewed, &key));
+    assert!(
+        rig.handler
+            .retains_key(endpoint(2), &renewed, &key, now_unix())
+    );
     let lapsed = lapsed_membership(&rig);
     let outcome = session
         .request(
@@ -940,7 +946,8 @@ async fn a_lapsed_requester_is_refused_per_request_and_retains_nothing() {
         "the row records the refused request's type byte, as its siblings do"
     );
     assert!(
-        !rig.handler.retains_key(endpoint(2), &lapsed, &key),
+        !rig.handler
+            .retains_key(endpoint(2), &lapsed, &key, now_unix()),
         "a lapsed requester's served key retains nothing"
     );
 
@@ -1298,12 +1305,14 @@ async fn retains_key_stays_standing_only_for_a_key_only_an_allowance_covers() {
     let key = Fingerprint::of_blob(&rig.key.public_blob()).to_string();
     rig.install_marked(1, rig.binding(&[PEER]), true, None);
     assert!(
-        !rig.handler.retains_key(endpoint(2), &rig.snapshot(), &key),
+        !rig.handler
+            .retains_key(endpoint(2), &rig.snapshot(), &key, now_unix()),
         "an allowance-only key retains nothing on the tenant"
     );
     rig.install(2, rig.binding(&[PEER]));
     assert!(
-        rig.handler.retains_key(endpoint(2), &rig.snapshot(), &key),
+        rig.handler
+            .retains_key(endpoint(2), &rig.snapshot(), &key, now_unix()),
         "the control: a standing record for the same key retains it"
     );
 }
@@ -2077,7 +2086,7 @@ async fn retention_never_spends_has_no_advisory_collapse_and_fails_closed() {
 
         assert!(
             rig.handler
-                .retains_key(endpoint(2), &rig.snapshot(), &served),
+                .retains_key(endpoint(2), &rig.snapshot(), &served, now_unix()),
             "an exhausted budget is not a withdrawal of authorization \
              (posture {})",
             posture.as_str()
@@ -2101,7 +2110,7 @@ async fn retention_never_spends_has_no_advisory_collapse_and_fails_closed() {
         );
         assert!(
             rig.handler
-                .retains_key(endpoint(2), &rig.snapshot(), &served),
+                .retains_key(endpoint(2), &rig.snapshot(), &served, now_unix()),
             "and retention STILL keeps it (posture {})",
             posture.as_str()
         );
@@ -2111,7 +2120,7 @@ async fn retention_never_spends_has_no_advisory_collapse_and_fails_closed() {
         rig.omit(2);
         assert!(
             !rig.handler
-                .retains_key(endpoint(2), &rig.snapshot(), &served),
+                .retains_key(endpoint(2), &rig.snapshot(), &served, now_unix()),
             "coverage loss closes the connection at posture {}",
             posture.as_str()
         );
@@ -2122,7 +2131,7 @@ async fn retention_never_spends_has_no_advisory_collapse_and_fails_closed() {
     rig.install(1, rig.binding(&[PEER]));
     assert!(
         !rig.handler
-            .retains_key(endpoint(9), &rig.snapshot(), &served),
+            .retains_key(endpoint(9), &rig.snapshot(), &served, now_unix()),
         "a peer the snapshot does not bind retains nothing"
     );
 }
@@ -3599,7 +3608,7 @@ async fn an_expired_record_retains_nothing_without_any_install() {
     rig.install_window(1, rig.binding(&[PEER]), now - 60, expires);
     assert!(
         rig.handler
-            .retains_key(endpoint(2), &rig.snapshot(), &served),
+            .retains_key(endpoint(2), &rig.snapshot(), &served, now_unix()),
         "the live record retains, or the expiry below proves nothing"
     );
 
@@ -3611,7 +3620,7 @@ async fn an_expired_record_retains_nothing_without_any_install() {
     }
     assert!(
         !rig.handler
-            .retains_key(endpoint(2), &rig.snapshot(), &served),
+            .retains_key(endpoint(2), &rig.snapshot(), &served, now_unix()),
         "an expired record retains nothing, so the sweep closes the connection"
     );
 }

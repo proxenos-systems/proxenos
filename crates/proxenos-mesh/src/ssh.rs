@@ -280,7 +280,11 @@ pub trait SshHandler: Send + Sync {
     /// would tear down the very stream a count-of-1 grant just admitted. The
     /// teardown triggers are revocation-by-omission, TTL expiry, and
     /// membership loss.
-    fn retains(&self, peer: MeshId, set: &AuthorizedSet, target_service: &str) -> bool;
+    ///
+    /// `now` is the sweep's instant, the one its other clauses and its close
+    /// labels read; the implementor judges at it and reads no clock of its
+    /// own, so one instant decides a sweep.
+    fn retains(&self, peer: MeshId, set: &AuthorizedSet, target_service: &str, now: u64) -> bool;
 
     /// One admitted stream closed (gortyn/2.1): the serving loop reports the
     /// flow's metadata — bytes, duration, path, clean flag — EXACTLY once,
@@ -1166,7 +1170,13 @@ mod tests {
             }
         }
 
-        fn retains(&self, _peer: MeshId, _set: &AuthorizedSet, target_service: &str) -> bool {
+        fn retains(
+            &self,
+            _peer: MeshId,
+            _set: &AuthorizedSet,
+            target_service: &str,
+            _now: u64,
+        ) -> bool {
             target_service == "ssh"
         }
 
@@ -1371,7 +1381,7 @@ mod wire_tests {
                 }
             }
         }
-        fn retains(&self, _: MeshId, _: &AuthorizedSet, _: &str) -> bool {
+        fn retains(&self, _: MeshId, _: &AuthorizedSet, _: &str, _now: u64) -> bool {
             true
         }
         fn stream_closed(&self, peer: MeshId, info: SshStreamClosed) {

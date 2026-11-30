@@ -632,8 +632,7 @@ impl SshAgentHandler for KernelSshAgentHandler {
     /// posture.
     ///
     /// An unresolvable peer retains nothing.
-    fn retains_key(&self, peer: MeshId, set: &AuthorizedSet, key_fp: &str) -> bool {
-        let now = now_unix();
+    fn retains_key(&self, peer: MeshId, set: &AuthorizedSet, key_fp: &str, now: u64) -> bool {
         let Some(requester) = self.inner.resolve(peer, set, now) else {
             return false;
         };

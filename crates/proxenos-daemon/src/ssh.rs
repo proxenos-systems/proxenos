@@ -295,7 +295,7 @@ impl SshHandler for KernelSshHandler {
         }
     }
 
-    fn retains(&self, peer: MeshId, set: &AuthorizedSet, target_service: &str) -> bool {
+    fn retains(&self, peer: MeshId, set: &AuthorizedSet, target_service: &str, now: u64) -> bool {
         // The ADVISORY collapse, at the fourth surface the posture touches.
         // Without it `audit` is HARSHER than `on` here, an inversion: an
         // uncovered open is admitted advisory (its denial recorded), recorded
@@ -328,7 +328,7 @@ impl SshHandler for KernelSshHandler {
                 target_service,
             },
             set,
-            now_unix(),
+            now,
         )
     }
 
@@ -1356,7 +1356,8 @@ mod tests {
         }
 
         fn retains(&self) -> bool {
-            self.handler.retains(endpoint(2), &self.set, SERVICE)
+            self.handler
+                .retains(endpoint(2), &self.set, SERVICE, now_unix())
         }
 
         /// Ask the signing point about `KEY_FP` as the LOCAL door does: the
@@ -1807,7 +1808,8 @@ mod tests {
         rig.grant(None);
         assert!(rig.retains());
         assert!(
-            !rig.handler.retains(endpoint(2), &rig.set, "telnet"),
+            !rig.handler
+                .retains(endpoint(2), &rig.set, "telnet", now_unix()),
             "a service the binding does not name is not retained"
         );
     }
