@@ -2740,16 +2740,14 @@ mod tests {
     /// (the cap's Retry), so the server takes the source's one share and its
     /// handshake reply never reaches the dialer. Only the deadline ends that
     /// handshake. The share is then free well under the QUIC idle timeout,
-    /// and a fresh dial from the same address is admitted. The share is read as
-    /// held at the stall's start and every 25 ms or more after until the
-    /// deadline ends the handshake; when the loop that waits for that end
-    /// exits, at least 2 s must have passed since the stall was seen to start,
-    /// and the test-only counters show exactly one handshake started and one
-    /// ended by the deadline. So the test cannot pass with no share taken (the
-    /// Retry not relayed), the share freed before the deadline (bar a release
-    /// inside the last sampling interval), or the handshake ending by a
-    /// failure. It cuts the forwarder once that handshake starts, so a re-sent
-    /// Initial cannot open a second one.
+    /// and a fresh dial from the same address is admitted. Every read the test
+    /// makes of the share, until it reads a handshake as ended by the deadline,
+    /// must read the share as held, and the test-only counters show exactly
+    /// one handshake started and one ended by the deadline. So the test cannot
+    /// pass with no share taken (the Retry not relayed), the share freed
+    /// before the deadline (bar a release after the last of those reads), or
+    /// the handshake ending by a failure. It cuts the forwarder once that
+    /// handshake starts, so a re-sent Initial cannot open a second one.
     #[tokio::test]
     async fn a_handshake_the_deadline_ends_frees_its_share() {
         let cap = SourceCap::new(1);
@@ -2825,7 +2823,7 @@ mod tests {
         // started still stalls until the deadline ends it.
         relay.abort();
         let _ = relay.await;
-        // Sampled every 25 ms until the deadline ends the handshake: while the
+        // Sampled once per pass until the deadline ends the handshake: while the
         // expiry count reads 0, the share must read 1. The share's release and
         // the count are one poll of `accept`, and this runtime runs one task
         // at a time, so a correct transport cannot fail here. A release inside

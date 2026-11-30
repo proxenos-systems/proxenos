@@ -1,5 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-867-outside8-1 | 2026-11-30 | Arbiter, on the relay door's eighth outside round: two of the three texts were found true and the stalled-handshake test's doc false in two timing clauses; both clauses are removed, so the doc says what every read of the share before the deadline's end must show and what the counters show, and one comment in the test is brought in line; no code changes. [§](#rr-867-outside8-1--the-eighth-outside-rounds-cuts) |
 | rr-867-outside7-1 | 2026-11-30 | Arbiter, on the relay door's seventh outside round: four of the six narrowed texts were found true and two false in one ordering each; those two are cut to what holds in every case (the door's doc no longer says whose close it is or its code, and the stalled-handshake test's doc says what its assert reads), and one more comment on iroh's bind is brought in line; no code changes. [§](#rr-867-outside7-1--the-seventh-outside-rounds-cuts) |
 | rr-867-outside6-1 | 2026-11-30 | Arbiter, on the relay door's sixth outside round: the round confirmed the code and found no behaviour defect; three sentences of the door's doc and README, two test comments and one doc comment are narrowed to what the code does; four points on what tests can observe are notes, with no change. [§](#rr-867-outside6-1--the-sixth-outside-rounds-text-fixes) |
 | rr-867-outside5-1 | 2026-11-30 | Operator, on the arbiter's triage of the relay door's fifth outside round: a relay that has ended is no longer hidden by a stop signal arriving with it, so agora still exits with an error; the README's epoch-refusal sentence and the door's close-bound sentence are corrected; one sentence says the transport's own closes say nothing of the door's decision; a stop held by a stalled reload or an undrained standard output is a stated limit carried by owed items; five tests are tightened; a sixth outside round runs. [§](#rr-867-outside5-1--the-fifth-outside-rounds-fixes-and-limits) |
@@ -52,6 +53,16 @@
 | rr-door-approve-1 | 2026-11-17 | Operator: the join ceremony's relay door (plan 2) is approved as behaviour in form 2b, the door under its own key. [§](#rr-door-approve-1--the-relay-door-approved-as-behaviour-form-2b) |
 
 
+
+### rr-867-outside8-1 — the eighth outside round's cuts
+
+- **Date:** 2026-11-30
+- **Decided by:** arbiter, the plain fix in wording it dictated
+- **Status:** in force
+- **Question:** The relay door's eighth outside round asked of each of the three texts the seventh round changed whether it is true in every case the code allows. It found the door's sentence and the comment on iroh's bind true, and the stalled-handshake test's doc false in two timing clauses: it said the share is read at the stall's start and every 25 ms or more after, but the test's first two reads have no sleep between them; and it said at least 2 s have passed when the waiting loop exits, but the clock is read later, in the assert. Its clauses on the counters and on a failure hold. Which are changed?
+- **Decision:** Both timing clauses are removed, text only: the doc says that every read the test makes of the share, until it reads a handshake as ended by the deadline, must read the share as held, and what the test-only counters show; the list's exception becomes a release after the last of those reads. The comment above the test's loop says it samples once per pass, not every 25 ms. The 2 s assert, its message and the 3 s deadline are not changed.
+- **Why:** The doc no longer says when a read happens or how much time has passed, which is what each of the last rounds found a case in; the counters and the reads it names are what the test's assertions check.
+- **Supersedes:** rr-867-outside7-1 (in part: the stalled-handshake test's doc)
 
 ### rr-867-outside7-1 — the seventh outside round's cuts
 
