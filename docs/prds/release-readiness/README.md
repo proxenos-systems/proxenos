@@ -3237,7 +3237,7 @@ records what shipped and the evidence.)*
     07e22049 (#788's review round) makes both closes release the pending
     maps through `forfeit_pending_handshake` (one list) and rewords their
     unconfirmed WARN for the rollback caller.
-    *(2026-11-29: the AVF count is five since 8e9974c0; the per-tier copies of the list are tracked in owed t11/12.)*
+    *(2026-11-29: the AVF count is five since 8e9974c0, and the fifth map's forfeit is proved at T13m (splice S08, `f61e01b4004e75f6`, at be82d382); the per-tier copies of the list are tracked in owed t11/12.)*
   - **Rulings.** rr-audit-attribution-2 (2026-10-29, the operator's pick):
     both arms as proposed, #701's HCS arm kept. rr-audit-attribution-11
     (arbiter): the Resolved status waits for these proofs.

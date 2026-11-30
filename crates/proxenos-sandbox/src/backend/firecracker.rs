@@ -3379,7 +3379,8 @@ mod tests {
     ///
     /// Discrimination: with `create`'s arm restored to an inline rollback
     /// that does not forfeit, the nonce is still pending when `create`
-    /// returns.
+    /// returns. With `create`'s nonce insert removed, the audit log's
+    /// premise assert fails at the refused `sandbox.created` append.
     #[tokio::test]
     async fn an_unconfirmed_created_append_forfeits_the_handshake_through_create() {
         use super::super::NativeSandboxBackend as _;

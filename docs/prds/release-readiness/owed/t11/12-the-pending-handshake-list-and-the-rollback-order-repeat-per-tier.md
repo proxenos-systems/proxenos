@@ -17,7 +17,7 @@ all five, native_linux.rs:690-712 and native_windows_vm.rs:880-891 the first
 two. So the insert side repeats per tier too, and each remover lists the maps
 it drops on its own:
 
-- `FirecrackerBackend::forfeit_pending_handshake` (firecracker.rs:1541), five
+- `FirecrackerBackend::forfeit_pending_handshake` (firecracker.rs:1542), five
   maps;
 - `NativeMacOsVmBackend::forfeit_pending_handshake` (native_macos_vm.rs:1717),
   five maps;
@@ -40,7 +40,7 @@ it drops on its own:
 The two-map tiers are complete today: native Linux and HCS never fill the
 other three maps, and name them only in `teardown_snapshot`.
 
-The macOS helper's own doc (native_macos_vm.rs:1712-1716) still says four maps; it drops five.
+The macOS helper's own doc (native_macos_vm.rs:1712-1716) still says four maps; it drops five, and the live pin's assert message at native_macos_vm.rs:5434 names four maps while it asserts all five.
 
 The future/0155 rollback order (unregister egress, forfeit the handshake, then
 the tier's close, then the caller's suffix while the entry survives) is
