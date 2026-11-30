@@ -12492,7 +12492,7 @@ mod tests {
     /// A lapse is reported once per lapse, not once per epoch: a member back
     /// in window (a clock stepped backwards, which `contains_at` re-admits) is
     /// forgotten, so its second lapse in the same epoch reports again, and so
-    /// does the whole-fleet ERROR.
+    /// do the whole-fleet ERROR and this seat's own-lapse ERROR.
     #[tokio::test]
     async fn a_second_lapse_in_one_epoch_is_reported_again() {
         let sk = random_secret();
@@ -12549,6 +12549,20 @@ mod tests {
             reported(&core),
             (true, true),
             "the second lapse in the same epoch is reported again"
+        );
+
+        // This seat's own cert (it lapses at `now + 1000`), the same way.
+        core.report_lapsed_members(now + 1001);
+        assert!(core.lapse_reported.own, "the seat's own lapse is reported");
+        core.report_lapsed_members(now + 900);
+        assert!(
+            !core.lapse_reported.own,
+            "the seat's own cert back in window: forgotten"
+        );
+        core.report_lapsed_members(now + 1001);
+        assert!(
+            core.lapse_reported.own,
+            "the seat's own second lapse is reported again"
         );
     }
 
