@@ -20,15 +20,17 @@ use crate::{CLOSE_KEEPALIVE_TIMEOUT, CLOSE_RELAY_DEAUTHORIZED, CLOSE_REVOKED, CL
 /// connection, never by resurrecting this one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GoneReason {
-    /// The epoch sweep found the peer outside the `AuthorizedSet`.
+    /// A membership ended on this connection: the epoch sweep found the peer
+    /// outside the `AuthorizedSet`, or this seat is itself no longer a member
+    /// and closed what it could no longer cover (`future/0120`).
     Revoked,
     /// The ceiling sweep found the connection's selected path transiting a
     /// relay outside the effective relay set (byzantion/5.3).
     RelayDeauthorized,
     /// The grant sweep found an admitted ssh stream no longer covered by any
     /// installed grant (gortyn/1.1). Distinct from [`Self::Revoked`] because
-    /// the operator actions differ: "this peer left the fleet" and "this
-    /// peer's ssh grant went away" are answered on different screens.
+    /// the operator actions differ: "a membership ended" and "this peer's ssh
+    /// grant went away" are answered on different screens.
     GrantRevoked,
     /// The keepalive miss counter crossed the gone threshold.
     KeepaliveTimeout,
@@ -99,7 +101,9 @@ pub enum Input {
         /// The peer's close reason (lossily decoded).
         reason: String,
     },
-    /// The epoch sweep found the peer outside the `AuthorizedSet`.
+    /// A membership ended on this connection: the epoch sweep found the peer
+    /// outside the `AuthorizedSet`, or this seat is itself no longer a member
+    /// and closed what it could no longer cover (`future/0120`).
     Revoked,
     /// The ceiling sweep found the connection's selected path transiting a
     /// relay outside the effective relay set (byzantion/5.3).
@@ -196,10 +200,11 @@ impl ConnMachine {
                 self.health = ConnHealth::Gone(GoneReason::RelayDeauthorized);
                 close = Some((CLOSE_RELAY_DEAUTHORIZED, b"relay-deauthorized" as &[u8]));
             }
-            // Shares CLOSE_REVOKED with membership revocation — both ARE
-            // revocations — while the reason bytes stay distinguishable, so a
-            // peer reading its own close reason can tell "you left the fleet"
-            // from "your grant went away" without a second lookup.
+            // Shares CLOSE_REVOKED with membership revocation; the reason bytes
+            // stay distinguishable, so a peer reading its close reason can tell
+            // a membership loss (`revoked`: its own, or the closing seat's)
+            // from a grant omission (`grant-revoked`). Whose membership ended
+            // is in each side's lapse report, not in the reason.
             Input::GrantRevoked => {
                 self.health = ConnHealth::Gone(GoneReason::GrantRevoked);
                 close = Some((CLOSE_REVOKED, b"grant-revoked" as &[u8]));

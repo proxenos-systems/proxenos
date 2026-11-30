@@ -13066,6 +13066,11 @@ mod tests {
             (revoked.clone(), revoked.clone()),
             "row 3: at this seat's own lapse its covered ssh and agent connections close revoked"
         );
+        assert_eq!(
+            closes(&id_f),
+            (vec![], vec![]),
+            "row 3: F, which the handler still retains, does not close"
+        );
 
         // Row 4: the record-time re-check, at the same lapse. A fresh served
         // agent connection records a key the handler does not retain; the
@@ -13080,6 +13085,11 @@ mod tests {
             late.closes(),
             revoked,
             "row 4: the record-time re-check closes revoked at this seat's own lapse"
+        );
+        assert_eq!(
+            closes(&id_f),
+            (vec![], vec![]),
+            "row 4: F, which the handler still retains, does not close"
         );
 
         // Row 5: a newer set without this seat (every cert in window); F's
