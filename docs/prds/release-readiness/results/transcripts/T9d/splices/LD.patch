@@ -1,0 +1,12 @@
+--- a/crates/proxenos-agora/src/door.rs
++++ b/crates/proxenos-agora/src/door.rs
+@@ -494,8 +494,7 @@
+         let mut unclosed = unclosed;
+         // The time left, not `accepted + read_deadline`: that sum panics for
+         // a deadline near `Duration::MAX`, and `timeout` saturates its own.
+-        let left = self.bounds.read_deadline.saturating_sub(accepted.elapsed());
+-        let read = tokio::time::timeout(left, async {
++        let read = tokio::time::timeout_at(accepted.checked_add(self.bounds.read_deadline).expect("the read deadline overflows"), async {
+             let stream = held.insert(
+                 conn.accept_stream()
+                     .await

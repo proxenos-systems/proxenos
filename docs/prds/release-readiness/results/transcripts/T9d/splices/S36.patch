@@ -1,14 +1,12 @@
-diff --git a/crates/proxenos-agora/src/door.rs b/crates/proxenos-agora/src/door.rs
-index 5177bee..f3b98a8 100644
 --- a/crates/proxenos-agora/src/door.rs
 +++ b/crates/proxenos-agora/src/door.rs
-@@ -480,26 +480,35 @@ impl SnapshotDoor {
-         // Moved after `held`, so it drops first: an abort closes the
-         // connection before the stream drops, as a refusal does.
-         let mut unclosed = unclosed;
--        let read = tokio::time::timeout_at(accepted + self.bounds.read_deadline, async {
+@@ -495,26 +495,35 @@
+         // The time left, not `accepted + read_deadline`: that sum panics for
+         // a deadline near `Duration::MAX`, and `timeout` saturates its own.
+         let left = self.bounds.read_deadline.saturating_sub(accepted.elapsed());
+-        let read = tokio::time::timeout(left, async {
 -            let stream = held.insert(
-+        let arrived = tokio::time::timeout_at(accepted + self.bounds.read_deadline, async {
++        let arrived = tokio::time::timeout(left, async {
 +            held.insert(
                  conn.accept_stream()
                      .await

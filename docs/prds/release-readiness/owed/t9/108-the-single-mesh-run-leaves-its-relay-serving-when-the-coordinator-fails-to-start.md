@@ -1,10 +1,10 @@
-# owed/release-readiness/t9/108 — The single-mesh `run` leaves its relay serving when the coordinator fails to start
+# owed/release-readiness/t9/108 — A relay client can outlive agora's relay: `run`'s start-up error, and the relay library's spawn error and shutdown
 
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** later-phase
 > **Blocking:** After 1.0.
-> **Filed:** 2026-11-29 — join-r2b, from #867's second outside round (the hosted path's fix, 3ca9bcf6), on the operator's ruling rr-867-owed-106-108-1; number assigned by the orchestrator
+> **Filed:** 2026-11-29 — join-r2b, from #867's second outside round (the hosted path's fix, 3ca9bcf6), on the operator's ruling rr-867-owed-106-108-1; number assigned by the orchestrator; widened 2026-11-30 from #867's third outside round, on the operator's answer rr-867-outside3-1
 
 ## The gap
 
@@ -21,8 +21,46 @@ left as main has it: the round's finding named the hosted path only.
 
 This item is a reading of the code. Nothing in it was measured.
 
+## The relay library's shutdown and spawn error (added from #867's third outside round)
+
+#867's third outside round found two more ways a relay client can outlive the relay. Both are
+inside iroh-relay 1.5.0, and both reach `run_hosted` as well as `run`.
+
+1. **The shutdown is not a drain.** A client's HTTP upgrade runs in a detached task (iroh-relay
+   1.5.0 `server/http_server.rs:632`), and the task registers the client
+   (`server/http_server.rs:928`) when the upgrade completes. `Clients::shutdown`
+   (`server/clients.rs:62-66`) takes its list of keys once, so a client that registers after
+   that list is taken is not shut down. Every place agora awaits the relay's shutdown has this
+   window: `run`'s end (`lib.rs:316`), `run_hosted`'s coordinator-bind error arm (`lib.rs:562`)
+   and `run_hosted`'s end (`lib.rs:676`).
+2. **The spawn's error does not drain.** `Server::spawn` starts serving HTTPS
+   (`server.rs:831`) before it spawns the QUIC address-discovery server (`server.rs:843-852`).
+   If that spawn fails, its `?` returns the error and drops the HTTP server; the supervisor's
+   clean-up (`server.rs:1003-1005`) calls the HTTP server's shutdown without awaiting it. A
+   client admitted in that window is not drained. Agora's own `relay_service().expect` stays
+   sound: it runs only after a successful spawn.
+
+Reach: a relay operator's failure or an ordinary stop (a coordinator bind error; the
+address-discovery port in use with TLS on), plus a client's timing. Only a caller that keeps its
+runtime after `run` or `run_hosted` returns is exposed: agora's binary, the only caller in the
+repo (`crates/proxenos-agora/src/main.rs:27`), exits its process when `run` returns.
+
+The operator chose a stated limit, in `run_hosted`'s comment on the bind's error arm
+(`lib.rs`, at #867's comment-only commit), over binding the coordinator before the relay
+spawns. That reorder would have covered only the bind-error case, and its effect on the
+coordinator's first relay connection was read, not measured.
+
+This section is a reading of the code. Nothing in it was measured.
+
 ## What closing it takes
 
 1. `run` shuts its relay down before it returns any error after the relay has started, the key
    load's included.
 2. A pin that fails when the shutdown is removed, as `run_hosted`'s does.
+3. The relay's shutdown leaves no client registered, on every path that awaits it: iroh-relay
+   drains (a release that does, or an upstream change), or agora closes any client registered
+   after the shutdown began. A pin that fails without the fix: a client whose upgrade is held
+   until the shutdown has begun ends with the relay.
+4. A failed relay spawn leaves no client admitted: iroh-relay serves nothing until every
+   server in it has started, or awaits the HTTP server's shutdown on the error. A pin, if the
+   fix is agora's; otherwise the iroh-relay version that carries it is named here.

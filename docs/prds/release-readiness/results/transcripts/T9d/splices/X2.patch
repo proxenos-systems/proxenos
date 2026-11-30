@@ -1,10 +1,10 @@
---- a/crates/proxenos-ipc/src/transport.rs	2026-11-28 16:57:20
-+++ b/crates/proxenos-ipc/src/transport.rs	2026-11-28 16:57:20
-@@ -2705,7 +2705,7 @@
-         )
-         .await
+--- a/crates/proxenos-ipc/src/transport.rs
++++ b/crates/proxenos-ipc/src/transport.rs
+@@ -2712,7 +2712,7 @@
          .unwrap();
--        server.handshake_deadline = Duration::from_millis(500);
+         // 3 s: the room for both reads of the held share (#867's third
+         // outside review).
+-        server.handshake_deadline = Duration::from_secs(3);
 +        server.handshake_deadline = INBOUND_HANDSHAKE_DEADLINE;
          let server = Arc::new(server);
          let server_addr = server.bound_sockets()[0];

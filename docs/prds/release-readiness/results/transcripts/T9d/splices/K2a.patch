@@ -1,6 +1,6 @@
 --- a/crates/proxenos-agora/src/door.rs
 +++ b/crates/proxenos-agora/src/door.rs
-@@ -457,7 +457,7 @@
+@@ -469,7 +469,7 @@
          permit: OwnedSemaphorePermit,
          accepted: tokio::time::Instant,
      ) -> impl Future<Output = ()> + Send + 'static {
@@ -9,12 +9,12 @@
          self.handle_guarded(conn, unclosed, permit, accepted)
      }
  
-@@ -479,7 +479,7 @@
+@@ -491,7 +491,7 @@
          let mut held = None;
          // Moved after `held`, so it drops first: an abort closes the
          // connection before the stream drops, as a refusal does.
 -        let mut unclosed = unclosed;
 +        let mut unclosed = { drop(unclosed); RefuseOnDrop(Some(conn.clone())) };
-         let read = tokio::time::timeout_at(accepted + self.bounds.read_deadline, async {
-             let stream = held.insert(
-                 conn.accept_stream()
+         // The time left, not `accepted + read_deadline`: that sum panics for
+         // a deadline near `Duration::MAX`, and `timeout` saturates its own.
+         let left = self.bounds.read_deadline.saturating_sub(accepted.elapsed());

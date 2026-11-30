@@ -218,9 +218,9 @@
 
 <!-- owed/release-readiness/t9/107: unfiled -->
 
-**[108](./108-the-single-mesh-run-leaves-its-relay-serving-when-the-coordinator-fails-to-start.md)** The single-mesh `run` leaves its relay serving when the coordinator fails to start — Owed · hardening · later-phase.
+**[108](./108-the-single-mesh-run-leaves-its-relay-serving-when-the-coordinator-fails-to-start.md)** A relay client can outlive agora's relay: `run`'s start-up error, and the relay library's spawn error and shutdown — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t9/109: unfiled -->
+**[109](./109-agora-s-coordinator-drops-its-endpoint-at-shutdown-without-closing-it.md)** Agora's coordinator drops its endpoint at shutdown without closing it — Owed · hardening · later-phase.
 
 <!-- owed/release-readiness/t9/110: unfiled -->
 

@@ -1,6 +1,6 @@
 --- a/crates/proxenos-agora/src/door.rs
 +++ b/crates/proxenos-agora/src/door.rs
-@@ -476,10 +476,10 @@
+@@ -488,10 +488,10 @@
          accepted: tokio::time::Instant,
      ) {
          let submitter = conn.peer_id();
@@ -9,6 +9,6 @@
          // Moved after `held`, so it drops first: an abort closes the
          // connection before the stream drops, as a refusal does.
 -        let mut unclosed = unclosed;
-         let read = tokio::time::timeout_at(accepted + self.bounds.read_deadline, async {
-             let stream = held.insert(
-                 conn.accept_stream()
+         // The time left, not `accepted + read_deadline`: that sum panics for
+         // a deadline near `Duration::MAX`, and `timeout` saturates its own.
+         let left = self.bounds.read_deadline.saturating_sub(accepted.elapsed());

@@ -1,0 +1,10 @@
+--- a/crates/proxenos-agora/src/door.rs
++++ b/crates/proxenos-agora/src/door.rs
+@@ -456,7 +456,6 @@
+         // Closed, not left to drop: the last handle dropped aborts the
+         // endpoint's tasks, and the refusal close an aborted handler queued
+         // can be lost with them.
+-        transport.endpoint().close().await;
+     }
+ 
+     /// One connection's handler, accepted at `accepted`. Its guard is built

@@ -1,13 +1,11 @@
-diff --git a/crates/proxenos-agora/src/door.rs b/crates/proxenos-agora/src/door.rs
-index 5177bee..7d8a63b 100644
 --- a/crates/proxenos-agora/src/door.rs
 +++ b/crates/proxenos-agora/src/door.rs
-@@ -443,8 +443,6 @@ impl SnapshotDoor {
+@@ -451,8 +451,6 @@
                  },
              }
          }
 -        tasks.abort_all();
 -        while tasks.join_next().await.is_some() {}
-     }
- 
-     /// One connection's handler, accepted at `accepted`. Its guard is built
+         // Closed, not left to drop: the last handle dropped aborts the
+         // endpoint's tasks, and the refusal close an aborted handler queued
+         // can be lost with them.

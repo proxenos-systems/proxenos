@@ -6,12 +6,13 @@ review round. Every splice is a patch in `splices/` against the code head
 list only that file). Each was applied to a clean worktree at that head and run once with panoptest
 `discriminate-package` (cargo-nextest, profile `panoptest_isolated`, one test per splice row). It was then
 reverted, and the tree checked clean at the head again before the next row. Each row's `spliced_sha256` in
-the tables is the hash of its spliced file. Patch hashes: `splices/PATCH-SHA256SUMS` (86 patches,
-`171e4938…`). Fourteen of the patches the rows at a8efbe2e name were cut again at e33910e4 and replace their
-files (the last section); those rows' patch hashes are of the files as committed at d6dda27a.
+the tables is the hash of its spliced file. Patch hashes: `splices/PATCH-SHA256SUMS` (89 patches,
+`1fc79631…`). Fourteen of the patches the rows at a8efbe2e name were cut again at e33910e4 and replace their
+files (the section at e33910e4); those rows' patch hashes are of the files as committed at d6dda27a. Nine more were cut again at 0a7a09ce and replace their files, and four were re-lined there (the section after
+it); the rows at e33910e4 that name them cite the patches as committed at 8d41046a.
 
 **The head and CI.** Every run of this batch was made at `a8efbe2ed8d5434f228da1fe72092f0c3824a86f`, except
-the three re-run at 51fae5b4 and the forty run at e33910e4 (the last two sections); each run's `meta.json`
+the three re-run at 51fae5b4, the forty run at e33910e4 and the twenty-three run at 0a7a09ce (the last three sections); each run's `meta.json`
 names its head. The commits after
 a8efbe2e on this branch change these paths outside `docs/` and
 `changelog.d/`: `crates/proxenos-audit/src/lib.rs` (cb97b4cf), `tools/evidence/README.md` and
@@ -21,7 +22,9 @@ one doc line's wrap; X1 and X2 are re-run at it), and, after #867's second outsi
 `crates/proxenos-agora/src/door.rs`, `crates/proxenos-agora/src/lib.rs`, `crates/proxenos-agora/src/slots.rs`,
 `crates/proxenos-agora/src/store.rs`, `crates/proxenos-agora/tests/coord/door.rs` and
 `crates/proxenos-ipc/src/transport.rs` (3ca9bcf6, 7b761322, d7ca891b, 5709867d and e33910e4; the rows they
-touch are re-run at e33910e4, the last section). The CI run of the pushed head is named in the record, which is rebuilt after the
+touch are re-run at e33910e4, the section before the last). After #867's third outside round, `crates/proxenos-agora/src/door.rs`, `crates/proxenos-agora/src/lib.rs`,
+`crates/proxenos-agora/tests/coord/door.rs` and `crates/proxenos-ipc/src/transport.rs` change again (092a7c53,
+and 0a7a09ce in comments only); the rows they touch are re-run at 0a7a09ce (the last section). The CI run of the pushed head is named in the record, which is rebuilt after the
 push.
 
 **The splice set.** #867's merge of main at 8943b618 (#887) and its second review round moved the code under
@@ -319,3 +322,62 @@ The quiet class:
 | KT3b | the read loses its last byte | `28168625497135b0` | `20261130-000328Z-20800-000000` | MET | 1/0/1 | `crates/proxenos-agora/tests/coord/door.rs:1114` | matched |
 | K5-quiet | the reclaim mark is read in two holds of the slot, not one | `8c01b6e4ec265528` | `20261130-000337Z-21202-000000` | MET | 1/0/1 | `crates/proxenos-agora/src/slots.rs:3014` | matched |
 | KT1 | a taken source slot is dropped at once | `b1efca5fd01716a5` | `20261130-000344Z-21511-000000` | MET | 1/0/1 | `crates/proxenos-ipc/src/transport.rs:2755` | matched |
+
+## Re-run at 0a7a09ce (shared and quiet classes): `tables/table-shared-0a7a09ce.json`, `tables/table-quiet-0a7a09ce.json`
+
+0a7a09ce46ed623c3f41ad5c437e338d9e816d6b is #867's last code commit after its third outside round: 092a7c53
+closes the door's endpoint when `serve` returns, computes the read deadline as the time left since the accept,
+and tightens the shutdown, request-cap and handshake-deadline tests; 0a7a09ce changes comments only. Those
+commits move the code under 9 of the patches above, which `git apply --check` refused at 0a7a09ce: K2a, K3o,
+K8b, S15, S27, S36, S39, V10b and X2. Each was cut again at 0a7a09ce as the same mutation and replaces its file
+in `splices/`; K2a, K3o, K8b, S15 and S39 change byte-identical lines, and S27, S36, V10b and X2 change
+092a7c53's new lines the same way. K3, K11d, X1 and KT1, whose tests 092a7c53 changed, apply with a line offset
+only and are re-lined, their changed lines identical. The batch adds 3 patches for 092a7c53's pins: LC (the
+endpoint close removed), LD (the deadline summed again) and LW (the read's limit wrapping). LD's sum is a
+checked add: the plain `+` that 092a7c53 removed panics inside the timer library's own source, outside the
+repository, so the checked add overflows on the same sum and panics at the door's line. Every row whose patch
+changed was run again, with K3m (K3's patch) and every row whose test changed, by the same procedure, each
+splice restored from a backup checked against the head's blob. The other patches above apply at 0a7a09ce with
+a line offset only, and the tests they pin did not change; their rows stand. That 092a7c53's two code changes
+reach none of those rows is a reading, not a run: the only test that reads a client's close after `serve`
+returns is the shutdown test, which is re-run here, and the time-left deadline equals the accept-plus-deadline
+instant for every bound a recorded test sets, differing only where that sum overflows. Two rows fail by a
+changed mechanism: with the endpoint now closed by `serve`, the submitter of K3 (the drop guard closes nothing)
+and of S39 (the handlers are not aborted) sees the endpoint's close, code 0, and the test fails at its
+refusal-code compare, not, for S39, at the permit check. The predictions and index were frozen before the run
+(`predictions/predictions-shared-0a7a09ce.json`, `predictions/predictions-quiet-0a7a09ce.json`,
+`predictions/index-shared-0a7a09ce.json`, `predictions/index-quiet-0a7a09ce.json`). The checker
+(`proof_table_check.py` v6.3) prints `TOTAL rows=16 ok=16 DIFF=0 skipped-checks=3 splice-rows-caught=14 of 14`
+for the shared table and `TOTAL rows=7 ok=7 DIFF=0 skipped-checks=3 splice-rows-caught=5 of 5` for the quiet
+(`tables/check-shared-0a7a09ce.txt`, `tables/check-quiet-0a7a09ce.txt`). No run carries a leak mark.
+
+| row | what the splice breaks | patch sha256 (16) | run id | verdict | run/passed/failed | first issue | predicted |
+|---|---|---|---|---|---|---|---|
+| control-ipc | control: the unspliced head, a union of the package's pinned tests | — | `20261130-075513Z-13956-000000` | VIOLATED | 15/15/0 | — | matched |
+| control-agora | control: the unspliced head, a union of the package's pinned tests | — | `20261130-075540Z-14554-000000` | VIOLATED | 51/51/0 | — | matched |
+| K2a | the drop guard is built inside the handler, so an abort before its first poll closes with code 0 | `034c33f26441e569` | `20261130-075611Z-15195-000000` | MET | 1/0/1 | `crates/proxenos-agora/src/door.rs:1137` | matched |
+| K3o | the drop guard is declared before the held stream, so the stream drops first | `679779ad7ea41b52` | `20261130-075619Z-15551-000000` | MET | 1/0/1 | `crates/proxenos-agora/src/door.rs:1109` | matched |
+| K8b | a failed coordinator bind leaves the relay serving | `a45bbc7f60b3f47a` | `20261130-075627Z-15785-000000` | MET | 1/0/1 | `crates/proxenos-agora/src/lib.rs:948` | matched |
+| S15 | the answer's write and shutdown awaited with no deadline | `0a93513d5cce4a86` | `20261130-075635Z-16032-000000` | MET | 1/0/1 | `crates/proxenos-agora/tests/coord/door.rs:1402` | matched |
+| S27 | the read deadline runs from the handler's first poll, not from the accept | `2fc4f32d45df2c2b` | `20261130-075658Z-16676-000000` | MET | 1/0/1 | `crates/proxenos-agora/src/door.rs:740` | matched |
+| S36 | the read deadline covers only the stream's arrival | `591bf081c8a47d52` | `20261130-075705Z-16986-000000` | MET | 1/0/1 | `crates/proxenos-agora/src/door.rs:967` | matched |
+| V10b | the request read awaited with no deadline | `4336f0594dd8001d` | `20261130-075714Z-17587-000000` | MET | 1/0/1 | `crates/proxenos-agora/tests/coord/door.rs:811` | matched |
+| K11d | the door's read limit is the request cap plus one, unsaturated | `129e005f0d2c9ace` | `20261130-075737Z-24758-000000` | MET | 1/0/1 | `crates/proxenos-agora/src/door.rs:506` | matched |
+| K3 | the drop guard closes nothing | `c9a293b774b8a8aa` | `20261130-075744Z-25005-000000` | MET | 1/0/1 | `crates/proxenos-agora/tests/coord/door.rs:1512` | matched |
+| K3m | the drop guard closes nothing (K3's patch, against the mid-read unit test) | `c9a293b774b8a8aa` | `20261130-075752Z-25359-000000` | MET | 1/0/1 | `crates/proxenos-agora/src/door.rs:1106` | matched |
+| S39 | the shutdown returns without aborting and joining its handlers | `627f2afe2a323746` | `20261130-075759Z-25651-000000` | MET | 1/0/1 | `crates/proxenos-agora/tests/coord/door.rs:1512` | matched |
+| LC | `serve` returns without closing the door's endpoint | `5336265a418633d4` | `20261130-075807Z-27677-000000` | MET | 1/0/1 | `crates/proxenos-agora/tests/coord/door.rs:1503` | matched |
+| LD | the read deadline is the accept's instant plus the deadline again, which overflows at `Duration::MAX` | `523d0993c16bb14e` | `20261130-075816Z-31485-000000` | MET | 1/0/1 | `crates/proxenos-agora/src/door.rs:497` | matched |
+| LW | the read's limit, the request cap plus one, wraps to zero at `usize::MAX` | `c495a0f5aebfdec3` | `20261130-075825Z-33093-000000` | MET | 1/0/1 | `crates/proxenos-agora/src/door.rs:1162` | matched |
+
+The quiet class:
+
+| row | what the splice breaks | patch sha256 (16) | run id | verdict | run/passed/failed | first issue | predicted |
+|---|---|---|---|---|---|---|---|
+| control-ipc-quiet | control: the unspliced head, a union of the package's pinned tests | — | `20261130-075836Z-33455-000000` | VIOLATED | 3/3/0 | — | matched |
+| control-agora-quiet | control: the unspliced head, a union of the package's pinned tests | — | `20261130-075840Z-33703-000000` | VIOLATED | 6/6/0 | — | matched |
+| S15-quiet | the answer's write and shutdown awaited with no deadline | `0a93513d5cce4a86` | `20261130-075851Z-34065-000000` | MET | 1/0/1 | `crates/proxenos-agora/tests/coord/door.rs:1402` | matched |
+| V10b-quiet | the request read awaited with no deadline | `4336f0594dd8001d` | `20261130-075914Z-34924-000000` | MET | 1/0/1 | `crates/proxenos-agora/tests/coord/door.rs:811` | matched |
+| X1 | a handshake the deadline ends keeps its source's share | `db720dac53d53e40` | `20261130-075938Z-37330-000000` | MET | 1/0/1 | `crates/proxenos-ipc/src/transport.rs:2527` | matched |
+| X2 | the test's handshake deadline is the production 30 s | `82fdc16e48268246` | `20261130-075952Z-37824-000000` | MET | 1/0/1 | `crates/proxenos-ipc/src/transport.rs:2521` | matched |
+| KT1 | a taken source slot is dropped at once | `735486ff4423425f` | `20261130-080005Z-38282-000000` | MET | 1/0/1 | `crates/proxenos-ipc/src/transport.rs:2762` | matched |
