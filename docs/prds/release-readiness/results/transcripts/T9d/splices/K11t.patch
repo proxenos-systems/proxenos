@@ -1,6 +1,6 @@
 --- a/crates/proxenos-ipc/src/transport.rs
 +++ b/crates/proxenos-ipc/src/transport.rs
-@@ -700,7 +700,7 @@
+@@ -704,7 +704,7 @@
  /// `MAX_INFLIGHT_HANDSHAKES` (64) handshakes are in flight, as accept is then
  /// not polled. iroh 1.5.0 exposes no setting for it. Unmeasured.
  fn door_transport_config(request_cap: usize) -> iroh::endpoint::QuicTransportConfig {

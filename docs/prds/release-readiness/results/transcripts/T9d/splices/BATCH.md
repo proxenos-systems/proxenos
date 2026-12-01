@@ -7,16 +7,20 @@ list only that file). Each was applied to a clean worktree at that head and run 
 `discriminate-package` (cargo-nextest, profile `panoptest_isolated`, one test per splice row). It was then
 reverted, and the tree checked clean at the head again before the next row. Each row's `spliced_sha256` in
 the tables is the hash of its spliced file. Patch hashes: `splices/PATCH-SHA256SUMS` (119 patches,
-`293fbf3f…`). Fourteen of the patches the rows at a8efbe2e name were cut again at e33910e4 and replace their
+`7ea33f70…`). Fourteen of the patches the rows at a8efbe2e name were cut again at e33910e4 and replace their
 files (the section at e33910e4); those rows' patch hashes are of the files as committed at d6dda27a. Nine more were cut again at 0a7a09ce and replace their files, and four were re-lined there (the section after
 it); the rows at e33910e4 that name them cite the patches as committed at 8d41046a. Ten more were
-cut again at 65246aa3 and replace their files, and seven were re-lined there (the last section); the rows
-at 0a7a09ce that name them cite the patches as committed at 9fa7963e, KT3b's and S29's rows at e33910e4 as
-committed at 8d41046a, and S28's and S41's rows at a8efbe2e as committed at d6dda27a.
+cut again at 65246aa3 and replace their files, and seven were re-lined there (the first section at 65246aa3);
+the rows at 0a7a09ce that name them cite the patches as committed at 9fa7963e, KT3b's and S29's rows at
+e33910e4 as committed at 8d41046a, and S28's and S41's rows at a8efbe2e as committed at d6dda27a. Fifty-three
+more were re-lined at 65246aa3 for batch D and eight for batch E (the last two sections) and replace their
+files; the earlier sections' rows that name them cite the patches as committed at d6dda27a, 8d41046a or
+9fa7963e.
 
 **The head and CI.** Every run of this batch was made at `a8efbe2ed8d5434f228da1fe72092f0c3824a86f`, except
-the three re-run at 51fae5b4, the forty run at e33910e4, the twenty-three run at 0a7a09ce and the fifty-six
-run at 65246aa3 (the last four sections); each run's `meta.json`
+the three re-run at 51fae5b4, the forty run at e33910e4, the twenty-three run at 0a7a09ce, the fifty-six
+run at 65246aa3, and batch D's seventy-six and batch E's fifteen, also at 65246aa3 (the last six sections);
+each run's `meta.json`
 names its head. The commits after
 a8efbe2e on this branch change these paths outside `docs/` and
 `changelog.d/`: `crates/proxenos-audit/src/lib.rs` (cb97b4cf), `tools/evidence/README.md` and
@@ -36,7 +40,9 @@ rounds and its second security review change `crates/proxenos-agora/README.md`,
 `crates/proxenos-agora/src/slots.rs`, `crates/proxenos-agora/tests/coord/door.rs`,
 `crates/proxenos-ipc/src/transport.rs` and `crates/proxenos-mesh/src/keyfile.rs` (b6a0cd95, 9a792b32,
 e3d92617, 8432b5ac, 5a0f21f0, dfce96db, b2681639, a382d2cd, 0374fd2f and 65246aa3); the rows whose patch
-they move or whose test they change are re-run at 65246aa3 (the last section). The CI run of the pushed
+they move or whose test they change are re-run at 65246aa3 (the first section at 65246aa3), and batches D and
+E re-ran there the rows whose cited runs were pruned and the rows still cited at an older head (the last two
+sections). The CI run of the pushed
 head is named in the record, which is rebuilt after the push.
 
 **The splice set.** #867's merge of main at 8943b618 (#887) and its second review round moved the code under
@@ -496,3 +502,148 @@ The quiet class:
 | KT1 | a taken source slot is dropped at once | `079895969dcbb1e3` | `20261130-234241Z-3453-000000` | MET | 1/0/1 | `crates/proxenos-ipc/src/transport.rs:2816` | matched |
 | NR | a handshake still running after 2 s drops its source's share and finishes with none | `5c49660a2bb21da7` | `20261130-234247Z-3745-000000` | MET | 1/0/1 | `crates/proxenos-ipc/src/transport.rs:2841` | matched |
 | R12s | the answer linger is a fixed 100 ms | `cfe55fbe72c142ba` | `20261130-234256Z-4036-000000` | MET | 1/0/1 | `crates/proxenos-agora/tests/coord/door.rs:1676` | matched |
+
+## Batch D, re-run at 65246aa3 (shared and quiet classes): `tables/table-shared-D-65246aa3.json`, `tables/table-quiet-D-65246aa3.json`
+
+65246aa387f0ac2e1c90eeca1294f4cd3ae7be7c is the commit this batch ran at, as the section above did. The close texts cited 80
+runs that were since pruned from the local run store: 65 of the batch at a8efbe2e, 13 of the section at e33910e4
+(its two shared controls, S23, S26, S30, S30b, S35, S37, S38, S46, V9, V10a and K1) and T13z's P1 and its
+control, which ran at cb97b4cf. S15-quiet's and V10b-quiet's patches as cut at a8efbe2e no longer apply at
+65246aa3; the section above ran both, cut again, and the close text cites those runs. 53 of the patches the
+other rows name apply at 65246aa3 with a line offset only and are re-lined, their changed lines identical, and
+replace their files in `splices/`; N1, N3, P1, S1, S12, S22, S23, S26, S40, S45b and T1 apply cleanly and are
+unchanged. P1's patch is `T13z/pairing/P1-swap-retired-rows.patch`.
+
+Every other row was run again, with the controls, by the same procedure, each splice restored from a backup
+checked against the head's blob. The predictions and index were frozen before the run
+(`predictions/predictions-shared-D-65246aa3.json`, `predictions/predictions-quiet-D-65246aa3.json`,
+`predictions/index-shared-D-65246aa3.json`, `predictions/index-quiet-D-65246aa3.json`). The checker
+(`proof_table_check.py` v6.3) prints `TOTAL rows=70 ok=70 DIFF=3 skipped-checks=3 splice-rows-caught=65 of 65`
+for the shared table and `TOTAL rows=6 ok=6 DIFF=0 skipped-checks=3 splice-rows-caught=4 of 4` for the quiet
+(`tables/check-shared-D-65246aa3.txt`, `tables/check-quiet-D-65246aa3.txt`). Its three DIFF lines are a shape
+matter, not a mismatch: one patch serves two rows (S1's patch, S33's, and V10a's). No run carries a leak mark.
+
+| row | what the splice breaks | patch sha256 (16) | run id | verdict | run/passed/failed | first issue | predicted |
+|---|---|---|---|---|---|---|---|
+| control-cert | control: the unspliced head, a union of the package's pinned tests | — | `20261201-015423Z-55195-000000` | VIOLATED | 2/2/0 | — | matched |
+| control-ipc | control: the unspliced head, a union of the package's pinned tests | — | `20261201-015439Z-55504-000000` | VIOLATED | 14/14/0 | — | matched |
+| control-agora | control: the unspliced head, a union of the package's pinned tests | — | `20261201-015505Z-55858-000000` | VIOLATED | 39/39/0 | — | matched |
+| control-mesh | control: the unspliced head, a union of the package's pinned tests | — | `20261201-015551Z-56452-000000` | VIOLATED | 1/1/0 | — | matched |
+| control-audit | control: the unspliced head, the package's pinned test | — | `20261201-015607Z-56770-000000` | VIOLATED | 1/1/0 | — | matched |
+| S1 | `verify_snapshot_root_signature` returns the payload without the signature check | `21fee176d57cbfcd` | `20261201-015646Z-57442-000000` | MET | 1/0/1 | `crates/proxenos-mesh-cert/tests/format_freeze_table.rs:3454` | matched |
+| S1p | `verify_snapshot_root_signature` returns the payload without the signature check | `21fee176d57cbfcd` | `20261201-015654Z-57654-000000` | MET | 1/0/1 | `crates/proxenos-mesh-cert/tests/format_freeze_proptest.rs:1010` | matched |
+| S2 | `gate()` never refuses a source over its share | `12ce698dfa73a2df` | `20261201-015703Z-57865-000000` | MET | 1/0/1 | `crates/proxenos-ipc/src/transport.rs:2564` | matched |
+| S3 | an unvalidated source is taken as validated (no QUIC retry) | `adda569c4e89c75b` | `20261201-015709Z-58033-000000` | MET | 1/0/1 | `crates/proxenos-ipc/src/transport.rs:2587` | matched |
+| S4 | `SourceSlot::drop` does not decrement the source's count | `65bbab2836d8a88f` | `20261201-015715Z-58217-000000` | MET | 1/0/1 | `crates/proxenos-ipc/src/transport.rs:2550` | matched |
+| S4b | the share is released when the application's handle drops, not on the connection's close | `6b014a49e2487ceb` | `20261201-015727Z-58477-000000` | MET | 1/0/1 | `crates/proxenos-ipc/src/transport.rs:2550` | matched |
+| S5 | share 0 (off) is read as share 1 | `c6ce9a38d1c13772` | `20261201-015739Z-58706-000000` | MET | 1/0/1 | `crates/proxenos-ipc/src/transport.rs:2631` | matched |
+| S6 | `set_share` stores nothing | `f3aaabefe45d703f` | `20261201-015745Z-58888-000000` | MET | 1/0/1 | `crates/proxenos-ipc/src/transport.rs:2670` | matched |
+| S7 | `BindAddr::Exactly` keeps iroh's default sockets | `fbb302d251878be8` | `20261201-015751Z-59064-000000` | MET | 1/0/1 | `crates/proxenos-ipc/src/transport.rs:2960` | matched |
+| S8 | `source_of` keys an IPv6 source by its full address, not its /64 | `50bd06949841dde2` | `20261201-015757Z-59234-000000` | MET | 1/0/1 | `crates/proxenos-ipc/src/transport.rs:2981` | matched |
+| S9 | a relayed attempt is counted under a fixed address | `ab9b9fa0f261a7cb` | `20261201-015804Z-59411-000000` | MET | 1/0/1 | `crates/proxenos-agora/tests/coord/door.rs:871` | matched |
+| S10 | the SIGUSR1 arm also clears every epoch floor | `836c8743f0d0c712` | `20261201-015818Z-59691-000000` | MET | 1/0/1 | `crates/proxenos-agora/src/lib.rs:806` | matched |
+| S11 | a failed re-read sets both shares to 0 | `396b28f484bf5e22` | `20261201-015828Z-59919-000000` | MET | 1/0/1 | `crates/proxenos-agora/src/lib.rs:875` | matched |
+| S12 | `"OFF"` (any case) parses as off | `023b3ed39804e450` | `20261201-015837Z-60128-000000` | MET | 1/0/1 | `crates/proxenos-agora/src/config.rs:696` | matched |
+| S13 | two refusal steps' event names swapped | `d34ddc78a07e45fb` | `20261201-015846Z-60335-000000` | MET | 1/0/1 | `crates/proxenos-agora/src/door.rs:821` | matched |
+| S14 | the epoch check moved before the signature check | `eb7a7cfb963b8447` | `20261201-015855Z-60542-000000` | MET | 1/0/1 | `crates/proxenos-agora/src/slots.rs:2411` | matched |
+| S24 | a payload that does not decode is counted a signature refusal | `33ec03ac0898db2a` | `20261201-015903Z-60736-000000` | MET | 1/0/1 | `crates/proxenos-agora/src/slots.rs:2437` | matched |
+| S16 | `door_offer` ignores the reclaim mark | `ba55989f6f20ad2c` | `20261201-015913Z-60950-000000` | MET | 1/0/1 | `crates/proxenos-agora/src/slots.rs:2804` | matched |
+| S16p | the publish path's early check ignores the reclaim mark | `1e7e00efffc8857e` | `20261201-015921Z-61169-000000` | MET | 1/0/1 | `crates/proxenos-agora/src/slots.rs:2852` | matched |
+| S17 | the refusal's event detail is the step's `{:?}` | `63d3f01f04dadada` | `20261201-015930Z-61357-000000` | MET | 1/0/1 | `crates/proxenos-agora/tests/coord/door.rs:1215` | matched |
+| S17b | `door_already_current` not emitted | `12bf39ddf23870f3` | `20261201-015939Z-61586-000000` | MET | 1/0/1 | `crates/proxenos-agora/tests/coord/door.rs:1215` | matched |
+| S17c | the refusal's event names the source address | `015f447ceeedc964` | `20261201-015948Z-61805-000000` | MET | 1/0/1 | `crates/proxenos-agora/tests/coord/door.rs:1204` | matched |
+| S18 | `door::bind` binds with the cap off | `d008d2ffe8e94567` | `20261201-015957Z-62004-000000` | MET | 1/0/1 | `crates/proxenos-agora/tests/coord/door.rs:1258` | matched |
+| S19 | the door-key-equals-coordinator-key check removed | `be18053e61c2c5f5` | `20261201-020006Z-62232-000000` | MET | 1/0/1 | `crates/proxenos-agora/tests/coord/door.rs:997` | matched |
+| S20 | the sweep evicts every endpoint, member or not | `3c46472f53525466` | `20261201-020016Z-62433-000000` | MET | 1/0/1 | `crates/proxenos-agora/tests/coord/door.rs:1760` | matched |
+| S21 | the rollback line logged under another name | `72721f6cebe8b01d` | `20261201-020028Z-62687-000000` | MET | 1/0/1 | `crates/proxenos-agora/src/slots.rs:2555` | matched |
+| S21b | the rollback line logged without `source=door` | `218b69db13a197ef` | `20261201-020037Z-62895-000000` | MET | 1/0/1 | `crates/proxenos-agora/src/slots.rs:2556` | matched |
+| S22 | the door's table present by default | `a223e9e0f5ae4a65` | `20261201-020046Z-63099-000000` | MET | 1/0/1 | `crates/proxenos-agora/src/config.rs:664` | matched |
+| N1 | the door's absent default is off, not 4 | `c9320012b113e4cf` | `20261201-020055Z-63347-000000` | MET | 1/0/1 | `crates/proxenos-agora/src/config.rs:716` | matched |
+| N2 | `run_hosted` gives the door the coordinator's count | `0048ca313a7e3f65` | `20261201-020104Z-63549-000000` | MET | 1/0/1 | `crates/proxenos-agora/src/lib.rs:939` | matched |
+| N3 | `BoxCaps::from_config` reads the coordinator's key into the door's count | `43e7b5060fc42a18` | `20261201-020113Z-63766-000000` | MET | 1/0/1 | `crates/proxenos-agora/src/lib.rs:895` | matched |
+| N4 | the re-read sets the coordinator's share only | `268c0c95c9be7569` | `20261201-020122Z-64035-000000` | MET | 1/0/1 | `crates/proxenos-agora/src/lib.rs:860` | matched |
+| V1 | the door's candidate re-verified at a second clock | `a8047d8c71599df3` | `20261201-020131Z-64253-000000` | MET | 1/0/1 | `crates/proxenos-agora/src/slots.rs:2302` | matched |
+| V2 | the door skips the filled-slot check at the decision | `6c8503570c933942` | `20261201-020140Z-64489-000000` | MET | 1/0/1 | `crates/proxenos-agora/src/slots.rs:2471` | matched |
+| V3 | an equal epoch is not refused at the decision | `6130ec14f2ebcef0` | `20261201-020149Z-64693-000000` | MET | 1/0/1 | `crates/proxenos-agora/src/slots.rs:2602` | matched |
+| V3b | the decision's epoch check removed | `09cbcc62815c21d1` | `20261201-020158Z-64897-000000` | MET | 1/0/1 | `crates/proxenos-agora/src/slots.rs:2506` | matched |
+| V4 | an identical install is not answered already current | `ca933beccba0fd72` | `20261201-020207Z-65101-000000` | MET | 1/0/1 | `crates/proxenos-agora/src/slots.rs:2638` | matched |
+| V5 | already current answered to a submitter the set does not name | `1bdf3d3b8ee2402b` | `20261201-020216Z-65319-000000` | MET | 1/0/1 | `crates/proxenos-agora/src/slots.rs:2679` | matched |
+| V6 | a detached slot not refused before the decision | `e5bdb728d4eddd34` | `20261201-020225Z-65537-000000` | MET | 1/0/1 | `crates/proxenos-agora/src/slots.rs:2710` | matched |
+| V7 | a detached slot not refused at the decision | `4a403dc356ce3d6e` | `20261201-020234Z-65746-000000` | MET | 1/0/1 | `crates/proxenos-agora/src/slots.rs:2730` | matched |
+| V8 | an unnamed submitter not refused at the decision | `c3d38da2d5740890` | `20261201-020243Z-65947-000000` | MET | 1/0/1 | `crates/proxenos-agora/src/slots.rs:2350` | matched |
+| V11 | a connection that never opens a stream is counted Malformed, not Unread | `28f70545dff5da31` | `20261201-020252Z-66151-000000` | MET | 1/0/1 | `crates/proxenos-agora/tests/coord/door.rs:788` | matched |
+| V12 | the empty-slot check before the detached check | `3f582d3fdc62ffd9` | `20261201-020301Z-66358-000000` | MET | 1/0/1 | `crates/proxenos-agora/src/slots.rs:2750` | matched |
+| S25 | step 7 refuses an equal epoch again (`<=`), so a racing identical offer is refused as early | `ae2b20eaa7031908` | `20261201-020311Z-66578-000000` | MET | 1/0/1 | `crates/proxenos-agora/src/slots.rs:3048` | matched |
+| S31 | the door's endpoint keeps the library's default QUIC limits | `f42a93e4db06f2c1` | `20261201-020320Z-66771-000000` | MET | 1/0/1 | `crates/proxenos-ipc/src/transport.rs:2408` | matched |
+| S32 | the door's endpoint keeps the port mapper on | `52da1060209e6b3a` | `20261201-020327Z-66976-000000` | MET | 1/0/1 | `crates/proxenos-ipc/src/transport.rs:2425` | matched |
+| S33 | a failed handshake keeps its source charged | `1d290ab5d97827a7` | `20261201-020335Z-67161-000000` | MET | 1/0/1 | `crates/proxenos-ipc/src/transport.rs:2556` | matched |
+| S33h | a handshake the hook refuses keeps its source charged (S33's patch) | `1d290ab5d97827a7` | `20261201-020348Z-67420-000000` | MET | 1/0/1 | `crates/proxenos-ipc/src/transport.rs:2556` | matched |
+| S34 | a rebind drops its predecessor without closing it | `48bdb875a9ecc99c` | `20261201-020400Z-67649-000000` | MET | 1/0/1 | `crates/proxenos-ipc/src/transport.rs:2550` | matched |
+| S40 | the journal's allow-list drops `door_per_source_live_conns` | `a9d2f12c1c1f21bd` | `20261201-020413Z-67878-000000` | MET | 1/0/1 | `crates/proxenos-agora/src/logging.rs:377` | matched |
+| S45a | `Config::load` no longer refuses a door bind at port 0 | `1b4b5e57d512b2b1` | `20261201-020424Z-68102-000000` | MET | 1/0/1 | `crates/proxenos-agora/src/config.rs:645` | matched |
+| S45b | the hosted start no longer refuses a door bind at port 0 | `bb415cc4633a4372` | `20261201-020433Z-68322-000000` | MET | 1/0/1 | `crates/proxenos-agora/src/config.rs:654` | matched |
+| T1 | `check_unix` no longer refuses a key file owned by another user | `340e642e70de33f6` | `20261201-020443Z-68538-000000` | MET | 1/0/1 | `crates/proxenos-mesh/src/keyfile.rs:655` | matched |
+| S23 | the reclaim mark refuses while the slot has no live connection, whether or not it is still due | `53db34e1a2884be2` | `20261201-020456Z-68806-000000` | MET | 1/0/1 | `crates/proxenos-agora/src/slots.rs:3107` | matched |
+| S26 | the intake's still-due read ignores the slot's live connections | `c9ec80c526654ded` | `20261201-020507Z-69037-000000` | MET | 1/0/1 | `crates/proxenos-agora/src/slots.rs:3107` | matched |
+| S30 | an answer not delivered within its deadline falls into the linger | `54d6df77234c4cdd` | `20261201-020516Z-69259-000000` | MET | 1/0/1 | `crates/proxenos-agora/tests/coord/door.rs:1402` | matched |
+| S30b | an answer not delivered within its deadline closes with code 0 | `9391c94a0c837791` | `20261201-020541Z-69636-000000` | MET | 1/0/1 | `crates/proxenos-agora/tests/coord/door.rs:1413` | matched |
+| S35 | a closed connection removes its source's whole count | `c0aa6d4c08ad7451` | `20261201-020552Z-69867-000000` | MET | 1/0/1 | `crates/proxenos-ipc/src/transport.rs:2925` | matched |
+| S37 | the read is not stopped at the cap plus one byte | `cc812124f37935cb` | `20261201-020600Z-70074-000000` | MET | 1/0/1 | `crates/proxenos-agora/src/door.rs:1034` | matched |
+| S38 | a refused connection's permit is leaked (V10a's patch, against the door's unit test) | `f695e4e87561189c` | `20261201-020613Z-70313-000000` | MET | 1/0/1 | `crates/proxenos-agora/src/door.rs:1098` | matched |
+| S46 | the held stream drops before a refusal closes the connection | `e0589331f1018548` | `20261201-020624Z-70554-000000` | MET | 1/0/1 | `crates/proxenos-agora/src/door.rs:1079` | matched |
+| V9 | a refusal's close reason names its step | `545cf6fc33eb1954` | `20261201-020634Z-70785-000000` | MET | 1/0/1 | `crates/proxenos-agora/tests/coord/door.rs:627` | matched |
+| V10a | a refused connection's permit is leaked | `f695e4e87561189c` | `20261201-020645Z-71017-000000` | MET | 1/0/1 | `crates/proxenos-agora/tests/coord/door.rs:740` | matched |
+| K1 | after an answer's linger the door closes with code 0 | `d8e0fe8021c15961` | `20261201-020711Z-71389-000000` | MET | 1/0/1 | `crates/proxenos-agora/tests/coord/door.rs:1560` | matched |
+| P1 | the two `RETIRED_TYPES` rows swapped | `300e6c396d5103ca` | `20261201-020723Z-71642-000000` | MET | 1/0/1 | `crates/proxenos-audit/src/lib.rs:2333` | matched |
+
+The quiet class:
+
+| row | what the splice breaks | patch sha256 (16) | run id | verdict | run/passed/failed | first issue | predicted |
+|---|---|---|---|---|---|---|---|
+| control-ipc-quiet | control: the unspliced head, a union of the package's pinned tests | — | `20261201-020727Z-71874-000000` | VIOLATED | 2/2/0 | — | matched |
+| control-agora-quiet | control: the unspliced head, a union of the package's pinned tests | — | `20261201-020734Z-72175-000000` | VIOLATED | 2/2/0 | — | matched |
+| S4-quiet | `SourceSlot::drop` does not decrement the source's count | `65bbab2836d8a88f` | `20261201-020747Z-72502-000000` | MET | 1/0/1 | `crates/proxenos-ipc/src/transport.rs:2550` | matched |
+| S4b-quiet | the share is released when the application's handle drops, not on the connection's close | `6b014a49e2487ceb` | `20261201-020800Z-72833-000000` | MET | 1/0/1 | `crates/proxenos-ipc/src/transport.rs:2550` | matched |
+| S42 | `door::bind` starts serving at once | `9e85ab2298d3ffd5` | `20261201-020813Z-73184-000000` | MET | 1/0/1 | `crates/proxenos-agora/tests/coord/door.rs:1027` | matched |
+| S43 | `door::bind` keeps an extra handle on its endpoint, so a dropped unserved door keeps its address | `16c42df0251c8e51` | `20261201-020825Z-73536-000000` | MET | 1/0/1 | `crates/proxenos-agora/tests/coord/door.rs:1077` | matched |
+
+## Batch E, re-run at 65246aa3 (shared and quiet classes): `tables/table-shared-E-65246aa3.json`, `tables/table-quiet-E-65246aa3.json`
+
+65246aa387f0ac2e1c90eeca1294f4cd3ae7be7c is the commit this batch ran at, as the two sections above did. It runs again the rows
+the close text still cited at an older head: K8b, K3, K3m and S39 from the section at 0a7a09ce, and KT3a, L1,
+K11t, KT2, K5, KT3b, S44 and K5-quiet from the section at e33910e4. 8 of the patches they name (K3, K8b, K11t,
+KT2, KT3a, L1, S39 and S44) apply at 65246aa3 with a line offset only and are re-lined, their changed lines
+identical, and replace their files in `splices/`; KT3b's was re-lined in the first section at 65246aa3, and
+K5's applies cleanly; both are unchanged.
+
+Every row was run again, with the controls, by the same procedure, each splice restored from a backup checked
+against the head's blob. The predictions and index were frozen before the run
+(`predictions/predictions-shared-E-65246aa3.json`, `predictions/predictions-quiet-E-65246aa3.json`,
+`predictions/index-shared-E-65246aa3.json`, `predictions/index-quiet-E-65246aa3.json`). The checker
+(`proof_table_check.py` v6.3) prints `TOTAL rows=11 ok=11 DIFF=1 skipped-checks=3 splice-rows-caught=9 of 9`
+for the shared table and `TOTAL rows=4 ok=4 DIFF=0 skipped-checks=3 splice-rows-caught=3 of 3` for the quiet
+(`tables/check-shared-E-65246aa3.txt`, `tables/check-quiet-E-65246aa3.txt`). Its DIFF line is a shape matter,
+not a mismatch: one patch serves two rows (K3's patch, and K3m's). No run carries a leak mark.
+
+| row | what the splice breaks | patch sha256 (16) | run id | verdict | run/passed/failed | first issue | predicted |
+|---|---|---|---|---|---|---|---|
+| control-ipc | control: the unspliced head, a union of the package's pinned tests | — | `20261201-024009Z-99512-000000` | VIOLATED | 2/2/0 | — | matched |
+| control-agora | control: the unspliced head, a union of the package's pinned tests | — | `20261201-024022Z-99785-000000` | VIOLATED | 6/6/0 | — | matched |
+| K8b | a failed coordinator bind leaves the relay serving | `81bd56827a389fdb` | `20261201-024053Z-322-000000` | MET | 1/0/1 | `crates/proxenos-agora/src/lib.rs:1264` | matched |
+| K3 | the drop guard closes nothing | `e901423cc3dab094` | `20261201-024102Z-521-000000` | MET | 1/0/1 | `crates/proxenos-agora/tests/coord/door.rs:1513` | matched |
+| K3m | the drop guard closes nothing (K3's patch, against the mid-read unit test) | `e901423cc3dab094` | `20261201-024112Z-944-000000` | MET | 1/0/1 | `crates/proxenos-agora/src/door.rs:1153` | matched |
+| S39 | the shutdown returns without aborting and joining its handlers | `f2b7818d3551b126` | `20261201-024122Z-1488-000000` | MET | 1/0/1 | `crates/proxenos-agora/tests/coord/door.rs:1513` | matched |
+| KT3a | a refusal closes before it is counted | `183302383b13f1d2` | `20261201-024132Z-1743-000000` | MET | 1/0/1 | `crates/proxenos-agora/src/door.rs:1121` | matched |
+| L1 | the answer linger is a fixed 2 s, not the configured one | `8bcb9b3a40d15670` | `20261201-024143Z-1991-000000` | MET | 1/0/1 | `crates/proxenos-agora/tests/coord/door.rs:1614` | matched |
+| K11t | the door endpoint's stream window is the request cap plus one, unsaturated | `e06b399462176abf` | `20261201-024155Z-2262-000000` | MET | 1/0/1 | `crates/proxenos-ipc/src/transport.rs:707` | matched |
+| KT2 | a refused attempt is not counted | `2ae4d96f033852e5` | `20261201-024202Z-2466-000000` | MET | 1/0/1 | `crates/proxenos-ipc/src/transport.rs:2933` | matched |
+| K5 | the reclaim mark is read in two holds of the slot, not one | `8c01b6e4ec265528` | `20261201-024210Z-2692-000000` | MET | 1/0/1 | `crates/proxenos-agora/src/slots.rs:3014` | matched |
+
+The quiet class:
+
+| row | what the splice breaks | patch sha256 (16) | run id | verdict | run/passed/failed | first issue | predicted |
+|---|---|---|---|---|---|---|---|
+| control-agora-quiet | control: the unspliced head, a union of the package's pinned tests | — | `20261201-024223Z-3055-000000` | VIOLATED | 2/2/0 | — | matched |
+| KT3b | the read loses its last byte | `97931ffdb9eb7d96` | `20261201-024235Z-3370-000000` | MET | 1/0/1 | `crates/proxenos-agora/tests/coord/door.rs:1114` | matched |
+| S44 | the door's QUIC receive windows are 0 | `d07b291a385fbaae` | `20261201-024246Z-3686-000000` | MET | 1/0/1 | `crates/proxenos-agora/tests/coord/door.rs:1114` | matched |
+| K5-quiet | the reclaim mark is read in two holds of the slot, not one | `8c01b6e4ec265528` | `20261201-024309Z-4152-000000` | MET | 1/0/1 | `crates/proxenos-agora/src/slots.rs:3014` | matched |

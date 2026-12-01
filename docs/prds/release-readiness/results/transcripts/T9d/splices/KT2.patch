@@ -1,6 +1,6 @@
 --- a/crates/proxenos-ipc/src/transport.rs
 +++ b/crates/proxenos-ipc/src/transport.rs
-@@ -1297,7 +1297,6 @@
+@@ -1306,7 +1306,6 @@
                                          }
                                      }
                                      SourceGate::Refuse => {

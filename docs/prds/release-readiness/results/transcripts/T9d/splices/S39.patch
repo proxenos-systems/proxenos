@@ -1,6 +1,6 @@
 --- a/crates/proxenos-agora/src/door.rs
 +++ b/crates/proxenos-agora/src/door.rs
-@@ -451,8 +451,6 @@
+@@ -483,8 +483,6 @@
                  },
              }
          }

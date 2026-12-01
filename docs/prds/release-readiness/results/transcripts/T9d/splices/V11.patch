@@ -2,7 +2,7 @@ diff --git a/crates/proxenos-agora/src/door.rs b/crates/proxenos-agora/src/door.
 index ef87bdd78..5c622d4ef 100644
 --- a/crates/proxenos-agora/src/door.rs
 +++ b/crates/proxenos-agora/src/door.rs
-@@ -448,7 +448,7 @@ impl SnapshotDoor {
+@@ -528,7 +528,7 @@ impl SnapshotDoor {
              let stream = held.insert(
                  conn.accept_stream()
                      .await

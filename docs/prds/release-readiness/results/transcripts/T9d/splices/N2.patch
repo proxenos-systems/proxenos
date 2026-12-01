@@ -1,6 +1,6 @@
 --- a/crates/proxenos-agora/src/lib.rs
 +++ b/crates/proxenos-agora/src/lib.rs
-@@ -512,7 +512,7 @@
+@@ -563,7 +563,7 @@
              registry.clone(),
              issuers.clone(),
              events.clone(),

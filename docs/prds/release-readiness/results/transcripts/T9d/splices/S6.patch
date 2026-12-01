@@ -2,7 +2,7 @@ diff --git a/crates/proxenos-ipc/src/transport.rs b/crates/proxenos-ipc/src/tran
 index d978159bd..c22757e78 100644
 --- a/crates/proxenos-ipc/src/transport.rs
 +++ b/crates/proxenos-ipc/src/transport.rs
-@@ -548,7 +548,7 @@ impl SourceCap {
+@@ -549,7 +549,7 @@ impl SourceCap {
      /// Change the share for every endpoint bound with this cap; 0 turns it
      /// off. Connections already live are not closed.
      pub fn set_share(&self, share: usize) {

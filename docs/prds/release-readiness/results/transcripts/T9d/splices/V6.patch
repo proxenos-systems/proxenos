@@ -2,7 +2,7 @@ diff --git a/crates/proxenos-agora/src/store.rs b/crates/proxenos-agora/src/stor
 index d38db9cb6..152bb7e75 100644
 --- a/crates/proxenos-agora/src/store.rs
 +++ b/crates/proxenos-agora/src/store.rs
-@@ -585,7 +585,7 @@ impl AgoraState {
+@@ -588,7 +588,7 @@ impl AgoraState {
  
          // The slot may have been pruned since its early check; prune decides
          // under this same mutex, so this read is exact.

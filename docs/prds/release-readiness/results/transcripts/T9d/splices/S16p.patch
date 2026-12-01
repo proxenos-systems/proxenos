@@ -2,7 +2,7 @@ diff --git a/crates/proxenos-agora/src/slots.rs b/crates/proxenos-agora/src/slot
 index 945247cc9..640ad4305 100644
 --- a/crates/proxenos-agora/src/slots.rs
 +++ b/crates/proxenos-agora/src/slots.rs
-@@ -369,7 +369,7 @@ impl MeshSlot {
+@@ -376,7 +376,7 @@ impl MeshSlot {
          // This check is early and cheap; the exact one is the gate's, under
          // the decision lock prune also takes (the fence), which also reads
          // and advances the floor.

@@ -1,6 +1,6 @@
 --- a/crates/proxenos-agora/src/lib.rs
 +++ b/crates/proxenos-agora/src/lib.rs
-@@ -559,7 +559,6 @@
+@@ -609,7 +609,6 @@
              // as it runs can outlive it, in a caller that keeps its runtime
              // (owed t9/108).
              Err(e) => {

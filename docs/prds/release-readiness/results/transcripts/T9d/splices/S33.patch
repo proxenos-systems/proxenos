@@ -1,6 +1,6 @@
 --- a/crates/proxenos-ipc/src/transport.rs
 +++ b/crates/proxenos-ipc/src/transport.rs
-@@ -1287,7 +1287,13 @@
+@@ -1296,7 +1296,13 @@
                                          // dropped when the block ends: on the
                                          // deadline's expiry as on a failed handshake.
                                          inflight.push(Box::pin(async move {

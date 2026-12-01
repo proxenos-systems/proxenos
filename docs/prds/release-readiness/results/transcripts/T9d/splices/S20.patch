@@ -2,7 +2,7 @@ diff --git a/crates/proxenos-agora/src/slots.rs b/crates/proxenos-agora/src/slot
 index 945247cc9..11d943fb3 100644
 --- a/crates/proxenos-agora/src/slots.rs
 +++ b/crates/proxenos-agora/src/slots.rs
-@@ -822,7 +822,7 @@ impl SlotRegistry {
+@@ -829,7 +829,7 @@ impl SlotRegistry {
                      "entitlement_disconnect"
                  } else if empty {
                      "warming_expired"

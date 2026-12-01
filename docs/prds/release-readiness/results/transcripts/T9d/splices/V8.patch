@@ -2,7 +2,7 @@ diff --git a/crates/proxenos-agora/src/store.rs b/crates/proxenos-agora/src/stor
 index d38db9cb6..10cd5ddbb 100644
 --- a/crates/proxenos-agora/src/store.rs
 +++ b/crates/proxenos-agora/src/store.rs
-@@ -888,7 +888,7 @@ impl AgoraState {
+@@ -891,7 +891,7 @@ impl AgoraState {
          else {
              return DoorDecision::Refused(R::Verify);
          };

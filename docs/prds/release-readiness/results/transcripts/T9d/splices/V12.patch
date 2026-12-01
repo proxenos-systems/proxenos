@@ -2,7 +2,7 @@ diff --git a/crates/proxenos-agora/src/store.rs b/crates/proxenos-agora/src/stor
 index d38db9cb6..a5996be9a 100644
 --- a/crates/proxenos-agora/src/store.rs
 +++ b/crates/proxenos-agora/src/store.rs
-@@ -791,13 +791,13 @@ impl AgoraState {
+@@ -794,13 +794,13 @@ impl AgoraState {
      ) -> Option<DoorDecision> {
          use DoorRefusal as R;
          let _decision = self.install.lock().unwrap_or_else(PoisonError::into_inner);

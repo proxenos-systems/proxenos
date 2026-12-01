@@ -2,7 +2,7 @@ diff --git a/crates/proxenos-agora/src/door.rs b/crates/proxenos-agora/src/door.
 index 5177bee..d61ea38 100644
 --- a/crates/proxenos-agora/src/door.rs
 +++ b/crates/proxenos-agora/src/door.rs
-@@ -543,7 +543,7 @@ impl SnapshotDoor {
+@@ -599,7 +599,7 @@ impl SnapshotDoor {
      /// delays it.
      fn refuse(&self, conn: &dyn MeshConn, slot: Option<[u8; 32]>, step: DoorRefusal) {
          self.counters.refuse(step);

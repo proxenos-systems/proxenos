@@ -1,7 +1,7 @@
 diff --git a/crates/proxenos-agora/src/door.rs b/crates/proxenos-agora/src/door.rs
 --- a/crates/proxenos-agora/src/door.rs
 +++ b/crates/proxenos-agora/src/door.rs
-@@ -533,7 +533,7 @@ impl SnapshotDoor {
+@@ -589,7 +589,7 @@ impl SnapshotDoor {
              conn.close(REFUSAL_CODE, b"");
              return;
          }

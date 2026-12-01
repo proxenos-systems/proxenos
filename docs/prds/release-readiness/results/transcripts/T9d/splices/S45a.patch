@@ -1,6 +1,6 @@
 --- a/crates/proxenos-agora/src/config.rs
 +++ b/crates/proxenos-agora/src/config.rs
-@@ -311,7 +311,6 @@
+@@ -313,7 +313,6 @@
          let mut config: Self =
              toml::from_str(&text).map_err(|e| anyhow::anyhow!("parse {}: {e}", path.display()))?;
          config.path = Some(path.to_path_buf());

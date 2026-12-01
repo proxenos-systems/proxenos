@@ -2,7 +2,7 @@ diff --git a/crates/proxenos-agora/src/store.rs b/crates/proxenos-agora/src/stor
 index d38db9cb6..790036990 100644
 --- a/crates/proxenos-agora/src/store.rs
 +++ b/crates/proxenos-agora/src/store.rs
-@@ -858,16 +858,13 @@ impl AgoraState {
+@@ -861,16 +861,13 @@ impl AgoraState {
          // The payload is decoded before any signature is checked, so bytes
          // no key signed that do not decode are a decode refusal, not a
          // signature one.

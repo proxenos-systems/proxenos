@@ -2,7 +2,7 @@ diff --git a/crates/proxenos-agora/src/lib.rs b/crates/proxenos-agora/src/lib.rs
 index 94b8a52c9..5e61779c4 100644
 --- a/crates/proxenos-agora/src/lib.rs
 +++ b/crates/proxenos-agora/src/lib.rs
-@@ -382,7 +382,7 @@ mod run_loop {
+@@ -419,7 +419,7 @@ mod run_loop {
              );
              return;
          };

@@ -2,7 +2,7 @@ diff --git a/crates/proxenos-agora/src/door.rs b/crates/proxenos-agora/src/door.
 index 5177bee..65a7bac 100644
 --- a/crates/proxenos-agora/src/door.rs
 +++ b/crates/proxenos-agora/src/door.rs
-@@ -530,7 +530,7 @@ impl SnapshotDoor {
+@@ -586,7 +586,7 @@ impl SnapshotDoor {
          .await;
          if !matches!(delivered, Ok(Ok(()))) {
              unclosed.disarm();

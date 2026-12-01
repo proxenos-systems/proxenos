@@ -2,7 +2,7 @@ diff --git a/crates/proxenos-agora/src/store.rs b/crates/proxenos-agora/src/stor
 index d38db9cb6..bf17605ab 100644
 --- a/crates/proxenos-agora/src/store.rs
 +++ b/crates/proxenos-agora/src/store.rs
-@@ -697,7 +697,7 @@ impl AgoraState {
+@@ -700,7 +700,7 @@ impl AgoraState {
          // snapshot, necessarily at an epoch strictly below the one that
          // revoked them — `<` defeats it, and the `<=` bought only the
          // honest refill's permanent denial.
