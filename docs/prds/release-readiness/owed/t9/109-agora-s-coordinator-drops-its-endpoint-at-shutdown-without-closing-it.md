@@ -18,10 +18,10 @@ so the endpoint is dropped when the task ends. `IrohTransport` has no close of i
 
 iroh 1.5.0 handles a dropped endpoint that was never closed with `abort`
 (`socket.rs:1198-1212`), which "does not wait for any current connections or tasks to close
-gracefully". Its comment in `close`, below the `close(0)` call at `socket.rs:1145`, says that only `close` flushes queued
-close frames and waits for them to be acknowledged, up to the probe timeout of about 3 s. So a
-member connected when agora stops can miss the coordinator's shutdown close. Its client then
-times out instead of reading `CLOSE_SHUTDOWN`.
+gracefully". Its comment in `close`, below the `close(0)` call at `socket.rs:1145`, says that only
+`close` flushes queued close frames and waits for them to be acknowledged, for as long as the
+peers take: iroh sets no bound of its own. So a member connected when agora stops can miss the
+coordinator's shutdown close. Its client then times out instead of reading `CLOSE_SHUTDOWN`.
 
 #867's third outside round found this on the snapshot door's endpoint, and #867 fixed it there:
 the door's `serve` closes its endpoint before it returns
@@ -35,8 +35,8 @@ This item is a reading of the code. Nothing in it was measured.
 ## What closing it takes
 
 1. Agora closes the coordinator's endpoint after its serve task ends and before `run` or
-   `run_hosted` returns, awaiting the close, as the door's `serve` does. Shutdown can then take
-   up to iroh's probe timeout longer.
+   `run_hosted` returns, awaiting the close under a bound, as the door's `serve` does. Shutdown
+   can then take up to that bound longer.
 2. A pin that fails when the close is removed. The door's shutdown test is the model: it serves a
    transport it keeps and asserts the endpoint is closed when the serve returns.
 3. proxd's embedded coordinator is read for the same drop, and either fixed here or named.

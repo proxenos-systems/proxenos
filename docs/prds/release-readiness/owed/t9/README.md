@@ -194,7 +194,7 @@
 
 **[95](./95-a-hosted-slot-s-install-decisions-run-on-the-relay-s-runtime-workers.md)** A hosted slot's install decisions run on the relay's runtime workers — Owed · hardening · minor · cost.
 
-**[96](./96-the-relay-door-s-four-bounds-have-no-measured-basis.md)** The relay door's five bounds have no measured basis — Owed · hardening · later-phase.
+**[96](./96-the-relay-door-s-four-bounds-have-no-measured-basis.md)** The relay door's six bounds have no measured basis — Owed · hardening · later-phase.
 
 <!-- owed/release-readiness/t9/97: unfiled -->
 
@@ -222,11 +222,11 @@
 
 **[109](./109-agora-s-coordinator-drops-its-endpoint-at-shutdown-without-closing-it.md)** Agora's coordinator drops its endpoint at shutdown without closing it — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t9/110: unfiled -->
+**[110](./110-on-macos-the-key-file-check-does-not-judge-a-key-file-s-extended-access-entries.md)** On macOS, the key-file check does not judge a key file's extended access entries — Owed · defect · low · second-opinion.
 
-<!-- owed/release-readiness/t9/111: unfiled -->
+**[111](./111-the-windows-key-file-check-does-not-judge-the-key-file-s-owner.md)** The Windows key-file check does not judge the key file's owner — Owed · defect · low · second-opinion.
 
-<!-- owed/release-readiness/t9/112: unfiled -->
+**[112](./112-the-hosted-relay-s-coordinator-endpoint-keeps-the-quic-library-s-port-mapping-and-network-probes.md)** The hosted relay's coordinator endpoint keeps the QUIC library's port mapping and network probes — Owed · hardening · second-opinion.
 
 <!-- owed/release-readiness/t9/113: unfiled -->
 
@@ -243,5 +243,25 @@
 <!-- owed/release-readiness/t9/119: unfiled -->
 
 <!-- owed/release-readiness/t9/120: unfiled -->
+
+<!-- owed/release-readiness/t9/121: unfiled -->
+
+<!-- owed/release-readiness/t9/122: unfiled -->
+
+<!-- owed/release-readiness/t9/123: unfiled -->
+
+<!-- owed/release-readiness/t9/124: unfiled -->
+
+<!-- owed/release-readiness/t9/125: unfiled -->
+
+<!-- owed/release-readiness/t9/126: unfiled -->
+
+<!-- owed/release-readiness/t9/127: unfiled -->
+
+<!-- owed/release-readiness/t9/128: unfiled -->
+
+<!-- owed/release-readiness/t9/129: unfiled -->
+
+<!-- owed/release-readiness/t9/130: unfiled -->
 
 <!-- tracker:index:end -->

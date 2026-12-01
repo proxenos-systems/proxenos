@@ -18,7 +18,12 @@ system journal's rate limit for the service and drop agora's own lines with them
 
 This predates #867.
 
+#867's second security review found a second source: the QUIC library logs fixed-text ERROR lines for
+some datagrams a stranger can send without a handshake, on the coordinator's endpoint, and on the door's
+when it is bound to IPv6. Agora's journal layer admits every target's ERROR lines. No address is
+printed. Whether such datagrams reach a relay box is unmeasured. This also predates #867.
+
 ## Options
 
-Filter the library's target below ERROR in agora's subscriber, or rate-limit it there, or move the error
-upstream to a lower level.
+Filter the libraries' targets (the relay library's HTTP listener and the QUIC library's socket) below
+ERROR in agora's subscriber, or rate-limit them there, or move the errors upstream to a lower level.

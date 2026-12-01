@@ -1,6 +1,6 @@
 --- a/crates/proxenos-agora/src/lib.rs
 +++ b/crates/proxenos-agora/src/lib.rs
-@@ -516,6 +516,8 @@
+@@ -567,6 +567,8 @@
          )
          .await?;
          let mut door_counts = (0u64, 0u64, 0u64);
@@ -9,7 +9,7 @@
  
          // The relay half — the hosted entitlement gate (voucher + membership).
          let gate = Arc::new(MeshAccessControl::with_entitlement(
-@@ -562,8 +564,6 @@
+@@ -623,8 +625,6 @@
              transport,
              shutdown.child_token(),
          ));

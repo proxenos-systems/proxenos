@@ -1,0 +1,18 @@
+--- a/crates/proxenos-agora/src/lib.rs
++++ b/crates/proxenos-agora/src/lib.rs
+@@ -271,6 +271,7 @@
+             let term = std::future::pending::<Option<()>>();
+             tokio::select! {
+                 biased;
++                _ = term => break,
+                 res = async { server.as_mut().expect("guarded by is_some").join().await },
+                     if server.is_some() =>
+                 {
+@@ -285,7 +286,6 @@
+                     break;
+                 }
+                 _ = int => break,
+-                _ = term => break,
+                 _ = hup => {
+                     // The deploy channel: re-read the read-only boot file
+                     // through the ONE install gate. Byte-identical re-reads

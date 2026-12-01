@@ -1,9 +1,9 @@
 --- a/crates/proxenos-ipc/src/transport.rs
 +++ b/crates/proxenos-ipc/src/transport.rs
-@@ -2712,7 +2712,7 @@
+@@ -2765,7 +2765,7 @@
          .unwrap();
-         // 3 s: the room for both reads of the held share (#867's third
-         // outside review).
+         // 3 s: room to sample the held share through the stall (#867's third
+         // and fourth outside reviews).
 -        server.handshake_deadline = Duration::from_secs(3);
 +        server.handshake_deadline = INBOUND_HANDSHAKE_DEADLINE;
          let server = Arc::new(server);

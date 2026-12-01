@@ -1,4 +1,4 @@
-# owed/release-readiness/t9/96 — The relay door's five bounds have no measured basis
+# owed/release-readiness/t9/96 — The relay door's six bounds have no measured basis
 
 > **Status:** Owed
 > **Kind:** hardening
@@ -41,6 +41,18 @@ By reading the settings and the library's source, not measured: one connection c
 (`the_door_endpoint_bounds_a_strangers_buffering_near_its_request_cap`) shows only that a 1 KiB
 write stays blocked for a second against a 16-byte cap, and that a second stream cannot open.
 
+Since #867's second security review the door's `serve` also waits for its endpoint's close for at
+most `ENDPOINT_CLOSE_BOUND`, 3 s, a private constant in `crates/proxenos-agora/src/door.rs`. It is
+chosen from the QUIC library's own comment, which puts its probe timeout at "usually 3 seconds", and
+it is unmeasured. The library's own wait for its peers has no bound. The bound equals the library's
+usual probe timeout, so it has no headroom over a close that needs the whole of it.
+
+The answer linger holds the door's permit, so whether another submitter's attempt was answered or
+refused shows in the door's capacity while its linger runs. That is one bit about an attempt the
+observer must already be able to attribute; the refusing step, the epoch and the slot stay hidden.
+#867's second security review found it; the operator chose a stated limit here over freeing the
+permit before the linger, which the linger's ruling (rr-867-door-linger-1) and its pin keep.
+
 Those limits do not reach the endpoint's queue of waiting attempts (#867's second outside round,
 rr-867-outside2-1). At noq-proto 1.5.0's defaults (`config/mod.rs` 254-256) it holds 10 MiB per
 waiting attempt, and 100 MiB and 65,536 attempts per endpoint. Attempts wait there from the bind to
@@ -61,6 +73,8 @@ measured.
    - the answer deadline against a joining machine's read of the answer;
    - the answer linger against a joining machine's close after it reads
      the answer;
+   - the endpoint-close bound against how long real peers take to
+     acknowledge a close;
    - the box-wide bound against what concurrent joins need, and the door's
      memory per connection, its QUIC limits' per-connection figure included;
    - the waiting-attempt queue's memory per endpoint, before the first

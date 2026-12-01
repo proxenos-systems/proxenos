@@ -1,20 +1,18 @@
-diff --git a/crates/proxenos-agora/src/lib.rs b/crates/proxenos-agora/src/lib.rs
-index e2906a8..ed76a8b 100644
 --- a/crates/proxenos-agora/src/lib.rs
 +++ b/crates/proxenos-agora/src/lib.rs
-@@ -477,11 +477,6 @@ mod run_loop {
-         // The signals first, before anything binds: a SIGHUP or SIGUSR1 sent
-         // once the relay or the coordinator says it is up reaches its arm in
-         // the loop below, not the default disposition, which ends the process.
--        #[cfg(unix)]
+@@ -522,11 +522,6 @@
+         // returns. A non-Unix build registers nothing before the bind and
+         // makes tokio's ctrl_c() in the loop on each pass.
+         #[cfg(unix)]
 -        let mut hangup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
 -        #[cfg(unix)]
 -        let mut user1 =
 -            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::user_defined1())?;
- 
-         // One token for every task started below. A setup step that fails
-         // after one of them started returns early, and the guard cancels
-@@ -537,6 +532,11 @@ mod run_loop {
+-        #[cfg(unix)]
+         let mut interrupt =
+             tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
+         #[cfg(unix)]
+@@ -587,6 +582,11 @@
              .relay_service()
              .expect("relay service was configured")
              .clone();

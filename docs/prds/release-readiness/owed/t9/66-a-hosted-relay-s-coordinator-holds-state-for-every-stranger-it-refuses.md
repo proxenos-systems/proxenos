@@ -95,7 +95,10 @@ any box.
   refusal. The trigger and size are proposed with measurements in the relay door's build. At the
   door's exact address a rebuild must close the old endpoint first: `IrohTransport::rebind` binds
   the new endpoint before it closes the old one, so at a fixed port it fails while the old one
-  holds it (pinned by `a_fixed_address_binds_there_and_a_rebind_cannot_move_it`).
+  holds it (pinned by `a_fixed_address_binds_there_and_a_rebind_cannot_move_it`). The rebuild must
+  also keep the door's relay mode off: `rebind` takes its relay mode from its caller, and the door's
+  recipe does not carry one (#867's second security review). No production code rebinds the door
+  today.
 - Owed next steps, accepted by the operator with this item:
   - a long idle: whether the state is released after an idle longer than the 13-minute run;
   - the coordinator on Linux (H7's shape on odin x86_64);

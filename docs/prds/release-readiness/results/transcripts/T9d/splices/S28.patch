@@ -1,10 +1,9 @@
 --- a/crates/proxenos-agora/src/lib.rs
 +++ b/crates/proxenos-agora/src/lib.rs
-@@ -497,31 +497,12 @@
-             door_per_source_live_conns = caps.door.share(),
+@@ -549,30 +549,11 @@
              "per-source caps (0 = off)"
          );
--
+ 
 -        // The snapshot door (ADR 0028's door amendment): only when its table
 -        // is present. Its own key, its own fixed address, no relay and no
 -        // discovery; its own per-source count, apart from the coordinator's.
@@ -23,7 +22,7 @@
 -        )
 -        .await?;
 -        let mut door_counts = (0u64, 0u64, 0u64);
- 
+-
          // The relay half — the hosted entitlement gate (voucher + membership).
          let gate = Arc::new(MeshAccessControl::with_entitlement(
              events.clone(),
@@ -33,7 +32,7 @@
              ent.warming_secs,
              endpoint_id,
          ));
-@@ -562,6 +543,25 @@
+@@ -623,6 +604,25 @@
              transport,
              shutdown.child_token(),
          ));

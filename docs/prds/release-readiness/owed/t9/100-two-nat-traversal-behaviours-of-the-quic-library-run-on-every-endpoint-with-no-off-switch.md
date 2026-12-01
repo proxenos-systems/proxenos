@@ -30,5 +30,8 @@ hook refuses can use them on a seat or the coordinator was not traced.
 - A patched copy of the library.
 - Binding one specific address, which narrows what the second behaviour discloses but does not
   stop the first.
+- Narrowing the addresses a peer may name for NAT traversal to the library's floor, which
+  narrows the first behaviour without stopping it. Done on the door's endpoint since #867's
+  second security review (`door_transport_config`); not on the other endpoints.
 
 This item records the behaviours only, not how to drive them.

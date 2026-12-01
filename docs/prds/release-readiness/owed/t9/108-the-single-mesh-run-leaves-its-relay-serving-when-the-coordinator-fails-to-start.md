@@ -40,6 +40,19 @@ inside iroh-relay 1.5.0, and both reach `run_hosted` as well as `run`.
    client admitted in that window is not drained. Agora's own `relay_service().expect` stays
    sound: it runs only after a successful spawn.
 
+Once agora's stop has begun, a second terminate signal, like a second interrupt, does nothing: the
+async runtime's signal handlers stay installed for the life of the process (tokio 1.53.3,
+`src/signal/unix.rs` 383-384 and `src/signal/ctrl_c.rs` 21-31). So a stop the relay's shutdown
+holds ends only when the process is killed. The relay step of agora's stop has no bound of agora's
+own: it ends on the relay library's timers. On Unix, a stop signal (an interrupt or a terminate)
+sent while agora is still starting, once its listeners are registered (before anything binds, in
+both modes), is held until start-up ends and the loop takes it; so if start-up stalls, the signal
+appears to do nothing, and only a kill ends the process. The same holds once agora runs: a SIGHUP
+re-read (and, in the hosted mode, a SIGUSR1 re-read) reads its file inside the loop, so a stop
+signal sent while that read stalls is held until the read returns. Before #867's second security
+review a terminate signal ended such a process at once; since it, the signal waits for the read
+(#867's fifth outside review).
+
 Reach: a relay operator's failure or an ordinary stop (a coordinator bind error; the
 address-discovery port in use with TLS on), plus a client's timing. Only a caller that keeps its
 runtime after `run` or `run_hosted` returns is exposed: agora's binary, the only caller in the
