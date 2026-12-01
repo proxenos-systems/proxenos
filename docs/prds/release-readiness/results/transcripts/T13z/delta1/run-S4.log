@@ -1,0 +1,14 @@
+head b9712689005686f5e18ace8fa922bb472ed5c9b3
+unspliced crates/proxenos-audit/src/lib.rs sha256 1ee48c8422798315785acfc5c1ccfd643105c19682d684beeae67b055e3dd50d
+== S4-fold-refused-arm.patch spliced crates/proxenos-audit/src/lib.rs sha256 113008fa1fd31c23a8ce9a9b79ac5b34f1bc0d033791fafbb87ab3d765cd8d67
+suite discriminate: MET (strong evidence, 22.2s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261128-021836Z-81855-000000
+full output: .panoptest/runs/20261128-021836Z-81855-000000/
+rc=0
+== control at b9712689005686f5e18ace8fa922bb472ed5c9b3, crates/proxenos-audit/src/lib.rs sha256 1ee48c8422798315785acfc5c1ccfd643105c19682d684beeae67b055e3dd50d
+suite discriminate: VIOLATED (strong evidence, 22.5s, tool exit 0)
+tests: 1 run, 1 passed, 0 failed, 0 skipped
+run 20261128-021858Z-83158-000000
+full output: .panoptest/runs/20261128-021858Z-83158-000000/
+control rc=2

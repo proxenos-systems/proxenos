@@ -1,0 +1,38 @@
+diff --git a/crates/proxenos-agora/tests/coord/nonmember_candidates.rs b/crates/proxenos-agora/tests/coord/nonmember_candidates.rs
+index 3cc4c3630..f1edc8075 100644
+--- a/crates/proxenos-agora/tests/coord/nonmember_candidates.rs
++++ b/crates/proxenos-agora/tests/coord/nonmember_candidates.rs
+@@ -194,7 +194,7 @@ async fn rig() -> Rig {
+         vec![SEAT_ALPN.to_vec()],
+         &[url.to_string()],
+         authorized,
+-        true,  // loopback_only: IPv4 on loopback; IPv6 is not confined (module doc)
++        false, // THROWAWAY (hostif measurement): the seat on the host's interfaces
+         false, // lan_discovery: a broadcasting test is a polluting test
+         RelayAuth::NONE,
+     )
+@@ -206,7 +206,8 @@ async fn rig() -> Rig {
+         .bound_sockets()
+         .into_iter()
+         .find(SocketAddr::is_ipv4)
+-        .expect("the seat binds a loopback IPv4 socket");
++        .map(|a| SocketAddr::new(std::net::Ipv4Addr::LOCALHOST.into(), a.port()))
++        .expect("the seat binds an IPv4 socket");
+     // Admitted connections are held so a member's stays open.
+     tokio::spawn(async move {
+         let mut held = Vec::new();
+diff --git a/crates/proxenos-ipc/src/transport.rs b/crates/proxenos-ipc/src/transport.rs
+index 3fc70ad04..0c3004eaa 100644
+--- a/crates/proxenos-ipc/src/transport.rs
++++ b/crates/proxenos-ipc/src/transport.rs
+@@ -649,7 +649,9 @@ impl IrohTransport {
+                     .disable_fallback()
+                     .build(),
+             )
+-            .hooks(admission);
++            .hooks(admission)
++            // THROWAWAY (hostif measurement): no UPnP, PCP or NAT-PMP to the router.
++            .portmapper_config(iroh::endpoint::PortmapperConfig::Disabled);
+         if let Some(service_name) = lan_discovery {
+             builder = builder.address_lookup(
+                 iroh_mdns_address_lookup::MdnsAddressLookup::builder()

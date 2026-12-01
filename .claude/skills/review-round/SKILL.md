@@ -101,8 +101,8 @@ own rules.
 
 ## After the push: the PR's review and its threads
 
-- At PR open, the default is `/review medium` — `high` only for a risky PR
-  (security, CI secrets, normative specs): it pads, so it runs only where a
+- At PR open, the default is `/review medium` — `high` by default for a T1 PR
+  (`docs/build/review-process.md`, "Risk tiers"): it pads, so it runs only where a
   person triages its findings and nothing applies them. **Ask the operator before posting
   any `/review`.**
 - Before fixing a `/review` finding, classify it. A **patch** (a wrong cite,
@@ -137,13 +137,16 @@ own rules.
     `report.py`'s markers needs `--legacy`, which checks nothing — say so.
 - Replies post under the operator's account: only on the PR this session was
   asked to work on, never as a backfill (#565, #566).
-- Cap: the first pass + ONE `delta` (`/review delta medium`; TWO on a close,
-  record or version-bump PR: operator, 2026-10-23). Soft for a MAJOR only: a
-  further `delta` needs a MAJOR from the last review, or one a fix introduced,
-  written as the reason in the `/review` request comment.
-  Past the cap this round's pre-check replaces review. An "incomplete" run
-  writes no marker: the next `delta` re-reviews from the last certified one,
-  or the whole PR when there is none (the status comment says it fell back).
+- Deltas follow the PR's risk tier (`docs/build/review-process.md`, "On the
+  PR, the tier decides"): on T1 and T2 a `delta` (`/review delta medium`)
+  follows a fix push while the last review found a code defect or a test gap,
+  named as the reason in the `/review` request comment; on T3 at most one,
+  earned only by a factual defect; a third or later `delta` on one PR needs the
+  operator's go-ahead.
+  Once no `delta` is earned, this round's pre-check replaces review. An
+  "incomplete" run writes no marker: the next `delta` re-reviews from the last
+  certified one, or the whole PR when there is none (the status comment says it
+  fell back).
   First check the incomplete run's commands (a compound
   `git show … && git diff …` or a path-limited diff is a false incomplete).
 - `tools/review/yield.sh <pr>` prints the PR's rounds for its body or a yield

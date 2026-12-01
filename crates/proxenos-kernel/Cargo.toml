@@ -38,7 +38,7 @@ sqlx.workspace = true
 # proxenos-grants, so making it direct compiles no new code and adds no iroh
 # edge — mesh-cert is the pure, offline trust crate, not the transport one.
 proxenos-mesh-cert.workspace = true
-# byzantion/3.2: the PeerAuditDialer trait (the outbound a2a seam the daemon
+# byzantion/3.2: the PeerAuditDialer trait (the outbound stoa seam the daemon
 # implements over its mesh supervisor) is async — promoted from dev-deps.
 async-trait.workspace = true
 prost.workspace = true

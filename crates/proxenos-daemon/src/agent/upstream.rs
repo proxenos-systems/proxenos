@@ -4,7 +4,7 @@
 //! The upstream agent client's ONE dial (gortyn/8.1, P8-7, P8-7a, P8-8).
 //!
 //! Both upstream `round_trip`s — the local door's (`AgentBroker`) and the
-//! key-holding seat's (`mesh_agent`) — and the startup probe reach the
+//! key-holding seat's (`mesh_ssh_agent`) — and the startup probe reach the
 //! operator's agent through [`dial`], from the same `ssh_agent_socket` value:
 //! a Unix socket on Unix, a named pipe (`\\.\pipe\…`) on Windows, where
 //! startup refuses any other shape (`config::refuse_agent_socket_if_unusable`).

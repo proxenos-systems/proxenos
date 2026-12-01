@@ -95,7 +95,7 @@ fn secret(seed: u8) -> iroh::SecretKey {
 }
 
 /// The seat's transport identity, created (0600) before the snapshot is
-/// minted so its id can be a member (the a2a-test idiom).
+/// minted so its id can be a member (the stoa-test idiom).
 fn seat_id(dir: &Path) -> [u8; 32] {
     load_or_create_transport_key(&dir.join("mesh/transport.key"))
         .unwrap()
@@ -163,12 +163,12 @@ async fn seat(dir: &Path, root: &MeshRoot, boot: &[u8], spec: SeatSpec) -> Seat 
         lan_discovery: false,
         loopback_only: true,
         events: Some(ev_tx),
-        a2a_handler: None,
+        stoa_handler: None,
         inference_handler: None,
         ssh_handler: None,
         // gortyn/4.1: `None` IS the inertness claim — no daemon
         // handler exists, so no configuration here can serve.
-        agent_handler: None,
+        ssh_agent_handler: None,
         advertise_inference: false,
         serve_coordinator: spec.serve_coordinator,
         authorized: None,

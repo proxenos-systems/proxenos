@@ -287,7 +287,7 @@ fn seat_id(dir: &Path, name: &str) -> [u8; 32] {
 }
 
 /// Poll until the seat reports a live relay connection.
-async fn await_relay_connected(transport: &IrohTransport) {
+pub(crate) async fn await_relay_connected(transport: &IrohTransport) {
     tokio::time::timeout(PATIENCE, async {
         loop {
             if transport
@@ -665,12 +665,12 @@ async fn no_voucher_deny_reaches_the_seat_classifier() {
         lan_discovery: false,
         loopback_only: true,
         events: None,
-        a2a_handler: None,
+        stoa_handler: None,
         inference_handler: None,
         ssh_handler: None,
         // gortyn/4.1: `None` IS the inertness claim — no daemon
         // handler exists, so no configuration here can serve.
-        agent_handler: None,
+        ssh_agent_handler: None,
         advertise_inference: false,
         serve_coordinator: false,
         authorized: None,
@@ -919,12 +919,12 @@ async fn voucher_refresh_rebinds_and_admits_live() {
         lan_discovery: false,
         loopback_only: true,
         events: None,
-        a2a_handler: None,
+        stoa_handler: None,
         inference_handler: None,
         ssh_handler: None,
         // gortyn/4.1: `None` IS the inertness claim — no daemon
         // handler exists, so no configuration here can serve.
-        agent_handler: None,
+        ssh_agent_handler: None,
         advertise_inference: false,
         serve_coordinator: false,
         authorized: None,
@@ -1021,12 +1021,12 @@ async fn bootstrap_gate_reaches_the_wire_live() {
         lan_discovery: false,
         loopback_only: true,
         events: None,
-        a2a_handler: None,
+        stoa_handler: None,
         inference_handler: None,
         ssh_handler: None,
         // gortyn/4.1: `None` IS the inertness claim — no daemon
         // handler exists, so no configuration here can serve.
-        agent_handler: None,
+        ssh_agent_handler: None,
         advertise_inference: false,
         serve_coordinator: false,
         authorized: None,
@@ -1226,12 +1226,12 @@ fn switch_seat_config(
         lan_discovery: false,
         loopback_only: true,
         events: None,
-        a2a_handler: None,
+        stoa_handler: None,
         inference_handler: None,
         ssh_handler: None,
         // gortyn/4.1: `None` IS the inertness claim — no daemon
         // handler exists, so no configuration here can serve.
-        agent_handler: None,
+        ssh_agent_handler: None,
         advertise_inference: false,
         serve_coordinator: false,
         authorized: None,

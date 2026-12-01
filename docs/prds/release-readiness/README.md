@@ -249,6 +249,9 @@ outside user reaches runs a build that holds it.
   tester gets a build: the root app's keychain service string is renamed.
   The method is the operator's, posed in the item (rr-root-keychain-name-1;
   listed by rr-owed-dist-lines-1117-1).
+- **DIST-17** `owed/release-readiness/t13/109` is Fixed, before the first
+  distribution outside the PBC: a peer that keeps opening handshakes cannot
+  keep an endpoint's handshake slots full. It does not gate internal testing.
 
 Not on this list: `owed/release-readiness/t13/69` (Gate RELEASE; external
 TestFlight proceeds on the premise that TestFlight is outside Texas SB
@@ -3234,6 +3237,7 @@ records what shipped and the evidence.)*
     07e22049 (#788's review round) makes both closes release the pending
     maps through `forfeit_pending_handshake` (one list) and rewords their
     unconfirmed WARN for the rollback caller.
+    *(2026-11-29: the AVF count is five since 8e9974c0, and the fifth map's forfeit is proved at T13m (splice S08, `f61e01b4004e75f6`, at be82d382); the per-tier copies of the list are tracked in owed t11/12.)*
   - **Rulings.** rr-audit-attribution-2 (2026-10-29, the operator's pick):
     both arms as proposed, #701's HCS arm kept. rr-audit-attribution-11
     (arbiter): the Resolved status waits for these proofs.
@@ -5670,6 +5674,360 @@ doc-comment edits (1cef2015) only (rr-876-t13t-rev-2). future/0121 stays Open fo
     manifest bytes are the ones gated): `scripts/gate.sh fast` and `scripts/gate.sh win` PASSED;
     at f02dd928, this round's last code-side commit: `scripts/gate.sh` (full) and
     `scripts/gate.sh win` PASSED, with the app frontend SKIPPED (app/node_modules absent).
+
+*Close texts (2026-11-26, release-readiness/T13u — the referenced form, as T13t's block above:
+the item below is indexed by `results/T13u.jsonl`, registered in
+`results/evidence-registry.json`, and its cited runs' verdicts are
+`results/transcripts/T13u/evidence/verdicts.jsonl`. Branch `fix/seat-refusal` from main 0656bc33,
+PR #880. Every leg ran on mac-dev (macOS 27.2.1, arm64; panoptest 0.6.0-dev): the splices at
+daaca000, a measurement commit of e414e9e1's tree, and at 11f2ae35, one of
+0e1571d1's; the repeat runs at 5242e402; the first review round's runs at 5c6246df; the delta
+review's runs at 92d306ed; the second delta review's runs at 18401efd; and the runs never
+committed where
+`results/transcripts/T13u/README.txt` says, each one's saved output there. The commits after
+5242e402 up to this record's rev add this block, its transcripts, the fragment's rows, the
+corrections to owed t8/13 and t8/17 and the dated note on owed t8/11 that the sweep below names,
+the record's first build (00bb3ef1), the corrections from this record's pass, the first review
+round's commits, 1ede421a to b205380a, the delta review's, 92d306ed to 6cf911b8, and the second
+delta review's, 18401efd to 3f812dea, and this record's rev.
+Outside `docs/` and `changelog.d/` they change four files: `crates/proxenos-agora/README.md`
+(7255a5d0), `.claude/rules/mesh.md` (7d83d1a1),
+`crates/proxenos-agora/tests/coord/nonmember_candidates.rs`, whose tests 1ede421a, ebc238aa,
+1943abe7, 92d306ed and 18401efd change (the review rounds' proofs below) and whose module doc
+comment 5c6246df and 1a6ad66b change, and `crates/proxenos-mesh/src/supervisor.rs`, where
+5c6246df changes a doc comment.)*
+
+- **owed/release-readiness/t8/11 — A seat leaves a relay-carried dial from a non-member
+  unanswered, before the handshake**
+  - **What shipped** (PR #880): before the handshake, the mesh accept loop leaves unanswered,
+    with iroh's `Incoming::ignore()`, a dial that a relay attributes to an endpoint id the
+    admission hook refuses; every other dial goes to the handshake, and the hook stays the
+    authority (`crates/proxenos-ipc/src/transport.rs`: `early_admission` over the hook's one
+    membership decision, `refuses_non_member`; e414e9e1). So a non-member whose dial a relay
+    attributes to it completes no handshake and is sent no candidate; a dial that a relay
+    attributes to an id the hook admits, rightly or not, goes to the handshake and the hook, as a
+    direct dial does.
+    `ignore` rather than `refuse` is the
+    operator's pick (rr-seat-refusal-ignore-1). Normative text: `invariants.md`'s mesh bullet,
+    its two approved clauses (rr-seat-refusal-invariant-1, rr-arb90-arb91-answered-1; 5242e402).
+  - **Deviations:** a direct dial carries no endpoint id before the handshake and still reaches the
+    hook after iroh registers the connection: filed as owed t8/13. A prober on the seat's relay can
+    still tell the seat is online: owed t8/15. A seat removed from a mesh now sees its old peers
+    time out over a relay rather than refuse it: owed t8/14 (rr-seat-refusal-removed-seat-1; its
+    grade confirmed, rr-arb176-answered-1). A member's relay dial to a seat that has not yet
+    installed the membership that adds it is also left unanswered: within that dial a later
+    retransmit connects (the probe's C8 lines, measured with a raw iroh 1.5.0 seat, not proxd), and
+    past it the member waits out its redial backoff: owed t8/18. The early check's table has no
+    custom-transport row, since iroh 1.5.0 does not re-export `iroh_base::CustomAddr`. The fix and
+    its test are one commit, since the old relay arm cannot pass with the fix in place.
+  - **The pins, both ways** (panoptest `discriminate-package`, features `mesh`; splices
+    `transcripts/T13u/splice-*.patch`, their failing excerpts in
+    `transcripts/T13u/splice-failures.txt`), at daaca000:
+    - S-a, the early check removed: `a_relay_dialer_the_seat_does_not_admit_is_left_unanswered`
+      (P1) `20261126-175353Z-42199-000000` MET, 1 selected / 1 failed (a non-member completed a
+      handshake with the seat); `early_admission_leaves_only_a_relay_attributed_non_member_unanswered`
+      (P5) `20261126-175407Z-56757-000000` MET, 1 / 1;
+    - S-b, every direct dial ignored: the direct non-member and direct member arms
+      `20261126-175411Z-60822-000000` MET, 2 / 2 (each arm's dial got no answer in time); P5
+      `20261126-175437Z-88889-000000` MET, 1 / 1;
+    - S-c, a poisoned set admits: P5 `20261126-175440Z-92459-000000` MET, 1 / 1;
+    - S-e, `refuse` for `ignore`: P1 `20261126-175444Z-95965-000000` MET, 1 / 1 (the seat answered
+      a non-member: the server refused to accept a new connection);
+    - S-g (test-side), the probe's version set to 1:
+      `a_wrong_version_probe_through_the_relay_draws_a_version_negotiation` (P7)
+      `20261126-175454Z-7426-000000` MET, 1 / 1 (no answer);
+    - controls, unspliced: the four agora arms `20261126-175505Z-18377-000000` VIOLATED, 4
+      selected / 4 passed; P5 `20261126-175528Z-47800-000000` VIOLATED, 1 / 1 passed.
+  - **P1 and P3, 30 runs each** at 5242e402 on a clean tree, 12:35:24 to 12:47:57 CST, one
+    test thread (`transcripts/T13u/p1p3-30-runs.log`): both passed in all 30 runs. P1: all 300 relay
+    non-member dials were pending at the 15 s deadline. These runs were of P1's body at 5242e402;
+    the member dial that 1ede421a added to P1 was not in them, and no repeat run of P1's body with
+    it was made. P3: all 300 direct non-member dials were
+    refused with code 1 after the dialer's handshake and none during it; 260 counted 3 ADD_ADDRESS
+    frames, 10 (every dial of run 17) counted 4 and 30, in 13 runs, counted none, and every run had
+    a dial that counted frames. The cause of the dials that counted none was not measured.
+  - **The direct-dial remainder (owed t8/13), by class:** in those runs the rig's seat, bound
+    `loopback_only`, advertised one loopback and two public addresses at every dial of 29
+    runs, and one loopback and three public at every dial of run 17; the cause of the third was
+    not measured. These classes are by the test's classifier at 5242e402; under the corrected
+    classifiers, the single P3 print runs at 5c6246df, 92d306ed and 18401efd (below) read
+    loopback 1, public 2 and other non-global 0 at every dial. Run 17's third address was not
+    recorded, so it cannot be re-classed. The rig binds the seat's IPv4 socket to loopback;
+    its IPv6 socket is on
+    every interface (`loopback_only` restricts IPv4 only; owed t8/17, rr-seat-refusal-loopback-1;
+    `transcripts/T13u/diag-public-pm-off.log` and `diag-bound-sockets.log`: with iroh's
+    portmapper disabled two public IPv6 addresses remained, on a port the seat bound, and the
+    seat's IPv6 socket was on the unspecified address; both are single runs never committed, by
+    the lane's account in seat-refusal-m150 at HEAD 0656bc33 with this lane's change uncommitted
+    and throwaway prints added by a script; their instrument and command were not kept, each log
+    holds only the lines a grep selected, and the exact bytes of the tree they ran on were not
+    recorded). One run
+    never committed, with the seat bound to the host's interfaces and iroh's portmapper disabled
+    (`transcripts/T13u/hostif-run.log`, its patch `hostif-instrument.patch`, rr-seat-refusal-p3-classes-1):
+    ten refused direct dials, each refused with code 1 after the dialer's handshake, each counting
+    4 ADD_ADDRESS frames, the seat advertising one private-range, one shared-range and two public
+    addresses at every dial. The 30 repeat runs' seat ran with iroh's default, the portmapper on
+    (proxd's endpoint builder sets no portmapper config, `crates/proxenos-ipc/src/transport.rs`
+    627-671); a seat bound to the host's interfaces with the portmapper on was not measured.
+  - **The prober (owed t8/15):** P7 draws one Version Negotiation from a proxd seat through the
+    relay (it passes in the control run above), and its control, the committed test
+    `a_garbage_initial_through_the_relay_draws_no_answer`, asserts that a garbage Initial draws
+    none. One probe never committed,
+    against a raw iroh 1.5.0 seat that ignores every incoming dial
+    (`transcripts/T13u/probe-ignore-150.log`), three runs: an unsupported-version probe drew one
+    55-byte answer and a 4-byte-DCID Initial one 77-byte answer, with no `Incoming` at the seat, and
+    each time the relay later told the prober when the seat left; a short header to a random
+    connection id and a garbage Initial drew none, the garbage Initial reaching the seat as one
+    ignored `Incoming`. The same probe's C8 lines: a dialer added to the seat's set 5 s, 15 s or
+    25 s into its dial connected within that dial (five runs), after 5, 9 or 13 ignored `Incoming`s.
+  - **The dialer's wait (owed t8/14):** at 0656bc33 with a throwaway test
+    (`transcripts/T13u/measure-ignore-timeout-150.log`), proxd's relay dial to a seat that ignores
+    every dial timed out after 30 004, 30 002 and 30 002 ms with 15 `Incoming`s at the seat each
+    time, and a dial to an id not on the relay after 30 003, 30 002 and 30 002 ms with none.
+  - **The redial backoff, pinned** (`backoff_delay_doubles_from_one_second_to_a_jittered_sixty_second_cap`,
+    `crates/proxenos-mesh/src/supervisor.rs`, 0e1571d1): at 11f2ae35, S-f, `backoff_delay` zero
+    for every attempt, `20261126-180522Z-86176-000000` MET, 1 selected / 1 failed (attempt 1: 0ns
+    outside [1s, 1.25s]); control `20261126-180529Z-88245-000000` VIOLATED, 1 / 1 passed.
+  - **The prose sweep for the corrected count** (CLAUDE.md's measured-correction rule):
+    `scripts/prose-grep.sh` over 18 of the PR's text files at 5242e402 (the sweep's header gives
+    18 and does not list them; the PR changed 20 files there, `git diff --numstat`), its three
+    commit messages
+    and its draft description, for `two public`, `three public`, `one loopback`,
+    `three candidate frames`, `three frames`, `3 frames`, `3 ADD_ADDRESS`, `frames per dial`,
+    `per dial`, `four candidate frames`, `loopback 1` and `public 2`
+    (`transcripts/T13u/prose-sweep-hits.txt`). Classified:
+    - corrected in c1267a74: `owed/release-readiness/t8/13-…md:24-25` (the rig's
+      classes and frames, now the 30-run counts) and `t8/17-…md:17` (now split by run);
+    - noted, dated, in c1267a74: `t8/11-…md:34` (the 2026-11-21 seat's address set,
+      not measured then);
+    - a single run, true as worded, stays: `t8/13-…md:27-28` (the host-interface run, four frames
+      at every dial);
+    - naming the measurement with no count, stays: `nonmember_candidates.rs:23-24` and `:362`,
+      and the rr-seat-refusal-p3-classes-1 row and section (`fix-seat-refusal.md:10`, `:21`);
+    - another subject, stays: `transport.rs:843-844` (stack frames) and `invariants.md:593` (an
+      ssh dial).
+    No hit in the commit messages or the description.
+  - **CI at 5242e402** (runs 45880242091 and 45880242529, pull_request on PR #880,
+    `gh pr checks 880`): 19 pass, 7 skipping (bundle-sbom, guest-image-macos,
+    guest-image-windows, msrv, proxd-artifact-linux, proxd-artifact-macos and
+    proxd-artifact-windows), none failed.
+  - **What `evidence.mjs touched` reads here:** it takes as pins the test fns a registered record's
+    close texts name in backticks. T13t's block names the module `nonmember_candidates`, not its two
+    re-measured tests, so T13t pins nothing in that file, and touched prints nothing for it when the
+    file changes. Yet this PR replaced those two tests (the refused-dialer and admitted-dialer tests
+    of 0656bc33, at e414e9e1, by its four dial arms) and removed from the test's doc the 2026-11-21
+    rate that T13t classed as dated text that stays; that fact stays in owed t8/11's body, and
+    T13t's record stands as recorded. The names are written here without backticks so that touched
+    does not read them as this record's pins.
+  - **And for this PR's own pins:** `node tools/evidence/evidence.mjs touched origin/main HEAD` at
+    5c6246df prints "808 pin(s) named by 66 record(s); 0656bc33..5c6246df touches 0, 0 without a
+    Re-verified trailer". A pin added by this PR (e414e9e1) is not a test fn at the merge base
+    0656bc33, so touched counts none of this record's pins in nonmember_candidates.rs.
+  - **The first review round's proofs** (panoptest `discriminate-package`, features `mesh`), at
+    5c6246df, the round's last commit that changes a file under `crates/`, on a clean tree dirty
+    only by each splice; each splice landed with no offset and its spliced file's sha256 equal to
+    the one `strict_apply.py` computed first. Six splices are the frozen patch re-cut at an offset
+    (the frozen bytes with only their `@@` numbers shifted; the re-cut patches and the batch log in
+    `transcripts/T13u/review1/`):
+    - the T13u splices again: S-a on P1 `20261127-021032Z-85846-000000` MET, 1 / 1; S-b on the
+      direct non-member and direct member arms `20261127-021047Z-90971-000000` MET, 2 / 2; S-e on P1
+      `20261127-021112Z-95619-000000` MET, 1 / 1; S-g (re-cut) on P7 `20261127-021124Z-96202-000000`
+      MET, 1 / 1;
+    - S-j1 (re-cut), the dials sent to a relay the rig does not serve, on P1
+      `20261127-021136Z-97000-000000` MET, 1 / 1 (the member's dial through the rig's relay did not
+      connect);
+    - S-h1 and S-h2 (re-cut), the prober's relay stream ending or erring, on
+      `a_garbage_initial_through_the_relay_draws_no_answer` `20261127-021215Z-7993-000000` and
+      `20261127-021223Z-10537-000000` MET, 1 / 1 each;
+    - S-i1 and S-i2 (re-cut), the classifier's new IPv4 or IPv6 arm removed, on
+      `class_of_sorts_special_purpose_ranges_out_of_public` `20261127-021229Z-12529-000000` and
+      `20261127-021234Z-12907-000000` MET, 1 / 1 each (the frozen prediction for S-i1 named the
+      right case, 0.1.2.3, with its two sides swapped: the run shows left Public, right Other);
+    - the control, unspliced, the seven tests of nonmember_candidates.rs
+      `20261127-021238Z-13165-000000` VIOLATED, 7 selected / 7 passed;
+    - P3 once more with its prints shown (a nextest run, `--no-capture`, in
+      `review1/batch-5c6246df.log`): all ten dials refused with code 1 after the dialer's handshake,
+      3 ADD_ADDRESS frames each, the seat advertising loopback 1, public 2 and other non-global 0 at
+      every dial under the corrected classifier.
+  - **The delta review's proofs** (panoptest `discriminate-package`, features `mesh`), at
+    92d306ed, on a clean tree dirty only by each splice; each splice landed with no offset and its
+    spliced file's sha256 equal to the one `strict_apply.py` computed first (the splices and the
+    batch log in `transcripts/T13u/delta1/`):
+    - S-k1 to S-k7, each arm that 92d306ed added to `class_of` removed in turn (IPv4
+      192.88.99.2/32; IPv6 ::/96, 64:ff9b:1::/48, 100:0:0:1::/64, 2001::/23, 3fff::/20 and
+      5f00::/16), on `class_of_sorts_special_purpose_ranges_out_of_public`:
+      `20261127-055853Z-21781-000000`, `20261127-055855Z-21914-000000`,
+      `20261127-055858Z-22067-000000`, `20261127-055901Z-22232-000000`,
+      `20261127-055903Z-22383-000000`, `20261127-055906Z-22540-000000` and
+      `20261127-055908Z-22692-000000` MET, 1 selected / 1 failed each;
+    - the control, unspliced, `20261127-055848Z-21622-000000` VIOLATED, 1 selected / 1 passed;
+    - P3 once more with its prints shown (`delta1/batch-92d306ed.log`): all ten dials refused after
+      the dialer's handshake, the seat advertising loopback 1, public 2 and other non-global 0 at
+      every dial under that classifier.
+  - **The second delta review's proofs** (panoptest `discriminate-package`, features `mesh`), at
+    18401efd, on a clean tree dirty only by each splice; each splice landed with no offset and its
+    spliced file's sha256 equal to the one `strict_apply.py` computed first (the splices, the batch
+    log and each splice run's failing assertion in `transcripts/T13u/delta2/`):
+    - S-l1 to S-l13 on `class_of_sorts_special_purpose_ranges_out_of_public`: twelve each widen
+      one hand-written range of `class_of` to take the public address just outside it (0.0.0.0/8,
+      192.0.0.0/24, 192.88.99.0/24, 64:ff9b::/96, ::/96, 64:ff9b:1::/48, 100::/64,
+      100:0:0:1::/64, 2002::/16, 5f00::/16, the RFC 6598 shared address space and 2001:db8::/32),
+      and S-l4 narrows 192.88.99.0/24 back to 192.88.99.2/32: `20261127-164531Z-36191-000000`,
+      `20261127-164534Z-36293-000000`, `20261127-164536Z-36444-000000`,
+      `20261127-164538Z-36629-000000`, `20261127-164541Z-36748-000000`,
+      `20261127-164543Z-36853-000000`, `20261127-164546Z-36987-000000`,
+      `20261127-164548Z-37138-000000`, `20261127-164550Z-37344-000000`,
+      `20261127-164553Z-37513-000000`, `20261127-164555Z-37770-000000`,
+      `20261127-164558Z-37880-000000` and `20261127-164600Z-38086-000000` MET, 1 selected / 1
+      failed each, each failing at the row its frozen prediction named;
+    - the control, unspliced, `20261127-164529Z-36026-000000` VIOLATED, 1 selected / 1 passed;
+    - P3 once more with its prints shown (`delta2/batch-18401efd.log`): all ten dials refused after
+      the dialer's handshake, the seat advertising loopback 1, public 2 and other non-global 0 at
+      every dial under that classifier.
+  - **Gates:** `scripts/gate.sh fast` and `scripts/gate.sh win` PASSED on each commit's tree,
+    1aed0534 (e414e9e1), 2adc82a9 (0e1571d1) and 5b9a5fed (5242e402), each read from the index
+    of a clean worktree; and the pre-push hook's `scripts/gate.sh win` PASSED at the pushes of
+    e414e9e1, 0e1571d1 and 5242e402. For the first review round, `scripts/gate.sh fast` and
+    `scripts/gate.sh win` PASSED on trees 1db8a647 (1ede421a), 1428b992 (ebc238aa), f469acc0
+    (1943abe7) and cf42e0b1 (5c6246df), and `scripts/gate.sh fast` PASSED on trees 3c10ef74
+    (7d83d1a1) and 42ee704b (bfbbe035), each read with `git write-tree` from a worktree whose
+    unstaged bytes and untracked files read 0 before and after the run (the first two in
+    seat-refusal-m150, at its measurement commits 3ca86581 and a7de2e5f of those trees); and the
+    pre-push hook's `scripts/gate.sh win` PASSED at the push of bfbbe035. After it,
+    `scripts/gate.sh fast` PASSED on trees 084cdbb3 (6ec1d5dc), 11c65c97 (1a5bfb2e) and 30507f1d
+    (b205380a), and for the delta review `scripts/gate.sh fast` and `scripts/gate.sh win` PASSED
+    on tree 47e161bf (92d306ed), each read the same way; and the pre-push hook's evidence check
+    passed at the push of 1a5bfb2e. After 92d306ed, `scripts/gate.sh fast` PASSED on trees
+    22b8a9db (1a6ad66b, with `scripts/gate.sh win`), b7a5bdda (decae1a1) and 881a2aa6 (6cf911b8),
+    and for the second delta review `scripts/gate.sh fast` and `scripts/gate.sh win` PASSED on
+    tree 2b8da935 (18401efd), each read the same way.
+
+*Close texts (2026-11-27, release-readiness/T13z — the referenced form, as T13u's block above:
+the item below is indexed by `results/T13z.jsonl`, registered in
+`results/evidence-registry.json`, and its cited runs' verdicts are
+`results/transcripts/T13z/evidence/verdicts.jsonl`. Branch `feat/audit-retired-kind-refusal`
+from main b557b947. Every leg ran on mac-dev (macOS 27.2.1, arm64; panoptest 0.6.0-dev) under
+the mac-dev lock, on a clean tree dirty only by the splice: S1 and its control at a12f81f4, and
+the scan's re-verification (S2, S3 and their control) at 7c116dcf, and S4 and its control at
+b9712689; the predictions, the patches and the batch logs are in `results/transcripts/T13z/`
+(the second batch in `review1/`, the third in `delta1/`). The
+commits after a12f81f4 up to this record's rev change docs, except three: the local review round's
+commit, which rewords two comments in `proto/audit_events.proto` and the failure message of
+`retired_audit_kinds_are_never_constructed`, with no assertion change; and the review's fix
+commit, which adds a sentence to the `AuditLog::append` doc, gives `append_or_log` its own
+ERROR text for a refused retired kind, and adds one blank line; and the delta review's fix
+commit (b9712689), which adds the test that pins that text, rewords two comments and adds a
+dev-dependency on `tracing-subscriber` to `proxenos-audit`.)*
+
+- **owed/release-readiness/t13/105 — The audit log's write step refuses a retired kind**
+  - **What shipped** (a12f81f4): `SqliteAuditLog::append` refuses an event whose kind is in
+    `RETIRED_KINDS` with `AuditError::RetiredKind`, before the write lock and the transaction;
+    nothing is written and no sequence number is used. `query` and `verify_chain` are
+    unchanged. The source scan
+    `retired_audit_kinds_are_never_constructed` stays as the early warning; this PR changed it to
+    read its kinds from `RETIRED_KINDS` (a12f81f4) and reworded its failure message (630031a4).
+    The phase-1 `AuditError` listing,
+    the invariant and the agent guide's checklist line say so (rr-retired-kind-texts-1).
+  - **What shipped** (f258fd5f): `append_or_log` logs a refused retired kind at ERROR as "audit
+    append REFUSED: the kind is retired (a code bug); no row written", with the kind; every other
+    failed append keeps "audit append FAILED; record lost". The test
+    `append_or_log_logs_a_refused_retired_kind_with_its_own_text` (b9712689) captures the log
+    and asserts that line for each retired kind.
+  - **The pin, both ways** (panoptest `discriminate`, filter
+    `test(/(^|::)append_refuses_a_retired_kind_and_leaves_the_chain_unchanged$/)`, one
+    prediction frozen first): splice S1 (`9bac9a3a025d4ac9`, the refusal's `if` removed) at
+    a12f81f4: discriminate `20261127-231625Z-4604-000000` MET, 1 selected / 1 failed, the
+    failing test `sqlite::tests::append_refuses_a_retired_kind_and_leaves_the_chain_unchanged`;
+    control `20261127-231643Z-5427-000000` VIOLATED, 1 selected / 0 failed.
+  - **The log line's pin, both ways** (panoptest `discriminate`, filter
+    `test(/(^|::)append_or_log_logs_a_refused_retired_kind_with_its_own_text$/)`, one prediction
+    frozen first) at b9712689: splice S4 (`4a7a4ae8ac92aab1`, the `RetiredKind` arm folded into
+    the generic arm) `20261128-021836Z-81855-000000` MET, 1 selected / 1 failed, the failing test
+    `sqlite::tests::append_or_log_logs_a_refused_retired_kind_with_its_own_text`, which found only
+    the "record lost" line for each kind (`delta1/S4-failure-excerpt.txt`); control
+    `20261128-021858Z-83158-000000` VIOLATED, 1 selected / 0 failed.
+  - **The scan, re-verified after this PR's changes to it** (panoptest `discriminate`, filter
+    `test(/(^|::)retired_audit_kinds_are_never_constructed$/)`, the predictions frozen first) at
+    7c116dcf: splice S2 (a comment line naming a retired payload type in `sqlite.rs`)
+    `20261128-003712Z-85607-000000` MET, 1 selected / 1 failed; splice S3 (a comment line quoting
+    a retired kind there) `20261128-003730Z-86599-000000` MET, 1 selected / 1 failed; each failed
+    on its one predicted offender (`review1/S2-failure-excerpt.txt`, `S3-failure-excerpt.txt`);
+    control `20261128-003744Z-87288-000000` VIOLATED, 1 selected /
+    0 failed.
+  - **Not spliced:** `append_or_log_on_a_retired_kind_writes_nothing` and
+    `a_stored_retired_kind_row_still_reads_and_verifies` run in CI. The test fakes that
+    implement `AuditLog` do not refuse; they are not the log.
+  - **Deviations:** none.
+  - **Gates:** `scripts/gate.sh fast` and `scripts/gate.sh win` PASSED on a12f81f4's tree, on
+    the review round's commit's tree, on the review fix commit's tree and on b9712689's tree;
+    `cargo test --doc -p proxenos-audit` ran ok on a12f81f4's tree, on the review fix commit's
+    tree and on b9712689's tree (where it ran 0 doctests: the crate has none).
+
+*Close texts (2026-11-28, release-readiness/T13za — the referenced form, as T13z's block above:
+the item below is indexed by `results/T13za.jsonl`, registered in
+`results/evidence-registry.json`, and its cited runs' verdicts are
+`results/transcripts/T13za/evidence/verdicts.jsonl`. Branch `fix/ipc-handshake-deadline` from
+main b557b947, with main ea028ff8 merged at f5947105. Every leg ran on mac-dev (macOS 27.2.1,
+arm64), on a clean tree dirty only by the splice: S1 and its control at e79c4000, and S2, S1r
+and their control at 131a919f; the predictions, the patches and the batch logs are in
+`results/transcripts/T13za/` (the second cited batch in `review1/`).
+The commits after e79c4000 up to this record's rev change docs, except five: bf1a799c, which
+adds the compile-time check beside four more dial bounds in proxenos-mesh, a sentence to the
+pin's doc, and an end to its forwarder's read loop at the first receive error; 3d0b383f, which
+adds two test-only counts to the transport and the pin's asserts on them, and removes the rebind
+test's deadline assertion that could not fail; f5947105, the merge of main ea028ff8 (#885),
+which leaves `crates/proxenos-ipc/src/transport.rs` unchanged; 6a944601, which rewords one
+comment in the pin's test; and 131a919f, which rewords the pin's failure messages, its doc and
+the counts' comment. Neither of the last two changes what the test asserts.)*
+
+- **owed/release-readiness/t13/108 — An inbound mesh handshake has a deadline**
+  - **What shipped** (e79c4000): `IrohTransport::accept` wraps each inbound handshake it drives
+    in `INBOUND_HANDSHAKE_DEADLINE` (30 s); one not complete by it fails, is logged at debug, and
+    frees its slot, in the accept arm and in the endpoint-closed drain. The early admission, the
+    `MAX_INFLIGHT_HANDSHAKES` bound (64) and the rebind follow are unchanged. The 30 s is a
+    stated reason, not a measurement (rr-handshake-deadline-rule-1): it equals proxenos-mesh's
+    dial bounds, so an honest proxenos dial has given up by it.
+  - **What shipped** (bf1a799c): a compile-time check beside each of those dial bounds that it is
+    not above the deadline: `DIAL_BOUND` (in e79c4000), stoa's `CALL_TIMEOUT`, and
+    `FIRST_FRAME_TIMEOUT` in ssh, ssh-agent and inference.
+  - **The pin, both ways** (panoptest `discriminate-package`, package `proxenos-ipc`, features
+    `mesh`, filter
+    `test(=transport::tests::a_handshake_that_never_completes_frees_its_slot_by_the_deadline)`,
+    the predictions frozen first). The pin starts one stalled handshake per slot, each through a
+    forwarder that passes its first datagram and drops the rest, shortens the deadline for the
+    test, and asserts that an honest member's dial is accepted within a patience well under the
+    QUIC idle timeout; since 3d0b383f it also asserts, at the honest accept, that more than
+    `MAX_INFLIGHT_HANDSHAKES` handshakes were started and at least one ended by the deadline.
+    - At 131a919f: splice S1r (`cf3f982f73ab6e4c`, the deadline removed; S1's mutation written
+      again for the arm 3d0b383f restructured) `20261128-162531Z-53076-000000` MET, 1 selected
+      / 1 failed, the pin failing at `transport.rs:2081` of the spliced file (line 2082 at
+      131a919f, the patch removing one line above it), "an honest dial is accepted after a
+      stalled handshake started for each slot"; splice S2 (`a6960b6677cb5cd3`, the test's
+      forwarders pass nothing, so the stalled dialers take no slot)
+      `20261128-162525Z-52933-000000` MET, 1 selected / 1 failed, the pin failing at
+      `transport.rs:2093`, "more handshakes started than there are slots: 1 started"
+      (`review1/S1r-failure-excerpt.txt`, `S2-failure-excerpt.txt`); control
+      `20261128-162544Z-53274-000000` VIOLATED, 1 selected / 0 failed. A first batch at
+      f5947105 had the same verdicts and counts; it was made again after the pin's messages
+      were reworded.
+    - At e79c4000, before the review's changes to the pin: splice S1 (`80e95342bf5e9fff`, the
+      deadline removed) `20261128-050834Z-76552-000000` MET, 1 selected / 1 failed; control
+      `20261128-050847Z-76937-000000` VIOLATED, 1 selected / 0 failed.
+  - **Scope:** in the pin a forwarder passes each stalled dialer's first datagram and drops the
+    rest, so the server sees a peer that goes silent; the pin shows the deadline ending a stalled
+    handshake and freeing its slot before the idle timeout would, not a peer that keeps a
+    handshake alive. The deadline bounds the handshake by the clock alone.
+  - **Not pinned:** the abandoned connection's release on expiry. It was read from iroh 1.5.0's
+    and noq 1.5.0's source: dropping the last handle that is not the driver's closes a
+    connection not yet closed. No test pins it, so a library bump must re-read it.
+  - **Not here:** how many handshakes one peer opens; that limit is owed t13/109.
+  - **Deviations:** the constant is public, for proxenos-mesh's checks; an expired handshake logs
+    its own debug message, with the same single field; the pin asserts more than
+    `MAX_INFLIGHT_HANDSHAKES` handshakes started, not exactly one more.
+  - **Gates:** `scripts/gate.sh fast` and `scripts/gate.sh win` PASSED before each code commit,
+    e79c4000, bf1a799c and 3d0b383f, with `cargo nextest run -p proxenos-ipc --features mesh`
+    (62 run: 62 passed, 2 skipped) and its doctests (1 passed); and on f5947105's staged merge;
+    `fast` and `win` also PASSED before 6a944601 and 131a919f.
 
 ## Appendix A — W1 operator checklist (the Apple portal)
 

@@ -29,7 +29,7 @@
 
 **[13](./13-an-unclean-tunnel-close-records-zero-bytes.md)** an unclean tunnel close records zero bytes — Owed · defect · low · fix-optimization.
 
-**[14](./14-a-host-ssh-relay-outlives-a-revoke-from-another-session.md)** a host ssh relay outlives a revoke from another session — Owed · defect · medium · later-phase.
+**[14](./14-a-host-ssh-relay-outlives-a-revoke-from-another-session.md)** a host ssh relay outlives a revoke from another session — Fixed · defect · medium · later-phase. Fixed: 4d818649, 8797106e (2026-11-28), a3cfe5c4, dc2c176b (2026-11-29) — a host ssh session opened through the tag-102 dial door now holds its `SshDial` for the session's whole life, by owed/release-readiness/t13/04's revocation generation: the door subscribes to `CapabilityEngine::revocations()` before its capability check and keeps the pass's id and expiry; a revocation or the pass's expiry that lands during the dial is judged before the switch, with the existing `revoked` code and the dialed stream dropped pre-splice; after the switch the relay re-runs the same check on every generation move and at the expiry (wall-clock slices of at most 1 s, as the egress proxy waits across a host suspend), and closes `capability_revoked` or `capability_expired` on a refusal of that kind (two new `SshClosed.reason` strings, the operator's pick) and `error` on any other, beside the guard's `clean = false` `ssh.stream_closed` row, with no new audit kind, field, tag or error code; deviations: the expiry arm is folded in (the operator's pick); a dial that the pre-switch re-check refuses keeps a first-seen host-key pin, because the pin rung comes first so that a revoke landing during it is still judged (the pin is a trust record about the target, not authority); the revoke-elsewhere pin was strengthened (8797106e), because as first committed it passed without any re-check; the normative texts that list the reasons and the ladder (`docs/architecture/invariants.md`, the comment in `proto/ipc.proto`) are edited in the same change, in wording the operator approved; pinned by six tests in `crates/proxenos-kernel/tests/integration/ssh.rs` (`a_live_ssh_relay_is_cut_when_its_dial_capability_is_revoked_from_another_session`, `a_revoke_during_the_dial_refuses_before_the_switch`, `a_revoke_elsewhere_leaves_a_live_ssh_relay_up`, `a_live_ssh_relay_is_cut_when_its_dial_capability_expires`, `revoking_the_parent_of_the_dial_capability_cuts_a_live_ssh_relay`, `closing_the_session_that_holds_the_parent_cuts_a_live_ssh_relay`; the last two added after the first review, rr-k2-review1-pins-1), each proved to discriminate at dc2c176b: splice S1F (`a685dd25fdc01e20`, the relay's refusal arm made `pending()`) discriminate `20261129-195850Z-85363-000000` MET, 4 selected / 4 failed; splice S2F (`2a8c67e498dd9cc1`, the pre-switch re-check off) `20261129-195919Z-86590-000000` MET, 1 selected / 1 failed; splice S3F (`c9f9d26a8d2c9cd4`, the re-check's refusal ignored before and after the switch) `20261129-195929Z-87244-000000` MET, 5 selected / 5 failed; splice S4F (`9989fd62a85f800c`, the pass's expiry dropped) `20261129-195949Z-88387-000000` MET, 1 selected / 1 failed; splice S7F (`624809e3f0eadbdd`, a passing re-check cuts) `20261129-200008Z-89376-000000` MET, 1 selected / 1 failed; splice S8 (`27f879f3804de9f0`, the store's revoke walk reaches the root only) `20261129-200015Z-89912-000000` MET, 2 selected / 2 failed; splice S9 (`efe40ed960d86dee`, a session close's root revoke moves no generation) `20261129-200042Z-91985-000000` MET, 1 selected / 1 failed; control `20261129-200107Z-93300-000000` VIOLATED, 6 selected / 0 failed; not here: the expiry that ends a relay is the dialed capability's own, and an ancestor's expiry ends nothing (owed/release-readiness/t13/117); residuals: the subscribe-before-check order, and a re-check dropped mid-append when a relay direction ends at the same instant, are argued, not tested; each passing re-check writes up to one `capability.checked` row per live relay per revocation anywhere on the daemon, and a session close is itself a revocation (the session-close cascade moves the generation once per root), so routine session closes add `capability.checked` rows for every live host ssh relay (read from the code, not measured; owed/release-readiness/t13/113).
 
 **[15](./15-a-session-close-revoke-stops-at-its-first-root-error.md)** a session-close revoke stops at its first root error — Owed · defect · low · cost.
 
@@ -211,37 +211,57 @@
 
 **[104](./104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md)** the mesh's fleet operations move off the a2a channel to a stoa channel in one cutover sitting — Owed · defect · low · later-phase.
 
-<!-- owed/release-readiness/t13/105: unfiled -->
+**[105](./105-the-audit-log-does-not-itself-refuse-a-retired-kind.md)** the audit log does not itself refuse a retired kind — Fixed · hardening · cost. Fixed: a12f81f4 (2026-11-27) — `SqliteAuditLog::append` refuses an event whose kind is in the new `RETIRED_KINDS` list with the new `AuditError::RetiredKind`, before it takes the write lock or opens the transaction, so nothing is written and no sequence number is used; `query` and `verify_chain` are unchanged, so a stored row of a retired kind still reads and verifies. The source scan `retired_audit_kinds_are_never_constructed` stays as the early warning, its kinds now read from `RETIRED_KINDS`. The phase-1 `AuditError` listing, the invariant and the agent guide's checklist line say so (rr-retired-kind-texts-1). Pinned by `append_refuses_a_retired_kind_and_leaves_the_chain_unchanged`, proved to discriminate at a12f81f4 (record T13z): splice S1 (`9bac9a3a025d4ac9`, the refusal's `if` removed) discriminate `20261127-231625Z-4604-000000` MET, 1 selected / 1 failed; control `20261127-231643Z-5427-000000` VIOLATED, 1 selected / 0 failed. Its siblings `append_or_log_on_a_retired_kind_writes_nothing` and `a_stored_retired_kind_row_still_reads_and_verifies` run in CI, not spliced. Not here: the test fakes that implement `AuditLog` do not refuse (they are not the log). Deviation: none.
 
 <!-- owed/release-readiness/t13/106: unfiled -->
 
 <!-- owed/release-readiness/t13/107: unfiled -->
 
-<!-- owed/release-readiness/t13/108: unfiled -->
+**[108](./108-an-inbound-mesh-handshake-has-no-deadline.md)** an inbound mesh handshake has no deadline — Fixed · defect · medium · cost. Fixed: e79c4000 (2026-11-27), with bf1a799c (2026-11-27), 3d0b383f (2026-11-28) and 131a919f (2026-11-28) — each inbound handshake `IrohTransport::accept` drives has a deadline, `INBOUND_HANDSHAKE_DEADLINE` (30 s, a stated reason equal to proxenos-mesh's dial bounds, not a measurement): one not complete by it fails, is logged at debug and frees its slot, in the accept arm and the endpoint-closed drain. A compile-time check beside each of the five dial bounds holds it not above the deadline. Pinned by `a_handshake_that_never_completes_frees_its_slot_by_the_deadline`, proved to discriminate at 131a919f (record T13za): splice S1r (`cf3f982f73ab6e4c`, the deadline removed) `20261128-162531Z-53076-000000` MET, 1 selected / 1 failed; splice S2 (`a6960b6677cb5cd3`, the stalled dialers take no slot) `20261128-162525Z-52933-000000` MET, 1 selected / 1 failed; control `20261128-162544Z-53274-000000` VIOLATED, 1 selected / 0 failed. Not pinned: the abandoned connection's release on expiry, read from iroh 1.5.0's and noq 1.5.0's source. Deviations: the constant is public; an expired handshake logs its own message; the pin asserts more than `MAX_INFLIGHT_HANDSHAKES` started, not exactly one more. The full close text is T13za's (README).
 
-<!-- owed/release-readiness/t13/109: unfiled -->
+**[109](./109-a-peer-that-keeps-opening-handshakes-can-still-fill-an-endpoints-handshake-slots.md)** a peer that keeps opening handshakes can still fill an endpoint's handshake slots — Owed · defect · medium · cost.
 
 <!-- owed/release-readiness/t13/110: unfiled -->
 
 <!-- owed/release-readiness/t13/111: unfiled -->
 
-<!-- owed/release-readiness/t13/112: unfiled -->
+**[112](./112-the-approval-runners-endless-line-test-missed-its-deadline-once-under-shared-load.md)** the approval runner's endless-line test missed its deadline once under shared load — Owed · limitation · later-phase.
 
-<!-- owed/release-readiness/t13/113: unfiled -->
+**[113](./113-every-revocation-adds-an-audit-row-per-live-relay-or-tunnel.md)** every revocation adds an audit row per live relay or tunnel — Owed · limitation · fix-optimization.
 
 <!-- owed/release-readiness/t13/114: unfiled -->
 
-<!-- owed/release-readiness/t13/115: unfiled -->
+**[115](./115-the-suspend-safe-expiry-wait-is-copied-in-the-host-ssh-relay-and-the-egress-proxy.md)** the suspend-safe expiry wait is copied in the host ssh relay and the egress proxy — Owed · hardening · fix-optimization.
 
 <!-- owed/release-readiness/t13/116: unfiled -->
 
-<!-- owed/release-readiness/t13/117: unfiled -->
+**[117](./117-an-attenuated-capabilitys-expiry-and-binding-are-not-bounded-by-its-parents.md)** an attenuated capability's expiry and binding are not bounded by its parent's — Owed · defect · low · second-opinion.
 
 <!-- owed/release-readiness/t13/118: unfiled -->
 
 <!-- owed/release-readiness/t13/119: unfiled -->
 
 <!-- owed/release-readiness/t13/120: unfiled -->
+
+<!-- owed/release-readiness/t13/121: unfiled -->
+
+<!-- owed/release-readiness/t13/122: unfiled -->
+
+<!-- owed/release-readiness/t13/123: unfiled -->
+
+<!-- owed/release-readiness/t13/124: unfiled -->
+
+<!-- owed/release-readiness/t13/125: unfiled -->
+
+<!-- owed/release-readiness/t13/126: unfiled -->
+
+<!-- owed/release-readiness/t13/127: unfiled -->
+
+<!-- owed/release-readiness/t13/128: unfiled -->
+
+<!-- owed/release-readiness/t13/129: unfiled -->
+
+<!-- owed/release-readiness/t13/130: unfiled -->
 
 <!-- tracker:index:end -->
 

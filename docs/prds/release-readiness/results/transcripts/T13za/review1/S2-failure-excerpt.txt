@@ -1,0 +1,2 @@
+    thread 'transport::tests::a_handshake_that_never_completes_frees_its_slot_by_the_deadline' (184374289) panicked at crates/proxenos-ipc/src/transport.rs:2093:9:
+    more handshakes started than there are slots: 1 started

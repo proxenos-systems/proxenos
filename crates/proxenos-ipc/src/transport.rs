@@ -19,7 +19,9 @@
 //! - **Admission is the one-way door (H1).** [`AdmissionHook`] rejects a peer
 //!   whose TLS-verified `EndpointId` is not in the phone-rooted
 //!   [`AuthorizedSet`] at iroh's `after_handshake` — before any application
-//!   stream can open (`app_bytes_from_unauthorized == 0`, recorded).
+//!   stream can open (`app_bytes_from_unauthorized == 0`, recorded). Before
+//!   that, the accept loop leaves unanswered a dial that a relay attributes
+//!   to a non-member, by the hook's own decision (`early_admission`).
 //! - **Presence is proxd's, not iroh's (H8).** iroh signals connection state
 //!   but performs no liveness detection or offline buffering; keepalive and
 //!   presence live above this seam.
@@ -29,12 +31,14 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
 use std::task::{Context, Poll};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use futures_util::StreamExt;
 use futures_util::stream::FuturesUnordered;
 use iroh::endpoint::{
-    AfterHandshakeOutcome, ConnectingError, Connection, ConnectionError, EndpointHooks, RelayMode,
+    AfterHandshakeOutcome, ConnectingError, Connection, ConnectionError, EndpointHooks,
+    IncomingAddr, RelayMode,
 };
 use iroh::{Endpoint, EndpointAddr, RelayUrl, SecretKey, TransportAddr};
 use proxenos_mesh_cert::AuthorizedSet;
@@ -75,7 +79,7 @@ pub const STREAM_RESET_PROTOCOL_ERROR: u32 = 4;
 /// the H5 seam.
 ///
 /// **Why this is not a blanket impl over every duplex** (gortyn/4.1): the
-/// `proxenos/agent/1` tenant's terminal table distinguishes a clean FIN from
+/// `proxenos/ssh-agent/1` tenant's terminal table distinguishes a clean FIN from
 /// a wire violation, and the peer must be able to tell them apart. Dropping
 /// a QUIC send half calls `finish()` — a clean FIN, which the peer reads as
 /// `Ok(0)`/EOF — so "drop the stream on a violation" would make every
@@ -420,6 +424,18 @@ impl AdmissionHook {
     pub fn with_view(view: Arc<dyn MembershipView>) -> Self {
         Self { view }
     }
+
+    /// Whether the hook refuses `id` as a non-member: the ONE membership
+    /// decision. `after_handshake` asks it of the TLS-verified id; the accept
+    /// loop asks it of a relay-attributed id before the handshake
+    /// (`early_admission`), where a refusal only turns the dial away and an
+    /// admission still meets this hook. A refusal that needs the handshake
+    /// (the negotiated ALPN, the connection's side) is never added here: it
+    /// goes in `after_handshake`, after this answer, so the early check stays
+    /// the non-member case. A poisoned set refuses (the view fails closed).
+    pub(crate) fn refuses_non_member(&self, id: &MeshId) -> bool {
+        !self.view.admits(id)
+    }
 }
 
 impl EndpointHooks for AdmissionHook {
@@ -431,7 +447,7 @@ impl EndpointHooks for AdmissionHook {
         // post-handshake and the decision is a set lookup. No lock is held
         // across an await point. A poisoned lock fails closed (deny).
         let id = *conn.remote_id().as_bytes();
-        let authorized = self.view.admits(&id);
+        let authorized = !self.refuses_non_member(&id);
         async move {
             if authorized {
                 AfterHandshakeOutcome::Accept
@@ -451,10 +467,63 @@ impl EndpointHooks for AdmissionHook {
 /// concern; this only keeps the accept path un-wedgeable and bounded).
 const MAX_INFLIGHT_HANDSHAKES: usize = 64;
 
+/// How long one inbound handshake may hold its slot before the accept loop
+/// abandons it (owed release-readiness/t13/108). The QUIC idle timeout does not
+/// bound a handshake a peer keeps from completing, so without this a slot
+/// could be held for good.
+///
+/// The value is a stated reason, not a measurement: it equals proxenos-mesh's
+/// `DIAL_BOUND`, the bound every outbound proxenos redial runs under (presence
+/// and coordinator alike), and an accept-side window opens no earlier than the
+/// dial it answers, so an honest proxenos dial that is still trying when the
+/// deadline fires has nothing left to wait for. proxenos-mesh asserts at
+/// compile time that its dial bound, and each per-call dial bound (stoa, ssh,
+/// ssh-agent, inference), is not above this.
+///
+/// It bounds how long ONE handshake holds a slot, not how many new handshakes a
+/// peer opens: a per-source cap or a rate limit is what bounds that.
+pub const INBOUND_HANDSHAKE_DEADLINE: Duration = Duration::from_secs(30);
+
+/// What the accept loop does with an `Incoming` before its handshake.
+#[derive(Debug, PartialEq, Eq)]
+enum Early {
+    /// Leave the dial unanswered: no packet in reply and no handshake slot.
+    Ignore,
+    /// Drive the handshake; the admission hook decides at `after_handshake`.
+    Handshake,
+}
+
+/// The pre-handshake decision (owed release-readiness/t8/11). A dial that the
+/// relay attributes to an endpoint id the hook refuses is left unanswered, so
+/// over that relay a non-member never completes a handshake and never receives
+/// the seat's address candidates, which iroh queues when it registers a
+/// connection, before `after_handshake` runs. The relay's attribution is not
+/// TLS-verified: it can only turn a dial away, never admit one, and every dial
+/// that goes on still meets the hook on its verified id. A direct (`Ip`) dial
+/// carries no id before the handshake, and neither does a custom transport's
+/// address, so both go to the handshake, as does any variant iroh adds later.
+/// A gate on `IncomingAddr::Ip` (a per-source cap) goes after this check.
+fn early_admission(addr: &IncomingAddr, hook: &AdmissionHook) -> Early {
+    match addr {
+        IncomingAddr::Relay { endpoint_id, .. }
+            if hook.refuses_non_member(endpoint_id.as_bytes()) =>
+        {
+            Early::Ignore
+        }
+        _ => Early::Handshake,
+    }
+}
+
 // Boxed because iroh's `Incoming` is `IntoFuture` (its concrete future type is
-// not re-exported); one allocation per inbound handshake is negligible.
-type InflightHandshake =
-    std::pin::Pin<Box<dyn Future<Output = Result<Connection, ConnectingError>> + Send>>;
+// not re-exported); one allocation per inbound handshake is negligible. The
+// outer `Err` is the handshake's deadline elapsing.
+type InflightHandshake = std::pin::Pin<
+    Box<
+        dyn Future<
+                Output = Result<Result<Connection, ConnectingError>, tokio::time::error::Elapsed>,
+            > + Send,
+    >,
+>;
 
 /// The bind inputs [`IrohTransport::rebind`] must reproduce (byzantion/10.5a):
 /// everything the original bind consumed EXCEPT the relay posture (supplied
@@ -485,16 +554,28 @@ pub struct IrohTransport {
     recipe: BindRecipe,
     // In-flight inbound handshakes, driven concurrently by `accept`. An
     // un-polled iroh `Incoming` makes no handshake progress, so awaiting them
-    // one at a time would serialize every admission behind the slowest peer —
-    // a silent dialer would hold the loop for the full QUIC idle timeout
-    // (~30 s). Behind a tokio Mutex: concurrent `accept` callers serialize,
-    // which matches the one-accept-loop usage.
+    // one at a time would serialize every admission behind the slowest peer.
+    // The QUIC idle timeout does not bound a handshake a peer keeps from
+    // completing; each one ends by `INBOUND_HANDSHAKE_DEADLINE` instead, which
+    // frees its slot. Behind a tokio Mutex: concurrent `accept` callers
+    // serialize, which matches the one-accept-loop usage.
     inflight: tokio::sync::Mutex<FuturesUnordered<InflightHandshake>>,
     // Serializes rebinds. The supervisor's ordered relay-op executor is the
     // one production caller, so this is belt-and-suspenders — but two
     // concurrent rebinds interleaving build/swap/close would leak a live
     // endpoint, which is worth a Mutex to make unrepresentable.
     rebind_serial: tokio::sync::Mutex<()>,
+    // A test's shorter stand-in for `INBOUND_HANDSHAKE_DEADLINE`; absent from
+    // every non-test build, where the constant is the only value.
+    #[cfg(test)]
+    handshake_deadline: Duration,
+    // Test-only counts of the handshakes the accept loop started and of those
+    // that ended by the deadline, so a test can check that more started than
+    // there are slots and that the deadline ended one.
+    #[cfg(test)]
+    handshakes_started: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
+    handshakes_expired: std::sync::atomic::AtomicUsize,
 }
 
 impl IrohTransport {
@@ -573,7 +654,23 @@ impl IrohTransport {
             recipe,
             inflight: tokio::sync::Mutex::new(FuturesUnordered::new()),
             rebind_serial: tokio::sync::Mutex::new(()),
+            #[cfg(test)]
+            handshake_deadline: INBOUND_HANDSHAKE_DEADLINE,
+            #[cfg(test)]
+            handshakes_started: std::sync::atomic::AtomicUsize::new(0),
+            #[cfg(test)]
+            handshakes_expired: std::sync::atomic::AtomicUsize::new(0),
         })
+    }
+
+    #[cfg(test)]
+    fn handshake_deadline(&self) -> Duration {
+        self.handshake_deadline
+    }
+
+    #[cfg(not(test))]
+    fn handshake_deadline(&self) -> Duration {
+        INBOUND_HANDSHAKE_DEADLINE
     }
 
     /// The one endpoint constructor — `bind` and `rebind` MUST produce
@@ -847,14 +944,41 @@ impl MeshTransport for IrohTransport {
         // the rejected peer cannot reach the application layer). Handshakes
         // are driven CONCURRENTLY (bounded by MAX_INFLIGHT_HANDSHAKES): a
         // stalled or slow peer cannot head-of-line-block admissions, because
-        // the next incoming is polled while earlier ones are still shaking.
+        // the next incoming is polled while earlier ones are still shaking,
+        // and each handshake that has not completed by its deadline fails and
+        // frees its slot. Dropping the abandoned future closes the connection.
         let mut inflight = self.inflight.lock().await;
         let (mut endpoint, mut generation) = self.current_with_generation();
         loop {
             tokio::select! {
                 maybe = endpoint.accept(), if inflight.len() < MAX_INFLIGHT_HANDSHAKES => {
                     match maybe {
-                        Some(incoming) => inflight.push(Box::pin(incoming.into_future())),
+                        Some(incoming) => {
+                            let addr = incoming.remote_addr();
+                            match early_admission(&addr, &self.recipe.admission) {
+                                Early::Ignore => {
+                                    // The URL is this seat's own relay; no peer
+                                    // id or peer-chosen byte is logged.
+                                    if let IncomingAddr::Relay { url, .. } = &addr {
+                                        tracing::debug!(
+                                            relay = %url,
+                                            "mesh inbound relay dial from a non-member left unanswered"
+                                        );
+                                    }
+                                    // `ignore`, not `refuse`: a refusal is a reply,
+                                    // which would tell the dialer the seat is up.
+                                    incoming.ignore();
+                                }
+                                Early::Handshake => {
+                                    #[cfg(test)]
+                                    self.handshakes_started.fetch_add(1, Ordering::Relaxed);
+                                    inflight.push(Box::pin(tokio::time::timeout(
+                                        self.handshake_deadline(),
+                                        incoming.into_future(),
+                                    )))
+                                }
+                            }
+                        }
                         None => {
                             // Endpoint closed: drain what's already
                             // handshaking, then either follow a rebind's
@@ -865,11 +989,19 @@ impl MeshTransport for IrohTransport {
                             // report closure.
                             while let Some(res) = inflight.next().await {
                                 match res {
-                                    Ok(conn) => return Ok(Box::new(IrohConn { conn })),
-                                    Err(e) => tracing::debug!(
+                                    Ok(Ok(conn)) => return Ok(Box::new(IrohConn { conn })),
+                                    Ok(Err(e)) => tracing::debug!(
                                         error = %e,
                                         "mesh inbound handshake failed (admission reject or transport error)"
                                     ),
+                                    Err(e) => {
+                                        #[cfg(test)]
+                                        self.handshakes_expired.fetch_add(1, Ordering::Relaxed);
+                                        tracing::debug!(
+                                            error = %e,
+                                            "mesh inbound handshake failed (its deadline elapsed)"
+                                        )
+                                    }
                                 }
                             }
                             let (successor, current_generation) = self.current_with_generation();
@@ -883,14 +1015,22 @@ impl MeshTransport for IrohTransport {
                     }
                 }
                 Some(res) = inflight.next() => match res {
-                    Ok(conn) => return Ok(Box::new(IrohConn { conn })),
+                    Ok(Ok(conn)) => return Ok(Box::new(IrohConn { conn })),
                     // An intended H1 rejection and a systemic failure (ALPN
                     // mismatch, clock skew rejecting every member) look the
                     // same to a silent loop — keep the error visible.
-                    Err(e) => tracing::debug!(
+                    Ok(Err(e)) => tracing::debug!(
                         error = %e,
                         "mesh inbound handshake failed (admission reject or transport error)"
                     ),
+                    Err(e) => {
+                        #[cfg(test)]
+                        self.handshakes_expired.fetch_add(1, Ordering::Relaxed);
+                        tracing::debug!(
+                            error = %e,
+                            "mesh inbound handshake failed (its deadline elapsed)"
+                        )
+                    }
                 },
             }
         }
@@ -1025,6 +1165,80 @@ mod tests {
         let mut seed = [0u8; 32];
         rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut seed);
         SecretKey::from_bytes(&seed)
+    }
+
+    /// A view that admits exactly one id.
+    #[derive(Debug)]
+    struct AdmitsOnly(MeshId);
+
+    impl MembershipView for AdmitsOnly {
+        fn admits(&self, id: &MeshId) -> bool {
+            *id == self.0
+        }
+    }
+
+    /// The pre-handshake decision (owed release-readiness/t8/11), row by row:
+    /// only a relay-attributed id the hook refuses is left unanswered, a
+    /// poisoned set refuses there as it does at the hook, and a direct dial
+    /// always goes to the handshake, even when the hook would refuse everyone.
+    /// It pins the decision only. The one `ignore()` call in the accept loop is
+    /// observed by the agora `coord` suite's relay non-member test, not here;
+    /// so is the handshake slot it never takes. A custom-transport row is not
+    /// built: `iroh_base::CustomAddr` is not re-exported by iroh, and that
+    /// variant falls to the same `_` arm as the `Ip` rows.
+    #[test]
+    fn early_admission_leaves_only_a_relay_attributed_non_member_unanswered() {
+        let member = random_secret().public();
+        let stranger = random_secret().public();
+        let admits_member = AdmissionHook::with_view(Arc::new(AdmitsOnly(*member.as_bytes())));
+        let admits_nobody = AdmissionHook::new(Arc::new(RwLock::new(AuthorizedSet::default())));
+        let poisoned = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let writer = poisoned.clone();
+        let _ = std::thread::spawn(move || {
+            let _held = writer.write().unwrap();
+            panic!("poisons the set on purpose");
+        })
+        .join();
+        assert!(poisoned.is_poisoned(), "the rig must poison the set");
+        let poisoned = AdmissionHook::new(poisoned);
+
+        let url: RelayUrl = "https://relay.example.test".parse().unwrap();
+        let relay = |endpoint_id| IncomingAddr::Relay {
+            url: url.clone(),
+            endpoint_id,
+        };
+        let ip = IncomingAddr::Ip("127.0.0.1:4433".parse().unwrap());
+
+        let rows = [
+            (
+                "relay, member",
+                relay(member),
+                &admits_member,
+                Early::Handshake,
+            ),
+            (
+                "relay, non-member",
+                relay(stranger),
+                &admits_member,
+                Early::Ignore,
+            ),
+            (
+                "relay, poisoned set",
+                relay(member),
+                &poisoned,
+                Early::Ignore,
+            ),
+            (
+                "ip, hook admits nobody",
+                ip.clone(),
+                &admits_nobody,
+                Early::Handshake,
+            ),
+            ("ip, poisoned set", ip, &poisoned, Early::Handshake),
+        ];
+        for (row, addr, hook, want) in rows {
+            assert_eq!(early_admission(&addr, hook), want, "{row}");
+        }
     }
 
     /// The stranger's endpoint: RAW iroh, same posture as `bind_local` but no
@@ -1632,6 +1846,7 @@ mod tests {
         // The rebind: same identity, fresh endpoint (and, on loopback,
         // fresh ephemeral ports).
         a.rebind(RelayMode::Disabled).await.unwrap();
+        // The production handshake deadline is the constant by construction; no rebind changes it.
         assert_eq!(a.local_id(), id_a, "identity is permanent across rebinds");
 
         // The dial targets the NEW sockets — a peer re-learning the seat's
@@ -1785,5 +2000,101 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Owed release-readiness/t13/108: an inbound handshake that never
+    /// completes gives its slot back by the deadline, so after as many such
+    /// handshakes have started as there are slots, an honest member's dial is
+    /// still accepted. Each stalled dialer reaches the server through a
+    /// forwarder that passes the first datagram and drops the rest. The
+    /// deadline is shortened through the test-only field; the one time bound
+    /// asserted is the honest dial's patience, well under the QUIC idle
+    /// timeout, so without the deadline the honest dial is what fails, not a
+    /// slot freeing itself. The abandoned connection's release on expiry is
+    /// read from the library's source at the pinned version and is NOT pinned
+    /// by this test, so a library bump must re-read it.
+    #[tokio::test]
+    async fn a_handshake_that_never_completes_frees_its_slot_by_the_deadline() {
+        const PATIENCE: Duration = Duration::from_secs(10);
+        let (sk_a, sk_b) = (random_secret(), random_secret());
+        let (id_a, id_b) = (*sk_a.public().as_bytes(), *sk_b.public().as_bytes());
+        let mut a = IrohTransport::bind_local(
+            sk_a,
+            vec![ALPN.to_vec()],
+            AdmissionHook::with_view(Arc::new(AdmitsOnly(id_b))),
+        )
+        .await
+        .unwrap();
+        a.handshake_deadline = Duration::from_millis(500);
+        let b = IrohTransport::bind_local(
+            sk_b,
+            vec![ALPN.to_vec()],
+            AdmissionHook::with_view(Arc::new(AdmitsOnly(id_a))),
+        )
+        .await
+        .unwrap();
+        let a_hints = a.bound_sockets();
+        let a_v4 = *a_hints
+            .iter()
+            .find(|addr| addr.is_ipv4())
+            .expect("a loopback v4 socket");
+        let a_key = iroh::PublicKey::from_bytes(&id_a).unwrap();
+
+        let mut rig = tokio::task::JoinSet::new();
+        let (passed_tx, mut passed_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
+        for _ in 0..MAX_INFLIGHT_HANDSHAKES {
+            let forwarder = tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
+                .await
+                .unwrap();
+            let forwarder_addr = forwarder.local_addr().unwrap();
+            let passed = passed_tx.clone();
+            rig.spawn(async move {
+                let mut buf = vec![0u8; 65_535];
+                let (n, _) = forwarder.recv_from(&mut buf).await.unwrap();
+                forwarder.send_to(&buf[..n], a_v4).await.unwrap();
+                let _ = passed.send(());
+                while forwarder.recv_from(&mut buf).await.is_ok() {}
+            });
+            let stalled = raw_stranger_endpoint(random_secret()).await;
+            let target = EndpointAddr::new(a_key).with_ip_addr(forwarder_addr);
+            rig.spawn(async move {
+                let _ = stalled.connect(target, ALPN).await;
+                std::future::pending::<()>().await;
+            });
+        }
+        drop(passed_tx);
+
+        let server = tokio::spawn(async move {
+            let peer = a.accept().await.map(|conn| conn.peer_id());
+            let started = a.handshakes_started.load(Ordering::Relaxed);
+            let expired = a.handshakes_expired.load(Ordering::Relaxed);
+            (peer, started, expired)
+        });
+        for _ in 0..MAX_INFLIGHT_HANDSHAKES {
+            tokio::time::timeout(PATIENCE, passed_rx.recv())
+                .await
+                .expect("rig: every forwarder passes a first datagram")
+                .expect("rig: a forwarder ended early");
+        }
+
+        let conn = tokio::time::timeout(PATIENCE, b.dial(id_a, &a_hints, ALPN))
+            .await
+            .expect("an honest dial is accepted after a stalled handshake started for each slot")
+            .expect("the honest dial is admitted");
+        assert_eq!(conn.peer_id(), id_a);
+        let (accepted, started, expired) = tokio::time::timeout(PATIENCE, server)
+            .await
+            .expect("accept returns the honest connection")
+            .unwrap();
+        assert_eq!(accepted.unwrap(), id_b);
+        // More handshakes started than there are slots, and the deadline ended
+        // at least one of them before the honest connection was accepted. These
+        // do not show the table was full at any one moment.
+        assert!(
+            started > MAX_INFLIGHT_HANDSHAKES,
+            "more handshakes started than there are slots: {started} started"
+        );
+        assert!(expired >= 1, "a stalled handshake ended by the deadline");
+        rig.abort_all();
     }
 }

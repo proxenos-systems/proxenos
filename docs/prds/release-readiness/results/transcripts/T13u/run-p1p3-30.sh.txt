@@ -1,0 +1,14 @@
+#!/bin/zsh
+# 30 repeat runs of P1 and P3 at the worktree's head; ends after run 30.
+set -u
+cd ~/workspace/proxenos-wt/seat-refusal
+LOG=.claude/repeat/p1p3-30-runs.log
+F='test(/(^|::)a_relay_dialer_the_seat_does_not_admit_is_left_unanswered$/) | test(/(^|::)a_direct_dialer_the_seat_refuses_counts_the_seats_candidate_frames$/)'
+cargo nextest run -p proxenos-agora --features mesh --test coord --no-run >.claude/repeat/build.log 2>&1 || { echo "BUILD FAILED" >>$LOG; exit 1; }
+{ date '+%Y-%m-%d %H:%M:%S %Z'; echo "head $(git rev-parse HEAD)"; echo "status: $(git status --porcelain | wc -l | tr -d ' ') changed paths"; } >$LOG
+for i in $(seq 1 30); do
+  echo "== run $i" >>$LOG
+  cargo nextest run -p proxenos-agora --features mesh --test coord --no-capture --test-threads 1 -E "$F" 2>&1 \
+    | grep -E 'relay non-member|direct refused|PASS|FAIL|Summary|panicked' >>$LOG
+done
+date '+%Y-%m-%d %H:%M:%S %Z' >>$LOG

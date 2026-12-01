@@ -1,0 +1,5 @@
+DIAG dial 0: non-loopback v6 port_is_bound=true
+DIAG dial 0: non-loopback v6 port_is_bound=true
+direct refused dial 0: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+        PASS [   3.201s] (1/1) proxenos-agora::coord nonmember_candidates::a_direct_dialer_the_seat_refuses_counts_the_seats_candidate_frames
+     Summary [   3.201s] 1 test run: 1 passed, 64 skipped

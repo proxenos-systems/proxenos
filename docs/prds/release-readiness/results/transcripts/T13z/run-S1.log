@@ -1,0 +1,13 @@
+head a12f81f401f8a4c0433751b873af44a8a9820b3d
+spliced crates/proxenos-audit/src/sqlite.rs sha256 3de19edf6868f707d6b8370372707e218c2831891b199fc6b1a5834a44483fd2
+suite discriminate: MET (strong evidence, 17.8s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261127-231625Z-4604-000000
+full output: .panoptest/runs/20261127-231625Z-4604-000000/
+splice rc=0
+control at a12f81f401f8a4c0433751b873af44a8a9820b3d, unspliced crates/proxenos-audit/src/sqlite.rs sha256 9d0f6e8544f3b024c34276e53a7a63dae76429608ae1f91d302f5db6096b6536
+suite discriminate: VIOLATED (strong evidence, 13.2s, tool exit 0)
+tests: 1 run, 1 passed, 0 failed, 0 skipped
+run 20261127-231643Z-5427-000000
+full output: .panoptest/runs/20261127-231643Z-5427-000000/
+control rc=2

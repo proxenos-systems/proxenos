@@ -174,7 +174,7 @@ pub(crate) fn local_endpoint_id(_: &Path, _: bool) -> anyhow::Result<[u8; 32]> {
 /// four indexed `DELETE`s that usually match nothing.
 pub(crate) const GRANT_PRUNE_INTERVAL: Duration = Duration::from_secs(6 * 3600);
 
-/// Wall-clock unix seconds. The `a2a`/`inference` helper, restated rather than
+/// Wall-clock unix seconds. The `stoa`/`inference` helper, restated rather than
 /// shared because both of those modules are mesh-gated and this one is not.
 fn now_unix() -> u64 {
     std::time::SystemTime::now()

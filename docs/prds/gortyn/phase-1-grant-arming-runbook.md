@@ -43,7 +43,7 @@ arm, `proxenos/ssh/1` admission, and the ssh-agent signing path.
   that outlives the session — `nohup sh -c 'selfhost stop; selfhost start'
   >restart.log 2>&1 &`, or inside tmux — or restart from a LAN or console
   session, then reconnect.
-- **Setting `[mesh] serve_agent = true` turns every installed `ssh-signing`
+- **Setting `[mesh] serve_ssh_agent = true` turns every installed `ssh-signing`
   record naming a PEER requester into live authority — review them FIRST.**
   §4a. It applies at every posture: a peer's verdict is enforced at `off` too.
 
@@ -169,9 +169,14 @@ filtered from the identities answer and refused by the pre-check with NO
 The control is what turns that silence into a withheld-count row you can
 read.
 
-### 4a. Before setting `serve_agent`
+### 4a. Before setting `serve_ssh_agent`
 
-**Setting `[mesh] serve_agent = true` turns every installed `ssh-signing`
+(This section named the key `serve_agent`, and quoted log lines that began
+`serve_agent`, until release-readiness t13/104 renamed it; this note is of
+2026-11-27. A seat whose config still holds the old key refuses to start, with
+an unknown-field error naming `serve_agent`.)
+
+**Setting `[mesh] serve_ssh_agent = true` turns every installed `ssh-signing`
 record that names a PEER requester into live authority, in one restart.** Those
 records were approved on the phone while this dimension was inert, and the
 phone's rendering cannot yet show a requester subtitle. Review them before the
@@ -241,7 +246,7 @@ server's cap (10,000) and take the LAST element. A seat past 10,000 installs
 pages with `--since <the last row's sequence>` until a page comes back
 shorter than the limit. (This step read `--limit 200 | tail` until the
 gortyn/4.6 review, F-81, which was stale past 200 installs.) If the two disagree,
-resolve that before touching `serve_agent` — the read-back below describes the
+resolve that before touching `serve_ssh_agent` — the read-back below describes the
 daemon's set, not the file's.
 
 **3. For each named requester seat, whether its own host agent door is on.** A
@@ -271,7 +276,7 @@ one you authorize.
 `ssh-signing` record naming a peer requester, at WARN, on the `grants` target:
 
 ```
-serve_agent: this ssh-signing record names a PEER requester — within its
+serve_ssh_agent: this ssh-signing record names a PEER requester — within its
 validity window, any principal on that seat can ask for these keys
 ```
 
@@ -280,15 +285,15 @@ the destination fields, `human_in_loop`, the window, and `valid_now`. **They
 must match the list you reviewed, one for one.** Three other shapes are not
 that list and mean the review has not happened yet:
 
-- `serve_agent is set but NO grant set is installed`, with no
+- `serve_ssh_agent is set but NO grant set is installed`, with no
   `grant_set_installed … source=file` line after it — the set has not landed
   (or the first poll tick has not run). Review once it does. The same line
   followed by that install is the normal startup order, not this case: at
-  gortyn/4.6 both seats logged it 14–57 ms before the file-sourced install
-  and their per-record WARNs.
-- `serve_agent is set but this seat resolves no device_uuid` / `has no subject
+  gortyn/4.6 both seats logged it (then as `serve_agent is set ...`) 14–57 ms
+  before the file-sourced install and their per-record WARNs.
+- `serve_ssh_agent is set but this seat resolves no device_uuid` / `has no subject
   user` — the seat authorizes nothing yet.
-- An INFO, `serve_agent: no installed ssh-signing record names a peer
+- An INFO, `serve_ssh_agent: no installed ssh-signing record names a peer
   requester, so no peer can be served yet` — nothing peer-facing is live.
 
 A later install repeats the WARN only for the authority that install ADDED or

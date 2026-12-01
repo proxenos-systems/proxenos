@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-audit/src/sqlite.rs b/crates/proxenos-audit/src/sqlite.rs
+index a1c490a77..a507eb515 100644
+--- a/crates/proxenos-audit/src/sqlite.rs
++++ b/crates/proxenos-audit/src/sqlite.rs
+@@ -2,6 +2,7 @@
+ // Copyright 2026 Proxenos Systems PBC
+ 
+ //! SQLite-backed implementation of [`crate::AuditLog`].
++// splice S2: MeshA2aServedPayload
+ 
+ use crate::hash::{HashInput, compute_entry_hash};
+ use crate::{

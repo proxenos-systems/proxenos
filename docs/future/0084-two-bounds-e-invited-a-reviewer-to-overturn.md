@@ -54,7 +54,7 @@ per-(peer, reason) budget on `agent.request` / `grant.denied` refusals, where a
 REMOTE member rather than a local component sets the rate — and its OPEN
 QUESTION 5 required a measurement before the number.
 `measure_the_refusal_rate_a_hostile_peer_can_force`
-(`crates/proxenos-daemon/src/mesh_agent/tests/measure.rs`, opt-in behind
+(`crates/proxenos-daemon/src/mesh_ssh_agent/tests/measure.rs`, opt-in behind
 `PROXENOS_LIVE_AGENT_BUDGET_MEASUREMENT=1`) is that instrument, and it is
 reusable here: it measures the rate a hostile source can force, the rate the
 chain absorbs, and concrete reachable-reason witnesses (not an exhaustive census).

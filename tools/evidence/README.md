@@ -44,7 +44,7 @@ One JSON object on one line. Keys, in this order:
 | Key | Source | Meaning |
 |---|---|---|
 | `hypothesis` | author | the record's name; equals the filename stem (`M4.3`) |
-| `run_id`, `ci_run`, `host`, `pin` | author | the collection run, the CI run that ACCEPTED the tree, where the local legs ran, the commits |
+| `run_id`, `ci_run`, `host`, `pin` | author | the collection run, the CI run that ACCEPTED the tree (in the docs-only form, the run that accepted H: see below), where the local legs ran, the commits |
 | `criteria_source` | **built** | `{file, rev, note}` — see below |
 | `derivation` | author | what the verdict was derived from (`gates_local`, `tests`, `splices`, plus whatever the milestone measured) |
 | `criteria` | **built** | one entry per close-text item, in the PRD's order |
@@ -64,7 +64,8 @@ stub one line. Re-collecting is a different act and gets a new `run_id`.
 
 - `file` — the PRD, repo-relative; equals the registry's `file`.
 - `rev` — 8–40 hex digits naming the record's **own accepted head**: the tree
-  CI accepted and the legs ran on. It must resolve to exactly one commit and be
+  CI accepted and the legs ran on, or, in the docs-only form ("What `validate`
+  refuses"), the docs commit D. It must resolve to exactly one commit and be
   an **ancestor of HEAD** — so the feature branch that carries a record merges
   with a merge commit, never a squash or a rebase, which would orphan it.
 - `note` — how to resolve a line, plus anything specific to this record (a
@@ -214,6 +215,47 @@ Because every check resolves at the record's own rev, **editing the PRD at
 HEAD can never turn this red**. What can: editing a record, landing a new one
 (malformed, or unregistered), or rewriting history.
 
+### The docs-only form
+
+A record whose close texts land in a docs commit D after the code head H that
+CI accepted may be built at D and pushed with it (ruling rr-onepush-1), when
+every commit in H..D touches only `docs/` and `changelog.d/`. Its
+`criteria_source.rev` is D, and its `ci_run` names H's run and carries,
+anywhere in its text and exactly once, the parenthetical
+`(accepted <H>; <H>..<D> docs-only)`: each of `<H>` and `<D>` is 8–40 lowercase
+hex digits, and `<D>` is spelled as the rev is.
+
+Any parenthetical in `ci_run` that holds no parenthesis, opens with the word
+`accepted` and closes with `docs` and `only` (joined by `-`, `_`, whitespace or
+nothing), in any case and with spaces allowed inside either end, is read as a
+marker (`/\(\s*accepted\b[^()]*\bdocs[\s_-]*only\s*\)/gi`): a second one is
+refused, and so is one off the grammar (`(accepted: …`, `docs only`, a 7-hex
+H, uppercase hex). Text outside that form is prose and takes no check, such as
+prose that only says "docs-only". With a marker, `validate` refuses: two
+spellings of `<H>` · a `<D>` that is not the rev · an `<H>` that does not
+resolve to one commit, or is D · an `<H>` that is not an ancestor of D · a
+merge commit in H..D (`git rev-list --merges`; a merge of main brings code) · a
+path outside `docs/` and `changelog.d/` in the net diff (`git diff --name-only
+--no-renames -z <H> <D>`) or in any one commit's own paths (`git diff-tree -r
+--no-commit-id --name-only --no-renames -z` for each commit of `git rev-list
+H..D`; a code path added and later removed leaves the net diff clean) · an
+empty net diff. A code file moved into `docs/` is refused: its old path is a
+change outside the set. Each refusal names the record, the rule and what
+offends (the first path or commit, or the marker's own text), never the
+content of a file in the range.
+
+The form changes only what the record cites, never the gate: D's own CI still
+runs and must be green before any merge, which the merge queue enforces,
+because CI reads files under `docs/` (`proxenos-audit`'s tests read
+`docs/architecture/invariants.md` and `docs/versioning.md`, and the
+docs-tracker job lints, cites and validates the tree), so a docs-only commit
+can change CI's result. Once a merged record uses the form, the check is
+permanent like the format's other keys: removing it would leave that record's
+marker unchecked, and a later record could then claim the form falsely. The
+check reads only a record that carries a marker: a record with none is checked
+as before the form existed, and `validate` has never known which head CI
+accepted.
+
 ## The parse defences (do not re-derive them)
 
 `build` refuses to emit rather than record something short, and each refusal
@@ -317,8 +359,11 @@ inspected is a real edit.
 ## Collecting a new record
 
 Order is the plan template's: push → every lane green → collect → commit →
-push. Then: add the record's `anchor` to the registry; write a stub JSON with
-the author-sourced keys; `build --record … --rev <the accepted head> --base
+push. In the docs-only form (above), the record is instead built at the docs
+commit D and pushed with it, its `ci_run` naming H's run with the marker.
+Then: add the record's `anchor` to the registry; write a stub JSON with
+the author-sourced keys; `build --record … --rev <the accepted head, or D in
+the docs-only form> --base
 stub.json [--scrape-splices] > results/M….jsonl`; `verdicts --record …
 --root <the worktree the runs ran in> [--from <worktree>/.claude/runs]`;
 `validate`; commit the record, the registry line and `verdicts.jsonl`

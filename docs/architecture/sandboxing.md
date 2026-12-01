@@ -173,7 +173,7 @@ identities and signatures only. Per PRD decisions 2–6
   the LOCAL door lists, and every key at `off` and `audit` (upstream order),
   carries the second pointer: protocol restrictions refuse at every posture,
   and OpenSSH prints the comment in its signing-failure line when no
-  `IdentityFile` names the key. The `proxenos/agent/1` tenant and the
+  `IdentityFile` names the key. The `proxenos/ssh-agent/1` tenant and the
   forwarding door keep plain fingerprints. An empty answer is a state, not an error.
   The filter is a courtesy to the client, never the authorization: a
   `SIGN_REQUEST` naming an unlisted key is refused exactly as any uncovered

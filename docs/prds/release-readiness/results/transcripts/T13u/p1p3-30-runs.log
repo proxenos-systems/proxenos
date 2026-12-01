@@ -1,0 +1,484 @@
+2026-11-26 12:35:24 CST
+head 5242e402d41a8797dba3932eba12382e8b80f870
+status: 0 changed paths
+== run 1
+direct refused dial 0: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 1: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 2: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 3: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 4: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 5: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 6: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 7: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 8: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 9: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        PASS [   3.273s] (1/2) proxenos-agora::coord nonmember_candidates::a_direct_dialer_the_seat_refuses_counts_the_seats_candidate_frames
+relay non-member dials: 10 of 10 pending at the deadline
+        PASS [  21.170s] (2/2) proxenos-agora::coord nonmember_candidates::a_relay_dialer_the_seat_does_not_admit_is_left_unanswered
+     Summary [  24.443s] 2 tests run: 2 passed, 63 skipped
+== run 2
+direct refused dial 0: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 1: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 2: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 3: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 4: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 5: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 6: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 7: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 8: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 9: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        PASS [   3.159s] (1/2) proxenos-agora::coord nonmember_candidates::a_direct_dialer_the_seat_refuses_counts_the_seats_candidate_frames
+relay non-member dials: 10 of 10 pending at the deadline
+        PASS [  21.113s] (2/2) proxenos-agora::coord nonmember_candidates::a_relay_dialer_the_seat_does_not_admit_is_left_unanswered
+     Summary [  24.272s] 2 tests run: 2 passed, 63 skipped
+== run 3
+direct refused dial 0: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 1: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 2: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 3: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 4: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 5: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 6: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 7: 0 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 8: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 9: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 3, 3, 0, 3, 3]
+        PASS [   3.163s] (1/2) proxenos-agora::coord nonmember_candidates::a_direct_dialer_the_seat_refuses_counts_the_seats_candidate_frames
+relay non-member dials: 10 of 10 pending at the deadline
+        PASS [  21.113s] (2/2) proxenos-agora::coord nonmember_candidates::a_relay_dialer_the_seat_does_not_admit_is_left_unanswered
+     Summary [  24.277s] 2 tests run: 2 passed, 63 skipped
+== run 4
+direct refused dial 0: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 1: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 2: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 3: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 4: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 5: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 6: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 7: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 8: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 9: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        PASS [   3.162s] (1/2) proxenos-agora::coord nonmember_candidates::a_direct_dialer_the_seat_refuses_counts_the_seats_candidate_frames
+relay non-member dials: 10 of 10 pending at the deadline
+        PASS [  21.160s] (2/2) proxenos-agora::coord nonmember_candidates::a_relay_dialer_the_seat_does_not_admit_is_left_unanswered
+     Summary [  24.322s] 2 tests run: 2 passed, 63 skipped
+== run 5
+direct refused dial 0: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 1: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 2: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 3: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 4: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 5: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 6: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 7: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 8: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 9: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        PASS [   3.156s] (1/2) proxenos-agora::coord nonmember_candidates::a_direct_dialer_the_seat_refuses_counts_the_seats_candidate_frames
+relay non-member dials: 10 of 10 pending at the deadline
+        PASS [  21.173s] (2/2) proxenos-agora::coord nonmember_candidates::a_relay_dialer_the_seat_does_not_admit_is_left_unanswered
+     Summary [  24.329s] 2 tests run: 2 passed, 63 skipped
+== run 6
+direct refused dial 0: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 1: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 2: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 3: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 4: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 5: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 6: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 7: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 8: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 9: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        PASS [   3.167s] (1/2) proxenos-agora::coord nonmember_candidates::a_direct_dialer_the_seat_refuses_counts_the_seats_candidate_frames
+relay non-member dials: 10 of 10 pending at the deadline
+        PASS [  21.119s] (2/2) proxenos-agora::coord nonmember_candidates::a_relay_dialer_the_seat_does_not_admit_is_left_unanswered
+     Summary [  24.287s] 2 tests run: 2 passed, 63 skipped
+== run 7
+direct refused dial 0: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 1: 0 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 2: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 3: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 4: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 5: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 6: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 7: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 8: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 9: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dials: ADD_ADDRESS frames per dial [3, 0, 3, 3, 3, 3, 3, 3, 3, 3]
+        PASS [   3.160s] (1/2) proxenos-agora::coord nonmember_candidates::a_direct_dialer_the_seat_refuses_counts_the_seats_candidate_frames
+relay non-member dials: 10 of 10 pending at the deadline
+        PASS [  21.114s] (2/2) proxenos-agora::coord nonmember_candidates::a_relay_dialer_the_seat_does_not_admit_is_left_unanswered
+     Summary [  24.275s] 2 tests run: 2 passed, 63 skipped
+== run 8
+direct refused dial 0: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 1: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 2: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 3: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 4: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 5: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 6: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 7: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 8: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 9: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        PASS [   3.158s] (1/2) proxenos-agora::coord nonmember_candidates::a_direct_dialer_the_seat_refuses_counts_the_seats_candidate_frames
+relay non-member dials: 10 of 10 pending at the deadline
+        PASS [  21.112s] (2/2) proxenos-agora::coord nonmember_candidates::a_relay_dialer_the_seat_does_not_admit_is_left_unanswered
+     Summary [  24.271s] 2 tests run: 2 passed, 63 skipped
+== run 9
+direct refused dial 0: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 1: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 2: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 3: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 4: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 5: 0 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 6: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 7: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 8: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 9: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 0, 3, 3, 3, 3]
+        PASS [   3.173s] (1/2) proxenos-agora::coord nonmember_candidates::a_direct_dialer_the_seat_refuses_counts_the_seats_candidate_frames
+relay non-member dials: 10 of 10 pending at the deadline
+        PASS [  21.115s] (2/2) proxenos-agora::coord nonmember_candidates::a_relay_dialer_the_seat_does_not_admit_is_left_unanswered
+     Summary [  24.289s] 2 tests run: 2 passed, 63 skipped
+== run 10
+direct refused dial 0: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 1: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 2: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 3: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 4: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 5: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 6: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 7: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 8: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 9: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        PASS [   3.168s] (1/2) proxenos-agora::coord nonmember_candidates::a_direct_dialer_the_seat_refuses_counts_the_seats_candidate_frames
+relay non-member dials: 10 of 10 pending at the deadline
+        PASS [  21.119s] (2/2) proxenos-agora::coord nonmember_candidates::a_relay_dialer_the_seat_does_not_admit_is_left_unanswered
+     Summary [  24.287s] 2 tests run: 2 passed, 63 skipped
+== run 11
+direct refused dial 0: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 1: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 2: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 3: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 4: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 5: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 6: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 7: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 8: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 9: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        PASS [   3.158s] (1/2) proxenos-agora::coord nonmember_candidates::a_direct_dialer_the_seat_refuses_counts_the_seats_candidate_frames
+relay non-member dials: 10 of 10 pending at the deadline
+        PASS [  21.137s] (2/2) proxenos-agora::coord nonmember_candidates::a_relay_dialer_the_seat_does_not_admit_is_left_unanswered
+     Summary [  24.296s] 2 tests run: 2 passed, 63 skipped
+== run 12
+direct refused dial 0: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 1: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 2: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 3: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 4: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 5: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 6: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 7: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 8: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 9: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        PASS [   3.149s] (1/2) proxenos-agora::coord nonmember_candidates::a_direct_dialer_the_seat_refuses_counts_the_seats_candidate_frames
+relay non-member dials: 10 of 10 pending at the deadline
+        PASS [  21.105s] (2/2) proxenos-agora::coord nonmember_candidates::a_relay_dialer_the_seat_does_not_admit_is_left_unanswered
+     Summary [  24.254s] 2 tests run: 2 passed, 63 skipped
+== run 13
+direct refused dial 0: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 1: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 2: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 3: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 4: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 5: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 6: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 7: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 8: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 9: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        PASS [   3.171s] (1/2) proxenos-agora::coord nonmember_candidates::a_direct_dialer_the_seat_refuses_counts_the_seats_candidate_frames
+relay non-member dials: 10 of 10 pending at the deadline
+        PASS [  21.171s] (2/2) proxenos-agora::coord nonmember_candidates::a_relay_dialer_the_seat_does_not_admit_is_left_unanswered
+     Summary [  24.342s] 2 tests run: 2 passed, 63 skipped
+== run 14
+direct refused dial 0: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 1: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 2: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 3: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 4: 0 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 5: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 6: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 7: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 8: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 9: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 0, 3, 3, 3, 3, 3]
+        PASS [   3.200s] (1/2) proxenos-agora::coord nonmember_candidates::a_direct_dialer_the_seat_refuses_counts_the_seats_candidate_frames
+relay non-member dials: 10 of 10 pending at the deadline
+        PASS [  21.118s] (2/2) proxenos-agora::coord nonmember_candidates::a_relay_dialer_the_seat_does_not_admit_is_left_unanswered
+     Summary [  24.319s] 2 tests run: 2 passed, 63 skipped
+== run 15
+direct refused dial 0: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 1: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 2: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 3: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 4: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 5: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 6: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 7: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 8: 0 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 9: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 3, 3, 3, 0, 3]
+        PASS [   3.173s] (1/2) proxenos-agora::coord nonmember_candidates::a_direct_dialer_the_seat_refuses_counts_the_seats_candidate_frames
+relay non-member dials: 10 of 10 pending at the deadline
+        PASS [  21.116s] (2/2) proxenos-agora::coord nonmember_candidates::a_relay_dialer_the_seat_does_not_admit_is_left_unanswered
+     Summary [  24.290s] 2 tests run: 2 passed, 63 skipped
+== run 16
+direct refused dial 0: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 1: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 2: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 3: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 4: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 5: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 6: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 7: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 8: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 9: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        PASS [   3.158s] (1/2) proxenos-agora::coord nonmember_candidates::a_direct_dialer_the_seat_refuses_counts_the_seats_candidate_frames
+relay non-member dials: 10 of 10 pending at the deadline
+        PASS [  21.119s] (2/2) proxenos-agora::coord nonmember_candidates::a_relay_dialer_the_seat_does_not_admit_is_left_unanswered
+     Summary [  24.278s] 2 tests run: 2 passed, 63 skipped
+== run 17
+direct refused dial 0: 4 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 3
+direct refused dial 1: 4 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 3
+direct refused dial 2: 4 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 3
+direct refused dial 3: 4 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 3
+direct refused dial 4: 4 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 3
+direct refused dial 5: 4 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 3
+direct refused dial 6: 4 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 3
+direct refused dial 7: 4 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 3
+direct refused dial 8: 4 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 3
+direct refused dial 9: 4 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 3
+direct refused dials: ADD_ADDRESS frames per dial [4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+        PASS [   3.209s] (1/2) proxenos-agora::coord nonmember_candidates::a_direct_dialer_the_seat_refuses_counts_the_seats_candidate_frames
+relay non-member dials: 10 of 10 pending at the deadline
+        PASS [  21.124s] (2/2) proxenos-agora::coord nonmember_candidates::a_relay_dialer_the_seat_does_not_admit_is_left_unanswered
+     Summary [  24.334s] 2 tests run: 2 passed, 63 skipped
+== run 18
+direct refused dial 0: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 1: 0 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 2: 0 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 3: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 4: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 5: 0 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 6: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 7: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 8: 0 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 9: 0 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dials: ADD_ADDRESS frames per dial [3, 0, 0, 3, 3, 0, 3, 3, 0, 0]
+        PASS [   3.379s] (1/2) proxenos-agora::coord nonmember_candidates::a_direct_dialer_the_seat_refuses_counts_the_seats_candidate_frames
+relay non-member dials: 10 of 10 pending at the deadline
+        PASS [  21.204s] (2/2) proxenos-agora::coord nonmember_candidates::a_relay_dialer_the_seat_does_not_admit_is_left_unanswered
+     Summary [  24.584s] 2 tests run: 2 passed, 63 skipped
+== run 19
+direct refused dial 0: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 1: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 2: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 3: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 4: 0 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 5: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 6: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 7: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 8: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 9: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 0, 3, 3, 3, 3, 3]
+        PASS [   3.189s] (1/2) proxenos-agora::coord nonmember_candidates::a_direct_dialer_the_seat_refuses_counts_the_seats_candidate_frames
+relay non-member dials: 10 of 10 pending at the deadline
+        PASS [  21.160s] (2/2) proxenos-agora::coord nonmember_candidates::a_relay_dialer_the_seat_does_not_admit_is_left_unanswered
+     Summary [  24.349s] 2 tests run: 2 passed, 63 skipped
+== run 20
+direct refused dial 0: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 1: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 2: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 3: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 4: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 5: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 6: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 7: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 8: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 9: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        PASS [   3.208s] (1/2) proxenos-agora::coord nonmember_candidates::a_direct_dialer_the_seat_refuses_counts_the_seats_candidate_frames
+relay non-member dials: 10 of 10 pending at the deadline
+        PASS [  21.146s] (2/2) proxenos-agora::coord nonmember_candidates::a_relay_dialer_the_seat_does_not_admit_is_left_unanswered
+     Summary [  24.355s] 2 tests run: 2 passed, 63 skipped
+== run 21
+direct refused dial 0: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 1: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 2: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 3: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 4: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 5: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 6: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 7: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 8: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 9: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        PASS [   3.236s] (1/2) proxenos-agora::coord nonmember_candidates::a_direct_dialer_the_seat_refuses_counts_the_seats_candidate_frames
+relay non-member dials: 10 of 10 pending at the deadline
+        PASS [  21.127s] (2/2) proxenos-agora::coord nonmember_candidates::a_relay_dialer_the_seat_does_not_admit_is_left_unanswered
+     Summary [  24.365s] 2 tests run: 2 passed, 63 skipped
+== run 22
+direct refused dial 0: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 1: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 2: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 3: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 4: 0 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 5: 0 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 6: 0 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 7: 0 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 8: 0 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 9: 0 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 0, 0, 0, 0, 0, 0]
+        PASS [   3.268s] (1/2) proxenos-agora::coord nonmember_candidates::a_direct_dialer_the_seat_refuses_counts_the_seats_candidate_frames
+relay non-member dials: 10 of 10 pending at the deadline
+        PASS [  21.171s] (2/2) proxenos-agora::coord nonmember_candidates::a_relay_dialer_the_seat_does_not_admit_is_left_unanswered
+     Summary [  24.440s] 2 tests run: 2 passed, 63 skipped
+== run 23
+direct refused dial 0: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 1: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 2: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 3: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 4: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 5: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 6: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 7: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 8: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 9: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        PASS [   3.161s] (1/2) proxenos-agora::coord nonmember_candidates::a_direct_dialer_the_seat_refuses_counts_the_seats_candidate_frames
+relay non-member dials: 10 of 10 pending at the deadline
+        PASS [  21.130s] (2/2) proxenos-agora::coord nonmember_candidates::a_relay_dialer_the_seat_does_not_admit_is_left_unanswered
+     Summary [  24.292s] 2 tests run: 2 passed, 63 skipped
+== run 24
+direct refused dial 0: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 1: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 2: 0 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 3: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 4: 0 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 5: 0 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 6: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 7: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 8: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 9: 0 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dials: ADD_ADDRESS frames per dial [3, 3, 0, 3, 0, 0, 3, 3, 3, 0]
+        PASS [   3.523s] (1/2) proxenos-agora::coord nonmember_candidates::a_direct_dialer_the_seat_refuses_counts_the_seats_candidate_frames
+relay non-member dials: 10 of 10 pending at the deadline
+        PASS [  21.175s] (2/2) proxenos-agora::coord nonmember_candidates::a_relay_dialer_the_seat_does_not_admit_is_left_unanswered
+     Summary [  24.700s] 2 tests run: 2 passed, 63 skipped
+== run 25
+direct refused dial 0: 0 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 1: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 2: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 3: 0 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 4: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 5: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 6: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 7: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 8: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 9: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dials: ADD_ADDRESS frames per dial [0, 3, 3, 0, 3, 3, 3, 3, 3, 3]
+        PASS [   3.343s] (1/2) proxenos-agora::coord nonmember_candidates::a_direct_dialer_the_seat_refuses_counts_the_seats_candidate_frames
+relay non-member dials: 10 of 10 pending at the deadline
+        PASS [  21.172s] (2/2) proxenos-agora::coord nonmember_candidates::a_relay_dialer_the_seat_does_not_admit_is_left_unanswered
+     Summary [  24.516s] 2 tests run: 2 passed, 63 skipped
+== run 26
+direct refused dial 0: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 1: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 2: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 3: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 4: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 5: 0 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 6: 0 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 7: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 8: 0 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 9: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 0, 0, 3, 0, 3]
+        PASS [   3.272s] (1/2) proxenos-agora::coord nonmember_candidates::a_direct_dialer_the_seat_refuses_counts_the_seats_candidate_frames
+relay non-member dials: 10 of 10 pending at the deadline
+        PASS [  21.226s] (2/2) proxenos-agora::coord nonmember_candidates::a_relay_dialer_the_seat_does_not_admit_is_left_unanswered
+     Summary [  24.499s] 2 tests run: 2 passed, 63 skipped
+== run 27
+direct refused dial 0: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 1: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 2: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 3: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 4: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 5: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 6: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 7: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 8: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 9: 0 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 3, 3, 3, 3, 0]
+        PASS [   3.183s] (1/2) proxenos-agora::coord nonmember_candidates::a_direct_dialer_the_seat_refuses_counts_the_seats_candidate_frames
+relay non-member dials: 10 of 10 pending at the deadline
+        PASS [  21.149s] (2/2) proxenos-agora::coord nonmember_candidates::a_relay_dialer_the_seat_does_not_admit_is_left_unanswered
+     Summary [  24.332s] 2 tests run: 2 passed, 63 skipped
+== run 28
+direct refused dial 0: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 1: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 2: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 3: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 4: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 5: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 6: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 7: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 8: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 9: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        PASS [   3.192s] (1/2) proxenos-agora::coord nonmember_candidates::a_direct_dialer_the_seat_refuses_counts_the_seats_candidate_frames
+relay non-member dials: 10 of 10 pending at the deadline
+        PASS [  21.132s] (2/2) proxenos-agora::coord nonmember_candidates::a_relay_dialer_the_seat_does_not_admit_is_left_unanswered
+     Summary [  24.325s] 2 tests run: 2 passed, 63 skipped
+== run 29
+direct refused dial 0: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 1: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 2: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 3: 0 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 4: 0 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 5: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 6: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 7: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 8: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 9: 0 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 0, 0, 3, 3, 3, 3, 0]
+        PASS [   3.284s] (1/2) proxenos-agora::coord nonmember_candidates::a_direct_dialer_the_seat_refuses_counts_the_seats_candidate_frames
+relay non-member dials: 10 of 10 pending at the deadline
+        PASS [  21.194s] (2/2) proxenos-agora::coord nonmember_candidates::a_relay_dialer_the_seat_does_not_admit_is_left_unanswered
+     Summary [  24.479s] 2 tests run: 2 passed, 63 skipped
+== run 30
+direct refused dial 0: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 1: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 2: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 3: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 4: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 5: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 6: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 7: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 8: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 9: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        PASS [   3.209s] (1/2) proxenos-agora::coord nonmember_candidates::a_direct_dialer_the_seat_refuses_counts_the_seats_candidate_frames
+relay non-member dials: 10 of 10 pending at the deadline
+        PASS [  21.196s] (2/2) proxenos-agora::coord nonmember_candidates::a_relay_dialer_the_seat_does_not_admit_is_left_unanswered
+     Summary [  24.405s] 2 tests run: 2 passed, 63 skipped
+2026-11-26 12:47:57 CST
