@@ -2643,12 +2643,12 @@ impl SupervisorCore {
                     .authorized
                     .read()
                     .unwrap_or_else(PoisonError::into_inner);
-                let own = !set.contains_at(&self.local_id, now);
+                let local = self.local_id;
                 self.registry
                     .iter()
                     .flat_map(|(peer, conns)| {
                         conns.iter().filter_map(|c| {
-                            agent_coverage_close(&**h, *peer, c, &set, now, own).map(|input| {
+                            agent_coverage_close(&**h, *peer, c, &set, now, local).map(|input| {
                                 (
                                     ConnKey {
                                         peer: *peer,
@@ -3939,8 +3939,8 @@ impl SupervisorCore {
     /// clause is scoped to `ConnKind::Ssh` and never applies here.) The
     /// predicates are the sweep's own (`relay_deauthorized`,
     /// `agent_coverage_close`), so the two cannot disagree; this seat's own
-    /// membership (`own`) is derived at each call site, the same
-    /// `contains_at(local_id, now)` on the same set the handler reads. Every
+    /// membership is derived inside `agent_coverage_close`, from the same set
+    /// and instant the handler is given. Every
     /// term is judged at the `now` it is given, as the sweep's are, so a test
     /// can drive it at an instant the wall clock has not reached.
     fn recheck_agent_conn(&mut self, key: ConnKey, now: u64) {
@@ -3964,10 +3964,9 @@ impl SupervisorCore {
             } else if ceiling.active() && relay_deauthorized(c, &ceiling) {
                 Some(Input::RelayDeauthorized)
             } else {
-                let own = !set.contains_at(&self.local_id, now);
                 self.ssh_agent_handler
                     .as_deref()
-                    .and_then(|h| agent_coverage_close(h, key.peer, c, &set, now, own))
+                    .and_then(|h| agent_coverage_close(h, key.peer, c, &set, now, self.local_id))
             }
         };
         if let Some(input) = input {
@@ -4839,17 +4838,19 @@ fn relay_deauthorized(c: &SupervisedConn, ceiling: &RelayCeiling) -> bool {
 /// spares it; otherwise the input it closes with — `Revoked` for a
 /// requester whose cert has lapsed (membership, not grant omission; F-15),
 /// `GrantRevoked` for every other coverage loss — and `Revoked` too when
-/// `own` says this seat itself is not a member at `now` (its cert lapsed, or
-/// the set no longer binds it: a membership loss on this side). The label is
-/// all it changes: whether the connection closes is the handler's answer
-/// alone. See `sweep()`.
+/// this seat (`local`) is itself not a member of `set` at `now` (its cert
+/// lapsed, or the set no longer binds it: a membership loss on this side).
+/// That term is derived here, from the set and the instant the handler is
+/// given, so no caller can judge it at another instant or from another set.
+/// The label is all it changes: whether the connection closes is the
+/// handler's answer alone. See `sweep()`.
 fn agent_coverage_close(
     h: &dyn crate::ssh_agent::SshAgentHandler,
     peer: MeshId,
     c: &SupervisedConn,
     set: &AuthorizedSet,
     now: u64,
-    own: bool,
+    local: MeshId,
 ) -> Option<Input> {
     let lost = c.kind == ConnKind::SshAgent
         && c.direction == Direction::TheyDialed
@@ -4867,6 +4868,7 @@ fn agent_coverage_close(
         .sole_device_uuid_of(&peer)
         .and_then(|uuid| set.not_after_of(uuid))
         .is_some_and(|not_after| not_after < now);
+    let own = !set.contains_at(&local, now);
     Some(if lapsed || own {
         Input::Revoked
     } else {
@@ -12630,9 +12632,9 @@ mod tests {
     ///
     /// Since `future/0120` the membership clause judges at the clock, so it
     /// is that clause, not the agent clause, that closes D here; both say
-    /// `revoked`. The agent clause's own lapse attribution (the clock-read
-    /// straddle) is pinned with an injected clock by
-    /// `the_lapse_attribution_holds_at_its_boundaries_and_across_the_expiry_second`.
+    /// `revoked`. The agent clause's own lapse attribution, at its
+    /// boundaries and at the one instant its handler is given, is pinned by
+    /// `the_lapse_attribution_holds_at_its_boundaries_and_at_the_handlers_instant`.
     /// The control is a second, in-window requester whose key lost coverage
     /// in the same sweep: it keeps `grant-revoked`.
     #[tokio::test]
@@ -12740,12 +12742,13 @@ mod tests {
     /// gortyn/4.6 review F-15, round 2: `agent_coverage_close`'s attribution
     /// at its boundaries. The cert lapses at `not_after` exclusive (a
     /// cert is in window AT its `not_after`, as `verify_cert` reads it); an
-    /// unbound peer is never "lapsed"; this seat's own loss (`own`) labels
-    /// `revoked` whatever the peer's term says; and the handler judges at the
-    /// SAME instant the label reads, so no expiry second can fall between its
-    /// answer and the label (it reads no clock of its own).
+    /// unbound peer is never "lapsed"; this seat's own loss, judged from the
+    /// given set at the given instant, labels `revoked` whatever the peer's
+    /// term says; and the handler judges at the SAME instant the label reads,
+    /// so no expiry second can fall between its answer and the label (it
+    /// reads no clock of its own).
     #[tokio::test]
-    async fn the_lapse_attribution_holds_at_its_boundaries_and_across_the_expiry_second() {
+    async fn the_lapse_attribution_holds_at_its_boundaries_and_at_the_handlers_instant() {
         use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
         /// Retains nothing, and records the instant it was asked to judge at.
         struct Losing {
@@ -12845,9 +12848,11 @@ mod tests {
             Some(x)
         );
 
-        // (row, the set, the instant, this seat's own loss, the expected
-        // close). Every row but the last passes `own` false, so it judges the
-        // PEER's term alone; the "unbound" set binds this seat and not D.
+        // (row, the set, the instant, the expected close). In every set but
+        // the last this seat is in window at every instant its rows judge, so
+        // those rows judge the PEER's term alone; the "unbound" set binds this
+        // seat and not D. The last set lapses THIS seat at `x - 1` and keeps D
+        // in window, so only this seat's own term can make its row `revoked`.
         let unbound = AuthorizedSet::from_snapshot(
             &root.sign_snapshot(1, &certs[..1], &[]).unwrap(),
             &root.root_public_sec1(),
@@ -12856,35 +12861,51 @@ mod tests {
         )
         .unwrap();
         assert!(unbound.contains(&id_self) && unbound.sole_device_uuid_of(&id_d).is_none());
-        let rows: [(&str, &AuthorizedSet, u64, bool, Input); 4] = [
+        let own_certs: Vec<_> = members
+            .iter()
+            .map(|(id, dev)| {
+                let mut payload = member_payload(*id, dev);
+                if *id == id_self {
+                    payload.not_after_unix = x - 1;
+                }
+                root.mint(payload).unwrap()
+            })
+            .collect();
+        let own_lapsed = AuthorizedSet::from_snapshot(
+            &root.sign_snapshot(1, &own_certs, &[]).unwrap(),
+            &root.root_public_sec1(),
+            x - 3600,
+            VerifierPolicy::AllowDevSoftware,
+        )
+        .unwrap();
+        assert!(!own_lapsed.contains_at(&id_self, x) && own_lapsed.contains_at(&id_d, x));
+        assert!(set.contains_at(&id_self, x + 1) && unbound.contains_at(&id_self, x + 1));
+        let rows: [(&str, &AuthorizedSet, u64, Input); 4] = [
             (
                 "AT not_after: still in window",
                 &set,
                 x,
-                false,
                 Input::GrantRevoked,
             ),
-            ("one second past", &set, x + 1, false, Input::Revoked),
+            ("one second past", &set, x + 1, Input::Revoked),
             (
                 "an unbound peer is never lapsed",
                 &unbound,
                 x + 1,
-                false,
                 Input::GrantRevoked,
             ),
             (
                 "this seat's own loss, the peer in window",
-                &set,
+                &own_lapsed,
                 x,
-                true,
                 Input::Revoked,
             ),
         ];
-        for (row, set, now, own, expected) in rows {
+        for (row, set, now, expected) in rows {
             let handler = Losing {
                 judged_at: AtomicU64::new(0),
             };
-            let got = agent_coverage_close(&handler, id_d, conn, set, now, own);
+            let got = agent_coverage_close(&handler, id_d, conn, set, now, id_self);
             assert_eq!(got, Some(expected), "{row}");
             assert_eq!(
                 handler.judged_at.load(SeqCst),

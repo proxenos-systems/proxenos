@@ -3592,7 +3592,7 @@ async fn a_non_renderable_context_is_refused_at_this_seats_parse() {
 /// sweep for the omission and detach paths, and the expiry path reaches it
 /// through this same predicate.
 ///
-/// The record is installed ONCE, live, and then only the clock moves: the
+/// The record is installed ONCE, live, and then only the instant moves: the
 /// first version of this pin installed an already-expired seq 2, so an
 /// answer cached per installed sequence passed it (gortyn/4.6 review F-62).
 #[tokio::test]
@@ -3602,25 +3602,22 @@ async fn an_expired_record_retains_nothing_without_any_install() {
             .to_string();
     let rig = Rig::new(EnforcePosture::On).await;
     let now = now_unix();
-    // Two seconds, not one: the whole-second clock can tick between `now`
-    // and the positive control below, and `now + 1` then lapses before it.
-    let expires = now + 2;
+    let expires = now + 1;
     rig.install_window(1, rig.binding(&[PEER]), now - 60, expires);
     assert!(
         rig.handler
-            .retains_key(endpoint(2), &rig.snapshot(), &served, now_unix()),
+            .retains_key(endpoint(2), &rig.snapshot(), &served, now),
         "the live record retains, or the expiry below proves nothing"
     );
 
     // Nothing else changes: no install, no omission, no detach, no membership
-    // edit — only the clock moves past the record's TTL (whole seconds, so
-    // this waits at most ~3 s).
-    while now_unix() < expires {
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    }
+    // edit — only the instant the handler judges at moves past the record's
+    // TTL. The handler reads no clock of its own, so no wall-clock wait.
+    // Judged AT `expires`: a record's window is exclusive of its end, so the
+    // first instant it retains nothing is `expires` itself.
     assert!(
         !rig.handler
-            .retains_key(endpoint(2), &rig.snapshot(), &served, now_unix()),
+            .retains_key(endpoint(2), &rig.snapshot(), &served, expires),
         "an expired record retains nothing, so the sweep closes the connection"
     );
 }
