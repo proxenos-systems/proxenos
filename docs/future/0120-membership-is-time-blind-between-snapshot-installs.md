@@ -16,7 +16,7 @@
 > the same way, bounded only by grant TTLs and the 90-day set staleness
 > ceiling. Surfaced 2026-09-17 by the gortyn/phase-4 threat-model review
 > (relay lens) and verified against the tree at `6e468555`.
-> **Resolved:** release-readiness, a872dd2d, c8d42a05 and 0c33ab60 (2026-11-29), and 91809efd, e02de1da, 9bc3be38 and ebe55212 (2026-11-30) —
+> **Resolved:** release-readiness, a872dd2d, c8d42a05 and 0c33ab60 (2026-11-29), and 91809efd, e02de1da, 9bc3be38, ebe55212 and 390b4918 (2026-11-30) —
 > membership is judged at the seat's clock wherever a seat judges it: `AuthorizedSet::contains_at` (in until the end of the
 > cert's `not_after_unix` second, no skew tolerance, rr-k1-lapse-handling-1) backs the transport
 > gate and its early refusal, the supervisor's sweep, dial targets, redials, the coordinator
@@ -99,6 +99,19 @@
 > membership 20261130-205413Z-46117-000000; its handler call 20261130-205427Z-46609-000000; its peer's
 > membership 20261130-205441Z-47104-000000); the seat proof's clock pin stands from 9bc3be38
 > (20261130-181228Z-82220-000000; crates/proxenos-grants unchanged since).
+> Since 390b4918 (rr-891-delta3-1), the agent clause's label function derives this seat's own membership
+> itself, from the set and the instant it is given, at both of its callers. Pinned at 390b4918 against
+> the controls 20261201-052805Z-5067-000000 (4 selected / 0 failed, `--features mesh`) and
+> 20261201-052821Z-5513-000000 (1 / 0), both VIOLATED and clean, one splice per run, each MET,
+> 1 selected / 1 failed: the own term dropped,
+> `the_lapse_attribution_holds_at_its_boundaries_and_at_the_handlers_instant`
+> 20261201-052829Z-5818-000000 and `a_seat_that_is_not_a_member_closes_its_covered_conns_revoked`
+> 20261201-052838Z-6230-000000; the own term judged at the wall clock,
+> `the_sweep_asks_both_handlers_and_labels_at_its_given_instant` 20261201-052848Z-6622-000000 and
+> `the_record_time_recheck_asks_and_labels_at_its_given_instant` 20261201-052857Z-7031-000000.
+> `an_expired_record_retains_nothing_without_any_install` judges at the record's last live second and at
+> its end, with no wall-clock wait; its two splices, each MET, 1 selected / 1 failed: the window's end
+> term dropped 20261201-052907Z-7444-000000; the end made inclusive 20261201-052923Z-7985-000000.
 > **Related:** [gortyn/phase-4 PRD](../prds/gortyn/phase-4-mesh-agent-forwarding.md)
 > (locked decisions 3 and 7; P4-13),
 > [the phase-4 threat-model review](../prds/gortyn/phase-4-threat-model-review.md)

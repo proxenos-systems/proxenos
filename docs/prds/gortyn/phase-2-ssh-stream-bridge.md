@@ -167,9 +167,9 @@
    > holds while the target is a member. Since e02de1da a target that is
    > itself not a member at its own clock (its certificate lapsed, or the
    > installed set no longer binds it) labels the closes its grant clause
-   > makes `revoked`, a membership loss, not `grant-revoked`; what closes is
-   > unchanged. Left beside the unedited decision because editing a closed
-   > phase's PRD body rewrites the record of what that phase believed.
+   > makes `revoked`, a membership loss, not `grant-revoked`. Left beside
+   > the unedited decision because editing a closed phase's PRD body
+   > rewrites the record of what that phase believed.
 
 6. **Authorization stays three-layer.** ALPN admission (may this seat reach
    sshd at all — `ssh-admission`) → agent signing policy (may this key sign
