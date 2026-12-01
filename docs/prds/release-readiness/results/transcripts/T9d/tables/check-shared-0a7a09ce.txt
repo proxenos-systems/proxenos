@@ -1,0 +1,23 @@
+prediction file shared: sha256 5882a4476dfcb5a2f5e23bc56a94fcadb54a887cdd62d3f90209a06df8eb681d
+table sha256 e60590cd178756b3ef4c182f7f7f803de4151ce2893abbc5c1f5c1c7fa831cc7; polarity discriminate; suite discriminate-package; head 0a7a09ce46ed623c3f41ad5c437e338d9e816d6b (from --head)
+OK   row 1 control-ipc 20261130-075513Z-13956-000000 violated
+OK   row 2 control-agora 20261130-075540Z-14554-000000 violated
+OK   row 3 K2a 20261130-075611Z-15195-000000 met
+OK   row 4 K3o 20261130-075619Z-15551-000000 met
+OK   row 5 K8b 20261130-075627Z-15785-000000 met
+OK   row 6 S15 20261130-075635Z-16032-000000 met
+OK   row 7 S27 20261130-075658Z-16676-000000 met
+OK   row 8 S36 20261130-075705Z-16986-000000 met
+OK   row 9 V10b 20261130-075714Z-17587-000000 met
+OK   row 10 K11d 20261130-075737Z-24758-000000 met
+OK   row 11 K3 20261130-075744Z-25005-000000 met
+OK   row 12 K3m 20261130-075752Z-25359-000000 met
+OK   row 13 S39 20261130-075759Z-25651-000000 met
+OK   row 14 LC 20261130-075807Z-27677-000000 met
+OK   row 15 LD 20261130-075816Z-31485-000000 met
+OK   row 16 LW 20261130-075825Z-33093-000000 met
+run ids unique: 16 of 16
+SKIPPED --applied-dir: applied patches were NOT compared with the frozen patches
+SKIPPED --base-file/--target-path: spliced-file hashes were NOT recomputed
+SKIPPED --splice-log: the splice log was NOT compared (patch name, exit, hash)
+TOTAL rows=16 ok=16 DIFF=0 skipped-checks=3 splice-rows-caught=14 of 14 (rows declared uncaught: 0)

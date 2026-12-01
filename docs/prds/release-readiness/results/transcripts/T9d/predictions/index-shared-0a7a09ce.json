@@ -1,0 +1,94 @@
+[
+ {
+  "splice": "K2a",
+  "tests": [
+   "test(=door::tests::a_handler_aborted_before_its_first_poll_closes_with_the_refusal_code)"
+  ],
+  "patch": "K2a.patch"
+ },
+ {
+  "splice": "K3o",
+  "tests": [
+   "test(=door::tests::a_handler_dropped_mid_read_closes_with_the_refusal_code_before_its_stream_drops)"
+  ],
+  "patch": "K3o.patch"
+ },
+ {
+  "splice": "K8b",
+  "tests": [
+   "test(=run_loop::tests::run_hosted_shuts_the_relay_down_when_the_coordinator_bind_fails)"
+  ],
+  "patch": "K8b.patch"
+ },
+ {
+  "splice": "S15",
+  "tests": [
+   "test(=door::the_answer_deadline_frees_a_permit_whose_client_never_reads)"
+  ],
+  "patch": "S15.patch"
+ },
+ {
+  "splice": "S27",
+  "tests": [
+   "test(=door::tests::the_read_deadline_runs_from_the_accept_not_the_first_poll)"
+  ],
+  "patch": "S27.patch"
+ },
+ {
+  "splice": "S36",
+  "tests": [
+   "test(=door::tests::a_body_never_finished_is_refused_at_the_read_deadline)"
+  ],
+  "patch": "S36.patch"
+ },
+ {
+  "splice": "V10b",
+  "tests": [
+   "test(=door::the_bound_and_the_deadline_are_released_on_every_exit_path)"
+  ],
+  "patch": "V10b.patch"
+ },
+ {
+  "splice": "K11d",
+  "tests": [
+   "test(=door::tests::a_request_cap_of_usize_max_still_reads_and_decides_a_small_body)"
+  ],
+  "patch": "K11d.patch"
+ },
+ {
+  "splice": "K3",
+  "tests": [
+   "test(=door::the_doors_shutdown_ends_its_live_handlers_before_serve_returns)",
+   "test(=door::tests::a_handler_dropped_mid_read_closes_with_the_refusal_code_before_its_stream_drops)"
+  ],
+  "patch": "K3.patch"
+ },
+ {
+  "splice": "S39",
+  "tests": [
+   "test(=door::the_doors_shutdown_ends_its_live_handlers_before_serve_returns)"
+  ],
+  "patch": "S39.patch"
+ },
+ {
+  "splice": "LC",
+  "tests": [
+   "test(=door::the_doors_shutdown_ends_its_live_handlers_before_serve_returns)"
+  ],
+  "patch": "LC.patch"
+ },
+ {
+  "splice": "LD",
+  "tests": [
+   "test(=door::tests::a_read_deadline_of_duration_max_still_reads_and_decides_a_small_body)"
+  ],
+  "patch": "LD.patch"
+ },
+ {
+  "splice": "LW",
+  "tests": [
+   "test(=door::tests::a_request_cap_of_usize_max_still_reads_and_decides_a_small_body)"
+  ],
+  "patch": "LW.patch"
+ }
+]

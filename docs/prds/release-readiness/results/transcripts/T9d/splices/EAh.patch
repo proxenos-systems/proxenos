@@ -1,0 +1,20 @@
+--- a/crates/proxenos-agora/src/lib.rs
++++ b/crates/proxenos-agora/src/lib.rs
+@@ -655,6 +655,8 @@
+             let term = std::future::pending::<Option<()>>();
+             tokio::select! {
+                 biased;
++                _ = int => break,
++                _ = term => break,
+                 res = server.join() => {
+                     tracing::error!(?res, "relay server task ended");
+                     // Its task is joined: the stop below does not shut it
+@@ -665,8 +667,6 @@
+                     relay_ended = true;
+                     break;
+                 }
+-                _ = int => break,
+-                _ = term => break,
+                 _ = usr1 => {
+                     // The per-source caps' own re-read (rr-door-cap-reread-1):
+                     // it touches nothing but the two caps.

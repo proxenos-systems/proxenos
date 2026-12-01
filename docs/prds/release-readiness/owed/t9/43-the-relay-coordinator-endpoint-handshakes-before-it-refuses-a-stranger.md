@@ -42,6 +42,40 @@ The ruling names its own limits, and closing this item states them as residuals:
 to direct paths only, so a stranger reaching the endpoint over a relayed path is not covered, and a
 flood from many source addresses still defeats it.
 
+## Status at the relay door build (2026-11-17): still OPEN
+
+- **Built:** the per-source cap applies to this endpoint, under its own key,
+  `[transport] coordinator_per_source_live_conns`, counted apart from the door's
+  (rr-door-cap-split-1). With the key absent the coordinator is uncapped (off), as ADR 0028's door
+  amendment records, until this item's starvation run is done; the cap is switched on for the
+  coordinator only with a measured basis.
+- **Measured, not closed:** a starvation run on odin (x86_64, a container, `--network none`) is
+  recorded INCONCLUSIVE by the reading frozen before it (rr-door-starvation-odin-result-1). Its
+  validity step failed: the member loop waits for each fetch, so the cap-off arm made 24 attempts
+  where the reading required 80. By the same frozen thresholds, the cap-off arm's own figures
+  (1 failed of 24, p95 0.93 s) did not reach "reproduced" either. The raw figures are in the build's
+  record; they are facts, not a verdict. An earlier mac-dev run and a mac-dev smoke did not close
+  it either.
+- **Owed next:** a run with a changed instrument: the member dials on a fixed cadence, and each
+  arm's validity is judged by its duration. Its reading is written first, states that its
+  thresholds were set knowing the odin figures, and goes to the arbiter by hash with the instrument.
+- **Dialling by relay and directly at once:** Dialling the coordinator by relay and directly at once
+  with its cap on is not pinned by a test or a recorded run. The starvation re-run's instrument must
+  cover it before the cap is switched on for the coordinator, including the order in which a retried
+  first packet arrives by relay before its direct copy.
+- **A peer that vanishes, by reading:** with the cap on, a peer that vanishes without closing (a
+  crash, a lost network) keeps its address's share until the coordinator's idle timeout ends the
+  connection, so several such peers behind one address can hold that address's share for that
+  long. The release on an orderly close and on a server-side drop is pinned (S4, S4b); the time a
+  release takes after a peer vanishes is not, and the re-run's instrument measures it before the
+  cap is switched on.
+- **A note from #867's first review round, by reading:** with the coordinator's cap on, a dial that
+  offers the coordinator both paths at once can leave a handshake attempt held, uncounted or
+  counted, until the library's idle timeout ends it. Nothing leaks, but enough redials at once (after
+  a coordinator restart, say) could fill the accept path's in-flight handshakes for that long. It is
+  not measured, and it is one more thing the re-run's instrument looks for.
+- This item does not claim the starvation fixed.
+
 ## Related
 
 - Operator ruling rr-join-r2-flood-1 (the rulings ledger).

@@ -1,0 +1,81 @@
+{
+  "suite": "discriminate-package",
+  "polarity": "discriminate",
+  "head": "65246aa387f0ac2e1c90eeca1294f4cd3ae7be7c",
+  "rows": [
+    {
+      "label": "control-agora-quiet",
+      "kind": "control",
+      "run_id": "20261201-024223Z-3055-000000",
+      "verdict": "violated",
+      "head": "65246aa387f0ac2e1c90eeca1294f4cd3ae7be7c",
+      "test": "test(=door::the_door_limits_carry_a_request_at_the_cap_and_refuse_one_over_it) | test(=slots::tests::door_pins::a_mark_is_read_in_one_observation_of_the_slot)",
+      "counts": {
+        "run": 2,
+        "passed": 2,
+        "failed": 0
+      },
+      "failing": []
+    },
+    {
+      "label": "KT3b",
+      "kind": "splice",
+      "run_id": "20261201-024235Z-3370-000000",
+      "verdict": "met",
+      "head": "65246aa387f0ac2e1c90eeca1294f4cd3ae7be7c",
+      "test": "test(=door::the_door_limits_carry_a_request_at_the_cap_and_refuse_one_over_it)",
+      "counts": {
+        "run": 1,
+        "passed": 0,
+        "failed": 1
+      },
+      "failing": [
+        "proxenos-agora::coord door::the_door_limits_carry_a_request_at_the_cap_and_refuse_one_over_it"
+      ],
+      "splice": "KT3b",
+      "patch": "KT3b.patch",
+      "spliced_sha256": "5a0a056b27b79610a57e8a0d608dc861b8ef63537b0ba188e96602ee0d8a5abf",
+      "first_issue": "crates/proxenos-agora/tests/coord/door.rs:1114"
+    },
+    {
+      "label": "S44",
+      "kind": "splice",
+      "run_id": "20261201-024246Z-3686-000000",
+      "verdict": "met",
+      "head": "65246aa387f0ac2e1c90eeca1294f4cd3ae7be7c",
+      "test": "test(=door::the_door_limits_carry_a_request_at_the_cap_and_refuse_one_over_it)",
+      "counts": {
+        "run": 1,
+        "passed": 0,
+        "failed": 1
+      },
+      "failing": [
+        "proxenos-agora::coord door::the_door_limits_carry_a_request_at_the_cap_and_refuse_one_over_it"
+      ],
+      "splice": "S44",
+      "patch": "S44.patch",
+      "spliced_sha256": "14596e34456736b4a865ef2d8a569a375c1cc5845a85cc19b42d8ab3ed2c6d5b",
+      "first_issue": "crates/proxenos-agora/tests/coord/door.rs:1114"
+    },
+    {
+      "label": "K5-quiet",
+      "kind": "splice",
+      "run_id": "20261201-024309Z-4152-000000",
+      "verdict": "met",
+      "head": "65246aa387f0ac2e1c90eeca1294f4cd3ae7be7c",
+      "test": "test(=slots::tests::door_pins::a_mark_is_read_in_one_observation_of_the_slot)",
+      "counts": {
+        "run": 1,
+        "passed": 0,
+        "failed": 1
+      },
+      "failing": [
+        "proxenos-agora slots::tests::door_pins::a_mark_is_read_in_one_observation_of_the_slot"
+      ],
+      "splice": "K5",
+      "patch": "K5.patch",
+      "spliced_sha256": "f61214fb5654d8c43603437671a383e29c4244cf7ffb927849b5176359398549",
+      "first_issue": "crates/proxenos-agora/src/slots.rs:3014"
+    }
+  ]
+}

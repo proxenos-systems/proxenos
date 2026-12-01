@@ -48,6 +48,7 @@
 //! | `proxenos/agent/1` | **retired** (bound gortyn/4.1 to mesh agent forwarding until stoa, owed release-readiness t13/104, renamed it `proxenos/ssh-agent/1`; this build has no constant for it and does not offer it. Never bound again (rr-stoa-agent1-retired-1)) |
 //! | `proxenos/stoa/1` | **bound** (stoa, owed release-readiness t13/104, `STOA_ALPN` — the fleet operations: one seat's envelope-gated audit and pool reads of another, moved from `proxenos/a2a/1` with their frames, envelope and gates unchanged; offered IFF a `StoaHandler` is configured, fail-closed; the stream semantics stay a two-way door behind the ALPN version) |
 //! | `proxenos/ssh-agent/1` | **bound** (stoa, owed release-readiness t13/104, `SSH_AGENT_ALPN`, ADR 0029 — mesh ssh-agent forwarding, renamed from `proxenos/agent/1` (bound gortyn/4.1) with its frames byte-identical: the key-holding seat's upstream ssh-agent reached per signature through its own `ssh-signing` verdict). Offered IFF an `SshAgentHandler` is configured (`[mesh].serve_ssh_agent`, fail-closed — the stoa idiom; the outbound dial leg registers handler-free, the ssh `WeDialed` exemption's twin); membership gates the connection at accept; framed throughout with its OWN caps, never the shared 4 MiB; ONE bidi stream per dialing agent connection FOR LIFE; bounds are per PEER across that peer's connections; retention is KEY-granular through the `Event::SshAgentKeyServed` write-site guard, and the grant-coverage sweep clause is scoped to `ConnKind::SshAgent` + `Direction::TheyDialed` — the same not-the-obvious-one discriminating-test shape as ssh (see the `ssh_agent` module docs). Served by the daemon's `KernelSshAgentHandler` (gortyn/4.2) when `[mesh].serve_ssh_agent` is set; dialed by the forwarding door (gortyn/4.3) |
+//! | `proxenos/submit/1` | **bound** (join-ceremony, `SUBMIT_ALPN` — the hosted relay's snapshot door, ADR 0028's door amendment: one request (a paid voucher and a signed snapshot) and one reply per connection, on the door's own endpoint under its own key, a member of no mesh; offered only by `proxenos-agora` IFF the door's config table is present (fail-closed); spoken only by the join step's short-lived endpoint, never by the running daemon) |
 //!
 //! # Close-code table (documented consts; informational, never trust-bearing)
 //!
@@ -254,6 +255,14 @@ pub const SSH_ALPN: &[u8] = b"proxenos/ssh/1";
 /// offer the ALPN, and audit rows name the pairs.)
 #[cfg(feature = "mesh")]
 pub const SSH_AGENT_ALPN: &[u8] = b"proxenos/ssh-agent/1";
+
+/// The hosted relay's snapshot-door ALPN (join-ceremony; see the crate-level
+/// registry table): ONE request (a paid voucher and a signed snapshot) and
+/// one reply per connection, on the door's own endpoint under its own key.
+/// Offered only by `proxenos-agora`, iff the door's config table is present;
+/// spoken only by the join step's short-lived endpoint.
+#[cfg(feature = "mesh")]
+pub const SUBMIT_ALPN: &[u8] = b"proxenos/submit/1";
 
 /// The mDNS LAN-discovery service name (byzantion/2.1, the ratified rider) —
 /// announcements appear as `<endpoint-id>._proxenosv1._udp.local` on the

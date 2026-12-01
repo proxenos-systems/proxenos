@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-agora/src/config.rs b/crates/proxenos-agora/src/config.rs
+index e977bc98f..bac30b2ba 100644
+--- a/crates/proxenos-agora/src/config.rs
++++ b/crates/proxenos-agora/src/config.rs
+@@ -120,7 +120,7 @@ impl<'de> Deserialize<'de> for CapSetting {
+                 .and_then(std::num::NonZeroUsize::new)
+                 .map(Self::Share)
+                 .ok_or_else(|| D::Error::custom(format!("{WANT}; got {n}"))),
+-            Ok(Raw::Word(w)) if w == "off" => Ok(Self::Off),
++            Ok(Raw::Word(w)) if w.eq_ignore_ascii_case("off") => Ok(Self::Off),
+             Ok(Raw::Word(w)) => Err(D::Error::custom(format!("{WANT}; got {w:?}"))),
+             Err(_) => Err(D::Error::custom(WANT)),
+         }

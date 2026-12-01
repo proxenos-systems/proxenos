@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-agora/src/door.rs b/crates/proxenos-agora/src/door.rs
+index ef87bdd78..3f2b2d94d 100644
+--- a/crates/proxenos-agora/src/door.rs
++++ b/crates/proxenos-agora/src/door.rs
+@@ -605,7 +605,7 @@ impl SnapshotDoor {
+             Some(conn.peer_id()),
+             None,
+             slot,
+-            Some(step.as_str().to_string()),
++            Some(format!("{} from 127.0.0.1", step.as_str())),
+         );
+     }
+ 

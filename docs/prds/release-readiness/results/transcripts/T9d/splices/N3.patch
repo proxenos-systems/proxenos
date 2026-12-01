@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-agora/src/config.rs b/crates/proxenos-agora/src/config.rs
+index e977bc98f..a80241415 100644
+--- a/crates/proxenos-agora/src/config.rs
++++ b/crates/proxenos-agora/src/config.rs
+@@ -170,7 +170,7 @@ impl BoxCaps {
+     pub fn from_config(config: &Config) -> Self {
+         Self {
+             coordinator: proxenos_ipc::SourceCap::new(config.coordinator_cap().share()),
+-            door: proxenos_ipc::SourceCap::new(config.door_cap().share()),
++            door: proxenos_ipc::SourceCap::new(config.coordinator_cap().share()),
+         }
+     }
+ }

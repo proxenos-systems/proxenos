@@ -72,6 +72,10 @@ pub const JOURNAL_FIELDS: &[&str] = &[
     "candidate",
     "current",
     "installed",
+    "already_current",
+    "refused",
+    "coordinator_per_source_live_conns",
+    "door_per_source_live_conns",
     "floor",
     "event",
     "detail",
@@ -347,6 +351,31 @@ mod tests {
             out.contains("coordinator_id=\"5e1f5e1f5e1f\""),
             "agora's own id prints: {out}"
         );
+    }
+
+    /// The SIGUSR1 re-read's line prints both shares in the journal: the
+    /// line is the only confirmation an operator gets that a reload took.
+    #[cfg(feature = "mesh")]
+    #[test]
+    fn the_cap_re_read_line_prints_both_shares() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("agora.toml");
+        std::fs::write(
+            &path,
+            "root_pub = \"/r\"\nboot_snapshot = \"/s\"\n[transport]\n\
+             coordinator_per_source_live_conns = 3\ndoor_per_source_live_conns = 5\n",
+        )
+        .expect("write");
+        let caps = crate::config::BoxCaps {
+            coordinator: proxenos_ipc::SourceCap::new(1),
+            door: proxenos_ipc::SourceCap::new(1),
+        };
+        let out = written(None, || {
+            crate::run_loop::reread_source_caps(Some(&path), &caps)
+        });
+        assert!(out.contains("SIGUSR1: per-source caps re-read"), "{out}");
+        assert!(out.contains("coordinator_per_source_live_conns=3"), "{out}");
+        assert!(out.contains("door_per_source_live_conns=5"), "{out}");
     }
 
     /// The "agora relay up" line carries a `qad` field and it reaches the

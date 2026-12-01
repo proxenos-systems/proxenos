@@ -170,8 +170,8 @@ pub trait AuditLog: Send + Sync {
     /// Append `event` to the log, computing the new entry's hash.
     /// [`SqliteAuditLog`] refuses an event whose kind is in [`RETIRED_KINDS`]
     /// with [`AuditError::RetiredKind`] and writes nothing; an implementor
-    /// that stores rows must do the same. The test fakes are not the log and
-    /// do not refuse.
+    /// that stores rows must do the same. A test fake that implements
+    /// `AuditLog` without the log behind it does not refuse.
     async fn append(&self, event: AuditEvent) -> Result<AuditEntry, AuditError>;
     /// Query entries with the given filter.
     async fn query(&self, filter: AuditQuery) -> Result<Vec<AuditEntry>, AuditError>;
@@ -2305,21 +2305,37 @@ mod tests {
     /// only `.rs` files under `crates/` are read.
     #[test]
     fn retired_audit_kinds_are_never_constructed() {
-        // (retired payload type, the type that replaced it), one row per
-        // `RETIRED_KINDS` entry, in its order; the kinds come from that list.
-        const RETIRED_TYPES: &[(&str, &str)] = &[
-            ("MeshA2aRequestedPayload", "MeshStoaRequestedPayload"),
-            ("MeshA2aServedPayload", "MeshStoaServedPayload"),
+        // (retired payload type, its kind from its own impl, the type that
+        // replaced it), one row per `RETIRED_KINDS` entry, in its order.
+        const RETIRED_TYPES: &[(&str, &str, &str)] = &[
+            (
+                "MeshA2aRequestedPayload",
+                <proxenos_proto::audit::MeshA2aRequestedPayload as AuditPayload>::KIND,
+                "MeshStoaRequestedPayload",
+            ),
+            (
+                "MeshA2aServedPayload",
+                <proxenos_proto::audit::MeshA2aServedPayload as AuditPayload>::KIND,
+                "MeshStoaServedPayload",
+            ),
         ];
         assert_eq!(
             RETIRED_TYPES.len(),
             RETIRED_KINDS.len(),
-            "one (retired type, replacement) row per RETIRED_KINDS entry"
+            "one (retired type, kind, replacement) row per RETIRED_KINDS entry"
         );
+        // The rows pair with `RETIRED_KINDS` by position, so each pair is
+        // checked: two swapped rows have the same length.
         let retired: Vec<(&str, &str, &str)> = RETIRED_TYPES
             .iter()
             .zip(RETIRED_KINDS)
-            .map(|((retired, replacement), kind)| (*retired, *kind, *replacement))
+            .map(|((retired, own_kind, replacement), kind)| {
+                assert_eq!(
+                    own_kind, kind,
+                    "the row for {retired} pairs with RETIRED_KINDS entry {kind}"
+                );
+                (*retired, *kind, *replacement)
+            })
             .collect();
         let retired = retired.as_slice();
         for (_, kind, _) in retired {

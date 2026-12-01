@@ -1,0 +1,17 @@
+prediction file quiet: sha256 2102c67028e3271a632a51b77e8d2686021fe0f49efedd6958b96c4c7531477d
+table sha256 3c6b950917af5a0bfc4c018fa991c747aa54b933c18bad0fff72c664c0d424e3; polarity discriminate; suite discriminate-package; head e33910e411288d3b5aed91ff23dcb9af8bc15c6f (from --head)
+OK   row 1 control-ipc-quiet 20261130-000143Z-16943-000000 violated
+OK   row 2 control-agora-quiet 20261130-000150Z-17335-000000 violated
+OK   row 3 S15-quiet 20261130-000200Z-17771-000000 met
+OK   row 4 V10b-quiet 20261130-000223Z-18514-000000 met
+OK   row 5 S44 20261130-000245Z-19366-000000 met
+OK   row 6 X1 20261130-000305Z-20015-000000 met
+OK   row 7 X2 20261130-000316Z-20369-000000 met
+OK   row 8 KT3b 20261130-000328Z-20800-000000 met
+OK   row 9 K5-quiet 20261130-000337Z-21202-000000 met
+OK   row 10 KT1 20261130-000344Z-21511-000000 met
+run ids unique: 10 of 10
+SKIPPED --applied-dir: applied patches were NOT compared with the frozen patches
+SKIPPED --base-file/--target-path: spliced-file hashes were NOT recomputed
+SKIPPED --splice-log: the splice log was NOT compared (patch name, exit, hash)
+TOTAL rows=10 ok=10 DIFF=0 skipped-checks=3 splice-rows-caught=8 of 8 (rows declared uncaught: 0)

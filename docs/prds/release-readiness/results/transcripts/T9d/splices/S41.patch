@@ -1,0 +1,20 @@
+--- a/crates/proxenos-agora/src/lib.rs
++++ b/crates/proxenos-agora/src/lib.rs
+@@ -567,6 +567,8 @@
+         )
+         .await?;
+         let mut door_counts = (0u64, 0u64, 0u64);
++        // The relay and the coordinator are up: the door serves.
++        let door = door.map(|bound| bound.serve(shutdown.child_token()));
+ 
+         // The relay half — the hosted entitlement gate (voucher + membership).
+         let gate = Arc::new(MeshAccessControl::with_entitlement(
+@@ -623,8 +625,6 @@
+             transport,
+             shutdown.child_token(),
+         ));
+-        // The relay and the coordinator are up: the door serves.
+-        let door = door.map(|bound| bound.serve(shutdown.child_token()));
+ 
+         // Sweep drivers: the registry wake (every install → sweep-on-fill +
+         // per-slot revocation) and the periodic tick (sweep + prune).

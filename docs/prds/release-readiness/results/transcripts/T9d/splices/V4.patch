@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-agora/src/store.rs b/crates/proxenos-agora/src/store.rs
+index d38db9cb6..2f8f41ea3 100644
+--- a/crates/proxenos-agora/src/store.rs
++++ b/crates/proxenos-agora/src/store.rs
+@@ -666,7 +666,7 @@ impl AgoraState {
+                 .installed
+                 .read()
+                 .unwrap_or_else(PoisonError::into_inner);
+-            if installed.bytes.as_deref() == Some(&*bytes) {
++            if false && installed.bytes.as_deref() == Some(&*bytes) {
+                 // For the door, "already current" also needs the current set,
+                 // read in this same hold, to name the submitter.
+                 if let Some((_, submitter)) = door
