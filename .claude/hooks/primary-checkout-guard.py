@@ -14,7 +14,9 @@
 # skill's fixer as well as the session's own edits.
 #
 # WHAT IT REFUSES (operator ruling rr-tooling-plan-2): an edit whose target
-# file's OWN checkout -- git run from the file's nearest existing directory --
+# file's OWN checkout -- git run from the nearest existing directory of the
+# file the edit would write, every symlink on its path resolved, so a link in a
+# worktree that points into the primary is judged as the primary's file --
 # is the primary (`--git-dir` equals `--git-common-dir`: a linked worktree,
 # even one nested inside the primary's tree, has its own git dir), whose HEAD
 # is the branch `main`, when the path is tracked or would be a new file git
@@ -32,9 +34,12 @@
 # a Bash `export` inside the session does not reach).
 #
 # WHAT IT DOES NOT CATCH (documented, not fixtures): Bash writes into the
-# primary (`sed -i`, `git apply`, `gh pr checkout`); an `env` entry in a
-# settings file that sets the escape.  FAIL OPEN on unparseable input or any
-# git error: a broken hook must never block a tool call.
+# primary (`sed -i`, `git apply`, `gh pr checkout`); a path whose `..` climbs
+# out of a symlinked directory (it is normalized lexically before its links
+# are resolved; what the edit tools do with such a path is not measured); an
+# `env` entry in a settings file that sets the escape.  FAIL OPEN on
+# unparseable input or any git error: a broken hook must never block a tool
+# call.
 #
 # Self-test (throwaway repos and a linked worktree):
 #   python3 .claude/hooks/primary-checkout-guard.py --test
@@ -97,7 +102,7 @@ def check(hook_input, env=None, git_bin="git", home=None):
     path = target_path(hook_input)
     if not path:
         return None
-    start = os.path.dirname(path)
+    start = os.path.dirname(os.path.realpath(path))
     while start and not os.path.isdir(start):
         parent = os.path.dirname(start)
         if parent == start:
@@ -121,6 +126,8 @@ def check(hook_input, env=None, git_bin="git", home=None):
         if rel == ".." or rel.startswith(".." + os.sep):
             return None
         tracked = git(top, "ls-files", "--error-unmatch", "--", rel, git_bin=git_bin)
+        if tracked.returncode not in (0, 1):
+            return None  # a git error: fail open
         if tracked.returncode == 0:
             kind = "a tracked file"
         else:
@@ -132,12 +139,14 @@ def check(hook_input, env=None, git_bin="git", home=None):
             kind = "a new file git does not ignore"
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
+    real = os.path.realpath(path)
+    shown = path if real == path else "{} (resolves to {})".format(path, real)
     return ("PRIMARY CHECKOUT ON MAIN: {path} is {kind} of the primary checkout ({top}), whose "
             "HEAD is `main`. An edit here lands on local main, not in the worktree the work "
             "belongs to. Make the change in that worktree (or a new one: `git worktree add`). "
             "If the edit is meant for the primary on main, a person makes it: a command typed "
             "with `!` in the prompt runs outside this hook, or the session is launched with "
-            "{escape}=1.").format(path=path, kind=kind, top=top, escape=ESCAPE)
+            "{escape}=1.").format(path=shown, kind=kind, top=top, escape=ESCAPE)
 
 
 def main():
@@ -276,6 +285,22 @@ def run_tests():
         # It must reach the budget: a git that cannot run fails open at once.
         report("primary on main, a slow git past the whole check's budget (allow: fail open, in budget)",
                r is None and 0.8 <= took < 1.5, "took {:.2f} s, {}".format(took, r))
+        lsfail = os.path.join(root, "ls-files-fails-git")
+        with open(lsfail, "w") as f:
+            # ls-files errors (exit 128) while every other git call is real, so a
+            # new file then reaches check-ignore, which says "not ignored" (1).
+            f.write("#!/usr/bin/env python3\nimport os, sys\n"
+                    "if 'ls-files' in sys.argv[1:]:\n    sys.exit(128)\n"
+                    "os.execvp('git', ['git'] + sys.argv[1:])\n")
+        os.chmod(lsfail, 0o755)
+        r = guard(edit(os.path.join(primary, "src", "fresh.rs"), "Write"), none, git_bin=lsfail)
+        report("primary on main, git ls-files itself errors (allow: fail open)", r is None, r or "")
+        wt_link = os.path.join(worktree, "src", "into-primary.rs")
+        os.symlink(tracked, wt_link)
+        r = guard(edit(wt_link), none)
+        report("primary on main, Edit through a worktree symlink to a tracked primary file (deny)",
+               r is not None and "a tracked file" in r and "resolves to " + tracked in r, r or "")
+        os.remove(wt_link)
 
         g(primary, "switch", "-q", "-c", "side")
         r = guard(edit(tracked), none)

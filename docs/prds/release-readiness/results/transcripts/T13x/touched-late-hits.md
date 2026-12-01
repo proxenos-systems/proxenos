@@ -40,6 +40,6 @@ Read from `git show` of each later commit:
   7009fdb7: one assertion added, `assert_eq!(m.contains("usr/share/proxenos/apparmor/proxd"),
   !profile_present, …)`, the no-file hint's in-AppImage path; nothing removed. Record T7h's close
   text names this pin among the pins each red under a non-author verifier's splice, including "the
-  profile-file filter broken both ways" (`docs/prds/release-readiness/README.md:2098-2108`); T7h's
+  profile-file filter broken both ways" (`docs/prds/release-readiness/README.md` Close texts, T7h's 0278 entry, its "Pinned by"; lines 2098-2108 at 495bba09); T7h's
   criteria rev, ff37f2d2, comes after 7009fdb7. Those splices predate the panoptest run-id rule
   (2026-10-29) and cite no run id, so whether one of them is the new assertion's is not shown.

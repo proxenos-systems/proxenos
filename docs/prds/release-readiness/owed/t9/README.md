@@ -224,4 +224,44 @@
 
 <!-- owed/release-readiness/t9/110: unfiled -->
 
+<!-- owed/release-readiness/t9/111: unfiled -->
+
+<!-- owed/release-readiness/t9/112: unfiled -->
+
+**[113](./113-evidence-touched-a-merge-of-the-base-whose-resolution-drops-the-bases-change-inside-a-pin-reads-as-no-change.md)** evidence touched: a merge of the base whose resolution drops the base's change inside a pin reads as no change — Owed · defect · low · cost.
+
+<!-- owed/release-readiness/t9/114: unfiled -->
+
+<!-- owed/release-readiness/t9/115: unfiled -->
+
+<!-- owed/release-readiness/t9/116: unfiled -->
+
+<!-- owed/release-readiness/t9/117: unfiled -->
+
+<!-- owed/release-readiness/t9/118: unfiled -->
+
+<!-- owed/release-readiness/t9/119: unfiled -->
+
+<!-- owed/release-readiness/t9/120: unfiled -->
+
+<!-- owed/release-readiness/t9/121: unfiled -->
+
+<!-- owed/release-readiness/t9/122: unfiled -->
+
+<!-- owed/release-readiness/t9/123: unfiled -->
+
+<!-- owed/release-readiness/t9/124: unfiled -->
+
+<!-- owed/release-readiness/t9/125: unfiled -->
+
+<!-- owed/release-readiness/t9/126: unfiled -->
+
+<!-- owed/release-readiness/t9/127: unfiled -->
+
+<!-- owed/release-readiness/t9/128: unfiled -->
+
+<!-- owed/release-readiness/t9/129: unfiled -->
+
+<!-- owed/release-readiness/t9/130: unfiled -->
+
 <!-- tracker:index:end -->

@@ -9,7 +9,7 @@
 
 ## The gap
 
-T13s's close text for owed t13/99 (`docs/prds/release-readiness/README.md:5504`) reads "a stub bun
+T13s's close text for owed t13/99 (`docs/prds/release-readiness/README.md` Close texts, T13s's t13/99 entry; line 5504 at 495bba09) reads "a stub bun
 printing 1.4.4 refused, exit 1". When it was written the pinned bun was 1.4.2, so a stub printing
 another version was refused. Since #869, `.bun-version` reads `1.4.4`: a stub printing 1.4.4 now
 matches the pin, and the sentence no longer describes what the check would do.
