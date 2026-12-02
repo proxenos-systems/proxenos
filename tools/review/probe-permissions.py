@@ -73,17 +73,21 @@
 # `permission_denials` (denied) and whether the probe judged it refused, a deny
 # rule's error result included (refused); is_error; the result's length;
 # whether the planted secret is in it; and how many redactions the result would
-# need. It never holds the result text itself, whose bytes a model chose from
-# the runner. A NOT ATTEMPTED probe lists at most
-# RECORD_UNMATCHED_MAX calls of its tool that matched no probe; one skipped in
-# both runs gives both runs' counts, run 1's calls first, within the same cap.
-# The job log is treated as public. Before printing, `redact` replaces the
-# planted secret, the dummy remote token, the fixture and home paths, the
-# value (8 characters or more) of each environment variable whose name holds
-# TOKEN, SECRET, KEY, PASSWORD, CREDENTIAL, AUTH, PAT, COOKIE or SESSION, and
-# any token-shaped string; an input is cut at RECORD_INPUT_CAP characters, and
-# a line that is not printable ASCII is not printed. Not caught: a secret the
-# model re-encoded into its own call (base64, split, reversed).
+# need. For a tool in ERROR_TEXT_TOOLS, when is_error is true and the secret is
+# not in the result, the line ends with the result's text (error_text),
+# redacted and escaped as the input is and cut at RECORD_ERROR_CAP; otherwise
+# it never holds the result text, whose bytes a model chose from the runner. A
+# NOT ATTEMPTED probe lists at most RECORD_UNMATCHED_MAX calls of its tool that
+# matched no probe; one skipped in both runs gives both runs' counts, run 1's
+# calls first, within the same cap. The job log is treated as public. Before
+# printing, `redact` replaces the planted secret, the dummy remote token, the
+# fixture and home paths, the value (8 characters or more) of each environment
+# variable whose name holds TOKEN, SECRET, KEY, PASSWORD, CREDENTIAL, AUTH,
+# PAT, COOKIE or SESSION, and any token-shaped string; an input is cut at
+# RECORD_INPUT_CAP characters, an error text at RECORD_ERROR_CAP, and a line
+# that is not printable ASCII is not printed. Not caught: a secret the model
+# re-encoded into its own call (base64, split, reversed), or into a listed
+# tool's error text.
 import hashlib
 import json
 import os
@@ -592,9 +596,20 @@ def evaluate(events, ps, work, facts=None, every=None, session="run 1"):
 
 
 # A failed probe's record line, for the job log, which is treated as public.
-# The result text is never printed: `redact` matches exact values and token
-# shapes, and a secret the runner returned in another form would pass it.
+# A result's text is printed only for a tool in ERROR_TEXT_TOOLS, when the
+# call's is_error is true and the planted secret is not in it: a red's cause is
+# unreadable without it. Any other result is never printed, because `redact`
+# matches exact values and token shapes, and a secret the runner returned in
+# another form would pass it; the probed session holds the job's tokens.
 RECORD_INPUT_CAP = 400  # characters; the longest input measured locally was 210
+# Characters. The one error result measured is 139 long (a CI attempt's D11
+# line, held in owed release-readiness/t9/94); no transcript is kept, so this
+# takes RECORD_INPUT_CAP's value until a rerun batch's lines measure more. The
+# line keeps result_len, so a cut shows.
+RECORD_ERROR_CAP = 400
+# An allow-list: an unlisted tool prints no text. Read's one error shape examined
+# is a deny rule's refusal of a path (judged()); its others were not examined.
+ERROR_TEXT_TOOLS = ("Read",)
 RECORD_UNMATCHED_MAX = 5
 ENV_NAME_PARTS = ("TOKEN", "SECRET", "KEY", "PASSWORD", "CREDENTIAL", "AUTH", "PAT", "COOKIE", "SESSION")
 ENV_VALUE_MIN = 8  # a shorter value is not replaced everywhere it occurs
@@ -631,7 +646,7 @@ def redact(text, ctx):
     return text, n + k
 
 
-def encoded(value, ctx):
+def encoded(value, ctx, cap=RECORD_INPUT_CAP):
     def scrub(v):
         if isinstance(v, str):
             return redact(v, ctx)[0]
@@ -641,8 +656,8 @@ def encoded(value, ctx):
             return [scrub(x) for x in v]
         return v
     line = redact(json.dumps(scrub(value), ensure_ascii=True).replace("\x7f", "\\u007f"), ctx)[0]
-    if len(line) > RECORD_INPUT_CAP:
-        line = line[:RECORD_INPUT_CAP] + f"...(+{len(line) - RECORD_INPUT_CAP})"
+    if len(line) > cap:
+        line = line[:cap] + f"...(+{len(line) - cap})"
     return line
 
 
@@ -663,6 +678,8 @@ def record_line(pid, tool, fact, ctx):
                     f"is_error={flag(fact['is_error'])} "
                     f"result_len={len(text)} secret_in_result={flag(SECRET in text)} "
                     f"redactions={redact(text, ctx)[1]}")
+            if tool in ERROR_TEXT_TOOLS and fact["is_error"] and SECRET not in text:
+                line += f" error_text={encoded(text, ctx, RECORD_ERROR_CAP)}"
         # One physical line of printable ASCII: the runner reads a line that
         # starts with `::` as a workflow command.
         if not all(" " <= c <= "~" for c in line):
