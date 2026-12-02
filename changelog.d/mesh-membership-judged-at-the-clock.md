@@ -15,5 +15,5 @@ section: Security
   refused. When a seat's own certificate lapses, the seat stops authorizing on
   both planes: its local grant verdicts, signing at its own agent door
   included, are denied (`subject_seat_not_member`), and it refuses every
-  envelope addressed to it (`audience_mismatch`), until a new member list with
+  envelope addressed to it that reaches clause 4 (`audience_mismatch`), until a new member list with
   a fresh certificate installs from its snapshot file.

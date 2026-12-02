@@ -14,14 +14,14 @@
 > **Fixed:** 4fe8d6e9, c8d42a05, 0c33ab60, 951695a8, 5fded34a, c078fc44, b1e4eb32 and 7ab7ea20 (2026-11-29), and
 > 91809efd (2026-11-30) —
 > shipped:
-> each coordinator client, static or derived, checks before every dial and every request that its
+> each coordinator client, static or derived, once a member list has installed, checks before every dial and every request that its
 > coordinator is a member at this instant (crates/proxenos-mesh/src/coordinator.rs, `Gate`); a
 > removed coordinator's session closes revoked (2) before any further request and the client parks
 > until a later member list names it; a derived client the seat cancels for non-membership closes
 > revoked too (951695a8); a cancel ends a session even while a request waits on an answer
 > (5fded34a); a session held in a read, a request's answer or a Notify stream, re-checks the gate
-> once per poll interval and closes with the refusal's own code (c078fc44), so a static client,
-> which nothing cancels, is closed within one poll interval of its coordinator's removal; a
+> once per poll interval and closes with the refusal's own code (c078fc44), so a static client
+> is closed within one poll interval of its coordinator's removal; a
 > live session whose selected path transits a relay outside the ceiling closes relay-deauthorized
 > (5) and redials, with a wait that grows after each such close to 60 s plus up to 15 s of jitter
 > (0c33ab60), decided by the refusal that closed the session, never a fresh read of the path or
@@ -30,7 +30,7 @@
 > coordinator's session and directory slice are pruned (rr-k1-coordinator-gate-1); deviations: a
 > valid newer member list that a removed coordinator already had in flight at the install still
 > installs, since every source feeds the one install gate, which judges the list against the seat's
-> own pinned root, and the seat sends that coordinator nothing after the install; the live-path
+> own pinned root; the live-path
 > relay check is pinned with a stub's path report, and a live connection through a dropped relay was
 > NOT run (a hermetic relay needs a certificate the rig cannot make); after a whole-fleet
 > certificate lapse no mesh path delivers a member list (`future/0120`); a coordinator that stays a
@@ -39,7 +39,7 @@
 > request, right after connect, and what that path reads then was never measured (owed
 > release-readiness/t13/118); pins, proved at 4fe8d6e9
 > against the control 20261129-062659Z-71620-000000 (VIOLATED, 5 selected / 0 failed; a first
-> control run recorded dirty from an untracked file):
+> control run recorded dirty):
 > `a_static_coordinator_a_snapshot_removes_gets_no_request_and_is_closed_revoked` and
 > `a_coordinator_removed_mid_session_gets_no_request_and_is_not_redialed` (splice T1, the
 > per-request membership check removed: 20261129-062227Z-41848-000000 MET, 5 selected / 2 failed),
@@ -67,7 +67,7 @@
 > `a_relay_refusal_grows_the_wait_even_if_the_path_then_reads_direct` and
 > `a_lost_session_resets_the_wait_even_if_the_path_then_reads_a_dropped_relay` (S5, the wait decided by
 > a fresh read of the gate after the session: 20261130-023251Z-78348-000000 and
-> 20261130-023258Z-79142-000000), and the eleven pins above again, each splice re-cut at 7ab7ea20: B
+> 20261130-023258Z-79142-000000), and the ten pins above again, each splice re-cut at 7ab7ea20: B
 > 20261130-023304Z-79618-000000, R1 20261130-023312Z-80234-000000, R5
 > 20261130-023320Z-80815-000000, P4 20261130-023328Z-81267-000000 and
 > 20261130-023336Z-81910-000000, T1 20261130-023342Z-82304-000000 (the first pin) and

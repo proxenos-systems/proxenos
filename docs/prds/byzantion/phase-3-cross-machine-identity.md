@@ -412,7 +412,7 @@ hermetic, iroh-free).**
 > above (2 and 4) read membership with no clock. Since 91809efd they are
 > judged at the verifier's clock: an issuer whose certificate has lapsed is
 > refused `unknown_issuer`, and a verifier whose own certificate has lapsed
-> refuses every envelope `audience_mismatch`, as if the lapsed certificate had
+> refuses every envelope that reaches clause 4 `audience_mismatch`, as if the lapsed certificate had
 > never entered the set. The rule is stated in
 > `docs/architecture/invariants.md`'s mesh-dispatch bullet. Clause 4's
 > wording, "the PRESENTING peer's device UUID", is the inversion the 0081

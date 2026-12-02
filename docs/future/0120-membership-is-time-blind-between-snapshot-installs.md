@@ -17,14 +17,14 @@
 > ceiling. Surfaced 2026-09-17 by the gortyn/phase-4 threat-model review
 > (relay lens) and verified against the tree at `6e468555`.
 > **Resolved:** release-readiness, a872dd2d, c8d42a05 and 0c33ab60 (2026-11-29), and 91809efd, e02de1da, 9bc3be38, ebe55212 and 390b4918 (2026-11-30) —
-> membership is judged at the seat's clock wherever a seat judges it: `AuthorizedSet::contains_at` (in until the end of the
+> membership is judged at the seat's clock: `AuthorizedSet::contains_at` (in until the end of the
 > cert's `not_after_unix` second, no skew tolerance, rr-k1-lapse-handling-1) backs the transport
 > gate and its early refusal, the supervisor's sweep, dial targets, redials, the coordinator
 > reconcile, the registration and agent re-checks, and the grant plane's `peer_is_member`; since
 > 91809efd (rr-891-review2-1) also the grant plane's proof of the seat's own membership, so a seat
 > whose own cert has lapsed denies `subject_seat_not_member`, and the capability envelope's clauses 2
 > and 4, so a lapsed issuer is refused `unknown_issuer` and a seat whose own cert has lapsed refuses
-> every envelope addressed to it `audience_mismatch`; the sweep judges at its tick's own instant, and
+> every envelope addressed to it that reaches clause 4 `audience_mismatch`; the sweep judges at its tick's own instant, and
 > a member that lapses again in one epoch after a backward clock step is reported again; a lapsed
 > member's connections close revoked (2); each lapse is a WARN, and every other member's lapse is
 > one ERROR naming the remedy; deviations: agora's relay access control and slot checks are
@@ -46,7 +46,7 @@
 > and the ERROR's wording at c8d42a05 by `lapsed_members_names_each_lapse_and_the_whole_fleet_lapse`
 > (U1: 20261129-063438Z-28310-000000 MET, 1 / 1; control 20261129-063430Z-27853-000000); the
 > proptest twin moved at 0c33ab60 to crates/proxenos-mesh-cert/tests/membership_clock_proptest.rs
-> (same name, body and cases), its seed beside it at 46065f2e, and was proved again at c078fc44
+> (same name, assertions and cases), its seed beside it at 46065f2e, and was proved again at c078fc44
 > against the control 20261129-215001Z-5197-000000 (VIOLATED, 1 selected / 0 failed): S1
 > 20261129-215028Z-6311-000000 MET, 1 / 1 (the a872dd2d run above stays its first proof); and at 05c1443b
 > against the controls 20261130-081237Z-23557-000000 (4 selected / 0 failed) and
@@ -76,7 +76,7 @@
 > 20261130-181140Z-80291-000000 and 20261130-181156Z-81036-000000; the label forced on a member seat:
 > 20261130-181212Z-81632-000000) and `the_seats_own_lapse_denies_subject_seat_not_member_at_the_clock`
 > (the seat proof without its clock, re-cut: 20261130-181228Z-82220-000000). A verifier whose own
-> certificate has lapsed records each refused envelope as `audience_mismatch` with the presenting peer's
+> certificate has lapsed records each refused envelope that reaches clause 4 as `audience_mismatch` with the presenting peer's
 > endpoint and the claimed issuer, and nothing in the row says the cause is the verifier's own lapse (a
 > stated limitation; no reason string is added). A peer closed `revoked` by a seat cannot tell from the
 > reason alone whether its own membership or the closing seat's ended; a lapse is named in each side's

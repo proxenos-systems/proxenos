@@ -4769,7 +4769,7 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   the SAME grant the local gate demands. Clauses 2 and 4 are judged at the
   verifier's clock: an issuer whose certificate has lapsed is refused
   `unknown_issuer`, and a verifier whose own certificate has lapsed refuses
-  every envelope `audience_mismatch`, as if the lapsed certificate had never
+  every envelope that reaches clause 4 `audience_mismatch`, as if the lapsed certificate had never
   entered the set. NO session is ever minted for a
   fleet peer (`open_session` stays `local_os`-bound; the mesh ingress
   attributes via `Requestor::FleetPeer` without one); envelopes never wrap
