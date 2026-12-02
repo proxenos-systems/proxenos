@@ -4590,15 +4590,14 @@ authoring source for the release body. Nothing ships at this PRD's landing
 
   > **Errata (2026-11-30, `docs/future/0120`).** The revocation bullet above
   > names two closes: `grant-revoked` for an omission, `revoked` for the
-  > dialing seat's detach. Both still read so. Since e02de1da a third case
-  > also closes `revoked`: the key-holding seat is itself not a member at
-  > its own clock (its certificate lapsed, or the installed set no longer
-  > binds it), retains nothing for any peer, and labels each close a
-  > membership loss, including one where a record was also omitted. The
-  > dialer cannot tell from the reason alone whose membership ended; a lapse
-  > is named in each side's lapse report, a removal in neither. Left beside
-  > the unedited bullet because editing a closed phase's PRD body rewrites
-  > the record of what that phase believed.
+  > dialing seat's detach. Since e02de1da a key-holding seat that is itself
+  > not a member at its own clock (its certificate lapsed, or the installed
+  > set no longer binds it) retains nothing for any peer and labels each
+  > close `revoked`, a membership loss, including one where a record was
+  > also omitted. The dialer cannot tell from the reason alone whose
+  > membership ended; a lapse is named in each side's lapse report, a
+  > removal in neither. Left beside the unedited bullet because editing a
+  > closed phase's PRD body rewrites the record of what that phase believed.
 
 - **Member certs are a 30-day constant** (`future/0130`): every ceremony
   re-mints every cert for 30 days, so a fleet lapses 30 days after its last
