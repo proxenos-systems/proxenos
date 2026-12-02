@@ -1,0 +1,10 @@
+--- a/crates/proxenos-agora/src/logging.rs
++++ b/crates/proxenos-agora/src/logging.rs
+@@ -75,7 +75,6 @@
+     "already_current",
+     "refused",
+     "coordinator_per_source_live_conns",
+-    "door_per_source_live_conns",
+     "floor",
+     "event",
+     "detail",

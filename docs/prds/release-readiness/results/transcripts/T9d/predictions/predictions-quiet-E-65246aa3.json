@@ -1,0 +1,49 @@
+{
+ "rows": {
+  "control-agora-quiet": {
+   "verdict": "violated",
+   "counts": {
+    "run": 2,
+    "passed": 2,
+    "failed": 0
+   },
+   "failing": []
+  },
+  "KT3b": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-agora::coord door::the_door_limits_carry_a_request_at_the_cap_and_refuse_one_over_it"
+   ],
+   "first_issue": "crates/proxenos-agora/tests/coord/door.rs:1114"
+  },
+  "S44": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-agora::coord door::the_door_limits_carry_a_request_at_the_cap_and_refuse_one_over_it"
+   ],
+   "first_issue": "crates/proxenos-agora/tests/coord/door.rs:1114"
+  },
+  "K5-quiet": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-agora slots::tests::door_pins::a_mark_is_read_in_one_observation_of_the_slot"
+   ],
+   "first_issue": "crates/proxenos-agora/src/slots.rs:3014"
+  }
+ }
+}

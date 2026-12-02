@@ -1,0 +1,11 @@
+--- a/crates/proxenos-agora/src/door.rs
++++ b/crates/proxenos-agora/src/door.rs
+@@ -483,8 +483,6 @@
+                 },
+             }
+         }
+-        tasks.abort_all();
+-        while tasks.join_next().await.is_some() {}
+         // Closed, not left to drop: the last handle dropped aborts the
+         // endpoint's tasks, and the refusal close an aborted handler queued
+         // can be lost with them.

@@ -1,0 +1,215 @@
+{
+  "suite": "discriminate-package",
+  "polarity": "discriminate",
+  "head": "65246aa387f0ac2e1c90eeca1294f4cd3ae7be7c",
+  "rows": [
+    {
+      "label": "control-ipc",
+      "kind": "control",
+      "run_id": "20261201-024009Z-99512-000000",
+      "verdict": "violated",
+      "head": "65246aa387f0ac2e1c90eeca1294f4cd3ae7be7c",
+      "test": "test(=transport::tests::closing_one_of_a_sources_two_connections_keeps_the_other_counted) | test(=transport::tests::the_door_config_takes_the_largest_request_cap_without_overflow)",
+      "counts": {
+        "run": 2,
+        "passed": 2,
+        "failed": 0
+      },
+      "failing": []
+    },
+    {
+      "label": "control-agora",
+      "kind": "control",
+      "run_id": "20261201-024022Z-99785-000000",
+      "verdict": "violated",
+      "head": "65246aa387f0ac2e1c90eeca1294f4cd3ae7be7c",
+      "test": "test(=door::a_delivered_answer_holds_its_permit_through_the_configured_linger) | test(=door::tests::a_handler_dropped_mid_read_closes_with_the_refusal_code_before_its_stream_drops) | test(=door::tests::a_refusal_is_counted_before_its_close) | test(=door::the_doors_shutdown_ends_its_live_handlers_before_serve_returns) | test(=run_loop::tests::run_hosted_shuts_the_relay_down_when_the_coordinator_bind_fails) | test(=slots::tests::door_pins::a_mark_is_read_in_one_observation_of_the_slot)",
+      "counts": {
+        "run": 6,
+        "passed": 6,
+        "failed": 0
+      },
+      "failing": []
+    },
+    {
+      "label": "K8b",
+      "kind": "splice",
+      "run_id": "20261201-024053Z-322-000000",
+      "verdict": "met",
+      "head": "65246aa387f0ac2e1c90eeca1294f4cd3ae7be7c",
+      "test": "test(=run_loop::tests::run_hosted_shuts_the_relay_down_when_the_coordinator_bind_fails)",
+      "counts": {
+        "run": 1,
+        "passed": 0,
+        "failed": 1
+      },
+      "failing": [
+        "proxenos-agora run_loop::tests::run_hosted_shuts_the_relay_down_when_the_coordinator_bind_fails"
+      ],
+      "splice": "K8b",
+      "patch": "K8b.patch",
+      "spliced_sha256": "8579cbd60dbd3fe383748e18395b3177526b2747acaeba7a3d52ff4e54c957ac",
+      "first_issue": "crates/proxenos-agora/src/lib.rs:1264"
+    },
+    {
+      "label": "K3",
+      "kind": "splice",
+      "run_id": "20261201-024102Z-521-000000",
+      "verdict": "met",
+      "head": "65246aa387f0ac2e1c90eeca1294f4cd3ae7be7c",
+      "test": "test(=door::the_doors_shutdown_ends_its_live_handlers_before_serve_returns)",
+      "counts": {
+        "run": 1,
+        "passed": 0,
+        "failed": 1
+      },
+      "failing": [
+        "proxenos-agora::coord door::the_doors_shutdown_ends_its_live_handlers_before_serve_returns"
+      ],
+      "splice": "K3",
+      "patch": "K3.patch",
+      "spliced_sha256": "45e46d373173a5ed215b479d7cd82362a6a06d92caa4257fa14e1d4150a3912a",
+      "first_issue": "crates/proxenos-agora/tests/coord/door.rs:1513"
+    },
+    {
+      "label": "K3m",
+      "kind": "splice",
+      "run_id": "20261201-024112Z-944-000000",
+      "verdict": "met",
+      "head": "65246aa387f0ac2e1c90eeca1294f4cd3ae7be7c",
+      "test": "test(=door::tests::a_handler_dropped_mid_read_closes_with_the_refusal_code_before_its_stream_drops)",
+      "counts": {
+        "run": 1,
+        "passed": 0,
+        "failed": 1
+      },
+      "failing": [
+        "proxenos-agora door::tests::a_handler_dropped_mid_read_closes_with_the_refusal_code_before_its_stream_drops"
+      ],
+      "splice": "K3m",
+      "patch": "K3.patch",
+      "spliced_sha256": "45e46d373173a5ed215b479d7cd82362a6a06d92caa4257fa14e1d4150a3912a",
+      "first_issue": "crates/proxenos-agora/src/door.rs:1153"
+    },
+    {
+      "label": "S39",
+      "kind": "splice",
+      "run_id": "20261201-024122Z-1488-000000",
+      "verdict": "met",
+      "head": "65246aa387f0ac2e1c90eeca1294f4cd3ae7be7c",
+      "test": "test(=door::the_doors_shutdown_ends_its_live_handlers_before_serve_returns)",
+      "counts": {
+        "run": 1,
+        "passed": 0,
+        "failed": 1
+      },
+      "failing": [
+        "proxenos-agora::coord door::the_doors_shutdown_ends_its_live_handlers_before_serve_returns"
+      ],
+      "splice": "S39",
+      "patch": "S39.patch",
+      "spliced_sha256": "33101892f7c8e0f598e84d2d366354d9a239b36fb2b0d646bf88aef2a330847c",
+      "first_issue": "crates/proxenos-agora/tests/coord/door.rs:1513"
+    },
+    {
+      "label": "KT3a",
+      "kind": "splice",
+      "run_id": "20261201-024132Z-1743-000000",
+      "verdict": "met",
+      "head": "65246aa387f0ac2e1c90eeca1294f4cd3ae7be7c",
+      "test": "test(=door::tests::a_refusal_is_counted_before_its_close)",
+      "counts": {
+        "run": 1,
+        "passed": 0,
+        "failed": 1
+      },
+      "failing": [
+        "proxenos-agora door::tests::a_refusal_is_counted_before_its_close"
+      ],
+      "splice": "KT3a",
+      "patch": "KT3a.patch",
+      "spliced_sha256": "ef2508258ca825adb096588d5c573cf3f91cadae8f8f085e98ec5f9ba1ecab60",
+      "first_issue": "crates/proxenos-agora/src/door.rs:1121"
+    },
+    {
+      "label": "L1",
+      "kind": "splice",
+      "run_id": "20261201-024143Z-1991-000000",
+      "verdict": "met",
+      "head": "65246aa387f0ac2e1c90eeca1294f4cd3ae7be7c",
+      "test": "test(=door::a_delivered_answer_holds_its_permit_through_the_configured_linger)",
+      "counts": {
+        "run": 1,
+        "passed": 0,
+        "failed": 1
+      },
+      "failing": [
+        "proxenos-agora::coord door::a_delivered_answer_holds_its_permit_through_the_configured_linger"
+      ],
+      "splice": "L1",
+      "patch": "L1.patch",
+      "spliced_sha256": "def43059772ad33e119cee9456e87f7818443cd9f82b06c6112e575567a062ae",
+      "first_issue": "crates/proxenos-agora/tests/coord/door.rs:1614"
+    },
+    {
+      "label": "K11t",
+      "kind": "splice",
+      "run_id": "20261201-024155Z-2262-000000",
+      "verdict": "met",
+      "head": "65246aa387f0ac2e1c90eeca1294f4cd3ae7be7c",
+      "test": "test(=transport::tests::the_door_config_takes_the_largest_request_cap_without_overflow)",
+      "counts": {
+        "run": 1,
+        "passed": 0,
+        "failed": 1
+      },
+      "failing": [
+        "proxenos-ipc transport::tests::the_door_config_takes_the_largest_request_cap_without_overflow"
+      ],
+      "splice": "K11t",
+      "patch": "K11t.patch",
+      "spliced_sha256": "9415251d5bbacef4a98b2bf337a598c6ff41cf687ad78788d3422ed8a1290072",
+      "first_issue": "crates/proxenos-ipc/src/transport.rs:707"
+    },
+    {
+      "label": "KT2",
+      "kind": "splice",
+      "run_id": "20261201-024202Z-2466-000000",
+      "verdict": "met",
+      "head": "65246aa387f0ac2e1c90eeca1294f4cd3ae7be7c",
+      "test": "test(=transport::tests::closing_one_of_a_sources_two_connections_keeps_the_other_counted)",
+      "counts": {
+        "run": 1,
+        "passed": 0,
+        "failed": 1
+      },
+      "failing": [
+        "proxenos-ipc transport::tests::closing_one_of_a_sources_two_connections_keeps_the_other_counted"
+      ],
+      "splice": "KT2",
+      "patch": "KT2.patch",
+      "spliced_sha256": "1047cdf5932496b1a286bebabe3dc81f257ca9c1239f3bbc49179751aee693fe",
+      "first_issue": "crates/proxenos-ipc/src/transport.rs:2933"
+    },
+    {
+      "label": "K5",
+      "kind": "splice",
+      "run_id": "20261201-024210Z-2692-000000",
+      "verdict": "met",
+      "head": "65246aa387f0ac2e1c90eeca1294f4cd3ae7be7c",
+      "test": "test(=slots::tests::door_pins::a_mark_is_read_in_one_observation_of_the_slot)",
+      "counts": {
+        "run": 1,
+        "passed": 0,
+        "failed": 1
+      },
+      "failing": [
+        "proxenos-agora slots::tests::door_pins::a_mark_is_read_in_one_observation_of_the_slot"
+      ],
+      "splice": "K5",
+      "patch": "K5.patch",
+      "spliced_sha256": "f61214fb5654d8c43603437671a383e29c4244cf7ffb927849b5176359398549",
+      "first_issue": "crates/proxenos-agora/src/slots.rs:3014"
+    }
+  ]
+}

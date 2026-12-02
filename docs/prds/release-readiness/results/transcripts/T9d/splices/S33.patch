@@ -1,0 +1,17 @@
+--- a/crates/proxenos-ipc/src/transport.rs
++++ b/crates/proxenos-ipc/src/transport.rs
+@@ -1296,7 +1296,13 @@
+                                         // dropped when the block ends: on the
+                                         // deadline's expiry as on a failed handshake.
+                                         inflight.push(Box::pin(async move {
+-                                            handshake.await.map(|h| h.map(|conn| (conn, slot)))
++                                            handshake.await.map(|h| match h {
++                                                Ok(conn) => Ok((conn, slot)),
++                                                Err(e) => {
++                                                    std::mem::forget(slot);
++                                                    Err(e)
++                                                }
++                                            })
+                                         }))
+                                     }
+                                     SourceGate::Retry => {

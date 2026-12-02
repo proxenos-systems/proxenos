@@ -1,0 +1,19 @@
+prediction file shared: sha256 8f01acfccc7d5c53b0c9d4f850e54b282115c945462a3aee9a2decde5b8e9e21
+table sha256 080d138674a6d8670832d517f2aa0490d67c7618c8477fb4fc9dc089fb076f29; polarity discriminate; suite discriminate-package; head 65246aa387f0ac2e1c90eeca1294f4cd3ae7be7c (from --head)
+OK   row 1 control-ipc 20261201-024009Z-99512-000000 violated
+OK   row 2 control-agora 20261201-024022Z-99785-000000 violated
+OK   row 3 K8b 20261201-024053Z-322-000000 met
+OK   row 4 K3 20261201-024102Z-521-000000 met
+OK   row 5 K3m 20261201-024112Z-944-000000 met
+OK   row 6 S39 20261201-024122Z-1488-000000 met
+OK   row 7 KT3a 20261201-024132Z-1743-000000 met
+OK   row 8 L1 20261201-024143Z-1991-000000 met
+OK   row 9 K11t 20261201-024155Z-2262-000000 met
+OK   row 10 KT2 20261201-024202Z-2466-000000 met
+OK   row 11 K5 20261201-024210Z-2692-000000 met
+DIFF patch K3.patch is named by more than one splice: ['K3', 'K3m']
+run ids unique: 11 of 11
+SKIPPED --applied-dir: applied patches were NOT compared with the frozen patches
+SKIPPED --base-file/--target-path: spliced-file hashes were NOT recomputed
+SKIPPED --splice-log: the splice log was NOT compared (patch name, exit, hash)
+TOTAL rows=11 ok=11 DIFF=1 skipped-checks=3 splice-rows-caught=9 of 9 (rows declared uncaught: 0)

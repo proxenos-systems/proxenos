@@ -1,0 +1,30 @@
+[
+ {
+  "splice": "S4",
+  "tests": [
+   "test(=transport::tests::a_closed_connection_frees_its_share)"
+  ],
+  "patch": "S4.patch"
+ },
+ {
+  "splice": "S4b",
+  "tests": [
+   "test(=transport::tests::the_server_dropping_a_connection_frees_its_share)"
+  ],
+  "patch": "S4b.patch"
+ },
+ {
+  "splice": "S42",
+  "tests": [
+   "test(=door::a_bound_door_answers_nothing_until_it_serves)"
+  ],
+  "patch": "S42.patch"
+ },
+ {
+  "splice": "S43",
+  "tests": [
+   "test(=door::a_bound_door_dropped_unserved_frees_its_address)"
+  ],
+  "patch": "S43.patch"
+ }
+]

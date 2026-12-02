@@ -48,7 +48,6 @@ pub mod config;
 #[cfg(feature = "mesh")]
 pub mod coord;
 #[cfg(feature = "mesh")]
-#[doc(hidden)]
 pub mod door;
 #[cfg(feature = "mesh")]
 pub mod events;
@@ -85,7 +84,7 @@ mod run_loop {
     use crate::slots::SlotRegistry;
     use crate::store::{AgoraState, IngestSource, InstallOutcome};
 
-    /// Bring agora up from a parsed config and serve until ctrl-c.
+    /// Bring agora up from a parsed config and serve until it is stopped.
     ///
     /// Startup is the hard verification gate: the pinned root key and a
     /// VERIFYING boot snapshot are required before anything binds (never an
@@ -118,7 +117,16 @@ mod run_loop {
                      coordinator publish — a gate with no fill channel strands every slot empty"
                 );
             }
+            // Also checked at load; here too, so a `Config` built any
+            // other way is refused before anything binds.
+            config.refuse_a_door_at_port_0()?;
             return run_hosted(config, policy, root_pub).await;
+        }
+        if config.transport.is_some() {
+            anyhow::bail!(
+                "[transport] applies to the hosted relay only ([relay.entitlement]): it sets \
+                 the per-source cap on that box's coordinator and snapshot door"
+            );
         }
 
         // The ONE shared set both halves gate on, fed only by the ONE
@@ -157,6 +165,25 @@ mod run_loop {
         if config.relay.is_none() && config.coordinator.is_none() {
             anyhow::bail!("config enables no role: add a [relay] and/or [coordinator] section");
         }
+
+        // On Unix, the signals first, before anything binds, as in
+        // `run_hosted`: a SIGHUP, SIGINT or SIGTERM sent once the relay or the
+        // coordinator says it is up reaches its arm in the loop below, not the
+        // default disposition, which ends the process. A service manager stops
+        // agora with SIGTERM; unheard, the stop after the loop never runs. The
+        // interrupt's listener lives as long as the loop, so one sent while
+        // another arm runs is kept for the next poll; an arm that blocks, such
+        // as a SIGHUP re-read whose file read stalls, holds it until that arm
+        // returns. A non-Unix build registers nothing before the bind and
+        // makes tokio's ctrl_c() in the loop on each pass.
+        #[cfg(unix)]
+        let mut hangup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
+        #[cfg(unix)]
+        let mut interrupt =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
+        #[cfg(unix)]
+        let mut terminate =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
 
         // The relay half.
         let gate = Arc::new(MeshAccessControl::new(
@@ -219,8 +246,6 @@ mod run_loop {
             )));
         }
 
-        #[cfg(unix)]
-        let mut hangup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
         // The certificate check starts after the last setup step that can
         // fail, so no early return leaves it running.
         if let (Some(section), Some(server)) = (&config.relay, &server) {
@@ -230,20 +255,37 @@ mod run_loop {
         let _ = *epoch_rx.borrow_and_update();
         let mut tick = tokio::time::interval(sweep_interval);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut relay_ended = false;
         loop {
             #[cfg(unix)]
             let hup = hangup.recv();
             #[cfg(not(unix))]
             let hup = std::future::pending::<Option<()>>();
+            #[cfg(unix)]
+            let int = interrupt.recv();
+            #[cfg(not(unix))]
+            let int = tokio::signal::ctrl_c();
+            #[cfg(unix)]
+            let term = terminate.recv();
+            #[cfg(not(unix))]
+            let term = std::future::pending::<Option<()>>();
             tokio::select! {
                 biased;
-                _ = tokio::signal::ctrl_c() => break,
                 res = async { server.as_mut().expect("guarded by is_some").join().await },
                     if server.is_some() =>
                 {
                     tracing::error!(?res, "relay server task ended");
+                    // Its task is joined: the stop below does not shut it
+                    // down again, which would poll the joined task, and
+                    // agora ends with an error once the stop has run. Polled
+                    // first, so a stop signal ready on the same poll does
+                    // not hide a relay that has already ended.
+                    server.take();
+                    relay_ended = true;
                     break;
                 }
+                _ = int => break,
+                _ = term => break,
                 _ = hup => {
                     // The deploy channel: re-read the read-only boot file
                     // through the ONE install gate. Byte-identical re-reads
@@ -307,6 +349,9 @@ mod run_loop {
         if let Some(server) = server.take() {
             server.shutdown().await?;
         }
+        if relay_ended {
+            anyhow::bail!("the relay server task ended on its own; agora stopped");
+        }
         Ok(())
     }
 
@@ -355,6 +400,44 @@ mod run_loop {
             anyhow::bail!("[relay.entitlement] issuer_pubs is empty: no voucher could ever verify");
         }
         Ok(issuers)
+    }
+
+    /// SIGUSR1 on a hosted relay: re-read `[transport]`'s two per-source caps
+    /// from the config file and set both, touching nothing else (no slot, no
+    /// epoch floor, no connection). The log line naming the shares in force is
+    /// the only confirmation; a file that does not read or parse keeps both
+    /// current shares and says so.
+    pub(crate) fn reread_source_caps(
+        path: Option<&std::path::Path>,
+        caps: &crate::config::BoxCaps,
+    ) {
+        let Some(path) = path else {
+            tracing::warn!(
+                coordinator_per_source_live_conns = caps.coordinator.share(),
+                door_per_source_live_conns = caps.door.share(),
+                "SIGUSR1: no config file to re-read; the per-source caps are unchanged (0 = off)"
+            );
+            return;
+        };
+        match Config::load(path) {
+            Ok(fresh) => {
+                let (coordinator, door) =
+                    (fresh.coordinator_cap().share(), fresh.door_cap().share());
+                caps.coordinator.set_share(coordinator);
+                caps.door.set_share(door);
+                tracing::info!(
+                    coordinator_per_source_live_conns = coordinator,
+                    door_per_source_live_conns = door,
+                    "SIGUSR1: per-source caps re-read (0 = off)"
+                );
+            }
+            Err(e) => tracing::warn!(
+                error = %e,
+                coordinator_per_source_live_conns = caps.coordinator.share(),
+                door_per_source_live_conns = caps.door.share(),
+                "SIGUSR1: config re-read failed; the per-source caps are unchanged (0 = off)"
+            ),
+        }
     }
 
     /// The hosted multi-tenant run path (byzantion/10.2, ADR 0028): an N-slot
@@ -428,6 +511,63 @@ mod run_loop {
         let key = proxenos_mesh::load_transport_key(&coord_section.transport_key)?;
         let endpoint_id = key.endpoint_id();
 
+        // On Unix, the signals first, before anything binds: a SIGHUP,
+        // SIGUSR1, SIGINT or SIGTERM sent once the relay or the coordinator
+        // says it is up reaches its arm in the loop below, not the default
+        // disposition, which ends the process. SIGTERM is a service manager's
+        // stop: its arm runs the same stop as an interrupt. The interrupt's
+        // listener lives as long as the loop, so one sent while another arm
+        // runs is kept for the next poll; an arm that blocks, such as a SIGHUP
+        // or SIGUSR1 re-read whose file read stalls, holds it until that arm
+        // returns. A non-Unix build registers nothing before the bind and
+        // makes tokio's ctrl_c() in the loop on each pass.
+        #[cfg(unix)]
+        let mut hangup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
+        #[cfg(unix)]
+        let mut user1 =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::user_defined1())?;
+        #[cfg(unix)]
+        let mut interrupt =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
+        #[cfg(unix)]
+        let mut terminate =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+
+        // One token for every task started below. A setup step that fails
+        // after one of them started returns early, and the guard cancels
+        // those tasks on the way out. The relay server is not under it: the
+        // one step that can return an error after it serves, the coordinator's
+        // bind, shuts it down on its error arm before returning.
+        let shutdown = CancellationToken::new();
+        let _cancel_on_return = shutdown.clone().drop_guard();
+        // Two counts, one per endpoint (rr-door-cap-split-1): a source's
+        // coordinator connections never spend its allowance at the door.
+        let caps = crate::config::BoxCaps::from_config(&config);
+        tracing::info!(
+            coordinator_per_source_live_conns = caps.coordinator.share(),
+            door_per_source_live_conns = caps.door.share(),
+            "per-source caps (0 = off)"
+        );
+
+        // The snapshot door (ADR 0028's door amendment): only when its table
+        // is present. Its own key, its own fixed address, no relay and no
+        // discovery; its own per-source count, apart from the coordinator's.
+        // Bound BEFORE the relay and the coordinator serve, so a door
+        // misconfiguration (its key, its address) refuses start-up while
+        // nothing serves yet. It serves only once both are up, below: a
+        // submission answered before a later step failed would be lost with
+        // the process. A failure between the two drops it unserved.
+        let door = crate::door::bind(
+            ent.door.as_ref(),
+            endpoint_id,
+            registry.clone(),
+            issuers.clone(),
+            events.clone(),
+            caps.door.clone(),
+        )
+        .await?;
+        let mut door_counts = (0u64, 0u64, 0u64);
+
         // The relay half — the hosted entitlement gate (voucher + membership).
         let gate = Arc::new(MeshAccessControl::with_entitlement(
             events.clone(),
@@ -450,19 +590,29 @@ mod run_loop {
 
         // The coordinator half — admission over the registry view (any slot ∪
         // warming), served via the slot-resolving router.
-        let shutdown = CancellationToken::new();
         let view: Arc<dyn MembershipView> = registry.clone();
-        let transport = Arc::new(
-            proxenos_mesh::endpoint::bind_endpoint_view(
-                &key,
-                vec![COORD_ALPN.to_vec()],
-                &coord_section.relay_urls,
-                view,
-                false,
-                coord_section.lan_discovery.unwrap_or(true),
-            )
-            .await?,
-        );
+        let transport = match proxenos_mesh::endpoint::bind_endpoint_view(
+            &key,
+            vec![COORD_ALPN.to_vec()],
+            &coord_section.relay_urls,
+            view,
+            false,
+            coord_section.lan_discovery.unwrap_or(true),
+            caps.coordinator.clone(),
+        )
+        .await
+        {
+            Ok(transport) => Arc::new(transport),
+            // The relay serves already and is not under the token: a client
+            // it admitted would outlive this error without its shutdown. The
+            // library's shutdown is not a drain: a client still registering
+            // as it runs can outlive it, in a caller that keeps its runtime
+            // (owed t9/108).
+            Err(e) => {
+                let _ = server.shutdown().await;
+                return Err(e.into());
+            }
+        };
         tracing::info!(
             coordinator_id = %hex(&endpoint_id),
             policy = ?policy,
@@ -473,6 +623,8 @@ mod run_loop {
             transport,
             shutdown.child_token(),
         ));
+        // The relay and the coordinator are up: the door serves.
+        let door = door.map(|bound| bound.serve(shutdown.child_token()));
 
         // Sweep drivers: the registry wake (every install → sweep-on-fill +
         // per-slot revocation) and the periodic tick (sweep + prune).
@@ -480,22 +632,45 @@ mod run_loop {
         let sweep_interval = Duration::from_secs(config.sweep_secs.max(1));
         let mut tick = tokio::time::interval(sweep_interval);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        #[cfg(unix)]
-        let mut hangup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
         // After the last setup step that can fail, as in `run`.
         crate::cert::spawn(relay_section, server.https_addr(), shutdown.child_token());
 
+        let mut relay_ended = false;
         loop {
             #[cfg(unix)]
             let hup = hangup.recv();
             #[cfg(not(unix))]
             let hup = std::future::pending::<Option<()>>();
+            #[cfg(unix)]
+            let usr1 = user1.recv();
+            #[cfg(not(unix))]
+            let usr1 = std::future::pending::<Option<()>>();
+            #[cfg(unix)]
+            let int = interrupt.recv();
+            #[cfg(not(unix))]
+            let int = tokio::signal::ctrl_c();
+            #[cfg(unix)]
+            let term = terminate.recv();
+            #[cfg(not(unix))]
+            let term = std::future::pending::<Option<()>>();
             tokio::select! {
                 biased;
-                _ = tokio::signal::ctrl_c() => break,
                 res = server.join() => {
                     tracing::error!(?res, "relay server task ended");
+                    // Its task is joined: the stop below does not shut it
+                    // down again, which would poll the joined task, and
+                    // agora ends with an error once the stop has run. Polled
+                    // first, so a stop signal ready on the same poll does
+                    // not hide a relay that has already ended.
+                    relay_ended = true;
                     break;
+                }
+                _ = int => break,
+                _ = term => break,
+                _ = usr1 => {
+                    // The per-source caps' own re-read (rr-door-cap-reread-1):
+                    // it touches nothing but the two caps.
+                    reread_source_caps(config.path.as_deref(), &caps);
                 }
                 _ = hup => {
                     // Re-read the boot file into the boot-seeded slot ONLY;
@@ -541,12 +716,32 @@ mod run_loop {
                     if !pruned.is_empty() {
                         tracing::debug!(count = pruned.len(), "pruned idle slots");
                     }
+                    // At `info`, the door's counts only, when they moved.
+                    if let Some(running) = &door {
+                        let c = running.door.counters();
+                        let now_counts = (c.installed(), c.already_current(), c.refused_total());
+                        if now_counts != door_counts {
+                            door_counts = now_counts;
+                            tracing::info!(
+                                installed = now_counts.0,
+                                already_current = now_counts.1,
+                                refused = now_counts.2,
+                                "door counts"
+                            );
+                        }
+                    }
                 }
             }
         }
 
         shutdown.cancel();
+        if let Some(running) = door {
+            let _ = running.task.await;
+        }
         let _ = coord_task.await;
+        if relay_ended {
+            anyhow::bail!("the relay server task ended on its own; agora stopped");
+        }
         server.shutdown().await?;
         Ok(())
     }
@@ -587,6 +782,489 @@ mod run_loop {
                 hosted.contains(concat!("let now = crate::boot::", "now_unix();"))
                     && hosted.contains(concat!("registry.reevaluate(", "now);")),
                 "the hosted tick sweeps without re-evaluating at the real clock:{hosted}"
+            );
+        }
+
+        /// SIGUSR1 re-reads the per-source cap and touches nothing else
+        /// (rr-door-cap-reread-1); SIGHUP keeps its meaning and does not
+        /// re-read the cap. Scraped, as the tick pin above: the hosted
+        /// loop's SIGUSR1 arm is exactly one call, and that call's body names
+        /// no slot registry, floor or connection.
+        #[test]
+        fn sigusr1_re_reads_the_cap_and_nothing_else() {
+            let code: String = include_str!("lib.rs")
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("//"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let arm_start = code
+                .find(concat!("_ = usr1", " => {"))
+                .expect("the hosted loop has a SIGUSR1 arm");
+            let arm = &code[arm_start..];
+            let arm = &arm[..arm.find("\n                }").expect("the arm closes")];
+            let body: Vec<&str> = arm.lines().skip(1).map(str::trim).collect();
+            assert_eq!(
+                body,
+                [concat!(
+                    "reread_source_caps(config.path.as_deref(), ",
+                    "&caps);"
+                )],
+                "the SIGUSR1 arm does more than re-read the caps:{arm}"
+            );
+            let f_start = code
+                .find(concat!("fn reread_source", "_caps("))
+                .expect("the re-read function");
+            let f = &code[f_start..];
+            let f = &f[..f.find("\n    }\n").expect("the function closes")];
+            for touched in ["registry", "floor", "clear_epoch", "sweep", "slot"] {
+                assert!(
+                    !f.contains(touched),
+                    "the cap's re-read names `{touched}`:{f}"
+                );
+            }
+            let hup_start = code
+                .rfind(concat!("_ = hup", " => {"))
+                .expect("the hosted loop's SIGHUP arm");
+            let hup = &code[hup_start..];
+            let hup = &hup[..hup
+                .find(concat!("_ = wake", ".notified()"))
+                .expect("the next arm")];
+            assert!(
+                !hup.contains(concat!("reread_source", "_caps")),
+                "SIGHUP re-reads the cap:{hup}"
+            );
+        }
+
+        /// The re-read itself: two shares from one file, then "off" for each,
+        /// then a file that does not parse and no file (both shares in force
+        /// are kept).
+        #[test]
+        fn the_cap_re_read_sets_the_share_and_keeps_it_on_a_bad_file() {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("agora.toml");
+            let base = "root_pub = \"/r\"\nboot_snapshot = \"/s\"\n";
+            let caps = crate::config::BoxCaps {
+                coordinator: proxenos_ipc::SourceCap::new(1),
+                door: proxenos_ipc::SourceCap::new(1),
+            };
+            let shares = |c: &crate::config::BoxCaps| (c.coordinator.share(), c.door.share());
+            std::fs::write(
+                &path,
+                format!(
+                    "{base}[transport]\ncoordinator_per_source_live_conns = 3\n\
+                     door_per_source_live_conns = 5\n"
+                ),
+            )
+            .unwrap();
+            super::reread_source_caps(Some(&path), &caps);
+            assert_eq!(shares(&caps), (3, 5), "each key sets its own share");
+            std::fs::write(
+                &path,
+                format!(
+                    "{base}[transport]\ncoordinator_per_source_live_conns = \"off\"\n\
+                     door_per_source_live_conns = \"off\"\n"
+                ),
+            )
+            .unwrap();
+            super::reread_source_caps(Some(&path), &caps);
+            assert_eq!(shares(&caps), (0, 0));
+            caps.coordinator.set_share(2);
+            caps.door.set_share(6);
+            std::fs::write(&path, "not toml [").unwrap();
+            super::reread_source_caps(Some(&path), &caps);
+            assert_eq!(
+                shares(&caps),
+                (2, 6),
+                "a bad file keeps both shares in force"
+            );
+            super::reread_source_caps(None, &caps);
+            assert_eq!(shares(&caps), (2, 6), "no file keeps both shares in force");
+        }
+
+        /// Two keys, two counts (rr-door-cap-split-1): each share is its own
+        /// key's, an absent door key is 4 (rr-door-cap-default-1), and the two
+        /// counts are separate objects, so re-setting one leaves the other.
+        #[test]
+        fn box_caps_read_two_keys_and_an_absent_door_key_is_four() {
+            let base = "root_pub = \"/r\"\nboot_snapshot = \"/s\"\n[transport]\n";
+            let read = |keys: &str| {
+                let cfg: crate::config::Config = toml::from_str(&format!("{base}{keys}")).unwrap();
+                crate::config::BoxCaps::from_config(&cfg)
+            };
+            let caps = read("coordinator_per_source_live_conns = 2\n");
+            assert_eq!(
+                (caps.coordinator.share(), caps.door.share()),
+                (2, 4),
+                "an absent door key is 4"
+            );
+            let caps =
+                read("coordinator_per_source_live_conns = 3\ndoor_per_source_live_conns = 7\n");
+            assert_eq!((caps.coordinator.share(), caps.door.share()), (3, 7));
+            caps.door.set_share(1);
+            assert_eq!(
+                (caps.coordinator.share(), caps.door.share()),
+                (3, 1),
+                "re-setting the door's share moved the coordinator's"
+            );
+        }
+
+        /// `run_hosted` gives each endpoint its own count. No test drives
+        /// `run_hosted` (tests/coord/local_twin.rs says why), so this reads its
+        /// text, as the SIGUSR1 pin does: weaker than a run, and said so.
+        #[test]
+        fn run_hosted_gives_each_endpoint_its_own_count() {
+            let code: String = include_str!("lib.rs")
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("//"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let start = code
+                .find(concat!("async fn run_", "hosted("))
+                .expect("run_hosted");
+            let f = &code[start..];
+            let f = &f[..f.find("\n    }\n").expect("run_hosted closes")];
+            let bind = &f[f
+                .find(concat!("bind_endpoint", "_view("))
+                .expect("the coordinator's bind")..];
+            let bind = &bind[..bind.find(".await").expect("the bind's await")];
+            assert!(
+                bind.contains(concat!("caps.coordinator", ".clone()"))
+                    && !bind.contains(concat!("caps.door", ".")),
+                "the coordinator does not bind with its own count:{bind}"
+            );
+            let door = &f[f
+                .find(concat!("crate::door::", "bind("))
+                .expect("the door's bind")..];
+            let door = &door[..door.find(".await").expect("the bind's await")];
+            assert!(
+                door.contains(concat!("caps.door", ".clone()"))
+                    && !door.contains(concat!("caps.coordinator", ".")),
+                "the door does not bind with its own count:{door}"
+            );
+            assert_eq!(
+                f.matches(concat!("BoxCaps::", "from_config(")).count(),
+                1,
+                "run_hosted builds its counts once"
+            );
+        }
+
+        /// `run_hosted`'s start-up order (#867's first review round and its
+        /// first delta review): its signals are registered and the door is
+        /// bound before the relay spawns and before the coordinator binds,
+        /// the door serves only after both, and the token every task is
+        /// started under is cancelled on any early return. Scraped, as
+        /// above: no test rig runs the hosted loop.
+        #[test]
+        fn run_hosted_starts_its_signals_and_the_door_before_anything_serves() {
+            let code: String = include_str!("lib.rs")
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("//"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let start = code
+                .find(concat!("async fn run_", "hosted("))
+                .expect("run_hosted");
+            let f = &code[start..];
+            let f = &f[..f.find("\n    }\n").expect("run_hosted closes")];
+            let at = |needle: &str| f.find(needle).unwrap_or_else(|| panic!("no `{needle}`"));
+            let relay = at(concat!("crate::relay::", "spawn("));
+            let coordinator = at(concat!("bind_endpoint", "_view("));
+            let first_bind = relay.min(coordinator);
+            for (what, needle) in [
+                ("the SIGHUP listener", concat!("SignalKind::", "hangup()")),
+                (
+                    "the SIGUSR1 listener",
+                    concat!("SignalKind::", "user_defined1()"),
+                ),
+                (
+                    "the SIGINT listener",
+                    concat!("SignalKind::", "interrupt()"),
+                ),
+                (
+                    "the SIGTERM listener",
+                    concat!("SignalKind::", "terminate()"),
+                ),
+                ("the door's bind", concat!("crate::door::", "bind(")),
+                ("the cancel-on-return guard", concat!(".drop", "_guard()")),
+            ] {
+                assert!(
+                    at(needle) < first_bind,
+                    "{what} comes after something serves"
+                );
+            }
+            assert!(
+                at(concat!("bound.", "serve(")) > relay.max(coordinator),
+                "the door serves before the relay and the coordinator are up"
+            );
+        }
+
+        /// `run`'s signals are registered before anything serves (#867's
+        /// security review, its local rounds): a SIGTERM, SIGINT or SIGHUP sent once
+        /// the relay or the coordinator is up reaches its arm in the loop,
+        /// not the default disposition, which ends the process before the
+        /// stop runs. Scraped, as above.
+        #[test]
+        fn run_registers_its_signals_before_anything_serves() {
+            let code: String = include_str!("lib.rs")
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("//"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let start = code.find(concat!("pub async fn ", "run(")).expect("run");
+            let f = &code[start..];
+            let f = &f[..f.find("\n    }\n").expect("run closes")];
+            let at = |needle: &str| f.find(needle).unwrap_or_else(|| panic!("no `{needle}`"));
+            let first_serve = at(concat!("crate::relay::", "spawn("))
+                .min(at(concat!("endpoint::", "bind_endpoint(")));
+            for (what, needle) in [
+                ("the SIGHUP listener", concat!("SignalKind::", "hangup()")),
+                (
+                    "the SIGINT listener",
+                    concat!("SignalKind::", "interrupt()"),
+                ),
+                (
+                    "the SIGTERM listener",
+                    concat!("SignalKind::", "terminate()"),
+                ),
+            ] {
+                assert!(
+                    at(needle) < first_serve,
+                    "{what} comes after something serves"
+                );
+            }
+        }
+
+        /// A service manager's stop (SIGTERM) ends both run loops as an
+        /// interrupt does, so the ordered stop after each loop runs (#867's
+        /// security review). Scraped, as above: in each loop the interrupt's
+        /// arm is followed at once by a `break` on the terminate listener,
+        /// and both listeners are registered once per mode and polled by its
+        /// loop (an interrupt listener made inside the loop misses one sent
+        /// before the loop's first poll or while another arm runs). This test
+        /// only counts them; the two start-up pins above hold their place
+        /// before anything serves.
+        #[test]
+        fn both_run_loops_stop_on_sigterm_as_on_an_interrupt() {
+            let code: String = include_str!("lib.rs")
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("//"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let arms: Vec<&str> = code
+                .split(concat!("_ = int", " => break,"))
+                .skip(1)
+                .collect();
+            assert_eq!(
+                arms.len(),
+                2,
+                "the single-mesh and the hosted interrupt arm"
+            );
+            for arm in &arms {
+                assert!(
+                    arm.trim_start()
+                        .starts_with(concat!("_ = term", " => break,")),
+                    "a loop's interrupt arm is not followed by its SIGTERM arm"
+                );
+            }
+            for needle in [
+                concat!("SignalKind::", "interrupt()"),
+                concat!("let int = ", "interrupt.recv();"),
+                concat!("SignalKind::", "terminate()"),
+                concat!("let term = ", "terminate.recv();"),
+            ] {
+                assert_eq!(code.matches(needle).count(), 2, "`{needle}` in each mode");
+            }
+        }
+
+        /// `run_hosted`'s stop after its loop (#867's security review): the
+        /// token is cancelled, then the door's task is joined (its handlers
+        /// and its bounded endpoint close), then the coordinator's, and only
+        /// then is the relay shut down. Scraped, as above, from the last
+        /// occurrence of each: the coordinator-bind error arm shuts the relay
+        /// down earlier in the function.
+        #[test]
+        fn run_hosted_stops_the_door_then_the_coordinator_then_the_relay() {
+            let code: String = include_str!("lib.rs")
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("//"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let start = code
+                .find(concat!("async fn run_", "hosted("))
+                .expect("run_hosted");
+            let f = &code[start..];
+            let f = &f[..f.find("\n    }\n").expect("run_hosted closes")];
+            let last = |needle: &str| f.rfind(needle).unwrap_or_else(|| panic!("no `{needle}`"));
+            let steps = [
+                last(concat!("shutdown.", "cancel();")),
+                last(concat!("running.task", ".await")),
+                last(concat!("coord_task", ".await")),
+                last(concat!("server.shutdown()", ".await")),
+            ];
+            assert!(
+                steps.windows(2).all(|w| w[0] < w[1]),
+                "the stop is not cancel, door, coordinator, relay: {steps:?}"
+            );
+        }
+
+        /// `run`'s stop after its loop (#867's security review, its local
+        /// round): the token is cancelled, then the coordinator's task is
+        /// joined, and only then is the relay shut down. Scraped, as above,
+        /// from the last occurrence of each.
+        #[test]
+        fn run_stops_the_coordinator_then_the_relay() {
+            let code: String = include_str!("lib.rs")
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("//"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let start = code.find(concat!("pub async fn ", "run(")).expect("run");
+            let f = &code[start..];
+            let f = &f[..f.find("\n    }\n").expect("run closes")];
+            let last = |needle: &str| f.rfind(needle).unwrap_or_else(|| panic!("no `{needle}`"));
+            let steps = [
+                last(concat!("shutdown.", "cancel();")),
+                last(concat!("let _ = ", "task.await;")),
+                last(concat!("server.shutdown()", ".await")),
+            ];
+            assert!(
+                steps.windows(2).all(|w| w[0] < w[1]),
+                "the stop is not cancel, coordinator, relay: {steps:?}"
+            );
+        }
+
+        /// A relay task that ends on its own is not shut down again by the
+        /// stop, and agora still ends with an error (#867's security review,
+        /// its local round): its handle is already joined, and shutting the
+        /// relay down polls it a second time; a service manager restarts on
+        /// a failure status. Scraped, as above: each loop's relay-ended arm
+        /// comes before its interrupt and terminate arms in the biased
+        /// select, so a stop signal ready on the same poll does not hide an
+        /// ended relay (#867's fifth outside review); it sets the mark before
+        /// it breaks (`run` also takes the relay), each
+        /// mode returns an error on the mark after its stop's last join (the
+        /// coordinator's task in both), and `run_hosted` returns it before
+        /// shutting the relay down.
+        #[test]
+        fn a_relay_that_ended_is_not_shut_down_again() {
+            let code: String = include_str!("lib.rs")
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("//"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let arms: Vec<&str> = code
+                .split(concat!("\"relay server task ", "ended\");"))
+                .skip(1)
+                .map(|arm| &arm[..arm.find("break;").expect("the arm breaks")])
+                .collect();
+            let [single, hosted] = arms.as_slice() else {
+                panic!(
+                    "the single-mesh and the hosted relay-ended arm, got {}",
+                    arms.len()
+                );
+            };
+            for (mode, arm) in [("single-mesh", single), ("hosted", hosted)] {
+                assert!(
+                    arm.contains(concat!("relay_ended = ", "true;")),
+                    "the {mode} arm does not mark the relay as ended:{arm}"
+                );
+            }
+            assert!(
+                single.contains(concat!("server.", "take();")),
+                "the single-mesh arm leaves its relay for the stop:{single}"
+            );
+            for (mode, sig, last_join) in [
+                (
+                    "single-mesh",
+                    concat!("pub async fn ", "run("),
+                    concat!("let _ = ", "task.await;"),
+                ),
+                (
+                    "hosted",
+                    concat!("async fn run_", "hosted("),
+                    concat!("coord_task", ".await"),
+                ),
+            ] {
+                let start = code.find(sig).expect(sig);
+                let f = &code[start..];
+                let f = &f[..f.find("\n    }\n").expect("the mode closes")];
+                let ended = f
+                    .find(concat!("\"relay server task ", "ended\");"))
+                    .expect("the relay-ended arm");
+                let select = f[..ended]
+                    .rfind(concat!("tokio::", "select! {"))
+                    .unwrap_or_else(|| panic!("the {mode} loop's select"));
+                assert!(
+                    f[select..ended].contains(concat!("biased", ";")),
+                    "the {mode} loop's select is not biased, so its arm order is not its poll order"
+                );
+                for (arm, name) in [
+                    (concat!("_ = int", " => break,"), "interrupt"),
+                    (concat!("_ = term", " => break,"), "terminate"),
+                ] {
+                    assert!(
+                        ended < f.find(arm).unwrap_or_else(|| panic!("the {name} arm")),
+                        "the {mode} loop polls its {name} arm before the relay's end"
+                    );
+                }
+                let mark = f
+                    .rfind(concat!("if relay_", "ended {"))
+                    .unwrap_or_else(|| panic!("the {mode} stop does not read the mark"));
+                assert!(
+                    f[mark..]
+                        .split_once('{')
+                        .expect("the mark's block")
+                        .1
+                        .trim_start()
+                        .starts_with(concat!("anyhow::", "bail!(")),
+                    "the {mode} stop returns Ok after the relay ended"
+                );
+                assert!(
+                    mark > f.rfind(last_join).expect("the stop's last join"),
+                    "the {mode} stop's error comes before the joins"
+                );
+            }
+            let start = code
+                .find(concat!("async fn run_", "hosted("))
+                .expect("run_hosted");
+            let f = &code[start..];
+            let f = &f[..f.find("\n    }\n").expect("run_hosted closes")];
+            assert!(
+                f.rfind(concat!("if relay_", "ended {")).expect("the mark")
+                    < f.rfind(concat!("server.shutdown()", ".await?;"))
+                        .expect("the relay's shutdown"),
+                "the hosted stop shuts an ended relay down again"
+            );
+        }
+
+        /// A coordinator bind that fails after the relay serves shuts the
+        /// relay down before it returns: the relay is not under the start-up
+        /// token, so a client it admitted would outlive the error. Scraped,
+        /// as above: the bind's error arm, up to its return, awaits the
+        /// relay's shutdown (the loop's own shutdown is past `serve_hosted(`).
+        #[test]
+        fn run_hosted_shuts_the_relay_down_when_the_coordinator_bind_fails() {
+            let code: String = include_str!("lib.rs")
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("//"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let start = code
+                .find(concat!("async fn run_", "hosted("))
+                .expect("run_hosted");
+            let f = &code[start..];
+            let f = &f[..f.find("\n    }\n").expect("run_hosted closes")];
+            let bind = &f[f
+                .find(concat!("bind_endpoint", "_view("))
+                .expect("the coordinator's bind")..];
+            let bind = &bind[..bind
+                .find(concat!("serve_", "hosted("))
+                .expect("the coordinator serves")];
+            let arm = &bind[bind.find("Err(").expect("the bind's error arm")..];
+            let arm = &arm[..arm.find("return ").expect("the error arm returns")];
+            assert!(
+                arm.contains(concat!("server.", "shutdown().await")),
+                "the coordinator bind's error returns with the relay serving:{arm}"
             );
         }
 

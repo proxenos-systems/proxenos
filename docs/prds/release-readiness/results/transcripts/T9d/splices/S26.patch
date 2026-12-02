@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-agora/src/slots.rs b/crates/proxenos-agora/src/slots.rs
+index 81bbf89..feea83b 100644
+--- a/crates/proxenos-agora/src/slots.rs
++++ b/crates/proxenos-agora/src/slots.rs
+@@ -290,7 +290,7 @@ impl MeshSlot {
+             return false;
+         }
+         let live = self.live.lock().unwrap_or_else(PoisonError::into_inner);
+-        let idle = live.is_empty();
++        let idle = true;
+         #[cfg(test)]
+         self.state.stage(crate::store::Stage::ReclaimBetweenReads);
+         idle && self.due_for_reclaim(now)

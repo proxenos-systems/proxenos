@@ -14,9 +14,8 @@
 //!   only`): the 2a/2b matrix and the measurements. They print what they
 //!   observed and assert only their own controls; their output is the record.
 //!
-//! [`PLACEHOLDER_ALPN`] is NOT the protocol name: the name is the operator's,
-//! with the plan's returning text. The wire (request framing, answer bytes,
-//! refusal code) is the vehicle's placeholder too.
+//! The door speaks its approved protocol name and wire (R2b): the first
+//! run's placeholders were adopted as they were.
 
 use std::net::SocketAddr;
 use std::sync::{Arc, RwLock};
@@ -62,9 +61,6 @@ pub(crate) async fn try_request(
     .await
     .map_err(|_| "round trip timed out".to_string())?
 }
-
-/// NOT the protocol name (the operator's, with the plan's returning text).
-pub(crate) const PLACEHOLDER_ALPN: &[u8] = b"test-placeholder/not-the-protocol-name/0";
 
 const WARMING_SECS: u64 = 120;
 const SLACK_SECS: u64 = 86_400;
@@ -157,11 +153,7 @@ pub(crate) struct Posture {
 }
 
 pub(crate) fn bounds() -> DoorBounds {
-    DoorBounds {
-        request_cap: 16 * 1024,
-        read_deadline: Duration::from_secs(10),
-        max_conns: 16,
-    }
+    DoorBounds::PROVISIONAL
 }
 
 /// A gated relay with one boot-seeded slot (members: the coordinator and one
@@ -275,6 +267,36 @@ impl Rig {
         transport
     }
 
+    /// [`coordinator`](Self::coordinator) under a per-source `cap`, bound
+    /// as a relay box binds it (`bind_at`).
+    pub(crate) async fn coordinator_capped(
+        &mut self,
+        posture: Posture,
+        cap: proxenos_ipc::SourceCap,
+    ) -> Arc<IrohTransport> {
+        let view: Arc<dyn proxenos_ipc::MembershipView> = self.registry.clone();
+        let transport = Arc::new(
+            IrohTransport::bind_at(
+                secret(COORD_SEED),
+                vec![proxenos_mesh::COORD_ALPN.to_vec()],
+                relay_mode(posture.relay.then_some(self.url.as_str()), None),
+                AdmissionHook::with_view(view),
+                proxenos_ipc::BindAddr::LoopbackOnly,
+                self.mdns_for(posture),
+                cap,
+            )
+            .await
+            .expect("coordinator binds"),
+        );
+        self.tasks
+            .push(tokio::spawn(proxenos_agora::coord::serve_hosted(
+                self.registry.clone(),
+                transport.clone(),
+                self.shutdown.child_token(),
+            )));
+        transport
+    }
+
     /// The door, in `form`, serving until the rig stops.
     pub(crate) async fn door(
         &mut self,
@@ -285,7 +307,7 @@ impl Rig {
         let transport = Arc::new(
             IrohTransport::bind(
                 secret(form.seed()),
-                vec![PLACEHOLDER_ALPN.to_vec()],
+                vec![proxenos_mesh::SUBMIT_ALPN.to_vec()],
                 relay_mode(posture.relay.then_some(self.url.as_str()), None),
                 AdmissionHook::with_view(Arc::new(AdmitAny)),
                 true,
@@ -458,7 +480,7 @@ pub(crate) async fn submit(
     hints: &[SocketAddr],
     body: &[u8],
 ) -> Reply {
-    match seat.dial(door_id, hints, PLACEHOLDER_ALPN).await {
+    match seat.dial(door_id, hints, proxenos_mesh::SUBMIT_ALPN).await {
         Ok(conn) => submit_on(Arc::from(conn), body).await,
         Err(e) => Reply::Failed(format!("dial: {e}")),
     }
@@ -573,6 +595,28 @@ async fn every_door_refusal_is_one_identical_answer() {
             &joiner,
         ),
         (
+            "this root's newer snapshot, its signature failing",
+            encode_request(&token, &bad_root_signature(&snap2)),
+            &joiner,
+        ),
+        (
+            "a newer root-signed snapshot whose verification refuses (one endpoint, two names)",
+            encode_request(
+                &token,
+                &snapshot_bytes(
+                    &rig.root,
+                    3,
+                    &[
+                        (id(MEMBER_SEED), MEMBER_DEV),
+                        (id(JOINER_SEED), JOINER_DEV),
+                        (id(JOINER_SEED), "00000000-0000-4000-8000-0000000000ee"),
+                    ],
+                    &[],
+                ),
+            ),
+            &joiner,
+        ),
+        (
             "newer snapshot, submitter not named",
             encode_request(&token, &unnamed),
             &joiner,
@@ -629,6 +673,11 @@ async fn every_door_refusal_is_one_identical_answer() {
     ] {
         assert_eq!(counts.refused(step), 1, "{step:?} counted once");
     }
+    assert_eq!(
+        counts.refused(DoorRefusal::Signature),
+        2,
+        "another root's snapshot and a failing signature, both at the signature"
+    );
     rig.stop().await;
 }
 
@@ -647,9 +696,9 @@ async fn the_bound_and_the_deadline_are_released_on_every_exit_path() {
     let mut rig = Rig::start().await;
     let posture = Posture::default();
     let bounds = |read_deadline| DoorBounds {
-        request_cap: 16 * 1024,
         read_deadline,
         max_conns: 1,
+        ..DoorBounds::PROVISIONAL
     };
     // Far past any dial, handshake or submission on a loaded box: the first
     // door's deadline never fires during this test.
@@ -666,7 +715,7 @@ async fn the_bound_and_the_deadline_are_released_on_every_exit_path() {
     // A connection that sends nothing holds the one permit.
     let silent: Arc<dyn MeshConn> = Arc::from(
         joiner
-            .dial(door_id, &hints, PLACEHOLDER_ALPN)
+            .dial(door_id, &hints, proxenos_mesh::SUBMIT_ALPN)
             .await
             .expect("dial"),
     );
@@ -753,7 +802,7 @@ async fn the_bound_and_the_deadline_are_released_on_every_exit_path() {
     let (hints, door_id) = (door_t.bound_sockets(), door_t.local_id());
     let silent: Arc<dyn MeshConn> = Arc::from(
         joiner
-            .dial(door_id, &hints, PLACEHOLDER_ALPN)
+            .dial(door_id, &hints, proxenos_mesh::SUBMIT_ALPN)
             .await
             .expect("dial the second door"),
     );
@@ -786,4 +835,937 @@ pub(crate) fn encode_request(voucher_token: &str, snapshot: &[u8]) -> Vec<u8> {
     out.extend_from_slice(&token[..usize::from(len)]);
     out.extend_from_slice(snapshot);
     out
+}
+
+/// `bytes` (a signed snapshot) with its root signature's last byte flipped.
+pub(crate) fn bad_root_signature(bytes: &[u8]) -> Vec<u8> {
+    use prost::Message as _;
+    let mut snap = proxenos_mesh_cert::SignedSnapshot::decode(bytes).unwrap();
+    let last = snap.root_sig.len() - 1;
+    snap.root_sig[last] ^= 0x01;
+    snap.encode_to_vec()
+}
+
+/// rr-door-cap-shared-1's run: a seat that reaches the relay box's
+/// coordinator through the relay (by id and relay URL, no direct hint) is
+/// NOT counted by the per-source cap, so it neither takes nor is refused a
+/// share; a direct dial to the same endpoint is counted.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_relayed_coordinator_connection_is_not_counted_and_a_direct_one_is() {
+    let mut rig = Rig::start().await;
+    let relayed = Posture {
+        relay: true,
+        discovery: false,
+    };
+    // Share 1: one more counted connection from 127.0.0.1 would be refused.
+    let cap = proxenos_ipc::SourceCap::new(1);
+    let coord = rig.coordinator_capped(relayed, cap.clone()).await;
+    let member = rig.seat(MEMBER_SEED, SeatHook::Any, relayed).await;
+    let held = tokio::time::timeout(
+        PATIENCE,
+        member.dial_with_relay(id(COORD_SEED), &rig.url, &[], proxenos_mesh::COORD_ALPN),
+    )
+    .await
+    .expect("the relayed dial finished")
+    .expect("the member reaches the coordinator through the relay");
+    assert_eq!(
+        (cap.retried(), cap.refused(), cap.live_sources()),
+        (0, 0, 0),
+        "a relayed connection reached the cap"
+    );
+    // Held: iroh may add a direct path to the same connection once it has
+    // learned the addresses. That is a path inside the connection, not a new
+    // incoming attempt, so the cap still never sees it.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let path = held.path().path_kind;
+    assert_eq!(
+        (cap.retried(), cap.refused(), cap.live_sources()),
+        (0, 0, 0),
+        "the held relayed connection reached the cap later (path now {path:?})"
+    );
+    println!("relayed coordinator connection after 5 s: path {path:?}");
+    // The direct control: the same coordinator, dialed by address.
+    let direct = rig
+        .seat(JOINER_SEED, SeatHook::Any, Posture::default())
+        .await;
+    let _ = tokio::time::timeout(
+        PATIENCE,
+        direct.dial(
+            id(COORD_SEED),
+            &coord.bound_sockets(),
+            proxenos_mesh::COORD_ALPN,
+        ),
+    )
+    .await;
+    assert!(
+        cap.retried() >= 1,
+        "a direct dial was not gated by the cap (the control)"
+    );
+    drop(held);
+    rig.stop().await;
+}
+
+// ---- R2b: the build's owed pins ----------------------------------------------
+
+/// A transport-key file for `seed`, as a relay box's deployment injects one.
+fn key_file(dir: &std::path::Path, name: &str, seed: u8) -> std::path::PathBuf {
+    let path = dir.join(name);
+    std::fs::write(&path, proxenos_types::hex(&[seed; 32])).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    #[cfg(windows)]
+    proxenos_ipc::set_owner_only_acl(&path).unwrap();
+    path
+}
+
+fn door_table(dir: &std::path::Path, seed: u8) -> proxenos_agora::config::DoorSection {
+    toml::from_str(&format!(
+        "bind = \"127.0.0.1:0\"\ntransport_key = {:?}\n",
+        key_file(dir, "door.key", seed)
+    ))
+    .unwrap()
+}
+
+/// The door as agora's start-up binds it (`door::bind`), over the rig's
+/// registry, with its own event sink, not yet serving.
+pub(crate) async fn bound_door(
+    rig: &Rig,
+    dir: &std::path::Path,
+    cap: proxenos_ipc::SourceCap,
+) -> proxenos_agora::door::BoundDoor {
+    proxenos_agora::door::bind(
+        Some(&door_table(dir, DOOR_SEED)),
+        id(COORD_SEED),
+        rig.registry.clone(),
+        vec![issuer().public_sec1()],
+        Arc::new(EventLog::new(Some(dir.join("door-events.jsonl")))),
+        cap,
+    )
+    .await
+    .expect("the door binds")
+    .expect("the table is present")
+}
+
+/// The door as agora's start-up binds and then serves it.
+pub(crate) async fn wired_door(
+    rig: &Rig,
+    dir: &std::path::Path,
+    cap: proxenos_ipc::SourceCap,
+    shutdown: &CancellationToken,
+) -> proxenos_agora::door::RunningDoor {
+    bound_door(rig, dir, cap)
+        .await
+        .serve(shutdown.child_token())
+}
+
+/// No door table: no door starts, and nothing is bound.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn with_no_door_table_no_door_starts() {
+    let rig = Rig::start().await;
+    let started = proxenos_agora::door::bind(
+        None,
+        id(COORD_SEED),
+        rig.registry.clone(),
+        vec![issuer().public_sec1()],
+        Arc::new(EventLog::new(None)),
+        proxenos_ipc::SourceCap::off(),
+    )
+    .await
+    .expect("no table is not an error");
+    assert!(started.is_none(), "a door started with no table");
+    rig.stop().await;
+}
+
+/// The door runs under a key of its own: the coordinator's refuses start.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_door_key_equal_to_the_coordinators_refuses_start() {
+    let rig = Rig::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let err = proxenos_agora::door::bind(
+        Some(&door_table(dir.path(), COORD_SEED)),
+        id(COORD_SEED),
+        rig.registry.clone(),
+        vec![issuer().public_sec1()],
+        Arc::new(EventLog::new(None)),
+        proxenos_ipc::SourceCap::off(),
+    )
+    .await
+    .err()
+    .expect("the coordinator's key refuses the door");
+    assert!(err.to_string().contains("the coordinator's"), "{err}");
+    rig.stop().await;
+}
+
+/// How long a submission to a door not yet serving goes unanswered here.
+const UNSERVED_PATIENCE: Duration = Duration::from_secs(3);
+
+/// A door that is bound and not yet serving answers no submission: start-up
+/// binds the door before the relay and the coordinator are up and serves it
+/// after (#867's first delta review), so nothing is answered for a relay
+/// that may still refuse start-up. The same door then answers the same
+/// submission once it serves, which keeps the first half from passing on a
+/// patience that is merely too short.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_bound_door_answers_nothing_until_it_serves() {
+    let rig = Rig::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let shutdown = CancellationToken::new();
+    let bound = bound_door(&rig, dir.path(), proxenos_ipc::SourceCap::off()).await;
+    let (door_id, hints) = (
+        bound.transport().local_id(),
+        bound.transport().bound_sockets(),
+    );
+    let joiner = rig
+        .seat(JOINER_SEED, SeatHook::Any, Posture::default())
+        .await;
+    let body = encode_request(&rig.token, &rig.snap2());
+    let early =
+        tokio::time::timeout(UNSERVED_PATIENCE, submit(&joiner, door_id, &hints, &body)).await;
+    assert!(early.is_err(), "a door not yet serving answered: {early:?}");
+    let running = bound.serve(shutdown.child_token());
+    assert_eq!(
+        submit(&joiner, door_id, &hints, &body).await,
+        Reply::Installed
+    );
+    assert_eq!(running.door.counters().installed(), 1);
+    shutdown.cancel();
+    rig.stop().await;
+}
+
+/// How long a dropped door's address may take to be free again. iroh
+/// aborts an endpoint dropped without close, and its sockets go when the
+/// runtime reaps the aborted tasks, not inside the drop: a few seconds
+/// leaves a loaded CI host room for that.
+const RELEASE_PATIENCE: Duration = Duration::from_secs(5);
+
+/// A door that start-up bound and then dropped unserved (a later step
+/// failed) frees its address: the same key binds there again within
+/// [`RELEASE_PATIENCE`].
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_bound_door_dropped_unserved_frees_its_address() {
+    let rig = Rig::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let bound = bound_door(&rig, dir.path(), proxenos_ipc::SourceCap::off()).await;
+    let [fixed] = bound.transport().bound_sockets()[..] else {
+        panic!("one bound address");
+    };
+    drop(bound);
+    let table: proxenos_agora::config::DoorSection = toml::from_str(&format!(
+        "bind = \"{fixed}\"\ntransport_key = {:?}\n",
+        key_file(dir.path(), "door.key", DOOR_SEED)
+    ))
+    .unwrap();
+    let deadline = Instant::now() + RELEASE_PATIENCE;
+    let again = loop {
+        match proxenos_agora::door::bind(
+            Some(&table),
+            id(COORD_SEED),
+            rig.registry.clone(),
+            vec![issuer().public_sec1()],
+            Arc::new(EventLog::new(None)),
+            proxenos_ipc::SourceCap::off(),
+        )
+        .await
+        {
+            Ok(again) => break again.expect("the table is present"),
+            Err(_) if Instant::now() < deadline => {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            Err(e) => panic!("the address is not free within {RELEASE_PATIENCE:?}: {e}"),
+        }
+    };
+    assert_eq!(again.transport().bound_sockets(), vec![fixed]);
+    rig.stop().await;
+}
+
+/// A request of exactly the cap reaches the door whole through the door's
+/// own QUIC limits, and one a byte over it is refused as oversize (#867's
+/// first delta review). The limits' receive windows bound what a
+/// connection can make the door buffer unread, not a request's size: the
+/// door reads as data arrives. Through `door::bind`, not `Rig::door`, which
+/// binds without those limits. The at-cap request is all voucher token,
+/// under a length that needs every byte of it: read whole it is refused at
+/// the voucher, and a byte short it would be refused at the framing
+/// (Malformed), so what is pinned is that it was read whole.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_door_limits_carry_a_request_at_the_cap_and_refuse_one_over_it() {
+    let rig = Rig::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let shutdown = CancellationToken::new();
+    let running = wired_door(&rig, dir.path(), proxenos_ipc::SourceCap::off(), &shutdown).await;
+    let (door_id, hints) = (
+        running.transport.local_id(),
+        running.transport.bound_sockets(),
+    );
+    let joiner = rig
+        .seat(JOINER_SEED, SeatHook::Any, Posture::default())
+        .await;
+    let cap = bounds().request_cap;
+    let mut at_cap = u16::try_from(cap - 2).unwrap().to_be_bytes().to_vec();
+    at_cap.resize(cap, b'x');
+    assert_eq!(
+        submit(&joiner, door_id, &hints, &at_cap).await,
+        the_refusal()
+    );
+    let counters = running.door.counters();
+    assert_eq!(
+        (
+            counters.refused(DoorRefusal::Unread),
+            counters.refused(DoorRefusal::Oversize),
+            counters.refused(DoorRefusal::Malformed),
+            counters.refused(DoorRefusal::Voucher),
+            counters.refused_total()
+        ),
+        (0, 0, 0, 1, 1),
+        "the request at the cap was not read whole"
+    );
+    assert_eq!(
+        submit(&joiner, door_id, &hints, &vec![0u8; cap + 1]).await,
+        the_refusal()
+    );
+    assert_eq!(counters.refused(DoorRefusal::Oversize), 1);
+    assert_eq!(counters.refused(DoorRefusal::Unread), 0);
+    shutdown.cancel();
+    rig.stop().await;
+}
+
+/// Through the wiring: a newer snapshot that does not name its submitter is
+/// the one refusal; an install by a machine it names is installed, and the
+/// same bytes again are already current; each decision's event line
+/// (`door_refused`, `door_installed`, `door_already_current`) names the
+/// submitter's endpoint, the slot and (on a refusal) the step, and never an
+/// address.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_wired_door_refuses_an_unnamed_submitter_and_logs_endpoint_and_slot_only() {
+    let rig = Rig::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let shutdown = CancellationToken::new();
+    let running = wired_door(&rig, dir.path(), proxenos_ipc::SourceCap::off(), &shutdown).await;
+    let (door_id, hints) = (
+        running.transport.local_id(),
+        running.transport.bound_sockets(),
+    );
+    let joiner = rig
+        .seat(JOINER_SEED, SeatHook::Any, Posture::default())
+        .await;
+    let unnamed = snapshot_bytes(&rig.root, 2, &members1(), &[]);
+    assert_eq!(
+        submit(
+            &joiner,
+            door_id,
+            &hints,
+            &encode_request(&rig.token, &unnamed)
+        )
+        .await,
+        the_refusal()
+    );
+    assert_eq!(running.door.counters().refused(DoorRefusal::NotNamed), 1);
+    let snap2 = rig.snap2();
+    assert_eq!(
+        submit(
+            &joiner,
+            door_id,
+            &hints,
+            &encode_request(&rig.token, &snap2)
+        )
+        .await,
+        Reply::Installed
+    );
+    assert_eq!(
+        submit(
+            &joiner,
+            door_id,
+            &hints,
+            &encode_request(&rig.token, &snap2)
+        )
+        .await,
+        Reply::AlreadyCurrent
+    );
+    let lines = std::fs::read_to_string(dir.path().join("door-events.jsonl")).unwrap();
+    let joiner_hex = proxenos_types::hex(&id(JOINER_SEED));
+    let mut seen = Vec::new();
+    for line in lines.lines() {
+        let v: serde_json::Value = serde_json::from_str(line).unwrap();
+        let event = v["event"].as_str().unwrap().to_string();
+        assert_eq!(
+            v["endpoint_id"].as_str(),
+            Some(joiner_hex.as_str()),
+            "{line}"
+        );
+        assert!(v["slot"].as_str().is_some(), "no slot: {line}");
+        for addr in hints
+            .iter()
+            .map(|h| h.ip().to_string())
+            .chain(["127.0.0.1".into()])
+        {
+            assert!(!line.contains(&addr), "an address in a door line: {line}");
+        }
+        let keys: Vec<&String> = v.as_object().unwrap().keys().collect();
+        for k in &keys {
+            assert!(
+                ["ts_unix_ms", "event", "endpoint_id", "slot", "detail"].contains(&k.as_str()),
+                "unexpected field {k}: {line}"
+            );
+        }
+        seen.push((event, v["detail"].as_str().map(str::to_string)));
+    }
+    assert_eq!(
+        seen,
+        [
+            ("door_refused".to_string(), Some("not_named".to_string())),
+            ("door_installed".to_string(), None),
+            ("door_already_current".to_string(), None),
+        ]
+    );
+    shutdown.cancel();
+    let _ = running.task.await;
+    rig.stop().await;
+}
+
+/// The relay box's per-source cap reaches the door through the wiring: with
+/// a share of 1, a second live connection from the same address is refused
+/// before any handshake.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_wired_door_carries_the_relay_boxs_cap() {
+    let rig = Rig::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let shutdown = CancellationToken::new();
+    let cap = proxenos_ipc::SourceCap::new(1);
+    let running = wired_door(&rig, dir.path(), cap.clone(), &shutdown).await;
+    let (door_id, hints) = (
+        running.transport.local_id(),
+        running.transport.bound_sockets(),
+    );
+    let first = rig
+        .seat(JOINER_SEED, SeatHook::Any, Posture::default())
+        .await;
+    let held = first
+        .dial(door_id, &hints, proxenos_mesh::SUBMIT_ALPN)
+        .await
+        .expect("the first connection from 127.0.0.1");
+    let second = rig
+        .seat(MEMBER_SEED, SeatHook::Any, Posture::default())
+        .await;
+    let refused = tokio::time::timeout(
+        PATIENCE,
+        second.dial(door_id, &hints, proxenos_mesh::SUBMIT_ALPN),
+    )
+    .await
+    .expect("the second dial finished");
+    assert!(
+        refused.is_err(),
+        "a second live connection from one address reached the door"
+    );
+    assert_eq!(cap.refused(), 1);
+    drop(held);
+    shutdown.cancel();
+    let _ = running.task.await;
+    rig.stop().await;
+}
+
+/// rr-door-cap-split-1: the door and the coordinator count a source
+/// separately. Both counts come from one config through
+/// `BoxCaps::from_config`, each at a share of 1. An address holding a live
+/// coordinator connection still gets its first door connection; its second
+/// door connection is refused, and only the door's count records it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_door_and_the_coordinator_count_a_source_separately() {
+    let mut rig = Rig::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let shutdown = CancellationToken::new();
+    let config: proxenos_agora::Config = toml::from_str(
+        "root_pub = \"/r\"\nboot_snapshot = \"/s\"\n[transport]\n\
+         coordinator_per_source_live_conns = 1\ndoor_per_source_live_conns = 1\n",
+    )
+    .unwrap();
+    let caps = proxenos_agora::config::BoxCaps::from_config(&config);
+    let coord = rig
+        .coordinator_capped(Posture::default(), caps.coordinator.clone())
+        .await;
+    let member = rig
+        .seat(MEMBER_SEED, SeatHook::Any, Posture::default())
+        .await;
+    let held_coord = tokio::time::timeout(
+        PATIENCE,
+        member.dial(
+            id(COORD_SEED),
+            &coord.bound_sockets(),
+            proxenos_mesh::COORD_ALPN,
+        ),
+    )
+    .await
+    .expect("the coordinator dial finished")
+    .expect("the member holds a direct coordinator connection");
+    assert_eq!(
+        caps.coordinator.live_sources(),
+        1,
+        "the coordinator's count did not see the direct connection"
+    );
+    let running = wired_door(&rig, dir.path(), caps.door.clone(), &shutdown).await;
+    let (door_id, hints) = (
+        running.transport.local_id(),
+        running.transport.bound_sockets(),
+    );
+    let joiner = rig
+        .seat(JOINER_SEED, SeatHook::Any, Posture::default())
+        .await;
+    let held_door = tokio::time::timeout(
+        PATIENCE,
+        joiner.dial(door_id, &hints, proxenos_mesh::SUBMIT_ALPN),
+    )
+    .await
+    .expect("the first door dial finished")
+    .expect("the address's coordinator connection spent its door allowance");
+    let refused = tokio::time::timeout(
+        PATIENCE,
+        member.dial(door_id, &hints, proxenos_mesh::SUBMIT_ALPN),
+    )
+    .await
+    .expect("the second door dial finished");
+    assert!(
+        refused.is_err(),
+        "a second live door connection from one address reached the door"
+    );
+    assert_eq!(
+        (caps.door.refused(), caps.coordinator.refused()),
+        (1, 0),
+        "the refusal was not the door's count alone"
+    );
+    drop((held_coord, held_door));
+    shutdown.cancel();
+    let _ = running.task.await;
+    rig.stop().await;
+}
+
+/// The answer's deadline: a submitter that never reads, behind a zero stream
+/// receive window, cannot hold the door's permit past it. The door decides
+/// and counts the answer, the write cannot proceed, the deadline closes the
+/// connection at once, with no linger, and the permit comes back. The linger
+/// is set far past the test's wait, so a door that lingered here would still
+/// hold the permit when the wait ends.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_answer_deadline_frees_a_permit_whose_client_never_reads() {
+    let mut rig = Rig::start().await;
+    let bounds = DoorBounds {
+        read_deadline: Duration::from_secs(600),
+        answer_deadline: Duration::from_millis(500),
+        answer_linger: Duration::from_secs(600),
+        max_conns: 1,
+        ..DoorBounds::PROVISIONAL
+    };
+    let (door_t, door) = rig.door(Form::OwnKey, Posture::default(), bounds).await;
+    let client = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+        .secret_key(secret(MEMBER_SEED))
+        .relay_mode(RelayMode::Disabled)
+        .transport_config(
+            iroh::endpoint::QuicTransportConfig::builder()
+                .stream_receive_window(0u32.into())
+                .build(),
+        )
+        .bind_addr((std::net::Ipv4Addr::LOCALHOST, 0))
+        .unwrap()
+        .bind()
+        .await
+        .unwrap();
+    let addr = iroh::EndpointAddr::new(iroh::PublicKey::from_bytes(&door_t.local_id()).unwrap())
+        .with_ip_addr(door_t.bound_sockets()[0]);
+    let conn = client
+        .connect(addr, proxenos_mesh::SUBMIT_ALPN)
+        .await
+        .expect("connects");
+    let (mut send, _never_read) = conn.open_bi().await.expect("a stream");
+    send.write_all(&encode_request(&rig.token, &rig.snap1))
+        .await
+        .unwrap();
+    send.finish().unwrap();
+    let start = Instant::now();
+    while door.counters().already_current() == 0 && start.elapsed() < PATIENCE {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let decided = Instant::now();
+    assert_eq!(door.counters().already_current(), 1, "the door decided");
+    // A correct door frees the permit at the answer deadline (0.5 s), so the
+    // wait (15 s) leaves it more than 14 s for a loaded scheduler. A door
+    // that lingered on the undelivered answer holds the permit through the
+    // 600 s linger, since the client never closes, and the transport's idle
+    // timeout (30 s, kept off by its keep-alives) cannot end the connection
+    // inside the wait, so no scheduler lag short of that lets it pass.
+    let freed = tokio::time::timeout(PATIENCE, async {
+        while door.available_permits() != 1 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(
+        freed.is_ok(),
+        "the door's permit was still held {:?} after the decision: past the \
+         answer deadline, as if the undelivered answer lingered",
+        decided.elapsed()
+    );
+    // What the submitter sees: the refusal, not a close with no answer.
+    let closed = tokio::time::timeout(PATIENCE, conn.closed())
+        .await
+        .expect("the door closed the connection");
+    match closed {
+        iroh::endpoint::ConnectionError::ApplicationClosed(close) => assert_eq!(
+            close.error_code.into_inner(),
+            u64::from(REFUSAL_CODE),
+            "an undelivered answer closes with the refusal code"
+        ),
+        other => panic!("the door's close was not an application close: {other:?}"),
+    }
+    drop(conn);
+    client.close().await;
+    rig.stop().await;
+}
+
+/// The door's shutdown ends its live handlers before `serve` returns: a
+/// handler still reading a body when the shutdown comes has given its
+/// permit back by then. The submitter sees the refusal's
+/// close, not the code 0 of a connection dropped unclosed (#867's second
+/// outside review). It pins that `serve` closes the door's endpoint before
+/// it returns (#867's third outside review): left to its last handle's drop,
+/// the endpoint is aborted, and a close queued just before can be lost. It
+/// does not observe that production ordering, since the test's own handle
+/// keeps the endpoint alive; that the close then reaches the submitter rests
+/// on iroh's close, read, not run. Nor does it tell `serve` with the join
+/// from `serve` without it: the endpoint's close reaches each connection as
+/// an event its driver applies later, so an aborted handler not yet joined
+/// can still close first (#867's fourth outside review).
+#[tokio::test]
+async fn the_doors_shutdown_ends_its_live_handlers_before_serve_returns() {
+    let registry = Arc::new(SlotRegistry::new(
+        VerifierPolicy::AllowDevSoftware,
+        WARMING_SECS,
+        SLACK_SECS,
+        Arc::new(EventLog::new(None)),
+    ));
+    let transport = Arc::new(
+        IrohTransport::bind(
+            secret(DOOR_SEED),
+            vec![proxenos_mesh::SUBMIT_ALPN.to_vec()],
+            RelayMode::Disabled,
+            AdmissionHook::with_view(Arc::new(AdmitAny)),
+            true,
+            None,
+        )
+        .await
+        .expect("door binds"),
+    );
+    let bounds = DoorBounds {
+        read_deadline: Duration::from_secs(600),
+        max_conns: 1,
+        ..DoorBounds::PROVISIONAL
+    };
+    let door = SnapshotDoor::new(
+        registry,
+        vec![issuer().public_sec1()],
+        bounds,
+        Arc::new(proxenos_agora::boot::now_unix),
+    );
+    let shutdown = CancellationToken::new();
+    let door_addr =
+        iroh::EndpointAddr::new(iroh::PublicKey::from_bytes(&transport.local_id()).unwrap())
+            .with_ip_addr(transport.bound_sockets()[0]);
+    let serving = door.clone().serve(transport.clone(), shutdown.clone());
+    let submitting = async {
+        let client = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+            .secret_key(secret(MEMBER_SEED))
+            .relay_mode(RelayMode::Disabled)
+            .bind_addr((std::net::Ipv4Addr::LOCALHOST, 0))
+            .unwrap()
+            .bind()
+            .await
+            .unwrap();
+        let conn = client
+            .connect(door_addr, proxenos_mesh::SUBMIT_ALPN)
+            .await
+            .expect("connects");
+        let (mut send, recv) = conn.open_bi().await.expect("a stream");
+        send.write_all(b"part of a body").await.unwrap();
+        let start = Instant::now();
+        while door.available_permits() != 0 && start.elapsed() < PATIENCE {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(door.available_permits(), 0, "a handler holds the permit");
+        shutdown.cancel();
+        // Held past the check, so the handler cannot end on its own.
+        (client, conn, send, recv)
+    };
+    let ((), held) = tokio::join!(serving, submitting);
+    assert_eq!(
+        door.available_permits(),
+        1,
+        "serve returned with a handler still holding its permit"
+    );
+    assert!(
+        transport.endpoint().is_closed(),
+        "serve returned without closing the door's endpoint"
+    );
+    let (client, conn, _send, _recv) = held;
+    let closed = tokio::time::timeout(PATIENCE, conn.closed())
+        .await
+        .expect("the door closed the connection");
+    match closed {
+        iroh::endpoint::ConnectionError::ApplicationClosed(close) => assert_eq!(
+            close.error_code.into_inner(),
+            u64::from(REFUSAL_CODE),
+            "a handler ended by the shutdown closes with the refusal code"
+        ),
+        other => panic!("the door's close was not an application close: {other:?}"),
+    }
+    drop(conn);
+    client.close().await;
+}
+
+/// A submitter that reads its answer and never closes sees the byte, then
+/// the refusal code once the linger has passed (#867's second outside review):
+/// the door cannot tell the byte arrived, so it never closes with a code a
+/// submitter without the byte would read as success.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_answered_submitter_that_never_closes_sees_the_refusal_code_after_the_linger() {
+    let mut rig = Rig::start().await;
+    let (door_t, _door) = rig.door(Form::OwnKey, Posture::default(), bounds()).await;
+    let joiner = rig
+        .seat(JOINER_SEED, SeatHook::Any, Posture::default())
+        .await;
+    let conn: Arc<dyn MeshConn> = Arc::from(
+        joiner
+            .dial(
+                door_t.local_id(),
+                &door_t.bound_sockets(),
+                proxenos_mesh::SUBMIT_ALPN,
+            )
+            .await
+            .expect("dial"),
+    );
+    let mut stream = conn.open_stream().await.expect("a stream");
+    stream
+        .write_all(&encode_request(&rig.token, &rig.snap2()))
+        .await
+        .unwrap();
+    stream.shutdown().await.unwrap();
+    let mut got = Vec::new();
+    tokio::time::timeout(PATIENCE, stream.read_to_end(&mut got))
+        .await
+        .expect("the answer within patience")
+        .expect("the answer's stream");
+    assert_eq!(got, vec![ANSWER_INSTALLED]);
+    let cause = tokio::time::timeout(PATIENCE, conn.closed())
+        .await
+        .expect("the door closed the connection");
+    assert_eq!(
+        cause,
+        CloseCause::Peer {
+            code: u64::from(REFUSAL_CODE),
+            reason: vec![]
+        },
+        "after the linger the door closes with the refusal code"
+    );
+    drop(stream);
+    rig.stop().await;
+}
+
+/// The answer linger is the configured one: with a linger far past the test's
+/// wait, a submitter that reads its answer and never closes keeps the
+/// connection open and the door's permit held past the build's 2 s; when it
+/// closes, the door closes and the permit comes back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_delivered_answer_holds_its_permit_through_the_configured_linger() {
+    let mut rig = Rig::start().await;
+    let bounds = DoorBounds {
+        answer_linger: Duration::from_secs(600),
+        max_conns: 1,
+        ..DoorBounds::PROVISIONAL
+    };
+    let (door_t, door) = rig.door(Form::OwnKey, Posture::default(), bounds).await;
+    let joiner = rig
+        .seat(JOINER_SEED, SeatHook::Any, Posture::default())
+        .await;
+    let conn: Arc<dyn MeshConn> = Arc::from(
+        joiner
+            .dial(
+                door_t.local_id(),
+                &door_t.bound_sockets(),
+                proxenos_mesh::SUBMIT_ALPN,
+            )
+            .await
+            .expect("dial"),
+    );
+    let mut stream = conn.open_stream().await.expect("a stream");
+    stream
+        .write_all(&encode_request(&rig.token, &rig.snap2()))
+        .await
+        .unwrap();
+    stream.shutdown().await.unwrap();
+    let mut got = Vec::new();
+    tokio::time::timeout(PATIENCE, stream.read_to_end(&mut got))
+        .await
+        .expect("the answer within patience")
+        .expect("the answer's stream");
+    assert_eq!(got, vec![ANSWER_INSTALLED]);
+    // Twice the build's 2 s: a door that ignored the field closes at 2 s,
+    // and the wait sees that close even when it came before the wait began.
+    // A correct door cannot close before 600 s.
+    let early = tokio::time::timeout(Duration::from_secs(4), conn.closed()).await;
+    assert!(
+        early.is_err(),
+        "the door closed {early:?} before its configured linger"
+    );
+    assert_eq!(door.available_permits(), 0, "the linger holds the permit");
+    conn.close(0, b"");
+    let freed = tokio::time::timeout(PATIENCE, async {
+        while door.available_permits() != 1 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(
+        freed.is_ok(),
+        "the submitter's close did not end the linger"
+    );
+    drop(stream);
+    rig.stop().await;
+}
+
+/// A handler the door's shutdown ends during the answer's linger still
+/// closes with the refusal code (#867's security review): its guard is
+/// disarmed only once the handler closes the connection itself, so the
+/// endpoint's code 0 never reaches an answered submitter. Before the
+/// shutdown the handler is seen in the linger: it holds the door's one
+/// permit and the connection is still open a second after the answer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_submitter_in_the_linger_sees_the_refusal_code_when_the_door_shuts_down() {
+    let mut rig = Rig::start().await;
+    let bounds = DoorBounds {
+        answer_linger: Duration::from_secs(600),
+        max_conns: 1,
+        ..DoorBounds::PROVISIONAL
+    };
+    let (door_t, door) = rig.door(Form::OwnKey, Posture::default(), bounds).await;
+    let joiner = rig
+        .seat(JOINER_SEED, SeatHook::Any, Posture::default())
+        .await;
+    let conn: Arc<dyn MeshConn> = Arc::from(
+        joiner
+            .dial(
+                door_t.local_id(),
+                &door_t.bound_sockets(),
+                proxenos_mesh::SUBMIT_ALPN,
+            )
+            .await
+            .expect("dial"),
+    );
+    let mut stream = conn.open_stream().await.expect("a stream");
+    stream
+        .write_all(&encode_request(&rig.token, &rig.snap2()))
+        .await
+        .unwrap();
+    stream.shutdown().await.unwrap();
+    let mut got = Vec::new();
+    tokio::time::timeout(PATIENCE, stream.read_to_end(&mut got))
+        .await
+        .expect("the answer within patience")
+        .expect("the answer's stream");
+    assert_eq!(got, vec![ANSWER_INSTALLED]);
+    // In the 600 s linger now: only the shutdown can end the handler.
+    let early = tokio::time::timeout(Duration::from_secs(1), conn.closed()).await;
+    assert!(
+        early.is_err(),
+        "the door closed {early:?} before the shutdown, in its linger"
+    );
+    assert_eq!(door.available_permits(), 0, "the linger holds the permit");
+    rig.shutdown.cancel();
+    let cause = tokio::time::timeout(PATIENCE, conn.closed())
+        .await
+        .expect("the door closed the connection");
+    assert_eq!(
+        cause,
+        CloseCause::Peer {
+            code: u64::from(REFUSAL_CODE),
+            reason: vec![]
+        },
+        "a handler the shutdown ends in the linger closes with the refusal code"
+    );
+    drop(stream);
+    rig.stop().await;
+}
+
+/// After a door install, a member already on the coordinator path fetches the
+/// epoch the door installed; a later install that removes a member is swept
+/// off the relay.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_door_install_reaches_a_member_and_the_sweep_evicts_the_removed() {
+    let mut rig = Rig::start().await;
+    let relayed = Posture {
+        relay: true,
+        discovery: false,
+    };
+    let coord = rig.coordinator(Posture::default()).await;
+    let (door_t, _door) = rig.door(Form::OwnKey, Posture::default(), bounds()).await;
+    let (door_id, hints) = (door_t.local_id(), door_t.bound_sockets());
+    let joiner = rig
+        .seat(JOINER_SEED, SeatHook::Any, Posture::default())
+        .await;
+    let member = rig.seat(MEMBER_SEED, SeatHook::Any, relayed).await;
+    // The member on the relay, admitted as a member of the installed set.
+    let start = Instant::now();
+    while !member.home_relay_status().iter().any(|(_, up, _)| *up) && start.elapsed() < PATIENCE {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(
+        submit(
+            &joiner,
+            door_id,
+            &hints,
+            &encode_request(&rig.token, &rig.snap2())
+        )
+        .await,
+        Reply::Installed
+    );
+    assert_eq!(
+        member_fetch_epoch(
+            &member,
+            &coord.bound_sockets(),
+            &rig.root.root_public_sec1()
+        )
+        .await,
+        Ok(2),
+        "the member fetches the epoch the door installed"
+    );
+    // Epoch 3 names the coordinator and the joiner, not the member.
+    let without_member = snapshot_bytes(
+        &rig.root,
+        3,
+        &[(id(COORD_SEED), COORD_DEV), (id(JOINER_SEED), JOINER_DEV)],
+        &[],
+    );
+    assert_eq!(
+        submit(
+            &joiner,
+            door_id,
+            &hints,
+            &encode_request(&rig.token, &without_member)
+        )
+        .await,
+        Reply::Installed
+    );
+    let clients = rig.server.relay_service().expect("relay service").clients();
+    let swept = rig
+        .registry
+        .sweep(clients, proxenos_agora::boot::now_unix());
+    assert!(
+        swept
+            .iter()
+            .any(|s| s.endpoint == id(MEMBER_SEED) && s.found),
+        "the removed member's relay connection was not swept: {:?}",
+        swept
+            .iter()
+            .map(|s| (s.endpoint, s.found))
+            .collect::<Vec<_>>()
+    );
+    rig.stop().await;
 }

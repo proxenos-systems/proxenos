@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-agora/src/store.rs b/crates/proxenos-agora/src/store.rs
+index d38db9cb6..10cd5ddbb 100644
+--- a/crates/proxenos-agora/src/store.rs
++++ b/crates/proxenos-agora/src/store.rs
+@@ -891,7 +891,7 @@ impl AgoraState {
+         else {
+             return DoorDecision::Refused(R::Verify);
+         };
+-        if !candidate.contains(&submitter) {
++        if false {
+             return DoorDecision::Refused(R::NotNamed);
+         }
+         // Step 9.

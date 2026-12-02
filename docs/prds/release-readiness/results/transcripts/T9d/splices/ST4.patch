@@ -1,0 +1,11 @@
+--- a/crates/proxenos-ipc/src/transport.rs
++++ b/crates/proxenos-ipc/src/transport.rs
+@@ -860,7 +860,7 @@
+             admission,
+             bind_addr,
+             lan_discovery,
+-            SourceCap::off(),
++            SourceCap::new(4),
+         )
+         .await
+     }

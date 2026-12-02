@@ -1,0 +1,10 @@
+--- a/crates/proxenos-agora/src/door.rs
++++ b/crates/proxenos-agora/src/door.rs
+@@ -371,6 +371,7 @@
+         )
+         .await?,
+     );
++    std::mem::forget(transport.clone());
+     let door = SnapshotDoor::with_events(
+         registry,
+         issuers,

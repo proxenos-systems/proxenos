@@ -1,0 +1,11 @@
+--- a/crates/proxenos-agora/src/door.rs
++++ b/crates/proxenos-agora/src/door.rs
+@@ -546,7 +546,7 @@
+         // timer library's own fallback is a finite far-future instant.
+         let read = match accepted.checked_add(self.bounds.read_deadline) {
+             Some(deadline) => tokio::time::timeout_at(deadline, reading).await,
+-            None => Ok(reading.await),
++            None => tokio::time::timeout(Duration::ZERO, reading).await,
+         };
+         let (stream, body) = match read {
+             Ok(Ok(read)) => read,

@@ -1,0 +1,13 @@
+--- a/crates/proxenos-agora/src/door.rs
++++ b/crates/proxenos-agora/src/door.rs
+@@ -663,8 +663,8 @@
+ 
+ /// Awaits `close` for at most `bound`, then returns whether or not it
+ /// finished: `serve`'s endpoint close, whose own wait has no bound.
+-async fn close_within(bound: Duration, close: impl std::future::Future<Output = ()>) {
+-    let _ = tokio::time::timeout(bound, close).await;
++async fn close_within(_bound: Duration, close: impl std::future::Future<Output = ()>) {
++    close.await;
+ }
+ 
+ /// A handler's connection, closed with [`REFUSAL_CODE`] if the handler ends

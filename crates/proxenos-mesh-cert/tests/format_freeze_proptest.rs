@@ -23,6 +23,10 @@
 //!    verify over raw root-signed bytes; every canonical one mints and
 //!    verifies.
 //!
+//! 6. **The signature-only check** (join-ceremony R2b): no tampered snapshot
+//!    passes the root's signature alone, and the full verification refuses
+//!    with exactly that check's error whenever it fails.
+//!
 //! Default case count is 1024 per test (set in code so PR runs are
 //! deterministic). The `PROPTEST_CASES` environment variable still takes
 //! precedence — the planned nightly CI lane runs with `PROPTEST_CASES=10000`.
@@ -47,7 +51,7 @@ use proxenos_mesh_cert::{
     decode_connect_token, decode_token, encode_connect_token, external_cert_signing_bytes,
     is_canonical_device_uuid, issuer_key_id_of, mint_envelope, mint_voucher,
     relay_registration_signing_bytes, verify_basic_voucher, verify_cert, verify_envelope,
-    verify_voucher,
+    verify_snapshot_root_signature, verify_voucher,
 };
 
 /// A canonical device-UUID strategy (the v3 grammar of ADR 0030).
@@ -995,5 +999,40 @@ proptest! {
             later <= not_after && later.checked_add(CEILING).is_none_or(|c| not_after <= c);
         prop_assert_eq!(set.ceiling_heal_due(later), ceiling_dropped && passes_later);
         prop_assert_eq!(set.contains(&MEMBER_A), not_after >= now && !ceiling_dropped);
+    }
+}
+
+// =============================================================================
+// 6. The signature-only check: nothing tampered passes it, and the full
+//    verification agrees with it.
+// =============================================================================
+
+proptest! {
+    #![proptest_config(cfg())]
+
+    #[test]
+    fn a_tampered_snapshot_never_passes_the_root_signature_alone(
+        idx in any::<usize>(),
+        xor in 1u8..=255,
+        target_sig in any::<bool>(),
+    ) {
+        let f = fixture();
+        prop_assert_eq!(
+            verify_snapshot_root_signature(&f.snapshot, &f.root_pub).map(|p| p.epoch),
+            Ok(EPOCH)
+        );
+        let mut mutated = f.snapshot.clone();
+        let buf = if target_sig { &mut mutated.root_sig } else { &mut mutated.payload };
+        let i = idx % buf.len();
+        buf[i] ^= xor;
+        let alone = verify_snapshot_root_signature(&mutated, &f.root_pub);
+        prop_assert!(alone.is_err(), "a mutated snapshot passed the root's signature");
+        let full = AuthorizedSet::from_snapshot(
+            &mutated,
+            &f.root_pub,
+            NOW,
+            VerifierPolicy::AllowDevSoftware,
+        );
+        prop_assert_eq!(full.err(), alone.err());
     }
 }
