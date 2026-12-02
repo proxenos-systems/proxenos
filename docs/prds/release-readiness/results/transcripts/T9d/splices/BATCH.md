@@ -1,11 +1,11 @@
 # T9d: the splice batch the close text cites
 
 The relay door build's proof batch (join-ceremony R2b, form 2b), re-run at a code commit of #867's second
-review round. Every splice is a patch in `splices/` against the code head
-`a8efbe2ed8d5434f228da1fe72092f0c3824a86f`, changing exactly one target file (`git apply --numstat -z` must
-list only that file). Each was applied to a clean worktree at that head and run once with panoptest
+review round. Every splice is a patch,
+changing exactly one target file (`git apply --numstat -z` must
+list only that file). Each was applied to a clean worktree and run once with panoptest
 `discriminate-package` (cargo-nextest, profile `panoptest_isolated`, one test per splice row). It was then
-reverted, and the tree checked clean at the head again before the next row. Each row's `spliced_sha256` in
+reverted, and the tree checked clean again before the next row. Each row's `spliced_sha256` in
 the tables is the hash of its spliced file. Patch hashes: `splices/PATCH-SHA256SUMS` (119 patches,
 `7ea33f70…`). Fourteen of the patches the rows at a8efbe2e name were cut again at e33910e4 and replace their
 files (the section at e33910e4); those rows' patch hashes are of the files as committed at d6dda27a. Nine more were cut again at 0a7a09ce and replace their files, and four were re-lined there (the section after
@@ -27,9 +27,9 @@ a8efbe2e on this branch change these paths outside `docs/` and
 `tools/evidence/evidence.mjs` (740c0d75, the merge of main), `crates/proxenos-mesh/README.md` (d6dda27a, a
 prose correction), and `crates/proxenos-ipc/src/transport.rs` (51fae5b4: the order of X1's and X2's test and
 one doc line's wrap; X1 and X2 are re-run at it), and, after #867's second outside round,
-`crates/proxenos-agora/src/door.rs`, `crates/proxenos-agora/src/lib.rs`, `crates/proxenos-agora/src/slots.rs`,
+`crates/proxenos-agora/README.md`, `crates/proxenos-agora/src/door.rs`, `crates/proxenos-agora/src/lib.rs`, `crates/proxenos-agora/src/slots.rs`,
 `crates/proxenos-agora/src/store.rs`, `crates/proxenos-agora/tests/coord/door.rs` and
-`crates/proxenos-ipc/src/transport.rs` (3ca9bcf6, 7b761322, d7ca891b, 5709867d and e33910e4; the rows they
+`crates/proxenos-ipc/src/transport.rs` (3ca9bcf6, 7b761322, d7ca891b, 5709867d, e33910e4 and 8d41046a; the rows they
 touch are re-run at e33910e4, in its section). After #867's third outside round, `crates/proxenos-agora/src/door.rs`, `crates/proxenos-agora/src/lib.rs`,
 `crates/proxenos-agora/tests/coord/door.rs` and `crates/proxenos-ipc/src/transport.rs` change again (092a7c53,
 and 0a7a09ce in comments only); the rows they touch are re-run at 0a7a09ce (its section). After it, the
@@ -262,7 +262,7 @@ pin: it cuts the stalled dialer's path once its handshake starts, then reads the
 and X2 were run again at it, with the quiet control that selects that test, by the same procedure but for the
 restore (each splice restored from a backup checked against the head's blob). Their patches are the ones above,
 unchanged; `git apply --check -v` reported no offset. The predictions were frozen before the run;
-`predictions/predictions-quiet-51fae5b4.json`, beside the table, holds them in the tree's form, written after
+`predictions/predictions-quiet-51fae5b4.json` holds them in the tree's form, written after
 the run from the frozen text. The checker (`proof_table_check.py` v6.3), run on that pair without an index,
 prints `TOTAL rows=3 ok=3 DIFF=0 skipped-checks=4 splice-rows-caught=2 of 2`
 (`tables/check-quiet-51fae5b4.txt`). No run carries a leak mark. The rows at a8efbe2e above stay as run.
@@ -281,8 +281,8 @@ which `git apply --check` refused at e33910e4: S15, S23, S26, S27, S29, S30, S36
 V10a and V10b. Each was cut again at e33910e4 as the same mutation and replaces its file in `splices/`. S30 is
 cut as it first was, the undelivered branch deleted, which the door's linger left closing with the refusal
 code, so only the answer-deadline test as e33910e4 has it catches it; a code-0 close of that answer is the new
-S30b. The batch adds 14 patches: K1, K2a, K3, K3o, K5, K8b, K11d, K11t, KT1, KT2, KT3a and KT3b for the pins
-3ca9bcf6 and 7b761322 add, L1 for e33910e4's (the answer linger read as a fixed 2 s), and S30b. Every row
+S30b. The batch adds 14 patches: K1, K2a, K3, K3o, K5, K8b, K11d, K11t, KT1, KT2, KT3a and KT3b,
+L1 (the answer linger read as a fixed 2 s), and S30b. Every row
 whose patch changed was run again, with S35 (its test tightened at 3ca9bcf6) and X1 and X2 with their quiet
 control, by the same procedure, each splice restored from a backup checked against the head's blob. The other
 patches above apply at e33910e4 with a line offset only, and the tests they pin did not change; their rows at
