@@ -4766,7 +4766,11 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   envelope-gated dispatch: every stoa operation presents a signed capability
   envelope verified against the seat's OWN installed `AuthorizedSet` under
   the five-clause contract (the phase-3 PRD's normative section), wrapping
-  the SAME grant the local gate demands. NO session is ever minted for a
+  the SAME grant the local gate demands. Clauses 2 and 4 are judged at the
+  verifier's clock: an issuer whose certificate has lapsed is refused
+  `unknown_issuer`, and a verifier whose own certificate has lapsed refuses
+  every envelope that reaches clause 4 `audience_mismatch`, as if the lapsed certificate had never
+  entered the set. NO session is ever minted for a
   fleet peer (`open_session` stays `local_os`-bound; the mesh ingress
   attributes via `Requestor::FleetPeer` without one); envelopes never wrap
   `CapabilityIssue`; cross-host re-delegation is default-deny
@@ -6090,8 +6094,10 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   — cannot become `ForwardAgent yes` to the whole fleet. Retention does not
   collapse either: coverage loss closes the connection at EVERY posture.
   **The snapshot (decision 3).** ONE `AuthorizedSet` per request serves the
-  requester resolution, the cert-EXPIRY check (membership is otherwise
-  time-blind between installs, `future/0120`), the naming gate, the identities
+  requester resolution, the cert-EXPIRY check (the tenant's own, on the
+  request's snapshot; since `future/0120`'s fix the transport gate, the sweep
+  and the grant plane's peer check also judge expiry at the seat's clock), the
+  naming gate, the identities
   coverage filter and the verdict's membership. The session holds NO resolved
   uuid: a newer set that re-bound the endpoint to another device must change
   the next request's verdict on the SAME stream. The `_against(set)` siblings

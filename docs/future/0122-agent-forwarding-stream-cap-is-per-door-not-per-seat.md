@@ -104,6 +104,8 @@ accepted as a residual. The refusal is still typed and final, nothing is
 served, and the member's other refusals and the sweep carry the membership
 fact.
 
+*Corrected 2026-11-30: since `future/0120`'s fix, the transport hook refuses a lapsed member's handshake and the sweep closes its connections within a tick of its lapse, so this residual is reachable only by a member whose streams were open across that instant.*
+
 ## Revisit trigger
 
 The first `peer_stream_limit` refusal observed on the fleet. gortyn/4.6

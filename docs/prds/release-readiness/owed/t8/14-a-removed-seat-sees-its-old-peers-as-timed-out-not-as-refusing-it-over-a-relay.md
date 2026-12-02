@@ -57,3 +57,9 @@ Candidate fixes, none built:
   before any notify (crates/proxenos-mesh/src/coord_server.rs:409-416) and a non-member's new
   session at entry (coord_server.rs:392-396).
 - A signed removal notice delivered by the coordinator or relay.
+
+A removed seat's own log does not say that it was removed: its sweep closes the agent
+connections it serves that hold a recorded key, and, at ssh grant enforcement `on` or `off`, the
+ssh connections it serves that hold an admission (at `audit` the ssh handler retains every
+connection, so none closes), each with the reason `revoked`; and it reports no lapse, since the
+lapse report walks only the members still in the installed list (read, not measured).

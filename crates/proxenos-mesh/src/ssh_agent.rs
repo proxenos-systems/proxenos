@@ -824,7 +824,11 @@ pub trait SshAgentHandler: Send + Sync {
     /// invite exactly the I/O this answer must not do. It never spends —
     /// an exhausted budget is not a withdrawal of authorization — and an
     /// unresolvable peer retains nothing.
-    fn retains_key(&self, peer: MeshId, set: &AuthorizedSet, key_fp: &str) -> bool;
+    ///
+    /// `now` is the caller's instant, the sweep's or the record-time
+    /// re-check's (the [`crate::ssh::SshHandler::retains`] reasoning): the
+    /// implementor judges at it and reads no clock of its own.
+    fn retains_key(&self, peer: MeshId, set: &AuthorizedSet, key_fp: &str, now: u64) -> bool;
 }
 
 /// One accepted stream's session. Created by
@@ -2618,7 +2622,13 @@ mod tests {
             }
         }
 
-        fn retains_key(&self, _peer: MeshId, _set: &AuthorizedSet, _key_fp: &str) -> bool {
+        fn retains_key(
+            &self,
+            _peer: MeshId,
+            _set: &AuthorizedSet,
+            _key_fp: &str,
+            _now: u64,
+        ) -> bool {
             self.retains
         }
     }
@@ -3499,7 +3509,7 @@ mod tests {
                     release: self.release.clone(),
                 }))
             }
-            fn retains_key(&self, _p: MeshId, _s: &AuthorizedSet, _k: &str) -> bool {
+            fn retains_key(&self, _p: MeshId, _s: &AuthorizedSet, _k: &str, _now: u64) -> bool {
                 true
             }
         }
@@ -3763,7 +3773,7 @@ mod tests {
                     observed: self.observed.clone(),
                 }))
             }
-            fn retains_key(&self, _p: MeshId, _s: &AuthorizedSet, _k: &str) -> bool {
+            fn retains_key(&self, _p: MeshId, _s: &AuthorizedSet, _k: &str, _now: u64) -> bool {
                 true
             }
         }
@@ -3845,7 +3855,7 @@ mod tests {
                 ended: self.ended.clone(),
             }))
         }
-        fn retains_key(&self, _p: MeshId, _s: &AuthorizedSet, _k: &str) -> bool {
+        fn retains_key(&self, _p: MeshId, _s: &AuthorizedSet, _k: &str, _now: u64) -> bool {
             true
         }
     }
@@ -4093,7 +4103,7 @@ mod tests {
                 release: self.release.clone(),
             }))
         }
-        fn retains_key(&self, _p: MeshId, _s: &AuthorizedSet, _k: &str) -> bool {
+        fn retains_key(&self, _p: MeshId, _s: &AuthorizedSet, _k: &str, _now: u64) -> bool {
             true
         }
     }
@@ -4454,7 +4464,7 @@ mod tests {
         async fn open(&self, _p: MeshId, _s: AuthorizedSet, _o: AgentOpen) -> AgentOpenVerdict {
             AgentOpenVerdict::Accepted(Box::new(self.clone()))
         }
-        fn retains_key(&self, _p: MeshId, _s: &AuthorizedSet, _k: &str) -> bool {
+        fn retains_key(&self, _p: MeshId, _s: &AuthorizedSet, _k: &str, _now: u64) -> bool {
             true
         }
     }
@@ -4779,7 +4789,7 @@ mod tests {
                     release: self.release.clone(),
                 }))
             }
-            fn retains_key(&self, _p: MeshId, _s: &AuthorizedSet, _k: &str) -> bool {
+            fn retains_key(&self, _p: MeshId, _s: &AuthorizedSet, _k: &str, _now: u64) -> bool {
                 true
             }
         }
@@ -5228,7 +5238,7 @@ mod tests {
             async fn open(&self, _p: MeshId, _s: AuthorizedSet, _o: AgentOpen) -> AgentOpenVerdict {
                 AgentOpenVerdict::Accepted(Box::new(Parked))
             }
-            fn retains_key(&self, _p: MeshId, _s: &AuthorizedSet, _k: &str) -> bool {
+            fn retains_key(&self, _p: MeshId, _s: &AuthorizedSet, _k: &str, _now: u64) -> bool {
                 true
             }
         }
