@@ -131,6 +131,9 @@ pub struct MeshSlot {
     horizon: AtomicU64,
     /// Wall-clock seconds at creation — the warming window origin.
     created_at: u64,
+    /// The registry's warming window, kept so the slot can say on its own
+    /// whether it is due for reclaim ([`MeshSlot::due_for_reclaim`]).
+    warming_secs: u64,
     /// The operator's boot-seeded slot is pre-filled at startup and NEVER warms
     /// (membership bootstrap; SIGHUP-preserved; never pruned).
     boot_seeded: bool,
@@ -143,6 +146,14 @@ pub struct MeshSlot {
     /// anything seated or installed here would be invisible forever. Every
     /// path that would give a detached slot new work refuses it.
     detached: AtomicBool,
+    /// Set by a prune tick that found this slot due for reclaim but its
+    /// decision busy (owed t9/47): every new intake on a slot still due then
+    /// refuses as detached BEFORE it takes the decision lock, so the
+    /// decisions in flight drain and the next tick gets the lock. Cleared by
+    /// a tick that finds the slot no longer due. The tick reads "due" while a
+    /// decision may be changing it, so an intake re-reads it
+    /// ([`MeshSlot::reclaim_pending`]).
+    prune_pending: AtomicBool,
     events: Arc<EventLog>,
     /// Fired on every successful install so the run loop sweeps promptly
     /// (sweep-on-fill for squatters; per-slot revocation).
@@ -174,9 +185,11 @@ impl MeshSlot {
             state,
             horizon: AtomicU64::new(0),
             created_at: now,
+            warming_secs: registry.warming_secs,
             boot_seeded,
             live: Mutex::new(HashMap::new()),
             detached: AtomicBool::new(false),
+            prune_pending: AtomicBool::new(false),
             events: registry.events.clone(),
             wake: registry.wake.clone(),
             epoch_floors: registry.epoch_floors.clone(),
@@ -248,6 +261,39 @@ impl MeshSlot {
     pub fn entitlement_lapsed(&self, now: u64, slack_secs: u64) -> bool {
         let horizon = self.horizon();
         horizon > 0 && now > horizon.saturating_add(slack_secs)
+    }
+
+    /// Whether this slot is due for reclaim at `now`: empty past its warming
+    /// window, or its entitlement horizon lapsed past `PRUNE_SLACK_SECS`. The
+    /// ONE spelling, shared by [`SlotRegistry::prune`] and by the intakes'
+    /// read of the mark.
+    fn due_for_reclaim(&self, now: u64) -> bool {
+        let empty_past_window = self.state.membership_is_empty()
+            && now >= self.created_at.saturating_add(self.warming_secs);
+        empty_past_window || self.entitlement_lapsed(now, PRUNE_SLACK_SECS)
+    }
+
+    /// Owed t9/47's mark as an intake reads it: set by a tick that found this
+    /// slot due while its decision was busy, AND the slot still one prune
+    /// would reclaim at the intake's `now`: no live connection, and due. The
+    /// decision the tick could not wait for may have filled the slot, a
+    /// voucher may have moved its horizon, or a connection may have been
+    /// seated since, so the mark alone is not a reason to refuse.
+    ///
+    /// Both reads are made under ONE hold of `live`, as prune makes them
+    /// (lock order: `live`, then the membership). Read apart, a connection
+    /// seated after the first and a membership emptied before the second
+    /// combine into a slot prune never sees, and refuse an intake on a slot
+    /// prune would keep.
+    fn reclaim_pending(&self, now: u64) -> bool {
+        if !self.prune_pending.load(Ordering::Acquire) {
+            return false;
+        }
+        let live = self.live.lock().unwrap_or_else(PoisonError::into_inner);
+        let idle = live.is_empty();
+        #[cfg(test)]
+        self.state.stage(crate::store::Stage::ReclaimBetweenReads);
+        idle && self.due_for_reclaim(now)
     }
 
     /// May `peer` hold a session on this slot right now? The singular
@@ -330,7 +376,7 @@ impl MeshSlot {
         // This check is early and cheap; the exact one is the gate's, under
         // the decision lock prune also takes (the fence), which also reads
         // and advances the floor.
-        if self.detached() {
+        if self.detached() || self.reclaim_pending(now) {
             return InstallOutcome::Invalid {
                 reason: SLOT_DETACHED_REASON.to_string(),
             };
@@ -366,6 +412,11 @@ impl MeshSlot {
     /// members the new set removed; it never fills, so `slot_filled` cannot
     /// follow.
     pub(crate) fn door_offer(&self, bytes: &[u8], submitter: [u8; 32], now: u64) -> DoorDecision {
+        // A slot marked for reclaim, and still due, takes no new decision
+        // (owed t9/47).
+        if self.reclaim_pending(now) {
+            return DoorDecision::Refused(crate::door::DoorRefusal::SlotDetached);
+        }
         // No early "detached" or "filled" check, here or in the door's
         // `decide`: the gate's step 5 reads both under the decision lock,
         // "still registered" first, so a pruned slot (empty or not) is
@@ -830,6 +881,7 @@ impl SlotRegistry {
                 // bounds it at `warming_secs`.
                 let live = slot.live.lock().unwrap_or_else(PoisonError::into_inner);
                 if !live.is_empty() {
+                    slot.prune_pending.store(false, Ordering::Release);
                     return true;
                 }
                 // And under the slot's decision lock, so this observe-and-
@@ -841,18 +893,22 @@ impl SlotRegistry {
                 // tick (prune is RAM reclaim), so one tenant's decision never
                 // holds this registry write lock against every other
                 // tenant's admission.
+                //
+                // Kept, a slot due for reclaim is marked (owed t9/47): new
+                // intakes then refuse before taking the lock, so it cannot be
+                // held busy at every tick. Read outside the lock, the mark is
+                // only a hint; the detach below decides under it.
                 let Some(_decision) = slot.state.try_decision_lock() else {
+                    slot.prune_pending
+                        .store(slot.due_for_reclaim(now), Ordering::Release);
                     return true;
                 };
-                let empty_past_window = slot.state.membership_is_empty()
-                    && now >= slot.created_at.saturating_add(self.warming_secs);
-                let horizon = slot.horizon();
-                let entitlement_lapsed =
-                    horizon > 0 && now > horizon.saturating_add(PRUNE_SLACK_SECS);
-                let prune = empty_past_window || entitlement_lapsed;
+                let prune = slot.due_for_reclaim(now);
                 if prune {
                     slot.detached.store(true, Ordering::Release);
                     pruned.push(*key);
+                } else {
+                    slot.prune_pending.store(false, Ordering::Release);
                 }
                 !prune
             });
@@ -2269,6 +2325,21 @@ mod tests {
             let foreign = snap(&MeshRoot::generate(), 5, &[(sub, SUB, until)]);
             assert_eq!(
                 slot.door_offer(&foreign, sub, T0),
+                DoorDecision::Refused(R::Signature),
+                "another root's snapshot fails the root's signature alone"
+            );
+            // Root-signed and newer, refused by the full pass: one endpoint
+            // under two names.
+            let doubled = snap(
+                &root,
+                3,
+                &[
+                    (sub, SUB, until),
+                    (sub, "00000000-0000-4000-8000-0000000000a9", until),
+                ],
+            );
+            assert_eq!(
+                slot.door_offer(&doubled, sub, T0),
                 DoorDecision::Refused(R::Verify)
             );
             assert_eq!(
@@ -2311,6 +2382,63 @@ mod tests {
                 DoorDecision::Refused(R::EmptySlot)
             );
             assert!(empty.state.membership_is_empty());
+        }
+
+        /// Step 6 before step 7: bytes the root did not sign are refused at
+        /// the signature at ANY epoch (below, at and above the installed
+        /// one), so their epoch is never compared and never tells a
+        /// voucher-holder the installed epoch or the floor.
+        #[test]
+        fn bytes_the_root_did_not_sign_never_reach_the_epoch_check() {
+            use prost::Message as _;
+            let reg = registry();
+            let root = MeshRoot::generate();
+            let (sub, other) = (ids(2)[0], ids(2)[1]);
+            let until = T0 + 30 * DAY;
+            let slot = filled(&reg, &root, &[(other, OTHER, until)], T0);
+            let two = snap(&root, 2, &[(sub, SUB, until), (other, OTHER, until)]);
+            assert!(matches!(
+                slot.door_offer(&two, sub, T0),
+                DoorDecision::Installed { epoch: 2, .. }
+            ));
+            for epoch in [1, 2, 9] {
+                let mut forged = proxenos_mesh_cert::SignedSnapshot::decode(
+                    snap(&root, epoch, &[(sub, SUB, until)]).as_slice(),
+                )
+                .unwrap();
+                let last = forged.root_sig.len() - 1;
+                forged.root_sig[last] ^= 0x01;
+                assert_eq!(
+                    slot.door_offer(&forged.encode_to_vec(), sub, T0),
+                    DoorDecision::Refused(R::Signature),
+                    "an unsigned epoch {epoch} reached a later step"
+                );
+            }
+            assert_eq!(slot.state.epoch(), 2);
+        }
+
+        /// A wrapper that decodes around a payload that does not: the payload
+        /// is decoded before any signature is checked, so no key signed these
+        /// bytes, and the door counts a decode refusal, not a signature one.
+        #[test]
+        fn a_payload_that_does_not_decode_is_a_decode_refusal() {
+            use prost::Message as _;
+            let reg = registry();
+            let root = MeshRoot::generate();
+            let (sub, other) = (ids(2)[0], ids(2)[1]);
+            let until = T0 + 30 * DAY;
+            let slot = filled(&reg, &root, &[(other, OTHER, until)], T0);
+            let mut junk = proxenos_mesh_cert::SignedSnapshot::decode(
+                snap(&root, 2, &[(sub, SUB, until), (other, OTHER, until)]).as_slice(),
+            )
+            .unwrap();
+            // An unterminated varint: no payload decodes from it.
+            junk.payload = vec![0xff; 8];
+            assert_eq!(
+                slot.door_offer(&junk.encode_to_vec(), sub, T0),
+                DoorDecision::Refused(R::Decode)
+            );
+            assert_eq!(slot.state.epoch(), 1);
         }
 
         /// A publish that empties the slot between the early check and the
@@ -2381,6 +2509,64 @@ mod tests {
             );
             assert_eq!(slot.state.epoch(), 4, "never backwards");
             assert_eq!(floor(&reg, &slot), 4);
+        }
+
+        /// Step 9 is the gate's one decision, so the door's epoch refusal
+        /// there logs the gate's own `snapshot_rollback_refused` line, with
+        /// source `door`, as every intake's does (the vehicle's second copy
+        /// logged nothing).
+        #[test]
+        fn a_door_epoch_refusal_at_the_decision_logs_the_rollback_line() {
+            let reg = registry();
+            let root = MeshRoot::generate();
+            let (sub, other) = (ids(2)[0], ids(2)[1]);
+            let until = T0 + 30 * DAY;
+            let slot = filled(&reg, &root, &[(other, OTHER, until)], T0);
+            let newer = snap(&root, 4, &[(sub, SUB, until), (other, OTHER, until)]);
+            let racer = slot.clone();
+            once(&slot, Stage::BeforeDecision, move || {
+                assert!(matches!(
+                    racer.install_by(
+                        Intake::Offer {
+                            bytes: &newer,
+                            source: IngestSource::Publish,
+                        },
+                        None,
+                        T0,
+                    ),
+                    InstallOutcome::Installed { epoch: 4, .. }
+                ));
+            });
+            let bytes = snap(&root, 3, &[(sub, SUB, until), (other, OTHER, until)]);
+            let buf = Arc::new(Mutex::new(Vec::<u8>::new()));
+            let sink = buf.clone();
+            let subscriber = tracing_subscriber::fmt()
+                .with_ansi(false)
+                .with_max_level(tracing::Level::WARN)
+                .with_writer(move || LineSink(sink.clone()))
+                .finish();
+            let decision =
+                tracing::subscriber::with_default(subscriber, || slot.door_offer(&bytes, sub, T0));
+            assert_eq!(decision, DoorDecision::Refused(R::FinalEpoch));
+            let logged = String::from_utf8(buf.lock().unwrap().clone()).unwrap();
+            let line = logged
+                .lines()
+                .find(|l| l.contains("snapshot_rollback_refused"))
+                .unwrap_or_else(|| panic!("no rollback line was logged: {logged}"));
+            assert!(line.contains("source=door"), "{line}");
+        }
+
+        struct LineSink(Arc<Mutex<Vec<u8>>>);
+
+        impl std::io::Write for LineSink {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
         }
 
         /// A concurrent install of DIFFERENT bytes at the candidate's own
@@ -2578,6 +2764,360 @@ mod tests {
                     DoorDecision::Installed { epoch: 2, .. }
                 )
             });
+        }
+
+        /// Owed t9/47's bound: a slot due for reclaim whose decision lock is
+        /// held at a tick is marked, every new intake on it then refuses
+        /// before it takes the lock, and the next tick reclaims it. Each
+        /// "tick" here runs INSIDE a decision when an intake reaches one (the
+        /// adversary keeping the lock busy at every tick); with the mark, the
+        /// second intake never reaches one.
+        #[test]
+        fn a_slot_held_busy_at_every_tick_is_reclaimed_within_two_ticks() {
+            let reg = Arc::new(registry());
+            let root = MeshRoot::generate();
+            let (sub, other) = (ids(2)[0], ids(2)[1]);
+            let until = T0 + 30 * DAY;
+            let slot = filled(&reg, &root, &[(other, OTHER, until)], T0);
+            prunable(&slot);
+            let mut ticks = 0;
+            for epoch in 2..=3 {
+                if slot.detached() {
+                    break;
+                }
+                ticks += 1;
+                let (pruner, ran) = (reg.clone(), Arc::new(AtomicBool::new(false)));
+                let ran_inside = ran.clone();
+                once(&slot, Stage::InDecision, move || {
+                    let pruner = pruner.clone();
+                    off_thread(move || pruner.prune(NOW));
+                    ran_inside.store(true, Ordering::Release);
+                });
+                let bytes = snap(&root, epoch, &[(sub, SUB, until), (other, OTHER, until)]);
+                let _ = slot.door_offer(&bytes, sub, T0);
+                slot.state.set_stage_hook(None);
+                if !ran.load(Ordering::Acquire) {
+                    // The intake took no decision: the tick runs on its own.
+                    reg.prune(NOW);
+                }
+            }
+            assert!(
+                slot.detached(),
+                "a slot held busy at every tick was never reclaimed"
+            );
+            assert!(ticks <= 2, "reclaimed only after {ticks} ticks");
+        }
+
+        /// The publish path's read of owed t9/47's mark (`install_by`): the
+        /// same bound as the door's intake above, driven by a member's
+        /// publish. A tick inside the first publish's decision marks the
+        /// slot; the second publish then refuses before it takes the lock,
+        /// so the tick runs on its own and reclaims the slot.
+        #[test]
+        fn a_slot_held_busy_by_publishes_is_reclaimed_within_two_ticks() {
+            let reg = Arc::new(registry());
+            let root = MeshRoot::generate();
+            let (sub, other) = (ids(2)[0], ids(2)[1]);
+            let until = T0 + 30 * DAY;
+            let slot = filled(&reg, &root, &[(other, OTHER, until)], T0);
+            prunable(&slot);
+            let mut ticks = 0;
+            for epoch in 2..=3 {
+                if slot.detached() {
+                    break;
+                }
+                ticks += 1;
+                let (pruner, ran) = (reg.clone(), Arc::new(AtomicBool::new(false)));
+                let ran_inside = ran.clone();
+                once(&slot, Stage::InDecision, move || {
+                    let pruner = pruner.clone();
+                    off_thread(move || pruner.prune(NOW));
+                    ran_inside.store(true, Ordering::Release);
+                });
+                let bytes = snap(&root, epoch, &[(sub, SUB, until), (other, OTHER, until)]);
+                let _ = slot.install_by(
+                    Intake::Offer {
+                        bytes: &bytes,
+                        source: IngestSource::Publish,
+                    },
+                    Some(other),
+                    T0,
+                );
+                slot.state.set_stage_hook(None);
+                if !ran.load(Ordering::Acquire) {
+                    // The publish took no decision: the tick runs on its own.
+                    reg.prune(NOW);
+                }
+            }
+            assert!(
+                slot.detached(),
+                "a slot held busy by publishes at every tick was never reclaimed"
+            );
+            assert!(ticks <= 2, "reclaimed only after {ticks} ticks");
+        }
+
+        /// The mark is a hint, read again at the intake (owed t9/47's
+        /// mark): a tick inside the decision that FILLS an empty slot past
+        /// its warming window marks it, and the commit then makes it no longer
+        /// due. The next publish and the next door offer are decided, not
+        /// refused as pruned.
+        #[test]
+        fn a_mark_left_by_a_tick_during_a_fill_refuses_nothing_after_it() {
+            let reg = Arc::new(registry());
+            let root = MeshRoot::generate();
+            let (sub, other) = (ids(2)[0], ids(2)[1]);
+            let until = T0 + 30 * DAY;
+            let slot = reg.get_or_create(&root.root_public_sec1(), T0);
+            let past_window = T0 + WARMING;
+            let pruner = reg.clone();
+            once(&slot, Stage::InDecision, move || {
+                let pruner = pruner.clone();
+                off_thread(move || pruner.prune(past_window));
+            });
+            let fill = snap(&root, 1, &[(other, OTHER, until)]);
+            let filled = slot.install_by(
+                Intake::Offer {
+                    bytes: &fill,
+                    source: IngestSource::Publish,
+                },
+                Some(other),
+                past_window,
+            );
+            slot.state.set_stage_hook(None);
+            assert!(matches!(filled, InstallOutcome::Installed { epoch: 1, .. }));
+            assert!(
+                slot.prune_pending.load(Ordering::Acquire) && !slot.detached(),
+                "the tick inside the fill did not leave its mark"
+            );
+            the_next_intakes_are_decided(&slot, &root, (sub, other), until, past_window);
+        }
+
+        /// The same, for a horizon that lapsed and was renewed: a tick
+        /// inside a publish's decision marks the lapsed slot, a voucher then
+        /// moves its horizon, and the next publish and the next door offer
+        /// are decided.
+        #[test]
+        fn a_mark_left_before_a_renewal_refuses_nothing_after_it() {
+            let reg = Arc::new(registry());
+            let root = MeshRoot::generate();
+            let (sub, other) = (ids(2)[0], ids(2)[1]);
+            let until = T0 + 30 * DAY;
+            let slot = filled(&reg, &root, &[(other, OTHER, until)], T0);
+            prunable(&slot);
+            let pruner = reg.clone();
+            once(&slot, Stage::InDecision, move || {
+                let pruner = pruner.clone();
+                off_thread(move || pruner.prune(NOW));
+            });
+            let publish = snap(&root, 2, &[(other, OTHER, until)]);
+            let published = slot.install_by(
+                Intake::Offer {
+                    bytes: &publish,
+                    source: IngestSource::Publish,
+                },
+                Some(other),
+                T0,
+            );
+            slot.state.set_stage_hook(None);
+            assert!(matches!(
+                published,
+                InstallOutcome::Installed { epoch: 2, .. }
+            ));
+            assert!(
+                slot.prune_pending.load(Ordering::Acquire) && !slot.detached(),
+                "the tick inside the publish did not leave its mark"
+            );
+            slot.ratchet(until);
+            the_next_intakes_are_decided(&slot, &root, (sub, other), until, T0);
+        }
+
+        /// The mark is read with prune's own test: a connection seated after
+        /// a busy tick marked the slot makes prune keep it, so no intake
+        /// refuses it as pruned either.
+        #[test]
+        fn a_mark_on_a_slot_with_a_live_connection_refuses_nothing() {
+            let reg = registry();
+            let root = MeshRoot::generate();
+            let (sub, other) = (ids(2)[0], ids(2)[1]);
+            let until = T0 + 30 * DAY;
+            let slot = filled(&reg, &root, &[(other, OTHER, until)], T0);
+            prunable(&slot);
+            slot.prune_pending.store(true, Ordering::Release);
+            assert!(reg.record_live(&slot, other, conn(other)), "seated");
+            the_next_intakes_are_decided(&slot, &root, (sub, other), until, T0);
+        }
+
+        /// How long the hook below waits for its racer. The fixed path spends
+        /// all of it on every run (the racer waits on the held `live`); the
+        /// unfixed path must see the racer finish inside it (one seat and one
+        /// verification), or the pin passes without the fix.
+        const RACER_PATIENCE: std::time::Duration = std::time::Duration::from_secs(2);
+
+        /// The mark is read in ONE observation of the slot: a racer that
+        /// seats a connection and then empties the membership, started
+        /// between the intake's two reads, cannot make the intake see "no
+        /// connection" from before the seat and "due" from after the
+        /// emptying. Prune would keep the slot at each moment (filled, then
+        /// live), so the member's publish is decided, not refused as pruned.
+        #[test]
+        fn a_mark_is_read_in_one_observation_of_the_slot() {
+            let reg = Arc::new(registry());
+            let root = MeshRoot::generate();
+            let other = ids(2)[1];
+            let until = T0 + 30 * DAY;
+            let past_window = T0 + WARMING;
+            let slot = filled(&reg, &root, &[(other, OTHER, until)], T0);
+            slot.prune_pending.store(true, Ordering::Release);
+            assert!(!slot.due_for_reclaim(past_window), "filled, not lapsed");
+            assert_eq!(slot.live_conn_count(), 0);
+            type Racer = Arc<Mutex<Option<std::thread::JoinHandle<()>>>>;
+            let racer: Racer = Arc::default();
+            let (seats, seat, handle) = (reg.clone(), slot.clone(), racer.clone());
+            let emptying = snap(&root, 2, &[]);
+            once(&slot, Stage::ReclaimBetweenReads, move || {
+                let (reg, slot, emptying) = (seats.clone(), seat.clone(), emptying.clone());
+                let (done, finished) = std::sync::mpsc::channel();
+                *handle.lock().unwrap() = Some(std::thread::spawn(move || {
+                    assert!(reg.record_live(&slot, other, conn(other)), "seated");
+                    let _ = slot.install_by(
+                        Intake::Offer {
+                            bytes: &emptying,
+                            source: IngestSource::Publish,
+                        },
+                        None,
+                        past_window,
+                    );
+                    let _ = done.send(());
+                }));
+                let _ = finished.recv_timeout(RACER_PATIENCE);
+            });
+            let publish = snap(&root, 3, &[(other, OTHER, until)]);
+            let published = slot.install_by(
+                Intake::Offer {
+                    bytes: &publish,
+                    source: IngestSource::Publish,
+                },
+                Some(other),
+                past_window,
+            );
+            racer
+                .lock()
+                .unwrap()
+                .take()
+                .expect("the hook started the racer")
+                .join()
+                .expect("the racer ran");
+            slot.state.set_stage_hook(None);
+            let refused = matches!(
+                &published,
+                InstallOutcome::Invalid { reason } if reason == SLOT_DETACHED_REASON
+            );
+            assert!(
+                !refused,
+                "a publish to a slot prune would keep was refused as pruned"
+            );
+        }
+
+        /// Two named members offer the door the same next snapshot, and one
+        /// is installed between the other's early "already current" check
+        /// and its epoch check. The other is told "already current", not
+        /// refused as early, and no equal epoch reaches the certificate pass.
+        #[test]
+        fn a_racing_identical_door_offer_answers_already_current() {
+            let reg = registry();
+            let root = MeshRoot::generate();
+            let (sub, other) = (ids(2)[0], ids(2)[1]);
+            let until = T0 + 30 * DAY;
+            let slot = filled(&reg, &root, &[(other, OTHER, until)], T0);
+            let bytes = snap(&root, 2, &[(sub, SUB, until), (other, OTHER, until)]);
+            let racer = slot.clone();
+            let same = bytes.clone();
+            once(&slot, Stage::DoorEarlyChecked, move || {
+                assert!(matches!(
+                    racer.install_by(
+                        Intake::Offer {
+                            bytes: &same,
+                            source: IngestSource::Publish,
+                        },
+                        Some(other),
+                        T0,
+                    ),
+                    InstallOutcome::Installed { epoch: 2, .. }
+                ));
+            });
+            assert_eq!(
+                slot.door_offer(&bytes, sub, T0),
+                DoorDecision::AlreadyCurrent
+            );
+            slot.state.set_stage_hook(None);
+            assert_eq!(slot.state.epoch(), 2);
+        }
+
+        /// An offer at the installed epoch in other bytes is refused as early
+        /// at step 7 and never reaches the certificate pass (#867's security
+        /// review; ADR 0028 rule 7's cost). The race above passes without
+        /// step 7's equal-epoch check, through step 9's identical-bytes arm,
+        /// so this pin is that check's own. The twin would also fail the
+        /// certificate pass (one endpoint under two names), so a pass run
+        /// before step 7 refuses it as `Verify`, not `EarlyEpoch`.
+        #[test]
+        fn a_door_offer_at_the_installed_epoch_in_other_bytes_is_refused_as_early() {
+            let reg = registry();
+            let root = MeshRoot::generate();
+            let (sub, other) = (ids(2)[0], ids(2)[1]);
+            let until = T0 + 30 * DAY;
+            let slot = filled(&reg, &root, &[(sub, SUB, until), (other, OTHER, until)], T0);
+            // Epoch 1, as installed, in other bytes that the certificate pass
+            // refuses: `sub` under two names.
+            let twin = snap(
+                &root,
+                1,
+                &[
+                    (sub, SUB, until),
+                    (sub, "00000000-0000-4000-8000-0000000000a9", until),
+                ],
+            );
+            assert_eq!(
+                slot.door_offer(&twin, sub, T0),
+                DoorDecision::Refused(R::EarlyEpoch)
+            );
+            assert_eq!(slot.state.epoch(), 1);
+        }
+
+        /// After a mark the slot no longer warrants: a member's publish
+        /// installs the next epoch, and a door offer naming `sub` the one
+        /// after it.
+        fn the_next_intakes_are_decided(
+            slot: &MeshSlot,
+            root: &MeshRoot,
+            (sub, other): ([u8; 32], [u8; 32]),
+            until: u64,
+            now: u64,
+        ) {
+            let current = slot.state.epoch();
+            let publish = snap(root, current + 1, &[(other, OTHER, until)]);
+            let published = slot.install_by(
+                Intake::Offer {
+                    bytes: &publish,
+                    source: IngestSource::Publish,
+                },
+                Some(other),
+                now,
+            );
+            assert!(
+                matches!(published, InstallOutcome::Installed { .. }),
+                "a publish to a slot no longer due was refused: {published:?}"
+            );
+            let offer = snap(
+                root,
+                current + 2,
+                &[(sub, SUB, until), (other, OTHER, until)],
+            );
+            let offered = slot.door_offer(&offer, sub, now);
+            assert!(
+                matches!(offered, DoorDecision::Installed { .. }),
+                "a door offer to a slot no longer due was refused: {offered:?}"
+            );
         }
     }
 }

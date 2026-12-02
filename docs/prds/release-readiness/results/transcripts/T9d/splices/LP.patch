@@ -1,0 +1,10 @@
+--- a/crates/proxenos-agora/src/door.rs
++++ b/crates/proxenos-agora/src/door.rs
+@@ -589,6 +589,7 @@
+             conn.close(REFUSAL_CODE, b"");
+             return;
+         }
++        drop(_permit);
+         let _ = tokio::time::timeout(self.bounds.answer_linger, conn.closed()).await;
+         unclosed.disarm();
+         conn.close(REFUSAL_CODE, b"");

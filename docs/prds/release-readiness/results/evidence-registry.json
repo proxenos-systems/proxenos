@@ -138,6 +138,10 @@
       "id_pattern": "owed/release-readiness/t8/\\d{2}",
       "anchor": "*Close texts (2026-11-26, release-readiness/T13u — "
     },
+    "T9d": {
+      "id_pattern": "owed/release-readiness/t9/(?:47|103)",
+      "anchor": "*Close texts (2026-11-17, release-readiness/T9d — "
+    },
     "T13z": {
       "id_pattern": "owed/release-readiness/t13/(?:\\d{2}|[1-9]\\d{2})",
       "anchor": "*Close texts (2026-11-27, release-readiness/T13z — "

@@ -1138,6 +1138,7 @@ impl GatedTwin {
                 view,
                 true,
                 false,
+                proxenos_ipc::SourceCap::off(),
             )
             .await
             .expect("coordinator binds"),

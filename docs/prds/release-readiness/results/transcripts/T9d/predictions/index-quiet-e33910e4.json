@@ -1,0 +1,58 @@
+[
+ {
+  "splice": "S15",
+  "tests": [
+   "test(=door::the_answer_deadline_frees_a_permit_whose_client_never_reads)"
+  ],
+  "patch": "S15.patch"
+ },
+ {
+  "splice": "V10b",
+  "tests": [
+   "test(=door::the_bound_and_the_deadline_are_released_on_every_exit_path)"
+  ],
+  "patch": "V10b.patch"
+ },
+ {
+  "splice": "S44",
+  "tests": [
+   "test(=door::the_door_limits_carry_a_request_at_the_cap_and_refuse_one_over_it)"
+  ],
+  "patch": "S44.patch"
+ },
+ {
+  "splice": "X1",
+  "tests": [
+   "test(=transport::tests::a_handshake_the_deadline_ends_frees_its_share)"
+  ],
+  "patch": "X1.patch"
+ },
+ {
+  "splice": "X2",
+  "tests": [
+   "test(=transport::tests::a_handshake_the_deadline_ends_frees_its_share)"
+  ],
+  "patch": "X2.patch"
+ },
+ {
+  "splice": "KT3b",
+  "tests": [
+   "test(=door::the_door_limits_carry_a_request_at_the_cap_and_refuse_one_over_it)"
+  ],
+  "patch": "KT3b.patch"
+ },
+ {
+  "splice": "K5",
+  "tests": [
+   "test(=slots::tests::door_pins::a_mark_is_read_in_one_observation_of_the_slot)"
+  ],
+  "patch": "K5.patch"
+ },
+ {
+  "splice": "KT1",
+  "tests": [
+   "test(=transport::tests::a_handshake_the_deadline_ends_frees_its_share)"
+  ],
+  "patch": "KT1.patch"
+ }
+]

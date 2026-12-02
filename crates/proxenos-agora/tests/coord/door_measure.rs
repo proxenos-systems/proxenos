@@ -29,7 +29,7 @@ use proxenos_ipc::{IrohTransport, MeshConn, MeshTransport};
 use proxenos_mesh_cert::{CertPayload, MeshRoot, RelayEntry};
 
 use crate::door::*;
-use crate::secret;
+use crate::{PATIENCE, secret};
 
 fn out(what: &str, figure: impl std::fmt::Display) {
     println!("R2MEASURE|{what}|{figure}");
@@ -353,7 +353,7 @@ impl DoorGen {
         let transport = Arc::new(
             IrohTransport::bind(
                 secret(DOOR_SEED),
-                vec![PLACEHOLDER_ALPN.to_vec()],
+                vec![proxenos_mesh::SUBMIT_ALPN.to_vec()],
                 iroh::RelayMode::Disabled,
                 proxenos_ipc::AdmissionHook::with_view(Arc::new(proxenos_agora::door::AdmitAny)),
                 true,
@@ -495,9 +495,9 @@ impl Child_ {
     }
 }
 
-/// These instruments read macOS's `sysctl` keys and `ps time=` format: on
-/// another OS they would record blanks or whole-second CPU with nothing
-/// flagging it, so they refuse to run there instead.
+/// These instruments read macOS's `sysctl` keys and `ps time=` format, or
+/// on Linux `/proc` (R2b's Linux leg, in a container); on another OS they
+/// would record blanks with nothing flagging it, so they refuse to run there.
 fn macos_only() {
     assert_eq!(
         std::env::consts::OS,
@@ -507,6 +507,9 @@ fn macos_only() {
 }
 
 fn sample_pid(pid: u32) -> (u64, f64) {
+    if std::env::consts::OS == "linux" {
+        return linux::sample_pid(pid);
+    }
     macos_only();
     let o = Command::new("ps")
         .args(["-o", "rss=,time=", "-p", &pid.to_string()])
@@ -525,6 +528,9 @@ fn sample_pid(pid: u32) -> (u64, f64) {
 
 /// The host and its load at the time (for the report).
 fn host_line() {
+    if std::env::consts::OS == "linux" {
+        return linux::host_line();
+    }
     macos_only();
     let uname = Command::new("uname").arg("-a").output().unwrap();
     let load = Command::new("sysctl")
@@ -738,7 +744,10 @@ async fn flood_once(
         let (door_id, door_addr) = (child.door_id, child.door_addr);
         tasks.push(tokio::spawn(async move {
             while Instant::now() < stop {
-                match client.dial(door_id, &[door_addr], PLACEHOLDER_ALPN).await {
+                match client
+                    .dial(door_id, &[door_addr], proxenos_mesh::SUBMIT_ALPN)
+                    .await
+                {
                     Ok(conn) => {
                         let conn: Arc<dyn MeshConn> = Arc::from(conn);
                         match kind {
@@ -908,7 +917,10 @@ async fn fresh_key_handshakes(child: &Child_, n: u64, salt: u64) {
                 )
                 .await
                 .unwrap();
-                if let Ok(conn) = t.dial(door_id, &[door_addr], PLACEHOLDER_ALPN).await {
+                if let Ok(conn) = t
+                    .dial(door_id, &[door_addr], proxenos_mesh::SUBMIT_ALPN)
+                    .await
+                {
                     let _ = submit_on(Arc::from(conn), &body).await;
                 }
                 t.endpoint().close().await;
@@ -1039,7 +1051,7 @@ async fn transport_record_retention_over_time() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "R2 measurement, run on demand"]
 async fn close_and_rebuild_at_a_fixed_port() {
-    let alpn = PLACEHOLDER_ALPN.to_vec();
+    let alpn = proxenos_mesh::SUBMIT_ALPN.to_vec();
     let build = |port: u16| {
         let alpn = alpn.clone();
         async move {
@@ -1216,4 +1228,335 @@ async fn transport_record_growth_cycles() {
 #[ignore = "R2 measurement, run on demand (as the test binary: past nextest's cap)"]
 async fn transport_record_growth_cycles_same_ids() {
     growth_cycles(true).await;
+}
+
+// ---- R2b: rule 8's three measurements before the pick -------------------------
+//
+// The operator asked for these before picking a bound or the restart-cleared
+// residual (join-ceremony PRD, rule 8). Each runs ~13 to 26 minutes, past
+// nextest's cap: run the test binary directly, one at a time, inside the
+// mac-dev lock (`<binary> door_measure::<name> --exact --ignored
+// --nocapture`).
+
+/// M1: does a rebuild of the door's endpoint free the residual? Seven cycles
+/// of 4000 fresh-key refused handshakes; after each, 90 s idle (past the
+/// per-id records' expiry) and an RSS read, THEN a rebuild that drops every
+/// clone of the old endpoint and a second read. A post-rebuild reading that
+/// still rises cycle to cycle means the rebuild does not free the residual.
+/// #857's `transport_record_growth_cycles` (no rebuild) is the arm to run
+/// beside it, in the same session.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+#[ignore = "R2b measurement M1, run on demand (as the test binary: past nextest's cap)"]
+async fn m1_growth_cycles_with_a_rebuild_each_cycle() {
+    host_line();
+    let mut child = Child_::spawn(16, None);
+    out("M1 child RSS KiB at start", child.sample().0);
+    let mut salt = 9_000_000_000u64;
+    let mut after_idle = Vec::new();
+    let mut after_rebuild = Vec::new();
+    for cycle in 1..=7 {
+        salt += 1_000_000_000;
+        fresh_key_handshakes(&child, 4000, salt).await;
+        let peak = child.sample().0;
+        tokio::time::sleep(Duration::from_secs(90)).await;
+        let idle = child.sample().0;
+        let rebuilt = child.command("rebuild", "REBUILT");
+        child.door_addr = rebuilt.split(' ').nth(1).unwrap().parse().unwrap();
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let rebuilt_rss = child.sample().0;
+        after_idle.push(idle);
+        after_rebuild.push(rebuilt_rss);
+        out(
+            &format!(
+                "M1 cycle {cycle}: child RSS KiB after 4000 handshakes / after 90 s idle / 3 s after the rebuild"
+            ),
+            format!("{peak} / {idle} / {rebuilt_rss}; {rebuilt}"),
+        );
+    }
+    let rises =
+        |v: &[u64]| -> Vec<i64> { v.windows(2).map(|w| w[1] as i64 - w[0] as i64).collect() };
+    out(
+        "M1 rise in post-idle RSS KiB, cycle to cycle",
+        format!("{:?}", rises(&after_idle)),
+    );
+    out(
+        "M1 rise in post-rebuild RSS KiB, cycle to cycle",
+        format!("{:?}", rises(&after_rebuild)),
+    );
+    host_line();
+    child.stop();
+}
+
+/// One refused handshake from a raw client endpoint with a FRESH key, bound
+/// at `port` on loopback (0 = an OS-chosen port each time). The endpoint is
+/// closed and dropped before this returns, so a fixed port can be rebound by
+/// the next call. Returns how many binds it needed (a fixed port can be
+/// briefly busy).
+async fn one_raw_refused(
+    key: iroh::SecretKey,
+    port: u16,
+    door: (iroh::PublicKey, SocketAddr),
+    body: &[u8],
+) -> u32 {
+    let mut tries = 0u32;
+    let ep = loop {
+        tries += 1;
+        match iroh::Endpoint::builder(Minimal)
+            .secret_key(key.clone())
+            .relay_mode(iroh::RelayMode::Disabled)
+            .bind_addr((std::net::Ipv4Addr::LOCALHOST, port))
+            .unwrap()
+            .bind()
+            .await
+        {
+            Ok(ep) => break ep,
+            Err(e) => {
+                assert!(tries < 200, "client bind at port {port} kept failing: {e}");
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }
+    };
+    let addr = iroh::EndpointAddr::new(door.0).with_ip_addr(door.1);
+    if let Ok(conn) = ep.connect(addr, proxenos_mesh::SUBMIT_ALPN).await {
+        if let Ok((mut send, _recv)) = conn.open_bi().await {
+            let _ = send.write_all(body).await;
+            let _ = send.finish();
+        }
+        let _ = tokio::time::timeout(PATIENCE, conn.closed()).await;
+    }
+    ep.close().await;
+    drop(ep);
+    tries
+}
+
+/// M2: is the residual keyed by the client's address, or allocator growth?
+/// Seven cycles of 4000 sequential refused handshakes, each with a FRESH key,
+/// then 90 s idle and an RSS read, in two arms run one after the other
+/// against fresh children: every handshake from ONE client address (the
+/// same loopback IP and port), and every handshake from an OS-chosen port
+/// (the comparison arm, the same sequential schedule). A residual that rises
+/// in the fresh-port arm and stays flat in the one-address arm is keyed by
+/// address; a rise in both is not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+#[ignore = "R2b measurement M2, run on demand (as the test binary: past nextest's cap)"]
+async fn m2_one_client_address_control() {
+    host_line();
+    // Pick a fixed client port the OS says is free now.
+    let fixed_port = std::net::UdpSocket::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    out("M2 fixed client port", fixed_port);
+    let body = encode_request("not-a-voucher", &[]);
+    for (arm, port) in [("one address", fixed_port), ("fresh ports", 0u16)] {
+        let mut child = Child_::spawn(16, None);
+        let door = (
+            iroh::PublicKey::from_bytes(&child.door_id).unwrap(),
+            child.door_addr,
+        );
+        out(
+            &format!("M2 {arm}: child RSS KiB at start"),
+            child.sample().0,
+        );
+        let mut salt = 20_000_000_000u64;
+        let mut after_idle = Vec::new();
+        for cycle in 1..=7 {
+            salt += 1_000_000_000;
+            let started = Instant::now();
+            let mut rebinds = 0u32;
+            for i in 0..4000u64 {
+                rebinds += one_raw_refused(key_from(salt + i), port, door, &body).await - 1;
+            }
+            let took = started.elapsed();
+            let peak = child.sample().0;
+            tokio::time::sleep(Duration::from_secs(90)).await;
+            let idle = child.sample().0;
+            after_idle.push(idle);
+            out(
+                &format!(
+                    "M2 {arm}, cycle {cycle}: child RSS KiB after 4000 handshakes / after 90 s idle"
+                ),
+                format!("{peak} / {idle}; handshakes took {took:?}; extra binds {rebinds}"),
+            );
+        }
+        let rises: Vec<i64> = after_idle
+            .windows(2)
+            .map(|w| w[1] as i64 - w[0] as i64)
+            .collect();
+        out(
+            &format!("M2 {arm}: rise in post-idle RSS KiB, cycle to cycle"),
+            format!("{rises:?}"),
+        );
+        out(
+            &format!("M2 {arm}: door counters"),
+            child.command("counts", "COUNTS"),
+        );
+        child.stop();
+    }
+    host_line();
+}
+
+/// M3: does a flood's per-connection growth persist? A 120 s flood (64
+/// workers, each its own key and port, reused per connection, as #857's
+/// rate-1), then RSS read at the flood's end and 30, 60 and 90 s after it,
+/// for the silent flood and the before-voucher refusal, each against a fresh
+/// child.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+#[ignore = "R2b measurement M3, run on demand (as the test binary: past nextest's cap)"]
+async fn m3_long_flood_then_ninety_seconds() {
+    host_line();
+    for kind in [Flood::Silent, Flood::PreVoucher] {
+        let mut child = Child_::spawn(16, None);
+        let body = match kind {
+            Flood::Silent => vec![],
+            _ => encode_request("not-a-voucher", &child.file("current")),
+        };
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let rss0 = child.sample().0;
+        let pool = client_pool(64).await;
+        let done = Arc::new(AtomicU64::new(0));
+        let secs = 120u64;
+        let stop = Instant::now() + Duration::from_secs(secs);
+        let mut tasks = Vec::new();
+        for client in pool {
+            let (body, done) = (body.clone(), done.clone());
+            let (door_id, door_addr) = (child.door_id, child.door_addr);
+            tasks.push(tokio::spawn(async move {
+                while Instant::now() < stop {
+                    if let Ok(conn) = client
+                        .dial(door_id, &[door_addr], proxenos_mesh::SUBMIT_ALPN)
+                        .await
+                    {
+                        let conn: Arc<dyn MeshConn> = Arc::from(conn);
+                        match kind {
+                            Flood::Silent => {
+                                let _ = conn.closed().await;
+                            }
+                            _ => {
+                                let _ = submit_on(conn, &body).await;
+                            }
+                        }
+                        done.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+                client.endpoint().close().await;
+            }));
+        }
+        let mut peak = rss0;
+        while Instant::now() < stop {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            peak = peak.max(child.sample().0);
+        }
+        for t in tasks {
+            let _ = t.await;
+        }
+        let n = done.load(Ordering::Relaxed).max(1);
+        let ended = Instant::now();
+        let mut row = format!("before {rss0} / peak {peak}");
+        for at in [0u64, 30, 60, 90] {
+            while ended.elapsed() < Duration::from_secs(at) {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            let rss = child.sample().0;
+            row.push_str(&format!(
+                " / +{at}s {rss} ({:.2} KiB per connection over before)",
+                (rss as f64 - rss0 as f64) / n as f64
+            ));
+        }
+        out(&format!("M3 {kind:?} x64 for {secs}s: child RSS KiB"), row);
+        out(&format!("M3 {kind:?}: connections completed"), n);
+        out(
+            &format!("M3 {kind:?}: door counters"),
+            child.command("counts", "COUNTS"),
+        );
+        child.stop();
+    }
+    host_line();
+}
+
+// ---- R2b: the Linux readers (the Linux leg, in a container) -------------------
+
+mod linux {
+    use super::out;
+    use std::process::Command;
+
+    fn read(path: &str) -> String {
+        std::fs::read_to_string(path).unwrap_or_else(|e| panic!("read {path}: {e}"))
+    }
+
+    /// RSS in KiB (`VmRSS`) and CPU seconds (utime + stime over the clock
+    /// tick), from `/proc/<pid>`.
+    pub(super) fn sample_pid(pid: u32) -> (u64, f64) {
+        let status = read(&format!("/proc/{pid}/status"));
+        let rss = status
+            .lines()
+            .find_map(|l| l.strip_prefix("VmRSS:"))
+            .and_then(|v| v.split_whitespace().next())
+            .and_then(|v| v.parse().ok())
+            .expect("VmRSS in /proc/<pid>/status");
+        let stat = read(&format!("/proc/{pid}/stat"));
+        // Fields after the parenthesised command name; utime and stime are
+        // fields 14 and 15 of the whole line, 12 and 13 after the name.
+        let after = &stat[stat.rfind(')').expect("stat comm") + 2..];
+        let f: Vec<&str> = after.split_whitespace().collect();
+        let ticks: f64 = f[11].parse::<f64>().unwrap() + f[12].parse::<f64>().unwrap();
+        (rss, ticks / clock_ticks())
+    }
+
+    fn clock_ticks() -> f64 {
+        let o = Command::new("getconf")
+            .arg("CLK_TCK")
+            .output()
+            .expect("getconf");
+        String::from_utf8_lossy(&o.stdout)
+            .trim()
+            .parse()
+            .expect("CLK_TCK")
+    }
+
+    pub(super) fn host_line() {
+        let uname = Command::new("uname").arg("-a").output().unwrap();
+        let cpus = std::thread::available_parallelism().map_or(0, usize::from);
+        let mem_max = std::fs::read_to_string("/sys/fs/cgroup/memory.max")
+            .unwrap_or_else(|_| "unread".into());
+        out(
+            "host",
+            format!(
+                "{} | ncpu {cpus} | loadavg {} | cgroup memory.max {} | MemTotal {}",
+                String::from_utf8_lossy(&uname.stdout).trim(),
+                read("/proc/loadavg").trim(),
+                mem_max.trim(),
+                read("/proc/meminfo").lines().next().unwrap_or("").trim()
+            ),
+        );
+    }
+}
+
+/// The RSS reader fires: a known allocation, every page touched, appears in
+/// this process's own reading (the arbiter's ask for a new instrument; run
+/// before the Linux leg's numbers count, and on the Mac for symmetry).
+#[test]
+#[ignore = "R2b instrument check, run on demand"]
+fn rss_reader_sees_a_known_allocation() {
+    host_line();
+    let pid = std::process::id();
+    let before = sample_pid(pid).0;
+    const MIB: usize = 256;
+    let mut held = vec![0u8; MIB << 20];
+    for page in held.chunks_mut(4096) {
+        page[0] = 1;
+    }
+    let after = sample_pid(pid).0;
+    let seen_mib = (after as f64 - before as f64) / 1024.0;
+    out(
+        "RSS reader check: KiB before / after touching 256 MiB / MiB seen",
+        format!("{before} / {after} / {seen_mib:.1}"),
+    );
+    assert!(
+        (230.0..=290.0).contains(&seen_mib),
+        "the reader saw {seen_mib:.1} MiB of a 256 MiB touched allocation"
+    );
+    std::hint::black_box(&held);
+    drop(held);
 }

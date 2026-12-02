@@ -3192,6 +3192,7 @@ dependencies = [
  "proxenos-proto",
  "proxenos-types",
  "rand_core 0.6.4",
+ "rustix",
  "thiserror 2.0.18",
  "time",
  "tokio",

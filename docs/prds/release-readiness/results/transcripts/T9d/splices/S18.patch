@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-agora/src/door.rs b/crates/proxenos-agora/src/door.rs
+index ef87bdd78..d32c2054e 100644
+--- a/crates/proxenos-agora/src/door.rs
++++ b/crates/proxenos-agora/src/door.rs
+@@ -366,7 +366,7 @@ pub async fn bind(
+             proxenos_mesh::SUBMIT_ALPN,
+             Arc::new(AdmitAny),
+             section.bind,
+-            cap,
++            proxenos_ipc::SourceCap::off(),
+             DoorBounds::PROVISIONAL.request_cap,
+         )
+         .await?,

@@ -91,6 +91,9 @@ proptest = { workspace = true }
 # in-process read (src/cert.rs).
 rcgen = { workspace = true }
 tempfile = { workspace = true }
+# test-util on top of the workspace features: paused-clock tests only
+# (`start_paused` drives the door's read deadline in virtual time).
+tokio = { workspace = true, features = ["test-util"] }
 # Test-only features for relay.rs's QAD round trip (ruling
 # rr-relay-qad-client-1): iroh-relay's `test-utils` gives the self-signed QAD
 # server config and the client's cert-skip (`CaTlsConfig::insecure_skip_verify`);

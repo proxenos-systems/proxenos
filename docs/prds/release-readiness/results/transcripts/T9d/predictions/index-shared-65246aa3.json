@@ -1,0 +1,303 @@
+[
+ {
+  "splice": "K2a",
+  "tests": [
+   "test(=door::tests::a_handler_aborted_before_its_first_poll_closes_with_the_refusal_code)"
+  ],
+  "patch": "K2a.patch"
+ },
+ {
+  "splice": "K3o",
+  "tests": [
+   "test(=door::tests::a_handler_dropped_mid_read_closes_with_the_refusal_code_before_its_stream_drops)"
+  ],
+  "patch": "K3o.patch"
+ },
+ {
+  "splice": "S27",
+  "tests": [
+   "test(=door::tests::the_read_deadline_runs_from_the_accept_not_the_first_poll)"
+  ],
+  "patch": "S27.patch"
+ },
+ {
+  "splice": "S36",
+  "tests": [
+   "test(=door::tests::a_body_never_finished_is_refused_at_the_read_deadline)"
+  ],
+  "patch": "S36.patch"
+ },
+ {
+  "splice": "V10b",
+  "tests": [
+   "test(=door::the_bound_and_the_deadline_are_released_on_every_exit_path)"
+  ],
+  "patch": "V10b.patch"
+ },
+ {
+  "splice": "K11d",
+  "tests": [
+   "test(=door::tests::a_request_cap_of_usize_max_still_reads_and_decides_a_small_body)"
+  ],
+  "patch": "K11d.patch"
+ },
+ {
+  "splice": "LW",
+  "tests": [
+   "test(=door::tests::a_request_cap_of_usize_max_still_reads_and_decides_a_small_body)"
+  ],
+  "patch": "LW.patch"
+ },
+ {
+  "splice": "LD",
+  "tests": [
+   "test(=door::tests::a_read_deadline_of_duration_max_still_reads_and_decides_a_small_body)"
+  ],
+  "patch": "LD.patch"
+ },
+ {
+  "splice": "NZ",
+  "tests": [
+   "test(=door::tests::a_read_deadline_past_the_clocks_last_instant_is_no_deadline)"
+  ],
+  "patch": "NZ.patch"
+ },
+ {
+  "splice": "NF",
+  "tests": [
+   "test(=door::tests::a_read_deadline_past_the_clocks_last_instant_is_no_deadline)"
+  ],
+  "patch": "NF.patch"
+ },
+ {
+  "splice": "KT3u",
+  "tests": [
+   "test(=door::tests::a_request_cap_of_usize_max_still_reads_and_decides_a_small_body)"
+  ],
+  "patch": "KT3b.patch"
+ },
+ {
+  "splice": "LC",
+  "tests": [
+   "test(=door::the_doors_shutdown_ends_its_live_handlers_before_serve_returns)"
+  ],
+  "patch": "LC.patch"
+ },
+ {
+  "splice": "S15",
+  "tests": [
+   "test(=door::the_answer_deadline_frees_a_permit_whose_client_never_reads)"
+  ],
+  "patch": "S15.patch"
+ },
+ {
+  "splice": "S29",
+  "tests": [
+   "test(=run_loop::tests::run_hosted_starts_its_signals_and_the_door_before_anything_serves)"
+  ],
+  "patch": "S29.patch"
+ },
+ {
+  "splice": "S28",
+  "tests": [
+   "test(=run_loop::tests::run_hosted_starts_its_signals_and_the_door_before_anything_serves)"
+  ],
+  "patch": "S28.patch"
+ },
+ {
+  "splice": "S41",
+  "tests": [
+   "test(=run_loop::tests::run_hosted_starts_its_signals_and_the_door_before_anything_serves)"
+  ],
+  "patch": "S41.patch"
+ },
+ {
+  "splice": "CW",
+  "tests": [
+   "test(=door::tests::an_endpoint_close_that_never_finishes_returns_at_the_bound)"
+  ],
+  "patch": "CW.patch"
+ },
+ {
+  "splice": "TMr",
+  "tests": [
+   "test(=run_loop::tests::both_run_loops_stop_on_sigterm_as_on_an_interrupt)"
+  ],
+  "patch": "TMr.patch"
+ },
+ {
+  "splice": "TMh",
+  "tests": [
+   "test(=run_loop::tests::both_run_loops_stop_on_sigterm_as_on_an_interrupt)"
+  ],
+  "patch": "TMh.patch"
+ },
+ {
+  "splice": "NT8",
+  "tests": [
+   "test(=transport::tests::the_door_config_takes_eight_nat_traversal_addresses)"
+  ],
+  "patch": "NT8.patch"
+ },
+ {
+  "splice": "ST1",
+  "tests": [
+   "test(=run_loop::tests::run_hosted_stops_the_door_then_the_coordinator_then_the_relay)"
+  ],
+  "patch": "ST1.patch"
+ },
+ {
+  "splice": "ST2",
+  "tests": [
+   "test(=door::a_submitter_in_the_linger_sees_the_refusal_code_when_the_door_shuts_down)"
+  ],
+  "patch": "ST2.patch"
+ },
+ {
+  "splice": "ST4",
+  "tests": [
+   "test(=transport::tests::a_seats_endpoint_admits_more_connections_from_one_address_than_a_box_share)"
+  ],
+  "patch": "ST4.patch"
+ },
+ {
+  "splice": "ST7",
+  "tests": [
+   "test(=slots::tests::door_pins::a_door_offer_at_the_installed_epoch_in_other_bytes_is_refused_as_early)"
+  ],
+  "patch": "ST7.patch"
+ },
+ {
+  "splice": "SGr",
+  "tests": [
+   "test(=run_loop::tests::run_registers_its_signals_before_anything_serves)"
+  ],
+  "patch": "SGr.patch"
+ },
+ {
+  "splice": "CIr-t",
+  "tests": [
+   "test(=run_loop::tests::both_run_loops_stop_on_sigterm_as_on_an_interrupt)"
+  ],
+  "patch": "CIr.patch"
+ },
+ {
+  "splice": "CIr-s",
+  "tests": [
+   "test(=run_loop::tests::run_registers_its_signals_before_anything_serves)"
+  ],
+  "patch": "CIr.patch"
+ },
+ {
+  "splice": "CIh-t",
+  "tests": [
+   "test(=run_loop::tests::both_run_loops_stop_on_sigterm_as_on_an_interrupt)"
+  ],
+  "patch": "CIh.patch"
+ },
+ {
+  "splice": "CIh-s",
+  "tests": [
+   "test(=run_loop::tests::run_hosted_starts_its_signals_and_the_door_before_anything_serves)"
+  ],
+  "patch": "CIh.patch"
+ },
+ {
+  "splice": "DC",
+  "tests": [
+   "test(=door::tests::serve_closes_its_endpoint_through_the_bound)"
+  ],
+  "patch": "DC.patch"
+ },
+ {
+  "splice": "RO",
+  "tests": [
+   "test(=run_loop::tests::run_stops_the_coordinator_then_the_relay)"
+  ],
+  "patch": "RO.patch"
+ },
+ {
+  "splice": "OKr",
+  "tests": [
+   "test(=run_loop::tests::a_relay_that_ended_is_not_shut_down_again)"
+  ],
+  "patch": "OKr.patch"
+ },
+ {
+  "splice": "OKh",
+  "tests": [
+   "test(=run_loop::tests::a_relay_that_ended_is_not_shut_down_again)"
+  ],
+  "patch": "OKh.patch"
+ },
+ {
+  "splice": "R10b",
+  "tests": [
+   "test(=transport::tests::a_seats_endpoint_admits_more_connections_from_one_address_than_a_box_share)"
+  ],
+  "patch": "R10b.patch"
+ },
+ {
+  "splice": "R11a",
+  "tests": [
+   "test(=slots::tests::door_pins::a_door_offer_at_the_installed_epoch_in_other_bytes_is_refused_as_early)"
+  ],
+  "patch": "R11a.patch"
+ },
+ {
+  "splice": "R12",
+  "tests": [
+   "test(=door::a_submitter_in_the_linger_sees_the_refusal_code_when_the_door_shuts_down)"
+  ],
+  "patch": "R12.patch"
+ },
+ {
+  "splice": "EAr",
+  "tests": [
+   "test(=run_loop::tests::a_relay_that_ended_is_not_shut_down_again)"
+  ],
+  "patch": "EAr.patch"
+ },
+ {
+  "splice": "EAh",
+  "tests": [
+   "test(=run_loop::tests::a_relay_that_ended_is_not_shut_down_again)"
+  ],
+  "patch": "EAh.patch"
+ },
+ {
+  "splice": "ETr",
+  "tests": [
+   "test(=run_loop::tests::a_relay_that_ended_is_not_shut_down_again)"
+  ],
+  "patch": "ETr.patch"
+ },
+ {
+  "splice": "ETh",
+  "tests": [
+   "test(=run_loop::tests::a_relay_that_ended_is_not_shut_down_again)"
+  ],
+  "patch": "ETh.patch"
+ },
+ {
+  "splice": "EBr",
+  "tests": [
+   "test(=run_loop::tests::a_relay_that_ended_is_not_shut_down_again)"
+  ],
+  "patch": "EBr.patch"
+ },
+ {
+  "splice": "EBh",
+  "tests": [
+   "test(=run_loop::tests::a_relay_that_ended_is_not_shut_down_again)"
+  ],
+  "patch": "EBh.patch"
+ },
+ {
+  "splice": "LP",
+  "tests": [
+   "test(=door::a_submitter_in_the_linger_sees_the_refusal_code_when_the_door_shuts_down)"
+  ],
+  "patch": "LP.patch"
+ }
+]

@@ -1,0 +1,28 @@
+--- a/crates/proxenos-agora/src/store.rs
++++ b/crates/proxenos-agora/src/store.rs
+@@ -871,6 +871,12 @@
+             }
+             Err(_) => return DoorDecision::Refused(R::Signature),
+         };
++        // Step 8.
++        let Ok(candidate) =
++            AuthorizedSet::from_snapshot(&snapshot, self.coord.authority(), now, self.policy)
++        else {
++            return DoorDecision::Refused(R::Verify);
++        };
+         // Step 7. An epoch equal to the installed one is not yet early: the
+         // same bytes may have been installed since step 5 (another member's
+         // offer of the same snapshot), so step 5 is repeated on one coherent
+@@ -885,12 +891,6 @@
+                 .door_current(bytes, submitter, fence)
+                 .unwrap_or(DoorDecision::Refused(R::EarlyEpoch));
+         }
+-        // Step 8.
+-        let Ok(candidate) =
+-            AuthorizedSet::from_snapshot(&snapshot, self.coord.authority(), now, self.policy)
+-        else {
+-            return DoorDecision::Refused(R::Verify);
+-        };
+         if !candidate.contains(&submitter) {
+             return DoorDecision::Refused(R::NotNamed);
+         }

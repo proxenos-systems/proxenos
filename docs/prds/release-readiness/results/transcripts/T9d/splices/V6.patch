@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-agora/src/store.rs b/crates/proxenos-agora/src/store.rs
+index d38db9cb6..152bb7e75 100644
+--- a/crates/proxenos-agora/src/store.rs
++++ b/crates/proxenos-agora/src/store.rs
+@@ -588,7 +588,7 @@ impl AgoraState {
+ 
+         // The slot may have been pruned since its early check; prune decides
+         // under this same mutex, so this read is exact.
+-        if fence.is_some_and(|f| !f.registered()) {
++        if false {
+             return InstallOutcome::Invalid {
+                 reason: SLOT_DETACHED_REASON.to_string(),
+             };

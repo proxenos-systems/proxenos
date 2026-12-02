@@ -96,7 +96,7 @@
 
 **[46](./46-store-close-may-return-with-its-files-still-open-on-windows.md)** `Store::close` can return on Windows with its SQLite files still open — Owed · limitation · cost.
 
-**[47](./47-a-busy-slot-s-reclaim-has-no-bound.md)** A busy slot's reclaim has no bound — Owed · hardening · later-phase.
+**[47](./47-a-busy-slot-s-reclaim-has-no-bound.md)** A busy slot's reclaim has no bound — Fixed · hardening · later-phase. Fixed: PR #867, 312283db (2026-11-17) — candidate (b): a prune tick that finds a slot due for reclaim but its decision lock busy marks it prune-pending, every new intake on a marked slot (a member's publish and the door's) refuses as detached BEFORE it takes the decision lock, and the next tick takes the lock and reclaims it; a tick that finds the slot no longer due clears the mark; the intake reads the mark only while the slot is still due (da8d66c7), so a mark that a fill or a renewed horizon left behind refuses nothing; the bound is two ticks, provisional pending the review rounds; deviations: the mark is read outside the registry lock as a hint, and the detach is still decided under the lock; each intake's read of the mark has its own pin and splice, and the intake reads the mark as void while the slot has a live connection, as prune does (cf03ef99, #867's first review round); the two-tick bound holds when each decision in flight ends within a tick (the mark stops new intakes only). Proved to discriminate by the T9d batch at 65246aa3: the door's (slots.rs:417) by `a_slot_held_busy_at_every_tick_is_reclaimed_within_two_ticks` (S16, `door_offer` ignores the mark: `20261201-015913Z-60950-000000` MET at its predicted line), the publish path's (slots.rs:379) by `a_slot_held_busy_by_publishes_is_reclaimed_within_two_ticks` (S16p: `20261201-015921Z-61169-000000` MET at its predicted line), the still-due read by `a_mark_left_by_a_tick_during_a_fill_refuses_nothing_after_it` (S23: `20261201-020456Z-68806-000000` MET at its predicted line), and the live-connection read by `a_mark_on_a_slot_with_a_live_connection_refuses_nothing` (S26: `20261201-020507Z-69037-000000` MET at its predicted line); the agora control `20261201-015505Z-55858-000000` VIOLATED; release-readiness README, T9d's close text.
 
 <!-- owed/release-readiness/t9/48: unfiled -->
 
@@ -108,7 +108,7 @@
 
 **[52](./52-the-review-checker-credits-nothing-when-git-s-hash-width-changes.md)** The PR review's coverage check credits nothing when git's hash width changes between writing and checking — Fixed · defect · moderate · cost. Fixed: PR #861, 10a77610 and 03c3e9b5 (2026-11-17) — `pinned_parts` diffs with `--full-index`, so the parts written and the parts recomputed are byte-identical whatever the object count; a log-only, numbers-only diagnostic printed to stderr right after the credit step: `part NNNN-K: first mismatching line N` for each Read part not covered and `file NNNN: K of P parts never Read` for a file no channel credited whose per-file diff had a Read, and on every run `N Reads of .review-diffs seen (D of P parts), M files credited by them`; deviation: that summary line is not this item's text ("by them", the arbiter's wording, since M counts only the per-file channel; "(D of P parts)" and the counted never-Read line, from #861's first review); pinned by `test_parts_written_at_one_hash_width_credit_when_recomputed_at_another`, the two diagnostic tests and the per-file credit tests, proved to discriminate by the T9c batch at 03c3e9b5 (control MET, S1–S10 each VIOLATED at its predicted failing tests, both frozen copies matched; release-readiness README, T9c's close text); the replay of #859's two runs credits 0 and 0 raw (no retro-certification) and 3 and 4 on the SYNTHESIZED copy; the first live proof, #859's certified `/review` delta, has not run when this closes.
 
-<!-- owed/release-readiness/t9/53: unfiled -->
+**[53](./53-the-relay-door-s-debug-lines-name-no-source-address-and-have-no-retention.md)** the relay door's debug lines name no source address, and their route, switch and retention are unsettled — Owed · hardening · later-phase.
 
 **[54](./54-on-a-macos-exfat-mount-without-ownership-the-owner-only-checks-pass-on-every-file.md)** On a macOS exFAT mount without ownership, the owner-only checks pass on every file — Owed · limitation · cost.
 
@@ -118,9 +118,9 @@
 
 <!-- owed/release-readiness/t9/57: unfiled -->
 
-<!-- owed/release-readiness/t9/58: unfiled -->
+**[58](./58-loopback-only-mesh-endpoints-also-bind-ipv6-on-every-interface.md)** loopback-only mesh endpoints also bind IPv6 on every interface — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t9/59: unfiled -->
+**[59](./59-the-relay-door-serves-one-address-family-per-config.md)** the relay door serves one address family per config — Owed · hardening · later-phase.
 
 <!-- owed/release-readiness/t9/60: unfiled -->
 
@@ -134,7 +134,7 @@
 
 <!-- owed/release-readiness/t9/65: unfiled -->
 
-<!-- owed/release-readiness/t9/66: unfiled -->
+**[66](./66-a-hosted-relay-s-coordinator-holds-state-for-every-stranger-it-refuses.md)** a hosted relay's coordinator holds state for every stranger it refuses — Owed · hardening · later-phase.
 
 **[67](./67-the-local-appimage-build-does-not-check-bun-or-freeze-the-lockfile.md)** the local AppImage build does not check bun against the pin or freeze the lockfile — Owed · defect · low · cost.
 
@@ -192,41 +192,41 @@
 
 **[94](./94-the-review-probe-ci-job-keeps-no-transcript-so-a-red-cannot-be-read.md)** the review-probe CI job keeps no transcript, so a red cannot be read — Owed · limitation · cost.
 
-<!-- owed/release-readiness/t9/95: unfiled -->
+**[95](./95-a-hosted-slot-s-install-decisions-run-on-the-relay-s-runtime-workers.md)** A hosted slot's install decisions run on the relay's runtime workers — Owed · hardening · minor · cost.
 
-<!-- owed/release-readiness/t9/96: unfiled -->
+**[96](./96-the-relay-door-s-four-bounds-have-no-measured-basis.md)** The relay door's six bounds have no measured basis — Owed · hardening · later-phase.
 
 **[97](./97-the-pre-push-address-check-skips-a-range-with-no-base-messages-included.md)** the pre-push address check skips a range with no base, messages included — Owed · hardening · cost.
 
 **[98](./98-evidence-touched-a-change-to-a-test-file-asks-no-re-verification-of-a-record-that-names-the-file-and-pins-no-function-in-it.md)** evidence touched: a change to a test file asks no re-verification of a record that names the file and pins no function in it — Owed · defect · moderate · cost.
 
-<!-- owed/release-readiness/t9/99: unfiled -->
+**[99](./99-a-revocation-signed-on-the-phone-reaches-the-relay-only-when-a-person-carries-the-file-to-a-seat.md)** A revocation signed on the phone reaches the relay only when a person carries the file to a seat, and nothing confirms it — Owed · defect · medium · later-phase.
 
-<!-- owed/release-readiness/t9/100: unfiled -->
+**[100](./100-two-nat-traversal-behaviours-of-the-quic-library-run-on-every-endpoint-with-no-off-switch.md)** Two NAT-traversal behaviours of the QUIC library run on every endpoint, with no off switch — Owed · defect · medium · cost.
 
-<!-- owed/release-readiness/t9/101: unfiled -->
+**[101](./101-a-root-signed-snapshot-has-byte-twins-and-the-first-installed-wins.md)** A root-signed snapshot has byte twins, and the first one installed wins — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t9/102: unfiled -->
+**[102](./102-installs-can-delay-the-hosted-relay-s-prune-tick.md)** Installs can delay the hosted relay's prune tick — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t9/103: unfiled -->
+**[103](./103-the-shared-key-file-loader-checks-the-mode-not-the-owner.md)** The shared key-file loader checks the mode, not the owner — Fixed · defect · low · cost. Fixed: PR #867, a8efbe2e (2026-11-28) — on Unix the shared loader also refuses a key file whose owner is not the process's effective user, after the mode check, with its own error (`KeyfileError::ForeignOwner`); deviation: the item's option text accepts root too, and this does not: a root-owned file is refused for a non-root process. Proved to discriminate by the T9d batch at 65246aa3: `a_key_file_owned_by_another_user_is_refused` (T1, the owner check removed from `check_unix`: `20261201-020443Z-68538-000000` MET, 1 run, 1 failed, at its predicted line, `keyfile.rs:655`); the mesh control `20261201-015551Z-56452-000000` VIOLATED, 1 run, 1 passed. Not pinned: the one line that passes the process's real effective user to the check; the Windows arm is unchanged. Release-readiness README, T9d's close text.
 
-<!-- owed/release-readiness/t9/104: unfiled -->
+**[104](./104-stranger-driven-error-lines-on-the-relay-s-https-listener-can-meet-the-journal-s-rate-limit.md)** Stranger-driven error lines on the relay's HTTPS listener can meet the journal's rate limit — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t9/105: unfiled -->
+**[105](./105-membership-after-a-certificate-s-expiry-on-the-relay.md)** Membership after a certificate's expiry on the relay — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t9/106: unfiled -->
+**[106](./106-the-relay-s-opt-in-event-sink-writes-on-the-runtime-s-workers.md)** The relay's opt-in event sink writes on the runtime's workers — Owed · hardening · later-phase.
 
 <!-- owed/release-readiness/t9/107: unfiled -->
 
-<!-- owed/release-readiness/t9/108: unfiled -->
+**[108](./108-the-single-mesh-run-leaves-its-relay-serving-when-the-coordinator-fails-to-start.md)** A relay client can outlive agora's relay: `run`'s start-up error, and the relay library's spawn error and shutdown — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t9/109: unfiled -->
+**[109](./109-agora-s-coordinator-drops-its-endpoint-at-shutdown-without-closing-it.md)** Agora's coordinator drops its endpoint at shutdown without closing it — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t9/110: unfiled -->
+**[110](./110-on-macos-the-key-file-check-does-not-judge-a-key-file-s-extended-access-entries.md)** On macOS, the key-file check does not judge a key file's extended access entries — Owed · defect · low · second-opinion.
 
-<!-- owed/release-readiness/t9/111: unfiled -->
+**[111](./111-the-windows-key-file-check-does-not-judge-the-key-file-s-owner.md)** The Windows key-file check does not judge the key file's owner — Owed · defect · low · second-opinion.
 
-<!-- owed/release-readiness/t9/112: unfiled -->
+**[112](./112-the-hosted-relay-s-coordinator-endpoint-keeps-the-quic-library-s-port-mapping-and-network-probes.md)** The hosted relay's coordinator endpoint keeps the QUIC library's port mapping and network probes — Owed · hardening · second-opinion.
 
 **[113](./113-evidence-touched-a-merge-of-the-base-whose-resolution-drops-the-bases-change-inside-a-pin-reads-as-no-change.md)** evidence touched: a merge of the base whose resolution drops the base's change inside a pin reads as no change — Owed · defect · low · cost.
 

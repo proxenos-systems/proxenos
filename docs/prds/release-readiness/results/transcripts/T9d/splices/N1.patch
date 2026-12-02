@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-agora/src/config.rs b/crates/proxenos-agora/src/config.rs
+index e977bc98f..b99b30040 100644
+--- a/crates/proxenos-agora/src/config.rs
++++ b/crates/proxenos-agora/src/config.rs
+@@ -140,7 +140,7 @@ pub const COORDINATOR_CAP_WHEN_ABSENT: CapSetting = CapSetting::Off;
+ /// waiting for the submitter to close), plus its handshake and the door's
+ /// decision, which the door's deadlines do not cover.
+ pub const DOOR_CAP_WHEN_ABSENT: CapSetting =
+-    CapSetting::Share(std::num::NonZeroUsize::new(4).unwrap());
++    CapSetting::Off;
+ 
+ impl CapSetting {
+     /// The transport's share (0 = off).

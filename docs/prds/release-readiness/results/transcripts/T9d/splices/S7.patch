@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-ipc/src/transport.rs b/crates/proxenos-ipc/src/transport.rs
+index d978159bd..131bc9761 100644
+--- a/crates/proxenos-ipc/src/transport.rs
++++ b/crates/proxenos-ipc/src/transport.rs
+@@ -1017,7 +1017,7 @@ impl IrohTransport {
+             // and `[::]`) are dropped first.
+             BindAddr::Exactly(addr) => {
+                 builder = builder
+-                    .clear_ip_transports()
++                    // .clear_ip_transports()
+                     .bind_addr(addr)
+                     .map_err(|e| MeshError::Bind(format!("bind_addr: {e}")))?;
+             }

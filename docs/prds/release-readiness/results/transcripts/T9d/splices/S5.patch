@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-ipc/src/transport.rs b/crates/proxenos-ipc/src/transport.rs
+index d978159bd..0c086749f 100644
+--- a/crates/proxenos-ipc/src/transport.rs
++++ b/crates/proxenos-ipc/src/transport.rs
+@@ -577,7 +577,7 @@ impl SourceCap {
+     }
+ 
+     fn gate(&self, incoming: &Incoming) -> SourceGate {
+-        let share = self.share();
++        let share = self.share().max(1);
+         if share == 0 {
+             return SourceGate::Take(None);
+         }
