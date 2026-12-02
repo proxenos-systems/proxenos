@@ -13,7 +13,8 @@ section: Security
   coordinator is not a member and comes back when a later list names it.
   A capability envelope signed by a member whose certificate has lapsed is
   refused. When a seat's own certificate lapses, the seat stops authorizing on
-  both planes: its local grant verdicts, signing at its own agent door
-  included, are denied (`subject_seat_not_member`), and it refuses every
-  envelope addressed to it that reaches clause 4 (`audience_mismatch`), until a new member list with
-  a fresh certificate installs from its snapshot file.
+  both planes: under the enforcing posture (`on`) its local grant verdicts,
+  signing at its own agent door included, are denied
+  (`subject_seat_not_member`), and it refuses every envelope addressed to it
+  that reaches clause 4 (`audience_mismatch`), until a new member list with a
+  fresh certificate installs from its snapshot file.
