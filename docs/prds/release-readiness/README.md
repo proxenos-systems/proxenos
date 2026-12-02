@@ -5549,8 +5549,8 @@ building session.)*
 items below are indexed by `results/T9d.jsonl`, registered in `results/evidence-registry.json`, and
 its cited runs' verdicts are `results/transcripts/T9d/evidence/verdicts.jsonl`. Branch
 `feat/join-r2b-relay-door` from main 024850cb, PR #867 (draft). The batch's head is 65246aa3, the
-commit of #867's eighth outside round; BATCH.md names the commits before it. The record's rev,
-named in the record, is the CI-accepted head that carries this block. Each item's fate is recorded in its own
+commit of #867's eighth outside round; BATCH.md names the commits before it.
+Each item's fate is recorded in its own
 header. panoptest `discriminate-package` (cargo-nextest) on mac-dev, so a splice reads MET (its one
 test fails) and a control VIOLATED (its tests pass). Every row, with its patch hash, run id, counts
 and first issue, is in `results/transcripts/T9d/splices/BATCH.md`. The frozen predictions and
