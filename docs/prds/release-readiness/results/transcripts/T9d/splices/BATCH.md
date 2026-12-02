@@ -281,8 +281,8 @@ which `git apply --check` refused at e33910e4: S15, S23, S26, S27, S29, S30, S36
 V10a and V10b. Each was cut again at e33910e4 as the same mutation and replaces its file in `splices/`. S30 is
 cut as it first was, the undelivered branch deleted, which the door's linger left closing with the refusal
 code, so only the answer-deadline test as e33910e4 has it catches it; a code-0 close of that answer is the new
-S30b. The batch adds 14 patches: K1, K2a, K3, K3o, K5, K8b, K11d, K11t, KT1, KT2, KT3a and KT3b for the pins
-3ca9bcf6 and 7b761322 add, L1 for e33910e4's (the answer linger read as a fixed 2 s), and S30b. Every row
+S30b. The batch adds 14 patches: K1, K2a, K3, K3o, K5, K8b, K11d, K11t, KT1, KT2, KT3a and KT3b,
+L1 (the answer linger read as a fixed 2 s), and S30b. Every row
 whose patch changed was run again, with S35 (its test tightened at 3ca9bcf6) and X1 and X2 with their quiet
 control, by the same procedure, each splice restored from a backup checked against the head's blob. The other
 patches above apply at e33910e4 with a line offset only, and the tests they pin did not change; their rows at
