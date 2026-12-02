@@ -1,0 +1,9 @@
+# T13y: does a running Claude Code session pick up a PreToolUse hook newly wired in its project's
+# .claude/settings.json? Claude Code 2.1.332, headless `claude -p --model haiku`, 2026-11-26 on mac-dev.
+# The session wrote <scratch>/reload-probe3/before.txt (12:47:35 CST), then waited 25 s in a Bash step
+# while this shell copied a logging hook into the project's settings.json (wired at 12:47:35 CST), then
+# wrote after.txt (12:48:02 CST). The hook logged only the second Write. The fields below are the hook's
+# input for that call, with the session id and transcript path left out and the scratch path shortened.
+# An interactive session was not measured.
+
+{"hook_event_name": "PreToolUse", "tool_name": "Write", "permission_mode": "acceptEdits", "tool_input": {"file_path": "<scratch>/reload-probe3/after.txt", "content": "after"}, "cwd": "<scratch>/reload-probe3"}

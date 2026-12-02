@@ -297,11 +297,14 @@ links here rather than carrying the detail inline.
   `/review` while private) wrote its full transcript — files read, command
   output — into its Actions log, and making the repository public is expected
   to expose existing run history and logs (confirm against the warning in
-  GitHub's change-visibility dialog). Before the flip, delete those logs —
-  `gh run list --workflow=claude-code-review.yml` then `gh api -X DELETE
-  repos/<owner>/<repo>/actions/runs/<id>/logs` per run, or delete the runs —
-  in the same window as the scrub commit above, so nothing it scrubs survives
-  in a log. Comments post through the job
+  GitHub's change-visibility dialog). That exposure is every workflow's
+  retained run history (90 days), not only the review's, and the ordinary CI
+  logs come from the project's own runners. Before the flip, back the runs up
+  to a private repository, then delete every workflow run, with its logs and
+  artifacts — `gh run list --all --limit <n>` (its default is 20) then `gh
+  run delete <id>` per run, and check that no artifact is left — in the same
+  window as the scrub commit above, so nothing it scrubs survives in a log.
+  Comments post through the job
   token (contents read, PR + issue write — the prompt-injection ceiling);
   Claude gets file tools scoped to the workspace, `gh pr diff`/`gh pr view`
   as its only granted commands, hooks disabled, the OAuth token scrubbed from

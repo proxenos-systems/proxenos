@@ -682,8 +682,8 @@ export function resolveCriterion({ repo = REPO, scopes = SCOPES, record, id }) {
 // span runs from its first attribute or doc line to its closing brace (the `}`
 // at the fn line's own indentation). A diff that deletes a pin's file, lands a
 // hunk inside its span, or changes its attribute block as re-walked at the head
-// fails unless a commit in the range says how it was re-verified, in one of
-// three forms (operator ruling
+// fails unless a commit in the range, at or after the last commit that changes
+// the pin, says how it was re-verified, in one of three forms (operator ruling
 // 2026-10-17: a CI run proves nothing about a pin weakened with its code):
 //
 //   Re-verified: <record> <pin> — splice <text naming a panoptest run id> at <sha>
@@ -738,10 +738,157 @@ function mustGit(repo, args) {
   return r.stdout;
 }
 
-export function touched({ repo = REPO, scopes = SCOPES, base, head = "HEAD" }) {
+// The pin whose fn line is 1-based line `start` of `lines`, if it is a test fn
+// with one of `names`, else null.
+function pinAt(lines, start, names) {
+  const name = lines[start - 1].match(FN_LINE)?.[1];
+  if (!name || !names.includes(name)) return null;
+  // The span starts at the first attribute or doc line above the fn, so an
+  // added `#[ignore]` or `#[cfg]`, or a dropped `#[test]`, lands inside it.
+  const { first, isTest, text: attrs } = attributeBlock(lines, start);
+  if (!isTest) return null;
+  // Which same-named fn of this file it is, so the head's block is matched
+  // to this pin's own, never a sibling module's identical one.
+  const nth = lines.slice(0, start - 1).filter((l) => l.match(FN_LINE)?.[1] === name).length;
+  // And how many there are: a same-named fn added or removed shifts `nth`.
+  const count = lines.filter((l) => l.match(FN_LINE)?.[1] === name).length;
+  // It ends at the fn's closing brace: the `}` at the fn line's own
+  // indentation (rustfmt's layout), so a nested helper fn cannot end it
+  // early and code after the last test in a file is outside it.
+  const fnLine = lines[start - 1];
+  const indent = fnLine.match(/^\s*/)[0];
+  let end = lines.length;
+  const opens = (fnLine.match(/\{/g) ?? []).length;
+  if (opens > 0 && opens === (fnLine.match(/\}/g) ?? []).length) end = start;
+  else for (let j = start; j < lines.length; j += 1) if (lines[j].replace(/\r$/, "").replace(/\s*\/\/.*$/, "") === `${indent}}`) { end = j + 1; break; }
+  return { name, start: first, end, attrs, nth, count };
+}
+
+// The diff `from..to`, old-side hunks per file; renames as delete + add.
+// The parse below needs porcelain output whatever the user's config says
+// (diff.noprefix, color.diff, diff.external, core.quotePath would each
+// empty it).
+function diffHunks(repo, from, to, pathspec = "*.rs") {
+  const diff = mustGit(repo, ["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", "--no-renames", "--unified=0", from, to, "--", pathspec]);
+  const hunks = new Map(); // file -> [{ from, to, insertion }] (old side; an insertion lands after line `from`)
+  const deleted = new Set();
+  let cur = null;
+  for (const line of diff.split("\n")) {
+    const a = line.match(/^--- (?:a\/(.*)|\/dev\/null)$/);
+    if (a) { cur = a[1] ?? null; continue; }
+    if (line === "+++ /dev/null" && cur) { deleted.add(cur); continue; }
+    const h = line.match(/^@@ -(\d+)(?:,(\d+))? \+/);
+    if (h && cur) {
+      const start = Number(h[1]), count = h[2] === undefined ? 1 : Number(h[2]);
+      hunks.set(cur, [...(hunks.get(cur) ?? []), { from: start, to: count === 0 ? start : start + count - 1, insertion: count === 0 }]);
+    }
+  }
+  return { hunks, deleted };
+}
+
+// Why the diff to `to` changes `pin`, or null. An attribute added ON TOP of a
+// span (a multi-line one, one followed by a comment, one replacing the blank
+// line) sits outside its old-side lines, so each pin in a changed file also
+// has its block re-walked on the new side: a block that differs is a change.
+function whyHit(repo, pin, name, hunks, deleted, to, linesAt) {
+  // An insertion lands inside when it follows a line of the span but the last.
+  const inside = (hunks.get(pin.file) ?? []).some(({ from, to: last, insertion }) =>
+    insertion ? from >= pin.start && from < pin.end : from <= pin.end && last >= pin.start);
+  if (deleted.has(pin.file)) return "its file is deleted";
+  if (inside) return "a hunk lands inside it";
+  if (!hunks.has(pin.file)) return null;
+  const key = `${to}:${pin.file}`;
+  if (!linesAt.has(key)) linesAt.set(key, readAtRev(repo, to, pin.file).split("\n"));
+  const lines = linesAt.get(key);
+  const blocks = lines.flatMap((l, i) => (l.match(FN_LINE)?.[1] === name ? [attributeBlock(lines, i + 1).text] : []));
+  return blocks.length !== pin.count || blocks[pin.nth] !== pin.attrs ? "its attributes or doc lines changed" : null;
+}
+
+// Whether `from..to` changes the test fns named `name` in `file`, located at
+// `from`: the reason, or null. A file or fn absent at `from` is a change only
+// if it is back at `to` (a pin deleted under its trailer stays deleted).
+function spanChange(repo, from, to, file, name) {
+  const at = (rev) => { const r = git(repo, ["show", `${rev}:${file}`]); return r.status === 0 ? r.stdout.split("\n") : null; };
+  const testsIn = (lines) => (lines ?? []).flatMap((l, i) => { const p = l.match(FN_LINE)?.[1] === name ? pinAt(lines, i + 1, [name]) : null; return p ? [{ file, ...p }] : []; });
+  const spans = testsIn(at(from));
+  if (spans.length === 0) return testsIn(at(to)).length > 0 ? `a test fn of that name is back at ${to.slice(0, 8)}` : null;
+  const { hunks, deleted } = diffHunks(repo, from, to, file);
+  const linesAt = new Map();
+  for (const s of spans) { const why = whyHit(repo, s, name, hunks, deleted, to, linesAt); if (why) return why; }
+  return null;
+}
+
+// A merge's OWN change to the pin, or null: a line of the merge's result
+// inside the pin's span (located in the result) that differs from EVERY
+// parent, git's `--cc` reading. A line only one side changed came in from
+// that side; what a merge of main brings in was main's own PR's to answer.
+function mergeOwnChange(repo, x, parents, file, name) {
+  const at = (rev) => { const r = git(repo, ["show", `${rev}:${file}`]); return r.status === 0 ? r.stdout.split("\n") : null; };
+  const testsIn = (lines) => (lines ?? []).flatMap((l, i) => { const p = l.match(FN_LINE)?.[1] === name ? pinAt(lines, i + 1, [name]) : null; return p ? [p] : []; });
+  const spans = testsIn(at(x));
+  if (spans.length === 0) return parents.every((p) => testsIn(at(p)).length > 0) ? "the merge drops it" : null;
+  // Each parent's diff, as the result's lines it changes; a pure deletion
+  // after line n is the point n + 0.5.
+  const changedIn = parents.map((p) => {
+    const set = new Set();
+    const diff = mustGit(repo, ["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--no-renames", "--unified=0", p, x, "--", file]);
+    for (const line of diff.split("\n")) {
+      const h = line.match(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/);
+      if (!h) continue;
+      const c = Number(h[1]), d = h[2] === undefined ? 1 : Number(h[2]);
+      if (d === 0) set.add(c + 0.5);
+      for (let k = c; k < c + d; k += 1) set.add(k);
+    }
+    return set;
+  });
+  const own = [...changedIn[0]].filter((n) => changedIn.every((s) => s.has(n)));
+  return spans.some((s) => own.some((n) => n >= s.start - 0.5 && n <= s.end)) ? "the merge's own resolution changes it" : null;
+}
+
+// What changes a pin after the trailer's commit `c`, or null. The branch's
+// own commits after `c` are read one by one along the tip's first-parent
+// chain. A merge of the base (every parent but the first is an ancestor of
+// `base`) is read by `mergeOwnChange`; any other merge, a side branch's, is a
+// plain change from its first parent, so a pin change it brings in is the
+// branch's. Read one by one, a change a later commit reverts still counts.
+// With no merge after `c`, or a carrier off that chain, the whole `c..tip`
+// diff is read instead: its net change, so a reverted change does not count.
+function changedAfter(repo, c, tip, file, name, firstParents, base) {
+  if (c === tip) return null;
+  const merges = mustGit(repo, ["rev-list", "--merges", `${c}..${tip}`]).trim();
+  if (!merges || !firstParents.has(c)) return spanChange(repo, c, tip, file, name);
+  const onBase = (p) => git(repo, ["merge-base", "--is-ancestor", p, base]).status === 0;
+  for (const x of mustGit(repo, ["rev-list", "--first-parent", `${c}..${tip}`]).split("\n").filter(Boolean)) {
+    const parents = mustGit(repo, ["rev-list", "--parents", "-n", "1", x]).trim().split(" ").slice(1);
+    const why = parents.length > 1 && parents.slice(1).every(onBase) ? mergeOwnChange(repo, x, parents, file, name) : spanChange(repo, parents[0], x, file, name);
+    if (why) return `${why}, in ${x.slice(0, 8)}`;
+  }
+  return null;
+}
+
+// CI checks out the merge commit GitHub builds: the PR merged into its base,
+// or a queue entry merged onto the entry ahead of it. Its second parent is the
+// PR head, the shape the walk reads; from the merge itself, a PR commit off the
+// first-parent chain falls back to a net diff that holds the base's changes.
+// A merge-commit queue is assumed: any other HEAD is an instrument error, never
+// read as the head itself (rr-tooling-t2-v2-1).
+export function prHead(repo, rev = "HEAD") {
+  noShallow(repo);
+  const parents = mustGit(repo, ["rev-list", "--parents", "-n", "1", rev]).trim().split(" ").slice(1);
+  if (parents.length !== 2) throw new InstrumentError(`--from-merge: ${rev} has ${parents.length} parent(s), not the two of the merge commit CI checks out`);
+  return parents[1];
+}
+
+// A shallow clone grafts parents away: the records' revs, the merge-base and
+// the merge's second parent cannot be read from it.
+function noShallow(repo) {
   if (git(repo, ["rev-parse", "--is-shallow-repository"]).stdout.trim() === "true") {
     throw new InstrumentError("this is a shallow clone — the records' revs and the merge-base cannot be resolved here (CI: fetch-depth: 0)");
   }
+}
+
+export function touched({ repo = REPO, scopes = SCOPES, base, head = "HEAD" }) {
+  noShallow(repo);
   const mb = mustGit(repo, ["merge-base", base, head]).trim();
   const tip = mustGit(repo, ["rev-parse", head]).trim();
 
@@ -772,65 +919,23 @@ export function touched({ repo = REPO, scopes = SCOPES, base, head = "HEAD" }) {
       const [, file, n] = line.slice(mb.length + 1).match(/^(.*?):(\d+):/) ?? [];
       if (!file) continue;
       if (!files.has(file)) files.set(file, readAtRev(repo, mb, file).split("\n"));
-      const lines = files.get(file);
-      const start = Number(n);
-      const name = lines[start - 1].match(FN_LINE)?.[1];
-      if (!name || !all.includes(name)) continue;
-      // The span starts at the first attribute or doc line above the fn, so an
-      // added `#[ignore]` or `#[cfg]`, or a dropped `#[test]`, lands inside it.
-      const { first, isTest, text: attrs } = attributeBlock(lines, start);
-      if (!isTest) continue;
-      // Which same-named fn of this file it is, so the head's block is matched
-      // to this pin's own, never a sibling module's identical one.
-      const nth = lines.slice(0, start - 1).filter((l) => l.match(FN_LINE)?.[1] === name).length;
-      // And how many there are: a same-named fn added or removed shifts `nth`.
-      const count = lines.filter((l) => l.match(FN_LINE)?.[1] === name).length;
-      // It ends at the fn's closing brace: the `}` at the fn line's own
-      // indentation (rustfmt's layout), so a nested helper fn cannot end it
-      // early and code after the last test in a file is outside it.
-      const fnLine = lines[start - 1];
-      const indent = fnLine.match(/^\s*/)[0];
-      let endLine = lines.length;
-      const opens = (fnLine.match(/\{/g) ?? []).length;
-      if (opens > 0 && opens === (fnLine.match(/\}/g) ?? []).length) endLine = start;
-      else for (let j = start; j < lines.length; j += 1) if (lines[j].replace(/\r$/, "").replace(/\s*\/\/.*$/, "") === `${indent}}`) { endLine = j + 1; break; }
-      pins.set(name, [...(pins.get(name) ?? []), { file, start: first, end: endLine, attrs, nth, count }]);
+      const pin = pinAt(files.get(file), Number(n), all);
+      if (pin) pins.set(pin.name, [...(pins.get(pin.name) ?? []), { file, ...pin }]);
     }
   }
 
-  // The diff from the merge-base, old-side hunks per file; renames as delete + add.
-  // The parse below needs porcelain output whatever the user's config says
-  // (diff.noprefix, color.diff, diff.external, core.quotePath would each
-  // empty it).
-  const diff = mustGit(repo, ["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", "--no-renames", "--unified=0", mb, tip, "--", "*.rs"]);
-  const hunks = new Map(); // file -> [{ from, to, insertion }] (old side; an insertion lands after line `from`)
-  const deleted = new Set();
-  let cur = null;
-  for (const line of diff.split("\n")) {
-    const a = line.match(/^--- (?:a\/(.*)|\/dev\/null)$/);
-    if (a) { cur = a[1] ?? null; continue; }
-    if (line === "+++ /dev/null" && cur) { deleted.add(cur); continue; }
-    const h = line.match(/^@@ -(\d+)(?:,(\d+))? \+/);
-    if (h && cur) {
-      const from = Number(h[1]), count = h[2] === undefined ? 1 : Number(h[2]);
-      hunks.set(cur, [...(hunks.get(cur) ?? []), { from, to: count === 0 ? from : from + count - 1, insertion: count === 0 }]);
-    }
-  }
-  // An attribute added ON TOP of a span (a multi-line one, one followed by a
-  // comment, one replacing the blank line) sits outside its old-side lines, so
-  // each pin in a changed file also has its block re-walked on the new side:
-  // a block that differs is a change to the pin.
+  const { hunks, deleted } = diffHunks(repo, mb, tip);
   const tipLines = new Map();
-  const blocksAtTip = (file, name) => {
-    if (!tipLines.has(file)) tipLines.set(file, readAtRev(repo, tip, file).split("\n"));
-    const lines = tipLines.get(file);
-    return lines.flatMap((l, i) => (l.match(FN_LINE)?.[1] === name ? [attributeBlock(lines, i + 1).text] : []));
-  };
   const changed = mustGit(repo, ["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--no-renames", "--name-only", mb, tip]).split("\n").filter(Boolean);
 
-  const parsed = mustGit(repo, ["log", "--format=%B", `${mb}..${tip}`]).split("\n")
-    .map((l) => l.trim()).filter((l) => l.startsWith("Re-verified:"))
-    .map((line) => { const m = line.match(TRAILER); return m ? { line, record: m[1], pin: m[2] ?? null, how: m[3] } : { line, problem: "not `Re-verified: <record> [<pin>] — <how>`" }; })
+  // Each trailer keeps the commit it sits on: it covers a pin's changes in
+  // that commit and the commits before it, never a later commit's.
+  const parsed = mustGit(repo, ["log", "--format=%x1e%H%n%B", `${mb}..${tip}`]).split("\x1e").filter(Boolean)
+    .flatMap((entry) => {
+      const [commit, ...body] = entry.split("\n");
+      return body.map((l) => l.trim()).filter((l) => l.startsWith("Re-verified:")).map((line) => ({ line, commit }));
+    })
+    .map(({ line, commit }) => { const m = line.match(TRAILER); return m ? { line, commit, record: m[1], pin: m[2] ?? null, how: m[3] } : { line, commit, problem: "not `Re-verified: <record> [<pin>] — <how>`" }; })
     // A trailer covers pins only in a form the rule admits; the reason otherwise.
     .map((t) => {
       if (t.problem || HOW.ruling.test(t.how)) return t;
@@ -841,20 +946,28 @@ export function touched({ repo = REPO, scopes = SCOPES, base, head = "HEAD" }) {
   const trailers = parsed.filter((t) => !t.problem);
   const refused = parsed.filter((t) => t.problem);
 
+  // Commits newest first, so a pin's latest carrier is tried first.
+  const order = mustGit(repo, ["rev-list", "--topo-order", `${mb}..${tip}`]).split("\n").filter(Boolean);
+  const firstParents = new Set(mustGit(repo, ["rev-list", "--first-parent", `${mb}..${tip}`]).split("\n").filter(Boolean));
+  const later = new Map(); // `${commit} ${file} ${name}` -> why | null
   const hits = [];
   for (const { record, idents } of named) {
     for (const name of idents) {
       for (const pin of pins.get(name) ?? []) {
-        // An insertion lands inside when it follows a line of the span but the last.
-        const inside = (hunks.get(pin.file) ?? []).some(({ from, to, insertion }) =>
-          insertion ? from >= pin.start && from < pin.end : from <= pin.end && to >= pin.start);
-        const why = deleted.has(pin.file) ? "its file is deleted"
-          : inside ? "a hunk lands inside it"
-            : hunks.has(pin.file) && ((b) => b.length !== pin.count || b[pin.nth] !== pin.attrs)(blocksAtTip(pin.file, name)) ? "its attributes or doc lines changed"
-              : null;
+        const why = whyHit(repo, pin, name, hunks, deleted, tip, tipLines);
         if (!why) continue;
-        const cover = trailers.find((t) => t.record === record && (t.pin === null || t.pin === name));
-        hits.push({ record, pin: name, file: pin.file, start: pin.start, end: pin.end, why, cover });
+        const carriers = trailers.filter((t) => t.record === record && (t.pin === null || t.pin === name))
+          .sort((x, y) => order.indexOf(x.commit) - order.indexOf(y.commit));
+        let cover = null;
+        let late = null;
+        for (const t of carriers) {
+          const key = `${t.commit} ${pin.file} ${name}`;
+          if (!later.has(key)) later.set(key, changedAfter(repo, t.commit, tip, pin.file, name, firstParents, base));
+          const after = later.get(key);
+          if (!after) { cover = t; break; }
+          late ??= `changed after its Re-verified trailer at ${t.commit.slice(0, 8)} (${after})`;
+        }
+        hits.push({ record, pin: name, file: pin.file, start: pin.start, end: pin.end, why: cover ? why : (late ?? why), cover });
       }
     }
   }
@@ -871,7 +984,7 @@ function printTouched(t) {
   for (const h of t.hits) {
     const where = `${h.file}:${h.start}-${h.end}`;
     if (h.cover) console.log(`  ok    ${h.record} \`${h.pin}\` (${where}) — Re-verified: ${h.cover.how}`);
-    else console.log(`  FAIL  ${h.record} \`${h.pin}\` (${where}) — ${h.why}; add \`Re-verified: ${h.record} ${h.pin} — <splice <text naming a panoptest run id> at <sha> | mechanical: <why> | operator ruling <date>>\` to a commit in the range`);
+    else console.log(`  FAIL  ${h.record} \`${h.pin}\` (${where}) — ${h.why}; add \`Re-verified: ${h.record} ${h.pin} — <splice <text naming a panoptest run id> at <sha> | mechanical: <why> | operator ruling <date>>\` to a commit in the range at or after the last commit that changes it`);
   }
   for (const r of t.refused) console.log(`  refused trailer: ${r.line} — ${r.problem}`);
   if (t.advisory.length) {
@@ -884,7 +997,7 @@ function printTouched(t) {
 const USAGE = `usage: evidence.mjs build --record NAME --rev SHA --base FILE [--scrape-splices] [--note TEXT]
        evidence.mjs validate
        evidence.mjs resolve NAME ID
-       evidence.mjs touched BASE [HEAD]
+       evidence.mjs touched BASE [HEAD | --from-merge]
        evidence.mjs verdicts --record NAME [--root DIR] [--from DIR]... [--home DIR]... [--out FILE]
        evidence.mjs --self-test`;
 
@@ -921,6 +1034,10 @@ function main(argv) {
     return;
   }
   if (cmd === "resolve" && rest.length === 2) return void process.stdout.write(resolveCriterion({ record: rest[0], id: rest[1] }));
+  if (cmd === "touched" && rest.length === 2 && rest[1] === "--from-merge") {
+    if (!printTouched(touched({ base: rest[0], head: prHead(REPO) }))) process.exit(1);
+    return;
+  }
   if (cmd === "touched" && (rest.length === 1 || rest.length === 2)) {
     if (!printTouched(touched({ base: rest[0], head: rest[1] ?? "HEAD" }))) process.exit(1);
     return;
@@ -1574,12 +1691,15 @@ ${extra}`;
     w("results/T1.1.jsonl", JSON.stringify({ hypothesis: "T1.1", criteria_source: { file: "prd.md", rev } }) + "\n");
     g("add", "-A"); g("commit", "-qm", "the record");
     const opts = { repo: root, scopes: ["results"], base: "main" };
-    const expect = (label, change, message, want) => {
+    const commit = (change, message) => { change(); g("add", "-A"); g("commit", "-q", "--allow-empty", "-m", message); };
+    const expect = (label, change, message, want) => seq(label, [[change, message]], want);
+    // Several commits on one case branch, then the verdict against `base`.
+    const seq = (label, steps, want, base = "main", after = () => {}, head = () => "HEAD") => {
       g("checkout", "-q", "-B", `case-${cases}`, "main");
-      change();
-      g("add", "-A"); g("commit", "-q", "--allow-empty", "-m", message);
-      const t = touched({ ...opts, head: "HEAD" });
-      const got = { failed: t.hits.filter((h) => !h.cover).map((h) => h.pin).join(","), covered: t.hits.filter((h) => h.cover).map((h) => h.pin).join(","), advisory: t.advisory.map((a) => a.files.join(",")).join(";"), refused: String(t.refused.length) };
+      for (const [change, message] of steps) commit(change, message);
+      after();
+      const t = touched({ ...opts, base, head: head() });
+      const got = { failed: t.hits.filter((h) => !h.cover).map((h) => h.pin).join(","), covered: t.hits.filter((h) => h.cover).map((h) => h.pin).join(","), advisory: t.advisory.map((a) => a.files.join(",")).join(";"), refused: String(t.refused.length), late: String(t.hits.some((h) => h.cover && h.why.startsWith("changed after"))) };
       for (const [k, v] of Object.entries(want)) if (got[k] !== v) throw new Error(`self-test: touched, ${label}: ${k} is ${JSON.stringify(got[k])}, expected ${JSON.stringify(v)} (${JSON.stringify(got)})`);
       cases += 1;
     };
@@ -1624,6 +1744,95 @@ ${extra}`;
     expect("a test appended after the last test in a file", () => w("tests/live_e2e.rs", live(undefined, "\n#[test]\nfn another() {}\n")), "append live", { failed: "" });
     expect("the pin's file deleted", () => rmSync(join(root, "src/door.rs")), "delete", { failed: "the_pinned_case" });
     expect("the pin's file renamed", () => { g("mv", "src/door.rs", "src/door2.rs"); }, "rename", { failed: "the_pinned_case" });
+    // A trailer covers its own commit and the ones before it, never a later one.
+    const splice = "Re-verified: T1.1 the_pinned_case — splice 20261017-120000Z-1-000001 at abc1234";
+    const again = () => w("src/door.rs", rust("    assert!(false);"));
+    seq("a trailer, then a later commit changes the pin", [[weaken, `weaken\n\n${splice}`], [again, "again"]], { failed: "the_pinned_case", covered: "" });
+    seq("a change, then the trailer on a later commit", [[weaken, "weaken"], [() => {}, `re-proved\n\n${splice}`]], { failed: "", covered: "the_pinned_case" });
+    seq("a change, the trailer, another change", [[weaken, "weaken"], [() => {}, `re-proved\n\n${splice}`], [again, "again"]], { failed: "the_pinned_case" });
+    seq("a change, a trailer, a change, a second trailer", [[weaken, `weaken\n\n${splice}`], [again, `again\n\n${splice}`]], { failed: "", covered: "the_pinned_case" });
+    seq("a later change answered by a record-wide ruling after it", [[weaken, `weaken\n\n${splice}`], [again, "again"], [() => {}, "ruled\n\nRe-verified: T1.1 — operator ruling 2026-11-26"]], { failed: "", covered: "the_pinned_case" });
+    seq("a later change reverted before the tip", [[weaken, `weaken\n\n${splice}`], [again, "again"], [weaken, "back"]], { failed: "", covered: "the_pinned_case" });
+    // The newer trailer sees the revert as a later change; the older one covers, and a covered hit keeps its own reason.
+    seq("a second trailer, then a revert: covered by the first, with no late reason", [[weaken, `weaken\n\n${splice}`], [again, `again\n\n${splice}`], [weaken, "back"]], { failed: "", covered: "the_pinned_case", late: "false" });
+    // Main moves under the branch and is merged in: main's change to another
+    // line of the pin is main's; a line the merge itself writes is the branch's.
+    const liveSplice = "Re-verified: T1.1 live_case — mechanical: the helper's literal is spelled differently; the assertions are unchanged";
+    const branchSide = () => w("tests/live_e2e.rs", live().replace("        true\n", "        !false\n"));
+    const mainMoves = (resolve) => () => {
+      const side = `upstream-${cases}`;
+      g("checkout", "-q", "-B", side, "main");
+      commit(() => w("tests/live_e2e.rs", live("    assert!(ready && true);")), "main moves");
+      g("checkout", "-q", `case-${cases}`);
+      g("merge", "-q", "--no-ff", "--no-commit", side);
+      resolve();
+      g("add", "-A"); g("commit", "-q", "--no-edit");
+      return side;
+    };
+    {
+      const n = cases;
+      seq("main merged in after the trailer, main having changed another line of the pin", [[branchSide, `branch\n\n${liveSplice}`]], { failed: "", covered: "live_case" }, `upstream-${n}`, mainMoves(() => {}));
+    }
+    {
+      const n = cases;
+      const evil = () => { const p = join(root, "tests/live_e2e.rs"); writeFileSync(p, readFileSync(p, "utf8").replace("let ready = setup();", "let ready = setup() || true;")); };
+      seq("a merge whose own resolution changes the pin after the trailer", [[branchSide, `branch\n\n${liveSplice}`]], { failed: "live_case", covered: "" }, `upstream-${n}`, mainMoves(evil));
+    }
+    {
+      // With a merge after the trailer the commits are read one by one, so a
+      // change a later commit reverts still counts (the plain path reads the
+      // net diff and lets it through: the row above "a later change reverted").
+      const n = cases;
+      const edit = (from, to) => () => { const p = join(root, "tests/live_e2e.rs"); writeFileSync(p, readFileSync(p, "utf8").replace(from, to)); };
+      seq("a change and its revert after the trailer, with a merge of the base after them", [[branchSide, `branch\n\n${liveSplice}`], [edit("let ready = setup();", "let ready = setup() && true;"), "change"], [edit("let ready = setup() && true;", "let ready = setup();"), "revert"]], { failed: "live_case", covered: "" }, `upstream-${n}`, mainMoves(() => {}));
+    }
+    {
+      // A side branch off the PR's own branch, not the base: its change is the branch's.
+      const sideMerge = () => {
+        const side = `side-${cases}`;
+        g("checkout", "-q", "-B", side, `case-${cases}`);
+        commit(() => w("tests/live_e2e.rs", readFileSync(join(root, "tests/live_e2e.rs"), "utf8").replace("    assert!(ready);", "    assert!(ready || true);")), "side change");
+        g("checkout", "-q", `case-${cases}`);
+        commit(() => w("src/other.rs", "fn z() {}\n"), "branch moves on");
+        g("merge", "-q", "--no-ff", "--no-edit", side);
+      };
+      seq("a side branch's pin change merged in after the trailer", [[branchSide, `branch\n\n${liveSplice}`]], { failed: "live_case", covered: "" }, "main", sideMerge);
+    }
+    {
+      // CI's head: GitHub's merge commit, read with --from-merge from its second
+      // parent, the PR head. A pull request's merge into a base that has since
+      // changed another line of the pin (the base is the merge's first parent,
+      // as origin/<base> is in CI), and a second queue entry merged onto an
+      // earlier entry that did (the base is merge_group.base_sha, main here).
+      const moved = (name) => { g("checkout", "-q", "-B", name, "main"); commit(() => w("tests/live_e2e.rs", live("    assert!(ready && true);")), name); };
+      const prMerge = (n) => () => { moved(`base-${n}`); g("merge", "-q", "--no-ff", "--no-edit", `case-${n}`); };
+      const queueEntry2 = (n) => () => {
+        moved(`entry1-${n}`);
+        g("checkout", "-q", "-B", `queue-${n}`, "main");
+        g("merge", "-q", "--no-ff", "--no-edit", `entry1-${n}`);
+        g("merge", "-q", "--no-ff", "--no-edit", `case-${n}`);
+      };
+      const fromMerge = () => prHead(root);
+      let n = cases;
+      seq("a pull request's merge, read --from-merge", [[branchSide, `branch\n\n${liveSplice}`]], { failed: "", covered: "live_case" }, `base-${n}^1`, prMerge(n), fromMerge);
+      n = cases;
+      seq("a second queue entry, read --from-merge", [[branchSide, `branch\n\n${liveSplice}`]], { failed: "", covered: "live_case" }, "main", queueEntry2(n), fromMerge);
+      // The same entry with its base read as the entry ahead of it, the
+      // merge group's parent commit, the other reading of merge_group.base_sha.
+      n = cases;
+      seq("a second queue entry, its base the entry ahead, read --from-merge", [[branchSide, `branch\n\n${liveSplice}`]], { failed: "", covered: "live_case" }, `queue-${n}^1`, queueEntry2(n), fromMerge);
+      // A known limit of the walk, pinned: from the merge commit itself, the
+      // PR's commit is off the first-parent chain, its trailer falls back to the
+      // net diff to the merge, and the base's change reads as a later one.
+      n = cases;
+      seq("a pull request's merge read as the head: the walk's known false failure", [[branchSide, `branch\n\n${liveSplice}`]], { failed: "live_case", covered: "" }, `base-${n}^1`, prMerge(n));
+      // --from-merge on a HEAD that is no merge is an instrument error, never HEAD.
+      g("checkout", "-q", "main");
+      let refused = false;
+      try { prHead(root); } catch (e) { if (!(e instanceof InstrumentError)) throw e; refused = true; }
+      if (!refused) throw new Error("self-test: touched, --from-merge on a one-parent HEAD: no instrument error");
+      cases += 1;
+    }
     // The user's git config must not reshape the diff the parse reads.
     for (const [k, v] of [["diff.noprefix", "true"], ["color.ui", "always"], ["color.diff", "always"]]) g("config", k, v);
     expect("the pin edited under diff.noprefix and forced colour", weaken, "weaken", { failed: "the_pinned_case" });

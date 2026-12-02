@@ -12,7 +12,7 @@ the **normative record grammar** the validator enforces.
 node tools/evidence/evidence.mjs build --record M4.4 --rev <sha> --base stub.json [--scrape-splices] [--note "<sentence>"]
 node tools/evidence/evidence.mjs validate            # CI: docs-tracker; the pre-push `evidence` lane
 node tools/evidence/evidence.mjs resolve M4.2 SR-1   # print the close text a criterion points at
-node tools/evidence/evidence.mjs touched <base> [<head>]   # CI: docs-tracker, on PRs and queue entries
+node tools/evidence/evidence.mjs touched <base> [<head> | --from-merge]   # CI: docs-tracker, --from-merge, on PRs and queue entries
 node tools/evidence/evidence.mjs verdicts --record T9v [--root <abs worktree>] [--from <dir>]... [--out <file>]
 node tools/evidence/evidence.mjs --self-test         # hermetic; a throwaway git repo
 ```
@@ -291,15 +291,26 @@ diff from `merge-base(<base>, <head>)` and:
   the blank line) is a change to the pin. The diff is read with `--no-color --no-ext-diff`
   and explicit prefixes, so the user's git config cannot empty it;
 - **fails** (exit 1) when the diff deletes or renames a pin's file, or a hunk
-  lands inside a pin's span, unless a commit in the range re-verifies that pin
-  in one of three forms (operator ruling, 2026-10-17):
+  lands inside a pin's span, unless a commit in the range, at or after the last
+  commit that changes that pin, re-verifies it in one of three forms (operator
+  ruling, 2026-10-17):
   `Re-verified: <record> <pin> — splice <text naming a panoptest run id> at <sha>`
   (re-proved to discriminate; a label or a note may sit before `at <sha>`,
   which ends the line, but since 2026-10-29 a prose "red" with no run id is
   refused, operator),
   `Re-verified: <record> <pin> — mechanical: <why the
   assertions are unchanged>`, or `Re-verified: <record> [<pin>] —
-  operator ruling <YYYY-MM-DD>`. Only a ruling may name the record alone and
+  operator ruling <YYYY-MM-DD>`.
+  When a merge follows the trailer, the commits after it are read one by one,
+  so a change a later commit reverts still counts. A merge of the base (every
+  parent but the first is an ancestor of the base the check runs against)
+  changes the pin only where a line of its result inside the pin differs from
+  every parent, git's `--cc` reading: what it brings in was the base's own
+  PR's to answer. Any other merge, a side branch's, is a plain change from its
+  first parent. With no merge after the trailer, or a trailer on a commit off
+  the tip's first-parent line, the whole diff from that commit to the tip is
+  read, so a change reverted before the tip does not count.
+  Only a ruling may name the record alone and
   cover all its pins. "CI run" is refused: CI passing a pin weakened with its
   code is the failure this exists for. A refused line is listed and covers
   nothing. A flag on a claim a later milestone deliberately superseded (a
@@ -308,6 +319,17 @@ diff from `merge-base(<base>, <head>)` and:
   a closed claim is the operator's call;
 - prints, as advice, the records whose close texts backtick a path the diff
   touches: the rows of the PR template's "Evidence touched" block.
+
+In CI the step runs `touched <base> --from-merge`. HEAD there is the merge
+commit GitHub builds: the PR merged into its base, or a queue entry merged onto
+the entry ahead of it. `--from-merge` takes the head from its second parent,
+the PR head. Read from the merge itself, a PR commit is off the first-parent
+line, so its trailer falls back to the diff from that commit to the merge,
+which holds the base's changes: a pin the base changed on another line reads as
+changed after its trailer (a self-test row pins that limit). A HEAD that is not
+a two-parent merge is exit 2, never read as the head, so the flag assumes a
+merge-commit queue. The self-test pins the resolver and its failure; no row
+reads `ci.yml`, so the step's use of the flag is not pinned.
 
 The rule that goes with it is plan-template §Evidence: a flagged pin of a
 clause-1 or clause-3 record needs a re-run or an operator ruling before merge;
