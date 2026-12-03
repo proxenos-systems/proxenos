@@ -63,6 +63,8 @@ class Measurement(unittest.TestCase):
     def test_fable_versions(self):
         self.assertEqual(m.price('claude-fable-5')[2], 1)
         self.assertEqual(m.price('claude-fable-5-1')[2], .25)
+        self.assertEqual(m.price('claude-fable-5-2'), (8, 16, .2, 40))
+        self.assertEqual(m.price('claude-fable-5-2-20261201'), (8, 16, .2, 40))
         self.assertEqual(m.price('claude-opus-4-8')[0], 5)
         self.assertEqual(m.price('claude-fable-5-unknown'), m.ZERO)
 

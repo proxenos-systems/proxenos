@@ -20,8 +20,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 # USD/MTok: input, 1-hour write, read, output. Five-minute writes = input * 1.25.
-# https://platform.claude.com/docs/en/about-claude/pricing (2026-10-09)
+# https://platform.claude.com/docs/en/about-claude/pricing (2026-12-02)
 PRICES = [
+    ("fable-5-2", (8, 16, 0.2, 40)),
     ("fable-5-1", (10, 20, 0.25, 50)),
     ("fable-5", (10, 20, 1, 50)),
     ("opus-5-5", (4, 8, 0.2, 20)),

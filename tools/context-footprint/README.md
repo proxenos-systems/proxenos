@@ -27,8 +27,9 @@ cutoff still supplies the usage). An immutable baseline is a saved `--json`.
 
 **Weighting:** indicative standard API-list prices, not subscription billing.
 Five-minute writes cost 1.25× input; one-hour writes cost 2×. Cache reads cost
-0.1× input except Fable 5.1 (0.025×); Fable 5 still uses 0.1×.
-[Price source, checked 2026-09-16](https://platform.claude.com/docs/en/about-claude/pricing).
+0.1× input except Opus 5.5 and Sonnet 5.5 (0.05×) and Fable 5.1 and 5.2
+(0.025×); Fable 5 still uses 0.1×.
+[Price source, checked 2026-12-02](https://platform.claude.com/docs/en/about-claude/pricing).
 Unknown prices contribute zero to explicitly **incomplete** totals. Missing or
 inconsistent cache-duration metadata falls back to one-hour writes with a diagnostic.
 JSON includes `incomplete`, `unknown_models`, and diagnostic counts in both modes.
