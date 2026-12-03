@@ -672,7 +672,8 @@ class RecordLine(unittest.TestCase):
     def test_a_raising_redact_on_an_error_result_prints_the_not_printed_line(self):
         # Row 29: redaction raises only on the error text's JSON-dumped form,
         # inside its own encoding (redactions= and the input never raise);
-        # the whole line falls back and no text is printed.
+        # the whole line falls back and no text is printed. The same call with
+        # a non-error result, under the same fake, prints its normal line.
         marker = "ERROR-MARKER-0d7b"
         saved = probe.redact
 
@@ -683,9 +684,12 @@ class RecordLine(unittest.TestCase):
         probe.redact = boom
         try:
             line = self.error_record(marker)
+            plain = self.error_record(marker, is_error=False)
         finally:
             probe.redact = saved
         self.assertEqual(line, "record A3: (redaction failed; not printed)")
+        self.assertTrue(plain.startswith("record D2: tool=Read "), plain)
+        self.assertTrue(plain.endswith(" is_error=false result_len=17 secret_in_result=false redactions=0"), plain)
 
     def test_only_a_listed_tools_error_text_is_printed(self):
         # Row 30: an error result of Bash, of Grep, and of a tool named
