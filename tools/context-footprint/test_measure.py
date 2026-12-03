@@ -143,10 +143,51 @@ class Measurement(unittest.TestCase):
             else:
                 self.assertIn('INCOMPLETE', r.stdout)
 
+    def test_cli_since_reports_sections(self):
+        self.write('a.jsonl', response('a'))
+        base = [sys.executable, spec.origin, '--project', str(self.root), '--until', UNTIL.isoformat(), '--claude-md']
+        r = subprocess.run([*base, '--since', 'HEAD', '--json'], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        since = json.loads(r.stdout)['since']
+        self.assertEqual(since['ref'], 'HEAD')
+        self.assertTrue(since['sections'])
+        r = subprocess.run([*base, '--since', 'no-such-ref-xyz'], capture_output=True, text=True)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn('no CLAUDE.md at no-such-ref-xyz', r.stderr)
+
     def test_invalid_window(self):
         for extra in (['--days', '0'], ['--days', '-1'], ['--until', '2026-09-16']):
             r = subprocess.run([sys.executable, spec.origin, *extra], capture_output=True, text=True)
             self.assertNotEqual(r.returncode, 0)
+
+
+
+THEN = "# T\nintro\n## A\naa\n### A1\nx\n## Gone\ng\n"
+NOW = "# T\nintro\n## A\naaaa\n### A1\nx\n## New é\nn\n## A\nz\n"
+
+
+class ClaudeMdGrowth(unittest.TestCase):
+    def test_sections_split_at_h2_h3_and_sum_to_file(self):
+        rows = m.sections(NOW)
+        self.assertEqual([n for n, _ in rows],
+                         ['(before the first heading)', '## A', '### A1', '## New é', '## A [2]'])
+        self.assertEqual(dict(rows)['## A'], len('## A\naaaa\n'))
+        self.assertEqual(dict(rows)['## New é'], len('## New é\nn\n'.encode()))
+        self.assertEqual(sum(b for _, b in rows), len(NOW.encode()))
+
+    def test_growth_pairs_by_heading_and_keeps_gone_sections(self):
+        rows = m.growth(THEN, NOW)
+        self.assertEqual(rows[1], ('## A', 8, 10))
+        self.assertEqual(rows[2], ('### A1', 9, 9))
+        self.assertIn(('## New é', 0, len('## New é\nn\n'.encode())), rows)
+        self.assertEqual(rows[-1], ('## Gone', 10, 0))
+        self.assertEqual(sum(r[1] for r in rows), len(THEN.encode()))
+        self.assertEqual(sum(r[2] for r in rows), len(NOW.encode()))
+
+    def test_since_requires_claude_md(self):
+        r = subprocess.run([sys.executable, spec.origin, '--since', 'HEAD'], capture_output=True, text=True)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn('--since requires --claude-md', r.stderr)
 
 
 if __name__ == '__main__':

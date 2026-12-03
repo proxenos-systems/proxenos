@@ -9,13 +9,17 @@ Re-measure in a **fresh** session: a running session keeps its startup context.
 ```
 python3 tools/context-footprint/measure.py [--days 30] [--project DIR] [--json]
 python3 tools/context-footprint/measure.py --claude-md   # size + monthly startup cost
+python3 tools/context-footprint/measure.py --claude-md --since <ref>   # + bytes per section then/now
 ```
 
 **Data:** reads local transcripts; writes nothing; nothing leaves the machine;
 prints aggregate usage and diagnostics, never prompts or message content. The default
 project directory derives from the primary Git checkout even in a worktree or
 subdirectory. Use `--project` to select a separate worktree's transcript store.
-`--claude-md` sizes the current worktree's file.
+`--claude-md` sizes the current worktree's file. `--since <ref>` adds, per `##` and
+`###` section, its bytes at `<ref>` (`git show <ref>:CLAUDE.md`), now, and the
+difference; each heading owns its lines up to the next one, so the rows sum to the
+file. A report: no budget, no failure exit.
 
 **Window:** `--days` counts response timestamps, not file modification times.
 `--until 2026-09-16T19:49:25Z` pins an exclusive cutoff; the lower boundary is

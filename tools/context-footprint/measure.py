@@ -237,6 +237,30 @@ def summarize(rows):
                 **{key: sum(r[key] for r in rows) for key in ("turns", "raw", "out", "api", "startup")})
 
 
+def sections(text):
+    """Bytes per `##`/`###` section, in file order; each heading owns its lines up
+    to the next `##`/`###` heading, so the sizes sum to the file's."""
+    out, name, size, seen = [], "(before the first heading)", 0, Counter()
+    for line in text.splitlines(keepends=True):
+        match = re.match(r"(#{2,3}) (.*?)\s*$", line)
+        if match:
+            out.append((name, size))
+            heading = f"{match.group(1)} {match.group(2)}"
+            seen[heading] += 1
+            name, size = heading + (f" [{seen[heading]}]" if seen[heading] > 1 else ""), 0
+        size += len(line.encode())
+    out.append((name, size))
+    return [(n, b) for n, b in out if b or n != "(before the first heading)"]
+
+
+def growth(then_text, now_text):
+    """Per-section (name, bytes then, bytes now): now's order, then sections gone since."""
+    then, now = dict(sections(then_text)), sections(now_text)
+    rows = [(n, then.get(n, 0), b) for n, b in now]
+    names = {n for n, _ in now}
+    return rows + [(n, b, 0) for n, b in sections(then_text) if n not in names]
+
+
 def per_1k(rows):
     return {kind: sum(r["per_1k"] for r in rs) for kind, rs in rows.items()}
 
@@ -247,9 +271,12 @@ def main():
     ap.add_argument("--days", type=int, default=30)
     ap.add_argument("--until", help="exclusive timestamp cutoff, ISO 8601 with timezone")
     ap.add_argument("--claude-md", action="store_true")
+    ap.add_argument("--since", metavar="REF", help="with --claude-md: bytes per section now and at REF")
     ap.add_argument("--per-line", action="store_true", help="diagnostic: disable usage deduplication")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args()
+    if args.since and not args.claude_md:
+        ap.error("--since requires --claude-md")
     if args.days <= 0:
         ap.error("--days must be positive")
     until = timestamp(args.until) if args.until else datetime.now(timezone.utc)
@@ -267,16 +294,31 @@ def main():
     metadata = dict(days=args.days, until=until.isoformat(), per_line=args.per_line,
                     incomplete=partial, unknown_models=sorted(unknown_models), diagnostics=dict(diagnostics))
     if args.claude_md:
-        size = os.path.getsize(os.path.join(git_path("--show-toplevel") or os.getcwd(), "CLAUDE.md"))
+        path = os.path.join(git_path("--show-toplevel") or os.getcwd(), "CLAUDE.md")
+        size = os.path.getsize(path)
         tokens = size * TOKENS_PER_BYTE
         rate = sum(rates.get(c, 0) for c in CLAUDE_MD_CONTEXTS)
         result = dict(**metadata, bytes=size, tokens=round(tokens), usd_per_1k_month=rate,
                       usd_month=tokens / 1000 * rate)
+        if args.since:
+            then = subprocess.run(["git", "show", f"{args.since}:CLAUDE.md"], capture_output=True)
+            if then.returncode != 0:
+                ap.error(f"--since: no CLAUDE.md at {args.since}")
+            with open(path, encoding="utf-8") as f:
+                rows_since = growth(then.stdout.decode(), f.read())
+            result["since"] = dict(ref=args.since, sections=[dict(section=n, then=a, now=b, delta=b - a)
+                                                            for n, a, b in rows_since])
         if args.json:
             print(json.dumps(result, indent=2))
         else:
             print(f"CLAUDE.md: {size:,} B ≈ {tokens / 1000:.1f}k tokens × "
                   f"${rate:.2f}/1k/month ≈ ${result['usd_month']:.0f}/month (modeled API-list startup)")
+            if args.since:
+                print(f"since {args.since}:      then       now     delta  section")
+                for n, a, b in rows_since:
+                    print(f"{'':>{len(args.since) + 7}}{a:9,} {b:9,} {b - a:+9,}  {n}")
+                then_total, now_total = sum(r[1] for r in rows_since), sum(r[2] for r in rows_since)
+                print(f"{'':>{len(args.since) + 7}}{then_total:9,} {now_total:9,} {now_total - then_total:+9,}  TOTAL")
     else:
         groups = defaultdict(list)
         for kind, rs in rows.items():
