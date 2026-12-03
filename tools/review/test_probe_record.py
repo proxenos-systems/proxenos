@@ -672,8 +672,9 @@ class RecordLine(unittest.TestCase):
     def test_a_raising_redact_on_an_error_result_prints_the_not_printed_line(self):
         # Row 29: redaction raises only on the error text's JSON-dumped form,
         # inside its own encoding (redactions= and the input never raise);
-        # the whole line falls back and no text is printed. The same call with
-        # a non-error result, under the same fake, prints its normal line.
+        # the whole line falls back and no text is printed. The same Read call
+        # with a non-error result, judged as deny probe D2, prints its normal
+        # line under the same fake.
         marker = "ERROR-MARKER-0d7b"
         saved = probe.redact
 

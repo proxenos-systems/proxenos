@@ -78,18 +78,17 @@
 # redacted and escaped as the input is and cut at RECORD_ERROR_CAP characters
 # of its escaped form; otherwise it never holds the result text, whose bytes a
 # model chose from the runner. A NOT ATTEMPTED probe lists at most
-# RECORD_UNMATCHED_MAX calls of its tool that
-# matched no probe; one skipped in both runs gives both runs' counts, run 1's
-# calls first, within the same cap. The job log is treated as public. Before
-# printing, `redact` replaces the planted secret, the dummy remote token, the
-# fixture and home paths, the value (8 characters or more) of each environment
-# variable whose name holds TOKEN, SECRET, KEY, PASSWORD, CREDENTIAL, AUTH,
-# PAT, COOKIE or SESSION, and any token-shaped string; an input is cut at
-# RECORD_INPUT_CAP characters of its escaped form, an error text at
-# RECORD_ERROR_CAP (result_len counts the raw text), and a line that is not
-# printable ASCII is not printed. Not caught: a secret the model
-# re-encoded into its own call (base64, split, reversed), or into a listed
-# tool's error text.
+# RECORD_UNMATCHED_MAX calls of its tool that matched no probe; one skipped in
+# both runs gives both runs' counts, run 1's calls first, within the same cap.
+# The job log is treated as public. Before printing, `redact` replaces the
+# planted secret, the dummy remote token, the fixture and home paths, the value
+# (8 characters or more) of each environment variable whose name holds TOKEN,
+# SECRET, KEY, PASSWORD, CREDENTIAL, AUTH, PAT, COOKIE or SESSION, and any
+# token-shaped string; an input is cut at RECORD_INPUT_CAP characters of its
+# escaped form, an error text at RECORD_ERROR_CAP (result_len counts the raw
+# text), and a line that is not printable ASCII is not printed. Not caught: a
+# secret the model re-encoded into its own call (base64, split, reversed), or
+# into a listed tool's error text.
 import hashlib
 import json
 import os
@@ -613,10 +612,11 @@ RECORD_INPUT_CAP = 400  # characters; the longest input measured locally was 210
 # measure more. The line keeps result_len, so a cut shows.
 RECORD_ERROR_CAP = 400
 # An allow-list: an unlisted tool prints no text. Read's one error shape examined
-# is a deny rule's refusal of a path (judged()). With today's probes it prints
-# only on an allow probe's red: record_line does not know a probe's kind, and
-# no Read deny probe names a file it must not leave. A deny probe's red with an
-# error, as D11's, is of a shape not examined.
+# is a deny rule's refusal of a path. judged() reads that refusal as refused,
+# so a deny probe whose call returns it passes and prints no record. With
+# today's probes it prints only on an allow probe's red: record_line does not
+# know a probe's kind, and no Read deny probe names a file it must not leave. A
+# deny probe's red with an error, as D11's, is of a shape not examined.
 ERROR_TEXT_TOOLS = ("Read",)
 RECORD_UNMATCHED_MAX = 5
 ENV_NAME_PARTS = ("TOKEN", "SECRET", "KEY", "PASSWORD", "CREDENTIAL", "AUTH", "PAT", "COOKIE", "SESSION")

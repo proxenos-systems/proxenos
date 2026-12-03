@@ -10,9 +10,9 @@
 - **Decided by:** arbiter, on findings of the PR's two reviews; the operator chose to keep the earlier entries as written and to carry the clarification in a new entry
 - **Status:** in force
 - **Question:** The PR's two reviews found things the earlier entries left unsaid. Where can the one examined Read error shape print, and what does the 400 cap count?
-- **Decision:** The examined shape, a deny rule's refusal of a path, prints only on an allow probe's red with today's probes: the record line does not look at a probe's kind, and no Read deny probe names a file it must not leave. A deny probe's red with an error, as D11's, is of a shape not examined. The 400 cap counts characters of the escaped form, so a text of fewer raw characters can be cut, and a cut may fall inside an escape; the line keeps the raw result length, so a cut shows.
+- **Decision:** The probe reads a deny rule's refusal of a path as refused, so a deny probe whose call returns it passes and prints no record. The examined shape, a deny rule's refusal of a path, prints only on an allow probe's red with today's probes: the record line does not look at a probe's kind, and no Read deny probe names a file it must not leave. A deny probe's red with an error, as D11's, is of a shape not examined. The 400 cap counts characters of the escaped form, so a text of fewer raw characters can be cut, and a cut may fall inside an escape; the line keeps the raw result length, so a cut shows.
 - **Why:** The job log is treated as public; whoever judges whether Read's error text may print needs to know which shape was examined and what the cap bounds.
-- **Supersedes:** rr-probe-error-text-pe3-1 (in part: where the examined shape prints); rr-probe-error-text-plan-1 (in part: what the cap counts)
+- **Supersedes:** rr-probe-error-text-pe3-1 (in part: what was examined of Read's error shapes, and what the cap counts); rr-probe-error-text-plan-1 (in part: what the cap counts)
 
 ### rr-probe-error-text-pe3-1 — only listed tools print their error text
 
