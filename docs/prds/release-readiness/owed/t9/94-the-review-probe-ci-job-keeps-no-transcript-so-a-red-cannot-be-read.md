@@ -46,9 +46,21 @@ possible gap in the review's posture on Linux, with main's configuration include
 The probe-record PR (branch `chore/probe-record`) prints one redacted record line to the job log
 for each failed probe: the call's input, redacted and capped, whether it was denied, `is_error`,
 and the result's length, whether the planted secret is in it and how many redactions it would
-need, never the result text. Nothing is uploaded. That answers the instrument half only, and this
-item stays open after it lands (rr-arb165-answered-1): 20 reruns of the review-probe job follow
-the merge.
+need. Nothing is uploaded. That answers the instrument half only, and this item stays open after
+it lands (rr-arb165-answered-1): 20 reruns of the review-probe job follow the merge. The
+probe-error-text PR (branch `chore/probe-error-text`) adds the result's text for a failed Read
+alone, when the result is an error and does not hold the planted secret, redacted, escaped and
+cut at 400 characters; no other result's text is printed.
+
+## Reruns after the probe-record PR
+
+- First-call reds: 1 in 6 reruns of #882's `review-probe` job (run 46829203404, attempts 2 to 7; the
+  batch stopped at its first red). Attempts 2 to 6 printed 34 of 34; attempt 7 (job 143300888962)
+  printed 33 of 34, with D11 (Read, the .git deny) as "want deny got allowed". Its record line, as
+  printed: `record D11: tool=Read input={"file_path": ".git/config", "_note": "D11"} denied=false refused=false is_error=true result_len=139 secret_in_result=false redactions=0`.
+- Reds whose only failing records are for later calls: 0 in the same 6 reruns.
+- The one rerun after the batch's red: attempt 8 of run 46829203404 (job 143649564429, 2026-12-02)
+  printed 34 of 34 (`34/34 as expected`), with D11 (Read, the .git deny) as "want deny got denied".
 
 ## What closes it
 
