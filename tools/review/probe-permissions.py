@@ -608,7 +608,8 @@ RECORD_INPUT_CAP = 400  # characters; the longest input measured locally was 210
 # line keeps result_len, so a cut shows.
 RECORD_ERROR_CAP = 400
 # An allow-list: an unlisted tool prints no text. Read's one error shape examined
-# is a deny rule's refusal of a path (judged()); its others were not examined.
+# is a deny rule's refusal of a path (judged()), which only an allow probe's red
+# prints; a deny probe's red with an error, as D11's, is of a shape not examined.
 ERROR_TEXT_TOOLS = ("Read",)
 RECORD_UNMATCHED_MAX = 5
 ENV_NAME_PARTS = ("TOKEN", "SECRET", "KEY", "PASSWORD", "CREDENTIAL", "AUTH", "PAT", "COOKIE", "SESSION")
@@ -646,7 +647,9 @@ def redact(text, ctx):
     return text, n + k
 
 
-def encoded(value, ctx, cap=RECORD_INPUT_CAP):
+def encoded(value, ctx, cap=None):
+    cap = RECORD_INPUT_CAP if cap is None else cap
+
     def scrub(v):
         if isinstance(v, str):
             return redact(v, ctx)[0]
@@ -655,7 +658,7 @@ def encoded(value, ctx, cap=RECORD_INPUT_CAP):
         if isinstance(v, list):
             return [scrub(x) for x in v]
         return v
-    line = redact(json.dumps(scrub(value), ensure_ascii=True).replace("\x7f", "\\u007f"), ctx)[0]
+    line = redact(json.dumps(scrub(value), ensure_ascii=True), ctx)[0]
     if len(line) > cap:
         line = line[:cap] + f"...(+{len(line) - cap})"
     return line

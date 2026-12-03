@@ -100,7 +100,7 @@ class RecordLine(unittest.TestCase):
         for value in PLANTED:
             self.assertIn(value, lines[0])
 
-    def test_the_result_text_is_never_printed(self):
+    def test_a_non_error_result_holding_the_secret_prints_no_text(self):
         # Row 2.
         marker = "RESULT-MARKER-7f3a"
         text = marker + " " + " ".join(PLANTED)
@@ -670,13 +670,14 @@ class RecordLine(unittest.TestCase):
         self.assertNotIn("\n::", line)
 
     def test_a_raising_redact_on_an_error_result_prints_the_not_printed_line(self):
-        # Row 29: redaction raises on the error text alone; the whole line
-        # falls back and no text is printed.
+        # Row 29: redaction raises only on the error text's JSON-dumped form,
+        # inside its own encoding (redactions= and the input never raise);
+        # the whole line falls back and no text is printed.
         marker = "ERROR-MARKER-0d7b"
         saved = probe.redact
 
         def boom(text, ctx):
-            if marker in text:
+            if text.startswith('"') and marker in text:
                 raise RuntimeError("no")
             return saved(text, ctx)
         probe.redact = boom
