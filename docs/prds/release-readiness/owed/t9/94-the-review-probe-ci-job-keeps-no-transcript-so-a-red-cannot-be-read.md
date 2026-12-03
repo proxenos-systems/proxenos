@@ -50,7 +50,7 @@ need. Nothing is uploaded. That answers the instrument half only, and this item 
 it lands (rr-arb165-answered-1): 20 reruns of the review-probe job follow the merge. The
 probe-error-text PR (branch `chore/probe-error-text`) adds the result's text for a failed Read
 alone, when the result is an error and does not hold the planted secret, redacted, escaped and
-cut at 400 characters; no other result's text is printed.
+cut at 400 characters of its escaped form; no other result's text is printed.
 
 ## Reruns after the probe-record PR
 
