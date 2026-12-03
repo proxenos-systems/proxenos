@@ -241,3 +241,41 @@ These estimate startup-only costs. Path-scoped rules can load later, so the
 startup reduction is not a measurement of net lifetime session savings.
 The 0.462 estimate comes from Opus 5; applying it across models is an assumption.
 The restored guide adds 190 B (~88 tokens, ~$0.73/month under this model) to S2.
+
+## After (2026-12) — Claude Code 2.1.335, Opus 5.5
+
+**Startup context per launch profile.** Fresh `claude -p` sessions, prompt `Reply with the one word: ok`,
+the first model call's input + cache creation + cache read; two runs per arm, every pair identical.
+
+| Launch | First-turn tokens | vs connectors off |
+|---|---|---|
+| default (claude.ai connectors attach) | 63,952 | +17,450 |
+| `ENABLE_CLAUDEAI_MCP_SERVERS=false --strict-mcp-config --mcp-config .mcp.json` | 46,502 | 0 |
+| + `--disallowedTools "Workflow,ScheduleWakeup,ReportFindings"` | 41,862 | −4,640 |
+| + `--settings '{"skillListingMaxDescChars": 120}'` (both: builder profile) | 36,599 | −9,903 |
+| + `--disallowedTools "Workflow,ScheduleWakeup,ReportFindings,Skill"` (coordination profile) | 33,894 | −12,608 |
+
+- `-p` loads fewer tools than an interactive session. Read with `/context` after two turns in an
+  interactive session, the total was 91.6k with connectors on and 45.4k with connectors off and
+  `Workflow,ScheduleWakeup,ReportFindings,SendFeedback,Artifact,mcp__claude-artifacts__*` denied.
+- Traps: denying `Skill` alone grows `Workflow`'s definition (net −1,682); with the
+  `claude-artifacts` server denied and `Artifact` not, the built-in `Artifact` tool loads in its place
+  (59,640 B against the server's 36,228 B of definitions), so the expected saving does not appear.
+  Deny each pair together.
+- A typed skill (`/flush-state`, `/flushcompact`) still runs with `Skill` denied.
+
+**Fable 5.2 priced.** Before the 2026-12-02 price row (source checked 2026-12-02), `--days 30`
+listed `claude-fable-5-2` as an unknown model priced at zero; after it, no model is unknown and the
+total's incomplete flag comes from cache-duration metadata only. Main sessions' marginal rate moved
+from $15.91 to $20.55 per month per 1k startup tokens (API-list equivalents, not a bill).
+
+**CLAUDE.md growth.** `--claude-md --since f4cec056840b4bfa2937e6e9b6fb960e78648fa5` (the S2 restore,
+2026-09-16): 21,144 → 29,107 B; Sandboxing +2,850, Workflow conventions +2,482, Audit & identity
++751, Status +525.
+
+**Flush.** Before: 43 flushes by the two coordination roles took 2-8 model calls
+(median 4) and 37-258 s each. Of their state blocks, about 66% and 78% is hand-written, so a gather
+script can take over at most about a third of the block output. With the gather-first skill text, one
+test flush took 4 calls and 20 s: the three-call target was not met, and a test block is too small to
+measure output against. After that compact the harness re-attached the block the flush read last; the
+compact's summary alone did not carry the open question or the unhandled message.
