@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -171,7 +172,23 @@ class Measurement(unittest.TestCase):
         self.assertTrue(since['sections'])
         r = subprocess.run([*base, '--since', 'no-such-ref-xyz'], capture_output=True, text=True)
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn('no CLAUDE.md at no-such-ref-xyz', r.stderr)
+        self.assertIn('git show no-such-ref-xyz:CLAUDE.md failed: fatal:', r.stderr)
+        r = subprocess.run([*base, '--since', 'HEAD'], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        header, total = [line for line in r.stdout.splitlines() if 'section' in line or 'TOTAL' in line]
+        labels, numbers = list(re.finditer(r'\S+', header))[-4:], list(re.finditer(r'\S+', total))
+        self.assertEqual([x.end() for x in labels[:3]], [x.end() for x in numbers[:3]])
+        self.assertEqual(labels[3].start(), numbers[3].start())
+
+    def test_cli_since_refuses_empty_and_dash_refs(self):
+        self.write('a.jsonl', response('a'))
+        base = [sys.executable, spec.origin, '--project', str(self.root), '--until', UNTIL.isoformat(), '--claude-md']
+        with tempfile.TemporaryDirectory() as out:
+            for ref in ('', f'--output={out}/x', '-p'):
+                r = subprocess.run([*base, f'--since={ref}'], capture_output=True, text=True)
+                self.assertNotEqual(r.returncode, 0, ref)
+                self.assertIn("--since needs a ref that is not empty and does not start with '-'", r.stderr)
+            self.assertEqual(os.listdir(out), [])
 
     def test_invalid_window(self):
         for extra in (['--days', '0'], ['--days', '-1'], ['--until', '2026-09-16']):
@@ -192,6 +209,13 @@ class ClaudeMdGrowth(unittest.TestCase):
         self.assertEqual(dict(rows)['## A'], len('## A\naaaa\n'))
         self.assertEqual(dict(rows)['## New é'], len('## New é\nn\n'.encode()))
         self.assertEqual(sum(b for _, b in rows), len(NOW.encode()))
+
+    def test_sections_skip_fences_and_split_at_lf_only(self):
+        text = "## A\n```sh\n## x\n```\n## B\nu\u2028## y\x0c## z\n"
+        rows = m.sections(text)
+        self.assertEqual([n for n, _ in rows], ['## A', '## B'])
+        self.assertEqual(sum(b for _, b in rows), len(text.encode()))
+        self.assertEqual([n for n, _ in m.sections("## A\n## B")], ['## A', '## B'])
 
     def test_growth_counts_lf_on_both_sides(self):
         lf, crlf = "## A\nx\n", "## A\r\nx\r\n"

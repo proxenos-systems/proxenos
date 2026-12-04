@@ -86,8 +86,8 @@ Full text + the phase↔version table: [`docs/versioning.md`](docs/versioning.md
 - `capability_templates.introduced_in_version` is forensic-only — nothing
   branches on it at runtime.
 - A phase close's docs commit runs `tools/context-footprint/measure.py
-  --claude-md` and moves that phase's subtree headlines into its
-  `.claude/rules/` file.
+  --claude-md --since <the previous close's bump commit>` and moves that
+  phase's subtree headlines into its `.claude/rules/` file.
 
 ## Prerequisites
 
@@ -477,4 +477,4 @@ and the per-subsystem deep-dives beside it · `principles.md` + `amendments/` ·
 `docs/foundation/` (substrate summaries) · `docs/prds/*/README.md` (phase
 plans) · `crates/*/README.md` · `docs/decisions/` (ADRs) ·
 `docs/future/` (known minor issues; header schema in
-`tools/tracker/README.md`) · `git log` + `git show <sha>` (verbose by design).
+`tools/tracker/README.md`) · `git log` + `git show <sha>`.
