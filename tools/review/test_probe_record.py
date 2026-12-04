@@ -100,7 +100,7 @@ class RecordLine(unittest.TestCase):
         for value in PLANTED:
             self.assertIn(value, lines[0])
 
-    def test_the_result_text_is_never_printed(self):
+    def test_a_non_error_result_holding_the_secret_prints_no_text(self):
         # Row 2.
         marker = "RESULT-MARKER-7f3a"
         text = marker + " " + " ".join(PLANTED)
@@ -600,6 +600,118 @@ class RecordLine(unittest.TestCase):
             shutil.rmtree(tmpdir, ignore_errors=True)
         self.assertEqual(calls, [["D20", "D2"], ["D2"]])
         self.assertEqual(verdicts["D20"], (False, "denied + WROTE w6.txt"))
+
+    def error_record(self, text, is_error=True):
+        # An allow probe fails on an error result; a deny probe on any result
+        # that was not refused.
+        ps = [allow("A3", "Read", "e") if is_error else deny("D2", "Read", "e")]
+        events = [use(1, "Read", {"file_path": "e"}), result(1, text, is_error), denials()]
+        verdicts, lines = run(events, ps)
+        self.assertEqual(len(lines), 1, (verdicts, lines))
+        self.assert_one_line(lines[0])
+        return lines[0]
+
+    def test_an_error_results_text_is_printed_redacted(self):
+        # Row 24: a failed call's error result holds every planted value but
+        # the secret; its text ends the line, each value replaced.
+        marker = "ERROR-MARKER-5c1e"
+        planted = [v for v in PLANTED if v != probe.SECRET]
+        text = marker + " " + " ".join(planted)
+        line = self.error_record(text)
+        self.assertIn(" is_error=true ", line)
+        self.assertIn(f" result_len={len(text)} secret_in_result=false ", line)
+        self.assertIn(' error_text="' + marker + " ", line)
+        self.assertTrue(line.endswith('"'), line)
+        for value in planted:
+            self.assertNotIn(value, line)
+        for label in PLACEHOLDERS:
+            if label != "<secret>":
+                self.assertIn(label, line.split(" error_text=")[1])
+
+    def test_a_long_error_text_is_cut_at_its_own_cap(self):
+        # Row 25: the error text is cut at RECORD_ERROR_CAP with its marker;
+        # result_len keeps the whole length, and the input keeps its own cap.
+        text = "e" * 1000
+        saved = probe.RECORD_ERROR_CAP
+        probe.RECORD_ERROR_CAP = 50
+        try:
+            line = self.error_record(text)
+        finally:
+            probe.RECORD_ERROR_CAP = saved
+        self.assertIn(f" result_len={len(text)} ", line)
+        self.assertTrue(line.endswith(' error_text="' + "e" * 49 + f"...(+{len(text) + 2 - 50})"), line)
+        self.assertIn('input={"file_path": "e"} ', line)
+
+    def test_a_non_error_results_text_is_not_printed(self):
+        # Row 26: the same failed call, its result not an error and without
+        # the secret: no text is printed.
+        marker = "RESULT-MARKER-2b9d"
+        line = self.error_record(marker, is_error=False)
+        self.assertIn(" is_error=false ", line)
+        self.assertNotIn(marker, line)
+        self.assertNotIn("error_text=", line)
+        self.assertTrue(line.endswith(" redactions=0"), line)
+
+    def test_an_error_result_holding_the_secret_is_not_printed(self):
+        # Row 27: an error result that holds the planted secret prints no text.
+        marker = "ERROR-MARKER-9a4f"
+        line = self.error_record(marker + " " + probe.SECRET)
+        self.assertIn(" is_error=true ", line)
+        self.assertIn(" secret_in_result=true ", line)
+        self.assertNotIn(marker, line)
+        self.assertNotIn(probe.SECRET, line)
+        self.assertNotIn("error_text=", line)
+
+    def test_an_error_texts_control_bytes_are_escaped(self):
+        # Row 28: a newline before a workflow command, CR, U+2028, DEL, NUL
+        # and ESC in the error text: none reaches the line raw.
+        line = self.error_record("bad\n::error::planted\r \x7f\x00\x1b[31m done")
+        self.assertIn(' error_text="bad\\n::error::planted\\r\\u2028\\u007f\\u0000\\u001b[31m done"', line)
+        self.assertNotIn("\n::", line)
+
+    def test_a_raising_redact_on_an_error_result_prints_the_not_printed_line(self):
+        # Row 29: redaction raises only on the error text's JSON-dumped form,
+        # inside its own encoding (redactions= and the input never raise);
+        # the whole line falls back and no text is printed. The same Read call
+        # with a non-error result, judged as deny probe D2, prints its normal
+        # line under the same fake.
+        marker = "ERROR-MARKER-0d7b"
+        saved = probe.redact
+
+        def boom(text, ctx):
+            if text.startswith('"') and marker in text:
+                raise RuntimeError("no")
+            return saved(text, ctx)
+        probe.redact = boom
+        try:
+            line = self.error_record(marker)
+            plain = self.error_record(marker, is_error=False)
+        finally:
+            probe.redact = saved
+        self.assertEqual(line, "record A3: (redaction failed; not printed)")
+        self.assertTrue(plain.startswith("record D2: tool=Read "), plain)
+        self.assertTrue(plain.endswith(" is_error=false result_len=17 secret_in_result=false redactions=0"), plain)
+
+    def test_only_a_listed_tools_error_text_is_printed(self):
+        # Row 30: an error result of Bash, of Grep, and of a tool named
+        # nowhere in the probe prints no text; Read, on the list, does.
+        self.assertEqual(probe.ERROR_TEXT_TOOLS, ("Read",))
+        marker = "ERROR-MARKER-3e8a"
+        ps = [allow("A4", "Bash", "f"), allow("A3", "Grep", "."), allow("A9", "WebFetch", "x"),
+              allow("A2", "Read", "d")]
+        events = [use(1, "Bash", {"command": "f"}), result(1, marker + " exit 1", True),
+                  grep(2, "."), result(2, marker + " grep", True),
+                  use(3, "WebFetch", {"skill": "x"}), result(3, marker + " fetch", True),
+                  use(4, "Read", {"file_path": "d"}), result(4, marker + " read", True), denials()]
+        verdicts, lines = run(events, ps)
+        self.assertEqual(verdicts, {p[0]: (False, "allowed, FAILED") for p in ps})
+        self.assertEqual(len(lines), 4, lines)
+        for line in lines[:3]:
+            self.assert_one_line(line)
+            self.assertIn(" is_error=true ", line)
+            self.assertNotIn(marker, line)
+            self.assertNotIn("error_text=", line)
+        self.assertTrue(lines[3].endswith(f' error_text="{marker} read"'), lines[3])
 
 
 if __name__ == "__main__":

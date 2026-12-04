@@ -36,7 +36,7 @@
 
 - **Date:** 2026-11-26
 - **Decided by:** arbiter
-- **Status:** partly superseded by rr-arb173-answered-1
+- **Status:** partly superseded by rr-arb173-answered-1; rr-probe-error-text-plan-1
 - **Question:** The tooling lane's plan for rr-arb159-answered-1 printed, for each failed probe, the call's input and the first line of its result, both passed through a redaction of exact values and token shapes. Does its shape stand?
 - **Decision:** The shape stands: its own PR, branched from main, not stacked on #882 and not blocking it; one print for failed probes only, one pure redaction function, nothing uploaded, and the probes, verdict rule, flags, pin, retry rule, exit code and CI job unchanged, with a hermetic table test and splices. The result text is not printed; its length, whether the planted secret is in it and how many redactions it would need are printed instead. The input is printed redacted and capped, with its residual stated. Each record is one line with a fixed prefix and escaped control characters, since the runner reads a line starting with `::` as a command. A NOT ATTEMPTED record is bounded. The environment-name list gains five names and a minimum value length. The job log is treated as public. The test file holds no token-shaped literal. Proofs run after their commit from a clean tree. The plan names every doc that describes the probe's output, and says how it meets #882 at merge.
 - **Why:** The result text is the one field whose bytes a model chose from the runner, and a redaction that matches exact values passes a secret in another form; the log of a private repository becomes public if the repository does.
