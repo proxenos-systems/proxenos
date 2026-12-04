@@ -19,8 +19,11 @@ subdirectory. Use `--project` to select a separate worktree's transcript store.
 `--claude-md` sizes the current worktree's file. `--since <ref>` adds, per `##` and
 `###` section, its bytes at `<ref>` (`git show <ref>:CLAUDE.md`), now, and the
 difference; each heading owns its lines up to the next one, so the rows sum to the
-file in LF form (both sides count LF line endings, on every checkout). A report with no
-budget: it exits non-zero only when it cannot read CLAUDE.md at the ref or now.
+file in LF form (both sides count LF line endings, on every checkout; the headline size
+stays the file's bytes on disk, so on a CRLF checkout it exceeds the TOTAL row). A report
+with no budget: besides the usage errors every mode shares (a bad argument, `--days` or
+`--until`, no transcript directory, no dated usage in the window), it exits non-zero only
+when it cannot read CLAUDE.md at the ref or now, or either side is not UTF-8.
 
 **Window:** `--days` counts response timestamps, not file modification times.
 `--until 2026-09-16T19:49:25Z` pins an exclusive cutoff; the lower boundary is

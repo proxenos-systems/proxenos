@@ -145,7 +145,8 @@ class Measurement(unittest.TestCase):
 
     def test_cli_since_refuses_non_utf8_at_ref_and_now(self):
         self.write('a.jsonl', response('a'))
-        env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
+        env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
+        env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
         git = ['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid',
                '-c', 'commit.gpgsign=false', '-c', f'core.hooksPath={os.devnull}']
         for committed, now in ((b'## A\n\xff\n', b'## A\nok\n'), (b'## A\nok\n', b'## A\n\xff\n')):
