@@ -19,7 +19,8 @@ subdirectory. Use `--project` to select a separate worktree's transcript store.
 `--claude-md` sizes the current worktree's file. `--since <ref>` adds, per `##` and
 `###` section, its bytes at `<ref>` (`git show <ref>:CLAUDE.md`), now, and the
 difference; each heading owns its lines up to the next one, so the rows sum to the
-file. A report: no budget, no failure exit.
+file in LF form (both sides count LF line endings, on every checkout). A report with no
+budget: it exits non-zero only when it cannot read CLAUDE.md at the ref or now.
 
 **Window:** `--days` counts response timestamps, not file modification times.
 `--until 2026-09-16T19:49:25Z` pins an exclusive cutoff; the lower boundary is
@@ -245,7 +246,8 @@ The restored guide adds 190 B (~88 tokens, ~$0.73/month under this model) to S2.
 ## After (2026-12) — Claude Code 2.1.335, Opus 5.5
 
 **Startup context per launch profile.** Fresh `claude -p` sessions, prompt `Reply with the one word: ok`,
-the first model call's input + cache creation + cache read; two runs per arm, every pair identical.
+the first model call's input + cache creation + cache read; two runs per arm in the table, identical in
+every pair (A0 and A1 also ran an earlier pair; one of those A0 runs was 40 tokens higher).
 
 | Launch | First-turn tokens | vs connectors off |
 |---|---|---|
@@ -273,9 +275,10 @@ from $15.91 to $20.55 per month per 1k startup tokens (API-list equivalents, not
 2026-09-16): 21,144 → 29,107 B; Sandboxing +2,850, Workflow conventions +2,482, Audit & identity
 +751, Status +525.
 
-**Flush.** Before: 43 flushes by the two coordination roles took 2-8 model calls
-(median 4) and 37-258 s each. Of their state blocks, about 66% and 78% is hand-written, so a gather
-script can take over at most about a third of the block output. With the gather-first skill text, one
-test flush took 4 calls and 20 s: the three-call target was not met, and a test block is too small to
-measure output against. After that compact the harness re-attached the block the flush read last; the
-compact's summary alone did not carry the open question or the unhandled message.
+**Flush.** Before: 43 flushes by the two coordination roles took 2-8 model calls (median 4) and 37-258
+s each. Of their state blocks, about 66% and 78% is hand-written, so a gather script can take over at
+most about a third of the block output. With the gather-first skill text as commit 030bb7a0 has it
+(before review reworded its steps 2 and 3), one test flush took 4 calls and 20 s: the three-call target
+was not met, and a test block is too small to measure output against. After that compact the harness
+re-attached the block the flush read last; the compact's summary alone did not carry the open question
+or the unhandled message.

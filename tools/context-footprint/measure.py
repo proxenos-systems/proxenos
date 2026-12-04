@@ -254,7 +254,10 @@ def sections(text):
 
 
 def growth(then_text, now_text):
-    """Per-section (name, bytes then, bytes now): now's order, then sections gone since."""
+    """Per-section (name, bytes then, bytes now): now's order, then sections gone since.
+    Both sides count LF line endings: a CRLF checkout against the LF blob at a ref would
+    otherwise grow every section by its line count."""
+    then_text, now_text = then_text.replace("\r\n", "\n"), now_text.replace("\r\n", "\n")
     then, now = dict(sections(then_text)), sections(now_text)
     rows = [(n, then.get(n, 0), b) for n, b in now]
     names = {n for n, _ in now}
@@ -304,8 +307,12 @@ def main():
             then = subprocess.run(["git", "show", f"{args.since}:CLAUDE.md"], capture_output=True)
             if then.returncode != 0:
                 ap.error(f"--since: no CLAUDE.md at {args.since}")
-            with open(path, encoding="utf-8") as f:
-                rows_since = growth(then.stdout.decode(), f.read())
+            with open(path, "rb") as f:
+                now_bytes = f.read()
+            try:
+                rows_since = growth(then.stdout.decode("utf-8"), now_bytes.decode("utf-8"))
+            except UnicodeDecodeError as err:
+                ap.error(f"--since: CLAUDE.md is not UTF-8 ({err})")
             result["since"] = dict(ref=args.since, sections=[dict(section=n, then=a, now=b, delta=b - a)
                                                             for n, a, b in rows_since])
         if args.json:

@@ -13,15 +13,15 @@ line below, stop and wait for the operator.
    `STATE NOTE ADDENDUM`, a builder's `RESUME HERE` block in its state file). If your
    kickoff names no block and no state file, or forbids the write this needs, write
    nothing and go to step 5: where your state goes is the operator's call.
-2. **Gather first.** Run your kickoff's gather command, if it names one: it writes the
-   dated heading, anchors, hashes, PR heads and owed numbers. Without one, write those
-   yourself: date the block from `date` and re-read each sha and hash from disk or git,
-   never memory.
+2. **Gather first.** Run your kickoff's gather command, if it names one. Whatever it
+   does not write, write yourself: date the block from `date` and re-read each sha and
+   hash from disk or git, never memory.
 3. **Then add by hand only what no command can know:** messages not yet acted on or
    relayed (sender, what each asks); what you sent that awaits an answer, and from whom;
    steps in progress and what each waits on; anything armed or held (a watch, a lock or
    token, a hold, a deadline); operator questions still unanswered; which operator words
-   were first-hand in your tab.
+   were first-hand in your tab. A sha or hash you add here is re-read from disk or git
+   too, never copied from memory.
 4. **A message that arrives while you are flushing is not acted on.** Add it to the
    block as arrived and not handled, and keep going.
 5. **End your turn with the block's heading, then exactly one last line**, alone on its

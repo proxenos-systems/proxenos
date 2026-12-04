@@ -143,6 +143,23 @@ class Measurement(unittest.TestCase):
             else:
                 self.assertIn('INCOMPLETE', r.stdout)
 
+    def test_cli_since_refuses_non_utf8_at_ref_and_now(self):
+        self.write('a.jsonl', response('a'))
+        env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
+        git = ['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid',
+               '-c', 'commit.gpgsign=false', '-c', f'core.hooksPath={os.devnull}']
+        for committed, now in ((b'## A\n\xff\n', b'## A\nok\n'), (b'## A\nok\n', b'## A\n\xff\n')):
+            with tempfile.TemporaryDirectory() as repo:
+                claude_md = Path(repo, 'CLAUDE.md')
+                claude_md.write_bytes(committed)
+                for step in (['init', '-q'], ['add', 'CLAUDE.md'], ['commit', '-q', '-m', 'x']):
+                    subprocess.run([*git, *step], cwd=repo, env=env, check=True, capture_output=True)
+                claude_md.write_bytes(now)
+                r = subprocess.run([sys.executable, spec.origin, '--project', str(self.root), '--until', UNTIL.isoformat(),
+                                    '--claude-md', '--since', 'HEAD'], cwd=repo, env=env, capture_output=True, text=True)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn('CLAUDE.md is not UTF-8', r.stderr)
+
     def test_cli_since_reports_sections(self):
         self.write('a.jsonl', response('a'))
         base = [sys.executable, spec.origin, '--project', str(self.root), '--until', UNTIL.isoformat(), '--claude-md']
@@ -174,6 +191,12 @@ class ClaudeMdGrowth(unittest.TestCase):
         self.assertEqual(dict(rows)['## A'], len('## A\naaaa\n'))
         self.assertEqual(dict(rows)['## New é'], len('## New é\nn\n'.encode()))
         self.assertEqual(sum(b for _, b in rows), len(NOW.encode()))
+
+    def test_growth_counts_lf_on_both_sides(self):
+        lf, crlf = "## A\nx\n", "## A\r\nx\r\n"
+        self.assertEqual(m.growth(lf, crlf), [('## A', 7, 7)])
+        self.assertEqual(m.growth(crlf, lf), [('## A', 7, 7)])
+        self.assertEqual(m.growth(crlf, crlf + "yy\r\n"), [('## A', 7, 10)])
 
     def test_growth_pairs_by_heading_and_keeps_gone_sections(self):
         rows = m.growth(THEN, NOW)
