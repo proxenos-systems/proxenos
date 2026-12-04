@@ -396,10 +396,12 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   splice is a patch `git apply`'d, then `discriminate` (Linux-only pins: on odin);
   a generator's mutant runs via `mutants-one-workspace`. A prose "red" proves
   nothing: zero-selected must read as an instrument error (`testing` skill).
-- **Show the commit message for review before running `git commit`**; a body
-  says what changed and why, the gate and CI results as printed, deps and
-  deviations. A fact about a run elsewhere goes once into the record or owed
-  item that needs it; the body points there.
+- **Show the commit message for review before running `git commit`.**
+- **A commit body says what changed and why**, the gate and CI results as
+  printed, deps and deviations. A fact about a run elsewhere goes once into the
+  record or owed item that needs it; the body points there. It names each
+  changed file or group once, in a line or two, and does not restate what the
+  code or its comments already say.
 - **A fix for a bug that reached `main` names its origin**: an
   `Introduced-in: #NNN` trailer (the PR, or a commit when no PR; the scope
   stays as usual). `git log --grep '^Introduced-in:'` counts escaped bugs,
