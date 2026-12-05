@@ -417,7 +417,11 @@ run_checks() {
       echo "  ruling answers it (docs/decisions/answered/README.md). Report: ${report:-none}"
       return 1 ;;
     2)
-      echo "commit-msg: refused: scripts/checks.sh staged could not read its input:"
+      if [ -n "$report" ] && [ -f "$report" ] && grep -q 'the scanner crashed' "$report"; then
+        echo "commit-msg: refused: the disclosure scanner crashed (scripts/checks.sh staged):"
+      else
+        echo "commit-msg: refused: scripts/checks.sh staged could not read its input:"
+      fi
       printf '%s\n' "$out" | tail -4 | sed 's/^/  /'
       return 1 ;;
     *)

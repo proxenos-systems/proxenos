@@ -57,8 +57,10 @@ lists the files a FLAG names) and proxenos.checks.census.sha256.
 
 Reports are deterministic text (no clock, no temporary path), written once to the out dir (default: the
 primary checkout's .claude/checks/; public mode: ./checks-reports/), never overwritten, with the wrapped
-tools' raw outputs beside them in <report>.raw/. Nothing is written to --repo's worktree or index: git
-objects live in a throwaway `git clone --shared` under $TMPDIR, deleted at exit (--keep keeps it).
+tools' raw outputs beside them in <report>.raw/. Nothing else is written to --repo's worktree or index (public
+mode run from the worktree root, as the commit-msg hook runs it, writes ./checks-reports/ there, which
+.gitignore ignores): git objects live in a throwaway `git clone --shared` under $TMPDIR, deleted at exit
+(--keep keeps it).
 
 The tools run from the merge (the bytes CI runs): .githooks/commit-msg, scripts/check-change-text.py,
 scripts/check-disclosure.py, scripts/check-commit.sh, scripts/check-private-addresses.py,
@@ -605,8 +607,11 @@ def scan(rep, scanner_tree, raw, args, a, repo):
     if is_public(a):
         cmd.append("--public")
     rc, out, err = run(cmd)
-    if rc == 2 or not os.path.isfile(out_path):
-        return 2, None, tail(out + err, 4)
+    if rc == 2:
+        return 2, None, ["the scanner refused its input (exit 2):"] + tail(out + err, 4)
+    if not os.path.isfile(out_path):
+        # A crash, not an input error; its exit to the caller stays 2 (the hook's refuse-or-pass is unchanged).
+        return 2, None, ["the scanner crashed (exit %d, no report):" % rc] + tail(out + err, 6)
     body = open(out_path, encoding="utf-8", errors="replace").read()
     ms = [l for l in body.splitlines() if l.startswith("M ")]
     ks = [l for l in body.splitlines() if l.startswith("K ")]
@@ -880,13 +885,18 @@ def row_trailer_check(rep, repo, sha, base_tip, grammar, a, store_repo=None):
     except (RuntimeError, ValueError, KeyError) as e:
         return rep.row("r12", title, "SKIPPED", [str(e)])
     for t, prob in zip(trs, problems):
-        name = t.split("—")[0].strip()[:80]
+        # TRAILER's own split: the how follows the first " — " (spaced); a record token holds no space
+        name, _, how = t.partition(" — ")
+        name = name.strip()[:80]
         if prob:
             stops.append("stop: %s: touched will not honour this trailer: %s" % (name, prob))
             continue
-        if "splice" not in t.split("—", 1)[-1][:8]:
+        if not how.startswith("splice "):
             continue
         m = re.search(r"\bat ([0-9a-f]{7,40})\s*$", t)
+        if not m:
+            stops.append("stop: %s: a splice trailer with no `at <sha>`" % name)
+            continue
         rc, o, _ = git(repo, "rev-parse", "-q", "--verify", m.group(1) + "^{commit}")
         if rc != 0:
             stops.append("stop: %s: at %s does not resolve" % (name, m.group(1)))
@@ -1019,7 +1029,7 @@ def stage_staged(a):
         rc, matches, info = scan(rep, tree, raw, scan_args, a, repo)
         title = "disclosure scan (on %s): real hits refuse, every other line is advisory" % where
         if matches is None:
-            rep.row("r4", title, "FAIL", ["the scanner refused its input (exit 2):"] + info)
+            rep.row("r4", title, "FAIL", info)
             return finish(rep, out_dir, head, raw, input_error=True)
         now, _, probs = tracked_answered(tree, trial.base_tip, current_branch(repo))
         answered = answered_keys(now, tree)
@@ -1120,14 +1130,22 @@ def node_row(rep, rid, title, tree, args, ok_rcs=(0,)):
 
 
 def approved_paths(patch_file):
-    """The paths a patch changes, each once: a rename keeps both names, an edit gives one."""
-    only = []
-    for l in open(patch_file, encoding="utf-8", errors="replace"):
-        m = re.match(r"^diff --git a/(\S+) b/(\S+)$", l.rstrip("\n"))
-        if m:
-            for p in (m.group(1), m.group(2)):
-                if p not in only:
-                    only.append(p)
+    """The paths a patch changes, each once, as git's own patch parser reads them (quoted, spaced or renamed
+    names alike): a rename keeps both names, an edit gives one. [] when git reads no path from it."""
+    rc, out, _ = run(["git", "apply", "--numstat", "-z", patch_file])
+    if rc != 0:
+        return []
+    only, f, i = [], out.split(b"\0"), 0
+    while i < len(f):
+        parts = f[i].split(b"\t", 2)
+        if len(parts) < 3:
+            i += 1
+            continue
+        names, i = ([parts[2]], i + 1) if parts[2] else (f[i + 1:i + 3], i + 3)
+        for raw in names:
+            p = raw.decode("utf-8", "surrogateescape")
+            if p and p not in only:
+                only.append(p)
     return only
 
 
@@ -1174,14 +1192,16 @@ def stage_commit(a):
                 appr += ["--msg-sha256", a.approved_msg_sha256]
         if a.approved_diff_sha256:
             appr += ["--diff-sha256", a.approved_diff_sha256]
-        if a.approved_patch:
-            for p in approved_paths(a.approved_patch):
-                appr += ["--only", p]
+        patch_paths = approved_paths(a.approved_patch) if a.approved_patch else []
+        for p in patch_paths:
+            appr += ["--only", p]
         for p, h in (a.file or []):
             appr += ["--file", p, h]
         title = "the commit equals what was approved"
         if is_public(a):
             rep.row("r11a", title, "N/A", ["local-only row"])
+        elif a.approved_patch and not patch_paths:
+            rep.row("r11a", title, "FAIL", ["--approved-patch was given and no path was read from it: nothing compared"])
         elif not appr:
             rep.row("r11a", title, "N/A", ["no approved message, diff, paths or file given: no comparison made"])
         else:
@@ -1203,8 +1223,8 @@ def stage_commit(a):
                                                                             ", ".join(paths) or "(conflicts)")])
         if trial.build(rep, sha):
             row_hook(rep, trial.dir, msg_path, "the stored message")
-            row_ledger_form(rep, trial.dir, git(repo, "diff", "--no-color", "--no-ext-diff",
-                                                parents[0] if parents else EMPTY_TREE, sha)[1]
+            row_ledger_form(rep, trial.dir, git(repo, "diff", "--no-color", "--no-ext-diff", "--src-prefix=a/",
+                                                "--dst-prefix=b/", parents[0] if parents else EMPTY_TREE, sha)[1]
                             .decode(errors="replace"), "commit")
             grammar, gwhy = evidence_grammar(trial.dir)
         else:
@@ -1344,7 +1364,7 @@ def stage_range(a):
             rc, matches, info = scan(rep, trial.dir, raw, sargs, a, repo)
             title = "disclosure scan on each commit, by class rule (a NEW stop goes to the arbiter)"
             if matches is None:
-                rep.row("r4", title, "FAIL", ["the scanner refused its input (exit 2):"] + info)
+                rep.row("r4", title, "FAIL", info)
                 matches = []
             now, added, probs = tracked_answered(trial.dir, bt, branch)
             tracked_keys = answered_keys(now, trial.dir)
@@ -1389,7 +1409,8 @@ def stage_range(a):
         node_row(rep, "r9", "evidence touched base..merge", trial.dir, ["tools/evidence/evidence.mjs", "touched", bt,
                                                                         "HEAD"])
         node_row(rep, "r9v", "evidence validate on the merge", trial.dir, ["tools/evidence/evidence.mjs", "validate"])
-        row_ledger_form(rep, trial.dir, git(trial.dir, "diff", "--no-color", "--no-ext-diff", bt, head)[1]
+        row_ledger_form(rep, trial.dir, git(trial.dir, "diff", "--no-color", "--no-ext-diff", "--src-prefix=a/",
+                                            "--dst-prefix=b/", bt, head)[1]
                         .decode(errors="replace"), "range")
         row_census(rep, repo, changed, a)
         grammar, gwhy = evidence_grammar(trial.dir)
@@ -1514,7 +1535,7 @@ def stage_post(a):
         rc, matches, info = scan(rep, tree, raw, ["--repo", tree, "--tree", tree, "--file", os.path.abspath(a.file)]
                                  + (["--address-ok"] if addr_ok else []), a, repo)
         if matches is None:
-            rep.row("r4", "disclosure scan of the text", "FAIL", ["the scanner refused its input (exit 2):"] + info)
+            rep.row("r4", "disclosure scan of the text", "FAIL", info)
         else:
             stops = ["stop: " + scan_line(m, rep.public) for m in matches if m["verdict"] == "stop"]
             judges = [scan_line(m, rep.public) for m in matches if m["verdict"] == "judge"]
@@ -2081,8 +2102,36 @@ def plants(t):
     rc, body, _ = t.stage(["staged", "--msg", msg, "--lint", "never"] + R)
     t.expect("staged under diff.noprefix: an edit in a folder applies in the throwaway clone", body, "rM", ("PASS",))
     t.check("staged under diff.noprefix: exit 0 or 1", rc in (0, 1), str(rc))
+    reset()
+    t.write(W, "docs/decisions/pending/np.md", "| Id | Date | Decision |\n|---|---|---|\n| %snoprefix-row-1 | "
+            "2026-01-01 | A row with no section. |\n" % F_RR)
+    t.g(W, "add", "-A")
+    t.g(W, "commit", "-q", "-m", "docs: a ledger row\n\n" + co)
+    rc, body, _ = t.stage(["commit"] + R)
+    t.expect("commit under diff.noprefix: a ledger row with no ### section is read (rL FAIL)", body, "rL", ("FAIL",))
+    # range diffs in its throwaway clone, which a global diff.noprefix reaches (the repo's own config does not)
+    rc, body, _ = t.stage(["range", "--branch", "feature"] + R, {"GIT_CONFIG_COUNT": "1",
+                                                                 "GIT_CONFIG_KEY_0": "diff.noprefix",
+                                                                 "GIT_CONFIG_VALUE_0": "true"})
+    t.expect("range under a global diff.noprefix: a ledger row with no ### section is read (rL FAIL)", body, "rL",
+             ("FAIL",))
     t.g(W, "config", "--unset", "diff.noprefix")
     reset()
+    # a crash of the merge's scanner is reported as a crash (its exit to the hook stays 2)
+    t.write(W, "scripts/check-disclosure.py", "raise RuntimeError('a planted crash')\n")
+    t.g(W, "add", "-A")
+    t.g(W, "commit", "-q", "-m", "chore: a scanner that crashes\n\n" + co)
+    t.write(W, "docs/note.md", "A note.\n")
+    t.g(W, "add", "-A")
+    rc, body, _ = t.stage(["staged", "--msg", msg, "--lint", "never"] + R)
+    t.check("staged: a scanner crash says 'the scanner crashed', never that it refused its input",
+            "the scanner crashed (exit 1, no report)" in body and "refused its input" not in body, str(rc))
+    t.check("staged: a scanner crash's exit stays 2", rc == 2, str(rc))
+    reset()
+    gi = os.path.join(HERE, "..", ".gitignore")
+    rc_ci = run(["git", "-C", W, "-c", "core.excludesFile=" + gi, "check-ignore", "--no-index", "-q",
+                 "checks-reports/staged-x-1.txt"])[0]
+    t.check("public mode's ./checks-reports/ is ignored by this tree's .gitignore", rc_ci == 0, str(rc_ci))
     # a merge in progress
     t.g(W, "checkout", "-q", "-b", "side", t.main)
     t.write(W, "docs/side.md", "side\n")
@@ -2385,6 +2434,10 @@ def plants(t):
     rc, body, _ = t.stage(["range", "--branch", "feature"] + R)
     t.check("range: a ruling date in non-ASCII digits is refused as touched refuses it",
             "touched will not honour this trailer" in body)
+    t.g(W, "commit", "-q", "--amend", "-m", "test: two cases\n\n" + co + "Re-verified: T0\u2014splice p \u2014 mechanical: x\n")
+    rc, body, err = t.stage(["range", "--branch", "feature"] + R)
+    t.check("range: a record token holding an em dash reads as the grammar does (mechanical): r12 PASS, no crash",
+            rc in (0, 1) and re.search(r"^r12\s+PASS", body, re.M) and "Traceback" not in err, str(rc))
     t.g(W, "commit", "-q", "--amend", "-m", "test: two cases\n\n" + co +
         "Re-verified: T0 a_named_case — splice 20000101-000000Z-1-000001 at %s\n" % t.main[:12])
     rc, body, _ = t.stage(["range", "--branch", "feature"] + R)
@@ -2414,13 +2467,30 @@ def plants(t):
     rc, body, _ = t.stage(["commit", "--approved-patch", patch] + R)
     t.expect("commit: --approved-patch on the right commit passes (each path once)", body, "r11a", ("PASS",))
     more = os.path.join(t.tmp, "more.patch")
-    open(more, "w").write(open(patch).read() + "diff --git a/docs/c.md b/docs/c.md\n")
+    open(more, "w").write(open(patch).read() + "diff --git a/docs/c.md b/docs/c.md\nnew file mode 100644\n"
+                          "--- /dev/null\n+++ b/docs/c.md\n@@ -0,0 +1 @@\n+c\n")
     rc, body, _ = t.stage(["commit", "--approved-patch", more] + R)
     t.expect("commit: a commit missing an approved path fails", body, "r11a", ("FAIL",))
     fewer = os.path.join(t.tmp, "fewer.patch")
-    open(fewer, "w").write("\n".join(l for l in open(patch).read().splitlines() if "docs/b.md" not in l) + "\n")
+    open(fewer, "w").write(t.g(W, "diff", "HEAD~1", "HEAD", "--", "docs/a.md") + "\n")
     rc, body, _ = t.stage(["commit", "--approved-patch", fewer] + R)
     t.expect("commit: a commit with a path more than approved fails", body, "r11a", ("FAIL",))
+    t.write(W, "docs/sp ace.md", "s\n")
+    t.write(W, "docs/n\u00e9.md", "n\n")
+    t.g(W, "add", "-A")
+    t.g(W, "commit", "-q", "-m", "docs: a spaced and a quoted name\n\n" + co)
+    spaced = os.path.join(t.tmp, "spaced.patch")
+    open(spaced, "w").write(t.g(W, "diff", "HEAD~1", "HEAD") + "\n")
+    t.check("(placed) git quotes the non-ASCII name in the patch", '"b/docs/n\\303\\251.md"' in open(spaced).read())
+    rc, body, _ = t.stage(["commit", "--approved-patch", spaced] + R)
+    t.expect("commit: --approved-patch with a spaced and a quoted name compares both paths", body, "r11a", ("PASS",))
+    t.check("commit: the comparison names both paths",
+            "docs/sp ace.md" in body and "docs/n\u00e9.md" in body)
+    junk = os.path.join(t.tmp, "junk.patch")
+    open(junk, "w").write("not a patch\n")
+    rc, body, _ = t.stage(["commit", "--approved-patch", junk] + R)
+    t.expect("commit: --approved-patch from which no path is read fails, never N/A", body, "r11a", ("FAIL",))
+    t.g(W, "reset", "-q", "--hard", "HEAD~1")
     t.g(W, "checkout", "-q", "-b", "side2", t.main)
     t.write(W, "docs/s.md", "s\n")
     t.g(W, "add", "-A")

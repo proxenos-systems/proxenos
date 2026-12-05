@@ -25,7 +25,8 @@ printf '%s\n' "r4   FAIL     disclosure scan" \
 echo "checks staged: report $r"
 [ -n "${FAKE_CRASH:-}" ] || echo "VERDICT: FAIL"
 [ -n "${FAKE_CRASH:-}" ] && echo "Traceback (most recent call last): planted" >&2
-[ "${FAKE_RC:-0}" = 2 ] && echo "check-disclosure: ERROR: the private list is required on this clone" >&2
+[ "${FAKE_RC:-0}" = 2 ] && [ -z "${FAKE_SCAN_CRASH:-}" ] && echo "check-disclosure: ERROR: the private list is required on this clone" >&2
+[ -n "${FAKE_SCAN_CRASH:-}" ] && echo "       the scanner crashed (exit 1, no report):" >>"$r"
 exit "${FAKE_RC:-0}"
 EOF
 printf 'fix: y\n\nBody.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n' >"$tmp/msg"
@@ -61,6 +62,10 @@ expect_out "  the refusal lists no advisory line" "P8-operator" 0
 expect_out "  the refusal prints no matched text" "the line" 0
 case_ "an input it cannot read (exit 2) refuses the commit" 1 FAKE_RC=2
 expect_out "  and shows why" "private list is required" 1
+expect_out "  and says it could not read its input" "could not read its input" 1
+case_ "a scanner crash (exit 2, the report says so) refuses the commit, as before" 1 FAKE_RC=2 FAKE_SCAN_CRASH=1
+expect_out "  and says the scanner crashed" "the disclosure scanner crashed" 1
+expect_out "  and never says it could not read its input" "could not read its input" 0
 case_ "under PROXENOS_CHECKS_INNER the step does not run" 0 FAKE_RC=3 PROXENOS_CHECKS_INNER=1
 n=$((n+1)); if [ -f "$tmp/t/calls" ]; then echo "FAIL   and checks.sh was not called"; fails=$((fails+1)); else echo "PASS   and checks.sh was not called"; fi
 mkdir -p "$tmp/nopy"

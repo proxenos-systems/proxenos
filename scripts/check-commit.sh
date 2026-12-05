@@ -50,6 +50,9 @@ if [ "${1:-}" = "--self-test" ]; then
   gt switch -q --orphan root; echo r >"$t/r/r.txt"; gt add -A; gt commit -qm root
   root=$(gt rev-parse HEAD)
   gt switch -q main
+  gt switch -q -c nl "$main"; printf 'a\nb\nc' >"$t/r/n.txt"; gt add -A; gt commit -qm nl
+  nl=$(gt rev-parse HEAD)
+  gt switch -q main
   fails=0
   row() { # $1 label, $2 want rc, then the script's args
     local label=$1 want=$2; shift 2
@@ -72,6 +75,8 @@ if [ "${1:-}" = "--self-test" ]; then
   row "no checks requested"                      2 "$merge"
   row "root commit, --parent: a FAIL line"       1 "$root" --parent "$base"
   row "root commit, --parents: a FAIL line"      1 "$root" --parents "$base" "$side"
+  row "--lines: a last line with no newline"      0 "$nl" --lines n.txt 3
+  row "--lines: a wrong count"                    1 "$nl" --lines n.txt 2
   if grep -q "^FAIL  parent: want $base, got ''" <("$self" -C "$t/r" "$root" --parent "$base" 2>&1); then echo "ok   a root commit's --parent failure names no parent"; else echo "FAIL a root commit's --parent failure names no parent"; fails=1; fi
   if grep -q 'use --parents' <("$self" -C "$t/r" "$merge" --parent "$main" 2>&1); then echo "ok   the --parent refusal names --parents"; else echo "FAIL the --parent refusal names --parents"; fails=1; fi
   [ $fails -eq 0 ] && echo "self-test: OK" || echo "self-test: FAILED"
@@ -108,7 +113,7 @@ only_check() { # the paths collected since the last --only check, against the cu
   local side; side=$(side_of) || side=""
   if [ -z "$side" ]; then fail_line "--only: no side '$against' for $full"; only=(); return; fi
   local got exp
-  got=$(g diff --no-renames --name-only "$side" "$full" | sort)
+  got=$(g -c core.quotePath=false diff --no-renames --name-only "$side" "$full" | sort)
   exp=$(printf '%s\n' "${only[@]}" | sort)
   if [ "$got" = "$exp" ]; then pass_line "changes exactly, against $side: $(echo $exp)"; else fail_line "changed paths against $side: want [$(echo $exp)], got [$(echo $got)]"; fi
   only=()
@@ -163,7 +168,8 @@ while [ $# -gt 0 ]; do
       if g cat-file -e "$full:$2" 2>/dev/null && [ "$h" = "$3" ]; then pass_line "$2 sha256 = $3"; else fail_line "$2 sha256: want $3, got $h"; fi
       shift 3 ;;
     --lines)
-      n=$(g show "$full:$2" 2>/dev/null | wc -l | tr -d ' ')
+      # awk counts a last line with no newline; wc -l counts newline bytes and would miss it
+      n=$(g show "$full:$2" 2>/dev/null | awk 'END { print NR }')
       if [ "$n" = "$3" ]; then pass_line "$2 lines = $3"; else fail_line "$2 lines: want $3, got $n"; fi
       shift 3 ;;
     --branch)

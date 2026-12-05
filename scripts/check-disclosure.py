@@ -165,7 +165,11 @@ def git_config(repo, key):
 
 def read_tsv(path, source):
     with open(path, "rb") as f:
-        text = f.read().decode("utf-8")
+        data = f.read()
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as e:
+        raise InputError("%s is not valid UTF-8 (byte %d)" % (source, e.start))
     out = []
     for n, raw in enumerate(text.splitlines(), 1):
         if not raw.strip() or raw.startswith("#"):
@@ -880,6 +884,8 @@ def self_test():
                             rc = main_scan(ns)
                     except InputError:
                         rc = 2
+                    except Exception:  # a crash: exit 1, as the subprocess form reports it
+                        rc = 1
                 finally:
                     os.environ.clear()
                     os.environ.update(saved)
@@ -1009,6 +1015,11 @@ def self_test():
             g("config", "proxenos.privatePatterns", "required")
             rc, _, _ = run(["--commit", base], {"PROXENOS_DISCLOSURE_PATTERNS": os.path.join(tmp, "none.tsv")})
             case("T17 a missing REQUIRED private list is exit 2", rc == 2)
+            with open(os.path.join(tmp, "not-utf8.tsv"), "wb") as f:
+                f.write(b"PX-bad\t\xff\xfe\tstop\n")
+            rc, _, err = run(["--commit", base], {"PROXENOS_DISCLOSURE_PATTERNS": os.path.join(tmp, "not-utf8.tsv")})
+            case("T46 a private list that is not valid UTF-8 is exit 2, an input error naming the list",
+                 rc == 2 and "the private list is not valid UTF-8" in err and "Traceback" not in err)
             with open(priv, "w") as f:
                 f.write("PZ-host\tzebrafish\tjudge\n")
             rc, body, _ = run(["--commit", dirty_c], {"PROXENOS_DISCLOSURE_PATTERNS": priv})

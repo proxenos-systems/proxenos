@@ -68,6 +68,30 @@ def now_label():
 PATHSPEC_ENV = ("GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS")
 
 
+
+C_ESCAPES = {b"a": 7, b"b": 8, b"t": 9, b"n": 10, b"v": 11, b"f": 12, b"r": 13, b'"': 34, b"\\": 92}
+
+
+def _diff_name(raw):
+    """A `---`/`+++` line's path, its a/ or b/ prefix dropped: git ends a name that holds a space with a TAB, and
+    C-quotes a name with a special or non-ASCII byte (octal escapes)."""
+    raw = raw.rstrip(b"\t")
+    if len(raw) > 1 and raw[:1] == b'"' and raw[-1:] == b'"':
+        body, out, i = raw[1:-1], bytearray(), 0
+        while i < len(body):
+            if body[i:i + 1] == b"\\" and i + 1 < len(body):
+                if body[i + 1:i + 4].isdigit() and len(body[i + 1:i + 4]) == 3:
+                    out.append(int(body[i + 1:i + 4], 8))
+                    i += 4
+                    continue
+                out.append(C_ESCAPES.get(body[i + 1:i + 2], body[i + 1]))
+                i += 2
+                continue
+            out.append(body[i])
+            i += 1
+        raw = bytes(out)
+    return None if raw == b"/dev/null" else raw.split(b"/", 1)[1]
+
 class Tree:
     """The stated head, optionally with a staged patch applied in memory."""
 
@@ -120,9 +144,9 @@ class Tree:
                     die("bad hunk header: %r" % line)
                 cur["hunks"].append({"old": int(m.group(1)), "new": int(m.group(3)), "lines": []})
             elif line.startswith(b"--- "):
-                cur["old"] = None if line[4:] == b"/dev/null" else line[4:].split(b"/", 1)[1]
+                cur["old"] = _diff_name(line[4:])
             elif line.startswith(b"+++ "):
-                cur["new"] = None if line[4:] == b"/dev/null" else line[4:].split(b"/", 1)[1]
+                cur["new"] = _diff_name(line[4:])
             elif line.startswith(b"new file mode"):
                 cur["new_file"] = True
             elif line.startswith(b"deleted file mode"):
@@ -615,6 +639,7 @@ def selftest(out_dir, repro_dir):
     write("docs/prds/rr/owed/t1/01-a-thing.md", "# owed\n")
     write("docs/prds/rr/owed/t1/101-a-later-thing.md", "# owed\n")
     write("docs/future/0042-a-future.md", "# future\n")
+    write("docs/sp ace.md", "keep me\nremove me\nkeep too\n")
     g("add", "-A")
     g("commit", "-q", "-m", "base")
     base_sha = g("rev-parse", "HEAD")
@@ -631,6 +656,10 @@ def selftest(out_dir, repro_dir):
     g("--literal-pathspecs", "add", "-N", "docs/*")
     star_patch = write("star.patch", g("--literal-pathspecs", "diff", "--binary", "--", "docs/*") + "\n",
                        base=out_dir)
+    # A third patch edits a name holding a space, which git ends with a TAB on its ---/+++ lines.
+    write("docs/sp ace.md", "keep me\nkeep too\n")
+    spaced_patch = write("spaced.patch", g("--literal-pathspecs", "diff", "--binary", "--", "docs/sp ace.md") + "\n",
+                         base=out_dir)
     # The fixture's work tree stays dirty; the checks read the commit, never the work tree.
 
     good = write("good.txt", (
@@ -648,6 +677,7 @@ def selftest(out_dir, repro_dir):
         "It said \"never written anywhere\". Owed t1/02, future/0043.\n\nRuling: rr-bad-ruling-9\n"),
         base=out_dir)
     star = write("star.txt", "Subject\n\nIt says \"unchanged evidence bytes\".\n", base=out_dir)
+    spaced = write("spaced.txt", "Subject\n\nIt used to say \"remove me\".\n", base=out_dir)
     words = write("words.txt", (
         "Only the first run passed.\nthe re-run passed everything: 1258 of 1258.\n"
         "The rootdisk.raw anchor was not recorded.\nhash %s\n") % ("ab" * 32), base=out_dir)
@@ -705,6 +735,12 @@ def selftest(out_dir, repro_dir):
         case("C21 as C15 under an inherited GIT_LITERAL_PATHSPECS=1: the head's copy of a patched file is still "
              "excluded, so text the patch removes is found only in its REMOVED line, never as the head's line",
              "REMOVED line docs/a.md:4" in four and "; docs/a.md:4" not in four)
+        totals, nf, body = go("spaced", [spaced], spaced_patch)
+        gone = line_for(body, "remove me")
+        case("C22 a patched name holding a space is read without git's trailing TAB: text the patch removes is "
+             "found only in its REMOVED line, never as the head's line",
+             "REMOVED line docs/sp ace.md:2" in gone and "; docs/sp ace.md:2" not in gone
+             and "not reconstructed" not in body)
         totals, nf, body = go("good-headonly", [good], None)
         case("C7 without --diff: the LOUD head-only line is printed", "!!! PATH:LINE CHECKED AGAINST THE HEAD" in body)
         case("C8 without --diff: docs/a.md:8 is NOT FOUND (exists only with the patch)",
