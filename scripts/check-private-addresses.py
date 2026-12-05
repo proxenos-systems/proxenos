@@ -37,7 +37,8 @@ subnets, a ULA prefix with no `::`); a quad or dashed form directly after
 `digit.` / `digit-` (read as part of a longer number); an IPv6 literal glued
 to a key ending in a hex letter (`id:` + address; `listen:` + address is
 read); IPv6 forms that embed
-IPv4 other than `::ffff:`; binary files (a UTF-16 file with a BOM is read).
+IPv4 other than `::ffff:`; a binary file's content (its path is read; a
+UTF-16 file with a BOM is read).
 
 Escape: a line carrying `private-address: fixture` is excused, that line
 only, for a test whose code under test classifies a private address (or a
@@ -76,11 +77,14 @@ The domain is written below as its labels, so this file holds no hit of its
 own. The tree mode does not read it yet.
 
 `--local-tree` is the scrub's instrument, never CI's: it reads every tracked
-text file and path (`third_party/` too) against that denylist ALONE and names
+text file, path and symlink target (`third_party/` too; a binary's path, not
+its bytes) against that denylist ALONE and names
 `path:line` and the entry number. The marker does not excuse a denylisted
 address. It REFUSES to run (exit 2, nothing checked) when the list is absent,
 unreadable or empty, or holds a bad line, so a machine without the list
-cannot read a pass.
+cannot read a pass, and when the tracked tree on disk is not HEAD (a changed
+or staged path, or a tracked file with nothing on disk), so a pass speaks for
+HEAD.
 """
 import codecs
 import hashlib
@@ -95,8 +99,8 @@ import tempfile
 ROOT = Path(__file__).resolve().parent.parent
 ALLOWLIST = "scripts/private-address-allowlist.tsv"
 MARKER = "private-address: fixture"
-# Class (B): the domain, in plain text as the operator chose, split into its
-# labels so that the line itself is no hit.
+# Class (B): the domain in plain text (ruling rr-classb-plain-text-1), split
+# into its labels so that the line itself is no hit.
 PRIVATE_DOMAIN = ".".join(("idealsolenoid", "com"))
 DOMAIN = re.compile(r"(?<![A-Za-z0-9-])" + re.escape(PRIVATE_DOMAIN) + r"(?![A-Za-z0-9-])",
                     re.IGNORECASE)
@@ -407,6 +411,27 @@ def tracked_files(root):
     return files
 
 
+def tracked_paths(root):
+    """(files, missing). `files` is tracked_files plus every other tracked
+    PATH, which is published too: a symlink's target as its text (it is the
+    blob), "" for a binary or a submodule. `missing` holds the tracked paths
+    with nothing on disk (an unstaged deletion, a skip-worktree file)."""
+    files, missing = tracked_files(root), []
+    out = subprocess.run(["git", "-C", str(root), "ls-files", "-z"],
+                         check=True, capture_output=True).stdout
+    for rel in out.decode("utf-8", "surrogateescape").split("\0"):
+        if not rel or rel in files:
+            continue
+        path = root / rel
+        if path.is_symlink():
+            files[rel] = os.readlink(path)
+        else:
+            files[rel] = ""
+            if not path.exists():
+                missing.append(rel)
+    return files, missing
+
+
 def stdin_text():
     """stdin as UTF-8 whatever the locale (cp1252 on a Windows seat)."""
     return sys.stdin.buffer.read().decode("utf-8", "replace")
@@ -456,24 +481,63 @@ def check_denylisted(files, denylist):
 NOT_A_DIFF = "--diff input is not a `git diff` (no `diff --git` header); nothing was checked"
 
 
+def header_path(line):
+    """The new path a `diff --git`, `rename to` or `copy to` line names. An
+    unrenamed file's header holds the same path twice; any other header is
+    returned whole, so a literal on either side is still read."""
+    for prefix in ("rename to ", "copy to "):
+        if line.startswith(prefix):
+            target = line[len(prefix):]
+            quoted = target.startswith('"')
+            return diff_path("+++ " + ('"b/' + target[1:] if quoted else "b/" + target))
+    rest = line[len("diff --git "):]
+    half = (len(rest) - 1) // 2
+    if rest[half:half + 1] == " " and rest[2:half] == rest[half + 3:]:
+        return rest[half + 3:]
+    return rest
+
+
 def check_diff(text, denylist, allowlisted):
-    """Refusals for the `+` lines of a `git diff -U0`. Allow-listed and exempt
-    paths skip the private check (CI's pinned ratchet covers them); the
-    denylist applies everywhere."""
+    """Refusals for the `+` lines of a `git diff -U0`, and for the paths it
+    adds. Allow-listed and exempt paths skip the private check (CI's pinned
+    ratchet covers them); the denylist and the private domain apply
+    everywhere."""
     refusals, path, n, header, seen = [], None, 0, False, False
+    # A pure rename, a binary file and an empty new file carry no `+++ ` line,
+    # so the path is also read from the `diff --git` header and from `rename
+    # to` / `copy to`, and checked at the next header or the end of the input
+    # unless a `+++ ` line or `deleted file mode` settles it first.
+    pending = None
+
+    def path_refusals(p):
+        out = []
+        if not exempt(p):
+            for label in private_hits(p):
+                out.append(f"{shown(p, denylist)}: private-address literal in the path ({label})")
+        for entry in denylisted(p, denylist):
+            out.append(f"{shown(p, denylist)}: denylisted address in the path (entry {entry})")
+        if DOMAIN.search(p):
+            out.append(f"{shown(p, denylist)}: the private domain in the path")
+        return out
+
     for line in text.splitlines():
         if line.startswith("diff --git "):
+            if pending is not None:
+                refusals += path_refusals(pending)
             header, path, seen = True, None, True
+            pending = header_path(line)
         elif not seen and line.startswith("+") and not line.startswith("+++ "):
             # Added lines with no `git diff` header would go unchecked.
             return [NOT_A_DIFF]
+        elif header and line.startswith(("rename to ", "copy to ")):
+            pending = header_path(line)
+        elif header and line.startswith("deleted file mode"):
+            pending = None
         elif header and line.startswith("+++ "):
+            pending = None
             path = diff_path(line)
-            if path is not None and not exempt(path):
-                for label in private_hits(path):
-                    refusals.append(f"{shown(path)}: private-address literal in the path ({label})")
-            if path is not None and DOMAIN.search(path):
-                refusals.append(f"{shown(path)}: the private domain in the path")
+            if path is not None:
+                refusals += path_refusals(path)
         elif line.startswith("@@"):
             header = False
             m = re.match(r"@@ -\S+ \+(\d+)", line)
@@ -482,12 +546,14 @@ def check_diff(text, denylist, allowlisted):
             body = line[1:]
             if not (exempt(path) or path in allowlisted):
                 for label in private_hits(body):
-                    refusals.append(f"{shown(path)}:{n}: private-address literal ({label})")
+                    refusals.append(f"{shown(path, denylist)}:{n}: private-address literal ({label})")
             for entry in denylisted(body, denylist):
                 refusals.append(f"{shown(path, denylist)}:{n}: denylisted address (entry {entry})")
             if DOMAIN.search(body):
                 refusals.append(f"{shown(path, denylist)}:{n}: the private domain")
             n += 1
+    if pending is not None:
+        refusals += path_refusals(pending)
     # An empty input is no diff either: a caller that piped nothing must not
     # read the exit code as a check (the pre-push hook skips a range with no
     # change itself, so it never sends one).
@@ -691,6 +757,17 @@ def self_test():
     msg = check_message(f"fix: x\n\nrelay {q(203, 0, 113, 50)}\n", deny)
     row(msg == ["commit message line 3: denylisted address (entry 1)"],
         "message with a denylisted public address: refused, entry not literal")
+    # An IPv6 entry (documentation range): a hit inside it, any case or
+    # bracketed with a port, is refused; the next /48 passes.
+    v6 = [ipaddress.ip_network("2001:db" + "8:1::/48")]
+    for name, line in [("plain", "relay 2001:db" + "8:1::5"),
+                       ("bracketed with a port", "relay [2001:db" + "8:1::5]:443"),
+                       ("upper case", "relay 2001:DB" + "8:1::5")]:
+        row(check_message(f"fix: x\n\n{line}\n", v6)
+            == ["commit message line 3: denylisted address (entry 1)"],
+            f"message with an address in an IPv6 denylist entry, {name}: refused")
+    row(not check_message("fix: x\n\nrelay 2001:db" + "8:2::5\n", v6),
+        "message with an address outside the IPv6 entry: passes")
 
     # The pre-push diff arm.
     diff = (f"diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,0 +5,3 @@\n"
@@ -702,8 +779,9 @@ def self_test():
     pub = diff.replace(H, q(203, 0, 113, 9))
     row(bool(check_diff(pub, deny, {"a.rs"})), "diff: a denylisted address refused even allow-listed")
     refs = check_diff(pub.replace("b/a.rs", f"b/{q(203, 0, 113, 9)}.rs"), deny, set())
-    row(len(refs) == 1 and q(203, 0, 113, 9) not in refs[0],
-        "diff: a denylisted address in the path printed for a hit: redacted")
+    row(len(refs) == 2 and "in the path (entry 1)" in refs[0]
+        and not any(q(203, 0, 113, 9) in r for r in refs),
+        "diff: a denylisted address in the path refused, and printed redacted")
     dom = diff.replace(f"+x {H}\n", f"+host = \"host.{PRIVATE_DOMAIN}\"\n")
     row(check_diff(dom, [], {"a.rs"}) == ["a.rs:6: the private domain"],
         "diff: the private domain refused at its line, allow-listed or not")
@@ -716,6 +794,26 @@ def self_test():
                       .replace(f"+x {H}\n", ""), [], set())
     row(len(refs) == 1 and PRIVATE_DOMAIN not in refs[0].lower(),
         "diff: the private domain in a path: refused, redacted")
+    # No `+++ ` line: a pure rename, a binary file, an empty new file. Each
+    # kind of value in the new path is refused, redacted; leaving it passes.
+    infra9 = q(203, 0, 113, 9)
+    for kind, dp, value in [("the private domain", f"logs/host.{PRIVATE_DOMAIN}.txt", PRIVATE_DOMAIN),
+                            ("a private literal", f"logs/{H}.txt", H),
+                            ("a denylisted address", f"logs/{infra9}.txt", infra9)]:
+        for name, text in [
+                ("a pure rename into it", f"diff --git a/a.txt b/{dp}\nsimilarity index 100%\n"
+                                          f"rename from a.txt\nrename to {dp}\n"),
+                ("a binary file", f"diff --git a/{dp} b/{dp}\nnew file mode 100644\n"
+                                  f"Binary files /dev/null and b/{dp} differ\n"),
+                ("an empty new file", f"diff --git a/{dp} b/{dp}\nnew file mode 100644\n")]:
+            refs = check_diff(text + diff.replace(f"+x {H}\n", ""), deny, set())
+            row(len(refs) == 1 and value.lower() not in refs[0].lower(),
+                f"diff: {kind} in the path of {name}: refused, redacted")
+        for name, text in [
+                ("a rename out of it", f"diff --git a/{dp} b/a.txt\nsimilarity index 100%\n"
+                                       f"rename from {dp}\nrename to a.txt\n"),
+                ("a deleted file", f"diff --git a/{dp} b/{dp}\ndeleted file mode 100644\n")]:
+            row(check_diff(text, deny, set()) == [], f"diff: {kind} left by {name}: passes")
     row(not check_diff(diff.replace("b/a.rs", "/dev/null"), [], set()), "diff: a deleted file passes")
     row(check_diff("", [], set()) == [NOT_A_DIFF], "diff: an empty input is refused, nothing was checked")
     row(check_diff(" \n\n", [], set()) == [NOT_A_DIFF], "diff: a whitespace-only input is refused")
@@ -782,6 +880,12 @@ def self_test():
             "--local-tree: an address in a path refused, the path redacted")
         row(bool(check_denylisted({"third_party/x/a.txt": f"{infra} {MARKER}\n"}, local)),
             "--local-tree: no exempt prefix, no marker")
+        v6 = [ipaddress.ip_network("2001:db" + "8:1::/48")]
+        row(check_denylisted({"docs/v6.log": "relay [2001:db" + "8:1::5]:443\n"}, v6)
+            == ["docs/v6.log:1: denylisted address (entry 1)"],
+            "--local-tree: an address in an IPv6 entry refused")
+        row(not check_denylisted({"docs/v6.log": "relay 2001:db" + "8:2::5\n"}, v6),
+            "--local-tree: an address outside the IPv6 entry passes")
 
         def local_tree(text):
             env = {**os.environ, "PROXENOS_ADDRESS_DENYLIST": str(Path(tmp) / "absent")}
@@ -843,14 +947,41 @@ def self_test():
         # the one read.
         copy = repo / "scripts" / Path(__file__).name
         copy.write_text(Path(__file__).read_text(encoding="utf-8"), encoding="utf-8")
+        # A binary is never read as text, but its path is: here and in CI's
+        # tree mode.
+        (repo / f"{infra}.bin").write_bytes(b"\0")
+        (repo / f"{H}.bin").write_bytes(b"\0")
+        subprocess.run(git + ["add", f"{infra}.bin", f"{H}.bin"], check=True)
+        subprocess.run(git + ["commit", "-qm", "binaries"], check=True)
+        refs = check_files(tracked_paths(repo)[0], "")[1]
+        row(any(":0: private-address literal" in r for r in refs) and not any(H in r for r in refs),
+            "tree: a binary's path with a private literal refused, redacted")
         for name, entry, code, out in [("no hit: passes", q(198, 51, 100, 0) + "/24", 0, "ok: "),
-                                       ("a hit: refused", H, 1, "a.txt:1: denylisted address (entry 1)")]:
+                                       ("a hit: refused", H, 1, "a.txt:1: denylisted address (entry 1)"),
+                                       ("a binary's path: refused", infra, 1,
+                                        "<a path carrying a denylisted address>:0: denylisted")]:
             (Path(tmp) / "run-list").write_text(entry + "\n")
             r = subprocess.run([sys.executable, "-I", str(copy), "--local-tree"], capture_output=True,
                                text=True, env={**os.environ,
                                                "PROXENOS_ADDRESS_DENYLIST": str(Path(tmp) / "run-list")})
-            row(r.returncode == code and r.stdout.startswith(out) and H not in r.stdout + r.stderr
+            row(r.returncode == code and out in r.stdout and H not in r.stdout + r.stderr
+                and infra not in r.stdout + r.stderr
                 and MARKER not in r.stderr, f"--local-tree on a tree, {name}")
+
+        # The tree on disk must be HEAD: an uncommitted edit, and a tracked
+        # file with nothing on disk, each refuse with nothing checked.
+        def dirty_run(name):
+            r = subprocess.run([sys.executable, "-I", str(copy), "--local-tree"], capture_output=True,
+                               text=True, env={**os.environ,
+                                               "PROXENOS_ADDRESS_DENYLIST": str(Path(tmp) / "run-list")})
+            row(r.returncode == 2 and not r.stdout and "nothing was checked" in r.stderr,
+                f"--local-tree: {name} refuses, nothing checked")
+        (repo / "a.txt").write_text("edited\n")
+        dirty_run("an uncommitted edit")
+        subprocess.run(git + ["checkout", "-q", "--", "a.txt"], check=True)
+        subprocess.run(git + ["update-index", "--skip-worktree", "a.txt"], check=True)
+        (repo / "a.txt").unlink()
+        dirty_run("a tracked file with nothing on disk")
 
     print(f"{'FAILED' if failures else 'ok'}: {failures} failing row(s) of {rows}")
     return failures == 0
@@ -895,17 +1026,26 @@ def main():
             print("\n".join(refusals), file=sys.stderr)
             print("REFUSED: nothing was checked", file=sys.stderr)
             sys.exit(2)
-        files = tracked_files(ROOT)
+        # A pass speaks for HEAD only when the tracked tree on disk is HEAD.
+        files, missing = tracked_paths(ROOT)
+        changed = subprocess.run(["git", "-C", str(ROOT), "status", "--porcelain", "-z",
+                                  "--untracked-files=no"],
+                                 check=True, capture_output=True).stdout.count(b"\0")
+        if changed or missing:
+            print(f"the tracked tree is not HEAD: {changed} path(s) changed, {len(missing)} "
+                  f"with no file on disk; commit or restore them", file=sys.stderr)
+            print("REFUSED: nothing was checked", file=sys.stderr)
+            sys.exit(2)
         refusals = check_denylisted(files, denylist)
         if not refusals:
-            print(f"ok: no denylisted address in {len(files)} tracked text file(s) "
+            print(f"ok: no denylisted address in {len(files)} tracked path(s) "
                   f"({len(denylist)} denylist entries)")
             return
         print("\n".join(refusals))
         sys.exit(f"FAILED: {len(refusals)} denylisted address(es). Use a hostname or a "
                  f"documentation-range address (192.0.2/24); no marker excuses one here")
     elif not args:
-        total, refusals = check_files(tracked_files(ROOT), allow_text)
+        total, refusals = check_files(tracked_paths(ROOT)[0], allow_text)
         if not refusals:
             print(f"ok: no new private-address literal; {total} grandfathered in "
                   f"{len(parse_allowlist(allow_text)[0])} allow-listed file(s)")

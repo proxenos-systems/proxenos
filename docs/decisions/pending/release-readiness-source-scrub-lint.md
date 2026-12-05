@@ -1,7 +1,18 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-classb-plain-text-1 | 2026-11-28 | Operator: the go-forward check for the seats' private domain names the domain in plain text in the tracked lint script; no salted hash. [§](#rr-classb-plain-text-1--the-private-domain-check-names-the-domain-in-plain-text) |
 | rr-rel3-split-1 | 2026-11-28 | Operator: REL-3 splits. At the flip no fork's pull request can reach a self-hosted runner; before outside contributions are accepted, the full runner cutover or disposable per-job runners, which may hold a seat on a dedicated test mesh under stated conditions. [§](#rr-rel3-split-1--rel-3-splits-into-a-flip-part-and-a-contributions-part) |
 | rr-source-gate-split-1 | 2026-11-28 | Operator: the repository going public becomes its own gate, the source gate, ahead of Gate RELEASE, which becomes the product release. [§](#rr-source-gate-split-1--the-repository-going-public-is-its-own-gate) |
+
+### rr-classb-plain-text-1 — the private-domain check names the domain in plain text
+
+- **Date:** 2026-11-28
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The tracked lint is to refuse the seats' private DNS domain (class B of owed t13/86) going forward. Does the tracked script name the domain in plain text, or match it against a salted hash?
+- **Decision:** Plain text in the tracked lint script; no salted hash. The files whose evidence records pin their bytes keep the domain under a tracked path exception, built with the scrub.
+- **Why:** With those files kept, the domain stays in the tree, so a hash would hide nothing.
+- **Supersedes:** rr-addr-check-4 (in part: only its reading that the private domain suffix stays out of new text, and only for the lint's own constant; every other new text is still refused, now by the check)
 
 ### rr-rel3-split-1 — REL-3 splits into a flip part and a contributions part
 
