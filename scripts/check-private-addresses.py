@@ -69,6 +69,12 @@ $PROXENOS_ADDRESS_DENYLIST, else ~/.config/proxenos/address-denylist. A
 tracked list would publish what it protects. The bare tree mode never reads
 it: grandfathered evidence already carries such addresses, and CI has no list.
 
+`--message` and `--diff` also refuse the seats' private DNS domain (class B
+of owed/release-readiness/t13/86) as a whole name, any case, on every added
+line and path, allow-listed or exempt: a host is named by its bare seat name.
+The domain is written below as its labels, so this file holds no hit of its
+own. The tree mode does not read it yet.
+
 `--local-tree` is the scrub's instrument, never CI's: it reads every tracked
 text file and path (`third_party/` too) against that denylist ALONE and names
 `path:line` and the entry number. The marker does not excuse a denylisted
@@ -89,6 +95,11 @@ import tempfile
 ROOT = Path(__file__).resolve().parent.parent
 ALLOWLIST = "scripts/private-address-allowlist.tsv"
 MARKER = "private-address: fixture"
+# Class (B): the domain, in plain text as the operator chose, split into its
+# labels so that the line itself is no hit.
+PRIVATE_DOMAIN = ".".join(("idealsolenoid", "com"))
+DOMAIN = re.compile(r"(?<![A-Za-z0-9-])" + re.escape(PRIVATE_DOMAIN) + r"(?![A-Za-z0-9-])",
+                    re.IGNORECASE)
 
 
 def _v4net(a, b, prefix):
@@ -186,6 +197,8 @@ def shown(path, denylist=()):
     """The path as output may print it: redacted when it carries a literal."""
     if _private(path):
         return "<a path carrying a private literal>"
+    if DOMAIN.search(path):
+        return "<a path carrying the private domain>"
     return "<a path carrying a denylisted address>" if denylisted(path, denylist) else path
 
 
@@ -411,6 +424,8 @@ def check_message(text, denylist):
             refusals.append(f"commit message line {n}: private-address literal ({label})")
         for entry in denylisted(line, denylist):
             refusals.append(f"commit message line {n}: denylisted address (entry {entry})")
+        if DOMAIN.search(line):
+            refusals.append(f"commit message line {n}: the private domain")
     return refusals
 
 
@@ -457,6 +472,8 @@ def check_diff(text, denylist, allowlisted):
             if path is not None and not exempt(path):
                 for label in private_hits(path):
                     refusals.append(f"{shown(path)}: private-address literal in the path ({label})")
+            if path is not None and DOMAIN.search(path):
+                refusals.append(f"{shown(path)}: the private domain in the path")
         elif line.startswith("@@"):
             header = False
             m = re.match(r"@@ -\S+ \+(\d+)", line)
@@ -468,6 +485,8 @@ def check_diff(text, denylist, allowlisted):
                     refusals.append(f"{shown(path)}:{n}: private-address literal ({label})")
             for entry in denylisted(body, denylist):
                 refusals.append(f"{shown(path, denylist)}:{n}: denylisted address (entry {entry})")
+            if DOMAIN.search(body):
+                refusals.append(f"{shown(path, denylist)}:{n}: the private domain")
             n += 1
     # An empty input is no diff either: a caller that piped nothing must not
     # read the exit code as a check (the pre-push hook skips a range with no
@@ -655,6 +674,20 @@ def self_test():
     row(bool(check_message("fix: x\n\n# ------------------------ >8 ------------------------\n"
                            f"{H}\n", [])), "a literal below a scissors line (kept by -m): refused")
     row(not check_message(f"fix: x\n\n{H} {MARKER}\n", []), "message line with the marker: passes")
+    # Class (B): the private domain, built from its labels here too.
+    seat = f"user@host.{PRIVATE_DOMAIN}:22"
+    refs = check_message(f"fix: x\n\nssh {seat}\n", [])
+    row(refs == ["commit message line 3: the private domain"] and PRIVATE_DOMAIN not in refs[0],
+        "message with the private domain: refused, the name not printed")
+    row(bool(check_message(f"fix: x\n\nhost.{PRIVATE_DOMAIN.upper()} {MARKER}\n", [])),
+        "message with the private domain in capitals, marker or not: refused")
+    tail = PRIVATE_DOMAIN.split(".", 1)[1]
+    for name, near in [("only its last label", f"host.{tail}"),
+                       ("a longer first label", f"host.x{PRIVATE_DOMAIN}"),
+                       ("a longer last label", f"host.{PRIVATE_DOMAIN}x"),
+                       ("the seat's bare name", "user@host:22")]:
+        row(not check_message(f"fix: x\n\nssh {near}\n", []),
+            f"message near miss, {name}: passes")
     msg = check_message(f"fix: x\n\nrelay {q(203, 0, 113, 50)}\n", deny)
     row(msg == ["commit message line 3: denylisted address (entry 1)"],
         "message with a denylisted public address: refused, entry not literal")
@@ -671,6 +704,18 @@ def self_test():
     refs = check_diff(pub.replace("b/a.rs", f"b/{q(203, 0, 113, 9)}.rs"), deny, set())
     row(len(refs) == 1 and q(203, 0, 113, 9) not in refs[0],
         "diff: a denylisted address in the path printed for a hit: redacted")
+    dom = diff.replace(f"+x {H}\n", f"+host = \"host.{PRIVATE_DOMAIN}\"\n")
+    row(check_diff(dom, [], {"a.rs"}) == ["a.rs:6: the private domain"],
+        "diff: the private domain refused at its line, allow-listed or not")
+    row(bool(check_diff(dom.replace("b/a.rs", "b/third_party/x/a.rs"), [], set())),
+        "diff: the private domain refused under an exempt prefix")
+    row(not check_diff(dom.replace("+host", "-host"), [], set()), "diff: a removed private domain passes")
+    row(not check_diff(dom.replace(f"host.{PRIVATE_DOMAIN}", "host"), [], set()),
+        "diff: the seat's bare name passes")
+    refs = check_diff(diff.replace("b/a.rs", f"b/logs/host.{PRIVATE_DOMAIN}.txt")
+                      .replace(f"+x {H}\n", ""), [], set())
+    row(len(refs) == 1 and PRIVATE_DOMAIN not in refs[0].lower(),
+        "diff: the private domain in a path: refused, redacted")
     row(not check_diff(diff.replace("b/a.rs", "/dev/null"), [], set()), "diff: a deleted file passes")
     row(check_diff("", [], set()) == [NOT_A_DIFF], "diff: an empty input is refused, nothing was checked")
     row(check_diff(" \n\n", [], set()) == [NOT_A_DIFF], "diff: a whitespace-only input is refused")
@@ -794,6 +839,19 @@ def self_test():
         row(pinned_files(repo, tsv + "g.txt\t1\t" + "0" * 16 + "\tx\n").keys() == {"f.txt"},
             "--pin: an uncommitted entry has no base")
 
+        # --local-tree end to end, run from a copy in this repo so its tree is
+        # the one read.
+        copy = repo / "scripts" / Path(__file__).name
+        copy.write_text(Path(__file__).read_text(encoding="utf-8"), encoding="utf-8")
+        for name, entry, code, out in [("no hit: passes", q(198, 51, 100, 0) + "/24", 0, "ok: "),
+                                       ("a hit: refused", H, 1, "a.txt:1: denylisted address (entry 1)")]:
+            (Path(tmp) / "run-list").write_text(entry + "\n")
+            r = subprocess.run([sys.executable, "-I", str(copy), "--local-tree"], capture_output=True,
+                               text=True, env={**os.environ,
+                                               "PROXENOS_ADDRESS_DENYLIST": str(Path(tmp) / "run-list")})
+            row(r.returncode == code and r.stdout.startswith(out) and H not in r.stdout + r.stderr
+                and MARKER not in r.stderr, f"--local-tree on a tree, {name}")
+
     print(f"{'FAILED' if failures else 'ok'}: {failures} failing row(s) of {rows}")
     return failures == 0
 
@@ -843,6 +901,9 @@ def main():
             print(f"ok: no denylisted address in {len(files)} tracked text file(s) "
                   f"({len(denylist)} denylist entries)")
             return
+        print("\n".join(refusals))
+        sys.exit(f"FAILED: {len(refusals)} denylisted address(es). Use a hostname or a "
+                 f"documentation-range address (192.0.2/24); no marker excuses one here")
     elif not args:
         total, refusals = check_files(tracked_files(ROOT), allow_text)
         if not refusals:
@@ -856,7 +917,8 @@ def main():
         print(r)
     if refusals:
         print(f"FAILED: {len(refusals)} refusal(s). Use a hostname, a documentation-range "
-              f"address (192.0.2/24), or mark a classifying fixture `{MARKER}`; "
+              f"address (192.0.2/24), or mark a classifying fixture `{MARKER}`; name a seat "
+              f"by its bare name, never under the private domain; "
               f"see the header of scripts/check-private-addresses.py")
         sys.exit(1)
 
