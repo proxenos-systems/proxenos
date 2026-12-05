@@ -31,12 +31,13 @@
 #          check is the hard one and pins those), and nothing on the LOCAL
 #          public-infrastructure denylist anywhere — the only place that list
 #          is read for code. A `Binary files … differ` section (a UTF-16
-#          file, a file under a `binary` attribute) is read from its blob at the
-#          pushed tip (`--tip`). Each pushed commit's MESSAGE gets `--message -`
-#          (the commit-msg hook's check, which `--no-verify` skips and CI never
-#          runs), except commits already on origin/main (history, brought in by
-#          a merge of main). Milliseconds. The allow-list read is the working
-#          tree's, not the pushed tip's (the same older gap as win and avf).
+#          file, a file under a `binary` attribute) is read from its blobs, by
+#          the ids on its `index` line. Each pushed commit's MESSAGE gets
+#          `--message -` (the commit-msg hook's check, which `--no-verify` skips
+#          and CI never runs), except commits already on origin/main (history,
+#          brought in by a merge of main). Milliseconds. The allow-list read is
+#          the working tree's, not the pushed tip's (the same older gap as win
+#          and avf).
 #          No python3 or no script: skipped; an unscoped push: a loud SKIP.
 #
 #   launchd — on macOS, the live launchd bootout tripwire, at the first push

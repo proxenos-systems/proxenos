@@ -209,7 +209,7 @@ g checkout -q -b a22 "$base"
 row "22 an empty commit whose message carries a literal → blocked" 1 \
   "$(g commit -q --allow-empty -m "moved to $priv"; run_hook "$(g rev-parse HEAD)")"
 
-# A binary diff section is read from its blob at the pushed tip.
+# A binary diff section is read from its blobs, by the ids on its index line.
 g checkout -q -b a23 "$base"
 row "23 a UTF-16 file adding a denylisted address → blocked" 1 \
   "$(python3 -c 'import sys; open(sys.argv[1], "wb").write(("relay " + sys.argv[2] + "\n").encode("utf-16"))' \

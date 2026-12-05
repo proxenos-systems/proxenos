@@ -39,7 +39,7 @@ to a key ending in a hex letter (`id:` + address; `listen:` + address is
 read); IPv6 forms that embed
 IPv4 other than `::ffff:`; a true binary's content in the tree mode (its path
 is read; a UTF-16 file with a BOM is read in every mode, and `--diff`
-reads a binary's bytes, at `--tip` or in its own tree, for the denylist and
+reads a binary's bytes, by the blob ids its diff names, for the denylist and
 the domain).
 
 Escape: a line carrying `private-address: fixture` is excused, that line
@@ -62,10 +62,9 @@ flip a CI log is world-readable.
         # before running another.
     python3 -I scripts/check-private-addresses.py --message F   # commit-msg
     git log --format=%B A..B | ... --message -                  # pre-push
-    git diff -U0 --full-index A B | python3 -I scripts/check-private-addresses.py --diff --tip B
-        # a binary section's new blob is read at B; with no --tip, from the
-        # script's own working tree (a caller that applied the diff there);
-        # its old blob by the id on its `index` line
+    git diff -U0 -M --full-index A B | python3 -I scripts/check-private-addresses.py --diff --tip B
+        # a binary section's old and new blobs are read by the ids on its
+        # `index` line, from this repository's objects, never by path
     python3 -I scripts/check-private-addresses.py --local-tree  # the tree
         # against the local denylist below, on a machine that holds it
 
@@ -569,7 +568,7 @@ def header_path(line):
 BINARY = re.compile(r'Binary files (?:/dev/null|"?a/.*) and ("?b/.*|/dev/null) differ$')
 
 
-INDEX = re.compile(r"index ([0-9a-f]+)\.\.[0-9a-f]+")
+INDEX = re.compile(r"index ([0-9a-f]+)\.\.([0-9a-f]+)")
 
 
 def check_diff(text, denylist, allowlisted, read_blobs=None):
@@ -577,18 +576,22 @@ def check_diff(text, denylist, allowlisted, read_blobs=None):
     adds. Allow-listed and exempt paths skip the private check (CI's pinned
     ratchet covers them); the denylist and the private domain apply
     everywhere. A `Binary files … differ` section (a UTF-16 file, a file
-    under a `binary` attribute) has no `+` lines, so its blobs are read:
-    `read_blobs([(path, old id or None)])` answers, in one call for the
-    whole diff, [(old bytes or None, new bytes or None)]. Text (a BOM, or no
+    under a `binary` attribute) has no `+` lines, so its blobs are read BY
+    THE IDS on its `index` line, never by its path (a path is only shown and
+    matched): `read_blobs([(old id or None, new id)])` answers, in one call
+    for the whole diff, [(old bytes or None, new bytes or None)]. A section
+    with no `index` line, or a new blob that cannot be read, is refused as
+    unchecked. Text (a BOM, or no
     NUL) is read line by line; the raw bytes `raw_too` covers, as latin-1,
     for the denylist and the domain. A denylist entry or the domain is
-    refused only where the new blob holds more of it than the old, as the
-    `+` lines judge only what the push adds; an old blob that cannot be read
+    refused only where the new blob holds more of it than the old, line by
+    line and per channel (decoded or raw), as the `+` lines judge only what
+    the push adds; an old blob that cannot be read
     counts as empty (the whole new blob is judged). The private ranges judge
     the whole new blob. With no `read_blobs`, or a new blob it cannot read,
     the section is refused as unchecked."""
     refusals, path, n, header, seen = [], None, 0, False, False
-    section, exact, old_id, binaries = None, False, None, []
+    section, exact, old_id, new_id, binaries = None, False, None, None, []
     # A pure rename, a binary file and an empty new file carry no `+++ ` line,
     # so the path is also read from the `diff --git` header and from `rename
     # to` / `copy to`, and checked at the next header or the end of the input
@@ -643,7 +646,7 @@ def check_diff(text, denylist, allowlisted, read_blobs=None):
         if line.startswith("diff --git "):
             if pending is not None:
                 refusals += path_refusals(pending)
-            header, path, seen, old_id = True, None, True, None
+            header, path, seen, old_id, new_id = True, None, True, None, None
             pending = section = header_path(line)
             exact = section != line[len("diff --git "):]
         elif not seen and line.startswith("+") and not line.startswith("+++ "):
@@ -653,18 +656,23 @@ def check_diff(text, denylist, allowlisted, read_blobs=None):
             pending = section = header_path(line)
             exact = True
         elif header and INDEX.match(line):
-            # The old blob's id is trusted as given: the pre-push hook makes
-            # this diff itself (`--full-index`). All zeros: no old blob.
-            oid = INDEX.match(line).group(1)
+            # The ids are trusted as given: the pre-push hook makes this diff
+            # itself (`--full-index`). An old id of all zeros: no old blob.
+            # Reading by id, never by path, means no spelling of a path (a
+            # trailing CR, invalid UTF-8) can name another file's blob.
+            oid, nid = INDEX.match(line).groups()
             old_id = oid if oid.strip("0") else None
+            new_id = nid if nid.strip("0") else None
         elif header and BINARY.match(line):
             new = BINARY.match(line).group(1)
             if new != "/dev/null":
                 where = section if exact else diff_path("+++ " + new)
                 if where is None or read_blobs is None:
                     refusals += unchecked(where, "nothing to read it from")
+                elif new_id is None:
+                    refusals += unchecked(where, "no blob id to read it by")
                 else:
-                    binaries.append((where, old_id))
+                    binaries.append((where, old_id, new_id))
         elif header and line.startswith("deleted file mode"):
             pending = None
         elif header and line.startswith("+++ "):
@@ -689,9 +697,9 @@ def check_diff(text, denylist, allowlisted, read_blobs=None):
     if pending is not None:
         refusals += path_refusals(pending)
     if binaries:
-        got = list(read_blobs(binaries))
+        got = list(read_blobs([(o, n) for _, o, n in binaries]))
         got += [(None, None)] * (len(binaries) - len(got))  # a short answer: unreadable
-        for (p, _), (old, new) in zip(binaries, got):
+        for (p, _, _), (old, new) in zip(binaries, got):
             refusals += binary_refusals(p, old, new)
     # An empty input is no diff either: a caller that piped nothing must not
     # read the exit code as a check (the pre-push hook skips a range with no
@@ -946,6 +954,7 @@ def self_test():
                 ("a pure rename into it", f"diff --git a/a.txt b/{dp}\nsimilarity index 100%\n"
                                           f"rename from a.txt\nrename to {dp}\n"),
                 ("a binary file", f"diff --git a/{dp} b/{dp}\nnew file mode 100644\n"
+                                  f"index {'0' * 40}..{'2' * 40}\n"
                                   f"Binary files /dev/null and b/{dp} differ\n"),
                 ("an empty new file", f"diff --git a/{dp} b/{dp}\nnew file mode 100644\n")]:
             refs = check_diff(text + diff.replace(f"+x {H}\n", ""), deny, set(), blobs(b"\0"))
@@ -962,6 +971,7 @@ def self_test():
     # the section is refused as unchecked.
     def binsec(p, new=True):
         return (f"diff --git a/{p} b/{p}\n" + ("new file mode 100644\n" if new else "")
+                + f"index {('0' if new else '1') * 40}..{'2' * 40}\n"
                 + f"Binary files {'/dev/null' if new else 'a/' + p} and b/{p} differ\n")
     held = f"relay {infra9}\nhost {H}\nssh host.{PRIVATE_DOMAIN}\n"
     for name, p, blob in [("a UTF-16 file", "logs/w.txt", held.encode("utf-16")),
@@ -1048,8 +1058,12 @@ def self_test():
            f"diff --git a/y.bin b/y.bin\nnew file mode 100644\nindex {'0' * 40}..{'ef' * 20}\n"
            f"Binary files /dev/null and b/y.bin differ\n")
     row(check_diff(two, deny, set(), lambda reqs: calls.append(reqs) or [(None, b"\0")] * len(reqs)) == []
-        and calls == [[("x.bin", "ab" * 20), ("y.bin", None)]],
-        "diff: binary sections read in one call, the old blob by its index line's id")
+        and calls == [[("ab" * 20, "cd" * 20), (None, "ef" * 20)]],
+        "diff: binary sections read in one call, old and new blobs by their index line's ids")
+    nodex = "diff --git a/z.bin b/z.bin\nnew file mode 100644\nBinary files /dev/null and b/z.bin differ\n"
+    refs = check_diff(nodex, deny, set(), blobs(b"\0"))
+    row(len(refs) == 1 and "no blob id to read it by" in refs[0],
+        "diff: a binary section with no index line: refused as unchecked")
     # cat_batch fails closed: a name ending in a CR is unreadable (cat-file
     # would strip it and read the sibling), and so is every read when the
     # body is shorter than its header or cat-file exits non-zero.
@@ -1065,6 +1079,13 @@ def self_test():
         subprocess.run = real_run
     row(short == [None] and died == [None] and whole == [b"abc", None],
         "cat_batch: a short body, a failed cat-file and a name ending in a CR read as unreadable")
+    calls = []
+    refs = check_diff("diff --git \"a/k\\351.bin\" \"b/k\\351.bin\"\nnew file mode 100644\n"
+                      f"index {'0' * 40}..{'e9' * 20}\n"
+                      "Binary files /dev/null and \"b/k\\351.bin\" differ\n", deny, set(),
+                      lambda reqs: calls.append(reqs) or [(None, f"relay {infra9}\n".encode())] * len(reqs))
+    row(calls == [[(None, "e9" * 20)]] and any("denylisted" in r for r in refs),
+        "diff: a binary path that is not valid UTF-8 is read by its id, never by its path")
     refs = check_diff(two, deny, set(), lambda reqs: [(None, b"\0")])
     row(len(refs) == 1 and "y.bin: binary content not checked" in refs[0],
         "diff: a reader that answers short: the section left over is refused as unchecked")
@@ -1251,22 +1272,25 @@ def self_test():
                 and infra not in r.stdout + r.stderr
                 and MARKER not in r.stderr, f"--local-tree on a tree, {name}")
 
-        # --diff with no --tip reads a binary section from the script's own
-        # tree; a file that is not there is refused as unchecked.
-        (repo / "w16.txt").write_bytes(f"relay {infra}\n".encode("utf-16"))
-        (repo / "c16.txt").write_bytes("clean\n".encode("utf-16"))
-        for name, f, code in [("a hit in the file refused", "w16.txt", 1),
-                              ("a clean file passes", "c16.txt", 0),
-                              ("no file there refused", "gone.bin", 1)]:
-            sec = f"diff --git a/{f} b/{f}\nnew file mode 100644\nBinary files /dev/null and b/{f} differ\n"
+        # --diff with no --tip reads a binary section by its ids too, from the
+        # script's own repository; nothing is read from disk (the files are
+        # not there), and an id it cannot read is refused as unchecked.
+        def put_blob(data):
+            return subprocess.run(git + ["hash-object", "-w", "--stdin"], input=data,
+                                  capture_output=True).stdout.decode().strip()
+        ids = {"w16.txt": put_blob(f"relay {infra}\n".encode("utf-16")),
+               "c16.txt": put_blob("clean\n".encode("utf-16")), "gone.bin": "f" * 40}
+        for name, f, code in [("a hit in the blob refused", "w16.txt", 1),
+                              ("a clean blob passes", "c16.txt", 0),
+                              ("an id not in the store refused", "gone.bin", 1)]:
+            sec = (f"diff --git a/{f} b/{f}\nnew file mode 100644\nindex {'0' * 40}..{ids[f]}\n"
+                   f"Binary files /dev/null and b/{f} differ\n")
             r = subprocess.run([sys.executable, "-I", str(copy), "--diff"], input=sec, capture_output=True,
                                text=True, env={**os.environ,
                                                "PROXENOS_ADDRESS_DENYLIST": str(Path(tmp) / "run-list")})
             row(r.returncode == code and infra not in r.stdout + r.stderr
                 and (code == 0 or ("denylisted" in r.stdout if f == "w16.txt" else "not checked" in r.stdout)),
-                f"--diff with no --tip, the script's own tree: {name}")
-        (repo / "w16.txt").unlink()
-        (repo / "c16.txt").unlink()
+                f"--diff with no --tip, by id: {name}")
 
         # --diff --tip as the pre-push hook runs it: an edit to a committed
         # UTF-16 file that holds a denylisted address passes when it adds
@@ -1300,8 +1324,27 @@ def self_test():
         r = subprocess.run([sys.executable, "-I", str(copy), "--diff", "--tip", "HEAD"], input=d,
                            capture_output=True, cwd=repo, env={**os.environ,
                            "PROXENOS_ADDRESS_DENYLIST": str(Path(tmp) / "run-list")})
-        row(r.returncode == 1 and b"not checked" in r.stdout and infra.encode() not in r.stdout + r.stderr,
-            "--diff --tip, a binary whose path ends in a CR beside a clean sibling: refused")
+        row(r.returncode == 1 and b"denylisted" in r.stdout and infra.encode() not in r.stdout + r.stderr,
+            "--diff --tip, a binary whose path ends in a CR beside a clean sibling: read by id, refused")
+        # A path that is not valid UTF-8 beside its replacement-character
+        # sibling: its own blob is read by id, never the sibling's.
+        base = subprocess.run(git + ["rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        (repo / "k\ufffd.bin").write_bytes(b"\0clean\n")
+        bad = subprocess.run(git + ["hash-object", "-w", "--stdin"], input=b"\0relay " + infra.encode() + b"\n",
+                             capture_output=True).stdout.decode().strip()
+        subprocess.run(git + ["add", "k\ufffd.bin"], check=True)
+        subprocess.run([*git, "update-index", "--add", "--cacheinfo", b"100644,%s,k\xe9.bin" % bad.encode()],
+                       check=True)
+        subprocess.run(git + ["commit", "-qm", "invalid utf-8 sibling"], check=True)
+        subprocess.run(git + ["rm", "-q", "--cached", b"k\xe9.bin"], check=True)  # not on disk: keep the tree HEAD
+        subprocess.run(git + ["commit", "-qm", "drop it again"], check=True)
+        d = subprocess.run(git + ["diff", "-U0", "-M", "--full-index", "--no-color", base, "HEAD~1"],
+                           capture_output=True).stdout
+        r = subprocess.run([sys.executable, "-I", str(copy), "--diff", "--tip", "HEAD~1"], input=d,
+                           capture_output=True, cwd=repo, env={**os.environ,
+                           "PROXENOS_ADDRESS_DENYLIST": str(Path(tmp) / "run-list")})
+        row(r.returncode == 1 and b"denylisted" in r.stdout and infra.encode() not in r.stdout + r.stderr,
+            "--diff --tip, a binary path that is not valid UTF-8 beside its sibling: read by id, refused")
 
         # The tree on disk must be HEAD: an uncommitted edit, and a tracked
         # file with nothing on disk, each refuse with nothing checked.
@@ -1392,21 +1435,15 @@ def main():
                 Path(args[1]).read_text(encoding="utf-8", errors="replace"), denylist)
     elif args[:1] == ["--diff"] and (len(args) == 1 or (len(args) == 3 and args[1] == "--tip" and args[2])):
         denylist, refusals = load_denylist()
-        tip = args[2] if len(args) == 3 else None
-
+        # --tip names the pushed tip (the hook passes it); the blobs are read
+        # by the ids the diff names, in the script's own repository, so the
+        # tip is not read by path. A worktree diff's new id may be in no
+        # object store: that section is refused as unchecked.
         def read_blobs(reqs):
-            """Old blobs by id and, with a tip, new blobs at it: one --batch.
-            With no tip the new blob is the script's own working tree, which
-            a trial-merge caller has already made the diff's new side."""
-            ids = [oid for _, oid in reqs if oid]
-            got = cat_batch(ROOT, ids + ([f"{tip}:{p}" for p, _ in reqs] if tip else []))
-            old = dict(zip(ids, got))
-
-            def on_disk(p):
-                f = ROOT / p
-                return f.read_bytes() if f.is_file() and not f.is_symlink() else None
-            new = got[len(ids):] if tip else [on_disk(p) for p, _ in reqs]
-            return [(old.get(oid) if oid else None, b) for (_, oid), b in zip(reqs, new)]
+            """Old and new blobs by id: one --batch."""
+            ids = sorted({i for pair in reqs for i in pair if i})
+            got = dict(zip(ids, cat_batch(ROOT, ids)))
+            return [(got.get(o) if o else None, got.get(n)) for o, n in reqs]
         refusals += check_diff(stdin_text(), denylist, set(parse_allowlist(allow_text)[0]),
                                read_blobs)
     elif args == ["--local-tree"]:
