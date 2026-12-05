@@ -9,10 +9,12 @@ Stages (each writes ONE report, prints its sha256 and one verdict line):
           [--lint auto|always|never]
       the index and the message file, before `git commit`. The commit-msg hook runs it. During a merge
       (MERGE_HEAD present) it reads one line, "merge in progress: judged at its commit": a merge in progress is
-      NOT scanned here; the commit stage judges the merge commit's own lines. Below git's own cut line (a
+      NOT scanned here; the range stage judges the merge commit's own lines. Below git's own cut line (a
       scissors line followed by git's "Do not modify" comment, as `commit -v` writes) nothing is read when the
-      hook judges an edited message (git's GIT_EDITOR is not ":"); git stores it whole otherwise, and it is read. With no merge, it judges the head with the
-      staged patch (never the worktree's unstaged bytes).
+      hook judges an edited message (git's GIT_EDITOR is not ":"); git stores it whole otherwise, and it is read. An
+      edited message under git's default cleanup is also read without its comment lines, which git drops. With no merge, it judges the head with the
+      staged patch (never the worktree's unstaged bytes). git runs no commit-msg hook for `git cherry-pick` or
+      `git revert --no-edit` (measured, git 2.54.0), so this stage never sees those commits; range reads them.
   commit  [--sha SHA] [--approved-msg FILE] [--approved-msg-sha256 H] [--approved-diff-sha256 H]
           [--approved-patch FILE] [--file PATH SHA256]... [--prior-head SHA]
       one commit, right after `git commit`; a merge commit is judged with both parents.
@@ -24,7 +26,7 @@ Stages (each writes ONE report, prints its sha256 and one verdict line):
       a PR body, a reply on a review thread, or a plain PR comment. Without --post it posts NOTHING (a
       check-only run; --dry-run means the same). Its report's first line names the run.
   --self-test [--keep]   plants on throwaway clones of THIS repository (rows that need main's own content)
-  --test                 hermetic: a throwaway repository of its own, no network (CI runs this)
+  --test                 hermetic: a throwaway repository of its own, no network (CI does not run it yet)
 Every stage takes --repo DIR, --base REF, --pr N, --out-dir DIR, --remote-url URL, --public.
 
 The base: --base REF; else the PR's base branch when --pr names a PR or one is found for the branch (gh);
@@ -546,8 +548,9 @@ def row_hook(rep, tree, msg_path, label):
     return rep.row("r2", title, "PASS")
 
 
-def row_address_diff(rep, tree, diff_bytes, label):
+def row_address_diff(rep, tree, diff_bytes, label, raw):
     title = "address check on the added lines (%s)" % label
+    open(os.path.join(raw, "address-check.diff"), "wb").write(diff_bytes)  # what the address check was given
     lint = tool(tree, "scripts/check-private-addresses.py")
     if not lint:
         rep.row("r14", title, "SKIPPED", ["no address script in the merge"])
@@ -924,7 +927,7 @@ def stage_staged(a):
     if os.path.exists(os.path.join(gitdir, "MERGE_HEAD")):
         rep.header.append("head %s; a merge is in progress" % head)
         rep.row("rG", "merge in progress: judged at its commit", "N/A",
-                ["a merge in progress is NOT scanned here; the commit stage judges the merge commit's own lines"])
+                ["a merge in progress is NOT scanned here; the range stage judges the merge commit's own lines"])
         return finish(rep, out_dir, head, None)
     raw = tempfile.mkdtemp(prefix="checks-raw-")
     msg = msg_file = open(a.msg, "rb").read()
@@ -934,19 +937,38 @@ def stage_staged(a):
     # message is not edited (-m, -F), and then stores the text below a scissors line whole, its comment included;
     # outside git's hook (no GIT_INDEX_FILE) nothing says the message will be edited. Either way: no cut.
     # A stated limit: on an edited message with default cleanup, text typed below a hand-made scissors line and
-    # git's comment is stored and not read here; the commit and range stages read the stored message whole.
+    # git's comment is stored and not read here; the range stage's disclosure scan (r4) reads the stored message
+    # whole. Measured (git 2.54.0): when an editor runs, git does not set GIT_EDITOR for the hook (it is unset under
+    # core.editor, VISUAL or EDITOR, or the committer's own value), so only ":" means not edited.
     msg_path = os.path.abspath(a.msg)
-    edited = bool(os.environ.get("GIT_INDEX_FILE")) and os.environ.get("GIT_EDITOR", ":") != ":"
+    edited = bool(os.environ.get("GIT_INDEX_FILE")) and os.environ.get("GIT_EDITOR") != ":"
     cut_at = SCISSORS + b"\n" + CUT_COMMENT
     cut = msg.split(cut_at, 1) if msg.startswith(cut_at) else msg.split(b"\n" + cut_at, 1)
-    if len(cut) == 2 and edited:
-        msg = cut[0] + (b"\n" if cut[0] else b"")
+    # An edited message under git's default cleanup loses its comment lines (the template lists the staged paths):
+    # git publishes none of them, so they are not scanned, or a path name ruled advisory (a uuid under crates/)
+    # would refuse the commit as a message line. A stated limit: git commit --cleanup=verbatim or =whitespace on the
+    # command line keeps them, and the hook cannot see that flag; the range stage's r4 reads the stored message.
+    cleanup = git(repo, "config", "--get", "commit.cleanup")[1].decode().strip()
+    # core.commentChar and core.commentString are one setting to git, the last one set wins
+    cvals = [l.split(" ", 1)[-1] for l in git(repo, "config", "--get-regexp", r"^core\.comment(char|string)$")[1]
+             .decode(errors="replace").splitlines() if l.strip()]
+    cchar = (cvals[-1] if cvals else "") or "#"
+    strip = edited and cleanup in ("", "default", "strip") and cchar != "auto"
+    if (len(cut) == 2 and edited) or strip:
+        if len(cut) == 2 and edited:
+            msg = cut[0] + (b"\n" if cut[0] else b"")
+        if strip:
+            # git's lines end at LF only: a lone CR does not start a line, so `x\r# y` is kept whole
+            msg = b"".join(l for l in re.split(b"(?<=\n)", msg) if not l.startswith(cchar.encode()))
         os.makedirs(os.path.join(raw, "msg"))
         msg_path = os.path.join(raw, "msg", os.path.basename(a.msg))
         open(msg_path, "wb").write(msg)
     msg_text = msg.decode(errors="replace")
     ie = index_env()
-    rc, patch, _ = git(repo, "diff", "--cached", "--no-color", "--no-ext-diff", "--binary", env_extra=ie)
+    # Explicit prefixes: a committer's diff.noprefix (or mnemonicPrefix) would give a patch `git apply -p1` and
+    # check-change-text.py misread.
+    rc, patch, _ = git(repo, "diff", "--cached", "--no-color", "--no-ext-diff", "--binary", "--src-prefix=a/",
+                       "--dst-prefix=b/", env_extra=ie)
     patch_path = os.path.join(raw, "staged.patch")
     open(patch_path, "wb").write(patch)
     rep.header.append("head %s; message %s sha256 %s; staged diff sha256 %s" % (
@@ -987,7 +1009,7 @@ def stage_staged(a):
         else:
             rep.row("r2", "commit-msg hook", "SKIPPED", ["no merge to run it from (row rM)"])
         addr_ok = row_address_diff(rep, tree if tool(tree, "scripts/check-private-addresses.py") else repo,
-                                   diff_u0(repo, "--cached", env_extra=ie), "staged, on " + where)
+                                   diff_u0(repo, "--cached", env_extra=ie), "staged, on " + where, raw)
         row_factcheck(rep, tree, raw, repo, "HEAD", msg_path, patch_path)
         scan_args = ["--repo", repo, "--tree", tree, "--staged", "--message", msg_path]
         if ie:
@@ -1047,8 +1069,43 @@ def stage_staged(a):
 
 
 def diff_u0(repo, *revs, env_extra=None):
-    return git(repo, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/",
-               "--dst-prefix=b/", *revs, env_extra=env_extra)[1]
+    # As the pre-push hook makes it for check-private-addresses.py --diff: -M, and --full-index, since the address
+    # check reads a binary section's blobs by the ids on its `index` line.
+    return git(repo, "diff", "-U0", "-M", "--full-index", "--no-color", "--no-ext-diff", "--no-textconv",
+               "--src-prefix=a/", "--dst-prefix=b/", *revs, env_extra=env_extra)[1]
+
+
+def merge_added_diff(repo, c, parents):
+    """A merge's own added lines (its combined diff marks them added against every parent), as a -U0 diff the
+    address check reads: one `diff --git` header per file, the combined diff's own `+++` line, one hunk per line;
+    then, for a binary file that differs from every parent, its binary section against the first parent."""
+    n = len(parents)
+    cc = git(repo, "show", "--cc", "--format=", "--no-color", "--no-ext-diff", "--no-textconv", "--unified=0",
+             "--src-prefix=a/", "--dst-prefix=b/", c)[1]
+    out, plus, in_hunk, ln = [], None, False, 0
+    for line in cc.split(b"\n"):
+        if line.startswith(b"diff --cc "):
+            plus, in_hunk = None, False
+        elif not in_hunk and line.startswith(b"+++ "):
+            plus = line
+            out += [b"diff --git a/merge b/merge", plus]
+        elif line.startswith(b"@" * (n + 1)):
+            m = re.match(rb"@+ (?:-\S+ )+\+(\d+)", line)
+            ln, in_hunk = (int(m.group(1)) if m else 0), True
+        elif in_hunk:
+            if plus is not None and line[:n] == b"+" * n:
+                out += [b"@@ -0,0 +%d @@" % ln, b"+" + line[n:]]
+            if b"-" not in line[:n]:
+                ln += 1
+    text = b"\n".join(out) + b"\n" if out else b""
+    sets = [set(git(repo, "diff", "--name-only", "-z", "--no-renames", p, c)[1].split(b"\0")) - {b""}
+            for p in parents]
+    for path in sorted(set.intersection(*sets)):  # git() reads every pathspec literally
+        ns = git(repo, "diff", "--numstat", "-z", "--no-renames", parents[0], c, "--",
+                 path.decode("utf-8", "surrogateescape"))[1]
+        if ns.startswith(b"-\t-\t"):
+            text += diff_u0(repo, parents[0], c, "--", path.decode("utf-8", "surrogateescape"))
+    return text
 
 
 def node_row(rep, rid, title, tree, args, ok_rcs=(0,)):
@@ -1268,7 +1325,17 @@ def stage_range(a):
         elif commits:
             rep.row("r7", "body-named ruling ids have a Ruling: trailer", "PASS")
         rep.row("r5", "no arb-N desk id in the messages", "FAIL" if desk else "PASS", desk)
-        addr_ok = row_address_diff(rep, trial.dir, diff_u0(trial.dir, bt, head), "the range")
+        # Each commit's own added lines, not the net diff: an address one commit adds and a later one removes is
+        # still published in the history the per-commit scan below rules with --address-ok. A merge's own lines are
+        # those its combined diff adds against every parent (a line from one side is that side's commit's).
+        per_commit = diff_u0(trial.dir, bt, head)
+        for c in commits:
+            ps = git_out(trial.dir, "log", "-1", "--format=%P", c).split()
+            if len(ps) < 2:
+                per_commit += diff_u0(trial.dir, ps[0] if ps else EMPTY_TREE, c)
+            else:
+                per_commit += merge_added_diff(trial.dir, c, ps)
+        addr_ok = row_address_diff(rep, trial.dir, per_commit, "each commit in the range", raw)
         stop_keys = []
         if commits:
             sargs = ["--repo", trial.dir, "--tree", trial.dir] + [x for c in commits for x in ("--commit", c)]
@@ -1720,6 +1787,8 @@ class T:
 def run_tests(a):
     # The plants judge local mode; a test run under CI must not inherit public mode (one plant asks for it).
     os.environ.pop("CI", None)
+    # Each plant sets GIT_EDITOR as the hook would see it; an inherited one would decide "edited" for them.
+    os.environ.pop("GIT_EDITOR", None)
     tmp = tempfile.mkdtemp(prefix="checks-test-")
     t = T(tmp, real=bool(a.self_test))
     try:
@@ -1886,6 +1955,126 @@ def plants(t):
                            os.path.join(t.tmp, "no-such-remote")])
     t.check("staged, no merge: judged on the head with the staged patch, unstaged waivers ignored",
             rc == 3 and "judged on the head with the staged patch (no merge)" in body, str(rc))
+    reset()
+    # round 2's findings: a copy whose source is edited, an edited message's comment lines, diff.noprefix
+    t.write(W, "docs/src.md", "".join("line %d of a source file\n" % i for i in range(10)))
+    t.g(W, "add", "-A")
+    t.g(W, "commit", "-q", "-m", "docs: a source\n\n" + co)
+    t.write(W, "docs/copy.md", open(os.path.join(W, "docs/src.md")).read() + "ran in %s\n" % F_HOME)
+    t.write(W, "docs/src.md", open(os.path.join(W, "docs/src.md")).read().replace("line 9 ", "line nine "))
+    t.g(W, "add", "-A")
+    t.check("(placed) git reads the new file as a copy of the edited source",
+            re.search(r"^C\d+\tdocs/src.md\tdocs/copy.md$", t.g(W, "diff", "--cached", "-M", "-C", "--name-status"),
+                      re.M))
+    rc, body, _ = t.stage(["staged", "--msg", msg, "--lint", "never"] + R)
+    t.check("staged: a copy whose source is edited is read, its line a real hit (not an input error)",
+            rc == 3 and "P4-path docs/copy.md:11" in body, str(rc))
+    t.g(W, "commit", "-q", "-m", "docs: a copy\n\n" + co)
+    rc, body, _ = t.stage(["range", "--branch", "feature"] + R)
+    t.check("range (the scan's --commit form): a copy whose source is edited is read, its line a real hit",
+            re.search(r"^r4\s+FAIL", body, re.M) and "stop: P4-path docs/copy.md:11 " in body, str(rc))
+    reset()
+    t.write(W, "docs/note.md", "A note.\n")
+    t.g(W, "add", "-A")
+    tmpl = os.path.join(t.tmp, "template-msg.txt")
+    open(tmpl, "w").write("docs: a note\n\nOne line.\n\n" + co + "# Changes to be committed:\n#\tnew file:   %s\n"
+                          % F_HOME)
+    rc, body, _ = t.stage(["staged", "--msg", tmpl, "--lint", "never"] + R, hook_ed)
+    t.check("staged: an edited message under git's default cleanup: its comment lines are not scanned", rc in (0, 1),
+            str(rc))
+    rc, body, _ = t.stage(["staged", "--msg", tmpl, "--lint", "never"] + R, dict(hook_ed, GIT_EDITOR=":"))
+    t.check("staged: an unedited message (-F, -m): its comment lines are scanned", rc == 3, str(rc))
+    t.g(W, "config", "commit.cleanup", "verbatim")
+    rc, body, _ = t.stage(["staged", "--msg", tmpl, "--lint", "never"] + R, hook_ed)
+    t.check("staged: commit.cleanup=verbatim keeps comment lines: they are scanned", rc == 3, str(rc))
+    t.g(W, "config", "--unset", "commit.cleanup")
+    t.g(W, "config", "core.commentChar", ";")
+    rc, body, _ = t.stage(["staged", "--msg", tmpl, "--lint", "never"] + R, hook_ed)
+    t.check("staged: under core.commentChar=; a '#' line is message text: scanned", rc == 3, str(rc))
+    semi = os.path.join(t.tmp, "semicolon-msg.txt")
+    open(semi, "w").write("docs: a note\n\nOne line.\n\n" + co + "; ran in %s\n" % F_HOME)
+    t.g(W, "config", "--unset", "core.commentChar")
+    t.g(W, "config", "core.commentChar", "#")
+    t.g(W, "config", "core.commentString", ";")
+    rc, body, _ = t.stage(["staged", "--msg", semi, "--lint", "never"] + R, hook_ed)
+    t.check("staged: core.commentString set after core.commentChar wins: its ';' line is not scanned", rc in (0, 1),
+            str(rc))
+    t.g(W, "config", "--unset", "core.commentChar")
+    t.g(W, "config", "--unset", "core.commentString")
+    crmsg = os.path.join(t.tmp, "lone-cr-msg.txt")
+    open(crmsg, "wb").write(("docs: a note\n\nRan it.\r# in %s\n\n" % F_HOME + co).encode())
+    rc, body, _ = t.stage(["staged", "--msg", crmsg, "--lint", "never"] + R, hook_ed)
+    t.check("staged: an edited message's lone CR starts no line: `x\\r# <home path>` is kept whole and scanned",
+            rc == 3, str(rc))
+    hook_noed = {"GIT_INDEX_FILE": os.path.join(W, ".git", "index")}
+    rc, body, _ = t.stage(["staged", "--msg", tmpl, "--lint", "never"] + R, hook_noed)
+    t.check("staged: in git's hook with GIT_EDITOR unset (an editor from core.editor ran): edited, comment lines "
+            "not scanned", rc in (0, 1), str(rc))
+    rc, body, _ = t.stage(["staged", "--msg", verbose, "--lint", "never"] + R, hook_noed)
+    t.check("staged: in git's hook with GIT_EDITOR unset: nothing below git's cut line is scanned", rc in (0, 1),
+            str(rc))
+    # What git itself puts in the commit-msg hook's GIT_EDITOR, measured on this machine's git
+    gm, gh_ = os.path.join(t.tmp, "git-editor-env"), os.path.join(t.tmp, "git-editor-hooks")
+    os.makedirs(gh_)
+    elog = os.path.join(t.tmp, "git-editor-log")
+    open(os.path.join(gh_, "commit-msg"), "w").write('#!/bin/sh\necho "${GIT_EDITOR-<unset>}" > "%s"\n' % elog)
+    ed = os.path.join(t.tmp, "git-editor-ed.sh")
+    open(ed, "w").write("#!/bin/sh\nprintf 'docs: edited\\n' > \"$1\"\n")
+    for f in (os.path.join(gh_, "commit-msg"), ed):
+        os.chmod(f, 0o755)
+    run(["git", "init", "-q", "-b", "main", gm])
+
+    def gx(*args):
+        if os.path.exists(elog):
+            os.remove(elog)
+        t.g(gm, "-c", "core.hooksPath=" + gh_, "-c", "core.editor=false", *args)
+        return open(elog).read().strip() if os.path.exists(elog) else "(hook not run)"
+
+    def gq(*args):
+        return t.g(gm, *args)
+
+    t.write(gm, "a", "a\n")
+    gq("add", "-A")
+    got = {"-m": gx("commit", "-q", "-m", "base")}
+    t.write(gm, "a", "a\nb\n")
+    gq("add", "-A")
+    open(os.path.join(t.tmp, "gx-msg"), "w").write("docs: f\n")
+    got["-F"] = gx("commit", "-q", "-F", os.path.join(t.tmp, "gx-msg"))
+    got["--amend --no-edit"] = gx("commit", "-q", "--amend", "--no-edit")
+    got["-C HEAD"] = gx("commit", "-q", "--allow-empty", "-C", "HEAD")
+    gq("checkout", "-q", "-b", "s")
+    t.write(gm, "s", "s\n")
+    gq("add", "-A")
+    gq("commit", "-q", "-m", "s")
+    gq("checkout", "-q", "main")
+    t.write(gm, "a", "a\nb\nc\n")
+    gq("add", "-A")
+    gq("commit", "-q", "-m", "c")
+    got["merge --no-edit"] = gx("merge", "-q", "--no-ff", "--no-edit", "s")
+    for k, v in got.items():
+        t.check("git sets GIT_EDITOR=: for the commit-msg hook when no editor runs: commit %s" % k, v == ":", v)
+    gq("checkout", "-q", "-b", "s2")
+    t.write(gm, "t", "t\n")
+    gq("add", "-A")
+    gq("commit", "-q", "-m", "t")
+    pick = gq("rev-parse", "HEAD")
+    gq("checkout", "-q", "main")
+    v = gx("cherry-pick", pick)
+    t.check("git runs no commit-msg hook on cherry-pick (rule 7 never sees it; range does)", v == "(hook not run)", v)
+    v = gx("revert", "--no-edit", "HEAD")
+    t.check("git runs no commit-msg hook on revert --no-edit (rule 7 never sees it; range does)",
+            v == "(hook not run)", v)
+    v = gx("-c", "core.editor=" + ed, "commit", "-q", "--allow-empty")
+    t.check("git leaves GIT_EDITOR unset for the commit-msg hook when core.editor's editor runs", v == "<unset>", v)
+    reset()
+    # an edit to a file in a folder: with no prefix, `apply -p1` would look for named-tests.md at the top
+    t.write(W, "docs/named-tests.md", open(os.path.join(W, "docs/named-tests.md")).read() + "One more line.\n")
+    t.g(W, "add", "-A")
+    t.g(W, "config", "diff.noprefix", "true")
+    rc, body, _ = t.stage(["staged", "--msg", msg, "--lint", "never"] + R)
+    t.expect("staged under diff.noprefix: an edit in a folder applies in the throwaway clone", body, "rM", ("PASS",))
+    t.check("staged under diff.noprefix: exit 0 or 1", rc in (0, 1), str(rc))
+    t.g(W, "config", "--unset", "diff.noprefix")
     reset()
     # a merge in progress
     t.g(W, "checkout", "-q", "-b", "side", t.main)
@@ -2060,6 +2249,95 @@ def plants(t):
     t.expect("range: and is not reported as added", body, "rW", ("PASS",))
     t.g(t.remote, "reset", "-q", "--hard", t.main)
     t.g(W, "fetch", "-q", "origin")
+    reset()
+
+    # --- range: each commit's own added lines go to the address check
+    addr = "10." + "11.12.13"
+    t.write(W, "docs/note.md", "Reach it at %s on the lab net.\n" % addr)
+    t.g(W, "add", "-A")
+    t.g(W, "commit", "-q", "-m", "docs: adds an address\n\n" + co)
+    t.write(W, "docs/note.md", "Reach it on the lab net.\n")
+    t.g(W, "add", "-A")
+    t.g(W, "commit", "-q", "-m", "docs: removes it\n\n" + co)
+    t.check("(placed) the range's net diff holds no address", addr not in t.g(W, "diff", t.main, "HEAD"))
+    rc, body, _ = t.stage(["range", "--branch", "feature"] + R)
+    t.expect("range: an address one commit adds and a later one removes fails the address check", body, "r14",
+             ("FAIL",))
+    reset()
+    t.g(W, "checkout", "-q", "--orphan", "rootline")
+    t.g(W, "rm", "-q", "-rf", ".")
+    t.write(W, "docs/root-only.md", "Reach it at %s on the lab net.\n" % addr)
+    t.g(W, "add", "-A")
+    t.g(W, "commit", "-q", "-m", "docs: a root commit with an address\n\n" + co)
+    t.write(W, "docs/root-only.md", "Reach it on the lab net.\n")
+    t.g(W, "add", "-A")
+    t.g(W, "commit", "-q", "-m", "docs: removes it\n\n" + co)
+    t.g(W, "checkout", "-q", "-f", "feature")
+    t.g(W, "merge", "-q", "--no-edit", "--allow-unrelated-histories", "rootline")
+    rc, body, _ = t.stage(["range", "--branch", "feature"] + R)
+    t.expect("range: a root commit merged in has its own added lines address-checked", body, "r14", ("FAIL",))
+    reset()
+    # an evil merge: the merge itself adds a line neither parent has, and a later commit removes it
+    t.g(W, "checkout", "-q", "-b", "side3", t.main)
+    t.write(W, "docs/s3.md", "s3\n")
+    t.g(W, "add", "-A")
+    t.g(W, "commit", "-q", "-m", "side three\n\n" + co)
+    t.g(W, "checkout", "-q", "feature")
+    t.g(W, "merge", "-q", "--no-ff", "--no-commit", "side3")
+    t.write(W, "docs/s3.md", "s3\nReach it at %s on the lab net.\n" % addr)
+    t.g(W, "add", "-A")
+    t.g(W, "commit", "-q", "--no-edit")
+    t.write(W, "docs/s3.md", "s3\n")
+    t.g(W, "add", "-A")
+    t.g(W, "commit", "-q", "-m", "docs: removes it\n\n" + co)
+    t.check("(placed) the range's net diff holds no address", addr not in t.g(W, "diff", t.main, "HEAD"))
+    rc, body, _ = t.stage(["range", "--branch", "feature"] + R)
+    t.expect("range: a line an evil merge adds and a later commit removes fails the address check", body, "r14",
+             ("FAIL",))
+    reset()
+    # the address check's input: a binary section carries full-length blob ids (the check reads blobs by them)
+    def addr_input(out):
+        m = re.search(r"report (\S+)", out)
+        f = os.path.join(m.group(1)[:-4] + ".raw", "address-check.diff") if m else ""
+        return open(f, "rb").read().decode(errors="replace") if f and os.path.isfile(f) else ""
+
+    full = r"^index [0-9a-f]{40}\.\.[0-9a-f]{40}( |$)"
+    with open(os.path.join(W, "docs/img.bin"), "wb") as f:
+        f.write(b"\x00\x01img\x00\n")
+    t.g(W, "add", "-A")
+    rc, body, out = t.stage(["staged", "--msg", msg, "--lint", "never"] + R)
+    d = addr_input(out)
+    t.check("staged: the address check's input has the binary's section with full-length blob ids",
+            "Binary files /dev/null and b/docs/img.bin differ" in d and re.search(full, d, re.M), d[:80].replace("\n", " | "))
+    reset()
+    t.g(W, "checkout", "-q", "-b", "side4", t.main)
+    t.write(W, "docs/s4.md", "s4\n")
+    t.g(W, "add", "-A")
+    t.g(W, "commit", "-q", "-m", "side four\n\n" + co)
+    t.g(W, "checkout", "-q", "feature")
+    t.g(W, "merge", "-q", "--no-ff", "--no-commit", "side4")
+    with open(os.path.join(W, "docs/evil.bin"), "wb") as f:
+        f.write(b"\x00\x02evil\x00\n")
+    t.g(W, "add", "-A")
+    t.g(W, "commit", "-q", "--no-edit")
+    t.g(W, "rm", "-q", "docs/evil.bin")
+    t.g(W, "commit", "-q", "-m", "docs: removes it\n\n" + co)
+    rc, body, out = t.stage(["range", "--branch", "feature"] + R)
+    d = addr_input(out)
+    sec = d.split("diff --git a/docs/evil.bin b/docs/evil.bin\n", 1)[-1].split("diff --git", 1)[0] \
+        if "diff --git a/docs/evil.bin b/docs/evil.bin\n" in d else ""
+    t.check("range: a binary an evil merge adds (a later commit removes) reaches the address check as a section with full-length blob ids",
+            "Binary files /dev/null and b/docs/evil.bin differ" in sec and re.search(full, sec, re.M), d[-120:].replace("\n", " | "))
+    reset()
+    # the range stage reads each stored message whole: a comment-led line kept by --cleanup=verbatim is scanned
+    t.write(W, "docs/note.md", "A note.\n")
+    t.g(W, "add", "-A")
+    vmsg = os.path.join(t.tmp, "verbatim-msg.txt")
+    open(vmsg, "w").write("docs: a note\n\nOne line.\n# ran in %s\n\n" % F_HOME + co)
+    t.g(W, "commit", "-q", "--cleanup=verbatim", "-F", vmsg)
+    rc, body, _ = t.stage(["range", "--branch", "feature"] + R)
+    t.check("range: a stored message's comment-led home path (--cleanup=verbatim) is a stop in r4",
+            re.search(r"^r4\s+FAIL", body, re.M) and re.search(r"stop: P4-path message of [0-9a-f]+", body), str(rc))
     reset()
 
     # --- range: trailers, tests added, splice claims

@@ -47,6 +47,9 @@ if [ "${1:-}" = "--self-test" ]; then
   gt merge -q --no-ff --no-edit side
   merge=$(gt rev-parse HEAD)
   d1=$(git -C "$t/r" diff --no-color --no-ext-diff --binary "$main" "$merge" | shasum -a 256 | cut -d' ' -f1)
+  gt switch -q --orphan root; echo r >"$t/r/r.txt"; gt add -A; gt commit -qm root
+  root=$(gt rev-parse HEAD)
+  gt switch -q main
   fails=0
   row() { # $1 label, $2 want rc, then the script's args
     local label=$1 want=$2; shift 2
@@ -67,6 +70,9 @@ if [ "${1:-}" = "--self-test" ]; then
   row "merge, --diff-sha256 wrong"               1 "$merge" --diff-sha256 0000
   row "an --against with no parent N"            1 "$main" --against 2 --only m.txt
   row "no checks requested"                      2 "$merge"
+  row "root commit, --parent: a FAIL line"       1 "$root" --parent "$base"
+  row "root commit, --parents: a FAIL line"      1 "$root" --parents "$base" "$side"
+  if grep -q "^FAIL  parent: want $base, got ''" <("$self" -C "$t/r" "$root" --parent "$base" 2>&1); then echo "ok   a root commit's --parent failure names no parent"; else echo "FAIL a root commit's --parent failure names no parent"; fails=1; fi
   if grep -q 'use --parents' <("$self" -C "$t/r" "$merge" --parent "$main" 2>&1); then echo "ok   the --parent refusal names --parents"; else echo "FAIL the --parent refusal names --parents"; fails=1; fi
   [ $fails -eq 0 ] && echo "self-test: OK" || echo "self-test: FAILED"
   exit $fails
@@ -115,12 +121,12 @@ while [ $# -gt 0 ]; do
     --parent)
       exp=$(g rev-parse --verify --quiet "$2^{commit}") || exp="unresolved:$2"
       if [ ${#parents[@]} -gt 1 ]; then fail_line "parent: $full is a merge commit (${#parents[@]} parents): use --parents"
-      elif [ "${parents[*]}" = "$exp" ]; then pass_line "parent = $exp"; else fail_line "parent: want $exp, got '${parents[*]}'"; fi
+      elif [ "${parents[*]-}" = "$exp" ]; then pass_line "parent = $exp"; else fail_line "parent: want $exp, got '${parents[*]-}'"; fi
       shift 2 ;;
     --parents)
       e1=$(g rev-parse --verify --quiet "$2^{commit}") || e1="unresolved:$2"
       e2=$(g rev-parse --verify --quiet "$3^{commit}") || e2="unresolved:$3"
-      if [ "${parents[*]}" = "$e1 $e2" ]; then pass_line "parents = $e1 $e2 (in order)"; else fail_line "parents: want '$e1 $e2', got '${parents[*]}'"; fi
+      if [ "${parents[*]-}" = "$e1 $e2" ]; then pass_line "parents = $e1 $e2 (in order)"; else fail_line "parents: want '$e1 $e2', got '${parents[*]-}'"; fi
       shift 3 ;;
     --against)
       only_check

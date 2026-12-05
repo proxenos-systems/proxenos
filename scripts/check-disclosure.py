@@ -355,8 +355,11 @@ def file_diffs(repo, revs, env=None):
     for st, old, new in name_status(repo, revs, env):
         if st == b"D":
             continue
-        spec = [old.decode("utf-8", "surrogateescape"), new.decode("utf-8", "surrogateescape")] if old != new else \
-            [new.decode("utf-8", "surrogateescape")]
+        # A copy's source is still in the tree and may be modified in the same change (that is when -C finds it):
+        # naming both paths would give the source's own diff too. The copy alone reads as an added file, every
+        # line scanned. A rename's source is gone, so naming both gives the one rename entry.
+        spec = [old.decode("utf-8", "surrogateescape"), new.decode("utf-8", "surrogateescape")] \
+            if old != new and st == b"R" else [new.decode("utf-8", "surrogateescape")]
         d = git(repo, *(["diff", "--no-color", "--no-ext-diff", "--no-textconv", "-M", "-C", "--unified=0"] + revs +
                         ["--"] + spec), env=env)
         headers = sum(1 for l in d.split(b"\n") if l.startswith(b"diff --git "))

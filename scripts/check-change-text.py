@@ -692,6 +692,19 @@ def selftest(out_dir, repro_dir):
         star_line = line_for(body, "unchanged evidence bytes")
         case("C20 a patched name holding `*` hides no other file: docs/b.txt's line is found as written, not only "
              "by the wrap search", "docs/b.txt:1" in star_line and "across a line wrap" not in star_line)
+        saved = os.environ.get("GIT_LITERAL_PATHSPECS")
+        os.environ["GIT_LITERAL_PATHSPECS"] = "1"
+        try:
+            totals, nf, body = go("good-literal-env", [good], patch_path)
+        finally:
+            if saved is None:
+                os.environ.pop("GIT_LITERAL_PATHSPECS")
+            else:
+                os.environ["GIT_LITERAL_PATHSPECS"] = saved
+        four = line_for(body, "line four")
+        case("C21 as C15 under an inherited GIT_LITERAL_PATHSPECS=1: the head's copy of a patched file is still "
+             "excluded, so text the patch removes is found only in its REMOVED line, never as the head's line",
+             "REMOVED line docs/a.md:4" in four and "; docs/a.md:4" not in four)
         totals, nf, body = go("good-headonly", [good], None)
         case("C7 without --diff: the LOUD head-only line is printed", "!!! PATH:LINE CHECKED AGAINST THE HEAD" in body)
         case("C8 without --diff: docs/a.md:8 is NOT FOUND (exists only with the patch)",
