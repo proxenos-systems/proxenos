@@ -1777,6 +1777,11 @@ class T:
     def check(self, label, cond, got=""):
         self.results.append((bool(cond), label, "-", "true", got or str(bool(cond))))
 
+    def row_lines(self, body, rid):
+        """The indented lines under a report's row, so a check can name the line it means, not only the word."""
+        m = re.search(r"^%s\s.*\n((?:[ \t]+.*\n?)*)" % re.escape(rid), body, re.M)
+        return m.group(1).splitlines() if m else []
+
     def gh_calls(self):
         p = os.path.join(self.ghdir, "gh.log")
         lines = open(p).read().splitlines() if os.path.exists(p) else []
@@ -1954,7 +1959,9 @@ def plants(t):
     rc, body, _ = t.stage(["staged", "--msg", msg, "--lint", "never", "--repo", W, "--remote-url",
                            os.path.join(t.tmp, "no-such-remote")])
     t.check("staged, no merge: judged on the head with the staged patch, unstaged waivers ignored",
-            rc == 3 and "judged on the head with the staged patch (no merge)" in body, str(rc))
+            rc == 3 and "judged on the head with the staged patch (no merge)" in body and
+            "real hit: fix before committing: P4-path docs/x b/scripts/disclosure-classes.tsv:1" in body and
+            not re.search(r"answered by .*docs/x b/scripts/disclosure-classes\.tsv", body), str(rc))
     reset()
     # round 2's findings: a copy whose source is edited, an edited message's comment lines, diff.noprefix
     t.write(W, "docs/src.md", "".join("line %d of a source file\n" % i for i in range(10)))
@@ -2202,6 +2209,14 @@ def plants(t):
     rc, body, _ = t.stage(["range", "--branch", "feature"] + R)
     t.expect("range: an answered.txt line whose id is no ruling answers nothing", body, "r4", ("FAIL",))
     t.expect("range: and is itself a problem", body, "rW", ("FAIL",))
+    open(os.path.join(t.reports, "answered.txt"), "w").write("%s %sno-row-here-1\n" % (first.group(1) if first
+                                                                                        else "", F_RR))
+    rc, body, _ = t.stage(["range", "--branch", "feature"] + R)
+    t.check("range: an answered.txt line whose well-formed id has no ledger row answers nothing",
+            any(l.strip().startswith("stop: P4-path docs/stop.md:1") for l in t.row_lines(body, "r4")), str(rc))
+    t.expect("range: and rW fails", body, "rW", ("FAIL",))
+    t.check("range: rW names the missing ledger row",
+            "answered.txt: %sno-row-here-1 has no ledger row in the merge" % F_RR in body)
     t.write(W, "docs/stop2.md", "and %srules/other.md\n" % F_CL)
     t.g(W, "add", "-A")
     t.g(W, "commit", "-q", "-m", "docs: a second stop line\n\n" + co)
@@ -2233,7 +2248,9 @@ def plants(t):
     t.g(W, "commit", "-q", "-m", "docs: an answered line naming no row\n\n" + co)
     rc, body, _ = t.stage(["range", "--branch", "feature"] + R)
     t.expect("range: an answered line whose ruling has no row fails", body, "rW", ("FAIL",))
-    t.expect("range: and does not answer the stop", body, "r4", ("FAIL",))
+    t.check("range: and does not answer the stop",
+            any(l.strip().startswith("stop: P4-path docs/stop.md:1") for l in t.row_lines(body, "r4")) and
+            not any("answered by" in l and "P4-path docs/stop.md:1" in l for l in t.row_lines(body, "r4")))
     # a waiver already on the base is not reported as added
     reset()
     t.write(t.remote, "docs/decisions/answered/feature.tsv", "P4-path\tdocs/stop.md\t%s\t%stest-row-1\n" % (h, F_RR))
