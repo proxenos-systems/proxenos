@@ -31,7 +31,9 @@
 # And the addresses lane (release-readiness T9), with the real
 # scripts/check-private-addresses.py copied in and a denylist in $root:
 #  12. a push adding a private literal                 → blocked
-#      (and again with the user's diff.noprefix set: the lane pins its prefixes)
+#      (and again with the user's diff.noprefix set: the lane pins its prefixes;
+#      with a diff.external, and with a textconv, that print clean text: the
+#      lane pins a real diff)
 #  13. the same line carrying the fixture marker       → passes
 #  14. a push adding a denylisted public address       → blocked
 #  15. a private literal added to an allow-listed file → passes (CI pins it)
@@ -188,6 +190,25 @@ row "12 a push adding a private literal → blocked" 1 "$(run_hook "$(put "host 
 g checkout -q -b a12n "$base"
 row "12n … with diff.noprefix set → still blocked" 1 \
   "$(c="$(put "host $priv" a.txt)"; GIT_CONFIG_PARAMETERS="'diff.noprefix=true'" run_hook "$c")"
+# An external diff and a textconv that each print clean text: unpinned, they
+# would replace the + lines the lint reads.
+# The shim's body is literal shell, expanded when it runs.
+# shellcheck disable=SC2016
+printf '#!/bin/sh\nprintf "diff --git a/%%s b/%%s\\n--- a/%%s\\n+++ b/%%s\\n@@ -0,0 +1 @@\\n+clean\\n" "$1" "$1" "$1" "$1"\n' \
+  >"$root/extdiff"
+printf '#!/bin/sh\necho clean\n' >"$root/textconv"
+chmod +x "$root/extdiff" "$root/textconv"
+g checkout -q -b a12e "$base"
+row "12e … with a diff.external that prints a clean diff → still blocked" 1 \
+  "$(c="$(put "host $priv" a.txt)"; GIT_CONFIG_PARAMETERS="'diff.external=$root/extdiff'" run_hook "$c")"
+row "12e … said as the literal on a.txt:1, not a dead diff" yes \
+  "$(grep -q 'a.txt:1: private-address literal' "$root/out" && echo yes || echo no)"
+g checkout -q -b a12t "$base"
+row "12t … with a textconv that prints clean text → still blocked" 1 \
+  "$(echo 'a.txt diff=tc' >"$repo/.gitattributes"; c="$(put "host $priv" a.txt)"
+     GIT_CONFIG_PARAMETERS="'diff.tc.textconv=$root/textconv'" run_hook "$c")"
+row "12t … said as the literal on a.txt:1, not a dead diff" yes \
+  "$(grep -q 'a.txt:1: private-address literal' "$root/out" && echo yes || echo no)"
 g checkout -q -b a13 "$base"
 row "13 the literal with the fixture marker → passes" 0 \
   "$(run_hook "$(put "host $priv private-address: fixture" a.txt)")"
@@ -256,5 +277,5 @@ g checkout -q main
 # Nothing left behind: every temporary worktree was removed.
 [[ "$(g worktree list | wc -l | tr -d ' ')" == 1 ]] || { echo "FAIL a temporary worktree was left registered"; g worktree list; fail=1; }
 
-((fail == 0)) && echo "pre-push-table: OK (27 rows)"
+((fail == 0)) && echo "pre-push-table: OK (29 rows)"
 exit "$fail"

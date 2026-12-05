@@ -1072,9 +1072,9 @@ def self_test():
     refs = check_diff(nodex, deny, set(), blobs(b"\0"))
     row(len(refs) == 1 and "no blob id to read it by" in refs[0],
         "diff: a binary section with no index line: refused as unchecked")
-    short = ("diff --git a/s.bin b/s.bin\nnew file mode 100644\nindex 0000000..abcdef1\n"
-             "Binary files /dev/null and b/s.bin differ\n")
-    refs = check_diff(short, deny, set(), blobs(b"\0"))
+    short_ids = ("diff --git a/s.bin b/s.bin\nnew file mode 100644\nindex 0000000..abcdef1\n"
+                 "Binary files /dev/null and b/s.bin differ\n")
+    refs = check_diff(short_ids, deny, set(), blobs(b"\0"))
     row(len(refs) == 1 and "no blob id to read it by" in refs[0],
         "diff: a binary section with short index ids: refused as unchecked")
 
@@ -1176,11 +1176,13 @@ def self_test():
     r = cli("--message", "fix: x\n\n# ------------------------ >8 ------------------------\n" + H + "\n")
     row(r.returncode == 1, "--message - (a stored message): a literal below a scissors line refused")
 
-    # The denylist loader.
-    # The temp repos read no global or system git config: a user's diff or
-    # commit settings would reshape what the rows below see.
-    os.environ.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
-    with tempfile.TemporaryDirectory() as tmp:
+    # The temp repos below read no global or system git config (a user's diff
+    # or commit settings would reshape what the rows see); the environment is
+    # restored when the block ends, on every exit.
+    from unittest import mock
+    with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull,
+                                                                GIT_CONFIG_NOSYSTEM="1"):
+        # The denylist loader.
         p = Path(tmp) / "deny"
         p.write_text(f"# infra\n{q(203, 0, 113, 50)}\n2001:db8::/32  # v6\nnonsense\n")
         old = os.environ.get("PROXENOS_ADDRESS_DENYLIST")
@@ -1317,7 +1319,7 @@ def self_test():
                 and infra not in r.stdout + r.stderr
                 and MARKER not in r.stderr, f"--local-tree on a tree, {name}")
 
-        # --diff with no --tip reads a binary section by its ids too, from the
+        # --diff reads a binary section by its ids, from the
         # script's own repository; nothing is read from disk (the files are
         # not there), and an id it cannot read is refused as unchecked.
         def put_blob(data):
@@ -1335,15 +1337,20 @@ def self_test():
                                                "PROXENOS_ADDRESS_DENYLIST": str(Path(tmp) / "run-list")})
             row(r.returncode == code and infra not in r.stdout + r.stderr
                 and (code == 0 or ("denylisted" in r.stdout if f == "w16.txt" else "not checked" in r.stdout)),
-                f"--diff with no --tip, by id: {name}")
+                f"--diff, by id: {name}")
 
-        # --diff as the pre-push hook runs it (its pinned diff flags): an edit
-        # to a committed UTF-16 file that holds a denylisted address passes
-        # when it adds none, and is refused when it adds one.
+        # --diff as the pre-push hook runs it: its diff flags are read from
+        # .githooks/pre-push itself, so these rows cannot drift from the hook.
+        # An edit to a committed UTF-16 file that holds a denylisted address
+        # passes when it adds none, and is refused when it adds one.
+        hook_text = (Path(__file__).resolve().parent.parent / ".githooks" / "pre-push").read_text()
+        feed = re.findall(r'git diff (-U0 [^"\'$\\|\n]*?) "\$base" "\$tip" \| python3 -I "\$lint" --diff',
+                          re.sub(r"\\\n\s*", " ", hook_text))
+        row(len(feed) == 1, "--diff as the hook runs it: the hook's one lint-feed diff line found")
+        hook_flags = feed[0].split() if len(feed) == 1 else []
+
         def hook_diff(a, b):
-            return subprocess.run(git + ["diff", "-U0", "-M", "--full-index", "--no-color", "--no-ext-diff",
-                                         "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", a, b],
-                                  capture_output=True).stdout
+            return subprocess.run(git + ["diff", *hook_flags, a, b], capture_output=True).stdout
         (Path(tmp) / "run-list").write_text(infra + "\n")
         held16 = repo / "held16.txt"
         held16.write_bytes(f"relay {infra}\n".encode("utf-16"))
