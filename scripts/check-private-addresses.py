@@ -60,12 +60,21 @@ flip a CI log is world-readable.
     python3 -I scripts/check-private-addresses.py --message F   # commit-msg
     git log --format=%B A..B | ... --message -                  # pre-push
     git diff -U0 A B | python3 -I scripts/check-private-addresses.py --diff
+    python3 -I scripts/check-private-addresses.py --local-tree  # the tree
+        # against the local denylist below, on a machine that holds it
 
 `--message` and `--diff` also consult a LOCAL, untracked denylist of public
 infrastructure addresses (one address or CIDR per line, `#` comments) at
 $PROXENOS_ADDRESS_DENYLIST, else ~/.config/proxenos/address-denylist. A
-tracked list would publish what it protects. The tree mode never reads it:
-grandfathered evidence already carries such addresses, and CI has no list.
+tracked list would publish what it protects. The bare tree mode never reads
+it: grandfathered evidence already carries such addresses, and CI has no list.
+
+`--local-tree` is the scrub's instrument, never CI's: it reads every tracked
+text file and path (`third_party/` too) against that denylist ALONE and names
+`path:line` and the entry number. The marker does not excuse a denylisted
+address. It REFUSES to run (exit 2, nothing checked) when the list is absent,
+unreadable or empty, or holds a bad line, so a machine without the list
+cannot read a pass.
 """
 import codecs
 import hashlib
@@ -173,9 +182,11 @@ def private_hits(line):
     return [label for _, label in _private(line)]
 
 
-def shown(path):
+def shown(path, denylist=()):
     """The path as output may print it: redacted when it carries a literal."""
-    return "<a path carrying a private literal>" if _private(path) else path
+    if _private(path):
+        return "<a path carrying a private literal>"
+    return "<a path carrying a denylisted address>" if denylisted(path, denylist) else path
 
 
 def denylisted(line, denylist):
@@ -415,6 +426,18 @@ def diff_path(header):
     return target[2:] if target.startswith("b/") else None
 
 
+def check_denylisted(files, denylist):
+    """files: {path: text}. Refusals for every denylisted address in a path
+    (line 0) or a line; no exemption, no marker."""
+    refusals = []
+    for path in sorted(files):
+        where = shown(path, denylist)
+        for n, line in enumerate([path] + files[path].splitlines()):
+            for entry in denylisted(line, denylist):
+                refusals.append(f"{where}:{n}: denylisted address (entry {entry})")
+    return refusals
+
+
 NOT_A_DIFF = "--diff input is not a `git diff` (no `diff --git` header); nothing was checked"
 
 
@@ -444,7 +467,7 @@ def check_diff(text, denylist, allowlisted):
                 for label in private_hits(body):
                     refusals.append(f"{shown(path)}:{n}: private-address literal ({label})")
             for entry in denylisted(body, denylist):
-                refusals.append(f"{shown(path)}:{n}: denylisted address (entry {entry})")
+                refusals.append(f"{shown(path, denylist)}:{n}: denylisted address (entry {entry})")
             n += 1
     # An empty input is no diff either: a caller that piped nothing must not
     # read the exit code as a check (the pre-push hook skips a range with no
@@ -645,6 +668,9 @@ def self_test():
     row(not check_diff(diff, [], {"a.rs"}), "diff: an allow-listed path is left to CI's pin")
     pub = diff.replace(H, q(203, 0, 113, 9))
     row(bool(check_diff(pub, deny, {"a.rs"})), "diff: a denylisted address refused even allow-listed")
+    refs = check_diff(pub.replace("b/a.rs", f"b/{q(203, 0, 113, 9)}.rs"), deny, set())
+    row(len(refs) == 1 and q(203, 0, 113, 9) not in refs[0],
+        "diff: a denylisted address in the path printed for a hit: redacted")
     row(not check_diff(diff.replace("b/a.rs", "/dev/null"), [], set()), "diff: a deleted file passes")
     row(check_diff("", [], set()) == [NOT_A_DIFF], "diff: an empty input is refused, nothing was checked")
     row(check_diff(" \n\n", [], set()) == [NOT_A_DIFF], "diff: a whitespace-only input is refused")
@@ -695,6 +721,35 @@ def self_test():
                 del os.environ["PROXENOS_ADDRESS_DENYLIST"]
             else:
                 os.environ["PROXENOS_ADDRESS_DENYLIST"] = old
+
+        # --local-tree: the scrub's instrument. A planted infrastructure
+        # address is refused by entry number, its near misses pass, and a
+        # machine without a usable list reads no pass.
+        infra = q(203, 0, 113, 50)
+        local = [ipaddress.ip_network(q(198, 51, 100, 0) + "/24"), ipaddress.ip_network(infra)]
+        refs = check_denylisted({"docs/run.log": f"ok\nrelay {infra}:443\n"}, local)
+        row(refs == ["docs/run.log:2: denylisted address (entry 2)"] and infra not in refs[0],
+            "--local-tree: a planted address refused by entry number, not literal")
+        row(not check_denylisted({"docs/run.log": f"{q(203, 0, 113, 51)} {q(192, 0, 2, 9)}\n"}, local),
+            "--local-tree: a documentation-range near miss passes")
+        refs = check_denylisted({f"logs/{infra}.txt": "clean\n"}, local)
+        row(len(refs) == 1 and ":0:" in refs[0] and infra not in refs[0],
+            "--local-tree: an address in a path refused, the path redacted")
+        row(bool(check_denylisted({"third_party/x/a.txt": f"{infra} {MARKER}\n"}, local)),
+            "--local-tree: no exempt prefix, no marker")
+
+        def local_tree(text):
+            env = {**os.environ, "PROXENOS_ADDRESS_DENYLIST": str(Path(tmp) / "absent")}
+            if text is not None:
+                (Path(tmp) / "local").write_text(text)
+                env["PROXENOS_ADDRESS_DENYLIST"] = str(Path(tmp) / "local")
+            return subprocess.run([sys.executable, "-I", __file__, "--local-tree"], env=env,
+                                  capture_output=True, text=True)
+        for name, text in [("absent", None), ("empty", "# none yet\n\n"),
+                           ("with a bad line", f"{infra}\nnonsense\n")]:
+            r = local_tree(text)
+            row(r.returncode == 2 and not r.stdout and "nothing was checked" in r.stderr,
+                f"--local-tree: a list {name} refuses, nothing checked")
 
         # Tree mode reads `git ls-files`: an untracked file is not scanned, a
         # binary is skipped, a UTF-16 file is read, a symlink is not followed.
@@ -772,6 +827,22 @@ def main():
     elif args == ["--diff"]:
         denylist, refusals = load_denylist()
         refusals += check_diff(stdin_text(), denylist, set(parse_allowlist(allow_text)[0]))
+    elif args == ["--local-tree"]:
+        denylist, refusals = load_denylist()
+        if not denylist_path().exists():
+            refusals.append(f"no address denylist at {denylist_path()}")
+        elif not refusals and not denylist:
+            refusals.append(f"{denylist_path()}: no entries")
+        if refusals:
+            print("\n".join(refusals), file=sys.stderr)
+            print("REFUSED: nothing was checked", file=sys.stderr)
+            sys.exit(2)
+        files = tracked_files(ROOT)
+        refusals = check_denylisted(files, denylist)
+        if not refusals:
+            print(f"ok: no denylisted address in {len(files)} tracked text file(s) "
+                  f"({len(denylist)} denylist entries)")
+            return
     elif not args:
         total, refusals = check_files(tracked_files(ROOT), allow_text)
         if not refusals:
@@ -779,7 +850,8 @@ def main():
                   f"{len(parse_allowlist(allow_text)[0])} allow-listed file(s)")
             return
     else:
-        sys.exit("usage: check-private-addresses.py [--test | --pin | --message FILE|- | --diff]")
+        sys.exit("usage: check-private-addresses.py "
+                 "[--test | --pin | --message FILE|- | --diff | --local-tree]")
     for r in refusals:
         print(r)
     if refusals:
