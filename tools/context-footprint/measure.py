@@ -240,12 +240,19 @@ def summarize(rows):
 def sections(text):
     """Bytes per `##`/`###` section, in file order; each heading owns its lines up
     to the next `##`/`###` heading, so the sizes sum to the file's. Lines split at
-    "\n" only, and a `##` line inside a ``` fence is not a heading."""
-    out, name, size, seen, fenced = [], "(before the first heading)", 0, Counter(), False
+    "\n" only, and a `##` line inside a ``` or ~~~ fence is not a heading. A fence
+    closes only on a run of its own character at least as long as the opener."""
+    out, name, size, seen, fence = [], "(before the first heading)", 0, Counter(), None
     for line in re.findall(r"[^\n]*\n|[^\n]+$", text):
-        if re.match(r" {0,3}```", line):
-            fenced = not fenced
-        match = None if fenced else re.match(r"(#{2,3}) (.*?)\s*$", line)
+        match, stripped = None, line.strip()
+        if fence:
+            if re.fullmatch(re.escape(fence[0]) + "{%d,}" % fence[1], stripped):
+                fence = None
+        elif (opener := re.match(r"(`{3,}|~{3,})(.*)", stripped)) and \
+                not (opener.group(1)[0] == "`" and "`" in opener.group(2)):
+            fence = (opener.group(1)[0], len(opener.group(1)))
+        else:
+            match = re.match(r"(#{2,3}) (.*?)\s*$", line)
         if match:
             out.append((name, size))
             heading = f"{match.group(1)} {match.group(2)}"
@@ -309,12 +316,12 @@ def main():
         result = dict(**metadata, bytes=size, tokens=round(tokens), usd_per_1k_month=rate,
                       usd_month=tokens / 1000 * rate)
         if args.since is not None:
-            then = subprocess.run(["git", "show", "--end-of-options", f"{args.since}:CLAUDE.md"],
-                                  capture_output=True)
+            then = subprocess.run(["git", "show", f"{args.since}:CLAUDE.md"], capture_output=True)
             if then.returncode != 0:
-                cause = then.stderr.decode(errors="replace").strip().splitlines()
-                ap.error(f"--since: git show {args.since}:CLAUDE.md failed: "
-                         f"{cause[0].strip() if cause else f'exit {then.returncode}'}")
+                lines = [x.strip() for x in then.stderr.decode(errors="replace").splitlines() if x.strip()]
+                cause = next((x for x in lines if x.startswith(("fatal:", "error:"))), None)
+                cause = cause or (lines[0] if lines else f"exit {then.returncode}")
+                ap.error(f"--since: git show {args.since}:CLAUDE.md failed: {cause}")
             with open(path, "rb") as f:
                 now_bytes = f.read()
             try:
@@ -329,8 +336,7 @@ def main():
             print(f"CLAUDE.md: {size:,} B ≈ {tokens / 1000:.1f}k tokens × "
                   f"${rate:.2f}/1k/month ≈ ${result['usd_month']:.0f}/month (modeled API-list startup)")
             if args.since is not None:
-                print(f"{'since ' + args.since + ':':<{len(args.since) + 7}}"
-                      f"{'then':>9} {'now':>9} {'delta':>9}  section")
+                print(f"since {args.since}:{'then':>9} {'now':>9} {'delta':>9}  section")
                 for n, a, b in rows_since:
                     print(f"{'':>{len(args.since) + 7}}{a:9,} {b:9,} {b - a:+9,}  {n}")
                 then_total, now_total = sum(r[1] for r in rows_since), sum(r[2] for r in rows_since)

@@ -162,6 +162,24 @@ class Measurement(unittest.TestCase):
                 self.assertNotEqual(r.returncode, 0)
                 self.assertIn('CLAUDE.md is not UTF-8', r.stderr)
 
+    def test_cli_since_error_prefers_git_fatal_line(self):
+        self.write('a.jsonl', response('a'))
+        env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
+        env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull, LC_ALL='C')
+        git = ['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false',
+               '-c', 'tag.gpgsign=false', '-c', f'core.hooksPath={os.devnull}']
+        with tempfile.TemporaryDirectory() as repo:
+            Path(repo, 'a.txt').write_text('x\n')
+            for step in (['init', '-q'], ['add', 'a.txt'], ['commit', '-q', '-m', 'x'], ['tag', 'amb'], ['branch', 'amb']):
+                subprocess.run([*git, *step], cwd=repo, env=env, check=True, capture_output=True)
+            Path(repo, 'CLAUDE.md').write_text('## A\n')
+            r = subprocess.run([sys.executable, spec.origin, '--project', str(self.root), '--until', UNTIL.isoformat(),
+                                '--claude-md', '--since', 'amb'], cwd=repo, env=env, capture_output=True, text=True)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn('ambiguous', subprocess.run([*git, 'show', 'amb:CLAUDE.md'], cwd=repo, env=env,
+                                                      capture_output=True, text=True).stderr)
+            self.assertIn('git show amb:CLAUDE.md failed: fatal:', r.stderr)
+
     def test_cli_since_reports_sections(self):
         self.write('a.jsonl', response('a'))
         base = [sys.executable, spec.origin, '--project', str(self.root), '--until', UNTIL.isoformat(), '--claude-md']
@@ -170,12 +188,16 @@ class Measurement(unittest.TestCase):
         since = json.loads(r.stdout)['since']
         self.assertEqual(since['ref'], 'HEAD')
         self.assertTrue(since['sections'])
-        r = subprocess.run([*base, '--since', 'no-such-ref-xyz'], capture_output=True, text=True)
+        r = subprocess.run([*base, '--since', 'no-such-ref-xyz'], capture_output=True, text=True,
+                           env=dict(os.environ, LC_ALL='C'))
         self.assertNotEqual(r.returncode, 0)
         self.assertIn('git show no-such-ref-xyz:CLAUDE.md failed: fatal:', r.stderr)
         r = subprocess.run([*base, '--since', 'HEAD'], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
-        header, total = [line for line in r.stdout.splitlines() if 'section' in line or 'TOTAL' in line]
+        out = r.stdout.splitlines()
+        header, total = out[1], out[-1]
+        self.assertTrue(header.startswith('since HEAD:') and header.endswith('  section'), header)
+        self.assertTrue(total.endswith('  TOTAL'), total)
         labels, numbers = list(re.finditer(r'\S+', header))[-4:], list(re.finditer(r'\S+', total))
         self.assertEqual([x.end() for x in labels[:3]], [x.end() for x in numbers[:3]])
         self.assertEqual(labels[3].start(), numbers[3].start())
@@ -216,6 +238,19 @@ class ClaudeMdGrowth(unittest.TestCase):
         self.assertEqual([n for n, _ in rows], ['## A', '## B'])
         self.assertEqual(sum(b for _, b in rows), len(text.encode()))
         self.assertEqual([n for n, _ in m.sections("## A\n## B")], ['## A', '## B'])
+
+    def test_sections_fences_follow_their_opener(self):
+        cases = {
+            "## A\n````\n```\n## x\n````\n## B\n": ['## A', '## B'],
+            "## A\n~~~\n## x\n~~~\n## B\n": ['## A', '## B'],
+            "## A\n```x``` y\n## B\n": ['## A', '## B'],
+            "## A\n```\n```sh\n## x\n```\n## B\n": ['## A', '## B'],
+            "## A\n~~~\n```\n## x\n~~~\n## B\n": ['## A', '## B'],
+        }
+        for text, names in cases.items():
+            rows = m.sections(text)
+            self.assertEqual([n for n, _ in rows], names, text)
+            self.assertEqual(sum(b for _, b in rows), len(text.encode()), text)
 
     def test_growth_counts_lf_on_both_sides(self):
         lf, crlf = "## A\nx\n", "## A\r\nx\r\n"
