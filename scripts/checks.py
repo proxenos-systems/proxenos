@@ -1939,7 +1939,7 @@ def plants(t):
     except (RuntimeError, ValueError, KeyError) as e:
         got = [str(e)]
     t.check("readTrailer: the 14 trailers read as the copy it replaced read them", got == [v for _, v in DIFF_TRAILERS],
-            " ".join(got))
+            "%d differ" % sum(g != v for g, (_, v) in zip(got, DIFF_TRAILERS)))
     co = "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n"
     msg = os.path.join(t.tmp, "msg.txt")
     open(msg, "w").write("docs: a note\n\nOne line of docs.\n\n" + co)
@@ -2033,7 +2033,8 @@ def plants(t):
     ghlog = open(os.path.join(t.ghdir, "gh.log")).read()
     t.expect("staged --local-base, an unreachable remote: the merge is made on the local base", body, "rM", ("PASS",))
     t.check("staged --local-base: no gh call; the header names the base as local and not fetched",
-            ghlog == "" and "(main (--local-base: no PR lookup); the local origin/main, not fetched" in body, ghlog)
+            ghlog == "" and "(main (--local-base: no PR lookup); the local origin/main, not fetched" in body,
+            "%d gh call(s)" % len(ghlog.splitlines()))
     t.check("staged --local-base: the merge's scan still refuses the real hit", rc == 3, str(rc))
     om = t.g(W, "rev-parse", "refs/remotes/origin/main")
     t.g(W, "update-ref", "-d", "refs/remotes/origin/main")
