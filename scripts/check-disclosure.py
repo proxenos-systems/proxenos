@@ -29,16 +29,19 @@ third column:
                       example.com, .net, .org); else a stop
   role-word, judge    a JUDGE line: a reader rules
   stop                a stop
-  desk-id             a stop
+  desk-id, secret     a stop
   change-text-stop    a stop in a message or text file; ruled in added lines,
                       path names and binaries
 A class with no rule, or an unknown one, is a stop on every match.
 
 A REAL HIT is a stop the writer fixes before committing, with no round to anyone:
-a home or scratch path, a uuid (a session id has that form) outside the ruled
-nextest line, an address the address check refused, and a desk id. Each such
-line is marked `real`; scripts/checks.sh and the commit-msg hook refuse on it.
-Every other stop or JUDGE line is advisory at a commit.
+a home or scratch path; a uuid (a session id has that form) outside the ruled
+nextest line, in a message or text, or in an added line, path name or binary
+whose path is outside crates/, spikes/ and app/ (under those it is an advisory
+stop: test fixtures carry uuids); an address the address check refused; a desk
+id; and a secret's form. Each such line is marked `real`; scripts/checks.sh and
+the commit-msg hook refuse on it. Every other stop or JUDGE line is advisory at
+a commit.
 
 Classes: the tracked class file (--classes, default disclosure-classes.tsv beside
 this script), then the contributor's private list, same three columns:
@@ -92,7 +95,8 @@ MAX_SHOWN = 400
 HERE = os.path.dirname(os.path.abspath(__file__))
 SELF_EXEMPT = "scripts/disclosure-classes.tsv"
 RULES = ("ruling-row", "nextest-transcript", "tracked-path", "address-lane", "noreply", "role-word", "judge",
-         "stop", "desk-id", "change-text-stop")
+         "stop", "desk-id", "secret", "change-text-stop")
+UUID_ADVISORY_UNDER = ("crates/", "spikes/", "app/")
 
 # Written with one-letter classes so this file holds no literal its own classes match.
 HOME_OR_SCRATCH = re.compile(r"(/U[s]ers/|/h[o]me/|[Cc]:\\[Uu]sers\\|/p[r]ivate/tmp|/t[m]p/claude|scratch[p]ad)")
@@ -394,9 +398,20 @@ def tracked(tree, rel):
 
 
 def uuid_is_real_hit(kind, place):
-    """Where a uuid outside the ruled nextest line is a real hit (a session id has that form). Every place, as
-    the plan reads; the one place a narrower answer would change."""
-    return True
+    """Where a uuid outside the ruled nextest line is a real hit (a session id has that form): in a message or
+    text always; in an added line, a path name or a binary by its path, unless the path is under crates/, spikes/
+    or app/, where test fixtures carry uuids and the line is an advisory stop."""
+    if kind in ("msg", "text"):
+        return True
+    if kind == "added":
+        path = place.rsplit(":", 1)[0]
+    elif kind == "paths":
+        path = place[:-len(" (path name)")] if place.endswith(" (path name)") else place
+    else:
+        path = place.split(" (", 1)[0]
+    if "uuid-scope" in DISABLE:
+        return True
+    return not path.startswith(UUID_ADVISORY_UNDER)
 
 
 def judge_line(rule, kind, place, text, ctx):
@@ -450,6 +465,8 @@ def judge_line(rule, kind, place, text, ctx):
         return "judge", False, "the reader rules", "the reader rules"
     if rule == "desk-id":
         return "stop", True, "a desk id", "a desk id"
+    if rule == "secret":
+        return "stop", "secret-real" not in DISABLE, "a secret's form", "a secret's form"
     if rule == "change-text-stop":
         if kind in ("msg", "text"):
             return "stop", False, "infrastructure state in a change text", "infrastructure state in a change text"
@@ -634,6 +651,7 @@ TEST_CLASSES = (
     "P5-addr\t(\\b10\\.[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}\\b|\\b192\\.168\\.)\taddress-lane\n"
     "P6-email\t[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}\tnoreply\n"
     "P8-operator\t([Oo]perator)\trole-word\n"
+    "P9-secret\t(s[k]-ant-|gh[p]_[A-Za-z0-9]{20})\tsecret\n"
     "P10-desk-id\t\\barb-[0-9]+\tdesk-id\n"
     "P11-infra\t[Ff]irewall\tchange-text-stop\n"
     "PX-unruled\tzebrafish\t\n"
@@ -758,6 +776,13 @@ def self_test():
         g("add", "-A")
         g("commit", "-q", "--no-edit")
         own_merge = g("rev-parse", "HEAD")
+        g("checkout", "-q", "-b", "u1", base)
+        write("docs/u.md", ("doc " + uuid + "\n").encode())
+        write("crates/x/src/lib.rs", ("// fixture " + uuid + "\n").encode())
+        write("cfg.txt", ("key sk" + "-ant-api03-xyz\n").encode())
+        g("add", "-A")
+        g("commit", "-q", "-m", "u\n\nsession " + uuid + "\n")
+        uc = g("rev-parse", "HEAD")
         g("checkout", "-q", "main")
 
         def cases():
@@ -850,10 +875,19 @@ def self_test():
             rc, body, _ = run(["--commit", own_merge])
             case("T28 a merge's own lines are scanned, one that starts '+ ' too",
                  len(m_lines(body, "P10-desk-id")) == 2 and "side2.txt:3 " in body)
+            rc, body, _ = run(["--commit", uc])
+            p2 = m_lines(body, "P2-uuid")
+            case("T29 a uuid: a real stop in a docs line and in the message, advisory under crates/",
+                 any("M stop real" in l and "docs/u.md:" in l for l in p2) and
+                 any("M stop real" in l and "message of" in l for l in p2) and
+                 any("M stop advisory" in l and "crates/x/src/lib.rs:" in l for l in p2))
+            case("T30 secret: a secret's form is a real stop",
+                 any(l.startswith("M stop real") and "cfg.txt:" in l for l in m_lines(body, "P9-secret")))
 
         cases()
         controls = [("empty-input", "T15"), ("name-clash", "T16"), ("required-list", "T17"),
-                    ("public-mode", "T14"), ("self-exempt", "T10"), ("reserved", "T7"), ("utf16", "T26")]
+                    ("public-mode", "T14"), ("self-exempt", "T10"), ("reserved", "T7"), ("utf16", "T26"),
+                    ("uuid-scope", "T29"), ("secret-real", "T30")]
         control_results = []
         for mech, cid in controls:
             DISABLE.clear()
