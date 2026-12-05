@@ -4,7 +4,7 @@
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** cost
-> **Blocking:** **Gate RELEASE** (track T13's gate).
+> **Blocking:** **The source gate**, under PRD REL-2 (rr-source-gate-split-1; track T13's gate).
 > **Filed:** 2026-11-09 — the rr-owed-filing builder; found 2026-11-08 on #821, in the arbiter's review of a commit message there; owed, not fixed in #821, by operator ruling rr-addr-check-1; number assigned by proxenos-cf
 > **Fixed:** 27673e622e7aa606647c34b14e075f125328ae7b and 6ead81882bbd56079779e150c6dc39be25f59d17
 > (2026-11-26) — `scripts/check-private-addresses.py --diff` refuses input with no `diff --git`

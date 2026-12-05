@@ -31,9 +31,23 @@ of 2026-11-12).
 
 At REL-2's scrub, before the public flip: replace each literal at HEAD with a name or a
 placeholder. Fleet seat names stay public; the private domain suffix stays out of new text from
-now on. History is not rewritten (REL-10): evidence records pin heads that must stay ancestors.
+now on, save the address check's own pattern (rr-classb-plain-text-1). History is not
+rewritten (REL-10): evidence records pin heads that must stay ancestors.
 Close with a lint or search at the scrub head that shows zero hits for (A) and (B), and that fires
 on a planted literal.
+
+## Shipped ahead of the scrub (2026-12-04)
+
+- `scripts/check-private-addresses.py --local-tree`: class (A)'s instrument, which the close runs
+  at the scrub head with the local denylist present.
+- Class (B): the commit-msg and pre-push hooks refuse the private domain on every added line and
+  path. The tree mode reads it from the scrub on.
+- The plant proof, suite `private-address-self-test` at f7658e16: splice S1 (`c783ff8de4aafeaf`,
+  `--local-tree` reads no denylist hit) `20261205-035919Z-91840-000000` VIOLATED, 7 of 189 rows
+  failed; splice S2 (`4ff1d3e73f1945c1`, the domain never matches) `20261205-035927Z-95215-000000`
+  VIOLATED, 12 of 189 failed; control `20261205-035908Z-86248-000000` MET, 0 of 189 failed.
+
+The item stays Owed: it closes at the scrub head.
 
 ## Related
 

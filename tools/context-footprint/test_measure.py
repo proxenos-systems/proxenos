@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -63,6 +64,8 @@ class Measurement(unittest.TestCase):
     def test_fable_versions(self):
         self.assertEqual(m.price('claude-fable-5')[2], 1)
         self.assertEqual(m.price('claude-fable-5-1')[2], .25)
+        self.assertEqual(m.price('claude-fable-5-2'), (8, 16, .2, 40))
+        self.assertEqual(m.price('claude-fable-5-2-20261201'), (8, 16, .2, 40))
         self.assertEqual(m.price('claude-opus-4-8')[0], 5)
         self.assertEqual(m.price('claude-fable-5-unknown'), m.ZERO)
 
@@ -141,10 +144,133 @@ class Measurement(unittest.TestCase):
             else:
                 self.assertIn('INCOMPLETE', r.stdout)
 
+    def test_cli_since_refuses_non_utf8_at_ref_and_now(self):
+        self.write('a.jsonl', response('a'))
+        env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
+        env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
+        git = ['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid',
+               '-c', 'commit.gpgsign=false', '-c', f'core.hooksPath={os.devnull}']
+        for committed, now in ((b'## A\n\xff\n', b'## A\nok\n'), (b'## A\nok\n', b'## A\n\xff\n')):
+            with tempfile.TemporaryDirectory() as repo:
+                claude_md = Path(repo, 'CLAUDE.md')
+                claude_md.write_bytes(committed)
+                for step in (['init', '-q'], ['add', 'CLAUDE.md'], ['commit', '-q', '-m', 'x']):
+                    subprocess.run([*git, *step], cwd=repo, env=env, check=True, capture_output=True)
+                claude_md.write_bytes(now)
+                r = subprocess.run([sys.executable, spec.origin, '--project', str(self.root), '--until', UNTIL.isoformat(),
+                                    '--claude-md', '--since', 'HEAD'], cwd=repo, env=env, capture_output=True, text=True)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn('CLAUDE.md is not UTF-8', r.stderr)
+
+    def test_cli_since_error_prefers_git_fatal_line(self):
+        self.write('a.jsonl', response('a'))
+        env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
+        env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull, LC_ALL='C')
+        git = ['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false',
+               '-c', 'tag.gpgsign=false', '-c', f'core.hooksPath={os.devnull}']
+        with tempfile.TemporaryDirectory() as repo:
+            Path(repo, 'a.txt').write_text('x\n')
+            for step in (['init', '-q'], ['add', 'a.txt'], ['commit', '-q', '-m', 'x'], ['tag', 'amb'], ['branch', 'amb']):
+                subprocess.run([*git, *step], cwd=repo, env=env, check=True, capture_output=True)
+            Path(repo, 'CLAUDE.md').write_text('## A\n')
+            r = subprocess.run([sys.executable, spec.origin, '--project', str(self.root), '--until', UNTIL.isoformat(),
+                                '--claude-md', '--since', 'amb'], cwd=repo, env=env, capture_output=True, text=True)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn('ambiguous', subprocess.run([*git, 'show', 'amb:CLAUDE.md'], cwd=repo, env=env,
+                                                      capture_output=True, text=True).stderr)
+            self.assertIn('git show amb:CLAUDE.md failed: fatal:', r.stderr)
+
+    def test_cli_since_reports_sections(self):
+        self.write('a.jsonl', response('a'))
+        base = [sys.executable, spec.origin, '--project', str(self.root), '--until', UNTIL.isoformat(), '--claude-md']
+        r = subprocess.run([*base, '--since', 'HEAD', '--json'], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        since = json.loads(r.stdout)['since']
+        self.assertEqual(since['ref'], 'HEAD')
+        self.assertTrue(since['sections'])
+        r = subprocess.run([*base, '--since', 'no-such-ref-xyz'], capture_output=True, text=True,
+                           env=dict(os.environ, LC_ALL='C'))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn('git show no-such-ref-xyz:CLAUDE.md failed: fatal:', r.stderr)
+        r = subprocess.run([*base, '--since', 'HEAD'], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = r.stdout.splitlines()
+        header, total = out[1], out[-1]
+        self.assertTrue(header.startswith('since HEAD:') and header.endswith('  section'), header)
+        self.assertTrue(total.endswith('  TOTAL'), total)
+        labels, numbers = list(re.finditer(r'\S+', header))[-4:], list(re.finditer(r'\S+', total))
+        self.assertEqual([x.end() for x in labels[:3]], [x.end() for x in numbers[:3]])
+        self.assertEqual(labels[3].start(), numbers[3].start())
+
+    def test_cli_since_refuses_empty_and_dash_refs(self):
+        self.write('a.jsonl', response('a'))
+        base = [sys.executable, spec.origin, '--project', str(self.root), '--until', UNTIL.isoformat(), '--claude-md']
+        with tempfile.TemporaryDirectory() as out:
+            for ref in ('', f'--output={out}/x', '-p'):
+                r = subprocess.run([*base, f'--since={ref}'], capture_output=True, text=True)
+                self.assertNotEqual(r.returncode, 0, ref)
+                self.assertIn("--since needs a ref that is not empty and does not start with '-'", r.stderr)
+            self.assertEqual(os.listdir(out), [])
+
     def test_invalid_window(self):
         for extra in (['--days', '0'], ['--days', '-1'], ['--until', '2026-09-16']):
             r = subprocess.run([sys.executable, spec.origin, *extra], capture_output=True, text=True)
             self.assertNotEqual(r.returncode, 0)
+
+
+
+THEN = "# T\nintro\n## A\naa\n### A1\nx\n## Gone\ng\n"
+NOW = "# T\nintro\n## A\naaaa\n### A1\nx\n## New é\nn\n## A\nz\n"
+
+
+class ClaudeMdGrowth(unittest.TestCase):
+    def test_sections_split_at_h2_h3_and_sum_to_file(self):
+        rows = m.sections(NOW)
+        self.assertEqual([n for n, _ in rows],
+                         ['(before the first heading)', '## A', '### A1', '## New é', '## A [2]'])
+        self.assertEqual(dict(rows)['## A'], len('## A\naaaa\n'))
+        self.assertEqual(dict(rows)['## New é'], len('## New é\nn\n'.encode()))
+        self.assertEqual(sum(b for _, b in rows), len(NOW.encode()))
+
+    def test_sections_skip_fences_and_split_at_lf_only(self):
+        text = "## A\n```sh\n## x\n```\n## B\nu\u2028## y\x0c## z\n"
+        rows = m.sections(text)
+        self.assertEqual([n for n, _ in rows], ['## A', '## B'])
+        self.assertEqual(sum(b for _, b in rows), len(text.encode()))
+        self.assertEqual([n for n, _ in m.sections("## A\n## B")], ['## A', '## B'])
+
+    def test_sections_fences_follow_their_opener(self):
+        cases = {
+            "## A\n````\n```\n## x\n````\n## B\n": ['## A', '## B'],
+            "## A\n~~~\n## x\n~~~\n## B\n": ['## A', '## B'],
+            "## A\n```x``` y\n## B\n": ['## A', '## B'],
+            "## A\n```\n```sh\n## x\n```\n## B\n": ['## A', '## B'],
+            "## A\n~~~\n```\n## x\n~~~\n## B\n": ['## A', '## B'],
+        }
+        for text, names in cases.items():
+            rows = m.sections(text)
+            self.assertEqual([n for n, _ in rows], names, text)
+            self.assertEqual(sum(b for _, b in rows), len(text.encode()), text)
+
+    def test_growth_counts_lf_on_both_sides(self):
+        lf, crlf = "## A\nx\n", "## A\r\nx\r\n"
+        self.assertEqual(m.growth(lf, crlf), [('## A', 7, 7)])
+        self.assertEqual(m.growth(crlf, lf), [('## A', 7, 7)])
+        self.assertEqual(m.growth(crlf, crlf + "yy\r\n"), [('## A', 7, 10)])
+
+    def test_growth_pairs_by_heading_and_keeps_gone_sections(self):
+        rows = m.growth(THEN, NOW)
+        self.assertEqual(rows[1], ('## A', 8, 10))
+        self.assertEqual(rows[2], ('### A1', 9, 9))
+        self.assertIn(('## New é', 0, len('## New é\nn\n'.encode())), rows)
+        self.assertEqual(rows[-1], ('## Gone', 10, 0))
+        self.assertEqual(sum(r[1] for r in rows), len(THEN.encode()))
+        self.assertEqual(sum(r[2] for r in rows), len(NOW.encode()))
+
+    def test_since_requires_claude_md(self):
+        r = subprocess.run([sys.executable, spec.origin, '--since', 'HEAD'], capture_output=True, text=True)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn('--since requires --claude-md', r.stderr)
 
 
 if __name__ == '__main__':

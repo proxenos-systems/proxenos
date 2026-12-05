@@ -53,6 +53,12 @@ profile local/digest     chat_template_kwargs.enable_thinking=false
 # top_k is unmeasured.
 profile qwen3.8-flash-next-vllm  temperature=0.7 top_p=0.8 top_k=20
 
+# Qwen4-35B-A3B on odin's vLLM (replaced the Qwen3.6-35B-A3B unit 2026-12-04): *qwen3*
+# does not match it, so thinking is switched off by name (the card: enable_thinking=false
+# is reasoning_effort "off"), with the card's non-thinking sampling for the same reason
+# as Flash-Next above. presence_penalty=1.5 left out likewise. Uncalibrated.
+profile qwen4-35b-a3b-vllm  chat_template_kwargs.enable_thinking=false temperature=0.7 top_p=0.8 top_k=20
+
 # --- tasks -------------------------------------------------------------------------
 # GPU first: the named ids are the calibrated picks; *-vllm catches any other vLLM unit
 # the fleet serves; the Mac's oMLX alias is the floor. Flash-Next and gpt-oss-120b each
@@ -62,13 +68,15 @@ profile qwen3.8-flash-next-vllm  temperature=0.7 top_p=0.8 top_k=20
 # draft of the same input, 0 = Opus): drafts: Flash-Next -0.7, qwen3.8-27B -1.2,
 # qwen3.6-35B -2.4, gpt-oss-120b -3.2; summaries: qwen3.8-27B -1.1, Flash-Next -1.9,
 # gpt-oss-120b -2.4, qwen3.6-35B -2.6. So the 27B summarizes ahead of the 35B, which it
-# beat on all five summary inputs.
+# beat on all five summary inputs. The 35B scores above are Qwen3.6's: odin serves
+# Qwen4-35B-A3B in its place since 2026-12-04, uncalibrated, so summarize reaches it only
+# through *-vllm and summarize.long does not list it.
 # frigg's llama.cpp gpt-oss-20b (Arc B50) is absent on purpose: measured 2026-09-15 it
 # lost to the floor on critic score for every task and on speed for large inputs, and it
 # runs 2–8× slower than the Mac's own gpt-oss-20b. To keep load off a laptop anyway, put
 # it in the per-machine layer, e.g. `task draft-commit … gpt-oss-20b local/draft`.
 # summarize.long (`--variant long`, inputs of ~100k+ chars) is GPU-first too, since the
-# long-context units serve 262K (Flash-Next, qwen3.6-35B) and 131K (qwen3.8-27B).
+# long-context units serve 262K (Flash-Next, qwen4-35B) and 131K (qwen3.8-27B).
 # Calibrated 2026-09-27 on three 65-98K-token inputs x 5 samples, same critic: Flash-Next
 # -0.8 (best local in 12 of 14 batches), qwen3.8-27B -2.6, qwen3.6-35B -3.2, the Mac's
 # local/digest-long -5.6. Only measured ids are listed (no *-vllm): a 32K unit would just
@@ -78,5 +86,5 @@ profile qwen3.8-flash-next-vllm  temperature=0.7 top_p=0.8 top_k=20
 
 task draft-commit    qwen3.8-flash-next-vllm  qwen3.8-27b-vllm  gpt-oss-120b-vllm  *-vllm  local/draft
 task draft-pr        qwen3.8-flash-next-vllm  qwen3.8-27b-vllm  gpt-oss-120b-vllm  *-vllm  local/draft
-task summarize       qwen3.8-27b-vllm  qwen3.8-flash-next-vllm  qwen3.6-35b-a3b-vllm  *-vllm  local/digest
-task summarize.long  qwen3.8-flash-next-vllm  qwen3.8-27b-vllm  qwen3.6-35b-a3b-vllm  local/digest-long
+task summarize       qwen3.8-27b-vllm  qwen3.8-flash-next-vllm  *-vllm  local/digest
+task summarize.long  qwen3.8-flash-next-vllm  qwen3.8-27b-vllm  local/digest-long

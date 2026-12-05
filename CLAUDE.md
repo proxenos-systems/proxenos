@@ -86,8 +86,8 @@ Full text + the phase↔version table: [`docs/versioning.md`](docs/versioning.md
 - `capability_templates.introduced_in_version` is forensic-only — nothing
   branches on it at runtime.
 - A phase close's docs commit runs `tools/context-footprint/measure.py
-  --claude-md` and moves that phase's subtree headlines into its
-  `.claude/rules/` file.
+  --claude-md --since <the previous close's bump commit>` and moves that
+  phase's subtree headlines into its `.claude/rules/` file.
 
 ## Prerequisites
 
@@ -396,8 +396,12 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   splice is a patch `git apply`'d, then `discriminate` (Linux-only pins: on odin);
   a generator's mutant runs via `mutants-one-workspace`. A prose "red" proves
   nothing: zero-selected must read as an instrument error (`testing` skill).
-- **Show the commit message for review before running `git commit`**; bodies
-  are verbose (what changed, tests, deps, deviations).
+- **Show the commit message for review before running `git commit`.**
+- **A commit body says what changed and why**, the gate and CI results as
+  printed, deps and deviations. A fact about a run elsewhere goes once into the
+  record or owed item that needs it; the body points there. It names each
+  changed file or group once, in a line or two, and does not restate what the
+  code or its comments already say.
 - **A fix for a bug that reached `main` names its origin**: an
   `Introduced-in: #NNN` trailer (the PR, or a commit when no PR; the scope
   stays as usual). `git log --grep '^Introduced-in:'` counts escaped bugs,
@@ -475,4 +479,4 @@ and the per-subsystem deep-dives beside it · `principles.md` + `amendments/` ·
 `docs/foundation/` (substrate summaries) · `docs/prds/*/README.md` (phase
 plans) · `crates/*/README.md` · `docs/decisions/` (ADRs) ·
 `docs/future/` (known minor issues; header schema in
-`tools/tracker/README.md`) · `git log` + `git show <sha>` (verbose by design).
+`tools/tracker/README.md`) · `git log` + `git show <sha>`.
