@@ -625,22 +625,23 @@ contributions are accepted, cut over: atomically delete
 `LINUX_RUNNER`, `LINUX_APP_RUNNER`, `MACOS_RUNNER`, `IOS_RUNNER`, and
 `WINDOWS_RUNNER`, clear
 `LINUX_POOL_MEMBERS`, then disable the local services and remove every
-repo-scoped registration through trusted OS and GitHub APIs. The alternative
-is the PRD's (REL-3, its contributions part): every self-hosted runner a
-contribution's job can reach is disposable per job, on an isolated network,
-with no credentials and no fleet-mesh seat, holding a seat on a dedicated
-test mesh only under the PRD's conditions. A workflow can request labels
-directly, so an unset routing variable and capability labels are not security
-boundaries.
+repo-scoped registration through trusted OS and GitHub APIs. A workflow can
+request labels directly, so an unset routing variable and capability labels
+are not security boundaries. The alternative is the PRD's (REL-3, its
+contributions part): every self-hosted runner a contribution's job can reach
+is disposable per job, on an isolated network, with no credentials and no
+fleet-mesh seat, holding a seat on a dedicated test mesh only under the PRD's
+conditions.
 
 Owned hardware can remain useful after that cutover, but in a separate trust
 domain: organization runner groups restricted to exact reviewed workflows,
 executing only protected-main pushes or manual dispatches mechanically pinned
-to `refs/heads/main`. Those trusted jobs may retain warm caches. After the
-cutover, pull-request and merge-queue checks run hosted (or on the disposable
-per-job runners above); until it, a same-repository branch's checks may still
-run self-hosted. The trusted hardware jobs are post-merge/manual capability
-evidence and all release bundle producers stay hosted.
+to `refs/heads/main`. Those trusted jobs may retain warm caches. Under the
+cutover, pull-request and merge-queue checks run hosted; under the
+alternative, on its disposable per-job runners; until either, a
+same-repository branch's checks may still run self-hosted. The trusted
+hardware jobs are post-merge/manual capability evidence and all release
+bundle producers stay hosted.
 
 If untrusted PR code ever needs hardware-only coverage, registration lifetime
 and machine lifetime must coincide. Use a fresh disposable machine from a

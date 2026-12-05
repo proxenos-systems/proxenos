@@ -2,7 +2,7 @@
 
 > **Status:** Owed
 > **Kind:** deferred-refinement
-> **Owed-because:** later-phase
+> **Owed-because:** cost
 > **Blocking:** No (the operator's pick: done in Part B, the scrub PR that adds the tree-mode arm)
 > **Filed:** 2026-12-04 — the source-scrub lane (REL-2's address-lint PR, #895), from its first delta review; number assigned by the orchestrator
 
@@ -17,7 +17,9 @@ times, and a missed copy is a silent gap in one mode.
 
 ## Bounds
 
-- No mode is known to miss a value today: each copy is pinned by its own self-test rows.
+- No mode is known to miss a denylisted address or the domain. The one known difference is the
+  private ranges: the binary arm reads them on decoded text only (the gap above). Each copy is
+  pinned by its own self-test rows.
 - Part B (the scrub PR) adds the tree-mode arm for the private domain, a fourth caller of the same
   checks.
 
