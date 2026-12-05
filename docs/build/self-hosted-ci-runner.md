@@ -46,8 +46,8 @@ The homelab-iac boundary is deliberately small and operationally one-way:
 This boundary prevents PR-controlled state from becoming a root provisioning
 input; it does not sanitize warm state between unprivileged jobs. The
 [fleet-wide go-public transition](#the-go-public-transition-fleet-wide)
-therefore routes public PR and merge-queue checks hosted and removes the
-repo-scoped registrations.
+therefore routes a fork's pull request hosted from the flip, and removes the
+repo-scoped registrations before outside contributions are accepted.
 
 ---
 
@@ -615,13 +615,18 @@ PR-only warning can never catch. The watchdog also appends
 ### The go-public transition (fleet-wide)
 
 The current repo-scoped, non-ephemeral runners are a private-repository
-optimization, not a public-PR execution substrate. At the visibility flip,
-`pull_request` and `merge_group` remain entirely hosted. Atomically delete
+optimization, not a public-PR execution substrate. The go-public work is
+split in two (PRD REL-3; the follow-ups doc's fleet item is canonical). At
+the visibility flip, no fork's pull request may reach a self-hosted runner:
+the runners may stay for same-repository branches, with every `pull_request`
+and `merge_group` job routing a fork's pull request to a GitHub-hosted runner
+and no fork run approved while a self-hosted label exists. Before outside
+contributions are accepted, cut over: atomically delete
 `LINUX_RUNNER`, `LINUX_APP_RUNNER`, `MACOS_RUNNER`, `IOS_RUNNER`, and
 `WINDOWS_RUNNER`, clear
 `LINUX_POOL_MEMBERS`, then disable the local services and remove every
-repo-scoped registration through trusted OS and GitHub APIs. Do this before —
-not after — the repository becomes public. A workflow can request labels
+repo-scoped registration through trusted OS and GitHub APIs (or make every
+runner a contribution's job can reach disposable per job). A workflow can request labels
 directly, so an unset routing variable and capability labels are not security
 boundaries.
 
@@ -712,7 +717,7 @@ the go-public posture change is recorded in
   LRU. Lost because it caches neither `build.rs` (podman rootfs, musl
   entrypoint) nor linking, so it recovers materially less of the 13m30s, and
   because XFS quota already supplies a harder bound. It does **not** reopen
-  automatically at the go-public flip: public PRs move to hosted runners. Revisit
+  automatically at the go-public flip: outside contributions run on hosted runners. Revisit
   it only if a future clean disposable self-hosted worker needs remote cache.
 - **Moving `linux-app-build` to frigg now.** Lost twice over: it would raise
   the AppImage glibc floor (a correctness break for users), and it buys zero
