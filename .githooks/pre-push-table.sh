@@ -42,6 +42,8 @@
 #  23. a UTF-16 file (a binary diff) adding a denylisted address → blocked
 #  24. a text file under a `binary` attribute adding a private literal → blocked
 #  25. a clean binary file                             → passes
+#  26. a binary copied from an edited one holding a denylisted address,
+#      under the user's diff.renames=copies             → blocked (a copy is new)
 #
 # And the avf lane, on the Darwin/arm64 shims with a FAKE scripts/gate.sh
 # (gate.sh avf itself takes the mac-dev lock: scripts/gate-avf-lock-table.sh):
@@ -219,6 +221,17 @@ g checkout -q -b a25 "$base"
 row "25 a clean binary file → passes" 0 \
   "$(printf '\0\211PNG' >"$repo/c.png"; g add -A && g commit -qm "add c.png"; run_hook "$(g rev-parse HEAD)")"
 
+# The source is committed first (as if already on the remote), then edited
+# and copied in one push: with copies detected, the copy would be judged
+# against its source and pass.
+g checkout -q -b a26 "$base"
+row "26 a binary copy of a file holding a denylisted address, diff.renames=copies → blocked" 1 \
+  "$(python3 -c 'import sys; open(sys.argv[1], "wb").write(b"\0" + ("relay " + sys.argv[2] + "\n").encode() + bytes(range(256)) * 8)' \
+       "$repo/src.bin" "$pub"; g add -A && g commit -qm "add src.bin"; src="$(g rev-parse HEAD)"
+     cp "$repo/src.bin" "$repo/cp.bin"; printf 'z' >>"$repo/cp.bin"; printf 'w' >>"$repo/src.bin"
+     g add -A && g commit -qm "copy src.bin"
+     base="$src" GIT_CONFIG_PARAMETERS="'diff.renames=copies'" run_hook "$(g rev-parse HEAD)")"
+
 # --- the avf lane: the launchd stamp current, so only win and avf run.
 g checkout -q -b avf "$base"
 # shellcheck disable=SC2016  # the fake's body expands when it runs
@@ -243,5 +256,5 @@ g checkout -q main
 # Nothing left behind: every temporary worktree was removed.
 [[ "$(g worktree list | wc -l | tr -d ' ')" == 1 ]] || { echo "FAIL a temporary worktree was left registered"; g worktree list; fail=1; }
 
-((fail == 0)) && echo "pre-push-table: OK (26 rows)"
+((fail == 0)) && echo "pre-push-table: OK (27 rows)"
 exit "$fail"

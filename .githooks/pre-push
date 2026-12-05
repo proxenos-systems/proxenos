@@ -121,8 +121,9 @@ if [ -f "$lint" ] && command -v python3 >/dev/null 2>&1; then
     # diff.mnemonicPrefix, textconv or external diff would otherwise reshape
     # the `+++ b/` headers and leave every added line unchecked. --full-index
     # names a binary section's old blob unambiguously; the lint reads it to
-    # judge only what the push adds.
-    elif ! git diff -U0 --full-index --no-color --no-ext-diff --no-textconv --src-prefix=a/ \
+    # judge only what the push adds. -M pins rename detection over a user's
+    # diff.renames=copies: a copy is a new file, judged whole.
+    elif ! git diff -U0 -M --full-index --no-color --no-ext-diff --no-textconv --src-prefix=a/ \
          --dst-prefix=b/ "$base" "$tip" | python3 -I "$lint" --diff --tip "$tip"; then
       echo "pre-push: address check FAILED at ${tip:0:12} — push blocked. Use a hostname or a"
       echo "          documentation-range address, or re-push with --no-verify if intentional."

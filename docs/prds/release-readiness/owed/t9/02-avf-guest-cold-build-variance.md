@@ -9,7 +9,7 @@
 > recipe fix as the operator's, with REL-5 left open
 > (`docs/prds/release-readiness/README.md` Close texts, the REL-5 entry; lines 2279-2281 at
 > 6926b8cf); the follow-ups doc says to fix the recipe
-> before trusting a tag (`docs/release-engineering-followups.md:913-914`) (rr-owed-gates-1117-1).
+> before trusting a tag (`docs/release-engineering-followups.md:916-917`) (rr-owed-gates-1117-1).
 > **Filed:** 2026-10-18 — release-readiness/T9 (the AVF `--no-cache` control)
 
 ## The gap

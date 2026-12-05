@@ -366,10 +366,12 @@ def pin(files, allow_text, before):
 def cat_batch(root, names):
     """[bytes or None] for each object name, from ONE `git cat-file --batch`
     (it answers in input order). None for a name it cannot read (missing,
-    ambiguous, not a blob) and for one holding a newline, which would split
-    the request."""
+    ambiguous, not a blob, a body shorter than its header says, or any read
+    when cat-file exits non-zero), for one holding a newline, which would
+    split the request, and for one ending in a CR, which cat-file strips
+    (`k.bin\r` would read `k.bin`)."""
     names = list(names)
-    ok = [n for n in names if "\n" not in n]
+    ok = [n for n in names if "\n" not in n and not n.endswith("\r")]
     if not ok:
         return [None] * len(names)
     batch = subprocess.run(["git", "-C", str(root), "cat-file", "--batch"], capture_output=True,
@@ -381,8 +383,10 @@ def cat_batch(root, names):
         if len(fields) == 3 and fields[2].isdigit():  # any object: consume its body
             size = int(fields[2])
             body, data = data[:size], data[size + 1:]
-            if fields[1] == b"blob":
+            if fields[1] == b"blob" and len(body) == size:
                 got[n] = body
+    if batch.returncode != 0:
+        return [None] * len(names)
     return [got.get(n) for n in names]
 
 
@@ -607,9 +611,12 @@ def check_diff(text, denylist, allowlisted, read_blobs=None):
 
     def blob_findings(p, data):
         """[(key, refusal)] in line order; key None for a private literal
-        (judged on the whole blob), else (what was hit, the whole line): the
-        old blob's count is measured against the LINE, so a new address in
-        the same entry, or a new host under the domain, is a new key."""
+        (judged on the whole blob), else (what was hit, the channel, the
+        whole line): the old blob's count is measured against the LINE, so a
+        new address in the same entry, or a new host under the domain, is a
+        new key; and per channel (decoded or raw), so a line the old blob
+        counted twice (an ASCII line in a text blob with a late NUL) cannot
+        cover a second copy in a new blob read once."""
         decoded, raw = blob_lines(data)
         out = []
         # The private ranges read the decoded text only (blob_lines).
@@ -619,9 +626,9 @@ def check_diff(text, denylist, allowlisted, read_blobs=None):
                 for label in private_hits(line):
                     out.append((None, f"{shown(p, denylist)}:{k}: private-address literal ({label})"))
             for entry in denylisted(line, denylist):
-                out.append(((entry, line), f"{shown(p, denylist)}:{k}: denylisted address (entry {entry})"))
+                out.append(((entry, is_text, line), f"{shown(p, denylist)}:{k}: denylisted address (entry {entry})"))
             if DOMAIN.search(line):
-                out.append((("domain", line), f"{shown(p, denylist)}:{k}: the private domain"))
+                out.append((("domain", is_text, line), f"{shown(p, denylist)}:{k}: the private domain"))
         return out
 
     def binary_refusals(p, old, new):
@@ -1024,6 +1031,15 @@ def self_test():
     refs = check_diff(binsec("w.txt", new=False), deny, set(), blobs(u16(kept), None))
     row(sorted(r.split(": ", 1)[1] for r in refs) == ["denylisted address (entry 1)", "the private domain"],
         "diff: an old blob that cannot be read: the whole new blob is judged")
+    late_nul = b"x" * 8192 + b"\0\n"
+    refs = check_diff(binsec("k.bin", new=False), deny, set(),
+                      blobs(f"relay {infra9}\nrelay {infra9}\n".encode(), late_nul + f"relay {infra9}\n".encode()))
+    row({r.split(": ", 1)[1] for r in refs} == {"denylisted address (entry 1)"},
+        "diff: a late-NUL old blob's twice-read line covers no second copy in the new blob")
+    seat2 = f"ssh host.{PRIVATE_DOMAIN}\n"
+    refs = check_diff(binsec("k.bin", new=False), deny, set(), blobs((seat2 * 2).encode(), late_nul + seat2.encode()))
+    row({r.split(": ", 1)[1] for r in refs} == {"the private domain"},
+        "diff: the same for the domain: a twice-read line covers no second copy")
     # The old blob is named by its `index` line (all zeros: none), and every
     # section is read in ONE call.
     calls = []
@@ -1034,6 +1050,21 @@ def self_test():
     row(check_diff(two, deny, set(), lambda reqs: calls.append(reqs) or [(None, b"\0")] * len(reqs)) == []
         and calls == [[("x.bin", "ab" * 20), ("y.bin", None)]],
         "diff: binary sections read in one call, the old blob by its index line's id")
+    # cat_batch fails closed: a name ending in a CR is unreadable (cat-file
+    # would strip it and read the sibling), and so is every read when the
+    # body is shorter than its header or cat-file exits non-zero.
+    real_run = subprocess.run
+    try:
+        subprocess.run = lambda *a, **k: subprocess.CompletedProcess(a, 0, b"%s blob 9\nabc" % (b"0" * 40), b"")
+        short = cat_batch(".", ["x"])
+        subprocess.run = lambda *a, **k: subprocess.CompletedProcess(a, 128, b"%s blob 3\nabc\n" % (b"0" * 40), b"")
+        died = cat_batch(".", ["x"])
+        subprocess.run = lambda *a, **k: subprocess.CompletedProcess(a, 0, b"%s blob 3\nabc\n" % (b"0" * 40), b"")
+        whole = cat_batch(".", ["x", "HEAD:k.bin\r"])
+    finally:
+        subprocess.run = real_run
+    row(short == [None] and died == [None] and whole == [b"abc", None],
+        "cat_batch: a short body, a failed cat-file and a name ending in a CR read as unreadable")
     refs = check_diff(two, deny, set(), lambda reqs: [(None, b"\0")])
     row(len(refs) == 1 and "y.bin: binary content not checked" in refs[0],
         "diff: a reader that answers short: the section left over is refused as unchecked")
@@ -1257,6 +1288,20 @@ def self_test():
                                "PROXENOS_ADDRESS_DENYLIST": str(Path(tmp) / "run-list")})
             row(r.returncode == code and b"Binary files" in d and infra.encode() not in r.stdout + r.stderr,
                 f"--diff --tip, an edited UTF-16 file that {name}")
+        # A path ending in a CR beside a clean sibling: refused as unchecked,
+        # never read as the sibling.
+        base = subprocess.run(git + ["rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        (repo / "k.bin").write_bytes(b"\0clean\n")
+        (repo / "k.bin\r").write_bytes(b"\0relay " + infra.encode() + b"\n")
+        subprocess.run(git + ["add", "k.bin", "k.bin\r"], check=True)
+        subprocess.run(git + ["commit", "-qm", "cr sibling"], check=True)
+        d = subprocess.run(git + ["diff", "-U0", "--full-index", "--no-color", base, "HEAD"],
+                           capture_output=True).stdout
+        r = subprocess.run([sys.executable, "-I", str(copy), "--diff", "--tip", "HEAD"], input=d,
+                           capture_output=True, cwd=repo, env={**os.environ,
+                           "PROXENOS_ADDRESS_DENYLIST": str(Path(tmp) / "run-list")})
+        row(r.returncode == 1 and b"not checked" in r.stdout and infra.encode() not in r.stdout + r.stderr,
+            "--diff --tip, a binary whose path ends in a CR beside a clean sibling: refused")
 
         # The tree on disk must be HEAD: an uncommitted edit, and a tracked
         # file with nothing on disk, each refuse with nothing checked.
