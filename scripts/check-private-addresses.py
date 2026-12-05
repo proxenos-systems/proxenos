@@ -1073,7 +1073,10 @@ def self_test():
         short = cat_batch(".", ["x"])
         subprocess.run = lambda *a, **k: subprocess.CompletedProcess(a, 128, b"%s blob 3\nabc\n" % (b"0" * 40), b"")
         died = cat_batch(".", ["x"])
-        subprocess.run = lambda *a, **k: subprocess.CompletedProcess(a, 0, b"%s blob 3\nabc\n" % (b"0" * 40), b"")
+        # Two objects answer, as cat-file would for `x` and for `HEAD:k.bin`
+        # (the CR stripped): without the guard the CR name reads the sibling.
+        subprocess.run = lambda *a, **k: subprocess.CompletedProcess(
+            a, 0, b"%s blob 3\nabc\n%s blob 5\nclean\n" % (b"0" * 40, b"1" * 40), b"")
         whole = cat_batch(".", ["x", "HEAD:k.bin\r"])
     finally:
         subprocess.run = real_run
@@ -1312,8 +1315,8 @@ def self_test():
                                "PROXENOS_ADDRESS_DENYLIST": str(Path(tmp) / "run-list")})
             row(r.returncode == code and b"Binary files" in d and infra.encode() not in r.stdout + r.stderr,
                 f"--diff --tip, an edited UTF-16 file that {name}")
-        # A path ending in a CR beside a clean sibling: refused as unchecked,
-        # never read as the sibling.
+        # A path ending in a CR beside a clean sibling: its own blob is read
+        # by id, never the sibling's.
         base = subprocess.run(git + ["rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
         (repo / "k.bin").write_bytes(b"\0clean\n")
         (repo / "k.bin\r").write_bytes(b"\0relay " + infra.encode() + b"\n")
