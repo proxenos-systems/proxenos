@@ -2212,6 +2212,7 @@ def plants(t):
     open(os.path.join(t.reports, "answered.txt"), "w").write("%s %sno-row-here-1\n" % (first.group(1) if first
                                                                                         else "", F_RR))
     rc, body, _ = t.stage(["range", "--branch", "feature"] + R)
+    t.expect("range: an answered.txt line whose well-formed id has no ledger row: r4 fails", body, "r4", ("FAIL",))
     t.check("range: an answered.txt line whose well-formed id has no ledger row answers nothing",
             any(l.strip().startswith("stop: P4-path docs/stop.md:1") for l in t.row_lines(body, "r4")), str(rc))
     t.expect("range: and rW fails", body, "rW", ("FAIL",))
@@ -2248,7 +2249,8 @@ def plants(t):
     t.g(W, "commit", "-q", "-m", "docs: an answered line naming no row\n\n" + co)
     rc, body, _ = t.stage(["range", "--branch", "feature"] + R)
     t.expect("range: an answered line whose ruling has no row fails", body, "rW", ("FAIL",))
-    t.check("range: and does not answer the stop",
+    t.expect("range: and does not answer the stop", body, "r4", ("FAIL",))
+    t.check("range: and the stop's own line stays a stop, not answered",
             any(l.strip().startswith("stop: P4-path docs/stop.md:1") for l in t.row_lines(body, "r4")) and
             not any("answered by" in l and "P4-path docs/stop.md:1" in l for l in t.row_lines(body, "r4")))
     # a waiver already on the base is not reported as added
