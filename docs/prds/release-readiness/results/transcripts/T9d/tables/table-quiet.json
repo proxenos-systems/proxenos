@@ -1,0 +1,215 @@
+{
+  "suite": "discriminate-package",
+  "polarity": "discriminate",
+  "head": "a8efbe2ed8d5434f228da1fe72092f0c3824a86f",
+  "rows": [
+    {
+      "label": "control-ipc-quiet",
+      "kind": "control",
+      "run_id": "20261129-012419Z-64713-000000",
+      "verdict": "violated",
+      "head": "a8efbe2ed8d5434f228da1fe72092f0c3824a86f",
+      "test": "test(=transport::tests::a_closed_connection_frees_its_share) | test(=transport::tests::a_handshake_the_deadline_ends_frees_its_share) | test(=transport::tests::the_server_dropping_a_connection_frees_its_share)",
+      "counts": {
+        "run": 3,
+        "passed": 3,
+        "failed": 0
+      },
+      "failing": []
+    },
+    {
+      "label": "S4-quiet",
+      "kind": "splice",
+      "run_id": "20261129-012424Z-64970-000000",
+      "verdict": "met",
+      "head": "a8efbe2ed8d5434f228da1fe72092f0c3824a86f",
+      "test": "test(=transport::tests::a_closed_connection_frees_its_share)",
+      "counts": {
+        "run": 1,
+        "passed": 0,
+        "failed": 1
+      },
+      "failing": [
+        "proxenos-ipc transport::tests::a_closed_connection_frees_its_share"
+      ],
+      "splice": "S4",
+      "patch": "S4.patch",
+      "spliced_sha256": "e06141f5c215b50f6057aed88a3e54b76b653c138e6f2b28fc457f7a2dabc6a4",
+      "first_issue": "crates/proxenos-ipc/src/transport.rs:2517"
+    },
+    {
+      "label": "S4b-quiet",
+      "kind": "splice",
+      "run_id": "20261129-012434Z-65292-000000",
+      "verdict": "met",
+      "head": "a8efbe2ed8d5434f228da1fe72092f0c3824a86f",
+      "test": "test(=transport::tests::the_server_dropping_a_connection_frees_its_share)",
+      "counts": {
+        "run": 1,
+        "passed": 0,
+        "failed": 1
+      },
+      "failing": [
+        "proxenos-ipc transport::tests::the_server_dropping_a_connection_frees_its_share"
+      ],
+      "splice": "S4b",
+      "patch": "S4b.patch",
+      "spliced_sha256": "cd81f11756c01cfd52e1dba5cc65e17bc454f579578672a05118ade7cc3555ed",
+      "first_issue": "crates/proxenos-ipc/src/transport.rs:2517"
+    },
+    {
+      "label": "control-agora-quiet",
+      "kind": "control",
+      "run_id": "20261129-012444Z-65616-000000",
+      "verdict": "violated",
+      "head": "a8efbe2ed8d5434f228da1fe72092f0c3824a86f",
+      "test": "test(=door::a_bound_door_answers_nothing_until_it_serves) | test(=door::a_bound_door_dropped_unserved_frees_its_address) | test(=door::the_answer_deadline_frees_a_permit_whose_client_never_reads) | test(=door::the_bound_and_the_deadline_are_released_on_every_exit_path) | test(=door::the_door_limits_carry_a_request_at_the_cap_and_refuse_one_over_it)",
+      "counts": {
+        "run": 5,
+        "passed": 5,
+        "failed": 0
+      },
+      "failing": []
+    },
+    {
+      "label": "S15-quiet",
+      "kind": "splice",
+      "run_id": "20261129-012455Z-65946-000000",
+      "verdict": "met",
+      "head": "a8efbe2ed8d5434f228da1fe72092f0c3824a86f",
+      "test": "test(=door::the_answer_deadline_frees_a_permit_whose_client_never_reads)",
+      "counts": {
+        "run": 1,
+        "passed": 0,
+        "failed": 1
+      },
+      "failing": [
+        "proxenos-agora::coord door::the_answer_deadline_frees_a_permit_whose_client_never_reads"
+      ],
+      "splice": "S15",
+      "patch": "S15.patch",
+      "spliced_sha256": "7e9c028f5794834b84608f58e82b1089805e5468d6e90242fcf7e73e15acfb28",
+      "first_issue": "crates/proxenos-agora/tests/coord/door.rs:1396"
+    },
+    {
+      "label": "V10b-quiet",
+      "kind": "splice",
+      "run_id": "20261129-012511Z-66322-000000",
+      "verdict": "met",
+      "head": "a8efbe2ed8d5434f228da1fe72092f0c3824a86f",
+      "test": "test(=door::the_bound_and_the_deadline_are_released_on_every_exit_path)",
+      "counts": {
+        "run": 1,
+        "passed": 0,
+        "failed": 1
+      },
+      "failing": [
+        "proxenos-agora::coord door::the_bound_and_the_deadline_are_released_on_every_exit_path"
+      ],
+      "splice": "V10b",
+      "patch": "V10b.patch",
+      "spliced_sha256": "6c089724516012fd6f2fdf27210534d6a61537dff9d058064dc0d15292d650be",
+      "first_issue": "crates/proxenos-agora/tests/coord/door.rs:811"
+    },
+    {
+      "label": "S42",
+      "kind": "splice",
+      "run_id": "20261129-012533Z-66759-000000",
+      "verdict": "met",
+      "head": "a8efbe2ed8d5434f228da1fe72092f0c3824a86f",
+      "test": "test(=door::a_bound_door_answers_nothing_until_it_serves)",
+      "counts": {
+        "run": 1,
+        "passed": 0,
+        "failed": 1
+      },
+      "failing": [
+        "proxenos-agora::coord door::a_bound_door_answers_nothing_until_it_serves"
+      ],
+      "splice": "S42",
+      "patch": "S42.patch",
+      "spliced_sha256": "b6d92d8a82f62cc5256c715bf38462d32a66764c41a4f36888b1730a1ca1d351",
+      "first_issue": "crates/proxenos-agora/tests/coord/door.rs:1027"
+    },
+    {
+      "label": "S43",
+      "kind": "splice",
+      "run_id": "20261129-012539Z-67047-000000",
+      "verdict": "met",
+      "head": "a8efbe2ed8d5434f228da1fe72092f0c3824a86f",
+      "test": "test(=door::a_bound_door_dropped_unserved_frees_its_address)",
+      "counts": {
+        "run": 1,
+        "passed": 0,
+        "failed": 1
+      },
+      "failing": [
+        "proxenos-agora::coord door::a_bound_door_dropped_unserved_frees_its_address"
+      ],
+      "splice": "S43",
+      "patch": "S43.patch",
+      "spliced_sha256": "3d83c4899f6a88367e903b2e1aaf2bedf54d9d8d3fb5d46800ca0113c6d3df3e",
+      "first_issue": "crates/proxenos-agora/tests/coord/door.rs:1077"
+    },
+    {
+      "label": "S44",
+      "kind": "splice",
+      "run_id": "20261129-012550Z-67447-000000",
+      "verdict": "met",
+      "head": "a8efbe2ed8d5434f228da1fe72092f0c3824a86f",
+      "test": "test(=door::the_door_limits_carry_a_request_at_the_cap_and_refuse_one_over_it)",
+      "counts": {
+        "run": 1,
+        "passed": 0,
+        "failed": 1
+      },
+      "failing": [
+        "proxenos-agora::coord door::the_door_limits_carry_a_request_at_the_cap_and_refuse_one_over_it"
+      ],
+      "splice": "S44",
+      "patch": "S44.patch",
+      "spliced_sha256": "877d6dbb78b451e6b2a3c6993e428555d494aef6b8b9e66e5c51f71804bde68c",
+      "first_issue": "crates/proxenos-agora/tests/coord/door.rs:1118"
+    },
+    {
+      "label": "X1",
+      "kind": "splice",
+      "run_id": "20261129-012608Z-67862-000000",
+      "verdict": "met",
+      "head": "a8efbe2ed8d5434f228da1fe72092f0c3824a86f",
+      "test": "test(=transport::tests::a_handshake_the_deadline_ends_frees_its_share)",
+      "counts": {
+        "run": 1,
+        "passed": 0,
+        "failed": 1
+      },
+      "failing": [
+        "proxenos-ipc transport::tests::a_handshake_the_deadline_ends_frees_its_share"
+      ],
+      "splice": "X1",
+      "patch": "X1.patch",
+      "spliced_sha256": "2042dad240ed77cb58b6a50f029ee8c232c333865265b8cfe813e33298cf9489",
+      "first_issue": "crates/proxenos-ipc/src/transport.rs:2523"
+    },
+    {
+      "label": "X2",
+      "kind": "splice",
+      "run_id": "20261129-012619Z-68170-000000",
+      "verdict": "met",
+      "head": "a8efbe2ed8d5434f228da1fe72092f0c3824a86f",
+      "test": "test(=transport::tests::a_handshake_the_deadline_ends_frees_its_share)",
+      "counts": {
+        "run": 1,
+        "passed": 0,
+        "failed": 1
+      },
+      "failing": [
+        "proxenos-ipc transport::tests::a_handshake_the_deadline_ends_frees_its_share"
+      ],
+      "splice": "X2",
+      "patch": "X2.patch",
+      "spliced_sha256": "6438243f56f3d632b29ee701b42618a270d913dd971a2d5d5524af2e754553f9",
+      "first_issue": "crates/proxenos-ipc/src/transport.rs:2517"
+    }
+  ]
+}

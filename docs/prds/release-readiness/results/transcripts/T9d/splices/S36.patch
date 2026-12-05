@@ -1,0 +1,60 @@
+--- a/crates/proxenos-agora/src/door.rs
++++ b/crates/proxenos-agora/src/door.rs
+@@ -524,32 +524,41 @@
+         // Moved after `held`, so it drops first: an abort closes the
+         // connection before the stream drops, as a refusal does.
+         let mut unclosed = unclosed;
+-        let reading = async {
+-            let stream = held.insert(
++        let arriving = async {
++            held.insert(
+                 conn.accept_stream()
+                     .await
+                     .map_err(|_| DoorRefusal::Unread)?,
+             );
+-            let mut body = Vec::new();
+-            (&mut *stream)
+-                .take((self.bounds.request_cap as u64).saturating_add(1))
+-                .read_to_end(&mut body)
+-                .await
+-                .map_err(|_| DoorRefusal::Unread)?;
+-            if body.len() > self.bounds.request_cap {
+-                return Err(DoorRefusal::Oversize);
+-            }
+-            Ok((stream, body))
++            Ok::<(), DoorRefusal>(())
+         };
+         // One instant from the accept, with no second clock read. A sum the
+         // clock cannot represent is no deadline: `+` would panic, and the
+         // timer library's own fallback is a finite far-future instant.
+-        let read = match accepted.checked_add(self.bounds.read_deadline) {
+-            Some(deadline) => tokio::time::timeout_at(deadline, reading).await,
+-            None => Ok(reading.await),
++        let arrived = match accepted.checked_add(self.bounds.read_deadline) {
++            Some(deadline) => tokio::time::timeout_at(deadline, arriving).await,
++            None => Ok(arriving.await),
++        };
++        let read = match arrived {
++            Ok(Ok(())) => Ok(async {
++                let stream = held.as_mut().expect("the stream arrived");
++                let mut body = Vec::new();
++                (&mut *stream)
++                    .take((self.bounds.request_cap as u64).saturating_add(1))
++                    .read_to_end(&mut body)
++                    .await
++                    .map_err(|_| DoorRefusal::Unread)?;
++                if body.len() > self.bounds.request_cap {
++                    return Err(DoorRefusal::Oversize);
++                }
++                Ok(body)
++            }
++            .await),
++            Ok(Err(step)) => Ok(Err(step)),
++            Err(elapsed) => Err(elapsed),
+         };
+         let (stream, body) = match read {
+-            Ok(Ok(read)) => read,
++            Ok(Ok(body)) => (held.as_mut().expect("the stream arrived"), body),
+             Ok(Err(step)) => {
+                 unclosed.disarm();
+                 return self.refuse(&*conn, None, step);

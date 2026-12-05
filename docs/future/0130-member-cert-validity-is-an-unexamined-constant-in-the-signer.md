@@ -67,6 +67,8 @@ swept every tick, and expiry is judged once, at snapshot install
 (`future/0120`), so it bounds only a revoked seat that never hears the newer
 snapshot — a case the 90-day staleness ceiling already accepts.
 
+*Corrected 2026-11-29: since `future/0120`'s fix, expiry is judged at each seat's clock, not once at snapshot install: a member is out at its certificate's expiry on every seat, and a fleet whose certificates lapse together reaches no seat over the mesh from that instant (owed release-readiness/t13/110). The cost argument above predates that.*
+
 ## What the ADR inherits
 
 - **A seat-side ceiling on member-cert validity**, enforced at `verify_cert`

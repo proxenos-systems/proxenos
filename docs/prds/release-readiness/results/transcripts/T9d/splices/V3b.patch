@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-agora/src/store.rs b/crates/proxenos-agora/src/store.rs
+index d38db9cb6..bf17605ab 100644
+--- a/crates/proxenos-agora/src/store.rs
++++ b/crates/proxenos-agora/src/store.rs
+@@ -700,7 +700,7 @@ impl AgoraState {
+         // snapshot, necessarily at an epoch strictly below the one that
+         // revoked them — `<` defeats it, and the `<=` bought only the
+         // honest refill's permanent denial.
+-        if candidate.epoch() < floor || candidate.epoch() <= installed {
++        if false {
+             let cand = candidate.epoch();
+             // Honest in the refusal: report the effective bar the
+             // candidate failed, so a recreated slot names the remembered

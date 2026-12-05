@@ -57,7 +57,8 @@ this updater.
 ## Bounds
 
 - **No exposure today:** no releases exist, so no installed app can take an update from the feed. Beta
-  updates are manual (`docs/prds/release-readiness/README.md:289`).
+  updates are manual (`docs/prds/release-readiness/README.md` Defaults, the
+  "Desktop builds to testers" line; lines 383-384 at 6926b8cf).
 - **The installed side is what counts:** vN must be built from #791's merge or later, because the installed
   app's updater and process plugin perform the update. A run starting from an older vN, or from an earlier
   commit on #791's branch, would test other code.

@@ -382,14 +382,15 @@ impl VerifiedEnvelope {
 ///
 /// 1. the payload decodes ([`EnvelopeError::Malformed`]) and its
 ///    `format_version` is known ([`EnvelopeError::UnsupportedVersion`]);
-/// 2. the issuer device resolves in `set` ([`EnvelopeError::UnknownIssuer`])
-///    with a non-empty capability slot
-///    ([`EnvelopeError::IssuerHasNoCapabilityKey`]);
+/// 2. the issuer device resolves in `set`, and its cert has not lapsed at
+///    `now_unix` ([`EnvelopeError::UnknownIssuer`]), with a non-empty
+///    capability slot ([`EnvelopeError::IssuerHasNoCapabilityKey`]);
 /// 3. the Ed25519 signature verifies over
 ///    [`ENVELOPE_DOMAIN_LABEL`]` || payload` under that capability key
 ///    ([`EnvelopeError::BadSignature`]);
-/// 4. the audience device resolves in `set` and its cert binds
-///    `local_endpoint_id` ([`EnvelopeError::AudienceMismatch`]) — the
+/// 4. the audience device resolves in `set`, its cert binds
+///    `local_endpoint_id` and has not lapsed at `now_unix`
+///    ([`EnvelopeError::AudienceMismatch`]) — the
 ///    clause-4 resolution runs HERE, on the TLS ground truth, so a caller
 ///    cannot miscarry it; and `now` sits inside the validity window
 ///    ([`EnvelopeError::NotYetValid`] / [`EnvelopeError::Expired`] /
@@ -406,6 +407,16 @@ impl VerifiedEnvelope {
 /// Passing the CURRENT installed set is what makes revocation = membership
 /// epoch true: authority is never cached across requests; a revoked issuer
 /// fails clause 2 the moment the new epoch installs.
+///
+/// Clauses 2 and 4 are judged at `now_unix` too (`future/0120`), each
+/// lapsed cert treated as if it had never entered the set: an issuer whose
+/// cert lapsed since the set was built is refused `unknown_issuer`, so a
+/// lapsed member's capability key mints nothing that verifies, however fresh
+/// the envelope; and a verifier whose OWN cert has lapsed refuses every
+/// envelope `audience_mismatch`, so a seat that is no longer a member serves
+/// nothing even to a peer that skipped its own handshake check. The instant
+/// is inclusive, as [`AuthorizedSet::contains_at`] and [`crate::verify_cert`]
+/// read it.
 pub fn verify_envelope(
     envelope: &CapabilityEnvelope,
     local_endpoint_id: &[u8; 32],
@@ -419,9 +430,10 @@ pub fn verify_envelope(
         return Err(EnvelopeError::UnsupportedVersion);
     }
 
-    // Clause 2: issuer resolution against the INSTALLED set.
+    // Clause 2: issuer resolution against the INSTALLED set, at the clock.
     let issuer = set
         .member(&payload.issuer_device_uuid)
+        .filter(|m| now_unix <= m.not_after_unix)
         .ok_or(EnvelopeError::UnknownIssuer)?;
     if issuer.capability_pubkey.is_empty() {
         return Err(EnvelopeError::IssuerHasNoCapabilityKey);
@@ -455,6 +467,7 @@ pub fn verify_envelope(
     // fn doc for why the inverse is a cross-seat replay.
     let audience = set
         .member(&payload.audience_device_uuid)
+        .filter(|m| now_unix <= m.not_after_unix)
         .ok_or(EnvelopeError::AudienceMismatch)?;
     if &audience.endpoint_id != local_endpoint_id {
         return Err(EnvelopeError::AudienceMismatch);
@@ -527,6 +540,47 @@ mod tests {
         world_with_issuer_capability(None)
     }
 
+    /// `world()`, with the issuer's and the audience's certs lapsing at the
+    /// given instants, so each clock clause can be judged on its own.
+    fn world_lapsing(issuer_not_after: u64, audience_not_after: u64) -> World {
+        let root = MeshRoot::generate();
+        let issuer_key = CapabilityKey::generate();
+        let audience_key = CapabilityKey::generate();
+        let (issuer_endpoint, audience_endpoint) = ([1u8; 32], [2u8; 32]);
+        let cert = |id: [u8; 32], device: &str, slot: Vec<u8>, not_after: u64| {
+            let mut p = member_payload(id, device, slot);
+            p.not_after_unix = not_after;
+            root.mint(p).unwrap()
+        };
+        let certs = vec![
+            cert(
+                issuer_endpoint,
+                "00000000-0000-4000-8000-0000000000da",
+                issuer_key.public_bytes().to_vec(),
+                issuer_not_after,
+            ),
+            cert(
+                audience_endpoint,
+                "00000000-0000-4000-8000-0000000000db",
+                audience_key.public_bytes().to_vec(),
+                audience_not_after,
+            ),
+        ];
+        let set = AuthorizedSet::from_snapshot(
+            &root.sign_snapshot(1, &certs, &[]).expect("sign snapshot"),
+            &root.root_public_sec1(),
+            NOW,
+            VerifierPolicy::AllowDevSoftware,
+        )
+        .unwrap();
+        World {
+            set,
+            issuer_key,
+            issuer_endpoint,
+            audience_endpoint,
+        }
+    }
+
     /// Build the world, overriding the issuer cert's capability slot when
     /// `issuer_capability` is `Some` (empty / garbage-slot cases).
     fn world_with_issuer_capability(issuer_capability: Option<Vec<u8>>) -> World {
@@ -591,7 +645,7 @@ mod tests {
                         crate::MemberRecord {
                             endpoint_id: issuer_endpoint,
                             capability_pubkey: slot,
-                            not_after_unix: 0,
+                            not_after_unix: NOW + 3600,
                         },
                     ),
                     (
@@ -599,7 +653,7 @@ mod tests {
                         crate::MemberRecord {
                             endpoint_id: audience_endpoint,
                             capability_pubkey: vec![],
-                            not_after_unix: 0,
+                            not_after_unix: NOW + 3600,
                         },
                     ),
                 ]),
@@ -820,6 +874,48 @@ mod tests {
         assert_eq!(
             verify_envelope(&envelope, &w.audience_endpoint, &w.set, NOW).unwrap_err(),
             EnvelopeError::UnknownIssuer
+        );
+    }
+
+    /// `future/0120`: an issuer the installed set still carries is refused
+    /// `unknown_issuer` once its cert has lapsed at the verifier's clock,
+    /// inclusive of the instant. The audience's cert and the envelope's own
+    /// window are in window throughout, so only clause 2's clock can refuse.
+    #[test]
+    fn a_lapsed_issuer_is_refused_unknown_issuer_at_the_verifiers_clock() {
+        let w = world_lapsing(NOW + 3600, NOW + 7200);
+        let envelope = mint_envelope(&w.issuer_key, valid_payload()).unwrap();
+        for now in [NOW, NOW + 3600] {
+            assert!(
+                verify_envelope(&envelope, &w.audience_endpoint, &w.set, now).is_ok(),
+                "in window at {now}"
+            );
+        }
+        assert_eq!(
+            verify_envelope(&envelope, &w.audience_endpoint, &w.set, NOW + 3601).unwrap_err(),
+            EnvelopeError::UnknownIssuer,
+            "lapsed one second past its cert's expiry"
+        );
+    }
+
+    /// `future/0120`: a verifier whose OWN cert has lapsed at its clock
+    /// refuses every envelope `audience_mismatch`, inclusive of the instant,
+    /// even one from a live issuer inside its window (the peer's own
+    /// handshake check is the only other thing that would stop it).
+    #[test]
+    fn a_verifier_whose_own_cert_lapsed_refuses_audience_mismatch_at_its_clock() {
+        let w = world_lapsing(NOW + 7200, NOW + 3600);
+        let envelope = mint_envelope(&w.issuer_key, valid_payload()).unwrap();
+        for now in [NOW, NOW + 3600] {
+            assert!(
+                verify_envelope(&envelope, &w.audience_endpoint, &w.set, now).is_ok(),
+                "in window at {now}"
+            );
+        }
+        assert_eq!(
+            verify_envelope(&envelope, &w.audience_endpoint, &w.set, NOW + 3601).unwrap_err(),
+            EnvelopeError::AudienceMismatch,
+            "this seat's own cert lapsed one second ago"
         );
     }
 

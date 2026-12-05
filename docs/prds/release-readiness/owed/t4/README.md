@@ -27,7 +27,7 @@
 
 **[12](./12-a-vm-tier-create-refusal-leaves-the-recipe-directory.md)** A VM-tier create refusal leaves the recipe's directory behind — Owed · defect · low · later-phase.
 
-<!-- owed/release-readiness/t4/13: unfiled -->
+**[13](./13-a-yellow-then-red-caution-sign-for-cert-and-grant-set-lapse.md)** a yellow, then red, caution sign for cert and grant-set lapse — Owed · deferred-feature · cost.
 
 **[14](./14-a-reset-hung-avf-vm-keeps-its-row-and-its-harness-image.md)** A reset-hung AVF VM keeps its row ACTIVE and holds the harness image — Owed · defect · minor · later-phase.
 

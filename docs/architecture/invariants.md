@@ -4766,7 +4766,11 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   envelope-gated dispatch: every stoa operation presents a signed capability
   envelope verified against the seat's OWN installed `AuthorizedSet` under
   the five-clause contract (the phase-3 PRD's normative section), wrapping
-  the SAME grant the local gate demands. NO session is ever minted for a
+  the SAME grant the local gate demands. Clauses 2 and 4 are judged at the
+  verifier's clock: an issuer whose certificate has lapsed is refused
+  `unknown_issuer`, and a verifier whose own certificate has lapsed refuses
+  every envelope that reaches clause 4 `audience_mismatch`, as if the lapsed certificate had never
+  entered the set. NO session is ever minted for a
   fleet peer (`open_session` stays `local_os`-bound; the mesh ingress
   attributes via `Requestor::FleetPeer` without one); envelopes never wrap
   `CapabilityIssue`; cross-host re-delegation is default-deny
@@ -4803,11 +4807,14 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   policy). The transport secret is file-custodied
   (`<state_dir>/mesh/transport.key`, never logged) with owner-only custody
   ENFORCED at startup on both platforms (byzantion/7.3, `future/0036`
-  discharged): unix `0600` + refuse-group/world ↔ Windows owner-only DACL +
+  discharged): unix `0600` + refuse-group/world + refuse a file whose owner
+  is not the process's effective user (a root-owned file included; owed
+  t9/103) ↔ Windows owner-only DACL +
   refuse any grant beyond owner/SYSTEM/Administrators (the Win32-OpenSSH
   posture; the check cannot exclude SYSTEM/Administrators — a file ACL is no
-  boundary against the OS TCB; same `InsecurePermissions` refusal, the error
-  naming the offending principal). Creation is custody-at-birth on both:
+  boundary against the OS TCB; same `InsecurePermissions` refusal as unix's
+  mode check, the error naming the offending principal). Creation is
+  custody-at-birth on both:
   0600 at `open(2)` / `proxenos_ipc::create_owner_only_file` (a share-nothing
   handle whose protected owner-only DACL — owner + SYSTEM — is set before
   anyone else can open the file). The Win32 ACL helper lives in
@@ -5046,7 +5053,12 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   `ssh-keygen -R` remedy — `failed_precondition` does not exist: the eight
   wire codes are append-only and this is a trust refusal, not a transient;
   the dialed stream is dropped pre-splice, landing the zero-byte
-  `clean = false` flow row by design). A `Refused` reason reaches the
+  `clean = false` flow row by design); then, only when a revocation moved the
+  capability engine's generation or the pass's expiry passed since the
+  capability rung, the same capability re-checked → its own codes, the dialed
+  stream dropped pre-splice (owed/release-readiness/t13/14; the door subscribes
+  to the generation before the capability rung, and a first-seen host key the
+  pin rung wrote stays pinned). A `Refused` reason reaches the
   operator BYTE-EXACT iff it is a registered `DenyReason` string
   (`GRANT_DENIAL_REASONS`) that a target can honestly author — gortyn/1.1's
   twelve. The four local-only approval outcomes (`LOCAL_ONLY_REASONS`,
@@ -5061,8 +5073,13 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   `output_chunk` ends it CLIENT-side with no frame at all (`SshClientFrame`
   has no close arm) and the client exits 255, which ssh reports as "proxy
   command exited with status 255"; `SshClosed.reason` ∈ {`eof`, `error`,
-  `shutdown`} is
-  append-only and `closed` is always the final frame; the byte counts are
+  `shutdown`, `capability_revoked`, `capability_expired`} is
+  append-only and `closed` is always the final frame; the last two since
+  owed/release-readiness/t13/14: the relay re-runs the door's capability check
+  whenever a revocation moves the engine's generation and once the pass's
+  expiry passes (wall-clock slices of at most 1 s); a `revoked` refusal closes
+  `capability_revoked`, an `expired` one `capability_expired`, any other
+  refusal `error`; the byte counts are
   the door's own tallies; a vanished client gets no frame and the door
   FINs the mesh stream. The relay runs INLINE on the connection task (the
   attach-relay precedent) so the dialed stream's flow-audit guard drops
@@ -5075,7 +5092,13 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   Pinned by `ssh_dial_refusals_come_before_any_mode_switch` (every rung's
   code AND message — the self rung's included, with a non-covering
   capability — then a `Ping` still answers), `two_door_self_target`, the unset-seam tests, the
-  relay/counts/EOF/shutdown/oversize tests, the pin-semantics wire test,
+  relay/counts/EOF/shutdown/oversize tests,
+  `a_live_ssh_relay_is_cut_when_its_dial_capability_is_revoked_from_another_session`,
+  `a_revoke_during_the_dial_refuses_before_the_switch`,
+  `a_revoke_elsewhere_leaves_a_live_ssh_relay_up`,
+  `a_live_ssh_relay_is_cut_when_its_dial_capability_expires`,
+  `revoking_the_parent_of_the_dial_capability_cuts_a_live_ssh_relay`,
+  `closing_the_session_that_holds_the_parent_cuts_a_live_ssh_relay`, the pin-semantics wire test,
   `ssh_dial_error_wire_codes_are_the_pinned_table`,
   `refused_reason_relay_is_registry_gated`, and the mesh-less daemon e2e
   (tag 103 answers EMPTY, tag 102 answers `unavailable`).
@@ -5153,7 +5176,11 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   verified snapshot — there is **no exempt path and no universal key** (the
   boot-seeded operator slot is a membership *bootstrap*, still voucher-gated).
   QUIC address discovery is not admission: it is served to any prober with no
-  voucher and no membership, and it admits nobody to the relay. A
+  voucher and no membership, and it admits nobody to the relay. Nor is the
+  snapshot door, where a relay runs one: within its connection bounds (below), it
+  completes a handshake with an endpoint of any id and reads one submission from
+  it before any voucher or membership check, and it admits nobody to the relay
+  either. A
   `MeshSlot` IS a per-root `AgoraState`, so a slot installs only against ITS OWN
   pinned root — a mesh-A snapshot can never install into slot B (verify-on-ingest
   is the isolation fence; registry routing is a convenience). Two bounded per-slot
@@ -5167,7 +5194,32 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   the sweep disconnects a slot's connections once `now > horizon +
   sweep_slack_secs`, `entitlement_disconnect`). `get_or_create` is
   **purchase-gated** — only the voucher-verified path (or the boot seed) mints a
-  slot, the coordinator only ever fills an existing one. ONE unified sweep, run on
+  slot, the coordinator only ever fills an existing one.
+  Every intake of a slot's install gate (the boot seed, re-evaluation, a member's
+  publish and the snapshot door) takes its final decision as ONE step at the slot's
+  one entrance, serialized with installs, re-evaluation and slot pruning; pruning
+  detaches a slot only under that step's lock, and the epoch floor is read and
+  raised inside it. A member's publish commits only into a slot still registered at
+  that step, and may still fill an empty one during its warming window. A hosted
+  relay may also run the **snapshot door** (ADR 0028's door amendment): a second
+  endpoint, under its own key and a member of no mesh, that admits NOBODY. A paid
+  voucher plus a root-signed, strictly newer snapshot that names the
+  handshake-proven submitter in the exact verified set committed installs through
+  that same step, only into a slot still registered AND FILLED, under the current
+  epoch/floor checks. The door never creates or fills a slot and never serves a
+  read. It has two answers, "installed" and "already current", each only to a
+  submitter the corresponding verified set names; equality is checked over one
+  coherent installed state. EVERY refusal is one identical answer, an equal or older
+  epoch included. It checks the root's signature alone, then the epoch, before any
+  certificate, and charges nothing per root. Before any handshake, the box's door
+  endpoint caps live connections per validated source address, and so does its
+  coordinator endpoint when its own key sets a share (off by default), keeping
+  nothing after they close; the cap is a relay setting of its own, with its
+  own off. The relay's own refusal state is counts only; with the opt-in event
+  file on, a refusal's event names the endpoint and the slot, never an address, a
+  record like a debug line. Transport state and the standing epoch floors are
+  separate RAM state, with retention stated in the ADR.
+  ONE unified sweep, run on
   every install (via a wake `Notify`) AND the periodic tick, with precedence
   **entitlement-expiry > warming > membership**; dead slots are pruned on the tick
   (the boot slot never). The deny grammar is parsing-stable — `entitlement:
@@ -5677,9 +5729,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   state; no subsequent import — including the monotonic-guard replay —
   may clobber a signed snapshot's export. Capability-key custody is the
   transport-key idiom: `<state_dir>/mesh/capability.key`, hex-seed, never
-  logged, the same owner-only enforcement on both platforms (0600 /
-  owner-only DACL — byzantion/7.3, the same functions); the at-rest-wrap
-  tier is `future/0032`.
+  logged, the same owner-only enforcement on both platforms (0600 and
+  owned by the process's effective user / owner-only DACL — byzantion/7.3,
+  the same functions); the at-rest-wrap tier is `future/0032`.
   The app carries a SECOND composer (byzantion/6.4, ceiling-only over
   the unchanged membership): it emits the same v5 schema — `existing[]`
   verbatim from tag 98 plus the tag-98 `installed_epoch`, `new` always
@@ -6042,8 +6094,10 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   — cannot become `ForwardAgent yes` to the whole fleet. Retention does not
   collapse either: coverage loss closes the connection at EVERY posture.
   **The snapshot (decision 3).** ONE `AuthorizedSet` per request serves the
-  requester resolution, the cert-EXPIRY check (membership is otherwise
-  time-blind between installs, `future/0120`), the naming gate, the identities
+  requester resolution, the cert-EXPIRY check (the tenant's own, on the
+  request's snapshot; since `future/0120`'s fix the transport gate, the sweep
+  and the grant plane's peer check also judge expiry at the seat's clock), the
+  naming gate, the identities
   coverage filter and the verdict's membership. The session holds NO resolved
   uuid: a newer set that re-bound the endpoint to another device must change
   the next request's verdict on the SAME stream. The `_against(set)` siblings

@@ -1,0 +1,26 @@
+--- a/crates/proxenos-agora/src/door.rs
++++ b/crates/proxenos-agora/src/door.rs
+@@ -104,6 +104,7 @@
+ /// How long `serve` waits for its endpoint's close. Provisional and
+ /// unmeasured: the library's own comment puts its probe timeout at "usually
+ /// 3 seconds" (owed t9/96).
++#[allow(dead_code)]
+ const ENDPOINT_CLOSE_BOUND: Duration = Duration::from_secs(3);
+ 
+ /// The step a refusal came from. Counts only, never returned on the wire.
+@@ -488,7 +489,6 @@
+         // Closed, not left to drop: the last handle dropped aborts the
+         // endpoint's tasks, and the refusal close an aborted handler queued
+         // can be lost with them.
+-        close_within(ENDPOINT_CLOSE_BOUND, transport.endpoint().close()).await;
+     }
+ 
+     /// One connection's handler, accepted at `accepted`. Its guard is built
+@@ -663,6 +663,7 @@
+ 
+ /// Awaits `close` for at most `bound`, then returns whether or not it
+ /// finished: `serve`'s endpoint close, whose own wait has no bound.
++#[allow(dead_code)]
+ async fn close_within(bound: Duration, close: impl std::future::Future<Output = ()>) {
+     let _ = tokio::time::timeout(bound, close).await;
+ }

@@ -1,0 +1,538 @@
+{
+ "rows": {
+  "control-ipc": {
+   "verdict": "violated",
+   "counts": {
+    "run": 17,
+    "passed": 17,
+    "failed": 0
+   },
+   "failing": []
+  },
+  "control-agora": {
+   "verdict": "violated",
+   "counts": {
+    "run": 61,
+    "passed": 61,
+    "failed": 0
+   },
+   "failing": []
+  },
+  "K2a": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-agora door::tests::a_handler_aborted_before_its_first_poll_closes_with_the_refusal_code"
+   ],
+   "first_issue": "crates/proxenos-agora/src/door.rs:1184"
+  },
+  "K3o": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-agora door::tests::a_handler_dropped_mid_read_closes_with_the_refusal_code_before_its_stream_drops"
+   ],
+   "first_issue": "crates/proxenos-agora/src/door.rs:1156"
+  },
+  "S27": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-agora door::tests::the_read_deadline_runs_from_the_accept_not_the_first_poll"
+   ],
+   "first_issue": "crates/proxenos-agora/src/door.rs:787"
+  },
+  "S36": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-agora door::tests::a_body_never_finished_is_refused_at_the_read_deadline"
+   ],
+   "first_issue": "crates/proxenos-agora/src/door.rs:1014"
+  },
+  "V10b": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-agora::coord door::the_bound_and_the_deadline_are_released_on_every_exit_path"
+   ],
+   "first_issue": "crates/proxenos-agora/tests/coord/door.rs:811"
+  },
+  "K11d": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-agora door::tests::a_request_cap_of_usize_max_still_reads_and_decides_a_small_body"
+   ],
+   "first_issue": "crates/proxenos-agora/src/door.rs:535"
+  },
+  "LW": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-agora door::tests::a_request_cap_of_usize_max_still_reads_and_decides_a_small_body"
+   ],
+   "first_issue": "crates/proxenos-agora/src/door.rs:1212"
+  },
+  "LD": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-agora door::tests::a_read_deadline_of_duration_max_still_reads_and_decides_a_small_body"
+   ],
+   "first_issue": "crates/proxenos-agora/src/door.rs:547"
+  },
+  "NZ": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-agora door::tests::a_read_deadline_past_the_clocks_last_instant_is_no_deadline"
+   ],
+   "first_issue": "crates/proxenos-agora/src/door.rs:1265"
+  },
+  "NF": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-agora door::tests::a_read_deadline_past_the_clocks_last_instant_is_no_deadline"
+   ],
+   "first_issue": "crates/proxenos-agora/src/door.rs:1265"
+  },
+  "KT3u": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-agora door::tests::a_request_cap_of_usize_max_still_reads_and_decides_a_small_body"
+   ],
+   "first_issue": "crates/proxenos-agora/src/door.rs:1213"
+  },
+  "LC": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-agora::coord door::the_doors_shutdown_ends_its_live_handlers_before_serve_returns"
+   ],
+   "first_issue": "crates/proxenos-agora/tests/coord/door.rs:1504"
+  },
+  "S15": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-agora::coord door::the_answer_deadline_frees_a_permit_whose_client_never_reads"
+   ],
+   "first_issue": "crates/proxenos-agora/tests/coord/door.rs:1402"
+  },
+  "S29": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-agora run_loop::tests::run_hosted_starts_its_signals_and_the_door_before_anything_serves"
+   ],
+   "first_issue": "crates/proxenos-agora/src/lib.rs:990"
+  },
+  "S28": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-agora run_loop::tests::run_hosted_starts_its_signals_and_the_door_before_anything_serves"
+   ],
+   "first_issue": "crates/proxenos-agora/src/lib.rs:990"
+  },
+  "S41": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-agora run_loop::tests::run_hosted_starts_its_signals_and_the_door_before_anything_serves"
+   ],
+   "first_issue": "crates/proxenos-agora/src/lib.rs:995"
+  },
+  "CW": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-agora door::tests::an_endpoint_close_that_never_finishes_returns_at_the_bound"
+   ],
+   "first_issue": "crates/proxenos-agora/src/door.rs:1287"
+  },
+  "TMr": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-agora run_loop::tests::both_run_loops_stop_on_sigterm_as_on_an_interrupt"
+   ],
+   "first_issue": "crates/proxenos-agora/src/lib.rs:1063"
+  },
+  "TMh": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-agora run_loop::tests::both_run_loops_stop_on_sigterm_as_on_an_interrupt"
+   ],
+   "first_issue": "crates/proxenos-agora/src/lib.rs:1063"
+  },
+  "NT8": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-ipc transport::tests::the_door_config_takes_eight_nat_traversal_addresses"
+   ],
+   "first_issue": "crates/proxenos-ipc/src/transport.rs:3096"
+  },
+  "ST1": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-agora run_loop::tests::run_hosted_stops_the_door_then_the_coordinator_then_the_relay"
+   ],
+   "first_issue": "crates/proxenos-agora/src/lib.rs:1094"
+  },
+  "ST2": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-agora::coord door::a_submitter_in_the_linger_sees_the_refusal_code_when_the_door_shuts_down"
+   ],
+   "first_issue": "crates/proxenos-agora/tests/coord/door.rs:1685"
+  },
+  "ST4": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-ipc transport::tests::a_seats_endpoint_admits_more_connections_from_one_address_than_a_box_share"
+   ],
+   "first_issue": "crates/proxenos-ipc/src/transport.rs:2650"
+  },
+  "ST7": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-agora slots::tests::door_pins::a_door_offer_at_the_installed_epoch_in_other_bytes_is_refused_as_early"
+   ],
+   "first_issue": "crates/proxenos-agora/src/slots.rs:3080"
+  },
+  "SGr": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-agora run_loop::tests::run_registers_its_signals_before_anything_serves"
+   ],
+   "first_issue": "crates/proxenos-agora/src/lib.rs:1031"
+  },
+  "CIr-t": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-agora run_loop::tests::both_run_loops_stop_on_sigterm_as_on_an_interrupt"
+   ],
+   "first_issue": "crates/proxenos-agora/src/lib.rs:1069"
+  },
+  "CIr-s": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-agora run_loop::tests::run_registers_its_signals_before_anything_serves"
+   ],
+   "first_issue": "crates/proxenos-agora/src/lib.rs:1010"
+  },
+  "CIh-t": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-agora run_loop::tests::both_run_loops_stop_on_sigterm_as_on_an_interrupt"
+   ],
+   "first_issue": "crates/proxenos-agora/src/lib.rs:1069"
+  },
+  "CIh-s": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-agora run_loop::tests::run_hosted_starts_its_signals_and_the_door_before_anything_serves"
+   ],
+   "first_issue": "crates/proxenos-agora/src/lib.rs:963"
+  },
+  "DC": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-agora door::tests::serve_closes_its_endpoint_through_the_bound"
+   ],
+   "first_issue": "crates/proxenos-agora/src/door.rs:1309"
+  },
+  "RO": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-agora run_loop::tests::run_stops_the_coordinator_then_the_relay"
+   ],
+   "first_issue": "crates/proxenos-agora/src/lib.rs:1130"
+  },
+  "OKr": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-agora run_loop::tests::a_relay_that_ended_is_not_shut_down_again"
+   ],
+   "first_issue": "crates/proxenos-agora/src/lib.rs:1213"
+  },
+  "OKh": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-agora run_loop::tests::a_relay_that_ended_is_not_shut_down_again"
+   ],
+   "first_issue": "crates/proxenos-agora/src/lib.rs:1213"
+  },
+  "R10b": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-ipc transport::tests::a_seats_endpoint_admits_more_connections_from_one_address_than_a_box_share"
+   ],
+   "first_issue": "crates/proxenos-ipc/src/transport.rs:2661"
+  },
+  "R11a": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-agora slots::tests::door_pins::a_door_offer_at_the_installed_epoch_in_other_bytes_is_refused_as_early"
+   ],
+   "first_issue": "crates/proxenos-agora/src/slots.rs:3080"
+  },
+  "R12": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-agora::coord door::a_submitter_in_the_linger_sees_the_refusal_code_when_the_door_shuts_down"
+   ],
+   "first_issue": null
+  },
+  "EAr": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-agora run_loop::tests::a_relay_that_ended_is_not_shut_down_again"
+   ],
+   "first_issue": "crates/proxenos-agora/src/lib.rs:1205"
+  },
+  "EAh": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-agora run_loop::tests::a_relay_that_ended_is_not_shut_down_again"
+   ],
+   "first_issue": "crates/proxenos-agora/src/lib.rs:1205"
+  },
+  "ETr": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-agora run_loop::tests::a_relay_that_ended_is_not_shut_down_again"
+   ],
+   "first_issue": "crates/proxenos-agora/src/lib.rs:1205"
+  },
+  "ETh": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-agora run_loop::tests::a_relay_that_ended_is_not_shut_down_again"
+   ],
+   "first_issue": "crates/proxenos-agora/src/lib.rs:1205"
+  },
+  "EBr": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-agora run_loop::tests::a_relay_that_ended_is_not_shut_down_again"
+   ],
+   "first_issue": "crates/proxenos-agora/src/lib.rs:1196"
+  },
+  "EBh": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-agora run_loop::tests::a_relay_that_ended_is_not_shut_down_again"
+   ],
+   "first_issue": "crates/proxenos-agora/src/lib.rs:1196"
+  },
+  "LP": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-agora::coord door::a_submitter_in_the_linger_sees_the_refusal_code_when_the_door_shuts_down"
+   ],
+   "first_issue": "crates/proxenos-agora/tests/coord/door.rs:1680"
+  }
+ }
+}

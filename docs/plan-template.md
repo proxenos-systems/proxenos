@@ -231,7 +231,7 @@ the claim, and the sweep tool had been in the tree since 2026-08-20.
 `docs-tracker` job runs `node tools/evidence/evidence.mjs touched <base>` on
 every PR and queue entry: a diff that edits or deletes a test a registered
 record's close texts cite fails until a commit in the range re-verifies each
-flagged pin: `splice <run id> at <sha>` (re-proved to discriminate), `mechanical:
+flagged pin, at or after the last commit that changes it: `splice <run id> at <sha>` (re-proved to discriminate), `mechanical:
 <why the assertions are unchanged>`, or an operator ruling (the only form that
 may cover a whole record; a CI run is refused — CI passes a weakened pin). The PR template's "Evidence touched"
 block lists each record the tool names, with re-run green at the head,
@@ -309,7 +309,11 @@ whole class of defects:
 - **An evidence record is collected only on a tree CI has already accepted.**
   A record pins a head; a fix after the collection moves the head and the rule
   "never cite an older head" re-collects every leg on every host. Order:
-  push → every lane green → collect → commit the record → push. The local
+  push → every lane green → collect → commit the record → push. The one
+  exception is the docs-only form (`tools/evidence/README.md`,
+  "The docs-only form"): when every commit since the accepted head touches
+  only `docs/` and `changelog.d/` and none is a merge, a record built at the
+  last of them is pushed with it. The local
   cross-target check (`scripts/gate.sh win`) narrows the window but the
   accepted tree is the lanes' verdict, not a local one.
 - **Every background loop a session starts has an end.** A sampler, poller,

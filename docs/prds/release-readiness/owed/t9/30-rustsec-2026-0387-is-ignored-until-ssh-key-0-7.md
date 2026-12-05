@@ -5,7 +5,8 @@
 > **Blocking:** after 1.0: Nothing known for a user: the one remaining route is verify-only on
 > public data in proxd, a ruled accepted risk with a route guard. The first stable release may
 > ship with the ignore; the fix waits on `ssh-key` 0.7 stable, an upstream event. REL-4's mask
-> criterion is met for this mask by its ruled disposition (`README.md:1161-1164`)
+> criterion is met for this mask by its ruled disposition (`README.md` T9, the advisory
+> re-disposition item's reading note of 2026-11-04; lines 1163-1166 at 6926b8cf)
 > (rr-owed-bulk-1117-1).
 > **Filed:** 2026-11-04 — rr-crypto-bigint, on the operator's rulings rr-crypto-bigint-1 (route R2) and the 0387 final disposition (a ruled `deny.toml` ignore) the same day
 

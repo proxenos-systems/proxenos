@@ -1,0 +1,12 @@
+--- a/crates/proxenos-agora/src/door.rs
++++ b/crates/proxenos-agora/src/door.rs
+@@ -598,8 +598,8 @@
+     /// counted; the close comes before the event, so a slow event sink never
+     /// delays it.
+     fn refuse(&self, conn: &dyn MeshConn, slot: Option<[u8; 32]>, step: DoorRefusal) {
+-        self.counters.refuse(step);
+         conn.close(REFUSAL_CODE, b"");
++        self.counters.refuse(step);
+         self.events.emit_slot(
+             "door_refused",
+             Some(conn.peer_id()),

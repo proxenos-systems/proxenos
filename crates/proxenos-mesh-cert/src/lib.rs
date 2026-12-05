@@ -1861,6 +1861,40 @@ pub(crate) struct MemberRecord {
     pub(crate) not_after_unix: u64,
 }
 
+/// The root's signature over a snapshot, and nothing more: the payload
+/// decodes, its version is v3, its authority claim is `root_public_sec1`, and
+/// the root's signature verifies over the RECEIVED payload bytes. No member
+/// certificate, revocation list or binding rule is checked, and no clock is
+/// read. Returns the decoded payload, so a caller can compare its epoch only
+/// after the root has signed it.
+///
+/// [`AuthorizedSet::from_snapshot`] runs exactly this first, so the two can
+/// never disagree on what a root-signed snapshot is. The relay's snapshot
+/// door uses it on its own to order the root's signature before the epoch
+/// (ADR 0028's door amendment, rule 7).
+pub fn verify_snapshot_root_signature(
+    snapshot: &SignedSnapshot,
+    root_public_sec1: &[u8],
+) -> Result<SnapshotPayload, CertError> {
+    let payload =
+        SnapshotPayload::decode(snapshot.payload.as_slice()).map_err(|_| CertError::BadPayload)?;
+    // Version gate BEFORE the signature check — a v1 snapshot refuses
+    // loudly BY NAME (see the same ordering note in [`verify_cert`]).
+    if payload.format_version != SNAPSHOT_FORMAT_VERSION {
+        return Err(CertError::UnsupportedSnapshotFormatVersion);
+    }
+    let anchor = parse_root(root_public_sec1)?;
+    if payload.authority_key_sec1.as_slice() != root_public_sec1 {
+        return Err(CertError::SnapshotAuthorityMismatch);
+    }
+    verify_sig(
+        &anchor,
+        &labeled(SNAPSHOT_DOMAIN_LABEL_V3, &snapshot.payload),
+        &snapshot.root_sig,
+    )?;
+    Ok(payload)
+}
+
 impl AuthorizedSet {
     /// Rebuild from a root-signed membership snapshot (as an untrusted cache
     /// distributes it), validated against the pinned authority under
@@ -1902,22 +1936,7 @@ impl AuthorizedSet {
         now_unix: u64,
         policy: VerifierPolicy,
     ) -> Result<Self, CertError> {
-        let payload = SnapshotPayload::decode(snapshot.payload.as_slice())
-            .map_err(|_| CertError::BadPayload)?;
-        // Version gate BEFORE the signature check — a v1 snapshot refuses
-        // loudly BY NAME (see the same ordering note in [`verify_cert`]).
-        if payload.format_version != SNAPSHOT_FORMAT_VERSION {
-            return Err(CertError::UnsupportedSnapshotFormatVersion);
-        }
-        let anchor = parse_root(root_public_sec1)?;
-        if payload.authority_key_sec1.as_slice() != root_public_sec1 {
-            return Err(CertError::SnapshotAuthorityMismatch);
-        }
-        verify_sig(
-            &anchor,
-            &labeled(SNAPSHOT_DOMAIN_LABEL_V3, &snapshot.payload),
-            &snapshot.root_sig,
-        )?;
+        let payload = verify_snapshot_root_signature(snapshot, root_public_sec1)?;
         let mut revoked_devices: HashSet<String> = HashSet::new();
         if let Some(list) = &payload.revocation {
             let rev = verify_revocation(list, root_public_sec1)?;
@@ -2148,6 +2167,26 @@ impl AuthorizedSet {
         self.ids.contains(id)
     }
 
+    /// Whether `id` is a member AT `now_unix`: in the set, and the cert that
+    /// binds it has not lapsed since the set was built (`future/0120`).
+    /// [`contains`](Self::contains) answers for the install instant only;
+    /// every gate that judges a live peer asks this instead, so a cert that
+    /// lapses between snapshot installs ends that member's authorization at
+    /// its own `not_after_unix` rather than at the next install or restart.
+    ///
+    /// The instant is inclusive, exactly as [`verify_cert`] reads it at
+    /// install (`not_after_unix < now_unix` is expired). No clock-skew
+    /// tolerance: the caller's wall clock decides, so a seat whose clock runs
+    /// ahead drops a member early by its skew; a clock stepped backwards
+    /// re-admits until it passes the instant again.
+    pub fn contains_at(&self, id: &[u8; 32], now_unix: u64) -> bool {
+        self.ids.contains(id)
+            && self
+                .members
+                .values()
+                .any(|m| &m.endpoint_id == id && now_unix <= m.not_after_unix)
+    }
+
     /// Number of authorized endpoints.
     pub fn len(&self) -> usize {
         self.ids.len()
@@ -2364,6 +2403,46 @@ mod tests {
             None,
             "a device the snapshot does not bind has no deadline to report — \
              never an expiry of zero"
+        );
+    }
+
+    /// future/0120: membership at an instant. The set is built while the cert
+    /// is in window; `contains` keeps answering for that build, `contains_at`
+    /// ends the member at its own expiry, inclusive of the instant. Only the end
+    /// is judged: the install gate already refused a cert not yet valid.
+    #[test]
+    fn contains_at_ends_a_member_at_its_own_expiry() {
+        let root = MeshRoot::generate();
+        let (member, loser, stranger) = ([3u8; 32], [4u8; 32], [5u8; 32]);
+        let set = AuthorizedSet::from_snapshot(
+            &snapshot_for(
+                &root,
+                1,
+                &[
+                    (member, "00000000-0000-4000-8000-0000000000e1"),
+                    (loser, "00000000-0000-4000-8000-0000000000e1"),
+                ],
+                &[],
+            ),
+            &root.root_public_sec1(),
+            NOW,
+            POLICY,
+        )
+        .unwrap();
+
+        for (id, now, want, why) in [
+            (member, NOW, true, "in window at the build"),
+            (member, VALID_UNTIL, true, "the expiry instant is inclusive"),
+            (member, VALID_UNTIL + 1, false, "lapsed one second after"),
+            (member, u64::MAX, false, "far past"),
+            (loser, NOW, false, "a dropped duplicate is never a member"),
+            (stranger, NOW, false, "a stranger is never a member"),
+        ] {
+            assert_eq!(set.contains_at(&id, now), want, "{why}");
+        }
+        assert!(
+            set.contains(&member),
+            "contains stays the install-time answer"
         );
     }
 

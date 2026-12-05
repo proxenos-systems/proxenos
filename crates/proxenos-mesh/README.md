@@ -43,8 +43,9 @@ unconfigured service is not merely refused but unreachable.
 configured — the daemon's `serve_ssh` opt-in (bound at gortyn/2.1;
 reserved-only from gortyn/1.1 until then). The transport secret is
 file-custodied at `<state_dir>/mesh/transport.key` (0600 at creation, refused if
-group/world-accessible, `Zeroizing` in memory, never logged; the at-rest wrap
-rides `future/0036`). Observability is structured tracing on target `mesh`
+group/world-accessible or, on Unix, owned by a user other than the process's
+effective user, `Zeroizing` in memory, never logged; the at-rest wrap rides
+`future/0036`). Observability is structured tracing on target `mesh`
 plus, since byzantion/2.1, the OPTIONAL `MeshEvent` feed (`MeshConfig::events`)
 — this crate stays audit-free and appends no audit kinds of its own; the
 daemon's pump is what turns feed events into `mesh.*` audit rows. The event

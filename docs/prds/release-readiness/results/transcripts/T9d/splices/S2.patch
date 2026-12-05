@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-ipc/src/transport.rs b/crates/proxenos-ipc/src/transport.rs
+index d978159bd..bd3ec133c 100644
+--- a/crates/proxenos-ipc/src/transport.rs
++++ b/crates/proxenos-ipc/src/transport.rs
+@@ -594,7 +594,7 @@ impl SourceCap {
+             .lock()
+             .unwrap_or_else(PoisonError::into_inner);
+         let n = live.entry(source).or_insert(0);
+-        if *n >= share {
++        if *n >= share && false {
+             // `*n >= share >= 1` here, so the entry holds live connections
+             // and stays.
+             return SourceGate::Refuse;

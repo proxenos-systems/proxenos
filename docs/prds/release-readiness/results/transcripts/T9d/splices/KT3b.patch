@@ -1,0 +1,10 @@
+--- a/crates/proxenos-agora/src/door.rs
++++ b/crates/proxenos-agora/src/door.rs
+@@ -536,6 +536,7 @@
+                 .read_to_end(&mut body)
+                 .await
+                 .map_err(|_| DoorRefusal::Unread)?;
++            let _ = body.pop();
+             if body.len() > self.bounds.request_cap {
+                 return Err(DoorRefusal::Oversize);
+             }

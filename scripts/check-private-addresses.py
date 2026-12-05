@@ -415,6 +415,9 @@ def diff_path(header):
     return target[2:] if target.startswith("b/") else None
 
 
+NOT_A_DIFF = "--diff input is not a `git diff` (no `diff --git` header); nothing was checked"
+
+
 def check_diff(text, denylist, allowlisted):
     """Refusals for the `+` lines of a `git diff -U0`. Allow-listed and exempt
     paths skip the private check (CI's pinned ratchet covers them); the
@@ -425,7 +428,7 @@ def check_diff(text, denylist, allowlisted):
             header, path, seen = True, None, True
         elif not seen and line.startswith("+") and not line.startswith("+++ "):
             # Added lines with no `git diff` header would go unchecked.
-            return ["--diff input is not a `git diff` (no `diff --git` header); nothing was checked"]
+            return [NOT_A_DIFF]
         elif header and line.startswith("+++ "):
             path = diff_path(line)
             if path is not None and not exempt(path):
@@ -443,7 +446,10 @@ def check_diff(text, denylist, allowlisted):
             for entry in denylisted(body, denylist):
                 refusals.append(f"{shown(path)}:{n}: denylisted address (entry {entry})")
             n += 1
-    return refusals
+    # An empty input is no diff either: a caller that piped nothing must not
+    # read the exit code as a check (the pre-push hook skips a range with no
+    # change itself, so it never sends one).
+    return refusals if seen else [NOT_A_DIFF]
 
 
 # --- self-test ---------------------------------------------------------------
@@ -640,6 +646,8 @@ def self_test():
     pub = diff.replace(H, q(203, 0, 113, 9))
     row(bool(check_diff(pub, deny, {"a.rs"})), "diff: a denylisted address refused even allow-listed")
     row(not check_diff(diff.replace("b/a.rs", "/dev/null"), [], set()), "diff: a deleted file passes")
+    row(check_diff("", [], set()) == [NOT_A_DIFF], "diff: an empty input is refused, nothing was checked")
+    row(check_diff(" \n\n", [], set()) == [NOT_A_DIFF], "diff: a whitespace-only input is refused")
     row(bool(check_diff(f"--- a\n+++ b\n@@ -0,0 +1 @@\n+x {H}\n", [], set())),
         "diff: a plain (non-git) diff is refused, not read as empty")
     sql = diff.replace("+ok\n", "--- old note\n+++ x\n")

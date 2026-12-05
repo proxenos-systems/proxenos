@@ -1,0 +1,186 @@
+[
+ {
+  "splice": "S15",
+  "tests": [
+   "test(=door::the_answer_deadline_frees_a_permit_whose_client_never_reads)"
+  ],
+  "patch": "S15.patch"
+ },
+ {
+  "splice": "S23",
+  "tests": [
+   "test(=slots::tests::door_pins::a_mark_left_by_a_tick_during_a_fill_refuses_nothing_after_it)"
+  ],
+  "patch": "S23.patch"
+ },
+ {
+  "splice": "S26",
+  "tests": [
+   "test(=slots::tests::door_pins::a_mark_on_a_slot_with_a_live_connection_refuses_nothing)"
+  ],
+  "patch": "S26.patch"
+ },
+ {
+  "splice": "S27",
+  "tests": [
+   "test(=door::tests::the_read_deadline_runs_from_the_accept_not_the_first_poll)"
+  ],
+  "patch": "S27.patch"
+ },
+ {
+  "splice": "S29",
+  "tests": [
+   "test(=run_loop::tests::run_hosted_starts_its_signals_and_the_door_before_anything_serves)"
+  ],
+  "patch": "S29.patch"
+ },
+ {
+  "splice": "S30",
+  "tests": [
+   "test(=door::the_answer_deadline_frees_a_permit_whose_client_never_reads)"
+  ],
+  "patch": "S30.patch"
+ },
+ {
+  "splice": "S30b",
+  "tests": [
+   "test(=door::the_answer_deadline_frees_a_permit_whose_client_never_reads)"
+  ],
+  "patch": "S30b.patch"
+ },
+ {
+  "splice": "S35",
+  "tests": [
+   "test(=transport::tests::closing_one_of_a_sources_two_connections_keeps_the_other_counted)"
+  ],
+  "patch": "S35.patch"
+ },
+ {
+  "splice": "S36",
+  "tests": [
+   "test(=door::tests::a_body_never_finished_is_refused_at_the_read_deadline)"
+  ],
+  "patch": "S36.patch"
+ },
+ {
+  "splice": "S37",
+  "tests": [
+   "test(=door::tests::a_request_over_the_cap_is_refused_without_waiting_for_its_end)"
+  ],
+  "patch": "S37.patch"
+ },
+ {
+  "splice": "V10a",
+  "tests": [
+   "test(=door::tests::a_read_error_mid_body_is_refused_at_once_and_frees_its_permit)",
+   "test(=door::the_bound_and_the_deadline_are_released_on_every_exit_path)"
+  ],
+  "patch": "V10a.patch"
+ },
+ {
+  "splice": "S39",
+  "tests": [
+   "test(=door::the_doors_shutdown_ends_its_live_handlers_before_serve_returns)"
+  ],
+  "patch": "S39.patch"
+ },
+ {
+  "splice": "S46",
+  "tests": [
+   "test(=door::tests::a_refusal_closes_the_connection_before_its_stream_drops)"
+  ],
+  "patch": "S46.patch"
+ },
+ {
+  "splice": "V9",
+  "tests": [
+   "test(=door::every_door_refusal_is_one_identical_answer)"
+  ],
+  "patch": "V9.patch"
+ },
+ {
+  "splice": "V10b",
+  "tests": [
+   "test(=door::the_bound_and_the_deadline_are_released_on_every_exit_path)"
+  ],
+  "patch": "V10b.patch"
+ },
+ {
+  "splice": "K1",
+  "tests": [
+   "test(=door::an_answered_submitter_that_never_closes_sees_the_refusal_code_after_the_linger)"
+  ],
+  "patch": "K1.patch"
+ },
+ {
+  "splice": "K3",
+  "tests": [
+   "test(=door::the_doors_shutdown_ends_its_live_handlers_before_serve_returns)",
+   "test(=door::tests::a_handler_dropped_mid_read_closes_with_the_refusal_code_before_its_stream_drops)"
+  ],
+  "patch": "K3.patch"
+ },
+ {
+  "splice": "K3o",
+  "tests": [
+   "test(=door::tests::a_handler_dropped_mid_read_closes_with_the_refusal_code_before_its_stream_drops)"
+  ],
+  "patch": "K3o.patch"
+ },
+ {
+  "splice": "KT3a",
+  "tests": [
+   "test(=door::tests::a_refusal_is_counted_before_its_close)"
+  ],
+  "patch": "KT3a.patch"
+ },
+ {
+  "splice": "K11d",
+  "tests": [
+   "test(=door::tests::a_request_cap_of_usize_max_still_reads_and_decides_a_small_body)"
+  ],
+  "patch": "K11d.patch"
+ },
+ {
+  "splice": "K11t",
+  "tests": [
+   "test(=transport::tests::the_door_config_takes_the_largest_request_cap_without_overflow)"
+  ],
+  "patch": "K11t.patch"
+ },
+ {
+  "splice": "K5",
+  "tests": [
+   "test(=slots::tests::door_pins::a_mark_is_read_in_one_observation_of_the_slot)"
+  ],
+  "patch": "K5.patch"
+ },
+ {
+  "splice": "KT2",
+  "tests": [
+   "test(=transport::tests::closing_one_of_a_sources_two_connections_keeps_the_other_counted)"
+  ],
+  "patch": "KT2.patch"
+ },
+ {
+  "splice": "K2a",
+  "tests": [
+   "test(=door::tests::a_handler_aborted_before_its_first_poll_closes_with_the_refusal_code)"
+  ],
+  "patch": "K2a.patch"
+ },
+ {
+  "splice": "K8b",
+  "tests": [
+   "test(=run_loop::tests::run_hosted_shuts_the_relay_down_when_the_coordinator_bind_fails)"
+  ],
+  "patch": "K8b.patch"
+ },
+ {
+  "splice": "L1",
+  "tests": [
+   "test(=door::a_delivered_answer_holds_its_permit_through_the_configured_linger)"
+  ],
+  "patch": "L1.patch"
+ }
+]

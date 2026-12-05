@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-agora/src/door.rs b/crates/proxenos-agora/src/door.rs
+index 5177bee..32216ca 100644
+--- a/crates/proxenos-agora/src/door.rs
++++ b/crates/proxenos-agora/src/door.rs
+@@ -552,6 +552,7 @@ impl SnapshotDoor {
+             Ok(Ok(read)) => read,
+             Ok(Err(step)) => {
+                 unclosed.disarm();
++                std::mem::forget(_permit);
+                 return self.refuse(&*conn, None, step);
+             }
+             Err(_) => {

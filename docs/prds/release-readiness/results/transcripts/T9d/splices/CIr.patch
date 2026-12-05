@@ -1,0 +1,22 @@
+--- a/crates/proxenos-agora/src/lib.rs
++++ b/crates/proxenos-agora/src/lib.rs
+@@ -179,9 +179,6 @@
+         #[cfg(unix)]
+         let mut hangup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
+         #[cfg(unix)]
+-        let mut interrupt =
+-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
+-        #[cfg(unix)]
+         let mut terminate =
+             tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+ 
+@@ -261,9 +258,6 @@
+             let hup = hangup.recv();
+             #[cfg(not(unix))]
+             let hup = std::future::pending::<Option<()>>();
+-            #[cfg(unix)]
+-            let int = interrupt.recv();
+-            #[cfg(not(unix))]
+             let int = tokio::signal::ctrl_c();
+             #[cfg(unix)]
+             let term = terminate.recv();

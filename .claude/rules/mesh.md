@@ -86,6 +86,13 @@ only cross-cutting rules.
 - The hosted multi-tenant relay is entitlement-gated (ADR 0028): paid voucher
   AND verified-snapshot membership, NO exempt path (QUIC address discovery on
   UDP 7842 answers any prober and relays nothing); RAM-only, ZDR-green.
+- A hosted slot's install gate decides in ONE step with pruning for every
+  intake: a member's publish (still registered), the snapshot door (still
+  registered AND FILLED). The door, under its own key, admits nobody: paid
+  voucher + a root-signed, strictly newer candidate naming the
+  handshake-proven submitter, signature before epoch; one refusal; no per-root
+  charge; a per-source cap before the handshake, its own relay setting;
+  RAM-only bar debug lines, off by default.
 - The seat boundary is ENFORCED at the mesh ingress (envelope-gated dispatch,
   `FleetPeer` attribution); the host listener gained nothing.
 - A FIRST bind on the Apple rail confirms liveness with the App Store Server
@@ -198,7 +205,8 @@ launch-defaults config bullets).**
   (`docs/future/0138`); RETAINED at p95 5,482 µs against 5 ms.
 - Counted budgets were MEASURED live: a use is spent at the VERDICT (a lost
   reply still consumes it), and no set installs mid-leg (`docs/future/0111`:
-  the row's `counted` flag can follow a newer set).
+  the row's `counted` flag now comes from the verdict's own spend; that fix's
+  audit is open).
 - Revocation on the fleet is an ATTRIBUTED close: the key holder's
   `mesh_closed` row and the dialer's log line naming the peer, code 2 and the
   reason, asserted before the held upstream releases.
