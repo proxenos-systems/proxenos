@@ -65,9 +65,10 @@ Within `0.x`:
   the new version beside its row below. `tracker.mjs lint` refuses an item
   still `Owed` in a closed dir, and the next close refuses a Follow-up left
   open (`tools/tracker/README.md` "The close triage").
-- **A phase close's docs commit runs `tools/context-footprint/measure.py --claude-md`
-  and moves that phase's subtree headlines into its `.claude/rules/` file** (rule
-  added 2026-09-16), so CLAUDE.md sheds a closed subsystem's rules instead of growing.
+- **A phase close's docs commit runs `tools/context-footprint/measure.py --claude-md
+  --since <the previous close's bump commit>` and moves that phase's subtree headlines
+  into its `.claude/rules/` file** (rule added 2026-09-16), reading the per-section
+  growth report to find them, so CLAUDE.md sheds a closed subsystem's rules instead of growing.
 - **Released bytes are unique per version** (rule added 2026-08-23). Anything
   distributed *as* "the build of version V" — a tagged `release.yml` artifact, or a
   fleet-wide install treated as V's release — is ONE set of bytes; shipping different
