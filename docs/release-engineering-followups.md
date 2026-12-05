@@ -987,9 +987,10 @@ links here rather than carrying the detail inline.
   domain (t13/86 class (B)) on every added line and path; the script names it
   in plain text (rr-classb-plain-text-1), and its tree-mode arm comes with
   the scrub. The pre-push check reads a section git shows as binary (a UTF-16
-  file, a file under a `binary` attribute) from its blob at the pushed tip. A
-  transcript copied from a seat names each host by its bare seat name: strip
-  the domain by hand before the commit.
+  file, a file under a `binary` attribute) from its blobs, by the ids on the
+  section's `index` line, never by path. A transcript copied from a seat
+  names each host by its bare seat name: strip the domain by hand before the
+  commit.
 - **Dependency-advisory posture: a scheduled loud non-blocking lane; masks are
   loans that clear at the release.** Split 2026-08-07 (the DOMPurify
   GHSA-55q2-fjhq-7xh7 red-wall across every open PR was the forcing case):
