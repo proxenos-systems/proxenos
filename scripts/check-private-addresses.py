@@ -396,6 +396,8 @@ def pinned_files(root, allow_text):
 
 def decode(data):
     """Text, or None for a binary. A UTF-16 BOM is text (PowerShell 5.1's `>`)."""
+    if data[:4] in (codecs.BOM_UTF32_LE, codecs.BOM_UTF32_BE):
+        return data.decode("utf-32", "replace")
     if data[:2] in (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE):
         return data.decode("utf-16", "replace")
     if b"\0" in data[:8192]:
@@ -549,7 +551,11 @@ def check_diff(text, denylist, allowlisted, read_blob=None):
             return [f"{shown(p or '?', denylist)}: binary content not checked ({why})"]
         body = decode(data)
         out = []
-        for k, line in enumerate((data.decode("latin-1") if body is None else body).splitlines(), 1):
+        raw = list(enumerate(data.decode("latin-1").splitlines(), 1))
+        # A blob that holds a NUL is also read raw, as latin-1, whatever its
+        # first bytes claim: two bytes that look like a BOM do not make it text.
+        extra = raw if body is not None and b"\0" in data else []
+        for k, line in (raw if body is None else list(enumerate(body.splitlines(), 1))) + extra:
             if body is not None and not (exempt(p) or p in allowlisted):
                 for label in private_hits(line):
                     out.append(f"{shown(p, denylist)}:{k}: private-address literal ({label})")
@@ -557,7 +563,7 @@ def check_diff(text, denylist, allowlisted, read_blob=None):
                 out.append(f"{shown(p, denylist)}:{k}: denylisted address (entry {entry})")
             if DOMAIN.search(line):
                 out.append(f"{shown(p, denylist)}:{k}: the private domain")
-        return out
+        return list(dict.fromkeys(out))
 
     for line in text.splitlines():
         if line.startswith("diff --git "):
@@ -875,6 +881,13 @@ def self_test():
             == ["denylisted address (entry 1)", "private-address literal (192.168/16)", "the private domain"]
             and not any(v in "".join(refs).lower() for v in (infra9, H, PRIVATE_DOMAIN)),
             f"diff: {name} in a binary section: each value refused, redacted")
+    refs = check_diff(binsec("logs/w32.txt"), deny, set(), lambda _: held.encode("utf-32"))
+    row(sorted(r.split(": ", 1)[1] for r in refs)
+        == ["denylisted address (entry 1)", "private-address literal (192.168/16)", "the private domain"],
+        "diff: a UTF-32 file in a binary section: each value refused")
+    refs = check_diff(binsec("a.mp1"), deny, set(), lambda _: b"\xff\xfe\x01\0" + f"relay {infra9}\n".encode())
+    row(any("denylisted address (entry 1)" in r for r in refs),
+        "diff: a binary whose first bytes look like a BOM: its raw bytes read too")
     true_bin = b"\0" + held.encode()
     refs = check_diff(binsec("a.png"), deny, set(), lambda _: true_bin)
     row(sorted(r.split(": ", 1)[1] for r in refs) == ["denylisted address (entry 1)", "the private domain"],
@@ -930,6 +943,9 @@ def self_test():
                      "PROXENOS_ADDRESS_DENYLIST": os.devnull + ".absent"})
     r = cli("--diff", "diff --git a/g b/g\n--- a/g\n+++ b/g\n@@ -0,0 +1 @@\n+\u03c0\u03c1\u03cc\u03be\u03b5\u03bd\u03bf\u03c2\n")
     row(r.returncode == 0 and b"Traceback" not in r.stderr, "--diff reads UTF-8 stdin under cp1252")
+    r = subprocess.run([sys.executable, "-I", __file__, "--diff", "--tip", ""], input=b"",
+                       capture_output=True)
+    row(r.returncode == 1 and b"usage:" in r.stderr, "--diff --tip with an empty rev: refused as usage")
     r = cli("--message", "fix: x\n\n# ------------------------ >8 ------------------------\n" + H + "\n")
     row(r.returncode == 1, "--message - (a stored message): a literal below a scissors line refused")
 
@@ -1129,7 +1145,7 @@ def main():
         else:
             refusals += check_message(
                 Path(args[1]).read_text(encoding="utf-8", errors="replace"), denylist)
-    elif args[:1] == ["--diff"] and (len(args) == 1 or (len(args) == 3 and args[1] == "--tip")):
+    elif args[:1] == ["--diff"] and (len(args) == 1 or (len(args) == 3 and args[1] == "--tip" and args[2])):
         denylist, refusals = load_denylist()
         if len(args) == 3:
             def read_blob(p, tip=args[2]):
