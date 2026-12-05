@@ -14,7 +14,7 @@
 > **Orchestration revision:** 2026-10-10; prerequisites, integration ownership,
 > identity migration and retirement corrected after the operator's review.
 > This revision is a plan, not a record that any cutover has run.
-> **Scope:** this file owns the two gates, the beta ring and the Apple-team
+> **Scope:** this file owns the gates, the beta ring and the Apple-team
 > cutover (§The beta ring and the cutover), the wave plan, and the hoisted
 > `future/` items (Appendix B). Phase-sized tracks get their own PRDs:
 > gortyn/phase-7 (YubiKey factor), gortyn/phase-8 (Windows fleet-SSH
@@ -127,7 +127,7 @@ an **operator-only beta TestFlight build on a scratch root** to measure H2;
 that rehearsal does not open Gate BETA. The personal Developer ID stays
 unrevoked until RELEASE.
 
-### The two gates
+### The gates
 
 Each criterion is numbered so it can close with a close-text line
 (§Close texts).
@@ -259,21 +259,96 @@ TestFlight proceeds on the premise that TestFlight is outside Texas SB
 `owed/release-readiness/t13/71`, before the product's public launch) and
 t13/71 (before the product's public launch).
 
-**Gate RELEASE — public flip and first tagged release.** Done when:
+**The source gate — the repository goes public.** It comes ahead of Gate
+RELEASE (the operator, 2026-11-28; rr-source-gate-split-1). It takes some
+REL lines whole and some in part; a REL line keeps its number, and a split
+one keeps it on both sides with its part named in words. New criteria are
+numbered SRC-n. Done when:
 
-- **REL-1** `docs/release-engineering-followups.md` has no open item
-  without a written accepted-risk line.
-- **REL-2** The ordering home re-number → scrub commit + RFC1918 lint →
-  public flip is executed with minimal daylight between its steps. The
-  re-number is the operator's, in a separate session; the re-number and the
-  scrub gate ANY public or external release (operator, 2026-10-05).
+- **REL-2, whole.** The ordering home re-number → scrub commit + address
+  lint → public flip is executed with minimal daylight between its steps.
+  The re-number is the operator's, in a separate session; the re-number and
+  the scrub gate ANY public or external release (operator, 2026-10-05).
+  With it, `owed/release-readiness/t13/86` closes at the scrub head and
+  `owed/release-readiness/t13/63` is Fixed.
   *(2026-11-09: "release" here means the repository going public. An
   external TestFlight build is not gated by the re-number or the scrub;
   rr-owed-filing-5.)*
-- **REL-3** The self-hosted runner cutover passes the pre-flip acceptance
-  list in the follow-ups doc.
-- **REL-4** Patent and trademark are filed; the CLA is armed; the
+- **REL-3, its flip part** (rr-rel3-split-1). No fork's pull request can
+  reach a self-hosted runner:
+  - fork-PR workflow approval is set to "Require approval for all outside
+    collaborators";
+  - every pull-request and merge-queue job routes a fork's pull request to
+    a GitHub-hosted runner, and only a same-repository branch to a
+    self-hosted one, as the workflow files show;
+  - no `pull_request_target` job checks out the pull request's code;
+  - a written rule: a fork's workflow run is never approved while a
+    self-hosted label exists, and a wanted outside change is re-pushed as
+    an internal branch after review;
+  - `CONTRIBUTING.md` says outside pull requests are not taken yet and
+    issues are welcome. The operator approves its wording. It is policy,
+    not a control: the approval setting and the never-approve rule are the
+    control;
+  - the proof: a synthetic fork pull request runs only hosted jobs, or none
+    until approved.
+
+  GitHub blocks `pull_request_target` by default in public repositories
+  from 2026-12-02 unless an Actions event policy allows it (its changelog,
+  2026-11-02). No workflow here uses that trigger, so the block adds no
+  control to this line and removes no step.
+- **REL-4, whole.** Patent and trademark are filed; the CLA is armed; the
   `deny.toml` mask set is re-dispositioned.
+- **REL-10, whole.** An accepted-risk line exists for the personal email in
+  history (`.mailmap:1` plus ~495 commits). History is never rewritten
+  here: evidence records pin heads that must stay ancestors.
+- **REL-1, in part:** every follow-ups item that concerns a public
+  repository is closed or has a written accepted-risk line. They are: the
+  licensing and legal go-public items; the Claude Code review's flip step
+  (with SRC-7); the self-hosted Apple-Silicon AVF lane's go-public line;
+  the self-hosted CI fleet (REL-3's flip part); the separate GitHub
+  identity for agent sessions; the homelab exposure (REL-2); the App Store
+  Connect API key's rotation at go-public; `preflight`'s hosted-cache
+  revisit at go-public; and the pre-public hygiene item's action pinning
+  (its sub-item 1).
+- **SRC-1** `owed/release-readiness/t9/75` is done: the census of pins
+  cited in closed docs.
+- **SRC-2** The security sweep is done: every still-open security item
+  whose worst effect is outside denial of service and address disclosure
+  has the operator's pick (fixed before the flip, or accepted and named in
+  the security posture statement), and a delta at the flip's declared head
+  adds none unpicked.
+- **SRC-3** Private vulnerability reporting is live and tested at the flip:
+  reporting is enabled; a test report from an account outside the
+  maintainers arrives and is closed; a test message to the security address
+  is answered; and a merged PR removes `SECURITY.md`'s pre-public marker.
+- **SRC-4** The one go-public disclosure scan has run at the flip's
+  declared head.
+- **SRC-5** A secret scan has run over all history on every ref (branches,
+  tags, pull-request heads), and every hit is a rotated credential or a
+  judged false positive, listed privately by commit and kind, never by
+  value.
+- **SRC-6** An accepted-risk line exists for home paths and machine names
+  in old history, beside REL-10's.
+- **SRC-7** The Actions run logs and uploaded artifacts are handled before
+  the flip, as the operator decides.
+
+**Gate RELEASE — the product release: the first tagged release.** The
+source gate, and done when:
+
+- **REL-1** `docs/release-engineering-followups.md` has no open item
+  without a written accepted-risk line (the source gate takes the items
+  that concern a public repository).
+- **REL-2, REL-4 and REL-10**: in the source gate, whole.
+- **REL-3, its contributions part: before outside contributions are
+  accepted,** the self-hosted runner cutover passes the cutover acceptance
+  list in the follow-ups doc, OR every self-hosted runner a contribution's
+  job can reach is disposable per job, on an isolated network, with no
+  credentials and no seat on the fleet mesh. Such a runner may hold a seat
+  on a dedicated test mesh for automated end-to-end mesh tests when that
+  mesh has its own root and shares no key, grant, credential or relay
+  entitlement with the fleet mesh or the operator's seats, the runner's
+  network reaches neither the home network nor the fleet, and the seat's
+  key is re-minted or made per job (rr-rel3-split-1).
 - **REL-5** A tagged release's DMG and AppImage come out of `release.yml`,
   with the byte-honesty control run and recorded, and the AppImage signed or
   attested (owed from BETA-4).
@@ -290,9 +365,6 @@ t13/71 (before the product's public launch).
   accepted-risk line, and every owed item of a Gate-RELEASE track has its
   fate, its dir `Closed` at the cut's version; `tracker.mjs lint` refuses any
   release-readiness item still `Owed` from workspace `1.0.0` on.
-- **REL-10** An accepted-risk line exists for the personal email in history
-  (`.mailmap:1` plus ~495 commits). History is never rewritten here:
-  evidence records pin heads that must stay ancestors.
 
 ### Tracks
 
