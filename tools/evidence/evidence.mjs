@@ -703,10 +703,10 @@ export function resolveCriterion({ repo = REPO, scopes = SCOPES, record, id }) {
 // the last segment is the fn name.
 const IDENT = /`(?:[A-Za-z0-9_]+::)*([a-z][a-z0-9]*(?:_[a-z0-9]+)+)`/g;
 const PATHISH = /`([A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+\/?)`/g;
-const TEST_ATTR = /^\s*#\[[a-z_:]*test\b/;
-const FN_LINE = /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:const\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s+([a-z_][a-z0-9_]*)/;
-const TRAILER = /^Re-verified: (\S+)(?: (\S+))? — (\S.*)$/;
-const HOW = { splice: /^splice (?=.*(?<![0-9])\d{8}-\d{6}Z-\d+-\d{6}(?![0-9])).* at [0-9a-f]{7,40}$/, mechanical: /^mechanical: \S/, ruling: /^operator ruling \d{4}-\d{2}-\d{2}\b/ };
+export const TEST_ATTR = /^\s*#\[[a-z_:]*test\b/;
+export const FN_LINE = /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:const\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s+([a-z_][a-z0-9_]*)/;
+export const TRAILER = /^Re-verified: (\S+)(?: (\S+))? — (\S.*)$/;
+export const HOW = { splice: /^splice (?=.*(?<![0-9])\d{8}-\d{6}Z-\d+-\d{6}(?![0-9])).* at [0-9a-f]{7,40}$/, mechanical: /^mechanical: \S/, ruling: /^operator ruling \d{4}-\d{2}-\d{2}\b/ };
 
 // The attribute and doc block above the fn on 1-based line `start`: its first
 // line, and whether a `#[…test]` attribute is in it. A multi-line attribute

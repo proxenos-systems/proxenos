@@ -1,0 +1,2132 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Proxenos Systems PBC
+# python3 >= 3.9, standard library only; run through scripts/checks.sh.
+"""The checks a commit, a push and a post need, as one command (the engine behind scripts/checks.sh).
+
+Stages (each writes ONE report, prints its sha256 and one verdict line):
+  staged  --msg FILE [--approved-msg-sha256 H] [--approved-diff-sha256 H] [--accepted-copy FILE]
+          [--lint auto|always|never]
+      the index and the message file, before `git commit`. The commit-msg hook runs it. During a merge
+      (MERGE_HEAD present) it reads one line, "merge in progress: judged at its commit".
+  commit  [--sha SHA] [--approved-msg FILE] [--approved-msg-sha256 H] [--approved-diff-sha256 H]
+          [--approved-patch FILE] [--file PATH SHA256]... [--prior-head SHA]
+      one commit, right after `git commit`; a merge commit is judged with both parents.
+  range   [--head SHA] [--branch NAME] [--batch FILE]...
+      the commits base..head, judged on a throwaway merge of the head with the freshly fetched base, as CI
+      judges the PR's merge ref. Read-only on --repo.
+  post    --pr N --file F --accepted-sha256 H --head SHA [--reply ID (--fixed SHA | --not-changed) | --comment]
+          [--accepted-copy FILE] [--post | --dry-run]
+      a PR body, a reply on a review thread, or a plain PR comment. Without --post it posts NOTHING (a
+      check-only run; --dry-run means the same). Its report's first line names the run.
+  --self-test [--keep]   plants on throwaway clones of THIS repository (rows that need main's own content)
+  --test                 hermetic: a throwaway repository of its own, no network (CI runs this)
+Every stage takes --repo DIR, --base REF, --pr N, --out-dir DIR, --remote-url URL, --public.
+
+The base: --base REF; else the PR's base branch when --pr names a PR or one is found for the branch (gh);
+else main. Every stage merges the fetched base, and range's commits are base..head. The header names the
+base, its sha and where it came from. A fetch that fails is a FAIL: a stale base reproduces the drift the
+merge exists to catch.
+
+Row verdicts: PASS; JUDGE (a reader rules on the listed lines); FAIL; SKIPPED (the row could not run:
+never a pass); N/A (the row does not apply, with the reason); WAIVERS (range: answered-stop lines the range
+adds, listed). The report's verdict is the worst row: FAIL > SKIPPED (printed INCOMPLETE) > WAIVERS ADDED >
+JUDGE > PASS. Exit: 0 PASS, JUDGE or WAIVERS ADDED; 1 FAIL or INCOMPLETE; 2 an input error (a required
+private list missing included); 3 (staged) a REAL HIT: a scan line to fix before committing.
+
+Local-only rows (approved hashes, the census FLAG, trailer run heads, run heads, the accepted copy) read
+inputs that live only on a maintainer's machine. In public mode (`CI` set, or --public) they are N/A,
+"local-only row"; locally, a missing input is SKIPPED. Public mode prints class, path:line and counts for
+scan lines, never a matched line, and names files by base name.
+
+Answered stops. A `stop:` line a maintainer's ruling answered passes when docs/decisions/answered/
+<branch>.tsv (branch `/` read as `-`) holds `class<TAB>place<TAB>sha256 of the line<TAB>ruling id` and the
+ruling id has its ledger row; or, locally, when the report it appeared in is listed by sha256, with the
+ruling id, in answered.txt beside the reports. Lines the range itself adds to that file are WAIVERS,
+listed in their own section, in public mode too. Where git config proxenos.privatePatterns is `required`,
+an added waiver that no listed report answered is itself a stop.
+
+Local inputs (git config keys, never tracked): proxenos.checks.census (the census file whose section 3
+lists the files a FLAG names) and proxenos.checks.census.sha256.
+
+Reports are deterministic text (no clock, no temporary path), written once to the out dir (default: the
+primary checkout's .claude/checks/; public mode: ./checks-reports/), never overwritten, with the wrapped
+tools' raw outputs beside them in <report>.raw/. Nothing is written to --repo's worktree or index: git
+objects live in a throwaway `git clone --shared` under $TMPDIR, deleted at exit (--keep keeps it).
+
+The tools run from the merge (the bytes CI runs): .githooks/commit-msg, scripts/check-change-text.py,
+scripts/check-disclosure.py, scripts/check-commit.sh, scripts/check-private-addresses.py,
+tools/tracker/tracker.mjs, tools/evidence/evidence.mjs, tools/review/threads.sh. Children run with
+PROXENOS_CHECKS_INNER=1, so the merge's commit-msg hook does not call this command again.
+"""
+import argparse
+import difflib
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+GH = os.environ.get("CHECKS_GH") or "gh"  # a test override; row rT names it
+GH_REPO = os.environ.get("CHECKS_GH_REPO") or "proxenos-systems/proxenos"
+EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+
+RANK = {"PASS": 0, "N/A": 0, "JUDGE": 1, "WAIVERS": 2, "SKIPPED": 3, "FAIL": 4}
+RUN_ID = re.compile(r"\b\d{8}-\d{6}Z-\d+-\d{6}\b")
+RR_ID = re.compile(r"\brr-[a-z0-9]+(?:-[a-z0-9]+)+")
+IDENT = re.compile(r"`(?:[A-Za-z0-9_]+::)*([a-z][a-z0-9]*(?:_[a-z0-9]+)+)`")
+SELF_CHANGE = re.compile(r"^(scripts/checks\.(sh|py)$|scripts/check-[^/]*\.(py|sh)$|scripts/disclosure-classes\.tsv$|"
+                         r"\.githooks/|tools/tracker/|tools/evidence/|\.github/workflows/)")
+LINT_AUTO = re.compile(r"^(docs/|tools/|scripts/|changelog\.d/|CLAUDE\.md$|\.claude/rules/|\.githooks/)")
+REPLY_LEADS = ("**Fixed in", "**Not changed.**", "**Not changed, awaiting ruling.**")
+ROW_MARKERS = ("Spent.", "Superseded by ", "Partly superseded by ", "Source not recovered.")
+LEDGER_PATH = re.compile(r"^docs/decisions/(rulings\.md|pending/[^/]+\.md)$")
+ROW_LINE = re.compile(r"^\|\s*(rr-[a-z0-9]+(?:-[a-z0-9]+)+)\s*\|")
+INNER = {"PROXENOS_CHECKS_INNER": "1"}
+
+
+def sha256_bytes(b):
+    return hashlib.sha256(b).hexdigest()
+
+
+def sha256_file(path):
+    with open(path, "rb") as f:
+        return sha256_bytes(f.read())
+
+
+def run(cmd, cwd=None, inp=None, env_extra=None, timeout=None):
+    env = dict(os.environ)
+    env["LC_ALL"] = "C"
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    env.update(INNER)
+    if env_extra:
+        env.update(env_extra)
+    try:
+        p = subprocess.run(cmd, cwd=cwd, input=inp, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
+                           timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return 124, b"", b"timed out"
+    except OSError as e:
+        return 127, b"", str(e).encode()
+    return p.returncode, p.stdout, p.stderr
+
+
+def git(repo, *args, inp=None):
+    return run(["git", "-C", repo] + list(args), inp=inp)
+
+
+def git_out(repo, *args):
+    rc, out, err = git(repo, *args)
+    if rc != 0:
+        raise RuntimeError("git %s: %s" % (" ".join(args), err.decode(errors="replace").strip()))
+    return out.decode(errors="replace").strip()
+
+
+def tail(b, n=25):
+    return b.decode(errors="replace").rstrip("\n").splitlines()[-n:]
+
+
+def is_public(a):
+    return bool(getattr(a, "public", False) or os.environ.get("CI"))
+
+
+class Report:
+    def __init__(self, stage, public=False):
+        self.stage = stage
+        self.public = public
+        self.first = None
+        self.header = []
+        self.rows = []
+        self.sections = []
+
+    def row(self, rid, title, verdict, lines=()):
+        assert verdict in RANK, verdict
+        self.rows.append((rid, title, verdict, list(lines)))
+        return verdict
+
+    def verdict(self):
+        worst = max([RANK[v] for _, _, v, _ in self.rows] or [0])
+        if worst == RANK["WAIVERS"]:
+            n = sum(len([l for l in r[3] if l.startswith("waiver:")]) for r in self.rows if r[2] == "WAIVERS")
+            return "WAIVERS ADDED: %d" % n
+        return {0: "PASS", 1: "JUDGE", 3: "INCOMPLETE", 4: "FAIL"}[worst]
+
+    def text(self):
+        out = []
+        if self.first:
+            out.append(self.first)
+        out.append("# checks %s report%s" % (self.stage, " (public mode)" if self.public else ""))
+        out += ["# " + h for h in self.header]
+        out.append("")
+        for rid, title, v, lines in self.rows:
+            out.append("%-4s %-8s %s" % (rid, v, title))
+            out += ["       " + l for l in lines]
+        out.append("")
+        judge = [r for r in self.rows if r[2] == "JUDGE"]
+        out.append("VERDICT: %s (rows: %s)" % (self.verdict(), " ".join("%s=%s" % (r[0], r[2]) for r in self.rows)))
+        if judge:
+            out.append("JUDGE: %d lines in rows %s" % (sum(max(1, len(r[3])) for r in judge),
+                                                       " ".join(r[0] for r in judge)))
+        for title, lines in self.sections:
+            out.append("")
+            out.append("## " + title)
+            out += lines
+        out.append("")
+        out.append("## Lines for comparison (one per line of a FAIL, JUDGE, WAIVERS or SKIPPED row; info lines left out)")
+        for rid, title, v, lines in self.rows:
+            if v in ("FAIL", "JUDGE", "SKIPPED", "WAIVERS"):
+                for l in (lines or ["(row %s, no lines)" % v]):
+                    if not l.startswith(("info:", "advisory:")):
+                        out.append("L %s %s" % (rid, l))
+        return "\n".join(out) + "\n"
+
+    def save(self, out_dir, head):
+        os.makedirs(out_dir, exist_ok=True)
+        body = self.text().encode()
+        n = 1
+        while True:
+            path = os.path.join(out_dir, "%s-%s-%d.txt" % (self.stage, (head or "none")[:12], n))
+            try:
+                fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o444)
+            except FileExistsError:
+                n += 1
+                continue
+            with os.fdopen(fd, "wb") as f:
+                f.write(body)
+            return path, sha256_bytes(body)
+
+
+def stdout_summary(rep, path, digest):
+    if rep.first:
+        print(rep.first)
+    print("checks %s: report %s" % (rep.stage, os.path.basename(path) if rep.public else path))
+    print("sha256 %s" % digest)
+    for rid, title, v, lines in rep.rows:
+        if v in ("FAIL", "SKIPPED", "JUDGE", "WAIVERS"):
+            real = sum(1 for l in lines if l.startswith("real hit:"))
+            stop = " (stop lines: %d)" % sum(1 for l in lines if l.startswith("stop:")) if any(
+                l.startswith("stop:") for l in lines) else ""
+            print("  %-4s %-8s %s: %d line(s)%s%s" % (rid, v, title, len(lines), stop,
+                                                    " (REAL HITS: %d)" % real if real else ""))
+    v = rep.verdict()
+    judge = [r for r in rep.rows if r[2] == "JUDGE"]
+    print("VERDICT: %s%s" % (v, (": %d lines" % sum(max(1, len(r[3])) for r in judge)) if v == "JUDGE" else ""))
+
+
+def finish(rep, out_dir, head, raw_tmp, real_hits=0, input_error=False):
+    path, digest = rep.save(out_dir, head)
+    if raw_tmp and os.path.isdir(raw_tmp) and os.listdir(raw_tmp) and not rep.public:
+        shutil.copytree(raw_tmp, path[:-4] + ".raw")
+    stdout_summary(rep, path, digest)
+    if input_error:
+        return 2
+    if real_hits:
+        print("REAL HITS: %d (fix before committing; the lines are in the report)" % real_hits)
+        return 3
+    return 1 if rep.verdict() in ("FAIL", "INCOMPLETE") else 0
+
+
+def default_out_dir(repo, public):
+    if public:
+        return os.path.join(os.getcwd(), "checks-reports")
+    common = os.path.abspath(os.path.join(repo, git_out(repo, "rev-parse", "--git-common-dir")))
+    return os.path.join(os.path.dirname(common), ".claude", "checks")
+
+
+def remote_url(repo, given):
+    if given:
+        return given
+    rc, out, _ = git(repo, "remote", "get-url", "origin")
+    return out.decode().strip() if rc == 0 else ""
+
+
+def current_branch(repo):
+    rc, out, _ = git(repo, "symbolic-ref", "-q", "--short", "HEAD")
+    return out.decode().strip() if rc == 0 else ""
+
+
+def gh_json(args, timeout=30):
+    rc, out, err = run([GH] + args, timeout=timeout)
+    if rc != 0:
+        return None, " ".join(tail(err, 1)) or "gh exit %d" % rc
+    try:
+        return json.loads(out or b"{}"), ""
+    except ValueError:
+        return None, "gh printed no JSON"
+
+
+def resolve_base(repo, a):
+    """-> (base ref, where it came from)."""
+    if a.base:
+        return a.base, "--base"
+    pr = getattr(a, "pr", None)
+    target = str(pr) if pr else current_branch(repo)
+    if target:
+        data, why = gh_json(["pr", "view", target, "--repo", GH_REPO, "--json", "baseRefName,number"])
+        if data and data.get("baseRefName"):
+            return data["baseRefName"], "PR #%s's base branch" % data.get("number", pr)
+        return "main", "main (no PR found for %s: %s)" % ("#" + target if pr else "the branch", why or "none")
+    return "main", "main (detached HEAD, no PR named)"
+
+
+def row_overrides(rep, a):
+    seen = [v for v in ("CHECKS_GH", "CHECKS_GH_REPO", "CHECKS_THREADS") if os.environ.get(v)]
+    if getattr(a, "remote_url", None):
+        seen.append("--remote-url")
+    if seen:
+        return rep.row("rT", "overrides in effect (a report made with one is never a PASS)", "JUDGE",
+                       ["override: " + x for x in seen])
+    return rep.row("rT", "overrides in effect", "PASS", ["info: none"])
+
+
+class Trial:
+    """A throwaway --shared clone of --repo's objects, at a head merged with the freshly fetched base."""
+
+    def __init__(self, repo, url, base, base_why, keep=False):
+        self.repo = repo
+        self.common = os.path.abspath(os.path.join(repo, git_out(repo, "rev-parse", "--git-common-dir")))
+        self.url = url
+        self.base = base
+        self.base_why = base_why
+        self.keep = keep
+        self.tmp = tempfile.mkdtemp(prefix="checks-")
+        self.dir = os.path.join(self.tmp, "trial")
+        self.base_tip = None
+        self.merged = False
+
+    def close(self):
+        if self.keep:
+            print("checks: kept %s" % self.tmp, file=sys.stderr)
+        else:
+            shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def build(self, rep, head, patch=None):
+        title = "fetch the base and merge it (throwaway clone)"
+        rc, _, err = run(["git", "clone", "-q", "--shared", "--no-checkout", self.common, self.dir])
+        if rc != 0:
+            rep.row("rM", title, "FAIL", ["clone failed: " + l for l in tail(err, 5)])
+            return False
+        if re.fullmatch(r"[0-9a-f]{7,40}", self.base) and git(self.dir, "rev-parse", "-q", "--verify",
+                                                              self.base + "^{commit}")[0] == 0:
+            self.base_tip = git_out(self.dir, "rev-parse", self.base + "^{commit}")
+            fetched = "a commit, not fetched"
+        else:
+            rc, _, err = git(self.dir, "fetch", "-q", "--no-tags", self.url,
+                             "+refs/heads/%s:refs/remotes/base" % self.base)
+            if rc != 0:
+                local = git(self.repo, "rev-parse", "-q", "--verify", "refs/remotes/origin/" + self.base)[1] \
+                    .decode().strip()
+                rep.header.append("base %s (%s): fetch FAILED" % (self.base, self.base_why))
+                rep.row("rM", title, "FAIL",
+                        ["fetch of %s from the remote failed; the local origin/%s is %s: a stale base reproduces "
+                         "the drift this merge exists to catch" % (self.base, self.base, local or "absent")]
+                        + ["git: " + l for l in tail(err, 3)])
+                return False
+            self.base_tip = git_out(self.dir, "rev-parse", "refs/remotes/base")
+            fetched = "fetched"
+        rep.header.append("base %s at %s (%s; %s)" % (self.base, self.base_tip, self.base_why, fetched))
+        rc, _, err = git(self.dir, "checkout", "-q", "--detach", head)
+        if rc != 0:
+            rep.row("rM", title, "FAIL", ["checkout of %s failed: %s" % (head, " ".join(tail(err, 2)))])
+            return False
+        rc, out, err = run(["git", "-C", self.dir, "-c", "commit.gpgsign=false", "-c", "user.name=checks",
+                            "-c", "user.email=checks@checks.invalid", "merge", "-q", "--no-edit", self.base_tip])
+        if rc != 0:
+            rep.row("rM", title, "FAIL", ["the merge of %s with the base %s %s conflicts (CI could not run either): "
+                                          "merge the base first" % (head[:12], self.base, self.base_tip[:12])]
+                    + tail(out + err, 6))
+            return False
+        self.merged = True
+        lines = ["head %s merged with the base %s %s" % (head, self.base, self.base_tip)]
+        if patch is not None and patch.strip():
+            rc, _, err = git(self.dir, "apply", "--index", "-", inp=patch)
+            if rc != 0:
+                rep.row("rM", title, "FAIL", lines + ["the staged patch does not apply on that merge: merge the base "
+                                                      "first"] + tail(err, 4))
+                self.merged = False
+                return False
+            lines.append("staged patch applied on the merge")
+        rep.row("rM", title, "PASS", lines)
+        return True
+
+
+# ---------------------------------------------------------------- messages and the ledger
+
+def parse_trailers(msg_bytes):
+    rc, out, _ = run(["git", "interpret-trailers", "--parse"], inp=msg_bytes)
+    return out.decode(errors="replace").splitlines() if rc == 0 else []
+
+
+def message_body(msg_text, trailers):
+    lines = [l for l in msg_text.splitlines() if not l.startswith("#")]
+    tset = set(t.strip() for t in trailers)
+    paras, cur = [], []
+    for l in lines:
+        if l.strip() == "":
+            if cur:
+                paras.append(cur)
+                cur = []
+        else:
+            cur.append(l)
+    if cur:
+        paras.append(cur)
+    if paras and all(l.strip() in tset or l.startswith((" ", "\t")) for l in paras[-1]):
+        paras = paras[:-1]
+    return "\n".join("\n".join(p) for p in paras)
+
+
+def ruling_trailer_ids(msg_text):
+    ids = []
+    for t in parse_trailers(msg_text.encode()):
+        m = re.match(r"^Ruling:\s*(\S+)", t, re.I)
+        if m:
+            ids.append(m.group(1))
+    return ids
+
+
+def ledger_texts(tree):
+    files = [os.path.join(tree, "docs/decisions/rulings.md")]
+    pend = os.path.join(tree, "docs/decisions/pending")
+    if os.path.isdir(pend):
+        files += [os.path.join(pend, f) for f in sorted(os.listdir(pend)) if f.endswith(".md")]
+    out = []
+    for f in files:
+        try:
+            with open(f, encoding="utf-8", errors="replace") as fh:
+                out.append(fh.read())
+        except OSError:
+            pass
+    return out
+
+
+def ledger_has_row(tree, rid):
+    row = re.compile(r"^\|\s*" + re.escape(rid) + r"\s*\|", re.M)
+    return any(row.search(t) for t in ledger_texts(tree))
+
+
+def ledger_has_section(tree, rid):
+    sec = re.compile(r"^###\s+" + re.escape(rid) + r"(?![a-z0-9-])", re.M)
+    return any(sec.search(t) for t in ledger_texts(tree))
+
+
+def added_ledger_rows(diff_text):
+    out, path, n = [], None, 0
+    for l in diff_text.splitlines():
+        if l.startswith("+++ "):
+            path = l[6:] if l.startswith("+++ b/") else None
+            continue
+        if l.startswith("--- ") or l.startswith("diff --git"):
+            continue
+        h = re.match(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@", l)
+        if h:
+            n = int(h.group(1))
+            continue
+        if l.startswith("+"):
+            m = ROW_LINE.match(l[1:])
+            if path and LEDGER_PATH.match(path) and m:
+                cells = l[1:].split("|")
+                out.append((path, n, m.group(1), cells[3].strip() if len(cells) > 3 else ""))
+            n += 1
+        elif l.startswith(" "):
+            n += 1
+    return out
+
+
+def row_ledger_form(rep, tree, diff_text, label):
+    rows = added_ledger_rows(diff_text)
+    title = "each ledger row the %s adds has a ### section or opens with a row-only marker" % label
+    if not rows:
+        return rep.row("rL", title, "N/A", ["no ledger row added"])
+    bad = ["stop: %s:%d: %s has no ### section and its Decision cell opens with none of %s"
+           % (p, n, rid, " / ".join(m.strip() for m in ROW_MARKERS)) for p, n, rid, dec in rows
+           if not dec.startswith(ROW_MARKERS) and not ledger_has_section(tree, rid)]
+    if bad:
+        return rep.row("rL", title, "FAIL", bad)
+    return rep.row("rL", title, "PASS", ["info: %d row(s)" % len(rows)])
+
+
+def row_trailer_rows(rep, msg_text, tree, label):
+    ids = ruling_trailer_ids(msg_text)
+    title = "each Ruling: trailer id has its ledger row (%s)" % label
+    if not ids:
+        return rep.row("r6", title, "N/A", ["no Ruling: trailer"])
+    missing = [i for i in ids if not ledger_has_row(tree, i)]
+    if missing:
+        return rep.row("r6", title, "FAIL", ["%s: no row in rulings.md or a pending fragment of the merge" % i
+                                             for i in missing])
+    return rep.row("r6", title, "PASS", ["%d id(s)" % len(ids)])
+
+
+def row_body_ids(rep, msg_text, label):
+    trailers = parse_trailers(msg_text.encode())
+    tids = set(ruling_trailer_ids(msg_text))
+    named = sorted(set(RR_ID.findall(message_body(msg_text, trailers))) - tids)
+    title = "a ruling id the body names has its Ruling: trailer (%s)" % label
+    if named:
+        return rep.row("r7", title, "JUDGE", ["%s is named in the body with no Ruling: trailer: does the commit rest "
+                                              "on it?" % i for i in named])
+    return rep.row("r7", title, "PASS")
+
+
+def row_deskid(rep, texts):
+    hits = []
+    for name, data in texts:
+        for n, l in enumerate(data.splitlines(), 1):
+            if re.search(r"\barb-[0-9]+", l):
+                hits.append("stop: %s line %d%s" % (name, n, "" if rep.public else " | " + l))
+    if hits:
+        return rep.row("r5", "no arb-N desk id", "FAIL", hits)
+    return rep.row("r5", "no arb-N desk id", "PASS")
+
+
+def row_body_length(rep, msg_text):
+    n = len([l for l in msg_text.splitlines() if not l.startswith("#")])
+    if n > 40:
+        return rep.row("r19", "message body length", "JUDGE", ["%d lines, over 40: trim or say why" % n])
+    return rep.row("r19", "message body length", "PASS", ["%d lines" % n])
+
+
+# ---------------------------------------------------------------- tools from the merge
+
+def tool(tree, rel):
+    p = os.path.join(tree, rel)
+    return p if os.path.isfile(p) else None
+
+
+def row_hook(rep, tree, msg_path, label):
+    title = "commit-msg hook (the merge's) on " + label
+    hook = tool(tree, ".githooks/commit-msg")
+    if not hook:
+        return rep.row("r2", title, "SKIPPED", ["no .githooks/commit-msg in the merge"])
+    rc, out, err = run(["bash", hook, msg_path], cwd=tree)
+    text = (out + err).decode(errors="replace")
+    if rc != 0:
+        return rep.row("r2", title, "FAIL", tail(out + err, 12))
+    if "SKIPPED" in text or "skipped" in text:
+        return rep.row("r2", title, "SKIPPED", [l for l in text.splitlines() if "kip" in l][:5])
+    return rep.row("r2", title, "PASS")
+
+
+def row_address_diff(rep, tree, diff_bytes, label):
+    title = "address check on the added lines (%s)" % label
+    lint = tool(tree, "scripts/check-private-addresses.py")
+    if not lint:
+        rep.row("r14", title, "SKIPPED", ["no address script in the merge"])
+        return False
+    if not diff_bytes.strip():
+        rep.row("r14", title, "N/A", ["no added lines"])
+        return True
+    rc, out, err = run(["python3", "-I", lint, "--diff"], cwd=tree, inp=diff_bytes)
+    if rc != 0:
+        rep.row("r14", title, "FAIL", tail(out + err, 10))
+        return False
+    rep.row("r14", title, "PASS")
+    return True
+
+
+def row_factcheck(rep, tree, raw, repo, head, text_path, patch_path=None):
+    title = "change text: quoted strings, hashes, paths and ids exist where the text says"
+    script = tool(tree, "scripts/check-change-text.py")
+    if not script:
+        return rep.row("r3", title, "SKIPPED", ["no scripts/check-change-text.py in the merge"])
+    out_path = os.path.join(raw, "change-text-%d.txt" % len(os.listdir(raw)))
+    cmd = ["python3", "-I", script, "--repo", repo, "--head", head, "--text", text_path, "--out", out_path]
+    if patch_path:
+        cmd += ["--diff", patch_path]
+    rc, out, err = run(cmd)
+    if rc == 2 or not os.path.isfile(out_path):
+        return rep.row("r3", title, "FAIL", ["check-change-text exit %d" % rc] + tail(out + err, 6))
+    rep_t = open(out_path, encoding="utf-8", errors="replace").read()
+    tot = re.search(r"^Totals: FOUND (\d+) · NOT FOUND (\d+) · UNCHECKED (\d+)", rep_t, re.M)
+    lines = ["info: FOUND %s, NOT FOUND %s, UNCHECKED %s" % tot.groups()] if tot else []
+    words = re.findall(r"word pattern: (\d+) hit lines", rep_t)
+    if words:
+        lines.append("info: word check (a prompt, never the verdict): %s hit lines" % "+".join(words))
+    listed = []
+    nf = rep_t.split("## NOT FOUND / UNCHECKED list", 1)
+    if len(nf) == 2:
+        for l in nf[1].splitlines()[1:]:
+            if l.startswith("## "):
+                break
+            if l.strip() and l.strip() != "(none)":
+                listed.append(re.sub(r"^\S+?: ", "", l, count=1))
+    if rc == 1 or listed:
+        return rep.row("r3", title + " (a NOT FOUND may be a form: the reader)", "JUDGE", lines + listed)
+    return rep.row("r3", title, "PASS", lines)
+
+
+def scan(rep, scanner_tree, raw, args, a, repo):
+    """Runs the scanner; -> (rc, matches as dicts) or (rc, None) on an input error."""
+    script = tool(scanner_tree, "scripts/check-disclosure.py") or os.path.join(HERE, "check-disclosure.py")
+    out_path = os.path.join(raw, "scan-%d.txt" % len(os.listdir(raw)))
+    cmd = ["python3", "-I", script, "--out", out_path, "--config-repo", repo] + args
+    if is_public(a):
+        cmd.append("--public")
+    rc, out, err = run(cmd)
+    if rc == 2 or not os.path.isfile(out_path):
+        return 2, None, tail(out + err, 4)
+    body = open(out_path, encoding="utf-8", errors="replace").read()
+    ms = [l for l in body.splitlines() if l.startswith("M ")]
+    ks = [l for l in body.splitlines() if l.startswith("K ")]
+    hdr = [l[2:] for l in body.splitlines() if l.startswith("# ") and ("private list" in l or "NOTICE" in l
+                                                                        or "exempt" in l or "classes:" in l)]
+    matches = []
+    k_iter = iter(ks)
+    for l in ms:
+        head, _, rest = l.partition(" | ")
+        parts = head.split(" ", 7)
+        verdict, mark, cls, rule, h12, place = parts[1], parts[2], parts[3], parts[4], parts[5], parts[6] + (
+            " " + parts[7] if len(parts) > 7 else "")
+        m = {"verdict": verdict, "real": mark == "real", "class": cls, "rule": rule, "place": place, "detail": rest}
+        if verdict != "ok":
+            k = next(k_iter).split(" ", 4)
+            m["hash"], m["key"] = k[3], k[4]
+        matches.append(m)
+    return rc, matches, hdr
+
+
+def scan_line(m, public):
+    detail = m["detail"] if not public else m["detail"].split(" | ")[0]
+    return "%s %s sha256 %s | %s" % (m["class"], m["place"], m["hash"][:12], detail)
+
+
+# ---------------------------------------------------------------- answered stops and waivers
+
+def answered_name(branch):
+    return "docs/decisions/answered/%s.tsv" % branch.replace("/", "-")
+
+
+def parse_answered(text):
+    """-> ([(class, place, hash, ruling)], [malformed line])"""
+    good, bad = [], []
+    for n, l in enumerate(text.splitlines(), 1):
+        if not l.strip() or l.startswith("#"):
+            continue
+        f = l.split("\t")
+        if len(f) != 4 or not re.fullmatch(r"[0-9a-f]{64}", f[2]) or not RR_ID.fullmatch(f[3]):
+            bad.append("line %d is not class<TAB>place<TAB>sha256<TAB>ruling id" % n)
+            continue
+        good.append(tuple(f))
+    return good, bad
+
+
+def tracked_answered(tree, base_tip, branch):
+    """-> (lines in the merge, lines the range adds (not on the base), problems)."""
+    if not branch:
+        return [], [], []
+    rel = answered_name(branch)
+    p = os.path.join(tree, rel)
+    if not os.path.isfile(p):
+        return [], [], []
+    now, bad = parse_answered(open(p, encoding="utf-8", errors="replace").read())
+    old = []
+    if base_tip:
+        rc, out, _ = git(tree, "show", "%s:%s" % (base_tip, rel))
+        if rc == 0:
+            old, _ = parse_answered(out.decode("utf-8", "replace"))
+    added = [x for x in now if x not in old]
+    probs = ["stop: %s %s" % (rel, b) for b in bad]
+    for c, place, h, rid in now:
+        if not ledger_has_row(tree, rid):
+            probs.append("stop: %s: %s names %s, which has no ledger row in the merge" % (rel, place, rid))
+    return now, added, probs
+
+
+def local_answered(out_dir):
+    """answered.txt beside the reports: `<report sha256> <ruling id>` -> {(class, key, hash): (rid, report sha)}"""
+    path = os.path.join(out_dir, "answered.txt")
+    keys, problems = {}, []
+    if not os.path.isfile(path):
+        return keys, problems, False
+    by_hash = {}
+    for f in sorted(os.listdir(out_dir)):
+        if f.endswith(".txt") and f != "answered.txt":
+            try:
+                by_hash[sha256_file(os.path.join(out_dir, f))] = os.path.join(out_dir, f)
+            except OSError:
+                pass
+    for l in open(path, encoding="utf-8", errors="replace").read().splitlines():
+        f = l.split()
+        if not f or l.startswith("#"):
+            continue
+        if len(f) < 2 or not re.fullmatch(r"[0-9a-f]{64}", f[0]):
+            problems.append("answered.txt: a line that is not `<report sha256> <ruling id>`")
+            continue
+        rp = by_hash.get(f[0])
+        if not rp:
+            problems.append("answered.txt: report %s is not beside it" % f[0][:12])
+            continue
+        body = open(rp, encoding="utf-8", errors="replace").read()
+        for kl in body.split("## Stop keys", 1)[1].splitlines()[1:] if "## Stop keys" in body else []:
+            if not kl.startswith("K\t"):
+                break
+            _, c, key, h = kl.split("\t", 3)
+            keys[(c, key, h)] = (f[1], f[0])
+    return keys, problems, True
+
+
+# ---------------------------------------------------------------- evidence.mjs grammar (the merge's own)
+
+NODE_EXPORTS = (
+    "const m = await import(process.argv[1]);"
+    "const src = (r) => ({ source: r.source, flags: r.flags });"
+    "console.log(JSON.stringify({ TRAILER: src(m.TRAILER), TEST_ATTR: src(m.TEST_ATTR), FN_LINE: src(m.FN_LINE),"
+    " HOW: Object.fromEntries(Object.entries(m.HOW).map(([k, v]) => [k, src(v)])) }));"
+)
+NODE_MATCH = (
+    "const m = await import(process.argv[1]);"
+    "const lines = JSON.parse(require('fs').readFileSync(0, 'utf8'));"
+)
+
+
+def evidence_grammar(tree):
+    """-> (dict of compiled regexes, None) or (None, why). The patterns are evidence.mjs's own exports, read with
+    node, and each is checked against node's own verdict on a fixture set before use."""
+    ev = tool(tree, "tools/evidence/evidence.mjs")
+    if not ev:
+        return None, "no tools/evidence/evidence.mjs in the merge"
+    if shutil.which("node") is None:
+        return None, "no node on this host"
+    url = "file://" + os.path.abspath(ev)
+    rc, out, err = run(["node", "--input-type=module", "-e", NODE_EXPORTS, url])
+    if rc != 0:
+        return None, "evidence.mjs exports no TRAILER/HOW/TEST_ATTR/FN_LINE: " + " ".join(tail(err, 2))
+    try:
+        d = json.loads(out)
+        g = {k: re.compile(d[k]["source"]) for k in ("TRAILER", "TEST_ATTR", "FN_LINE")}
+        g["HOW"] = {k: re.compile(v["source"]) for k, v in d["HOW"].items()}
+    except (ValueError, KeyError, re.error) as e:
+        return None, "evidence.mjs's patterns do not compile here: %s" % e
+    return g, None
+
+
+def trailer_problem(g, line):
+    """evidence.mjs touched's own reading of one `Re-verified:` line: None when it honours it, else why not."""
+    m = g["TRAILER"].match(line)
+    if not m:
+        return "not `Re-verified: <record> [<pin>] — <how>`"
+    how, pin = m.group(3), m.group(2)
+    if g["HOW"]["ruling"].search(how):
+        return None
+    if not g["HOW"]["splice"].search(how) and not g["HOW"]["mechanical"].search(how):
+        return ("the how must be `splice <text naming a panoptest run id> at <sha>`, `mechanical: <why the "
+                "assertions are unchanged>` or `operator ruling <date>`")
+    if pin is None:
+        return "only an operator ruling may cover a whole record; name the pin"
+    return None
+
+
+# ---------------------------------------------------------------- local-only rows
+
+def run_stores(repo):
+    rc, out, _ = git(repo, "worktree", "list", "--porcelain")
+    dirs = [l[len("worktree "):] for l in out.decode(errors="replace").splitlines() if l.startswith("worktree ")]
+    return [os.path.join(d, ".panoptest", "runs") for d in dirs]
+
+
+def find_run(repo, run_id):
+    for d in run_stores(repo):
+        p = os.path.join(d, run_id, "meta.json")
+        if os.path.isfile(p):
+            try:
+                return json.load(open(p)), os.path.join(d, run_id)
+            except (OSError, ValueError):
+                return {"_unreadable": True}, None
+    return None, None
+
+
+def row_run_heads(rep, repo, text, a, cited_commit=None):
+    title = "each cited run's meta.json head and dirty flag"
+    if is_public(a):
+        return rep.row("r13", title, "N/A", ["local-only row"])
+    ids = sorted(set(RUN_ID.findall(text)))
+    if not ids:
+        return rep.row("r13", title, "N/A", ["no run id cited"])
+    lines, missing = [], []
+    for i in ids:
+        m, _ = find_run(repo, i)
+        if m is None or m.get("_unreadable"):
+            missing.append("stop: run %s: no readable meta.json in any worktree's run store" % i)
+            continue
+        g = (m.get("context") or {}).get("git") or {}
+        head = g.get("head", "?")
+        rel = ""
+        if cited_commit and head != "?":
+            rel = " = the commit" if head == cited_commit else (
+                " (same tree as the commit)" if git(repo, "rev-parse", head + "^{tree}")[1] ==
+                git(repo, "rev-parse", cited_commit + "^{tree}")[1] else " (not the commit)")
+        lines.append("run %s: head %s%s, dirty %s, verdict %s" % (i, head, rel, g.get("dirty"),
+                                                                 (m.get("verdict") or {}).get("kind")))
+    if missing:
+        return rep.row("r13", title, "FAIL", missing + lines)
+    return rep.row("r13", title + " (a re-proof or not: the reader)", "JUDGE", lines)
+
+
+def census_files(path):
+    t = open(path, encoding="utf-8", errors="replace").read()
+    sec = t.split("## 3.", 1)[1].split("\n## ", 1)[0] if "## 3." in t else ""
+    files = []
+    for l in sec.splitlines():
+        cells = [c.strip() for c in l.strip().strip("|").split("|")]
+        if len(cells) >= 2 and "/" in cells[1] and not cells[1].startswith("-"):
+            files.append(cells[1])
+    return files
+
+
+def row_census(rep, repo, changed, a):
+    title = "census FLAG: a file the census lists changes"
+    if is_public(a):
+        return rep.row("r10", title, "N/A", ["local-only row"])
+    path = git(repo, "config", "--get", "proxenos.checks.census")[1].decode().strip()
+    if not path or not os.path.isfile(path):
+        return rep.row("r10", title, "SKIPPED", ["no census (git config proxenos.checks.census)"])
+    want = git(repo, "config", "--get", "proxenos.checks.census.sha256")[1].decode().strip()
+    if want and sha256_file(path) != want:
+        return rep.row("r10", title, "SKIPPED", ["the census's sha256 is not the one its git config key names"])
+    files = census_files(path)
+    if not files:
+        return rep.row("r10", title, "SKIPPED", ["the census lists no file: the parse needs a reader"])
+    hit = [f for f in changed if f in files]
+    if hit:
+        return rep.row("r10", title, "FAIL", ["stop: FLAG %s" % f for f in hit])
+    return rep.row("r10", title, "PASS", ["info: %d listed files" % len(files)])
+
+
+def row_accepted(rep, text_bytes, accepted_copy, a):
+    title = "diff against the last accepted text"
+    if is_public(a):
+        return rep.row("r15", title, "N/A", ["local-only row"])
+    if not accepted_copy:
+        return rep.row("r15", title, "N/A", ["no --accepted-copy given"])
+    old = open(accepted_copy, "rb").read()
+    if old == text_bytes:
+        return rep.row("r15", title, "PASS", ["equal to %s (sha256 %s)" % (os.path.basename(accepted_copy),
+                                                                           sha256_bytes(old))])
+    d = list(difflib.unified_diff(old.decode(errors="replace").splitlines(),
+                                  text_bytes.decode(errors="replace").splitlines(), "accepted", "now", lineterm="", n=0))
+    return rep.row("r15", title + " (what it says: the reader)", "JUDGE",
+                   ["info: accepted copy %s sha256 %s" % (os.path.basename(accepted_copy), sha256_bytes(old))] + d)
+
+
+def row_trailer_check(rep, repo, sha, base_tip, grammar, a, store_repo=None):
+    """Each Re-verified trailer of the commit as touched reads it (evidence.mjs's TRAILER and HOW), then each
+    splice trailer's sha and runs."""
+    title = "each Re-verified trailer: touched's grammar, its sha and its runs (%s)" % sha[:12]
+    rc, out, _ = git(repo, "log", "-1", "--format=%B", sha)
+    trs = [l.strip() for l in out.decode(errors="replace").splitlines() if l.strip().startswith("Re-verified:")]
+    if not trs:
+        return rep.row("r12", title, "N/A", ["no Re-verified trailer"])
+    if grammar is None:
+        return rep.row("r12", title, "SKIPPED", ["the grammar could not be read from evidence.mjs"])
+    stops, judges = [], []
+    for t in trs:
+        name = t.split("—")[0].strip()[:80]
+        prob = trailer_problem(grammar, t)
+        if prob:
+            stops.append("stop: %s: touched will not honour this trailer: %s" % (name, prob))
+            continue
+        if "splice" not in t.split("—", 1)[-1][:8]:
+            continue
+        m = re.search(r"\bat ([0-9a-f]{7,40})\s*$", t)
+        rc, o, _ = git(repo, "rev-parse", "-q", "--verify", m.group(1) + "^{commit}")
+        if rc != 0:
+            stops.append("stop: %s: at %s does not resolve" % (name, m.group(1)))
+            continue
+        at = o.decode().strip()
+        if git(repo, "merge-base", "--is-ancestor", at, sha)[0] != 0:
+            stops.append("stop: %s: %s is not an ancestor of %s" % (name, at[:12], sha[:12]))
+        if base_tip and git(repo, "merge-base", "--is-ancestor", at, base_tip)[0] == 0:
+            stops.append("stop: %s: %s is already on the base" % (name, at[:12]))
+        if not is_public(a):
+            for i in sorted(set(RUN_ID.findall(t))):
+                meta, _ = find_run(store_repo or repo, i)
+                head = (((meta or {}).get("context") or {}).get("git") or {}).get("head")
+                if head != at:
+                    stops.append("stop: %s: run %s head %s, not %s" % (name, i, head or "(no meta.json)", at[:12]))
+        rc, o, _ = git(repo, "diff", "--name-only", at, sha)
+        outside = [p for p in o.decode().splitlines() if not p.startswith(("docs/", ".claude/"))]
+        if outside:
+            judges.append("%s: paths outside docs/ differ between %s and %s: %s" % (name, at[:12], sha[:12],
+                                                                                    ", ".join(outside)))
+    if stops:
+        return rep.row("r12", title, "FAIL", stops + judges)
+    if judges:
+        return rep.row("r12", title, "JUDGE", judges)
+    return rep.row("r12", title, "PASS", ["%d trailer(s)" % len(trs)])
+
+
+# ---------------------------------------------------------------- stages
+
+def stage_staged(a):
+    repo = os.path.abspath(a.repo)
+    rep = Report("staged", is_public(a))
+    out_dir = a.out_dir or default_out_dir(repo, rep.public)
+    head = git_out(repo, "rev-parse", "HEAD")
+    gitdir = git_out(repo, "rev-parse", "--absolute-git-dir")
+    if os.path.exists(os.path.join(gitdir, "MERGE_HEAD")):
+        rep.header.append("head %s; a merge is in progress" % head)
+        rep.row("rG", "merge in progress: judged at its commit", "N/A",
+                ["the commit stage judges the merge commit with both parents"])
+        return finish(rep, out_dir, head, None)
+    raw = tempfile.mkdtemp(prefix="checks-raw-")
+    msg = open(a.msg, "rb").read()
+    msg_text = msg.decode(errors="replace")
+    rc, patch, _ = git(repo, "diff", "--cached", "--no-color", "--no-ext-diff", "--binary")
+    patch_path = os.path.join(raw, "staged.patch")
+    open(patch_path, "wb").write(patch)
+    rep.header.append("head %s; message %s sha256 %s; staged diff sha256 %s" % (
+        head, os.path.basename(a.msg), sha256_bytes(msg), sha256_bytes(patch)))
+    rep.header.append("scan lines marked advisory stop nothing at a commit; a real hit is fixed before committing")
+    row_overrides(rep, a)
+    base, why = resolve_base(repo, a)
+    trial = Trial(repo, remote_url(repo, a.remote_url), base, why, a.keep)
+    real = 0
+    try:
+        ok = trial.build(rep, head, patch)
+        tree = trial.dir if ok else repo
+        if is_public(a):
+            rep.row("r1", "message and staged diff equal their approved sha256", "N/A", ["local-only row"])
+        elif not (a.approved_msg_sha256 or a.approved_diff_sha256):
+            rep.row("r1", "message and staged diff equal their approved sha256", "N/A", ["no approved hash given"])
+        else:
+            hl, v = [], "PASS"
+            if a.approved_msg_sha256 and sha256_bytes(msg) != a.approved_msg_sha256:
+                v = "FAIL"
+                hl.append("message sha256 %s, approved %s" % (sha256_bytes(msg), a.approved_msg_sha256))
+            if a.approved_diff_sha256 and sha256_bytes(patch) != a.approved_diff_sha256:
+                v = "FAIL"
+                hl.append("staged diff sha256 %s, approved %s" % (sha256_bytes(patch), a.approved_diff_sha256))
+            rep.row("r1", "message and staged diff equal their approved sha256", v, hl)
+        changed = [p for p in git_out(repo, "diff", "--cached", "--name-only").splitlines() if p]
+        if ok:
+            row_hook(rep, trial.dir, os.path.abspath(a.msg), "the message file")
+            addr_ok = row_address_diff(rep, trial.dir, diff_u0(repo, "--cached"), "staged")
+        else:
+            rep.row("r2", "commit-msg hook", "SKIPPED", ["no merge to run it from (row rM)"])
+            addr_ok = row_address_diff(rep, repo, diff_u0(repo, "--cached"), "staged, on the worktree (no merge)")
+        row_factcheck(rep, tree, raw, repo, "HEAD", os.path.abspath(a.msg), patch_path)
+        scan_args = ["--repo", tree, "--tree", tree, "--message", os.path.abspath(a.msg)]
+        if patch.strip():
+            scan_args += ["--patch", patch_path]
+        if addr_ok:
+            scan_args.append("--address-ok")
+        rc, matches, info = scan(rep, tree, raw, scan_args, a, repo)
+        title = "disclosure scan%s: real hits refuse, every other line is advisory" % ("" if ok else
+                                                                                       " (on the worktree: no merge)")
+        if matches is None:
+            rep.row("r4", title, "FAIL", ["the scanner refused its input (exit 2):"] + info)
+            return finish(rep, out_dir, head, raw, input_error=True)
+        now, _, probs = tracked_answered(tree, trial.base_tip, current_branch(repo))
+        answered = {(c, p, h): rid for c, p, h, rid in now if ledger_has_row(tree, rid)}
+        lines = ["info: " + i for i in info]
+        for m in matches:
+            if m["verdict"] == "ok":
+                continue
+            key = (m["class"], m["key"], m["hash"])
+            if key in answered:
+                lines.append("info: answered by %s: %s" % (answered[key], scan_line(m, rep.public)))
+            elif m["real"]:
+                real += 1
+                lines.append("real hit: fix before committing: " + scan_line(m, rep.public))
+            else:
+                lines.append("advisory: " + scan_line(m, rep.public))
+        lines += probs
+        rep.row("r4", title, "FAIL" if real or probs else "PASS", lines)
+        if ok:
+            row_trailer_rows(rep, msg_text, trial.dir, "the message")
+            row_ledger_form(rep, trial.dir, patch.decode(errors="replace"), "staged diff")
+        else:
+            rep.row("r6", "Ruling: trailer rows", "SKIPPED", ["no merge to read the ledger from"])
+            rep.row("rL", "ledger rows the staged diff adds", "SKIPPED", ["no merge to read the ledger from"])
+        row_deskid(rep, [(os.path.basename(a.msg), msg_text)])
+        row_body_ids(rep, msg_text, "the message")
+        run_lint = a.lint == "always" or (a.lint == "auto" and any(LINT_AUTO.match(p) for p in changed))
+        if not run_lint:
+            rep.row("r8", "tracker lint on the merge + staged patch", "N/A",
+                    ["--lint never" if a.lint == "never" else "no staged path the lint reads (auto)"])
+        elif ok:
+            node_row(rep, "r8", "tracker lint on the merge + staged patch", trial.dir,
+                     ["tools/tracker/tracker.mjs", "lint"])
+        else:
+            rep.row("r8", "tracker lint", "SKIPPED", ["no merge (row rM)"])
+        row_census(rep, repo, changed, a)
+        row_run_heads(rep, repo, msg_text, a)
+        row_accepted(rep, msg, a.accepted_copy, a)
+        row_body_length(rep, msg_text)
+        return finish(rep, out_dir, head, raw, real_hits=real)
+    finally:
+        trial.close()
+        shutil.rmtree(raw, ignore_errors=True)
+
+
+def diff_u0(repo, *revs):
+    return git(repo, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/",
+               "--dst-prefix=b/", *revs)[1]
+
+
+def node_row(rep, rid, title, tree, args, ok_rcs=(0,)):
+    if not os.path.isfile(os.path.join(tree, args[0])):
+        return rep.row(rid, title, "SKIPPED", ["%s absent in the merge" % args[0]])
+    if shutil.which("node") is None:
+        return rep.row(rid, title, "SKIPPED", ["no node on this host"])
+    rc, out, err = run(["node"] + args, cwd=tree)
+    if rc not in ok_rcs:
+        return rep.row(rid, title, "FAIL", ["exit %d" % rc] + tail(out + err, 15))
+    return rep.row(rid, title, "PASS", tail(out, 1))
+
+
+def approved_paths(patch_file):
+    """The paths a patch changes, each once: a rename keeps both names, an edit gives one."""
+    only = []
+    for l in open(patch_file, encoding="utf-8", errors="replace"):
+        m = re.match(r"^diff --git a/(\S+) b/(\S+)$", l.rstrip("\n"))
+        if m:
+            for p in (m.group(1), m.group(2)):
+                if p not in only:
+                    only.append(p)
+    return only
+
+
+def stage_commit(a):
+    repo = os.path.abspath(a.repo)
+    rep = Report("commit", is_public(a))
+    out_dir = a.out_dir or default_out_dir(repo, rep.public)
+    raw = tempfile.mkdtemp(prefix="checks-raw-")
+    sha = git_out(repo, "rev-parse", (a.sha or "HEAD") + "^{commit}")
+    parents = git_out(repo, "log", "-1", "--format=%P", sha).split()
+    rc, msg, _ = git(repo, "log", "-1", "--format=%B", sha)
+    msg_path = os.path.join(raw, "stored-message.txt")
+    open(msg_path, "wb").write(msg)
+    rep.header.append("commit %s; parents %s" % (sha, " ".join(parents)))
+    row_overrides(rep, a)
+    base, why = resolve_base(repo, a)
+    trial = Trial(repo, remote_url(repo, a.remote_url), base, why, a.keep)
+    try:
+        verify = os.path.join(HERE, "check-commit.sh")
+        vargs = ["bash", verify, "-C", repo, sha]
+        if len(parents) == 1:
+            vargs += ["--parent", parents[0]]
+        elif len(parents) == 2:
+            vargs += ["--parents", parents[0], parents[1]]
+        vargs += ["--signed", "--no-amend-of", a.prior_head or parents[0]]
+        rc, out, err = run(vargs)
+        open(os.path.join(raw, "verify.txt"), "wb").write(out + err)
+        vl = [l for l in out.decode(errors="replace").splitlines() if l.startswith(("PASS", "FAIL", "RESULT"))]
+        rep.row("r11", "parent, signature and not-an-amend (check-commit.sh)", "PASS" if rc == 0 else "FAIL", vl)
+        appr = []
+        if a.approved_msg:
+            appr += ["--msg", a.approved_msg]
+            if a.approved_msg_sha256:
+                appr += ["--msg-sha256", a.approved_msg_sha256]
+        if a.approved_diff_sha256:
+            appr += ["--diff-sha256", a.approved_diff_sha256]
+        if a.approved_patch:
+            for p in approved_paths(a.approved_patch):
+                appr += ["--only", p]
+        for p, h in (a.file or []):
+            appr += ["--file", p, h]
+        title = "the commit equals what was approved"
+        if is_public(a):
+            rep.row("r11a", title, "N/A", ["local-only row"])
+        elif not appr:
+            rep.row("r11a", title, "N/A", ["no approved message, diff, paths or file given: no comparison made"])
+        else:
+            rc, out, err = run(["bash", verify, "-C", repo, sha] + appr)
+            open(os.path.join(raw, "approval.txt"), "wb").write(out + err)
+            vl = [l for l in out.decode(errors="replace").splitlines() if l.startswith(("PASS", "FAIL", "RESULT"))]
+            rep.row("r11a", title + " (%s)" % " ".join(sorted(set(x for x in appr if x.startswith("--")))),
+                    "PASS" if rc == 0 else "FAIL", vl)
+        if len(parents) == 2:
+            rc, out, err = git(repo, "merge-tree", "--write-tree", parents[0], parents[1])
+            mt = out.decode().split("\n", 1)[0].strip()
+            ct = git_out(repo, "rev-parse", sha + "^{tree}")
+            if rc == 0 and mt == ct:
+                rep.row("rMT", "a merge commit's tree equals git merge-tree's", "PASS", ["tree %s" % ct])
+            else:
+                paths = git(repo, "diff", "--name-only", mt, ct)[1].decode().split() if rc in (0, 1) and mt else []
+                rep.row("rMT", "a merge commit's tree equals git merge-tree's (a resolution: the reader)", "JUDGE",
+                        ["merge-tree %s (exit %d), commit %s; differ: %s" % (mt[:12] or "?", rc, ct[:12],
+                                                                            ", ".join(paths) or "(conflicts)")])
+        if trial.build(rep, sha):
+            row_hook(rep, trial.dir, msg_path, "the stored message")
+            row_ledger_form(rep, trial.dir, git(repo, "diff", "--no-color", "--no-ext-diff",
+                                                parents[0] if parents else EMPTY_TREE, sha)[1]
+                            .decode(errors="replace"), "commit")
+            grammar, gwhy = evidence_grammar(trial.dir)
+        else:
+            rep.row("r2", "commit-msg hook", "SKIPPED", ["no merge to run it from (row rM)"])
+            rep.row("rL", "ledger rows the commit adds", "SKIPPED", ["no merge to read the ledger from"])
+            grammar, gwhy = None, "no merge"
+        changed = sorted(set(p for p in git_out(repo, "diff-tree", "--no-commit-id", "--name-only", "-r", "-m",
+                                                sha).splitlines() if p))
+        row_census(rep, repo, changed, a)
+        row_trailer_check(rep, repo, sha, trial.base_tip, grammar, a)
+        row_run_heads(rep, repo, msg.decode(errors="replace"), a, sha)
+        return finish(rep, out_dir, sha, raw)
+    finally:
+        trial.close()
+        shutil.rmtree(raw, ignore_errors=True)
+
+
+def test_fns_added(tree, base_tip, head, grammar):
+    """[(path, line, fn name)] for each test fn whose `fn` line base..head adds (evidence.mjs's TEST_ATTR and
+    FN_LINE, the attribute block read back from the fn line in the head's file)."""
+    out = []
+    diff = git(tree, "diff", "-U0", "--no-color", "--no-ext-diff", base_tip, head, "--", "*.rs")[1]
+    path, adds = None, {}
+    for l in diff.decode("utf-8", "replace").splitlines():
+        if l.startswith("+++ "):
+            path = l[6:] if l.startswith("+++ b/") else None
+            continue
+        h = re.match(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@", l)
+        if h and path:
+            start, n = int(h.group(1)), int(h.group(2) or 1)
+            adds.setdefault(path, set()).update(range(start, start + n))
+    for p, nums in sorted(adds.items()):
+        rc, body, _ = git(tree, "show", "%s:%s" % (head, p))
+        if rc != 0:
+            continue
+        lines = body.decode("utf-8", "replace").split("\n")
+        for n in sorted(nums):
+            if n - 1 >= len(lines):
+                continue
+            m = grammar["FN_LINE"].match(lines[n - 1])
+            if not m:
+                continue
+            i, is_test = n - 2, False
+            while i >= 0 and (lines[i].strip().startswith(("#[", "//")) or lines[i].strip() in ("", ")]", "]")):
+                if grammar["TEST_ATTR"].match(lines[i]):
+                    is_test = True
+                if lines[i].strip() == "":
+                    break
+                i -= 1
+            if is_test:
+                out.append((p, n, m.group(1)))
+    return out
+
+
+def stage_range(a):
+    repo = os.path.abspath(a.repo)
+    rep = Report("range", is_public(a))
+    out_dir = a.out_dir or default_out_dir(repo, rep.public)
+    raw = tempfile.mkdtemp(prefix="checks-raw-")
+    head = git_out(repo, "rev-parse", (a.head or "HEAD") + "^{commit}")
+    rep.header.append("head %s%s" % (head, " (named)" if a.head else " (the worktree's HEAD)"))
+    row_overrides(rep, a)
+    base, why = resolve_base(repo, a)
+    trial = Trial(repo, remote_url(repo, a.remote_url), base, why, a.keep)
+    try:
+        if not trial.build(rep, head):
+            return finish(rep, out_dir, head, raw)
+        bt = trial.base_tip
+        commits = [c for c in git_out(trial.dir, "rev-list", "--reverse", head, "^" + bt).splitlines() if c]
+        branch = a.branch or os.environ.get("GITHUB_HEAD_REF") or (current_branch(repo) if not a.head else "")
+        rep.header.append("%d commit(s) in %s..head; answered file %s" % (
+            len(commits), bt[:12], answered_name(branch) if branch else "(no branch named: none read)"))
+        changed = sorted(set(p for p in git_out(trial.dir, "diff", "--name-only", bt, head).splitlines() if p))
+        selfc = [p for p in changed if SELF_CHANGE.match(p)]
+        if selfc:
+            rep.row("rX", "self-change: the range changes the checks the merge runs (tier judged again)", "JUDGE", selfc)
+        else:
+            rep.row("rX", "self-change: the range changes the checks the merge runs", "PASS")
+        unsigned = [c[:12] + ": signature status " + git_out(trial.dir, "log", "-1", "--format=%G?", c)
+                    for c in commits if git_out(trial.dir, "log", "-1", "--format=%G?", c) != "G"]
+        if not commits:
+            rep.row("rS", "every commit in the range is signed", "N/A", ["empty range"])
+        else:
+            rep.row("rS", "every commit in the range is signed (%G? = G)", "FAIL" if unsigned else "PASS",
+                    unsigned or ["%d commit(s)" % len(commits)])
+        hook_bad, hook_skip, id_lines, desk = [], [], [], []
+        hook = tool(trial.dir, ".githooks/commit-msg")
+        msgs = {}
+        for c in commits:
+            m = git(trial.dir, "log", "-1", "--format=%B", c)[1]
+            msgs[c] = m.decode(errors="replace")
+            mp = os.path.join(raw, "msg-%s.txt" % c[:12])
+            open(mp, "wb").write(m)
+            if hook and len(git_out(trial.dir, "log", "-1", "--format=%P", c).split()) == 1:
+                rc, out, err = run(["bash", hook, mp], cwd=trial.dir)
+                if rc != 0:
+                    hook_bad.append("%s: %s" % (c[:12], " / ".join(tail(out + err, 3))))
+                elif b"kip" in out + err:
+                    hook_skip.append("%s: the hook skipped a rule" % c[:12])
+            tids = set(ruling_trailer_ids(msgs[c]))
+            for i in sorted(set(RR_ID.findall(message_body(msgs[c], parse_trailers(m)))) - tids):
+                id_lines.append("%s: %s named in the body with no Ruling: trailer" % (c[:12], i))
+            for n, l in enumerate(msgs[c].splitlines(), 1):
+                if re.search(r"\barb-[0-9]+", l):
+                    desk.append("stop: %s message line %d%s" % (c[:12], n, "" if rep.public else " | " + l))
+        if not hook and commits:
+            rep.row("r2", "commit-msg hook (the merge's) on each stored message", "SKIPPED", ["no hook in the merge"])
+        elif hook_bad:
+            rep.row("r2", "commit-msg hook (the merge's) on each stored message", "FAIL", hook_bad)
+        elif hook_skip:
+            rep.row("r2", "commit-msg hook (the merge's) on each stored message", "SKIPPED", hook_skip)
+        elif commits:
+            rep.row("r2", "commit-msg hook (the merge's) on each stored message", "PASS")
+        if id_lines:
+            rep.row("r7", "body-named ruling ids have a Ruling: trailer", "JUDGE", id_lines)
+        elif commits:
+            rep.row("r7", "body-named ruling ids have a Ruling: trailer", "PASS")
+        rep.row("r5", "no arb-N desk id in the messages", "FAIL" if desk else "PASS", desk)
+        addr_ok = row_address_diff(rep, trial.dir, diff_u0(trial.dir, bt, head), "the range")
+        stop_keys = []
+        if commits:
+            sargs = ["--repo", trial.dir, "--tree", trial.dir] + [x for c in commits for x in ("--commit", c)]
+            if addr_ok:
+                sargs.append("--address-ok")
+            rc, matches, info = scan(rep, trial.dir, raw, sargs, a, repo)
+            title = "disclosure scan on each commit, by class rule (a NEW stop goes to the arbiter)"
+            if matches is None:
+                rep.row("r4", title, "FAIL", ["the scanner refused its input (exit 2):"] + info)
+                matches = []
+            now, added, probs = tracked_answered(trial.dir, bt, branch)
+            tracked_keys = {(c, p, h): rid for c, p, h, rid in now if ledger_has_row(trial.dir, rid)}
+            local_keys, lprobs, have_local = ({}, [], False) if rep.public else local_answered(out_dir)
+            new, judges, passed = [], [], []
+            for m in matches:
+                if m["verdict"] == "ok":
+                    continue
+                key = (m["class"], m["key"], m["hash"])
+                stop_keys.append(key)
+                if m["verdict"] == "judge":
+                    judges.append(scan_line(m, rep.public))
+                elif key in tracked_keys:
+                    passed.append("info: answered by %s (tracked file): %s" % (tracked_keys[key],
+                                                                               scan_line(m, rep.public)))
+                elif key in local_keys:
+                    passed.append("info: answered by %s (report %s): %s" % (local_keys[key][0], local_keys[key][1][:12],
+                                                                            scan_line(m, rep.public)))
+                else:
+                    new.append("stop: " + scan_line(m, rep.public))
+            lines = new + judges + passed + ["info: " + i for i in info]
+            if matches is not None and rep.rows[-1][0] != "r4":
+                rep.row("r4", title, "FAIL" if new else "JUDGE" if judges else "PASS", lines)
+            wl = ["waiver: %s %s sha256 %s ruling %s" % (c, p, h[:12], rid) for c, p, h, rid in added]
+            required = git(repo, "config", "--get", "proxenos.privatePatterns")[1].decode().strip() == "required"
+            if required and not rep.public:
+                for c, p, h, rid in added:
+                    if (c, p, h) not in local_keys:
+                        probs.append("stop: a waiver with no answered report: %s %s sha256 %s (%s)" % (c, p, h[:12],
+                                                                                                    rid))
+            probs += ["stop: " + x for x in lprobs]
+            rep.row("rW", "answered-stop lines: well formed, rows present; waivers the range adds",
+                    "FAIL" if probs else ("WAIVERS" if added else "PASS"),
+                    probs + wl + (["info: %d answered line(s) on the base" % (len(now) - len(added))] if now else []))
+            if added:
+                rep.sections.append(("Waivers added by this range: %d" % len(added), wl))
+        rep.sections.append(("Stop keys (class, place, sha256 of the line: what answered.txt's report lines match)",
+                             ["K\t%s\t%s\t%s" % k for k in stop_keys]))
+        node_row(rep, "r6", "tracker rulings base..merge (CI's form)", trial.dir,
+                 ["tools/tracker/tracker.mjs", "rulings", bt, "HEAD"])
+        node_row(rep, "r8", "tracker lint on the merge", trial.dir, ["tools/tracker/tracker.mjs", "lint"])
+        node_row(rep, "r9", "evidence touched base..merge", trial.dir, ["tools/evidence/evidence.mjs", "touched", bt,
+                                                                        "HEAD"])
+        node_row(rep, "r9v", "evidence validate on the merge", trial.dir, ["tools/evidence/evidence.mjs", "validate"])
+        row_ledger_form(rep, trial.dir, git(trial.dir, "diff", "--no-color", "--no-ext-diff", bt, head)[1]
+                        .decode(errors="replace"), "range")
+        row_census(rep, repo, changed, a)
+        grammar, gwhy = evidence_grammar(trial.dir)
+        tl = []
+        for c in commits:
+            sub = Report("x", rep.public)
+            row_trailer_check(sub, trial.dir, c, bt, grammar, a, store_repo=repo)
+            if sub.rows[0][2] != "N/A":
+                tl += [(sub.rows[0][2], l) for l in sub.rows[0][3]]
+        worst = max([RANK[v] for v, _ in tl] or [0])
+        rep.row("r12", "each commit's Re-verified trailers: touched's grammar, shas and runs",
+                {0: "PASS" if tl else "N/A", 1: "JUDGE", 3: "SKIPPED", 4: "FAIL"}[worst],
+                [l for _, l in tl] or ["no Re-verified trailer"])
+        r20_r21(rep, trial.dir, repo, bt, head, commits, msgs, grammar, gwhy, a)
+        return finish(rep, out_dir, head, raw)
+    finally:
+        trial.close()
+        shutil.rmtree(raw, ignore_errors=True)
+
+
+def r20_r21(rep, tree, repo, bt, head, commits, msgs, grammar, gwhy, a):
+    t20 = "a test the range adds that no record or batch names"
+    t21 = "a splice claim the run does not show"
+    if grammar is None:
+        rep.row("r20", t20, "SKIPPED", [gwhy])
+        rep.row("r21", t21, "SKIPPED", [gwhy])
+        return
+    fns = test_fns_added(tree, bt, head, grammar)
+    batches = ""
+    for b in a.batch or []:
+        batches += open(b, encoding="utf-8", errors="replace").read()
+    unnamed = []
+    for p, n, name in fns:
+        tick = "`%s`" % name
+        rc, out, _ = git(tree, "grep", "-l", "-F", "-e", tick, "--", "docs/")
+        qual = re.search(r"`(?:[A-Za-z0-9_]+::)+%s`" % re.escape(name), batches)
+        if not out.strip() and tick not in batches and not qual:
+            unnamed.append("%s:%d: %s" % (p, n, name))
+    if not fns:
+        rep.row("r20", t20, "N/A", ["no test fn added"])
+    elif unnamed:
+        rep.row("r20", t20 + " (a pin or not: the reader)", "JUDGE", unnamed)
+    else:
+        rep.row("r20", t20, "PASS", ["%d test fn(s), each named" % len(fns)])
+    if is_public(a):
+        rep.row("r21", t21, "N/A", ["local-only row"])
+        return
+    claims, missing = [], []
+    for c in commits:
+        for l in msgs[c].splitlines():
+            names = [(m.start(), m.group(1)) for m in IDENT.finditer(l)]
+            if not names:
+                continue
+            for im in RUN_ID.finditer(l):
+                i = im.group(0)
+                # the test a run id stands beside: the nearest backticked fn name on its line
+                nearest = min(names, key=lambda x: abs(x[0] - im.start()))[1]
+                meta, rdir = find_run(repo, i)
+                if meta is None or meta.get("_unreadable"):
+                    missing.append("%s: run %s has no readable meta.json" % (c[:12], i))
+                    continue
+                argv = " ".join((meta.get("target") or {}).get("argv") or [])
+                logs = ""
+                for f in ("stdout.log", "stderr.log"):
+                    try:
+                        logs += open(os.path.join(rdir, f), encoding="utf-8", errors="replace").read()
+                    except OSError:
+                        pass
+                ran = (((meta.get("verdict") or {}).get("counts") or {}).get("tests") or {}).get("run", 0)
+                claims.append(nearest)
+                if not ran or (nearest not in argv and nearest not in logs):
+                    missing.append("%s: run %s does not show %s selected (tests run %s)" % (c[:12], i, nearest, ran))
+    if not claims and not missing:
+        rep.row("r21", t21, "N/A", ["no run id named beside a test"])
+    elif missing:
+        rep.row("r21", t21 + " (the reader)", "JUDGE", missing)
+    else:
+        rep.row("r21", t21, "PASS", ["%d claim(s), each shown" % len(claims)])
+
+
+def stage_post(a):
+    repo = os.path.abspath(a.repo)
+    rep = Report("post", is_public(a))
+    rep.first = "MODE: POST (posting asked)" if a.post else "MODE: CHECK ONLY (nothing posted)"
+    out_dir = a.out_dir or default_out_dir(repo, rep.public)
+    raw = tempfile.mkdtemp(prefix="checks-raw-")
+    text = open(a.file, "rb").read()
+    kind = "reply on %s" % a.reply if a.reply else ("comment" if a.comment else "body")
+    rep.header.append("PR #%s; %s; file %s sha256 %s; head %s" % (a.pr, kind, os.path.basename(a.file),
+                                                                 sha256_bytes(text), a.head))
+    row_overrides(rep, a)
+    base, why = resolve_base(repo, a)
+    trial = Trial(repo, remote_url(repo, a.remote_url), base, why, a.keep)
+    try:
+        if sha256_bytes(text) != a.accepted_sha256:
+            rep.row("r1", "the file equals its accepted sha256", "FAIL", ["sha256 %s, accepted %s" % (
+                sha256_bytes(text), a.accepted_sha256)])
+        else:
+            rep.row("r1", "the file equals its accepted sha256", "PASS", [a.accepted_sha256])
+        if a.reply:
+            lead = [l for l in REPLY_LEADS if text.decode(errors="replace").lstrip().startswith(l)]
+            rep.row("rR", "a reply file carries no lead (the post tool supplies the lead)",
+                    "FAIL" if lead else "PASS", ["the file opens with %s" % lead[0]] if lead else [])
+        ok = trial.build(rep, a.head)
+        tree = trial.dir if ok else repo
+        row_factcheck(rep, tree, raw, repo, a.head, os.path.abspath(a.file))
+        rc, matches, info = scan(rep, tree, raw, ["--repo", tree, "--tree", tree, "--file", os.path.abspath(a.file),
+                                                  "--address-ok"], a, repo)
+        if matches is None:
+            rep.row("r4", "disclosure scan of the text", "FAIL", ["the scanner refused its input (exit 2):"] + info)
+        else:
+            stops = ["stop: " + scan_line(m, rep.public) for m in matches if m["verdict"] == "stop"]
+            judges = [scan_line(m, rep.public) for m in matches if m["verdict"] == "judge"]
+            rep.row("r4", "disclosure scan of the text, by class rule", "FAIL" if stops else "JUDGE" if judges
+                    else "PASS", stops + judges + ["info: " + i for i in info])
+        row_deskid(rep, [(os.path.basename(a.file), text.decode(errors="replace"))])
+        row_run_heads(rep, repo, text.decode(errors="replace"), a, a.head)
+        row_accepted(rep, text, a.accepted_copy, a)
+        pr, perr = gh_json(["pr", "view", str(a.pr), "--repo", GH_REPO, "--json", "headRefName,headRefOid"])
+        if pr is None:
+            rep.row("r18h", "the PR's head is the named head", "FAIL", ["gh pr view failed: " + perr])
+        else:
+            rc2, o2, _ = run(["git", "ls-remote", remote_url(repo, a.remote_url), "refs/heads/" +
+                              pr.get("headRefName", "")])
+            remote = o2.decode().split("\t")[0].strip() if rc2 == 0 else ""
+            good = pr.get("headRefOid") == a.head and remote == a.head
+            rep.row("r18h", "the PR's head is the named head", "PASS" if good else "FAIL",
+                    ["gh headRefOid %s; ls-remote %s; named %s" % (pr.get("headRefOid"), remote or "?", a.head)])
+        if not a.post:
+            rep.row("r18p", "post and read-back", "N/A", ["check-only run: nothing posted"])
+            return finish(rep, out_dir, a.head, raw)
+        if rep.verdict() in ("FAIL", "INCOMPLETE"):
+            rep.row("r18p", "post and read-back", "N/A", ["an earlier row failed: nothing posted"])
+            return finish(rep, out_dir, a.head, raw)
+        if a.reply:
+            post_reply(rep, a, repo, trial, text)
+        elif a.comment:
+            post_comment(rep, a, text)
+        else:
+            post_body(rep, a, text)
+        return finish(rep, out_dir, a.head, raw)
+    finally:
+        trial.close()
+        shutil.rmtree(raw, ignore_errors=True)
+
+
+def read_back(fetch, want, tries=3):
+    """fetch() -> text or None. A non-empty mismatch is retried a bounded number of times; an empty read-back is
+    an instrument error, never a PASS. -> (verdict, line)"""
+    got = None
+    for i in range(tries):
+        got = fetch()
+        if not got:
+            return "FAIL", "instrument error: the read-back is empty (nothing is known to have posted or not)"
+        if want(got):
+            return "PASS", "read-back sha256 %s" % sha256_bytes(got.encode())
+        if i + 1 < tries:
+            time.sleep(float(os.environ.get("CHECKS_RETRY_SECS", "2")))
+    return "FAIL", "read-back sha256 %s differs (after %d reads)" % (sha256_bytes(got.encode()), tries)
+
+
+def post_body(rep, a, text):
+    rc, out, err = run([GH, "pr", "edit", str(a.pr), "--repo", GH_REPO, "--body-file", os.path.abspath(a.file)])
+    if rc != 0:
+        return rep.row("r18p", "body posted", "FAIL", tail(out + err, 6))
+
+    def fetch():
+        d, _ = gh_json(["pr", "view", str(a.pr), "--repo", GH_REPO, "--json", "body"])
+        return (d or {}).get("body")
+    v, line = read_back(fetch, lambda b: b.encode() == text)
+    return rep.row("r18p", "body posted and read back raw (equal bytes)", v, ["posted sha256 %s; %s" % (
+        sha256_bytes(text), line)])
+
+
+def post_comment(rep, a, text):
+    rc, out, err = run([GH, "pr", "comment", str(a.pr), "--repo", GH_REPO, "--body-file", os.path.abspath(a.file)])
+    m = re.search(r"issuecomment-(\d+)", out.decode(errors="replace"))
+    if rc != 0 or not m:
+        return rep.row("r18p", "comment posted", "FAIL", tail(out + err, 6) or ["no comment id printed"])
+    cid = m.group(1)
+
+    def fetch():
+        d, _ = gh_json(["api", "repos/%s/issues/comments/%s" % (GH_REPO, cid)])
+        return (d or {}).get("body")
+    v, line = read_back(fetch, lambda b: b.rstrip("\n") == text.decode(errors="replace").rstrip("\n"))
+    return rep.row("r18p", "comment posted and read back by its id", v, ["comment id %s (for threads.sh "
+                                                                         "close-round); %s" % (cid, line)])
+
+
+def thread_of(a, ident):
+    """A review thread's node id and isResolved, for a thread id or a comment id (as threads.sh matches)."""
+    owner, name = GH_REPO.split("/", 1)
+    q = ("query($o:String!,$n:String!,$p:Int!){repository(owner:$o,name:$n){pullRequest(number:$p){reviewThreads("
+         "first:100){nodes{id isResolved comments(first:50){nodes{databaseId}}}}}}}")
+    d, _ = gh_json(["api", "graphql", "-f", "query=" + q, "-f", "o=" + owner, "-f", "n=" + name, "-F",
+                    "p=%s" % a.pr])
+    try:
+        nodes = d["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"]
+    except (TypeError, KeyError):
+        return None, None
+    for t in nodes:
+        ids = [str(c.get("databaseId")) for c in t["comments"]["nodes"]]
+        if t["id"] == ident or str(ident) in ids:
+            return t["id"], t["isResolved"]
+    return None, None
+
+
+def post_reply(rep, a, repo, trial, text):
+    threads = os.environ.get("CHECKS_THREADS") or tool(trial.dir, "tools/review/threads.sh") or \
+        os.path.join(repo, "tools", "review", "threads.sh")
+    mode = ["--fixed", a.fixed] if a.fixed else ["--not-changed"]
+    rc, out, err = run(["bash", threads, "reply", str(a.pr), a.reply] + mode + [text.decode()], cwd=repo,
+                       env_extra={"GH_REPO": GH_REPO})
+    m = re.search(r"discussion_r(\d+)|^(\d+)$", out.decode(errors="replace"), re.M)
+    if rc != 0 or not m:
+        return rep.row("r18p", "reply posted through threads.sh", "FAIL", tail(out + err, 6) or
+                       ["threads.sh printed no reply id"])
+    rid = m.group(1) or m.group(2)
+
+    def fetch():
+        d, _ = gh_json(["api", "repos/%s/pulls/comments/%s" % (GH_REPO, rid)])
+        return (d or {}).get("body")
+    v, line = read_back(fetch, lambda b: b.rstrip().endswith(text.decode().rstrip()))
+    tid, resolved = thread_of(a, a.reply)
+    lines = ["reply id %s; %s; thread %s resolved %s" % (rid, line, tid or "?", resolved)]
+    if v == "PASS" and not resolved:
+        v = "FAIL"
+        lines.append("the thread is not resolved")
+    return rep.row("r18p", "reply posted and read back by its own id; its thread resolved", v, lines)
+
+
+# ---------------------------------------------------------------- the two test modes
+
+FAKE_GH = r'''#!/usr/bin/env python3
+# A fake gh for the checks tests: every posting call is logged; state lives beside this file.
+import json, os, shutil, sys
+d = os.path.dirname(os.path.abspath(__file__))
+a = sys.argv[1:]
+def log(x):
+    open(os.path.join(d, "gh.log"), "a").write(x + "\n")
+def read(n):
+    p = os.path.join(d, n)
+    return open(p).read() if os.path.exists(p) else ""
+log("call " + " ".join(a[:2]))
+if a[:2] == ["pr", "view"]:
+    j = a[a.index("--json") + 1]
+    if "baseRefName" in j:
+        if os.environ.get("FAKE_BASE"):
+            print(json.dumps({"baseRefName": os.environ["FAKE_BASE"], "number": 1}))
+            sys.exit(0)
+        sys.stderr.write("no pull requests found\n")
+        sys.exit(1)
+    if "headRefOid" in j:
+        print(json.dumps({"headRefName": "main", "headRefOid": os.environ.get("FAKE_HEAD", "")}))
+        sys.exit(0)
+    if j == "body":
+        print(json.dumps({"body": "" if os.environ.get("FAKE_EMPTY") else read("body") +
+                          os.environ.get("FAKE_SUFFIX", "")}))
+        sys.exit(0)
+if a[:2] == ["pr", "edit"]:
+    log("POST edit")
+    shutil.copy(a[a.index("--body-file") + 1], os.path.join(d, "body"))
+    sys.exit(0)
+if a[:2] == ["pr", "comment"]:
+    log("POST comment")
+    shutil.copy(a[a.index("--body-file") + 1], os.path.join(d, "comment"))
+    print("https://github.invalid/o/r/pull/1#issuecomment-777")
+    sys.exit(0)
+if a[:1] == ["api"]:
+    if a[1].endswith("/issues/comments/777"):
+        print(json.dumps({"body": "" if os.environ.get("FAKE_EMPTY") else read("comment")}))
+        sys.exit(0)
+    if a[1].endswith("/pulls/comments/888"):
+        print(json.dumps({"body": "" if os.environ.get("FAKE_EMPTY") else read("reply")}))
+        sys.exit(0)
+    if a[1] == "graphql":
+        print(json.dumps({"data": {"repository": {"pullRequest": {"reviewThreads": {"nodes": [
+            {"id": "PRRT_t", "isResolved": os.environ.get("FAKE_RESOLVED", "1") == "1",
+             "comments": {"nodes": [{"databaseId": 555}]}}]}}}}}))
+        sys.exit(0)
+sys.exit(3)
+'''
+
+FAKE_THREADS = r'''#!/usr/bin/env bash
+# A fake threads.sh: reply <pr> <id> --fixed <sha> <text> | --not-changed <text>
+d=$(dirname "$0")
+echo "POST reply" >>"$d/gh.log"
+if [ "$4" = --fixed ]; then printf '**Fixed in `%s`.** %s' "${5:0:7}" "${@: -1}" >"$d/reply"
+else printf '**Not changed.** %s' "${@: -1}" >"$d/reply"; fi
+echo "https://github.invalid/o/r/pull/1#discussion_r888"
+'''
+
+TRACKER_STUB = r'''// A tracker stub for the checks tests: `lint` fails when the tree holds both LINT-RULE and LINT-BAD.
+import { existsSync } from "node:fs";
+const cmd = process.argv[2];
+if (cmd === "lint") {
+  if (existsSync("LINT-RULE") && existsSync("LINT-BAD")) { console.error("lint: LINT-BAD breaks LINT-RULE"); process.exit(1); }
+  console.log("tracker stub lint: OK");
+} else { console.log("tracker stub " + cmd + ": OK"); }
+'''
+
+FIXTURE_TOOLS = ["scripts/checks.py", "scripts/checks.sh", "scripts/check-change-text.py", "scripts/check-commit.sh",
+                 "scripts/check-disclosure.py", "scripts/disclosure-classes.tsv", "scripts/check-private-addresses.py",
+                 "scripts/private-address-allowlist.tsv", ".githooks/commit-msg", "tools/evidence/evidence.mjs"]
+# Fixture literals are assembled at run time, so this file holds none its own scan classes match.
+F_HOME = "/" + "Users/someone/x"
+F_RR = "rr" + "-"
+F_CL = "." + "claude/"
+F_UUID = "123e4567" + "-e89b-12d3-a456-426614174000"
+
+
+class T:
+    """One test run's state: the throwaway repositories, the env every stage runs with, and the results."""
+
+    def __init__(self, tmp, real):
+        self.tmp, self.real = tmp, real
+        self.results, self.unplaced = [], []
+        self.me = os.path.abspath(__file__)
+        self.home = os.path.join(tmp, "home")
+        os.makedirs(self.home)
+        self.ghdir = os.path.join(tmp, "gh")
+        os.makedirs(self.ghdir)
+        self.gh = os.path.join(self.ghdir, "gh")
+        open(self.gh, "w").write(FAKE_GH)
+        self.threads = os.path.join(self.ghdir, "threads.sh")
+        open(self.threads, "w").write(FAKE_THREADS)
+        os.chmod(self.gh, 0o755)
+        os.chmod(self.threads, 0o755)
+        self.env = {"HOME": self.home, "CHECKS_GH": self.gh, "CHECKS_RETRY_SECS": "0", "GIT_CONFIG_NOSYSTEM": "1",
+                    "PROXENOS_ADDRESS_DENYLIST": os.path.join(tmp, "no-denylist"),
+                    "PROXENOS_DISCLOSURE_PATTERNS": os.path.join(tmp, "no-private-list")}
+        self.reports = os.path.join(tmp, "reports")
+        self.n = 0
+
+    def g(self, repo, *args):
+        rc, out, err = run(["git", "-C", repo, "-c", "commit.gpgsign=false", "-c", "user.name=t", "-c",
+                            "user.email=t@t.invalid", "-c", "core.hooksPath=/dev/null"] + list(args),
+                           env_extra={"HOME": self.home})
+        if rc != 0:
+            raise RuntimeError("git %s: %s" % (" ".join(args), err.decode(errors="replace").strip()))
+        return out.decode(errors="replace").strip()
+
+    def write(self, repo, rel, text):
+        p = os.path.join(repo, rel)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w") as f:
+            f.write(text)
+
+    def stage(self, args, env=None):
+        self.n += 1
+        e = dict(self.env)
+        e.update(env or {})
+        rc, out, err = run(["python3", "-I", self.me] + args + ["--out-dir", self.reports], env_extra=e)
+        txt = out.decode(errors="replace")
+        m = re.search(r"report (\S+)", txt)
+        path = m.group(1) if m else ""
+        if path and not os.path.isabs(path):
+            path = os.path.join(self.reports, path)
+        body = open(path).read() if path and os.path.isfile(path) else ""
+        return rc, body, txt + err.decode(errors="replace")
+
+    def expect(self, label, body, rid, want, placed=True, why=""):
+        if not placed:
+            self.unplaced.append("%s %s: %s" % (rid, label, why))
+            return
+        m = re.search(r"^%s\s+(\S+)" % re.escape(rid), body, re.M)
+        v = m.group(1) if m else "(no row)"
+        self.results.append((v in want, label, rid, "/".join(want), v))
+
+    def check(self, label, cond, got=""):
+        self.results.append((bool(cond), label, "-", "true", got or str(bool(cond))))
+
+    def gh_calls(self):
+        p = os.path.join(self.ghdir, "gh.log")
+        lines = open(p).read().splitlines() if os.path.exists(p) else []
+        open(p, "w").close()
+        return [l for l in lines if l.startswith("POST")]
+
+
+def run_tests(a):
+    # The plants judge local mode; a test run under CI must not inherit public mode (one plant asks for it).
+    os.environ.pop("CI", None)
+    tmp = tempfile.mkdtemp(prefix="checks-test-")
+    t = T(tmp, real=bool(a.self_test))
+    try:
+        if a.self_test:
+            real_setup(t, os.path.abspath(a.repo))
+        else:
+            hermetic_setup(t)
+        plants(t)
+        if a.self_test:
+            real_plants(t)
+    except RuntimeError as e:
+        t.results.append((False, "the test run stopped: %s" % e, "-", "-", "error"))
+    finally:
+        print("checks %s (%d checks):" % ("--self-test" if a.self_test else "--test", len(t.results)))
+        for ok, label, rid, want, v in t.results:
+            print("  %s %-5s want %-14s got %-14s %s" % ("ok  " if ok else "MISS", rid, want, v, label))
+        for u in t.unplaced:
+            print("  UNPLACED %s" % u)
+        bad = [r for r in t.results if not r[0]]
+        if t.unplaced:
+            print("TEST: INSTRUMENT ERROR (%d plant(s) not placed; %d of %d placed checks as planted)" % (
+                len(t.unplaced), len(t.results) - len(bad), len(t.results)))
+        else:
+            print("checks.py %s: %s (%d of %d as planted)" % ("--self-test" if a.self_test else "--test",
+                                                              "PASS" if t.results and not bad else "FAIL",
+                                                              len(t.results) - len(bad), len(t.results)))
+        if a.keep:
+            print("kept %s" % tmp)
+        else:
+            shutil.rmtree(tmp, ignore_errors=True)
+    return 0 if t.results and not t.unplaced and not [r for r in t.results if not r[0]] else 1
+
+
+def hermetic_setup(t):
+    """A remote with its own tiny tree: the tools under test, a tracker stub, a ledger and a transcripts folder."""
+    src = os.path.dirname(HERE)
+    t.remote = os.path.join(t.tmp, "remote")
+    os.makedirs(t.remote)
+    t.g(t.remote, "init", "-q", "-b", "main")
+    for rel in FIXTURE_TOOLS:
+        os.makedirs(os.path.dirname(os.path.join(t.remote, rel)), exist_ok=True)
+        shutil.copy(os.path.join(src, rel), os.path.join(t.remote, rel))
+    t.write(t.remote, "tools/tracker/tracker.mjs", TRACKER_STUB)
+    t.write(t.remote, "docs/decisions/rulings.md", "| Id | Date | Decision |\n|---|---|---|\n| %stest-row-1 | "
+            "2026-01-01 | Spent. A fixture row. |\n" % F_RR)
+    t.write(t.remote, "docs/prds/x/results/transcripts/T0/README.md", "A transcripts folder.\n")
+    t.write(t.remote, "docs/named-tests.md", "Pins `a_named_case`.\n")
+    t.write(t.remote, "README.md", "fixture\n")
+    t.g(t.remote, "add", "-A")
+    t.g(t.remote, "commit", "-q", "-m", "fixture base")
+    t.main = t.g(t.remote, "rev-parse", "HEAD")
+    t.work = os.path.join(t.tmp, "work")
+    run(["git", "clone", "-q", t.remote, t.work], env_extra={"HOME": t.home})
+    t.g(t.work, "checkout", "-q", "-b", "feature")
+
+
+def real_setup(t, real):
+    """A remote that is a shared clone of THIS repository at its origin/main, and a work clone of it."""
+    common = os.path.abspath(os.path.join(real, git_out(real, "rev-parse", "--git-common-dir")))
+    t.main = git_out(real, "rev-parse", "refs/remotes/origin/main")
+    t.remote = os.path.join(t.tmp, "remote")
+    run(["git", "clone", "-q", "--shared", common, t.remote])
+    t.g(t.remote, "checkout", "-q", "-B", "main", t.main)
+    t.work = os.path.join(t.tmp, "work")
+    run(["git", "clone", "-q", "--shared", t.remote, t.work])
+    t.g(t.work, "checkout", "-q", "-b", "feature", t.main)
+    # the tools under test, over main's, in one commit on the remote's main (the merge runs the merge's tools)
+    src = os.path.dirname(HERE)
+    for rel in FIXTURE_TOOLS:
+        os.makedirs(os.path.dirname(os.path.join(t.remote, rel)), exist_ok=True)
+        shutil.copy(os.path.join(src, rel), os.path.join(t.remote, rel))
+    t.write(t.remote, "docs/named-tests.md", "Pins `a_named_case`.\n")
+    t.write(t.remote, "docs/decisions/pending/zz-checks-self-test.md", "| Id | Date | Decision |\n|---|---|---|\n"
+            "| %stest-row-1 | 2026-01-01 | Spent. A fixture row. |\n" % F_RR)
+    t.g(t.remote, "add", "-A")
+    t.g(t.remote, "commit", "-q", "--allow-empty", "-m", "the tools under test")
+    t.main = t.g(t.remote, "rev-parse", "HEAD")
+    t.g(t.work, "fetch", "-q", "origin")
+    t.g(t.work, "reset", "-q", "--hard", "origin/main")
+
+
+def plants(t):
+    """The plants both modes run: each feature this command has, one control and one plant."""
+    W, R = t.work, ["--repo", t.work, "--remote-url", t.remote]
+    co = "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n"
+    msg = os.path.join(t.tmp, "msg.txt")
+    open(msg, "w").write("docs: a note\n\nOne line of docs.\n\n" + co)
+
+    def reset(to=None):
+        t.g(W, "reset", "-q", "--hard", to or t.main)
+        t.g(W, "clean", "-q", "-fdx", "-e", ".panoptest")
+
+    # --- staged
+    t.write(W, "docs/note.md", "A note.\n")
+    t.g(W, "add", "-A")
+    rc, body, _ = t.stage(["staged", "--msg", msg, "--lint", "never"] + R)
+    for rid in ("rM", "r2", "r3", "r4", "r5", "r14"):
+        t.expect("staged control", body, rid, ("PASS", "N/A"))
+    t.check("staged control: exit 0 or 1, never 3", rc in (0, 1), str(rc))
+    t.check("staged: the base is named, and where it came from", "base main at " in body and "no PR found" in body)
+    t.write(W, "docs/note.md", "Ran in %s today.\n" % F_HOME)
+    t.g(W, "add", "-A")
+    rc, body, out = t.stage(["staged", "--msg", msg, "--lint", "never"] + R)
+    t.expect("staged plant: a home path in an added line is a real hit", body, "r4", ("FAIL",))
+    t.check("staged plant: a real hit is exit 3", rc == 3, str(rc))
+    t.check("staged plant: the real hit is named by class and place", "real hit: fix before committing: P4-path "
+            "docs/note.md:1" in body)
+    rc, body, out = t.stage(["staged", "--msg", msg, "--lint", "never", "--public"] + R)
+    t.check("staged public mode: no matched text in the report or on stdout", F_HOME not in body and F_HOME not in out
+            and "real hit" in body, str(rc))
+    t.write(W, "docs/note.md", "The operator picked it; see %srules/absent.md.\n" % F_CL)
+    t.g(W, "add", "-A")
+    rc, body, _ = t.stage(["staged", "--msg", msg, "--lint", "never"] + R)
+    t.expect("staged plant: advisory lines only (a role word, an untracked .claude path)", body, "r4", ("PASS",))
+    t.check("staged plant: advisory lines are exit 0 or 1, never 3", rc in (0, 1) and "advisory:" in body, str(rc))
+    open(os.path.join(t.tmp, "required-list"), "w").close()
+    t.g(W, "config", "proxenos.privatePatterns", "required")
+    rc, body, out = t.stage(["staged", "--msg", msg, "--lint", "never"] + R)
+    t.check("staged plant: a required private list that is missing is exit 2", rc == 2, str(rc))
+    t.g(W, "config", "--unset", "proxenos.privatePatterns")
+    reset()
+    # a merge in progress
+    t.g(W, "checkout", "-q", "-b", "side", t.main)
+    t.write(W, "docs/side.md", "side\n")
+    t.g(W, "add", "-A")
+    t.g(W, "commit", "-q", "-m", "side\n\n" + co)
+    t.g(W, "checkout", "-q", "feature")
+    t.g(W, "merge", "-q", "--no-ff", "--no-commit", "side")
+    rc, body, _ = t.stage(["staged", "--msg", msg] + R)
+    t.expect("staged plant: a merge in progress reads one line", body, "rG", ("N/A",))
+    t.check("staged plant: a merge in progress is exit 0", rc == 0 and "r4 " not in body, str(rc))
+    t.g(W, "merge", "--abort")
+
+    # --- slice 0's per-row plants: one message and patch carrying one failure per row
+    t.write(W, "docs/note.md", "Reach it at %s on the lab net.\n" % ("10." + "11.12.13"))
+    t.g(W, "add", "-A")
+    planted = os.path.join(t.tmp, "planted-msg.txt")
+    open(planted, "w").write(
+        "docs: planted failures\n\nSee `docs/no-such-file-planted.md` for it; the desk said %s;\n"
+        "it rests on %sbody-named-1 and run 20000101-000000Z-1-000009 proves it.\n" % ("arb" + "-123", F_RR)
+        + "".join("filler line %d\n" % i for i in range(45)) + "\nRuling: %sno-such-ruling-planted-1\n" % F_RR + co)
+    accepted = os.path.join(t.tmp, "accepted.txt")
+    open(accepted, "w").write("docs: an earlier wording\n")
+    census = os.path.join(t.tmp, "census.md")
+    open(census, "w").write("## 3. Files\n\n| # | file |\n|---|---|\n| 1 | docs/note.md |\n")
+    t.g(W, "config", "proxenos.checks.census", census)
+    rc, body, _ = t.stage(["staged", "--msg", planted, "--lint", "never", "--approved-msg-sha256", "0" * 64,
+                           "--accepted-copy", accepted] + R)
+    for rid, want, what in (("r1", ("FAIL",), "approved hash differs"),
+                            ("r2", ("FAIL",), "Ruling trailer before Co-Authored-By"),
+                            ("r3", ("JUDGE",), "a backticked path that does not exist"),
+                            ("r5", ("FAIL",), "a desk id in the message"),
+                            ("r6", ("FAIL",), "a Ruling trailer with no ledger row"),
+                            ("r7", ("JUDGE",), "a body-named ruling id with no trailer"),
+                            ("r10", ("FAIL",), "a census file changed"),
+                            ("r13", ("FAIL",), "a cited run with no meta.json"),
+                            ("r14", ("FAIL",), "a private address in an added line"),
+                            ("r15", ("JUDGE",), "differs from the accepted copy"),
+                            ("r19", ("JUDGE",), "a body over 40 lines")):
+        t.expect("staged plant: " + what, body, rid, want)
+    t.check("staged plant: a desk id and a refused address are real hits (exit 3)", rc == 3, str(rc))
+    t.g(W, "config", "--unset", "proxenos.checks.census")
+    reset()
+    rc, body, _ = t.stage(["range", "--repo", W, "--remote-url", os.path.join(t.tmp, "no-such-remote")])
+    t.expect("range plant: the fetch of the base fails", body, "rM", ("FAIL",))
+    if not t.real:
+        # the drift case: the lint passes on the branch's tree and fails on its merge with main
+        t.write(t.remote, "LINT-RULE", "main's new rule\n")
+        t.g(t.remote, "add", "-A")
+        t.g(t.remote, "commit", "-q", "-m", "main adds a lint rule\n\n" + co)
+        t.write(W, "LINT-BAD", "the branch breaks it\n")
+        t.g(W, "add", "-A")
+        t.g(W, "commit", "-q", "-m", "docs: breaks main's rule\n\n" + co)
+        rc, body, _ = t.stage(["range"] + R)
+        t.expect("range plant: a lint that passes on the branch fails on the merge (judged on the merge)", body, "r8",
+                 ("FAIL",))
+        t.g(t.remote, "reset", "-q", "--hard", t.main)
+        t.g(W, "fetch", "-q", "origin")
+        reset()
+    t.write(W, "tools/tracker/README.md", "planted\n")
+    t.g(W, "add", "-A")
+    t.g(W, "commit", "-q", "-m", "docs: planted range\n\nRuling: %sno-such-ruling-planted-2\n" % F_RR + co)
+    rc, body, _ = t.stage(["range"] + R)
+    for rid, want, what in (("rS", ("FAIL",), "an unsigned commit"), ("rX", ("JUDGE",), "tools/tracker/ changed"),
+                            ("r2", ("FAIL",), "a bad trailer order, stored")):
+        t.expect("range plant: " + what, body, rid, want)
+    rc, body, _ = t.stage(["commit"] + R)
+    t.expect("commit plant: an unsigned commit", body, "r11", ("FAIL",))
+    t.expect("commit plant: a bad trailer order, stored", body, "r2", ("FAIL",))
+    reset()
+
+    # --- the base: a branch cut from a second base whose merge with main conflicts
+    t.g(t.remote, "checkout", "-q", "-b", "beta", t.main)
+    t.write(t.remote, "docs/conflict.md", "beta's line\n")
+    t.write(t.remote, "docs/beta-only.md", "a beta commit\n")
+    t.g(t.remote, "add", "-A")
+    t.g(t.remote, "commit", "-q", "-m", "beta\n\n" + co)
+    beta = t.g(t.remote, "rev-parse", "HEAD")
+    t.g(t.remote, "checkout", "-q", "main")
+    t.write(t.remote, "docs/conflict.md", "main's line\n")
+    t.g(t.remote, "add", "-A")
+    t.g(t.remote, "commit", "-q", "-m", "main moves\n\n" + co)
+    main2 = t.g(t.remote, "rev-parse", "HEAD")
+    t.g(W, "fetch", "-q", "origin")
+    t.g(W, "checkout", "-q", "-B", "on-beta", beta)
+    t.write(W, "docs/on-beta.md", "work on beta\n")
+    t.g(W, "add", "-A")
+    t.g(W, "commit", "-q", "-m", "docs: on beta\n\n" + co)
+    rc, body, _ = t.stage(["range", "--base", "beta"] + R)
+    t.expect("base: a branch on its own base merges and reads PASS", body, "rM", ("PASS",))
+    t.check("base: the header names the base beta", "base beta at %s" % beta in body)
+    t.check("base: range's commit set excludes the base's own commits", "1 commit(s) in" in body)
+    rc, body, _ = t.stage(["range", "--base", "beta"] + R, {"FAKE_BASE": ""})
+    rc, body, _ = t.stage(["range"] + R, {"FAKE_BASE": "beta"})
+    t.check("base: with no --base, the PR's base branch is found and used", "PR #1's base branch" in body and
+            "base beta at" in body)
+    rc, body, _ = t.stage(["range", "--base", "main"] + R)
+    t.expect("base: the same branch merged with main conflicts", body, "rM", ("FAIL",))
+    t.g(t.remote, "reset", "-q", "--hard", t.main)
+    t.g(W, "fetch", "-q", "origin")
+    t.g(W, "checkout", "-q", "-B", "feature", t.main)
+    del main2
+
+    # --- range: answered stops and waivers
+    t.write(W, "docs/stop.md", "see %srules/absent.md\n" % F_CL)
+    t.g(W, "add", "-A")
+    t.g(W, "commit", "-q", "-m", "docs: a stop line\n\n" + co)
+    rc, body, out = t.stage(["range", "--branch", "feature"] + R)
+    t.expect("range: an unanswered stop line fails", body, "r4", ("FAIL",))
+    first = re.search(r"^sha256 ([0-9a-f]{64})", out, re.M)
+    key = re.search(r"^K\tP4-path\tdocs/stop.md\t([0-9a-f]{64})$", body, re.M)
+    t.check("range: the report carries the stop's key (class, place, line hash)", key)
+    h = key.group(1) if key else "0" * 64
+    open(os.path.join(t.reports, "answered.txt"), "w").write("%s %stest-row-1\n" % (first.group(1) if first else "",
+                                                                                    F_RR))
+    rc, body, _ = t.stage(["range", "--branch", "feature"] + R)
+    t.expect("range: a stop answered by a listed report passes", body, "r4", ("PASS",))
+    t.write(W, "docs/stop2.md", "and %srules/other.md\n" % F_CL)
+    t.g(W, "add", "-A")
+    t.g(W, "commit", "-q", "-m", "docs: a second stop line\n\n" + co)
+    rc, body, _ = t.stage(["range", "--branch", "feature"] + R)
+    t.expect("range: a NEW stop line beside an answered one fails", body, "r4", ("FAIL",))
+    os.remove(os.path.join(t.reports, "answered.txt"))
+    t.g(W, "reset", "-q", "--hard", "HEAD~1")
+    t.write(W, "docs/decisions/answered/feature.tsv", "P4-path\tdocs/stop.md\t%s\t%stest-row-1\n" % (h, F_RR))
+    t.g(W, "add", "-A")
+    t.g(W, "commit", "-q", "-m", "docs: the answered line\n\n" + co)
+    rc, body, _ = t.stage(["range", "--branch", "feature"] + R)
+    t.expect("range: a stop answered in the tracked file passes", body, "r4", ("PASS",))
+    t.expect("range: a waiver the range adds is its own verdict", body, "rW", ("WAIVERS",))
+    t.check("range: a section lists the added waiver", "## Waivers added by this range: 1" in body)
+    vr = Report("x")
+    vr.row("r4", "t", "PASS")
+    vr.row("rW", "t", "WAIVERS", ["waiver: one"])
+    t.check("range: a report whose worst row is WAIVERS reads WAIVERS ADDED: n, not PASS",
+            vr.verdict() == "WAIVERS ADDED: 1", vr.verdict())
+    t.g(W, "config", "proxenos.privatePatterns", "required")
+    open(os.path.join(t.tmp, "list.tsv"), "w").write("PZ-x\tzebrafish\tjudge\n")
+    rc, body, _ = t.stage(["range", "--branch", "feature"] + R, {"PROXENOS_DISCLOSURE_PATTERNS":
+                                                                 os.path.join(t.tmp, "list.tsv")})
+    t.expect("range, required clone: a waiver no listed report answered is a stop", body, "rW", ("FAIL",))
+    t.g(W, "config", "--unset", "proxenos.privatePatterns")
+    t.write(W, "docs/decisions/answered/feature.tsv", "P4-path\tdocs/stop.md\t%s\t%sno-such-row-1\n" % (h, F_RR))
+    t.g(W, "add", "-A")
+    t.g(W, "commit", "-q", "-m", "docs: an answered line naming no row\n\n" + co)
+    rc, body, _ = t.stage(["range", "--branch", "feature"] + R)
+    t.expect("range: an answered line whose ruling has no row fails", body, "rW", ("FAIL",))
+    t.expect("range: and does not answer the stop", body, "r4", ("FAIL",))
+    # a waiver already on the base is not reported as added
+    reset()
+    t.write(t.remote, "docs/decisions/answered/feature.tsv", "P4-path\tdocs/stop.md\t%s\t%stest-row-1\n" % (h, F_RR))
+    t.g(t.remote, "add", "-A")
+    t.g(t.remote, "commit", "-q", "-m", "docs: an answered line on the base\n\n" + co)
+    t.g(W, "fetch", "-q", "origin")
+    t.g(W, "reset", "-q", "--hard", "origin/main")
+    t.write(W, "docs/stop.md", "see %srules/absent.md\n" % F_CL)
+    t.g(W, "add", "-A")
+    t.g(W, "commit", "-q", "-m", "docs: the stop line again\n\n" + co)
+    rc, body, _ = t.stage(["range", "--branch", "feature"] + R)
+    t.expect("range: a waiver already on the base passes the stop", body, "r4", ("PASS",))
+    t.expect("range: and is not reported as added", body, "rW", ("PASS",))
+    t.g(t.remote, "reset", "-q", "--hard", t.main)
+    t.g(W, "fetch", "-q", "origin")
+    reset()
+
+    # --- range: trailers, tests added, splice claims
+    t.write(W, "crates/x/src/lib.rs", "#[test]\nfn a_new_unnamed_case() {}\n\n#[test]\nfn a_named_case() {}\n")
+    t.g(W, "add", "-A")
+    t.g(W, "commit", "-q", "-m", "test: two cases\n\nThe splice of `a_named_case` ran as 20000101-000000Z-1-000001 "
+        "and `a_new_unnamed_case` as 20000101-000000Z-1-000002.\n\n" + co +
+        "Re-verified: T0 two words — splice 20000101-000000Z-1-000001 at %s\n" % t.main[:12])
+    for rid, sel in (("20000101-000000Z-1-000001", "a_named_case"), ("20000101-000000Z-1-000002", "other_case")):
+        d = os.path.join(W, ".panoptest", "runs", rid)
+        os.makedirs(d, exist_ok=True)
+        json.dump({"run_id": rid, "target": {"argv": ["cargo", "nextest", "run", "-E", "test(=%s)" % sel]},
+                   "context": {"git": {"head": t.main, "dirty": True}},
+                   "verdict": {"kind": "met", "counts": {"tests": {"run": 1}}}}, open(os.path.join(d, "meta.json"), "w"))
+    rc, body, _ = t.stage(["range", "--branch", "feature"] + R)
+    t.expect("range: a trailer evidence.mjs refuses (a multi-word pin) is a stop", body, "r12", ("FAIL",))
+    t.check("range: the refusal says touched will not honour it", "touched will not honour this trailer" in body)
+    t.expect("range: a test fn added that no record names", body, "r20", ("JUDGE",))
+    t.check("range: r20 names the unnamed fn and not the named one", "a_new_unnamed_case" in body.split("r20 ", 1)[-1]
+            .split("\nr21", 1)[0] and "a_named_case" not in body.split("r20 ", 1)[-1].split("\nr21", 1)[0])
+    t.expect("range: a splice claim the run does not show", body, "r21", ("JUDGE",))
+    t.check("range: r21 names the claim its run lacks, not the one it shows",
+            "does not show a_new_unnamed_case" in body and "does not show a_named_case" not in body)
+    t.g(W, "commit", "-q", "--amend", "-m", "test: two cases\n\n" + co +
+        "Re-verified: T0 a_named_case — splice 20000101-000000Z-1-000001 at %s\n" % t.main[:12])
+    rc, body, _ = t.stage(["range", "--branch", "feature"] + R)
+    t.check("range: a well-formed trailer is not refused by the grammar",
+            "touched will not honour" not in body and re.search(r"^r12\s+(FAIL|JUDGE|PASS)", body, re.M))
+    rc, body, _ = t.stage(["range", "--branch", "feature", "--public"] + R)
+    t.expect("range public mode: the run-store row is local-only", body, "r21", ("N/A",))
+    reset()
+
+    # --- commit stage: approval inputs, the path list, a merge commit's tree
+    t.write(W, "docs/a.md", "a\n")
+    t.write(W, "docs/b.md", "b\n")
+    t.g(W, "add", "-A")
+    t.g(W, "commit", "-q", "-m", "docs: two files\n\n" + co)
+    rc, body, _ = t.stage(["commit"] + R)
+    t.expect("commit: no approval input makes no comparison, and says so", body, "r11a", ("N/A",))
+    t.check("commit: the parent/signature row names only those", "parent, signature and not-an-amend" in body)
+    patch = os.path.join(t.tmp, "approved.patch")
+    open(patch, "w").write(t.g(W, "diff", "HEAD~1", "HEAD") + "\n")
+    rc, body, _ = t.stage(["commit", "--approved-patch", patch] + R)
+    t.expect("commit: --approved-patch on the right commit passes (each path once)", body, "r11a", ("PASS",))
+    more = os.path.join(t.tmp, "more.patch")
+    open(more, "w").write(open(patch).read() + "diff --git a/docs/c.md b/docs/c.md\n")
+    rc, body, _ = t.stage(["commit", "--approved-patch", more] + R)
+    t.expect("commit: a commit missing an approved path fails", body, "r11a", ("FAIL",))
+    fewer = os.path.join(t.tmp, "fewer.patch")
+    open(fewer, "w").write("\n".join(l for l in open(patch).read().splitlines() if "docs/b.md" not in l) + "\n")
+    rc, body, _ = t.stage(["commit", "--approved-patch", fewer] + R)
+    t.expect("commit: a commit with a path more than approved fails", body, "r11a", ("FAIL",))
+    t.g(W, "checkout", "-q", "-b", "side2", t.main)
+    t.write(W, "docs/s.md", "s\n")
+    t.g(W, "add", "-A")
+    t.g(W, "commit", "-q", "-m", "side two\n\n" + co)
+    t.g(W, "checkout", "-q", "feature")
+    t.g(W, "merge", "-q", "--no-ff", "--no-edit", "side2")
+    rc, body, _ = t.stage(["commit"] + R)
+    t.expect("commit: a clean merge's tree equals merge-tree's", body, "rMT", ("PASS",))
+    t.write(W, "docs/s.md", "s, changed in the merge\n")
+    t.g(W, "add", "-A")
+    t.g(W, "commit", "-q", "--amend", "--no-edit")
+    rc, body, _ = t.stage(["commit"] + R)
+    t.expect("commit: a merge whose tree differs from merge-tree's goes to the reader", body, "rMT", ("JUDGE",))
+    t.check("commit: rMT names the path", "docs/s.md" in body)
+    reset()
+
+    # --- post: check-only by default; --post posts once; replies and comments
+    rhead = t.g(t.remote, "rev-parse", "main")
+    bodyf = os.path.join(t.tmp, "body.md")
+    open(bodyf, "w").write("## Summary\n\nA body for the test.\n")
+    hb = sha256_file(bodyf)
+    env = {"FAKE_HEAD": rhead, "CHECKS_THREADS": t.threads}
+    P = ["post", "--pr", "1", "--file", bodyf, "--accepted-sha256", hb, "--head", rhead] + R
+    t.gh_calls()
+    rc, body, out = t.stage(P, env)
+    t.check("post: a bare run makes no posting call", not t.gh_calls())
+    t.check("post: a bare run's report line 1 is CHECK ONLY", body.startswith("MODE: CHECK ONLY (nothing posted)\n"))
+    t.expect("post: a bare run's post row", body, "r18p", ("N/A",))
+    rc, body, out = t.stage(P + ["--dry-run"], env)
+    t.check("post --dry-run: no posting call, CHECK ONLY", not t.gh_calls() and body.startswith("MODE: CHECK ONLY"))
+    rc, body, out = t.stage(P + ["--post", "--dry-run"], env)
+    t.check("post --post --dry-run: exit 2", rc == 2, str(rc))
+    rc, body, out = t.stage(P + ["--post"], env)
+    calls = t.gh_calls()
+    t.check("post --post: exactly one posting call", calls == ["POST edit"], ",".join(calls))
+    t.check("post --post: report line 1 is POST", body.startswith("MODE: POST (posting asked)\n"))
+    t.expect("post --post: posted and read back", body, "r18p", ("PASS",))
+    rc, body, out = t.stage(P + ["--post"], dict(env, FAKE_EMPTY="1"))
+    t.gh_calls()
+    t.expect("post --post: an empty read-back is never a PASS", body, "r18p", ("FAIL",))
+    t.check("post --post: the empty read-back is named an instrument error", "instrument error" in body)
+    rc, body, out = t.stage(P + ["--post"], dict(env, FAKE_HEAD="0" * 40))
+    t.check("post --post: a wrong head posts nothing", not t.gh_calls() and "an earlier row failed" in body)
+    lead = os.path.join(t.tmp, "lead.md")
+    open(lead, "w").write("**Fixed in `abc1234`.** done\n")
+    rc, body, out = t.stage(["post", "--pr", "1", "--file", lead, "--accepted-sha256", sha256_file(lead), "--head",
+                             rhead, "--reply", "555", "--fixed", rhead, "--post"] + R, env)
+    t.check("post --reply: a file with a lead posts nothing", not t.gh_calls())
+    t.expect("post --reply: a file with a lead fails its row", body, "rR", ("FAIL",))
+    reply = os.path.join(t.tmp, "reply.md")
+    open(reply, "w").write("the check now reads the base\n")
+    RP = ["post", "--pr", "1", "--file", reply, "--accepted-sha256", sha256_file(reply), "--head", rhead,
+          "--reply", "555", "--fixed", rhead, "--post"] + R
+    rc, body, out = t.stage(RP, env)
+    t.check("post --reply with a comment id: one posting call", t.gh_calls() == ["POST reply"])
+    t.expect("post --reply with a comment id: read back by its own id, thread resolved", body, "r18p", ("PASS",))
+    rc, body, out = t.stage(RP, dict(env, FAKE_RESOLVED="0"))
+    t.gh_calls()
+    t.expect("post --reply: a thread left unresolved fails", body, "r18p", ("FAIL",))
+    CP = ["post", "--pr", "1", "--file", reply, "--accepted-sha256", sha256_file(reply), "--head", rhead,
+          "--comment"] + R
+    rc, body, out = t.stage(CP, env)
+    t.check("post --comment without --post: no posting call", not t.gh_calls())
+    rc, body, out = t.stage(CP + ["--post"], env)
+    t.check("post --comment --post: one posting call", t.gh_calls() == ["POST comment"])
+    t.expect("post --comment --post: read back by its id", body, "r18p", ("PASS",))
+    t.check("post --comment --post: prints the id for close-round", "comment id 777" in body)
+
+
+def real_plants(t):
+    """--self-test only: plants that need main's own content (the lint, a pinned test, a record)."""
+    W, R = t.work, ["--repo", t.work, "--remote-url", t.remote]
+    co = "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n"
+    t.g(W, "reset", "-q", "--hard", t.main)
+    cm = os.path.join(W, "CLAUDE.md")
+    placed = "### Credentials\n" in open(cm).read()
+    open(cm, "w").write(open(cm).read().replace("### Credentials\n", "### Credentials\n- planted\n  a\n  b\n  c\n"
+                                                                      "  d\n  e\n", 1))
+    fn = "fn a_cached_conn_the_peer_closed_falls_through_although_heard"
+    bd = (git(W, "grep", "-l", fn, "--", "crates")[1].decode().splitlines() or ["(absent)"])[0]
+    src = open(os.path.join(W, bd)).read() if bd != "(absent)" else ""
+    i = src.find(fn)
+    j = src.find("{", i) + 1 if i >= 0 else -1
+    if j > 0:
+        open(os.path.join(W, bd), "w").write(src[:j] + "\n    let _planted = 1;" + src[j:])
+    rec = os.path.join(W, "docs/prds/release-readiness/results/T13f.jsonl")
+    rec_ok = os.path.isfile(rec)
+    if rec_ok:
+        os.remove(rec)
+    census = os.path.join(t.tmp, "census.md")
+    open(census, "w").write("## 3. Files\n\n| # | file |\n|---|---|\n| 1 | docs/named-tests.md |\n")
+    t.write(W, "docs/named-tests.md", "Pins `a_named_case`, changed.\n")
+    t.g(W, "config", "proxenos.checks.census", census)
+    t.g(W, "add", "-A")
+    t.g(W, "commit", "-q", "-m", "docs: planted lint, pin, record and census file\n\n" + co)
+    rc, body, _ = t.stage(["range", "--branch", "feature"] + R)
+    t.expect("real tree: a six-line CLAUDE.md checklist bullet fails the lint", body, "r8", ("FAIL",), placed,
+             "CLAUDE.md on main has no '### Credentials' heading")
+    t.expect("real tree: a pinned test edited with no Re-verified fails touched", body, "r9", ("FAIL",), j > 0,
+             "T13d's pinned fn is not under crates/ on main")
+    t.expect("real tree: a registered record's file removed fails validate", body, "r9v", ("FAIL",), rec_ok,
+             "T13f.jsonl is not on main")
+    t.expect("real tree: a census file changed is a FLAG", body, "r10", ("FAIL",))
+    t.g(W, "config", "--unset", "proxenos.checks.census")
+
+
+# ---------------------------------------------------------------- entry
+
+def parser():
+    ap = argparse.ArgumentParser(prog="scripts/checks.sh", description=__doc__.split("\n")[0])
+    ap.add_argument("--self-test", action="store_true")
+    ap.add_argument("--test", action="store_true")
+    common = argparse.ArgumentParser(add_help=False)
+    for p in (ap, common):
+        d = {} if p is ap else {"default": argparse.SUPPRESS}
+        p.add_argument("--repo", **({"default": "."} if p is ap else d))
+        p.add_argument("--out-dir", **d)
+        p.add_argument("--remote-url", **d)
+        p.add_argument("--base", **d)
+        p.add_argument("--pr", **d)
+        p.add_argument("--public", action="store_true", **d)
+        p.add_argument("--keep", action="store_true", **d)
+    sub = ap.add_subparsers(dest="stage")
+    s = sub.add_parser("staged", parents=[common])
+    s.add_argument("--msg", required=True)
+    s.add_argument("--approved-msg-sha256")
+    s.add_argument("--approved-diff-sha256")
+    s.add_argument("--accepted-copy")
+    s.add_argument("--lint", choices=["auto", "always", "never"], default="auto")
+    c = sub.add_parser("commit", parents=[common])
+    c.add_argument("--sha")
+    c.add_argument("--approved-msg")
+    c.add_argument("--approved-msg-sha256")
+    c.add_argument("--approved-diff-sha256")
+    c.add_argument("--approved-patch")
+    c.add_argument("--file", nargs=2, action="append", metavar=("PATH", "SHA256"))
+    c.add_argument("--prior-head")
+    r = sub.add_parser("range", parents=[common])
+    r.add_argument("--head")
+    r.add_argument("--branch")
+    r.add_argument("--batch", action="append")
+    p = sub.add_parser("post", parents=[common])
+    p.add_argument("--file", required=True)
+    p.add_argument("--accepted-sha256", required=True)
+    p.add_argument("--head", required=True)
+    p.add_argument("--reply")
+    p.add_argument("--comment", action="store_true")
+    mx = p.add_mutually_exclusive_group()
+    mx.add_argument("--fixed")
+    mx.add_argument("--not-changed", action="store_true")
+    p.add_argument("--accepted-copy")
+    p.add_argument("--post", action="store_true")
+    p.add_argument("--dry-run", action="store_true")
+    return ap
+
+
+def main():
+    ap = parser()
+    a = ap.parse_args()
+    for k, v in (("out_dir", None), ("remote_url", None), ("base", None), ("pr", None), ("public", False),
+                 ("keep", False)):
+        if not hasattr(a, k):
+            setattr(a, k, v)
+    if a.test or a.self_test:
+        return run_tests(a)
+    if a.stage == "post":
+        if a.post and a.dry_run:
+            ap.error("post: --post and --dry-run together")
+        if a.reply and a.comment:
+            ap.error("post: --reply and --comment together")
+        if a.reply and not (a.fixed or a.not_changed):
+            ap.error("post --reply needs --fixed SHA or --not-changed")
+        if not a.pr:
+            ap.error("post needs --pr N")
+    fn = {"staged": stage_staged, "commit": stage_commit, "range": stage_range, "post": stage_post}.get(a.stage)
+    if not fn:
+        ap.print_help()
+        return 2
+    os.environ.update(INNER)
+    return fn(a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
