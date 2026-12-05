@@ -65,6 +65,9 @@ def now_label():
 
 # ------------------------------------------------------------------ the tree
 
+PATHSPEC_ENV = ("GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS")
+
+
 class Tree:
     """The stated head, optionally with a staged patch applied in memory."""
 
@@ -82,8 +85,10 @@ class Tree:
         self._paths = None
 
     def _git(self, *args, ok_fail=False):
+        # an inherited pathspec mode would undo `:(exclude,literal)` (GIT_LITERAL_PATHSPECS turns it into a name)
+        env = {k: v for k, v in os.environ.items() if k not in PATHSPEC_ENV}
         r = subprocess.run(["git", "-C", self.repo, "--no-pager"] + list(args), capture_output=True,
-                           env=dict(os.environ, LC_ALL="C"))
+                           env=dict(env, LC_ALL="C"))
         if r.returncode != 0:
             if ok_fail:
                 return None
@@ -258,7 +263,8 @@ class Tree:
                     if len(hits) >= limit:
                         return hits
         args = ["grep", "-n", "-I", "-F", "-e", s, self.head, "--"]
-        excl = [":(exclude)%s" % p for p in list(self.patched) + list(self.unapplied)]
+        # `literal`: a patched name holding `*` or `?` excludes that file only, never another file's text
+        excl = [":(exclude,literal)%s" % p for p in list(self.patched) + list(self.unapplied)]
         out = self._git(*(args + (["."] + excl if excl else [])), ok_fail=True)
         if out:
             for line in out.decode("utf-8", "replace").split("\n"):
@@ -620,6 +626,11 @@ def selftest(out_dir, repro_dir):
     g("add", "-N", "docs/new.md")
     patch = g("diff", "--binary")
     patch_path = write("staged.patch", patch + "\n", base=out_dir)
+    # A second patch adds only a file named `docs/*`, a name git would read as a pattern matching all of docs/.
+    write("docs/*", "a file named like a pattern\n")
+    g("--literal-pathspecs", "add", "-N", "docs/*")
+    star_patch = write("star.patch", g("--literal-pathspecs", "diff", "--binary", "--", "docs/*") + "\n",
+                       base=out_dir)
     # The fixture's work tree stays dirty; the checks read the commit, never the work tree.
 
     good = write("good.txt", (
@@ -636,6 +647,7 @@ def selftest(out_dir, repro_dir):
         "The sha256 is 0123456789abcdef0123.\n"
         "It said \"never written anywhere\". Owed t1/02, future/0043.\n\nRuling: rr-bad-ruling-9\n"),
         base=out_dir)
+    star = write("star.txt", "Subject\n\nIt says \"unchanged evidence bytes\".\n", base=out_dir)
     words = write("words.txt", (
         "Only the first run passed.\nthe re-run passed everything: 1258 of 1258.\n"
         "The rootdisk.raw anchor was not recorded.\nhash %s\n") % ("ab" * 32), base=out_dir)
@@ -676,6 +688,10 @@ def selftest(out_dir, repro_dir):
         case("C19 three-digit owed id t1/101 is checked as owed, not as a missing path",
              line_for(body, "owed              t1/101").startswith("FOUND") and not line_for(body, "path              t1/101"))
         case("C18 ../ link resolved", line_for(body, " ../docs/b.txt ").startswith("FOUND"))
+        totals, nf, body = go("star", [star], star_patch)
+        star_line = line_for(body, "unchanged evidence bytes")
+        case("C20 a patched name holding `*` hides no other file: docs/b.txt's line is found as written, not only "
+             "by the wrap search", "docs/b.txt:1" in star_line and "across a line wrap" not in star_line)
         totals, nf, body = go("good-headonly", [good], None)
         case("C7 without --diff: the LOUD head-only line is printed", "!!! PATH:LINE CHECKED AGAINST THE HEAD" in body)
         case("C8 without --diff: docs/a.md:8 is NOT FOUND (exists only with the patch)",

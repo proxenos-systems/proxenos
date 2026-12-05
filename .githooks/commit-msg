@@ -53,6 +53,8 @@
 #      (that directory's README). No python3, or no script: skipped, with a
 #      line saying so. The command's own runs set PROXENOS_CHECKS_INNER, and
 #      this step does not run under it (the command runs this hook on a merge).
+#      A merge in progress (MERGE_HEAD) is not scanned by this step; the
+#      command's commit stage judges a merge commit's own lines.
 # Comment lines (`#` first column, git's default cleanup) are ignored, so the
 # commented-out `# Please enter the commit message` boilerplate never counts.
 # Rules 1, 2 and 4 read the message above git's scissors line, where git's

@@ -15,7 +15,9 @@ class<TAB>place<TAB>sha256 of the matched line's full text<TAB>ruling id
 
 - `class` and the hash are the ones `scripts/checks.sh` prints for the stop
   (its report's `## Stop keys` section).
-- `place` is the file path, or `message of <commit sha>` for a commit message.
+- `place` is the file path, or `message of <commit sha>` for a stored commit
+  message (`message` for the message the commit-msg hook judges, before the
+  commit has a sha).
 - The ruling id must have its row in `docs/decisions/rulings.md` or a fragment
   under `docs/decisions/pending/`; a line naming an id with no row is itself a
   stop and answers nothing.
