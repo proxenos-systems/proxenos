@@ -15,7 +15,8 @@ Stages (each writes ONE report, prints its sha256 and one verdict line):
       edited message under git's default cleanup is also read without its comment lines, which git drops. With no merge, it judges the head with the
       staged patch (never the worktree's unstaged bytes). git runs no commit-msg hook for `git cherry-pick` or
       `git revert --no-edit` (measured, git 2.54.0), so this stage never sees those commits; range reads them. With
-      no commit yet (an unborn HEAD) it judges the staged files against the empty tree and says so; it is not a crash.
+      no commit yet (an unborn HEAD) it judges the staged files against the empty tree and says so; it is not a crash;
+      r3 (the change text) is SKIPPED there, with no commit to resolve it against.
   commit  [--sha SHA] [--approved-msg FILE] [--approved-msg-sha256 H] [--approved-diff-sha256 H]
           [--approved-patch FILE] [--file PATH SHA256]... [--prior-head SHA]
       one commit, right after `git commit`; a merge commit is judged with both parents.
@@ -1056,7 +1057,11 @@ def stage_staged(a):
             rep.row("r2", "commit-msg hook", "SKIPPED", ["no merge to run it from (row rM)"])
         addr_ok = row_address_diff(rep, tree if tool(tree, "scripts/check-private-addresses.py") else repo,
                                    diff_u0(repo, "--cached", env_extra=ie), "staged, on " + where, raw)
-        row_factcheck(rep, tree, raw, repo, head if unborn else "HEAD", msg_path, patch_path)
+        if unborn:
+            rep.row("r3", "change text: quoted strings, hashes, paths and ids exist where the text says", "SKIPPED",
+                    ["no commit yet (an unborn HEAD): no commit to resolve the change text against"])
+        else:
+            row_factcheck(rep, tree, raw, repo, "HEAD", msg_path, patch_path)
         scan_args = ["--repo", repo, "--tree", tree, "--staged", "--message", msg_path]
         if ie:
             scan_args += ["--index-file", ie["GIT_INDEX_FILE"]]
@@ -2075,6 +2080,12 @@ def plants(t):
     rc, body, out = t.stage(["staged", "--msg", msg, "--lint", "never", "--local-base", "--repo", U])
     t.check("staged, no commit yet: a finished report against the empty tree, never a crash",
             rc in (0, 1) and "VERDICT:" in out and "Traceback" not in out and "no commit yet" in body, str(rc))
+    t.write(U, "scripts/check-change-text.py", open(os.path.join(HERE, "check-change-text.py")).read())
+    t.g(U, "add", "-A")
+    rc, body, out = t.stage(["staged", "--msg", msg, "--lint", "never", "--local-base", "--repo", U])
+    t.expect("staged, no commit yet, the change-text tool staged: r3 is SKIPPED (no commit to resolve it against)",
+             body, "r3", ("SKIPPED",))
+    t.check("staged, no commit yet, the change-text tool staged: the report is finished", "VERDICT:" in out, str(rc))
     t.write(U, "docs/leak.md", "Ran in %s.\n" % F_HOME)
     t.g(U, "add", "-A")
     rc, body, _ = t.stage(["staged", "--msg", msg, "--lint", "never", "--local-base", "--repo", U])
