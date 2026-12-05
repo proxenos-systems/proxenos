@@ -59,16 +59,22 @@ Targets:
                      it adds or changes (grep -a); a merge commit: only what is
                      new against EVERY parent (git's combined diff)
   --range BASE..TIP  each commit in BASE..TIP, as --commit
-  --patch FILE       a patch's added lines and the path names it adds or renames
+  --staged           the index against HEAD: added lines, path names, and the binary blobs it stages
+                     (grep -a, plus a decoded copy for UTF-16); --index-file FILE names the index git commit
+                     is building (a temporary one for `commit <paths>` or `commit -a`)
+  --patch FILE       a patch's added lines and the path names it adds or renames; a header that names
+                     its path ambiguously (an unquoted name holding " b/" in a rename) is exit 2
   --message FILE     a commit message file (its place is `message`)
   --file FILE        a text to be published, such as a PR body (its place is its
                      file name)
-Added lines of scripts/disclosure-classes.tsv are not scanned (the file matches
-its own classes); that path, by name, is the only exemption.
+For --commit, --range and --staged each file's lines are read from its own diff, named by its
+name-status entry: a path is never parsed out of a diff header. Added lines of
+scripts/disclosure-classes.tsv are not scanned (the file matches its own
+classes); that path, by name, is the only exemption.
 
 Public mode (`CI` set, or --public): the report and stdout carry class, place,
 rule and counts only: never a matched line, a pattern, an address or a path of
-this machine.
+this machine; a repository path that a class matches is shown by its sha256.
 
 Exit: 0 = no stop and no JUDGE line; 1 = at least one; 2 = usage or input error,
 an input with nothing to scan included ("nothing was scanned").
@@ -125,9 +131,24 @@ def sha256_file(path):
         return sha256_bytes(f.read())
 
 
-def git(repo, *args):
-    r = subprocess.run(["git", "-C", repo, "--no-pager"] + list(args), capture_output=True,
-                       env=dict(os.environ, LC_ALL="C"))
+GIT_HOOK_ENV = ("GIT_INDEX_FILE", "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_PREFIX")
+
+
+def clean_env(extra=None):
+    """os.environ without the variables git exports to a hook (they would point every git call at the
+    committer's index and repository), plus `extra`. Every pathspec is literal: a file name is passed after `--`,
+    and a name like `:(glob)x` or `:(exclude)*` read as magic gives another file's diff or none. No call here
+    uses a glob or magic pathspec."""
+    e = {k: v for k, v in os.environ.items() if k not in GIT_HOOK_ENV}
+    e["LC_ALL"] = "C"
+    if "literal-pathspec" not in DISABLE:
+        e["GIT_LITERAL_PATHSPECS"] = "1"
+    e.update(extra or {})
+    return e
+
+
+def git(repo, *args, env=None):
+    r = subprocess.run(["git", "-C", repo, "--no-pager"] + list(args), capture_output=True, env=clean_env(env))
     if r.returncode != 0:
         raise InputError("git %s: %s" % (" ".join(args), r.stderr.decode(errors="replace").strip()))
     return r.stdout
@@ -136,7 +157,7 @@ def git(repo, *args):
 def git_config(repo, key):
     if not repo:
         return ""
-    r = subprocess.run(["git", "-C", repo, "config", "--get", key], capture_output=True)
+    r = subprocess.run(["git", "-C", repo, "config", "--get", key], capture_output=True, env=clean_env())
     return r.stdout.decode(errors="replace").strip() if r.returncode == 0 else ""
 
 
@@ -204,36 +225,71 @@ def check_patterns(classes):
 # ---------------------------------------------------------------- targets
 # A target is (kind, place-of-target, [(place, full line bytes)]); kind is msg | text | added | paths | blob.
 
-def parse_patch(data):
-    """Added lines as (path, new line number, bytes), added/renamed path names, binary entries."""
-    added, paths, binaries = [], [], []
-    in_hunk, cur_b, n = False, None, 0
-    for line in data.split(b"\n"):
-        if line.startswith(b"diff --git ") or line.startswith(b"diff --cc ") or line.startswith(b"diff --combined "):
-            in_hunk = False
-            if line.startswith(b"diff --git "):
-                cur_b = line.rsplit(b" b/", 1)[1] if b" b/" in line else None
+def c_unquote(b):
+    """A path git wrote C-quoted ("a\303\251") -> its bytes; an unquoted one is returned as is."""
+    if not (b.startswith(b'"') and b.endswith(b'"') and len(b) >= 2):
+        return b
+    out, i, body = bytearray(), 0, b[1:-1]
+    esc = {ord("n"): 10, ord("t"): 9, ord('"'): 34, ord("\\"): 92, ord("a"): 7, ord("b"): 8, ord("f"): 12,
+           ord("r"): 13, ord("v"): 11}
+    while i < len(body):
+        c = body[i]
+        if c != 92:
+            out.append(c)
+            i += 1
+        elif body[i + 1:i + 2].isdigit():
+            out.append(int(body[i + 1:i + 4], 8))
+            i += 4
+        else:
+            out.append(esc.get(body[i + 1], body[i + 1]))
+            i += 2
+    return bytes(out)
+
+
+def header_path(line):
+    """The new path a `diff --git` header names, or None when it cannot be read without guessing: git leaves a
+    name with spaces unquoted, so `a/X b/Y` splits only where both halves are the same name, and a quoted pair is
+    unquoted."""
+    rest = line[len(b"diff --git "):]
+    if rest.startswith(b'"') or rest.endswith(b'"'):
+        parts, cur, inq, i = [], b"", False, 0
+        while i < len(rest):
+            ch = rest[i:i + 1]
+            if ch == b'"' and (len(cur) - len(cur.rstrip(b"\\"))) % 2 == 0:
+                inq = not inq
+                cur += ch
+            elif ch == b" " and not inq:
+                parts.append(cur)
+                cur = b""
             else:
-                cur_b = line.split(b" ", 2)[2]
-            continue
-        if not in_hunk:
-            if line.startswith(b"new file mode") and cur_b is not None:
-                paths.append(cur_b)
-            elif line.startswith(b"rename to ") or line.startswith(b"copy to "):
-                paths.append(line.split(b" ", 2)[2])
-            elif line.startswith(b"Binary files ") or line == b"GIT binary patch":
-                binaries.append(cur_b or line)
-            elif line.startswith(b"@@"):
-                in_hunk = True
-                m = HUNK.match(line)
-                n = int(m.group(1)) if m else 0
-            continue
+                cur += ch
+            i += 1
+        parts.append(cur)
+        if len(parts) != 2:
+            return None
+        new = c_unquote(parts[1])
+        return new[2:] if new.startswith(b"b/") else None
+    if rest.count(b" b/") == 1:
+        return rest.split(b" b/", 1)[1]
+    half = (len(rest) - 5) // 2
+    if half > 0 and rest == b"a/" + rest[2:2 + half] + b" b/" + rest[2:2 + half]:
+        return rest[2:2 + half]
+    return None
+
+
+def hunk_lines(diff, path):
+    """Added lines of ONE file's diff as (path, new line number, bytes); the path is the caller's."""
+    added, in_hunk, n = [], False, 0
+    for line in diff.split(b"\n"):
         if line.startswith(b"@@"):
+            in_hunk = True
             m = HUNK.match(line)
             n = int(m.group(1)) if m else 0
             continue
+        if not in_hunk:
+            continue
         if line.startswith(b"+"):
-            added.append(((cur_b or b"").decode("utf-8", "surrogateescape"), n, line[1:]))
+            added.append((path, n, line[1:]))
             n += 1
         elif line.startswith(b" "):
             n += 1
@@ -241,59 +297,107 @@ def parse_patch(data):
             continue
         else:
             in_hunk = False
-    return added, paths, binaries
-
-
-def merge_added(repo, full, n):
-    """Lines git's combined diff marks added against every one of n parents, with their path and line."""
-    cc = git(repo, "show", "--cc", "--format=", "--no-color", "--no-ext-diff", "--no-textconv", "--unified=0", full)
-    added, in_hunk, cur, ln = [], False, b"", 0
-    for line in cc.split(b"\n"):
-        if line.startswith(b"diff --cc ") or line.startswith(b"diff --combined "):
-            in_hunk = False
-            cur = line.split(b" ", 2)[2]
-            continue
-        if line.startswith(b"@" * (n + 1)):
-            in_hunk = True
-            m = HUNK.match(line)
-            ln = int(m.group(1)) if m else 0
-            continue
-        if not in_hunk:
-            continue
-        if line[:n] == b"+" * n and len(line) >= n:
-            added.append((cur.decode("utf-8", "surrogateescape"), ln, line[n:]))
-        if b"-" not in line[:n]:
-            ln += 1
     return added
 
 
-def names_and_binaries(repo, base, full):
-    names = git(repo, "diff", "--no-color", "-M", "-C", "--name-status", "-z", "--diff-filter=ACR",
-                base, full).split(b"\0")
-    paths, i = [], 0
-    while i < len(names) and names[i]:
-        if names[i][:1] in (b"R", b"C"):
-            paths.append(names[i + 2])
+def parse_patch(data):
+    """--patch: added lines, added/renamed path names and binary entries of a patch file. A header whose path
+    cannot be read without guessing is an input error (exit 2), never a guess."""
+    added, paths, binaries = [], [], []
+    sections, cur = [], None
+    for line in data.split(b"\n"):
+        if line.startswith(b"diff --git "):
+            hp = header_path(line)
+            if hp is None and "header-guess" not in DISABLE:
+                raise InputError("a diff header names its path ambiguously; scan with --staged or --commit")
+            if hp is None:
+                hp = line.rsplit(b" b/", 1)[-1]
+            cur = [hp, []]
+            sections.append(cur)
+        elif cur is not None:
+            cur[1].append(line)
+    for hp, body in sections:
+        path = hp.decode("utf-8", "surrogateescape")
+        head = []
+        for line in body:
+            if line.startswith(b"@@"):
+                break
+            head.append(line)
+        if any(l.startswith(b"new file mode") for l in head) or any(l.startswith((b"rename to ", b"copy to "))
+                                                                      for l in head):
+            paths.append(hp)
+        if any(l.startswith(b"Binary files ") or l == b"GIT binary patch" for l in head):
+            binaries.append(hp)
+        added += hunk_lines(b"\n".join(body), path)
+    return added, paths, binaries
+
+
+def name_status(repo, revs, env=None):
+    """[(status letter, old path, new path)] from `git diff -z --name-status -M -C <revs>`."""
+    raw = git(repo, *(["diff", "--no-color", "-M", "-C", "--name-status", "-z"] + revs), env=env).split(b"\0")
+    out, i = [], 0
+    while i < len(raw) and raw[i]:
+        st = raw[i][:1]
+        if st in (b"R", b"C"):
+            out.append((st, raw[i + 1], raw[i + 2]))
             i += 3
         else:
-            paths.append(names[i + 1])
+            out.append((st, raw[i + 1], raw[i + 1]))
             i += 2
-    numstat = git(repo, "diff", "--no-color", "-M", "-C", "--numstat", "-z", base, full).split(b"\0")
-    binaries, i = [], 0
-    while i < len(numstat) and numstat[i]:
-        fields = numstat[i].split(b"\t")
-        if fields[2] == b"":
-            newname = numstat[i + 2]
-            i += 3
-        else:
-            newname = fields[2]
-            i += 1
-        if fields[0] == b"-" and fields[1] == b"-":
-            r = subprocess.run(["git", "-C", repo, "cat-file", "-e", "%s:%s" % (
-                full, newname.decode("utf-8", "surrogateescape"))], capture_output=True)
-            if r.returncode == 0:
-                binaries.append(newname)
-    return paths, binaries
+    return out
+
+
+def file_diffs(repo, revs, env=None):
+    """(added lines, new path names, binary paths) by reading each changed file's own diff, named by its
+    name-status entry: a path is never parsed out of a diff header. An entry whose diff holds more than one file,
+    or none, is an input error."""
+    added, paths, binaries = [], [], []
+    for st, old, new in name_status(repo, revs, env):
+        if st == b"D":
+            continue
+        spec = [old.decode("utf-8", "surrogateescape"), new.decode("utf-8", "surrogateescape")] if old != new else \
+            [new.decode("utf-8", "surrogateescape")]
+        d = git(repo, *(["diff", "--no-color", "--no-ext-diff", "--no-textconv", "-M", "-C", "--unified=0"] + revs +
+                        ["--"] + spec), env=env)
+        headers = sum(1 for l in d.split(b"\n") if l.startswith(b"diff --git "))
+        if headers > 1:
+            raise InputError("one file's diff holds more than one file")
+        if headers == 0 and "no-header" not in DISABLE:
+            raise InputError("a changed file's own diff names no file: its lines were not read")
+        if st in (b"A", b"R", b"C"):
+            paths.append(new)
+        ns = git(repo, *(["diff", "--no-color", "-M", "-C", "--numstat", "-z"] + revs + ["--"] + spec), env=env)
+        if ns.startswith(b"-\t-\t"):
+            binaries.append(new)
+        added += hunk_lines(d, new.decode("utf-8", "surrogateescape"))
+    return added, paths, binaries
+
+
+def merge_added(repo, full, parents):
+    """Lines git's combined diff marks added against every parent, file by file (a path is never parsed out of a
+    header): only a file that differs from every parent can hold one."""
+    n = len(parents)
+    sets = [set(git(repo, "diff", "--name-only", "-z", "--no-renames", p, full).split(b"\0")) - {b""}
+            for p in parents]
+    added = []
+    for path in sorted(set.intersection(*sets)):
+        p = path.decode("utf-8", "surrogateescape")
+        cc = git(repo, "show", "--cc", "--format=", "--no-color", "--no-ext-diff", "--no-textconv", "--unified=0",
+                 full, "--", p)
+        in_hunk, ln = False, 0
+        for line in cc.split(b"\n"):
+            if line.startswith(b"@" * (n + 1)):
+                in_hunk = True
+                m = HUNK.match(line)
+                ln = int(m.group(1)) if m else 0
+                continue
+            if not in_hunk:
+                continue
+            if len(line) >= n and line[:n] == b"+" * n:
+                added.append((p, ln, line[n:]))
+            if b"-" not in line[:n]:
+                ln += 1
+    return added
 
 
 def lines_of(data):
@@ -308,16 +412,12 @@ def commit_targets(repo, sha):
     parents = git(repo, "rev-list", "--parents", "-n", "1", full).decode().split()[1:]
     msg = git(repo, "log", "-1", "--format=%B", full)
     if len(parents) > 1:
-        added = merge_added(repo, full, len(parents))
-        sides = [names_and_binaries(repo, p, full) for p in parents]
-        paths = [x for x in sides[0][0] if all(x in s[0] for s in sides[1:])]
-        binaries = [x for x in sides[0][1] if all(x in s[1] for s in sides[1:])]
+        added = merge_added(repo, full, parents)
+        sides = [file_diffs(repo, [p, full]) for p in parents]
+        paths = [x for x in sides[0][1] if all(x in s[1] for s in sides[1:])]
+        binaries = [x for x in sides[0][2] if all(x in s[2] for s in sides[1:])]
     else:
-        base = parents[0] if parents else EMPTY_TREE
-        diff = git(repo, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "-M", "-C", "--unified=0",
-                   base, full)
-        added, _, _ = parse_patch(diff)
-        paths, binaries = names_and_binaries(repo, base, full)
+        added, paths, binaries = file_diffs(repo, [parents[0] if parents else EMPTY_TREE, full])
     mplace = "message of %s" % full
     at, exempt = added_target(added)
     targets = [("msg", mplace, [("%s line %d" % (mplace, i), l) for i, l in enumerate(lines_of(msg), 1)]), at,
@@ -328,6 +428,23 @@ def commit_targets(repo, sha):
             continue
         targets.append(("blob", p, git(repo, "cat-file", "blob", "%s:%s" % (full, p))))
     return "commit %s" % full, targets, exempt
+
+
+def staged_targets(repo, index_file):
+    """The index against HEAD (or the empty tree before a first commit): added lines, path names and the binary
+    blobs it stages, each file by its name-status entry; index_file is the index git commit is building."""
+    env = {"GIT_INDEX_FILE": index_file} if index_file else None
+    head = subprocess.run(["git", "-C", repo, "rev-parse", "-q", "--verify", "HEAD^{commit}"], capture_output=True,
+                          env=clean_env(env)).stdout.decode().strip() or EMPTY_TREE
+    added, paths, binaries = file_diffs(repo, ["--cached", head], env)
+    at, exempt = added_target(added)
+    targets = [at, ("paths", "path names", [(p.decode("utf-8", "replace") + " (path name)", p) for p in paths])]
+    for b in binaries:
+        p = b.decode("utf-8", "surrogateescape")
+        if p == SELF_EXEMPT and "self-exempt" not in DISABLE:
+            continue
+        targets.append(("blob", p, git(repo, "cat-file", "blob", ":" + p, env=env)))
+    return "staged index against %s" % head, targets, exempt
 
 
 def added_target(added):
@@ -345,7 +462,7 @@ def utf16_codec(data):
     if data.startswith(b"\xff\xfe") or data.startswith(b"\xfe\xff"):
         return "utf-16"
     sample = data[:4096]
-    if len(sample) < 64:
+    if len(sample) < 2 or ("utf16-short" in DISABLE and len(sample) < 64):
         return None
     odd = sample[1::2].count(0) / max(1, len(sample[1::2]))
     even = sample[0::2].count(0) / max(1, len(sample[0::2]))
@@ -356,8 +473,10 @@ def utf16_codec(data):
     return None
 
 
-def grep_numbers(data, pattern, binary):
-    args = [GREP, "-a", "-n", "-E", pattern] if binary else [GREP, "-n", "-E", pattern]
+def grep_numbers(data, pattern, binary=True):
+    """Line numbers grep matches. Always -a: the targets are lines this script split itself, and grep without it
+    prints only "Binary file matches" for input with a NUL byte anywhere in its first buffer."""
+    args = [GREP, "-a", "-n", "-E", pattern] if binary or "grep-a" not in DISABLE else [GREP, "-n", "-E", pattern]
     r = subprocess.run(args, input=data, capture_output=True, env={"LC_ALL": "C"})
     if r.returncode == 2:
         raise InputError("grep failed on a pattern")
@@ -394,29 +513,25 @@ def has_row(tree, rid, cache):
 
 def tracked(tree, rel):
     return os.path.exists(os.path.join(tree, rel)) and subprocess.run(
-        ["git", "-C", tree, "ls-files", "--error-unmatch", "--", rel], capture_output=True).returncode == 0
+        ["git", "-C", tree, "ls-files", "--error-unmatch", "--", rel], capture_output=True,
+        env=clean_env()).returncode == 0
 
 
-def uuid_is_real_hit(kind, place):
+def uuid_is_real_hit(kind, path):
     """Where a uuid outside the ruled nextest line is a real hit (a session id has that form): in a message or
     text always; in an added line, a path name or a binary by its path, unless the path is under crates/, spikes/
     or app/, where test fixtures carry uuids and the line is an advisory stop."""
     if kind in ("msg", "text"):
         return True
-    if kind == "added":
-        path = place.rsplit(":", 1)[0]
-    elif kind == "paths":
-        path = place[:-len(" (path name)")] if place.endswith(" (path name)") else place
-    else:
-        path = place.split(" (", 1)[0]
     if "uuid-scope" in DISABLE:
         return True
     return not path.startswith(UUID_ADVISORY_UNDER)
 
 
-def judge_line(rule, kind, place, text, ctx):
-    """-> (verdict ok|judge|stop, real bool, why with detail, why fit for public mode)."""
-    in_transcript = kind == "added" and bool(TRANSCRIPT_PATH.search(place.rsplit(":", 1)[0]))
+def judge_line(rule, kind, path, text, ctx):
+    """-> (verdict ok|judge|stop, real bool, why with detail, why fit for public mode). path: the repository path
+    the line belongs to (its key), or the message or text's own name."""
+    in_transcript = kind == "added" and bool(TRANSCRIPT_PATH.search(path))
     if rule == "ruling-row":
         ids = RR_ID.findall(text)
         missing = [i for i in ids if not has_row(ctx["tree"], i, ctx["cache"])]
@@ -426,7 +541,7 @@ def judge_line(rule, kind, place, text, ctx):
     if rule == "nextest-transcript":
         if in_transcript and NEXTEST_RUN_ID.match(text):
             return "ok", False, "the nextest run id line in a transcript", "the nextest run id line in a transcript"
-        return "stop", uuid_is_real_hit(kind, place), "a uuid (a session id has this form) outside the ruled " \
+        return "stop", uuid_is_real_hit(kind, path), "a uuid (a session id has this form) outside the ruled " \
             "nextest line", "a uuid outside the ruled nextest line"
     if rule == "tracked-path":
         if HOME_OR_SCRATCH.search(text):
@@ -496,7 +611,7 @@ def scan(classes, targets, ctx):
             codec = utf16_codec(data)
             if codec and "utf16" not in DISABLE:
                 variants.append(("%s (decoded %s)" % (tplace, codec),
-                                 data.decode(codec, errors="replace").encode("utf-8"), False))
+                                 data.decode(codec, errors="replace").encode("utf-8"), True))
             for vplace, vdata, binary in variants:
                 vlines = vdata.split(b"\n")
                 for name, pat, rule, _ in classes:
@@ -504,25 +619,28 @@ def scan(classes, targets, ctx):
                     counts.append((name, "%s %s" % (tlabel, vplace), len(nums)))
                     for n in nums:
                         text = vlines[n - 1] if n <= len(vlines) else b""
-                        matches.append(match_entry(name, rule, kind, "%s (binary) line %d" % (vplace, n), vplace,
+                        matches.append(match_entry(name, rule, kind, "%s (binary) line %d" % (vplace, n), tplace,
                                                    text, ctx))
             continue
         data = b"".join(l + b"\n" for _, l in rows)
-        binary = b"\0" in data[:8000] and "nul-test" not in DISABLE
+        binary = "grep-a" not in DISABLE or b"\0" in data[:8000]
         for name, pat, rule, _ in classes:
             nums = grep_numbers(data, pat, binary)
             counts.append((name, "%s %s" % (tlabel, tplace), len(nums)))
             for n in nums:
                 place, text = rows[n - 1]
-                key = tplace if kind in ("msg", "text") else place.rsplit(":", 1)[0] if kind == "added" else place
+                # the key is what an answered-stop line names: the message or text, else the repository path
+                key = tplace if kind in ("msg", "text") else place.rsplit(":", 1)[0] if kind == "added" else \
+                    place[:-len(" (path name)")]
                 matches.append(match_entry(name, rule, kind, place, key, text, ctx))
     return counts, matches
 
 
 def match_entry(name, rule, kind, place, key, text, ctx):
     full = text.decode("utf-8", "replace").rstrip("\r")
-    verdict, real, why, why_public = judge_line(rule, kind, place, full, ctx)
-    return {"class": name, "rule": rule or "(none)", "verdict": verdict, "real": real, "place": place, "key": key,
+    verdict, real, why, why_public = judge_line(rule, kind, key, full, ctx)
+    return {"class": name, "rule": rule or "(none)", "kind": kind, "verdict": verdict, "real": real,
+            "place": place, "key": key,
             "hash": sha256_bytes(text), "why": why, "why_public": why_public, "shown": show(text)}
 
 
@@ -544,6 +662,14 @@ def build_targets(a):
         units += ex
         for t in ts:
             targets.append((label.split()[1][:12], t))
+            units += len(t[2]) if t[0] != "blob" else 1
+    if a.staged:
+        label, ts, ex = staged_targets(a.repo, os.path.abspath(a.index_file) if a.index_file else None)
+        inputs.append(label)
+        exempt += ex
+        units += ex
+        for t in ts:
+            targets.append(("staged", t))
             units += len(t[2]) if t[0] != "blob" else 1
     for p in a.patch or []:
         with open(p, "rb") as f:
@@ -567,14 +693,39 @@ def build_targets(a):
             rows = [("%s line %d" % (place, i), l) for i, l in enumerate(lines_of(data), 1)]
             targets.append((place, (kind, place, rows)))
             units += len(data)
-    if not targets and not commits:
-        raise InputError("no target: give --commit, --range, --patch, --message or --file")
+    if not targets and not commits and not a.staged:
+        raise InputError("no target: give --commit, --range, --staged, --patch, --message or --file")
     if units == 0 and "empty-input" not in DISABLE:
         raise InputError("nothing was scanned: the targets hold no added line, no message byte and no path name")
     return targets, inputs, exempt
 
 
-def render(header, inputs, counts, matches, public, exempt):
+def place_path(m):
+    """The repository path in a match's place, or None for a message or a text."""
+    if m["kind"] in ("msg", "text"):
+        return None
+    return m["key"]
+
+
+def path_matches(path, classes, cache):
+    """Whether any class matches the path itself (its name then IS matched text)."""
+    if path not in cache:
+        args = [GREP, "-a", "-q", "-E"] + [x for _, pat, _, _ in classes for x in ("-e", pat)]
+        cache[path] = subprocess.run(args, input=path.encode("utf-8", "surrogateescape") + b"\n",
+                                     capture_output=True, env={"LC_ALL": "C"}).returncode == 0
+    return cache[path]
+
+
+def public_place(m, classes, cache):
+    """(place, key) as public mode prints them: a path a class matches is shown by its hash, never by name."""
+    path = place_path(m)
+    if path is None or "public-path" in DISABLE or not path_matches(path, classes, cache):
+        return m["place"], m["key"]
+    h = sha256_bytes(path.encode("utf-8", "surrogateescape"))
+    return m["place"].replace(path, "<path sha256 %s>" % h[:12]), "path-sha256:" + h
+
+
+def render(header, inputs, counts, matches, public, exempt, classes=()):
     out = ["# check-disclosure report%s" % (" (public mode: no matched text)" if public else "")]
     out += ["# " + h for h in header]
     out += ["# input: " + i for i in inputs]
@@ -595,6 +746,10 @@ def render(header, inputs, counts, matches, public, exempt):
     out.append("")
     out.append("## Matches: M <verdict> <real|advisory|-> <class> <rule> <hash12> <place> | <why>%s" % (
         "" if public else " | <line>"))
+    cache = {}
+    for m in matches:
+        if public:
+            m["place"], m["key"] = public_place(m, classes, cache)
     for m in matches:
         mark = "real" if m["real"] else ("advisory" if m["verdict"] != "ok" else "-")
         line = "M %s %s %s %s %s %s | %s" % (m["verdict"], mark, m["class"], m["rule"], m["hash"][:12], m["place"],
@@ -626,7 +781,7 @@ def run_scan(a):
     if public:
         header.append("public mode: CI never has a private list; the generic classes ran")
     counts, matches = scan(classes, targets, ctx)
-    return render(header, inputs, counts, matches, public, exempt)
+    return render(header, inputs, counts, matches, public, exempt, classes)
 
 
 def main_scan(a):
@@ -783,6 +938,23 @@ def self_test():
         g("add", "-A")
         g("commit", "-q", "-m", "u\n\nsession " + uuid + "\n")
         uc = g("rev-parse", "HEAD")
+        g("checkout", "-q", "-b", "p1", base)
+        sec = "sk" + "-ant-api03-xyz"
+        write("docs/x b/" + SELF_EXEMPT, (HOME + "\n" + sec + "\n").encode())
+        write("docs/y b/crates/z.md", ("id " + uuid + "\n").encode())
+        write("docs/" + "scratch" + "pad-\u00e9.md", ("plain\n" + DESK + "31\n").encode())
+        write("docs/a b.md", b"one\n")
+        write("docs/nul.txt", b"x" * 9000 + b"\n\x00 here\n" + (DESK + "32\n").encode())
+        write("short16.bin", ("sk" + "-ant-xyz").encode("utf-16-le"))
+        write("notes-10." + "1.2.3.txt", b"plain\n")
+        g("add", "-A")
+        g("commit", "-q", "-m", "paths")
+        pc = g("rev-parse", "HEAD")
+        g("mv", "docs/a b.md", "docs/c b.md")
+        write("docs/c b.md", ("one\n" + DESK + "33\n").encode())
+        g("add", "-A")
+        g("commit", "-q", "-m", "rename")
+        rc_ = g("rev-parse", "HEAD")
         g("checkout", "-q", "main")
 
         def cases():
@@ -883,11 +1055,98 @@ def self_test():
                  any("M stop advisory" in l and "crates/x/src/lib.rs:" in l for l in p2))
             case("T30 secret: a secret's form is a real stop",
                  any(l.startswith("M stop real") and "cfg.txt:" in l for l in m_lines(body, "P9-secret")))
+            rc, body, _ = run(["--commit", pc])
+            case("T31 a name holding ' b/' is read whole: its lines are scanned, not exempt by a borrowed path",
+                 any("M stop real" in l and "docs/x b/" + SELF_EXEMPT + ":1 " in l for l in m_lines(body, "P4-path"))
+                 and any("M stop real" in l for l in m_lines(body, "P9-secret")))
+            case("T32 a name holding ' b/crates/' is not under crates/: its uuid is a real hit",
+                 any("M stop real" in l and "docs/y b/crates/z.md:" in l for l in m_lines(body, "P2-uuid")))
+            case("T33 a quoted non-ASCII name: its path name and its lines are scanned",
+                 any("M stop real" in l and "(path name)" in l for l in m_lines(body, "P4-path")) and
+                 any("pad-\u00e9.md:2 " in l for l in m_lines(body, "P10-desk-id")))
+            case("T34 a NUL past byte 8000 does not hide the lines after it",
+                 any("docs/nul.txt:3 " in l for l in m_lines(body, "P10-desk-id")))
+            case("T35 a short UTF-16 blob with no BOM is scanned decoded",
+                 any("short16.bin (decoded" in l for l in m_lines(body, "P9-secret")))
+            rc, body, _ = run(["--commit", rc_])
+            case("T36 a renamed file's added line is placed at its new name",
+                 any("docs/c b.md:2 " in l for l in m_lines(body, "P10-desk-id")))
+            rc, body, _ = run(["--commit", pc, "--public"])
+            case("T37 public mode prints a path a class matches by its hash, never its name",
+                 ("10." + "1.2.3") not in body and "<path sha256 " in body)
+            amb = os.path.join(tmp, "amb.patch")
+            with open(amb, "wb") as f:
+                f.write(b"diff --git a/p b/q b/r b/s\nsimilarity index 90%\nrename from p b/q\nrename to r b/s\n"
+                        b"@@ -1 +1,2 @@\n one\n+" + (DESK + "34").encode() + b"\n")
+            rc, body, _ = run(["--patch", amb])
+            case("T38 a --patch header that names its path ambiguously is exit 2", rc == 2)
+            # the index: binaries and UTF-16 staged, and the index git commit builds in a temporary file
+            g("checkout", "-q", "-B", "st", base)
+            write("img2.bin", b"\x00\x01PNG\x00 " + sec.encode() + b" \x00\n")
+            write("ps2.log", ("\ufeffhome " + HOME + "\r\n").encode("utf-16-le"))
+            g("add", "img2.bin", "ps2.log")
+            rc, body, _ = run(["--staged", "--message", os.path.join(tmp, "classes.tsv")])
+            case("T39 --staged scans a staged binary blob",
+                 any("img2.bin (binary)" in l and "M stop real" in l for l in m_lines(body, "P9-secret")))
+            case("T40 --staged scans a staged UTF-16 file decoded",
+                 any("ps2.log (decoded" in l and "M stop real" in l for l in m_lines(body, "P4-path")))
+            g("reset", "-q")
+            tmpidx = os.path.join(tmp, "partial-index")
+            shutil.copy(os.path.join(repo, ".git", "index"), tmpidx)
+            write("only-in-temp.md", ("note " + DESK + "35\n").encode())
+            subprocess.run(["git", "-C", repo, "add", "only-in-temp.md"], env=dict(env, GIT_INDEX_FILE=tmpidx),
+                           capture_output=True)
+            rc, body, _ = run(["--staged", "--index-file", tmpidx, "--message", os.path.join(tmp, "classes.tsv")],
+                              {"GIT_INDEX_FILE": tmpidx})
+            case("T41 --staged reads the index it is named (git commit's temporary one)",
+                 any("only-in-temp.md:1 " in l for l in m_lines(body, "P10-desk-id")))
+            for f in ("img2.bin", "ps2.log", "only-in-temp.md"):
+                if os.path.exists(os.path.join(repo, f)):
+                    os.remove(os.path.join(repo, f))  # untracked leftovers in the throwaway repository
+            # file names git would read as pathspec magic: each file's own diff is still its own
+            g("checkout", "-q", "-B", "mg", base)
+            for name, n_ in ((":(glob)zz", "36"), (":(exclude)*", "37"), ("plain.txt", "38")):
+                write(name, ("one " + DESK + n_ + "\n").encode())
+            g("add", "-A")
+
+            def magic_read(body):
+                p10 = m_lines(body, "P10-desk-id")
+                return all(any("M stop real" in l and " %s:1 " % nm in l for l in p10)
+                           for nm in (":(glob)zz", ":(exclude)*", "plain.txt"))
+            rc, body, _ = run(["--staged", "--message", os.path.join(tmp, "classes.tsv")])
+            case("T42 --staged: files named like pathspec magic (glob, exclude) are read and refused",
+                 rc == 1 and magic_read(body))
+            g("commit", "-q", "-m", "magic names")
+            mc = g("rev-parse", "HEAD")
+            rc, body, _ = run(["--commit", mc])
+            case("T43 --commit: files named like pathspec magic (glob, exclude) are read and refused",
+                 rc == 1 and magic_read(body))
+            had = "literal-pathspec" in DISABLE
+            DISABLE.add("literal-pathspec")
+            try:
+                rc, body, _ = run(["--commit", mc])
+            finally:
+                if not had:
+                    DISABLE.discard("literal-pathspec")
+            case("T44 a changed file whose own diff names no file is exit 2 (shown with literal pathspecs off)",
+                 rc == 2)
+            qp = os.path.join(tmp, "quoted.patch")
+            qn = b'"b/docs/q\\\\\\" b/crates/z.md"'
+            with open(qp, "wb") as f:
+                f.write(b"diff --git " + qn.replace(b'"b/', b'"a/', 1) + b" " + qn + b"\nnew file mode 100644\n"
+                        b"--- /dev/null\n+++ " + qn + b"\n@@ -0,0 +1 @@\n+id " + uuid.encode() + b"\n")
+            rc, body, _ = run(["--patch", qp])
+            case("T45 a --patch quoted name: a quote after three backslashes is escaped (the uuid is not under "
+                 "crates/, a real hit)", any("M stop real" in l and ' docs/q\\" b/crates/z.md:1 ' in l
+                                             for l in m_lines(body, "P2-uuid")))
+            g("checkout", "-q", "main")
 
         cases()
         controls = [("empty-input", "T15"), ("name-clash", "T16"), ("required-list", "T17"),
                     ("public-mode", "T14"), ("self-exempt", "T10"), ("reserved", "T7"), ("utf16", "T26"),
-                    ("uuid-scope", "T29"), ("secret-real", "T30")]
+                    ("uuid-scope", "T29"), ("secret-real", "T30"), ("grep-a", "T34"), ("utf16-short", "T35"),
+                    ("public-path", "T37"), ("header-guess", "T38"), ("literal-pathspec", "T42"),
+                    ("literal-pathspec", "T43"), ("no-header", "T44")]
         control_results = []
         for mech, cid in controls:
             DISABLE.clear()
@@ -926,6 +1185,8 @@ def parser():
     ap.add_argument("--commit", action="append")
     ap.add_argument("--range", action="append")
     ap.add_argument("--patch", action="append")
+    ap.add_argument("--staged", action="store_true")
+    ap.add_argument("--index-file")
     ap.add_argument("--message", action="append")
     ap.add_argument("--file", action="append")
     ap.add_argument("--test", action="store_true")
