@@ -62,9 +62,10 @@ flip a CI log is world-readable.
         # before running another.
     python3 -I scripts/check-private-addresses.py --message F   # commit-msg
     git log --format=%B A..B | ... --message -                  # pre-push
-    git diff -U0 A B | python3 -I scripts/check-private-addresses.py --diff --tip B
+    git diff -U0 --full-index A B | python3 -I scripts/check-private-addresses.py --diff --tip B
         # a binary section's new blob is read at B; with no --tip, from the
-        # script's own working tree (a caller that applied the diff there)
+        # script's own working tree (a caller that applied the diff there);
+        # its old blob by the id on its `index` line
     python3 -I scripts/check-private-addresses.py --local-tree  # the tree
         # against the local denylist below, on a machine that holds it
 
@@ -91,6 +92,7 @@ or staged path, a tracked file with nothing on disk, or an assume-unchanged
 or skip-worktree path), so a pass speaks for HEAD.
 """
 import codecs
+from collections import Counter
 import hashlib
 import ipaddress
 import os
@@ -361,6 +363,29 @@ def pin(files, allow_text, before):
     return "\n".join(head + rows) + "\n", refusals
 
 
+def cat_batch(root, names):
+    """[bytes or None] for each object name, from ONE `git cat-file --batch`
+    (it answers in input order). None for a name it cannot read (missing,
+    ambiguous, not a blob) and for one holding a newline, which would split
+    the request."""
+    names = list(names)
+    ok = [n for n in names if "\n" not in n]
+    if not ok:
+        return [None] * len(names)
+    batch = subprocess.run(["git", "-C", str(root), "cat-file", "--batch"], capture_output=True,
+                           input="".join(f"{n}\n" for n in ok).encode("utf-8", "surrogateescape"))
+    got, data = {}, batch.stdout
+    for n in ok:
+        header, _, data = data.partition(b"\n")
+        fields = header.split()
+        if len(fields) == 3 and fields[2].isdigit():  # any object: consume its body
+            size = int(fields[2])
+            body, data = data[:size], data[size + 1:]
+            if fields[1] == b"blob":
+                got[n] = body
+    return [got.get(n) for n in names]
+
+
 def pinned_files(root, allow_text):
     """{path: text} for each listed path at the commit that last wrote its
     entry's exact line into the allow-list (pickaxe), so a later edit to
@@ -377,20 +402,11 @@ def pinned_files(root, allow_text):
                              capture_output=True, text=True).stdout.strip()
         if rev:
             revs[path] = rev
-    if not revs:
-        return {}
-    batch = subprocess.run(git + ["cat-file", "--batch"], capture_output=True,
-                           input="".join(f"{rev}:{path}\n" for path, rev in revs.items()).encode())
-    out, data = {}, batch.stdout
-    for path in revs:  # --batch answers in input order
-        header, _, data = data.partition(b"\n")
-        fields = header.split()
-        if len(fields) == 3 and fields[2].isdigit():  # any object: consume its body
-            size = int(fields[2])
-            body, data = data[:size], data[size + 1:]
-            text = decode(body) if fields[1] == b"blob" else None
-            if text is not None:
-                out[path] = text
+    out = {}
+    for path, body in zip(revs, cat_batch(root, (f"{rev}:{path}" for path, rev in revs.items()))):
+        text = decode(body) if body is not None else None
+        if text is not None:
+            out[path] = text
     return out
 
 
@@ -540,18 +556,26 @@ def header_path(line):
 BINARY = re.compile(r'Binary files (?:/dev/null|"?a/.*) and ("?b/.*|/dev/null) differ$')
 
 
-def check_diff(text, denylist, allowlisted, read_blob=None):
+INDEX = re.compile(r"index ([0-9a-f]+)\.\.[0-9a-f]+")
+
+
+def check_diff(text, denylist, allowlisted, read_blobs=None):
     """Refusals for the `+` lines of a `git diff -U0`, and for the paths it
     adds. Allow-listed and exempt paths skip the private check (CI's pinned
     ratchet covers them); the denylist and the private domain apply
     everywhere. A `Binary files … differ` section (a UTF-16 file, a file
-    under a `binary` attribute) has no `+` lines: its new blob comes from
-    `read_blob(path)` (bytes, or None if unreadable). Text (a BOM, or no NUL)
-    is read line by line like added lines; the raw bytes `raw_too` covers,
-    as latin-1, for the denylist and the domain. With no `read_blob`, or a blob it cannot
-    read, the section is refused as unchecked."""
+    under a `binary` attribute) has no `+` lines, so its blobs are read:
+    `read_blobs([(path, old id or None)])` answers, in one call for the
+    whole diff, [(old bytes or None, new bytes or None)]. Text (a BOM, or no
+    NUL) is read line by line; the raw bytes `raw_too` covers, as latin-1,
+    for the denylist and the domain. A denylist entry or the domain is
+    refused only where the new blob holds more of it than the old, as the
+    `+` lines judge only what the push adds; an old blob that cannot be read
+    counts as empty (the whole new blob is judged). The private ranges judge
+    the whole new blob. With no `read_blobs`, or a new blob it cannot read,
+    the section is refused as unchecked."""
     refusals, path, n, header, seen = [], None, 0, False, False
-    section, exact = None, False
+    section, exact, old_id, binaries = None, False, None, []
     # A pure rename, a binary file and an empty new file carry no `+++ ` line,
     # so the path is also read from the `diff --git` header and from `rename
     # to` / `copy to`, and checked at the next header or the end of the input
@@ -569,11 +593,14 @@ def check_diff(text, denylist, allowlisted, read_blob=None):
             out.append(f"{shown(p, denylist)}: the private domain in the path")
         return out
 
-    def binary_refusals(p, read_blob):
-        data = read_blob(p) if read_blob is not None and p is not None else None
-        if data is None:
-            why = "nothing to read it from" if read_blob is None else "its content is unreadable"
-            return [f"{shown(p or '?', denylist)}: binary content not checked ({why})"]
+    def unchecked(p, why):
+        return [f"{shown(p or '?', denylist)}: binary content not checked ({why})"]
+
+    def blob_findings(p, data):
+        """[(key, refusal)] in line order; key None for a private literal
+        (judged on the whole blob), else (what was hit, the whole line): the
+        old blob's count is measured against the LINE, so a new address in
+        the same entry, or a new host under the domain, is a new key."""
         decoded, raw = blob_lines(data)
         out = []
         # The private ranges read the decoded text only (blob_lines).
@@ -581,18 +608,26 @@ def check_diff(text, denylist, allowlisted, read_blob=None):
         for k, line, is_text in lines:
             if is_text and not (exempt(p) or p in allowlisted):
                 for label in private_hits(line):
-                    out.append(f"{shown(p, denylist)}:{k}: private-address literal ({label})")
+                    out.append((None, f"{shown(p, denylist)}:{k}: private-address literal ({label})"))
             for entry in denylisted(line, denylist):
-                out.append(f"{shown(p, denylist)}:{k}: denylisted address (entry {entry})")
+                out.append(((entry, line), f"{shown(p, denylist)}:{k}: denylisted address (entry {entry})"))
             if DOMAIN.search(line):
-                out.append(f"{shown(p, denylist)}:{k}: the private domain")
-        return list(dict.fromkeys(out))
+                out.append((("domain", line), f"{shown(p, denylist)}:{k}: the private domain"))
+        return out
+
+    def binary_refusals(p, old, new):
+        if new is None:
+            return unchecked(p, "its content is unreadable")
+        found = blob_findings(p, new)
+        now = Counter(key for key, _ in found)
+        before = Counter(key for key, _ in blob_findings(p, old or b""))
+        return list(dict.fromkeys(r for key, r in found if key is None or now[key] > before[key]))
 
     for line in text.splitlines():
         if line.startswith("diff --git "):
             if pending is not None:
                 refusals += path_refusals(pending)
-            header, path, seen = True, None, True
+            header, path, seen, old_id = True, None, True, None
             pending = section = header_path(line)
             exact = section != line[len("diff --git "):]
         elif not seen and line.startswith("+") and not line.startswith("+++ "):
@@ -601,11 +636,19 @@ def check_diff(text, denylist, allowlisted, read_blob=None):
         elif header and line.startswith(("rename to ", "copy to ")):
             pending = section = header_path(line)
             exact = True
+        elif header and INDEX.match(line):
+            # The old blob's id is trusted as given: the pre-push hook makes
+            # this diff itself (`--full-index`). All zeros: no old blob.
+            oid = INDEX.match(line).group(1)
+            old_id = oid if oid.strip("0") else None
         elif header and BINARY.match(line):
             new = BINARY.match(line).group(1)
             if new != "/dev/null":
                 where = section if exact else diff_path("+++ " + new)
-                refusals += binary_refusals(where, read_blob)
+                if where is None or read_blobs is None:
+                    refusals += unchecked(where, "nothing to read it from")
+                else:
+                    binaries.append((where, old_id))
         elif header and line.startswith("deleted file mode"):
             pending = None
         elif header and line.startswith("+++ "):
@@ -629,6 +672,11 @@ def check_diff(text, denylist, allowlisted, read_blob=None):
             n += 1
     if pending is not None:
         refusals += path_refusals(pending)
+    if binaries:
+        got = list(read_blobs(binaries))
+        got += [(None, None)] * (len(binaries) - len(got))  # a short answer: unreadable
+        for (p, _), (old, new) in zip(binaries, got):
+            refusals += binary_refusals(p, old, new)
     # An empty input is no diff either: a caller that piped nothing must not
     # read the exit code as a check (the pre-push hook skips a range with no
     # change itself, so it never sends one).
@@ -844,7 +892,10 @@ def self_test():
     row(not check_message("fix: x\n\nrelay 2001:db" + "8:2::5\n", v6),
         "message with an address outside the IPv6 entry: passes")
 
-    # The pre-push diff arm.
+    # The pre-push diff arm. `blobs` stands in for the one batched read.
+    def blobs(new, old=None):
+        return lambda reqs: [(old, new) for _ in reqs]
+
     diff = (f"diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,0 +5,3 @@\n"
             f"+ok\n+x {H}\n")
     row(check_diff(diff, [], set()) == ["a.rs:6: private-address literal (192.168/16)"],
@@ -881,7 +932,7 @@ def self_test():
                 ("a binary file", f"diff --git a/{dp} b/{dp}\nnew file mode 100644\n"
                                   f"Binary files /dev/null and b/{dp} differ\n"),
                 ("an empty new file", f"diff --git a/{dp} b/{dp}\nnew file mode 100644\n")]:
-            refs = check_diff(text + diff.replace(f"+x {H}\n", ""), deny, set(), lambda _: b"\0")
+            refs = check_diff(text + diff.replace(f"+x {H}\n", ""), deny, set(), blobs(b"\0"))
             row(len(refs) == 1 and value.lower() not in refs[0].lower(),
                 f"diff: {kind} in the path of {name}: refused, redacted")
         for name, text in [
@@ -899,31 +950,31 @@ def self_test():
     held = f"relay {infra9}\nhost {H}\nssh host.{PRIVATE_DOMAIN}\n"
     for name, p, blob in [("a UTF-16 file", "logs/w.txt", held.encode("utf-16")),
                           ("a file under a binary attribute", "keys/k.bin", held.encode())]:
-        refs = check_diff(binsec(p), deny, set(), lambda _, b=blob: b)
+        refs = check_diff(binsec(p), deny, set(), blobs(blob))
         row(sorted(r.split(": ", 1)[1] for r in refs)
             == ["denylisted address (entry 1)", "private-address literal (192.168/16)", "the private domain"]
             and not any(v in "".join(refs).lower() for v in (infra9, H, PRIVATE_DOMAIN)),
             f"diff: {name} in a binary section: each value refused, redacted")
-    refs = check_diff(binsec("logs/w32.txt"), deny, set(), lambda _: held.encode("utf-32"))
+    refs = check_diff(binsec("logs/w32.txt"), deny, set(), blobs(held.encode("utf-32")))
     row(sorted(r.split(": ", 1)[1] for r in refs)
         == ["denylisted address (entry 1)", "private-address literal (192.168/16)", "the private domain"],
         "diff: a UTF-32 file in a binary section: each value refused")
-    refs = check_diff(binsec("a.mp1"), deny, set(), lambda _: b"\xff\xfe\x01\0" + f"relay {infra9}\n".encode())
+    refs = check_diff(binsec("a.mp1"), deny, set(), blobs(b"\xff\xfe\x01\0" + f"relay {infra9}\n".encode()))
     row(any("denylisted address (entry 1)" in r for r in refs),
         "diff: a binary whose first bytes look like a BOM: its raw bytes read too")
-    refs = check_diff(binsec("a.mp2"), deny, set(), lambda _: b"\xff\xfe" + f"relay {infra9}\n".encode())
+    refs = check_diff(binsec("a.mp2"), deny, set(), blobs(b"\xff\xfe" + f"relay {infra9}\n".encode()))
     row(any("denylisted address (entry 1)" in r for r in refs),
         "diff: BOM-looking bytes, then ASCII with no NUL: its raw bytes read too")
     # U+3031 U+312E U+322E U+332E are, as UTF-16LE bytes, an ASCII quad in 10/8;
     # the newline's NUL makes the blob one `raw_too` reads.
     cjk = codecs.BOM_UTF16_LE + "\u3031\u312e\u322e\u332e\n".encode("utf-16-le")
-    row(bool(private_hits(cjk.decode("latin-1"))) and check_diff(binsec("cjk.txt"), deny, set(), lambda _: cjk) == [],
+    row(bool(private_hits(cjk.decode("latin-1"))) and check_diff(binsec("cjk.txt"), deny, set(), blobs(cjk)) == [],
         "diff: a UTF-16 file whose raw bytes spell a private quad: passes (decoded text only)")
     true_bin = b"\0" + held.encode()
-    refs = check_diff(binsec("a.png"), deny, set(), lambda _: true_bin)
+    refs = check_diff(binsec("a.png"), deny, set(), blobs(true_bin))
     row(sorted(r.split(": ", 1)[1] for r in refs) == ["denylisted address (entry 1)", "the private domain"],
         "diff: a true binary: the denylist and the domain read as latin-1, not the private ranges")
-    row(check_diff(binsec("a.png"), deny, set(), lambda _: b"\0\x89PNG") == [],
+    row(check_diff(binsec("a.png"), deny, set(), blobs(b"\0\x89PNG")) == [],
         "diff: a clean binary passes")
     row(check_diff(f"diff --git a/a.png b/a.png\ndeleted file mode 100644\n"
                    f"Binary files a/a.png and /dev/null differ\n", deny, set()) == [],
@@ -931,10 +982,52 @@ def self_test():
     refs = check_diff(binsec("a.png"), deny, set())
     row(len(refs) == 1 and "not checked (nothing to read" in refs[0],
         "diff: a binary section with nothing to read it from: refused")
-    refs = check_diff(binsec("a.png"), deny, set(), lambda _: None)
+    refs = check_diff(binsec("a.png"), deny, set(), blobs(None))
     row(len(refs) == 1 and "unreadable" in refs[0], "diff: a binary section whose blob is unreadable: refused")
-    row(check_diff(binsec("w.txt", new=False), deny, {"w.txt"}, lambda _: f"host {H}\n".encode("utf-16")) == [],
+    row(check_diff(binsec("w.txt", new=False), deny, {"w.txt"}, blobs(f"host {H}\n".encode("utf-16"))) == [],
         "diff: a UTF-16 file allow-listed: its private literal is left to CI")
+    # An edited binary section is judged on what the push adds: a denylist
+    # entry or the domain refused only where the new blob holds more of it.
+    kept = f"relay {infra9}\nssh host.{PRIVATE_DOMAIN}\n"
+    u16 = lambda t: t.encode("utf-16")
+    row(check_diff(binsec("w.txt", new=False), deny, set(), blobs(u16(kept + "more\n"), u16(kept))) == [],
+        "diff: an edited binary section that adds no value: passes")
+    refs = check_diff(binsec("w.txt", new=False), deny, set(),
+                      blobs(u16(kept + f"relay {infra9}\n"), u16(kept)))
+    row({r.split(": ", 1)[1] for r in refs} == {"denylisted address (entry 1)"},
+        "diff: an edited binary section that adds one denylisted address: refused, the domain not")
+    deny2 = deny + [ipaddress.ip_network(q(198, 51, 100, 0) + "/24")]
+    refs = check_diff(binsec("w.txt", new=False), deny2, set(),
+                      blobs(u16(f"relay {q(198, 51, 100, 9)}\n"), u16(f"relay {infra9}\n")))
+    row({r.split(": ", 1)[1] for r in refs} == {"denylisted address (entry 2)"},
+        "diff: a binary section that swaps entry 1 for entry 2: entry 2 refused")
+    refs = check_diff(binsec("w.txt", new=False), deny, set(),
+                      blobs(u16(f"relay {q(203, 0, 113, 10)}\n"), u16(f"relay {infra9}\n")))
+    row({r.split(": ", 1)[1] for r in refs} == {"denylisted address (entry 1)"},
+        "diff: a binary section that swaps an address for another in the same entry: refused")
+    refs = check_diff(binsec("w.txt", new=False), deny, set(),
+                      blobs(u16(f"ssh other.{PRIVATE_DOMAIN}\n"), u16(f"ssh host.{PRIVATE_DOMAIN}\n")))
+    row({r.split(": ", 1)[1] for r in refs} == {"the private domain"},
+        "diff: a binary section that swaps a host under the domain for another: refused")
+    refs = check_diff(binsec("w.txt", new=False), deny, set(), blobs(u16(f"host {H}\nmore\n"), u16(f"host {H}\n")))
+    row([r.split(": ", 1)[1] for r in refs] == ["private-address literal (192.168/16)"],
+        "diff: an edited binary section keeps a private literal: refused (the whole blob)")
+    refs = check_diff(binsec("w.txt", new=False), deny, set(), blobs(u16(kept), None))
+    row(sorted(r.split(": ", 1)[1] for r in refs) == ["denylisted address (entry 1)", "the private domain"],
+        "diff: an old blob that cannot be read: the whole new blob is judged")
+    # The old blob is named by its `index` line (all zeros: none), and every
+    # section is read in ONE call.
+    calls = []
+    two = (f"diff --git a/x.bin b/x.bin\nindex {'ab' * 20}..{'cd' * 20} 100644\n"
+           f"Binary files a/x.bin and b/x.bin differ\n"
+           f"diff --git a/y.bin b/y.bin\nnew file mode 100644\nindex {'0' * 40}..{'ef' * 20}\n"
+           f"Binary files /dev/null and b/y.bin differ\n")
+    row(check_diff(two, deny, set(), lambda reqs: calls.append(reqs) or [(None, b"\0")] * len(reqs)) == []
+        and calls == [[("x.bin", "ab" * 20), ("y.bin", None)]],
+        "diff: binary sections read in one call, the old blob by its index line's id")
+    refs = check_diff(two, deny, set(), lambda reqs: [(None, b"\0")])
+    row(len(refs) == 1 and "y.bin: binary content not checked" in refs[0],
+        "diff: a reader that answers short: the section left over is refused as unchecked")
 
     # git quotes a path with a space: the header is unquoted, and an exempt
     # prefix stays exempt.
@@ -1135,6 +1228,27 @@ def self_test():
         (repo / "w16.txt").unlink()
         (repo / "c16.txt").unlink()
 
+        # --diff --tip as the pre-push hook runs it: an edit to a committed
+        # UTF-16 file that holds a denylisted address passes when it adds
+        # none, and is refused when it adds one.
+        (Path(tmp) / "run-list").write_text(infra + "\n")
+        held16 = repo / "held16.txt"
+        held16.write_bytes(f"relay {infra}\n".encode("utf-16"))
+        subprocess.run(git + ["add", "held16.txt"], check=True)
+        subprocess.run(git + ["commit", "-qm", "held"], check=True)
+        for name, more, code in [("adds none: passes", "more\n", 0),
+                                 ("adds one: refused", f"relay {infra}\n", 1)]:
+            base = subprocess.run(git + ["rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+            held16.write_bytes((held16.read_bytes().decode("utf-16") + more).encode("utf-16"))
+            subprocess.run(git + ["commit", "-qam", name], check=True)
+            d = subprocess.run(git + ["diff", "-U0", "--full-index", "--no-color", base, "HEAD"],
+                               capture_output=True).stdout
+            r = subprocess.run([sys.executable, "-I", str(copy), "--diff", "--tip", "HEAD"], input=d,
+                               capture_output=True, cwd=repo, env={**os.environ,
+                               "PROXENOS_ADDRESS_DENYLIST": str(Path(tmp) / "run-list")})
+            row(r.returncode == code and b"Binary files" in d and infra.encode() not in r.stdout + r.stderr,
+                f"--diff --tip, an edited UTF-16 file that {name}")
+
         # The tree on disk must be HEAD: an uncommitted edit, and a tracked
         # file with nothing on disk, each refuse with nothing checked.
         def dirty_run(name):
@@ -1187,19 +1301,23 @@ def main():
                 Path(args[1]).read_text(encoding="utf-8", errors="replace"), denylist)
     elif args[:1] == ["--diff"] and (len(args) == 1 or (len(args) == 3 and args[1] == "--tip" and args[2])):
         denylist, refusals = load_denylist()
-        if len(args) == 3:
-            def read_blob(p, tip=args[2]):
-                r = subprocess.run(["git", "-C", str(ROOT), "cat-file", "blob", f"{tip}:{p}"],
-                                   capture_output=True)
-                return r.stdout if r.returncode == 0 else None
-        else:
-            # No tip: the script's own working tree, which a trial-merge
-            # caller has already made the diff's new side.
-            def read_blob(p):
+        tip = args[2] if len(args) == 3 else None
+
+        def read_blobs(reqs):
+            """Old blobs by id and, with a tip, new blobs at it: one --batch.
+            With no tip the new blob is the script's own working tree, which
+            a trial-merge caller has already made the diff's new side."""
+            ids = [oid for _, oid in reqs if oid]
+            got = cat_batch(ROOT, ids + ([f"{tip}:{p}" for p, _ in reqs] if tip else []))
+            old = dict(zip(ids, got))
+
+            def on_disk(p):
                 f = ROOT / p
                 return f.read_bytes() if f.is_file() and not f.is_symlink() else None
+            new = got[len(ids):] if tip else [on_disk(p) for p, _ in reqs]
+            return [(old.get(oid) if oid else None, b) for (_, oid), b in zip(reqs, new)]
         refusals += check_diff(stdin_text(), denylist, set(parse_allowlist(allow_text)[0]),
-                               read_blob)
+                               read_blobs)
     elif args == ["--local-tree"]:
         denylist, refusals = load_denylist()
         if not denylist_path().exists():
