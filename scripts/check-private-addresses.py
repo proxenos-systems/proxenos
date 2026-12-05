@@ -442,13 +442,21 @@ def blob_lines(data):
     return decoded, raw
 
 
-def tracked_files(root, raw=None):
-    """{path: text} for each tracked text file. With a `raw` dict, each read
-    file whose bytes `raw_too` covers is also put there as latin-1."""
-    out = subprocess.run(["git", "-C", str(root), "ls-files", "-z"],
+def tracked_list(root):
+    """[(tag, path)] for every tracked path, from one `git ls-files -v -z`
+    (a lowercase tag: assume-unchanged; `S`: skip-worktree)."""
+    out = subprocess.run(["git", "-C", str(root), "ls-files", "-v", "-z"],
                          check=True, capture_output=True).stdout
+    return [(e[:1].decode(), e[2:].decode("utf-8", "surrogateescape"))
+            for e in out.split(b"\0") if e]
+
+
+def tracked_files(root, raw=None, rels=None):
+    """{path: text} for each tracked text file (`rels`: the tracked paths,
+    listed once by the caller). With a `raw` dict, each read file whose
+    bytes `raw_too` covers is also put there as latin-1."""
     files = {}
-    for rel in out.decode("utf-8", "surrogateescape").split("\0"):
+    for rel in [r for _, r in tracked_list(root)] if rels is None else rels:
         path = root / rel
         if not rel or path.is_symlink() or not path.is_file():
             continue
@@ -461,7 +469,7 @@ def tracked_files(root, raw=None):
     return files
 
 
-def tracked_paths(root, binary_bytes=False):
+def tracked_paths(root, binary_bytes=False, rels=None):
     """(files, missing, raw). `files` is tracked_files plus every other
     tracked PATH, which is published too: a symlink's target as its text (it
     is the blob), "" for a submodule and for a binary. With `binary_bytes`,
@@ -469,11 +477,10 @@ def tracked_paths(root, binary_bytes=False):
     a BOM-led or NUL-holding file) so an ASCII address inside is found;
     otherwise it is empty. `missing` holds the tracked paths with nothing on
     disk (an unstaged deletion, a skip-worktree file)."""
+    rels = [r for _, r in tracked_list(root)] if rels is None else rels
     raw = {}
-    files, missing = tracked_files(root, raw if binary_bytes else None), []
-    out = subprocess.run(["git", "-C", str(root), "ls-files", "-z"],
-                         check=True, capture_output=True).stdout
-    for rel in out.decode("utf-8", "surrogateescape").split("\0"):
+    files, missing = tracked_files(root, raw if binary_bytes else None, rels), []
+    for rel in rels:
         if not rel or rel in files:
             continue
         path = root / rel
@@ -1259,8 +1266,21 @@ def self_test():
                                                "PROXENOS_ADDRESS_DENYLIST": str(Path(tmp) / "run-list")})
             row(r.returncode == 2 and not r.stdout and "nothing was checked" in r.stderr,
                 f"--local-tree: {name} refuses, nothing checked")
+        # The tree is settled before any file is read: a dirty tree with an
+        # unreadable tracked file refuses (exit 2), no traceback.
+        (repo / "inner.dat").chmod(0)
         (repo / "a.txt").write_text("edited\n")
+        dirty_run("an uncommitted edit beside an unreadable file")
+        (repo / "inner.dat").chmod(0o644)
         dirty_run("an uncommitted edit")
+        # The tracked paths are listed once.
+        real_run, calls = subprocess.run, []
+        subprocess.run = lambda cmd, *a, **k: calls.append(cmd) or real_run(cmd, *a, **k)
+        try:
+            tracked_paths(repo, binary_bytes=True)
+        finally:
+            subprocess.run = real_run
+        row(sum("ls-files" in c for c in calls) == 1, "tree: the tracked paths are listed once")
         subprocess.run(git + ["checkout", "-q", "--", "a.txt"], check=True)
         subprocess.run(git + ["update-index", "--assume-unchanged", "a.txt"], check=True)
         (repo / "a.txt").write_text("edited\n")
@@ -1354,22 +1374,23 @@ def main():
             print("\n".join(refusals), file=sys.stderr)
             print("REFUSED: nothing was checked", file=sys.stderr)
             sys.exit(2)
-        # A pass speaks for HEAD only when the tracked tree on disk is HEAD.
-        files, missing, raw = tracked_paths(ROOT, binary_bytes=True)
+        # A pass speaks for HEAD only when the tracked tree on disk is HEAD:
+        # settled from one listing before any file is read.
+        listing = tracked_list(ROOT)
+        missing = [r for _, r in listing if not (ROOT / r).is_symlink() and not (ROOT / r).exists()]
         # One line per changed entry (a rename too; an odd path is quoted).
         changed = len(subprocess.run(["git", "-C", str(ROOT), "status", "--porcelain",
                                       "--untracked-files=no"],
                                      check=True, capture_output=True).stdout.splitlines())
         # `git status` does not compare an assume-unchanged or skip-worktree
         # path with its file, so a changed one would read as HEAD.
-        tags = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-v", "-z"],
-                              check=True, capture_output=True).stdout.split(b"\0")
-        changed += sum(1 for t in tags if t and (t[:1].islower() or t[:1] == b"S"))
+        changed += sum(1 for t, _ in listing if t.islower() or t == "S")
         if changed or missing:
             print(f"the tracked tree is not HEAD: {changed} path(s) changed, {len(missing)} "
                   f"with no file on disk; commit or restore them", file=sys.stderr)
             print("REFUSED: nothing was checked", file=sys.stderr)
             sys.exit(2)
+        files, _, raw = tracked_paths(ROOT, binary_bytes=True, rels=[r for _, r in listing])
         refusals = list(dict.fromkeys(check_denylisted(files, denylist)
                                       + check_denylisted(raw, denylist)))
         if not refusals:
