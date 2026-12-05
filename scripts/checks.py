@@ -14,7 +14,8 @@ Stages (each writes ONE report, prints its sha256 and one verdict line):
       hook judges an edited message (git's GIT_EDITOR is not ":"); git stores it whole otherwise, and it is read. An
       edited message under git's default cleanup is also read without its comment lines, which git drops. With no merge, it judges the head with the
       staged patch (never the worktree's unstaged bytes). git runs no commit-msg hook for `git cherry-pick` or
-      `git revert --no-edit` (measured, git 2.54.0), so this stage never sees those commits; range reads them.
+      `git revert --no-edit` (measured, git 2.54.0), so this stage never sees those commits; range reads them. With
+      no commit yet (an unborn HEAD) it judges the staged files against the empty tree and says so; it is not a crash.
   commit  [--sha SHA] [--approved-msg FILE] [--approved-msg-sha256 H] [--approved-diff-sha256 H]
           [--approved-patch FILE] [--file PATH SHA256]... [--prior-head SHA]
       one commit, right after `git commit`; a merge commit is judged with both parents.
@@ -402,6 +403,15 @@ class Trial:
         rep.row("rM", title, "PASS", lines)
         return True
 
+    def unborn(self, rep, patch):
+        """No commit yet (an unborn HEAD): an empty repository with the staged patch applied, which is the whole index
+        against the empty tree. -> True when the patch applied."""
+        rep.row("rM", "merge the base (throwaway clone)", "N/A",
+                ["no commit yet (an unborn HEAD): nothing to merge; judged against the empty tree"])
+        if run(["git", "init", "-q", self.dir])[0] != 0:
+            return False
+        return not patch.strip() or git(self.dir, "apply", "--index", "-", inp=patch)[0] == 0
+
     def fallback(self, head, patch):
         """No merge: the head with the staged patch, so what is judged is still the index's bytes, never the
         worktree's. -> True when that tree was made."""
@@ -752,7 +762,8 @@ NODE_EVAL = (
     "const m = await import(process.argv[1]);"
     "const { readFileSync } = await import('node:fs');"
     "const q = JSON.parse(readFileSync(0, 'utf8'));"
-    "console.log(JSON.stringify({ problems: (q.trailers || []).map((l) => m.readTrailer(l).problem ?? null),"
+    "const rt = (q.trailers || []).map((l) => m.readTrailer(l));"
+    "console.log(JSON.stringify({ problems: rt.map((t) => t.problem ?? null), how: rt.map((t) => t.how ?? null),"
     " fn: (q.lines || []).map((l) => { const f = l.match(m.FN_LINE); return f ? f[1] : null; }),"
     " attr: (q.lines || []).map((l) => m.TEST_ATTR.test(l)) }));"
 )
@@ -893,13 +904,14 @@ def row_trailer_check(rep, repo, sha, base_tip, grammar, a, store_repo=None):
         return rep.row("r12", title, "SKIPPED", ["the grammar could not be read from evidence.mjs"])
     stops, judges = [], []
     try:
-        problems = grammar.eval(trailers=trs)["problems"]
+        ev = grammar.eval(trailers=trs)
+        problems, hows = ev["problems"], ev["how"]
     except (RuntimeError, ValueError, KeyError) as e:
         return rep.row("r12", title, "SKIPPED", [str(e)])
-    for t, prob in zip(trs, problems):
-        # TRAILER's own split: the how follows the first " — " (spaced); a record token holds no space
-        name, _, how = t.partition(" — ")
-        name = name.strip()[:80]
+    for t, prob, how in zip(trs, problems, hows):
+        # readTrailer's own how: a split here could read a pin token '—' as the separator and skip the checks below
+        how = how or ""
+        name = t.partition(" — ")[0].strip()[:80]
         if prob:
             stops.append("stop: %s: touched will not honour this trailer: %s" % (name, prob))
             continue
@@ -944,7 +956,10 @@ def stage_staged(a):
     repo = os.path.abspath(a.repo)
     rep = Report("staged", is_public(a))
     out_dir = a.out_dir or default_out_dir(repo, rep.public)
-    head = git_out(repo, "rev-parse", "HEAD")
+    # A branch with no commit yet (git switch --orphan, a fresh repository) is not a crash: it is judged against the
+    # empty tree, everything staged scanned.
+    unborn = git(repo, "rev-parse", "-q", "--verify", "HEAD^{commit}")[0] != 0
+    head = git_out(repo, "hash-object", "-t", "tree", "/dev/null") if unborn else git_out(repo, "rev-parse", "HEAD")
     gitdir = git_out(repo, "rev-parse", "--absolute-git-dir")
     if os.path.exists(os.path.join(gitdir, "MERGE_HEAD")):
         rep.header.append("head %s; a merge is in progress" % head)
@@ -994,23 +1009,32 @@ def stage_staged(a):
     patch_path = os.path.join(raw, "staged.patch")
     open(patch_path, "wb").write(patch)
     rep.header.append("head %s; message %s sha256 %s; staged diff sha256 %s" % (
-        head, os.path.basename(a.msg), sha256_bytes(msg_file), sha256_bytes(patch)))
+        "none (no commit yet: the empty tree %s)" % head if unborn else head, os.path.basename(a.msg),
+        sha256_bytes(msg_file), sha256_bytes(patch)))
     rep.header.append("scan lines marked advisory stop nothing at a commit; a real hit is fixed before committing")
     row_overrides(rep, a)
     base, why = resolve_base(repo, a)
     trial = Trial(repo, remote_url(repo, a.remote_url), base, why, a.keep, a.local_base)
     real = 0
     try:
-        ok = trial.build(rep, head, patch)
-        tree, where = trial.dir, "the merge"
-        if not ok:
-            if trial.fallback(head, patch):
-                where = "the head with the staged patch (no merge)"
-            else:
-                tree = os.path.join(raw, "empty-tree")
-                run(["git", "init", "-q", tree])
-                where = "an empty tree (neither the merge nor the head with the patch could be made)"
+        if unborn:
+            # a patch that does not apply leaves no tree: the rows that read one are SKIPPED, as with no merge
+            ok = trial.unborn(rep, patch)
+            tree = trial.dir
+            where = "the empty tree with the staged patch (no commit yet)" if ok else \
+                "an empty tree (no commit yet; the staged patch did not apply to it, so no tree was made)"
             rep.header.append("judged on %s" % where)
+        else:
+            ok = trial.build(rep, head, patch)
+            tree, where = trial.dir, "the merge"
+            if not ok:
+                if trial.fallback(head, patch):
+                    where = "the head with the staged patch (no merge)"
+                else:
+                    tree = os.path.join(raw, "empty-tree")
+                    run(["git", "init", "-q", tree])
+                    where = "an empty tree (neither the merge nor the head with the patch could be made)"
+                rep.header.append("judged on %s" % where)
         if is_public(a):
             rep.row("r1", "message and staged diff equal their approved sha256", "N/A", ["local-only row"])
         elif not (a.approved_msg_sha256 or a.approved_diff_sha256):
@@ -1032,7 +1056,7 @@ def stage_staged(a):
             rep.row("r2", "commit-msg hook", "SKIPPED", ["no merge to run it from (row rM)"])
         addr_ok = row_address_diff(rep, tree if tool(tree, "scripts/check-private-addresses.py") else repo,
                                    diff_u0(repo, "--cached", env_extra=ie), "staged, on " + where, raw)
-        row_factcheck(rep, tree, raw, repo, "HEAD", msg_path, patch_path)
+        row_factcheck(rep, tree, raw, repo, head if unborn else "HEAD", msg_path, patch_path)
         scan_args = ["--repo", repo, "--tree", tree, "--staged", "--message", msg_path]
         if ie:
             scan_args += ["--index-file", ie["GIT_INDEX_FILE"]]
@@ -1144,7 +1168,14 @@ def node_row(rep, rid, title, tree, args, ok_rcs=(0,)):
 def approved_paths(patch_file):
     """The paths a patch changes, each once, as git's own patch parser reads them (quoted, spaced or renamed
     names alike): a rename keeps both names, an edit gives one. [] when git reads no path from it."""
-    rc, out, _ = run(["git", "apply", "--numstat", "-z", patch_file])
+    # In an empty directory that no repository holds: inside one, git apply drops every path outside the caller's
+    # subdirectory, and the list comes back short.
+    d = tempfile.mkdtemp(prefix="checks-apply-")
+    try:
+        rc, out, _ = run(["git", "apply", "--numstat", "-z", os.path.abspath(patch_file)], cwd=d,
+                         env_extra={"GIT_CEILING_DIRECTORIES": os.path.dirname(d)})
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
     if rc != 0:
         return []
     only, f, i = [], out.split(b"\0"), 0
@@ -1786,11 +1817,11 @@ class T:
         with open(p, "w") as f:
             f.write(text)
 
-    def stage(self, args, env=None):
+    def stage(self, args, env=None, cwd=None):
         self.n += 1
         e = dict(self.env)
         e.update(env or {})
-        rc, out, err = run(["python3", "-I", self.me] + args + ["--out-dir", self.reports], env_extra=e)
+        rc, out, err = run(["python3", "-I", self.me] + args + ["--out-dir", self.reports], env_extra=e, cwd=cwd)
         txt = out.decode(errors="replace")
         m = re.search(r"report (\S+)", txt)
         path = m.group(1) if m else ""
@@ -2036,6 +2067,19 @@ def plants(t):
             ghlog == "" and "(main (--local-base: no PR lookup); the local origin/main, not fetched" in body,
             "%d gh call(s)" % len(ghlog.splitlines()))
     t.check("staged --local-base: the merge's scan still refuses the real hit", rc == 3, str(rc))
+    # no commit yet (an unborn HEAD): judged against the empty tree, everything staged scanned; never a crash
+    U = os.path.join(t.tmp, "unborn")
+    run(["git", "init", "-q", U], env_extra={"HOME": t.home})
+    t.write(U, "docs/page.md", "A page.\n")
+    t.g(U, "add", "-A")
+    rc, body, out = t.stage(["staged", "--msg", msg, "--lint", "never", "--local-base", "--repo", U])
+    t.check("staged, no commit yet: a finished report against the empty tree, never a crash",
+            rc in (0, 1) and "VERDICT:" in out and "Traceback" not in out and "no commit yet" in body, str(rc))
+    t.write(U, "docs/leak.md", "Ran in %s.\n" % F_HOME)
+    t.g(U, "add", "-A")
+    rc, body, _ = t.stage(["staged", "--msg", msg, "--lint", "never", "--local-base", "--repo", U])
+    t.check("staged, no commit yet: a real hit in the staged files still refuses (exit 3)",
+            rc == 3 and "real hit: fix before committing: P4-path docs/leak.md:1" in body, str(rc))
     om = t.g(W, "rev-parse", "refs/remotes/origin/main")
     t.g(W, "update-ref", "-d", "refs/remotes/origin/main")
     rc, body, _ = t.stage(nowhere)
@@ -2500,6 +2544,11 @@ def plants(t):
     t.check("range: a record token holding an em dash reads as the grammar does (mechanical): r12 PASS, no crash",
             rc in (0, 1) and re.search(r"^r12\s+PASS", body, re.M) and "Traceback" not in err, str(rc))
     t.g(W, "commit", "-q", "--amend", "-m", "test: two cases\n\n" + co +
+        "Re-verified: T0 \u2014 \u2014 splice 20000101-000000Z-1-000001 at deadbee\n")
+    rc, body, _ = t.stage(["range", "--branch", "feature"] + R)
+    t.check("range: a pin token that is an em dash still has its splice sha checked (r12 FAIL, it does not resolve)",
+            re.search(r"^r12\s+FAIL", body, re.M) and "at deadbee does not resolve" in body)
+    t.g(W, "commit", "-q", "--amend", "-m", "test: two cases\n\n" + co +
         "Re-verified: T0 a_named_case — splice 20000101-000000Z-1-000001 at %s\n" % t.main[:12])
     rc, body, _ = t.stage(["range", "--branch", "feature"] + R)
     t.check("range: a well-formed trailer is not refused by the grammar",
@@ -2532,6 +2581,12 @@ def plants(t):
                           "--- /dev/null\n+++ b/docs/c.md\n@@ -0,0 +1 @@\n+c\n")
     rc, body, _ = t.stage(["commit", "--approved-patch", more] + R)
     t.expect("commit: a commit missing an approved path fails", body, "r11a", ("FAIL",))
+    rootmore = os.path.join(t.tmp, "rootmore.patch")
+    open(rootmore, "w").write(open(patch).read() + "diff --git a/root.md b/root.md\nnew file mode 100644\n"
+                              "--- /dev/null\n+++ b/root.md\n@@ -0,0 +1 @@\n+r\n")
+    rc, body, _ = t.stage(["commit", "--approved-patch", rootmore] + R, cwd=os.path.join(W, "docs"))
+    t.expect("commit: run from a subdirectory, a commit missing an approved path outside it fails", body, "r11a",
+             ("FAIL",))
     fewer = os.path.join(t.tmp, "fewer.patch")
     open(fewer, "w").write(t.g(W, "diff", "HEAD~1", "HEAD", "--", "docs/a.md") + "\n")
     rc, body, _ = t.stage(["commit", "--approved-patch", fewer] + R)

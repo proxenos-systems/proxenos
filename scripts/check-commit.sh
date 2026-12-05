@@ -53,6 +53,12 @@ if [ "${1:-}" = "--self-test" ]; then
   gt switch -q -c nl "$main"; printf 'a\nb\nc' >"$t/r/n.txt"; gt add -A; gt commit -qm nl
   nl=$(gt rev-parse HEAD)
   gt switch -q main
+  gt switch -q -c names "$main"; echo x >"$t/r/a.txt"; echo y >"$t/r/b.txt"; echo z >"$t/r/$(printf 'q\tr.txt')"
+  gt add -A; gt commit -qm names
+  names=$(gt rev-parse HEAD)
+  gt switch -q -c ab "$main"; echo x >"$t/r/a.txt"; echo y >"$t/r/b.txt"; gt add -A; gt commit -qm ab
+  ab=$(gt rev-parse HEAD)
+  gt switch -q main
   fails=0
   row() { # $1 label, $2 want rc, then the script's args
     local label=$1 want=$2; shift 2
@@ -77,6 +83,12 @@ if [ "${1:-}" = "--self-test" ]; then
   row "root commit, --parents: a FAIL line"      1 "$root" --parents "$base" "$side"
   row "--lines: a last line with no newline"      0 "$nl" --lines n.txt 3
   row "--lines: a wrong count"                    1 "$nl" --lines n.txt 2
+  row "--lines: a path absent from the commit"    1 "$nl" --lines absent.txt 0
+  row "--only: the exact names, a tab in one"     0 "$names" --only a.txt --only b.txt --only "$(printf 'q\tr.txt')"
+  row "--only: one name holding a newline, not two" 1 "$ab" --only "$(printf 'a.txt\nb.txt')"
+  row "--only: a C-quoted name, not the raw one"  1 "$names" --only a.txt --only b.txt --only '"q\tr.txt"'
+  mkdir -p "$t/nosort"; printf '#!/bin/sh\nexit 1\n' >"$t/nosort/sort"; chmod +x "$t/nosort/sort"
+  if PATH="$t/nosort:$PATH" "$self" -C "$t/r" "$ab" --only a.txt --only b.txt >"$t/out" 2>&1; then echo "FAIL --only: a sort that fails is a FAIL, never two empty lists alike"; sed 's/^/     | /' "$t/out"; fails=1; else echo "ok   --only: a sort that fails is a FAIL, never two empty lists alike"; fi
   if grep -q "^FAIL  parent: want $base, got ''" <("$self" -C "$t/r" "$root" --parent "$base" 2>&1); then echo "ok   a root commit's --parent failure names no parent"; else echo "FAIL a root commit's --parent failure names no parent"; fails=1; fi
   if grep -q 'use --parents' <("$self" -C "$t/r" "$merge" --parent "$main" 2>&1); then echo "ok   the --parent refusal names --parents"; else echo "FAIL the --parent refusal names --parents"; fails=1; fi
   [ $fails -eq 0 ] && echo "self-test: OK" || echo "self-test: FAILED"
@@ -112,10 +124,23 @@ only_check() { # the paths collected since the last --only check, against the cu
   [ ${#only[@]} -gt 0 ] || return 0
   local side; side=$(side_of) || side=""
   if [ -z "$side" ]; then fail_line "--only: no side '$against' for $full"; only=(); return; fi
-  local got exp
-  got=$(g -c core.quotePath=false diff --no-renames --name-only "$side" "$full" | sort)
-  exp=$(printf '%s\n' "${only[@]}" | sort)
-  if [ "$got" = "$exp" ]; then pass_line "changes exactly, against $side: $(echo $exp)"; else fail_line "changed paths against $side: want [$(echo $exp)], got [$(echo $got)]"; fi
+  # Names are compared NUL-separated, as bytes, through files: one per line, a name holding a newline would match
+  # two files, and git C-quotes a `"`, a backslash or a tab even with core.quotePath=false. A shell variable
+  # drops NUL, so none holds a list.
+  local d; d=$(mktemp -d "${TMPDIR:-/tmp}/check-commit-only.XXXXXX") || { fail_line "--only: no temporary directory"; only=(); return; }
+  if ! g diff --no-renames --name-only -z "$side" "$full" >"$d/got.raw"; then
+    fail_line "--only: git diff against $side failed"
+  elif ! LC_ALL=C sort -z "$d/got.raw" >"$d/got" || ! printf '%s\0' "${only[@]}" | LC_ALL=C sort -z >"$d/exp"; then
+    # two failed sorts leave two empty files, which cmp reads as equal
+    fail_line "--only: sort -z failed"
+  else
+    if cmp -s "$d/got" "$d/exp"; then
+      pass_line "changes exactly, against $side: $(tr '\0' ' ' <"$d/exp")"
+    else
+      fail_line "changed paths against $side: want [$(tr '\0' ' ' <"$d/exp")], got [$(tr '\0' ' ' <"$d/got")]"
+    fi
+  fi
+  rm -f "$d/got.raw" "$d/got" "$d/exp"; rmdir "$d"
   only=()
 }
 
@@ -169,7 +194,8 @@ while [ $# -gt 0 ]; do
       shift 3 ;;
     --lines)
       # awk counts a last line with no newline; wc -l counts newline bytes and would miss it
-      n=$(g show "$full:$2" 2>/dev/null | awk 'END { print NR }')
+      # a path absent from the commit has no line count: awk would print 0 for git show's empty output
+      if g cat-file -e "$full:$2" 2>/dev/null; then n=$(g show "$full:$2" | awk 'END { print NR }'); else n="(no such file)"; fi
       if [ "$n" = "$3" ]; then pass_line "$2 lines = $3"; else fail_line "$2 lines: want $3, got $n"; fi
       shift 3 ;;
     --branch)
