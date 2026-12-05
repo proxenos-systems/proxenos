@@ -976,6 +976,20 @@ links here rather than carrying the detail inline.
   untracked denylist of public infrastructure addresses, which a tracked
   lint cannot list without publishing it. Its populator, and the
   private-repo-reference rule, wait for the infra move (`future/0283`).
+
+  **As-built: the scrub's instrument and the private domain (release-readiness
+  REL-2, 2026-12-04).** `--local-tree` checks every tracked path, text file,
+  symlink target and binary's bytes against the local denylist alone, and
+  names `path:line` and the entry number. It refuses to run without a usable
+  list, or when the tracked tree on disk is not HEAD, so it is the scrub
+  head's instrument for owed `release-readiness/t13/86` class (A), never a CI
+  gate. The commit-msg and pre-push hooks also refuse the seats' private DNS
+  domain (t13/86 class (B)) on every added line and path; the script names it
+  in plain text (rr-classb-plain-text-1), and its tree-mode arm comes with
+  the scrub. The pre-push check reads a section git shows as binary (a UTF-16
+  file, a file under a `binary` attribute) from its blob at the pushed tip. A
+  transcript copied from a seat names each host by its bare seat name: strip
+  the domain by hand before the commit.
 - **Dependency-advisory posture: a scheduled loud non-blocking lane; masks are
   loans that clear at the release.** Split 2026-08-07 (the DOMPurify
   GHSA-55q2-fjhq-7xh7 red-wall across every open PR was the forcing case):

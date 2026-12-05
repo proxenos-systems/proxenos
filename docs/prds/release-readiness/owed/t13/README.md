@@ -239,7 +239,7 @@
 
 **[118](./118-a-coordinator-connections-path-at-connect-is-unmeasured.md)** A coordinator connection's path at connect is unmeasured, and the relay check runs on it — Owed · hardening · medium · later-phase.
 
-<!-- owed/release-readiness/t13/119: unfiled -->
+**[119](./119-a-utf-16-file-with-no-bom-is-read-as-a-binary-by-the-address-check.md)** A UTF-16 file with no BOM is read as a binary by the address check — Owed · defect · low · fix-optimization.
 
 <!-- owed/release-readiness/t13/120: unfiled -->
 
