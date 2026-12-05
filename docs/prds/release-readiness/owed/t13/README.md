@@ -241,7 +241,7 @@
 
 **[119](./119-a-utf-16-file-with-no-bom-is-read-as-a-binary-by-the-address-check.md)** A UTF-16 file with no BOM is read as a binary by the address check — Owed · defect · low · fix-optimization.
 
-<!-- owed/release-readiness/t13/120: unfiled -->
+**[120](./120-the-address-check-writes-its-per-line-check-three-times.md)** The address check writes its per-line check three times — Owed · deferred-refinement · later-phase.
 
 <!-- owed/release-readiness/t13/121: unfiled -->
 
@@ -262,6 +262,26 @@
 <!-- owed/release-readiness/t13/129: unfiled -->
 
 <!-- owed/release-readiness/t13/130: unfiled -->
+
+<!-- owed/release-readiness/t13/131: unfiled -->
+
+<!-- owed/release-readiness/t13/132: unfiled -->
+
+<!-- owed/release-readiness/t13/133: unfiled -->
+
+<!-- owed/release-readiness/t13/134: unfiled -->
+
+<!-- owed/release-readiness/t13/135: unfiled -->
+
+<!-- owed/release-readiness/t13/136: unfiled -->
+
+<!-- owed/release-readiness/t13/137: unfiled -->
+
+<!-- owed/release-readiness/t13/138: unfiled -->
+
+<!-- owed/release-readiness/t13/139: unfiled -->
+
+<!-- owed/release-readiness/t13/140: unfiled -->
 
 <!-- tracker:index:end -->
 
