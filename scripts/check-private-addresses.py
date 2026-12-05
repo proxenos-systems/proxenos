@@ -389,8 +389,10 @@ def cat_batch(root, names):
 def pinned_files(root, allow_text):
     """{path: text} for each listed path at the commit that last wrote its
     entry's exact line into the allow-list (pickaxe), so a later edit to
-    another entry never moves this one's base. An entry line no commit holds
-    (uncommitted) is omitted, and --pin then refuses it."""
+    another entry never moves this one's base. The text is what the tree
+    mode reads: a symlink's target (its blob), and "" for a binary, whose
+    path alone counts. An entry line no commit holds (uncommitted) is
+    omitted, and --pin then refuses it."""
     git = ["git", "-C", str(root)]
     revs = {}
     for line in allow_text.splitlines():
@@ -404,9 +406,9 @@ def pinned_files(root, allow_text):
             revs[path] = rev
     out = {}
     for path, body in zip(revs, cat_batch(root, (f"{rev}:{path}" for path, rev in revs.items()))):
-        text = decode(body) if body is not None else None
-        if text is not None:
-            out[path] = text
+        if body is not None:
+            text = decode(body)
+            out[path] = "" if text is None else text
     return out
 
 
@@ -1269,6 +1271,30 @@ def self_test():
         (repo / "a.txt").unlink()
         dirty_run("a tracked file with nothing on disk")
 
+        # --pin builds from the paths the tree mode counts: a binary whose
+        # PATH holds a grandfathered literal, and a symlink whose target
+        # does, keep their hand-made entries. (The binary's entry line names
+        # the literal, so it carries the marker in its reason.)
+        pr = Path(tmp) / "pinrepo"
+        (pr / "scripts").mkdir(parents=True)
+        pgit = ["git", "-C", str(pr), "-c", "user.name=t", "-c", "user.email=t@t",
+                "-c", "commit.gpgsign=false"]
+        subprocess.run(pgit + ["init", "-q"], check=True)
+        (pr / f"{H}.bin").write_bytes(b"\0")
+        (pr / "lnk").symlink_to(f"logs/{H}.log")
+        listed = ("# list\n" + f"{H}.bin\t1\t{digest(literals(f'{H}.bin', ''))}\tbinary, {MARKER}\n"
+                  + f"lnk\t1\t{digest(literals('lnk', f'logs/{H}.log'))}\tsymlink\n")
+        (pr / ALLOWLIST).write_text(listed)
+        subprocess.run(pgit + ["add", f"{H}.bin", "lnk", ALLOWLIST], check=True)
+        subprocess.run(pgit + ["commit", "-qm", "listed"], check=True)
+        pcopy = pr / "scripts" / Path(__file__).name
+        pcopy.write_text(Path(__file__).read_text(encoding="utf-8"), encoding="utf-8")
+        r = subprocess.run([sys.executable, "-I", str(pcopy), "--pin"], capture_output=True, text=True)
+        row(r.returncode == 0 and r.stdout == listed and H not in r.stderr,
+            "--pin keeps the entries of a binary's path and a symlink's target")
+        tree = subprocess.run([sys.executable, "-I", str(pcopy)], capture_output=True, text=True)
+        row(tree.returncode == 0, "tree mode passes the same two entries (the fixture is CI-green)")
+
     print(f"{'FAILED' if failures else 'ok'}: {failures} failing row(s) of {rows}")
     return failures == 0
 
@@ -1280,7 +1306,7 @@ def main():
     allow_path = ROOT / ALLOWLIST
     allow_text = allow_path.read_text(encoding="utf-8") if allow_path.exists() else ""
     if args == ["--pin"]:
-        files = tracked_files(ROOT)
+        files = tracked_paths(ROOT)[0]  # what the tree mode counts
         text, refusals = pin(files, allow_text, pinned_files(ROOT, allow_text))
         if not refusals:
             sys.stdout.write(text)
