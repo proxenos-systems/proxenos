@@ -30,7 +30,9 @@
 #          private-network literal outside an allow-listed file (CI's tree
 #          check is the hard one and pins those), and nothing on the LOCAL
 #          public-infrastructure denylist anywhere — the only place that list
-#          is read for code. Each pushed commit's MESSAGE gets `--message -`
+#          is read for code. A `Binary files … differ` section (a UTF-16
+#          file, a file under a `binary` attribute) is read from its blob at the
+#          pushed tip (`--tip`). Each pushed commit's MESSAGE gets `--message -`
 #          (the commit-msg hook's check, which `--no-verify` skips and CI never
 #          runs), except commits already on origin/main (history, brought in by
 #          a merge of main). Milliseconds. The allow-list read is the working
@@ -119,7 +121,7 @@ if [ -f "$lint" ] && command -v python3 >/dev/null 2>&1; then
     # diff.mnemonicPrefix, textconv or external diff would otherwise reshape
     # the `+++ b/` headers and leave every added line unchecked.
     elif ! git diff -U0 --no-color --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/ \
-         "$base" "$tip" | python3 -I "$lint" --diff; then
+         "$base" "$tip" | python3 -I "$lint" --diff --tip "$tip"; then
       echo "pre-push: address check FAILED at ${tip:0:12} — push blocked. Use a hostname or a"
       echo "          documentation-range address, or re-push with --no-verify if intentional."
       exit 1

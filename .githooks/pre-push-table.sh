@@ -39,6 +39,9 @@
 #  17. that commit already on origin/main, a new clean one on top → passes
 #  21. a push of an empty commit (no file changed)    → passes, said as nothing to check
 #  22. an empty commit whose MESSAGE carries a literal → blocked
+#  23. a UTF-16 file (a binary diff) adding a denylisted address → blocked
+#  24. a text file under a `binary` attribute adding a private literal → blocked
+#  25. a clean binary file                             → passes
 #
 # And the avf lane, on the Darwin/arm64 shims with a FAKE scripts/gate.sh
 # (gate.sh avf itself takes the mac-dev lock: scripts/gate-avf-lock-table.sh):
@@ -204,6 +207,18 @@ g checkout -q -b a22 "$base"
 row "22 an empty commit whose message carries a literal → blocked" 1 \
   "$(g commit -q --allow-empty -m "moved to $priv"; run_hook "$(g rev-parse HEAD)")"
 
+# A binary diff section is read from its blob at the pushed tip.
+g checkout -q -b a23 "$base"
+row "23 a UTF-16 file adding a denylisted address → blocked" 1 \
+  "$(python3 -c 'import sys; open(sys.argv[1], "wb").write(("relay " + sys.argv[2] + "\n").encode("utf-16"))' \
+       "$repo/w.txt" "$pub"; g add -A && g commit -qm "add w.txt"; run_hook "$(g rev-parse HEAD)")"
+g checkout -q -b a24 "$base"
+row "24 a *.bin text file adding a private literal → blocked" 1 \
+  "$(echo '*.bin binary' >"$repo/.gitattributes"; run_hook "$(put "host $priv" k.bin)")"
+g checkout -q -b a25 "$base"
+row "25 a clean binary file → passes" 0 \
+  "$(printf '\0\211PNG' >"$repo/c.png"; g add -A && g commit -qm "add c.png"; run_hook "$(g rev-parse HEAD)")"
+
 # --- the avf lane: the launchd stamp current, so only win and avf run.
 g checkout -q -b avf "$base"
 # shellcheck disable=SC2016  # the fake's body expands when it runs
@@ -228,5 +243,5 @@ g checkout -q main
 # Nothing left behind: every temporary worktree was removed.
 [[ "$(g worktree list | wc -l | tr -d ' ')" == 1 ]] || { echo "FAIL a temporary worktree was left registered"; g worktree list; fail=1; }
 
-((fail == 0)) && echo "pre-push-table: OK (23 rows)"
+((fail == 0)) && echo "pre-push-table: OK (26 rows)"
 exit "$fail"
