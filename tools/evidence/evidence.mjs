@@ -708,6 +708,18 @@ export const FN_LINE = /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:const\s+)?(?:async\s+)?(
 export const TRAILER = /^Re-verified: (\S+)(?: (\S+))? — (\S.*)$/;
 export const HOW = { splice: /^splice (?=.*(?<![0-9])\d{8}-\d{6}Z-\d+-\d{6}(?![0-9])).* at [0-9a-f]{7,40}$/, mechanical: /^mechanical: \S/, ruling: /^operator ruling \d{4}-\d{2}-\d{2}\b/ };
 
+// One `Re-verified:` line as touched reads it: its parts, plus `problem` when
+// the rule refuses it. scripts/checks.py imports this, so the two never differ.
+export function readTrailer(line) {
+  const m = line.match(TRAILER);
+  if (!m) return { problem: "not `Re-verified: <record> [<pin>] — <how>`" };
+  const t = { record: m[1], pin: m[2] ?? null, how: m[3] };
+  if (HOW.ruling.test(t.how)) return t;
+  if (!HOW.splice.test(t.how) && !HOW.mechanical.test(t.how)) return { ...t, problem: "the how must be `splice <text naming a panoptest run id> at <sha>`, `mechanical: <why the assertions are unchanged>` or `operator ruling <date>`" };
+  if (t.pin === null) return { ...t, problem: "only an operator ruling may cover a whole record; name the pin" };
+  return t;
+}
+
 // The attribute and doc block above the fn on 1-based line `start`: its first
 // line, and whether a `#[…test]` attribute is in it. A multi-line attribute
 // (`#[cfg_attr(` … `)]`) is crossed whole. Read on both sides of the diff.
@@ -935,14 +947,8 @@ export function touched({ repo = REPO, scopes = SCOPES, base, head = "HEAD" }) {
       const [commit, ...body] = entry.split("\n");
       return body.map((l) => l.trim()).filter((l) => l.startsWith("Re-verified:")).map((line) => ({ line, commit }));
     })
-    .map(({ line, commit }) => { const m = line.match(TRAILER); return m ? { line, commit, record: m[1], pin: m[2] ?? null, how: m[3] } : { line, commit, problem: "not `Re-verified: <record> [<pin>] — <how>`" }; })
     // A trailer covers pins only in a form the rule admits; the reason otherwise.
-    .map((t) => {
-      if (t.problem || HOW.ruling.test(t.how)) return t;
-      if (!HOW.splice.test(t.how) && !HOW.mechanical.test(t.how)) return { ...t, problem: "the how must be `splice <text naming a panoptest run id> at <sha>`, `mechanical: <why the assertions are unchanged>` or `operator ruling <date>`" };
-      if (t.pin === null) return { ...t, problem: "only an operator ruling may cover a whole record; name the pin" };
-      return t;
-    });
+    .map(({ line, commit }) => ({ line, commit, ...readTrailer(line) }));
   const trailers = parsed.filter((t) => !t.problem);
   const refused = parsed.filter((t) => t.problem);
 

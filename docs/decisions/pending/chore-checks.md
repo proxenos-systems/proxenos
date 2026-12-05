@@ -1,8 +1,19 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-checks-review1-picks-1 | 2026-12-05 | Operator: after the commit hook's first review, a home or scratch path stays a real hit in every folder; a secret's form is one of three key prefixes followed by 20 or more key characters; the hook's run makes no network call and merges the local base; any crash refuses the commit; and `evidence.mjs` exports the trailer reading that `touched` calls, which the checks command uses. [§](#rr-checks-review1-picks-1--the-commit-hook-after-its-first-review) |
 | rr-checks-slice1-plan-clear-1 | 2026-12-04 | Arbiter: the checks command's slice 1 is built on its plan; the tracked change-text check is ported from the form that takes a two- or three-digit owed id; and `evidence.mjs` gains the `export` keyword on four constants, `TEST_ATTR`, `FN_LINE`, `TRAILER` and `HOW`, and no other change, its self-test passing unchanged. [§](#rr-checks-slice1-plan-clear-1--the-checks-command-is-built-and-evidencemjs-exports-four-patterns) |
 | rr-checks-secret-hit-2 | 2026-12-04 | Operator: a match of the disclosure scan's secret class is a real hit that the commit hook refuses, the fifth kind beside a home or scratch path, a uuid, a refused address and a desk id. [§](#rr-checks-secret-hit-2--a-secrets-form-is-a-real-hit-at-a-commit) |
 | rr-checks-uuid-hit-2 | 2026-12-04 | Operator: a uuid outside the ruled nextest line is a real hit in a message or text, and in an added line, path name or binary whose path is outside `crates/`, `spikes/` and `app/`; under those three it is an advisory stop at a commit, and the final-head range still prints it as a stop. [§](#rr-checks-uuid-hit-2--where-a-uuid-is-a-real-hit-at-a-commit) |
+
+### rr-checks-review1-picks-1 — the commit hook after its first review
+
+- **Date:** 2026-12-05
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The first review of the checks command raised five points on the commit hook, measured over the 831 non-merge commits on `main` since 2026-11-01. (1) A home or scratch path is a real hit in every folder: 33 of those commits hold one, none under `crates/`, `app/` or `spikes/`, 21 of them in a message, and 38 files under those three folders hold such a path today. (2) The secret class matched a bare key prefix with no key after it: `sk-ant-` is in 40 tracked files, `github_pat_` in 5 and `xoxb-` or `xoxp-` in 1, and 1 of the 831 commits added a match, a regex line. (3) The hook asked GitHub for the pull request's base and fetched it on every commit: about 2.7 s online, 23 s on a change the tracker lint reads, 1.6 s with the connection refused, and 107 s on a stalled network, after which the commit passed. (4) A crash of the disclosure scanner refused the commit, while a crash of the command itself passed it. (5) The command held its own copy of how `touched` reads a `Re-verified:` trailer. Which way does each go? This entry reads with rr-checks-secret-hit-2, which still makes a match of the secret class a real hit.
+- **Decision:** (1) A home or scratch path stays a real hit in every folder. (2) A secret's form for `sk-ant-`, `github_pat_` and `xoxb-` or `xoxp-` is the prefix followed by 20 or more key characters; the class's other patterns are unchanged. (3) The commit hook's run makes no network call: no request to GitHub and no fetch; it merges the clone's own copy of the base, and with none it judges the head with the staged patch. A hand run of the staged stage, the range stage and CI still fetch the base. (4) A crash of the scanner and a crash of the command both refuse the commit, and each says nothing was scanned. (5) `tools/evidence/evidence.mjs` exports one function that reads a trailer, `touched` itself calls it, and the checks command uses it in place of its copy.
+- **Why:** (1) No measured commit added one under those three folders, so the rule held nothing up there. (2) A bare prefix is how docs and patterns name a key, and a real key is far longer. (3) A commit must not wait on the network; a pushed range is still judged on a fresh base. (4) A path in pushed history cannot be taken back, while a refused commit can simply be made again. (5) One reading of a trailer, so the command cannot pass one `touched` refuses.
+- **Supersedes:** rr-checks-slice1-plan-clear-1 (in part: its "nothing else on those lines or in the file" for `evidence.mjs`)
 
 ### rr-checks-secret-hit-2 — a secret's form is a real hit at a commit
 
@@ -28,7 +39,7 @@
 
 - **Date:** 2026-12-04
 - **Decided by:** arbiter
-- **Status:** in force
+- **Status:** partly superseded by rr-checks-review1-picks-1
 - **Question:** The checks command judges a `Re-verified:` trailer by the grammar `evidence.mjs touched` uses, and lists a test fn the range adds by the patterns `evidence.mjs` reads a test fn with. Those four patterns were private constants, and a standing hold allows no edit of that file without a ruling. The change-text check also had two local forms, one of which read a three-digit owed id as a path. How is the command built?
 - **Decision:** It is built on its plan. The change-text check is ported from the form that takes a two- or three-digit owed id. `tools/evidence/evidence.mjs` gains the `export` keyword on `TEST_ATTR`, `FN_LINE`, `TRAILER` and `HOW`, and nothing else on those lines or in the file; its self-test passes unchanged. The command reads the patterns from the merge's own `evidence.mjs`, so it judges a trailer as `touched` will.
 - **Why:** One source for the grammar, so the command cannot pass a trailer `touched` refuses.

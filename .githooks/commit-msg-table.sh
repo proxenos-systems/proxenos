@@ -50,9 +50,9 @@ case_ "a PASS or JUDGE run passes the commit" 0 FAKE_RC=0
 expect_out "  and says nothing refuses it" "advisory: nothing here refuses the commit" 1
 case_ "a FAIL or INCOMPLETE run with no real hit passes (advisory)" 0 FAKE_RC=1
 expect_out "  and keeps the advisory line, with its verdict" "checks staged: FAIL (advisory: nothing here refuses" 1
-case_ "a run that crashed (no VERDICT line) passes the commit" 0 FAKE_RC=1 FAKE_CRASH=1
-expect_out "  and says the checks did not complete and nothing was checked" \
-  "scripts/checks.sh staged did NOT complete (exit 1): nothing was checked." 1
+case_ "a run that crashed (no VERDICT line) refuses the commit" 1 FAKE_RC=1 FAKE_CRASH=1
+expect_out "  and says the command crashed and nothing was scanned" \
+  "refused: scripts/checks.sh staged crashed (exit 1, no verdict): nothing was scanned." 1
 expect_out "  and is not read as an advisory pass" "advisory: nothing here refuses" 0
 case_ "a real hit (exit 3) refuses the commit" 1 FAKE_RC=3
 expect_out "  the refusal names the class and the place" "P4-path docs/note.md:3 (a home or scratch path)" 1
@@ -64,7 +64,8 @@ case_ "an input it cannot read (exit 2) refuses the commit" 1 FAKE_RC=2
 expect_out "  and shows why" "private list is required" 1
 expect_out "  and says it could not read its input" "could not read its input" 1
 case_ "a scanner crash (exit 2, the report says so) refuses the commit, as before" 1 FAKE_RC=2 FAKE_SCAN_CRASH=1
-expect_out "  and says the scanner crashed" "the disclosure scanner crashed" 1
+expect_out "  and says the scanner crashed and nothing was scanned" \
+  "the disclosure scanner crashed (scripts/checks.sh staged): nothing was scanned." 1
 expect_out "  and never says it could not read its input" "could not read its input" 0
 case_ "under PROXENOS_CHECKS_INNER the step does not run" 0 FAKE_RC=3 PROXENOS_CHECKS_INNER=1
 n=$((n+1)); if [ -f "$tmp/t/calls" ]; then echo "FAIL   and checks.sh was not called"; fails=$((fails+1)); else echo "PASS   and checks.sh was not called"; fi

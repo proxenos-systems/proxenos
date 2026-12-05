@@ -41,14 +41,18 @@
 #      step judges the message instead. A `trailer.*`
 #      key in a local git config changes what git reads as a trailer block
 #      here but not in CI, which sets none.
-#   7. After rules 1-6 pass: `scripts/checks.sh staged --msg <file>`, the
-#      checks on the staged diff and the message, judged on a merge with the
-#      PR's base. It REFUSES the commit on a real hit of its disclosure scan
-#      (exit 3: a home or scratch path, a session id's form, an address the
-#      address check refused, a desk id, a secret's form), naming each by class
-#      and place; and on an input it cannot read (exit 2, such as a private
-#      pattern list this clone requires and lacks). Every other result passes,
-#      with one line naming the report. A line that is not a real hit passes
+#   7. After rules 1-6 pass: `scripts/checks.sh staged --local-base --msg
+#      <file>`, the checks on the staged diff and the message, judged on a
+#      merge with this clone's own origin/main: --local-base makes no network
+#      call (no gh call, no fetch), and only this hook passes it; a hand run,
+#      range and CI fetch the base. With no local origin/main it judges the
+#      head with the staged patch. It REFUSES the commit on a real hit of its
+#      disclosure scan (exit 3: a home or scratch path, a session id's form,
+#      an address the address check refused, a desk id, a secret's form),
+#      naming each by class and place; on an input it cannot read (exit 2,
+#      such as a private pattern list this clone requires and lacks); and
+#      when the command or its scanner crashes, saying nothing was scanned.
+#      Every other result passes, with one line naming the report. A line that is not a real hit passes
 #      once a maintainer's ruling answers it in docs/decisions/answered/
 #      (that directory's README). No python3, or no script: skipped, with a
 #      line saying so. The command's own runs set PROXENOS_CHECKS_INNER, and
@@ -404,7 +408,7 @@ run_checks() {
     echo "commit-msg: SKIPPED rule 7 (scripts/checks.sh staged): no python3 or no script." >&2
     return 0
   fi
-  out=$(bash "$checks" staged --msg "$1" 2>&1); rc=$?
+  out=$(bash "$checks" staged --local-base --msg "$1" 2>&1); rc=$?
   report=$(printf '%s\n' "$out" | sed -n 's/^checks staged: report //p' | head -1)
   case $rc in
     3)
@@ -418,7 +422,7 @@ run_checks() {
       return 1 ;;
     2)
       if [ -n "$report" ] && [ -f "$report" ] && grep -q 'the scanner crashed' "$report"; then
-        echo "commit-msg: refused: the disclosure scanner crashed (scripts/checks.sh staged):"
+        echo "commit-msg: refused: the disclosure scanner crashed (scripts/checks.sh staged): nothing was scanned."
       else
         echo "commit-msg: refused: scripts/checks.sh staged could not read its input:"
       fi
@@ -428,10 +432,10 @@ run_checks() {
       local verdict
       verdict=$(printf '%s\n' "$out" | sed -n 's/^VERDICT: //p' | head -1)
       if [ -z "$verdict" ]; then
-        # A crash prints no verdict: say so, never read it as an advisory pass.
-        echo "commit-msg: scripts/checks.sh staged did NOT complete (exit $rc): nothing was checked." >&2
-        printf '%s\n' "$out" | tail -3 | sed 's/^/  /' >&2
-        return 0
+        # A crash prints no verdict: it refuses, as a scanner crash does, never an advisory pass.
+        echo "commit-msg: refused: scripts/checks.sh staged crashed (exit $rc, no verdict): nothing was scanned."
+        printf '%s\n' "$out" | tail -3 | sed 's/^/  /'
+        return 1
       fi
       echo "commit-msg: checks staged: $verdict" \
         "(advisory: nothing here refuses the commit; report ${report:-none})" >&2

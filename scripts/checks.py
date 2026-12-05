@@ -6,9 +6,9 @@
 
 Stages (each writes ONE report, prints its sha256 and one verdict line):
   staged  --msg FILE [--approved-msg-sha256 H] [--approved-diff-sha256 H] [--accepted-copy FILE]
-          [--lint auto|always|never]
-      the index and the message file, before `git commit`. The commit-msg hook runs it. During a merge
-      (MERGE_HEAD present) it reads one line, "merge in progress: judged at its commit": a merge in progress is
+          [--lint auto|always|never] [--local-base]
+      the index and the message file, before `git commit`. The commit-msg hook runs it, with --local-base. During
+      a merge (MERGE_HEAD present) it reads one line, "merge in progress: judged at its commit": a merge in progress is
       NOT scanned here; the range stage judges the merge commit's own lines. Below git's own cut line (a
       scissors line followed by git's "Do not modify" comment, as `commit -v` writes) nothing is read when the
       hook judges an edited message (git's GIT_EDITOR is not ":"); git stores it whole otherwise, and it is read. An
@@ -32,7 +32,10 @@ Every stage takes --repo DIR, --base REF, --pr N, --out-dir DIR, --remote-url UR
 The base: --base REF; else the PR's base branch when --pr names a PR or one is found for the branch (gh);
 else main. Every stage merges the fetched base, and range's commits are base..head. The header names the
 base, its sha and where it came from. A fetch that fails is a FAIL: a stale base reproduces the drift the
-merge exists to catch.
+merge exists to catch. The one exception is staged --local-base, the commit-msg hook's form, so a commit makes
+no network call: no gh call (the base is --base, else main) and no fetch; it merges the local origin/<base>,
+and the header names it as local and not fetched. With no local origin/<base> it is a FAIL and the stage takes
+its no-merge fallback, whose scan still refuses a real hit. A hand run, range and CI keep the fresh fetch.
 
 Row verdicts: PASS; JUDGE (a reader rules on the listed lines); FAIL; SKIPPED (the row could not run:
 never a pass); N/A (the row does not apply, with the reason); WAIVERS (range: answered-stop lines the range
@@ -292,6 +295,8 @@ def resolve_base(repo, a):
     """-> (base ref, where it came from)."""
     if a.base:
         return a.base, "--base"
+    if getattr(a, "local_base", False):
+        return "main", "main (--local-base: no PR lookup)"
     pr = getattr(a, "pr", None)
     target = str(pr) if pr else current_branch(repo)
     if target:
@@ -313,15 +318,17 @@ def row_overrides(rep, a):
 
 
 class Trial:
-    """A throwaway --shared clone of --repo's objects, at a head merged with the freshly fetched base."""
+    """A throwaway --shared clone of --repo's objects, at a head merged with the freshly fetched base (or, local,
+    with --repo's own origin/<base>)."""
 
-    def __init__(self, repo, url, base, base_why, keep=False):
+    def __init__(self, repo, url, base, base_why, keep=False, local=False):
         self.repo = repo
         self.common = os.path.abspath(os.path.join(repo, git_out(repo, "rev-parse", "--git-common-dir")))
         self.url = url
         self.base = base
         self.base_why = base_why
         self.keep = keep
+        self.local = local
         self.tmp = tempfile.mkdtemp(prefix="checks-")
         self.dir = os.path.join(self.tmp, "trial")
         self.base_tip = None
@@ -334,7 +341,8 @@ class Trial:
             shutil.rmtree(self.tmp, ignore_errors=True)
 
     def build(self, rep, head, patch=None):
-        title = "fetch the base and merge it (throwaway clone)"
+        title = "merge the local base, not fetched (throwaway clone)" if self.local else \
+            "fetch the base and merge it (throwaway clone)"
         rc, _, err = run(["git", "clone", "-q", "--shared", "--no-checkout", self.common, self.dir])
         if rc != 0:
             rep.row("rM", title, "FAIL", ["clone failed: " + l for l in tail(err, 5)])
@@ -343,8 +351,19 @@ class Trial:
                                                               self.base + "^{commit}")[0] == 0:
             self.base_tip = git_out(self.dir, "rev-parse", self.base + "^{commit}")
             fetched = "a commit, not fetched"
+        elif self.local:
+            ref = "refs/remotes/origin/" + self.base
+            tip = git(self.repo, "rev-parse", "-q", "--verify", ref + "^{commit}")[1].decode().strip()
+            if not tip:
+                rep.header.append("base %s (%s): the local origin/%s is absent (--local-base: not fetched)" % (
+                    self.base, self.base_why, self.base))
+                rep.row("rM", title, "FAIL", ["--local-base: the local origin/%s is absent and nothing is fetched: "
+                                              "judged without the merge" % self.base])
+                return False
+            self.base_tip = tip
+            fetched = "the local origin/%s, not fetched" % self.base
         else:
-            # Bounded: the commit-msg hook runs this on every commit, and a stalled network must not hang it.
+            # Bounded: a stalled network must not hang a hand run (the commit-msg hook passes --local-base).
             rc, _, err = run(["git", "-C", self.dir, "fetch", "-q", "--no-tags", self.url,
                               "+refs/heads/%s:refs/remotes/base" % self.base], timeout=120)
             if rc != 0:
@@ -733,22 +752,14 @@ NODE_EVAL = (
     "const m = await import(process.argv[1]);"
     "const { readFileSync } = await import('node:fs');"
     "const q = JSON.parse(readFileSync(0, 'utf8'));"
-    "const prob = (line) => { const t = line.match(m.TRAILER);"
-    " if (!t) return 'not `Re-verified: <record> [<pin>] — <how>`';"
-    " const how = t[3], pin = t[2] ?? null;"
-    " if (m.HOW.ruling.test(how)) return null;"
-    " if (!m.HOW.splice.test(how) && !m.HOW.mechanical.test(how)) return 'the how must be `splice <text naming a "
-    "panoptest run id> at <sha>`, `mechanical: <why the assertions are unchanged>` or `operator ruling <date>`';"
-    " if (pin === null) return 'only an operator ruling may cover a whole record; name the pin';"
-    " return null; };"
-    "console.log(JSON.stringify({ problems: (q.trailers || []).map(prob),"
+    "console.log(JSON.stringify({ problems: (q.trailers || []).map((l) => m.readTrailer(l).problem ?? null),"
     " fn: (q.lines || []).map((l) => { const f = l.match(m.FN_LINE); return f ? f[1] : null; }),"
     " attr: (q.lines || []).map((l) => m.TEST_ATTR.test(l)) }));"
 )
 
 
 class Grammar:
-    """evidence.mjs's own TRAILER, HOW, TEST_ATTR and FN_LINE, applied by node itself (its regex dialect, never a
+    """evidence.mjs's own readTrailer, TEST_ATTR and FN_LINE, applied by node itself (its regex dialect, never a
     translation): touched's reading of a trailer, and which lines open a fn or carry a test attribute."""
 
     def __init__(self, url):
@@ -763,7 +774,8 @@ class Grammar:
 
 
 def evidence_grammar(tree):
-    """-> (Grammar, None) or (None, why): the merge's own evidence.mjs, which must export the four patterns."""
+    """-> (Grammar, None) or (None, why): the merge's own evidence.mjs, which must export readTrailer, TEST_ATTR
+    and FN_LINE."""
     ev = tool(tree, "tools/evidence/evidence.mjs")
     if not ev:
         return None, "no tools/evidence/evidence.mjs in the merge"
@@ -773,7 +785,7 @@ def evidence_grammar(tree):
     try:
         g.eval(["Re-verified: X y — mechanical: z"], ["fn a_b() {}"])
     except (RuntimeError, ValueError) as e:
-        return None, "evidence.mjs exports no TRAILER/HOW/TEST_ATTR/FN_LINE: %s" % e
+        return None, "evidence.mjs exports no readTrailer/TEST_ATTR/FN_LINE: %s" % e
     return g, None
 
 
@@ -870,7 +882,7 @@ def row_accepted(rep, text_bytes, accepted_copy, a):
 
 
 def row_trailer_check(rep, repo, sha, base_tip, grammar, a, store_repo=None):
-    """Each Re-verified trailer of the commit as touched reads it (evidence.mjs's TRAILER and HOW), then each
+    """Each Re-verified trailer of the commit as touched reads it (evidence.mjs's readTrailer), then each
     splice trailer's sha and runs."""
     title = "each Re-verified trailer: touched's grammar, its sha and its runs (%s)" % sha[:12]
     rc, out, _ = git(repo, "log", "-1", "--format=%B", sha)
@@ -986,7 +998,7 @@ def stage_staged(a):
     rep.header.append("scan lines marked advisory stop nothing at a commit; a real hit is fixed before committing")
     row_overrides(rep, a)
     base, why = resolve_base(repo, a)
-    trial = Trial(repo, remote_url(repo, a.remote_url), base, why, a.keep)
+    trial = Trial(repo, remote_url(repo, a.remote_url), base, why, a.keep, a.local_base)
     real = 0
     try:
         ok = trial.build(rep, head, patch)
@@ -1896,9 +1908,38 @@ def real_setup(t, real):
     t.g(t.work, "reset", "-q", "--hard", "origin/main")
 
 
+DIFF_TRAILERS = [  # (trailer, verdict): the verdicts the copy in NODE_EVAL gave before readTrailer replaced it
+    ("Re-verified: rec-a a_pin — splice the drop 20261205-101500Z-123-000001 at 2b74ec56", "ok"),
+    ("Re-verified: rec-a — splice the drop 20261205-101500Z-123-000001 at 2b74ec56", "whole"),
+    ("Re-verified: rec-a a_pin — splice the drop with no run id at 2b74ec56", "how"),
+    ("Re-verified: rec-a a_pin — splice the drop 20261205-101500Z-123-000001", "how"),
+    ("Re-verified: rec-a a_pin — mechanical: renamed only", "ok"),
+    ("Re-verified: rec-a — mechanical: renamed only", "whole"),
+    ("Re-verified: rec-a — operator ruling 2026-12-05", "ok"),
+    ("Re-verified: rec-a a_pin — operator ruling 2026-12-05 on the desk", "ok"),
+    ("Re-verified: rec-a a_pin — reran it by hand", "how"),
+    ("Re-verified: rec-a a_pin - mechanical: a hyphen, not the dash", "shape"),
+    ("Re-verified: rec-a two words — mechanical: x", "shape"),
+    ("Re-verified: rec\u2014a a_pin — mechanical: an em dash in the record token", "ok"),
+    ("Re-verified: rec-a a_pin — mechanical:", "how"),
+    ("Re-verified:rec-a a_pin — mechanical: no space after the colon", "shape"),
+]
+
+
 def plants(t):
     """The plants both modes run: each feature this command has, one control and one plant."""
     W, R = t.work, ["--repo", t.work, "--remote-url", t.remote]
+    # touched's reading of a trailer: evidence.mjs's readTrailer, the verdicts the removed copy gave (f6)
+    kind = {None: "ok", "only an operator ruling may cover a whole record; name the pin": "whole"}
+    try:
+        got = Grammar("file://" + os.path.join(os.path.dirname(HERE), "tools", "evidence", "evidence.mjs")).eval(
+            trailers=[x for x, _ in DIFF_TRAILERS])["problems"]
+        got = [kind.get(p) or ("how" if p.startswith("the how must be") else "shape" if p.startswith("not `")
+                               else p) for p in got]
+    except (RuntimeError, ValueError, KeyError) as e:
+        got = [str(e)]
+    t.check("readTrailer: the 14 trailers read as the copy it replaced read them", got == [v for _, v in DIFF_TRAILERS],
+            " ".join(got))
     co = "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n"
     msg = os.path.join(t.tmp, "msg.txt")
     open(msg, "w").write("docs: a note\n\nOne line of docs.\n\n" + co)
@@ -1964,7 +2005,7 @@ def plants(t):
     t.check("staged under GIT_INDEX_FILE with nothing staged: the committer's index is byte-equal after",
             open(idx, "rb").read() == before)
     with open(os.path.join(W, "blob.bin"), "wb") as f:
-        f.write(b"\x00\x01" + ("sk" + "-ant-api03-zz").encode() + b"\x00\n")
+        f.write(b"\x00\x01" + ("sk" + "-ant-api03-" + "z" * 20).encode() + b"\x00\n")
     t.write(W, "docs/x b/scripts/disclosure-classes.tsv", "ran in %s\n" % F_HOME)
     t.g(W, "add", "-A")
     rc, body, _ = t.stage(["staged", "--msg", msg, "--lint", "never"] + R)
@@ -1983,6 +2024,25 @@ def plants(t):
             rc == 3 and "judged on the head with the staged patch (no merge)" in body and
             "real hit: fix before committing: P4-path docs/x b/scripts/disclosure-classes.tsv:1" in body and
             not re.search(r"answered by .*docs/x b/scripts/disclosure-classes\.tsv", body), str(rc))
+    t.expect("staged without --local-base (a hand run): a failed fetch is a FAIL", body, "rM", ("FAIL",))
+    # --local-base, the commit-msg hook's form: no gh call, no fetch, the merge made on the local origin/main
+    nowhere = ["staged", "--msg", msg, "--lint", "never", "--local-base", "--repo", W, "--remote-url",
+               os.path.join(t.tmp, "no-such-remote")]
+    open(os.path.join(t.ghdir, "gh.log"), "w").close()
+    rc, body, _ = t.stage(nowhere)
+    ghlog = open(os.path.join(t.ghdir, "gh.log")).read()
+    t.expect("staged --local-base, an unreachable remote: the merge is made on the local base", body, "rM", ("PASS",))
+    t.check("staged --local-base: no gh call; the header names the base as local and not fetched",
+            ghlog == "" and "(main (--local-base: no PR lookup); the local origin/main, not fetched" in body, ghlog)
+    t.check("staged --local-base: the merge's scan still refuses the real hit", rc == 3, str(rc))
+    om = t.g(W, "rev-parse", "refs/remotes/origin/main")
+    t.g(W, "update-ref", "-d", "refs/remotes/origin/main")
+    rc, body, _ = t.stage(nowhere)
+    t.g(W, "update-ref", "refs/remotes/origin/main", om)
+    t.check("staged --local-base, no local origin/main: the no-merge fallback, the real hit still refused",
+            rc == 3 and "the local origin/main is absent" in body and
+            "judged on the head with the staged patch (no merge)" in body and
+            "real hit: fix before committing: P4-path docs/x b/scripts/disclosure-classes.tsv:1" in body, str(rc))
     reset()
     # round 2's findings: a copy whose source is edited, an edited message's comment lines, diff.noprefix
     t.write(W, "docs/src.md", "".join("line %d of a source file\n" % i for i in range(10)))
@@ -2626,6 +2686,7 @@ def parser():
     s.add_argument("--approved-diff-sha256")
     s.add_argument("--accepted-copy")
     s.add_argument("--lint", choices=["auto", "always", "never"], default="auto")
+    s.add_argument("--local-base", action="store_true")
     c = sub.add_parser("commit", parents=[common])
     c.add_argument("--sha")
     c.add_argument("--approved-msg")

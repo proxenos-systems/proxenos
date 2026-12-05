@@ -813,7 +813,7 @@ TEST_CLASSES = (
     "P5-addr\t(\\b10\\.[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}\\b|\\b192\\.168\\.)\taddress-lane\n"
     "P6-email\t[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}\tnoreply\n"
     "P8-operator\t([Oo]perator)\trole-word\n"
-    "P9-secret\t(s[k]-ant-|gh[p]_[A-Za-z0-9]{20})\tsecret\n"
+    "P9-secret\t(s[k]-ant-[A-Za-z0-9_-]{20}|gh[p]_[A-Za-z0-9]{20})\tsecret\n"
     "P10-desk-id\t\\barb-[0-9]+\tdesk-id\n"
     "P11-infra\t[Ff]irewall\tchange-text-stop\n"
     "PX-unruled\tzebrafish\t\n"
@@ -943,18 +943,18 @@ def self_test():
         g("checkout", "-q", "-b", "u1", base)
         write("docs/u.md", ("doc " + uuid + "\n").encode())
         write("crates/x/src/lib.rs", ("// fixture " + uuid + "\n").encode())
-        write("cfg.txt", ("key sk" + "-ant-api03-xyz\n").encode())
+        write("cfg.txt", ("key sk" + "-ant-api03-" + "x" * 20 + "\n").encode())
         g("add", "-A")
         g("commit", "-q", "-m", "u\n\nsession " + uuid + "\n")
         uc = g("rev-parse", "HEAD")
         g("checkout", "-q", "-b", "p1", base)
-        sec = "sk" + "-ant-api03-xyz"
+        sec = "sk" + "-ant-api03-" + "x" * 20
         write("docs/x b/" + SELF_EXEMPT, (HOME + "\n" + sec + "\n").encode())
         write("docs/y b/crates/z.md", ("id " + uuid + "\n").encode())
         write("docs/" + "scratch" + "pad-\u00e9.md", ("plain\n" + DESK + "31\n").encode())
         write("docs/a b.md", b"one\n")
         write("docs/nul.txt", b"x" * 9000 + b"\n\x00 here\n" + (DESK + "32\n").encode())
-        write("short16.bin", ("sk" + "-ant-xyz").encode("utf-16-le"))
+        write("short16.bin", ("sk" + "-ant-" + "x" * 20).encode("utf-16-le"))
         write("notes-10." + "1.2.3.txt", b"plain\n")
         g("add", "-A")
         g("commit", "-q", "-m", "paths")
@@ -1153,6 +1153,23 @@ def self_test():
             case("T45 a --patch quoted name: a quote after three backslashes is escaped (the uuid is not under "
                  "crates/, a real hit)", any("M stop real" in l and ' docs/q\\" b/crates/z.md:1 ' in l
                                              for l in m_lines(body, "P2-uuid")))
+            # the TRACKED secret class: a prefix is a hit only with 20 key characters after it
+            keys = os.path.join(tmp, "keys.txt")
+            forms = [("sk" + "-ant-", "api03-" + "A" * 14), ("github" + "_pat_", "11A" + "b" * 17),
+                     ("xo" + "xb-", "1234-" + "c" * 15)]
+            with open(keys, "w") as f:
+                for pre, k in forms:
+                    f.write("bare %s\nshort %s%s\nfull %s%s\n" % (pre, pre, k[:19], pre, k))
+            rc, body, _ = run(["--file", keys, "--classes", os.path.join(HERE, "disclosure-classes.tsv")])
+            p9 = m_lines(body, "P9-secret")
+            hit = {int(l.split("keys.txt line ", 1)[1].split()[0]): l.startswith("M stop real") for l in p9
+                   if "keys.txt line " in l}
+            for i, (pre, _) in enumerate(forms):
+                n0 = 3 * i + 1  # its bare, short and full lines
+                case("T%d the tracked secret class: %s bare, or with 19 key characters, is no hit" % (47 + 2 * i, pre),
+                     rc in (0, 1) and n0 not in hit and n0 + 1 not in hit)
+                case("T%d the tracked secret class: %s with 20 key characters is a real stop" % (48 + 2 * i, pre),
+                     hit.get(n0 + 2) is True)
             g("checkout", "-q", "main")
 
         cases()
