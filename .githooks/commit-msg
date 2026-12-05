@@ -41,6 +41,18 @@
 #      step judges the message instead. A `trailer.*`
 #      key in a local git config changes what git reads as a trailer block
 #      here but not in CI, which sets none.
+#   7. After rules 1-6 pass: `scripts/checks.sh staged --msg <file>`, the
+#      checks on the staged diff and the message, judged on a merge with the
+#      PR's base. It REFUSES the commit on a real hit of its disclosure scan
+#      (exit 3: a home or scratch path, a session id's form, an address the
+#      address check refused, a desk id, a secret's form), naming each by class
+#      and place; and on an input it cannot read (exit 2, such as a private
+#      pattern list this clone requires and lacks). Every other result passes,
+#      with one line naming the report. A line that is not a real hit passes
+#      once a maintainer's ruling answers it in docs/decisions/answered/
+#      (that directory's README). No python3, or no script: skipped, with a
+#      line saying so. The command's own runs set PROXENOS_CHECKS_INNER, and
+#      this step does not run under it (the command runs this hook on a merge).
 # Comment lines (`#` first column, git's default cleanup) are ignored, so the
 # commented-out `# Please enter the commit message` boilerplate never counts.
 # Rules 1, 2 and 4 read the message above git's scissors line, where git's
@@ -381,6 +393,46 @@ run_tests() {
   [ "$failures" -eq 0 ]
 }
 
+run_checks() {
+  # Rule 7. $1 = path to the message file. Returns 1 to refuse the commit.
+  [ -n "${PROXENOS_CHECKS_INNER:-}" ] && return 0
+  local checks out rc report
+  checks="$(dirname "${BASH_SOURCE[0]}")/../scripts/checks.sh"
+  if [ ! -f "$checks" ] || ! command -v python3 >/dev/null 2>&1; then
+    echo "commit-msg: SKIPPED rule 7 (scripts/checks.sh staged): no python3 or no script." >&2
+    return 0
+  fi
+  out=$(bash "$checks" staged --msg "$1" 2>&1); rc=$?
+  report=$(printf '%s\n' "$out" | sed -n 's/^checks staged: report //p' | head -1)
+  case $rc in
+    3)
+      echo "commit-msg: refused by the disclosure scan (scripts/checks.sh staged): real hits to fix before committing:"
+      if [ -n "$report" ] && [ -f "$report" ]; then
+        sed -n 's/^ *real hit: fix before committing: \([^ ]* [^|]*\) sha256 [0-9a-f]* | \([^|]*\).*$/  \1 (\2)/p' "$report" \
+          | sed 's/ *)$/)/'
+      fi
+      echo "  Fix each line before committing. A line that is not a real hit passes once a maintainer's"
+      echo "  ruling answers it (docs/decisions/answered/README.md). Report: ${report:-none}"
+      return 1 ;;
+    2)
+      echo "commit-msg: refused: scripts/checks.sh staged could not read its input:"
+      printf '%s\n' "$out" | tail -4 | sed 's/^/  /'
+      return 1 ;;
+    *)
+      local verdict
+      verdict=$(printf '%s\n' "$out" | sed -n 's/^VERDICT: //p' | head -1)
+      if [ -z "$verdict" ]; then
+        # A crash prints no verdict: say so, never read it as an advisory pass.
+        echo "commit-msg: scripts/checks.sh staged did NOT complete (exit $rc): nothing was checked." >&2
+        printf '%s\n' "$out" | tail -3 | sed 's/^/  /' >&2
+        return 0
+      fi
+      echo "commit-msg: checks staged: $verdict" \
+        "(advisory: nothing here refuses the commit; report ${report:-none})" >&2
+      return 0 ;;
+  esac
+}
+
 if [ "${1:-}" = "--test" ]; then
   run_tests
   exit $?
@@ -390,3 +442,4 @@ check_message "$1" || {
   echo "commit-msg: rejected (bypass with: git commit --no-verify)"
   exit 1
 }
+run_checks "$1" || exit 1

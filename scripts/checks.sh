@@ -10,7 +10,7 @@
 #   scripts/checks.sh commit [--sha SHA]       right after `git commit`
 #   scripts/checks.sh range [--head SHA]       the PR's commits, on a merge with its base
 #   scripts/checks.sh post --pr N --file F --accepted-sha256 H --head SHA [--post]
-#   scripts/checks.sh --test                   every tool's hermetic self-test (CI runs this)
+#   scripts/checks.sh --test                   every tool's hermetic self-test and the hook's table
 #   scripts/checks.sh --self-test              plants on throwaway clones of this repository
 #
 # Tracked bytes are reviewed bytes, so nothing here is pinned by hash.
@@ -34,6 +34,7 @@ if [ "${1:-}" = "--test" ]; then
   step "check-commit.sh --self-test" bash "$here/check-commit.sh" --self-test
   step "check-disclosure.py --test" python3 -I "$here/check-disclosure.py" --test
   step "checks.py --test" python3 -I "$here/checks.py" --test
+  step "commit-msg-table.sh" bash "$here/../.githooks/commit-msg-table.sh"
   [ $fails -eq 0 ] && echo "checks.sh --test: PASS" || echo "checks.sh --test: FAIL"
   exit $fails
 fi
