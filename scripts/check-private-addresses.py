@@ -405,7 +405,28 @@ def decode(data):
     return data.decode("utf-8", "replace")
 
 
-def tracked_files(root):
+def raw_too(data):
+    """Whether a blob's bytes are also read raw, as latin-1, for the denylist
+    and the domain: a binary, a blob led by a UTF-16 BOM (UTF-32 LE's
+    included) and any blob holding a NUL. Two bytes that look like a BOM do
+    not make the rest UTF-16, and decoding them as such loses its ASCII."""
+    return data[:2] in (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE) or b"\0" in data
+
+
+def blob_lines(data):
+    """(decoded, raw): numbered lines of a blob. `decoded` (None for a
+    binary) is read for every check; `raw` (empty unless `raw_too`) for the
+    denylist and the domain only, never the private ranges: its bytes are
+    not the file's text (a UTF-16 CJK pair can spell an ASCII quad)."""
+    body = decode(data)
+    decoded = None if body is None else list(enumerate(body.splitlines(), 1))
+    raw = list(enumerate(data.decode("latin-1").splitlines(), 1)) if raw_too(data) else []
+    return decoded, raw
+
+
+def tracked_files(root, raw=None):
+    """{path: text} for each tracked text file. With a `raw` dict, each read
+    file whose bytes `raw_too` covers is also put there as latin-1."""
     out = subprocess.run(["git", "-C", str(root), "ls-files", "-z"],
                          check=True, capture_output=True).stdout
     files = {}
@@ -413,19 +434,25 @@ def tracked_files(root):
         path = root / rel
         if not rel or path.is_symlink() or not path.is_file():
             continue
-        text = decode(path.read_bytes())
+        data = path.read_bytes()
+        text = decode(data)
         if text is not None:
             files[rel] = text
+        if raw is not None and raw_too(data):
+            raw[rel] = data.decode("latin-1")
     return files
 
 
 def tracked_paths(root, binary_bytes=False):
-    """(files, missing). `files` is tracked_files plus every other tracked
-    PATH, which is published too: a symlink's target as its text (it is the
-    blob), "" for a submodule, and "" for a binary unless `binary_bytes`,
-    which reads its bytes as latin-1 so an ASCII address inside is found. `missing` holds the tracked paths
-    with nothing on disk (an unstaged deletion, a skip-worktree file)."""
-    files, missing = tracked_files(root), []
+    """(files, missing, raw). `files` is tracked_files plus every other
+    tracked PATH, which is published too: a symlink's target as its text (it
+    is the blob), "" for a submodule and for a binary. With `binary_bytes`,
+    `raw` holds the latin-1 bytes of every file `raw_too` covers (a binary,
+    a BOM-led or NUL-holding file) so an ASCII address inside is found;
+    otherwise it is empty. `missing` holds the tracked paths with nothing on
+    disk (an unstaged deletion, a skip-worktree file)."""
+    raw = {}
+    files, missing = tracked_files(root, raw if binary_bytes else None), []
     out = subprocess.run(["git", "-C", str(root), "ls-files", "-z"],
                          check=True, capture_output=True).stdout
     for rel in out.decode("utf-8", "surrogateescape").split("\0"):
@@ -434,13 +461,11 @@ def tracked_paths(root, binary_bytes=False):
         path = root / rel
         if path.is_symlink():
             files[rel] = os.readlink(path)
-        elif binary_bytes and path.is_file():
-            files[rel] = path.read_bytes().decode("latin-1")
         else:
             files[rel] = ""
             if not path.exists():
                 missing.append(rel)
-    return files, missing
+    return files, missing, raw
 
 
 def stdin_text():
@@ -522,8 +547,8 @@ def check_diff(text, denylist, allowlisted, read_blob=None):
     everywhere. A `Binary files … differ` section (a UTF-16 file, a file
     under a `binary` attribute) has no `+` lines: its new blob comes from
     `read_blob(path)` (bytes, or None if unreadable). Text (a BOM, or no NUL)
-    is read line by line like added lines; a true binary, as latin-1, for
-    the denylist and the domain. With no `read_blob`, or a blob it cannot
+    is read line by line like added lines; the raw bytes `raw_too` covers,
+    as latin-1, for the denylist and the domain. With no `read_blob`, or a blob it cannot
     read, the section is refused as unchecked."""
     refusals, path, n, header, seen = [], None, 0, False, False
     section, exact = None, False
@@ -549,14 +574,12 @@ def check_diff(text, denylist, allowlisted, read_blob=None):
         if data is None:
             why = "nothing to read it from" if read_blob is None else "its content is unreadable"
             return [f"{shown(p or '?', denylist)}: binary content not checked ({why})"]
-        body = decode(data)
+        decoded, raw = blob_lines(data)
         out = []
-        raw = list(enumerate(data.decode("latin-1").splitlines(), 1))
-        # A blob that holds a NUL is also read raw, as latin-1, whatever its
-        # first bytes claim: two bytes that look like a BOM do not make it text.
-        extra = raw if body is not None and b"\0" in data else []
-        for k, line in (raw if body is None else list(enumerate(body.splitlines(), 1))) + extra:
-            if body is not None and not (exempt(p) or p in allowlisted):
+        # The private ranges read the decoded text only (blob_lines).
+        lines = [(k, line, True) for k, line in decoded or []] + [(k, line, False) for k, line in raw]
+        for k, line, is_text in lines:
+            if is_text and not (exempt(p) or p in allowlisted):
                 for label in private_hits(line):
                     out.append(f"{shown(p, denylist)}:{k}: private-address literal ({label})")
             for entry in denylisted(line, denylist):
@@ -888,6 +911,14 @@ def self_test():
     refs = check_diff(binsec("a.mp1"), deny, set(), lambda _: b"\xff\xfe\x01\0" + f"relay {infra9}\n".encode())
     row(any("denylisted address (entry 1)" in r for r in refs),
         "diff: a binary whose first bytes look like a BOM: its raw bytes read too")
+    refs = check_diff(binsec("a.mp2"), deny, set(), lambda _: b"\xff\xfe" + f"relay {infra9}\n".encode())
+    row(any("denylisted address (entry 1)" in r for r in refs),
+        "diff: BOM-looking bytes, then ASCII with no NUL: its raw bytes read too")
+    # U+3031 U+312E U+322E U+332E are, as UTF-16LE bytes, an ASCII quad in 10/8;
+    # the newline's NUL makes the blob one `raw_too` reads.
+    cjk = codecs.BOM_UTF16_LE + "\u3031\u312e\u322e\u332e\n".encode("utf-16-le")
+    row(bool(private_hits(cjk.decode("latin-1"))) and check_diff(binsec("cjk.txt"), deny, set(), lambda _: cjk) == [],
+        "diff: a UTF-16 file whose raw bytes spell a private quad: passes (decoded text only)")
     true_bin = b"\0" + held.encode()
     refs = check_diff(binsec("a.png"), deny, set(), lambda _: true_bin)
     row(sorted(r.split(": ", 1)[1] for r in refs) == ["denylisted address (entry 1)", "the private domain"],
@@ -1059,7 +1090,12 @@ def self_test():
         (repo / f"{H}.bin").write_bytes(b"\0")
         # --local-tree also reads a binary's bytes for the denylist.
         (repo / "inner.dat").write_bytes(b"\0relay " + infra.encode() + b"\n")
-        subprocess.run(git + ["add", f"{infra}.bin", f"{H}.bin", "inner.dat"], check=True)
+        # ...and the raw bytes of a file whose first two bytes look like a
+        # UTF-16 BOM, with a NUL after them or none.
+        (repo / "bom-nul.dat").write_bytes(b"\xff\xfe\x01\0relay " + infra.encode() + b"\n")
+        (repo / "bom-ascii.dat").write_bytes(b"\xff\xferelay " + infra.encode() + b"\n")
+        subprocess.run(git + ["add", f"{infra}.bin", f"{H}.bin", "inner.dat", "bom-nul.dat",
+                              "bom-ascii.dat"], check=True)
         subprocess.run(git + ["commit", "-qm", "binaries"], check=True)
         refs = check_files(tracked_paths(repo)[0], "")[1]
         row(any(":0: private-address literal" in r for r in refs) and not any(H in r for r in refs),
@@ -1069,7 +1105,11 @@ def self_test():
                                        ("a binary's path: refused", infra, 1,
                                         "<a path carrying a denylisted address>:0: denylisted"),
                                        ("a binary's bytes: refused", infra, 1,
-                                        "inner.dat:1: denylisted address (entry 1)")]:
+                                        "inner.dat:1: denylisted address (entry 1)"),
+                                       ("BOM-looking bytes then a NUL: refused", infra, 1,
+                                        "bom-nul.dat:1: denylisted address (entry 1)"),
+                                       ("BOM-looking bytes then ASCII: refused", infra, 1,
+                                        "bom-ascii.dat:1: denylisted address (entry 1)")]:
             (Path(tmp) / "run-list").write_text(entry + "\n")
             r = subprocess.run([sys.executable, "-I", str(copy), "--local-tree"], capture_output=True,
                                text=True, env={**os.environ,
@@ -1171,7 +1211,7 @@ def main():
             print("REFUSED: nothing was checked", file=sys.stderr)
             sys.exit(2)
         # A pass speaks for HEAD only when the tracked tree on disk is HEAD.
-        files, missing = tracked_paths(ROOT, binary_bytes=True)
+        files, missing, raw = tracked_paths(ROOT, binary_bytes=True)
         # One line per changed entry (a rename too; an odd path is quoted).
         changed = len(subprocess.run(["git", "-C", str(ROOT), "status", "--porcelain",
                                       "--untracked-files=no"],
@@ -1186,7 +1226,8 @@ def main():
                   f"with no file on disk; commit or restore them", file=sys.stderr)
             print("REFUSED: nothing was checked", file=sys.stderr)
             sys.exit(2)
-        refusals = check_denylisted(files, denylist)
+        refusals = list(dict.fromkeys(check_denylisted(files, denylist)
+                                      + check_denylisted(raw, denylist)))
         if not refusals:
             print(f"ok: no denylisted address in {len(files)} tracked path(s) "
                   f"({len(denylist)} denylist entries)")
