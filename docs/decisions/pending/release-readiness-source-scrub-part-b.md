@@ -8,6 +8,7 @@
 | rr-classa-keep-pinned-1 | 2026-12-04 | Operator: the closed records whose bytes another record pins keep their public infrastructure addresses, listed in a tracked exception file; every other file has them replaced in the scrub. [§](#rr-classa-keep-pinned-1--pinned-records-keep-their-public-infrastructure-addresses-under-a-tracked-exception) |
 | rr-scrub-localtree-count-1 | 2026-12-06 | Arbiter: the class-A check counts every denylisted finding, two on one line included, and merges a file's text and raw-bytes readings as a multiset; the fix is a new commit, not a rebuild of the accepted one. [§](#rr-scrub-localtree-count-1--the-class-a-check-counts-every-finding) |
 | rr-pt-picks-1 | 2026-11-28 | Operator: in the release-readiness PRD and the follow-ups doc, the patent and trademark status lines are cut or reduced to their other clauses, and the follow-ups' domains step keeps a trademark usage policy; the closed v1.0 plans, a closed record, the licence and CLA texts and this ledger's rule 4 are not edited. [§](#rr-pt-picks-1--the-patent-and-trademark-status-lines-at-head) |
+| rr-scrub-c4-questions-1 | 2026-12-06 | Arbiter: the address check's per-line check becomes one helper, with a self-test row that runs one table of lines through every mode (owed t13/120); t13/86 and t13/120 close in the last commit, citing the cited batch at the final head; the scrub's edits to files that records' close texts name owe no Re-verified trailer. [§](#rr-scrub-c4-questions-1--one-per-line-check-for-every-mode-two-items-close-at-the-final-head) |
 
 ### rr-classa-keep-pinned-1 — pinned records keep their public infrastructure addresses under a tracked exception
 
@@ -87,4 +88,14 @@
 - **Question:** How are the patent and trademark status lines in the release-readiness PRD and the follow-ups doc edited at head?
 - **Decision:** In the PRD, priority item 2 keeps only its heading and DIST-9 is cut, with no renumbering; the BETA exclusions, REL-4, T9's operator-only list, wave 4's cell and T9's close text keep their other clauses. In the follow-ups doc, the licensing item's step (5) becomes domains and a trademark usage policy, and step (8) is removed. The closed v1.0 plan documents, `docs/prds/release-readiness/results/T9.jsonl`, the licence and CLA texts and this ledger's rule 4 are not edited.
 - **Why:** not recorded (rule 4).
+- **Supersedes:** none
+
+### rr-scrub-c4-questions-1 — one per-line check for every mode; two items close at the final head
+
+- **Date:** 2026-12-06
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** Owed t13/120, placed in this pull request, offers one helper for the address check's per-line check or a self-test table that holds the copies to one verdict: which? Where do t13/86 and t13/120 close, when their proofs come from the cited batch at the final head? Do the scrub's edits to files that records' close texts name (T9, T13k, T13m, T13t) owe a Re-verified trailer?
+- **Decision:** Both fixes: one `line_hits` helper used by every mode, each caller keeping its own keys and words, and a self-test row that runs one table of lines through every mode. The binary arm still reads the private ranges on decoded text only. Both items close whole in the last commit, citing the cited batch at the final head. No Re-verified trailer is owed; the pull request's body names the four records and their paths.
+- **Why:** The item placed the helper with the tree-mode arm, and the table catches a mode that drifts from the rest. A close needs its proof, and the cited batch comes last. `touched` finds no pin touched, and a record's close texts are read at its own rev.
 - **Supersedes:** none

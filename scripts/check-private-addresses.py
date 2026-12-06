@@ -234,6 +234,27 @@ def denylisted(line, denylist):
     return hits
 
 
+def line_hits(line, denylist, private=True):
+    """[(kind, label)] for one line, the per-line check of every mode (owed t13/120):
+    ("private", range label) per private literal unless the marker excuses it, read only
+    when `private`; ("denylisted", entry number) per denylisted address; ("domain", None)
+    when the private domain is on the line. Each caller keeps its own keys and words."""
+    hits = [("private", label) for label in private_hits(line)] if private else []
+    hits += [("denylisted", entry) for entry in denylisted(line, denylist)]
+    if DOMAIN.search(line):
+        hits.append(("domain", None))
+    return hits
+
+
+def hit_text(kind, label, where=""):
+    """A hit's words as a refusal prints them; `where` is " in the path" for a path."""
+    if kind == "private":
+        return f"private-address literal{where} ({label})"
+    if kind == "denylisted":
+        return f"denylisted address{where} (entry {label})"
+    return f"the private domain{where}"
+
+
 def denylist_path():
     return Path(os.environ.get("PROXENOS_ADDRESS_DENYLIST")
                 or Path.home() / ".config/proxenos/address-denylist")
@@ -526,12 +547,8 @@ def check_message(text, denylist):
     grandfathered literal is refused; commit without `-v` there."""
     refusals = []
     for n, line in enumerate(text.splitlines(), 1):
-        for label in private_hits(line):
-            refusals.append(f"commit message line {n}: private-address literal ({label})")
-        for entry in denylisted(line, denylist):
-            refusals.append(f"commit message line {n}: denylisted address (entry {entry})")
-        if DOMAIN.search(line):
-            refusals.append(f"commit message line {n}: the private domain")
+        for kind, label in line_hits(line, denylist):
+            refusals.append(f"commit message line {n}: {hit_text(kind, label)}")
     return refusals
 
 
@@ -608,8 +625,9 @@ def domain_hits(files):
     """{path: [refusal per line holding the domain]}; line 0 = the path."""
     hits = {}
     for path in sorted(files):
-        found = [f"{shown(path)}:{n}: the private domain"
-                 for n, line in enumerate([path] + files[path].splitlines()) if DOMAIN.search(line)]
+        found = [f"{shown(path)}:{n}: {hit_text(kind, label)}"
+                 for n, line in enumerate([path] + files[path].splitlines())
+                 for kind, label in line_hits(line, (), private=False)]
         if found:
             hits[path] = found
     return hits
@@ -689,15 +707,8 @@ def check_diff(text, denylist, allowlisted, read_blobs=None):
     pending = None
 
     def path_refusals(p):
-        out = []
-        if not exempt(p):
-            for label in private_hits(p):
-                out.append(f"{shown(p, denylist)}: private-address literal in the path ({label})")
-        for entry in denylisted(p, denylist):
-            out.append(f"{shown(p, denylist)}: denylisted address in the path (entry {entry})")
-        if DOMAIN.search(p):
-            out.append(f"{shown(p, denylist)}: the private domain in the path")
-        return out
+        return [f"{shown(p, denylist)}: {hit_text(kind, label, ' in the path')}"
+                for kind, label in line_hits(p, denylist, private=not exempt(p))]
 
     def unchecked(p, why):
         return [f"{shown(p or '?', denylist)}: binary content not checked ({why})"]
@@ -715,13 +726,11 @@ def check_diff(text, denylist, allowlisted, read_blobs=None):
         # The private ranges read the decoded text only (blob_lines).
         lines = [(k, line, True) for k, line in decoded or []] + [(k, line, False) for k, line in raw]
         for k, line, is_text in lines:
-            if is_text and not (exempt(p) or p in allowlisted):
-                for label in private_hits(line):
-                    out.append((None, f"{shown(p, denylist)}:{k}: private-address literal ({label})"))
-            for entry in denylisted(line, denylist):
-                out.append(((entry, is_text, line), f"{shown(p, denylist)}:{k}: denylisted address (entry {entry})"))
-            if DOMAIN.search(line):
-                out.append((("domain", is_text, line), f"{shown(p, denylist)}:{k}: the private domain"))
+            for kind, label in line_hits(line, denylist,
+                                         private=is_text and not (exempt(p) or p in allowlisted)):
+                key = None if kind == "private" else (label if kind == "denylisted" else "domain",
+                                                      is_text, line)
+                out.append((key, f"{shown(p, denylist)}:{k}: {hit_text(kind, label)}"))
         return out
 
     def binary_refusals(p, old, new):
@@ -776,14 +785,9 @@ def check_diff(text, denylist, allowlisted, read_blobs=None):
             m = re.match(r"@@ -\S+ \+(\d+)", line)
             n = int(m.group(1)) if m else 0
         elif line.startswith("+") and path is not None:
-            body = line[1:]
-            if not (exempt(path) or path in allowlisted):
-                for label in private_hits(body):
-                    refusals.append(f"{shown(path, denylist)}:{n}: private-address literal ({label})")
-            for entry in denylisted(body, denylist):
-                refusals.append(f"{shown(path, denylist)}:{n}: denylisted address (entry {entry})")
-            if DOMAIN.search(body):
-                refusals.append(f"{shown(path, denylist)}:{n}: the private domain")
+            for kind, label in line_hits(line[1:], denylist,
+                                         private=not (exempt(path) or path in allowlisted)):
+                refusals.append(f"{shown(path, denylist)}:{n}: {hit_text(kind, label)}")
             n += 1
     if pending is not None:
         refusals += path_refusals(pending)
@@ -1076,6 +1080,28 @@ def self_test():
     row(sorted(r.split(": ", 1)[1] for r in refs)
         == ["denylisted address (entry 1)", "private-address literal (192.168/16)", "the private domain"],
         "diff: a UTF-32 file in a binary section: each value refused")
+    # One table of lines through every mode (owed t13/120): a message, a diff's added line, a
+    # binary section's text blob and the tree (check_files, check_denylisted, domain_hits)
+    # must give each line the same kinds of hit.
+    def kinds(refusals):
+        return sorted({k for r in refusals for k, w in (("private", "private-address literal"),
+                       ("denylisted", "denylisted address"), ("domain", "the private domain")) if w in r})
+    for name, line, want in [("a clean line", "ok\n", []),
+                             ("a private literal", f"x {H}\n", ["private"]),
+                             ("a marked private literal", f"x {H} {MARKER}\n", []),
+                             ("a denylisted address", f"relay {infra9}\n", ["denylisted"]),
+                             ("the private domain", f"ssh host.{PRIVATE_DOMAIN}\n", ["domain"]),
+                             ("all three", f"{H} {infra9} host.{PRIVATE_DOMAIN}\n",
+                              ["denylisted", "domain", "private"])]:
+        got = {"message": kinds(check_message(line, deny)),
+               "diff": kinds(check_diff("diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n"
+                                        f"@@ -1,0 +1,1 @@\n+{line}", deny, set())),
+               "binary": kinds(check_diff(binsec("logs/w.txt"), deny, set(), blobs(line.encode("utf-16")))),
+               "tree": kinds(check_files({"a.rs": line}, "")[1] + check_denylisted({"a.rs": line}, deny)
+                             + [r for hs in domain_hits({"a.rs": line}).values() for r in hs])}
+        same = all(g == want for g in got.values())
+        row(same, f"one line through every mode, {name}: {', '.join(want) or 'passes'}",
+            "" if same else f" (got {got})")
     refs = check_diff(binsec("a.mp1"), deny, set(), blobs(b"\xff\xfe\x01\0" + f"relay {infra9}\n".encode()))
     row(any("denylisted address (entry 1)" in r for r in refs),
         "diff: a binary whose first bytes look like a BOM: its raw bytes read too")
