@@ -31,5 +31,7 @@ shared function moves code that this PR did not otherwise touch.
 
 - One top-level function (`$` may be passed only to top-level functions in a hooks module) taking the tag,
   the `/compact` arguments and a callback for a refused `/compact`; both handlers call it. Its own splices
-  on the new lines; the module's rows unchanged.
+  on the new lines; the module's rows unchanged. It must keep queueing an automatic pair only when none is
+  pending: today that holds by construction (the guard queues only when nothing is pending, and the
+  automatic path is the one place that sets a pair pending), and a second caller must not break it.
 - Leave the two copies and add a comment in each naming the other.

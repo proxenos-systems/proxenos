@@ -66,8 +66,8 @@ export const CEILING_FRACTION = 0.85
 // this many extra turns, then compacts as before.
 export const MAX_FLUSHES = 2
 
-// Main-loop turns that may start while a flush is pending without being that
-// flush's turn.  Past it the pending state ends and the next auto-compaction
+// Main-loop turns that may start while a flush is pending, other than the
+// first start of that flush's turn.  Past it the pending state ends and the next auto-compaction
 // is decided anew; should the late pair run before the next compaction, the
 // guard judges it, and after one its compaction is skipped.
 export const MAX_TURNS_WAITING = 3

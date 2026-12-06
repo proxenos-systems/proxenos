@@ -64,7 +64,10 @@
 // AUTO-COMPACTION (opt-in: CC_FLUSH_BEFORE_AUTOCOMPACT=1 in the session's
 // environment, read once at session start; unset, any other value or a
 // broken read leaves every path as above, and no line of this chain runs).
-// It is meant for 1M-context models.  An auto-compaction can drop a
+// It is meant for 1M-context models, with an auto-compact window below
+// CEILING_FRACTION of the context: at a whole-window setting every attempt
+// reads at or above the ceiling, so the chain is inert and the session
+// compacts as without it.  An auto-compaction can drop a
 // state-keeping session's context before it wrote its state block.  In an
 // opted-in session, a proactive auto-compaction on the main loop is skipped
 // once and the same two commands as a /flushcompact send are queued, so the
@@ -84,7 +87,8 @@
 //     and should the pair run after all, the guard judges it, until a
 //     compaction goes ahead, after which its compaction is skipped too;
 //   - its queued /compact fails to queue;
-//   - the session starts again: the queued compaction is skipped.
+//   - the session starts again and the variable still reads 1: the queued
+//     compaction is skipped.
 // When an auto pair's queued compaction is accepted and goes ahead, the
 // module submits ONE prompt (WAKE_PROMPT): a message that arrived during the
 // flush turn is only recorded in the block, and nothing else would wake the
@@ -118,6 +122,23 @@
 // last auto skip only.  If the assumption fails, the two-flush cap ends it
 // after failed turns; the reach is one step adding over 15% of the context.
 //
+// RESIDUALS, not changed in code:
+//   - a size recovery with no pair pending, the context below the threshold
+//     and one step that passes the whole window (at a 400k window on a 1M
+//     context, one step adding 600k tokens): CITED from the 2.1.337 binary,
+//     unmeasured (the lab never reached it), its attempt queues a flush and
+//     is skipped, and the request fails;
+//   - a message that runs between the flush turn and its queued compaction
+//     makes the guard refuse (that turn is not in the flush's block), and the
+//     next attempt flushes again; two such in one cycle reach MAX_FLUSHES,
+//     and the next attempt compacts without a flush, as without this chain;
+//   - MAX_TURNS_WAITING or more main-loop turns that start before the pair's
+//     flush turn leave it stale; an attempt during that flush then queues a
+//     second flush, which the first one's compaction supersedes: one wasted
+//     flush turn, never a second compaction;
+//   - a /compact typed with this module's literal tag (`[flushcompact N]`) is
+//     taken for the module's own and refused, never compacted twice.
+//
 // MEASURED on Claude Code 2.1.337, 2026-12-05, headless (`claude -p`, Haiku,
 // `--autocompact 100k`) in a scratch project, the lab copy of this logic
 // loaded with --plugin-dir (an untrusted folder adopts no @skills-dir plugin):
@@ -140,12 +161,20 @@
 //     compaction, SessionStart `compact`, PostCompact, then the submitted
 //     prompt ran once, and the session answered the message its flush had
 //     recorded as arrived and not handled.
-// Interactive, in a scratch tab (the module loaded with --plugin-dir): the
-// chain skipped, flushed and compacted as above; a cross-session message
-// that reached the flush turn was recorded and, with no wake prompt then,
-// never answered: hence WAKE_PROMPT.
-// Headless runs stand in for an interactive tab; the interactive check is
-// owed before any session opts in.
+// Interactive, in scratch tabs on Claude Code 2.1.337 (Haiku, `--autocompact
+// 100k`, the module loaded inline with --plugin-dir, never from the skills
+// folder; no background precompute was seen in any):
+//   - the first check: the chain skipped, flushed and compacted as above; a
+//     cross-session message that reached the flush turn was recorded and,
+//     with no wake prompt then, never answered: hence WAKE_PROMPT;
+//   - at 696de6fe: a message that reached the flush turn was recorded, and
+//     after the compaction the one wake prompt ran and the session answered
+//     it;
+//   - at ba2685da: a message that arrived after the flush turn's last request
+//     ran as its own turn before the queued compaction; the guard refused, the
+//     next attempt flushed again and compacted, and the one wake prompt ran.
+// Headless runs stand in for an interactive tab where no check above covers
+// a path.
 
 import type { Register } from 'claude-code'
 
@@ -178,7 +207,8 @@ export const register: Register = on => {
   // pair the auto path queued, by send, until its queued compaction arrives
   // or fails to queue (only a pair that never runs leaves an entry), in one
   // of three states: `pending` (at most one: the flush the chain waits for,
-  // with the main-loop turns started since that are not its flush turn),
+  // with the main-loop turns started since, other than the first start of
+  // its flush turn),
   // `stale` (waited out: judged if it runs before the next compaction) or
   // `superseded` (a compaction went ahead since it was queued: its queued
   // compaction is skipped).  Every transition is one write to it.  A send the
