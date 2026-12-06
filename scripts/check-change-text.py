@@ -45,6 +45,8 @@ def _load_gitpath(tool):
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
         return mod
+    # Residual: os._exit or a KeyboardInterrupt in gitpath.py gets past this catch, and the scanner run alone then
+    # exits with no output; through checks.py it is still a FAIL, since checks.py requires the scanner's output.
     except (Exception, SystemExit) as e:  # missing, unreadable, broken, or exiting: never a run without it
         sys.stderr.write("%s: ERROR: cannot load %s, which this script needs beside it: %s: %s\n"
                          % (tool, p, type(e).__name__, e))
@@ -194,6 +196,10 @@ class Tree:
             self.patched[new] = out
 
     def _apply_hunks(self, base, hunks, path, record_removed=True):
+        # Residuals: a file with no hunks and no final newline (a pure rename, or a pure binary copy, which has no
+        # `GIT binary patch` line) comes back with a newline added, and a plain binary modification (no ---/+++
+        # lines) is never marked unapplied, so its content is the head's. No quote is read from binary text, and
+        # the disclosure scan reads the index itself, so no scanner misses a hit through them.
         src = base.split(b"\n")
         no_eol_src = not base.endswith(b"\n") and base != b""
         if base.endswith(b"\n"):
@@ -283,7 +289,8 @@ class Tree:
         return [p for p in self.paths() if p.endswith(tail)]
 
     def grep_fixed(self, s, limit=3):
-        """Locations of literal s: diff added lines first, then the post-image tree."""
+        """Locations of literal s: diff added lines first, then the post-image tree. git grep prints a non-ASCII name
+        C-quoted, so a head location can read "docs/c\\303\\251.md":1 (C24 accepts both spellings)."""
         hits = []
         for path, no, text in self.added_lines:
             if s in text:

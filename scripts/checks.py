@@ -363,7 +363,11 @@ class Trial:
     def masked(self, rep, b, n):
         """git's own last n output lines; in public mode the local paths git names in its errors (`cannot mkdir
         <dir>`, a clone's source) are masked: the throwaway directory and the repository's own (its work tree and
-        its common git directory), each as given and as resolved, the longest first."""
+        its common git directory), each as given and as resolved, the longest first. Residuals, none of which
+        changes a verdict: a TMPDIR whose name is not UTF-8 (Linux) no longer matches once tail() has decoded it with
+        replacements; on Windows git can spell the path with forward slashes or as an 8.3 short name; the match is
+        a plain substring, so a very short path (a repository at /src) also rewrites other text that holds it; and
+        the fetch row's lines can name a local --remote-url path, which is not masked."""
         lines = tail(b, n)
         if rep.public:
             names = {}

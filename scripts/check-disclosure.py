@@ -112,6 +112,8 @@ def _load_gitpath(tool):
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
         return mod
+    # Residual: os._exit or a KeyboardInterrupt in gitpath.py gets past this catch, and the scanner run alone then
+    # exits with no output; through checks.py it is still a FAIL, since checks.py requires the scanner's output.
     except (Exception, SystemExit) as e:  # missing, unreadable, broken, or exiting: never a run without it
         sys.stderr.write("%s: ERROR: cannot load %s, which this script needs beside it: %s: %s\n"
                          % (tool, p, type(e).__name__, e))

@@ -115,7 +115,9 @@ check_message() {
     python3 -I "$lint" --message "$file" || return 1
   elif grep -q '[^[:space:]]' "$file"; then
     # silent only for an empty message: under -m git stores `#` lines, and the
-    # hook cannot know whether git will strip them
+    # hook cannot know whether git will strip them. Residual: under a UTF-8
+    # locale this class matches neither invalid UTF-8 nor U+00A0, so a message
+    # made only of those gets no line; neither can hold an address literal.
     echo "commit-msg: SKIPPED rule 5 (scripts/check-private-addresses.py --message): no python3 that runs, or no script." >&2
   fi
 
