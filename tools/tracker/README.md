@@ -165,6 +165,27 @@ the shape it was written in, and a Promoted item keeps its one-line tombstone.
 dated today, and the three empty sections, and names the path to save it at;
 without `--nn` the number reads `NN` until it is assigned.
 
+**The close line.** On an item filed from the same date, the `Fixed:` field's
+close-text line (after `<PR or sha> (YYYY-MM-DD) — `) is fields, separated by
+`; `, in this order, none empty and no `;` inside a value:
+
+```
+shipped <path>::<symbol>; deviation <none or text>; pin <crate or path>::<test>; run <run id> <MET|VIOLATED> <passed>/<failed>[; record <name>]; applies when <condition or always>
+```
+
+A close line is record text, so the lint resolves its names in the tree of the
+last commit that changed the item file (`git log -1` on its path), never in
+today's tree: a later rename leaves a closed item clean. While the item is
+modified or not yet committed, they resolve in the working tree. Like the
+Filed check, it needs the full history: a shallow clone or a tree without git
+is a finding. In that tree: `shipped` names a file that contains
+the symbol as a word; `pin` names a crate under `crates/` with a `fn <test>`
+in one of its `.rs` files, or a file path that contains the test's name; `run`
+is a panoptest run id with its verdict and counts; the optional `record` names
+a record registered in a results directory (`evidence-registry.json`), whose
+`transcripts/<name>/evidence/verdicts.jsonl` holds the run. `applies when` says
+on which setting, platform or state the fix holds.
+
 Each dir has a `README.md`:
 
 ```

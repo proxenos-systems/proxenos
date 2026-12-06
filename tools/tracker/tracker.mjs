@@ -28,7 +28,7 @@
 // The schema this enforces is documented in tools/tracker/README.md.
 
 import { execFileSync } from 'node:child_process';
-import { readFileSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -253,6 +253,122 @@ export function owedFormFindings(lines, start) {
     if (x.count === 0) fail(x.line, `\`## ${x.name}\` is empty: write it, or delete an optional section you do not use`);
     if (x.count > OWED_SECTION_MAX) {
       fail(x.line, `\`## ${x.name}\` has ${x.count} nonblank lines; a section holds at most ${OWED_SECTION_MAX}`);
+    }
+  }
+  return out;
+}
+
+// The close line of an item filed from OWED_FORM_SINCE: the Fixed field's close-text line is fields, so each
+// fact the close rests on is one a lint can resolve instead of a sentence a reader must check. No `;` inside a
+// field's value: it separates the fields. A close line is record text, so its names resolve in the tree of the
+// last commit that changed the item, never today's tree, and a later rename leaves a closed item clean; an item
+// modified or not yet committed resolves in the working tree (rr-text-forms-close-tree-1).
+export const CLOSE_LINE_SHAPE = 'shipped <path>::<symbol>; deviation <none or text>; pin <crate or path>::<test>; ' +
+  'run <run id> <MET|VIOLATED> <passed>/<failed>[; record <name>]; applies when <condition or always>';
+const CLOSE_KEYS = ['shipped', 'deviation', 'pin', 'run', 'record', 'applies when']; // record alone is optional
+// The results directories, as tools/evidence/evidence.mjs SCOPES lists them.
+const RESULT_SCOPES = ['docs/prds/gortyn/results', 'docs/prds/release-readiness/results'];
+const RUN_ID_RE = /^\d{8}-\d{6}Z-\d+-\d{6}$/;
+
+function isFile(abs) {
+  try {
+    return statSync(abs).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function rsFiles(dir, out = []) {
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    if (e.name === 'target' || e.name.startsWith('.')) continue;
+    const abs = path.join(dir, e.name);
+    if (e.isDirectory()) rsFiles(abs, out);
+    else if (e.name.endsWith('.rs')) out.push(abs);
+  }
+  return out;
+}
+
+// The two trees a close line resolves in, each read through the same four calls (paths repo-relative).
+export function workingTree(root = REPO_ROOT) {
+  return {
+    label: 'the working tree',
+    isFile: (rel) => isFile(path.join(root, rel)),
+    isDir: (rel) => existsSync(path.join(root, rel)) && statSync(path.join(root, rel)).isDirectory(),
+    read: (rel) => readFileSync(path.join(root, rel), 'utf8'),
+    rsUnder: (rel) => rsFiles(path.join(root, rel)).map((abs) => path.relative(root, abs)),
+  };
+}
+
+export function commitTree(sha, cwd = REPO_ROOT) {
+  const git = (args) => execFileSync('git', ['-c', 'core.quotePath=false', ...args], { cwd, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 256 * 1024 * 1024 }).toString();
+  const type = (rel) => {
+    try {
+      return git(['cat-file', '-t', `${sha}:${rel}`]).trim();
+    } catch {
+      return null;
+    }
+  };
+  return {
+    label: `the tree of ${sha.slice(0, 12)}`,
+    isFile: (rel) => type(rel) === 'blob',
+    isDir: (rel) => type(rel) === 'tree',
+    read: (rel) => git(['show', `${sha}:${rel}`]),
+    rsUnder: (rel) => git(['ls-tree', '-r', '--name-only', sha, '--', rel]).split('\n').filter((f) => f.endsWith('.rs')),
+  };
+}
+
+const escapeRe = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const wordRe = (x) => new RegExp(`${/^\w/.test(x) ? '\\b' : ''}${escapeRe(x)}${/\w$/.test(x) ? '\\b' : ''}`);
+
+// text: the close-text line after `<PR or sha> (YYYY-MM-DD) — `; tree: workingTree() or commitTree(sha).
+export function closeLineFindings(text, tree) {
+  const out = [];
+  const got = {};
+  let k = 0;
+  for (const seg of text.split(';').map((x) => x.trim())) {
+    while (k < CLOSE_KEYS.length && seg !== CLOSE_KEYS[k] && !seg.startsWith(`${CLOSE_KEYS[k]} `)) {
+      if (CLOSE_KEYS[k] !== 'record') return [`the close line is \`${CLOSE_LINE_SHAPE}\`: expected \`${CLOSE_KEYS[k]} …\` (got \`${seg}\`)`];
+      k++;
+    }
+    if (k === CLOSE_KEYS.length) return [`the close line ends with \`applies when …\` (then got \`${seg}\`)`];
+    got[CLOSE_KEYS[k]] = seg.slice(CLOSE_KEYS[k].length).trim();
+    k++;
+  }
+  const missing = CLOSE_KEYS.slice(k).filter((x) => x !== 'record');
+  if (missing.length) return [`the close line is \`${CLOSE_LINE_SHAPE}\`: missing \`${missing[0]} …\``];
+  for (const [key, value] of Object.entries(got)) if (!value) out.push(`the close line's \`${key}\` field is empty`);
+  if (out.length) return out;
+
+  const shipped = got.shipped.match(/^(\S+)::(\S.*)$/);
+  if (!shipped) out.push(`shipped is \`<path>::<symbol>\` (got \`${got.shipped}\`)`);
+  else if (!tree.isFile(shipped[1])) out.push(`shipped names ${shipped[1]}, which is not a file in ${tree.label}`);
+  else if (!wordRe(shipped[2]).test(tree.read(shipped[1]))) {
+    out.push(`shipped names \`${shipped[2]}\`, which ${shipped[1]} does not contain in ${tree.label}`);
+  }
+
+  const pin = got.pin.match(/^(\S+)::(\S.*)$/);
+  if (!pin) out.push(`pin is \`<crate or path>::<test>\` (got \`${got.pin}\`)`);
+  else if (pin[1].includes('/')) {
+    if (!tree.isFile(pin[1])) out.push(`pin names ${pin[1]}, which is not a file in ${tree.label}`);
+    else if (!tree.read(pin[1]).includes(pin[2])) out.push(`pin names \`${pin[2]}\`, which ${pin[1]} does not contain in ${tree.label}`);
+  } else {
+    const dir = `crates/${pin[1]}`;
+    const fnRe = new RegExp(`\\bfn\\s+${escapeRe(pin[2])}\\b`);
+    if (!tree.isDir(dir)) out.push(`pin names crate ${pin[1]}, which has no ${dir}/ in ${tree.label}`);
+    else if (!tree.rsUnder(dir).some((f) => fnRe.test(tree.read(f)))) out.push(`pin names test \`${pin[2]}\`, which no \`fn ${pin[2]}\` under ${dir}/ defines in ${tree.label}`);
+  }
+
+  const run = got.run.match(/^(\S+) (MET|VIOLATED) (\d+)\/(\d+)$/);
+  if (!run || !RUN_ID_RE.test(run[1])) out.push(`run is \`<run id> <MET|VIOLATED> <passed>/<failed>\`, the id as panoptest prints it (got \`${got.run}\`)`);
+  else if (got.record !== undefined) {
+    const scope = RESULT_SCOPES.find((d) => {
+      const reg = `${d}/evidence-registry.json`;
+      return tree.isFile(reg) && Object.hasOwn(JSON.parse(tree.read(reg)).records ?? {}, got.record);
+    });
+    const verdicts = scope && `${scope}/transcripts/${got.record}/evidence/verdicts.jsonl`;
+    if (!scope) out.push(`record ${got.record} is registered in no results directory (${RESULT_SCOPES.join(', ')}) in ${tree.label}`);
+    else if (!tree.isFile(verdicts) || !tree.read(verdicts).split('\n').some((l) => l.trim() && JSON.parse(l).id === run[1])) {
+      out.push(`run ${run[1]} is not in record ${got.record}'s verdicts (${scope}/transcripts/${got.record}/evidence/verdicts.jsonl)`);
     }
   }
   return out;
@@ -1596,10 +1712,40 @@ export function lintFiledDates(owed, findings, today = localDate()) {
   findings.push(...filedDateFindings(docs, read, today));
 }
 
+// Each Fixed close line of an item filed from OWED_FORM_SINCE, resolved in the tree of the last commit that
+// changed the item, or in the working tree while the item is modified or untracked. Like the Filed check, it
+// needs the full history: a shallow clone or a tree without git is one finding, never a pass.
+export function lintCloseLines(owed, findings, cwd = REPO_ROOT) {
+  const docs = owed.flatMap((o) => o.docs).filter((d) => {
+    const filed = d.fields.get('Filed')?.value ?? '';
+    return d.status === 'Fixed' && /^\d{4}-\d{2}-\d{2} — /.test(filed) && filed.slice(0, 10) >= OWED_FORM_SINCE
+      && OWED_FATE.Fixed[1].test(d.fields.get('Fixed')?.value ?? '');
+  });
+  if (docs.length === 0) return;
+  const git = (args) => execFileSync('git', ['-c', 'core.quotePath=false', ...args], { cwd, stdio: ['ignore', 'pipe', 'pipe'] }).toString();
+  try {
+    if (git(['rev-parse', '--is-shallow-repository']).trim() === 'true') throw new Error('this clone is shallow (git fetch --unshallow)');
+  } catch (e) {
+    const why = String(e.stderr || e.message || e).trim().split('\n')[0];
+    findings.push({ rel: OWED_ROOT, line: 0, msg: `the close-line check needs this repository's full git history: ${why}` });
+    return;
+  }
+  for (const d of docs) {
+    const changed = git(['status', '--porcelain', '--untracked-files=all', '--', d.rel]).trim() !== '';
+    const sha = changed ? '' : git(['log', '-1', '--format=%H', '--', d.rel]).trim();
+    const tree = sha ? commitTree(sha, cwd) : workingTree(cwd);
+    const fixed = d.fields.get('Fixed');
+    for (const msg of closeLineFindings(fixed.value.slice(fixed.value.indexOf(') — ') + 4), tree)) {
+      findings.push({ rel: d.rel, line: fixed.line, msg });
+    }
+  }
+}
+
 async function cmdLint() {
   const findings = [];
   const { total, owed } = await lintCorpora(findings);
   lintFiledDates(owed, findings);
+  lintCloseLines(owed, findings);
   const owedItems = owed.reduce((n, o) => n + o.docs.length, 0);
   const cite = await runCite(findings);
   await lintClaudeMdShape(findings);

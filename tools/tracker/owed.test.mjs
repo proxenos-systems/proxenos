@@ -634,3 +634,128 @@ test('owed new refuses a bad target, a defect with no severity, a value off its 
     assert.equal(r.stdout, '');
   }
 });
+
+// The close line of an item filed from OWED_FORM_SINCE (tracker.mjs CLOSE_LINE_SHAPE): the Fixed field's
+// close-text line is fields, each resolved in the tree of the last commit that changed the item, or in the
+// working tree while the item is modified or untracked (rr-text-forms-close-tree-1).
+const RUN = '20261206-120000Z-1-000000';
+const TREE = {
+  'crates/demo/src/lib.rs': 'pub fn do_thing() {}\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn pinned_test() {}\n}\n',
+  'tools/demo/demo.test.mjs': "test('the demo case holds', () => {});\n",
+  'docs/prds/release-readiness/results/evidence-registry.json': '{ "records": { "T99": {} } }\n',
+  'docs/prds/release-readiness/results/transcripts/T99/evidence/verdicts.jsonl': `${JSON.stringify({ id: RUN, show: {} })}\n`,
+};
+const GOOD_CLOSE = `shipped crates/demo/src/lib.rs::do_thing; deviation none; pin demo::pinned_test; run ${RUN} MET 1/1; applies when always`;
+const CLOSED = `${P8}/06-formed.md`;
+const closedItem = (close, filed = FORM_DATE) => item('06', 'Fixed', `> **Fixed:** #900 (2026-12-06) — ${close}\n`, { body: GAP, filed });
+const closed = (close, filed) => ({ ...WORKED, ...TREE, [CLOSED]: closedItem(close, filed) });
+
+// Lays the files down, commits them, runs each step, then returns the schema findings with the copy's
+// lintCloseLines findings. noGit: no repository at all.
+async function closeRun(t, files, steps = [], { noGit = false } = {}) {
+  const { dir } = await lint(t, { files });
+  const git = gitIn(dir);
+  if (!noGit) {
+    git(['init', '-q', '-b', 'main']);
+    git(['add', '.']);
+    git(['commit', '-q', '-m', 'base'], '2026-12-06T12:00:00Z');
+  }
+  for (const step of steps) step(git, dir);
+  const mod = await import(`${pathToFileURL(path.join(dir, 'tools/tracker/tracker.mjs')).href}?${Math.random()}`);
+  const findings = [];
+  const { owed } = await mod.lintCorpora(findings);
+  mod.lintCloseLines(owed, findings, dir);
+  return { dir, git, msgs: findings.map((f) => `${f.rel}:${f.line}: ${f.msg}`) };
+}
+const msgsOf = async (t, close, filed) => (await closeRun(t, closed(close, filed))).msgs;
+
+test('the close line: well formed, with or without a record, lints clean', async (t) => {
+  assert.deepEqual(await msgsOf(t, GOOD_CLOSE), []);
+  assert.deepEqual(await msgsOf(t, GOOD_CLOSE.replace('; applies when', '; record T99; applies when')), []);
+  const pathPin = GOOD_CLOSE.replace('pin demo::pinned_test', 'pin tools/demo/demo.test.mjs::the demo case holds')
+    .replace('deviation none', 'deviation the cap is per sandbox, not per seat').replace('applies when always', 'applies when the mesh is on');
+  assert.deepEqual(await msgsOf(t, pathPin), []);
+});
+
+test('the close line: its fields come in order, none missing, none extra, none empty', async (t) => {
+  assertFinding(await msgsOf(t, GOOD_CLOSE.replace('deviation none; ', '')),
+    /06-formed\.md:\d+: the close line is `shipped .*`: expected `deviation …` \(got `pin demo::pinned_test`\)/);
+  assertFinding(await msgsOf(t, GOOD_CLOSE.replace('; applies when always', '')), /missing `applies when …`/);
+  assertFinding(await msgsOf(t, `${GOOD_CLOSE}; and more`), /the close line ends with `applies when …` \(then got `and more`\)/);
+  assertFinding(await msgsOf(t, GOOD_CLOSE.replace('deviation none', 'deviation')), /the close line's `deviation` field is empty/);
+  assertFinding(await msgsOf(t, 'the race closed; pinned by a test'), /expected `shipped …` \(got `the race closed`\)/);
+});
+
+test('the close line: shipped names a file that holds the symbol', async (t) => {
+  assertFinding(await msgsOf(t, GOOD_CLOSE.replace('lib.rs::do_thing', 'gone.rs::do_thing')),
+    /shipped names crates\/demo\/src\/gone\.rs, which is not a file in the tree of [0-9a-f]{12}/);
+  assertFinding(await msgsOf(t, GOOD_CLOSE.replace('::do_thing', '::do_other_thing')),
+    /shipped names `do_other_thing`, which crates\/demo\/src\/lib\.rs does not contain/);
+  assertFinding(await msgsOf(t, GOOD_CLOSE.replace('::do_thing', '::do_thin')), /`do_thin`, which .* does not contain/);
+  assertFinding(await msgsOf(t, GOOD_CLOSE.replace('lib.rs::do_thing', 'lib.rs')), /shipped is `<path>::<symbol>`/);
+});
+
+test('the close line: a pin that names a missing test fails', async (t) => {
+  assertFinding(await msgsOf(t, GOOD_CLOSE.replace('pinned_test', 'no_such_test')),
+    /pin names test `no_such_test`, which no `fn no_such_test` under crates\/demo\/ defines/);
+  assertFinding(await msgsOf(t, GOOD_CLOSE.replace('pin demo::', 'pin nocrate::')), /pin names crate nocrate, which has no crates\/nocrate\//);
+  assertFinding(await msgsOf(t, GOOD_CLOSE.replace('pin demo::pinned_test', 'pin tools/demo/demo.test.mjs::a case nobody wrote')),
+    /pin names `a case nobody wrote`, which tools\/demo\/demo\.test\.mjs does not contain/);
+});
+
+test('the close line: run is a panoptest run id, its verdict and its counts', async (t) => {
+  for (const bad of ['run-1 MET 1/1', `${RUN} PASSED 1/1`, `${RUN} MET 1`]) {
+    assertFinding(await msgsOf(t, GOOD_CLOSE.replace(`run ${RUN} MET 1/1`, `run ${bad}`)), /run is `<run id> <MET\|VIOLATED> <passed>\/<failed>`/);
+  }
+});
+
+test('the close line: a named record is registered and holds the run', async (t) => {
+  assertFinding(await msgsOf(t, GOOD_CLOSE.replace('; applies when', '; record T98; applies when')), /record T98 is registered in no results directory/);
+  const other = GOOD_CLOSE.replace(RUN, '20261206-120001Z-2-000000').replace('; applies when', '; record T99; applies when');
+  assertFinding(await msgsOf(t, other),
+    /run 20261206-120001Z-2-000000 is not in record T99's verdicts \(docs\/prds\/release-readiness\/results\/transcripts\/T99\/evidence\/verdicts\.jsonl\)/);
+});
+
+test('the close line binds only items filed from the form date', async (t) => {
+  assert.deepEqual(await msgsOf(t, 'the race closed; pinned by a test', '2026-12-05'), []);
+});
+
+const renameThing = (git, dir) => {
+  write(dir, 'crates/demo/src/lib.rs', TREE['crates/demo/src/lib.rs'].replace('do_thing', 'done_thing'));
+  git(['commit', '-q', '-am', 'rename do_thing'], '2026-12-07T12:00:00Z');
+};
+
+test('the close line resolves at the item\'s commit: a later rename leaves a closed item clean', async (t) => {
+  assert.deepEqual((await closeRun(t, closed(GOOD_CLOSE), [renameThing])).msgs, []);
+  // an item committed after the rename, naming the old symbol, is read at its own commit and fails
+  const late = { ...WORKED, ...TREE };
+  const { msgs } = await closeRun(t, late, [renameThing, (git, dir) => {
+    write(dir, CLOSED, closedItem(GOOD_CLOSE));
+    git(['add', CLOSED]);
+    git(['commit', '-q', '-m', 'close 06'], '2026-12-08T12:00:00Z');
+  }]);
+  assertFinding(msgs, /shipped names `do_thing`, which crates\/demo\/src\/lib\.rs does not contain in the tree of [0-9a-f]{12}/);
+});
+
+test('the close line resolves in the working tree while the item is modified or untracked', async (t) => {
+  const edited = await closeRun(t, closed(GOOD_CLOSE), [renameThing, (git, dir) => {
+    write(dir, CLOSED, closedItem(GOOD_CLOSE.replace('applies when always', 'applies when the mesh is on')));
+  }]);
+  assertFinding(edited.msgs, /shipped names `do_thing`, which crates\/demo\/src\/lib\.rs does not contain in the working tree/);
+  const untracked = await closeRun(t, { ...WORKED, ...TREE }, [(git, dir) => write(dir, CLOSED, closedItem(GOOD_CLOSE.replace('do_thing', 'not_yet_written')))]);
+  assertFinding(untracked.msgs, /`not_yet_written`, which .* does not contain in the working tree/);
+});
+
+test('the close line needs the full history: a shallow clone or a tree without git is a finding', async (t) => {
+  const bare = await closeRun(t, closed(GOOD_CLOSE), [], { noGit: true });
+  assertFinding(bare.msgs, /the close-line check needs this repository's full git history/);
+  const { dir } = await closeRun(t, closed(GOOD_CLOSE), [(git) => git(['commit', '-q', '--allow-empty', '-m', 'two'], '2026-12-07T12:00:00Z')]);
+  const shallow = mkdtempSync(path.join(tmpdir(), 'tracker-close-shallow-'));
+  t.after(() => rmSync(shallow, { recursive: true, force: true }));
+  execFileSync('git', ['clone', '-q', '--depth', '1', `file://${dir}`, shallow], { stdio: 'pipe' });
+  const mod = await import(`${pathToFileURL(path.join(dir, 'tools/tracker/tracker.mjs')).href}?${Math.random()}`);
+  const findings = [];
+  const { owed } = await mod.lintCorpora([]);
+  mod.lintCloseLines(owed, findings, shallow);
+  assertFinding(findings.map((f) => f.msg), /full git history: this clone is shallow/);
+});
