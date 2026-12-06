@@ -1,0 +1,55 @@
+# Files allowed to keep a class-A or class-B private value (owed/release-readiness/t13/86).
+# class<TAB>path<TAB>count<TAB>reason
+# A = a denylisted public address, checked only by --local-tree (the denylist is local);
+# B = the seats' private DNS suffix, checked by the tree mode (CI).
+# count = A: denylisted address hits in the file (check_denylisted's findings);
+#         B: lines holding the suffix. Exact, both ways: a ratchet that only shrinks, by a reviewed edit.
+A	docs/prds/byzantion/results/M10.5.1.jsonl	1	replaced by the scrub commit of this pull request
+A	docs/prds/byzantion/results/M10.6a.jsonl	1	replaced by the scrub commit of this pull request
+A	docs/prds/byzantion/results/transcripts/M10.5.1-entitlementd.log	1	replaced by the scrub commit of this pull request
+A	docs/prds/byzantion/results/transcripts/M10.5.1-fsn1.log	1	replaced by the scrub commit of this pull request
+A	docs/prds/byzantion/results/transcripts/M10.6-config-replica-parse.log	2	replaced by the scrub commit of this pull request
+A	docs/prds/byzantion/results/transcripts/M10.6a-deploy.log	3	replaced by the scrub commit of this pull request
+A	docs/prds/gortyn/phase-1-transition-ceremony-runbook.md	3	replaced by the scrub commit of this pull request
+A	docs/prds/gortyn/results/transcripts/M4.6-budget-mesh-log-mac-dev.txt	2	the gortyn-m46 validator checks this transcript byte for byte
+A	docs/prds/gortyn/results/transcripts/M4.6-ceremony-a-script-install.txt	2	the gortyn-m46 validator checks this transcript byte for byte
+A	docs/prds/gortyn/results/transcripts/M4.6-ceremony-b-cleanup-k-revert.txt	4	the gortyn-m46 validator checks this transcript byte for byte
+A	docs/prds/gortyn/results/transcripts/M4.6-demo-mesh-log-mac-dev.txt	8	the gortyn-m46 validator checks this transcript byte for byte
+A	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-mac-dev.txt	6	the gortyn-m46 validator checks this transcript byte for byte
+A	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt	4	the gortyn-m46 validator checks this transcript byte for byte
+A	docs/prds/gortyn/results/transcripts/M4.6-g6-detach-mesh-log-x.txt	4	the gortyn-m46 validator checks this transcript byte for byte
+A	docs/prds/gortyn/results/transcripts/M4.6-g6-omission-mesh-log-mac-dev.txt	2	the gortyn-m46 validator checks this transcript byte for byte
+A	docs/prds/gortyn/results/transcripts/M5-ops-script-install.txt	2	its digest is held in M5-ops-sidecar.json, a closed record
+A	docs/prds/gortyn/results/transcripts/M6-ops/ceremony/install-29-fsn1.txt	2	the gortyn-m65 validator checks this file byte for byte
+A	docs/prds/gortyn/results/transcripts/M6-ops/ceremony/install-29.sh	2	the gortyn-m65 validator checks this file byte for byte
+A	docs/prds/gortyn/results/transcripts/M8-ops/e30/install-30.sh	2	replaced by the scrub commit of this pull request
+A	docs/prds/gortyn/results/transcripts/M8-ops/e30/op-install-fsn1.sh	2	replaced by the scrub commit of this pull request
+A	docs/prds/gortyn/results/transcripts/M8-ops/e31/install-31.sh	2	replaced by the scrub commit of this pull request
+A	docs/prds/gortyn/results/transcripts/M8-ops/e31/post-checks-31.sh	1	replaced by the scrub commit of this pull request
+A	spikes/iroh-mesh/results/M1.1.jsonl	1	replaced by the scrub commit of this pull request
+A	spikes/iroh-mesh/results/M1.4.jsonl	2	replaced by the scrub commit of this pull request
+B	docs/prds/gortyn/phase-2-loopback-sshd-runbook.md	1	replaced by the scrub commit of this pull request
+B	docs/prds/gortyn/phase-8-windows-fleet-ssh.md	1	replaced by the scrub commit of this pull request
+B	docs/prds/gortyn/results/M4.6-real-fleet.md	1	replaced by the scrub commit of this pull request
+B	docs/prds/gortyn/results/M8.5-real-fleet.md	2	replaced by the scrub commit of this pull request
+B	docs/prds/gortyn/results/transcripts/M2.4-a1-arming.txt	2	replaced by the scrub commit of this pull request
+B	docs/prds/gortyn/results/transcripts/M3.4-f1-ceremony.txt	1	the M3.4 record's content root hashes this file (gortyn-m34)
+B	docs/prds/gortyn/results/transcripts/M3.4-f1-p325-fulla-24-lan-probe-after-revert.txt	1	the M3.4 record's content root hashes this file (gortyn-m34)
+B	docs/prds/gortyn/results/transcripts/M3.4-f1-p325-g2-prereads.txt	3	the M3.4 record's content root hashes this file (gortyn-m34)
+B	docs/prds/gortyn/results/transcripts/M4.6-checkpoint-avf-driver.json	22	the M4.6 record's content_root hashes this file (gortyn-m46)
+B	docs/prds/gortyn/results/transcripts/M4.6-checkpoint-container-driver.json	22	the M4.6 record's content_root hashes this file (gortyn-m46)
+B	docs/prds/gortyn/results/transcripts/M4.6-checkpoint-h1-pilot-container-refused.json	2	the M4.6 record's content_root hashes this file (gortyn-m46)
+B	docs/prds/gortyn/results/transcripts/M4.6-checkpoint-h1-pilot-container.json	3	the M4.6 record's content_root hashes this file (gortyn-m46)
+B	docs/prds/gortyn/results/transcripts/M4.6-g5-driver.json	1	the M4.6 record's content_root hashes this file (gortyn-m46)
+B	docs/prds/gortyn/results/transcripts/M4.6-g5-ping.txt	2	the M4.6 record's content_root hashes this file (gortyn-m46)
+B	docs/prds/gortyn/results/transcripts/M4.6-mac-dev-w1-audit.jsonl	20	the M4.6 record's content_root hashes this file (gortyn-m46)
+B	docs/prds/gortyn/results/transcripts/M4.6-odin-dev-w1-audit.jsonl	21	the M4.6 record's content_root hashes this file (gortyn-m46)
+B	docs/prds/gortyn/results/transcripts/M8.4-mjolnir.txt	1	replaced by the scrub commit of this pull request
+B	docs/prds/gortyn/results/transcripts/M8.5/l3-03b-arms12-github-and-lan.txt	5	replaced by the scrub commit of this pull request
+B	docs/prds/gortyn/results/transcripts/M8.5/l3-05-arm4.txt	1	replaced by the scrub commit of this pull request
+B	docs/prds/gortyn/results/transcripts/M8.5/scripts/arm12.sh	1	M8.5/scripts/SHA256SUMS holds this file's digest, a closed record
+B	docs/prds/gortyn/results/transcripts/restore-drill-seats-before.txt	1	replaced by the scrub commit of this pull request
+B	tools/fleet/README.md	1	replaced by the scrub commit of this pull request
+B	tools/fleet/fleet.env.example	1	replaced by the scrub commit of this pull request
+B	tools/fleet/test-mesh.md	3	replaced by the scrub commit of this pull request
+B	tools/gortyn-m46/README.md	1	replaced by the scrub commit of this pull request

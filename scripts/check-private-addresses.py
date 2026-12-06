@@ -79,13 +79,24 @@ it: grandfathered evidence already carries such addresses, and CI has no list.
 of owed/release-readiness/t13/86) as a whole name, any case, on every added
 line and path, allow-listed or exempt: a host is named by its bare seat name.
 The domain is written below as its labels, so this file holds no hit of its
-own. The tree mode does not read it yet.
+own. The tree mode refuses it too, in every tracked text file and path (no
+exemption, no marker), except where the exception file below lists the file.
+
+The exception file `scripts/private-value-exceptions.tsv` lists the files that
+keep a class-A (a denylisted address) or class-B (the domain) value, each a
+closed record whose bytes another record pins: `class<TAB>path<TAB>count<TAB>
+reason`. The count is exact, both ways (A: denylisted address hits; B: lines
+holding the domain), so a listed file can neither gain a hit nor drop one
+unseen; the list only shrinks, by a reviewed edit. The tree mode reads its B
+rows; `--local-tree` reads its A rows; `--message` and `--diff` read neither,
+so a listed file's new hit is still refused.
 
 `--local-tree` is the scrub's instrument, never CI's: it reads every tracked
 text file, path and symlink target, and every binary's bytes read as latin-1
 (`third_party/` too), against that denylist ALONE and names
 `path:line` and the entry number. The marker does not excuse a denylisted
-address. It REFUSES to run (exit 2, nothing checked) when the list is absent,
+address; a file the exception file lists for class A passes at exactly its
+listed count. It REFUSES to run (exit 2, nothing checked) when the list is absent,
 unreadable or empty, or holds a bad line, so a machine without the list
 cannot read a pass, and when the tracked tree on disk is not HEAD (a changed
 or staged path, a tracked file with nothing on disk, or an assume-unchanged
@@ -104,6 +115,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
 ALLOWLIST = "scripts/private-address-allowlist.tsv"
+EXCEPTIONS = "scripts/private-value-exceptions.tsv"
 MARKER = "private-address: fixture"
 # Class (B): the domain in plain text (ruling rr-classb-plain-text-1), split
 # into its labels so that the line itself is no hit.
@@ -545,6 +557,74 @@ def check_denylisted(files, denylist):
             for entry in denylisted(line, denylist):
                 refusals.append(f"{where}:{n}: denylisted address (entry {entry})")
     return refusals
+
+
+def parse_exceptions(text):
+    """({(class, path): count}, refusals) from the exception file."""
+    entries, refusals = {}, []
+    for n, raw in enumerate(text.splitlines(), 1):
+        if not raw.strip() or raw.startswith("#"):
+            continue
+        fields = raw.split("\t")
+        if (len(fields) != 4 or fields[0] not in ("A", "B")
+                or not (fields[2].isascii() and fields[2].isdigit()) or not fields[3].strip()):
+            refusals.append(f"{EXCEPTIONS}:{n}: not `class<TAB>path<TAB>count<TAB>reason` "
+                            f"with class A or B")
+            continue
+        cls, path, count = fields[0], fields[1], int(fields[2])
+        if any(c in path for c in "*?[") or path.endswith("/"):
+            refusals.append(f"{EXCEPTIONS}:{n}: entries are files, never globs or directories")
+        elif (cls, path) in entries:
+            refusals.append(f"{EXCEPTIONS}:{n}: a path listed twice for class {cls}")
+        elif count == 0:
+            refusals.append(f"{EXCEPTIONS}:{n}: a zero count; remove the entry")
+        else:
+            entries[(cls, path)] = count
+    return entries, refusals
+
+
+def apply_exceptions(cls, hits, files, exc_text, show):
+    """hits: {path: [refusal, ...]} of class `cls` over `files`. The refusals
+    left after the exception file's `cls` rows: a listed file at exactly its
+    count passes; above it every hit is refused, below it the entry is (the
+    list only shrinks); a row for an untracked path is refused."""
+    entries, refusals = parse_exceptions(exc_text)
+    listed = {p: n for (c, p), n in entries.items() if c == cls}
+    for path in sorted(set(hits) | set(listed)):
+        found, allowed = hits.get(path, []), listed.get(path, 0)
+        if path in listed and path not in files:
+            refusals.append(f"{EXCEPTIONS}: {show(path)}: class {cls}: not a tracked file; "
+                            f"remove the entry")
+        elif len(found) < allowed:
+            refusals.append(f"{EXCEPTIONS}: {show(path)}: class {cls} listed for {allowed}, "
+                            f"found {len(found)}; lower or remove the entry")
+        elif len(found) > allowed:
+            where = f" (class {cls} listed for {allowed}, found {len(found)})" if allowed else ""
+            refusals += [h + where for h in found]
+    return refusals
+
+
+def domain_hits(files):
+    """{path: [refusal per line holding the domain]}; line 0 = the path."""
+    hits = {}
+    for path in sorted(files):
+        found = [f"{shown(path)}:{n}: the private domain"
+                 for n, line in enumerate([path] + files[path].splitlines()) if DOMAIN.search(line)]
+        if found:
+            hits[path] = found
+    return hits
+
+
+def denylisted_hits(files, raw, denylist):
+    """{path: [refusal per denylisted address]}, text and raw bytes deduplicated."""
+    hits = {}
+    for path in sorted(set(files) | set(raw)):
+        found = list(dict.fromkeys(
+            check_denylisted({path: files[path]} if path in files else {}, denylist)
+            + check_denylisted({path: raw[path]} if path in raw else {}, denylist)))
+        if found:
+            hits[path] = found
+    return hits
 
 
 NOT_A_DIFF = "--diff input is not a `git diff` (no `diff --git` header); nothing was checked"
@@ -1469,6 +1549,104 @@ def self_test():
         tree = subprocess.run([sys.executable, "-I", str(pcopy)], capture_output=True, text=True)
         row(tree.returncode == 0, "tree mode passes the same two entries (the fixture is CI-green)")
 
+        # The exception file end to end: the tree mode reads its B rows,
+        # --local-tree its A rows, each at an exact count.
+        xr = Path(tmp) / "excrepo"
+        (xr / "scripts").mkdir(parents=True)
+        xgit = ["git", "-C", str(xr), "-c", "user.name=t", "-c", "user.email=t@t",
+                "-c", "commit.gpgsign=false"]
+        subprocess.run(xgit + ["init", "-q"], check=True)
+        xinfra = q(203, 0, 113, 7)
+        (xr / "rec.txt").write_text(f"ssh host.{PRIVATE_DOMAIN}\nrelay {xinfra}\n")
+        (xr / EXCEPTIONS).write_text("# x\nB\trec.txt\t1\tpinned\nA\trec.txt\t1\tpinned\n")
+        xcopy = xr / "scripts" / Path(__file__).name
+        xcopy.write_text(Path(__file__).read_text(encoding="utf-8"), encoding="utf-8")
+        (Path(tmp) / "x-list").write_text(xinfra + "\n")
+        xenv = {**os.environ, "PROXENOS_ADDRESS_DENYLIST": str(Path(tmp) / "x-list")}
+
+        def xrun(*a):
+            subprocess.run(xgit + ["add", "-A"], check=True)
+            subprocess.run(xgit + ["commit", "-qm", "x", "--allow-empty"], check=True)
+            return subprocess.run([sys.executable, "-I", str(xcopy), *a], capture_output=True,
+                                  text=True, env=xenv)
+
+        def clean(r):
+            out = (r.stdout + r.stderr).lower()
+            return PRIVATE_DOMAIN not in out and xinfra not in out
+
+        r = xrun()
+        row(r.returncode == 0 and "1 excepted line(s) in 1 listed file(s)" in r.stdout and clean(r),
+            "tree: a B-listed file at its count passes")
+        r = xrun("--local-tree")
+        row(r.returncode == 0 and "1 excepted in 1 listed file(s)" in r.stdout and clean(r),
+            "--local-tree: an A-listed file at its count passes")
+        (xr / "rec.txt").write_text(f"ssh host.{PRIVATE_DOMAIN}\nssh b.{PRIVATE_DOMAIN}\n"
+                                    f"relay {xinfra}\nrelay {xinfra}\n")
+        r = xrun()
+        row(r.returncode == 1 and "(class B listed for 1, found 2)" in r.stdout and clean(r),
+            "tree: a B-listed file above its count refused, redacted")
+        r = xrun("--local-tree")
+        row(r.returncode == 1 and "(class A listed for 1, found 2)" in r.stdout and clean(r),
+            "--local-tree: an A-listed file above its count refused, redacted")
+        (xr / "rec.txt").write_text("clean\n")
+        r = xrun()
+        row(r.returncode == 1 and "class B listed for 1, found 0" in r.stdout,
+            "tree: a B-listed file below its count refused (lower the entry)")
+        r = xrun("--local-tree")
+        row(r.returncode == 1 and "class A listed for 1, found 0" in r.stdout,
+            "--local-tree: an A-listed file below its count refused (lower the entry)")
+
+    # The exception file's parser and its application, as pure functions.
+    good = "# head\nB\tr.txt\t2\tpinned\nA\tr.txt\t1\tpinned\n"
+    row(parse_exceptions(good) == ({("B", "r.txt"): 2, ("A", "r.txt"): 1}, []),
+        "exceptions: a B and an A row for one file parse")
+    for name, bad, want in [("class C", "C\tr.txt\t1\tx\n", "class A or B"),
+                            ("a zero count", "B\tr.txt\t0\tx\n", "zero count"),
+                            ("a glob", "B\tdocs/*\t1\tx\n", "never globs"),
+                            ("a directory", "B\tdocs/\t1\tx\n", "never globs"),
+                            ("a blank reason", "B\tr.txt\t1\t \n", "<TAB>reason"),
+                            ("a non-ASCII digit", "B\tr.txt\t\u00b2\tx\n", "<TAB>reason"),
+                            ("three fields", "B\tr.txt\t1\n", "<TAB>reason"),
+                            ("a duplicate", "B\tr.txt\t1\tx\nB\tr.txt\t1\tx\n", "listed twice")]:
+        row(any(want in r for r in parse_exceptions(bad)[1]), f"exceptions: {name} refused")
+    seat = f"ssh host.{PRIVATE_DOMAIN}\n"
+    dfiles = {"r.txt": seat * 2, "s.txt": seat, "t.txt": "clean\n"}
+    dh = domain_hits(dfiles)
+    row(sorted(dh) == ["r.txt", "s.txt"] and len(dh["r.txt"]) == 2
+        and not any(PRIVATE_DOMAIN in h for hs in dh.values() for h in hs),
+        "domain hits: one per line, named path:line, no value")
+    row(list(domain_hits({f"logs/host.{PRIVATE_DOMAIN}.txt": ""}).values())
+        == [["<a path carrying the private domain>:0: the private domain"]],
+        "domain hits: a path carrying the domain, redacted")
+    xr2 = apply_exceptions("B", dh, dfiles, "B\tr.txt\t2\tx\n", shown)
+    row(xr2 == ["s.txt:1: the private domain"], "exceptions: a listed file at its count passes, "
+        "an unlisted one is refused")
+    row(any("(class B listed for 1, found 2)" in r
+            for r in apply_exceptions("B", dh, dfiles, "B\tr.txt\t1\tx\nB\ts.txt\t1\tx\n", shown)),
+        "exceptions: above the listed count, every hit refused with both counts")
+    row(any("class B listed for 3, found 2; lower or remove" in r
+            for r in apply_exceptions("B", dh, dfiles, "B\tr.txt\t3\tx\nB\ts.txt\t1\tx\n", shown)),
+        "exceptions: below the listed count, the entry refused")
+    row(any("class B listed for 1, found 0" in r
+            for r in apply_exceptions("B", dh, dfiles, "B\tr.txt\t2\tx\nB\ts.txt\t1\tx\n"
+                                      "B\tt.txt\t1\tx\n", shown)),
+        "exceptions: a listed clean file refused (remove the entry)")
+    row(any("not a tracked file" in r
+            for r in apply_exceptions("B", {}, dfiles, "B\tgone.txt\t1\tx\n", shown)),
+        "exceptions: a row for an untracked path refused")
+    row(len(apply_exceptions("B", dh, dfiles, "A\tr.txt\t2\tx\nA\ts.txt\t1\tx\n", shown)) == 3,
+        "exceptions: an A row excuses no B hit")
+    unet = [ipaddress.ip_network(q(203, 0, 113, 0) + "/24")]
+    uinfra = q(203, 0, 113, 9)
+    uh = denylisted_hits({"r.txt": f"relay {uinfra}\n", "b.dat": ""},
+                         {"b.dat": f"\0relay {uinfra}\n"}, unet)
+    row(sorted(uh) == ["b.dat", "r.txt"] and all(len(h) == 1 for h in uh.values())
+        and not any(uinfra in h for hs in uh.values() for h in hs),
+        "denylisted hits: text and raw bytes, one per address, no value")
+    row(apply_exceptions("A", uh, {"r.txt": "", "b.dat": ""}, "A\tr.txt\t1\tx\nA\tb.dat\t1\tx\n",
+                         lambda path: shown(path, unet)) == [],
+        "exceptions: A rows at their counts pass")
+
     print(f"{'FAILED' if failures else 'ok'}: {failures} failing row(s) of {rows}")
     return failures == 0
 
@@ -1479,6 +1657,8 @@ def main():
         sys.exit(0 if self_test() else 1)
     allow_path = ROOT / ALLOWLIST
     allow_text = allow_path.read_text(encoding="utf-8") if allow_path.exists() else ""
+    exc_path = ROOT / EXCEPTIONS
+    exc_text = exc_path.read_text(encoding="utf-8") if exc_path.exists() else ""
     if args == ["--pin"]:
         files = tracked_paths(ROOT)[0]  # what the tree mode counts
         text, refusals = pin(files, allow_text, pinned_files(ROOT, allow_text))
@@ -1538,20 +1718,28 @@ def main():
             print("REFUSED: nothing was checked", file=sys.stderr)
             sys.exit(2)
         files, _, raw = tracked_paths(ROOT, binary_bytes=True, rels=[r for _, r in listing])
-        refusals = list(dict.fromkeys(check_denylisted(files, denylist)
-                                      + check_denylisted(raw, denylist)))
+        hits = denylisted_hits(files, raw, denylist)
+        refusals = apply_exceptions("A", hits, files, exc_text,
+                                    lambda path: shown(path, denylist))
         if not refusals:
+            kept = sum(len(h) for h in hits.values())
             print(f"ok: no denylisted address in {len(files)} tracked path(s) "
-                  f"({len(denylist)} denylist entries)")
+                  f"({len(denylist)} denylist entries; {kept} excepted in {len(hits)} "
+                  f"listed file(s))")
             return
         print("\n".join(refusals))
         sys.exit(f"FAILED: {len(refusals)} denylisted address(es). Use a hostname or a "
                  f"documentation-range address (192.0.2/24); no marker excuses one here")
     elif not args:
-        total, refusals = check_files(tracked_paths(ROOT)[0], allow_text)
+        files = tracked_paths(ROOT)[0]
+        total, refusals = check_files(files, allow_text)
+        hits = domain_hits(files)
+        refusals += apply_exceptions("B", hits, files, exc_text, shown)
         if not refusals:
             print(f"ok: no new private-address literal; {total} grandfathered in "
-                  f"{len(parse_allowlist(allow_text)[0])} allow-listed file(s)")
+                  f"{len(parse_allowlist(allow_text)[0])} allow-listed file(s); the private "
+                  f"domain on {sum(len(h) for h in hits.values())} excepted line(s) in "
+                  f"{len(hits)} listed file(s)")
             return
     else:
         sys.exit("usage: check-private-addresses.py "
