@@ -743,9 +743,8 @@ test('auto: only the first start of the pending pair\'s flush turn starts its co
   await $.turn.start({ text: 'one', turnId: 't1' })
   await $.turn.start({ text: 'two', turnId: 't2' })
 
-  // The flush row starts a turn again, then one more turn: both count.
+  // The flush row starts a turn again: that start counts, the third.
   await flushTurn($, 1)
-  await $.turn.start({ text: 'three', turnId: 't3' })
 
   // No longer pending: the next attempt queues the second flush.
   await autoQueues($, seen, 2)
