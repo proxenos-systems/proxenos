@@ -112,7 +112,7 @@ def _load_gitpath(tool):
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
         return mod
-    except Exception as e:  # missing, unreadable, or broken (a SyntaxError): never a run without it
+    except (Exception, SystemExit) as e:  # missing, unreadable, broken, or exiting: never a run without it
         sys.stderr.write("%s: ERROR: cannot load %s, which this script needs beside it: %s: %s\n"
                          % (tool, p, type(e).__name__, e))
         sys.exit(2)

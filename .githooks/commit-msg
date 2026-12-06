@@ -25,7 +25,8 @@
 #      commit without -v there). The pre-push hook
 #      re-reads the pushed range's stored messages (a `--no-verify` commit
 #      included). No python3 that runs, or no script: skipped, with a line
-#      saying so (none for an empty or comment-only message, as rule 6).
+#      saying so (none for an empty message: `git commit -m` keeps `#`
+#      lines, so a comment-only message may be stored, and gets the line).
 #   6. Every line that starts `Ruling:` (any case; spaces or tabs before the
 #      colon) is a trailer git reads, and its value is one ruling id: the
 #      shape CI's `tracker.mjs rulings` requires (rr-rulings-ledger-28), judged
@@ -112,8 +113,9 @@ check_message() {
   lint="$(dirname "${BASH_SOURCE[0]}")/../scripts/check-private-addresses.py"
   if [ -f "$lint" ] && python3_runs; then
     python3 -I "$lint" --message "$file" || return 1
-  elif grep -qv -e '^#' -e '^[[:space:]]*$' "$file"; then
-    # as rule 6: an empty or comment-only message (git aborts it) gets no SKIPPED line
+  elif grep -q '[^[:space:]]' "$file"; then
+    # silent only for an empty message: under -m git stores `#` lines, and the
+    # hook cannot know whether git will strip them
     echo "commit-msg: SKIPPED rule 5 (scripts/check-private-addresses.py --message): no python3 that runs, or no script." >&2
   fi
 
@@ -378,18 +380,29 @@ run_tests() {
     [ -n "$skip_out" ] && echo "     $skip_out"
     failures=$((failures+1))
   fi
-  # The same message on a host whose python3 cannot run (a stub that exits
-  # nonzero): rule 5 is skipped there too without a line; a real message gets one.
+  # On a host whose python3 cannot run (a stub that exits nonzero): a
+  # comment-only message gets rule 5's skip line (`git commit -m` stores `#`
+  # lines); an empty one does not; a message gets it.
   mkdir -p "$tmp/stubpy"
   printf '#!/bin/sh\nexit 49\n' > "$tmp/stubpy/python3"; chmod +x "$tmp/stubpy/python3"
   ln -sf "$(command -v dirname)" "$tmp/stubpy/dirname"
   ln -sf "$(command -v grep)" "$tmp/stubpy/grep"
   n=$((n+1))
   skip_out="$(PATH="$tmp/stubpy" check_message "$tmp/msg" 2>&1)"; skip_rc=$?
-  if [ "$skip_rc" -eq 0 ] && [[ "$skip_out" != *"SKIPPED rule 5"* ]]; then
-    echo "PASS comment-only message, no python3 that runs: no SKIPPED rule 5 line"
+  if [ "$skip_rc" -eq 0 ] && [[ "$skip_out" == *"SKIPPED rule 5"* ]]; then
+    echo "PASS comment-only message, no python3 that runs: SKIPPED rule 5 with a line"
   else
-    echo "FAIL comment-only message, no python3 that runs: no SKIPPED rule 5 line (rc=$skip_rc)"
+    echo "FAIL comment-only message, no python3 that runs: SKIPPED rule 5 with a line (rc=$skip_rc)"
+    [ -n "$skip_out" ] && echo "     $skip_out"
+    failures=$((failures+1))
+  fi
+  printf '\n  \n\n' > "$tmp/msg"
+  n=$((n+1))
+  skip_out="$(PATH="$tmp/stubpy" check_message "$tmp/msg" 2>&1)"; skip_rc=$?
+  if [ "$skip_rc" -eq 0 ] && [[ "$skip_out" != *"SKIPPED rule 5"* ]]; then
+    echo "PASS an empty message, no python3 that runs: no SKIPPED rule 5 line"
+  else
+    echo "FAIL an empty message, no python3 that runs: no SKIPPED rule 5 line (rc=$skip_rc)"
     [ -n "$skip_out" ] && echo "     $skip_out"
     failures=$((failures+1))
   fi
