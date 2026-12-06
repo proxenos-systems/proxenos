@@ -678,9 +678,31 @@ def row_factcheck(rep, tree, raw, repo, head, text_path, patch_path=None):
                 break
             if l.strip() and l.strip() != "(none)":
                 listed.append(re.sub(r"^\S+?: ", "", l, count=1))
+    failing = [l for l in listed if r3_class(l) in R3_FAIL_CLASSES]
+    if failing:
+        return rep.row("r3", title + " (a NOT FOUND id of a checked class: fix the reference or drop it)", "FAIL",
+                       lines + listed)
     if rc == 1 or listed:
         return rep.row("r3", title + " (a NOT FOUND may be a form: the reader)", "JUDGE", lines + listed)
     return rep.row("r3", title, "PASS", lines)
+
+
+# The NOT FOUND classes that FAIL row r3: the residual count over the stored reports (text-forms commit 1) found no
+# false hit in them. Every other class stays JUDGE until its pattern is fixed: a path, a path:line, a hash, a ruling
+# id, a git ref (a pruned branch, or a clone with no origin/main, reads NOT FOUND); a quoted or backticked string
+# stays JUDGE whatever a count says, and so does UNCHECKED.
+R3_FAIL_CLASSES = frozenset({"owed", "future"})
+
+
+def r3_class(line):
+    """The class of one NOT FOUND / UNCHECKED line of check-change-text's list (its text path already cut)."""
+    m = re.match(r"(NOT FOUND|UNCHECKED) (literal \((?:backtick|quote)\)|\w+) (\S+)", line)
+    if not m or m.group(1) != "NOT FOUND":
+        return "unchecked"
+    kind, shown = m.group(2), m.group(3)
+    if kind == "path" and re.search(r":\d+(?:-\d+)?$", shown):
+        return "path:line"
+    return "literal" if kind.startswith("literal") else kind
 
 
 def scan(rep, scanner_tree, raw, args, a, repo):
@@ -2093,6 +2115,14 @@ def plants(t):
     for rid in ("rM", "r2", "r3", "r4", "r5", "r14"):
         t.expect("staged control", body, rid, ("PASS", "N/A"))
     t.check("staged control: exit 0 or 1, never 3", rc in (0, 1), str(rc))
+    # r3 by class: a NOT FOUND owed or future id FAILS; a NOT FOUND path alone stays JUDGE
+    for what, cite, want in (("an owed id with no item", "owed t1/77", "FAIL"),
+                             ("a future id with no file", "future/9999", "FAIL"),
+                             ("a path the tree lacks, alone", "`docs/no-such-page-planted.md`", "JUDGE")):
+        cited = os.path.join(t.tmp, "msg-r3-class.txt")
+        open(cited, "w").write("docs: a note\n\nIt rests on %s.\n\n%s" % (cite, co))
+        rc, body, _ = t.stage(["staged", "--msg", cited, "--lint", "never"] + R)
+        t.expect("staged plant: r3 by class: %s is %s" % (what, want), body, "r3", (want,))
     t.check("staged: the base is named, and where it came from", "base main at " in body and "no PR found" in body)
     t.write(W, "docs/note.md", "Ran in %s today.\n" % F_HOME)
     t.g(W, "add", "-A")

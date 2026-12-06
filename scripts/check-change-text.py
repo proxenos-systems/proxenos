@@ -8,10 +8,13 @@ Three parts, on each --text:
   1. The word check: the word pattern and the absence pattern below, run with
      LC_ALL=C /usr/bin/grep. A prompt to re-read, not a detector.
   2. The quote check: each backticked or double-quoted string, hash, path,
-     path:line, owed-item or future reference and ruling id in the text exists
-     where the text says it does, at the stated head (with --diff: the head with
-     the staged patch applied). FOUND means the string exists there; it does not
-     mean the sentence around it is true.
+     path:line, owed-item or future reference, ruling id and git ref in the text
+     exists where the text says it does, at the stated head (with --diff: the head
+     with the staged patch applied). FOUND means the string exists there; it does
+     not mean the sentence around it is true. A git ref (`origin/main`, `refs/...`,
+     a range `A..B`) is checked as a ref, never as a path; a path the tree lacks
+     that names a branch (`refs/heads/X` or `refs/remotes/origin/X`) is FOUND as
+     that branch.
   3. A prompt, not a detector: artifact hashes (64 hex) and "N of N" / "N/N"
      counts, so the writer moves them to a record or cuts them.
 
@@ -367,6 +370,20 @@ BACKTICK_RX = re.compile(r"`([^`\n]+)`")
 DQUOTE_RX = re.compile(r"\"([^\"]+)\"|“([^”]+)”", re.S)
 COUNT_RX = re.compile(r"\b\d+ of \d+\b|\b\d+/\d+\b")
 HASH64_RX = re.compile(r"(?<![0-9A-Fa-f])[0-9a-fA-F]{64}(?![0-9A-Fa-f])")
+# One side of a git ref: a remote-tracking or full ref name, an abbreviated commit, HEAD or main; ~N/^N allowed.
+REV_RX = re.compile(r"(?:(?:refs|origin)/[\w./@+-]*[\w@+-]|[0-9a-f]{7,40}|HEAD|main)(?:[~^]\d*)*")
+
+
+def ref_sides(tok):
+    """The revisions a token names when it is a git ref (`origin/main`, `refs/tags/v1`) or a range (`A..B`,
+    `A...B`), else None. A path such as `../docs/x.md` or `docs/a..b.md` is not a ref."""
+    if "ref" in DISABLE:
+        return None
+    m = re.fullmatch(r"(.+?)\.\.\.?(.+)", tok)
+    sides = (m.group(1), m.group(2)) if m else (tok,)
+    if not m and not re.match(r"(?:refs|origin)/", tok):
+        return None
+    return sides if all(REV_RX.fullmatch(x) for x in sides) else None
 
 
 def is_hash(tok):
@@ -394,6 +411,8 @@ def items_of(text):
             add("future", fm.group(1))
         elif is_hash(v.rstrip(".…")):
             add("hash", v.rstrip(".…"))
+        elif ref_sides(v):
+            add("ref", v)
         elif pm:
             add("path", pm.group(1), (pm.group(2), pm.group(3)))
         else:
@@ -423,6 +442,9 @@ def items_of(text):
         p = m.group(1)
         if "://" in pre or p.startswith("//") or re.fullmatch(r"[\d/.]+", p) or OWED_RX.fullmatch(p) \
                 or FUTURE_RX.fullmatch(p) or p.startswith("rr-"):
+            continue
+        if m.group(2) is None and ref_sides(p):
+            add("ref", p)
             continue
         add("path", p, (m.group(2), m.group(3)))
     for m in OWED_RX.finditer(text):
@@ -482,6 +504,10 @@ def check_item(tree, item, hashes):
     if kind == "path":
         start, end = extra
         cands = tree.resolve(value)
+        if not cands and start is None and "ref" not in DISABLE:
+            for ref in ("refs/heads/" + value, "refs/remotes/origin/" + value):
+                if tree._git("rev-parse", "--verify", "-q", ref + "^{commit}", ok_fail=True):
+                    return "FOUND", "no such path; the git branch %s" % ref
         if not cands:
             return "NOT FOUND", "no such path at the head%s" % (" (with the patch)" if tree.patched else "")
         if start is None:
@@ -510,6 +536,14 @@ def check_item(tree, item, hashes):
         if all("UNCHECKED" in n for n in notes):
             return "UNCHECKED", "; ".join(notes)
         return "NOT FOUND", "; ".join(notes)
+    if kind == "ref":
+        shown = []
+        for side in ref_sides(value) or (value,):
+            full = tree._git("rev-parse", "--verify", "-q", side + "^{commit}", ok_fail=True)
+            if not full:
+                return "NOT FOUND", "no such ref or commit in the repository: %s" % side
+            shown.append("%s = %s" % (side, full.decode().strip()[:12]))
+        return "FOUND", "git ref: " + ", ".join(shown)
     if kind == "owed" and "owed" not in DISABLE:
         t, nn = value.split("/")
         hits = [p for p in tree.paths() if re.search(r"/owed/%s/%s-[^/]+\.md$" % (re.escape(t), nn), p)]
@@ -664,6 +698,8 @@ def selftest(out_dir, repro_dir):
     g("add", "-A")
     g("commit", "-q", "-m", "base")
     base_sha = g("rev-parse", "HEAD")
+    g("update-ref", "refs/remotes/origin/main", base_sha)
+    g("update-ref", "refs/remotes/origin/feat/x", base_sha)
     b_sha256 = sha256_bytes(b"unchanged evidence bytes\n")
     # The staged change: docs/a.md gains line 8, docs/new.md is added.
     write("docs/a.md", "line one\nline two\nthe anchor is printed here\nline 4 renamed\n# a comment that wraps\n"
@@ -711,6 +747,8 @@ def selftest(out_dir, repro_dir):
         "The sha256 is 0123456789abcdef0123.\n"
         "It said \"never written anywhere\". Owed t1/02, future/0043.\n\nRuling: rr-bad-ruling-9\n"),
         base=out_dir)
+    refs = write("refs.txt", "Subject\n\nCut from `origin/main`; the range origin/main..%s; the branch feat/x; "
+                             "not origin/no-such-branch.\n" % base_sha[:8], base=out_dir)
     star = write("star.txt", "Subject\n\nIt says \"unchanged evidence bytes\".\n", base=out_dir)
     spaced = write("spaced.txt", "Subject\n\nIt used to say \"remove me\".\n", base=out_dir)
     renamed = write("renamed.txt", "Subject\n\nIt says \"a renamed page\".\n", base=out_dir)
@@ -756,6 +794,14 @@ def selftest(out_dir, repro_dir):
         case("C19 three-digit owed id t1/101 is checked as owed, not as a missing path",
              line_for(body, "owed              t1/101").startswith("FOUND") and not line_for(body, "path              t1/101"))
         case("C18 ../ link resolved", line_for(body, " ../docs/b.txt ").startswith("FOUND"))
+        totals, nf, body = go("refs", [refs], None)
+        case("C26 a git ref is checked as a ref, not a path: `origin/main` and the range origin/main..<sha> are "
+             "FOUND as refs", line_for(body, "ref               origin/main ").startswith("FOUND")
+             and line_for(body, "ref               origin/main..").startswith("FOUND"))
+        case("C27 a token the tree lacks that names a branch (feat/x) is FOUND as that branch",
+             "the git branch refs/remotes/origin/feat/x" in line_for(body, " feat/x "))
+        case("C28 a ref that does not resolve is NOT FOUND as a ref, not as a path",
+             line_for(body, "ref               origin/no-such-branch ").startswith("NOT FOUND"))
         totals, nf, body = go("star", [star], star_patch)
         star_line = line_for(body, "unchanged evidence bytes")
         case("C20 a patched name holding `*` hides no other file: docs/b.txt's line is found as written, not only "
@@ -820,7 +866,8 @@ def selftest(out_dir, repro_dir):
     cases()
     controls = [("lines", "C9 bad item NOT FOUND: docs/a.md:99"), ("commit", "C3"), ("filehash", "C4"),
                 ("wrapped", "C5"), ("ruling", "C9 bad item NOT FOUND: rr-bad-ruling-9"),
-                ("patch", "C1"), ("owed", "C9 bad item NOT FOUND: t1/02"), ("removed", "C15")]
+                ("patch", "C1"), ("owed", "C9 bad item NOT FOUND: t1/02"), ("removed", "C15"), ("ref", "C26"),
+                ("ref", "C27"), ("ref", "C28")]
     control_results = []
     for mech, prefix in controls:
         saved = list(results)
