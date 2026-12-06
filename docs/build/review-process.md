@@ -101,16 +101,19 @@ Every change runs these steps in this order (step 2 except for the pushes
 listed below), and each fix a review asks for runs them again from step 1:
 
 1. **The commit.** Each new or changed pin's splice runs once, uncited, before
-   it (red, with a parsed row), and the pre-check says so. A commit that
-   changes a splice's own lines re-cuts that splice in that commit, its
+   it (red, with a parsed row), and the round's report names that run. A commit
+   that changes a splice's own lines re-cuts that splice in that commit, its
    uncited run before it.
-2. **The local round and its fixes** (the round's steps are above). Text a
-   review triage already names goes in that round's fix commit, whose message
-   names both the code and the text; later text goes in one docs commit before
-   step 6's freeze. That commit is the head the cited batch and the range scan
-   run at, and it takes the local round unless it is kind (a).
-3. **The gate and `touched`.** `evidence.mjs touched` runs in CI's form, at
-   the head that will be pushed.
+2. **The local round and its fixes** (the round's steps are above; the skill is
+   not model-invocable, so a builder runs its steps by hand, whole and in order,
+   on its coordinator's go). Text a review triage already names goes in that
+   round's fix commit, whose message names both the code and the text; later
+   text goes in one docs commit before step 6's freeze. That commit takes the
+   local round unless it is kind (a); it, or that round's fix commit when the
+   round makes one, is the head the cited batch and the range scan run at.
+3. **The gate and `touched`.** The gate runs on the tree that will be pushed (a
+   local round's gate counts when the commit holds the tree it gated);
+   `evidence.mjs touched` runs in CI's form, at the head that will be pushed.
 4. **The push.** A push never waits for a proof batch.
 5. **The PR's reviews and deltas** (the tier rules above). While a review is
    open, the PR body names no proof table for the newest fixes.
@@ -219,10 +222,10 @@ total); after it, only the findings that could not be anchored inline.
   earlier-fix, 22 polish, 3 false. Real defects by round: 12, 5, 2.
 - Deltas: 26 findings, 22 of them about an earlier round's fix.
 
-What should move: posted = anchorable on every run (S1), no false
-incompletes (S2), deltas with ≤ 3 findings and none polish (S2), every
-finding replied and every round closed (this page), and findings per PR-open
-review once the local round runs before every push.
+What should move: posted = anchorable on every run (S1), no false incompletes
+(S2), deltas with ≤ 3 findings and none polish (S2), every finding replied and
+every round closed (this page), and findings per PR-open review once the local
+round runs before every push (except the kinds under "A lane's order").
 
 ## Next
 

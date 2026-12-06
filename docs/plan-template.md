@@ -264,13 +264,18 @@ git-clone(1)'s `--template` points to):
   `$HOME/.config/git/attributes`;
 - `--template=<the empty directory the tool makes>` on an `init` or a
   `clone`, since only the template directory's files are copied;
+- the repository named explicitly (`git -C <repo>`), or
+  `GIT_CEILING_DIRECTORIES` set for a directory that is not one, since with no
+  `GIT_DIR` git finds a repository by walking up from the working directory;
+- `PATH` set by the tool, since git runs the helpers and drivers it finds there;
 - then the documented inputs still left, such as `diff.*`, `merge.*`,
   `filter.*`, `core.fsmonitor` and `core.hooksPath` in the repository's own
   config, its attributes files and `url.*.insteadOf`, each pinned by a flag or
   named as a residual.
 
 The system attributes file (`$(prefix)/etc/gitattributes`) has no documented
-switch, so it is an accepted residual.
+switch, so it is an accepted residual; git also honours an undocumented
+`GIT_ATTR_NOSYSTEM`, which a tool may set, and the file stays a named residual.
 
 **Evidence:** _item → clause, per record; or "none — the gate expresses every claim"; for a tool that shells out to a configurable program, its four answers above_
 

@@ -1,5 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-docs-review1-triage-1 | 2026-12-06 | Spent. Arbiter, with the operator's word on the declines: #899's first review; seven text findings fixed in one docs commit whose text the arbiter dictated; three declined (a clean merge of main keeps its skip as decided earlier; the pre-run's timing does not conflict with the template's rule for evidence records; CLAUDE.md stays out of this PR by decision and points to the review page). No delta review: no code finding. |
 | rr-docs-round3-triage-1 | 2026-12-06 | Spent. Arbiter: the docs PR's third local round: the pre-check's two findings are fixed, the review skill's batch line takes step 6's final head, and each of the round's rulings gets its row. |
 | rr-docs-step6-sentence-1 | 2026-12-06 | Spent. Arbiter: dictated, word for word, step 6's sentence: the predictions freeze and the cited batch runs at the PR's final head, the late docs commit or the reviewed head when the last review found no text, with CI green there. |
 | rr-docs-fixer3-read-1 | 2026-12-06 | Spent. Arbiter: the docs PR's third local round: three of the fixer's edits are kept, its move of the late docs commit is declined, and step 6 freezes the predictions at the PR's final head. |
