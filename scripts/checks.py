@@ -413,7 +413,7 @@ class Trial:
         rc, _, err = run(["git", "init", "-q", self.dir])
         if rc != 0:
             rep.row("rM", "merge the base (throwaway clone)", "FAIL",
-                    ["no commit yet (an unborn HEAD): git init of the throwaway repository %s failed" % self.dir]
+                    ["no commit yet (an unborn HEAD): git init of the throwaway repository failed"]
                     + ["git: " + l for l in tail(err, 3)])
             return False
         rep.row("rM", "merge the base (throwaway clone)", "N/A",

@@ -91,8 +91,10 @@ set -uo pipefail
 
 # A python3 that runs, not only one on PATH: `command -v` also finds a stub that
 # exits nonzero (Windows' App Execution Alias in WindowsApps), and rules 5 and 7
-# treat such a host as one with no python3, never as a crash.
-python3_runs() { command -v python3 >/dev/null 2>&1 && python3 -c '' >/dev/null 2>&1; }
+# treat such a host as one with no python3, never as a crash. Probed with -I, as
+# the checks run it: a PYTHONHOME or PYTHONPATH that breaks a plain python3, but
+# not one run with -I, must not skip them.
+python3_runs() { command -v python3 >/dev/null 2>&1 && python3 -I -c '' >/dev/null 2>&1; }
 
 check_message() {
   # $1 = path to the message file.  Prints the violation and returns 1.

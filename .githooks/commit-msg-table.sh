@@ -83,5 +83,8 @@ expect_out "  rule 5's skip says so" "SKIPPED rule 5" 1
 expect_out "  rule 7's skip says so" "SKIPPED rule 7" 1
 case_ "a python3 that runs: rule 5 runs, with no skip line" 0 FAKE_RC=0
 expect_out "  and prints no SKIPPED rule 5 line" "SKIPPED rule 5" 0
+case_ "a PYTHONHOME that breaks only a plain python3 (the checks run -I): a real hit still refuses" 1 \
+  FAKE_RC=3 PYTHONHOME=/nonexistent
+expect_out "  and nothing is skipped" "SKIPPED" 0
 echo "$((n-fails))/$n cases pass"
 [ "$fails" -eq 0 ]
