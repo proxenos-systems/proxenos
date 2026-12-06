@@ -55,6 +55,7 @@ const engine = (
     stats: [] as string[],
     commands: [] as { command: string; args?: string }[],
     compactions: [] as (string | undefined)[],
+    prompts: [] as string[],
   }
   on('command.register', () => ({ value: { command: 'flushcompact' } }))
   on('ui.toast', () => ({ value: undefined }))
@@ -65,6 +66,11 @@ const engine = (
     if (isCompactRunRefused && e.command === 'compact') throw new Error('the queue refused it')
 
     return {}
+  })
+  on('prompt.submit', (_: unknown, e: any) => {
+    seen.prompts.push(e.text)
+
+    return { text: e.text }
   })
   on('env.get', () => {
     if (isEnvBroken) throw new Error('env unreadable')
@@ -688,4 +694,75 @@ test('auto: a compaction with another trigger leaves the pending flush untouched
   expect((await compact($, undefined, [assistant('x')], 'reactive')).skip).toBe(undefined)
 
   expect((await auto($)).skip).toMatch(/waits for the queued state flush/)
+})
+
+// The wake prompt: once after an auto pair's accepted compaction, never otherwise.
+
+test('wake: an auto pair whose compaction goes ahead submits exactly one prompt from the module', async ($, on) => {
+  const seen = engine(on, { optIn: '1' })
+  await start($)
+  await autoQueues($, seen, 1)
+  await flushTurn($, 1)
+
+  expect((await compact($, '[flushcompact 1]', flushed(1, `FLUSHED: ${STATE}`))).skip).toBe(undefined)
+  await seen.clock.advance(QUEUE_DELAY_MS)
+
+  expect(seen.prompts).toHaveLength(1)
+  expect(seen.prompts[0]).toMatch(/^From the flush-compact module, not the operator/)
+  expect(seen.prompts[0]).toMatch(/If it records none, answer in one line and stop\.$/)
+})
+
+test('wake: a refused auto pair submits no prompt', async ($, on) => {
+  const seen = engine(on, { optIn: '1' })
+  await start($)
+  await autoQueues($, seen, 1)
+  await flushTurn($, 1)
+
+  expect((await compact($, '[flushcompact 1]', flushed(1, 'NOT FLUSHED: no state file'))).skip).toMatch(/wrote nothing/)
+  await seen.clock.advance(QUEUE_DELAY_MS)
+
+  expect(seen.prompts).toEqual([])
+})
+
+test('wake: a typed /flushcompact that compacts submits no prompt, opted in', async ($, on) => {
+  const seen = engine(on, { optIn: '1' })
+  await start($)
+  await send($)
+  await seen.clock.advance(QUEUE_DELAY_MS)
+  await flushTurn($, 1)
+
+  expect((await compact($, '[flushcompact 1]', flushed(1, `FLUSHED: ${STATE}`))).skip).toBe(undefined)
+  await seen.clock.advance(QUEUE_DELAY_MS)
+
+  expect(seen.prompts).toEqual([])
+})
+
+test('wake: an auto pair whose compaction core declines submits no prompt', async ($, on) => {
+  const seen = engine(on, { optIn: '1', isCoreSkipping: true })
+  await start($)
+  await autoQueues($, seen, 1)
+  await flushTurn($, 1)
+
+  expect((await compact($, '[flushcompact 1]', flushed(1, `FLUSHED: ${STATE}`))).skip).toBe('core declined')
+  await seen.clock.advance(QUEUE_DELAY_MS)
+
+  expect(seen.prompts).toEqual([])
+})
+
+test('wake: with the variable unset, nothing is queued and no prompt is submitted', async ($, on) => {
+  const seen = engine(on)
+  await start($)
+
+  expect((await auto($)).skip).toBe(undefined)
+  await send($)
+  await seen.clock.advance(QUEUE_DELAY_MS)
+  await flushTurn($, 1)
+  expect((await compact($, '[flushcompact 1]', flushed(1, `FLUSHED: ${STATE}`))).skip).toBe(undefined)
+  await seen.clock.advance(QUEUE_DELAY_MS)
+
+  expect(seen.prompts).toEqual([])
+  expect(seen.commands).toEqual([
+    { command: 'flush-state', args: '[flushcompact 1]' },
+    { command: 'compact', args: '[flushcompact 1]' },
+  ])
 })

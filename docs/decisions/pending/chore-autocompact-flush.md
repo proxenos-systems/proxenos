@@ -1,10 +1,21 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-autocompact-wake-1 | 2026-12-05 | Arbiter: after an automatic pair's queued compaction goes ahead, the module submits one prompt telling the session to handle what its flush recorded as arrived and not handled; a typed /flushcompact submits none. [§](#rr-autocompact-wake-1--one-wake-prompt-after-an-automatic-pairs-compaction) |
 | rr-autocompact-round2-triage-1 | 2026-12-05 | Arbiter: local round 2's findings: a waited-out send is skipped once another compaction goes ahead, the no-growth rule holds inside one main-loop turn, three reset rows added, and four small fixes. [§](#rr-autocompact-round2-triage-1--local-round-2s-findings-on-the-opt-in-auto-compaction-chain) |
 | rr-autocompact-major2-reading-1 | 2026-12-05 | Arbiter: the no-growth rule compares an auto attempt only with the module's previous auto skip in the cycle, never with a refused queued compaction or a subagent's reading. [§](#rr-autocompact-major2-reading-1--the-no-growth-rule-compares-with-the-previous-auto-skip-only) |
 | rr-autocompact-round1-triage-1 | 2026-12-05 | Arbiter: local round 1's findings on the opt-in chain: a main-loop precompute is skipped when opted in, an auto attempt that did not grow goes ahead, the opt-in is read once and gates every new line, and four smaller fixes. [§](#rr-autocompact-round1-triage-1--local-round-1s-findings-on-the-opt-in-auto-compaction-chain) |
 | rr-autocompact-suites-1 | 2026-12-05 | Arbiter: the flush guard's two test files get one expect-pass panoptest suite each, registered with the code; a splice reads VIOLATED only with the runner's own failure line naming the targeted test. [§](#rr-autocompact-suites-1--the-flush-guards-two-test-files-get-one-expect-pass-suite-each) |
 | rr-autocompact-step2-1 | 2026-12-05 | Arbiter: the opt-in flush before an auto-compaction is built in the /flushcompact module; while a flush is pending every attempt is skipped, at most two flushes per compaction, and it goes ahead at 85% of the context window. [§](#rr-autocompact-step2-1--the-opt-in-flush-before-an-auto-compaction-is-built-in-the-flushcompact-module) |
+
+### rr-autocompact-wake-1 — one wake prompt after an automatic pair's compaction
+
+- **Date:** 2026-12-05
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** In the interactive check, a message from another session that reached the automatic flush turn was recorded in the state block as arrived and not handled, and after the compaction nothing woke the session to act on it. What closes that gap?
+- **Decision:** For a pair the automatic chain queued, once its queued compaction is accepted and goes ahead, the module submits one prompt. The prompt says it comes from the module, not the operator, asks the session to re-read its newest pre-compact block and handle what it records as arrived and not handled, as its kickoff says, and to answer in one line and stop if there is nothing. A typed /flushcompact keeps its hold: no prompt. Test rows: an accepted automatic pair submits exactly one; a refused automatic pair, a typed /flushcompact, a compaction core declined and the variable unset submit none. The interactive check runs again on the new head.
+- **Why:** Unattended, a message recorded but not acted on can wait indefinitely; with a typed /flushcompact the operator is present to say what comes next.
+- **Supersedes:** none
 
 ### rr-autocompact-round2-triage-1 — local round 2's findings on the opt-in auto-compaction chain
 

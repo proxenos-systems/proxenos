@@ -49,6 +49,8 @@
 // LOADING.  Claude Code loads a hooks module it finds in a project skill
 // folder by itself (`flush-compact@skills-dir` in the debug log), so this
 // needs no install and no launch flag: it sits beside the skill it runs.
+// Observed 2026-12-05: adopted in trusted repository tabs; not adopted in a
+// fresh scratch folder, where `--plugin-dir <this folder>` loads it inline.
 //
 // MEASURED on Claude Code 2.1.327, 2026-11-17, in scratch projects: typed
 // mid-turn, the two commands ran back to back when the turn ended, and 16
@@ -77,6 +79,11 @@
 //     compaction goes ahead, after which its compaction is skipped too;
 //   - its queued /compact fails to queue;
 //   - the session starts again: the queued compaction is skipped.
+// When an auto pair's queued compaction is accepted and goes ahead, the
+// module submits ONE prompt (WAKE_PROMPT): a message that arrived during the
+// flush turn is only recorded in the block, and nothing else would wake the
+// session to act on it.  A typed /flushcompact submits none: there the
+// operator says what comes next.
 // At most MAX_FLUSHES flushes are queued per compaction; then it goes ahead
 // without one.  Unreadable usage or any error lets the compaction go ahead.
 // CEILING_FRACTION's bound, plainly: a turn that never ends grows to 85% of
@@ -125,7 +132,15 @@
 //   - g: a subagent's compactions carry its agentId and are passed;
 //   - cap: two flushes that wrote nothing, then the compaction went ahead;
 //   - ceiling: the attempt at the ceiling went ahead mid-turn;
-//   - inert: with the variable unset, compactions as without this module.
+//   - inert: with the variable unset, compactions as without this module;
+//   - run 18 (headless, a lab copy with the wake prompt): after the accepted
+//     compaction, SessionStart `compact`, PostCompact, then the submitted
+//     prompt ran once, and the session answered the message its flush had
+//     recorded as arrived and not handled.
+// Interactive, in a scratch tab (the module loaded with --plugin-dir): the
+// chain skipped, flushed and compacted as above; a cross-session message
+// that reached the flush turn was recorded and, with no wake prompt then,
+// never answered: hence WAKE_PROMPT.
 // Headless runs stand in for an interactive tab; the interactive check is
 // owed before any session opts in.
 
@@ -134,6 +149,12 @@ import type { Register } from 'claude-code'
 import { autoCompactDecision, isOptedIn, isWaitedOut, notWrittenWhy, reportedPath } from './guard'
 
 const NAME = 'flushcompact'
+
+// Submitted once after an auto pair's accepted compaction (AUTO-COMPACTION).
+const WAKE_PROMPT =
+  'From the flush-compact module, not the operator: this conversation was just compacted after an ' +
+  'automatic state flush. Re-read your newest pre-compact block and handle, as your kickoff says, every ' +
+  'message it records as arrived and not handled. If it records none, answer in one line and stop.'
 
 // Long enough for the `command.run` hook to have returned; nothing else
 // depends on its size.
@@ -165,6 +186,8 @@ export const register: Register = on => {
   let flushes = 0
   let lastSkippedTokens: number | undefined
   const stale = new Set<string>()
+  // Sends the auto path queued, until their queued compaction arrives.
+  const autoSends = new Set<string>()
   const superseded = new Set<string>()
   // A compaction went ahead: the pending and waited-out sends' compactions
   // are no longer wanted, and the next auto-compaction starts a new cycle.
@@ -279,6 +302,7 @@ export const register: Register = on => {
           const tag = `[flushcompact ${send}]`
           sends.set(send, undefined)
           autoSend = send
+          autoSends.add(send)
           turnsWaiting = 0
           flushes += 1
           lastSkippedTokens = tokens
@@ -310,6 +334,7 @@ export const register: Register = on => {
     const refuse = (why: string) => ({
       skip: `/${NAME} did not compact: ${why}. The context is unchanged; /compact compacts anyway.`,
     })
+    const isAutoPair = isOptedInHere && autoSends.delete(send)
     if (isOptedInHere) {
       // Its pending state ends here, whatever the guard decides below.
       if (autoSend === send) {
@@ -355,7 +380,16 @@ export const register: Register = on => {
     const instructions = (e.instructions ?? '').replace(TAG, '')
     if (!isOptedInHere) return next({ ...e, instructions: instructions || undefined })
     const result = await next({ ...e, instructions: instructions || undefined })
-    if (!result?.skip) compacted()
+    if (!result?.skip) {
+      compacted()
+      if (isAutoPair) {
+        $.clock.after(QUEUE_DELAY_MS, () => {
+          void $.prompt.submit({ text: WAKE_PROMPT }).catch(err => {
+            void $.ui.toast(`/${NAME}: the wake prompt did not run (${String(err)})`)
+          })
+        })
+      }
+    }
 
     return result
   })
