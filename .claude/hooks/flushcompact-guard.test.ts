@@ -97,7 +97,10 @@ describe('notWrittenWhy', () => {
 // written out as numbers below, so a change to one fails here.
 describe('autoCompactDecision', () => {
   const W = 1_000_000
-  const at = (tokens: unknown, more: { window?: unknown; isPending?: boolean; flushes?: number } = {}) =>
+  const at = (
+    tokens: unknown,
+    more: { window?: unknown; isPending?: boolean; flushes?: number; lastSkippedTokens?: number } = {},
+  ) =>
     autoCompactDecision({ tokens, window: W, isPending: false, flushes: 0, ...more })
 
   test('below the ceiling, nothing pending, no flush yet: queue a flush', () => {
@@ -124,6 +127,16 @@ describe('autoCompactDecision', () => {
     expect(at(400_000, { flushes: 1 })).toEqual({ act: 'queue' })
     expect(at(400_000, { flushes: 2 })).toEqual({ act: 'proceed', why: '2 flushes did not let it compact' })
     expect(at(400_000, { flushes: 3 })).toEqual({ act: 'proceed', why: '2 flushes did not let it compact' })
+  })
+
+  test('an attempt not above the last auto skip goes ahead; one above it is decided as before', () => {
+    const still = { act: 'proceed', why: 'the context did not grow since the last skip' }
+    expect(at(400_000, { lastSkippedTokens: 400_000 })).toEqual(still)
+    expect(at(399_000, { lastSkippedTokens: 400_000 })).toEqual(still)
+    expect(at(400_000, { lastSkippedTokens: 400_000, isPending: true })).toEqual(still)
+    expect(at(400_001, { lastSkippedTokens: 400_000 })).toEqual({ act: 'queue' })
+    expect(at(400_001, { lastSkippedTokens: 400_000, isPending: true })).toEqual({ act: 'wait' })
+    expect(at(400_000, { lastSkippedTokens: undefined })).toEqual({ act: 'queue' })
   })
 
   test('unreadable usage goes ahead (fail open), pending or not', () => {

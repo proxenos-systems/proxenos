@@ -22,10 +22,13 @@ type Engine = {
   // AUTO-COMPACTION: the opt-in variable's value (null: unset), the context
   // usage the module reads (mutable, so a test can move it), and faults.
   optIn?: string | null
-  usage?: { tokens: number; window: number }
+  // `step` is added to `tokens` after each read: real attempts read growing
+  // usage (the lab's smallest step was 193 tokens).
+  usage?: { tokens: number; window: number; step: number }
   isEnvBroken?: boolean
   isUsageBroken?: boolean
   isCompactRunRefused?: boolean
+  isCoreSkipping?: boolean
 }
 
 type Message = { role: 'user' | 'assistant'; text: string; toolUses: [] }
@@ -39,10 +42,11 @@ const engine = (
     mtimeMs = START + 5000,
     isMissing = false,
     optIn = null,
-    usage = { tokens: 400_000, window: 1_000_000 },
+    usage = { tokens: 400_000, window: 1_000_000, step: 1000 },
     isEnvBroken = false,
     isUsageBroken = false,
     isCompactRunRefused = false,
+    isCoreSkipping = false,
   }: Engine = {},
 ) => {
   const clock = mock.clock(on, { now: START })
@@ -70,7 +74,10 @@ const engine = (
   on('session.usage', () => {
     if (isUsageBroken) throw new Error('usage unreadable')
 
-    return { value: { context: { tokens: usage.tokens, window: usage.window, percent: 0 } } }
+    const tokens = usage.tokens
+    usage.tokens += usage.step
+
+    return { value: { context: { tokens, window: usage.window, percent: 0 } } }
   })
   on('fs.stat', (_: unknown, e: any) => {
     seen.stats.push(e.path)
@@ -79,6 +86,7 @@ const engine = (
     return { value: { kind: 'file', size: 10, mtimeMs, isLink: false } }
   })
   on('session.compact', (_: unknown, e: any) => {
+    if (isCoreSkipping) return { skip: 'core declined' }
     seen.compactions.push(e.instructions)
 
     return { messages: [{ role: 'user', text: 'the summary', toolUses: [] }] }
@@ -489,9 +497,14 @@ test('auto ends 5: three other main-loop turns before its flush turn end the pen
 
   // No longer pending: the next attempt queues the second (and last) flush.
   await autoQueues($, seen, 2)
-  // The lost pair, should it run after all, compacts nothing.
+  // The first pair runs after all: the guard judges it, and it compacts;
+  // the second pair's compaction is then the one skipped.
   await flushTurn($, 1)
-  expect((await compact($, '[flushcompact 1]', flushed(1, `FLUSHED: ${STATE}`))).skip).toMatch(/already compacted/)
+  expect((await compact($, '[flushcompact 1]', flushed(1, `FLUSHED: ${STATE}`))).skip).toBe(undefined)
+  expect(seen.compactions).toEqual([undefined])
+  await flushTurn($, 2)
+  expect((await compact($, '[flushcompact 2]', flushed(2, `FLUSHED: ${STATE}`))).skip).toMatch(/already compacted/)
+  expect(seen.compactions).toEqual([undefined])
 })
 
 test('auto ends 6: a queued /compact the queue refuses ends the pending flush', async ($, on) => {
@@ -502,14 +515,25 @@ test('auto ends 6: a queued /compact the queue refuses ends the pending flush', 
   await autoQueues($, seen, 2)
 })
 
-test('auto ends 7: a new session forgets a pending flush and its count', async ($, on) => {
+test('auto ends 7: a new session forgets a pending flush and its count; the old pair compacts nothing', async ($, on) => {
   const seen = engine(on, { optIn: '1' })
   await start($)
   await autoQueues($, seen, 1)
+  await flushTurn($, 1)
+  expect((await compact($, '[flushcompact 1]', flushed(1, 'NOT FLUSHED: no state file'))).skip).toMatch(/wrote nothing/)
+  await autoQueues($, seen, 2)
 
   await start($)
 
-  await autoQueues($, seen, 2)
+  // The pair queued before the new session: its compaction is skipped.
+  await flushTurn($, 2)
+  expect((await compact($, '[flushcompact 2]', flushed(2, `FLUSHED: ${STATE}`))).skip).toMatch(/already compacted/)
+  // The count started again: two more flushes may be queued, not none.
+  await autoQueues($, seen, 3)
+  await flushTurn($, 3)
+  expect((await compact($, '[flushcompact 3]', flushed(3, 'NOT FLUSHED: no state file'))).skip).toMatch(/wrote nothing/)
+  await autoQueues($, seen, 4)
+  expect(seen.compactions).toEqual([])
 })
 
 for (const [name, fault] of [
@@ -536,4 +560,68 @@ test('auto: a subagent compaction is passed, opted in or not', async ($, on) => 
 
   expect(result.skip).toBe(undefined)
   expect(seen.commands).toEqual([])
+})
+
+test('auto: opted in, a main-loop precompute is skipped and changes nothing', async ($, on) => {
+  const seen = engine(on, { optIn: '1' })
+  await start($)
+  await autoQueues($, seen, 1)
+
+  const pre = await compact($, undefined, [assistant('x')], 'precompute')
+
+  expect(pre.skip).toMatch(/no background precompute/)
+  // Still pending: the next attempt waits, and the queued compaction is judged.
+  expect((await auto($)).skip).toMatch(/waits for the queued state flush/)
+  await flushTurn($, 1)
+  expect((await compact($, '[flushcompact 1]', flushed(1, `FLUSHED: ${STATE}`))).skip).toBe(undefined)
+  expect(seen.compactions).toEqual([undefined])
+})
+
+test('auto: with the variable unset, a precompute passes untouched', async ($, on) => {
+  const seen = engine(on)
+  await start($)
+
+  expect((await compact($, undefined, [assistant('x')], 'precompute')).skip).toBe(undefined)
+  expect(seen.compactions).toEqual([undefined])
+})
+
+test('auto: an attempt whose usage did not grow since the last auto skip goes ahead', async ($, on) => {
+  const seen = engine(on, { optIn: '1' })
+  await start($)
+  seen.usage.step = 0
+  await autoQueues($, seen, 1)
+
+  // The retry after a request that failed for size: same usage.
+  const retry = await auto($)
+
+  expect(retry.skip).toBe(undefined)
+  expect(seen.compactions).toEqual([undefined])
+  // It compacted, so the queued pair's compaction is skipped.
+  await flushTurn($, 1)
+  expect((await compact($, '[flushcompact 1]', flushed(1, `FLUSHED: ${STATE}`))).skip).toMatch(/already compacted/)
+})
+
+test('auto: an equal reading after a refused queued compaction is not taken for a failed request', async ($, on) => {
+  const seen = engine(on, { optIn: '1' })
+  await start($)
+  await autoQueues($, seen, 1)
+  // The flush turn grew the context; from here usage holds still, so the
+  // refused compaction and the next attempt would read the same 450,000.
+  seen.usage.tokens = 450_000
+  seen.usage.step = 0
+  await flushTurn($, 1)
+  expect((await compact($, '[flushcompact 1]', flushed(1, 'NOT FLUSHED: no state file'))).skip).toMatch(/wrote nothing/)
+
+  // Equal to that reading, but above the last AUTO skip (400,000): it queues the second flush.
+  await autoQueues($, seen, 2)
+  expect(seen.compactions).toEqual([])
+})
+
+test('auto: a typed /compact that core declines leaves the pending flush pending', async ($, on) => {
+  const seen = engine(on, { optIn: '1', isCoreSkipping: true })
+  await start($)
+  await autoQueues($, seen, 1)
+
+  expect((await compact($, 'keep the table', [assistant('typed')])).skip).toBe('core declined')
+  expect((await auto($)).skip).toMatch(/waits for the queued state flush/)
 })

@@ -1,7 +1,29 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-autocompact-major2-reading-1 | 2026-12-05 | Arbiter: the no-growth rule compares an auto attempt only with the module's previous auto skip in the cycle, never with a refused queued compaction or a subagent's reading. [§](#rr-autocompact-major2-reading-1--the-no-growth-rule-compares-with-the-previous-auto-skip-only) |
+| rr-autocompact-round1-triage-1 | 2026-12-05 | Arbiter: local round 1's findings on the opt-in chain: a main-loop precompute is skipped when opted in, an auto attempt that did not grow goes ahead, the opt-in is read once and gates every new line, and four smaller fixes. [§](#rr-autocompact-round1-triage-1--local-round-1s-findings-on-the-opt-in-auto-compaction-chain) |
 | rr-autocompact-suites-1 | 2026-12-05 | Arbiter: the flush guard's two test files get one expect-pass panoptest suite each, registered with the code; a splice reads VIOLATED only with the runner's own failure line naming the targeted test. [§](#rr-autocompact-suites-1--the-flush-guards-two-test-files-get-one-expect-pass-suite-each) |
 | rr-autocompact-step2-1 | 2026-12-05 | Arbiter: the opt-in flush before an auto-compaction is built in the /flushcompact module; while a flush is pending every attempt is skipped, at most two flushes per compaction, and it goes ahead at 85% of the context window. [§](#rr-autocompact-step2-1--the-opt-in-flush-before-an-auto-compaction-is-built-in-the-flushcompact-module) |
+
+### rr-autocompact-major2-reading-1 — the no-growth rule compares with the previous auto skip only
+
+- **Date:** 2026-12-05
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** The lab logs hold equal usage readings, each a refused queued compaction followed by the next turn's auto attempt, and two subagent attempts. Does the rule "an auto attempt whose usage did not grow goes ahead" compare with those?
+- **Decision:** It compares an auto attempt only with the module's previous auto skip in the cycle (a queue or a wait), never with a refused queued compaction or a subagent's reading; the attempt goes ahead when its reading is not greater. The header states the lab's numbers (no two consecutive main-loop auto attempts read equal usage; the smallest growth between them about 200 tokens) and names the failed-request side as assumed. One test row for each: an equal reading after an auto skip goes ahead; an equal reading after a refused queued compaction does not trigger it.
+- **Why:** In every lab run, consecutive main-loop auto attempts read growing usage; only those other pairs read equal.
+- **Supersedes:** none
+
+### rr-autocompact-round1-triage-1 — local round 1's findings on the opt-in auto-compaction chain
+
+- **Date:** 2026-12-05
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** Local round 1 found two major defects (an interactive background precompute counted as a compaction; the prompt-too-long recovery skipped like a proactive attempt, with no override for a plugin skip) and four minor ones. What is fixed, and how?
+- **Decision:** A compaction resets the cycle only when one went ahead; in an opted-in session a main-loop precompute is skipped without touching any state, and with the variable unset it passes untouched; the pause this adds at the compaction is accepted, and the interactive check gains precompute steps. An auto attempt whose usage did not grow since the previous skip in the cycle goes ahead; the header names the failed-request side as assumed and states the residual (the two-flush cap ends it; reach is one step adding over 15% of the context); an absolute headroom is declined for want of a measurement, and the header says the opt-in is for 1M-context models. The four minors are fixed with a row each; three declines are accepted. The opt-in is read once and cached, every new line is gated on it, and with it unset no new code runs.
+- **Why:** The module cannot tell either interactive event apart from what it decides, so the fail-open direction is chosen for both.
+- **Supersedes:** none
 
 ### rr-autocompact-suites-1 — the flush guard's two test files get one expect-pass suite each
 
