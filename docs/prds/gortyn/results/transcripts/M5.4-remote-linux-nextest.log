@@ -5880,7 +5880,7 @@ warning: `p9` (lib) generated 1 warning
     running 1 test
     2026-09-28T22:27:24.242096Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
     2026-09-28T22:27:24.242143Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
-    2026-09-28T22:27:24.300320Z  WARN proxenos_kernel::dispatch::pools: admitting a non-loopback local backend via the PROXENOS_ALLOW_NONLOCAL_BACKENDS dev hatch (ADR 0012) endpoint_url=http://192.168.7.7:8000/v1
+    2026-09-28T22:27:24.300320Z  WARN proxenos_kernel::dispatch::pools: admitting a non-loopback local backend via the PROXENOS_ALLOW_NONLOCAL_BACKENDS dev hatch (ADR 0012) endpoint_url=http://192.0.2.1:8000/v1
     test pools_e2e::loopback_guard_hatch_admits_nonlocal_backend ... ok
 
     test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 68 filtered out; finished in 1.96s

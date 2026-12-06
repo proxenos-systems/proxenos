@@ -675,12 +675,12 @@ pinned its issuer.
   registers both App IDs on the PBC team before any R1 device build**, and
   R1 itself sets `DEVELOPMENT_TEAM` to the PBC team on the configurations it
   touches. Until then the committed project names the personal team
-  (`9ZFZ9363G2`) with the production id and automatic signing, which
+  (`ABCDE12345`) with the production id and automatic signing, which
   registers an explicit App ID only when a capability needs one (In-App
   Purchase, App Groups, push, keychain sharing); otherwise it signs with the
   team's wildcard profile. The house app's builds so far are wildcard-signed:
   on 2026-10-11 thor's only provisioning profile was the personal team's
-  `XC Wildcard` (`9ZFZ9363G2.*`). So add no such capability, and create
+  `XC Wildcard` (`ABCDE12345.*`). So add no such capability, and create
   nothing for either id on the personal team, before the project moves to
   the PBC team. A wildcard-signed rebuild of the current house app stays
   allowed (the old-app fallback may need one); W1 step 2 is the check.

@@ -12,13 +12,13 @@
 #                                          the same, inside an .app wrapper (name + icon)
 #
 # usage: build.sh <out-dir> [build-stamp]
-# env:   APPROVAL_SIGN_ID  the stable identity (default selfhost's PROXD_SIGN_ID default)
+# env:   APPROVAL_SIGN_ID  the stable signing identity (required)
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
 out=${1:?usage: build.sh <out-dir> [build-stamp]}
 stamp=${2:-$(date -u +%Y%m%dT%H%M%SZ)}
-sign_id=${APPROVAL_SIGN_ID:-"Developer ID Application: Dustin Douglas (9ZFZ9363G2)"}
+sign_id=${APPROVAL_SIGN_ID:?set APPROVAL_SIGN_ID to the Developer ID signing identity (list them with: security find-identity -v -p codesigning)}
 target=arm64-apple-macos14.0
 mkdir -p "$out/src"
 

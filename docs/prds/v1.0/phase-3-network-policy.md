@@ -72,7 +72,7 @@ Splitting them means phase-3 can be researched and shipped independently, with t
 Three options were considered:
 
 **Option A — Direct kernel-level filtering (iptables/nftables only).** Configure the sandbox's network namespace with strict egress rules; rely on the kernel to enforce. Simplest implementation. Rejected because:
-- No audit attribution. The daemon doesn't see the connection; the kernel does. Recording "sandbox 12345 contacted 192.168.1.1:443" would require kernel-side logging (eBPF), which is complex and limited.
+- No audit attribution. The daemon doesn't see the connection; the kernel does. Recording "sandbox 12345 contacted 192.0.2.10:443" would require kernel-side logging (eBPF), which is complex and limited.
 - No capability re-check. The kernel rules are static after sandbox-create. If a capability is revoked mid-flight, the kernel doesn't know.
 - DNS resolution is hard to filter cleanly. Allow-listing by IP doesn't work for CDN-fronted services; allow-listing by hostname requires inspecting DNS responses, which is doable but invasive.
 

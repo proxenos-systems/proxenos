@@ -23,7 +23,7 @@ Anchors: origin/main `79b62f7e`.
 
 On 2026-11-15 the `windows` lane failed on two PRs at its own free-disk check: saga's `C:` had
 fallen 1 GB under the 60 GB floor, which `docs/build/self-hosted-ci-runner-windows.md` §"Known
-limits" names as the only backstop ("No disk eviction timer"; the sweep timer is a homelab-iac
+limits" names as the only backstop ("No disk eviction timer"; the sweep timer is an infra repo
 follow-on). With the floor failing, no PR could merge.
 
 The operator reported the disk's use under the temp folder of the account the runner runs as

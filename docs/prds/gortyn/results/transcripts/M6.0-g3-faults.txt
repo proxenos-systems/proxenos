@@ -20,7 +20,7 @@
 # g3-cancel-click  submitted 2026-09-30T03:07:42.043Z  spawn_epoch_ms 1790737662046
       1.0  {"event":"spawned","pid":98727}
       9.9  stdout proxenos-approval/1
-     34.3  helper:start {"cmd":"sign","flags":[],"pid":98727,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"9ZFZ9363G2"}}
+     34.3  helper:start {"cmd":"sign","flags":[],"pid":98727,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"ABCDE12345"}}
      40.1  helper:session {"clamshell_closed":false,"on_console":true,"screen_locked":false}
      83.5  helper:can_evaluate {"can":true,"domain_state_enrolled":"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e","domain_state_now":"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e","la_code":0,"la_desc":""}
      86.4  helper:key_loaded 
@@ -52,7 +52,7 @@
 # g3-cancel-click-2  submitted 2026-09-30T03:08:26.255Z  spawn_epoch_ms 1790737706370
       1.0  {"event":"spawned","pid":98887}
      10.6  stdout proxenos-approval/1
-     35.8  helper:start {"cmd":"sign","flags":[],"pid":98887,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"9ZFZ9363G2"}}
+     35.8  helper:start {"cmd":"sign","flags":[],"pid":98887,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"ABCDE12345"}}
      47.7  helper:session {"clamshell_closed":false,"on_console":true,"screen_locked":false}
      92.5  helper:can_evaluate {"can":true,"domain_state_enrolled":"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e","domain_state_now":"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e","la_code":0,"la_desc":""}
      95.6  helper:key_loaded 
@@ -80,7 +80,7 @@
 # g3-return-then-escape  submitted 2026-09-30T03:10:36.293Z  spawn_epoch_ms 1790737836368
       0.6  {"event":"spawned","pid":99230}
       7.7  stdout proxenos-approval/1
-     26.7  helper:start {"cmd":"sign","flags":[],"pid":99230,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"9ZFZ9363G2"}}
+     26.7  helper:start {"cmd":"sign","flags":[],"pid":99230,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"ABCDE12345"}}
      34.5  helper:session {"clamshell_closed":false,"on_console":true,"screen_locked":false}
      66.2  helper:can_evaluate {"can":true,"domain_state_enrolled":"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e","domain_state_now":"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e","la_code":0,"la_desc":""}
      68.2  helper:key_loaded 
@@ -108,7 +108,7 @@
 # g3-locked-1-probe  submitted 2026-09-30T03:18:58.787Z  spawn_epoch_ms 1790738353922
       1.3  {"event":"spawned","pid":2640}
      11.2  stdout proxenos-approval/1
-     37.1  helper:start {"cmd":"probe","flags":["--lock-check"],"pid":2640,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"9ZFZ9363G2"}}
+     37.1  helper:start {"cmd":"probe","flags":["--lock-check"],"pid":2640,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"ABCDE12345"}}
      45.8  helper:session {"clamshell_closed":false,"on_console":true,"screen_locked":true}
      45.8  stdout failed session_locked
      47.9  {"eof":true,"stream":"stderr"}
@@ -119,7 +119,7 @@
 # g3-locked-2-sign  submitted 2026-09-30T03:18:59.301Z  spawn_epoch_ms 1790738357150
       1.4  {"event":"spawned","pid":2708}
      11.4  stdout proxenos-approval/1
-     37.1  helper:start {"cmd":"sign","flags":[],"pid":2708,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"9ZFZ9363G2"}}
+     37.1  helper:start {"cmd":"sign","flags":[],"pid":2708,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"ABCDE12345"}}
      46.3  helper:session {"clamshell_closed":false,"on_console":true,"screen_locked":true}
      91.3  helper:can_evaluate {"can":true,"domain_state_enrolled":"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e","domain_state_now":"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e","la_code":0,"la_desc":""}
      94.8  helper:key_loaded 
@@ -137,7 +137,7 @@
 # g3-lockout-1  submitted 2026-09-30T03:22:53.890Z  spawn_epoch_ms 1790738573927
       1.0  {"event":"spawned","pid":6550}
       8.6  stdout proxenos-approval/1
-     28.2  helper:start {"cmd":"sign","flags":[],"pid":6550,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"9ZFZ9363G2"}}
+     28.2  helper:start {"cmd":"sign","flags":[],"pid":6550,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"ABCDE12345"}}
      37.6  helper:session {"clamshell_closed":false,"on_console":true,"screen_locked":false}
      71.8  helper:can_evaluate {"can":true,"domain_state_enrolled":"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e","domain_state_now":"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e","la_code":0,"la_desc":""}
      74.2  helper:key_loaded 
@@ -165,7 +165,7 @@
 # g3-lockout-2-probe  spawn_epoch_ms 1790738581414
       1.0  {"event":"spawned","pid":6571}
       9.7  {"line":"proxenos-approval/1","stream":"stdout"}
-     30.5  {"line":"{\"cmd\":\"probe\",\"epoch_ms\":1790738581443,\"event\":\"start\",\"flags\":[],\"pid\":6571,\"signing\":{\"build_stamp\":\"52c52ded\",\"bundle\":\"-\",\"bundle_path\":\"$R/b1/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"9ZFZ9363G2\"},\"t_ms\":19.826250000000002}","stream":"stderr"}
+     30.5  {"line":"{\"cmd\":\"probe\",\"epoch_ms\":1790738581443,\"event\":\"start\",\"flags\":[],\"pid\":6571,\"signing\":{\"build_stamp\":\"52c52ded\",\"bundle\":\"-\",\"bundle_path\":\"$R/b1/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"ABCDE12345\"},\"t_ms\":19.826250000000002}","stream":"stderr"}
      37.8  {"line":"{\"clamshell_closed\":false,\"epoch_ms\":1790738581452,\"event\":\"session\",\"on_console\":true,\"screen_locked\":false,\"t_ms\":28.164916000000002}","stream":"stderr"}
      77.4  {"line":"{\"can\":true,\"domain_state_enrolled\":\"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e\",\"domain_state_now\":\"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e\",\"epoch_ms\":1790738581491,\"event\":\"can_evaluate\",\"la_code\":0,\"la_desc\":\"\",\"t_ms\":67.797708}","stream":"stderr"}
      80.5  {"line":"{\"epoch_ms\":1790738581494,\"event\":\"key_loaded\",\"t_ms\":70.875249999999994}","stream":"stderr"}
@@ -178,7 +178,7 @@
 # g3-lockout-3  submitted 2026-09-30T03:27:11.426Z  spawn_epoch_ms 1790738831435
       1.0  {"event":"spawned","pid":7787}
       9.6  stdout proxenos-approval/1
-     29.2  helper:start {"cmd":"sign","flags":[],"pid":7787,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"9ZFZ9363G2"}}
+     29.2  helper:start {"cmd":"sign","flags":[],"pid":7787,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"ABCDE12345"}}
      37.4  helper:session {"clamshell_closed":false,"on_console":true,"screen_locked":false}
      75.8  helper:can_evaluate {"can":true,"domain_state_enrolled":"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e","domain_state_now":"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e","la_code":0,"la_desc":""}
      78.0  helper:key_loaded 
@@ -206,7 +206,7 @@
 # g3-lockout-4-probe  spawn_epoch_ms 1790738839049
       0.8  {"event":"spawned","pid":7809}
       9.8  {"line":"proxenos-approval/1","stream":"stdout"}
-     33.3  {"line":"{\"cmd\":\"probe\",\"epoch_ms\":1790738839081,\"event\":\"start\",\"flags\":[],\"pid\":7809,\"signing\":{\"build_stamp\":\"52c52ded\",\"bundle\":\"-\",\"bundle_path\":\"$R/b1/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"9ZFZ9363G2\"},\"t_ms\":22.418500000000002}","stream":"stderr"}
+     33.3  {"line":"{\"cmd\":\"probe\",\"epoch_ms\":1790738839081,\"event\":\"start\",\"flags\":[],\"pid\":7809,\"signing\":{\"build_stamp\":\"52c52ded\",\"bundle\":\"-\",\"bundle_path\":\"$R/b1/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"ABCDE12345\"},\"t_ms\":22.418500000000002}","stream":"stderr"}
      41.3  {"line":"{\"clamshell_closed\":false,\"epoch_ms\":1790738839090,\"event\":\"session\",\"on_console\":true,\"screen_locked\":false,\"t_ms\":31.546417000000002}","stream":"stderr"}
      75.1  {"line":"{\"can\":false,\"domain_state_enrolled\":\"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e\",\"domain_state_now\":\"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e\",\"epoch_ms\":1790738839124,\"event\":\"can_evaluate\",\"la_code\":-8,\"la_desc\":\"Biometry is locked out.\",\"t_ms\":65.355249999999998}","stream":"stderr"}
      75.2  {"line":"failed biometry_lockout","stream":"stdout"}
@@ -218,7 +218,7 @@
 # g3-lockout-5-probe-after-password  spawn_epoch_ms 1790738984561
       1.0  {"event":"spawned","pid":8091}
      11.0  {"line":"proxenos-approval/1","stream":"stdout"}
-     37.3  {"line":"{\"cmd\":\"probe\",\"epoch_ms\":1790738984596,\"event\":\"start\",\"flags\":[],\"pid\":8091,\"signing\":{\"build_stamp\":\"52c52ded\",\"bundle\":\"-\",\"bundle_path\":\"$R/b1/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"9ZFZ9363G2\"},\"t_ms\":25.103083000000002}","stream":"stderr"}
+     37.3  {"line":"{\"cmd\":\"probe\",\"epoch_ms\":1790738984596,\"event\":\"start\",\"flags\":[],\"pid\":8091,\"signing\":{\"build_stamp\":\"52c52ded\",\"bundle\":\"-\",\"bundle_path\":\"$R/b1/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"ABCDE12345\"},\"t_ms\":25.103083000000002}","stream":"stderr"}
      46.4  {"line":"{\"clamshell_closed\":false,\"epoch_ms\":1790738984607,\"event\":\"session\",\"on_console\":true,\"screen_locked\":false,\"t_ms\":35.452458}","stream":"stderr"}
      90.8  {"line":"{\"can\":true,\"domain_state_enrolled\":\"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e\",\"domain_state_now\":\"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e\",\"epoch_ms\":1790738984651,\"event\":\"can_evaluate\",\"la_code\":0,\"la_desc\":\"\",\"t_ms\":79.840333000000001}","stream":"stderr"}
      93.6  {"line":"{\"epoch_ms\":1790738984654,\"event\":\"key_loaded\",\"t_ms\":82.669832999999997}","stream":"stderr"}
@@ -231,7 +231,7 @@
 # g3-fp-added-1-probe  spawn_epoch_ms 1790739060537
       1.1  {"event":"spawned","pid":8254}
      11.4  {"line":"proxenos-approval/1","stream":"stdout"}
-     36.2  {"line":"{\"cmd\":\"probe\",\"epoch_ms\":1790739060571,\"event\":\"start\",\"flags\":[],\"pid\":8254,\"signing\":{\"build_stamp\":\"52c52ded\",\"bundle\":\"-\",\"bundle_path\":\"$R/b1/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"9ZFZ9363G2\"},\"t_ms\":23.61825}","stream":"stderr"}
+     36.2  {"line":"{\"cmd\":\"probe\",\"epoch_ms\":1790739060571,\"event\":\"start\",\"flags\":[],\"pid\":8254,\"signing\":{\"build_stamp\":\"52c52ded\",\"bundle\":\"-\",\"bundle_path\":\"$R/b1/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"ABCDE12345\"},\"t_ms\":23.61825}","stream":"stderr"}
      45.2  {"line":"{\"clamshell_closed\":false,\"epoch_ms\":1790739060581,\"event\":\"session\",\"on_console\":true,\"screen_locked\":false,\"t_ms\":33.861584000000001}","stream":"stderr"}
      88.1  {"line":"{\"can\":true,\"domain_state_enrolled\":\"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e\",\"domain_state_now\":\"943d03286351e720b73c49508cfbb099230264f2aed7c404adf3e9fafe63867d\",\"epoch_ms\":1790739060624,\"event\":\"can_evaluate\",\"la_code\":0,\"la_desc\":\"\",\"t_ms\":76.770250000000004}","stream":"stderr"}
      88.1  {"line":"failed key_invalidated","stream":"stdout"}
@@ -243,7 +243,7 @@
 # g3-fp-added-2-load  spawn_epoch_ms 1790739060923
       1.1  {"event":"spawned","pid":8280}
      11.0  {"line":"proxenos-approval/1","stream":"stdout"}
-     35.0  {"line":"{\"cmd\":\"load\",\"epoch_ms\":1790739060956,\"event\":\"start\",\"flags\":[],\"pid\":8280,\"signing\":{\"build_stamp\":\"52c52ded\",\"bundle\":\"-\",\"bundle_path\":\"$R/b1/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"9ZFZ9363G2\"},\"t_ms\":22.534084}","stream":"stderr"}
+     35.0  {"line":"{\"cmd\":\"load\",\"epoch_ms\":1790739060956,\"event\":\"start\",\"flags\":[],\"pid\":8280,\"signing\":{\"build_stamp\":\"52c52ded\",\"bundle\":\"-\",\"bundle_path\":\"$R/b1/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"ABCDE12345\"},\"t_ms\":22.534084}","stream":"stderr"}
      47.4  {"line":"{\"clamshell_closed\":false,\"epoch_ms\":1790739060970,\"event\":\"session\",\"on_console\":true,\"screen_locked\":false,\"t_ms\":36.389749999999999}","stream":"stderr"}
      50.8  {"line":"{\"epoch_ms\":1790739060973,\"event\":\"key_loaded\",\"pub_matches\":true,\"t_ms\":39.867125000000001}","stream":"stderr"}
      59.5  {"line":"{\"chain\":[{\"swift\":\"Error Domain=CryptoTokenKit Code=-3 \\\"<sepk:p256(u) kid=ab0fc1369453388b>: unable to sign digest\\\" UserInfo={NSDebugDescription=<sepk:p256(u) kid=ab0fc1369453388b>: unable to sign digest, AKSError=-536362999}\"},{\"code\":-3,\"desc\":\"The operation couldn’t be completed. (CryptoTokenKit error -3.)\",\"domain\":\"CryptoTokenKit\"}],\"epoch_ms\":1790739060982,\"event\":\"noninteractive_sign_failed\",\"kind\":\"other_CryptoTokenKit_-3\",\"t_ms\":48.441875000000003}","stream":"stderr"}
@@ -256,7 +256,7 @@
 # g3-fp-added-3-sign-nohash  submitted 2026-09-30T03:31:11.555Z  spawn_epoch_ms 1790739071625
       1.0  {"event":"spawned","pid":8370}
      11.2  stdout proxenos-approval/1
-     35.8  helper:start {"cmd":"sign","flags":[],"pid":8370,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"9ZFZ9363G2"}}
+     35.8  helper:start {"cmd":"sign","flags":[],"pid":8370,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"ABCDE12345"}}
      45.4  helper:session {"clamshell_closed":false,"on_console":true,"screen_locked":false}
      82.3  helper:can_evaluate {"can":true,"domain_state_enrolled":"-","domain_state_now":"943d03286351e720b73c49508cfbb099230264f2aed7c404adf3e9fafe63867d","la_code":0,"la_desc":""}
      85.2  helper:key_loaded 
@@ -280,7 +280,7 @@
 # g3-fp-removed-1-probe  spawn_epoch_ms 1790739132971
       1.1  {"event":"spawned","pid":8491}
      11.0  {"line":"proxenos-approval/1","stream":"stdout"}
-     36.0  {"line":"{\"cmd\":\"probe\",\"epoch_ms\":1790739133005,\"event\":\"start\",\"flags\":[],\"pid\":8491,\"signing\":{\"build_stamp\":\"52c52ded\",\"bundle\":\"-\",\"bundle_path\":\"$R/b1/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"9ZFZ9363G2\"},\"t_ms\":23.733084000000002}","stream":"stderr"}
+     36.0  {"line":"{\"cmd\":\"probe\",\"epoch_ms\":1790739133005,\"event\":\"start\",\"flags\":[],\"pid\":8491,\"signing\":{\"build_stamp\":\"52c52ded\",\"bundle\":\"-\",\"bundle_path\":\"$R/b1/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"ABCDE12345\"},\"t_ms\":23.733084000000002}","stream":"stderr"}
      47.9  {"line":"{\"clamshell_closed\":false,\"epoch_ms\":1790739133018,\"event\":\"session\",\"on_console\":true,\"screen_locked\":false,\"t_ms\":36.892291999999998}","stream":"stderr"}
      89.4  {"line":"{\"can\":true,\"domain_state_enrolled\":\"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e\",\"domain_state_now\":\"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e\",\"epoch_ms\":1790739133060,\"event\":\"can_evaluate\",\"la_code\":0,\"la_desc\":\"\",\"t_ms\":78.346625000000003}","stream":"stderr"}
      92.2  {"line":"{\"epoch_ms\":1790739133063,\"event\":\"key_loaded\",\"t_ms\":81.260458999999997}","stream":"stderr"}
@@ -293,7 +293,7 @@
 # g3-fp-removed-2-load  spawn_epoch_ms 1790739133288
       1.1  {"event":"spawned","pid":8517}
      10.3  {"line":"proxenos-approval/1","stream":"stdout"}
-     32.2  {"line":"{\"cmd\":\"load\",\"epoch_ms\":1790739133318,\"event\":\"start\",\"flags\":[],\"pid\":8517,\"signing\":{\"build_stamp\":\"52c52ded\",\"bundle\":\"-\",\"bundle_path\":\"$R/b1/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"9ZFZ9363G2\"},\"t_ms\":20.661708999999998}","stream":"stderr"}
+     32.2  {"line":"{\"cmd\":\"load\",\"epoch_ms\":1790739133318,\"event\":\"start\",\"flags\":[],\"pid\":8517,\"signing\":{\"build_stamp\":\"52c52ded\",\"bundle\":\"-\",\"bundle_path\":\"$R/b1/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"ABCDE12345\"},\"t_ms\":20.661708999999998}","stream":"stderr"}
      38.7  {"line":"{\"clamshell_closed\":false,\"epoch_ms\":1790739133326,\"event\":\"session\",\"on_console\":true,\"screen_locked\":false,\"t_ms\":28.372084000000001}","stream":"stderr"}
      41.0  {"line":"{\"epoch_ms\":1790739133328,\"event\":\"key_loaded\",\"pub_matches\":true,\"t_ms\":30.677292000000001}","stream":"stderr"}
      49.4  {"line":"{\"chain\":[{\"swift\":\"Error Domain=com.apple.LocalAuthentication Code=-1004 \\\"User interaction is required.\\\" UserInfo={MechanismTree=(1), BiometryType=1, BiometryDatabaseHash={length = 32, bytes = 0x596945b1 8641c490 4f3f6ffb fed9ae4e ... 1d505274 95e47f8e }, NSDebugDescription=User interaction is required., AvailableMechanisms=(\\n    1\\n), NSLocalizedDescription=User interaction required.}\"},{\"code\":-1004,\"desc\":\"User interaction required.\",\"domain\":\"com.apple.LocalAuthentication\"}],\"epoch_ms\":1790739133337,\"event\":\"noninteractive_sign_failed\",\"kind\":\"not_interactive\",\"t_ms\":39.097499999999997}","stream":"stderr"}
@@ -306,7 +306,7 @@
 # g3-fp-removed-3-sign-nohash  submitted 2026-09-30T03:32:13.913Z  spawn_epoch_ms 1790739134001
       1.1  {"event":"spawned","pid":8525}
      11.0  stdout proxenos-approval/1
-     36.5  helper:start {"cmd":"sign","flags":[],"pid":8525,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"9ZFZ9363G2"}}
+     36.5  helper:start {"cmd":"sign","flags":[],"pid":8525,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"ABCDE12345"}}
      46.0  helper:session {"clamshell_closed":false,"on_console":true,"screen_locked":false}
      85.6  helper:can_evaluate {"can":true,"domain_state_enrolled":"-","domain_state_now":"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e","la_code":0,"la_desc":""}
      88.9  helper:key_loaded 
@@ -336,7 +336,7 @@
 # g3-fp-zero-1-probe  spawn_epoch_ms 1790739193362
       0.8  {"event":"spawned","pid":8645}
       9.2  {"line":"proxenos-approval/1","stream":"stdout"}
-     32.3  {"line":"{\"cmd\":\"probe\",\"epoch_ms\":1790739193393,\"event\":\"start\",\"flags\":[],\"pid\":8645,\"signing\":{\"build_stamp\":\"52c52ded\",\"bundle\":\"-\",\"bundle_path\":\"$R/b1/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"9ZFZ9363G2\"},\"t_ms\":22.279959000000002}","stream":"stderr"}
+     32.3  {"line":"{\"cmd\":\"probe\",\"epoch_ms\":1790739193393,\"event\":\"start\",\"flags\":[],\"pid\":8645,\"signing\":{\"build_stamp\":\"52c52ded\",\"bundle\":\"-\",\"bundle_path\":\"$R/b1/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"ABCDE12345\"},\"t_ms\":22.279959000000002}","stream":"stderr"}
      38.9  {"line":"{\"clamshell_closed\":false,\"epoch_ms\":1790739193401,\"event\":\"session\",\"on_console\":true,\"screen_locked\":false,\"t_ms\":29.732334000000002}","stream":"stderr"}
      77.4  {"line":"{\"can\":false,\"domain_state_enrolled\":\"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e\",\"domain_state_now\":\"-\",\"epoch_ms\":1790739193439,\"event\":\"can_evaluate\",\"la_code\":-7,\"la_desc\":\"Biometry is not enrolled.\",\"t_ms\":68.211708999999999}","stream":"stderr"}
      77.5  {"line":"failed biometry_not_enrolled","stream":"stdout"}
@@ -348,7 +348,7 @@
 # g3-fp-zero-2-load  spawn_epoch_ms 1790739193717
       1.0  {"event":"spawned","pid":8671}
      11.2  {"line":"proxenos-approval/1","stream":"stdout"}
-     37.4  {"line":"{\"cmd\":\"load\",\"epoch_ms\":1790739193752,\"event\":\"start\",\"flags\":[],\"pid\":8671,\"signing\":{\"build_stamp\":\"52c52ded\",\"bundle\":\"-\",\"bundle_path\":\"$R/b1/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"9ZFZ9363G2\"},\"t_ms\":24.920750000000002}","stream":"stderr"}
+     37.4  {"line":"{\"cmd\":\"load\",\"epoch_ms\":1790739193752,\"event\":\"start\",\"flags\":[],\"pid\":8671,\"signing\":{\"build_stamp\":\"52c52ded\",\"bundle\":\"-\",\"bundle_path\":\"$R/b1/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"ABCDE12345\"},\"t_ms\":24.920750000000002}","stream":"stderr"}
      47.1  {"line":"{\"clamshell_closed\":false,\"epoch_ms\":1790739193763,\"event\":\"session\",\"on_console\":true,\"screen_locked\":false,\"t_ms\":35.865166000000002}","stream":"stderr"}
      50.5  {"line":"{\"epoch_ms\":1790739193767,\"event\":\"key_loaded\",\"pub_matches\":true,\"t_ms\":39.322915999999999}","stream":"stderr"}
      59.0  {"line":"ok loaded sign=other_CryptoTokenKit_-3","stream":"stdout"}
@@ -361,7 +361,7 @@
 # g3-fp-zero-3-enroll  spawn_epoch_ms 1790739194029
       0.8  {"event":"spawned","pid":8676}
      11.3  {"line":"proxenos-approval/1","stream":"stdout"}
-     36.0  {"line":"{\"cmd\":\"enroll\",\"epoch_ms\":1790739194064,\"event\":\"start\",\"flags\":[],\"pid\":8676,\"signing\":{\"build_stamp\":\"52c52ded\",\"bundle\":\"-\",\"bundle_path\":\"$R/b1/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"9ZFZ9363G2\"},\"t_ms\":23.492374999999999}","stream":"stderr"}
+     36.0  {"line":"{\"cmd\":\"enroll\",\"epoch_ms\":1790739194064,\"event\":\"start\",\"flags\":[],\"pid\":8676,\"signing\":{\"build_stamp\":\"52c52ded\",\"bundle\":\"-\",\"bundle_path\":\"$R/b1/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"ABCDE12345\"},\"t_ms\":23.492374999999999}","stream":"stderr"}
      44.3  {"line":"{\"clamshell_closed\":false,\"epoch_ms\":1790739194073,\"event\":\"session\",\"on_console\":true,\"screen_locked\":false,\"t_ms\":33.051875000000003}","stream":"stderr"}
      46.5  {"line":"{\"can\":false,\"epoch_ms\":1790739194075,\"event\":\"can_evaluate\",\"la_code\":-7,\"la_desc\":\"Biometry is not enrolled.\",\"t_ms\":35.298917000000003}","stream":"stderr"}
      52.7  {"line":"{\"chain\":[{\"swift\":\"Error Domain=com.apple.LocalAuthentication Code=-1000 \\\"Failed to get bio database hash.\\\" UserInfo={NSDebugDescription=Failed to get bio database hash., NSLocalizedDescription=Authentication failure.}\"},{\"code\":-1000,\"desc\":\"Authentication failure.\",\"domain\":\"com.apple.LocalAuthentication\"}],\"epoch_ms\":1790739194082,\"event\":\"key_create_failed\",\"kind\":\"la_-1000\",\"t_ms\":41.479708000000002}","stream":"stderr"}
@@ -374,7 +374,7 @@
 # g3-fp-readded-1-probe  spawn_epoch_ms 1790739243879
       1.0  {"event":"spawned","pid":8794}
       9.8  {"line":"proxenos-approval/1","stream":"stdout"}
-     27.6  {"line":"{\"cmd\":\"probe\",\"epoch_ms\":1790739243905,\"event\":\"start\",\"flags\":[],\"pid\":8794,\"signing\":{\"build_stamp\":\"52c52ded\",\"bundle\":\"-\",\"bundle_path\":\"$R/b1/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"9ZFZ9363G2\"},\"t_ms\":17.123249999999999}","stream":"stderr"}
+     27.6  {"line":"{\"cmd\":\"probe\",\"epoch_ms\":1790739243905,\"event\":\"start\",\"flags\":[],\"pid\":8794,\"signing\":{\"build_stamp\":\"52c52ded\",\"bundle\":\"-\",\"bundle_path\":\"$R/b1/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"ABCDE12345\"},\"t_ms\":17.123249999999999}","stream":"stderr"}
      38.1  {"line":"{\"clamshell_closed\":false,\"epoch_ms\":1790739243916,\"event\":\"session\",\"on_console\":true,\"screen_locked\":false,\"t_ms\":28.354208}","stream":"stderr"}
      73.8  {"line":"{\"can\":true,\"domain_state_enrolled\":\"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e\",\"domain_state_now\":\"d286d247af154da2cc7186ed55f55d3981e4c618ed4ab61380ade59078da9c01\",\"epoch_ms\":1790739243952,\"event\":\"can_evaluate\",\"la_code\":0,\"la_desc\":\"\",\"t_ms\":64.123125000000002}","stream":"stderr"}
      73.9  {"line":"failed key_invalidated","stream":"stdout"}
@@ -386,7 +386,7 @@
 # g3-fp-readded-2-load  spawn_epoch_ms 1790739244165
       1.0  {"event":"spawned","pid":8820}
       8.5  {"line":"proxenos-approval/1","stream":"stdout"}
-     28.8  {"line":"{\"cmd\":\"load\",\"epoch_ms\":1790739244193,\"event\":\"start\",\"flags\":[],\"pid\":8820,\"signing\":{\"build_stamp\":\"52c52ded\",\"bundle\":\"-\",\"bundle_path\":\"$R/b1/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"9ZFZ9363G2\"},\"t_ms\":19.168624999999999}","stream":"stderr"}
+     28.8  {"line":"{\"cmd\":\"load\",\"epoch_ms\":1790739244193,\"event\":\"start\",\"flags\":[],\"pid\":8820,\"signing\":{\"build_stamp\":\"52c52ded\",\"bundle\":\"-\",\"bundle_path\":\"$R/b1/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"ABCDE12345\"},\"t_ms\":19.168624999999999}","stream":"stderr"}
      37.5  {"line":"{\"clamshell_closed\":false,\"epoch_ms\":1790739244202,\"event\":\"session\",\"on_console\":true,\"screen_locked\":false,\"t_ms\":28.921749999999999}","stream":"stderr"}
      40.6  {"line":"{\"epoch_ms\":1790739244205,\"event\":\"key_loaded\",\"pub_matches\":true,\"t_ms\":32.129874999999998}","stream":"stderr"}
      48.0  {"line":"{\"chain\":[{\"swift\":\"Error Domain=CryptoTokenKit Code=-3 \\\"<sepk:p256(u) kid=ab0fc1369453388b>: unable to sign digest\\\" UserInfo={NSDebugDescription=<sepk:p256(u) kid=ab0fc1369453388b>: unable to sign digest, AKSError=-536362999}\"},{\"code\":-3,\"desc\":\"The operation couldn’t be completed. (CryptoTokenKit error -3.)\",\"domain\":\"CryptoTokenKit\"}],\"epoch_ms\":1790739244213,\"event\":\"noninteractive_sign_failed\",\"kind\":\"other_CryptoTokenKit_-3\",\"t_ms\":39.457332999999998}","stream":"stderr"}
@@ -399,7 +399,7 @@
 # g3-enroll-B  spawn_epoch_ms 1790739244432
       1.0  {"event":"spawned","pid":8825}
       8.2  {"line":"proxenos-approval/1","stream":"stdout"}
-     28.0  {"line":"{\"cmd\":\"enroll\",\"epoch_ms\":1790739244458,\"event\":\"start\",\"flags\":[],\"pid\":8825,\"signing\":{\"build_stamp\":\"52c52ded\",\"bundle\":\"-\",\"bundle_path\":\"$R/b1/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"9ZFZ9363G2\"},\"t_ms\":18.959416000000001}","stream":"stderr"}
+     28.0  {"line":"{\"cmd\":\"enroll\",\"epoch_ms\":1790739244458,\"event\":\"start\",\"flags\":[],\"pid\":8825,\"signing\":{\"build_stamp\":\"52c52ded\",\"bundle\":\"-\",\"bundle_path\":\"$R/b1/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"ABCDE12345\"},\"t_ms\":18.959416000000001}","stream":"stderr"}
      35.6  {"line":"{\"clamshell_closed\":false,\"epoch_ms\":1790739244467,\"event\":\"session\",\"on_console\":true,\"screen_locked\":false,\"t_ms\":27.316915999999999}","stream":"stderr"}
      38.8  {"line":"{\"can\":true,\"epoch_ms\":1790739244470,\"event\":\"can_evaluate\",\"la_code\":0,\"la_desc\":\"\",\"t_ms\":30.603666}","stream":"stderr"}
     103.1  {"line":"ok 041f9b924fa6225cc425e20603822a9d0633b47db1cea27b288187d306a6ed9abf378b64ff169b1272ae44ceb3a1bcdf9fa79db2b13c712faf55471dc89471b65a","stream":"stdout"}
@@ -412,7 +412,7 @@
 # g3-key-B-sign  submitted 2026-09-30T03:34:13.008Z  spawn_epoch_ms 1790739253029
       0.6  {"event":"spawned","pid":8911}
       6.2  stdout proxenos-approval/1
-     20.4  helper:start {"cmd":"sign","flags":[],"pid":8911,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"9ZFZ9363G2"}}
+     20.4  helper:start {"cmd":"sign","flags":[],"pid":8911,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"ABCDE12345"}}
      25.7  helper:session {"clamshell_closed":false,"on_console":true,"screen_locked":false}
      60.8  helper:can_evaluate {"can":true,"domain_state_enrolled":"d286d247af154da2cc7186ed55f55d3981e4c618ed4ab61380ade59078da9c01","domain_state_now":"d286d247af154da2cc7186ed55f55d3981e4c618ed4ab61380ade59078da9c01","la_code":0,"la_desc":""}
      63.7  helper:key_loaded 
@@ -442,7 +442,7 @@
 # g3-lid-1-probe  submitted 2026-09-30T03:46:21.751Z  spawn_epoch_ms 1790739991834
       3.8  {"event":"spawned","pid":10896}
      11.9  stdout proxenos-approval/1
-     36.5  helper:start {"cmd":"probe","flags":[],"pid":10896,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"9ZFZ9363G2"}}
+     36.5  helper:start {"cmd":"probe","flags":[],"pid":10896,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"ABCDE12345"}}
      49.6  helper:session {"clamshell_closed":true,"on_console":true,"screen_locked":false}
      93.0  helper:can_evaluate {"can":false,"domain_state_enrolled":"d286d247af154da2cc7186ed55f55d3981e4c618ed4ab61380ade59078da9c01","domain_state_now":"d286d247af154da2cc7186ed55f55d3981e4c618ed4ab61380ade59078da9c01","la_code":-4,"la_desc":"Authentication canceled."}
      93.0  stdout failed system_cancel
@@ -454,7 +454,7 @@
 # g3-lid-2-probe-lockcheck  submitted 2026-09-30T03:46:22.050Z  spawn_epoch_ms 1790739992030
       0.7  {"event":"spawned","pid":10897}
       6.9  stdout proxenos-approval/1
-     27.6  helper:start {"cmd":"probe","flags":["--lock-check"],"pid":10897,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"9ZFZ9363G2"}}
+     27.6  helper:start {"cmd":"probe","flags":["--lock-check"],"pid":10897,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"ABCDE12345"}}
      38.2  helper:session {"clamshell_closed":true,"on_console":true,"screen_locked":false}
      74.8  helper:can_evaluate {"can":false,"domain_state_enrolled":"d286d247af154da2cc7186ed55f55d3981e4c618ed4ab61380ade59078da9c01","domain_state_now":"d286d247af154da2cc7186ed55f55d3981e4c618ed4ab61380ade59078da9c01","la_code":-4,"la_desc":"Authentication canceled."}
      74.8  stdout failed system_cancel
@@ -466,7 +466,7 @@
 # g3-lid-3-sign  submitted 2026-09-30T03:46:22.388Z  spawn_epoch_ms 1790739992108
       0.8  {"event":"spawned","pid":10898}
       9.0  stdout proxenos-approval/1
-     30.0  helper:start {"cmd":"sign","flags":[],"pid":10898,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"9ZFZ9363G2"}}
+     30.0  helper:start {"cmd":"sign","flags":[],"pid":10898,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"ABCDE12345"}}
      41.7  helper:session {"clamshell_closed":true,"on_console":true,"screen_locked":false}
      76.6  stdout failed system_cancel
      76.6  helper:can_evaluate {"can":false,"domain_state_enrolled":"d286d247af154da2cc7186ed55f55d3981e4c618ed4ab61380ade59078da9c01","domain_state_now":"d286d247af154da2cc7186ed55f55d3981e4c618ed4ab61380ade59078da9c01","la_code":-4,"la_desc":"Authentication canceled."}
@@ -478,7 +478,7 @@
 # g3-lid-4-load  submitted 2026-09-30T03:46:22.688Z  spawn_epoch_ms 1790739992189
       0.9  {"event":"spawned","pid":10899}
      10.2  stdout proxenos-approval/1
-     34.7  helper:start {"cmd":"load","flags":[],"pid":10899,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"9ZFZ9363G2"}}
+     34.7  helper:start {"cmd":"load","flags":[],"pid":10899,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"ABCDE12345"}}
      42.9  helper:session {"clamshell_closed":true,"on_console":true,"screen_locked":false}
      45.3  helper:key_loaded {"pub_matches":true}
      51.9  helper:noninteractive_sign_failed {"chain":[{"swift":"Error Domain=com.apple.LocalAuthentication Code=-4 \"Touch ID is not available in closed clamshell mode.\" UserInfo={BiometryType=1, Subcode=10, NSDebugDescription=Touch ID is not available in closed clamshell mode., NSLocalizedDescription=Authentication canceled.}"},{"code":-4,"desc":"Authentication canceled.","domain":"com.apple.LocalAuthentication"}],"kind":"system_cancel"}

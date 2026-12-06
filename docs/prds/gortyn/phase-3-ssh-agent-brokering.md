@@ -54,7 +54,7 @@
 > on every boot of a fleet whose certs are shorter than half the ceiling).
 > Process and infrastructure: the **hlin-1 CI runner** still cannot write an
 > sshd host key from its service domain, so the G1 rig self-skips in CI and is
-> real only on odin's `remote-gate` (the fix is homelab-iac's); the
+> real only on odin's `remote-gate` (the fix is the infra repo's); the
 > **`arcbox-vz` backlog fix lives in our vendored patch** and has not been
 > offered upstream; and the **P3-10 startup line arrived at 3.4, not 3.2**.
 > Two collection-shaped findings stand by decision: **mac-dev's
@@ -655,7 +655,7 @@ runner home (`user_home_dir_t`); from an unconfined shell the same
 subdirectory is `user_tmp_t` and the write succeeds; no AVC is logged. The
 CI failure's path was `/tmp/.tmpVqocDF/hostkey` — the first shape.
 Consistent with `ssh-keygen` running confined when spawned from the service
-domain; not confirmed by an AVC. The fix is the runner's (homelab-iac);
+domain; not confirmed by an AVC. The fix is the runner's (the infra repo);
 until it lands the rig self-skips in CI with its reason and is real on
 odin's `remote-gate`. This is the re-review the Checkpoint names ("3.2
 re-reviews only what it adds"): the external door review ran at S9b
@@ -1530,7 +1530,7 @@ authoring source for the release body.
   this number.
 
 Open at this cut: the Codex round, then un-draft and merge. Inherited
-beyond 3.2: the hlin-1 runner fix (homelab-iac, not this repo);
+beyond 3.2: the hlin-1 runner fix (the infra repo, not this repo);
 `future/0111` + `0114` (the counted audit flag; the audit row a cancelled
 caller loses — one patch PR); `future/0112` (noncanonical admitted names —
 a coordinated v1.0/phase-3 parser + matcher change); `future/0113` (a

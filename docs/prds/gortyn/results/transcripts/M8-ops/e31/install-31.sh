@@ -23,7 +23,7 @@ case "${1:-}" in
     { scp -q "$snap" mjolnir:C:/Users/dustin/proxenos-seat/state/mesh/snapshot.bin.new && scp -q "$set_" mjolnir:C:/Users/dustin/proxenos-seat/state/mesh/grant-set.bin.new \
         && ssh mjolnir 'powershell -NoProfile -Command "cd C:/Users/dustin/proxenos-seat/state/mesh; Move-Item -Force snapshot.bin.new snapshot.bin; Move-Item -Force grant-set.bin.new grant-set.bin; (Get-Date).ToUniversalTime().ToString(\"o\"); (Get-FileHash snapshot.bin).Hash.ToLower(); (Get-FileHash grant-set.bin).Hash.ToLower(); icacls snapshot.bin; icacls grant-set.bin"'; } 2>&1 | tee -a "$E/install-31-mjolnir.txt" ;;
   fsn1)
-    { scp -q "$snap" root@178.105.149.60:/root/snapshot-31.bin && ssh root@178.105.149.60 "set -e; sha256sum /root/snapshot-31.bin; install -o proxenos -g proxenos -m 0600 /root/snapshot-31.bin /etc/proxenos-agora/snapshot.bin; systemctl reload proxenos-agora; sleep 2; systemctl is-active proxenos-agora; journalctl -u proxenos-agora --since '-15 min' --no-pager | grep -E 'snapshot_installed|SIGHUP|epoch' | tail -6"; } 2>&1 | tee -a "$E/install-31-fsn1.txt" ;;
+    { scp -q "$snap" root@203.0.113.2:/root/snapshot-31.bin && ssh root@203.0.113.2 "set -e; sha256sum /root/snapshot-31.bin; install -o proxenos -g proxenos -m 0600 /root/snapshot-31.bin /etc/proxenos-agora/snapshot.bin; systemctl reload proxenos-agora; sleep 2; systemctl is-active proxenos-agora; journalctl -u proxenos-agora --since '-15 min' --no-pager | grep -E 'snapshot_installed|SIGHUP|epoch' | tail -6"; } 2>&1 | tee -a "$E/install-31-fsn1.txt" ;;
   *) echo "usage: install-31.sh mac-dev | odin-dev | mjolnir | fsn1" >&2; exit 2 ;;
 esac
 { echo "# expect: snapshot $S1"; echo "# expect: set      $S2"; } | tee -a "$E/install-31-expect.txt"

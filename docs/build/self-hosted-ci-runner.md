@@ -5,7 +5,7 @@ runs it in the `hlin` / `syn` guest pool on that host. This document keeps the
 original measurements and milestones as the decision record, then documents
 the current pool and its trust boundary. Follows `docs/plan-template.md`.
 
-Companion changes live in the **`homelab-iac`** repo (net-new runner role);
+Companion changes live in the **infra** repo (net-new runner role);
 this doc is the single reference for both halves.
 
 ---
@@ -18,7 +18,7 @@ tier, not public-PR isolation. Both normal Linux lanes route on the shared
 `linux-vm` capability; `guest-hlin` / `guest-syn` exist only so the trusted
 nightly refresh can address every cache independently.
 
-The homelab-iac boundary is deliberately small and operationally one-way:
+The infra repo's boundary is deliberately small and operationally one-way:
 
 - `provision-vm-runners.yml` refuses retained root or cache disks when a domain
   is absent. Its guest-storage half refuses once the root-owned runner service
@@ -893,7 +893,7 @@ inference tenants up throughout. Full mechanism, evidence and disclosure posture
 `docs/future/0009`.
 
 **The mask is codified** (stale claim fixed 2026-08-07): it landed in
-`homelab-iac`'s runner play as `ci_runner_mask_nsresourced: true`
+the infra repo's runner play as `ci_runner_mask_nsresourced: true`
 (`host_vars/frigg.yml`), so a reimage reapplies it rather than silently
 reintroducing a defect that takes the whole box down.
 
@@ -1187,7 +1187,7 @@ Recorded because each cost real time or would have failed silently.
   because at ~250 s per cycle a `StartLimitIntervalSec=300` window could never
   accumulate its burst of 5. The trigger was the play's own
   `state: restarted` handler firing three seconds after the listener first
-  printed "Listening for Jobs". Fixed in `homelab-iac`
+  printed "Listening for Jobs". Fixed in the infra repo
   (`ansible/playbooks/templates/gh-runner@.service.j2`) with upstream's own
   `RUNNER_MANUALLY_TRAP_SIG=1` — which selects `run.sh`'s `runWithManualTrap()`,
   `set -m` plus `trap 'kill -INT -$PID'`, i.e. a **process-group** signal that

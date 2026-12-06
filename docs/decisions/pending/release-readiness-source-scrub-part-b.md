@@ -1,5 +1,10 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-record-files-replace-1 | 2026-12-05 | Arbiter: four closed one-line records that nothing pins have their public infrastructure addresses replaced in the scrub, each diff exactly the address tokens. [§](#rr-record-files-replace-1--four-unpinned-records-have-their-addresses-replaced) |
+| rr-scrub-partb-plan-1 | 2026-12-06 | Arbiter: the scrub edits one-line records and answers the run-id stops on them; the personal signing identity's team id and name become fixed placeholders, and the signer's name alone, as an author, is unchanged; the M5-ops redeploy transcript keeps its team id; the Windows runner doc's MAC address is dropped. [§](#rr-scrub-partb-plan-1--the-scrubs-plan-rewritten-records-fillers-one-kept-transcript-the-mac-address) |
+| rr-scrub-partb-q5-1 | 2026-12-06 | Operator: the iOS project names the company's team id now, and the touch-approval spike's build script takes its signing identity from the environment only. [§](#rr-scrub-partb-q5-1--the-ios-project-names-the-company-team-the-spike-takes-its-identity-from-the-environment) |
+| rr-scrub-c2-octet-1 | 2026-12-06 | Arbiter: partial home-network addresses go in the scrub: the Windows runner doc's reservation octet, with the MAC address, and thor's two octets in the M8.5 record and transcript; no wider sweep. [§](#rr-scrub-c2-octet-1--partial-home-network-addresses-are-dropped) |
+| rr-scrub-trial1-1 | 2026-12-06 | Arbiter: a home path on a line the scrub edits is fixed in the same edit, except on two one-line records rewritten for an address token, where the stop is answered: the path is already in the record and in history. [§](#rr-scrub-trial1-1--home-paths-on-edited-lines-are-fixed-two-rewritten-records-are-answered) |
 | rr-classa-keep-pinned-1 | 2026-12-04 | Operator: the closed records whose bytes another record pins keep their public infrastructure addresses, listed in a tracked exception file; every other file has them replaced in the scrub. [§](#rr-classa-keep-pinned-1--pinned-records-keep-their-public-infrastructure-addresses-under-a-tracked-exception) |
 | rr-scrub-localtree-count-1 | 2026-12-06 | Arbiter: the class-A check counts every denylisted finding, two on one line included, and merges a file's text and raw-bytes readings as a multiset; the fix is a new commit, not a rebuild of the accepted one. [§](#rr-scrub-localtree-count-1--the-class-a-check-counts-every-finding) |
 
@@ -21,4 +26,54 @@
 - **Question:** `--local-tree` merged a file's text and raw-bytes findings by removing repeated refusals, so two hits of one entry on one line counted once, and nine kept files read half the counts the exception file lists. Which count is right, and how is the fix made?
 - **Decision:** The exception file's counts stand: every finding `check_denylisted` makes. `--local-tree` keeps every text finding, plus a raw-bytes finding only where raw holds more copies of it. The fix is its own commit after the one that built the check, which was accepted and stays as made.
 - **Why:** The file's header defines the count as the check's findings, and collapsing them would let a second copy of an address on a line already holding one go unseen. A commit accepted and made on a go is not rewritten.
+- **Supersedes:** none
+
+### rr-record-files-replace-1 — four unpinned records have their addresses replaced
+
+- **Date:** 2026-12-05
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** Four closed records hold a public infrastructure address: `docs/prds/byzantion/results/M10.5.1.jsonl`, `docs/prds/byzantion/results/M10.6a.jsonl`, `spikes/iroh-mesh/results/M1.1.jsonl` and `spikes/iroh-mesh/results/M1.4.jsonl`. No validator or held digest pins their bytes. Are they kept with the pinned records, or edited?
+- **Decision:** Edited: each address becomes a documentation-range address, and each file's diff is exactly the address tokens. A trial of the edit left every validator, `evidence.mjs validate`, `touched` and the tracker lint unchanged.
+- **Why:** rr-classa-keep-pinned-1 replaces the addresses in every file nothing pins, and nothing pins these four.
+- **Supersedes:** none
+
+### rr-scrub-partb-plan-1 — the scrub's plan: rewritten records, fillers, one kept transcript, the MAC address
+
+- **Date:** 2026-12-06
+- **Decided by:** arbiter; the operator, on the signer's name alone
+- **Status:** in force
+- **Question:** The scrub's plan asked four things. One-line JSON records are rewritten whole for one value, so the new line carries the record's run ids, which the disclosure scan reads as possible session ids: are the records left unedited, or are those stops answered? What replaces the personal signing identity's team id and name, and does the signer's name alone, as an author, change? Is a transcript whose digest another record holds edited? Is a home box's MAC address in the Windows runner doc kept?
+- **Decision:** The records are edited, and each stop on such a line is answered in `docs/decisions/answered/release-readiness-source-scrub-part-b.tsv`: the scan's class, the path and the line's sha256. The signing identity's team id and name become fixed placeholders; the signer's name alone, as an author, is not changed. `docs/prds/gortyn/results/transcripts/M5-ops-redeploy-mac-dev.txt` keeps its team id, as its twin kept its address under rr-classa-keep-pinned-1. The MAC address is dropped.
+- **Why:** Leaving the records unedited would keep the value the scrub removes, and their ids name runs, not sessions, and are already in history. The placeholders read as redacted; the reason put to the operator for the name alone was that it is the author identity already in history. The kept transcript's digest is held in `docs/prds/gortyn/results/transcripts/M5-ops-sidecar.json`, a record an edit would break. The MAC address names a box on the old home network.
+- **Supersedes:** none
+
+### rr-scrub-partb-q5-1 — the iOS project names the company team; the spike takes its identity from the environment
+
+- **Date:** 2026-12-06
+- **Decided by:** operator, choosing the option recommended to them
+- **Status:** in force
+- **Question:** The iOS project and the touch-approval spike's build script named a personal team and signing identity. What do they name at the scrub?
+- **Decision:** The iOS project's `DEVELOPMENT_TEAM` lines name the company's team id, the value an open pull request's release work already carries. The spike's build script has no default identity: `APPROVAL_SIGN_ID` is required, with an error naming it when it is unset. History keeps the old values.
+- **Why:** The operator expected every place to name the company team already, and pointed to the release work's branch, which carries its id.
+- **Supersedes:** none
+
+### rr-scrub-c2-octet-1 — partial home-network addresses are dropped
+
+- **Date:** 2026-12-06
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** Three places name only the last octet of a home-network address: the Windows runner doc's DHCP reservation, beside the MAC address the scrub drops, and thor's old and current addresses in `docs/prds/gortyn/results/M8.5-real-fleet.md` and `docs/prds/gortyn/results/transcripts/M8.5/l3-05-arm4.txt`. The lint does not read a partial address. Are they kept?
+- **Decision:** Dropped in the scrub: the reservation is named without its octet, and thor's become "a stale LAN address" and "its current one". There is no wider sweep for partial octets.
+- **Why:** Each names an address on the old home network, and the lint cannot catch a partial address, so the scrub does.
+- **Supersedes:** none
+
+### rr-scrub-trial1-1 — home paths on edited lines are fixed; two rewritten records are answered
+
+- **Date:** 2026-12-06
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** The disclosure scan found home paths on six lines the scrub edits: four text lines and two one-line records. Are they fixed or answered?
+- **Decision:** The four text lines are fixed in the same edit: a macOS home becomes `~`, a Windows home `%USERPROFILE%`. On `docs/prds/byzantion/results/M10.5.1.jsonl` and `spikes/iroh-mesh/results/M1.4.jsonl` the stop is answered in `docs/decisions/answered/release-readiness-source-scrub-part-b.tsv`.
+- **Why:** A builder fixes its own scan hits wherever nothing pins the line. Each record's single line is rewritten whole for an address token, so it carries the paths it already held, which are in history.
 - **Supersedes:** none

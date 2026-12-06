@@ -250,7 +250,7 @@ fixture already carries `processing_tps`); `backend_prefill_ms` stays optional a
 observational. Lemonade is recorded as the H6 extension trigger when `future/0031`
 lands (deferred ledger 5).
 
-**12 — Topology: the Mac + Odin (192.168.1.107).** The brief's "Strix Halo box" is
+**12 — Topology: the Mac + Odin.** The brief's "Strix Halo box" is
 now Mjolnir, exclusively owned by the parallel Windows-seat phase — unavailable.
 Odin already runs the dogfood selfhost daemon and LM Studio: spike daemons use
 distinct state dirs/ports and per-daemon `XDG_RUNTIME_DIR` (the recorded m15
@@ -561,7 +561,7 @@ recommendation lands in the findings memo and the drafted spec section.
 ## Topology & harness structure
 
 ```
-   Mac (serving node)                          Odin (initiator, 192.168.1.107)
+   Mac (serving node)                          Odin (initiator)
   ┌────────────────────────────┐              ┌─────────────────────────────────┐
   │ spike node bin             │              │ spike initiator bin             │
   │  transcript store (RAM/LRU)│   spike ALPN │  chain index (hashes only)      │

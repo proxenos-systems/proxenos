@@ -27,7 +27,7 @@ They are folded into one note because they are one conversation with n0.
 | memory | physical footprint **135.1 GB** on a 128 GB host (42 GB resident, 93 GB compressed) |
 | malloc shape | contiguous `Malloc Large` runs of 1120 / 280 / 75 / 15 × 128 MB — about 140 / 35 / 9.4 / 1.9 GB, each ~4× the last |
 | host UDP out | **~42,000 datagrams/s** (`netstat -s -p udp`), 0 "no route" discards |
-| packet capture (3.5 s, 200k packets) | 151k packets to ONE LAN peer (odin-dev, `192.168.1.107:33780`); 147k of them exactly 30 bytes; **five QUIC connection IDs at 30,269–30,298 packets each** — lockstep; the peer answering at ~14k/s with 41–42-byte ACKs |
+| packet capture (3.5 s, 200k packets) | 151k packets to ONE LAN peer (odin-dev, port 33780); 147k of them exactly 30 bytes; **five QUIC connection IDs at 30,269–30,298 packets each** — lockstep; the peer answering at ~14k/s with 41–42-byte ACKs |
 | stack sample (5 s) | one worker 1652/1655 samples inside `RemoteStateActor::open_path_on_all_conns → open_path_on_conn → Connection::side → mutex`; ~12 `noq::ConnectionDriver` tasks in `poll_send → … → noq_udp::send_single → __sendmsg` |
 | side effect | every fleet-view pull `dial timed out` from 09:45:30Z (odin-dev) and 09:57:00Z (frigg) until the restart — none before |
 
@@ -73,7 +73,7 @@ Measured before the restart:
 | CPU | 227 % at 06:51Z; 113 % at 07:15Z |
 | memory | physical footprint **22 GB** at 06:51Z, almost all `Malloc Large` (~2 h after the first `ENOBUFS`) |
 | host UDP out | ~52,600 datagrams/s |
-| packet capture (4.2 s, 200k packets) | 47,815 packets/s, 192k of them to ONE LAN peer (odin-dev `192.168.1.107:41923`), 191.5k exactly 30 bytes of UDP payload; **27.7 Mbit/s on the wire** |
+| packet capture (4.2 s, 200k packets) | 47,815 packets/s, 192k of them to ONE LAN peer (odin-dev, port 41923), 191.5k exactly 30 bytes of UDP payload; **27.7 Mbit/s on the wire** |
 | flooding connections | **two**, DCID prefixes `de47b9…` (103k packets) and `7bab91…` (89k) |
 
 The evidence (stack sample, `vmmap` summary, footprint, pcap and the capture

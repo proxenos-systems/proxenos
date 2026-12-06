@@ -35,26 +35,26 @@ Identifier=proxenos-approval
 Format=Mach-O thin (arm64)
 CodeDirectory v=20500 size=509 flags=0x10000(runtime) hashes=10+2 location=embedded
 Signature size=9048
-Authority=Developer ID Application: Dustin Douglas (9ZFZ9363G2)
+Authority=Developer ID Application: Example Developer (ABCDE12345)
 Authority=Developer ID Certification Authority
-TeamIdentifier=9ZFZ9363G2
+TeamIdentifier=ABCDE12345
 entitlement keys: 0
 == app-devid-rt/Proxenos Approval.app
 Identifier=systems.proxenos.approval
 Format=app bundle with Mach-O thin (arm64)
 CodeDirectory v=20500 size=549 flags=0x10000(runtime) hashes=10+3 location=embedded
 Signature size=9048
-Authority=Developer ID Application: Dustin Douglas (9ZFZ9363G2)
+Authority=Developer ID Application: Example Developer (ABCDE12345)
 Authority=Developer ID Certification Authority
-TeamIdentifier=9ZFZ9363G2
+TeamIdentifier=ABCDE12345
 entitlement keys: 0
 == approval-spike-parent
 Identifier=approval-spike-parent
 Format=Mach-O thin (arm64)
 CodeDirectory v=20500 size=417 flags=0x10000(runtime) hashes=7+2 location=embedded
 Signature size=9048
-Authority=Developer ID Application: Dustin Douglas (9ZFZ9363G2)
+Authority=Developer ID Application: Example Developer (ABCDE12345)
 Authority=Developer ID Certification Authority
-TeamIdentifier=9ZFZ9363G2
+TeamIdentifier=ABCDE12345
 entitlement keys: 0
 stamp 52c52ded

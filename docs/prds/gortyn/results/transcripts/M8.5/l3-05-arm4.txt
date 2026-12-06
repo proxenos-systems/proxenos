@@ -36,7 +36,7 @@ EXEMPT: seat saga (expect=open) classifies 'wildcard', external (v4=open v6=abse
   {"name":"saga","os":"windows","external_v4":"open","external_v6":"absent","on_node_class":"wildcard","expect":"open"}
 ]}
 exit=1
-# operator 2026-10-22: thor.idealsolenoid.com had resolved to the .35 LAN address while thor's en0 is .67 (runs 1-3). The operator pinned .67 in UniFi, DNS record updated, resolver cache flushed
+# operator 2026-10-22: thor had resolved to a stale LAN address instead of its current one (runs 1-3). The operator pinned its current one in UniFi, DNS record updated, resolver cache flushed
 ===== gate run 4 utc=2026-10-22T23:29:07Z
 EXEMPT: seat mjolnir (expect=open) classifies 'wildcard', external (v4=open v6=absent): its exposure is not gated
 EXEMPT: seat saga (expect=open) classifies 'wildcard', external (v4=open v6=absent): its exposure is not gated

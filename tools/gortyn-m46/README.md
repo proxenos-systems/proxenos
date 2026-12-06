@@ -115,7 +115,7 @@ S7b/S7c kickoffs. What the tools assume:
 ### The G5 pilot (H5)
 
 `g5-fleet.mjs pilot --peer-ssh odin-dev --peer-hex R's-hex --ping-host
-odin.idealsolenoid.com` keeps a ping series while K's journal gains
+odin` keeps a ping series while K's journal gains
 `--samples` (10) `path_report`s for R — the view the bracket's path term
 now reads (`--log FILE` reads a local log instead). It then prints the
 report count, the cadence (median and max gap), both medians, the

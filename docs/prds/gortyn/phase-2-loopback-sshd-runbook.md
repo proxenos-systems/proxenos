@@ -743,7 +743,7 @@ Two preconditions the scanner cannot fix for you:
   `via=<mesh-alias>` marker in `fleet.env` so the on-node leg rides the mesh:
 
   ```
-  odin  linux  dustin@odin.idealsolenoid.com  via=odin-dev
+  odin  linux  dustin@odin  via=odin-dev
   ```
 
   A seat whose `target` is a `<uuid>.mesh` alias with no `via=` reads

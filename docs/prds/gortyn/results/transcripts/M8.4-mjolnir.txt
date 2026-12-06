@@ -98,7 +98,7 @@ ListenAddress lines: (none active)
 loopback-sshd-windows self-test: 49 checks, OK
 
 === 6. R1 — a throwaway generation, the T+N trigger (P8-25's pin), at the console ===
-22:11:51Z baseline from thor: nc -z -G 3 mjolnir.idealsolenoid.com 22 → connected
+22:11:51Z baseline from thor: nc -z -G 3 mjolnir 22 → connected
 Console (operator): deadman -DeadmanMinutes 5; arm
 Generation log (C:\ProgramData\proxenos-loopback-sshd\gen-20261015T221256Z-374dafad\log.txt):
 2026-10-15T22:12:57.3333399Z READY generation 20261015T221256Z-374dafad: revert at 2026-10-15T15:17:56.6307105-07:00 and at startup (task \Proxenos\proxenos-loopback-deadman-20261015T221256Z-374dafad); before: listen=wildcard sha256=F5AD291C98E9CED405BF7721913B06E0E24A97B214AD1069318DA528B0C96EFF

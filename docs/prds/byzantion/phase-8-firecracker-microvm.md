@@ -993,7 +993,7 @@ kinds stay 51, no new IPC RPC tag, no migration. **The phase close.**
 
 ## The Odin runbook (byzantion/8.x prerequisites — the load-bearing dev-loop facts)
 
-- Odin = `dustin@192.168.1.107` (Bazzite 44, AMD 9950X3D 16C/32T, 30 GiB;
+- Odin = `dustin@odin` (Bazzite 44, AMD 9950X3D 16C/32T, 30 GiB;
   `tools/fleet` `FLEET_LINUX_HOST`). `/dev/kvm` is **0666 by udev default**
   (`50-udev-default.rules` `static_node=kvm`) — no group work needed there;
   the 0660-distro story is the doctor's to surface, not Odin's.

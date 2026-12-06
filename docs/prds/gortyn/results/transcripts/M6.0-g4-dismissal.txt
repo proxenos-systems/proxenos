@@ -17,7 +17,7 @@
 # g4-sigterm  submitted 2026-09-30T03:11:24.385Z  spawn_epoch_ms 1790737884415
       0.7  {"event":"spawned","pid":99449}
       6.8  stdout proxenos-approval/1
-     24.7  helper:start {"cmd":"sign","flags":[],"pid":99449,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"9ZFZ9363G2"}}
+     24.7  helper:start {"cmd":"sign","flags":[],"pid":99449,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"ABCDE12345"}}
      33.1  helper:session {"clamshell_closed":false,"on_console":true,"screen_locked":false}
      73.2  helper:can_evaluate {"can":true,"domain_state_enrolled":"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e","domain_state_now":"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e","la_code":0,"la_desc":""}
      75.7  helper:key_loaded 
@@ -44,7 +44,7 @@
 # g4-sigkill  submitted 2026-09-30T03:11:32.422Z  spawn_epoch_ms 1790737892445
       1.0  {"event":"spawned","pid":99478}
      10.6  stdout proxenos-approval/1
-     33.0  helper:start {"cmd":"sign","flags":[],"pid":99478,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"9ZFZ9363G2"}}
+     33.0  helper:start {"cmd":"sign","flags":[],"pid":99478,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"ABCDE12345"}}
      38.5  helper:session {"clamshell_closed":false,"on_console":true,"screen_locked":false}
      71.1  helper:can_evaluate {"can":true,"domain_state_enrolled":"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e","domain_state_now":"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e","la_code":0,"la_desc":""}
      73.0  helper:key_loaded 
@@ -71,7 +71,7 @@
 # g4-fresh-after-kill  submitted 2026-09-30T03:11:40.443Z  spawn_epoch_ms 1790737900539
       0.9  {"event":"spawned","pid":99494}
       9.9  stdout proxenos-approval/1
-     33.6  helper:start {"cmd":"sign","flags":[],"pid":99494,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"9ZFZ9363G2"}}
+     33.6  helper:start {"cmd":"sign","flags":[],"pid":99494,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"ABCDE12345"}}
      42.3  helper:session {"clamshell_closed":false,"on_console":true,"screen_locked":false}
      81.8  helper:can_evaluate {"can":true,"domain_state_enrolled":"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e","domain_state_now":"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e","la_code":0,"la_desc":""}
      84.4  helper:key_loaded 

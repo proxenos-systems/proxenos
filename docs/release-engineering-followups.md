@@ -937,7 +937,7 @@ links here rather than carrying the detail inline.
 - **Homelab exposure: invalidate the network, THEN scrub, before the repo goes
   public.** The tree and pushed history freely describe the operator's home
   network — LAN addresses (`192.168.1.x`), hostnames, hardware, uptime
-  patterns, and references to the private `homelab-iac` repo — across
+  patterns, and references to the private infra repo — across
   `docs/future/`, `docs/build/`, `ci.yml` and commit messages. Accepted while
   private, and history cannot be rewritten anyway, so the plan is
   invalidation, not concealment (the same principle as credential rotation):
@@ -953,7 +953,7 @@ links here rather than carrying the detail inline.
   Ordering is load-bearing: topology change → scrub commit → public flip,
   with minimal daylight — a scrub that lands while the old network is live
   makes a false claim, and new-topology details committed before the scrub
-  line leak the replacement. (`homelab-iac` itself stays private as-is; if
+  line leak the replacement. (The infra repo itself stays private as-is; if
   pieces of it ever graduate into a public platform-style repo, that happens
   well after this gate and under these same rules.)
 

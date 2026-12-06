@@ -13,7 +13,7 @@ Linux fleet seat and devbox).
 
 | Property | Value |
 |---|---|
-| Machine | Odin — `192.168.1.107`, the Linux fleet seat (`tools/fleet` `FLEET_LINUX_HOST`) |
+| Machine | Odin, the Linux fleet seat (`tools/fleet` `FLEET_LINUX_HOST`) |
 | CPU | AMD Ryzen 9 9950X3D, 16C/32T (`vmx|svm` flags present on all 32 threads) |
 | RAM | 30 GiB |
 | Arch | x86_64 |

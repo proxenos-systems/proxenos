@@ -353,7 +353,7 @@ jobs:
         # Hosted only: there is no apt on an rpm-ostree host. The self-hosted
         # runner carries the same libraries permanently via Homebrew, and its
         # service unit sources a toolchain env file that puts them on
-        # PKG_CONFIG_PATH and LIBRARY_PATH (homelab-iac configure-ci-runner.yml).
+        # PKG_CONFIG_PATH and LIBRARY_PATH (the infra repo's configure-ci-runner.yml).
         if: runner.environment == 'github-hosted'
         run: sudo apt-get update && sudo apt-get install -y protobuf-compiler libseccomp-dev libdbus-1-dev libz3-dev pkg-config
       - name: Allow unprivileged user namespaces
@@ -693,7 +693,7 @@ jobs:
           save-if: ${{ github.event_name != 'merge_group' }} # see linux's rust-cache step
       - name: Install cargo-nextest
         # Hosted only: a PR job must not mutate a persistent box's tool set.
-        # The self-hosted runner preprovisions cargo-nextest (homelab-iac),
+        # The self-hosted runner preprovisions cargo-nextest (the infra repo),
         # and the bootstrap assertions above enforce its presence.
         if: runner.environment == 'github-hosted'
         uses: taiki-e/install-action@ab6895351a88b908e96a4697860d4ffea5e57dbe # v2
@@ -1002,7 +1002,7 @@ jobs:
           save-if: ${{ github.event_name != 'merge_group' }} # see linux's rust-cache step
       - name: Install cargo-nextest
         # Hosted only: a PR job must not mutate a persistent box's tool set.
-        # The self-hosted runner preprovisions cargo-nextest (homelab-iac),
+        # The self-hosted runner preprovisions cargo-nextest (the infra repo),
         # and the bootstrap assertions above enforce its presence.
         if: runner.environment == 'github-hosted'
         uses: taiki-e/install-action@ab6895351a88b908e96a4697860d4ffea5e57dbe # v2
@@ -1010,7 +1010,7 @@ jobs:
           tool: cargo-nextest
       - name: Install protoc
         # Hosted only: the self-hosted runner preprovisions protoc + z3
-        # (homelab-iac scripts/provision-windows-runner.sh); the bootstrap
+        # (the infra repo's scripts/provision-windows-runner.sh); the bootstrap
         # assertions enforce presence + versions.
         if: runner.environment == 'github-hosted'
         uses: taiki-e/install-action@ab6895351a88b908e96a4697860d4ffea5e57dbe # v2
@@ -1021,7 +1021,7 @@ jobs:
         # feature is deliberately off), and the hosted image ships no z3 —
         # the sole reason this lane once excluded the prover from clippy and
         # could not run the gate at all. Same upstream release and SHA-256
-        # the self-hosted provisioner pins (homelab-iac
+        # the self-hosted provisioner pins (the infra repo's
         # scripts/provision-windows-runner.sh), so both arms link the same
         # solver bytes and the two runs are comparable.
         #

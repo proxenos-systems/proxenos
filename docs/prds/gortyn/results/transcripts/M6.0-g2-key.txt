@@ -19,7 +19,7 @@
 # g2-enroll-A  spawn_epoch_ms 1790736840183
       7.9  {"event":"spawned","pid":95535}
     109.9  {"line":"proxenos-approval/1","stream":"stdout"}
-    128.4  {"line":"{\"cmd\":\"enroll\",\"epoch_ms\":1790736840310,\"event\":\"start\",\"flags\":[],\"pid\":95535,\"signing\":{\"build_stamp\":\"52c52ded\",\"bundle\":\"-\",\"bundle_path\":\"$R/b1/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"9ZFZ9363G2\"},\"t_ms\":17.639500000000002}","stream":"stderr"}
+    128.4  {"line":"{\"cmd\":\"enroll\",\"epoch_ms\":1790736840310,\"event\":\"start\",\"flags\":[],\"pid\":95535,\"signing\":{\"build_stamp\":\"52c52ded\",\"bundle\":\"-\",\"bundle_path\":\"$R/b1/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"ABCDE12345\"},\"t_ms\":17.639500000000002}","stream":"stderr"}
     133.5  {"line":"{\"clamshell_closed\":false,\"epoch_ms\":1790736840316,\"event\":\"session\",\"on_console\":true,\"screen_locked\":false,\"t_ms\":23.635041000000001}","stream":"stderr"}
     136.0  {"line":"{\"can\":true,\"epoch_ms\":1790736840319,\"event\":\"can_evaluate\",\"la_code\":0,\"la_desc\":\"\",\"t_ms\":26.107040999999999}","stream":"stderr"}
     260.7  {"line":"{\"blob_bytes\":569,\"epoch_ms\":1790736840443,\"event\":\"enrolled\",\"t_ms\":150.744708}","stream":"stderr"}
@@ -32,7 +32,7 @@
 # g2-domainstate-probe-devid-rt  spawn_epoch_ms 1790737294652
       0.6  {"event":"spawned","pid":97167}
       7.3  {"line":"proxenos-approval/1","stream":"stdout"}
-     28.4  {"line":"{\"cmd\":\"probe\",\"epoch_ms\":1790737294679,\"event\":\"start\",\"flags\":[],\"pid\":97167,\"signing\":{\"build_stamp\":\"52c52ded\",\"bundle\":\"-\",\"bundle_path\":\"$R/b1/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"9ZFZ9363G2\"},\"t_ms\":19.728708000000001}","stream":"stderr"}
+     28.4  {"line":"{\"cmd\":\"probe\",\"epoch_ms\":1790737294679,\"event\":\"start\",\"flags\":[],\"pid\":97167,\"signing\":{\"build_stamp\":\"52c52ded\",\"bundle\":\"-\",\"bundle_path\":\"$R/b1/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"ABCDE12345\"},\"t_ms\":19.728708000000001}","stream":"stderr"}
      34.1  {"line":"{\"clamshell_closed\":false,\"epoch_ms\":1790737294686,\"event\":\"session\",\"on_console\":true,\"screen_locked\":false,\"t_ms\":26.898833}","stream":"stderr"}
      68.0  {"line":"{\"can\":true,\"domain_state_enrolled\":\"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e\",\"domain_state_now\":\"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e\",\"epoch_ms\":1790737294720,\"event\":\"can_evaluate\",\"la_code\":0,\"la_desc\":\"\",\"t_ms\":60.688707999999998}","stream":"stderr"}
      70.7  {"line":"{\"epoch_ms\":1790737294723,\"event\":\"key_loaded\",\"t_ms\":63.507041999999998}","stream":"stderr"}
@@ -71,7 +71,7 @@
 # g2-domainstate-probe-app-devid-rt  spawn_epoch_ms 1790737295873
       1.0  {"event":"spawned","pid":97216}
       8.5  {"line":"proxenos-approval/1","stream":"stdout"}
-     31.1  {"line":"{\"cmd\":\"probe\",\"epoch_ms\":1790737295903,\"event\":\"start\",\"flags\":[],\"pid\":97216,\"signing\":{\"build_stamp\":\"52c52ded\",\"bundle\":\"systems.proxenos.approval\",\"bundle_path\":\"$R/b1/app-devid-rt/Proxenos Approval.app\",\"flags\":65536,\"identifier\":\"systems.proxenos.approval\",\"team\":\"9ZFZ9363G2\"},\"t_ms\":21.70025}","stream":"stderr"}
+     31.1  {"line":"{\"cmd\":\"probe\",\"epoch_ms\":1790737295903,\"event\":\"start\",\"flags\":[],\"pid\":97216,\"signing\":{\"build_stamp\":\"52c52ded\",\"bundle\":\"systems.proxenos.approval\",\"bundle_path\":\"$R/b1/app-devid-rt/Proxenos Approval.app\",\"flags\":65536,\"identifier\":\"systems.proxenos.approval\",\"team\":\"ABCDE12345\"},\"t_ms\":21.70025}","stream":"stderr"}
      37.8  {"line":"{\"clamshell_closed\":false,\"epoch_ms\":1790737295910,\"event\":\"session\",\"on_console\":true,\"screen_locked\":false,\"t_ms\":29.375209000000002}","stream":"stderr"}
      71.7  {"line":"{\"can\":true,\"domain_state_enrolled\":\"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e\",\"domain_state_now\":\"f364d7c939b1ab8049232da34b14e54314ac9e14cebbffc423103851da6a7f46\",\"epoch_ms\":1790737295944,\"event\":\"can_evaluate\",\"la_code\":0,\"la_desc\":\"\",\"t_ms\":63.159833999999996}","stream":"stderr"}
      71.7  {"line":"failed key_invalidated","stream":"stdout"}
@@ -83,7 +83,7 @@
 # g1-app-devid-rt-2  submitted 2026-09-30T03:01:50.878Z  spawn_epoch_ms 1790737310918
       1.0  {"event":"spawned","pid":97314}
       8.5  stdout proxenos-approval/1
-     24.8  helper:start {"cmd":"sign","flags":[],"pid":97314,"signing":{"build_stamp":"52c52ded","bundle":"systems.proxenos.approval","bundle_path":"$R/b1/app-devid-rt/Proxenos Approval.app","flags":65536,"identifier":"systems.proxenos.approval","team":"9ZFZ9363G2"}}
+     24.8  helper:start {"cmd":"sign","flags":[],"pid":97314,"signing":{"build_stamp":"52c52ded","bundle":"systems.proxenos.approval","bundle_path":"$R/b1/app-devid-rt/Proxenos Approval.app","flags":65536,"identifier":"systems.proxenos.approval","team":"ABCDE12345"}}
      32.4  helper:session {"clamshell_closed":false,"on_console":true,"screen_locked":false}
      66.9  helper:can_evaluate {"can":true,"domain_state_enrolled":"-","domain_state_now":"f364d7c939b1ab8049232da34b14e54314ac9e14cebbffc423103851da6a7f46","la_code":0,"la_desc":""}
      68.8  helper:key_loaded 
@@ -175,7 +175,7 @@
 # g2-rebuild-devid-rt  submitted 2026-09-30T03:14:53.839Z  spawn_epoch_ms 1790738093882
      10.6  {"event":"spawned","pid":917}
     122.7  stdout proxenos-approval/1
-    147.3  helper:start {"cmd":"sign","flags":[],"pid":917,"signing":{"build_stamp":"52c52ded-rebuild","bundle":"-","bundle_path":"$R/b2/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"9ZFZ9363G2"}}
+    147.3  helper:start {"cmd":"sign","flags":[],"pid":917,"signing":{"build_stamp":"52c52ded-rebuild","bundle":"-","bundle_path":"$R/b2/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"ABCDE12345"}}
     156.4  helper:session {"clamshell_closed":false,"on_console":true,"screen_locked":false}
     197.8  helper:can_evaluate {"can":true,"domain_state_enrolled":"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e","domain_state_now":"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e","la_code":0,"la_desc":""}
     200.6  helper:key_loaded 
@@ -205,7 +205,7 @@
 # g2-control-enroll  spawn_epoch_ms 1790739280780
       7.5  {"event":"spawned","pid":9093}
     168.3  {"line":"proxenos-approval/1","stream":"stdout"}
-    185.9  {"line":"{\"cmd\":\"enroll\",\"epoch_ms\":1790739280964,\"event\":\"start\",\"flags\":[\"--no-biometry\"],\"pid\":9093,\"signing\":{\"build_stamp\":\"c9ffab47\",\"bundle\":\"-\",\"bundle_path\":\"$R/b3/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"9ZFZ9363G2\"},\"t_ms\":16.366291}","stream":"stderr"}
+    185.9  {"line":"{\"cmd\":\"enroll\",\"epoch_ms\":1790739280964,\"event\":\"start\",\"flags\":[\"--no-biometry\"],\"pid\":9093,\"signing\":{\"build_stamp\":\"c9ffab47\",\"bundle\":\"-\",\"bundle_path\":\"$R/b3/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"ABCDE12345\"},\"t_ms\":16.366291}","stream":"stderr"}
     193.4  {"line":"{\"clamshell_closed\":false,\"epoch_ms\":1790739280973,\"event\":\"session\",\"on_console\":true,\"screen_locked\":false,\"t_ms\":25.150708000000002}","stream":"stderr"}
     197.0  {"line":"{\"can\":true,\"epoch_ms\":1790739280977,\"event\":\"can_evaluate\",\"la_code\":0,\"la_desc\":\"\",\"t_ms\":28.795625000000001}","stream":"stderr"}
     238.7  {"line":"ok 041a847478794c39cc22c1b841c5948d73472aa09728bc23761186dffdcc2bf6d659b2c408ad47d6099a6aaf69815f0ea70270a93a4a3544405a3e5fe1bddd6a90","stream":"stdout"}
@@ -218,7 +218,7 @@
 # g2-control-load-mac-dev  spawn_epoch_ms 1790739281314
       0.8  {"event":"spawned","pid":9098}
       7.8  {"line":"proxenos-approval/1","stream":"stdout"}
-     23.3  {"line":"{\"cmd\":\"load\",\"epoch_ms\":1790739281336,\"event\":\"start\",\"flags\":[],\"pid\":9098,\"signing\":{\"build_stamp\":\"c9ffab47\",\"bundle\":\"-\",\"bundle_path\":\"$R/b3/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"9ZFZ9363G2\"},\"t_ms\":14.517333000000001}","stream":"stderr"}
+     23.3  {"line":"{\"cmd\":\"load\",\"epoch_ms\":1790739281336,\"event\":\"start\",\"flags\":[],\"pid\":9098,\"signing\":{\"build_stamp\":\"c9ffab47\",\"bundle\":\"-\",\"bundle_path\":\"$R/b3/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"ABCDE12345\"},\"t_ms\":14.517333000000001}","stream":"stderr"}
      30.8  {"line":"{\"clamshell_closed\":false,\"epoch_ms\":1790739281345,\"event\":\"session\",\"on_console\":true,\"screen_locked\":false,\"t_ms\":22.939541999999999}","stream":"stderr"}
      34.0  {"line":"{\"epoch_ms\":1790739281348,\"event\":\"key_loaded\",\"pub_matches\":true,\"t_ms\":26.129375}","stream":"stderr"}
      40.5  {"line":"ok signed_without_interaction","stream":"stdout"}
@@ -256,27 +256,27 @@ Identifier=proxenos-approval
 Format=Mach-O thin (arm64)
 CodeDirectory v=20500 size=509 flags=0x10000(runtime) hashes=10+2 location=embedded
 Signature size=9049
-Authority=Developer ID Application: Dustin Douglas (9ZFZ9363G2)
+Authority=Developer ID Application: Example Developer (ABCDE12345)
 Authority=Developer ID Certification Authority
-TeamIdentifier=9ZFZ9363G2
+TeamIdentifier=ABCDE12345
 entitlement keys: 0
 == app-devid-rt/Proxenos Approval.app
 Identifier=systems.proxenos.approval
 Format=app bundle with Mach-O thin (arm64)
 CodeDirectory v=20500 size=549 flags=0x10000(runtime) hashes=10+3 location=embedded
 Signature size=9049
-Authority=Developer ID Application: Dustin Douglas (9ZFZ9363G2)
+Authority=Developer ID Application: Example Developer (ABCDE12345)
 Authority=Developer ID Certification Authority
-TeamIdentifier=9ZFZ9363G2
+TeamIdentifier=ABCDE12345
 entitlement keys: 0
 == approval-spike-parent
 Identifier=approval-spike-parent
 Format=Mach-O thin (arm64)
 CodeDirectory v=20500 size=417 flags=0x10000(runtime) hashes=7+2 location=embedded
 Signature size=9049
-Authority=Developer ID Application: Dustin Douglas (9ZFZ9363G2)
+Authority=Developer ID Application: Example Developer (ABCDE12345)
 Authority=Developer ID Certification Authority
-TeamIdentifier=9ZFZ9363G2
+TeamIdentifier=ABCDE12345
 entitlement keys: 0
 stamp 52c52ded-rebuild
 adhoc b1 CDHash=b866d808ba3c65ed6abfd70e43ae4c14916d74d9 b2 CDHash=a4d86f41d2d417bb245dc88b04d714d1e38f98b1
@@ -290,14 +290,14 @@ devid-rt b1 CDHash=a00c949f0dcbe351ecb3674d920985a9b58467a3 b2 CDHash=1a2d6238e3
 ## host Fulla Mac16,10 macOS 26.6.2 (25G83)
 ## load
 proxenos-approval/1
-{"cmd":"load","epoch_ms":1790738117430,"event":"start","flags":[],"pid":41387,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"/private/var/folders/j7/hqdh9gd17x74yxtm8hv53ljr0000gn/T/tmp.8BxhpElJ0g/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"9ZFZ9363G2"},"t_ms":17.764165999999999}
+{"cmd":"load","epoch_ms":1790738117430,"event":"start","flags":[],"pid":41387,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"/private/var/folders/j7/hqdh9gd17x74yxtm8hv53ljr0000gn/T/tmp.8BxhpElJ0g/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"ABCDE12345"},"t_ms":17.764165999999999}
 {"epoch_ms":1790738117443,"event":"session","on_console":true,"screen_locked":true,"t_ms":30.685915999999999}
 {"epoch_ms":1790738117445,"event":"key_loaded","pub_matches":true,"t_ms":33.154000000000003}
 {"chain":[{"swift":"Error Domain=NSOSStatusErrorDomain Code=-25308 \"<sepk:p256(u) kid=ab0fc1369453388b>: unable to sign digest\" UserInfo={NSDebugDescription=<sepk:p256(u) kid=ab0fc1369453388b>: unable to sign digest, AKSError=-536870174}"},{"code":-25308,"desc":"The operation couldn’t be completed. (OSStatus error -25308.)","domain":"NSOSStatusErrorDomain"}],"epoch_ms":1790738117448,"event":"noninteractive_sign_failed","kind":"other_NSOSStatusErrorDomain_-25308","t_ms":36.067582999999999}
 ok loaded sign=other_NSOSStatusErrorDomain_-25308
 ## probe
 proxenos-approval/1
-{"cmd":"probe","epoch_ms":1790738117465,"event":"start","flags":[],"pid":41388,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"/private/var/folders/j7/hqdh9gd17x74yxtm8hv53ljr0000gn/T/tmp.8BxhpElJ0g/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"9ZFZ9363G2"},"t_ms":8.2065830000000002}
+{"cmd":"probe","epoch_ms":1790738117465,"event":"start","flags":[],"pid":41388,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"/private/var/folders/j7/hqdh9gd17x74yxtm8hv53ljr0000gn/T/tmp.8BxhpElJ0g/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"ABCDE12345"},"t_ms":8.2065830000000002}
 {"epoch_ms":1790738117470,"event":"session","on_console":true,"screen_locked":true,"t_ms":12.810207999999999}
 {"can":false,"domain_state_enrolled":"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e","domain_state_now":"-","epoch_ms":1790738117483,"event":"can_evaluate","la_code":-12,"la_desc":"Biometric accessory is not paired.","t_ms":26.174375000000001}
 failed la_-12
@@ -309,14 +309,14 @@ failed la_-12
 ## host Fulla Mac16,10 macOS 26.6.2 (25G83)
 ## load key-ctl.json
 proxenos-approval/1
-{"cmd":"load","epoch_ms":1790739291226,"event":"start","flags":[],"pid":46415,"signing":{"build_stamp":"c9ffab47","bundle":"-","bundle_path":"/private/var/folders/j7/hqdh9gd17x74yxtm8hv53ljr0000gn/T/tmp.B8zsSynGFy/b3/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"9ZFZ9363G2"},"t_ms":20.577292}
+{"cmd":"load","epoch_ms":1790739291226,"event":"start","flags":[],"pid":46415,"signing":{"build_stamp":"c9ffab47","bundle":"-","bundle_path":"/private/var/folders/j7/hqdh9gd17x74yxtm8hv53ljr0000gn/T/tmp.B8zsSynGFy/b3/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"ABCDE12345"},"t_ms":20.577292}
 {"epoch_ms":1790739291240,"event":"session","on_console":true,"screen_locked":true,"t_ms":34.663167000000001}
 {"epoch_ms":1790739291243,"event":"key_loaded","pub_matches":true,"t_ms":37.419333999999999}
 {"chain":[{"swift":"Error Domain=NSOSStatusErrorDomain Code=-25308 \"<sepk:p256(u) kid=8c039550fd1cbb54>: unable to sign digest\" UserInfo={NSDebugDescription=<sepk:p256(u) kid=8c039550fd1cbb54>: unable to sign digest, AKSError=-536870174}"},{"code":-25308,"desc":"The operation couldn’t be completed. (OSStatus error -25308.)","domain":"NSOSStatusErrorDomain"}],"epoch_ms":1790739291246,"event":"noninteractive_sign_failed","kind":"other_NSOSStatusErrorDomain_-25308","t_ms":40.383167}
 ok loaded sign=other_NSOSStatusErrorDomain_-25308
 ## load key-B.json
 proxenos-approval/1
-{"cmd":"load","epoch_ms":1790739291264,"event":"start","flags":[],"pid":46416,"signing":{"build_stamp":"c9ffab47","bundle":"-","bundle_path":"/private/var/folders/j7/hqdh9gd17x74yxtm8hv53ljr0000gn/T/tmp.B8zsSynGFy/b3/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"9ZFZ9363G2"},"t_ms":8.5509170000000001}
+{"cmd":"load","epoch_ms":1790739291264,"event":"start","flags":[],"pid":46416,"signing":{"build_stamp":"c9ffab47","bundle":"-","bundle_path":"/private/var/folders/j7/hqdh9gd17x74yxtm8hv53ljr0000gn/T/tmp.B8zsSynGFy/b3/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"ABCDE12345"},"t_ms":8.5509170000000001}
 {"epoch_ms":1790739291268,"event":"session","on_console":true,"screen_locked":true,"t_ms":13.289707999999999}
 {"epoch_ms":1790739291270,"event":"key_loaded","pub_matches":true,"t_ms":14.598625}
 {"chain":[{"swift":"Error Domain=NSOSStatusErrorDomain Code=-25308 \"<sepk:p256(u) kid=2a866059a591c190>: unable to sign digest\" UserInfo={NSDebugDescription=<sepk:p256(u) kid=2a866059a591c190>: unable to sign digest, AKSError=-536870174}"},{"code":-25308,"desc":"The operation couldn’t be completed. (OSStatus error -25308.)","domain":"NSOSStatusErrorDomain"}],"epoch_ms":1790739291271,"event":"noninteractive_sign_failed","kind":"other_NSOSStatusErrorDomain_-25308","t_ms":16.355625}
@@ -328,14 +328,14 @@ ok loaded sign=other_NSOSStatusErrorDomain_-25308
 ## host Fulla Mac16,10 macOS 26.6.2 (25G83)
 ## load key-ctl.json
 proxenos-approval/1
-{"cmd":"load","epoch_ms":1790739422801,"event":"start","flags":[],"pid":46455,"signing":{"build_stamp":"c9ffab47","bundle":"-","bundle_path":"/private/var/folders/j7/hqdh9gd17x74yxtm8hv53ljr0000gn/T/tmp.RN6WbFVvST/b3/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"9ZFZ9363G2"},"t_ms":16.971709000000001}
+{"cmd":"load","epoch_ms":1790739422801,"event":"start","flags":[],"pid":46455,"signing":{"build_stamp":"c9ffab47","bundle":"-","bundle_path":"/private/var/folders/j7/hqdh9gd17x74yxtm8hv53ljr0000gn/T/tmp.RN6WbFVvST/b3/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"ABCDE12345"},"t_ms":16.971709000000001}
 {"epoch_ms":1790739422809,"event":"session","on_console":true,"screen_locked":false,"t_ms":25.082750000000001}
 {"epoch_ms":1790739422811,"event":"key_loaded","pub_matches":true,"t_ms":27.061875000000001}
 {"chain":[{"swift":"Error Domain=CryptoTokenKit Code=-3 \"<sepk:p256(u) kid=8c039550fd1cbb54>: unable to sign digest\" UserInfo={NSDebugDescription=<sepk:p256(u) kid=8c039550fd1cbb54>: unable to sign digest, AKSError=-536363001}"},{"code":-3,"desc":"The operation couldn’t be completed. (CryptoTokenKit error -3.)","domain":"CryptoTokenKit"}],"epoch_ms":1790739422814,"event":"noninteractive_sign_failed","kind":"other_CryptoTokenKit_-3","t_ms":29.641166999999999}
 ok loaded sign=other_CryptoTokenKit_-3
 ## load key-B.json
 proxenos-approval/1
-{"cmd":"load","epoch_ms":1790739422831,"event":"start","flags":[],"pid":46456,"signing":{"build_stamp":"c9ffab47","bundle":"-","bundle_path":"/private/var/folders/j7/hqdh9gd17x74yxtm8hv53ljr0000gn/T/tmp.RN6WbFVvST/b3/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"9ZFZ9363G2"},"t_ms":8.6600409999999997}
+{"cmd":"load","epoch_ms":1790739422831,"event":"start","flags":[],"pid":46456,"signing":{"build_stamp":"c9ffab47","bundle":"-","bundle_path":"/private/var/folders/j7/hqdh9gd17x74yxtm8hv53ljr0000gn/T/tmp.RN6WbFVvST/b3/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"ABCDE12345"},"t_ms":8.6600409999999997}
 {"epoch_ms":1790739422836,"event":"session","on_console":true,"screen_locked":false,"t_ms":13.599500000000001}
 {"epoch_ms":1790739422837,"event":"key_loaded","pub_matches":true,"t_ms":15.026624999999999}
 {"chain":[{"swift":"Error Domain=CryptoTokenKit Code=-3 \"<sepk:p256(u) kid=2a866059a591c190>: unable to sign digest\" UserInfo={NSDebugDescription=<sepk:p256(u) kid=2a866059a591c190>: unable to sign digest, AKSError=-536363001}"},{"code":-3,"desc":"The operation couldn’t be completed. (CryptoTokenKit error -3.)","domain":"CryptoTokenKit"}],"epoch_ms":1790739422839,"event":"noninteractive_sign_failed","kind":"other_CryptoTokenKit_-3","t_ms":16.875}
@@ -347,7 +347,7 @@ proxenos-approval/1
 {"blob_bytes":324,"epoch_ms":1790739422871,"event":"enrolled","t_ms":25.130875}
 ok 0478ba79f201cb0682702e1395bc267b8bc99f12fa4b1e4ba92f6512f5dac51ccf0f2bed71465adc69ae1c44b29ec5996a6210baa4244a7b1bcff6ed03f787c48c
 proxenos-approval/1
-{"cmd":"load","epoch_ms":1790739422882,"event":"start","flags":[],"pid":46459,"signing":{"build_stamp":"c9ffab47","bundle":"-","bundle_path":"/private/var/folders/j7/hqdh9gd17x74yxtm8hv53ljr0000gn/T/tmp.RN6WbFVvST/b3/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"9ZFZ9363G2"},"t_ms":5.3644170000000004}
+{"cmd":"load","epoch_ms":1790739422882,"event":"start","flags":[],"pid":46459,"signing":{"build_stamp":"c9ffab47","bundle":"-","bundle_path":"/private/var/folders/j7/hqdh9gd17x74yxtm8hv53ljr0000gn/T/tmp.RN6WbFVvST/b3/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"ABCDE12345"},"t_ms":5.3644170000000004}
 {"epoch_ms":1790739422885,"event":"session","on_console":true,"screen_locked":false,"t_ms":8.7372080000000008}
 {"epoch_ms":1790739422886,"event":"key_loaded","pub_matches":true,"t_ms":9.6520829999999993}
 ok signed_without_interaction

@@ -340,7 +340,7 @@ its next refresh. Doing step 1 late rejects every seat immediately.
 # Runbook 3 — App Store Connect prerequisites
 
 > **STATUS: EXECUTED IN FULL (2026-08-05/06).** Steps 0–5 ran on the personal
-> Apple Developer membership (team `9ZFZ9363G2`, throwaway App ID
+> Apple Developer membership (team `ABCDE12345`, throwaway App ID
 > `dustin.douglas.TestingPleaseIgnore`); steps 6–9 ran at the byzantion/10.5b
 > device leg once 10.6a's public HTTPS deployment existed. The hard gate is
 > DISCHARGED: a real sandbox purchase reached an active row and a minted

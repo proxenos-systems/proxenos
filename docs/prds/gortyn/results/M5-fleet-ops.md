@@ -198,7 +198,7 @@ The two DIALING seats moved to the fielded head's build, one branch-bundles run
 (`M5-ops-redeploy-{odin-dev,mac-dev}.txt`): odin-dev `proxd-7d72e46`
 (`65c217ac…`, installed 21:59:54Z, posture `off`, epoch 27), mac-dev
 `proxd-7d72e46` (`9ea2a245…`, installed 22:02:51Z, `Identifier=proxd`, Team
-`9ZFZ9363G2`, posture `on`, the macOS guest image `65ead22c…` unpacked). The
+`ABCDE12345`, posture `on`, the macOS guest image `65ead22c…` unpacked). The
 Local Network prompt was answered on mac-dev; a host `ssh odin-dev true` then
 took 0.2 s (direct, not relay-only). The targets and fsn1 stay on main's
 0.27.2 (`cdd25b1`/`cdd25b1a`): their `serve_ssh` and admission paths are

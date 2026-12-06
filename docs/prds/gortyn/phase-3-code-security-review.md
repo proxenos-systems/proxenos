@@ -624,7 +624,7 @@ the branch's own rig, not on a dedicated bind-and-connect demonstration.
 The follow-up's certificate counter-cases are primary-source analysis,
 not observed certificate sessions. Q4 stays open by decision
 (`future/0111`, with `0114` beside it). The `derived` seat name and the
-hlin-1 runner fix are inherited (3.4; homelab-iac); the
+hlin-1 runner fix are inherited (3.4; the infra repo); the
 noncanonical-name tightening is a coordinated v1.0/phase-3 parser +
 matcher change; the wildcard-store capacity is `future/0113`.
 

@@ -320,7 +320,7 @@ kickoff's question number is in brackets.
     config line, not mechanism [Q2].** Before the sshd edit, `ssh <mjolnir
     uuid>.mesh` from mac-dev works (needs decision 9's `serve_ssh` and the
     `ssh-admission` record of decision 11); thor's `mjolnir` alias (today
-    plain `mjolnir.idealsolenoid.com:22`, no `ProxyCommand`) then gains
+    plain `mjolnir:22`, no `ProxyCommand`) then gains
     `ProxyCommand proxenos-ssh dial <uuid>.mesh` so `tools/fleet/win-pwsh`
     keeps working. Nothing in proxd changes for it. A LAN firewall exception
     for thor is rejected: it is the listener the gate exists to remove.
