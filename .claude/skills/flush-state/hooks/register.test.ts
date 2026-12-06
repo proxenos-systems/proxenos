@@ -735,6 +735,22 @@ test('auto: the pending pair\'s own flush turn starts its count again', async ($
   expect((await auto($)).skip).toMatch(/waits for the queued state flush/)
 })
 
+test('auto: only the first start of the pending pair\'s flush turn starts its count again', async ($, on) => {
+  const seen = engine(on, { optIn: '1' })
+  await start($)
+  await autoQueues($, seen, 1)
+  await flushTurn($, 1)
+  await $.turn.start({ text: 'one', turnId: 't1' })
+  await $.turn.start({ text: 'two', turnId: 't2' })
+
+  // The flush row starts a turn again, then one more turn: both count.
+  await flushTurn($, 1)
+  await $.turn.start({ text: 'three', turnId: 't3' })
+
+  // No longer pending: the next attempt queues the second flush.
+  await autoQueues($, seen, 2)
+})
+
 // The wake prompt: once after an auto pair's accepted compaction, never otherwise.
 
 test('wake: an auto pair whose compaction goes ahead submits exactly one prompt from the module', async ($, on) => {

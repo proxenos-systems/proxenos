@@ -79,10 +79,10 @@
 //   - any other compaction goes ahead on the main loop in between (a typed
 //     /compact or /flushcompact, or a trigger this module does not know): the
 //     same;
-//   - MAX_TURNS_WAITING other main-loop turns start first (its own flush
-//     turn starts the count again): the pending state ends, and should the
-//     pair run after all, the guard judges it, until a compaction goes ahead,
-//     after which its compaction is skipped too;
+//   - MAX_TURNS_WAITING other main-loop turns start first (the first start
+//     of its own flush turn starts the count again): the pending state ends,
+//     and should the pair run after all, the guard judges it, until a
+//     compaction goes ahead, after which its compaction is skipped too;
 //   - its queued /compact fails to queue;
 //   - the session starts again: the queued compaction is skipped.
 // When an auto pair's queued compaction is accepted and goes ahead, the
@@ -229,18 +229,20 @@ export const register: Register = on => {
   on('turn.start', async ($, e, next) => {
     const send = FLUSH_ROW.exec(e.text)?.[1]
     // Only the first start of a pending send's flush, on the main loop.
-    if (e.agentId === undefined && send !== undefined && sends.has(send) && sends.get(send) === undefined) {
+    const isFirstFlushStart = e.agentId === undefined && send !== undefined && sends.has(send) && sends.get(send) === undefined
+    if (isFirstFlushStart) {
       sends.set(send, await $.clock.now())
     }
     if (isOptedInHere && e.agentId === undefined) {
       // The no-growth rule holds inside one turn only.
       lastSkippedTokens = undefined
-      // The pending pair's own flush turn starts its count again; any other
-      // main-loop turn counts, and after MAX_TURNS_WAITING the pair is stale.
+      // The first start of the pending pair's own flush turn starts its count
+      // again; any other main-loop turn counts, a repeated start of that flush
+      // row included, and after MAX_TURNS_WAITING the pair is stale.
       const pending = pendingSend()
       const pair = pending === undefined ? undefined : autoPairs.get(pending)
       if (pending !== undefined && pair?.state === 'pending') {
-        if (send === pending) {
+        if (send === pending && isFirstFlushStart) {
           autoPairs.set(pending, { state: 'pending', turnsWaiting: 0 })
         } else {
           const turnsWaiting = pair.turnsWaiting + 1
