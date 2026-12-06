@@ -13,6 +13,8 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/commit-msg-table.XXXXXX") || exit 2
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/t/.githooks" "$tmp/t/scripts"
 cp "$here/commit-msg" "$tmp/t/.githooks/commit-msg"
+# a stand-in for rule 5's address check, which passes every message: so rule 5 runs, or is skipped, as python3 allows
+printf 'import sys\nsys.exit(0)\n' >"$tmp/t/scripts/check-private-addresses.py"
 cat >"$tmp/t/scripts/checks.sh" <<'EOF'
 #!/usr/bin/env bash
 # fake checks.sh: FAKE_RC is its exit; a report with one real-hit line and one advisory line
@@ -73,5 +75,13 @@ mkdir -p "$tmp/nopy"
 for c in bash dirname sed head tail grep printf env rm cat; do p=$(command -v "$c") && ln -sf "$p" "$tmp/nopy/$c"; done
 case_ "no python3: skipped with a line, the commit passes" 0 FAKE_RC=3 PATH="$tmp/nopy"
 expect_out "  the skip says so" "SKIPPED rule 7" 1
+mkdir -p "$tmp/stubpy"
+printf '#!/bin/sh\necho "Python was not found" >&2\nexit 49\n' >"$tmp/stubpy/python3"; chmod +x "$tmp/stubpy/python3"
+case_ "a python3 on PATH that cannot run (a stub that exits nonzero): skipped as no python3, the commit passes" 0 \
+  FAKE_RC=3 PATH="$tmp/stubpy:$PATH"
+expect_out "  rule 5's skip says so" "SKIPPED rule 5" 1
+expect_out "  rule 7's skip says so" "SKIPPED rule 7" 1
+case_ "a python3 that runs: rule 5 runs, with no skip line" 0 FAKE_RC=0
+expect_out "  and prints no SKIPPED rule 5 line" "SKIPPED rule 5" 0
 echo "$((n-fails))/$n cases pass"
 [ "$fails" -eq 0 ]

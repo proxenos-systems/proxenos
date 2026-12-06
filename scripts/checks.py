@@ -68,15 +68,17 @@ mode run from the worktree root, as the commit-msg hook runs it, writes ./checks
 (--keep keeps it).
 
 The tools run from the merge (the bytes CI runs): .githooks/commit-msg, scripts/check-change-text.py,
-scripts/check-disclosure.py, scripts/check-commit.sh, scripts/check-private-addresses.py,
-tools/tracker/tracker.mjs, tools/evidence/evidence.mjs, tools/review/threads.sh. Children run with
-PROXENOS_CHECKS_INNER=1, so the merge's commit-msg hook does not call this command again, and without the
-variables git exports to a hook (GIT_INDEX_FILE, GIT_DIR and the rest), so nothing reads or writes the committer's
-index or repository; the staged diff is read from the index git commit names, explicitly.
+scripts/check-disclosure.py (these two load scripts/gitpath.py from beside them), scripts/check-commit.sh,
+scripts/check-private-addresses.py, tools/tracker/tracker.mjs, tools/evidence/evidence.mjs,
+tools/review/threads.sh. Children run with PROXENOS_CHECKS_INNER=1, so the merge's commit-msg hook does not call
+this command again, and without the variables git exports to a hook (GIT_INDEX_FILE, GIT_DIR and the rest), so
+nothing reads or writes the committer's index or repository; the staged diff is read from the index git commit
+names, explicitly.
 """
 import argparse
 import difflib
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -406,11 +408,16 @@ class Trial:
 
     def unborn(self, rep, patch):
         """No commit yet (an unborn HEAD): an empty repository with the staged patch applied, which is the whole index
-        against the empty tree. -> True when the patch applied."""
+        against the empty tree. -> True when the patch applied; False when it did not (the repository stays empty)
+        or when git init failed (an rM FAIL that names it, and no repository)."""
+        rc, _, err = run(["git", "init", "-q", self.dir])
+        if rc != 0:
+            rep.row("rM", "merge the base (throwaway clone)", "FAIL",
+                    ["no commit yet (an unborn HEAD): git init of the throwaway repository %s failed" % self.dir]
+                    + ["git: " + l for l in tail(err, 3)])
+            return False
         rep.row("rM", "merge the base (throwaway clone)", "N/A",
                 ["no commit yet (an unborn HEAD): nothing to merge; judged against the empty tree"])
-        if run(["git", "init", "-q", self.dir])[0] != 0:
-            return False
         return not patch.strip() or git(self.dir, "apply", "--index", "-", inp=patch)[0] == 0
 
     def fallback(self, head, patch):
@@ -918,13 +925,11 @@ def row_trailer_check(rep, repo, sha, base_tip, grammar, a, store_repo=None):
             continue
         if not how.startswith("splice "):
             continue
-        m = re.search(r"\bat ([0-9a-f]{7,40})\s*$", t)
-        if not m:
-            stops.append("stop: %s: a splice trailer with no `at <sha>`" % name)
-            continue
-        rc, o, _ = git(repo, "rev-parse", "-q", "--verify", m.group(1) + "^{commit}")
+        # readTrailer refuses a splice how that does not end in ` at <sha>` (prob above), so this always matches
+        at_sha = re.search(r" at ([0-9a-f]{7,40})$", how).group(1)
+        rc, o, _ = git(repo, "rev-parse", "-q", "--verify", at_sha + "^{commit}")
         if rc != 0:
-            stops.append("stop: %s: at %s does not resolve" % (name, m.group(1)))
+            stops.append("stop: %s: at %s does not resolve" % (name, at_sha))
             continue
         at = o.decode().strip()
         if git(repo, "merge-base", "--is-ancestor", at, sha)[0] != 0:
@@ -1019,11 +1024,16 @@ def stage_staged(a):
     real = 0
     try:
         if unborn:
-            # a patch that does not apply leaves no tree: the rows that read one are SKIPPED, as with no merge
+            # A patch that does not apply leaves the repository empty: r2 and the change-text row, which need the
+            # patch, are SKIPPED; the address row and the scan still run, there. A failed git init leaves none.
             ok = trial.unborn(rep, patch)
             tree = trial.dir
-            where = "the empty tree with the staged patch (no commit yet)" if ok else \
-                "an empty tree (no commit yet; the staged patch did not apply to it, so no tree was made)"
+            if ok:
+                where = "the empty tree with the staged patch (no commit yet)"
+            elif os.path.isdir(os.path.join(tree, ".git")):
+                where = "an empty tree (no commit yet): the staged patch did not apply to it"
+            else:
+                where = "no tree (no commit yet): git init failed (row rM)"
             rep.header.append("judged on %s" % where)
         else:
             ok = trial.build(rep, head, patch)
@@ -1172,17 +1182,18 @@ def node_row(rep, rid, title, tree, args, ok_rcs=(0,)):
 
 def approved_paths(patch_file):
     """The paths a patch changes, each once, as git's own patch parser reads them (quoted, spaced or renamed
-    names alike): a rename keeps both names, an edit gives one. [] when git reads no path from it."""
+    names alike): a rename keeps both names, an edit gives one. -> (paths, git's own error lines): no paths when
+    git reads none from it, and the lines say why when git refused it."""
     # In an empty directory that no repository holds: inside one, git apply drops every path outside the caller's
     # subdirectory, and the list comes back short.
     d = tempfile.mkdtemp(prefix="checks-apply-")
     try:
-        rc, out, _ = run(["git", "apply", "--numstat", "-z", os.path.abspath(patch_file)], cwd=d,
+        rc, out, err = run(["git", "apply", "--numstat", "-z", os.path.abspath(patch_file)], cwd=d,
                          env_extra={"GIT_CEILING_DIRECTORIES": os.path.dirname(d)})
     finally:
         shutil.rmtree(d, ignore_errors=True)
     if rc != 0:
-        return []
+        return [], ["git: " + l for l in tail(err, 4)]
     only, f, i = [], out.split(b"\0"), 0
     while i < len(f):
         parts = f[i].split(b"\t", 2)
@@ -1194,7 +1205,7 @@ def approved_paths(patch_file):
             p = raw.decode("utf-8", "surrogateescape")
             if p and p not in only:
                 only.append(p)
-    return only
+    return only, []
 
 
 def stage_commit(a):
@@ -1240,7 +1251,7 @@ def stage_commit(a):
                 appr += ["--msg-sha256", a.approved_msg_sha256]
         if a.approved_diff_sha256:
             appr += ["--diff-sha256", a.approved_diff_sha256]
-        patch_paths = approved_paths(a.approved_patch) if a.approved_patch else []
+        patch_paths, patch_why = approved_paths(a.approved_patch) if a.approved_patch else ([], [])
         for p in patch_paths:
             appr += ["--only", p]
         for p, h in (a.file or []):
@@ -1249,7 +1260,8 @@ def stage_commit(a):
         if is_public(a):
             rep.row("r11a", title, "N/A", ["local-only row"])
         elif a.approved_patch and not patch_paths:
-            rep.row("r11a", title, "FAIL", ["--approved-patch was given and no path was read from it: nothing compared"])
+            rep.row("r11a", title, "FAIL", ["--approved-patch was given and no path was read from it: nothing compared"]
+                    + patch_why)
         elif not appr:
             rep.row("r11a", title, "N/A", ["no approved message, diff, paths or file given: no comparison made"])
         else:
@@ -1776,7 +1788,8 @@ if (cmd === "lint") {
 '''
 
 FIXTURE_TOOLS = ["scripts/checks.py", "scripts/checks.sh", "scripts/check-change-text.py", "scripts/check-commit.sh",
-                 "scripts/check-disclosure.py", "scripts/disclosure-classes.tsv", "scripts/check-private-addresses.py",
+                 "scripts/check-disclosure.py", "scripts/gitpath.py", "scripts/disclosure-classes.tsv",
+                 "scripts/check-private-addresses.py",
                  "scripts/private-address-allowlist.tsv", ".githooks/commit-msg", "tools/evidence/evidence.mjs"]
 # Fixture literals are assembled at run time, so this file holds none its own scan classes match.
 F_HOME = "/" + "Users/someone/x"
@@ -1976,6 +1989,30 @@ def plants(t):
         got = [str(e)]
     t.check("readTrailer: the 14 trailers read as the copy it replaced read them", got == [v for _, v in DIFF_TRAILERS],
             "%d differ" % sum(g != v for g, (_, v) in zip(got, DIFF_TRAILERS)))
+    # scripts/gitpath.py: the one C-quoted path reading both scanners load from beside themselves
+    lone = os.path.join(t.tmp, "lone")
+    os.makedirs(lone)
+    for name in ("check-disclosure.py", "check-change-text.py"):
+        shutil.copy(os.path.join(HERE, name), os.path.join(lone, name))
+        rc, _, err = run(["python3", "-I", os.path.join(lone, name), "--out", os.path.join(lone, "out")])
+        t.check("%s without scripts/gitpath.py beside it: exit 2, naming it, never a run without it" % name,
+                rc == 2 and "gitpath.py" in err.decode(errors="replace"), "exit %d" % rc)
+    spec = importlib.util.spec_from_file_location("gitpath", os.path.join(HERE, "gitpath.py"))
+    gp = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gp)
+    cases = [(b'"docs/n\\303\\251.md"', "docs/n\u00e9.md".encode()), (b'"a\\tb"', b"a\tb"),
+             (b'"a\\"b"', b'a"b'), (b'"\\8\\9x"', b"89x"), (b'"\\400"', b"400"), (b"plain", b"plain"),
+             (b'"end\\"', b"end\\"), (b'"\\800"', b"800")]
+
+    def unq(q):
+        try:
+            return gp.c_unquote(q)
+        except ValueError as e:
+            return "error: %s" % e
+
+    t.check("gitpath.c_unquote: three octal digits are one byte; an 8, a 9 or a value over 255 is a one-character "
+            "escape, never an error", all(unq(q) == want for q, want in cases),
+            " ".join(repr(unq(q)) for q, _ in cases))
     co = "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n"
     msg = os.path.join(t.tmp, "msg.txt")
     open(msg, "w").write("docs: a note\n\nOne line of docs.\n\n" + co)
@@ -2081,6 +2118,7 @@ def plants(t):
     t.check("staged, no commit yet: a finished report against the empty tree, never a crash",
             rc in (0, 1) and "VERDICT:" in out and "Traceback" not in out and "no commit yet" in body, str(rc))
     t.write(U, "scripts/check-change-text.py", open(os.path.join(HERE, "check-change-text.py")).read())
+    t.write(U, "scripts/gitpath.py", open(os.path.join(HERE, "gitpath.py")).read())
     t.g(U, "add", "-A")
     rc, body, out = t.stage(["staged", "--msg", msg, "--lint", "never", "--local-base", "--repo", U])
     t.expect("staged, no commit yet, the change-text tool staged: r3 is SKIPPED (no commit to resolve it against)",
@@ -2091,6 +2129,19 @@ def plants(t):
     rc, body, _ = t.stage(["staged", "--msg", msg, "--lint", "never", "--local-base", "--repo", U])
     t.check("staged, no commit yet: a real hit in the staged files still refuses (exit 3)",
             rc == 3 and "real hit: fix before committing: P4-path docs/leak.md:1" in body, str(rc))
+    # git apply refuses the staged patch under apply.whitespace=error (a line ending in a space)
+    U2 = os.path.join(t.tmp, "unborn-noapply")
+    run(["git", "init", "-q", U2], env_extra={"HOME": t.home})
+    t.write(U2, "docs/page.md", "a trailing space \n")
+    t.g(U2, "add", "-A")
+    rc, body, out = t.stage(["staged", "--msg", msg, "--lint", "never", "--local-base", "--repo", U2],
+                            env={"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "apply.whitespace",
+                                 "GIT_CONFIG_VALUE_0": "error"})
+    t.check("staged, no commit yet, a staged patch git apply refuses: the header names the empty tree it was "
+            "judged on, the report is finished, r2 is SKIPPED",
+            "judged on an empty tree (no commit yet): the staged patch did not apply to it" in body
+            and "no tree was made" not in body and "VERDICT:" in out
+            and re.search(r"^r2\s+SKIPPED", body, re.M) is not None, str(rc))
     om = t.g(W, "rev-parse", "refs/remotes/origin/main")
     t.g(W, "update-ref", "-d", "refs/remotes/origin/main")
     rc, body, _ = t.stage(nowhere)
@@ -2617,6 +2668,14 @@ def plants(t):
     open(junk, "w").write("not a patch\n")
     rc, body, _ = t.stage(["commit", "--approved-patch", junk] + R)
     t.expect("commit: --approved-patch from which no path is read fails, never N/A", body, "r11a", ("FAIL",))
+    cut = os.path.join(t.tmp, "cut.patch")
+    open(cut, "w").write("diff --git a/docs/c.md b/docs/c.md\nnew file mode 100644\n--- /dev/null\n+++ b/docs/c.md\n"
+                         "@@ -0,0 +1,3 @@\n+c\n")
+    rc, body, _ = t.stage(["commit", "--approved-patch", cut] + R)
+    t.expect("commit: an --approved-patch git refuses (a truncated hunk) fails", body, "r11a", ("FAIL",))
+    t.check("commit: and r11a carries git's own line, so a corrupt patch reads apart from an empty one",
+            any(l.strip().startswith("git: ") and "corrupt patch" in l for l in t.row_lines(body, "r11a")),
+            " | ".join(t.row_lines(body, "r11a")))
     t.g(W, "reset", "-q", "--hard", "HEAD~1")
     t.g(W, "checkout", "-q", "-b", "side2", t.main)
     t.write(W, "docs/s.md", "s\n")

@@ -1,9 +1,20 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-checks-delta1-picks-1 | 2026-12-05 | Operator: after the second review of the commit hook, a python3 that is on the path but cannot run counts as no python3, so the hook's two checks that need it are each skipped with a line and a crash of the checker still refuses; and the hook's run keeps merging the clone's own copy of `main` from `origin`, never a stacked branch's base or another remote. [§](#rr-checks-delta1-picks-1--the-commit-hook-after-its-second-review) |
 | rr-checks-review1-picks-1 | 2026-12-05 | Operator: after the commit hook's first review, a home or scratch path stays a real hit in every folder; a secret's form is one of three key prefixes followed by 20 or more key characters; the hook's run makes no network call and merges the local base; any crash refuses the commit; and `evidence.mjs` exports the trailer reading that `touched` calls, which the checks command uses. [§](#rr-checks-review1-picks-1--the-commit-hook-after-its-first-review) |
 | rr-checks-slice1-plan-clear-1 | 2026-12-04 | Arbiter: the checks command's slice 1 is built on its plan; the tracked change-text check is ported from the form that takes a two- or three-digit owed id; and `evidence.mjs` gains the `export` keyword on four constants, `TEST_ATTR`, `FN_LINE`, `TRAILER` and `HOW`, and no other change, its self-test passing unchanged. [§](#rr-checks-slice1-plan-clear-1--the-checks-command-is-built-and-evidencemjs-exports-four-patterns) |
 | rr-checks-secret-hit-2 | 2026-12-04 | Operator: a match of the disclosure scan's secret class is a real hit that the commit hook refuses, the fifth kind beside a home or scratch path, a uuid, a refused address and a desk id. [§](#rr-checks-secret-hit-2--a-secrets-form-is-a-real-hit-at-a-commit) |
 | rr-checks-uuid-hit-2 | 2026-12-04 | Operator: a uuid outside the ruled nextest line is a real hit in a message or text, and in an added line, path name or binary whose path is outside `crates/`, `spikes/` and `app/`; under those three it is an advisory stop at a commit, and the final-head range still prints it as a stop. [§](#rr-checks-uuid-hit-2--where-a-uuid-is-a-real-hit-at-a-commit) |
+
+### rr-checks-delta1-picks-1 — the commit hook after its second review
+
+- **Date:** 2026-12-05
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The second review of the checks command raised two points on the commit hook. (1) The hook asks only whether a python3 is on the path. On a Windows seat, that finds the stub Windows puts there when Python is not installed, which exits with an error. Read from the hook's code, not run on such a seat: its private-address check of the message already refuses every commit there, and since rr-checks-review1-picks-1 made a crash refuse the commit, the checks command's run does too. (2) The hook's run merges the clone's own `origin/main`. For a branch stacked on another branch, that is the wrong base. In a fork clone, `origin` is the fork, but the fetching runs already read `origin` too. Which way does each go?
+- **Decision:** (1) The hook tests that python3 runs, not only that it is on the path. A python3 that cannot run counts as none: the message's private-address check and the checks command's run are skipped, each with a line saying so. A crash of the checker itself still refuses the commit. (2) No change. The hook's run merges the clone's own `origin/main` by design.
+- **Why:** (1) A python3 that cannot run is a missing tool, not a failed check, and it must not lock a seat out of every commit. (2) Pull requests here are not stacked and target `main`, and the hook makes no network call to learn another base.
+- **Supersedes:** none
 
 ### rr-checks-review1-picks-1 — the commit hook after its first review
 

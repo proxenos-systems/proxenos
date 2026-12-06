@@ -24,7 +24,8 @@
 #      -m` keeps them (so `commit -v` over a grandfathered literal is refused;
 #      commit without -v there). The pre-push hook
 #      re-reads the pushed range's stored messages (a `--no-verify` commit
-#      included). No python3, or no script: skipped.
+#      included). No python3 that runs, or no script: skipped, with a line
+#      saying so.
 #   6. Every line that starts `Ruling:` (any case; spaces or tabs before the
 #      colon) is a trailer git reads, and its value is one ruling id: the
 #      shape CI's `tracker.mjs rulings` requires (rr-rulings-ledger-28), judged
@@ -54,8 +55,8 @@
 #      when the command or its scanner crashes, saying nothing was scanned.
 #      Every other result passes, with one line naming the report. A line that is not a real hit passes
 #      once a maintainer's ruling answers it in docs/decisions/answered/
-#      (that directory's README). No python3, or no script: skipped, with a
-#      line saying so. The command's own runs set PROXENOS_CHECKS_INNER, and
+#      (that directory's README). No python3 that runs, or no script:
+#      skipped, with a line saying so. The command's own runs set PROXENOS_CHECKS_INNER, and
 #      this step does not run under it (the command runs this hook on a merge).
 #      A merge in progress (MERGE_HEAD) is not scanned by this step; the
 #      command's range stage judges a merge commit's own lines.
@@ -88,6 +89,11 @@
 # agent-hooks job):   .githooks/commit-msg --test
 set -uo pipefail
 
+# A python3 that runs, not only one on PATH: `command -v` also finds a stub that
+# exits nonzero (Windows' App Execution Alias in WindowsApps), and rules 5 and 7
+# treat such a host as one with no python3, never as a crash.
+python3_runs() { command -v python3 >/dev/null 2>&1 && python3 -c '' >/dev/null 2>&1; }
+
 check_message() {
   # $1 = path to the message file.  Prints the violation and returns 1.
   local file="$1"
@@ -95,8 +101,10 @@ check_message() {
   # what is left, but `git commit -m` keeps `#` lines.
   local lint
   lint="$(dirname "${BASH_SOURCE[0]}")/../scripts/check-private-addresses.py"
-  if [ -f "$lint" ] && command -v python3 >/dev/null 2>&1; then
+  if [ -f "$lint" ] && python3_runs; then
     python3 -I "$lint" --message "$file" || return 1
+  else
+    echo "commit-msg: SKIPPED rule 5 (scripts/check-private-addresses.py --message): no python3 that runs, or no script." >&2
   fi
 
   # lines: above git's scissors line (rules 1, 2 and 4); all_lines: the whole
@@ -404,8 +412,8 @@ run_checks() {
   [ -n "${PROXENOS_CHECKS_INNER:-}" ] && return 0
   local checks out rc report
   checks="$(dirname "${BASH_SOURCE[0]}")/../scripts/checks.sh"
-  if [ ! -f "$checks" ] || ! command -v python3 >/dev/null 2>&1; then
-    echo "commit-msg: SKIPPED rule 7 (scripts/checks.sh staged): no python3 or no script." >&2
+  if [ ! -f "$checks" ] || ! python3_runs; then
+    echo "commit-msg: SKIPPED rule 7 (scripts/checks.sh staged): no python3 that runs, or no script." >&2
     return 0
   fi
   out=$(bash "$checks" staged --local-base --msg "$1" 2>&1); rc=$?

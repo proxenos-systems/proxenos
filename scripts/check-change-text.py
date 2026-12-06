@@ -33,6 +33,24 @@ import re
 import subprocess
 import sys
 
+
+def _load_gitpath(tool):
+    """scripts/gitpath.py, loaded from beside this file (run under -I, which puts no script directory on the path):
+    the one reading of a C-quoted git path. Missing or unreadable: exit 2 naming it, never a run without it."""
+    import importlib.util
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gitpath.py")
+    try:
+        spec = importlib.util.spec_from_file_location("gitpath", p)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+    except (OSError, ImportError) as e:
+        sys.stderr.write("%s: ERROR: cannot load %s, which this script needs beside it: %s\n" % (tool, p, e))
+        sys.exit(2)
+
+
+gitpath = _load_gitpath("check-change-text")
+
 GREP = "/usr/bin/grep"
 # Words that often carry a claim the writer should re-read.
 WORD_PATTERN = r"only|none|every|all|each|same|unchanged|never|always|nothing|because|since|earlier|identical|whole"
@@ -69,27 +87,10 @@ PATHSPEC_ENV = ("GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHS
 
 
 
-C_ESCAPES = {b"a": 7, b"b": 8, b"t": 9, b"n": 10, b"v": 11, b"f": 12, b"r": 13, b'"': 34, b"\\": 92}
-
-
 def _diff_name(raw):
     """A `---`/`+++` line's path, its a/ or b/ prefix dropped: git ends a name that holds a space with a TAB, and
     C-quotes a name with a special or non-ASCII byte (octal escapes)."""
-    raw = raw.rstrip(b"\t")
-    if len(raw) > 1 and raw[:1] == b'"' and raw[-1:] == b'"':
-        body, out, i = raw[1:-1], bytearray(), 0
-        while i < len(body):
-            if body[i:i + 1] == b"\\" and i + 1 < len(body):
-                if body[i + 1:i + 4].isdigit() and len(body[i + 1:i + 4]) == 3:
-                    out.append(int(body[i + 1:i + 4], 8))
-                    i += 4
-                    continue
-                out.append(C_ESCAPES.get(body[i + 1:i + 2], body[i + 1]))
-                i += 2
-                continue
-            out.append(body[i])
-            i += 1
-        raw = bytes(out)
+    raw = gitpath.c_unquote(raw.rstrip(b"\t"))
     return None if raw == b"/dev/null" else raw.split(b"/", 1)[1]
 
 class Tree:
@@ -152,9 +153,9 @@ class Tree:
             elif line.startswith(b"deleted file mode"):
                 cur["deleted"] = True
             elif line.startswith(b"rename from "):
-                cur["rename_from"] = line[len(b"rename from "):]
+                cur["rename_from"] = gitpath.c_unquote(line[len(b"rename from "):])
             elif line.startswith(b"rename to "):
-                cur["new"] = line[len(b"rename to "):]
+                cur["new"] = gitpath.c_unquote(line[len(b"rename to "):])
                 cur["old"] = cur["rename_from"]
             elif line.startswith(b"GIT binary patch") or line.startswith(b"Binary files "):
                 cur["binary"] = True
@@ -640,6 +641,7 @@ def selftest(out_dir, repro_dir):
     write("docs/prds/rr/owed/t1/101-a-later-thing.md", "# owed\n")
     write("docs/future/0042-a-future.md", "# future\n")
     write("docs/sp ace.md", "keep me\nremove me\nkeep too\n")
+    write("docs/n\u00e9.md", "a renamed page\n")
     g("add", "-A")
     g("commit", "-q", "-m", "base")
     base_sha = g("rev-parse", "HEAD")
@@ -660,6 +662,10 @@ def selftest(out_dir, repro_dir):
     write("docs/sp ace.md", "keep me\nkeep too\n")
     spaced_patch = write("spaced.patch", g("--literal-pathspecs", "diff", "--binary", "--", "docs/sp ace.md") + "\n",
                          base=out_dir)
+    # A fourth patch is a pure rename of a non-ASCII name: no ---/+++ lines, and git C-quotes its rename lines.
+    g("mv", "docs/n\u00e9.md", "docs/n\u00f6.md")
+    renamed_patch = write("renamed.patch", g("-c", "core.quotepath=true", "diff", "--cached", "-M", "--binary",
+                                             "--", "docs/n\u00e9.md", "docs/n\u00f6.md") + "\n", base=out_dir)
     # The fixture's work tree stays dirty; the checks read the commit, never the work tree.
 
     good = write("good.txt", (
@@ -678,6 +684,7 @@ def selftest(out_dir, repro_dir):
         base=out_dir)
     star = write("star.txt", "Subject\n\nIt says \"unchanged evidence bytes\".\n", base=out_dir)
     spaced = write("spaced.txt", "Subject\n\nIt used to say \"remove me\".\n", base=out_dir)
+    renamed = write("renamed.txt", "Subject\n\nIt says \"a renamed page\".\n", base=out_dir)
     words = write("words.txt", (
         "Only the first run passed.\nthe re-run passed everything: 1258 of 1258.\n"
         "The rootdisk.raw anchor was not recorded.\nhash %s\n") % ("ab" * 32), base=out_dir)
@@ -741,6 +748,11 @@ def selftest(out_dir, repro_dir):
              "found only in its REMOVED line, never as the head's line",
              "REMOVED line docs/sp ace.md:2" in gone and "; docs/sp ace.md:2" not in gone
              and "not reconstructed" not in body)
+        totals, nf, body = go("renamed", [renamed], renamed_patch)
+        moved = line_for(body, "a renamed page")
+        case("C23 a pure rename of a non-ASCII name is read through git's C-quoted rename lines: the text is found "
+             "under the new name, never as the head's old one",
+             "docs/n\u00f6.md:1" in moved and "docs/n\u00e9.md:1" not in moved and "not reconstructed" not in body)
         totals, nf, body = go("good-headonly", [good], None)
         case("C7 without --diff: the LOUD head-only line is printed", "!!! PATH:LINE CHECKED AGAINST THE HEAD" in body)
         case("C8 without --diff: docs/a.md:8 is NOT FOUND (exists only with the patch)",

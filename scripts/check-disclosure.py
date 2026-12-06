@@ -99,6 +99,24 @@ GREP = "/usr/bin/grep"
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 MAX_SHOWN = 400
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def _load_gitpath(tool):
+    """scripts/gitpath.py, loaded from beside this file (run under -I, which puts no script directory on the path):
+    the one reading of a C-quoted git path. Missing or unreadable: exit 2 naming it, never a run without it."""
+    import importlib.util
+    p = os.path.join(HERE, "gitpath.py")
+    try:
+        spec = importlib.util.spec_from_file_location("gitpath", p)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+    except (OSError, ImportError) as e:
+        sys.stderr.write("%s: ERROR: cannot load %s, which this script needs beside it: %s\n" % (tool, p, e))
+        sys.exit(2)
+
+
+gitpath = _load_gitpath("check-disclosure")
 SELF_EXEMPT = "scripts/disclosure-classes.tsv"
 RULES = ("ruling-row", "nextest-transcript", "tracked-path", "address-lane", "noreply", "role-word", "judge",
          "stop", "desk-id", "secret", "change-text-stop")
@@ -229,27 +247,6 @@ def check_patterns(classes):
 # ---------------------------------------------------------------- targets
 # A target is (kind, place-of-target, [(place, full line bytes)]); kind is msg | text | added | paths | blob.
 
-def c_unquote(b):
-    """A path git wrote C-quoted ("a\303\251") -> its bytes; an unquoted one is returned as is."""
-    if not (b.startswith(b'"') and b.endswith(b'"') and len(b) >= 2):
-        return b
-    out, i, body = bytearray(), 0, b[1:-1]
-    esc = {ord("n"): 10, ord("t"): 9, ord('"'): 34, ord("\\"): 92, ord("a"): 7, ord("b"): 8, ord("f"): 12,
-           ord("r"): 13, ord("v"): 11}
-    while i < len(body):
-        c = body[i]
-        if c != 92:
-            out.append(c)
-            i += 1
-        elif body[i + 1:i + 2].isdigit():
-            out.append(int(body[i + 1:i + 4], 8))
-            i += 4
-        else:
-            out.append(esc.get(body[i + 1], body[i + 1]))
-            i += 2
-    return bytes(out)
-
-
 def header_path(line):
     """The new path a `diff --git` header names, or None when it cannot be read without guessing: git leaves a
     name with spaces unquoted, so `a/X b/Y` splits only where both halves are the same name, and a quoted pair is
@@ -271,7 +268,7 @@ def header_path(line):
         parts.append(cur)
         if len(parts) != 2:
             return None
-        new = c_unquote(parts[1])
+        new = gitpath.c_unquote(parts[1])
         return new[2:] if new.startswith(b"b/") else None
     if rest.count(b" b/") == 1:
         return rest.split(b" b/", 1)[1]

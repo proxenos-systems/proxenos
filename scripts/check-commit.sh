@@ -50,8 +50,11 @@ if [ "${1:-}" = "--self-test" ]; then
   gt switch -q --orphan root; echo r >"$t/r/r.txt"; gt add -A; gt commit -qm root
   root=$(gt rev-parse HEAD)
   gt switch -q main
-  gt switch -q -c nl "$main"; printf 'a\nb\nc' >"$t/r/n.txt"; gt add -A; gt commit -qm nl
+  gt switch -q -c nl "$main"; printf 'a\nb\nc' >"$t/r/n.txt"
+  mkdir "$t/r/d"; for f in 1 2 3; do echo "$f" >"$t/r/d/$f"; done; gt add -A; gt commit -qm nl
   nl=$(gt rev-parse HEAD)
+  dn=$(git -C "$t/r" show "$nl:d" | awk 'END { print NR }')
+  dh=$(git -C "$t/r" show "$nl:d" | shasum -a 256 | cut -d' ' -f1)
   gt switch -q main
   gt switch -q -c names "$main"; echo x >"$t/r/a.txt"; echo y >"$t/r/b.txt"; echo z >"$t/r/$(printf 'q\tr.txt')"
   gt add -A; gt commit -qm names
@@ -84,6 +87,8 @@ if [ "${1:-}" = "--self-test" ]; then
   row "--lines: a last line with no newline"      0 "$nl" --lines n.txt 3
   row "--lines: a wrong count"                    1 "$nl" --lines n.txt 2
   row "--lines: a path absent from the commit"    1 "$nl" --lines absent.txt 0
+  row "--lines: a directory, not a file"          1 "$nl" --lines d "$dn"
+  row "--file: a directory, not a file"           1 "$nl" --file d "$dh"
   row "--only: the exact names, a tab in one"     0 "$names" --only a.txt --only b.txt --only "$(printf 'q\tr.txt')"
   row "--only: one name holding a newline, not two" 1 "$ab" --only "$(printf 'a.txt\nb.txt')"
   row "--only: a C-quoted name, not the raw one"  1 "$names" --only a.txt --only b.txt --only '"q\tr.txt"'
@@ -190,12 +195,14 @@ while [ $# -gt 0 ]; do
       shift 2 ;;
     --file)
       h=$(g show "$full:$2" 2>/dev/null | shasum -a 256 | cut -d' ' -f1)
-      if g cat-file -e "$full:$2" 2>/dev/null && [ "$h" = "$3" ]; then pass_line "$2 sha256 = $3"; else fail_line "$2 sha256: want $3, got $h"; fi
+      # a file: cat-file -e also accepts a directory, whose git show is a listing
+      if [ "$(g cat-file -t "$full:$2" 2>/dev/null)" = blob ] && [ "$h" = "$3" ]; then pass_line "$2 sha256 = $3"; else fail_line "$2 sha256: want $3, got $h"; fi
       shift 3 ;;
     --lines)
       # awk counts a last line with no newline; wc -l counts newline bytes and would miss it
-      # a path absent from the commit has no line count: awk would print 0 for git show's empty output
-      if g cat-file -e "$full:$2" 2>/dev/null; then n=$(g show "$full:$2" | awk 'END { print NR }'); else n="(no such file)"; fi
+      # a path absent from the commit, or a directory, has no line count: awk would count git show's empty output
+      # or its listing
+      if [ "$(g cat-file -t "$full:$2" 2>/dev/null)" = blob ]; then n=$(g show "$full:$2" | awk 'END { print NR }'); else n="(no such file)"; fi
       if [ "$n" = "$3" ]; then pass_line "$2 lines = $3"; else fail_line "$2 lines: want $3, got $n"; fi
       shift 3 ;;
     --branch)
