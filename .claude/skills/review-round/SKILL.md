@@ -1,12 +1,13 @@
 ---
 name: review-round
-description: The local review round before EVERY push — a medium --fix fixer pass, its diff read hunk by hunk, the gate, then a fresh read-only pre-check with the severity floor and one rule-level lens; then the PR's thread lifecycle (threads.sh reply, close-round).
+description: The local review round before EVERY push, except the kinds in docs/build/review-process.md "Pushes that skip the local round" — a medium --fix fixer pass, its diff read hunk by hunk, the gate, then a fresh read-only pre-check with the severity floor and one rule-level lens; then the PR's thread lifecycle (threads.sh reply, close-round).
 argument-hint: [lens]
 disable-model-invocation: true
 ---
-Run one local review round in the worktree, before a push. The process page is
-`docs/build/review-process.md`. `$ARGUMENTS`, if given, is this round's lens
-(step 4).
+Run one local review round in the worktree, before a push (except the kinds in
+"Pushes that skip the local round"). The process page is
+`docs/build/review-process.md`; "lane step N" in this file is step N of its "A
+lane's order". `$ARGUMENTS`, if given, is this round's lens (step 4).
 
 ## The round
 
@@ -85,21 +86,30 @@ a CLAUDE.md invariant or a memory rule) and name it in the report.
 - An empty, cut-off or malformed answer (no `CLEAN`, no finding blocks) →
   the round is VOID, not clean: run the pre-check again, never push on it.
 - A MAJOR → STOP. The loop ends; the finding goes to the operator.
-- Minors at or above the floor → fix them, then commit the round's kept
-  hunks and these fixes (message shown to the operator first) so HEAD moves
-  and round 2's fixer and pre-check read them; back to step 1 for round 2.
+- Minors at or above the floor → fix them, then commit the round's kept hunks
+  and these fixes (message shown to the operator first; lane step 1 first) so
+  HEAD moves and round 2's fixer and pre-check read them; back to step 1 for
+  round 2.
 - The cap is soft, for a MAJOR only: two loops by default. A further round
   needs a named reason — a MAJOR, including one a fix introduced — and the
   operator's go-ahead (a MAJOR already stops the loop and goes to them).
   Never for minors or polish; the report names the reason.
 
-**5. Report**, in a few lines: the range, the fixer's findings (applied /
-kept / reverted / skipped), the gate result, the pre-check verdict and its
-lens, and any ruling lines. Then commit the kept hunks (message shown to the
-operator first; minors grouped in one commit) and push under the session's
-own rules.
+**5. Report**, in a few lines: the range, the fixer's findings (applied / kept /
+reverted / skipped), the gate result, the pre-check verdict and its lens, the
+uncited runs of lane step 1 (run id and red row), and any ruling lines. Then
+commit the kept hunks (message shown to the operator first; minors grouped in
+one commit; lane step 1 first), then lane steps 3 and 4 under the session's own
+rules.
 
 ## After the push: the PR's review and its threads
+
+The local round (this skill) is step 2 of a lane's order
+(`docs/build/review-process.md`, "A lane's order"). The cited proof batch
+comes only after the PR's last review returns no code finding and its text
+findings are in step 2's docs commit; it runs at the PR's final head (that
+commit, or the reviewed head when the review found no text) with CI green
+there, and never holds a push.
 
 - At PR open, the default is `/review medium` — `high` by default for a T1 PR
   (`docs/build/review-process.md`, "Risk tiers"): it pads, so it runs only where a
@@ -120,9 +130,9 @@ own rules.
   text: it becomes a named measurement gate or a question to the operator.
 - A fix that changes one platform's behaviour states the others' in the same
   state (macOS, Linux, Windows; or why one does not apply).
-- After a `/review`, the fix round is this skill again, then the push, then a
-  reply on EVERY finding, written against the pushed diff
-  (`tools/review/threads.sh list <pr>` first: `~` marks an outdated anchor;
+- After a `/review`, the fix round is this skill again (lane step 1 first), then
+  lane steps 3 and 4, then a reply on EVERY finding, written against the pushed
+  diff (`tools/review/threads.sh list <pr>` first: `~` marks an outdated anchor;
   the thread keeps its id):
   - `threads.sh reply <pr> <id> --fixed <sha> "<what changed + the proof>"`
   - `threads.sh reply <pr> <id> --not-changed "<why>"` (resolves too)

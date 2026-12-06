@@ -1,8 +1,9 @@
 # Review process — the round before a push, the threads after it
 
 How a change gets reviewed between the author's worktree and `main`: a local
-round before every push, the on-demand Claude review at PR open, and a
-lifecycle that leaves every finding answered and the handled ones collapsed.
+round before every push (except the kinds under "A lane's order"), the
+on-demand Claude review at PR open, and a lifecycle that leaves every finding
+answered and the handled ones collapsed.
 The review workflow itself (trigger, posture, certification) is in
 [`release-engineering-followups.md`](../release-engineering-followups.md)
 § "Claude Code PR review — on demand"; the measurements this process rests
@@ -12,7 +13,7 @@ on are under Metrics below.
 
 | moment | what | effort |
 |---|---|---|
-| before EVERY push | the `review-round` skill (`/review-round [lens]`) in the worktree | `medium` |
+| before EVERY push | the `review-round` skill (`/review-round [lens]`) in the worktree, unless the push is one of the kinds in [A lane's order](#a-lanes-order) | `medium` |
 | PR open | a maintainer's `/review medium` (asked for, never assumed) | `medium`; `high` by default for a T1 PR |
 | after each review's fix push | the round again, a reply on every finding, `close-round`, then `/review delta medium` when the PR's tier earns it (below) | `medium` |
 
@@ -94,6 +95,55 @@ status comment says so (S1, #573). Either way, first read the incomplete run's c
 `git show … && git diff …` or a path-limited diff is a false incomplete, and
 its findings stand.
 
+## A lane's order
+
+Every change runs these steps in this order (step 2 except for the pushes
+listed below), and each fix a review asks for runs them again from step 1:
+
+1. **The commit.** Each new or changed pin's splice runs once, uncited, before
+   it (red, with a parsed row), and the round's report names that run. A commit
+   that changes a splice's own lines re-cuts that splice in that commit, its
+   uncited run before it.
+2. **The local round and its fixes** (the round's steps are above; the skill is
+   not model-invocable, so a builder runs its steps by hand, whole and in order,
+   on its coordinator's go). Text a review triage already names goes in that
+   round's fix commit, whose message names both the code and the text; later
+   text goes in one docs commit before step 6's freeze. That commit takes the
+   local round unless it is kind (a); it, or that round's fix commit when the
+   round makes one, is the head the cited batch and the range scan run at.
+3. **The gate and `touched`.** The gate runs on the tree that will be pushed (a
+   local round's gate counts when the commit holds the tree it gated);
+   `evidence.mjs touched` runs in CI's form, at the head that will be pushed.
+4. **The push.** A push never waits for a proof batch.
+5. **The PR's reviews and deltas** (the tier rules above). While a review is
+   open, the PR body names no proof table for the newest fixes.
+6. **The proof batch, once.** The uncited pre-run and the materials for the
+   predictions may start at the last push, once the last local round before
+   that push closed with no code finding, alongside CI. Once the last review
+   returns no code finding and its text findings are in step 2's docs commit,
+   the predictions are frozen at the PR's final head (that commit, or the
+   reviewed head when the review found no text) with CI green there, and ONE
+   cited proof batch runs at it, with the PR's one `scripts/checks.sh range`
+   scan. At the end, every earlier cited splice is re-checked, uncited, for
+   its offsets only; a difference joins the batch.
+7. **The body's proof table**, then the merge clear and the merge.
+
+**Pushes that skip the local round.** A push skips the round only when every
+commit in it is one of these:
+
+- (a) a docs change that the arbiter (the session that rules on a lane's
+  questions for the operator) dictated word for word and has read against its
+  ruling;
+- (b) a record rebuilt by machine;
+- (c) record texts or proof files (predictions, tables, splice patches) that
+  the arbiter accepted by hash;
+- (d) a merge of `main` that git completed with no conflict and no hand edit,
+  which the arbiter has checked (`git show --remerge-diff --format=` on the
+  merge prints nothing).
+
+Every other push runs the round first. Skipping the round skips nothing else
+a push needs.
+
 ## The thread lifecycle
 
 Every finding gets an answer, on the PR, after the fix is pushed — written
@@ -144,7 +194,7 @@ findings are answered in the index comment; nothing checks them.
 | `tools/review/report.py` (S1, #573, merged 2026-10-09) | the workflow's Report step: posts the anchorable findings as ONE review ending each body with the finding marker, lists the rest in the status comment | `tools/review/test_report.py`, in ci.yml's `agent-hooks` lane |
 | `tools/review/threads.sh` | `list`, `reply`, `close-round`, `unminimize` (above) | `panoptest run threads-table` |
 | `tools/review/yield.sh <pr>...` | one Markdown row per review run: run id, when, kind, range, model, effort, state, inline/listed counts, marked threads replied/resolved; then rounds per PR | `panoptest run yield-table` |
-| `.claude/skills/review-round/` | the local round; `precheck-prompt.md` is the pre-check's prompt | used before each push |
+| `.claude/skills/review-round/` | the local round; `precheck-prompt.md` is the pre-check's prompt | used before each push (except the kinds under "A lane's order") |
 | `tools/review/probe-permissions.py` | the review job's tool posture against the pinned CLI, judging every call that matches a probe (a deny fails on any call not refused, an allow on any call that leaks); prints a redacted record line for each failed call once its session is over (a Read error result without the planted secret adds its text, redacted, escaped and cut at 400 characters of the escaped form, a cut that may fall inside an escape; no other result's text is printed), a later call's line naming the call and the session, before the probe verdict lines, so a retry that dies (exit 2) leaves the first run's records without their verdict lines | the `review-probe` lane |
 | `tools/review/test_probe_record.py` | the table over the probe's record line: redaction, one printable line, failed probes only, a Read error result's text (redacted, escaped and capped; none for a non-error result, none when it holds the planted secret, and none for Bash or any other unlisted tool; under a redaction that raises only on the error text, the not-printed line, while the same Read call with a non-error result, judged as a deny probe, still prints its normal line), a retry that dies, a re-run probe's record after the retry, a probe skipped in both runs, a null or non-string path (one that is neither a string nor null matches no probe; a Skill call is matched on its skill alone), whether the probe judged a call refused, a deny or a leak on a repeated call (an allow outside the retry leaking in it included), a file left in either session, named once (in the retry, only a file new since run 1; a file that appears just after run 1's transcript is judged is named in run 1; a file left in run 1 keeps its record when the retry dies), each line flushed | ci.yml's `agent-hooks` lane; `panoptest run probe-record-table` |
 
@@ -172,10 +222,10 @@ total); after it, only the findings that could not be anchored inline.
   earlier-fix, 22 polish, 3 false. Real defects by round: 12, 5, 2.
 - Deltas: 26 findings, 22 of them about an earlier round's fix.
 
-What should move: posted = anchorable on every run (S1), no false
-incompletes (S2), deltas with ≤ 3 findings and none polish (S2), every
-finding replied and every round closed (this page), and findings per PR-open
-review once the local round runs before every push.
+What should move: posted = anchorable on every run (S1), no false incompletes
+(S2), deltas with ≤ 3 findings and none polish (S2), every finding replied and
+every round closed (this page), and findings per PR-open review once the local
+round runs before every push (except the kinds under "A lane's order").
 
 ## Next
 
