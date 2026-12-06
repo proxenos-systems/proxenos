@@ -101,6 +101,10 @@ own rules.
 
 ## After the push: the PR's review and its threads
 
+The local round (this skill) is step 2 of a lane's order (`docs/build/review-process.md`, "A
+lane's order"). The cited proof batch comes only after the PR's last review
+returns no code finding and CI is green at that head, and never holds a push.
+
 - At PR open, the default is `/review medium` — `high` by default for a T1 PR
   (`docs/build/review-process.md`, "Risk tiers"): it pads, so it runs only where a
   person triages its findings and nothing applies them. **Ask the operator before posting

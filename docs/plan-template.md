@@ -241,7 +241,35 @@ clause-1 or clause-3 record (hardware, a live fleet, a splice, a cfg-out tier)
 needs a re-run or an operator ruling before merge. A claim made only in prose
 is the review's question (`docs/build/review-process.md`).
 
-**Evidence:** _item → clause, per record; or "none — the gate expresses every claim"_
+**A tool that shells out to git or another configurable program states its
+inputs at plan time.** The plan answers four things, in this order:
+
+1. **The construction first.** The tool builds the program's environment from
+   an allow-list, never a deny-list: a deny-list lets the inputs surface one
+   review round at a time.
+2. **The documented inputs.** Read them from the program's own documentation,
+   never from memory. Each one is either isolated by step 1 or pinned by a
+   flag.
+3. **The accepted residuals**, each named.
+4. **One test under a hostile setup.**
+
+For git (checked against git 2.54's git(1), git-config(1) and
+gitattributes(5)):
+
+- no inherited `GIT_*` variable;
+- `GIT_CONFIG_NOSYSTEM=1` and `GIT_CONFIG_GLOBAL=/dev/null`;
+- `HOME` and `XDG_CONFIG_HOME` pointing at an empty directory the tool makes,
+  since gitattributes(5) reads `$XDG_CONFIG_HOME/git/attributes`, else
+  `$HOME/.config/git/attributes`;
+- `--template=` on an `init` or a `clone`;
+- then the documented inputs still left, such as `diff.*` and `merge.*` in the
+  repository's own config, its attributes files and `url.*.insteadOf`, each
+  pinned by a flag or named as a residual.
+
+The system attributes file (`$(prefix)/etc/gitattributes`) has no documented
+switch, so it is an accepted residual.
+
+**Evidence:** _item → clause, per record; or "none — the gate expresses every claim"; for a tool that shells out to a configurable program, its four answers above_
 
 ### Deferrals — where a gap found during the work goes
 
@@ -350,7 +378,9 @@ whole class of defects:
       it, or an explicit "none" — a record for a claim the gate already
       expresses is transcription. Any item whose measurement may correct a
       stated fact commits to the classified sweep, not to a list of comments
-      named in advance.
+      named in advance. A tool that shells out to git or another
+      configurable program answers the four input questions, construction
+      first.
 - [ ] If the work spans more than one session: the session plan names the
       session that opens the draft PR (the first one that pushes) and places
       every evidence collection after a CI-green push.
