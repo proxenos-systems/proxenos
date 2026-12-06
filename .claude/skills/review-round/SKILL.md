@@ -88,8 +88,8 @@ a CLAUDE.md invariant or a memory rule) and name it in the report.
 - A MAJOR → STOP. The loop ends; the finding goes to the operator.
 - Minors at or above the floor → fix them, then commit the round's kept
   hunks and these fixes (message shown to the operator first; step 1 of a
-  lane's order first: the uncited splice for a new or changed pin, a re-cut
-  for a splice whose lines it changes) so HEAD moves and round 2's fixer and
+  lane's order first: the uncited splice for a new or changed pin, and the
+  uncited run of a splice it re-cuts) so HEAD moves and round 2's fixer and
   pre-check read them; back to step 1 for round 2.
 - The cap is soft, for a MAJOR only: two loops by default. A further round
   needs a named reason — a MAJOR, including one a fix introduced — and the
@@ -100,16 +100,18 @@ a CLAUDE.md invariant or a memory rule) and name it in the report.
 kept / reverted / skipped), the gate result, the pre-check verdict and its
 lens, and any ruling lines. Then commit the kept hunks (message shown to the
 operator first; minors grouped in one commit; step 1 of a lane's order
-first: the uncited splice for a new or changed pin, a re-cut for a splice
-whose lines it changes), then steps 3 and 4 of a lane's order (the gate and
+first: the uncited splice for a new or changed pin, and the uncited run of a
+splice it re-cuts), then steps 3 and 4 of a lane's order (the gate and
 `touched` in CI's form, then the push) under the session's own rules.
 
 ## After the push: the PR's review and its threads
 
 The local round (this skill) is step 2 of a lane's order
 (`docs/build/review-process.md`, "A lane's order"). The cited proof batch
-comes only after the PR's last review returns no code finding and CI is green
-at that head, and never holds a push.
+comes only after the PR's last review returns no code finding and its text
+findings are in step 2's docs commit; it runs at the PR's final head (that
+commit, or the reviewed head when the review found no text) with CI green
+there, and never holds a push.
 
 - At PR open, the default is `/review medium` — `high` by default for a T1 PR
   (`docs/build/review-process.md`, "Risk tiers"): it pads, so it runs only where a
@@ -131,8 +133,8 @@ at that head, and never holds a push.
 - A fix that changes one platform's behaviour states the others' in the same
   state (macOS, Linux, Windows; or why one does not apply).
 - After a `/review`, the fix round is this skill again (step 1 of a lane's
-  order first: the uncited splice for a new or changed pin, a re-cut for a
-  splice whose lines it changes), then steps 3 and 4 of a lane's order (the
+  order first: the uncited splice for a new or changed pin, and the uncited
+  run of a splice it re-cuts), then steps 3 and 4 of a lane's order (the
   gate and `touched` in CI's form, then the push), then a
   reply on EVERY finding, written against the pushed diff
   (`tools/review/threads.sh list <pr>` first: `~` marks an outdated anchor;

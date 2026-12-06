@@ -1,5 +1,8 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-docs-round3-triage-1 | 2026-12-06 | Spent. Arbiter: the docs PR's third local round: the pre-check's two findings are fixed, the review skill's batch line takes step 6's final head, and each of the round's rulings gets its row. |
+| rr-docs-step6-sentence-1 | 2026-12-06 | Spent. Arbiter: dictated, word for word, step 6's sentence: the predictions freeze and the cited batch runs at the PR's final head, the late docs commit or the reviewed head when the last review found no text, with CI green there. |
+| rr-docs-fixer3-read-1 | 2026-12-06 | Spent. Arbiter: the docs PR's third local round: three of the fixer's edits are kept, its move of the late docs commit is declined, and step 6 freezes the predictions at the PR's final head. |
 | rr-docs-round2-triage-1 | 2026-12-06 | Spent. Arbiter: the docs PR's second local round: the fixer's one real edit is kept, the pre-check's finding is fixed, and three steps of the lane's order are worded to say when each happens. |
 | rr-docs-round1-triage-1 | 2026-12-06 | Spent. Arbiter: the docs PR's first local round: every pre-check finding is fixed, and the fixer's edits are kept except one that changed only wording. |
 | rr-docs-scope-89-1 | 2026-12-06 | Spent. Operator: the docs PR's lane order also carries two step changes from rr-streamlining-picks-1, past the plan's greenlit scope. |
