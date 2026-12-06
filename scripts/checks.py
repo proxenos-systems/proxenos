@@ -338,6 +338,15 @@ class Trial:
         self.base_tip = None
         self.merged = False
 
+    def git_lines(self, rep, err, n):
+        """git's own last n stderr lines, `git: `-prefixed; in public mode the throwaway directory is masked, since
+        git names it in its errors (`cannot mkdir <dir>`) and it is a local path."""
+        lines = tail(err, n)
+        if rep.public:
+            for d in sorted({os.path.realpath(self.tmp), self.tmp}, key=len, reverse=True):
+                lines = [l.replace(d, "<throwaway>") for l in lines]
+        return ["git: " + l for l in lines]
+
     def close(self):
         if self.keep:
             print("checks: kept %s" % self.tmp, file=sys.stderr)
@@ -349,7 +358,7 @@ class Trial:
             "fetch the base and merge it (throwaway clone)"
         rc, _, err = run(["git", "clone", "-q", "--shared", "--no-checkout", self.common, self.dir])
         if rc != 0:
-            rep.row("rM", title, "FAIL", ["clone failed: " + l for l in tail(err, 5)])
+            rep.row("rM", title, "FAIL", ["clone failed: " + l[5:] for l in self.git_lines(rep, err, 5)])
             return False
         if re.fullmatch(r"[0-9a-f]{7,40}", self.base) and git(self.dir, "rev-parse", "-q", "--verify",
                                                               self.base + "^{commit}")[0] == 0:
@@ -377,7 +386,7 @@ class Trial:
                 rep.row("rM", title, "FAIL",
                         ["fetch of %s from the remote failed; the local origin/%s is %s: a stale base reproduces "
                          "the drift this merge exists to catch" % (self.base, self.base, local or "absent")]
-                        + ["git: " + l for l in tail(err, 3)])
+                        + self.git_lines(rep, err, 3))
                 return False
             self.base_tip = git_out(self.dir, "rev-parse", "refs/remotes/base")
             fetched = "fetched"
@@ -396,7 +405,7 @@ class Trial:
         self.merged = True
         lines = ["head %s merged with the base %s %s" % (head, self.base, self.base_tip)]
         if patch is not None and patch.strip():
-            rc, _, err = git(self.dir, "apply", "--index", "-", inp=patch)
+            rc, _, err = git(self.dir, "apply", "--index", "--whitespace=nowarn", "-", inp=patch)
             if rc != 0:
                 rep.row("rM", title, "FAIL", lines + ["the staged patch does not apply on that merge: merge the base "
                                                       "first"] + tail(err, 4))
@@ -414,11 +423,11 @@ class Trial:
         if rc != 0:
             rep.row("rM", "merge the base (throwaway clone)", "FAIL",
                     ["no commit yet (an unborn HEAD): git init of the throwaway repository failed"]
-                    + ["git: " + l for l in tail(err, 3)])
+                    + self.git_lines(rep, err, 3))
             return False
         rep.row("rM", "merge the base (throwaway clone)", "N/A",
                 ["no commit yet (an unborn HEAD): nothing to merge; judged against the empty tree"])
-        return not patch.strip() or git(self.dir, "apply", "--index", "-", inp=patch)[0] == 0
+        return not patch.strip() or git(self.dir, "apply", "--index", "--whitespace=nowarn", "-", inp=patch)[0] == 0
 
     def fallback(self, head, patch):
         """No merge: the head with the staged patch, so what is judged is still the index's bytes, never the
@@ -427,7 +436,7 @@ class Trial:
             return False
         if git(self.dir, "checkout", "-q", "-f", "--detach", head)[0] != 0:
             return False
-        return not patch.strip() or git(self.dir, "apply", "--index", "-", inp=patch)[0] == 0
+        return not patch.strip() or git(self.dir, "apply", "--index", "--whitespace=nowarn", "-", inp=patch)[0] == 0
 
 
 # ---------------------------------------------------------------- messages and the ledger
@@ -1997,6 +2006,15 @@ def plants(t):
         rc, _, err = run(["python3", "-I", os.path.join(lone, name), "--out", os.path.join(lone, "out")])
         t.check("%s without scripts/gitpath.py beside it: exit 2, naming it, never a run without it" % name,
                 rc == 2 and "gitpath.py" in err.decode(errors="replace"), "exit %d" % rc)
+    broken = os.path.join(t.tmp, "broken")
+    os.makedirs(broken)
+    open(os.path.join(broken, "gitpath.py"), "w").write("def c_unquote(:\n")
+    for name in ("check-disclosure.py", "check-change-text.py"):
+        shutil.copy(os.path.join(HERE, name), os.path.join(broken, name))
+        rc, _, err = run(["python3", "-I", os.path.join(broken, name), "--out", os.path.join(broken, "out")])
+        e = err.decode(errors="replace")
+        t.check("%s beside a gitpath.py with a syntax error: exit 2, naming it and the error, never a traceback" % name,
+                rc == 2 and "gitpath.py" in e and "SyntaxError" in e and "Traceback" not in e, "exit %d" % rc)
     spec = importlib.util.spec_from_file_location("gitpath", os.path.join(HERE, "gitpath.py"))
     gp = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(gp)
@@ -2129,19 +2147,46 @@ def plants(t):
     rc, body, _ = t.stage(["staged", "--msg", msg, "--lint", "never", "--local-base", "--repo", U])
     t.check("staged, no commit yet: a real hit in the staged files still refuses (exit 3)",
             rc == 3 and "real hit: fix before committing: P4-path docs/leak.md:1" in body, str(rc))
-    # git apply refuses the staged patch under apply.whitespace=error (a line ending in a space)
+    # A git first on PATH that refuses what FAKE_GIT_REFUSE names and passes every other call to the real git
+    fake = os.path.join(t.tmp, "fakegit")
+    os.makedirs(fake)
+    open(os.path.join(fake, "git"), "w").write(
+        "#!/bin/sh\n"
+        "case \" $* \" in\n"
+        "  *' apply --index '*) [ \"$FAKE_GIT_REFUSE\" = apply ] && { echo 'error: patch failed: planted' >&2; exit 1; } ;;\n"
+        "  *' init -q '*) if [ \"$FAKE_GIT_REFUSE\" = init ]; then for last; do :; done; case \"$last\" in */trial)\n"
+        "    echo \"fatal: cannot mkdir $last: Permission denied\" >&2; exit 128 ;; esac; fi ;;\n"
+        "esac\n"
+        "exec %s \"$@\"\n" % shutil.which("git"))
+    os.chmod(os.path.join(fake, "git"), 0o755)
+    fake_path = fake + os.pathsep + os.environ.get("PATH", "")
     U2 = os.path.join(t.tmp, "unborn-noapply")
     run(["git", "init", "-q", U2], env_extra={"HOME": t.home})
     t.write(U2, "docs/page.md", "a trailing space \n")
     t.g(U2, "add", "-A")
+    # the committer's apply.whitespace=error does not reach the trial's apply
     rc, body, out = t.stage(["staged", "--msg", msg, "--lint", "never", "--local-base", "--repo", U2],
                             env={"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "apply.whitespace",
                                  "GIT_CONFIG_VALUE_0": "error"})
+    t.check("staged, no commit yet, the committer's apply.whitespace=error and a line ending in a space: the staged "
+            "patch still applies, and r2 is not skipped for want of a tree",
+            "judged on the empty tree with the staged patch (no commit yet)" in body
+            and "no merge to run it from" not in body, str(rc))
+    rc, body, out = t.stage(["staged", "--msg", msg, "--lint", "never", "--local-base", "--repo", U2],
+                            env={"PATH": fake_path, "FAKE_GIT_REFUSE": "apply"})
     t.check("staged, no commit yet, a staged patch git apply refuses: the header names the empty tree it was "
             "judged on, the report is finished, r2 is SKIPPED",
             "judged on an empty tree (no commit yet): the staged patch did not apply to it" in body
             and "no tree was made" not in body and "VERDICT:" in out
             and re.search(r"^r2\s+SKIPPED", body, re.M) is not None, str(rc))
+    rc, body, out = t.stage(["staged", "--msg", msg, "--lint", "never", "--local-base", "--repo", U2, "--public"],
+                            env={"PATH": fake_path, "FAKE_GIT_REFUSE": "init"})
+    init_lines = t.row_lines(body, "rM")
+    t.check("staged --public, no commit yet, git init fails: rM FAIL, and git's own line has the throwaway directory "
+            "masked, no temporary path",
+            re.search(r"^rM\s+FAIL", body, re.M) is not None
+            and any("cannot mkdir <throwaway>/trial" in l for l in init_lines)
+            and not any("checks-" in l for l in init_lines), " | ".join(init_lines))
     om = t.g(W, "rev-parse", "refs/remotes/origin/main")
     t.g(W, "update-ref", "-d", "refs/remotes/origin/main")
     rc, body, _ = t.stage(nowhere)

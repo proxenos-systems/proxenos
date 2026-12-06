@@ -36,7 +36,8 @@ import sys
 
 def _load_gitpath(tool):
     """scripts/gitpath.py, loaded from beside this file (run under -I, which puts no script directory on the path):
-    the one reading of a C-quoted git path. Missing or unreadable: exit 2 naming it, never a run without it."""
+    the one reading of a C-quoted git path. Missing, unreadable or broken: exit 2 naming it, never a run
+    without it."""
     import importlib.util
     p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gitpath.py")
     try:
@@ -44,8 +45,9 @@ def _load_gitpath(tool):
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
         return mod
-    except (OSError, ImportError) as e:
-        sys.stderr.write("%s: ERROR: cannot load %s, which this script needs beside it: %s\n" % (tool, p, e))
+    except Exception as e:  # missing, unreadable, or broken (a SyntaxError): never a run without it
+        sys.stderr.write("%s: ERROR: cannot load %s, which this script needs beside it: %s: %s\n"
+                         % (tool, p, type(e).__name__, e))
         sys.exit(2)
 
 
@@ -129,7 +131,7 @@ class Tree:
         for line in data.split(b"\n"):
             if line.startswith(b"diff --git "):
                 cur = {"old": None, "new": None, "hunks": [], "binary": False, "new_file": False,
-                       "deleted": False, "rename_from": None}
+                       "deleted": False, "rename_from": None, "copy": False}
                 files.append(cur)
                 continue
             if cur is None:
@@ -157,6 +159,12 @@ class Tree:
             elif line.startswith(b"rename to "):
                 cur["new"] = gitpath.c_unquote(line[len(b"rename to "):])
                 cur["old"] = cur["rename_from"]
+            elif line.startswith(b"copy from "):
+                # a copy (diff.renames=copies) keeps its source: the old path stays in the tree
+                cur["old"] = gitpath.c_unquote(line[len(b"copy from "):])
+                cur["copy"] = True
+            elif line.startswith(b"copy to "):
+                cur["new"] = gitpath.c_unquote(line[len(b"copy to "):])
             elif line.startswith(b"GIT binary patch") or line.startswith(b"Binary files "):
                 cur["binary"] = True
         for f in files:
@@ -164,7 +172,7 @@ class Tree:
             new = f["new"].decode("utf-8", "surrogateescape") if f["new"] else None
             if f["binary"]:
                 self.patch_binary.append(new or old)
-                if new and old and new != old:
+                if new and old and new != old and not f["copy"]:
                     self.patched[old] = None
                 if new:
                     self.unapplied[new] = "binary in the patch; its post-image is not reconstructed"
@@ -180,7 +188,7 @@ class Tree:
             if err:
                 self.unapplied[new or old] = err
                 continue
-            if old and new and old != new:
+            if old and new and old != new and not f["copy"]:
                 self.patched[old] = None
             self.patched[new] = out
 
@@ -642,6 +650,7 @@ def selftest(out_dir, repro_dir):
     write("docs/future/0042-a-future.md", "# future\n")
     write("docs/sp ace.md", "keep me\nremove me\nkeep too\n")
     write("docs/n\u00e9.md", "a renamed page\n")
+    write("docs/c\u00e9.md", "a copied page\n")
     g("add", "-A")
     g("commit", "-q", "-m", "base")
     base_sha = g("rev-parse", "HEAD")
@@ -666,6 +675,11 @@ def selftest(out_dir, repro_dir):
     g("mv", "docs/n\u00e9.md", "docs/n\u00f6.md")
     renamed_patch = write("renamed.patch", g("-c", "core.quotepath=true", "diff", "--cached", "-M", "--binary",
                                              "--", "docs/n\u00e9.md", "docs/n\u00f6.md") + "\n", base=out_dir)
+    # A fifth patch is a pure copy of a non-ASCII name (diff.renames=copies): no ---/+++ lines, C-quoted copy lines.
+    write("docs/c\u00f6.md", "a copied page\n")
+    g("add", "docs/c\u00f6.md")
+    copied_patch = write("copied.patch", g("-c", "core.quotepath=true", "diff", "--cached", "-C", "-C", "--binary",
+                                           "--", "docs/c\u00e9.md", "docs/c\u00f6.md") + "\n", base=out_dir)
     # The fixture's work tree stays dirty; the checks read the commit, never the work tree.
 
     good = write("good.txt", (
@@ -685,6 +699,7 @@ def selftest(out_dir, repro_dir):
     star = write("star.txt", "Subject\n\nIt says \"unchanged evidence bytes\".\n", base=out_dir)
     spaced = write("spaced.txt", "Subject\n\nIt used to say \"remove me\".\n", base=out_dir)
     renamed = write("renamed.txt", "Subject\n\nIt says \"a renamed page\".\n", base=out_dir)
+    copied = write("copied.txt", "Subject\n\nIt says \"a copied page\".\n", base=out_dir)
     words = write("words.txt", (
         "Only the first run passed.\nthe re-run passed everything: 1258 of 1258.\n"
         "The rootdisk.raw anchor was not recorded.\nhash %s\n") % ("ab" * 32), base=out_dir)
@@ -753,6 +768,13 @@ def selftest(out_dir, repro_dir):
         case("C23 a pure rename of a non-ASCII name is read through git's C-quoted rename lines: the text is found "
              "under the new name, never as the head's old one",
              "docs/n\u00f6.md:1" in moved and "docs/n\u00e9.md:1" not in moved and "not reconstructed" not in body)
+        totals, nf, body = go("copied", [copied], copied_patch)
+        both = line_for(body, "a copied page")
+        case("C24 a pure copy of a non-ASCII name is read through git's C-quoted copy lines: the text is found under "
+             "the new name, and the source stays in the tree",
+             "docs/c\u00f6.md:1 (patched)" in both and "not reconstructed" not in body
+             # the head's own match: git grep prints a non-ASCII name C-quoted
+             and ("docs/c\u00e9.md:1" in both or '"docs/c\\303\\251.md":1' in both))
         totals, nf, body = go("good-headonly", [good], None)
         case("C7 without --diff: the LOUD head-only line is printed", "!!! PATH:LINE CHECKED AGAINST THE HEAD" in body)
         case("C8 without --diff: docs/a.md:8 is NOT FOUND (exists only with the patch)",

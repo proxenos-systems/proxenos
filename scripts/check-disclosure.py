@@ -103,7 +103,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 def _load_gitpath(tool):
     """scripts/gitpath.py, loaded from beside this file (run under -I, which puts no script directory on the path):
-    the one reading of a C-quoted git path. Missing or unreadable: exit 2 naming it, never a run without it."""
+    the one reading of a C-quoted git path. Missing, unreadable or broken: exit 2 naming it, never a run
+    without it."""
     import importlib.util
     p = os.path.join(HERE, "gitpath.py")
     try:
@@ -111,8 +112,9 @@ def _load_gitpath(tool):
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
         return mod
-    except (OSError, ImportError) as e:
-        sys.stderr.write("%s: ERROR: cannot load %s, which this script needs beside it: %s\n" % (tool, p, e))
+    except Exception as e:  # missing, unreadable, or broken (a SyntaxError): never a run without it
+        sys.stderr.write("%s: ERROR: cannot load %s, which this script needs beside it: %s: %s\n"
+                         % (tool, p, type(e).__name__, e))
         sys.exit(2)
 
 
