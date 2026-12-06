@@ -29,6 +29,7 @@ type Engine = {
   isUsageBroken?: boolean
   isCompactRunRefused?: boolean
   isCoreSkipping?: boolean
+  isPromptRefused?: boolean
 }
 
 type Message = { role: 'user' | 'assistant'; text: string; toolUses: [] }
@@ -47,6 +48,7 @@ const engine = (
     isUsageBroken = false,
     isCompactRunRefused = false,
     isCoreSkipping = false,
+    isPromptRefused = false,
   }: Engine = {},
 ) => {
   const clock = mock.clock(on, { now: START })
@@ -56,9 +58,14 @@ const engine = (
     commands: [] as { command: string; args?: string }[],
     compactions: [] as (string | undefined)[],
     prompts: [] as string[],
+    toasts: [] as string[],
   }
   on('command.register', () => ({ value: { command: 'flushcompact' } }))
-  on('ui.toast', () => ({ value: undefined }))
+  on('ui.toast', (_: unknown, e: any) => {
+    seen.toasts.push(String(e?.text ?? e?.message ?? JSON.stringify(e)))
+
+    return { value: undefined }
+  })
   on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
   on('turn.start', (_: unknown, e: any) => ({ turnId: e.turnId }))
   on('command.run', (_: unknown, e: any) => {
@@ -69,6 +76,7 @@ const engine = (
   })
   on('prompt.submit', (_: unknown, e: any) => {
     seen.prompts.push(e.text)
+    if (isPromptRefused) throw new Error('the prompt was refused')
 
     return { text: e.text }
   })
@@ -765,4 +773,18 @@ test('wake: with the variable unset, nothing is queued and no prompt is submitte
     { command: 'flush-state', args: '[flushcompact 1]' },
     { command: 'compact', args: '[flushcompact 1]' },
   ])
+})
+
+test('wake: a refused wake prompt neither undoes the compaction nor throws; it says so', async ($, on) => {
+  const seen = engine(on, { optIn: '1', isPromptRefused: true })
+  await start($)
+  await autoQueues($, seen, 1)
+  await flushTurn($, 1)
+
+  expect((await compact($, '[flushcompact 1]', flushed(1, `FLUSHED: ${STATE}`))).skip).toBe(undefined)
+  await seen.clock.advance(QUEUE_DELAY_MS)
+
+  expect(seen.compactions).toEqual([undefined])
+  expect(seen.prompts).toHaveLength(1)
+  expect(seen.toasts.some(text => /the wake prompt did not run/.test(text))).toBe(true)
 })

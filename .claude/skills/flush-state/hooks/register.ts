@@ -49,8 +49,11 @@
 // LOADING.  Claude Code loads a hooks module it finds in a project skill
 // folder by itself (`flush-compact@skills-dir` in the debug log), so this
 // needs no install and no launch flag: it sits beside the skill it runs.
-// Observed 2026-12-05: adopted in trusted repository tabs; not adopted in a
-// fresh scratch folder, where `--plugin-dir <this folder>` loads it inline.
+// Observed 2026-12-05: /flushcompact ran in three trusted repository tabs,
+// one of them started after Claude Code 2.1.337 was installed (no in-process
+// version read); a fresh scratch folder's debug log showed no flush-compact
+// load line (one interactive launch, three headless runs), while
+// `--plugin-dir <this folder>` loaded it inline (run 16).
 //
 // MEASURED on Claude Code 2.1.327, 2026-11-17, in scratch projects: typed
 // mid-turn, the two commands ran back to back when the turn ended, and 16
@@ -186,7 +189,8 @@ export const register: Register = on => {
   let flushes = 0
   let lastSkippedTokens: number | undefined
   const stale = new Set<string>()
-  // Sends the auto path queued, until their queued compaction arrives.
+  // Sends the auto path queued, until their queued compaction arrives or
+  // fails to queue; only a pair that never runs leaves an entry.
   const autoSends = new Set<string>()
   const superseded = new Set<string>()
   // A compaction went ahead: the pending and waited-out sends' compactions
@@ -312,6 +316,7 @@ export const register: Register = on => {
             })
             void $.command.run({ command: 'compact', args: tag }).catch(err => {
               sends.delete(send)
+              autoSends.delete(send)
               if (autoSend === send) autoSend = undefined
               void $.ui.toast(`/${NAME}: /compact did not run (${String(err)})`)
             })
