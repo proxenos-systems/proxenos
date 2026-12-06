@@ -243,6 +243,30 @@ expect = "pass"
 timeout = "2m"
 description = "the primary-checkout-guard PreToolUse hook's self-test, in a throwaway primary checkout with a linked worktree and one nested inside it: an Edit, MultiEdit, NotebookEdit or Write of a tracked or new non-ignored file of the primary while it is on main denies (a relative path and an inherited GIT_DIR included); an ignored file, either worktree, the primary on another branch or detached, the escape PROXENOS_ALLOW_PRIMARY_EDIT=1, a path outside a repo, a Bash call and a missing git all pass. CI runs the same command (agent-hooks); this registers it for splice proofs"
 
+# /flushcompact's guard and its opt-in auto-compaction chain
+# (.claude/skills/flush-state/hooks/). A splice reads VIOLATED with the
+# runner's own `(fail) <test name>` line naming the targeted test, and the
+# failed count; a VIOLATED without that line is an instrument fault (a splice
+# that does not parse fails every test). The control is MET at the unspliced
+# head.
+[suite.flushcompact-guard]
+cmd = ["bun", "test", "./.claude/hooks/flushcompact-guard.test.ts"]
+parser = "generic"
+expect = "pass"
+timeout = "2m"
+description = "the guard's pure decisions (guard.ts), as CI's agent-hooks job runs them with bun: the flush's report line, the state file written during the flush turn, and the auto-compaction decision table (the 0.85 ceiling, a pending flush waits, two flushes then go ahead, unreadable usage goes ahead), the opt-in value, and the pending flush's turn bound"
+
+# Needs the `claude` binary (`claude plugin test`), so it runs locally only,
+# never in CI. Measured on Claude Code 2.1.337 (2026-12-05): it makes no
+# model or network call (33 pass under `sandbox-exec` with network denied,
+# where curl under the same profile fails to resolve).
+[suite.flushcompact-wiring]
+cmd = ["claude", "plugin", "test", ".claude/skills/flush-state"]
+parser = "generic"
+expect = "pass"
+timeout = "5m"
+description = "register.ts against the engine's test kit: what /flushcompact queues, which compaction is judged, and the opt-in auto-compaction chain: unset or not 1 changes nothing, a pending flush skips every attempt, and every way the pending state ends (accepted, refused and the two-flush cap, the ceiling with its queued compaction then skipped, a typed /compact or /flushcompact in between, three other turns, a refused /compact, a new session), a typed /flushcompact never skipped for it, a subagent passed, and every fault going ahead"
+
 [suite.workspace-tests]
 cmd = ["cargo", "nextest", "run", "--workspace"]
 parser = "nextest"
