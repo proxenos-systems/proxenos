@@ -76,10 +76,13 @@
 //   - the context reaches CEILING_FRACTION of the window: the attempt goes
 //     ahead, and the queued compaction, when it comes, is skipped (the
 //     conversation already compacted);
-//   - a typed /compact or /flushcompact compacts in between: the same;
-//   - MAX_TURNS_WAITING other main-loop turns start first: the pending state
-//     ends, and should the pair run after all, the guard judges it, until a
-//     compaction goes ahead, after which its compaction is skipped too;
+//   - any other compaction goes ahead on the main loop in between (a typed
+//     /compact or /flushcompact, or a trigger this module does not know): the
+//     same;
+//   - MAX_TURNS_WAITING other main-loop turns start first (its own flush
+//     turn starts the count again): the pending state ends, and should the
+//     pair run after all, the guard judges it, until a compaction goes ahead,
+//     after which its compaction is skipped too;
 //   - its queued /compact fails to queue;
 //   - the session starts again: the queued compaction is skipped.
 // When an auto pair's queued compaction is accepted and goes ahead, the
@@ -91,10 +94,7 @@
 // without one.  Unreadable usage or any error lets the compaction go ahead.
 // CEILING_FRACTION's bound, plainly: a turn that never ends grows to 85% of
 // the context, no worse than today's whole-window pin; the saving comes when
-// turns end.  Subagent compactions are passed as they come; any trigger other
-// than `auto`, `manual` and `precompute` passes without touching the state,
-// so if one ever compacted while a flush was pending, the queued compaction
-// would compact once more.  An opted-in
+// turns end.  Subagent compactions are passed as they come.  An opted-in
 // session runs no background precompute (trigger `precompute`, interactive
 // only: a precomputed summary could stand in for the compaction this chain
 // decides), so its compaction takes the summary call's time when it runs.
@@ -174,33 +174,33 @@ export const register: Register = on => {
   const sends = new Map<string, number | undefined>()
   let lastSend = 0
   // AUTO-COMPACTION.  `isOptedInHere` is read once, at session start; with it
-  // false no line below that reads it does anything.  Then: the send queued
-  // for an auto-compaction, if one is pending; the main-loop turns started
-  // since that are not its flush turn; the flushes queued for the compaction
-  // now due; the usage at the module's last auto skip in this main-loop turn;
-  // the waited-out sends, judged if they run before the next compaction; and
-  // the auto sends whose queued compaction is no longer wanted.  Only auto sends
-  // enter `superseded`, so a /flushcompact the user typed is never skipped
-  // for it.  `sends` and `superseded` stay small: an entry leaves when its
-  // queued compaction arrives, and only a pair that never runs leaves one.
+  // false no line below that reads it does anything.  `autoPairs` holds each
+  // pair the auto path queued, by send, until its queued compaction arrives
+  // or fails to queue (only a pair that never runs leaves an entry), in one
+  // of three states: `pending` (at most one: the flush the chain waits for,
+  // with the main-loop turns started since that are not its flush turn),
+  // `stale` (waited out: judged if it runs before the next compaction) or
+  // `superseded` (a compaction went ahead since it was queued: its queued
+  // compaction is skipped).  Every transition is one write to it.  A send the
+  // user typed never enters it, so a typed /flushcompact is never skipped for
+  // it.  The cycle's counts beside it: the flushes queued for the compaction
+  // now due, and the usage at the module's last auto skip in this main-loop
+  // turn.
+  type AutoPair = { state: 'pending'; turnsWaiting: number } | { state: 'stale' } | { state: 'superseded' }
   let isOptedInHere = false
-  let autoSend: string | undefined
-  let turnsWaiting = 0
+  const autoPairs = new Map<string, AutoPair>()
   let flushes = 0
   let lastSkippedTokens: number | undefined
-  const stale = new Set<string>()
-  // Sends the auto path queued, until their queued compaction arrives or
-  // fails to queue; only a pair that never runs leaves an entry.
-  const autoSends = new Set<string>()
-  const superseded = new Set<string>()
-  // A compaction went ahead: the pending and waited-out sends' compactions
-  // are no longer wanted, and the next auto-compaction starts a new cycle.
+  const pendingSend = (): string | undefined => {
+    for (const [send, pair] of autoPairs) if (pair.state === 'pending') return send
+
+    return undefined
+  }
+  // A compaction went ahead: every pending or waited-out pair's queued
+  // compaction is no longer wanted, and the next auto-compaction starts a new
+  // cycle.
   const compacted = () => {
-    if (autoSend !== undefined) superseded.add(autoSend)
-    for (const old of stale) superseded.add(old)
-    stale.clear()
-    autoSend = undefined
-    turnsWaiting = 0
+    for (const [send, pair] of autoPairs) if (pair.state !== 'superseded') autoPairs.set(send, { state: 'superseded' })
     flushes = 0
     lastSkippedTokens = undefined
   }
@@ -235,15 +235,16 @@ export const register: Register = on => {
     if (isOptedInHere && e.agentId === undefined) {
       // The no-growth rule holds inside one turn only.
       lastSkippedTokens = undefined
-      // A pending flush whose turn has not come after MAX_TURNS_WAITING other
-      // turns ends: should its pair run before the next compaction, the guard
-      // judges it; after one, it is skipped.
-      if (autoSend !== undefined && send !== autoSend) {
-        turnsWaiting += 1
-        if (isWaitedOut(turnsWaiting)) {
-          stale.add(autoSend)
-          autoSend = undefined
-          turnsWaiting = 0
+      // The pending pair's own flush turn starts its count again; any other
+      // main-loop turn counts, and after MAX_TURNS_WAITING the pair is stale.
+      const pending = pendingSend()
+      const pair = pending === undefined ? undefined : autoPairs.get(pending)
+      if (pending !== undefined && pair?.state === 'pending') {
+        if (send === pending) {
+          autoPairs.set(pending, { state: 'pending', turnsWaiting: 0 })
+        } else {
+          const turnsWaiting = pair.turnsWaiting + 1
+          autoPairs.set(pending, isWaitedOut(turnsWaiting) ? { state: 'stale' } : { state: 'pending', turnsWaiting })
         }
       }
     }
@@ -280,9 +281,11 @@ export const register: Register = on => {
       // A background precompute could later stand in for the auto-compaction
       // this chain decides, so an opted-in session runs none; nothing changes.
       if (e.trigger === 'precompute') return { skip: `/${NAME}: no background precompute in a session that flushes before auto-compaction` }
+      // Any other compaction that goes ahead on the main loop (a typed /compact,
+      // or a trigger this module does not know) ends the cycle as an auto one.
       if (e.trigger !== 'auto') {
         const result = await next(e)
-        if (e.trigger === 'manual' && !result?.skip) compacted()
+        if (!result?.skip) compacted()
 
         return result
       }
@@ -293,7 +296,7 @@ export const register: Register = on => {
         const decision = autoCompactDecision({
           tokens,
           window: usage?.context?.window,
-          isPending: autoSend !== undefined,
+          isPending: pendingSend() !== undefined,
           flushes,
           lastSkippedTokens,
         })
@@ -305,9 +308,7 @@ export const register: Register = on => {
           const send = String(++lastSend)
           const tag = `[flushcompact ${send}]`
           sends.set(send, undefined)
-          autoSend = send
-          autoSends.add(send)
-          turnsWaiting = 0
+          autoPairs.set(send, { state: 'pending', turnsWaiting: 0 })
           flushes += 1
           lastSkippedTokens = tokens
           $.clock.after(QUEUE_DELAY_MS, () => {
@@ -316,8 +317,7 @@ export const register: Register = on => {
             })
             void $.command.run({ command: 'compact', args: tag }).catch(err => {
               sends.delete(send)
-              autoSends.delete(send)
-              if (autoSend === send) autoSend = undefined
+              autoPairs.delete(send)
               void $.ui.toast(`/${NAME}: /compact did not run (${String(err)})`)
             })
           })
@@ -339,15 +339,11 @@ export const register: Register = on => {
     const refuse = (why: string) => ({
       skip: `/${NAME} did not compact: ${why}. The context is unchanged; /compact compacts anyway.`,
     })
-    const isAutoPair = isOptedInHere && autoSends.delete(send)
-    if (isOptedInHere) {
-      // Its pending state ends here, whatever the guard decides below.
-      if (autoSend === send) {
-        autoSend = undefined
-        turnsWaiting = 0
-      }
-      if (superseded.delete(send)) return refuse('the conversation already compacted since this flush was queued')
-      stale.delete(send)
+    // An auto pair's entry ends here, whatever the guard decides below.
+    const pair = isOptedInHere ? autoPairs.get(send) : undefined
+    if (pair !== undefined) {
+      autoPairs.delete(send)
+      if (pair.state === 'superseded') return refuse('the conversation already compacted since this flush was queued')
     }
 
     // A check that fails must not let the compaction through: a hook that
@@ -377,17 +373,18 @@ export const register: Register = on => {
       if (path === undefined) return refuse(why)
       // A relative path is the engine's to resolve, against the working directory.
       const stat = await $.fs.stat(path).catch(() => undefined)
-      const stale = notWrittenWhy(path, stat, flushStartedAt)
-      if (stale) return refuse(stale)
+      const notWritten = notWrittenWhy(path, stat, flushStartedAt)
+      if (notWritten) return refuse(notWritten)
     } catch (err) {
       return refuse(`the check itself failed (${String(err)})`)
     }
     const instructions = (e.instructions ?? '').replace(TAG, '')
-    if (!isOptedInHere) return next({ ...e, instructions: instructions || undefined })
-    const result = await next({ ...e, instructions: instructions || undefined })
+    const forward = { ...e, instructions: instructions || undefined }
+    if (!isOptedInHere) return next(forward)
+    const result = await next(forward)
     if (!result?.skip) {
       compacted()
-      if (isAutoPair) {
+      if (pair !== undefined) {
         $.clock.after(QUEUE_DELAY_MS, () => {
           void $.prompt.submit({ text: WAKE_PROMPT }).catch(err => {
             void $.ui.toast(`/${NAME}: the wake prompt did not run (${String(err)})`)

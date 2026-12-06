@@ -230,7 +230,7 @@
 
 **[113](./113-evidence-touched-a-merge-of-the-base-whose-resolution-drops-the-bases-change-inside-a-pin-reads-as-no-change.md)** evidence touched: a merge of the base whose resolution drops the base's change inside a pin reads as no change — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t9/114: unfiled -->
+**[114](./114-flushcompact-s-typed-and-automatic-paths-queue-their-pair-from-two-copies.md)** /flushcompact's typed and automatic paths queue their pair from two copies — Owed · deferred-refinement · fix-optimization.
 
 <!-- owed/release-readiness/t9/115: unfiled -->
 

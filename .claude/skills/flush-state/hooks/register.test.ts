@@ -694,13 +694,44 @@ test('auto: core declining an accepted queued compaction does not start the coun
   expect((await auto($)).skip).toBe('core declined')
 })
 
-test('auto: a compaction with another trigger leaves the pending flush untouched', async ($, on) => {
+test('auto: a compaction with another trigger that goes ahead ends the pending flush; its compaction is then skipped', async ($, on) => {
   const seen = engine(on, { optIn: '1' })
   await start($)
   await autoQueues($, seen, 1)
 
   expect((await compact($, undefined, [assistant('x')], 'reactive')).skip).toBe(undefined)
+  await flushTurn($, 1)
+  const late = await compact($, '[flushcompact 1]', flushed(1, `FLUSHED: ${STATE}`))
 
+  expect(late.skip).toMatch(/already compacted/)
+  expect(seen.compactions).toEqual([undefined])
+  // A new cycle: the next attempt queues a fresh flush.
+  await autoQueues($, seen, 2)
+})
+
+test('auto: a compaction with another trigger that core declines leaves the pending flush pending', async ($, on) => {
+  const seen = engine(on, { optIn: '1', isCoreSkipping: true })
+  await start($)
+  await autoQueues($, seen, 1)
+
+  expect((await compact($, undefined, [assistant('x')], 'reactive')).skip).toBe('core declined')
+
+  expect((await auto($)).skip).toMatch(/waits for the queued state flush/)
+})
+
+test('auto: the pending pair\'s own flush turn starts its count again', async ($, on) => {
+  const seen = engine(on, { optIn: '1' })
+  await start($)
+  await autoQueues($, seen, 1)
+  // Two other turns start first (messages queued ahead of the pair).
+  await $.turn.start({ text: 'one', turnId: 't1' })
+  await $.turn.start({ text: 'two', turnId: 't2' })
+
+  // Its own flush turn, then one more turn before its compaction.
+  await flushTurn($, 1)
+  await $.turn.start({ text: 'three', turnId: 't3' })
+
+  // Still pending: the next attempt waits instead of queueing a second flush.
   expect((await auto($)).skip).toMatch(/waits for the queued state flush/)
 })
 

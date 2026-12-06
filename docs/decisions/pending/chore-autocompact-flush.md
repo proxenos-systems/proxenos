@@ -1,11 +1,34 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-autocompact-review1-picks-1 | 2026-12-05 | Operator: on the PR's first review, the automatic pairs' state becomes one map in this PR, a shared queueing function is owed, and the whole-window ceiling and the size recovery each get one written line, no code. [§](#rr-autocompact-review1-picks-1--the-first-reviews-picks-one-state-map-an-owed-queueing-function-and-two-written-lines) |
+| rr-autocompact-review1-triage-1 | 2026-12-05 | Arbiter: on the PR's first review, any compaction that goes ahead on the main loop, except a background precompute, ends the cycle; the waited-turns count restarts at the pair's own flush turn; the shadowed name and the duplicated core call go. [§](#rr-autocompact-review1-triage-1--the-first-reviews-code-findings-the-general-reset-the-count-restart-and-two-cleanups) |
+| rr-autocompact-fix1-reading-1 | 2026-12-05 | Partly superseded by rr-autocompact-review1-triage-1. Arbiter: the cycle resets after a typed /compact, an accepted queued compaction and an automatic attempt the module lets go ahead, each only when it went ahead; a precompute and any other trigger never touch the state. |
 | rr-autocompact-wake-1 | 2026-12-05 | Arbiter: after an automatic pair's queued compaction goes ahead, the module submits one prompt telling the session to handle what its flush recorded as arrived and not handled; a typed /flushcompact submits none. [§](#rr-autocompact-wake-1--one-wake-prompt-after-an-automatic-pairs-compaction) |
 | rr-autocompact-round2-triage-1 | 2026-12-05 | Arbiter: local round 2's findings: a waited-out send is skipped once another compaction goes ahead, the no-growth rule holds inside one main-loop turn, three reset rows added, and four small fixes. [§](#rr-autocompact-round2-triage-1--local-round-2s-findings-on-the-opt-in-auto-compaction-chain) |
 | rr-autocompact-major2-reading-1 | 2026-12-05 | Arbiter: the no-growth rule compares an auto attempt only with the module's previous auto skip in the cycle, never with a refused queued compaction or a subagent's reading. [§](#rr-autocompact-major2-reading-1--the-no-growth-rule-compares-with-the-previous-auto-skip-only) |
 | rr-autocompact-round1-triage-1 | 2026-12-05 | Arbiter: local round 1's findings on the opt-in chain: a main-loop precompute is skipped when opted in, an auto attempt that did not grow goes ahead, the opt-in is read once and gates every new line, and four smaller fixes. [§](#rr-autocompact-round1-triage-1--local-round-1s-findings-on-the-opt-in-auto-compaction-chain) |
 | rr-autocompact-suites-1 | 2026-12-05 | Arbiter: the flush guard's two test files get one expect-pass panoptest suite each, registered with the code; a splice reads VIOLATED only with the runner's own failure line naming the targeted test. [§](#rr-autocompact-suites-1--the-flush-guards-two-test-files-get-one-expect-pass-suite-each) |
 | rr-autocompact-step2-1 | 2026-12-05 | Arbiter: the opt-in flush before an auto-compaction is built in the /flushcompact module; while a flush is pending every attempt is skipped, at most two flushes per compaction, and it goes ahead at 85% of the context window. [§](#rr-autocompact-step2-1--the-opt-in-flush-before-an-auto-compaction-is-built-in-the-flushcompact-module) |
+
+### rr-autocompact-review1-picks-1 — the first review's picks: one state map, an owed queueing function and two written lines
+
+- **Date:** 2026-12-05
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The PR's first review proposed two refactors, one map for the automatic pairs' state and one shared queueing function for the typed and automatic paths, and named two cases the chain does not cover: the ceiling when the auto-compact window sits at or above 85% of the context, and a size recovery from below the threshold. Which refactors are taken now, and do the two cases get code?
+- **Decision:** The automatic pairs' state becomes one map in this PR, so each transition is a single write. The shared queueing function is owed (`owed/release-readiness/t9/114`); the typed path is not touched. The ceiling at a whole-window setting and the size recovery from below the threshold get one written line each, no code. Every existing test row stays green except the other-trigger row, which rr-autocompact-review1-triage-1 flips; each changed pin is re-proved on the new lines.
+- **Why:** Each miss in this state so far was a transition that updated one record and not another, and nothing depends on this code yet; the typed path is in daily use and the shared function can land on its own.
+- **Supersedes:** none
+
+### rr-autocompact-review1-triage-1 — the first review's code findings: the general reset, the count restart and two cleanups
+
+- **Date:** 2026-12-05
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** The PR's first review also found that a compaction with a trigger other than `auto` or `manual` left the pending pair able to compact a second time, that the waited-turns count did not restart on the pair's own flush turn, a shadowed name, and a duplicated core call. What is fixed, and how?
+- **Decision:** Any compaction that goes ahead on the main loop, except a background precompute, ends the cycle; this replaces the earlier rule that other triggers never touch the state, the other-trigger test row is flipped to expect the reset, and a row keeps the pair pending when core declines such a compaction. The waited-turns count restarts when the pair's own flush turn starts, with a row. The shadowed name and the duplicated core call go, with no change in behaviour.
+- **Why:** The event's trigger is not a closed set (the /compact path passes its caller's trigger through), so ending the cycle on any compaction that went ahead fails safe: a trigger that did not replace the conversation costs one flush turn, never a second compaction. Turns queued before the pair's flush turn must not mark a running pair stale.
+- **Supersedes:** rr-autocompact-fix1-reading-1 (in part: other triggers now end the cycle)
 
 ### rr-autocompact-wake-1 — one wake prompt after an automatic pair's compaction
 
