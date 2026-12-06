@@ -78,6 +78,46 @@ Dependencies must be license-compatible with AGPL-3.0 outbound distribution;
 - Match the surrounding code's style and conventions; see [`CLAUDE.md`](CLAUDE.md)
   for the project's working rules.
 
+## Local checks and the git hooks
+
+Turn on the hooks in `.githooks/` once per clone with
+`git config core.hooksPath .githooks`; each worktree then runs its own
+branch's hooks.
+
+- **commit-msg** checks the message's trailer block and address literals, then
+  runs `scripts/checks.sh staged --local-base`: the staged diff and the message,
+  judged on a throwaway merge with your clone's own `origin/main`. It makes no
+  network call, so `git fetch` keeps that base current; a hand run of
+  `scripts/checks.sh staged` fetches it. It refuses a commit on a real hit of
+  the disclosure scan (a home or scratch directory path; a uuid in the message,
+  or in a file outside `crates/`, `spikes/` and `app/`; an address the address
+  check refuses; an internal desk id; a secret's form), naming each by class and
+  place; on an input it cannot read; and when the check or its scanner crashes,
+  saying nothing was scanned. Every other line it prints is advisory. It took
+  about 2 seconds on a change outside the folders the tracker lint reads, and
+  about 22 when the staged paths include ones it reads.
+  git runs no commit-msg hook for `git cherry-pick` or `git revert --no-edit`,
+  so those commits are first checked when a maintainer runs the checks on the
+  pull request's commits.
+- **pre-push** runs its own lanes, listed in its header; this section does not
+  change them.
+
+A line that is not a real hit, such as a test fixture, passes once a maintainer
+answers it: see [`docs/decisions/answered/README.md`](docs/decisions/answered/README.md).
+`scripts/checks.sh --help` lists the other stages (`commit`, `range`, `post`).
+
+**Your own pattern list (optional).** The disclosure scan reads the tracked
+classes in `scripts/disclosure-classes.tsv`, then a private list of your own if
+you keep one: `$PROXENOS_DISCLOSURE_PATTERNS`, else
+`~/.config/proxenos/disclosure-patterns.tsv`, in the same three columns (name,
+extended regex, rule). It is judged by the same rules, and reports name it only
+by its hash and class count. Without one, the scan prints one notice line and
+runs the tracked classes. To make the list required on your clone, so a missing
+one refuses the commit, set `git config proxenos.privatePatterns required`.
+
+**`git commit --no-verify`** skips the hooks. Whether to use it is your call; a
+maintainer runs the same checks on the pull request's commits before it merges.
+
 ## Security
 
 Report vulnerabilities privately — see [`SECURITY.md`](SECURITY.md). Do not open
