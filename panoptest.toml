@@ -89,6 +89,13 @@ expect = "pass"
 timeout = "2m"
 description = "the commit-msg hook's fixtures: the trailer order (Co-Authored-By first, Draft-Provenance last, read above git's scissors line so commit -v passes), no Claude-Session line, the Co-Authored-By value shape, the address lint, and rule 6: a Ruling: line git does not read as a trailer (in the body, in a last paragraph mixed with prose, a spaced key in the body, a body line a prefix of a block trailer) and a value that is not one ruling id (bare, a note, two ids) are refused, while block trailers, a spaced key in the block, comment lines, a --- body line and a diff below the scissors line pass; without node rule 6 is skipped with a line saying so. CI's agent-hooks job runs the same command; this registers it for splice proofs"
 
+[suite.checks-table]
+cmd = ["scripts/checks.sh", "--test"]
+parser = "generic"
+expect = "pass"
+timeout = "10m"
+description = "scripts/checks.sh --test: the change-text check's and the commit verify's self-tests; the disclosure scan's cases (each class rule, the real hits, the self-exempt path, empty input and a missing required private list as exit 2, a private class that takes a tracked name, public mode, merges, binaries and UTF-16), each with a control; the engine's hermetic plants in a throwaway repository (the real base for every stage, answered stops and added waivers, the trailer grammar from evidence.mjs, r20 and r21, the commit stage's approval and merge-tree rows, post's check-only default and its read-backs, the lint judged on the merge); and the commit-msg hook's rule 7 table. CI does not run it yet; this registers it for splice proofs"
+
 [suite.watch-pr-checks-table]
 cmd = ["tools/fleet/test-watch-pr-checks.sh"]
 parser = "generic"
