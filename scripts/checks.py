@@ -74,6 +74,9 @@ tools/review/threads.sh. Children run with PROXENOS_CHECKS_INNER=1, so the merge
 this command again, and without the variables git exports to a hook (GIT_INDEX_FILE, GIT_DIR and the rest), so
 nothing reads or writes the committer's index or repository; the staged diff is read from the index git commit
 names, explicitly.
+The throwaway's own git calls read no global or system git config, no config passed through the environment, and
+no attributes file outside the tree (the base fetch excepted: it keeps the committer's config for credentials, so
+a url.insteadOf there can rewrite which main is fetched).
 """
 import argparse
 import difflib
@@ -130,11 +133,24 @@ def index_env():
     return {"GIT_INDEX_FILE": os.path.abspath(idx)} if idx else {}
 
 
-def run(cmd, cwd=None, inp=None, env_extra=None, timeout=None):
-    env = {k: v for k, v in os.environ.items() if k not in GIT_HOOK_ENV}
+# The trial's git reads what CI's reads: no global or system config (core.attributesFile included, and the XDG
+# attributes file git reads when that key is unset), and no config passed through the environment. Only the
+# throwaway clone's own config, the tree's .gitattributes and the -c values given here reach it.
+TRIAL_GIT_ENV = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_COUNT": "1",
+                 "GIT_CONFIG_KEY_0": "core.attributesFile", "GIT_CONFIG_VALUE_0": os.devnull}
+
+
+def env_config(k):
+    return k in ("GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS") or k.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))
+
+
+def run(cmd, cwd=None, inp=None, env_extra=None, timeout=None, isolate=False):
+    env = {k: v for k, v in os.environ.items() if k not in GIT_HOOK_ENV and not (isolate and env_config(k))}
     env["LC_ALL"] = "C"
     env["GIT_TERMINAL_PROMPT"] = "0"
     env.update(INNER)
+    if isolate:
+        env.update(TRIAL_GIT_ENV)
     if env_extra:
         env.update(env_extra)
     try:
@@ -343,6 +359,10 @@ class Trial:
         self.base_tip = None
         self.merged = False
 
+    def git(self, *args, inp=None):
+        """A git call in the throwaway repository, isolated from the committer's config (TRIAL_GIT_ENV)."""
+        return run(["git", "--literal-pathspecs", "-C", self.dir] + list(args), inp=inp, isolate=True)
+
     def masked(self, rep, b, n):
         """git's own last n output lines; in public mode the throwaway directory is masked, in both spellings (as
         made and as resolved), since git names it in its errors (`cannot mkdir <dir>`) and it is a local path."""
@@ -364,13 +384,13 @@ class Trial:
     def build(self, rep, head, patch=None):
         title = "merge the local base, not fetched (throwaway clone)" if self.local else \
             "fetch the base and merge it (throwaway clone)"
-        rc, _, err = run(["git", "clone", "-q", "--shared", "--no-checkout", self.common, self.dir])
+        rc, _, err = run(["git", "clone", "-q", "--shared", "--no-checkout", self.common, self.dir], isolate=True)
         if rc != 0:
             rep.row("rM", title, "FAIL", ["clone failed: " + l[5:] for l in self.git_lines(rep, err, 5)])
             return False
-        if re.fullmatch(r"[0-9a-f]{7,40}", self.base) and git(self.dir, "rev-parse", "-q", "--verify",
-                                                              self.base + "^{commit}")[0] == 0:
-            self.base_tip = git_out(self.dir, "rev-parse", self.base + "^{commit}")
+        if re.fullmatch(r"[0-9a-f]{7,40}", self.base) and self.git("rev-parse", "-q", "--verify",
+                                                                   self.base + "^{commit}")[0] == 0:
+            self.base_tip = self.git("rev-parse", self.base + "^{commit}")[1].decode().strip()
             fetched = "a commit, not fetched"
         elif self.local:
             ref = "refs/remotes/origin/" + self.base
@@ -384,7 +404,10 @@ class Trial:
             self.base_tip = tip
             fetched = "the local origin/%s, not fetched" % self.base
         else:
-            # Bounded: a stalled network must not hang a hand run (the commit-msg hook passes --local-base).
+            # Bounded: a stalled network must not hang a hand run (the commit-msg hook passes --local-base). Not
+            # isolated: it only brings content-addressed objects in, and on a private remote it needs the user's
+            # credential helper, which may sit in the system config. Residual: a user or system url.insteadOf can
+            # rewrite the remote, so the trial would fetch a different main; the committer's own fetch follows it too.
             rc, _, err = run(["git", "-C", self.dir, "fetch", "-q", "--no-tags", self.url,
                               "+refs/heads/%s:refs/remotes/base" % self.base], timeout=120)
             if rc != 0:
@@ -396,14 +419,14 @@ class Trial:
                          "the drift this merge exists to catch" % (self.base, self.base, local or "absent")]
                         + self.git_lines(rep, err, 3))
                 return False
-            self.base_tip = git_out(self.dir, "rev-parse", "refs/remotes/base")
+            self.base_tip = self.git("rev-parse", "refs/remotes/base")[1].decode().strip()
             fetched = "fetched"
         rep.header.append("base %s at %s (%s; %s)" % (self.base, self.base_tip, self.base_why, fetched))
-        rc, _, err = git(self.dir, "checkout", "-q", "--detach", head)
+        rc, _, err = self.git("checkout", "-q", "--detach", head)
         if rc != 0:
             rep.row("rM", title, "FAIL", ["checkout of %s failed: %s" % (head, " ".join(self.masked(rep, err, 2)))])
             return False
-        rc, out, err = run(["git", "-C", self.dir, "-c", "commit.gpgsign=false", "-c", "user.name=checks",
+        rc, out, err = run(isolate=True, cmd=["git", "-C", self.dir, "-c", "commit.gpgsign=false", "-c", "user.name=checks",
                             "-c", "user.email=checks@checks.invalid", "merge", "-q", "--no-edit", self.base_tip])
         if rc != 0:
             rep.row("rM", title, "FAIL", ["the merge of %s with the base %s %s conflicts (CI could not run either): "
@@ -413,7 +436,7 @@ class Trial:
         self.merged = True
         lines = ["head %s merged with the base %s %s" % (head, self.base, self.base_tip)]
         if patch is not None and patch.strip():
-            rc, _, err = git(self.dir, "apply", "--index", *APPLY_PINS, "-", inp=patch)
+            rc, _, err = self.git("apply", "--index", *APPLY_PINS, "-", inp=patch)
             if rc != 0:
                 rep.row("rM", title, "FAIL", lines + ["the staged patch does not apply on that merge: merge the base "
                                                       "first"] + self.masked(rep, err, 4))
@@ -427,7 +450,7 @@ class Trial:
         """No commit yet (an unborn HEAD): an empty repository with the staged patch applied, which is the whole index
         against the empty tree. -> True when the patch applied; False when it did not (the repository stays empty)
         or when git init failed (an rM FAIL that names it, and no repository)."""
-        rc, _, err = run(["git", "init", "-q", self.dir])
+        rc, _, err = run(["git", "init", "-q", self.dir], isolate=True)
         if rc != 0:
             rep.row("rM", "merge the base (throwaway clone)", "FAIL",
                     ["no commit yet (an unborn HEAD): git init of the throwaway repository failed"]
@@ -435,16 +458,16 @@ class Trial:
             return False
         rep.row("rM", "merge the base (throwaway clone)", "N/A",
                 ["no commit yet (an unborn HEAD): nothing to merge; judged against the empty tree"])
-        return not patch.strip() or git(self.dir, "apply", "--index", *APPLY_PINS, "-", inp=patch)[0] == 0
+        return not patch.strip() or self.git("apply", "--index", *APPLY_PINS, "-", inp=patch)[0] == 0
 
     def fallback(self, head, patch):
         """No merge: the head with the staged patch, so what is judged is still the index's bytes, never the
         worktree's. -> True when that tree was made."""
         if not os.path.isdir(os.path.join(self.dir, ".git")):
             return False
-        if git(self.dir, "checkout", "-q", "-f", "--detach", head)[0] != 0:
+        if self.git("checkout", "-q", "-f", "--detach", head)[0] != 0:
             return False
-        return not patch.strip() or git(self.dir, "apply", "--index", *APPLY_PINS, "-", inp=patch)[0] == 0
+        return not patch.strip() or self.git("apply", "--index", *APPLY_PINS, "-", inp=patch)[0] == 0
 
 
 # ---------------------------------------------------------------- messages and the ledger
@@ -1026,9 +1049,10 @@ def stage_staged(a):
     msg_text = msg.decode(errors="replace")
     ie = index_env()
     # Explicit prefixes: a committer's diff.noprefix (or mnemonicPrefix) would give a patch `git apply -p1` and
-    # check-change-text.py misread.
-    rc, patch, _ = git(repo, "diff", "--cached", "--no-color", "--no-ext-diff", "--binary", "--src-prefix=a/",
-                       "--dst-prefix=b/", env_extra=ie)
+    # check-change-text.py misread. Explicit context: under diff.context=0 a hunk matches beside a line the base
+    # changed, and a drifted patch would apply on the merge.
+    rc, patch, _ = git(repo, "diff", "--cached", "--no-color", "--no-ext-diff", "--binary", "--unified=3",
+                       "--src-prefix=a/", "--dst-prefix=b/", env_extra=ie)
     patch_path = os.path.join(raw, "staged.patch")
     open(patch_path, "wb").write(patch)
     rep.header.append("head %s; message %s sha256 %s; staged diff sha256 %s" % (
@@ -1060,7 +1084,7 @@ def stage_staged(a):
                     where = "the head with the staged patch (no merge)"
                 else:
                     tree = os.path.join(raw, "empty-tree")
-                    run(["git", "init", "-q", tree])
+                    run(["git", "init", "-q", tree], isolate=True)
                     where = "an empty tree (neither the merge nor the head with the patch could be made)"
                 rep.header.append("judged on %s" % where)
         if is_public(a):
@@ -2261,6 +2285,67 @@ def plants(t):
     t.check("staged, no local origin/main, the committer's apply.whitespace=error and a line ending in a space: the "
             "staged patch applies on the head (the no-merge fallback)",
             "judged on the head with the staged patch (no merge)" in body, str(rc))
+    # The trial's git reads no committer config: each case in a clone of its own, its local origin/main a branch
+    # that edits `base`, the head committing `head` and staging `staged`
+    def pins_case(tag, common, base, head, staged):
+        d = os.path.join(t.tmp, "iso-" + tag)
+        run(["git", "clone", "-q", t.remote, d], env_extra={"HOME": t.home})
+        t.g(d, "checkout", "-q", "-b", "feature")
+        for rel, text in common.items():
+            t.write(d, rel, text)
+        t.g(d, "add", "-A")
+        t.g(d, "commit", "-q", "-m", "docs: common")
+        t.g(d, "checkout", "-q", "-b", "base-" + tag)
+        for rel, text in base.items():
+            t.write(d, rel, text)
+        t.g(d, "commit", "-q", "-am", "docs: the base's edit")
+        t.g(d, "update-ref", "refs/remotes/origin/main", "base-" + tag)
+        t.g(d, "checkout", "-q", "feature")
+        if head:
+            for rel, text in head.items():
+                t.write(d, rel, text)
+            t.g(d, "commit", "-q", "-am", "docs: the head's edit")
+        for rel, text in staged.items():
+            t.write(d, rel, text)
+        t.g(d, "add", "-A")
+        return ["staged", "--msg", msg, "--lint", "never", "--local-base", "--repo", d]
+    seven = "".join("line %d\n" % i for i in range(1, 8))
+    P5 = pins_case("context", {"docs/d.md": seven}, {"docs/d.md": seven.replace("line 6", "line six")}, {},
+                   {"docs/d.md": seven.replace("line 7", "line seven")})
+    rc, body, _ = t.stage(P5, env={"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "diff.context", "GIT_CONFIG_VALUE_0": "0"})
+    t.check("staged, the committer's diff.context=0: a staged edit beside a line the base changed still fails to apply "
+            "on the merge (rM FAIL)",
+            re.search(r"^rM\s+FAIL", body, re.M) is not None and "does not apply on that merge" in body, str(rc))
+    three = "one\ntwo\nthree\n"
+    union = os.path.join(t.tmp, "union-attributes")
+    open(union, "w").write("* merge=union\n")
+    P6 = pins_case("union", {"docs/f.md": three}, {"docs/f.md": "one\nTWO-base\nthree\n"},
+                   {"docs/f.md": "one\nTWO-head\nthree\n"}, {})
+    rc, body, _ = t.stage(P6, env={"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.attributesFile",
+                                   "GIT_CONFIG_VALUE_0": union})
+    t.check("staged, the committer's core.attributesFile holds * merge=union: the conflicting merge is still a conflict "
+            "(rM FAIL)", re.search(r"^rM\s+FAIL", body, re.M) is not None and "conflicts" in body, str(rc))
+    # `git -c` hands its values to the git it starts through GIT_CONFIG_PARAMETERS
+    rc, body, _ = t.stage(P6, env={"GIT_CONFIG_PARAMETERS": "'core.attributesfile'='%s'" % union})
+    t.check("staged, core.attributesFile with merge=union passed as GIT_CONFIG_PARAMETERS: the conflicting merge is "
+            "still a conflict (rM FAIL)", re.search(r"^rM\s+FAIL", body, re.M) is not None and "conflicts" in body,
+            str(rc))
+    xdg = os.path.join(t.tmp, "xdg")
+    os.makedirs(os.path.join(xdg, "git"))
+    open(os.path.join(xdg, "git", "attributes"), "w").write("* merge=union\n")
+    rc, body, _ = t.stage(P6, env={"XDG_CONFIG_HOME": xdg})
+    t.check("staged, the committer's XDG attributes file holds * merge=union (no core.attributesFile set): the "
+            "conflicting merge is still a conflict (rM FAIL)",
+            re.search(r"^rM\s+FAIL", body, re.M) is not None and "conflicts" in body, str(rc))
+    canary_home = os.path.join(t.tmp, "canary-home")
+    os.makedirs(canary_home)
+    open(os.path.join(canary_home, ".gitconfig"), "w").write("[merge]\n\tff = only\n")
+    P7 = pins_case("canary", {"docs/g.md": three, "docs/h.md": three}, {"docs/h.md": "one\nTWO\nthree\n"},
+                   {"docs/g.md": "one\nTWO\nthree\n"}, {})
+    rc, body, _ = t.stage(P7, env={"HOME": canary_home})
+    t.check("staged, the committer's global config sets merge.ff=only (a canary the trial must not see): a head and a "
+            "base that diverge without conflict merge (rM PASS)", re.search(r"^rM\s+PASS", body, re.M) is not None,
+            str(rc))
     om = t.g(W, "rev-parse", "refs/remotes/origin/main")
     t.g(W, "update-ref", "-d", "refs/remotes/origin/main")
     rc, body, _ = t.stage(nowhere)

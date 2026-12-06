@@ -368,8 +368,8 @@ run_tests() {
     [ -n "$skip_out" ] && echo "     $skip_out"
     failures=$((failures+1))
   fi
-  # An empty or comment-only message (git aborts it after this hook): no rule 6,
-  # so no SKIPPED line either.
+  # A comment-only message (git aborts it when an editor ran; under -m git stores
+  # it): no Ruling line, so no rule 6 and no rule-6 SKIPPED line.
   printf '%s' $'# Please enter the commit message\n# On branch main\n' > "$tmp/msg"
   n=$((n+1))
   skip_out="$(PATH="$tmp/nonode" check_message "$tmp/msg" 2>&1)"; skip_rc=$?

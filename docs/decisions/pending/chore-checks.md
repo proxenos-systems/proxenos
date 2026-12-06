@@ -1,5 +1,7 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-checks-trial-fetch-1 | 2026-12-05 | Arbiter: the throwaway merge's base fetch keeps the committer's git config, for credentials and transport; a url.insteadOf there can rewrite which main is fetched. [§](#rr-checks-trial-fetch-1--the-base-fetch-keeps-the-committers-git-config) |
+| rr-checks-trial-isolation-1 | 2026-12-05 | Operator: the checks command's throwaway merge reads no global or system git config, no config passed through the environment and no attributes file outside the tree, its patch made with fixed context; the base fetch is excepted by rr-checks-trial-fetch-1; and the commit that does this is pushed with no further local check, the last delta review reading it. [§](#rr-checks-trial-isolation-1--the-throwaway-merge-reads-no-committer-git-config) |
 | rr-checks-delta3-pick-1 | 2026-12-05 | Operator: one more pull-request review follows the third review's fixes, a delta review at medium effort over those fixes' commits, and it is the last. [§](#rr-checks-delta3-pick-1--one-last-review-over-the-third-reviews-fixes) |
 | rr-checks-delta2-picks-1 | 2026-12-05 | Operator: after the third review of the checks command, the address check keeps its own reading of a quoted path, the pre-push hook keeps blocking a push when its address check cannot run, the trailer check's reading of a splice's sha stays without a guard of its own, and the pull request's reviews end with this one. [§](#rr-checks-delta2-picks-1--three-points-of-the-third-review-kept-and-the-reviews-end) |
 | rr-checks-delta1-picks-1 | 2026-12-05 | Operator: after the second review of the commit hook, a python3 that is on the path but cannot run counts as no python3, so the hook's two checks that need it are each skipped with a line and a crash of the checker still refuses; and the hook's run keeps merging the clone's own copy of `main` from `origin`, never a stacked branch's base or another remote. [§](#rr-checks-delta1-picks-1--the-commit-hook-after-its-second-review) |
@@ -7,6 +9,26 @@
 | rr-checks-slice1-plan-clear-1 | 2026-12-04 | Arbiter: the checks command's slice 1 is built on its plan; the tracked change-text check is ported from the form that takes a two- or three-digit owed id; and `evidence.mjs` gains the `export` keyword on four constants, `TEST_ATTR`, `FN_LINE`, `TRAILER` and `HOW`, and no other change, its self-test passing unchanged. [§](#rr-checks-slice1-plan-clear-1--the-checks-command-is-built-and-evidencemjs-exports-four-patterns) |
 | rr-checks-secret-hit-2 | 2026-12-04 | Operator: a match of the disclosure scan's secret class is a real hit that the commit hook refuses, the fifth kind beside a home or scratch path, a uuid, a refused address and a desk id. [§](#rr-checks-secret-hit-2--a-secrets-form-is-a-real-hit-at-a-commit) |
 | rr-checks-uuid-hit-2 | 2026-12-04 | Operator: a uuid outside the ruled nextest line is a real hit in a message or text, and in an added line, path name or binary whose path is outside `crates/`, `spikes/` and `app/`; under those three it is an advisory stop at a commit, and the final-head range still prints it as a stop. [§](#rr-checks-uuid-hit-2--where-a-uuid-is-a-real-hit-at-a-commit) |
+
+### rr-checks-trial-fetch-1 — the base fetch keeps the committer's git config
+
+- **Date:** 2026-12-05
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** rr-checks-trial-isolation-1 has every git call of the throwaway merge read no committer config. On this repository, which is private and fetched over https, the base fetch then fails: the credential helper sits in the system git config, and a fetch with no global or system config cannot authenticate. Is the fetch isolated too?
+- **Decision:** No. The base fetch keeps the committer's git config, for credentials and transport; every other git call of the throwaway merge stays isolated.
+- **Why:** A private remote's credential helper may sit in the system config, and without it every hand run's fetch fails. The fetch only brings content-addressed objects to the merge's own ref; no merge, apply or attributes run in it. Its residual: a user or system `url.insteadOf` can rewrite the remote, so the merge would fetch a different `main`, as the committer's own fetch would.
+- **Supersedes:** none
+
+### rr-checks-trial-isolation-1 — the throwaway merge reads no committer git config
+
+- **Date:** 2026-12-05
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Three local checks in a row found a setting in the committer's own git config that changed what the throwaway merge judged: `apply.ignoreWhitespace` and `diff.context=0` let a patch apply over a base that had drifted, and a global attributes file with `merge=union` turned a conflicting merge into a clean one. Each fix closed one setting. Should the merge instead read no committer config at all, and does another local check follow?
+- **Decision:** Every git call the throwaway merge makes reads no global or system config, no config passed through the environment, and no attributes file outside the tree (`core.attributesFile` points nowhere, so the default per-user attributes file is not read either). It sees only its own clone's config, the tree's `.gitattributes`, and the values the command passes. The staged patch is made with an explicit three lines of context. The base fetch is excepted, by rr-checks-trial-fetch-1. The commit that does this is pushed with no further local check, and the last delta review reads it.
+- **Why:** The merge then judges what CI judges, since CI has no committer config, and the class is closed rather than one setting at a time.
+- **Supersedes:** none
 
 ### rr-checks-delta3-pick-1 — one last review over the third review's fixes
 
