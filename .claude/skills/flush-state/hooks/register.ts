@@ -55,10 +55,58 @@
 // tasks sent by another session meanwhile were each handled exactly once (one
 // arrived during the flush, two during the compaction); typed into an idle
 // session, the flush ran at once and the compaction followed it.
+//
+// AUTO-COMPACTION (opt-in: CC_FLUSH_BEFORE_AUTOCOMPACT=1 in the session's
+// environment, read at each auto-compaction; unset or any other value leaves
+// every path as above).  An auto-compaction can drop a state-keeping session's
+// context before it wrote its state block.  In an opted-in session, a
+// proactive auto-compaction on the main loop is skipped once and the same two
+// commands as a /flushcompact send are queued, so the queued compaction runs
+// after the flush, through the guard above.  Claude Code tries the skipped
+// compaction again before every later model request, in-turn too (measured),
+// so while that flush is pending every attempt is skipped, and the pending
+// state ends on one of:
+//   - its queued compaction is judged (the flush accepted, or refused);
+//   - the context reaches CEILING_FRACTION of the window: the attempt goes
+//     ahead, and the queued compaction, when it comes, is skipped (the
+//     conversation already compacted);
+//   - any other compaction goes ahead (a typed /compact or /flushcompact):
+//     the same;
+//   - MAX_TURNS_WAITING other main-loop turns start first: the queued pair is
+//     taken as lost;
+//   - its queued /compact fails to queue;
+//   - the session starts again (the module's state is per process).
+// At most MAX_FLUSHES flushes are queued per compaction; then it goes ahead
+// without one.  Unreadable usage or any error lets the compaction go ahead.
+// CEILING_FRACTION's bound, plainly: a turn that never ends grows to 85% of
+// the context, no worse than today's whole-window pin; the saving comes when
+// turns end.  Subagent compactions and every other trigger are passed as they
+// come.
+//
+// MEASURED on Claude Code 2.1.337, 2026-12-05, headless (`claude -p`, Haiku,
+// `--autocompact 100k`) in a scratch project, the lab copy of this logic
+// loaded with --plugin-dir (an untrusted folder adopts no @skills-dir plugin):
+//   - W1/W2: the launch's --autocompact beats the user's per-model pin
+//     (effective window = the value less 20k);
+//   - W2: an auto-compaction fires mid-turn, between a tool result and the
+//     next request;
+//   - AB1: a blocked one is tried again before every later request and at each
+//     turn start (15 blocks, no override); `session.compact` sees it as
+//     trigger `auto` with no agentId;
+//   - B2: the skip runs no core ("core never ran"); the queued flush and
+//     compaction ran after the turn; the compaction came as trigger `manual`;
+//     a message sent during the flush turn joined that turn, its last line was
+//     lost, the guard refused, and the next turn's flush compacted;
+//   - g: a subagent's compactions carry its agentId and are passed;
+//   - cap: two flushes that wrote nothing, then the compaction went ahead;
+//   - ceiling: the attempt at the ceiling went ahead mid-turn;
+//   - inert: with the variable unset, compactions as without this module.
+// Headless runs stand in for an interactive tab; the interactive check is
+// owed before any session opts in.
 
 import type { Register } from 'claude-code'
 
-import { notWrittenWhy, reportedPath } from './guard'
+import { autoCompactDecision, isOptedIn, isWaitedOut, notWrittenWhy, reportedPath } from './guard'
 
 const NAME = 'flushcompact'
 
@@ -76,6 +124,23 @@ export const register: Register = on => {
   // flush turn started once that turn has begun.
   const sends = new Map<string, number | undefined>()
   let lastSend = 0
+  // AUTO-COMPACTION: the send queued for an auto-compaction, if one is
+  // pending; the main-loop turns started since that are not its flush turn;
+  // the flushes queued for the compaction now due; and the auto sends whose
+  // queued compaction is no longer wanted.  Only auto sends enter
+  // `superseded`, so a /flushcompact the user typed is never skipped for it.
+  let autoSend: string | undefined
+  let turnsWaiting = 0
+  let flushes = 0
+  const superseded = new Set<string>()
+  // A compaction went ahead: the pending send's compaction is no longer
+  // wanted, and the next auto-compaction starts a new count.
+  const compacted = () => {
+    if (autoSend !== undefined) superseded.add(autoSend)
+    autoSend = undefined
+    turnsWaiting = 0
+    flushes = 0
+  }
 
   on('session.start', async ($, e, next) => {
     await $.command.register({
@@ -86,6 +151,9 @@ export const register: Register = on => {
       // then and not after whatever else arrives before the turn ends.
       immediate: true,
     })
+    autoSend = undefined
+    turnsWaiting = 0
+    flushes = 0
 
     return next(e)
   })
@@ -95,6 +163,14 @@ export const register: Register = on => {
     // Only the first start of a pending send's flush, on the main loop.
     if (e.agentId === undefined && send !== undefined && sends.has(send) && sends.get(send) === undefined) {
       sends.set(send, await $.clock.now())
+    }
+    if (e.agentId === undefined && autoSend !== undefined && send !== autoSend) {
+      turnsWaiting += 1
+      if (isWaitedOut(turnsWaiting)) {
+        superseded.add(autoSend)
+        autoSend = undefined
+        turnsWaiting = 0
+      }
     }
 
     return next(e)
@@ -124,7 +200,51 @@ export const register: Register = on => {
 
   on('session.compact', async ($, e, next) => {
     const tagged = TAG.exec(e.instructions ?? '')
-    if (!tagged) return next(e)
+    if (!tagged) {
+      if (e.agentId !== undefined) return next(e)
+      if (e.trigger !== 'auto') {
+        compacted()
+
+        return next(e)
+      }
+      // AUTO-COMPACTION.  Any failure here lets the compaction go ahead.
+      try {
+        if (!isOptedIn(await $.env.get('CC_FLUSH_BEFORE_AUTOCOMPACT'))) return next(e)
+        const usage = await $.session.usage().catch(() => undefined)
+        const decision = autoCompactDecision({
+          tokens: usage?.context?.tokens,
+          window: usage?.context?.window,
+          isPending: autoSend !== undefined,
+          flushes,
+        })
+        if (decision.act === 'wait') return { skip: `/${NAME}: auto-compaction waits for the queued state flush` }
+        if (decision.act === 'queue') {
+          const send = String(++lastSend)
+          const tag = `[flushcompact ${send}]`
+          sends.set(send, undefined)
+          autoSend = send
+          turnsWaiting = 0
+          flushes += 1
+          $.clock.after(QUEUE_DELAY_MS, () => {
+            void $.command.run({ command: 'flush-state', args: tag }).catch(err => {
+              void $.ui.toast(`/${NAME}: /flush-state did not run (${String(err)})`)
+            })
+            void $.command.run({ command: 'compact', args: tag }).catch(err => {
+              sends.delete(send)
+              if (autoSend === send) autoSend = undefined
+              void $.ui.toast(`/${NAME}: /compact did not run (${String(err)})`)
+            })
+          })
+
+          return { skip: `/${NAME}: auto-compaction waits for a state flush (/flush-state, then /compact)` }
+        }
+      } catch {
+        // fall through: fail open
+      }
+      compacted()
+
+      return next(e)
+    }
     const send = tagged[1] ?? ''
     const tag = tagged[0].trim()
     const flushStartedAt = sends.get(send)
@@ -132,6 +252,12 @@ export const register: Register = on => {
     const refuse = (why: string) => ({
       skip: `/${NAME} did not compact: ${why}. The context is unchanged; /compact compacts anyway.`,
     })
+    // Its pending state ends here, whatever the guard decides below.
+    if (autoSend === send) {
+      autoSend = undefined
+      turnsWaiting = 0
+    }
+    if (superseded.delete(send)) return refuse('the conversation already compacted since this flush was queued')
 
     // A check that fails must not let the compaction through: a hook that
     // throws is skipped by the engine, which would then compact unjudged.
@@ -166,6 +292,7 @@ export const register: Register = on => {
       return refuse(`the check itself failed (${String(err)})`)
     }
     const instructions = (e.instructions ?? '').replace(TAG, '')
+    compacted()
 
     return next({ ...e, instructions: instructions || undefined })
   })

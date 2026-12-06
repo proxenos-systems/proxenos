@@ -45,3 +45,50 @@ export const notWrittenWhy = (
 
   return undefined
 }
+
+// ---------------------------------------------------------------------------
+// Auto-compaction, when the session opted in (register.ts's AUTO-COMPACTION).
+
+// The fail-open bound while a flush is pending: once the context holds this
+// share of the model's context window, the auto-compaction goes ahead without
+// a flush.  A turn that never ends therefore grows to 85% of the context, no
+// worse than a session pinned at its whole window, as the 1M pin is today; the
+// saving comes when turns end, because the flush runs as soon as the turn does.
+// The usage the module reads lags one request (measured), and 15% of a
+// 1,000,000-token window is far above one request's growth.
+export const CEILING_FRACTION = 0.85
+
+// Flushes queued for one compaction before it goes ahead without one: a
+// session whose flush writes nothing (its kickoff names no state file) costs
+// this many extra turns, then compacts as before.
+export const MAX_FLUSHES = 2
+
+// Main-loop turns that may start while a flush is pending without being that
+// flush's turn.  Past it the queued pair is taken as lost (its command never
+// ran), the pending state ends, and the next auto-compaction is decided anew.
+export const MAX_TURNS_WAITING = 3
+
+export type AutoDecision = { act: 'queue' } | { act: 'wait' } | { act: 'proceed'; why: string }
+
+/** What to do with one proactive auto-compaction on the main loop of an opted-in session. */
+export const autoCompactDecision = (state: {
+  tokens: unknown
+  window: unknown
+  isPending: boolean
+  flushes: number
+}): AutoDecision => {
+  const { tokens, window, isPending, flushes } = state
+  const isCount = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0
+  if (!isCount(tokens) || !isCount(window) || window === 0) return { act: 'proceed', why: 'the context usage is unreadable' }
+  if (tokens >= CEILING_FRACTION * window) return { act: 'proceed', why: 'the context reached the ceiling' }
+  if (isPending) return { act: 'wait' }
+  if (flushes >= MAX_FLUSHES) return { act: 'proceed', why: `${MAX_FLUSHES} flushes did not let it compact` }
+
+  return { act: 'queue' }
+}
+
+/** Whether the opt-in variable's value turns the chain on. */
+export const isOptedIn = (value: unknown): boolean => value === '1'
+
+/** Whether a pending flush has waited out the turns it may (its queued pair is taken as lost). */
+export const isWaitedOut = (turnsWaiting: number): boolean => turnsWaiting >= MAX_TURNS_WAITING

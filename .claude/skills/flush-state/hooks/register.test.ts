@@ -19,6 +19,13 @@ const QUEUE_DELAY_MS = 50
 type Engine = {
   mtimeMs?: number
   isMissing?: boolean
+  // AUTO-COMPACTION: the opt-in variable's value (null: unset), the context
+  // usage the module reads (mutable, so a test can move it), and faults.
+  optIn?: string | null
+  usage?: { tokens: number; window: number }
+  isEnvBroken?: boolean
+  isUsageBroken?: boolean
+  isCompactRunRefused?: boolean
 }
 
 type Message = { role: 'user' | 'assistant'; text: string; toolUses: [] }
@@ -26,7 +33,18 @@ type Message = { role: 'user' | 'assistant'; text: string; toolUses: [] }
 // Each hook here stands for the engine beneath the plugin, and records what
 // the plugin asked of it: the paths stat'ed, the commands queued, and the
 // instructions of each compaction that reached core.
-const engine = (on: any, { mtimeMs = START + 5000, isMissing = false }: Engine = {}) => {
+const engine = (
+  on: any,
+  {
+    mtimeMs = START + 5000,
+    isMissing = false,
+    optIn = null,
+    usage = { tokens: 400_000, window: 1_000_000 },
+    isEnvBroken = false,
+    isUsageBroken = false,
+    isCompactRunRefused = false,
+  }: Engine = {},
+) => {
   const clock = mock.clock(on, { now: START })
   const seen = {
     clock,
@@ -40,8 +58,19 @@ const engine = (on: any, { mtimeMs = START + 5000, isMissing = false }: Engine =
   on('turn.start', (_: unknown, e: any) => ({ turnId: e.turnId }))
   on('command.run', (_: unknown, e: any) => {
     seen.commands.push({ command: e.command, args: e.args })
+    if (isCompactRunRefused && e.command === 'compact') throw new Error('the queue refused it')
 
     return {}
+  })
+  on('env.get', () => {
+    if (isEnvBroken) throw new Error('env unreadable')
+
+    return { value: optIn }
+  })
+  on('session.usage', () => {
+    if (isUsageBroken) throw new Error('usage unreadable')
+
+    return { value: { context: { tokens: usage.tokens, window: usage.window, percent: 0 } } }
   })
   on('fs.stat', (_: unknown, e: any) => {
     seen.stats.push(e.path)
@@ -55,7 +84,7 @@ const engine = (on: any, { mtimeMs = START + 5000, isMissing = false }: Engine =
     return { messages: [{ role: 'user', text: 'the summary', toolUses: [] }] }
   })
 
-  return seen
+  return { ...seen, usage }
 }
 
 const user = (text: string): Message => ({ role: 'user', text, toolUses: [] })
@@ -271,4 +300,240 @@ test('a tag this module does not know is refused, not passed', async ($, on) => 
 
   expect(result.skip).toMatch(/lost track of its flush/)
   expect(seen.compactions).toEqual([])
+})
+
+// ---------------------------------------------------------------------------
+// AUTO-COMPACTION (opt-in).  Each way a pending flush ends has a test below:
+// accepted, refused, the cap, the ceiling, a typed /compact or /flushcompact
+// in between, the queued pair lost (turns), its /compact refused by the
+// queue, and a new session.
+
+const auto = ($: any, messages: Message[] = [assistant('still working')]) => compact($, undefined, messages, 'auto')
+const AUTO_FLUSH = (send: number) => [
+  { command: 'flush-state', args: `[flushcompact ${send}]` },
+  { command: 'compact', args: `[flushcompact ${send}]` },
+]
+// An auto-compaction is skipped, and its pair queued from the timer.
+const autoQueues = async ($: any, seen: any, send: number) => {
+  const before = seen.commands.length
+  const result = await auto($)
+  expect(result.skip).toMatch(/auto-compaction waits for a state flush/)
+  await seen.clock.advance(QUEUE_DELAY_MS)
+  expect(seen.commands.slice(before)).toEqual(AUTO_FLUSH(send))
+}
+
+test('auto: with the variable unset, an auto-compaction goes ahead as before and queues nothing', async ($, on) => {
+  const seen = engine(on)
+  await start($)
+
+  const result = await auto($)
+  await seen.clock.advance(QUEUE_DELAY_MS)
+
+  expect(result.skip).toBe(undefined)
+  expect(seen.compactions).toEqual([undefined])
+  expect(seen.commands).toEqual([])
+})
+
+for (const optIn of ['0', 'true', '']) {
+  test(`auto: the variable set to ${JSON.stringify(optIn)} is unset`, async ($, on) => {
+    const seen = engine(on, { optIn })
+    await start($)
+
+    expect((await auto($)).skip).toBe(undefined)
+    await seen.clock.advance(QUEUE_DELAY_MS)
+    expect(seen.commands).toEqual([])
+  })
+}
+
+test('auto: opted in, the first attempt is skipped and a flush + tagged compaction queued', async ($, on) => {
+  const seen = engine(on, { optIn: '1' })
+  await start($)
+
+  await autoQueues($, seen, 1)
+
+  expect(seen.compactions).toEqual([])
+})
+
+test('auto: while the flush is pending every attempt is skipped and nothing more is queued', async ($, on) => {
+  const seen = engine(on, { optIn: '1' })
+  await start($)
+  await autoQueues($, seen, 1)
+
+  for (let i = 0; i < 5; i++) expect((await auto($)).skip).toMatch(/waits for the queued state flush/)
+  await seen.clock.advance(QUEUE_DELAY_MS)
+
+  expect(seen.commands).toEqual(AUTO_FLUSH(1))
+  expect(seen.compactions).toEqual([])
+})
+
+test('auto ends 1: the flush accepted, its compaction runs and the next auto-compaction starts afresh', async ($, on) => {
+  const seen = engine(on, { optIn: '1' })
+  await start($)
+  await autoQueues($, seen, 1)
+  await flushTurn($, 1)
+
+  const result = await compact($, '[flushcompact 1]', flushed(1, `FLUSHED: ${STATE}`))
+
+  expect(result.skip).toBe(undefined)
+  expect(seen.compactions).toEqual([undefined])
+  await autoQueues($, seen, 2)
+})
+
+test('auto: the flush count starts again after a compaction goes ahead', async ($, on) => {
+  const seen = engine(on, { optIn: '1' })
+  await start($)
+  await autoQueues($, seen, 1)
+  await flushTurn($, 1)
+  expect((await compact($, '[flushcompact 1]', flushed(1, `FLUSHED: ${STATE}`))).skip).toBe(undefined)
+
+  // A new compaction due: two more flushes may be queued for it, not one.
+  await autoQueues($, seen, 2)
+  await flushTurn($, 2)
+  expect((await compact($, '[flushcompact 2]', flushed(2, 'NOT FLUSHED: no state file'))).skip).toMatch(/wrote nothing/)
+  await autoQueues($, seen, 3)
+})
+
+test('auto ends 2 + cap: two refused flushes, then the compaction goes ahead without one', async ($, on) => {
+  const seen = engine(on, { optIn: '1' })
+  await start($)
+  await autoQueues($, seen, 1)
+  await flushTurn($, 1)
+  expect((await compact($, '[flushcompact 1]', flushed(1, 'NOT FLUSHED: no state file'))).skip).toMatch(/wrote nothing/)
+
+  await autoQueues($, seen, 2)
+  await flushTurn($, 2)
+  expect((await compact($, '[flushcompact 2]', flushed(2, 'NOT FLUSHED: no state file'))).skip).toMatch(/wrote nothing/)
+
+  const third = await auto($)
+  await seen.clock.advance(QUEUE_DELAY_MS)
+
+  expect(third.skip).toBe(undefined)
+  expect(seen.compactions).toEqual([undefined])
+  expect(seen.commands).toEqual([...AUTO_FLUSH(1), ...AUTO_FLUSH(2)])
+})
+
+test('auto ends 3: at the ceiling the attempt goes ahead, and the queued compaction is then skipped', async ($, on) => {
+  const seen = engine(on, { optIn: '1' })
+  await start($)
+  await autoQueues($, seen, 1)
+  seen.usage.tokens = 850_000
+
+  const atCeiling = await auto($)
+  expect(atCeiling.skip).toBe(undefined)
+  expect(seen.compactions).toEqual([undefined])
+
+  // The queued pair still runs: its flush, then its compaction, which is skipped.
+  await flushTurn($, 1)
+  const late = await compact($, '[flushcompact 1]', flushed(1, `FLUSHED: ${STATE}`))
+
+  expect(late.skip).toMatch(/already compacted since this flush was queued/)
+  expect(seen.compactions).toEqual([undefined])
+})
+
+test('auto: a /flushcompact the user types after a ceiling pass is judged as ever, never skipped', async ($, on) => {
+  const seen = engine(on, { optIn: '1' })
+  await start($)
+  await autoQueues($, seen, 1)
+  seen.usage.tokens = 850_000
+  await auto($)
+
+  await send($, 'keep the ids')
+  await seen.clock.advance(QUEUE_DELAY_MS)
+  await flushTurn($, 2)
+  const typed = await compact($, '[flushcompact 2] keep the ids', flushed(2, `FLUSHED: ${STATE}`))
+
+  expect(typed.skip).toBe(undefined)
+  expect(seen.compactions).toEqual([undefined, 'keep the ids'])
+})
+
+test('auto ends 4: a typed /compact in between ends the pending flush; its compaction is then skipped', async ($, on) => {
+  const seen = engine(on, { optIn: '1' })
+  await start($)
+  await autoQueues($, seen, 1)
+
+  expect((await compact($, 'keep the table', [assistant('typed')])).skip).toBe(undefined)
+  await flushTurn($, 1)
+  const late = await compact($, '[flushcompact 1]', flushed(1, `FLUSHED: ${STATE}`))
+
+  expect(late.skip).toMatch(/already compacted/)
+  expect(seen.compactions).toEqual(['keep the table'])
+  await autoQueues($, seen, 2)
+})
+
+test('auto ends 4b: a typed /flushcompact that compacts in between ends the pending flush the same way', async ($, on) => {
+  const seen = engine(on, { optIn: '1' })
+  await start($)
+  await autoQueues($, seen, 1)
+  await send($)
+  await seen.clock.advance(QUEUE_DELAY_MS)
+  await flushTurn($, 2)
+
+  expect((await compact($, '[flushcompact 2]', flushed(2, `FLUSHED: ${STATE}`))).skip).toBe(undefined)
+  await flushTurn($, 1)
+  const late = await compact($, '[flushcompact 1]', flushed(1, `FLUSHED: ${STATE}`))
+
+  expect(late.skip).toMatch(/already compacted/)
+  expect(seen.compactions).toEqual([undefined])
+})
+
+test('auto ends 5: three other main-loop turns before its flush turn end the pending flush', async ($, on) => {
+  const seen = engine(on, { optIn: '1' })
+  await start($)
+  await autoQueues($, seen, 1)
+
+  await $.turn.start({ text: 'one', turnId: 't1' })
+  await $.turn.start({ text: 'a subagent turn does not count', turnId: 's1', agentId: 'a1' })
+  await $.turn.start({ text: 'two', turnId: 't2' })
+  expect((await auto($)).skip).toMatch(/waits for the queued state flush/)
+  await $.turn.start({ text: 'three', turnId: 't3' })
+
+  // No longer pending: the next attempt queues the second (and last) flush.
+  await autoQueues($, seen, 2)
+  // The lost pair, should it run after all, compacts nothing.
+  await flushTurn($, 1)
+  expect((await compact($, '[flushcompact 1]', flushed(1, `FLUSHED: ${STATE}`))).skip).toMatch(/already compacted/)
+})
+
+test('auto ends 6: a queued /compact the queue refuses ends the pending flush', async ($, on) => {
+  const seen = engine(on, { optIn: '1', isCompactRunRefused: true })
+  await start($)
+  await autoQueues($, seen, 1)
+
+  await autoQueues($, seen, 2)
+})
+
+test('auto ends 7: a new session forgets a pending flush and its count', async ($, on) => {
+  const seen = engine(on, { optIn: '1' })
+  await start($)
+  await autoQueues($, seen, 1)
+
+  await start($)
+
+  await autoQueues($, seen, 2)
+})
+
+for (const [name, fault] of [
+  ['unreadable usage', { isUsageBroken: true }],
+  ['a broken variable read', { isEnvBroken: true }],
+] as const) {
+  test(`auto: ${name} lets the compaction go ahead`, async ($, on) => {
+    const seen = engine(on, { optIn: '1', ...fault })
+    await start($)
+
+    expect((await auto($)).skip).toBe(undefined)
+    await seen.clock.advance(QUEUE_DELAY_MS)
+    expect(seen.compactions).toEqual([undefined])
+    expect(seen.commands).toEqual([])
+  })
+}
+
+test('auto: a subagent compaction is passed, opted in or not', async ($, on) => {
+  const seen = engine(on, { optIn: '1' })
+  await start($)
+
+  const result = await $.session.compact({ trigger: 'auto', agentId: 'a1', instructions: undefined, messages: [user('x')] })
+  await seen.clock.advance(QUEUE_DELAY_MS)
+
+  expect(result.skip).toBe(undefined)
+  expect(seen.commands).toEqual([])
 })
