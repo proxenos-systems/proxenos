@@ -193,20 +193,13 @@ links here rather than carrying the detail inline.
   CLA is in force. (4) **SECURITY.md activation** — the contact was filled with
   security@proxenos.systems on 2026-10-28 (the address the company
   website's security.txt publishes); enable GitHub private vulnerability
-  reporting. (5) **Trademark + domains** — file
-  the "Proxenos" mark (clearance search first, software/computing class) and reserve
-  domains + variants, and publish a **trademark usage policy** (what forks, packagers and
-  derivative builds may call themselves and how they may use the mark) before the flip
+  reporting. (5) **Domains and a usage policy** —
+  reserve domains + variants, and publish a **trademark usage policy** (what forks,
+  packagers and derivative builds may call themselves and how they may use the mark)
   (rr-w1-3, 2026-11-05). (6) **Dependency-license clean pass** — `cargo deny check
   licenses` green; resolve any flagged dependency before tagging. (7) **Placeholder
   + stale-reference sweep** — all `<PLACEHOLDER>` tokens filled; no stale FSL refs
-  (except ADR 0009's Context). (8) **Patent-filing precedence (added 2026-08-08)** —
-  the provisional patent application must be **on file before the repository goes
-  public**: the gortyn/phase-1 grant-model PRD and ADR 0029 embody the invention
-  disclosure's subject matter (landed while the repo is private; the private
-  drafts remain the filing mirror), and publishing them ahead of the filing would
-  be a self-disclosure against absolute-novelty jurisdictions. Owner: counsel +
-  DD; verify filed-status as a hard checklist line at the public flip.
+  (except ADR 0009's Context).
   (9) **Provenance timestamps (added 2026-09-30)** — anchor an independent
   timestamp on each release tag's commit, and periodically on `main` before the
   public flip: OpenTimestamps (stamp the commit hash) or an RFC 3161 timestamp

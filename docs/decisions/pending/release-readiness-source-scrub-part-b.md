@@ -7,6 +7,7 @@
 | rr-scrub-trial1-1 | 2026-12-06 | Arbiter: a home path on a line the scrub edits is fixed in the same edit, except on two one-line records rewritten for an address token, where the stop is answered: the path is already in the record and in history. [§](#rr-scrub-trial1-1--home-paths-on-edited-lines-are-fixed-two-rewritten-records-are-answered) |
 | rr-classa-keep-pinned-1 | 2026-12-04 | Operator: the closed records whose bytes another record pins keep their public infrastructure addresses, listed in a tracked exception file; every other file has them replaced in the scrub. [§](#rr-classa-keep-pinned-1--pinned-records-keep-their-public-infrastructure-addresses-under-a-tracked-exception) |
 | rr-scrub-localtree-count-1 | 2026-12-06 | Arbiter: the class-A check counts every denylisted finding, two on one line included, and merges a file's text and raw-bytes readings as a multiset; the fix is a new commit, not a rebuild of the accepted one. [§](#rr-scrub-localtree-count-1--the-class-a-check-counts-every-finding) |
+| rr-pt-picks-1 | 2026-11-28 | Operator: in the release-readiness PRD and the follow-ups doc, the patent and trademark status lines are cut or reduced to their other clauses, and the follow-ups' domains step keeps a trademark usage policy; the closed v1.0 plans, a closed record, the licence and CLA texts and this ledger's rule 4 are not edited. [§](#rr-pt-picks-1--the-patent-and-trademark-status-lines-at-head) |
 
 ### rr-classa-keep-pinned-1 — pinned records keep their public infrastructure addresses under a tracked exception
 
@@ -76,4 +77,14 @@
 - **Question:** The disclosure scan found home paths on six lines the scrub edits: four text lines and two one-line records. Are they fixed or answered?
 - **Decision:** The four text lines are fixed in the same edit: a macOS home becomes `~`, a Windows home `%USERPROFILE%`. On `docs/prds/byzantion/results/M10.5.1.jsonl` and `spikes/iroh-mesh/results/M1.4.jsonl` the stop is answered in `docs/decisions/answered/release-readiness-source-scrub-part-b.tsv`.
 - **Why:** A builder fixes its own scan hits wherever nothing pins the line. Each record's single line is rewritten whole for an address token, so it carries the paths it already held, which are in history.
+- **Supersedes:** none
+
+### rr-pt-picks-1 — the patent and trademark status lines at head
+
+- **Date:** 2026-11-28
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** How are the patent and trademark status lines in the release-readiness PRD and the follow-ups doc edited at head?
+- **Decision:** In the PRD, priority item 2 keeps only its heading and DIST-9 is cut, with no renumbering; the BETA exclusions, REL-4, T9's operator-only list, wave 4's cell and T9's close text keep their other clauses. In the follow-ups doc, the licensing item's step (5) becomes domains and a trademark usage policy, and step (8) is removed. The closed v1.0 plan documents, `docs/prds/release-readiness/results/T9.jsonl`, the licence and CLA texts and this ledger's rule 4 are not edited.
+- **Why:** not recorded (rule 4).
 - **Supersedes:** none
