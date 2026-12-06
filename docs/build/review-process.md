@@ -102,24 +102,25 @@ listed below), and each fix a review asks for runs them again from step 1:
 
 1. **The commit.** Each new or changed pin's splice runs once, uncited, before
    it (red, with a parsed row), and the pre-check says so. A commit that
-   changes a splice's own lines re-cuts that splice in the same stage, with
+   changes a splice's own lines re-cuts that splice before that commit, with
    its uncited run.
 2. **The local round and its fixes** (the round's steps are above). Text a
    review triage already names goes in that round's fix commit, whose message
-   names both the code and the text; later text still goes in one docs commit
-   at the PR's final head.
+   names both the code and the text; later text goes in one docs commit before
+   step 6's freeze. That commit is the head the cited batch and the range scan
+   run at, and it takes the local round unless it is kind (a).
 3. **The gate and `touched`.** `evidence.mjs touched` runs in CI's form, at
    the head that will be pushed.
 4. **The push.** A push never waits for a proof batch.
 5. **The PR's reviews and deltas** (the tier rules above). While a review is
    open, the PR body names no proof table for the newest fixes.
 6. **The proof batch, once.** The uncited pre-run and the materials for the
-   predictions may start at the last push, once the last round closed with no
-   code finding, alongside CI. Once the last review returns no code finding
-   and CI is green at that head, the predictions are frozen and ONE cited
-   proof batch runs at that head, with the PR's one `scripts/checks.sh range`
-   scan. At the end, every earlier cited splice is re-checked, uncited, for
-   its offsets only; a difference joins the batch.
+   predictions may start at the last push, once the local round before that
+   last push closed with no code finding, alongside CI. Once the last review
+   returns no code finding and CI is green at that head, the predictions are
+   frozen and ONE cited proof batch runs at that head, with the PR's one
+   `scripts/checks.sh range` scan. At the end, every earlier cited splice is
+   re-checked, uncited, for its offsets only; a difference joins the batch.
 7. **The body's proof table**, then the merge clear and the merge.
 
 **Pushes that skip the local round.** A push skips the round only when every

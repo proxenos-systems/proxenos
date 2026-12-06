@@ -87,8 +87,10 @@ a CLAUDE.md invariant or a memory rule) and name it in the report.
   the round is VOID, not clean: run the pre-check again, never push on it.
 - A MAJOR → STOP. The loop ends; the finding goes to the operator.
 - Minors at or above the floor → fix them, then commit the round's kept
-  hunks and these fixes (message shown to the operator first) so HEAD moves
-  and round 2's fixer and pre-check read them; back to step 1 for round 2.
+  hunks and these fixes (message shown to the operator first; step 1 of a
+  lane's order first: the uncited splice for a new or changed pin, a re-cut
+  for a splice whose lines it changes) so HEAD moves and round 2's fixer and
+  pre-check read them; back to step 1 for round 2.
 - The cap is soft, for a MAJOR only: two loops by default. A further round
   needs a named reason — a MAJOR, including one a fix introduced — and the
   operator's go-ahead (a MAJOR already stops the loop and goes to them).
@@ -97,9 +99,10 @@ a CLAUDE.md invariant or a memory rule) and name it in the report.
 **5. Report**, in a few lines: the range, the fixer's findings (applied /
 kept / reverted / skipped), the gate result, the pre-check verdict and its
 lens, and any ruling lines. Then commit the kept hunks (message shown to the
-operator first; minors grouped in one commit), then steps 3 and 4 of a lane's
-order (the gate and `touched` in CI's form, then the push) under the session's
-own rules.
+operator first; minors grouped in one commit; step 1 of a lane's order
+first: the uncited splice for a new or changed pin, a re-cut for a splice
+whose lines it changes), then steps 3 and 4 of a lane's order (the gate and
+`touched` in CI's form, then the push) under the session's own rules.
 
 ## After the push: the PR's review and its threads
 
@@ -127,9 +130,10 @@ at that head, and never holds a push.
   text: it becomes a named measurement gate or a question to the operator.
 - A fix that changes one platform's behaviour states the others' in the same
   state (macOS, Linux, Windows; or why one does not apply).
-- After a `/review`, the fix round is this skill again (with step 1's uncited
-  splice before any fix commit that changes a pin), then steps 3 and 4 of a
-  lane's order (the gate and `touched` in CI's form, then the push), then a
+- After a `/review`, the fix round is this skill again (step 1 of a lane's
+  order first: the uncited splice for a new or changed pin, a re-cut for a
+  splice whose lines it changes), then steps 3 and 4 of a lane's order (the
+  gate and `touched` in CI's form, then the push), then a
   reply on EVERY finding, written against the pushed diff
   (`tools/review/threads.sh list <pr>` first: `~` marks an outdated anchor;
   the thread keeps its id):

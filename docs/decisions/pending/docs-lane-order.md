@@ -1,5 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-docs-round2-triage-1 | 2026-12-06 | Spent. Arbiter: the docs PR's second local round: the fixer's one real edit is kept, the pre-check's finding is fixed, and three steps of the lane's order are worded to say when each happens. |
 | rr-docs-round1-triage-1 | 2026-12-06 | Spent. Arbiter: the docs PR's first local round: every pre-check finding is fixed, and the fixer's edits are kept except one that changed only wording. |
 | rr-docs-scope-89-1 | 2026-12-06 | Spent. Operator: the docs PR's lane order also carries two step changes from rr-streamlining-picks-1, past the plan's greenlit scope. |
 | rr-rule61-sentence-2 | 2026-12-06 | Spent. Arbiter: dictated, word for word, the corrected sentence (the merge check's command takes --format=). |
