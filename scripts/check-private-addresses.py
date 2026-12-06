@@ -616,12 +616,15 @@ def domain_hits(files):
 
 
 def denylisted_hits(files, raw, denylist):
-    """{path: [refusal per denylisted address]}, text and raw bytes deduplicated."""
+    """{path: [refusal per denylisted address]}: every text finding, plus a raw-bytes
+    finding only where raw holds more copies of that exact refusal than text does.
+    Two hits of one entry on one line read the same and both count (the exception
+    file's counts are check_denylisted's findings)."""
     hits = {}
     for path in sorted(set(files) | set(raw)):
-        found = list(dict.fromkeys(
-            check_denylisted({path: files[path]} if path in files else {}, denylist)
-            + check_denylisted({path: raw[path]} if path in raw else {}, denylist)))
+        text_hits = check_denylisted({path: files[path]} if path in files else {}, denylist)
+        extra = Counter(check_denylisted({path: raw[path]} if path in raw else {}, denylist))
+        found = text_hits + sorted((extra - Counter(text_hits)).elements())
         if found:
             hits[path] = found
     return hits
@@ -1643,6 +1646,13 @@ def self_test():
     row(sorted(uh) == ["b.dat", "r.txt"] and all(len(h) == 1 for h in uh.values())
         and not any(uinfra in h for hs in uh.values() for h in hs),
         "denylisted hits: text and raw bytes, one per address, no value")
+    pair = f"relay {uinfra} via {uinfra}\n"
+    row(len(denylisted_hits({"d.txt": pair}, {}, unet).get("d.txt", [])) == 2,
+        "denylisted hits: two of one entry on one line count twice")
+    mh = denylisted_hits({"e.txt": f"relay {uinfra}\n", "f.txt": f"relay {uinfra}\n"},
+                         {"e.txt": f"relay {uinfra}\n", "f.txt": pair}, unet)
+    row(len(mh.get("e.txt", [])) == 1 and len(mh.get("f.txt", [])) == 2,
+        "denylisted hits: text and raw meet as a multiset (no double count, a raw-only copy kept)")
     row(apply_exceptions("A", uh, {"r.txt": "", "b.dat": ""}, "A\tr.txt\t1\tx\nA\tb.dat\t1\tx\n",
                          lambda path: shown(path, unet)) == [],
         "exceptions: A rows at their counts pass")
