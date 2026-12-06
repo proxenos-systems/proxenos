@@ -84,7 +84,7 @@
 // turns end.  Subagent compactions are passed as they come; any trigger other
 // than `auto`, `manual` and `precompute` passes without touching the state,
 // so if one ever compacted while a flush was pending, the queued compaction
-// would compact once more (2.1.337 sends no other trigger on this path).  An opted-in
+// would compact once more.  An opted-in
 // session runs no background precompute (trigger `precompute`, interactive
 // only: a precomputed summary could stand in for the compaction this chain
 // decides), so its compaction takes the summary call's time when it runs.
