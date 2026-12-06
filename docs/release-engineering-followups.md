@@ -929,8 +929,8 @@ links here rather than carrying the detail inline.
   build failure, but never yet dispatched to completion.
 - **Homelab exposure: invalidate the network, THEN scrub, before the repo goes
   public.** The tree and pushed history freely describe the operator's home
-  network — LAN addresses (`192.168.1.x`), hostnames, hardware, uptime
-  patterns, and references to the private infra repo — across
+  network — LAN addresses, hostnames, hardware, uptime patterns, and
+  references to the private infra repo — across
   `docs/future/`, `docs/build/`, `ci.yml` and commit messages. Accepted while
   private, and history cannot be rewritten anyway, so the plan is
   invalidation, not concealment (the same principle as credential rotation):
@@ -978,12 +978,43 @@ links here rather than carrying the detail inline.
   head's instrument for owed `release-readiness/t13/86` class (A), never a CI
   gate. The commit-msg and pre-push hooks also refuse the seats' private DNS
   domain (t13/86 class (B)) on every added line and path; the script names it
-  in plain text (rr-classb-plain-text-1), and its tree-mode arm comes with
-  the scrub. The pre-push check reads a section git shows as binary (a UTF-16
-  file, a file under a `binary` attribute) from its blobs, by the ids on the
-  section's `index` line, never by path. A transcript copied from a seat
-  names each host by its bare seat name: strip the domain by hand before the
-  commit.
+  in plain text (rr-classb-plain-text-1), and its tree-mode arm (CI) refuses
+  it outside the exception file below. The pre-push check reads a section
+  git shows as binary (a UTF-16 file, a file under a `binary` attribute)
+  from its blobs, by the ids on the section's `index` line, never by path.
+  A transcript copied from a seat names each host by its bare seat name:
+  strip the domain by hand before the commit.
+
+  **As-built: the scrub (release-readiness REL-2, 2026-12-06).** It landed
+  after the re-number, and removed from the tree at head what the re-number
+  invalidated: home (RFC1918) addresses, the relays' and the entitlement
+  host's public addresses, the seats' private DNS domain, a home box's MAC
+  address and partial addresses. It also removed the other private values at
+  head: home paths on the lines it edited, the private infrastructure
+  repository's name, and the personal signing team id and identity. What
+  stays true, and is accepted as public: the seat and host names, the
+  hardware, and the relays' public host names. History is not rewritten
+  (REL-10), so every removed value stays in the commits before it.
+  Closed records whose bytes a validator or a held digest pins keep their
+  values. `scripts/private-value-exceptions.tsv` lists them with an exact
+  count each: class A (a denylisted public address, read by `--local-tree`)
+  and class B (the private domain, read by the tree mode). The allow-list
+  keeps the files whose private addresses a validator checks byte for byte,
+  and two range specifications.
+  `docs/prds/gortyn/results/transcripts/M5-ops-redeploy-mac-dev.txt` keeps
+  the personal team id: its digest is held in
+  `docs/prds/gortyn/results/transcripts/M5-ops-sidecar.json`
+  (rr-scrub-partb-plan-1). Four closed one-line records that nothing pins were
+  edited by replacement, each diff exactly the address tokens:
+  `docs/prds/byzantion/results/M10.5.1.jsonl`,
+  `docs/prds/byzantion/results/M10.6a.jsonl`,
+  `spikes/iroh-mesh/results/M1.1.jsonl` and
+  `spikes/iroh-mesh/results/M1.4.jsonl` (rr-record-files-replace-1). The iOS
+  project names the company's team id, the value the beta release work
+  (#759) carries, so its merge meets the same value; the personal id stays in
+  history. The touch-approval spike's build script requires
+  `APPROVAL_SIGN_ID` (rr-scrub-partb-q5-1). Each list's counts can only fall,
+  by a local `--pin` or a reviewed edit.
 - **Dependency-advisory posture: a scheduled loud non-blocking lane; masks are
   loans that clear at the release.** Split 2026-08-07 (the DOMPurify
   GHSA-55q2-fjhq-7xh7 red-wall across every open PR was the forcing case):

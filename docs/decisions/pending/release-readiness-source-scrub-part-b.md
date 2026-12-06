@@ -9,6 +9,7 @@
 | rr-scrub-localtree-count-1 | 2026-12-06 | Arbiter: the class-A check counts every denylisted finding, two on one line included, and merges a file's text and raw-bytes readings as a multiset; the fix is a new commit, not a rebuild of the accepted one. [§](#rr-scrub-localtree-count-1--the-class-a-check-counts-every-finding) |
 | rr-pt-picks-1 | 2026-11-28 | Operator: in the release-readiness PRD and the follow-ups doc, the patent and trademark status lines are cut or reduced to their other clauses, and the follow-ups' domains step keeps a trademark usage policy; the closed v1.0 plans, a closed record, the licence and CLA texts and this ledger's rule 4 are not edited. [§](#rr-pt-picks-1--the-patent-and-trademark-status-lines-at-head) |
 | rr-scrub-c4-questions-1 | 2026-12-06 | Arbiter: the address check's per-line check becomes one helper, with a self-test row that runs one table of lines through every mode (owed t13/120); t13/86 and t13/120 close in the last commit, citing the cited batch at the final head; the scrub's edits to files that records' close texts name owe no Re-verified trailer. [§](#rr-scrub-c4-questions-1--one-per-line-check-for-every-mode-two-items-close-at-the-final-head) |
+| rr-scrub-c4-draft-1 | 2026-12-06 | Arbiter: the follow-ups homelab item drops its last partial home-network address, and the scrub's as-built names what the re-number invalidated apart from the other private values the scrub removed. [§](#rr-scrub-c4-draft-1--the-homelab-item-drops-its-last-partial-address-the-as-built-splits-what-the-scrub-removed) |
 
 ### rr-classa-keep-pinned-1 — pinned records keep their public infrastructure addresses under a tracked exception
 
@@ -98,4 +99,14 @@
 - **Question:** Owed t13/120, placed in this pull request, offers one helper for the address check's per-line check or a self-test table that holds the copies to one verdict: which? Where do t13/86 and t13/120 close, when their proofs come from the cited batch at the final head? Do the scrub's edits to files that records' close texts name (T9, T13k, T13m, T13t) owe a Re-verified trailer?
 - **Decision:** Both fixes: one `line_hits` helper used by every mode, each caller keeping its own keys and words, and a self-test row that runs one table of lines through every mode. The binary arm still reads the private ranges on decoded text only. Both items close whole in the last commit, citing the cited batch at the final head. No Re-verified trailer is owed; the pull request's body names the four records and their paths.
 - **Why:** The item placed the helper with the tree-mode arm, and the table catches a mode that drifts from the rest. A close needs its proof, and the cited batch comes last. `touched` finds no pin touched, and a record's close texts are read at its own rev.
+- **Supersedes:** none
+
+### rr-scrub-c4-draft-1 — the homelab item drops its last partial address; the as-built splits what the scrub removed
+
+- **Date:** 2026-12-06
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** The follow-ups homelab item still gives a partial home-network address as its example of what the tree describes, and the address check misses it because it is not a whole literal: does the scrub's docs commit drop it? The draft as-built says the scrub removed what the re-number invalidated, then lists the infrastructure repository's name and the personal team id and signing identity: does that stand?
+- **Decision:** Drop the example; the sentence keeps its list. The as-built names two groups: what the re-number invalidated (home addresses, the public addresses, the private domain, the MAC address, partial addresses), and the other private values the scrub removed at head (home paths on edited lines, the infrastructure repository's name, the personal team id and signing identity).
+- **Why:** The new as-built says the scrub removed partial addresses, so leaving one makes it untrue. The re-number did not invalidate the repository's name or the signing identity.
 - **Supersedes:** none
