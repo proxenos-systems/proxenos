@@ -184,7 +184,8 @@ class Tree:
             if base is None:
                 self.unapplied[new or old] = "the patch's base file is not at the head"
                 continue
-            out, err = self._apply_hunks(base, f["hunks"], new)
+            # a copy's source keeps every line the copy leaves out, so those are not removed text
+            out, err = self._apply_hunks(base, f["hunks"], new, record_removed=not f["copy"])
             if err:
                 self.unapplied[new or old] = err
                 continue
@@ -192,7 +193,7 @@ class Tree:
                 self.patched[old] = None
             self.patched[new] = out
 
-    def _apply_hunks(self, base, hunks, path):
+    def _apply_hunks(self, base, hunks, path, record_removed=True):
         src = base.split(b"\n")
         no_eol_src = not base.endswith(b"\n") and base != b""
         if base.endswith(b"\n"):
@@ -217,7 +218,7 @@ class Tree:
                 if tag in (b" ", b"-"):
                     if pos >= len(src) or src[pos] != text:
                         return None, "the patch does not apply at the head (hunk at -%d)" % h["old"]
-                    if tag == b"-":
+                    if tag == b"-" and record_removed:
                         self.removed_lines.append((path, pos + 1, text.decode("utf-8", "replace")))
                     pos += 1
                     if tag == b" ":
@@ -651,6 +652,8 @@ def selftest(out_dir, repro_dir):
     write("docs/sp ace.md", "keep me\nremove me\nkeep too\n")
     write("docs/n\u00e9.md", "a renamed page\n")
     write("docs/c\u00e9.md", "a copied page\n")
+    cp_src = "".join("copy source line %d\n" % i for i in range(1, 9))
+    write("docs/cp-src.md", cp_src.replace("line 5\n", "line 5\nleft out of the copy\n"))
     g("add", "-A")
     g("commit", "-q", "-m", "base")
     base_sha = g("rev-parse", "HEAD")
@@ -680,6 +683,11 @@ def selftest(out_dir, repro_dir):
     g("add", "docs/c\u00f6.md")
     copied_patch = write("copied.patch", g("-c", "core.quotepath=true", "diff", "--cached", "-C", "-C", "--binary",
                                            "--", "docs/c\u00e9.md", "docs/c\u00f6.md") + "\n", base=out_dir)
+    # A sixth patch is a copy that leaves out one of its source's lines; the source keeps that line.
+    write("docs/cp-dst.md", cp_src)
+    g("add", "docs/cp-dst.md")
+    copy_edit_patch = write("copy-edit.patch", g("diff", "--cached", "-C", "-C", "--binary", "--", "docs/cp-src.md",
+                                                 "docs/cp-dst.md") + "\n", base=out_dir)
     # The fixture's work tree stays dirty; the checks read the commit, never the work tree.
 
     good = write("good.txt", (
@@ -700,6 +708,7 @@ def selftest(out_dir, repro_dir):
     spaced = write("spaced.txt", "Subject\n\nIt used to say \"remove me\".\n", base=out_dir)
     renamed = write("renamed.txt", "Subject\n\nIt says \"a renamed page\".\n", base=out_dir)
     copied = write("copied.txt", "Subject\n\nIt says \"a copied page\".\n", base=out_dir)
+    copy_edit = write("copy-edit.txt", "Subject\n\nIt used to say \"left out of the copy\".\n", base=out_dir)
     words = write("words.txt", (
         "Only the first run passed.\nthe re-run passed everything: 1258 of 1258.\n"
         "The rootdisk.raw anchor was not recorded.\nhash %s\n") % ("ab" * 32), base=out_dir)
@@ -775,6 +784,12 @@ def selftest(out_dir, repro_dir):
              "docs/c\u00f6.md:1 (patched)" in both and "not reconstructed" not in body
              # the head's own match: git grep prints a non-ASCII name C-quoted
              and ("docs/c\u00e9.md:1" in both or '"docs/c\\303\\251.md":1' in both))
+        totals, nf, body = go("copy-edit", [copy_edit], copy_edit_patch)
+        left = line_for(body, "left out of the copy")
+        case("C25 a copy that leaves out a line of its source: that line is not text the patch removed; it is found "
+             "only in the source, which keeps it",
+             "copy from docs/cp-src.md" in open(copy_edit_patch).read() and "REMOVED line" not in left
+             and "docs/cp-src.md:6" in left and "not reconstructed" not in body)
         totals, nf, body = go("good-headonly", [good], None)
         case("C7 without --diff: the LOUD head-only line is printed", "!!! PATH:LINE CHECKED AGAINST THE HEAD" in body)
         case("C8 without --diff: docs/a.md:8 is NOT FOUND (exists only with the patch)",

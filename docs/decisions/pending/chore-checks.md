@@ -1,5 +1,7 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-checks-delta3-declines-1 | 2026-12-05 | Operator: five findings of the last delta review are kept as they are: the trial's clone and safe.directory, the Windows spellings of the throwaway path (a written residual), the base lookup's message, the duplicated git wrappers, and rule 7's skip line on an empty message. [§](#rr-checks-delta3-declines-1--five-findings-of-the-last-delta-review-kept) |
+| rr-checks-delta3-triage-1 | 2026-12-05 | Arbiter: four findings of the last delta review are fixed in one commit, with no further review: the trial reads no system attributes file and inherits no GIT_* variable, its clone and init take no template, public mode masks the repository's own paths, and a copy's left-out lines are not removed text. [§](#rr-checks-delta3-triage-1--four-findings-of-the-last-delta-review-fixed) |
 | rr-checks-trial-fetch-1 | 2026-12-05 | Arbiter: the throwaway merge's base fetch keeps the committer's git config, for credentials and transport; a url.insteadOf there can rewrite which main is fetched. [§](#rr-checks-trial-fetch-1--the-base-fetch-keeps-the-committers-git-config) |
 | rr-checks-trial-isolation-1 | 2026-12-05 | Operator: the checks command's throwaway merge reads no global or system git config, no config passed through the environment and no attributes file outside the tree, its patch made with fixed context; the base fetch is excepted by rr-checks-trial-fetch-1; and the commit that does this is pushed with no further local check, the last delta review reading it. [§](#rr-checks-trial-isolation-1--the-throwaway-merge-reads-no-committer-git-config) |
 | rr-checks-delta3-pick-1 | 2026-12-05 | Operator: one more pull-request review follows the third review's fixes, a delta review at medium effort over those fixes' commits, and it is the last. [§](#rr-checks-delta3-pick-1--one-last-review-over-the-third-reviews-fixes) |
@@ -9,6 +11,26 @@
 | rr-checks-slice1-plan-clear-1 | 2026-12-04 | Arbiter: the checks command's slice 1 is built on its plan; the tracked change-text check is ported from the form that takes a two- or three-digit owed id; and `evidence.mjs` gains the `export` keyword on four constants, `TEST_ATTR`, `FN_LINE`, `TRAILER` and `HOW`, and no other change, its self-test passing unchanged. [§](#rr-checks-slice1-plan-clear-1--the-checks-command-is-built-and-evidencemjs-exports-four-patterns) |
 | rr-checks-secret-hit-2 | 2026-12-04 | Operator: a match of the disclosure scan's secret class is a real hit that the commit hook refuses, the fifth kind beside a home or scratch path, a uuid, a refused address and a desk id. [§](#rr-checks-secret-hit-2--a-secrets-form-is-a-real-hit-at-a-commit) |
 | rr-checks-uuid-hit-2 | 2026-12-04 | Operator: a uuid outside the ruled nextest line is a real hit in a message or text, and in an added line, path name or binary whose path is outside `crates/`, `spikes/` and `app/`; under those three it is an advisory stop at a commit, and the final-head range still prints it as a stop. [§](#rr-checks-uuid-hit-2--where-a-uuid-is-a-real-hit-at-a-commit) |
+
+### rr-checks-delta3-declines-1 — five findings of the last delta review kept
+
+- **Date:** 2026-12-05
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The last delta review raised nine findings. Five do not change what the checks judge, or name a case no run meets today: the trial's clone can no longer see a committer's safe.directory; on Windows git can spell the throwaway path in a form the mask does not match; a failed lookup of the base's tip is reported as a conflict; the trial's git calls are spelled through more than one wrapper; and rule 7 still prints its skip line on an empty message. Are they fixed?
+- **Decision:** No. Each is kept as it is. The Windows spellings get a written residual line beside the non-UTF-8 TMPDIR one.
+- **Why:** git does not check the owner of a shared clone's source, and the checks already need the committer's trust to read the repository. No workflow runs the checks on Windows. The base's ref is written by the fetch just before the lookup, and a failure still reads FAIL. After the fixes every isolated call goes through one place. The skip line changes no verdict.
+- **Supersedes:** none
+
+### rr-checks-delta3-triage-1 — four findings of the last delta review fixed
+
+- **Date:** 2026-12-05
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** The last delta review found that the trial's merge still took inputs from outside the tree (the system attributes file, GIT_ATTR_SOURCE, a hook template), that public mode left the repository's own path unmasked in a failed clone's line, and that a copy's left-out lines were read as removed text. Which are fixed?
+- **Decision:** All four, in one commit and with no further review. The trial sets GIT_ATTR_NOSYSTEM, inherits no GIT_* variable of the committer's, and passes an empty --template= to every clone and init. Public mode masks the repository's work tree and common git directory, as given and as resolved. A copy's left-out lines are not recorded as removed. Each fix has a row that its splice alone turns red.
+- **Why:** Three are wrong verdicts or a local path in a public report, of classes earlier rulings closed: rr-checks-trial-isolation-1 for the merge's inputs, and the masking of review 3's first finding. The fourth reported text as removed that the tree still holds.
+- **Supersedes:** none
 
 ### rr-checks-trial-fetch-1 — the base fetch keeps the committer's git config
 

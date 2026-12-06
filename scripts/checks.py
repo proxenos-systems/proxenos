@@ -134,18 +134,15 @@ def index_env():
 
 
 # The trial's git reads what CI's reads: no global or system config (core.attributesFile included, and the XDG
-# attributes file git reads when that key is unset), and no config passed through the environment. Only the
-# throwaway clone's own config, the tree's .gitattributes and the -c values given here reach it.
-TRIAL_GIT_ENV = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_COUNT": "1",
-                 "GIT_CONFIG_KEY_0": "core.attributesFile", "GIT_CONFIG_VALUE_0": os.devnull}
-
-
-def env_config(k):
-    return k in ("GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS") or k.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))
+# attributes file git reads when that key is unset), no system attributes file, and no GIT_* variable of the
+# committer's (config, GIT_ATTR_SOURCE, GIT_TEMPLATE_DIR and the rest). Only the throwaway clone's own config, the
+# tree's .gitattributes and the -c values given here reach it; its clone and init take no template (--template=).
+TRIAL_GIT_ENV = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_ATTR_NOSYSTEM": "1",
+                 "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.attributesFile", "GIT_CONFIG_VALUE_0": os.devnull}
 
 
 def run(cmd, cwd=None, inp=None, env_extra=None, timeout=None, isolate=False):
-    env = {k: v for k, v in os.environ.items() if k not in GIT_HOOK_ENV and not (isolate and env_config(k))}
+    env = {k: v for k, v in os.environ.items() if k not in GIT_HOOK_ENV and not (isolate and k.startswith("GIT_"))}
     env["LC_ALL"] = "C"
     env["GIT_TERMINAL_PROMPT"] = "0"
     env.update(INNER)
@@ -364,12 +361,17 @@ class Trial:
         return run(["git", "--literal-pathspecs", "-C", self.dir] + list(args), inp=inp, isolate=True)
 
     def masked(self, rep, b, n):
-        """git's own last n output lines; in public mode the throwaway directory is masked, in both spellings (as
-        made and as resolved), since git names it in its errors (`cannot mkdir <dir>`) and it is a local path."""
+        """git's own last n output lines; in public mode the local paths git names in its errors (`cannot mkdir
+        <dir>`, a clone's source) are masked: the throwaway directory and the repository's own (its work tree and
+        its common git directory), each as given and as resolved, the longest first."""
         lines = tail(b, n)
         if rep.public:
-            for d in sorted({os.path.realpath(self.tmp), self.tmp}, key=len, reverse=True):
-                lines = [l.replace(d, "<throwaway>") for l in lines]
+            names = {}
+            for d, name in ((self.repo, "<repo>"), (self.common, "<repo-git-dir>"), (self.tmp, "<throwaway>")):
+                for spelling in (os.path.abspath(d), os.path.realpath(d)):
+                    names[spelling] = name
+            for d in sorted(names, key=len, reverse=True):
+                lines = [l.replace(d, names[d]) for l in lines]
         return lines
 
     def git_lines(self, rep, err, n):
@@ -384,7 +386,8 @@ class Trial:
     def build(self, rep, head, patch=None):
         title = "merge the local base, not fetched (throwaway clone)" if self.local else \
             "fetch the base and merge it (throwaway clone)"
-        rc, _, err = run(["git", "clone", "-q", "--shared", "--no-checkout", self.common, self.dir], isolate=True)
+        rc, _, err = run(["git", "clone", "-q", "--template=", "--shared", "--no-checkout", self.common, self.dir],
+                          isolate=True)
         if rc != 0:
             rep.row("rM", title, "FAIL", ["clone failed: " + l[5:] for l in self.git_lines(rep, err, 5)])
             return False
@@ -450,7 +453,7 @@ class Trial:
         """No commit yet (an unborn HEAD): an empty repository with the staged patch applied, which is the whole index
         against the empty tree. -> True when the patch applied; False when it did not (the repository stays empty)
         or when git init failed (an rM FAIL that names it, and no repository)."""
-        rc, _, err = run(["git", "init", "-q", self.dir], isolate=True)
+        rc, _, err = run(["git", "init", "-q", "--template=", self.dir], isolate=True)
         if rc != 0:
             rep.row("rM", "merge the base (throwaway clone)", "FAIL",
                     ["no commit yet (an unborn HEAD): git init of the throwaway repository failed"]
@@ -1084,7 +1087,7 @@ def stage_staged(a):
                     where = "the head with the staged patch (no merge)"
                 else:
                     tree = os.path.join(raw, "empty-tree")
-                    run(["git", "init", "-q", tree], isolate=True)
+                    run(["git", "init", "-q", "--template=", tree], isolate=True)
                     where = "an empty tree (neither the merge nor the head with the patch could be made)"
                 rep.header.append("judged on %s" % where)
         if is_public(a):
@@ -2187,8 +2190,9 @@ def plants(t):
     rc, body, _ = t.stage(["staged", "--msg", msg, "--lint", "never", "--local-base", "--repo", U])
     t.check("staged, no commit yet: a real hit in the staged files still refuses (exit 3)",
             rc == 3 and "real hit: fix before committing: P4-path docs/leak.md:1" in body, str(rc))
-    # A git first on PATH that refuses the trial's call FAKE_GIT_REFUSE names (apply, checkout, merge, init), naming
-    # the directory git would name (resolved, under FAKE_GIT_PHYSICAL), and passes every other call to the real git
+    # A git first on PATH that refuses the trial's call FAKE_GIT_REFUSE names (clone, apply, checkout, merge, init),
+    # naming the directory git would name (a clone's source; resolved, under FAKE_GIT_PHYSICAL), logs every call's
+    # arguments to FAKE_GIT_LOG, and passes every other call to the real git
     fake = os.path.join(t.tmp, "fakegit")
     os.makedirs(fake)
     open(os.path.join(fake, "git"), "w").write(
@@ -2196,7 +2200,9 @@ def plants(t):
         "dir=''; prev=''\n"
         "for a; do [ \"$prev\" = -C ] && dir=$a; prev=$a; done\n"
         "sub=''\n"
+        "[ -n \"$FAKE_GIT_LOG\" ] && printf '%%s\\n' \"$*\" >> \"$FAKE_GIT_LOG\"\n"
         "case \" $* \" in\n"
+        "  *' clone -q '*) sub=clone; last=''; for a; do dir=$last; last=$a; done ;;\n"
         "  *' apply --index '*) sub=apply ;;\n"
         "  *' checkout -q '*) sub=checkout ;;\n"
         "  *' merge -q '*) sub=merge ;;\n"
@@ -2280,6 +2286,25 @@ def plants(t):
     t.check("staged --public, TMPDIR a symlink and git naming the directory as resolved: still masked",
             any("planted checkout failure in <throwaway>/trial" in l for l in rm)
             and not any(real_tmp in l or "checks-" in l for l in rm), " | ".join(rm))
+    # A clone the trial cannot make: git names its source, the repository's common git directory. The trial then
+    # falls back to an empty tree, so the same run logs the clone's arguments and that tree's git init.
+    argv_log = os.path.join(t.tmp, "fakegit-argv.log")
+    rc, body, _ = t.stage(P4 + ["--public"], env={"PATH": fake_path, "FAKE_GIT_REFUSE": "clone",
+                                                  "FAKE_GIT_LOG": argv_log})
+    rm = t.row_lines(body, "rM")
+    t.check("staged --public, the trial's clone fails and git names its source: rM FAIL, the repository's git "
+            "directory masked, no path of the repository's",
+            re.search(r"^rM\s+FAIL", body, re.M) is not None
+            and any("planted clone failure in <repo-git-dir>" in l for l in rm)
+            and not any(W4 in l or os.path.realpath(W4) in l for l in rm), " | ".join(rm))
+    t.stage(["staged", "--msg", msg, "--lint", "never", "--local-base", "--repo", U2],
+            env={"PATH": fake_path, "FAKE_GIT_LOG": argv_log})
+    made = [l for l in open(argv_log).read().splitlines() if l.startswith(("clone ", "init "))]
+    t.check("the trial's clone, its git init with no commit yet, and the empty tree's git init each take no template "
+            "(--template=)",
+            any(l.startswith("clone ") for l in made) and any(l.endswith("/trial") for l in made if l.startswith("init "))
+            and any(l.endswith("empty-tree") for l in made) and all("--template=" in l.split() for l in made),
+            " | ".join(made))
     t.g(W4, "update-ref", "-d", "refs/remotes/origin/main")
     rc, body, _ = t.stage(P4, env=ws_error)
     t.check("staged, no local origin/main, the committer's apply.whitespace=error and a line ending in a space: the "
@@ -2337,6 +2362,19 @@ def plants(t):
     t.check("staged, the committer's XDG attributes file holds * merge=union (no core.attributesFile set): the "
             "conflicting merge is still a conflict (rM FAIL)",
             re.search(r"^rM\s+FAIL", body, re.M) is not None and "conflicts" in body, str(rc))
+    # GIT_ATTR_SOURCE names a tree (one in the committer's repository, so the shared clone reaches it) to read
+    # attributes from in place of the tree's own
+    p6 = P6[-1]
+    blob = run(["git", "-C", p6, "hash-object", "-w", "--stdin"], inp=b"* merge=union\n")[1].decode().strip()
+    attr_tree = run(["git", "-C", p6, "mktree"], inp=("100644 blob %s\t.gitattributes\n" % blob).encode())[1] \
+        .decode().strip()
+    rc, body, _ = t.stage(P6, env={"GIT_ATTR_SOURCE": attr_tree})
+    t.check("staged, the committer's GIT_ATTR_SOURCE names a tree whose .gitattributes holds * merge=union: the "
+            "conflicting merge is still a conflict (rM FAIL)",
+            re.search(r"^rM\s+FAIL", body, re.M) is not None and "conflicts" in body, str(rc))
+    rc, out, _ = run(["git", "var", "GIT_ATTR_SYSTEM"], isolate=True)
+    t.check("the trial's git reads no system attributes file: under its environment, git var GIT_ATTR_SYSTEM names "
+            "none", rc == 1 and not out.strip(), "rc %d %r" % (rc, out))
     canary_home = os.path.join(t.tmp, "canary-home")
     os.makedirs(canary_home)
     open(os.path.join(canary_home, ".gitconfig"), "w").write("[merge]\n\tff = only\n")
