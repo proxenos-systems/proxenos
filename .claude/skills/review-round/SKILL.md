@@ -1,10 +1,11 @@
 ---
 name: review-round
-description: The local review round before EVERY push — a medium --fix fixer pass, its diff read hunk by hunk, the gate, then a fresh read-only pre-check with the severity floor and one rule-level lens; then the PR's thread lifecycle (threads.sh reply, close-round).
+description: The local review round before EVERY push, except the kinds in docs/build/review-process.md "Pushes that skip the local round" — a medium --fix fixer pass, its diff read hunk by hunk, the gate, then a fresh read-only pre-check with the severity floor and one rule-level lens; then the PR's thread lifecycle (threads.sh reply, close-round).
 argument-hint: [lens]
 disable-model-invocation: true
 ---
-Run one local review round in the worktree, before a push. The process page is
+Run one local review round in the worktree, before a push (except the kinds
+in "Pushes that skip the local round"). The process page is
 `docs/build/review-process.md`. `$ARGUMENTS`, if given, is this round's lens
 (step 4).
 
@@ -96,14 +97,16 @@ a CLAUDE.md invariant or a memory rule) and name it in the report.
 **5. Report**, in a few lines: the range, the fixer's findings (applied /
 kept / reverted / skipped), the gate result, the pre-check verdict and its
 lens, and any ruling lines. Then commit the kept hunks (message shown to the
-operator first; minors grouped in one commit) and push under the session's
+operator first; minors grouped in one commit), then steps 3 and 4 of a lane's
+order (the gate and `touched` in CI's form, then the push) under the session's
 own rules.
 
 ## After the push: the PR's review and its threads
 
-The local round (this skill) is step 2 of a lane's order (`docs/build/review-process.md`, "A
-lane's order"). The cited proof batch comes only after the PR's last review
-returns no code finding and CI is green at that head, and never holds a push.
+The local round (this skill) is step 2 of a lane's order
+(`docs/build/review-process.md`, "A lane's order"). The cited proof batch
+comes only after the PR's last review returns no code finding and CI is green
+at that head, and never holds a push.
 
 - At PR open, the default is `/review medium` — `high` by default for a T1 PR
   (`docs/build/review-process.md`, "Risk tiers"): it pads, so it runs only where a
@@ -124,7 +127,9 @@ returns no code finding and CI is green at that head, and never holds a push.
   text: it becomes a named measurement gate or a question to the operator.
 - A fix that changes one platform's behaviour states the others' in the same
   state (macOS, Linux, Windows; or why one does not apply).
-- After a `/review`, the fix round is this skill again, then the push, then a
+- After a `/review`, the fix round is this skill again (with step 1's uncited
+  splice before any fix commit that changes a pin), then steps 3 and 4 of a
+  lane's order (the gate and `touched` in CI's form, then the push), then a
   reply on EVERY finding, written against the pushed diff
   (`tools/review/threads.sh list <pr>` first: `~` marks an outdated anchor;
   the thread keeps its id):

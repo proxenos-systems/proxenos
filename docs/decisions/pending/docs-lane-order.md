@@ -1,6 +1,9 @@
 | Id | Date | Decision |
 |---|---|---|
-| rr-rule61-sentence-1 | 2026-12-06 | Spent. Arbiter: dictated, word for word, the written sentence in the review process page on which pushes skip the local round. |
+| rr-docs-round1-triage-1 | 2026-12-06 | Spent. Arbiter: the docs PR's first local round: every pre-check finding is fixed, and the fixer's edits are kept except one that changed only wording. |
+| rr-docs-scope-89-1 | 2026-12-06 | Spent. Operator: the docs PR's lane order also carries two step changes from rr-streamlining-picks-1, past the plan's greenlit scope. |
+| rr-rule61-sentence-2 | 2026-12-06 | Spent. Arbiter: dictated, word for word, the corrected sentence (the merge check's command takes --format=). |
+| rr-rule61-sentence-1 | 2026-12-06 | Superseded by rr-rule61-sentence-2. Arbiter: dictated, word for word, the written sentence in the review process page on which pushes skip the local round. |
 | rr-arb353-picked-1 | 2026-12-06 | Operator: a merge of main that git completed with no conflict and no hand edit, once the arbiter has checked it, is a fourth kind of push that needs no local round; the tooling-plan step lands as part of the plan template's Evidence line. [§](#rr-arb353-picked-1--a-clean-merge-of-main-needs-no-local-round-the-tooling-step-joins-the-evidence-line) |
 | rr-streamlining-picks-1 | 2026-12-05 | Operator: the uncited pre-run may start at the last push; text a triage already names goes in that round's fix commit; a splice is re-cut in the commit that changes its lines; a tooling plan names its environment allow-list first, then the program's documented inputs, the residuals and one hostile-setup test. [§](#rr-streamlining-picks-1--four-streamlining-changes-to-a-lanes-steps-and-to-tooling-plans) |
 | rr-proof-timing-1 | 2026-12-05 | Operator: one cited proof batch per PR, at the final head, after the last review round closes; a push never waits for it. [§](#rr-proof-timing-1--one-cited-proof-batch-per-pr-after-the-last-review-round) |
@@ -52,5 +55,5 @@
 - **Decision:** Two parts.
   - The order: the code commit, the local review round over it, its fixes, the predictions frozen, the cited splice runs once at the last code commit, then the push.
   - A local round is started by the builder on the coordinating session's go, with no typed command from the operator. The PR's own review rounds, pushes and merges are unchanged.
-- **Why:** The operator asked for both, and the answer was yes to each.
+- **Why:** Simple review fixes were being declined only because the costly cited runs had already been made; running the round first lets them land. A local round need not wait for the operator's word to start.
 - **Supersedes:** none
