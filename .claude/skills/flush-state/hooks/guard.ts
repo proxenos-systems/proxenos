@@ -67,8 +67,9 @@ export const CEILING_FRACTION = 0.85
 export const MAX_FLUSHES = 2
 
 // Main-loop turns that may start while a flush is pending without being that
-// flush's turn.  Past it the queued pair is taken as lost (its command never
-// ran), the pending state ends, and the next auto-compaction is decided anew.
+// flush's turn.  Past it the pending state ends and the next auto-compaction
+// is decided anew; should the late pair run before the next compaction, the
+// guard judges it, and after one its compaction is skipped.
 export const MAX_TURNS_WAITING = 3
 
 export type AutoDecision = { act: 'queue' } | { act: 'wait' } | { act: 'proceed'; why: string }

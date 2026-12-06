@@ -1,9 +1,20 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-autocompact-round2-triage-1 | 2026-12-05 | Arbiter: local round 2's findings: a waited-out send is skipped once another compaction goes ahead, the no-growth rule holds inside one main-loop turn, three reset rows added, and four small fixes. [§](#rr-autocompact-round2-triage-1--local-round-2s-findings-on-the-opt-in-auto-compaction-chain) |
 | rr-autocompact-major2-reading-1 | 2026-12-05 | Arbiter: the no-growth rule compares an auto attempt only with the module's previous auto skip in the cycle, never with a refused queued compaction or a subagent's reading. [§](#rr-autocompact-major2-reading-1--the-no-growth-rule-compares-with-the-previous-auto-skip-only) |
 | rr-autocompact-round1-triage-1 | 2026-12-05 | Arbiter: local round 1's findings on the opt-in chain: a main-loop precompute is skipped when opted in, an auto attempt that did not grow goes ahead, the opt-in is read once and gates every new line, and four smaller fixes. [§](#rr-autocompact-round1-triage-1--local-round-1s-findings-on-the-opt-in-auto-compaction-chain) |
 | rr-autocompact-suites-1 | 2026-12-05 | Arbiter: the flush guard's two test files get one expect-pass panoptest suite each, registered with the code; a splice reads VIOLATED only with the runner's own failure line naming the targeted test. [§](#rr-autocompact-suites-1--the-flush-guards-two-test-files-get-one-expect-pass-suite-each) |
 | rr-autocompact-step2-1 | 2026-12-05 | Arbiter: the opt-in flush before an auto-compaction is built in the /flushcompact module; while a flush is pending every attempt is skipped, at most two flushes per compaction, and it goes ahead at 85% of the context window. [§](#rr-autocompact-step2-1--the-opt-in-flush-before-an-auto-compaction-is-built-in-the-flushcompact-module) |
+
+### rr-autocompact-round2-triage-1 — local round 2's findings on the opt-in auto-compaction chain
+
+- **Date:** 2026-12-05
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** Local round 2 found that round 1's waited-out fix let a late queued compaction run after another compaction (a second compaction in one cycle, or one in a new session), and that the no-growth rule also fires after an interrupted or errored request. What is fixed, and how?
+- **Decision:** A waited-out send is kept aside: the guard still judges its queued compaction until another compaction goes ahead, after which that compaction is skipped. The no-growth comparison holds only inside one main-loop turn: each main-loop turn start forgets the last skipped reading. The header names "the size recovery runs in the failed request's turn" as cited and unmeasured, and "an errored request is retried below the compaction check or ends the turn" as assumed, with a residual line for the in-turn case. Three test rows are added for the reset branches; the opt-in read is safe against a thrown error; three declines are accepted, one with a residual line in the header.
+- **Why:** A fix must not reopen the double compaction the chain was built to prevent; an interrupt ends the turn, while the size recovery runs inside it.
+- **Supersedes:** none
 
 ### rr-autocompact-major2-reading-1 — the no-growth rule compares with the previous auto skip only
 

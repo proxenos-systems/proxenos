@@ -73,14 +73,18 @@
 //     conversation already compacted);
 //   - a typed /compact or /flushcompact compacts in between: the same;
 //   - MAX_TURNS_WAITING other main-loop turns start first: the pending state
-//     ends, and should the pair run after all, the guard judges it;
+//     ends, and should the pair run after all, the guard judges it, until a
+//     compaction goes ahead, after which its compaction is skipped too;
 //   - its queued /compact fails to queue;
 //   - the session starts again: the queued compaction is skipped.
 // At most MAX_FLUSHES flushes are queued per compaction; then it goes ahead
 // without one.  Unreadable usage or any error lets the compaction go ahead.
 // CEILING_FRACTION's bound, plainly: a turn that never ends grows to 85% of
 // the context, no worse than today's whole-window pin; the saving comes when
-// turns end.  Subagent compactions are passed as they come.  An opted-in
+// turns end.  Subagent compactions are passed as they come; any trigger other
+// than `auto`, `manual` and `precompute` passes without touching the state,
+// so if one ever compacted while a flush was pending, the queued compaction
+// would compact once more (2.1.337 sends no other trigger on this path).  An opted-in
 // session runs no background precompute (trigger `precompute`, interactive
 // only: a precomputed summary could stand in for the compaction this chain
 // decides), so its compaction takes the summary call's time when it runs.
@@ -89,9 +93,15 @@
 // request that failed for size reaches this module as the same trigger
 // `auto` (read from the 2.1.337 binary), and a plugin skip, unlike a
 // PreCompact block, is not overridden there.  So an auto attempt whose usage
-// is not above the module's last auto skip in this cycle goes ahead.
-// ASSUMED: a retry after a failed request reads unchanged usage (no request
-// went out).  Measured beside it: in the lab, no two consecutive main-loop
+// is not above the module's last auto skip in this main-loop turn goes ahead;
+// each main-loop turn start forgets that skip, because an interrupt (Esc)
+// or an errored request also leaves usage unchanged and then ends the turn.
+// CITED, unmeasured: the size recovery runs in the turn whose request failed
+// (the binary's reactive path sits inside the query loop).  ASSUMED: a retry
+// after a failed request reads unchanged usage (no request went out), and an
+// errored request is retried below the compaction check or ends the turn;
+// residual: an errored request retried in-turn through the compaction check
+// would let the compaction go ahead without a flush.  Measured beside it: in the lab, no two consecutive main-loop
 // auto attempts read equal usage, and the smallest growth between them was
 // 193 tokens (runs B2 and cap); a refused queued compaction and the next
 // turn's attempt read equal usage, which is why the comparison is with the
@@ -139,12 +149,13 @@ export const register: Register = on => {
   // flush turn started once that turn has begun.
   const sends = new Map<string, number | undefined>()
   let lastSend = 0
-  // AUTO-COMPACTION.  `isOptedIn` is read once, at session start; with it
+  // AUTO-COMPACTION.  `isOptedInHere` is read once, at session start; with it
   // false no line below that reads it does anything.  Then: the send queued
   // for an auto-compaction, if one is pending; the main-loop turns started
   // since that are not its flush turn; the flushes queued for the compaction
-  // now due; the usage at the module's last auto skip in this cycle; and the
-  // auto sends whose queued compaction is no longer wanted.  Only auto sends
+  // now due; the usage at the module's last auto skip in this main-loop turn;
+  // the waited-out sends, judged if they run before the next compaction; and
+  // the auto sends whose queued compaction is no longer wanted.  Only auto sends
   // enter `superseded`, so a /flushcompact the user typed is never skipped
   // for it.  `sends` and `superseded` stay small: an entry leaves when its
   // queued compaction arrives, and only a pair that never runs leaves one.
@@ -153,11 +164,14 @@ export const register: Register = on => {
   let turnsWaiting = 0
   let flushes = 0
   let lastSkippedTokens: number | undefined
+  const stale = new Set<string>()
   const superseded = new Set<string>()
-  // A compaction went ahead: the pending send's compaction is no longer
-  // wanted, and the next auto-compaction starts a new cycle.
+  // A compaction went ahead: the pending and waited-out sends' compactions
+  // are no longer wanted, and the next auto-compaction starts a new cycle.
   const compacted = () => {
     if (autoSend !== undefined) superseded.add(autoSend)
+    for (const old of stale) superseded.add(old)
+    stale.clear()
     autoSend = undefined
     turnsWaiting = 0
     flushes = 0
@@ -174,7 +188,11 @@ export const register: Register = on => {
       immediate: true,
     })
     // A broken read leaves the chain off: every path as without it.
-    isOptedInHere = isOptedIn(await $.env.get('CC_FLUSH_BEFORE_AUTOCOMPACT').catch(() => undefined))
+    try {
+      isOptedInHere = isOptedIn(await $.env.get('CC_FLUSH_BEFORE_AUTOCOMPACT'))
+    } catch {
+      isOptedInHere = false
+    }
     // A new session: a pair still queued from before must not compact it.
     if (isOptedInHere) compacted()
 
@@ -187,14 +205,19 @@ export const register: Register = on => {
     if (e.agentId === undefined && send !== undefined && sends.has(send) && sends.get(send) === undefined) {
       sends.set(send, await $.clock.now())
     }
-    // A pending flush whose turn has not come after MAX_TURNS_WAITING other
-    // turns ends without being superseded: should its pair run after all,
-    // the guard judges it as any other.
-    if (isOptedInHere && e.agentId === undefined && autoSend !== undefined && send !== autoSend) {
-      turnsWaiting += 1
-      if (isWaitedOut(turnsWaiting)) {
-        autoSend = undefined
-        turnsWaiting = 0
+    if (isOptedInHere && e.agentId === undefined) {
+      // The no-growth rule holds inside one turn only.
+      lastSkippedTokens = undefined
+      // A pending flush whose turn has not come after MAX_TURNS_WAITING other
+      // turns ends: should its pair run before the next compaction, the guard
+      // judges it; after one, it is skipped.
+      if (autoSend !== undefined && send !== autoSend) {
+        turnsWaiting += 1
+        if (isWaitedOut(turnsWaiting)) {
+          stale.add(autoSend)
+          autoSend = undefined
+          turnsWaiting = 0
+        }
       }
     }
 
@@ -229,7 +252,7 @@ export const register: Register = on => {
       if (!isOptedInHere || e.agentId !== undefined) return next(e)
       // A background precompute could later stand in for the auto-compaction
       // this chain decides, so an opted-in session runs none; nothing changes.
-      if (e.trigger === 'precompute') return { skip: `/${NAME}: no background precompute while auto-compaction waits for state flushes` }
+      if (e.trigger === 'precompute') return { skip: `/${NAME}: no background precompute in a session that flushes before auto-compaction` }
       if (e.trigger !== 'auto') {
         const result = await next(e)
         if (e.trigger === 'manual' && !result?.skip) compacted()
@@ -294,6 +317,7 @@ export const register: Register = on => {
         turnsWaiting = 0
       }
       if (superseded.delete(send)) return refuse('the conversation already compacted since this flush was queued')
+      stale.delete(send)
     }
 
     // A check that fails must not let the compaction through: a hook that
