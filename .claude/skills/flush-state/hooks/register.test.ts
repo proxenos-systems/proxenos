@@ -750,6 +750,22 @@ test('auto: only the first start of the pending pair\'s flush turn starts its co
   await autoQueues($, seen, 2)
 })
 
+test('auto: a typed send\'s flush turn counts as another turn for the pending pair', async ($, on) => {
+  const seen = engine(on, { optIn: '1' })
+  await start($)
+  await autoQueues($, seen, 1)
+  await $.turn.start({ text: 'one', turnId: 't1' })
+  await $.turn.start({ text: 'two', turnId: 't2' })
+
+  // A typed /flushcompact's flush turn starts: not the pair's, so it counts, the third.
+  await send($)
+  await seen.clock.advance(QUEUE_DELAY_MS)
+  await flushTurn($, 2)
+
+  // No longer pending: the next attempt queues the second flush.
+  await autoQueues($, seen, 3)
+})
+
 // The wake prompt: once after an auto pair's accepted compaction, never otherwise.
 
 test('wake: an auto pair whose compaction goes ahead submits exactly one prompt from the module', async ($, on) => {

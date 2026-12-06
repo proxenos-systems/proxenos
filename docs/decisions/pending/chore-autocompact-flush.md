@@ -1,5 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-autocompact-review2-picks-1 | 2026-12-05 | Operator: on the PR's second review, one missing pin gets a row, and six findings are not changed in code, each for a stated reason; their written lines come in the docs commit. [§](#rr-autocompact-review2-picks-1--the-second-reviews-picks-one-row-and-six-findings-not-changed-in-code) |
 | rr-autocompact-review1-picks-1 | 2026-12-05 | Operator: on the PR's first review, the automatic pairs' state becomes one map in this PR, a shared queueing function is owed, and the whole-window ceiling and the size recovery each get one written line, no code. [§](#rr-autocompact-review1-picks-1--the-first-reviews-picks-one-state-map-an-owed-queueing-function-and-two-written-lines) |
 | rr-autocompact-review1-triage-1 | 2026-12-05 | Arbiter: on the PR's first review, any compaction that goes ahead on the main loop, except a background precompute, ends the cycle; the waited-turns count restarts at the pair's own flush turn; the shadowed name and the duplicated core call go. [§](#rr-autocompact-review1-triage-1--the-first-reviews-code-findings-the-general-reset-the-count-restart-and-two-cleanups) |
 | rr-autocompact-fix1-reading-1 | 2026-12-05 | Partly superseded by rr-autocompact-review1-triage-1. Arbiter: the cycle resets after a typed /compact, an accepted queued compaction and an automatic attempt the module lets go ahead, each only when it went ahead; a precompute and any other trigger never touch the state. |
@@ -9,6 +10,23 @@
 | rr-autocompact-round1-triage-1 | 2026-12-05 | Arbiter: local round 1's findings on the opt-in chain: a main-loop precompute is skipped when opted in, an auto attempt that did not grow goes ahead, the opt-in is read once and gates every new line, and four smaller fixes. [§](#rr-autocompact-round1-triage-1--local-round-1s-findings-on-the-opt-in-auto-compaction-chain) |
 | rr-autocompact-suites-1 | 2026-12-05 | Arbiter: the flush guard's two test files get one expect-pass panoptest suite each, registered with the code; a splice reads VIOLATED only with the runner's own failure line naming the targeted test. [§](#rr-autocompact-suites-1--the-flush-guards-two-test-files-get-one-expect-pass-suite-each) |
 | rr-autocompact-step2-1 | 2026-12-05 | Arbiter: the opt-in flush before an auto-compaction is built in the /flushcompact module; while a flush is pending every attempt is skipped, at most two flushes per compaction, and it goes ahead at 85% of the context window. [§](#rr-autocompact-step2-1--the-opt-in-flush-before-an-auto-compaction-is-built-in-the-flushcompact-module) |
+
+### rr-autocompact-review2-picks-1 — the second review's picks: one row, and six findings not changed in code
+
+- **Date:** 2026-12-05
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The PR's delta review found eight things. Which change the code or the tests, and which do not?
+- **Decision:** The missing pin gets a row: a typed /flushcompact's flush turn that starts while an automatic pair is pending counts as another turn for that pair. Six findings are not changed in code.
+  - Three or more turns before the pair's flush turn cost at most one flush turn; this gets a written line.
+  - A core result with neither skip nor messages cannot be pinned: the engine's test kit refuses such a result.
+  - "At most one pending" holds by construction.
+  - The lookup's re-check narrows the type.
+  - The early return and the opt-in guard are the literal gate (rr-autocompact-round1-triage-1).
+
+  The written lines come in the docs commit at the final head.
+- **Why:** The row pins a branch no row could tell from a wrong one; each finding not changed either costs at most one flush turn, holds already, or is kept by an earlier ruling.
+- **Supersedes:** none
 
 ### rr-autocompact-review1-picks-1 — the first review's picks: one state map, an owed queueing function and two written lines
 
