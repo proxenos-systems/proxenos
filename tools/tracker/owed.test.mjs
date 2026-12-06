@@ -538,3 +538,99 @@ test('Filed: the same renumber on a second line of history keeps the item\'s fil
   ]);
   assert.deepEqual(await run(), []);
 });
+
+// The owed item form (tracker.mjs OWED_FORM_SINCE): an item filed from that date holds its body in the
+// sections `## The gap`, `## Bounds`, `## Candidate fix`, in that order, the last two optional, each at most
+// 12 nonblank lines. Items filed before it, and tombstones, keep their shape.
+const FORM_DATE = '2026-12-06';
+const GAP = '## The gap\n\nThe gap, said once.\n';
+const formed = (body, filed = FORM_DATE) => ({ ...WORKED, [`${P8}/06-formed.md`]: item('06', 'Owed', '', { body, filed }) });
+
+test('the owed form: The gap alone, or all three sections in order, lints clean', async (t) => {
+  assert.deepEqual((await lint(t, { files: formed(GAP) })).msgs, []);
+  const all = `${GAP}\n## Bounds\n\nOne bound.\n\n## Candidate fix\n\nOne fix.\n`;
+  assert.deepEqual((await lint(t, { files: formed(all) })).msgs, []);
+});
+
+test('the owed form: an item with no The gap section is refused', async (t) => {
+  const { msgs } = await lint(t, { files: formed('## Bounds\n\nOne bound.\n') });
+  assertFinding(msgs, /06-formed\.md:\d+: the body's first section is `## The gap` \(got `## Bounds`\)/);
+  assertFinding(msgs, /06-formed\.md:\d+: an item filed from 2026-12-06 has a `## The gap` section/);
+});
+
+test('the owed form: a heading other than the three sections is refused', async (t) => {
+  assertFinding((await lint(t, { files: formed(`${GAP}\n## Notes\n\nA note.\n`) })).msgs,
+    /06-formed\.md:\d+: an item filed from 2026-12-06 has no heading but its sections .* \(got `## Notes`\)/);
+  assertFinding((await lint(t, { files: formed(`${GAP}\n### Detail\n\nMore.\n`) })).msgs, /\(got `### Detail`\)/);
+});
+
+test('the owed form: sections come once each, in order', async (t) => {
+  assertFinding((await lint(t, { files: formed(`${GAP}\n## Candidate fix\n\nA fix.\n\n## Bounds\n\nA bound.\n`) })).msgs,
+    /06-formed\.md:\d+: sections come once each, in the order .* \(`## Bounds` after `## Candidate fix`\)/);
+  assertFinding((await lint(t, { files: formed(`${GAP}\n${GAP}`) })).msgs, /\(`## The gap` after `## The gap`\)/);
+});
+
+test('the owed form: no text before the first section', async (t) => {
+  assertFinding((await lint(t, { files: formed(`An opening line.\n\n${GAP}`) })).msgs,
+    /06-formed\.md:\d+: the body starts with `## The gap`: no text before the first section/);
+});
+
+test('the owed form: an empty section is refused', async (t) => {
+  assertFinding((await lint(t, { files: formed(`${GAP}\n## Bounds\n\n`) })).msgs,
+    /06-formed\.md:\d+: `## Bounds` is empty: write it, or delete an optional section you do not use/);
+});
+
+test('the owed form: a section holds at most 12 nonblank lines', async (t) => {
+  const lines = (n) => Array.from({ length: n }, (_, i) => `Line ${i + 1}.`).join('\n');
+  assert.deepEqual((await lint(t, { files: formed(`## The gap\n\n${lines(12)}\n`) })).msgs, []);
+  assertFinding((await lint(t, { files: formed(`## The gap\n\n${lines(13)}\n`) })).msgs,
+    /06-formed\.md:\d+: `## The gap` has 13 nonblank lines; a section holds at most 12/);
+});
+
+test('the owed form: a heading inside a code fence is not a section', async (t) => {
+  assert.deepEqual((await lint(t, { files: formed(`${GAP}\`\`\`\n# a shell comment\n\`\`\`\n`) })).msgs, []);
+});
+
+test('the owed form binds items filed from its date, never one filed before, never a tombstone', async (t) => {
+  assert.deepEqual((await lint(t, { files: formed('Free prose, the old shape.\n', '2026-12-05') })).msgs, []);
+  assertFinding((await lint(t, { files: formed('Free prose, the old shape.\n') })).msgs, /the body starts with `## The gap`/);
+  const tomb = { ...WORKED, [`${P8}/04-rate-limit.md`]: item('04', 'Promoted', '> **Promoted-to:** future/0002\n', { body: 'Promoted: the content lives in future/0002.\n', because: 'cost', filed: FORM_DATE }) };
+  assert.deepEqual((await lint(t, { files: tomb })).msgs, []);
+});
+
+function owedNew(args) {
+  return spawnSync('node', [trackerSource, 'owed', 'new', ...args], { encoding: 'utf8' });
+}
+
+test('owed new prints a filled header and the empty sections; filled, it lints clean', async (t) => {
+  const r = owedNew(['gortyn/phase-8', '--title', 'A new gap', '--kind', 'defect', '--severity', 'minor',
+    '--because', 'cost', '--source', 'the phase-8 round', '--nn', '06']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /^save as docs\/prds\/gortyn\/owed\/phase-8\/06-a-new-gap\.md;/);
+  assert.match(r.stdout, /^# owed\/gortyn\/phase-8\/06 — A new gap\n\n> \*\*Status:\*\* Owed\n> \*\*Kind:\*\* defect\n> \*\*Severity:\*\* minor\n> \*\*Owed-because:\*\* cost\n> \*\*Filed:\*\* \d{4}-\d{2}-\d{2} — the phase-8 round\n\n## The gap\n\n\n## Bounds\n\n\n## Candidate fix\n\n$/);
+  const rel = `${P8}/06-a-new-gap.md`;
+  assertFinding((await lint(t, { files: { ...WORKED, [rel]: r.stdout } })).msgs, /`## The gap` is empty/);
+  const filled = r.stdout.replace('## The gap\n\n', '## The gap\n\nThe gap, said once.\n').replace(/\n## Bounds[\s\S]*$/, '\n');
+  assert.deepEqual((await lint(t, { files: { ...WORKED, [rel]: filled } })).msgs, []);
+  const placeholder = owedNew(['release-readiness/t13', '--title', 'X', '--kind', 'design-input', '--because', 'later-phase', '--source', 's']);
+  assert.equal(placeholder.status, 0, placeholder.stderr);
+  assert.match(placeholder.stdout, /^# owed\/release-readiness\/t13\/NN — X\n/);
+  assert.doesNotMatch(placeholder.stdout, /Severity/);
+});
+
+test('owed new refuses a bad target, a defect with no severity, a value off its enum, and a bad number', () => {
+  const base = ['--title', 'T', '--kind', 'defect', '--severity', 'minor', '--because', 'cost', '--source', 's'];
+  const cases = [
+    [['gortyn/t8', ...base], /the target is <track>\/phase-N, or release-readiness\/tN/],
+    [['gortyn/phase-8', '--title', 'T', '--kind', 'defect', '--because', 'cost', '--source', 's'], /--kind defect needs --severity/],
+    [['gortyn/phase-8', ...base.slice(0, 6), '--because', 'review', '--source', 's'], /--because is one of/],
+    [['gortyn/phase-8', ...base, '--nn', '7'], /--nn is \(NN\|NNN\)/],
+    [['gortyn/phase-8', ...base.slice(0, 8)], /--source <the round, PR or builder> is required/],
+  ];
+  for (const [args, re] of cases) {
+    const r = owedNew(args);
+    assert.equal(r.status, 1, `${args.join(' ')}: ${r.stdout}`);
+    assert.match(r.stderr, re);
+    assert.equal(r.stdout, '');
+  }
+});

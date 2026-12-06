@@ -14,6 +14,8 @@ node tools/tracker/tracker.mjs ruling-message <file>     # one message file: no 
 node tools/tracker/tracker.mjs index    # regenerate the README index regions in place
 node tools/tracker/tracker.mjs triage <track>/<phase>
                                         # one phase-owed dir's items and fates (the close triage)
+node tools/tracker/tracker.mjs owed new <track>/<phase> --title T --kind K [--severity S] --because B --source S [--nn NN]
+                                        # print a new owed item: its filled header and empty sections
 node tools/tracker/tracker.mjs sync [--dry-run] [--expect-clean]
                                         # reconcile GitHub issues to the docs (CI: tracker.yml)
 ```
@@ -150,6 +152,18 @@ are not read, so a rename onto a deleted item's path, from a file with no filing
 of its own, takes the deleted item's filing. The check reads the full history,
 so a shallow clone or a tree without git is a finding, never a pass; `index`,
 `sync` and `triage` do not read it.
+
+**The body form.** An item whose **Filed** date is on or after 2026-12-06
+(`OWED_FORM_SINCE` in `tracker.mjs`) holds its body in fixed sections, in this
+order: `## The gap` (required), `## Bounds` and `## Candidate fix` (each
+optional). No text comes before the first section, no other heading appears
+(a `#` line inside a code fence is not a heading), no section is empty, and a
+section holds at most 12 nonblank lines. An item filed before that date keeps
+the shape it was written in, and a Promoted item keeps its one-line tombstone.
+`node tools/tracker/tracker.mjs owed new <track>/<phase> --title T --kind K
+[--severity S] --because B --source S [--nn NN]` prints the filled header,
+dated today, and the three empty sections, and names the path to save it at;
+without `--nn` the number reads `NN` until it is assigned.
 
 Each dir has a `README.md`:
 

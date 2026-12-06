@@ -202,6 +202,62 @@ const OWED_FATE = {
   Promoted: ['Promoted-to', /^future\/\d{4}$/, 'future/NNNN'],
 };
 
+// The owed item form: an item filed on or after OWED_FORM_SINCE holds its body in fixed sections, in this
+// order, each at most OWED_SECTION_MAX nonblank lines, so a reader finds the gap, its bounds and the fix in
+// the same place in every item and the restated prose stays short. Items filed before keep the shape they were
+// written in (none is rewritten); a Promoted item keeps its tombstone line. `owed new` prints the skeleton.
+export const OWED_FORM_SINCE = '2026-12-06';
+export const OWED_SECTIONS = ['The gap', 'Bounds', 'Candidate fix'];
+const OWED_SECTION_REQUIRED = 'The gap';
+export const OWED_SECTION_MAX = 12;
+
+// lines: the whole file; start: the first line after the header blockquote (0-based).
+export function owedFormFindings(lines, start) {
+  const out = [];
+  const fail = (i, msg) => out.push({ line: i + 1, msg });
+  const want = OWED_SECTIONS.map((n) => `\`## ${n}\``).join(', ');
+  const sections = []; // { name, line, count }
+  let fence = false;
+  for (let i = start; i < lines.length; i++) {
+    const l = lines[i];
+    if (/^\s*(```|~~~)/.test(l)) fence = !fence;
+    const heading = !fence && l.match(/^(#{1,6})\s+(.*?)\s*#*\s*$/);
+    if (heading && heading[1] === '##' && OWED_SECTIONS.includes(heading[2])) {
+      const at = OWED_SECTIONS.indexOf(heading[2]);
+      const prev = sections.at(-1);
+      if (sections.length === 0 && heading[2] !== OWED_SECTION_REQUIRED) {
+        fail(i, `the body's first section is \`## ${OWED_SECTION_REQUIRED}\` (got \`## ${heading[2]}\`)`);
+      } else if (prev && at <= OWED_SECTIONS.indexOf(prev.name)) {
+        fail(i, `sections come once each, in the order ${want} (\`## ${heading[2]}\` after \`## ${prev.name}\`)`);
+      }
+      sections.push({ name: heading[2], line: i, count: 0 });
+      continue;
+    }
+    if (heading) {
+      fail(i, `an item filed from ${OWED_FORM_SINCE} has no heading but its sections ${want} (got \`${l.trim()}\`)`);
+      continue;
+    }
+    if (l.trim() === '') continue;
+    if (sections.length === 0) {
+      if (!out.some((f) => f.msg.startsWith('the body starts'))) {
+        fail(i, `the body starts with \`## ${OWED_SECTION_REQUIRED}\`: no text before the first section`);
+      }
+      continue;
+    }
+    sections.at(-1).count++;
+  }
+  if (!sections.some((x) => x.name === OWED_SECTION_REQUIRED)) {
+    fail(start, `an item filed from ${OWED_FORM_SINCE} has a \`## ${OWED_SECTION_REQUIRED}\` section (the form: ${want}, the last two optional)`);
+  }
+  for (const x of sections) {
+    if (x.count === 0) fail(x.line, `\`## ${x.name}\` is empty: write it, or delete an optional section you do not use`);
+    if (x.count > OWED_SECTION_MAX) {
+      fail(x.line, `\`## ${x.name}\` has ${x.count} nonblank lines; a section holds at most ${OWED_SECTION_MAX}`);
+    }
+  }
+  return out;
+}
+
 function owedCorpus(track, phase) {
   const name = `owed/${track}/${phase}`;
   return {
@@ -243,6 +299,8 @@ function owedCorpus(track, phase) {
         fail(doc.bqStart + 1, 'missing `> **Filed:** YYYY-MM-DD — <source: round, PR or builder>`');
       } else if (!/^\d{4}-\d{2}-\d{2} — \S/.test(filed.value)) {
         fail(filed.line, `Filed must be \`YYYY-MM-DD — <source>\` (got \`${filed.value}\`)`);
+      } else if (filed.value.slice(0, 10) >= OWED_FORM_SINCE && doc.status !== 'Promoted') {
+        for (const f of owedFormFindings(doc.text.split('\n'), doc.bqEnd)) fail(f.line, f.msg);
       }
       for (const [status, [field, shape, describe]] of Object.entries(OWED_FATE)) {
         const f = fields.get(field);
@@ -1608,6 +1666,60 @@ async function cmdIndex() {
   }
 }
 
+// `owed new <track>/<phase> ...`: prints a new item's filled header and its empty sections, for the writer to
+// fill and save at the printed path. The number stays NN until it is assigned; the H1 and the filename take it.
+export function owedNewText(target, opts, today = localDate()) {
+  const errs = [];
+  const [track, phase, extra] = (target ?? '').split('/');
+  if (!track || !phase || extra !== undefined || !OWED_SEGMENT_RE.test(track) || !owedPhaseRe(track).test(phase)) {
+    errs.push('the target is <track>/phase-N, or release-readiness/tN');
+  }
+  const kinds = CORPORA.future.kindEnum;
+  const sevs = CORPORA.future.severityEnum;
+  const becauses = ['second-opinion', 'fix-optimization', 'cost', 'later-phase'];
+  const title = (opts.title ?? '').trim();
+  const source = (opts.source ?? '').trim();
+  if (!title || /[\r\n]/.test(title)) errs.push('--title <one line> is required');
+  if (!kinds.includes(opts.kind)) errs.push(`--kind is one of ${kinds.join(' | ')}`);
+  if (opts.kind === 'defect' && !sevs.includes(opts.severity)) errs.push(`--kind defect needs --severity, one of ${sevs.join(' | ')}`);
+  if (opts.severity !== undefined && !sevs.includes(opts.severity)) errs.push(`--severity is one of ${sevs.join(' | ')}`);
+  if (!becauses.includes(opts.because)) errs.push(`--because is one of ${becauses.join(' | ')}`);
+  if (!source || /[\r\n]/.test(source)) errs.push('--source <the round, PR or builder> is required');
+  const nn = opts.nn ?? 'NN';
+  if (opts.nn !== undefined && !new RegExp(`^${OWED_NUM}$`).test(opts.nn)) errs.push(`--nn is ${OWED_SHAPE} (2 digits, then 3 from 100)`);
+  if (errs.length) return { errs };
+  const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'item';
+  const header = [
+    `# owed/${track}/${phase}/${nn} — ${title}`,
+    '',
+    '> **Status:** Owed',
+    `> **Kind:** ${opts.kind}`,
+    ...(opts.severity !== undefined ? [`> **Severity:** ${opts.severity}`] : []),
+    `> **Owed-because:** ${opts.because}`,
+    `> **Filed:** ${today} — ${source}`,
+  ];
+  const body = OWED_SECTIONS.flatMap((n) => ['', `## ${n}`, '']);
+  return { path: `${OWED_ROOT}/${track}/owed/${phase}/${nn}-${slug}.md`, text: `${[...header, ...body].join('\n')}\n` };
+}
+
+function cmdOwed(flags) {
+  const [sub, target, ...rest] = flags;
+  const opts = {};
+  const names = { '--title': 'title', '--kind': 'kind', '--severity': 'severity', '--because': 'because', '--source': 'source', '--nn': 'nn' };
+  let bad = sub !== 'new';
+  for (let i = 0; i < rest.length; i += 2) {
+    if (!names[rest[i]] || rest[i + 1] === undefined) bad = true;
+    else opts[names[rest[i]]] = rest[i + 1];
+  }
+  const r = bad ? { errs: ['usage: owed new <track>/<phase> --title T --kind K [--severity S] --because B --source S [--nn NN]'] } : owedNewText(target, opts);
+  if (r.errs) {
+    for (const e of r.errs) console.error(`tracker owed new: ${e}`);
+    process.exit(1);
+  }
+  console.error(`save as ${r.path}; fill \`## The gap\`, then fill or delete the two optional sections (each at most ${OWED_SECTION_MAX} nonblank lines)`);
+  process.stdout.write(r.text);
+}
+
 // The close triage's table: every item of one owed dir with its fate, for the
 // operator to rule on. Read-only; exits 1 on that dir's schema findings.
 async function cmdTriage(target) {
@@ -1948,6 +2060,9 @@ USAGE
                                           trailer block, and each value one ruling id (no ledger read)
   node tools/tracker/tracker.mjs triage <track>/<phase>
                                           print one phase-owed dir's items and fates (the close triage)
+  node tools/tracker/tracker.mjs owed new <track>/<phase> --title T --kind K [--severity S]
+                                          --because B --source S [--nn NN]
+                                          print a new owed item: its filled header and empty sections
   node tools/tracker/tracker.mjs sync [--dry-run] [--expect-clean]
                                           reconcile GitHub issues to the docs (CI: tracker.yml;
                                           needs GH_TOKEN/GITHUB_TOKEN or a local gh login)
@@ -1971,6 +2086,7 @@ else if (cmd === 'index') await cmdIndex();
 else if (cmd === 'rulings') cmdRulings(flags[0], flags[1]);
 else if (cmd === 'ruling-message') cmdRulingMessage(flags[0]);
 else if (cmd === 'triage') await cmdTriage(flags[0]);
+else if (cmd === 'owed') cmdOwed(flags);
 else if (cmd === 'sync')
   await cmdSync({ dryRun: flags.includes('--dry-run'), expectClean: flags.includes('--expect-clean') });
 else {
