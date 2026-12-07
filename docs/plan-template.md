@@ -202,6 +202,17 @@ schema — grammar, registry and collect procedure in
 push by CI's `docs-tracker` job. *When* to collect is the session plan's second
 rule, below.
 
+**Only the record and the proofs it cites enter the repository; a raw capture
+that is sensitive, or a screenshot or recording, does not.** The record and
+its registry line, the cited runs' `verdicts.jsonl` and the splice patches are
+committed. A new capture of a sensitive operational surface (an app store or
+developer console, a live fleet host or certificate, a billing or account
+screen), and any new screenshot or screen recording, is archived privately and
+named in the record by its digest (`derivation.raw_archive`); CI's `evidence.mjs
+touched` refuses an added screenshot or recording without a `Ruling:` trailer. The plan's
+Evidence line names each such capture and where it is archived. Tiers, pointer
+grammar and the hash helper: `tools/evidence/README.md` "Evidence tiers".
+
 **A measurement that corrects a stated fact closes with a sweep, not a list.**
 When a measurement or experiment corrects a mechanism, a timeout, a lifetime or
 a bound, the item's close text (or, outside a milestone, the correcting
