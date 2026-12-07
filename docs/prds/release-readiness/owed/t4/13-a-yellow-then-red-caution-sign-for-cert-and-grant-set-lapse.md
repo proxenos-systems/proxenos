@@ -4,7 +4,7 @@
 > **Kind:** deferred-feature
 > **Owed-because:** cost
 > **Blocking:** None (the arbiter's default; not an operator ruling, and the operator may set it; a
-> UX ask: the lapse deadlines themselves are the cert re-mint's, CLAUDE.md Status)
+> UX ask: the lapse deadlines themselves are the cert re-mint's, in the operator's notes, not the tree)
 > **Filed:** 2026-11-26 — the tooling lane, recording the operator's ask of 2026-10-22, routed then
 > to the UX sessions; number assigned by proxenos-cf
 
@@ -29,7 +29,7 @@ log line.
   (seen on odin on 2026-10-22).
 - The band's report is latched once per set, so it is spent at that moment and nothing new fires
   when the cert really nears its lapse. Under enforcement `on`, a lapse is a silent git outage in
-  sandboxes (CLAUDE.md Status).
+  sandboxes (`docs/future/0130`).
 
 ## What is asked
 
