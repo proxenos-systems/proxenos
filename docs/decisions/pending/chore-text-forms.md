@@ -1,5 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-tf-delta1-triage-1 | 2026-12-06 | Arbiter: the PR's first delta review's findings are fixed in one commit; the owed form starts HTML blocks as CommonMark does, refuses a lone tag under a nonblank line, and drops the blanket underline refusal inside HTML blocks. [§](#rr-tf-delta1-triage-1--the-prs-first-delta-reviews-triage) |
 | rr-900-review1-triage-1 | 2026-12-06 | Operator and arbiter: the PR review's nine findings are fixed in one commit; a NOT FOUND owed or future id FAILS the change-text row only where the ids were read at a merge on a fetched base, and reads JUDGE with its reason with no merge or under --local-base. [§](#rr-900-review1-triage-1--the-pr-reviews-first-triage) |
 | rr-tf-r3-triage-1 | 2026-12-06 | Arbiter: the third and last local review round's findings are fixed in one commit, each with a test; in an item filed from the form's date, a shape whose CommonMark reading turns on a list item, quote or HTML block is refused rather than modelled, and the header holds fields only; two git inputs are named as residuals. [§](#rr-tf-r3-triage-1--the-third-and-last-local-review-rounds-triage) |
 | rr-text-forms-r2-triage-1 | 2026-12-06 | Arbiter: the second local review round's findings are fixed in one commit; a close line's counts are optional and follow the record; both history checks read only this tree's own repository; a quote-check fault in older code is filed as an owed item; and a third, last round runs. [§](#rr-text-forms-r2-triage-1--the-second-local-review-rounds-triage) |
@@ -87,4 +88,14 @@
 - **Question:** The PR's first review made nine findings in the new lint rules and checks: two HTML shapes that hide or invent a section, a change-text FAIL read where the ids could not be read safely, a symbolic head read inside the trial, a path compared by spelling, a file set that differs between the two trees, a process per file in the pin search, a hand-copied list, and a copied git wrapper. Which are fixed?
 - **Decision:** All nine are fixed in one commit, each changed rule with a test that fails without it. A NOT FOUND owed or future id FAILS the change-text row only where the ids were read at a merge on a fetched base; with no merge, or under --local-base, it reads JUDGE with its reason. The results directories move to one module that both readers import.
 - **Why:** Each finding is a false pass, a false FAIL or a copy that can drift, and each fix is small; the operator's no-false-FAIL pick covers both cases of the change-text row.
+- **Supersedes:** none
+
+### rr-tf-delta1-triage-1 — the PR's first delta review's triage
+
+- **Date:** 2026-12-06
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** The delta review found that the owed form took any leading tag as an HTML block, so a fence or comment after an inline tag could hide a heading, while the underline refusal added in the first round gave false findings inside real HTML blocks. It also found a change-text FAIL keyed on the wrong condition, a post report judging two heads, a tree interface that ignored its argument, an identity check that inode-less file systems defeat, a test pinning source text, and an extra git call. Which are fixed, and how?
+- **Decision:** All are fixed in one commit. HTML blocks start as CommonMark starts them (types 1 to 7); a tag alone on its line under a nonblank line is refused, because whether it opens a block turns on the line above; the first round's underline refusal is removed and its cases read as setext headings. A NOT FOUND checked id FAILS only when read at the merge's tree. The identity check compares canonical paths where inode numbers are zero, pinned with a stubbed stat.
+- **Why:** Reading an opener as CommonMark does closes the whole class of hidden headings instead of one refusal per consequence, and removes false findings; a tested guard branch is better than a named residual.
 - **Supersedes:** none

@@ -650,13 +650,34 @@ test('the owed form: a heading line inside an HTML block is refused', async (t) 
   assert.deepEqual((await lint(t, { files: formed(html) })).msgs, []);
 });
 
-test('the owed form: an = or - line inside an HTML block is refused, since an inline tag there opens a paragraph', async (t) => {
-  const under = /06-formed\.md:\d+: an = or - line inside an HTML block underlines the line above it .* \(got `(---|===)`\)/;
+test('the owed form: an inline tag with text after it opens no HTML block, so a line under it is a setext heading', async (t) => {
+  const under = /06-formed\.md:\d+: .*a line underlined with = or - is a setext heading \(got `(<em>Notes<\/em>|<span>x<\/span>|more text)`\)/;
   assertFinding((await lint(t, { files: formed(`${GAP}<em>Notes</em>\n---\n`) })).msgs, under);
   assertFinding((await lint(t, { files: formed(`${GAP}<span>x</span>\n===\n`) })).msgs, under);
   assertFinding((await lint(t, { files: formed(`${GAP}<em>a</em>\nmore text\n---\n`) })).msgs, under);
-  // after a blank line the block is over, and the line is a thematic break
+  // after a blank line the paragraph is over, and the line is a thematic break
   assert.deepEqual((await lint(t, { files: formed(`${GAP}\n<em>Notes</em>\n\n---\n`) })).msgs, []);
+});
+
+test('the owed form: an inline tag line hides no fence or comment opened under it', async (t) => {
+  const fence = /06-formed\.md:\d+: a code fence opened here is never closed/;
+  assertFinding((await lint(t, { files: formed(`${GAP}<em>x</em>\n\`\`\`\n\n## Bounds\n\nA bound.\n`) })).msgs, fence);
+  const comment = /06-formed\.md:\d+: an HTML comment opened here is never closed/;
+  assertFinding((await lint(t, { files: formed(`${GAP}<em>x</em>\n<!--\n\n## Bounds\n\nA bound.\n`) })).msgs, comment);
+});
+
+test('the owed form: an underline inside a type 1 or type 6 HTML block is HTML, never a finding', async (t) => {
+  assert.deepEqual((await lint(t, { files: formed(`${GAP}\n<details>\n<summary>Log</summary>\n---\n</details>\n`) })).msgs, []);
+  assert.deepEqual((await lint(t, { files: formed(`${GAP}\n<pre>\nfoo\n---\n</pre>\n`) })).msgs, []);
+});
+
+test('the owed form: a tag alone on its line opens a block after a blank line, and under any other line is refused', async (t) => {
+  const inHtml = /06-formed\.md:\d+: a heading line inside an HTML block is HTML to CommonMark, never a heading or a section: .* \(got `## Bounds`\)/;
+  assertFinding((await lint(t, { files: formed(`${GAP}\n<span>\n## Bounds\n\nA bound.\n`) })).msgs, inHtml);
+  const lone = /06-formed\.md:\d+: a tag alone on its line opens an HTML block only after a blank line, and is paragraph text after any other line: put a blank line before it \(got `<span class="x">`\)/;
+  assertFinding((await lint(t, { files: formed(`${GAP}<span class="x">\n<!--\n\n## Bounds\n-->\n`) })).msgs, lone);
+  // a closing tag of a type 1 block, alone, opens nothing: the heading after it is read
+  assert.deepEqual((await lint(t, { files: formed(`${GAP}\n</pre>\n\n## Bounds\n\nA bound.\n`) })).msgs, []);
 });
 
 test('the owed form: HTML blocks of types 3 to 5 hold their heading lines too, so none counts as a section', async (t) => {
@@ -1141,7 +1162,38 @@ test('the close line reads the results directories from tools/evidence/scopes.mj
       `${JSON.stringify({ id: RUN, show: { verdict: { kind: 'met', counts: { tests: { passed: 1, failed: 1, run: 2 } } } } })}\n`,
   };
   assert.deepEqual((await closeRun(t, files)).msgs, []);
-  const evidence = readFileSync(path.join(here, '..', 'evidence', 'evidence.mjs'), 'utf8');
-  assert.match(evidence, /^import \{ SCOPES \} from "\.\/scopes\.mjs";$/m);
-  assert.doesNotMatch(evidence, /^const SCOPES\b/m);
+  // and evidence.mjs reads the same module: its validate names a directory listed only there
+  const dir = mkdtempSync(path.join(tmpdir(), 'tracker-scopes-evidence-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  write(dir, 'tools/evidence/scopes.mjs', `export const SCOPES = ['${extra}'];\n`);
+  copyFileSync(path.join(here, '..', 'evidence', 'evidence.mjs'), path.join(dir, 'tools/evidence/evidence.mjs'));
+  write(dir, `${extra}/evidence-registry.json`, '{ "file": "x.md", "id_pattern": "x", "require_registered": "^T\\\\d+\\\\.jsonl$", "records": {} }\n');
+  const git = gitIn(dir);
+  git(['init', '-q', '-b', 'main']);
+  git(['add', '.']);
+  git(['commit', '-q', '-m', 'base'], '2026-12-06T12:00:00Z');
+  const r = spawnSync(process.execPath, ['tools/evidence/evidence.mjs', 'validate'], { cwd: dir, env: gitEnv, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(r.stdout.includes(`every registered record under ${extra} agrees`), r.stdout);
+});
+
+test('the close line: each tree\'s rsHolding keeps the files holding the word, called detached as well', async (t) => {
+  const others = Object.fromEntries(['a', 'b'].map((n) => [`crates/demo/src/${n}.rs`, 'fn other() {}\n']));
+  const { dir, git } = await closeRun(t, { ...closed(GOOD_CLOSE), ...others });
+  const mod = await import(`${pathToFileURL(path.join(dir, 'tools/tracker/tracker.mjs')).href}?${Math.random()}`);
+  for (const tree of [mod.workingTree(dir), mod.commitTree(git(['rev-parse', 'HEAD']).trim(), dir)]) {
+    const { rsHolding } = tree;
+    assert.deepEqual(rsHolding('crates/demo', 'pinned_test'), ['crates/demo/src/lib.rs'], tree.label);
+    assert.deepEqual(rsHolding('crates/demo', 'no_such_test'), [], tree.label);
+  }
+});
+
+test('the own-repository check: on a file system with no inode numbers, it compares canonical paths', async (t) => {
+  const { dir } = await closeRun(t, closed(GOOD_CLOSE));
+  const mod = await import(`${pathToFileURL(path.join(dir, 'tools/tracker/tracker.mjs')).href}?${Math.random()}`);
+  const noInodes = () => ({ dev: 1n, ino: 0n });
+  const sub = path.join(dir, 'docs');
+  // git names the outer tree while the lint runs in docs/: every stat reads ino 0, so identity cannot tell them apart
+  assert.throws(() => mod.ownRepository(() => `${dir}\n`, sub, noInodes), /git reads the repository at .*, not this tree's own/);
+  assert.doesNotThrow(() => mod.ownRepository(() => `${dir}\n`, dir, noInodes));
 });

@@ -207,6 +207,10 @@ const OWED_FATE = {
 // order, each at most OWED_SECTION_MAX nonblank lines, so a reader finds the gap, its bounds and the fix in
 // the same place in every item and the restated prose stays short. Items filed before keep the shape they were
 // written in (none is rewritten); a Promoted item keeps its tombstone line. `owed new` prints the skeleton.
+// CommonMark's type-6 HTML block names (spec 0.31.2, 4.6), for the owed form's reading of HTML blocks
+const HTML_BLOCK_NAMES = 'address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|'
+  + 'fieldset|figcaption|figure|footer|form|frame|frameset|h1|h2|h3|h4|h5|h6|head|header|hr|html|iframe|legend|li|link|'
+  + 'main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul';
 export const OWED_FORM_SINCE = '2026-12-06';
 export const OWED_SECTIONS = ['The gap', 'Bounds', 'Candidate fix'];
 const OWED_SECTION_REQUIRED = 'The gap';
@@ -228,6 +232,13 @@ export function owedFormFindings(lines, start) {
   // fence opened indented or behind a list or quote marker, an underline inside a quote or list item, and a
   // heading line inside an HTML block are each a finding, so none can pass as a section or hide a heading.
   lines = lines.map((x) => x.replace(/\r$/, ''));
+  // CommonMark's HTML block starts (spec 0.31.2, 4.6). Type 1 runs to its end tag, blank lines included; types
+  // 6 and 7 run to a blank line. Any other line opening with a tag (an inline tag with text after it) is
+  // paragraph text, read by the fence, comment, heading and setext rules like any other line.
+  const html1 = /^ {0,3}<(?:script|pre|style|textarea)(?=[ \t>]|$)/i;
+  const html6 = new RegExp(`^ {0,3}</?(?:${HTML_BLOCK_NAMES})(?=[ \t]|/?>|$)`, 'i');
+  const attr = `[ \t]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:[ \t]*=[ \t]*(?:[^ \t"'=<>\`]+|'[^']*'|"[^"]*"))?`;
+  const html7 = new RegExp(`^ {0,3}(?:<(?!(?:script|pre|style|textarea)\\b)[A-Za-z][A-Za-z0-9-]*(?:${attr})*[ \t]*/?>|</(?!(?:script|pre|style|textarea)\\b)[A-Za-z][A-Za-z0-9-]*[ \t]*>)[ \t]*$`, 'i');
   const containers = /^(?: {0,3}(?:>[ \t]?|[-+*][ \t]+|\d{1,9}[.)][ \t]+))+/;
   const headingLine = /^[ \t]*#{1,6}(?:[ \t]|$)/;
   let fence = null; // the open fence: { ch, len, line }
@@ -254,7 +265,6 @@ export function owedFormFindings(lines, start) {
       if (boxed && boxed[1] !== '' && !(boxed[2][0] === '`' && l.slice(boxed[0].length).includes('`'))) {
         fail(i, `a code fence in an item filed from ${OWED_FORM_SINCE} opens at column 0, outside a list item or quote (got \`${l.trim()}\`)`);
       }
-      const tag = l.match(/^ {0,3}<\/?([A-Za-z][A-Za-z0-9-]*)(?=[\s/>]|$)/);
       // HTML blocks of types 3-5: `<?` to `?>`, `<![CDATA[` to `]]>`, `<!` and a letter to `>`
       const special = l.match(/^ {0,3}(<\?|<!\[CDATA\[|<![A-Za-z])/);
       const open = l.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
@@ -262,23 +272,28 @@ export function owedFormFindings(lines, start) {
         const end = special[1] === '<?' ? /\?>/ : special[1] === '<![CDATA[' ? /\]\]>/ : />/;
         inHtml = true;
         html = end.test(l.slice(special[0].length)) ? null : { end };
-      } else if (tag) {
-        // <pre>, <script>, <style> and <textarea> run to their end tag, blank lines included; any other tag to a blank line
-        const end = /^(?:pre|script|style|textarea)$/i.test(tag[1]) ? /<\/(?:pre|script|style|textarea)>/i : null;
+      } else if (html1.test(l)) {
+        const end = /<\/(?:script|pre|style|textarea)>/i;
         inHtml = true;
-        html = end && end.test(l.slice(tag[0].length)) ? null : { end };
+        html = end.test(l) ? null : { end };
+      } else if (html6.test(l)) {
+        inHtml = true;
+        html = { end: null };
+      } else if (html7.test(l)) {
+        // a lone tag cannot interrupt a paragraph, so whether it opens a block turns on the line above: refused
+        // under a nonblank line rather than modelled (rr-tf-delta1-triage-1)
+        if ((lines[i - 1] ?? '').trim() !== '') {
+          fail(i, `a tag alone on its line opens an HTML block only after a blank line, and is paragraph text after any other line: put a blank line before it (got \`${l.trim()}\`)`);
+          continue;
+        }
+        inHtml = true;
+        html = { end: null };
       } else if (open && !(open[1][0] === '`' && open[2].includes('`'))) fence = { ch: open[1][0], len: open[1].length, line: i };
     }
     // a heading inside a block quote or a list item (`> ## h`, `- ## h`, `1. ## h`) is a heading too, never a section
     const inner = l.replace(containers, '');
     if (inHtml && headingLine.test(inner)) {
       fail(i, `a heading line inside an HTML block is HTML to CommonMark, never a heading or a section: end the block first, with a blank line or its end tag (got \`${l.trim()}\`)`);
-      continue;
-    }
-    // A tag CommonMark does not take as a block start (an inline tag such as `<em>`, not alone on its line) opens
-    // a paragraph, and an = or - line under it makes a setext heading: refused inside any HTML block, not modelled.
-    if (inHtml && /^ {0,3}(=+|-+)[ \t]*$/.test(l) && (lines[i - 1] ?? '').trim() !== '') {
-      fail(i, `an = or - line inside an HTML block underlines the line above it wherever CommonMark reads that line as a paragraph, making a setext heading: end the block first, with a blank line or its end tag (got \`${l.trim()}\`)`);
       continue;
     }
     if (!fence && !hidden && !inHtml && /^[ \t]/.test(l) && headingLine.test(l)) {
@@ -370,7 +385,7 @@ function rsFiles(dir, out = []) {
   return out;
 }
 
-// The two trees a close line resolves in, each read through the same four calls (paths repo-relative). In
+// The two trees a close line resolves in, each read through the same five calls (paths repo-relative). In
 // both, a symlink, or a path through one, is neither a file nor a dir: the working tree would follow it, maybe
 // out of the repository, and the commit tree would read the link's target text as the file.
 export function workingTree(root = REPO_ROOT) {
@@ -381,16 +396,15 @@ export function workingTree(root = REPO_ROOT) {
       return false;
     }
   };
+  const rsUnder = (rel) => rsFiles(path.join(root, rel)).map((abs) => path.relative(root, abs));
   return {
     label: 'the working tree',
     isFile: (rel) => linkFree(rel) && isFile(path.join(root, rel)),
     isDir: (rel) => linkFree(rel) && statSync(path.join(root, rel)).isDirectory(),
     read: (rel) => readFileSync(path.join(root, rel), 'utf8'),
-    rsUnder: (rel) => rsFiles(path.join(root, rel)).map((abs) => path.relative(root, abs)),
-    // read in-process: the cost commitTree's git grep saves is a process per file
-    rsHolding(rel, word) {
-      return this.rsUnder(rel);
-    },
+    rsUnder,
+    // read in-process, with the word match shipped's symbol takes (commitTree runs one git grep instead)
+    rsHolding: (rel, word) => rsUnder(rel).filter((f) => wordRe(word).test(readFileSync(path.join(root, f), 'utf8'))),
   };
 }
 
@@ -416,6 +430,11 @@ export function commitTree(sha, cwd = REPO_ROOT) {
       return null;
     }
   };
+  // as the working tree's walk reads them: no `target` or dot entry below rel, so a pin reads alike in both
+  const rsUnder = (rel) => entries(git(['ls-tree', '-r', '-z', sha, '--', rel]))
+    .filter((e) => e.type === 'blob' && e.mode !== '120000' && e.name.endsWith('.rs')
+      && !e.name.slice(rel.length + 1).split('/').some((d) => d === 'target' || d.startsWith('.')))
+    .map((e) => e.name);
   return {
     label: `the tree of ${sha.slice(0, 12)}`,
     isFile: (rel) => {
@@ -425,14 +444,11 @@ export function commitTree(sha, cwd = REPO_ROOT) {
     isDir: (rel) => entry(rel)?.type === 'tree',
     // cat-file, never show: no textconv; -z: a name git would C-quote is read as it is
     read: (rel) => git(['cat-file', 'blob', `${sha}:${rel}`]),
-    // as the working tree's walk reads them: no `target` or dot entry below rel, so a pin reads alike in both
-    rsUnder: (rel) => entries(git(['ls-tree', '-r', '-z', sha, '--', rel]))
-      .filter((e) => e.type === 'blob' && e.mode !== '120000' && e.name.endsWith('.rs')
-        && !e.name.slice(rel.length + 1).split('/').some((d) => d === 'target' || d.startsWith('.')))
-      .map((e) => e.name),
+    rsUnder,
     // rsUnder's files that hold word as a word: one git grep, so a pin search reads only those, never one
-    // process per file (exit 1 is no match); --no-color: a color.grep config would wrap the names
-    rsHolding(rel, word) {
+    // process per file (exit 1 is no match); --no-color: a color.grep config would wrap the names. The one
+    // ls-tree after it stays: it carries the mode that keeps a symlink out, which grep's names do not.
+    rsHolding: (rel, word) => {
       let out = '';
       try {
         out = git(['grep', '--no-color', '-l', '-z', '-F', '-w', '-e', word, sha, '--', rel]);
@@ -440,7 +456,8 @@ export function commitTree(sha, cwd = REPO_ROOT) {
         if (e.status !== 1) throw e;
       }
       const held = new Set(out.split('\0').filter(Boolean).map((n) => n.slice(sha.length + 1)));
-      return this.rsUnder(rel).filter((f) => held.has(f));
+      if (!held.size) return [];
+      return rsUnder(rel).filter((f) => held.has(f));
     },
   };
 }
@@ -1798,11 +1815,14 @@ export async function lintCorpora(findings) {
 // The history checks read this tree's own repository: git walks up from cwd, so a tree with no .git of its own
 // under another work tree (a dotfiles home) would read that one's history. Throws, like the shallow check.
 // The same directory by identity, not by spelling: a path in another letter case or a Windows short name
-// is still this tree.
-function ownRepository(git, cwd) {
+// is still this tree. A file system that reports no inode numbers (0 on some Windows network and virtual file
+// systems) would make every directory one, so there the canonical paths are compared. stat: the tests' stub.
+export function ownRepository(git, cwd, stat = statSync) {
   const top = git(['rev-parse', '--show-toplevel']).trim();
-  const [a, b] = [statSync(top, { bigint: true }), statSync(cwd, { bigint: true })];
-  if (a.dev !== b.dev || a.ino !== b.ino) throw new Error(`git reads the repository at ${top}, not this tree's own`);
+  const [a, b] = [stat(top, { bigint: true }), stat(cwd, { bigint: true })];
+  const same = a.ino !== 0n && b.ino !== 0n ? a.dev === b.dev && a.ino === b.ino
+    : realpathSync.native(top) === realpathSync.native(cwd);
+  if (!same) throw new Error(`git reads the repository at ${top}, not this tree's own`);
 }
 
 export function readFilings(cwd = REPO_ROOT) {

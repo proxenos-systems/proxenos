@@ -170,13 +170,15 @@ is a finding too). Where CommonMark's reading turns on a container, the shape is
 refused instead of read: a heading line with leading whitespace (a list item's
 continuation, or code), a fence opened indented or behind a list or quote
 marker, a line underlined behind a `>` or indented under a list item, and a
-heading line, or an `=` or `-` line under a nonblank one, inside an HTML block
-are each a finding (an inline tag such as `<em>` opens a paragraph to
-CommonMark, so a line under it can underline it). A line opening with an HTML
-tag (`<details>`, `</div>`) starts an HTML block, which runs to the next blank
-line (`<pre>`, `<script>`, `<style>` and `<textarea>`: to the line holding
-their end tag); so does one opening with `<?` (to `?>`), `<![CDATA[` (to
-`]]>`) or `<!` and a letter (to `>`). The header holds its fields and their wrapped lines
+heading line inside an HTML block are each a finding. HTML blocks start as
+CommonMark starts them: `<pre>`, `<script>`, `<style>` or `<textarea>` (to the
+line holding its end tag), a block-level tag such as `<details>` or `</div>`
+(to the next blank line), `<?` (to `?>`), `<![CDATA[` (to `]]>`), `<!` and a
+letter (to `>`), or one complete tag alone on its line (to the next blank
+line). A tag alone on its line opens a block only after a blank line, so one
+under any other line is a finding. Any other line opening with a tag, such as
+`<em>x</em>`, is paragraph text, and the fence, comment, heading and setext
+rules read it and the line under it like any other line. The header holds its fields and their wrapped lines
 only: a free-standing prose line in it, or a heading or underline line, is a
 finding. The body is read
 with a CRLF line's `\r` dropped; the header fields are not (a CRLF checkout of
@@ -202,7 +204,9 @@ modified or not yet committed, they resolve in the working tree. Like the
 Filed check, it needs the full history of this tree's own repository: a
 shallow clone, a tree without git, or a tree whose git walks up to another
 work tree's repository (both checks, which compare the directories by
-identity, so another spelling of the same path is the same tree) is a finding. In that tree, every path is
+identity, so another spelling of the same path is the same tree; on a file
+system that reports no inode numbers they compare canonical paths) is a
+finding. In that tree, every path is
 in the repository (never absolute, never through `..`), and a symlink or a
 path through one is not a file (a committed link is its target's text, and a
 working-tree link could lead outside); each path ends at the first `::`.
