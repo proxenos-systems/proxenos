@@ -33,13 +33,22 @@ A PR takes the highest tier any of its changes falls in.
 **The local round** (`.claude/skills/review-round/SKILL.md` has the steps):
 commit the work; fix the range by sha (the last push for a fix round; the
 whole PR against `origin/main` before the first push or after main was merged
-in); `/code-review medium --fix <base>...HEAD` as the fixer; read the fixer's
+in); a fresh subagent fixer with the skill's fixed brief (`fixer-brief.md`),
+its tool calls then checked against the brief's limits; read the fixer's
 diff hunk by hunk, new files included, and revert anything polish-only or
 over-reaching; the gate (`scripts/gate.sh fast`, or the affected crate or
 panoptest suites); then a fresh read-only pre-check subagent with the
-severity floor and ONE rule-level lens. Only an answer of exactly `CLEAN` is
-a clean round; an empty or malformed one is void. A MAJOR stops the loop and
+severity floor and ONE rule-level lens (it may probe a claim only on
+temporary copies outside the worktree, every run listed:
+rr-precheck-probes-1). Only an answer of
+exactly `CLEAN`, followed by nothing but its probe lines, is a clean round; an empty or malformed one is void. A MAJOR stops the loop and
 goes to the operator; minors are fixed and committed before round 2.
+
+**The fixer holds no lock** (rr-subagent-fixer-form-2). It builds and tests
+nothing and edits only the builder's own worktree, so it needs no lane-wide
+hold and no lock window. While it runs, the builder makes no tracked edit and
+runs no lock line; the gate and `touched` after the round run in the lock
+(lane step 3).
 
 A PR touching docs/decisions/rulings.md or docs/decisions/pending/: the
 pre-check's lens includes a privacy read of each added or corrected entry
@@ -49,7 +58,7 @@ pre-check's lens includes a privacy read of each added or corrected entry
 (read from the binary the review job pins, 2.1.293): `low` targets min(files
 changed, 4) findings and does one more pass if it has fewer; `high` targets at
 least 5; `medium` asks that every finding be one a maintainer would act on,
-with a verify vote. `--fix` applies whatever survives, so a padded recipe
+with a verify vote. A fixer applies whatever survives, so a padded recipe
 writes padding into the commit. `high` is for a read-only pass a person
 triages: the PR-open review of a T1 PR (its default, which the maintainer's
 offer of effort and model can still change), or an extra local pass the author

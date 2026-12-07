@@ -1,6 +1,6 @@
 ---
 name: review-round
-description: The local review round before EVERY push, except the kinds in docs/build/review-process.md "Pushes that skip the local round" — a medium --fix fixer pass, its diff read hunk by hunk, the gate, then a fresh read-only pre-check with the severity floor and one rule-level lens; then the PR's thread lifecycle (threads.sh reply, close-round).
+description: The local review round before EVERY push, except the kinds in docs/build/review-process.md "Pushes that skip the local round" — a fresh subagent fixer, its tool calls checked and its diff read hunk by hunk, the gate, then a fresh read-only pre-check with the severity floor and one rule-level lens; then the PR's thread lifecycle (threads.sh reply, close-round).
 argument-hint: [lens]
 disable-model-invocation: true
 ---
@@ -26,26 +26,22 @@ A fix round starts at what this branch last pushed (`origin/<branch>`, not
 `@{upstream}`: a worktree branch made from `origin/main` tracks main). Before
 the first push, or after main was merged or rebased in since the last push,
 it is the whole PR against `origin/main`: a range from the last push would
-carry main's own changes into the review, and `--fix` would edit other PRs'
+carry main's own changes into the review, and the fixer would edit other PRs'
 code. `BASE` is always an ancestor of `HEAD`, so step 4's two-dot diff
 against it holds only this branch's changes. An empty `--stat` (nothing
 committed since the last push) means there is nothing to review: no round,
 not a void one. Note the round number (1 or 2).
 
-**1. Fixer.** Invoke the `code-review` skill with `medium --fix <BASE>...HEAD`
-(the sha spelled out; it reads a target as a range only when both ends are
-plain refs). With no target it picks the range itself —
-`@{upstream}...HEAD`, else `main...HEAD` (a stale local `main` drags in other
-people's commits, and `--fix` edits them) or `HEAD~1` (the last commit only)
-— read from the recipe text of the local CLI (2.1.296; the review job pins
-2.1.293). Its report must name the files of
-step 0's `--stat`; an empty or different file list is a void round, not a
-clean one. Never `high` (its recipe targets at least 5 findings) or `low` (it
-targets min(files, 4)): `--fix` applies whatever survives, so either writes
-padded findings into the commit. `medium` is the precision recipe with a
-verify vote. On top of the skill's own skip rule (it skips a fix that would
-change intended behaviour, reach well outside the diff, or that it judges
-false):
+**1. Fixer.** Spawn a NEW subagent (the Agent tool, never a fork; model opus)
+with `fixer-brief.md` from this directory, its three slots filled and nothing
+else changed: step 0's `BASE` and `HEAD` as full shas, and the round's lens
+(step 4) pasted whole. Name the filled brief's sha256 in the pre-check. The
+brief's LIMITS keep the fixer to edits of tracked files outside `.claude/`:
+no git write, no build, test, gate or lock, no network, no file written but
+those edits, and none of the repository's code run. Its report must name the
+files of step 0's `--stat`; an empty or different file list is a void round,
+not a clean one. On top of the brief (it fixes only what it is confident is a
+real defect):
 - a super-minor (wording, line width, comment polish that changes no
   behaviour) is dropped — not fixed, not tracked;
 - no whole-file reflow, ever: only changed lines; never touch `>` or header
@@ -54,7 +50,12 @@ false):
   a **ruling line** for the operator — `MAJOR <path:line>: <finding> — skipped
   because <reason>` — never an edit you improvise.
 
-**2. Read the fixer's diff.** `git diff` (the fixer's edits), hunk by hunk,
+**2. Check the fixer, then read its diff.** First its transcript's tool
+calls, against the brief's LIMITS: a call outside them (above all a file
+written outside the tracked edits, or the repository's code run) is a stop to
+the arbiter before anything else. The fixer cannot edit under `.claude/`: fix
+a `.claude/` hunk the round's findings call for by hand, and name it in the
+pre-check. Then `git diff` (the fixer's edits), hunk by hunk,
 and every file in `git status --porcelain` marked `??` that the fixer created
 (`git diff` never shows a new file). Revert, with Edit, every hunk that is
 polish-only or reaches past the finding it answers; delete a new file you do
@@ -77,12 +78,15 @@ working tree.
 **4. Pre-check.** Launch a FRESH subagent (Agent tool, `subagent_type: "Plan"`,
 which has no Edit or Write tool, and the prompt forbids edits; `model:
 "opus"`) with `precheck-prompt.md` from this
-directory, its placeholders filled: `git diff --cached <BASE>` as the diff
-command (the round's commits plus the kept fixer hunks, sha spelled out) and
+directory, its placeholders filled: `git diff --cached --no-ext-diff
+--no-textconv <BASE>` as the diff command (the round's commits plus the kept fixer hunks, sha spelled out) and
 exactly ONE lens. The lens is `$ARGUMENTS` when given; otherwise
 write one yourself for this change (the rule most at risk: an operator rule,
 a CLAUDE.md invariant or a memory rule) and name it in the report.
-- The answer is exactly `CLEAN` → the round is clean.
+Check the pre-check's tool calls as step 2 checks the fixer's, against the
+prompt's probe rule (rr-precheck-probes-1).
+- The answer is exactly `CLEAN` (then only its `probe:` lines) → the round
+  is clean.
 - An empty, cut-off or malformed answer (no `CLEAN`, no finding blocks) →
   the round is VOID, not clean: run the pre-check again, never push on it.
 - A MAJOR → STOP. The loop ends; the finding goes to the operator.
