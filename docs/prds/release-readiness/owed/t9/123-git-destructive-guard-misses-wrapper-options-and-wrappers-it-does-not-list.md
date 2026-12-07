@@ -11,8 +11,9 @@
 ## The gap
 
 `.claude/hooks/git-destructive-guard.py` finds `git` at the command's head after environment assignments,
-the bare words in its `WRAPPERS` set, and `timeout` with its options and a whole-number duration; it skips
-no wrapper's options and compares a token's whole spelling, not its basename. Measured on origin/main
+the bare words in its `WRAPPERS` set, and `timeout` followed by dash tokens and whole-number values (`5`,
+`5s`), stopping at an option's word value (`-s KILL`) or a fraction (`1.5`); it skips no other wrapper's
+options and compares a token's whole spelling, not its basename. Measured on origin/main
 8cdbb51927bb9e35f40cec9b9f6e8918e9e676c5 (a copy of the guard against a dirty fixture repository,
 2026-12-06), it allows `git reset --hard` behind each of these:
 - a wrapper option: `env -u X`, `env -i`, `sudo -u u`, `sudo --user root`, `sudo -iu root`, `sudo -R /`,
