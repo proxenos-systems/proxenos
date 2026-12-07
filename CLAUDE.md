@@ -372,8 +372,8 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
 - After implementation, run the acceptance gate locally before claiming ready.
 - A parallel batch follows [`docs/parallel-batch-protocol.md`](docs/parallel-batch-protocol.md):
   fan out to author, integrate into ONE branch; `main` still moves once.
-- Operator-seat workflow (the merge queue, local commit drafts, compaction):
-  [`docs/build/agent-workflow.md`](docs/build/agent-workflow.md).
+- Merging to `main` (only through the merge queue), local commit drafts and
+  compaction: [`docs/build/agent-workflow.md`](docs/build/agent-workflow.md).
 - **A deferral found during a phase is an owed item**
   (`docs/prds/<track>/owed/<phase>/`), never `docs/future/`; the close triages each.
 - **A numbered normative item does not close without a per-item close-text
@@ -398,8 +398,9 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   carrying the change adds the ruling's entry as a fragment under `docs/decisions/pending/`,
   folded into `rulings.md` at the bump (entries immutable; paraphrase only). The ledger
   is a record, not a spec: look up one id, never read it whole.
-- Review workflows' agents inherit the session's model: pick the session
-  model for the review's budget before launching one.
+- Run `/code-review` and other review workflows from a session on the
+  default model unless the review is what the budget is for: workflow agents
+  inherit the session's model.
 - **Explore model by task:** locate/list searches spawn Explore with `model:
   haiku`, effort `high` (pinned); re-read what you act on, and treat its
   "doesn't exist" and "only these" as unverified. Behaviour, analysis and

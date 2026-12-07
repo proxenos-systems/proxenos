@@ -4,7 +4,7 @@
 > **Kind:** deferred-feature
 > **Owed-because:** cost
 > **Blocking:** None (the arbiter's default; not an operator ruling, and the operator may set it; a
-> UX ask: the lapse deadlines themselves are the cert re-mint's, recorded in owed t13/110 and t6/05)
+> UX ask: meeting the lapse deadlines is the fleet's re-mint ceremonies' job, not this item's)
 > **Filed:** 2026-11-26 — the tooling lane, recording the operator's ask of 2026-10-22, routed then
 > to the UX sessions; number assigned by proxenos-cf
 
