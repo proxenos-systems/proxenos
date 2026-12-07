@@ -1,12 +1,13 @@
 # owed/release-readiness/t13/86 — public-infrastructure addresses and the seats' private domain are in the tree
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** hardening
 > **Owed-because:** later-phase
 > **Blocking:** PRD REL-2 (the repository going public), beside its scrub commit and RFC1918 lint.
 > Not a Gate BETA criterion; does not gate W3.
 > **Filed:** 2026-11-15 — proxenos-cf, from the operator's ruling rr-addr-check-4 of 2026-11-12;
 > number assigned by proxenos-cf
+> **Fixed:** PR #901, at e7df39a83283cf865ec9736724ad8f3dfd49414b (2026-12-06) — the scrub replaced each (A) and (B) literal in the tree's code and docs with a name or a placeholder; the files that keep one are listed in `scripts/private-value-exceptions.tsv`, each pinned by count and sha256 (an unlisted hit, a count up or down, or a same-count swap is refused). At the scrub head, and again on a scratch clone of it with this close applied: `--local-tree`, with the local denylist present, ok: 6337 tracked paths, 9 entries, 38 hits excepted in 11 listed files; tree mode ok: the private domain on 101 excepted lines in 13 listed files. Deviation: the item asks for zero hits; under the operator's narrowing (rr-scrub-scope-1) evidence (transcripts, results records, an ADR's evidence folder) stays as captured, so the listed files keep theirs; (C) stays allow-listed, held by its evidence validator; history is not rewritten (REL-10). Proved to discriminate by the cited batch at that head, suite `private-address-self-test`: control `20261207-063348Z-6116-000000` MET, 0 of 284 rows failed; F1 (`--local-tree` reads no denylisted hit) `20261207-063413Z-10220-000000` VIOLATED, 21 failed; F2 (the domain never matches) `20261207-063427Z-13581-000000` VIOLATED, 24 failed before the self-test stops on a `KeyError`; the exception file's rules, each VIOLATED: F3 (a count that falls passes) `20261207-063423Z-12109-000000` 4 failed, F4 (a count that rises passes) `20261207-063353Z-6892-000000` 3, F5 (the sha256 unchecked) `20261207-063418Z-11132-000000` 4, F6 (a path listed twice kept) `20261207-063358Z-7680-000000` 1, F7 (no symlink target read) `20261207-063408Z-9430-000000` 4; every failing row as predicted. Not covered: (A) is read only where the denylist is (CI holds none), and an IPv6 form that embeds an IPv4 address is not read (the script's header names it).
 
 ## The gap
 
@@ -47,7 +48,7 @@ on a planted literal.
   failed; splice S2 (`4ff1d3e73f1945c1`, the domain never matches) `20261205-035927Z-95215-000000`
   VIOLATED, 12 of 189 failed; control `20261205-035908Z-86248-000000` MET, 0 of 189 failed.
 
-The item stays Owed: it closes at the scrub head.
+It closed at the scrub head: the Fixed line above.
 
 ## Related
 
