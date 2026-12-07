@@ -1,5 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-sf-r1-triage-1 | 2026-12-06 | Arbiter, with the operator's picks: the fixer brief gains a fourth slot, the worktree's absolute path, and the after-check confirms every edit lies under it; the round is void unless the fixer's transcript holds the range diff read whole and a REPORT block; a pre-check's probe copy may be a pipe. [§](#rr-sf-r1-triage-1--the-fixer-brief-names-the-worktree-and-the-transcript-proves-coverage) |
 | rr-precheck-probes-1 | 2026-12-06 | Arbiter: the local round's pre-check may run a probe to measure a claim only on temporary copies outside the worktree, never in it, with no build, test, gate, lock or network command and nothing the lens masks, and lists every run in its answer; the builder checks its tool calls as it checks the fixer's. [§](#rr-precheck-probes-1--the-pre-check-probes-only-on-copies-outside-the-worktree) |
 | rr-hf-cut-1 | 2026-12-06 | Operator: the headless fixer is cut and its PR closed unmerged; the local round's fixer runs as a fresh subagent with the fixed brief, written into the review-round skill and the review process. [§](#rr-hf-cut-1--the-headless-fixer-is-cut-and-the-fixer-runs-as-a-subagent) |
 | rr-subagent-fixer-form-2 | 2026-12-06 | Arbiter, with the operator's word: the local round's fixer runs as a new subagent with a fixed brief whose limits forbid any file but its tracked edits and any run of the repository's code, and its transcript is checked against them; it holds no lock. [§](#rr-subagent-fixer-form-2--the-fixer-as-a-subagent-with-a-fixed-brief) |
@@ -20,8 +21,8 @@
 - **Date:** 2026-12-06
 - **Decided by:** arbiter, with the operator's word
 - **Status:** in force
-- **Question:** Until the headless fixer landed, the local round's fixer ran as a subagent under a first brief, and one such fixer wrote helper scripts and ran them against the repository's code. What may a subagent fixer do?
-- **Decision:** The builder spawns a new subagent, never a fork, on the opus model, with a fixed brief whose slots are the range and the round's lens. Its limits: edit only tracked files, none in the agents' configuration directory; no git write, build, test, gate, lock, network or message; no file created or written but those edits; no interpreter or program run on the repository's code; a lens's masked read only. The builder checks the subagent's tool calls against the limits before anything else, then reads its edits hunk by hunk, then runs the fresh pre-check. The fixer holds no lane and no lock window; the builder makes no tracked edit and runs no lock line while it runs.
+- **Question:** While the headless fixer was pending, the local round's fixer ran as a subagent under a first brief, and one such fixer wrote helper scripts and ran them against the repository's code. What may a subagent fixer do?
+- **Decision:** The builder spawns a new subagent, never a fork, on the opus model, with a fixed brief whose slots are the worktree, the range and the round's lens. Its limits: edit only tracked files, none in the agents' configuration directory; no git write, build, test, gate, lock, network or message; no file created or written but those edits; no interpreter or program run on the repository's code; a lens's masked read only. The builder checks the subagent's tool calls against the limits before anything else, then reads its edits hunk by hunk, then runs the fresh pre-check. The fixer holds no lane and no lock window; the builder makes no tracked edit and runs no lock line while it runs.
 - **Why:** A brief that forbade only the obvious left a fixer free to write and run code; limits stated as what it may do, checked in its transcript, close that.
 - **Supersedes:** none
 
@@ -43,4 +44,14 @@
 - **Question:** The pre-check's prompt forbade edits only, and in the headless fixer's rounds its pre-checks ran probes (an import of the guard calling its check, shell parse checks, echo-only shell runs), disclosed each time, while the fixer's brief forbids any run of the repository's code. Does the pre-check take the fixer's rule?
 - **Decision:** No, a bounded rule. The pre-check may run a probe to measure a claim, only on a temporary copy outside the worktree taken with `git show`, never in it; no build, test, gate, lock or network command; no probe of a file the round's lens masks; every run listed in its answer. The builder checks the pre-check's tool calls as it checks the fixer's.
 - **Why:** Those probes measured the shell behaviour behind three findings, and a copy outside the worktree leaves the reviewed tree untouched, as the arbiter's own probes do.
+- **Supersedes:** none
+
+### rr-sf-r1-triage-1 — the fixer brief names the worktree, and the transcript proves coverage
+
+- **Date:** 2026-12-06
+- **Decided by:** arbiter, with the operator's picks for the brief and the void rule
+- **Status:** in force
+- **Question:** The first round under the written text found two gaps. The fixed brief named no worktree, so a subagent starting in the session's directory could edit another worktree unseen; and the skill's void rule wanted a file list the brief's report does not carry. Change the brief, or the skill around it?
+- **Decision:** The brief gains a fourth slot, the worktree's absolute path, used wherever it says "this worktree" and in its limits; the after-check confirms that every edit or write in the transcript lies under it. The file-list void rule goes: the round is void unless the transcript holds the brief's range diff read whole and a REPORT block. Under rr-precheck-probes-1 a pipe from `git show` is a copy, so a pre-check that may write no file can still probe, from outside the worktree.
+- **Why:** A brief with no path is safe only when the session starts in the round's worktree, which a lane switch breaks; and a void rule the fixed report cannot meet would void every round.
 - **Supersedes:** none

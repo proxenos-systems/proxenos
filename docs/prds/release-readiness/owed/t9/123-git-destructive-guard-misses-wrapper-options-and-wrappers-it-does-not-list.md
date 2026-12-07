@@ -42,6 +42,8 @@ unread, which matches the shell: it reads that body as text, not as commands.
   b2c13e140c7792073db4bf1f048c39df04632efe (wrapper option tables, basename read), and
   f49066f21c40b0a68bfc2c7e585ea7c47877fa0d with 51aade9c62db38b03b5038175055bdaa81856559 (no heredoc
   delimiter inside quotes, arithmetic, `${..}`, `$'..'` or a comment), each with rows.
-- Alone, b2c13e14 false-denies behind `env -C` and f49066f2 passes a reset after a quoted line in a heredoc in `"$(..)"`: take #902's two unpushed review fixes too.
+- Alone, b2c13e14 false-denies behind `env -C` and f49066f2 passes a reset after a quoted line in a heredoc
+  in `"$(..)"` (bisected on copies of #902's commits, not measured on main): take #902's two review
+  fixes too, both in 7729bace6281c5676f39ed2e2646252b26123ac8, a local commit never pushed.
 - Either way, an option check stops at `--` (#902's fixer form let `git log ... -- --oneline` through),
   and a closed list of allowed forms beats a ban list (banned format placeholders leaked `%-%GG`).

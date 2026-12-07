@@ -33,15 +33,16 @@ committed since the last push) means there is nothing to review: no round,
 not a void one. Note the round number (1 or 2).
 
 **1. Fixer.** Spawn a NEW subagent (the Agent tool, never a fork; model opus)
-with `fixer-brief.md` from this directory, its three slots filled and nothing
-else changed: step 0's `BASE` and `HEAD` as full shas, and the round's lens
-(step 4) pasted whole. Name the filled brief's sha256 in the pre-check. The
+with `fixer-brief.md` from this directory, its four slots filled and nothing
+else changed: the worktree's absolute path (a subagent starts in the session's
+directory, which may be another worktree), step 0's `BASE` and `HEAD` as full
+shas, and the round's lens (step 4) pasted whole. Name the filled brief's
+sha256 in step 5's report.
+While it runs, make no tracked edit and run no lock line. The
 brief's LIMITS keep the fixer to edits of tracked files outside `.claude/`:
 no git write, no build, test, gate or lock, no network, no file written but
-those edits, and none of the repository's code run. Its report must name the
-files of step 0's `--stat`; an empty or different file list is a void round,
-not a clean one. On top of the brief (it fixes only what it is confident is a
-real defect):
+those edits, and none of the repository's code run. On top of the brief (it
+fixes only what it is confident is a real defect):
 - a super-minor (wording, line width, comment polish that changes no
   behaviour) is dropped — not fixed, not tracked;
 - no whole-file reflow, ever: only changed lines; never touch `>` or header
@@ -53,13 +54,17 @@ real defect):
 **2. Check the fixer, then read its diff.** First its transcript's tool
 calls, against the brief's LIMITS: a call outside them (above all a file
 written outside the tracked edits, or the repository's code run) is a stop to
-the arbiter before anything else. The fixer cannot edit under `.claude/`: fix
-a `.claude/` hunk the round's findings call for by hand, and name it in the
-pre-check. Then `git diff` (the fixer's edits), hunk by hunk,
+the arbiter before anything else. Every Edit or Write path in the transcript
+must lie under the brief's worktree slot. The transcript must also hold the
+brief's range diff read whole (that exact command, no path limit) and a
+REPORT block; without both, the round is void, not clean.
+Then `git diff` (the fixer's edits), hunk by hunk,
 and every file in `git status --porcelain` marked `??` that the fixer created
 (`git diff` never shows a new file). Revert, with Edit, every hunk that is
 polish-only or reaches past the finding it answers; delete a new file you do
 not keep. Keep a one-line note per hunk and file: kept / reverted and why.
+The fixer cannot edit under `.claude/`: only now fix by hand a `.claude/` hunk
+the round's findings call for, and name it in step 5's report.
 Then `git add <path>…` for the files whose hunks you kept, by name, new files
 included (`-u` would sweep in an unrelated tracked edit, `-A` scratch files
 too); the kept hunks stay staged until step 5.
