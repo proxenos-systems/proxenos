@@ -4,7 +4,8 @@
 # digest pins WHICH literals, so one cannot be swapped for another. A count
 # may only fall, by a local `--pin` in a reviewed diff. The re-number scrub
 # (docs/release-engineering-followups.md, homelab exposure) shrank it to the
-# closed records a validator checks byte for byte, and two range specifications.
+# closed records a validator checks byte for byte, the M2.4 validator's
+# verbatim copy of its record's text, and two range specifications.
 docs/future/0158-egress-has-no-resolved-ip-deny-floor.md	5	625137a567471fde	names the private ranges themselves as the deny floor's specification, not a host
 docs/future/README.md	1	34146ce1ba492ed7	names the private ranges themselves as the deny floor's specification, not a host
 docs/prds/gortyn/results/M2.4.jsonl	3	212cc81a7470d01f	a closed milestone's record that gortyn-m24 checks byte for byte; names a host's pre-renumber LAN address

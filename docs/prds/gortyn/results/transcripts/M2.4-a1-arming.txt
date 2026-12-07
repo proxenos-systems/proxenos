@@ -9,9 +9,9 @@ healthz 200
 [2m2026-08-30T03:34:07.586106Z[0m [32m INFO[0m [2mmesh[0m[2m:[0m mesh_started [3mpolicy[0m[2m=[0mProduction [3mepoch[0m[2m=[0m20 [3mmembers[0m[2m=[0m9 [3mendpoint_id[0m[2m=[0m7f48a6fe066e29a65b021
 [2m2026-08-30T03:34:07.588908Z[0m [32m INFO[0m [2mgrants[0m[2m:[0m grant_set_installed [3mseq[0m[2m=[0m2 [3missued_at[0m[2m=[0m1788045908 [3mrecords[0m[2m=[0m4 [3mdropped_unverifiable[0m[2m=[0m0 
 peers [{"d":"6060a0f4","presence":"up"},{"d":"9b412944","presence":"up"}]
-## odin-dev dustin@odin
+## odin-dev dustin@odin.idealsolenoid.com
 hostname contains invalid characters
-## frigg core@frigg
+## frigg core@frigg.idealsolenoid.com
 hostname contains invalid characters
 ## odin-dev
 8:[mesh]

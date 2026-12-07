@@ -990,17 +990,20 @@ links here rather than carrying the detail inline.
   invalidated: home (RFC1918) addresses, the relays' and the entitlement
   host's public addresses, the seats' private DNS domain, a home box's MAC
   address and partial addresses. It also removed the other private values at
-  head: home paths on the lines it edited, the private infrastructure
-  repository's name, and the personal signing team id and identity. What
-  stays true, and is accepted as public: the seat and host names, the
-  hardware, and the relays' public host names. History is not rewritten
-  (REL-10), so every removed value stays in the commits before it.
+  head: home paths on the lines it edited (three one-line records rewritten
+  for an address token keep theirs, rr-scrub-trial1-1), the private
+  infrastructure repository's name, and the personal signing team id and
+  identity. What stays true, and is accepted as public: the seat and host
+  names, the hardware, and the relays' public host names. History is not
+  rewritten (REL-10), so every removed value stays in the commits before it.
   Closed records whose bytes a validator or a held digest pins keep their
   values. `scripts/private-value-exceptions.tsv` lists them with an exact
-  count each: class A (a denylisted public address, read by `--local-tree`)
-  and class B (the private domain, read by the tree mode). The allow-list
-  keeps the files whose private addresses a validator checks byte for byte,
-  and two range specifications.
+  count and the file's sha256 each: class A (a denylisted public address,
+  read by `--local-tree`) and class B (the private domain, read by the tree
+  mode in text, paths and a binary's bytes). The allow-list keeps the files
+  whose private addresses a validator checks byte for byte, the M2.4
+  validator's verbatim copy of its record's text, and two range
+  specifications.
   `docs/prds/gortyn/results/transcripts/M5-ops-redeploy-mac-dev.txt` keeps
   the personal team id: its digest is held in
   `docs/prds/gortyn/results/transcripts/M5-ops-sidecar.json`

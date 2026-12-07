@@ -4,12 +4,13 @@
 | rr-scrub-partb-plan-1 | 2026-12-06 | Arbiter: the scrub edits one-line records and answers the run-id stops on them; the personal signing identity's team id and name become fixed placeholders, and the signer's name alone, as an author, is unchanged; the M5-ops redeploy transcript keeps its team id; the Windows runner doc's MAC address is dropped. [§](#rr-scrub-partb-plan-1--the-scrubs-plan-rewritten-records-fillers-one-kept-transcript-the-mac-address) |
 | rr-scrub-partb-q5-1 | 2026-12-06 | Operator: the iOS project names the company's team id now, and the touch-approval spike's build script takes its signing identity from the environment only. [§](#rr-scrub-partb-q5-1--the-ios-project-names-the-company-team-the-spike-takes-its-identity-from-the-environment) |
 | rr-scrub-c2-octet-1 | 2026-12-06 | Arbiter: partial home-network addresses go in the scrub: the Windows runner doc's reservation octet, with the MAC address, and thor's two octets in the M8.5 record and transcript; no wider sweep. [§](#rr-scrub-c2-octet-1--partial-home-network-addresses-are-dropped) |
-| rr-scrub-trial1-1 | 2026-12-06 | Arbiter: a home path on a line the scrub edits is fixed in the same edit, except on two one-line records rewritten for an address token, where the stop is answered: the path is already in the record and in history. [§](#rr-scrub-trial1-1--home-paths-on-edited-lines-are-fixed-two-rewritten-records-are-answered) |
+| rr-scrub-trial1-1 | 2026-12-06 | Arbiter: a home path on a line the scrub edits is fixed in the same edit, except on three one-line records rewritten for an address token, where it is answered: the path is already in the record and in history. [§](#rr-scrub-trial1-1--home-paths-on-edited-lines-are-fixed-three-rewritten-records-are-answered) |
 | rr-classa-keep-pinned-1 | 2026-12-04 | Operator: the closed records whose bytes another record pins keep their public infrastructure addresses, listed in a tracked exception file; every other file has them replaced in the scrub. [§](#rr-classa-keep-pinned-1--pinned-records-keep-their-public-infrastructure-addresses-under-a-tracked-exception) |
 | rr-scrub-localtree-count-1 | 2026-12-06 | Arbiter: the class-A check counts every denylisted finding, two on one line included, and merges a file's text and raw-bytes readings as a multiset; the fix is a new commit, not a rebuild of the accepted one. [§](#rr-scrub-localtree-count-1--the-class-a-check-counts-every-finding) |
 | rr-pt-picks-1 | 2026-11-28 | Operator: in the release-readiness PRD and the follow-ups doc, the patent and trademark status lines are cut or reduced to their other clauses, and the follow-ups' domains step keeps a trademark usage policy; the closed v1.0 plans, a closed record, the licence and CLA texts and this ledger's rule 4 are not edited. [§](#rr-pt-picks-1--the-patent-and-trademark-status-lines-at-head) |
 | rr-scrub-c4-questions-1 | 2026-12-06 | Arbiter: the address check's per-line check becomes one helper, with a self-test row that runs one table of lines through every mode (owed t13/120); t13/86 and t13/120 close in the last commit, citing the cited batch at the final head; the scrub's edits to files that records' close texts name owe no Re-verified trailer. [§](#rr-scrub-c4-questions-1--one-per-line-check-for-every-mode-two-items-close-at-the-final-head) |
 | rr-scrub-c4-draft-1 | 2026-12-06 | Arbiter: the follow-ups homelab item drops its last partial home-network address, and the scrub's as-built names what the re-number invalidated apart from the other private values the scrub removed. [§](#rr-scrub-c4-draft-1--the-homelab-item-drops-its-last-partial-address-the-as-built-splits-what-the-scrub-removed) |
+| rr-scrub-r1-triage-1 | 2026-12-06 | Arbiter: the local round's findings go into one fix commit; the scrub commit's untrue trial claims are corrected there, not rewritten; the exception file pins each file's sha256, and the per-line helper serves every mode. [§](#rr-scrub-r1-triage-1--the-local-rounds-findings-one-fix-commit-no-rewrite) |
 
 ### rr-classa-keep-pinned-1 — pinned records keep their public infrastructure addresses under a tracked exception
 
@@ -71,13 +72,13 @@
 - **Why:** Each names an address on the old home network, and the lint cannot catch a partial address, so the scrub does.
 - **Supersedes:** none
 
-### rr-scrub-trial1-1 — home paths on edited lines are fixed; two rewritten records are answered
+### rr-scrub-trial1-1 — home paths on edited lines are fixed; three rewritten records are answered
 
 - **Date:** 2026-12-06
 - **Decided by:** arbiter
 - **Status:** in force
-- **Question:** The disclosure scan found home paths on six lines the scrub edits: four text lines and two one-line records. Are they fixed or answered?
-- **Decision:** The four text lines are fixed in the same edit: a macOS home becomes `~`, a Windows home `%USERPROFILE%`. On `docs/prds/byzantion/results/M10.5.1.jsonl` and `spikes/iroh-mesh/results/M1.4.jsonl` the stop is answered in `docs/decisions/answered/release-readiness-source-scrub-part-b.tsv`.
+- **Question:** The disclosure scan found home paths on six lines the scrub edits: four text lines and two one-line records. The local round found a seventh, a Windows home in escaped form on a third record, which the scan does not read. Are they fixed or answered?
+- **Decision:** The four text lines are fixed in the same edit: a macOS home becomes `~`, a Windows home `%USERPROFILE%`. On `docs/prds/byzantion/results/M10.5.1.jsonl`, `docs/prds/byzantion/results/M10.6a.jsonl` and `spikes/iroh-mesh/results/M1.4.jsonl` the path is answered in `docs/decisions/answered/release-readiness-source-scrub-part-b.tsv`.
 - **Why:** A builder fixes its own scan hits wherever nothing pins the line. Each record's single line is rewritten whole for an address token, so it carries the paths it already held, which are in history.
 - **Supersedes:** none
 
@@ -109,4 +110,14 @@
 - **Question:** The follow-ups homelab item still gives a partial home-network address as its example of what the tree describes, and the address check misses it because it is not a whole literal: does the scrub's docs commit drop it? The draft as-built says the scrub removed what the re-number invalidated, then lists the infrastructure repository's name and the personal team id and signing identity: does that stand?
 - **Decision:** Drop the example; the sentence keeps its list. The as-built names two groups: what the re-number invalidated (home addresses, the public addresses, the private domain, the MAC address, partial addresses), and the other private values the scrub removed at head (home paths on edited lines, the infrastructure repository's name, the personal team id and signing identity).
 - **Why:** The new as-built says the scrub removed partial addresses, so leaving one makes it untrue. The re-number did not invalidate the repository's name or the signing identity.
+- **Supersedes:** none
+
+### rr-scrub-r1-triage-1 — the local round's findings: one fix commit, no rewrite
+
+- **Date:** 2026-12-06
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** The local round found that the scrub edited a transcript a validator pins, that the scrub commit's message states three things that are not so (every validator clean, the class-B file counts, and the files no validator reads), that a third rewritten record keeps a home path, and gaps in the address check: two readings of one file counted twice when their line numbers drift, exception rows that pin a count but not the bytes, a per-line helper not every mode used, a self-test that a hook's git variables could aim at the real repository, and a binary's bytes not read for the domain in the tree mode. How are they fixed?
+- **Decision:** One fix commit. The transcript is restored and listed. The scrub commit is not rewritten: the fix commit's message corrects each claim and names it, and the pull request states only the corrected facts. The third record's path is answered and the as-built qualified. The two readings meet on each line's content; each exception row pins its file's sha256; every mode reads lines through the one helper, and the shared self-test row compares counts and words; the self-test clears the git variables; the tree mode reads a binary's bytes for the domain, which found nothing new when measured. Each new or changed row has an uncited splice.
+- **Why:** The round sees the range as one unit, so its fixes are one commit. A commit before the push is not rewritten for a past fault, as for the earlier count fault; the correction is on the record instead. A closed record's bytes do not change, so pinning them costs nothing and refuses a swap a count cannot see.
 - **Supersedes:** none

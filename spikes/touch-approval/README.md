@@ -42,7 +42,7 @@ own agent sockets.
 
 ```sh
 S=<scratch dir>                       # keep socket paths short: macOS caps them at 104 bytes
-spikes/touch-approval/build.sh $S/b1 b1
+APPROVAL_SIGN_ID="Developer ID Application: …" spikes/touch-approval/build.sh $S/b1 b1
 spikes/touch-approval/agent.sh load $S/b1/approval-spike-parent $S/spool
 launchctl kickstart gui/$(id -u)/systems.proxenos.approval-spike   # see Traps
 $S/b1/devid-rt/proxenos-approval enroll $S/key.json
