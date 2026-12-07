@@ -43,7 +43,7 @@
 # script and then executed (`bash /tmp/splice.sh` -- the hook sees `bash`,
 # not the `git checkout -q -- "$F"` inside; 2 of 4 historical `-q` hits),
 # `git -c` tricks, `--work-tree=` (skipped, fail-open).  `! git ...`, `if git
-# ...`, `exec git ...` ARE caught (wrapper tokens) -- see WRAPPERS.  A path argument that
+# ...`, `exec git ...` ARE caught (wrapper tokens) -- see WRAPPERS in shellsplit.py.  A path argument that
 # is an unexpanded variable (`"$F"`) falls back to the whole-tree check, so
 # the in-line `for F in ...; do git checkout -- "$F"; done` loop IS caught.
 #
@@ -133,7 +133,7 @@ import shlex
 import subprocess
 import sys
 
-from shellsplit import split_segments
+from shellsplit import command_head, split_segments, strip_heredocs
 
 HOOK_BASENAME = "git-destructive-guard.py"
 # A project copy silences the --global copy only when it carries the release
@@ -142,13 +142,6 @@ HOOK_BASENAME = "git-destructive-guard.py"
 # session with none.  Bump on a change to the release rules' scope.
 RELEASE_RULES_VERSION = 2
 RELEASE_RULES_MARKER = "RELEASE_RULES_VERSION = "
-# `!` is here because of a measured bypass: the first live probe on a
-# non-proxenos repo saw the model answer a deny by re-issuing the SAME command
-# as `! git clean -f -- <file>` THROUGH the Bash tool -- bash's `!` only
-# negates the exit status, so the file was gone.  The `!` escape is the
-# operator's prompt-line prefix, never a token inside a tool call.
-WRAPPERS = {"sudo", "time", "env", "command", "nice", "nohup", "caffeinate",
-            "exec", "do", "then", "else", "{", "!", "if", "while", "until"}
 # git global options that take a value as the NEXT token.
 GIT_VALUE_OPTS = {"-C", "-c", "--exec-path", "--git-dir", "--work-tree",
                   "--namespace", "--super-prefix", "--config-env"}
@@ -183,48 +176,6 @@ BRANCH_ALTERNATIVES = (
 
 # --------------------------------------------------------------------------
 # Parsing
-
-
-def strip_heredocs(command):
-    """Remove heredoc bodies so a `cat > doc.md <<'EOF' ... git reset --hard
-    ... EOF` writes prose about the command without tripping the guard.
-    Line-based: an operator line queues its delimiters; body lines up to the
-    matching terminator are dropped."""
-    out = []
-    pending = []  # (delimiter, strip_leading_tabs)
-    for line in command.split("\n"):
-        if pending:
-            delim, dash = pending[0]
-            probe = line.lstrip("\t") if dash else line
-            if probe == delim:
-                pending.pop(0)
-            continue
-        for m in re.finditer(r"<<(-?)\s*(?:'([^']+)'|\"([^\"]+)\"|\\?(\S+))", line):
-            delim = m.group(2) or m.group(3) or m.group(4)
-            pending.append((delim, m.group(1) == "-"))
-        out.append(line)
-    return "\n".join(out)
-
-
-def command_head(tokens):
-    """Strip env assignments and wrappers; return (command basename, its argv)
-    or None."""
-    i = 0
-    while i < len(tokens):
-        t = tokens[i]
-        if re.match(r"[A-Za-z_][A-Za-z0-9_]*=", t) or t in WRAPPERS:
-            i += 1
-            continue
-        if t == "timeout":
-            i += 1
-            while i < len(tokens) and (tokens[i].startswith("-")
-                                       or re.fullmatch(r"\d+[smhd]?", tokens[i])):
-                i += 1
-            continue
-        break
-    if i >= len(tokens):
-        return None
-    return tokens[i].rsplit("/", 1)[-1], tokens[i + 1:]
 
 
 def split_git_globals(args, cwd):
