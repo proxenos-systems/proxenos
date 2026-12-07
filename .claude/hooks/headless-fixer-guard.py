@@ -1,0 +1,465 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Proxenos Systems PBC
+#
+# The headless fixer's guard: a PreToolUse hook on Bash, wired in
+# .claude/settings.json and routed for Codex by .codex/hooks/pre_tool_use.py.
+#
+# WHY.  A builder runs the local round's fixer itself, as ONE fixed headless
+# command (.claude/skills/review-round/SKILL.md, step 1; docs/build/
+# review-process.md).  That child is a model with Edit and Write in the
+# builder's worktree, and it needs `git diff` to see the range.  Two refusals
+# keep it to that:
+#
+#   (i)  every session in this repo: a `claude` call runs only as the fixed
+#        command, `claude --version`, or `claude plugin test|validate <path>`
+#        with an in-repo path.  Found by command position (the head after env
+#        assignments and wrappers, as git-destructive-guard.py finds `git`),
+#        and also `npx`, `bunx`, `pnpm dlx` and `yarn dlx` reaching the
+#        @anthropic-ai/claude-code package.  The allowed forms match the WHOLE
+#        command, so nothing chains onto them.
+#   (ii) only while PROXENOS_HEADLESS_FIXER=1 (the fixed command sets it for
+#        its child): a POSITIVE form.  The first token is `git`; then diff, log
+#        or show; then the pins: `--no-ext-diff --no-textconv` for diff, plus
+#        `--no-show-signature` for log and show.  git diff takes exactly two
+#        revs (A..B, A...B, or A B; each a 7-40 hex sha or HEAD with ~N/^N), so
+#        no work-tree or index diff runs.  Every later `-` token is on the
+#        allowed list (git accepts unambiguous prefixes of long options, so a
+#        ban list would leak), `--format=` takes no `%G` placeholder (it runs
+#        the signature program), and the command uses a fixed character set
+#        (no quotes, `$`, backtick, `;`, `&`, `|`, `<`, `>`, `(`, `)`,
+#        backslash, tab or newline).  The marker only narrows.
+#
+# FAILURE.  (i) fails OPEN like the other guards (an unparseable segment is
+# skipped).  (ii) fails CLOSED: with the marker set, unreadable input or an
+# exception denies.
+#
+# WHAT IT DOES NOT CATCH (named residuals, not fixtures).  (i) reads the typed
+# command only: `bash -c "claude ..."`, `env -S "claude ..."`, `eval`, `xargs
+# claude`, an alias or function, and a script that starts claude itself (tools/offload/offload.mjs,
+# tools/m910/run-mjolnir.sh) all pass.  It guards a session's own typed command,
+# not a hostile session.  (ii): core.pager (no tty under the Bash tool, so no
+# pager runs); this hook file or python3 missing (the settings wrapper exits 0;
+# both are outside the fixer's reach, which excludes `.claude/` and has no rm);
+# and a `.git` config the fixer wrote, which on the allowed forms reaches none
+# of the diff driver, textconv, the signature program or the pager.
+#
+# Self-test (pure; no git, no model):
+#   python3 .claude/hooks/headless-fixer-guard.py --test
+
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+
+from shellsplit import command_head, split_segments, strip_heredocs
+
+MARKER = "PROXENOS_HEADLESS_FIXER"
+
+# The fixed command, BASE its only slot (a full 40-hex sha).
+FIXED_HEAD = (
+    'env -u CLAUDE_CODE_MESSAGING_SOCKET -u CLAUDE_CODE_MESSAGING_TOKEN '
+    'PROXENOS_HEADLESS_FIXER=1 claude -p "/code-review medium --fix ')
+FIXED_TAIL = (
+    '...HEAD" --model claude-opus-5-5 --permission-mode acceptEdits '
+    '--strict-mcp-config --tools "Read,Grep,Glob,Edit,Write,Bash" '
+    '--allowedTools "Bash(git diff:*),Bash(git log:*),Bash(git show:*)" '
+    '--disallowedTools "Workflow,ScheduleWakeup,ReportFindings,SendMessage,'
+    'ListAgents" < /dev/null')
+FIXED = re.compile(re.escape(FIXED_HEAD) + r"[0-9a-f]{40}" + re.escape(FIXED_TAIL))
+PLUGIN = re.compile(r"claude plugin (?:test|validate) ([A-Za-z0-9._/-]+)")
+PACKAGE = re.compile(r"@anthropic-ai/claude-code(?:@\S+)?")
+
+OK_CHARS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+               "0123456789 ._/:^~@=,+%-")
+PINS = {"diff": ["--no-ext-diff", "--no-textconv"],
+        "log": ["--no-ext-diff", "--no-textconv", "--no-show-signature"],
+        "show": ["--no-ext-diff", "--no-textconv", "--no-show-signature"]}
+ALLOWED_FLAGS = {"--stat", "--name-only", "--name-status", "-p", "--patch",
+                 "--oneline", "--", "-n"}
+ALLOWED_PATTERNS = (re.compile(r"-U[0-9]{1,4}"), re.compile(r"--unified=[0-9]{1,4}"),
+                    re.compile(r"--format=[A-Za-z0-9%:._,+@-]+"),
+                    re.compile(r"-n[0-9]{1,6}"), re.compile(r"--max-count=[0-9]{1,6}"))
+REV_TXT = r"(?:[0-9a-f]{7,40}|HEAD)(?:[~^][0-9]{0,3})*"
+REV = re.compile(REV_TXT)
+RANGE = re.compile(REV_TXT + r"\.{2,3}" + REV_TXT)
+
+ACTOR_I = "proxenos headless-fixer guard, refusal (i) (every session in this repo)"
+ACTOR_II = ("proxenos headless-fixer guard, refusal (ii) (the headless fixer, "
+            "PROXENOS_HEADLESS_FIXER=1)")
+FORM_II = ("git diff --no-ext-diff --no-textconv <two revs> [allowed flags] "
+           "[-- paths], or git log|show --no-ext-diff --no-textconv "
+           "--no-show-signature [allowed flags] [revs] [-- paths]")
+
+
+def marker_set():
+    return os.environ.get(MARKER) == "1"
+
+
+# --------------------------------------------------------------------------
+# (ii): the fixer's positive git form
+
+
+def fixer_refusal(cmd):
+    """Return why the command is outside (ii)'s form, or None."""
+    if not cmd or any(ch not in OK_CHARS for ch in cmd):
+        return ("a character outside the allowed set (no quotes, backtick, $, ;, "
+                "&, |, <, >, (, ), backslash, tab or newline)")
+    toks = cmd.split(" ")
+    if "" in toks:
+        return "an empty token (a doubled, leading or trailing space)"
+    if toks[0] != "git" or len(toks) < 2 or toks[1] not in PINS:
+        return "not git diff, log or show"
+    pins = PINS[toks[1]]
+    if toks[2:2 + len(pins)] != pins:
+        return "the pins must come first: " + " ".join(pins)
+    revs, after_dd = [], False
+    for t in toks[2 + len(pins):]:
+        if after_dd:
+            continue  # paths after "--"
+        if t == "--":
+            after_dd = True
+            continue
+        if not t.startswith("-"):
+            revs.append(t)
+            continue
+        if t in ALLOWED_FLAGS or t in pins or any(p.fullmatch(t) for p in ALLOWED_PATTERNS):
+            if t.startswith("--format=") and "%G" in t:
+                return "a %G placeholder in --format (it runs the signature program)"
+            continue
+        return "an option not on the allowed list: " + t
+    if toks[1] == "diff":
+        ok = ((len(revs) == 1 and RANGE.fullmatch(revs[0]))
+              or (len(revs) == 2 and all(REV.fullmatch(r) for r in revs)))
+        if not ok:
+            return ("git diff needs exactly two revs (A..B, A...B, or A B; a 7-40 "
+                    "hex sha or HEAD, with ~N or ^N)")
+    return None
+
+
+# --------------------------------------------------------------------------
+# (i): a claude call, anywhere in the repo
+
+
+def project_root(hook_input):
+    return os.environ.get("CLAUDE_PROJECT_DIR") or hook_input.get("cwd") or os.getcwd()
+
+
+def in_repo_path(path, hook_input):
+    if ".." in path.split("/"):
+        return False
+    root = os.path.normpath(project_root(hook_input))
+    cwd = hook_input.get("cwd") or os.getcwd()
+    full = os.path.normpath(os.path.join(cwd, path))
+    return full == root or full.startswith(root + os.sep)
+
+
+def allowed_claude_form(command, hook_input):
+    cmd = command.strip()
+    if FIXED.fullmatch(cmd) or cmd == "claude --version":
+        return True
+    m = PLUGIN.fullmatch(cmd)
+    return bool(m) and in_repo_path(m.group(1), hook_input)
+
+
+def claude_segment(command):
+    """The first segment whose head runs claude, or None."""
+    for _piped, seg in split_segments(strip_heredocs(command)):
+        if seg.lstrip().startswith("#"):
+            continue
+        try:
+            tokens = shlex.split(seg, comments=True)
+        except ValueError:
+            continue  # fail open, like the other guards
+        found = command_head(tokens)
+        if found is None:
+            continue
+        name, args = found
+        if name == "claude":
+            return seg
+        runner = name in ("npx", "bunx") or (name in ("pnpm", "yarn") and args[:1] == ["dlx"])
+        if runner and any(PACKAGE.fullmatch(a) for a in args):
+            return seg
+    return None
+
+
+# --------------------------------------------------------------------------
+
+
+def check(hook_input):
+    """Return a deny reason or None."""
+    if hook_input.get("tool_name") != "Bash":
+        return None
+    command = (hook_input.get("tool_input") or {}).get("command")
+    if marker_set():
+        try:
+            why = fixer_refusal(command) if isinstance(command, str) else "no command string"
+        except Exception:
+            why = "the guard could not read the command"
+        if why:
+            return "%s: refused, %s. Only this form may run: %s." % (ACTOR_II, why, FORM_II)
+        return None
+    if not isinstance(command, str) or not command:
+        return None
+    try:
+        if allowed_claude_form(command, hook_input):
+            return None
+        seg = claude_segment(command)
+    except Exception:
+        return None  # (i) fails open
+    if seg is None:
+        return None
+    return ("%s: `%s` runs claude. A session in this repo may run only the fixed "
+            "headless-fixer command (.claude/skills/review-round/SKILL.md, step 1), "
+            "`claude --version`, or `claude plugin test|validate <in-repo path>`, "
+            "each as the whole command. Any other claude run needs its own ruled "
+            "exception: report the refusal, do not retry in another form."
+            % (ACTOR_I, seg))
+
+
+def main(argv):
+    try:
+        reason = check(json.load(sys.stdin))
+    except Exception:
+        reason = ("%s: refused, the guard could not read its input." % ACTOR_II
+                  if marker_set() else None)
+    if reason:
+        print(json.dumps({"hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": reason,
+        }}))
+    return 0
+
+
+# --------------------------------------------------------------------------
+# Self-test.  Rows: (expect, marker, command).  "deny" or "allow"; marker 1
+# sets PROXENOS_HEADLESS_FIXER=1 for the row.  CLAUDE_PROJECT_DIR is ROOT.
+
+ROOT = "/repo"
+B = "52fba5ce76fa394c2998ca92ef2a19ec341f4cd5"
+FIX = FIXED_HEAD + B + FIXED_TAIL
+PKG = "@anthropic-ai/claude-code"
+
+
+def _without(text, part):
+    assert part in text, part
+    return text.replace(part, "", 1)
+
+
+def _swap(text, old, new):
+    assert old in text, old
+    return text.replace(old, new, 1)
+
+
+ROWS_I = [
+    # allowed forms
+    ("allow", 0, FIX),
+    ("allow", 0, "  " + FIX + " "),
+    ("allow", 0, "claude --version"),
+    ("allow", 0, "claude plugin test .claude/skills/flush-state"),
+    ("allow", 0, "claude plugin validate .claude/skills/flush-state"),
+    ("allow", 0, "claude plugin test /repo/.claude/skills/flush-state"),
+    # near misses that are not a claude call
+    ("allow", 0, "ls"),
+    ("allow", 0, "/usr/bin/env ls"),
+    ("allow", 0, "git log --grep claude"),
+    ("allow", 0, "echo claude"),
+    ("allow", 0, "cat ~/.claude/settings.json"),
+    ("allow", 0, 'git commit -m "run claude -p later"'),
+    ("allow", 0, "cat > f.md <<'EOF'\nclaude -p hi\nEOF"),
+    ("allow", 0, "npx prettier --check docs"),
+    ("allow", 0, "pnpm install"),
+    ("allow", 0, "yarn add " + PKG),
+    # other claude calls
+    ("deny", 0, "claude"),
+    ("deny", 0, "claude --help"),
+    ("deny", 0, "claude -p hi"),
+    ("deny", 0, "claude --version --verbose"),
+    ("deny", 0, "claude plugin install x"),
+    ("deny", 0, "claude plugin test /tmp/x"),
+    ("deny", 0, "claude plugin test ../x"),
+    ("deny", 0, "claude plugin test .claude/../../x"),
+    ("deny", 0, "claude plugin test 'a b'"),
+    ("deny", 0, "claude plugin test .claude/skills/flush-state; ls"),
+    ("deny", 0, "/usr/local/bin/claude -p hi"),
+    ("deny", 0, "~/.local/bin/claude -p hi"),
+    ("deny", 0, "env FOO=1 claude -p hi"),
+    ("deny", 0, "FOO=1 claude -p hi"),
+    ("deny", 0, "timeout 600 claude -p hi"),
+    ("deny", 0, "nohup claude -p hi"),
+    ("deny", 0, "env -i claude -p hi"),
+    ("deny", 0, "env -u X claude -p hi"),
+    ("deny", 0, "sudo -u u claude -p hi"),
+    ("deny", 0, "nice -n 5 claude -p hi"),
+    ("deny", 0, "/usr/bin/env claude -p hi"),
+    ("deny", 0, "/usr/bin/sudo claude -p hi"),
+    ("deny", 0, "/usr/bin/timeout 5 claude -p hi"),
+    ("deny", 0, "ls && claude -p hi"),
+    ("deny", 0, "echo hi | claude -p x"),
+    # the fixed command, altered
+    ("deny", 0, _without(FIX, "-u CLAUDE_CODE_MESSAGING_SOCKET ")),
+    ("deny", 0, _without(FIX, "-u CLAUDE_CODE_MESSAGING_TOKEN ")),
+    ("deny", 0, _without(FIX, "PROXENOS_HEADLESS_FIXER=1 ")),
+    ("deny", 0, _swap(FIX, "PROXENOS_HEADLESS_FIXER=1", "PROXENOS_HEADLESS_FIXER=0")),
+    ("deny", 0, _swap(FIX, "acceptEdits", "bypassPermissions")),
+    ("deny", 0, _without(FIX, "--permission-mode acceptEdits ")),
+    ("deny", 0, _swap(FIX, "--strict-mcp-config", "--strict-mcp-config --dangerously-skip-permissions")),
+    ("deny", 0, _without(FIX, "--strict-mcp-config ")),
+    ("deny", 0, _swap(FIX, "--strict-mcp-config", "--strict-mcp-config --mcp-config x.json")),
+    ("deny", 0, _without(FIX, '--tools "Read,Grep,Glob,Edit,Write,Bash" ')),
+    ("deny", 0, _swap(FIX, '--tools "Read,Grep,Glob,Edit,Write,Bash"', "--tools default")),
+    ("deny", 0, _swap(FIX, "Write,Bash\"", "Write,Bash,Task\"")),
+    ("deny", 0, _swap(FIX, "Write,Bash\"", "Write\"")),
+    ("deny", 0, _swap(FIX, "Bash(git show:*)", "Bash(git show:*),Bash(ls:*)")),
+    ("deny", 0, _without(FIX, '--allowedTools "Bash(git diff:*),Bash(git log:*),Bash(git show:*)" ')),
+    ("deny", 0, _swap(FIX, '"Workflow,', '"')),
+    ("deny", 0, _swap(FIX, "ScheduleWakeup,", "")),
+    ("deny", 0, _swap(FIX, "ReportFindings,", "")),
+    ("deny", 0, _swap(FIX, "SendMessage,", "")),
+    ("deny", 0, _swap(FIX, ",ListAgents", "")),
+    ("deny", 0, _without(FIX, " < /dev/null")),
+    ("deny", 0, _swap(FIX, "claude-opus-5-5", "claude-haiku-5-5")),
+    ("deny", 0, _swap(FIX, B, B[:12])),
+    ("deny", 0, _swap(FIX, B, B.upper())),
+    ("deny", 0, _swap(FIX, B, "$(git merge-base origin/main HEAD)")),
+    ("deny", 0, _swap(FIX, B, "main")),
+    ("deny", 0, FIX + "; ls"),
+    ("deny", 0, FIX + " && ls"),
+    ("deny", 0, "ls; " + FIX),
+    # package runners
+    ("deny", 0, "npx " + PKG + " -p hi"),
+    ("deny", 0, "npx -y " + PKG + "@latest -p hi"),
+    ("deny", 0, "bunx " + PKG + " -p hi"),
+    ("deny", 0, "pnpm dlx " + PKG + " -p hi"),
+    ("deny", 0, "yarn dlx " + PKG + " -p hi"),
+]
+
+ROWS_II = [
+    ("allow", 1, "git diff --no-ext-diff --no-textconv %s...HEAD" % B),
+    ("allow", 1, "git diff --no-ext-diff --no-textconv --stat %s...HEAD" % B),
+    ("allow", 1, "git log --no-ext-diff --no-textconv --no-show-signature --oneline %s..HEAD" % B),
+    ("allow", 1, "git show --no-ext-diff --no-textconv --no-show-signature HEAD:docs/plan-template.md"),
+    ("deny", 1, "git diff %s...HEAD" % B),
+    ("deny", 1, "git diff --no-ext-diff %s...HEAD" % B),
+    ("deny", 1, "ls"),
+    ("deny", 1, "cat CLAUDE.md"),
+    ("deny", 1, "grep -rn x docs"),
+    ("deny", 1, "sed -n 1,5p CLAUDE.md"),
+    ("deny", 1, "cd /tmp && git diff --no-ext-diff --no-textconv"),
+    ("deny", 1, "git diff --no-ext-diff --no-textconv --output=/tmp/x HEAD"),
+    ("deny", 1, "git diff --no-ext-diff --no-textconv --no-index /etc/hosts CLAUDE.md"),
+    ("deny", 1, "git diff --no-ext-diff --no-textconv --ext-diff HEAD"),
+    ("deny", 1, "git diff --no-ext-diff --no-textconv --textconv HEAD"),
+    ("deny", 1, "git -c diff.external=x diff --no-ext-diff --no-textconv"),
+    ("deny", 1, "git diff --no-ext-diff --no-textconv -C /tmp"),
+    ("deny", 1, "node tools/tracker/tracker.mjs lint"),
+    ("deny", 1, "git diff --no-ext-diff --no-textconv HEAD; ls"),
+    ("deny", 1, "git diff --no-ext-diff --no-textconv $(ls)"),
+    ("deny", 1, "git diff --no-ext-diff --no-textconv HEAD | head"),
+    ("deny", 1, "git diff --no-ext-diff --no-textconv -Oorder HEAD"),
+    ("deny", 1, "git  diff --no-ext-diff --no-textconv"),
+    ("deny", 1, "/usr/bin/git diff --no-ext-diff --no-textconv"),
+    ("allow", 0, "ls"),
+    ("allow", 0, "cat CLAUDE.md"),
+    ("allow", 0, "git -c x=y log -1"),
+    ("allow", 0, "node tools/tracker/tracker.mjs lint"),
+    ("deny", 1, "git diff --no-ext-diff --no-textconv --outp=/tmp/x HEAD"),
+    ("deny", 1, "git diff --no-ext-diff --no-textconv --output-indicator-new=x HEAD"),
+    ("deny", 1, "git diff --no-ext-diff --no-textconv --ext-d HEAD"),
+    ("deny", 1, "git diff --no-ext-diff --no-textconv --textc HEAD"),
+    ("deny", 1, "git diff --no-ext-diff --no-textconv --no-in /etc/hosts CLAUDE.md"),
+    ("deny", 1, "git diff --no-ext-diff --no-textconv `ls`"),
+    ("deny", 1, "git diff --no-ext-diff --no-textconv (HEAD)"),
+    ("deny", 1, "git diff --no-ext-diff --no-textconv HEAD\\\\"),
+    ("deny", 1, "GIT_EXTERNAL_DIFF=x git diff --no-ext-diff --no-textconv HEAD"),
+    ("deny", 1, "command git diff --no-ext-diff --no-textconv HEAD"),
+    ("deny", 1, "git diff --no-textconv --no-ext-diff HEAD"),
+    ("deny", 1, "git diff HEAD --no-ext-diff --no-textconv"),
+    ("deny", 1, "git log --no-ext-diff --no-textconv --no-show-signature --follow x"),
+    ("allow", 1, "git diff --no-ext-diff --no-textconv -U3 %s...HEAD -- docs/plan-template.md" % B),
+    ("allow", 1, "git log --no-ext-diff --no-textconv --no-show-signature --format=%%H:%%s -n 5 %s..HEAD" % B),
+    ("allow", 1, "git log --no-ext-diff --no-textconv --no-show-signature -n5 --name-status %s..HEAD" % B),
+    ("allow", 1, "git show --no-ext-diff --no-textconv --no-show-signature --stat HEAD"),
+    ("deny", 1, "git diff --no-ext-diff --no-textconv"),
+    ("deny", 1, "git diff --no-ext-diff --no-textconv HEAD"),
+    ("deny", 1, "git diff --no-ext-diff --no-textconv --cached"),
+    ("deny", 1, "git diff --no-ext-diff --no-textconv --stat"),
+    ("deny", 1, "git diff --no-ext-diff --no-textconv HEAD~1 -- docs"),
+    ("deny", 1, "git diff --no-ext-diff --no-textconv HEAD~2 HEAD~1 HEAD"),
+    ("deny", 1, "git diff --no-ext-diff --no-textconv main...HEAD"),
+    ("deny", 1, "git diff --no-ext-diff --no-textconv abc12..HEAD"),
+    ("deny", 1, "git diff --no-ext-diff --no-textconv HEAD docs/plan-template.md"),
+    ("allow", 1, "git diff --no-ext-diff --no-textconv HEAD~1 HEAD"),
+    ("allow", 1, "git diff --no-ext-diff --no-textconv 52fba5c..HEAD^2"),
+    ("allow", 1, "git diff --no-ext-diff --no-textconv --name-only HEAD~2...HEAD -- docs"),
+    ("allow", 1, "git log --no-ext-diff --no-textconv --no-show-signature --oneline"),
+    ("allow", 1, "git show --no-ext-diff --no-textconv --no-show-signature HEAD"),
+    # rr-headless-fixer-build-plan-1 Q3: the signature program
+    ("deny", 1, "git log --no-ext-diff --no-textconv --no-show-signature --format=%GG -n 1"),
+    ("deny", 1, "git log --no-ext-diff --no-textconv --no-show-signature --format=%GS -n 1"),
+    ("deny", 1, "git show --no-ext-diff --no-textconv --no-show-signature --format=%H%GK HEAD"),
+    ("deny", 1, "git log --no-ext-diff --no-textconv --oneline -n 1"),
+    ("deny", 1, "git show --no-ext-diff --no-textconv HEAD"),
+    # the fixer runs no claude either
+    ("deny", 1, FIX),
+]
+
+
+def _run_row(expect, marker, command):
+    os.environ.pop(MARKER, None)
+    if marker:
+        os.environ[MARKER] = "1"
+    try:
+        reason = check({"tool_name": "Bash", "cwd": ROOT,
+                        "tool_input": {"command": command}})
+    finally:
+        os.environ.pop(MARKER, None)
+    got = "deny" if reason else "allow"
+    actor = ACTOR_II if marker else ACTOR_I
+    named = reason is None or reason.startswith(actor)
+    return got == expect and named, got
+
+
+def _run_main(marker, stdin_text):
+    """main() as a process, for the fail-closed input path."""
+    env = {k: v for k, v in os.environ.items() if k != MARKER}
+    if marker:
+        env[MARKER] = "1"
+    p = subprocess.run([sys.executable, os.path.abspath(__file__)], input=stdin_text,
+                       capture_output=True, text=True, env=env, timeout=30)
+    return "deny" if '"permissionDecision": "deny"' in p.stdout else "allow"
+
+
+def run_tests():
+    os.environ["CLAUDE_PROJECT_DIR"] = ROOT
+    failures = total = 0
+    for table, rows in (("(i)", ROWS_I), ("(ii)", ROWS_II)):
+        for n, (expect, marker, command) in enumerate(rows, 1):
+            total += 1
+            ok, got = _run_row(expect, marker, command)
+            failures += not ok
+            print("%s %s#%d exp=%s got=%s marker=%d :: %s" % (
+                "PASS" if ok else "FAIL", table, n, expect, got, marker,
+                command.replace("\n", "\\n")))
+    for expect, marker, stdin_text, label in (
+            ("deny", 1, "not json", "unreadable input, marker set"),
+            ("allow", 0, "not json", "unreadable input, marker unset"),
+            ("deny", 1, json.dumps({"tool_name": "Bash", "tool_input": {"command": 7}}),
+             "non-string command, marker set")):
+        total += 1
+        got = _run_main(marker, stdin_text)
+        ok = got == expect
+        failures += not ok
+        print("%s main exp=%s got=%s marker=%d :: %s" % (
+            "PASS" if ok else "FAIL", expect, got, marker, label))
+    print("%d/%d rows pass" % (total - failures, total))
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    if "--test" in sys.argv[1:]:
+        sys.exit(run_tests())
+    sys.exit(main(sys.argv))

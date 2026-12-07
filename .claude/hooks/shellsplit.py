@@ -21,6 +21,14 @@ import re
 # operator's prompt-line prefix, never a token inside a tool call.
 WRAPPERS = {"sudo", "time", "env", "command", "nice", "nohup", "caffeinate",
             "exec", "do", "then", "else", "{", "!", "if", "while", "until"}
+# Wrappers whose own options come before the command; the listed ones take a
+# value as the NEXT token (`env -u NAME`, `sudo -u USER`, `nice -n N`).  Without
+# this, `env -u X git reset --hard` resolved its head to `-u`.
+WRAPPER_VALUE_OPTS = {
+    "env": {"-u", "--unset", "-C", "--chdir", "-S", "--split-string", "-P"},
+    "sudo": {"-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U"},
+    "nice": {"-n"},
+}
 
 
 def split_segments(command):
@@ -103,10 +111,19 @@ def command_head(tokens):
     i = 0
     while i < len(tokens):
         t = tokens[i]
-        if re.match(r"[A-Za-z_][A-Za-z0-9_]*=", t) or t in WRAPPERS:
+        # By basename, as the head below is: `/usr/bin/env git ...` once
+        # resolved to `env` and passed.
+        name = t.rsplit("/", 1)[-1]
+        if re.match(r"[A-Za-z_][A-Za-z0-9_]*=", t) or name in WRAPPERS:
             i += 1
+            value_opts = WRAPPER_VALUE_OPTS.get(name)
+            while value_opts is not None and i < len(tokens) and tokens[i].startswith("-"):
+                if tokens[i] == "--":
+                    i += 1
+                    break
+                i += 2 if tokens[i] in value_opts else 1
             continue
-        if t == "timeout":
+        if name == "timeout":
             i += 1
             while i < len(tokens) and (tokens[i].startswith("-")
                                        or re.fullmatch(r"\d+[smhd]?", tokens[i])):

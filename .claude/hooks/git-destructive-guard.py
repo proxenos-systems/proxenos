@@ -902,6 +902,13 @@ def _fixtures(dirty, clean):
         ("bang-prefixed clean -f -- path, dirty (deny)", "! git clean -f -- scratch/tmp.log", d, True, None),
         ("if git reset --hard; then (deny)", "if git reset --hard; then echo ok; fi", d, True, None),
         ("exec git reset --hard (deny)", "exec git reset --hard", d, True, None),
+        ("env -u X git reset --hard (deny)", "env -u X git reset --hard", d, True, None),
+        ("sudo -u u git clean -f (deny)", "sudo -u u git clean -f", d, True, None),
+        ("nice -n 5 git checkout -f (deny)", "nice -n 5 git checkout -f main", d, True, None),
+        ("/usr/bin/env git reset --hard (deny)", "/usr/bin/env git reset --hard", d, True, None),
+        ("/usr/bin/sudo git reset --hard (deny)", "/usr/bin/sudo git reset --hard", d, True, None),
+        ("/usr/bin/timeout 5 git reset --hard (deny)", "/usr/bin/timeout 5 git reset --hard", d, True, None),
+        ("/usr/bin/env git status (silent)", "/usr/bin/env git status --short", d, False, None),
         ("bang-prefixed, clean tree (silent)", "! git reset --hard", c, False, None),
         # release path (rr-w1-3/-4/-8): refused on any tree, near-misses pass
         ("git tag v1 (deny)", "git tag v0.32.0", c, True, "RELEASE-PATH"),

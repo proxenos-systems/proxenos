@@ -82,6 +82,12 @@ class CodexHooks(unittest.TestCase):
                 result = self.invoke("Bash", command, self.clean)
                 self.assertEqual(result["permissionDecision"], "deny")
 
+    def test_claude_call_outside_the_fixed_forms_denied(self):
+        result = self.invoke("Bash", "claude -p hi")
+        self.assertEqual(result["permissionDecision"], "deny")
+        self.assertIn("refusal (i)", result["permissionDecisionReason"])
+        self.assertEqual(self.invoke("Bash", "claude --version"), {})
+
     def test_tool_side_bang_is_not_an_escape(self):
         result = self.invoke("Bash", "! git reset --hard", self.dirty)
         self.assertEqual(result["permissionDecision"], "deny")

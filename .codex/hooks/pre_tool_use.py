@@ -72,6 +72,8 @@ def check(data):
         if reason:
             output.update(permissionDecision="deny",
                           permissionDecisionReason=reason.replace(git.ESCAPE, CODEX_ESCAPE))
+        elif (reason := load_guard("headless-fixer-guard").check(data)):
+            output.update(permissionDecision="deny", permissionDecisionReason=reason)
         else:
             warning = load_guard("prose-grep-warn").check(data)
             if warning:

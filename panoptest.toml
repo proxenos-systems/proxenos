@@ -236,6 +236,20 @@ expect = "pass"
 timeout = "2m"
 description = "the git-destructive-guard PreToolUse hook's self-test, in throwaway repos: each destructive git shape denies only when it would lose work; and the release-path rules (rr-w1-3/-4/-8, rr-release-env-10/-16) refuse, in both the repo and the user-scope copy (a project copy without the release-rules marker does not silence the user-scope one): a `v*` tag write, a `v<digit>`, `tags/v`, `refs/tags/v`, tag-glob or variable-built (`v$V`, `refs/tags/$T`) push; every `gh release` subcommand but view, list/ls, download, verify and verify-asset; a non-GET `gh api` (the method computed as gh does) on releases, pending_deployments, git/refs tag refs, rulesets, environments, or repo/org Actions secrets and variables, on any host, GHES REST api/v3 included (GHES /api/graphql and /api/uploads are a stated known miss); GraphQL approveDeployments, a tag createRef, any updateRef/updateRefs/deleteRef, and ruleset or environment mutations; every `gh secret`/`gh variable` subcommand but list (and `gh variable get`); and curl/wget/http/xh naming the approval API, or a GitHub API host with any of those paths or mutations. Their near-misses pass (branch pushes, `\"$BRANCH\"`, reads, non-release writes). No `-I`: the hook imports shellsplit.py from its own directory. CI runs the same command (agent-hooks); this registers it for splice proofs"
 
+[suite.headless-fixer-guard]
+cmd = ["python3", ".claude/hooks/headless-fixer-guard.py", "--test"]
+parser = "generic"
+expect = "pass"
+timeout = "2m"
+description = "the headless-fixer-guard PreToolUse hook's table, pure (no git, no model): refusal (i), in any session, allows a claude call only as the whole fixed headless-fixer command (BASE a full 40-hex sha), `claude --version`, or `claude plugin test|validate` on an in-repo path, and refuses every other claude head (behind env, sudo, nice, timeout, nohup or an assignment, a path, a chain) and npx, bunx, pnpm dlx or yarn dlx reaching @anthropic-ai/claude-code, plus each altered flag of the fixed command; refusal (ii), only with PROXENOS_HEADLESS_FIXER=1, allows git diff with exactly two revs and log or show behind their pins, with listed flags only, no %G in --format and a fixed character set, and fails closed on unreadable input. No `-I`: the hook imports shellsplit.py from its own directory. CI runs the same command (agent-hooks); this registers it for splice proofs"
+
+[suite.codex-guard-adapter]
+cmd = ["python3", ".codex/hooks/test_pre_tool_use.py"]
+parser = "generic"
+expect = "pass"
+timeout = "2m"
+description = "the Codex PreToolUse adapter through its JSON door: dirty-tree git denied with the Codex escape text, the shared Claude guards reached from Bash and apply_patch (running-script, prose-grep, the headless-fixer guard's refusal (i) on a claude call outside the fixed forms), malformed input failing open, the configured command's fallbacks, and every .claude/skills/ skill linked under .agents/skills/ with its invocation policy. CI runs the same command (agent-hooks); this registers it for splice proofs"
+
 [suite.primary-guard-self-test]
 cmd = ["python3", "-I", ".claude/hooks/primary-checkout-guard.py", "--test"]
 parser = "generic"
