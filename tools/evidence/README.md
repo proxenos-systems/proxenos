@@ -396,17 +396,20 @@ diff from `merge-base(<base>, <head>)` and:
   document as a capture) under `docs/prds/<track>/results/transcripts/`
   ("Evidence tiers"), unless the newest commit that adds or changes it keeps it
   by name: a `Capture-kept: <path> — <ruling id>` line at column 0 naming the
-  path exactly, whose id is also that commit's `Ruling:` trailer (so CI's
-  `ruling trailers` step checks its ledger row) and is never
-  `rr-evidence-tiers-1`, the ruling that keeps captures out. A bare `Ruling:`
-  line keeps nothing; a path with a line terminator cannot be named on one line,
-  so it cannot be kept. A capture added and removed again in the range is not flagged; an
-  earlier ruled commit does not cover bytes a later one wrote; a committed one
-  moved to a new path is an add; a merge whose result differs at the path from
-  every parent wrote it itself, counts as the newest writer when it is newer by
-  ancestry than every other, and fails, since a merge's write is never ruled
-  (taking one side's bytes as they are is no write of its own). Deleting a committed capture is not flagged. The
-  captures committed before the rule are flagged only when a change writes them;
+  path exactly, whose id is also that commit's `Ruling:` trailer (read as git
+  parses it: any case, a folded value), so CI's `ruling trailers` step checks
+  its ledger row, and is never one of the rulings that set this policy
+  (`rr-evidence-tiers-1`, `rr-evidence-tiers-review1-picks-1`). A bare
+  `Ruling:` line keeps nothing; a path with a line terminator cannot be named
+  on one line, so it cannot be kept. A capture added and removed again in the
+  range is not flagged; an earlier kept commit does not cover bytes a later one
+  wrote; a committed one moved to a new path is an add; a merge whose result
+  differs at the path from every parent wrote it itself, counts as a writer
+  only when its bytes are the head's, is the newest when it comes first in
+  topological order, and fails, since a merge's write is never kept (taking
+  one side's bytes as they are is no write of its own). Deleting a committed
+  capture is not flagged. The captures committed before the rule are flagged
+  only when a change writes them;
 - prints, as advice, the records whose close texts backtick a path the diff
   touches: the rows of the PR template's "Evidence touched" block.
 

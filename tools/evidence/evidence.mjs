@@ -819,16 +819,25 @@ export const TRAILER = /^Re-verified: (\S+)(?: (\S+))? — (\S.*)$/;
 // must keep it by name (`keptBy`). `s`: git allows a line terminator in a path.
 // A capture is kept only by name: a `Capture-kept: <path> — <ruling id>` line
 // in the commit that writes it, the id also in that commit's `Ruling:` trailer
-// (so CI's `ruling trailers` step checks its ledger row), and never the ruling
-// that keeps captures out. A bare `Ruling:` line, an unrelated decision, keeps
-// nothing. Returns the id, or null.
-const POLICY_RULING = "rr-evidence-tiers-1";
+// (so CI's `ruling trailers` step checks its ledger row), and never one of the
+// rulings that set this policy: they keep captures out, so they keep none. A
+// bare `Ruling:` line, an unrelated decision, keeps nothing. Returns the id,
+// or null.
+const POLICY_RULINGS = ["rr-evidence-tiers-1", "rr-evidence-tiers-review1-picks-1"];
 export function keptBy(body, file) {
   const lines = body.split("\n").map((l) => l.replace(/\r$/, ""));
-  const ids = lines.flatMap((l) => l.match(/^Ruling:[ \t]*(\S+)\s*$/)?.[1] ?? []);
+  // Read as CI's `ruling trailers` step reads git's parse: any case, blanks
+  // before the colon, and a value on the continuation line.
+  const ids = lines.flatMap((l, i) => {
+    const m = l.match(/^ruling[ \t]*:[ \t]*(\S*)\s*$/i);
+    if (!m) return [];
+    if (m[1]) return [m[1]];
+    const next = (lines[i + 1] ?? "").match(/^[ \t]+(\S+)\s*$/);
+    return next ? [next[1]] : [];
+  });
   for (const l of lines) {
     const m = l.match(/^Capture-kept: (.+) — (\S+)$/);
-    if (m && m[1] === file && m[2] !== POLICY_RULING && ids.includes(m[2])) return m[2];
+    if (m && m[1] === file && !POLICY_RULINGS.includes(m[2]) && ids.includes(m[2])) return m[2];
   }
   return null;
 }
@@ -1079,18 +1088,20 @@ export function touched({ repo = REPO, scopes = SCOPES, base, head = "HEAD" }) {
   // ancestry, never by a commit date a cherry-pick or a skewed clock wrote.
   // `git log` lists no merge for a path, so a merge whose result differs
   // there from every parent (its own resolution wrote the bytes) is found by
-  // asking each merge in the range; it is the writer when it is newer, by
-  // ancestry, than every commit `git log` names, and a merge's write is never
-  // ruled.
+  // asking each merge in the range; it counts only when its bytes are the
+  // tip's (a merge whose write a later merge discarded wrote nothing that
+  // lands), it is the writer when it comes first in topological order, and a
+  // merge's write is never ruled.
   const mediaPaths = mustGit(repo, ["diff", "--no-color", "--no-ext-diff", "--no-renames", "--diff-filter=AMT", "--name-only", "-z", mb, tip])
     .split("\0").filter((f) => RAW_MEDIA.test(f));
   const topo = mediaPaths.length ? mustGit(repo, ["rev-list", "--topo-order", `${mb}..${tip}`]).split("\n").filter(Boolean) : [];
   const mergesIn = mediaPaths.length ? mustGit(repo, ["rev-list", "--merges", `${mb}..${tip}`]).split("\n").filter(Boolean) : [];
   const blobAt = (rev, file) => { const r = git(repo, ["rev-parse", "--verify", "--quiet", `${rev}:${file}`]); return r.status === 0 ? r.stdout.trim() : null; };
-  const parentsOf = (c) => mustGit(repo, ["rev-list", "--parents", "-n", "1", c]).trim().split(" ").slice(1);
+  const parentsOf = new Map(mergesIn.map((c) => [c, mustGit(repo, ["rev-list", "--parents", "-n", "1", c]).trim().split(" ").slice(1)]));
   const media = mediaPaths.map((file) => {
     const writers = mustGit(repo, ["log", "--no-show-signature", "--no-follow", "--topo-order", "--format=%H", "--diff-filter=AMT", "--no-renames", `${mb}..${tip}`, "--", `:(literal)${file}`]).split("\n").filter(Boolean);
-    for (const m of mergesIn) { const own = blobAt(m, file); if (own !== null && parentsOf(m).every((p) => blobAt(p, file) !== own)) writers.push(m); }
+    const atTip = blobAt(tip, file);
+    for (const m of mergesIn) { const own = blobAt(m, file); if (own !== null && own === atTip && parentsOf.get(m).every((p) => blobAt(p, file) !== own)) writers.push(m); }
     writers.sort((x, y) => topo.indexOf(x) - topo.indexOf(y));
     const by = writers[0] ?? null;
     const merge = by !== null && mergesIn.includes(by);
@@ -1142,6 +1153,18 @@ export function touched({ repo = REPO, scopes = SCOPES, base, head = "HEAD" }) {
   return { mb, tip, records: named.length, pins: pins.size, hits, advisory, refused, media };
 }
 
+// One capture's line in `touched`'s report; every self-test case builds it,
+// so no capture's shape can crash the report.
+export function mediaLine(m) {
+  if (m.ruled) return `  ok    ${m.file} — a screenshot or recording, kept at ${m.ruled.slice(0, 8)} under ${m.kept}`;
+  const fix = m.by === null
+    ? "no commit in the range writes it (a merge kept bytes from before the base): write it again in a plain commit"
+    : m.merge
+      ? `merge ${m.by.slice(0, 8)}'s own resolution wrote it, and a merge's write is never kept: write it in a plain commit`
+      : `or, where a ruling keeps it, add \`Capture-kept: ${m.file} — <ruling id>\` and that ruling's \`Ruling:\` trailer to ${m.by.slice(0, 8)}, the newest commit that writes it`;
+  return `  FAIL  ${m.file} — a screenshot or recording stays out of the repository: archive it and name it in the record's derivation.raw_archive (tools/evidence/README.md "Evidence tiers"), ${fix}`;
+}
+
 // The one pass rule `touched`'s exit reads, so the self-test checks the exit's own decision.
 export const touchedPasses = (t) => t.hits.every((h) => h.cover) && t.media.every((m) => m.ruled);
 
@@ -1154,13 +1177,7 @@ function printTouched(t) {
     else console.log(`  FAIL  ${h.record} \`${h.pin}\` (${where}) — ${h.why}; add \`Re-verified: ${h.record} ${h.pin} — <splice <text naming a panoptest run id> at <sha> | mechanical: <why> | operator ruling <date>>\` to a commit in the range at or after the last commit that changes it`);
   }
   for (const r of t.refused) console.log(`  refused trailer: ${r.line} — ${r.problem}`);
-  for (const m of t.media) {
-    if (m.ruled) console.log(`  ok    ${m.file} — a screenshot or recording, kept at ${m.ruled.slice(0, 8)} under ${m.kept}`);
-    else {
-      const fix = m.merge ? `merge ${m.by.slice(0, 8)}'s own resolution wrote it, and a merge's write is never ruled: write it in a plain commit` : `or, where a ruling keeps it, add \`Capture-kept: ${m.file} — <ruling id>\` and that ruling's \`Ruling:\` trailer to ${m.by.slice(0, 8)}, the newest commit that writes it`;
-      console.log(`  FAIL  ${m.file} — a screenshot or recording stays out of the repository: archive it and name it in the record's derivation.raw_archive (tools/evidence/README.md "Evidence tiers"), ${fix}`);
-    }
-  }
+  for (const m of t.media) console.log(mediaLine(m));
   if (t.advisory.length) {
     console.log("advisory — records whose close texts name a path this diff touches (the PR template's \"Evidence touched\" block):");
     for (const a of t.advisory) console.log(`  ${a.record}: ${a.files.join(", ")}`);
@@ -1959,7 +1976,7 @@ ${extra}`;
       for (const [change, message] of steps) commit(change, message);
       after();
       const t = touched({ ...opts, base, head: head() });
-      const got = { failed: t.hits.filter((h) => !h.cover).map((h) => h.pin).join(","), covered: t.hits.filter((h) => h.cover).map((h) => h.pin).join(","), advisory: t.advisory.map((a) => a.files.join(",")).join(";"), refused: String(t.refused.length), late: String(t.hits.some((h) => h.cover && h.why.startsWith("changed after"))), media: t.media.filter((m) => !m.ruled).map((m) => m.file).join(","), mediaRuled: t.media.filter((m) => m.ruled).map((m) => m.file).join(","), pass: String(touchedPasses(t)) };
+      const got = { failed: t.hits.filter((h) => !h.cover).map((h) => h.pin).join(","), covered: t.hits.filter((h) => h.cover).map((h) => h.pin).join(","), advisory: t.advisory.map((a) => a.files.join(",")).join(";"), refused: String(t.refused.length), late: String(t.hits.some((h) => h.cover && h.why.startsWith("changed after"))), media: t.media.filter((m) => !m.ruled).map((m) => m.file).join(","), mediaRuled: t.media.filter((m) => m.ruled).map((m) => m.file).join(","), pass: String(touchedPasses(t)), lines: t.media.map(mediaLine).join("\n") };
       for (const [k, v] of Object.entries(want)) if (got[k] !== v) throw new Error(`self-test: touched, ${label}: ${k} is ${JSON.stringify(got[k])}, expected ${JSON.stringify(v)} (${JSON.stringify(got)})`);
       cases += 1;
     };
@@ -2103,6 +2120,7 @@ ${extra}`;
     expect("a Capture-kept line whose id is no Ruling: trailer", addShot(), `capture\n\nRuling: rr-x-2\nCapture-kept: ${shot} — rr-x-1`, { media: shot, pass: "false" });
     expect("a Capture-kept line naming another path", addShot(), `capture\n\n${kept(`${shots}/T1/other.png`)}`, { media: shot, pass: "false" });
     expect("the policy's own ruling keeps no capture", addShot(), `capture\n\n${kept(shot, "rr-evidence-tiers-1")}`, { media: shot, pass: "false" });
+    expect("the policy's review ruling keeps no capture", addShot(), `capture\n\n${kept(shot, "rr-evidence-tiers-review1-picks-1")}`, { media: shot, pass: "false" });
     expect("an uppercase extension and a space in the name", addShot(`${shots}/T1/Screen Shot 1.PNG`), "capture", { media: `${shots}/T1/Screen Shot 1.PNG` });
     expect("a recording added", addShot(`${shots}/T1/demo.mov`), "capture", { media: `${shots}/T1/demo.mov` });
     expect("a WebM recording added", addShot(`${shots}/T1/demo.webm`), "capture", { media: `${shots}/T1/demo.webm` });
@@ -2133,6 +2151,36 @@ ${extra}`;
     };
     seq("a merge's own resolution writes a capture after ruled commits", [[addShot(), `capture\n\n${kept()}`]], { media: shot, pass: "false" }, "main", mergeSide(true));
     seq("a merge takes one side's ruled capture as it is", [[addShot(), `capture\n\n${kept()}`]], { media: "", mediaRuled: shot, pass: "true" }, "main", mergeSide(false));
+    // A merge's own write that a later merge discards is not the writer: the
+    // ruled commit whose bytes reach the tip is.
+    const mergeDiscarded = () => {
+      const side = `side-shot-${cases}`;
+      g("checkout", "-q", "-B", side, `case-${cases}`);
+      g("checkout", "-q", `case-${cases}`);
+      commit(() => w("src/other.rs", "fn r() {}\n"), "branch moves on");
+      g("checkout", "-q", side);
+      g("merge", "-q", "--no-ff", "--no-commit", `case-${cases}`);
+      w(shot, "the side merge's own bytes");
+      g("add", "-A"); g("commit", "-q", "--no-edit");
+      g("checkout", "-q", `case-${cases}`);
+      commit(() => w(shot, "the final bytes"), `final\n\n${kept()}`);
+      g("merge", "-q", "--no-ff", "-s", "ours", "-m", "take ours", side);
+    };
+    seq("a side merge's own write discarded by a later merge", [[addShot(), `capture\n\n${kept()}`]], { media: "", mediaRuled: shot, pass: "true" }, "main", mergeDiscarded);
+    // The base changes a committed capture after the branch forked, and the
+    // branch merges the base keeping its own old bytes: no commit in the range
+    // writes them, and the report still names the capture.
+    {
+      const n = cases;
+      const baseMoves = () => {
+        g("checkout", "-q", "-B", `upstream-${n}`, "main");
+        commit(() => w(`${shots}/T0/old.png`, "the base's re-crop"), "base re-crops");
+        g("checkout", "-q", `case-${n}`);
+        g("merge", "-q", "--no-ff", "-s", "ours", "-m", "merge the base, keep ours", `upstream-${n}`);
+      };
+      seq("a merge keeps a capture's bytes from before the base", [[() => w("src/other.rs", "fn s() {}\n"), "branch"]], { media: `${shots}/T0/old.png`, pass: "false" }, `upstream-${n}`, baseMoves);
+    }
+    expect("a folded, lowercase Ruling trailer keeps a named capture", addShot(), `capture\n\nruling:\n rr-x-1\nCapture-kept: ${shot} — rr-x-1`, { media: "", mediaRuled: shot, pass: "true" });
     // The user's git config must not reshape the diff the parse reads.
     for (const [k, v] of [["diff.noprefix", "true"], ["color.ui", "always"], ["color.diff", "always"]]) g("config", k, v);
     expect("the pin edited under diff.noprefix and forced colour", weaken, "weaken", { failed: "the_pinned_case" });
