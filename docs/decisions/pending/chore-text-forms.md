@@ -1,5 +1,7 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-text-forms-staged-merge-1 | 2026-12-06 | Arbiter: a commit message's owed and future ids are read at the trial merge with the staged patch applied, as a posted text's are, so the operator's no-false-FAIL pick holds in both stages. [§](#rr-text-forms-staged-merge-1--a-commit-messages-ids-are-read-at-the-merge-too) |
+| rr-text-forms-r1-triage-1 | 2026-12-06 | Operator and arbiter: the quote check reads an owed or future id in a posted text at the trial merge, and an id whose file the branch or the patch deletes is found; the local review round's other findings are fixed in one commit and a fence fault in older code is filed as an owed item. [§](#rr-text-forms-r1-triage-1--the-first-local-review-rounds-triage) |
 | rr-text-forms-record-field-1 | 2026-12-06 | Arbiter: an owed item's close line may name a record after its run, and the lint then finds the run in that record's verdicts; a pin names a crate or a file path, so that a tooling test can be named. [§](#rr-text-forms-record-field-1--a-close-line-may-name-its-record) |
 | rr-text-forms-close-tree-1 | 2026-12-06 | Operator: a close line's names resolve in the tree of the last commit that changed its item, or in the working tree while the item is modified or untracked; never in today's tree. [§](#rr-text-forms-close-tree-1--a-close-line-resolves-at-its-items-commit) |
 | rr-text-forms-picks-1 | 2026-12-02 | Operator: the text-forms tooling is built after the checks command's slice 1 merges; a class of NOT FOUND reference in the quote check becomes a FAIL only once a count over the stored reports finds no false hit in it; a commit body over 20 free lines is flagged, not refused; and the CLAUDE.md commit-body wording is the one approved by name. [§](#rr-text-forms-picks-1--four-picks-on-the-text-forms-tooling) |
@@ -32,4 +34,24 @@
 - **Question:** The close line's lint first resolved its file, symbol and test names in today's tree, so a later rename would have forced an edit to a closed item. Where do the names resolve?
 - **Decision:** In the tree of the last commit that changed the item file; while the item is modified or not yet committed, in the working tree. No new stored field. A shallow clone is a finding, as for the Filed date.
 - **Why:** A close line is record text. The citation lint already leaves dated records out of its current-tree check, and the evidence records read a pinned revision.
+- **Supersedes:** none
+
+### rr-text-forms-r1-triage-1 — the first local review round's triage
+
+- **Date:** 2026-12-06
+- **Decided by:** operator (the merge read and the deleted-file rule), arbiter (the rest)
+- **Status:** in force
+- **Question:** The branch's first local review round found that a posted PR body or reply citing an owed or future id the branch deleted or renumbered, or one filed on main after the branch forked, would now fail the change-text row, which the class rule's no-false-hit condition forbids. It also found seven smaller faults in the new lint rules and the quote check. How is each settled?
+- **Decision:** The quote check reads a posted text's owed and future ids at the trial merge with the base, as the post stage's other rows read it. In both stages, an id whose file the branch's commits or the staged patch delete is found. Both stages are tested, each with a control, and the script's meaning of found says so. The seven smaller faults are fixed in the round's one fix commit, the git inputs the close-line check does not pin are named as residuals in the tracker README, and the same fence fault in older tracker code is filed as an owed item, not fixed here.
+- **Why:** A FAIL class must not refuse a correct text; reading at the merge matches what CI and the other rows judge.
+- **Supersedes:** none
+
+### rr-text-forms-staged-merge-1 — a commit message's ids are read at the merge too
+
+- **Date:** 2026-12-06
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** The first round's triage read a posted text's owed and future ids at the trial merge, but its wording left a commit message's ids read at the branch head with the staged patch, where an id filed on main after the fork would still fail. Does the staged stage read them at the merge too?
+- **Decision:** Yes: the staged stage reads a message's owed and future ids at its trial merge with the patch applied, in the same fix commit, with a plant and a control.
+- **Why:** The operator's pick promised no false FAIL, which only the merge read in both stages gives; this carries out the pick and does not widen it.
 - **Supersedes:** none

@@ -217,11 +217,28 @@ export function owedFormFindings(lines, start) {
   const fail = (i, msg) => out.push({ line: i + 1, msg });
   const want = OWED_SECTIONS.map((n) => `\`## ${n}\``).join(', ');
   const sections = []; // { name, line, count }
-  let fence = false;
+  // Fences and headings as CommonMark reads them, so no shape hides a heading from this rule: a fence opens on
+  // three or more ` or ~ indented at most three spaces (a ` fence's info string holds no `), and closes only on
+  // a run of the same character at least as long; a heading is ATX indented at most three spaces, or setext.
+  let fence = null; // the open fence: { ch, len, line }
   for (let i = start; i < lines.length; i++) {
     const l = lines[i];
-    if (/^\s*(```|~~~)/.test(l)) fence = !fence;
-    const heading = !fence && l.match(/^(#{1,6})\s+(.*?)\s*#*\s*$/);
+    if (fence) {
+      const close = l.match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/);
+      if (close && close[1][0] === fence.ch && close[1].length >= fence.len) fence = null;
+    } else {
+      const open = l.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+      if (open && !(open[1][0] === '`' && open[2].includes('`'))) fence = { ch: open[1][0], len: open[1].length, line: i };
+    }
+    const atx = !fence && l.match(/^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/);
+    const heading = atx ? [l, atx[1], atx[2] ?? ''] : null;
+    const setext = !fence && !heading && l.trim() !== '' && i + 1 < lines.length && /^ {0,3}(=+|-+)[ \t]*$/.test(lines[i + 1])
+      && !/^ {0,3}(`{3,}|~{3,}|>|[-+*][ \t]|\d{1,9}[.)][ \t])/.test(l); // a list item or quote is not underlined
+    if (setext) {
+      fail(i, `an item filed from ${OWED_FORM_SINCE} has no heading but its sections ${want}; a line underlined with = or - is a setext heading (got \`${l.trim()}\`)`);
+      i++;
+      continue;
+    }
     if (heading && heading[1] === '##' && OWED_SECTIONS.includes(heading[2])) {
       const at = OWED_SECTIONS.indexOf(heading[2]);
       const prev = sections.at(-1);
@@ -246,6 +263,7 @@ export function owedFormFindings(lines, start) {
     }
     sections.at(-1).count++;
   }
+  if (fence) fail(fence.line, `a code fence opened here is never closed: every heading after it is hidden`);
   if (!sections.some((x) => x.name === OWED_SECTION_REQUIRED)) {
     fail(start, `an item filed from ${OWED_FORM_SINCE} has a \`## ${OWED_SECTION_REQUIRED}\` section (the form: ${want}, the last two optional)`);
   }
@@ -312,8 +330,9 @@ export function commitTree(sha, cwd = REPO_ROOT) {
     label: `the tree of ${sha.slice(0, 12)}`,
     isFile: (rel) => type(rel) === 'blob',
     isDir: (rel) => type(rel) === 'tree',
-    read: (rel) => git(['show', `${sha}:${rel}`]),
-    rsUnder: (rel) => git(['ls-tree', '-r', '--name-only', sha, '--', rel]).split('\n').filter((f) => f.endsWith('.rs')),
+    // cat-file, never show: no textconv; -z: a name git would C-quote is read as it is
+    read: (rel) => git(['cat-file', 'blob', `${sha}:${rel}`]),
+    rsUnder: (rel) => git(['ls-tree', '-r', '-z', '--name-only', sha, '--', rel]).split('\0').filter((f) => f.endsWith('.rs')),
   };
 }
 
@@ -353,23 +372,37 @@ export function closeLineFindings(text, tree) {
     else if (!tree.read(pin[1]).includes(pin[2])) out.push(`pin names \`${pin[2]}\`, which ${pin[1]} does not contain in ${tree.label}`);
   } else {
     const dir = `crates/${pin[1]}`;
-    const fnRe = new RegExp(`\\bfn\\s+${escapeRe(pin[2])}\\b`);
+    // a test is a fn under a #[test] or #[<path>::test] attribute (other attributes and comments may sit
+    // between), on code lines: a doc comment, a string or a plain fn of that name does not define one
+    const fnRe = new RegExp(`^[ \\t]*#\\[(?:[\\w:]+::)?test\\b[^\\]\\n]*\\][ \\t]*\\r?\\n(?:[ \\t]*(?:#\\[[^\\n]*\\])?[ \\t]*(?://[^\\n]*)?\\r?\\n)*[ \\t]*(?:pub(?:\\([^)\\n]*\\))?[ \\t]+)?(?:async[ \\t]+)?fn[ \\t]+${escapeRe(pin[2])}\\b`, 'm');
     if (!tree.isDir(dir)) out.push(`pin names crate ${pin[1]}, which has no ${dir}/ in ${tree.label}`);
-    else if (!tree.rsUnder(dir).some((f) => fnRe.test(tree.read(f)))) out.push(`pin names test \`${pin[2]}\`, which no \`fn ${pin[2]}\` under ${dir}/ defines in ${tree.label}`);
+    else if (!tree.rsUnder(dir).some((f) => fnRe.test(tree.read(f)))) out.push(`pin names test \`${pin[2]}\`, which no \`#[test] fn ${pin[2]}\` under ${dir}/ defines in ${tree.label}`);
   }
 
   const run = got.run.match(/^(\S+) (MET|VIOLATED) (\d+)\/(\d+)$/);
   if (!run || !RUN_ID_RE.test(run[1])) out.push(`run is \`<run id> <MET|VIOLATED> <passed>/<failed>\`, the id as panoptest prints it (got \`${got.run}\`)`);
   else if (got.record !== undefined) {
+    // A malformed registry or verdicts line is a finding on this item, never a crash of the whole lint.
+    const parse = (rel, json) => {
+      try {
+        return JSON.parse(json);
+      } catch (e) {
+        out.push(`${rel} does not parse in ${tree.label}: ${e.message}`);
+        return null;
+      }
+    };
     const scope = RESULT_SCOPES.find((d) => {
       const reg = `${d}/evidence-registry.json`;
-      return tree.isFile(reg) && Object.hasOwn(JSON.parse(tree.read(reg)).records ?? {}, got.record);
+      return tree.isFile(reg) && Object.hasOwn(parse(reg, tree.read(reg))?.records ?? {}, got.record);
     });
     const verdicts = scope && `${scope}/transcripts/${got.record}/evidence/verdicts.jsonl`;
+    const line = scope && tree.isFile(verdicts) ? tree.read(verdicts).split('\n').map((l) => l.trim() && parse(verdicts, l)).find((o) => o?.id === run[1]) : undefined;
+    const v = line?.show?.verdict;
+    const said = `${run[2]} ${run[3]}/${run[4]}`;
+    const read = v && `${String(v.kind).toUpperCase()} ${v.counts?.tests?.passed}/${v.counts?.tests?.failed}`;
     if (!scope) out.push(`record ${got.record} is registered in no results directory (${RESULT_SCOPES.join(', ')}) in ${tree.label}`);
-    else if (!tree.isFile(verdicts) || !tree.read(verdicts).split('\n').some((l) => l.trim() && JSON.parse(l).id === run[1])) {
-      out.push(`run ${run[1]} is not in record ${got.record}'s verdicts (${scope}/transcripts/${got.record}/evidence/verdicts.jsonl)`);
-    }
+    else if (!line) out.push(`run ${run[1]} is not in record ${got.record}'s verdicts (${verdicts})`);
+    else if (read !== said) out.push(`run ${run[1]} reads ${read} in record ${got.record}'s verdicts (${verdicts}), not ${said}`);
   }
   return out;
 }
@@ -1731,12 +1764,19 @@ export function lintCloseLines(owed, findings, cwd = REPO_ROOT) {
     return;
   }
   for (const d of docs) {
-    const changed = git(['status', '--porcelain', '--untracked-files=all', '--', d.rel]).trim() !== '';
-    const sha = changed ? '' : git(['log', '-1', '--format=%H', '--', d.rel]).trim();
-    const tree = sha ? commitTree(sha, cwd) : workingTree(cwd);
     const fixed = d.fields.get('Fixed');
-    for (const msg of closeLineFindings(fixed.value.slice(fixed.value.indexOf(') — ') + 4), tree)) {
-      findings.push({ rel: d.rel, line: fixed.line, msg });
+    // A git error or an unreadable file is a finding on its item, never a crash that hides the other findings.
+    try {
+      const changed = git(['status', '--porcelain', '--untracked-files=all', '--', d.rel]).trim() !== '';
+      // --no-show-signature: a log.showSignature config would print the signature check before the hash
+      const sha = changed ? '' : git(['log', '-1', '--no-show-signature', '--format=%H', '--', d.rel]).trim();
+      const tree = sha ? commitTree(sha, cwd) : workingTree(cwd);
+      for (const msg of closeLineFindings(fixed.value.slice(fixed.value.indexOf(') — ') + 4), tree)) {
+        findings.push({ rel: d.rel, line: fixed.line, msg });
+      }
+    } catch (e) {
+      const why = String(e.stderr || e.message || e).trim().split('\n')[0];
+      findings.push({ rel: d.rel, line: fixed.line, msg: `the close line could not be checked: ${why}` });
     }
   }
 }
@@ -1854,7 +1894,7 @@ function cmdOwed(flags) {
   const names = { '--title': 'title', '--kind': 'kind', '--severity': 'severity', '--because': 'because', '--source': 'source', '--nn': 'nn' };
   let bad = sub !== 'new';
   for (let i = 0; i < rest.length; i += 2) {
-    if (!names[rest[i]] || rest[i + 1] === undefined) bad = true;
+    if (!names[rest[i]] || rest[i + 1] === undefined || rest[i + 1].startsWith('--')) bad = true;
     else opts[names[rest[i]]] = rest[i + 1];
   }
   const r = bad ? { errs: ['usage: owed new <track>/<phase> --title T --kind K [--severity S] --because B --source S [--nn NN]'] } : owedNewText(target, opts);

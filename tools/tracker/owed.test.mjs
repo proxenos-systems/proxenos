@@ -7,7 +7,7 @@
 // worked example walks one item through each fate, the promotion included.
 // TRACKER_SOURCE can point at a spliced tracker.mjs for discrimination.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -591,6 +591,24 @@ test('the owed form: a heading inside a code fence is not a section', async (t) 
   assert.deepEqual((await lint(t, { files: formed(`${GAP}\`\`\`\n# a shell comment\n\`\`\`\n`) })).msgs, []);
 });
 
+test('the owed form: fences and headings are read as CommonMark reads them, so no shape hides a heading', async (t) => {
+  const notes = /06-formed\.md:\d+: an item filed from 2026-12-06 has no heading but its sections .* \(got `## Notes`\)/;
+  // a ``` line inside a ~~~ fence does not close it, so the heading after the fence is read
+  assertFinding((await lint(t, { files: formed(`${GAP}~~~\n\`\`\`\n~~~\n## Notes\n\nA note.\n`) })).msgs, notes);
+  // a line that opens with inline code is no fence (a ` fence's info string holds no `)
+  assertFinding((await lint(t, { files: formed(`${GAP}\`\`\`x\`\`\` is the flag.\n## Notes\n\nA note.\n`) })).msgs, notes);
+  // an ATX heading indented up to three spaces is a heading
+  assertFinding((await lint(t, { files: formed(`${GAP}   ## Notes\n\nA note.\n`) })).msgs, notes);
+  // a setext heading is a heading
+  assertFinding((await lint(t, { files: formed(`${GAP}\nNotes\n-----\n\nA note.\n`) })).msgs,
+    /06-formed\.md:\d+: .*a line underlined with = or - is a setext heading \(got `Notes`\)/);
+  // a fence never closed hides every heading after it
+  assertFinding((await lint(t, { files: formed(`${GAP}\`\`\`\n## Notes\n`) })).msgs,
+    /06-formed\.md:\d+: a code fence opened here is never closed/);
+  // a fence closes only on a run at least as long as its opener; a list item over --- is no setext heading
+  assert.deepEqual((await lint(t, { files: formed(`${GAP}\`\`\`\`\n\`\`\`\n# a comment\n\`\`\`\`\n- an item\n---\n`) })).msgs, []);
+});
+
 test('the owed form binds items filed from its date, never one filed before, never a tombstone', async (t) => {
   assert.deepEqual((await lint(t, { files: formed('Free prose, the old shape.\n', '2026-12-05') })).msgs, []);
   assertFinding((await lint(t, { files: formed('Free prose, the old shape.\n') })).msgs, /the body starts with `## The gap`/);
@@ -626,6 +644,7 @@ test('owed new refuses a bad target, a defect with no severity, a value off its 
     [['gortyn/phase-8', ...base.slice(0, 6), '--because', 'review', '--source', 's'], /--because is one of/],
     [['gortyn/phase-8', ...base, '--nn', '7'], /--nn is \(NN\|NNN\)/],
     [['gortyn/phase-8', ...base.slice(0, 8)], /--source <the round, PR or builder> is required/],
+    [['gortyn/phase-8', ...base.slice(0, 9), '--nn'], /usage: owed new/], // a flag is never a value
   ];
   for (const [args, re] of cases) {
     const r = owedNew(args);
@@ -640,10 +659,12 @@ test('owed new refuses a bad target, a defect with no severity, a value off its 
 // working tree while the item is modified or untracked (rr-text-forms-close-tree-1).
 const RUN = '20261206-120000Z-1-000000';
 const TREE = {
-  'crates/demo/src/lib.rs': 'pub fn do_thing() {}\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn pinned_test() {}\n}\n',
+  'crates/demo/src/lib.rs': 'pub fn do_thing() {}\n/// #[test]\n/// fn documented_test() {}\nfn helper_test() {}\n#[cfg(test)]\nmod tests {\n'
+    + '    #[test]\n    fn pinned_test() {}\n    #[tokio::test(flavor = "multi_thread")]\n    #[ignore] // slow\n    async fn async_pinned_test() {}\n}\n',
   'tools/demo/demo.test.mjs': "test('the demo case holds', () => {});\n",
   'docs/prds/release-readiness/results/evidence-registry.json': '{ "records": { "T99": {} } }\n',
-  'docs/prds/release-readiness/results/transcripts/T99/evidence/verdicts.jsonl': `${JSON.stringify({ id: RUN, show: {} })}\n`,
+  'docs/prds/release-readiness/results/transcripts/T99/evidence/verdicts.jsonl':
+    `${JSON.stringify({ id: RUN, show: { verdict: { kind: 'met', counts: { tests: { passed: 1, failed: 1, run: 2 } } } } })}\n`,
 };
 const GOOD_CLOSE = `shipped crates/demo/src/lib.rs::do_thing; deviation none; pin demo::pinned_test; run ${RUN} MET 1/1; applies when always`;
 const CLOSED = `${P8}/06-formed.md`;
@@ -675,6 +696,7 @@ test('the close line: well formed, with or without a record, lints clean', async
   const pathPin = GOOD_CLOSE.replace('pin demo::pinned_test', 'pin tools/demo/demo.test.mjs::the demo case holds')
     .replace('deviation none', 'deviation the cap is per sandbox, not per seat').replace('applies when always', 'applies when the mesh is on');
   assert.deepEqual(await msgsOf(t, pathPin), []);
+  assert.deepEqual(await msgsOf(t, GOOD_CLOSE.replace('pinned_test', 'async_pinned_test')), []);
 });
 
 test('the close line: its fields come in order, none missing, none extra, none empty', async (t) => {
@@ -697,7 +719,11 @@ test('the close line: shipped names a file that holds the symbol', async (t) => 
 
 test('the close line: a pin that names a missing test fails', async (t) => {
   assertFinding(await msgsOf(t, GOOD_CLOSE.replace('pinned_test', 'no_such_test')),
-    /pin names test `no_such_test`, which no `fn no_such_test` under crates\/demo\/ defines/);
+    /pin names test `no_such_test`, which no `#\[test\] fn no_such_test` under crates\/demo\/ defines/);
+  // a test is a fn under a test attribute: not a doc comment, not a plain fn, not the shipped fn itself
+  for (const name of ['documented_test', 'helper_test', 'do_thing']) {
+    assertFinding(await msgsOf(t, GOOD_CLOSE.replace('pinned_test', name)), new RegExp(`pin names test \`${name}\`, which no`));
+  }
   assertFinding(await msgsOf(t, GOOD_CLOSE.replace('pin demo::', 'pin nocrate::')), /pin names crate nocrate, which has no crates\/nocrate\//);
   assertFinding(await msgsOf(t, GOOD_CLOSE.replace('pin demo::pinned_test', 'pin tools/demo/demo.test.mjs::a case nobody wrote')),
     /pin names `a case nobody wrote`, which tools\/demo\/demo\.test\.mjs does not contain/);
@@ -714,6 +740,52 @@ test('the close line: a named record is registered and holds the run', async (t)
   const other = GOOD_CLOSE.replace(RUN, '20261206-120001Z-2-000000').replace('; applies when', '; record T99; applies when');
   assertFinding(await msgsOf(t, other),
     /run 20261206-120001Z-2-000000 is not in record T99's verdicts \(docs\/prds\/release-readiness\/results\/transcripts\/T99\/evidence\/verdicts\.jsonl\)/);
+});
+
+test('the close line: a named record\'s verdict and counts are the run\'s', async (t) => {
+  const rec = GOOD_CLOSE.replace('; applies when', '; record T99; applies when');
+  assertFinding(await msgsOf(t, rec.replace('MET 1/1', 'VIOLATED 1/1')), new RegExp(`run ${RUN} reads MET 1/1 in record T99's verdicts .*, not VIOLATED 1/1`));
+  assertFinding(await msgsOf(t, rec.replace('MET 1/1', 'MET 5/0')), /reads MET 1\/1 in record T99's verdicts .*, not MET 5\/0/);
+});
+
+test('the close line: a malformed registry or verdicts line is a finding, never a crash', async (t) => {
+  const rec = GOOD_CLOSE.replace('; applies when', '; record T99; applies when');
+  const reg = 'docs/prds/release-readiness/results/evidence-registry.json';
+  const ver = 'docs/prds/release-readiness/results/transcripts/T99/evidence/verdicts.jsonl';
+  assertFinding((await closeRun(t, { ...closed(rec), [reg]: '{ "records": \n' })).msgs,
+    /06-formed\.md:\d+: docs\/prds\/release-readiness\/results\/evidence-registry\.json does not parse in the tree of [0-9a-f]{12}/);
+  const { msgs } = await closeRun(t, { ...closed(rec), [ver]: `not json\n${TREE[ver]}` });
+  assertFinding(msgs, /06-formed\.md:\d+: docs\/prds\/release-readiness\/results\/transcripts\/T99\/evidence\/verdicts\.jsonl does not parse/);
+  assert.ok(!msgs.some((m) => /is not in record T99/.test(m)), msgs.join('\n'));
+});
+
+test('the close line: an unreadable file is a finding on its item, never a crash that hides the rest', async (t) => {
+  // a dangling *.rs link in the working tree: the pin's search reads it, and the read fails
+  const { msgs } = await closeRun(t, { ...WORKED, ...TREE }, [(git, dir) => {
+    symlinkSync(path.join(dir, 'no-such-target.rs'), path.join(dir, 'crates/demo/src/dangling.rs'));
+    write(dir, CLOSED, closedItem(GOOD_CLOSE.replace('pinned_test', 'no_such_test')));
+  }]);
+  assertFinding(msgs, /06-formed\.md:\d+: the close line could not be checked: ENOENT/);
+});
+
+test('the close line: a .rs name git would C-quote is read as it is', { skip: process.platform === 'win32' && 'a " is not a Windows file name' }, async (t) => {
+  const odd = 'crates/demo/src/we"ird.rs';
+  const files = { ...closed(GOOD_CLOSE.replace('pinned_test', 'oddly_named_test')), [odd]: '#[test]\nfn oddly_named_test() {}\n' };
+  assert.deepEqual((await closeRun(t, files)).msgs, []);
+});
+
+test('the close line: a log.showSignature config does not change the commit it resolves at', async (t) => {
+  const key = path.join(mkdtempSync(path.join(tmpdir(), 'tracker-close-key-')), 'k');
+  t.after(() => rmSync(path.dirname(key), { recursive: true, force: true }));
+  execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', key], { stdio: 'pipe' });
+  const { msgs } = await closeRun(t, { ...WORKED, ...TREE }, [(git, dir) => {
+    for (const [k, v] of [['gpg.format', 'ssh'], ['user.signingkey', key], ['log.showSignature', 'true']]) git(['config', k, v]);
+    write(dir, CLOSED, closedItem(GOOD_CLOSE));
+    git(['add', CLOSED]);
+    git(['commit', '-q', '-S', '-m', 'close 06'], '2026-12-07T12:00:00Z');
+    assert.match(git(['log', '-1', '--format=%H', '--', CLOSED]), /^(?![0-9a-f]{40}$)/, 'the config prints more than the hash');
+  }]);
+  assert.deepEqual(msgs.filter((m) => m.startsWith(CLOSED)), []);
 });
 
 test('the close line binds only items filed from the form date', async (t) => {

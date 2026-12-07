@@ -11,7 +11,13 @@ Three parts, on each --text:
      path:line, owed-item or future reference, ruling id and git ref in the text
      exists where the text says it does, at the stated head (with --diff: the head
      with the staged patch applied). FOUND means the string exists there; it does
-     not mean the sentence around it is true. A git ref (`origin/main`, `refs/...`,
+     not mean the sentence around it is true. Two exceptions, both for an owed-item
+     or future id only: with --ids-repo and --ids-head (a commit or a tree), the id
+     is looked up in that tree instead (checks.py passes its trial merge with the
+     base, the staged patch applied at a commit, so an id filed on the base after
+     the branch forked is found); and an id whose
+     file the patch deletes, or a commit in --range-base..head deletes, is FOUND as
+     deleted (a text may name the item it removes or renumbers). A git ref (`origin/main`, `refs/...`,
      a range `A..B`) is checked as a ref, never as a path; a path the tree lacks
      that names a branch (`refs/heads/X` or `refs/remotes/origin/X`) is FOUND as
      that branch.
@@ -26,7 +32,8 @@ patch is applied in memory), writes only --out, and never deletes anything.
 
 Usage:
   check-change-text.py --repo DIR --head REV --text FILE [--text FILE]...
-                       [--diff STAGED.patch] [--hash-dir DIR]... --out FILE
+                       [--diff STAGED.patch] [--hash-dir DIR]... [--range-base REV]
+                       [--ids-repo DIR --ids-head REV] --out FILE
   check-change-text.py --self-test --out DIR
 """
 import argparse
@@ -103,9 +110,13 @@ def _diff_name(raw):
 class Tree:
     """The stated head, optionally with a staged patch applied in memory."""
 
-    def __init__(self, repo, head, patch_path=None):
+    def __init__(self, repo, head, patch_path=None, range_base=None, ids=None):
         self.repo = repo
         self.head = self._git("rev-parse", "--verify", head + "^{commit}").decode().strip()
+        self.range_base = range_base  # an owed or future id whose file a commit in range_base..head deletes is FOUND
+        self.ids = ids                # (repo, commit or tree): where owed and future ids are looked up, else the head
+        self._ids_paths = None
+        self._range_deleted = None
         self.patched = {}       # path -> bytes, or None when deleted
         self.unapplied = {}     # path -> reason
         self.added_lines = []   # (path, new_lineno, text)
@@ -116,10 +127,10 @@ class Tree:
                 self._apply(f.read())
         self._paths = None
 
-    def _git(self, *args, ok_fail=False):
+    def _git(self, *args, ok_fail=False, repo=None):
         # an inherited pathspec mode would undo `:(exclude,literal)` (GIT_LITERAL_PATHSPECS turns it into a name)
         env = {k: v for k, v in os.environ.items() if k not in PATHSPEC_ENV}
-        r = subprocess.run(["git", "-C", self.repo, "--no-pager"] + list(args), capture_output=True,
+        r = subprocess.run(["git", "-C", repo or self.repo, "--no-pager"] + list(args), capture_output=True,
                            env=dict(env, LC_ALL="C"))
         if r.returncode != 0:
             if ok_fail:
@@ -272,6 +283,31 @@ class Tree:
             s.update(self.unapplied)
             self._paths = sorted(s)
         return self._paths
+
+    def id_paths(self):
+        """The paths an owed or future id is looked up in: the --ids-head tree when given, else the head (with the
+        patch)."""
+        if self.ids is None or "ids" in DISABLE:
+            return self.paths()
+        if self._ids_paths is None:
+            listed = self._git("ls-tree", "-r", "--name-only", "-z", self.ids[1], repo=self.ids[0])
+            self._ids_paths = sorted(p.decode("utf-8", "surrogateescape") for p in listed.split(b"\0") if p)
+        return self._ids_paths
+
+    def deleted(self):
+        """(path, by) for each file the patch deletes, then each a commit in --range-base..head deletes."""
+        if "deleted" in DISABLE:
+            return []
+        out = [(p, "the patch") for p, c in self.patched.items() if c is None]
+        if self.range_base is not None:
+            if self._range_deleted is None:
+                # --no-renames: a renumbered item's old name is a deletion; no signature lines on stdout
+                listed = self._git("log", "--no-show-signature", "--no-renames", "--diff-filter=D", "--name-only",
+                                   "-z", "--format=", "%s..%s" % (self.range_base, self.head))
+                self._range_deleted = sorted({p.lstrip(b"\n").decode("utf-8", "surrogateescape")
+                                              for p in listed.split(b"\0") if p.lstrip(b"\n")})
+            out += [(p, "a commit in %s..%s" % (self.range_base[:12], self.head[:12])) for p in self._range_deleted]
+        return out
 
     def resolve(self, token):
         """Paths the token names: exact, else every path ending in /token."""
@@ -477,6 +513,16 @@ def file_hashes(tree, hash_dirs, cited_paths):
     return table
 
 
+def id_verdict(tree, hits, gone, pattern):
+    """An owed or future id: FOUND where its file is (in the --ids-head tree when given), else FOUND as deleted."""
+    where = " (in the tree of %s)" % tree.ids[1][:12] if tree.ids else ""
+    if hits:
+        return "FOUND", ", ".join(hits) + where
+    if gone:
+        return "FOUND", "deleted: " + ", ".join("%s by %s" % g for g in gone)
+    return "NOT FOUND", "no %s%s" % (pattern, where)
+
+
 def check_item(tree, item, hashes):
     kind, value, extra = item
     if kind == "literal":
@@ -546,13 +592,15 @@ def check_item(tree, item, hashes):
         return "FOUND", "git ref: " + ", ".join(shown)
     if kind == "owed" and "owed" not in DISABLE:
         t, nn = value.split("/")
-        hits = [p for p in tree.paths() if re.search(r"/owed/%s/%s-[^/]+\.md$" % (re.escape(t), nn), p)]
-        return ("FOUND", ", ".join(hits)) if hits else ("NOT FOUND", "no docs/prds/*/owed/%s/%s-*.md" % (t, nn))
+        rx = re.compile(r"/owed/%s/%s-[^/]+\.md$" % (re.escape(t), nn))
+        return id_verdict(tree, [p for p in tree.id_paths() if rx.search(p)],
+                          [(p, by) for p, by in tree.deleted() if rx.search(p)], "docs/prds/*/owed/%s/%s-*.md" % (t, nn))
     if kind == "owed":
         return "FOUND", "(check disabled)"
     if kind == "future":
-        hits = [p for p in tree.paths() if re.match(r"docs/future/%s-[^/]+\.md$" % value, p)]
-        return ("FOUND", ", ".join(hits)) if hits else ("NOT FOUND", "no docs/future/%s-*.md" % value)
+        rx = re.compile(r"docs/future/%s-[^/]+\.md$" % value)
+        return id_verdict(tree, [p for p in tree.id_paths() if rx.match(p)],
+                          [(p, by) for p, by in tree.deleted() if rx.match(p)], "docs/future/%s-*.md" % value)
     if kind == "ruling":
         if "ruling" in DISABLE:
             return "FOUND", "(check disabled)"
@@ -582,7 +630,8 @@ def word_check(path, pattern, word):
 
 
 def run(args, w):
-    tree = Tree(args.repo, args.head, args.diff)
+    tree = Tree(args.repo, args.head, args.diff, getattr(args, "range_base", None),
+                (args.ids_repo, args.ids_head) if getattr(args, "ids_repo", None) else None)
     me = os.path.abspath(__file__)
     w("# check-change-text.py sha256 %s\n" % sha256_file(me))
     w("# run %s\n" % now_label())
@@ -596,6 +645,11 @@ def run(args, w):
         w("#\n# !!! PATH:LINE CHECKED AGAINST THE HEAD %s ONLY. A text written BEFORE its commit must be run with\n"
           "# !!! --diff <the staged patch>, or its path:line cites to the commit's own changes read wrong.\n#\n"
           % tree.head)
+    if tree.ids:
+        w("# owed and future ids looked up in %s at %s (not the head)\n" % (tree.ids[0], tree.ids[1]))
+    if tree.range_base:
+        w("# an owed or future id whose file a commit in %s..%s deletes reads FOUND as deleted\n"
+          % (tree.range_base, tree.head))
     for d in args.hash_dir or []:
         w("# --hash-dir %s (file sha256s compared with the text's hashes)\n" % d)
     for t in args.text:
@@ -700,6 +754,16 @@ def selftest(out_dir, repro_dir):
     base_sha = g("rev-parse", "HEAD")
     g("update-ref", "refs/remotes/origin/main", base_sha)
     g("update-ref", "refs/remotes/origin/feat/x", base_sha)
+    # Two later commits: one files owed t1/05 and future/0050 (a tree that holds ids the base lacks, as a trial merge
+    # holds ids filed on main after a fork), the next deletes both (a range that deletes them). Its tree is the base's.
+    write("docs/prds/rr/owed/t1/05-gone.md", "# owed\n")
+    write("docs/future/0050-gone.md", "# future\n")
+    g("add", "-A")
+    g("commit", "-q", "-m", "files two")
+    filed_sha = g("rev-parse", "HEAD")
+    g("rm", "-q", "docs/prds/rr/owed/t1/05-gone.md", "docs/future/0050-gone.md")
+    g("commit", "-q", "-m", "deletes two")
+    range_head = g("rev-parse", "HEAD")
     b_sha256 = sha256_bytes(b"unchanged evidence bytes\n")
     # The staged change: docs/a.md gains line 8, docs/new.md is added.
     write("docs/a.md", "line one\nline two\nthe anchor is printed here\nline 4 renamed\n# a comment that wraps\n"
@@ -731,6 +795,10 @@ def selftest(out_dir, repro_dir):
     g("add", "docs/cp-dst.md")
     copy_edit_patch = write("copy-edit.patch", g("diff", "--cached", "-C", "-C", "--binary", "--", "docs/cp-src.md",
                                                  "docs/cp-dst.md") + "\n", base=out_dir)
+    # A seventh patch deletes owed t1/01 and future/0042.
+    g("rm", "-q", "--cached", "docs/prds/rr/owed/t1/01-a-thing.md", "docs/future/0042-a-future.md")
+    del_patch = write("del.patch", g("diff", "--cached", "--binary", "--", "docs/prds/rr/owed/t1/01-a-thing.md",
+                                     "docs/future/0042-a-future.md") + "\n", base=out_dir)
     # The fixture's work tree stays dirty; the checks read the commit, never the work tree.
 
     good = write("good.txt", (
@@ -754,12 +822,15 @@ def selftest(out_dir, repro_dir):
     renamed = write("renamed.txt", "Subject\n\nIt says \"a renamed page\".\n", base=out_dir)
     copied = write("copied.txt", "Subject\n\nIt says \"a copied page\".\n", base=out_dir)
     copy_edit = write("copy-edit.txt", "Subject\n\nIt used to say \"left out of the copy\".\n", base=out_dir)
+    gone_ids = write("gone-ids.txt", "Subject\n\nIt retires owed t1/05 and future/0050.\n", base=out_dir)
+    del_ids = write("del-ids.txt", "Subject\n\nIt retires owed t1/01 and future/0042.\n", base=out_dir)
     words = write("words.txt", (
         "Only the first run passed.\nthe re-run passed everything: 1258 of 1258.\n"
         "The rootdisk.raw anchor was not recorded.\nhash %s\n") % ("ab" * 32), base=out_dir)
 
-    def go(tag, texts, diff):
-        ns = argparse.Namespace(repo=repo, head=base_sha, text=texts, diff=diff, hash_dir=[])
+    def go(tag, texts, diff, head=None, range_base=None, ids=(None, None)):
+        ns = argparse.Namespace(repo=repo, head=head or base_sha, text=texts, diff=diff, hash_dir=[],
+                                range_base=range_base, ids_repo=ids[0], ids_head=ids[1])
         path = os.path.join(out_dir, "selftest-%s-%s.txt" % (tag, "-".join(sorted(DISABLE)) or "all"))
         with open(path, "w") as f:
             totals, nf = run(ns, f.write)
@@ -843,6 +914,26 @@ def selftest(out_dir, repro_dir):
              "only in the source, which keeps it",
              "copy from docs/cp-src.md" in open(copy_edit_patch).read() and "REMOVED line" not in left
              and "docs/cp-src.md:6" in left and "not reconstructed" not in body)
+        # owed and future ids: deleted by the range or the patch, or looked up in another tree; both modes
+        def both_ids(body, a, b, says):
+            la, lb = line_for(body, " " + a + " "), line_for(body, " " + b + " ")
+            return la.startswith("FOUND") and lb.startswith("FOUND") and says in la and says in lb
+        totals, nf, body = go("gone-range-staged", [gone_ids], patch_path, range_head, base_sha)
+        case("C29 staged (--diff): an owed and a future id whose files a commit in --range-base..head deletes are "
+             "FOUND as deleted", both_ids(body, "t1/05", "0050", "by a commit in"))
+        totals, nf, body = go("gone-range-post", [gone_ids], None, range_head, base_sha)
+        case("C30 post (no --diff): an owed and a future id whose files a commit in --range-base..head deletes are "
+             "FOUND as deleted", both_ids(body, "t1/05", "0050", "by a commit in"))
+        totals, nf, body = go("gone-patch", [del_ids], del_patch)
+        case("C31 staged (--diff): an owed and a future id whose files the patch deletes are FOUND as deleted",
+             both_ids(body, "t1/01", "0042", "by the patch"))
+        totals, nf, body = go("ids-tree-post", [gone_ids], None, ids=(repo, filed_sha))
+        case("C32 post (no --diff) with --ids-repo/--ids-head: an owed and a future id the head lacks are FOUND in "
+             "that tree", both_ids(body, "t1/05", "0050", "(in the tree of %s)" % filed_sha[:12]))
+        filed_tree = g("rev-parse", filed_sha + "^{tree}")
+        totals, nf, body = go("ids-tree-staged", [gone_ids], patch_path, ids=(repo, filed_tree))
+        case("C33 staged (--diff) with --ids-head a tree (the merge with the patch): an owed and a future id the head "
+             "lacks are FOUND in that tree", both_ids(body, "t1/05", "0050", "(in the tree of %s)" % filed_tree[:12]))
         totals, nf, body = go("good-headonly", [good], None)
         case("C7 without --diff: the LOUD head-only line is printed", "!!! PATH:LINE CHECKED AGAINST THE HEAD" in body)
         case("C8 without --diff: docs/a.md:8 is NOT FOUND (exists only with the patch)",
@@ -867,7 +958,8 @@ def selftest(out_dir, repro_dir):
     controls = [("lines", "C9 bad item NOT FOUND: docs/a.md:99"), ("commit", "C3"), ("filehash", "C4"),
                 ("wrapped", "C5"), ("ruling", "C9 bad item NOT FOUND: rr-bad-ruling-9"),
                 ("patch", "C1"), ("owed", "C9 bad item NOT FOUND: t1/02"), ("removed", "C15"), ("ref", "C26"),
-                ("ref", "C27"), ("ref", "C28")]
+                ("ref", "C27"), ("ref", "C28"), ("deleted", "C29"), ("deleted", "C30"), ("deleted", "C31"),
+                ("ids", "C32"), ("ids", "C33")]
     control_results = []
     for mech, prefix in controls:
         saved = list(results)
@@ -899,6 +991,9 @@ def main():
     ap.add_argument("--text", action="append")
     ap.add_argument("--diff")
     ap.add_argument("--hash-dir", action="append")
+    ap.add_argument("--range-base")
+    ap.add_argument("--ids-repo")
+    ap.add_argument("--ids-head")
     ap.add_argument("--out", required=True)
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args()
@@ -906,6 +1001,8 @@ def main():
         sys.exit(selftest(args.out, None))
     if not args.head or not args.text:
         die("--head and at least one --text are required")
+    if bool(args.ids_repo) != bool(args.ids_head):
+        die("--ids-repo and --ids-head go together")
     if os.path.exists(args.out):
         die("--out %s exists; this script never overwrites" % args.out)
     with open(args.out, "w") as f:

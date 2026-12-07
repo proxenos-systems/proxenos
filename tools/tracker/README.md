@@ -156,9 +156,14 @@ so a shallow clone or a tree without git is a finding, never a pass; `index`,
 **The body form.** An item whose **Filed** date is on or after 2026-12-06
 (`OWED_FORM_SINCE` in `tracker.mjs`) holds its body in fixed sections, in this
 order: `## The gap` (required), `## Bounds` and `## Candidate fix` (each
-optional). No text comes before the first section, no other heading appears
-(a `#` line inside a code fence is not a heading), no section is empty, and a
-section holds at most 12 nonblank lines. An item filed before that date keeps
+optional). No text comes before the first section, no other heading appears,
+no section is empty, and a section holds at most 12 nonblank lines. Headings
+and fences are read as CommonMark reads them: an ATX heading may be indented
+up to three spaces, a line underlined with `=` or `-` is a (setext) heading,
+and a `#` line inside a code fence is not a heading; a fence opens on three or
+more `` ` `` or `~` (a `` ` `` fence's info string holds no `` ` ``), closes only
+on a run of the same character at least as long, and one never closed is a
+finding. An item filed before that date keeps
 the shape it was written in, and a Promoted item keeps its one-line tombstone.
 `node tools/tracker/tracker.mjs owed new <track>/<phase> --title T --kind K
 [--severity S] --because B --source S [--nn NN]` prints the filled header,
@@ -180,11 +185,25 @@ modified or not yet committed, they resolve in the working tree. Like the
 Filed check, it needs the full history: a shallow clone or a tree without git
 is a finding. In that tree: `shipped` names a file that contains
 the symbol as a word; `pin` names a crate under `crates/` with a `fn <test>`
-in one of its `.rs` files, or a file path that contains the test's name; `run`
-is a panoptest run id with its verdict and counts; the optional `record` names
-a record registered in a results directory (`evidence-registry.json`), whose
-`transcripts/<name>/evidence/verdicts.jsonl` holds the run. `applies when` says
-on which setting, platform or state the fix holds.
+under a `#[test]` or `#[<path>::test]` attribute in one of its `.rs` files (a
+doc comment or a plain fn of that name is not a test), or a file path that
+contains the test's name; `run` is a panoptest run id with its verdict and
+counts; the optional `record` names a record registered in a results directory
+(`evidence-registry.json`), whose `transcripts/<name>/evidence/verdicts.jsonl`
+holds the run with that verdict and those passed/failed counts (only that file:
+a `verdicts*.jsonl` salvage file is not read). `applies when` says on which
+setting, platform or state the fix holds. A malformed registry or verdicts
+line, an unreadable file or a failed git call is a finding on its item, never
+a crash that hides the other findings.
+
+The check's git calls (`status`, `log`, `cat-file`, `ls-tree`, `rev-parse`)
+pin `core.quotePath=false`, `--untracked-files=all`, `--no-show-signature`,
+`cat-file` over `show` (no textconv) and `ls-tree -z`. They inherit the rest
+of the environment, residuals none isolates: the `GIT_*` variables (`GIT_DIR`,
+`GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_CEILING_DIRECTORIES`, `GIT_CONFIG_*`),
+the global and system config (`core.fsmonitor`, `status.*` among them),
+`HOME` and `XDG_CONFIG_HOME` (excludes and attributes) and `PATH` (which git
+runs).
 
 Each dir has a `README.md`:
 
