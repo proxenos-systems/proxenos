@@ -675,7 +675,9 @@ pinned its issuer.
   `XC Wildcard` (`ABCDE12345.*`). So add no such capability, and create
   nothing for either id on the personal team, before the project moves to
   the PBC team. A wildcard-signed rebuild of the current house app stays
-  allowed (the old-app fallback may need one); W1 step 2 is the check.
+  allowed (the old-app fallback may need one, and sets `DEVELOPMENT_TEAM`
+  back to the personal team locally: keychain access groups are
+  team-prefixed); W1 step 2 is the check.
 - **Coexistence through the re-root** holds only if the installed house app's
   bundle id differs from the new production id. W1 reads the installed app's
   id (Xcode ▸ Devices) and records it. If it is

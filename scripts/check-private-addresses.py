@@ -267,6 +267,8 @@ def shown(path, denylist=()):
 
 def denylisted(line, denylist):
     """1-based denylist entry numbers the line's literals fall in."""
+    if not denylist:  # the tree mode's domain-only pass: nothing to match
+        return []
     hits = []
     for addr in addresses(line):
         for n, net in enumerate(denylist, 1):
@@ -600,13 +602,6 @@ def diff_path(header):
             raw = target[1:-1].encode("utf-8")
         target = raw.decode("utf-8", "replace")
     return target[2:] if target.startswith("b/") else None
-
-
-def check_denylisted(files, denylist):
-    """files: {path: text}. Refusals for every denylisted address in a path
-    (line 0) or a line; no exemption, no marker."""
-    return [r for hits in kind_hits(files, {}, "denylisted", denylist,
-                                    lambda path: shown(path, denylist)).values() for r in hits]
 
 
 def parse_exceptions(text):
@@ -1193,8 +1188,12 @@ def self_test():
         == ["denylisted address (entry 1)", "private-address literal (192.168/16)", "the private domain"],
         "diff: a UTF-32 file in a binary section: each value refused")
     # One table of lines through every mode (owed t13/120): a message, a diff's added line, a
-    # binary section's text blob and the tree (check_files, check_denylisted, domain_hits)
-    # must give each line the same hits, counted, in the same words.
+    # binary section's text blob and the tree (check_files, denylisted_hits, domain_hits), read
+    # as text alone and as a file whose late NUL puts it in both readings, merged, must give
+    # each line the same hits, counted, in the same words.
+    def flat(hits):
+        return [r for hs in hits.values() for r in hs]
+
     def kinds(refusals):
         return sorted(m.group(0) for r in refusals for m in re.finditer(
             r"private-address literal \([^)]*\)|denylisted address \(entry \d+\)|the private domain", r))
@@ -1214,8 +1213,12 @@ def self_test():
                "diff": kinds(check_diff("diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n"
                                         f"@@ -1,0 +1,1 @@\n+{line}", deny, set())),
                "binary": kinds(check_diff(binsec("logs/w.txt"), deny, set(), blobs(line.encode("utf-16")))),
-               "tree": kinds(check_files({"a.rs": line}, "")[1] + check_denylisted({"a.rs": line}, deny)
-                             + [r for hs in domain_hits({"a.rs": line}).values() for r in hs])}
+               "tree": kinds(check_files({"a.rs": line}, "")[1] + flat(denylisted_hits({"a.rs": line}, {}, deny))
+                             + flat(domain_hits({"a.rs": line})))}
+        data = line.encode() + b"." * 8192 + b"\0"  # text decoded (no NUL in 8 KiB) and raw read
+        both, raw = {"a.txt": decode(data)}, {"a.txt": data.decode("latin-1")} if raw_too(data) else {}
+        got["tree, both readings"] = kinds(check_files(both, "")[1] + flat(denylisted_hits(both, raw, deny))
+                                           + flat(domain_hits(both, raw)))
         same = all(g == want for g in got.values())
         row(same, f"one line through every mode, {name}: {', '.join(want) or 'passes'}",
             "" if same else f" (got {got})")
@@ -1446,21 +1449,21 @@ def self_test():
         # machine without a usable list reads no pass.
         infra = q(203, 0, 113, 50)
         local = [ipaddress.ip_network(q(198, 51, 100, 0) + "/24"), ipaddress.ip_network(infra)]
-        refs = check_denylisted({"docs/run.log": f"ok\nrelay {infra}:443\n"}, local)
+        refs = flat(denylisted_hits({"docs/run.log": f"ok\nrelay {infra}:443\n"}, {}, local))
         row(refs == ["docs/run.log:2: denylisted address (entry 2)"] and infra not in refs[0],
             "--local-tree: a planted address refused by entry number, not literal")
-        row(not check_denylisted({"docs/run.log": f"{q(203, 0, 113, 51)} {q(192, 0, 2, 9)}\n"}, local),
+        row(not flat(denylisted_hits({"docs/run.log": f"{q(203, 0, 113, 51)} {q(192, 0, 2, 9)}\n"}, {}, local)),
             "--local-tree: a documentation-range near miss passes")
-        refs = check_denylisted({f"logs/{infra}.txt": "clean\n"}, local)
+        refs = flat(denylisted_hits({f"logs/{infra}.txt": "clean\n"}, {}, local))
         row(len(refs) == 1 and ":0:" in refs[0] and infra not in refs[0],
             "--local-tree: an address in a path refused, the path redacted")
-        row(bool(check_denylisted({"third_party/x/a.txt": f"{infra} {MARKER}\n"}, local)),
+        row(bool(flat(denylisted_hits({"third_party/x/a.txt": f"{infra} {MARKER}\n"}, {}, local))),
             "--local-tree: no exempt prefix, no marker")
         v6 = [ipaddress.ip_network("2001:db" + "8:1::/48")]
-        row(check_denylisted({"docs/v6.log": "relay [2001:db" + "8:1::5]:443\n"}, v6)
+        row(flat(denylisted_hits({"docs/v6.log": "relay [2001:db" + "8:1::5]:443\n"}, {}, v6))
             == ["docs/v6.log:1: denylisted address (entry 1)"],
             "--local-tree: an address in an IPv6 entry refused")
-        row(not check_denylisted({"docs/v6.log": "relay 2001:db" + "8:2::5\n"}, v6),
+        row(not flat(denylisted_hits({"docs/v6.log": "relay 2001:db" + "8:2::5\n"}, {}, v6)),
             "--local-tree: an address outside the IPv6 entry passes")
 
         def local_tree(text):

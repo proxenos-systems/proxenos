@@ -14,6 +14,9 @@
 | rr-scrub-r2-triage-1 | 2026-12-06 | Arbiter: the address check's shapes read ASCII digits and spaces only, so a file's two readings agree on each line; the pin refuses a row that would move it; the header names what is not read and the residuals. [§](#rr-scrub-r2-triage-1--the-second-rounds-findings-ascii-classes-and-the-last-gaps) |
 | rr-scrub-r2-q6-2 | 2026-12-06 | Operator: the sandbox rehearsal's App Store ids, which carry the operator's name, stay and are accepted as public. [§](#rr-scrub-r2-q6-2--the-rehearsals-app-store-ids-stay) |
 | rr-scrub-r3-triage-1 | 2026-12-06 | Arbiter: the third round adds rows for a reverse-DNS spelling, the marker in every mode and a symlink's target; the header scopes its claim that the two readings agree and names two residuals; a line-ending over-refusal is declined. [§](#rr-scrub-r3-triage-1--the-third-rounds-findings-rows-for-each-mode-and-two-residuals) |
+| rr-scrub-scope-1 | 2026-12-06 | Operator: the scrub covers the code and docs at the top of the tree; evidence files, PR comments and run logs stay as captured, and the evidence files it edited return to main's bytes, but for the edits the project's checks require. [§](#rr-scrub-scope-1--the-scrub-covers-code-and-docs-evidence-stays-as-captured) |
+| rr-scrub-restore-hook-1 | 2026-12-06 | Arbiter: the twelve evidence files holding a denylisted address stay as the scrub left them, because the commit hook refuses to re-add their lines; no exception-file change, and the answered file stays. [§](#rr-scrub-restore-hook-1--evidence-the-commit-hook-refuses-to-re-add-stays-scrubbed) |
+| rr-scrub-review1-triage-1 | 2026-12-06 | Arbiter, with the operator on five asked items: the PR review's findings in docs and the address check are fixed, the edited evidence is restored, and the relay's encoded form in a spike record stays. [§](#rr-scrub-review1-triage-1--the-pr-reviews-findings-docs-and-script-fixed-evidence-restored) |
 
 ### rr-classa-keep-pinned-1 — pinned records keep their public infrastructure addresses under a tracked exception
 
@@ -153,4 +156,34 @@
 - **Question:** The third round found two shapes not yet compiled ASCII-only, one of them, the reverse-DNS suffix, folding case beyond ASCII with no row that fails without its fix; no shared row with the marker beside a denylisted address or the domain; an untested symlink branch; a header that says the two readings agree on every line, which is not so for the domain, and names neither git's stat cache nor a checkout that rewrites line endings; an as-built silent on two records edited for the team id; a PRD sentence saying the committed project names the personal team; and the second fix commit's message calling every shape ASCII-only before two were. Which are fixed?
 - **Decision:** All but one, in one commit. The last two shapes are compiled ASCII-only, and rows pin the reverse-DNS spelling, the marker beside each value in every mode, and a symlink's target as hashed, read and pinned. The header limits the agreement to the address shapes and names the stat cache and the line-ending refusal as residuals. The as-built names the two records, the PRD sentence moves to the past, and this commit's message corrects the earlier one, which is not rewritten. A line-ending checkout's over-refusal is declined: it fails closed, and the tree mode runs on Linux.
 - **Why:** A rule needs a row that fails without it. The domain keeps Unicode case folding because a look-alike letter can map to the real name. A wrong claim is corrected forward.
+- **Supersedes:** none
+
+### rr-scrub-scope-1 — the scrub covers code and docs; evidence stays as captured
+
+- **Date:** 2026-12-06
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The PR review found that the scrub's edits to evidence files changed what they record: placeholders in captures marked verbatim, a record that disagrees with the transcript it cites, line endings stripped, a test log's fixture value rewritten. What does the scrub cover?
+- **Decision:** The code and docs at the top of the tree. Evidence files (transcripts and results records), PR comments and run logs are out of scope and stay as captured. The evidence files the scrub edited go back to main's bytes, except the edits the project's checks require: the private-domain edits CI's tree mode requires, and the twelve files holding a denylisted address (six byzantion records and transcripts, four M8-ops scripts, two iroh-mesh spike records), whose lines the commit hook refuses to re-add (rr-scrub-restore-hook-1). The two allow-list rows the scrub removed for restored files come back, and the answered file answers the stops on restored lines.
+- **Why:** The evidence files are fine as they are, and the scrub is not to be over-engineered.
+- **Supersedes:** in part, rr-record-files-replace-1, rr-scrub-partb-plan-1 (its record parts), rr-scrub-c2-octet-1 (the M8.5 record and transcript) and rr-scrub-trial1-1
+
+### rr-scrub-restore-hook-1 — evidence the commit hook refuses to re-add stays scrubbed
+
+- **Date:** 2026-12-06
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** A trial commit of the evidence restore (rr-scrub-scope-1) was refused by the commit hook: its address check on added lines refused every denylisted address in twelve restored files, and has no exception path for that class; its disclosure scan stopped on session-id-shaped values, home paths and private-range lines in restored files. Keep the twelve files scrubbed, teach the hook the exception file, or skip the hook?
+- **Decision:** The twelve files stay exactly as the scrub left them, so the exception file is unchanged. The answered file stays, with its rows for the records still scrubbed and rows answering the disclosure stops on restored lines. The other restored files stay restored. The hook is never skipped.
+- **Why:** Keeping an edit the project's own checks require is the same class as keeping the private-domain edits CI requires; changing the hook would change the instrument, which the operator ruled out.
+- **Supersedes:** none
+
+### rr-scrub-review1-triage-1 — the PR review's findings: docs and script fixed, evidence restored
+
+- **Date:** 2026-12-06
+- **Decided by:** arbiter; the operator on five asked items
+- **Status:** in force
+- **Question:** The PR review's ten findings, under the narrowed scope (rr-scrub-scope-1).
+- **Decision:** The Windows runner doc drops its reservation octet; on the operator's pick, so do the CI runners doc and the phase-8 close text, with no wider sweep. The address check skips its address scan when the denylist is empty, and its self-test runs the tree's own denylist path, both readings included, with the self-test-only wrapper gone. On the operator's picks: the release-readiness PRD keeps its placeholder and says the old-app fallback rebuild sets the old team locally; the fleet README's ssh entry carries the seat's name; the restored evidence gets exception rows, with no change to the check (in the end none is needed: rr-scrub-restore-hook-1); the phase-6 close text keeps its placeholder, with a note that the cited transcripts hold the value. The relay's encoded form in a spike record stays (evidence), and the suggested domain pre-filter is declined (its cost is unmeasured).
+- **Why:** A finding in code or docs is fixed; evidence is out of the scrub's scope.
 - **Supersedes:** none

@@ -239,6 +239,6 @@ f46a769bd263d082f7f1ac6b17aed3f772d7cb02abb99b7fa585d195aead7a76  /Users/proxeno
 zsh:1: no matches found: /Users/proxenos/.proxenos/selfhost/state/../*.log
 zsh:1: no matches found: /Users/proxenos/.proxenos/selfhost/state/../*.log
 log=
-f46a769bd263d082f7f1ac6b17aed3f772d7cb02abb99b7fa585d195aead7a76  %USERPROFILE%\proxenos-seat\state\mesh\snapshot.bin
-4f485360886abbafb7d5d5afb038f9588c98618a8332e7ac2557514add2cc77b  %USERPROFILE%\proxenos-seat\state\mesh\grant-set.bin
+f46a769bd263d082f7f1ac6b17aed3f772d7cb02abb99b7fa585d195aead7a76  C:\Users\proxenos\proxenos-seat\state\mesh\snapshot.bin
+4f485360886abbafb7d5d5afb038f9588c98618a8332e7ac2557514add2cc77b  C:\Users\proxenos\proxenos-seat\state\mesh\grant-set.bin
 [2m2026-09-30T18:32:22.489466Z[0m [32m INFO[0m [2mgrants[0m[2m:[0m grant_set_installed [3mseq[0m[2m=[0m1 [3missued_at[0m[2m=[0m1790790968 [3mre

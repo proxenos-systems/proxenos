@@ -19,8 +19,9 @@ delete `tools/fleet/` and nothing else breaks.
    rest. When the devbox role moves to another box, flip that one line.
 
 2. **SSH.** Add the host to `~/.ssh/config` (auth via your existing agent; keep
-   `ForwardAgent no`). Off-network, the Mac's WireGuard→Unifi tunnel + Technitium
-   DNS make `odin` resolve and route unchanged.
+   `ForwardAgent no`): a `Host` alias (e.g. `odin`) whose `HostName` is the
+   box's DNS name. Off-network, the Mac's WireGuard→Unifi tunnel + Technitium
+   DNS resolve and route that name unchanged.
 
 3. **Remote toolchain.** On the atomic-Fedora devbox, get the toolchain + build deps
    on the host shell **without rpm-ostree layering** — Homebrew-on-host (recommended;

@@ -1515,7 +1515,7 @@ fleet and the close; PR #733 into `gortyn/phase-8`; evidence
   - (4) `ssh <mjolnir uuid>.mesh` from mac-dev answered `Mjolnir`; the gate
     `--expect-loopback` exited 0 twice, mjolnir `wildcard` with external
     `open` and `expect=open`, thor and odin `closed`/`loopback`. Its first
-    three runs exited 1 on thor's DNS record (`.35`, thor at `.67`), which
+    three runs exited 1 on thor's DNS record (a stale address), which
     the operator corrected; run 1 also read saga's on-node leg as `error`
     and run 2 odin's, once each, both read right in runs 3–5 and untraced
     (`owed/phase-8/06`).
