@@ -146,9 +146,13 @@ def strip_heredocs(command):
     matching line later dropped the lines between unread.  A body is dropped
     only when its terminator line is found; otherwise the lines after it are
     kept and checked as commands (bash would read them as a body to the end,
-    so this errs toward checking).  Quote tracking is flat: a quote nested
-    inside `"$(..)"` or `"${..}"` puts it out of step with the shell's (a named
-    residual, rr-hf-r3-triage-1)."""
+    so this errs toward checking).  Inside a double quote, `$(` opens an
+    unquoted context until its `)` (rr-hf-review1-triage-1), so a heredoc
+    there queues its delimiter and its body drops as a unit: the usual
+    `git commit -m "$(cat <<'EOF' ... EOF)"` keeps a body's quote out of the
+    outer quote state.  A quote nested inside `"${..}"` or a backtick in a
+    double quote still puts the tracking out of step with the shell's (a
+    named residual, rr-hf-r3-triage-1)."""
     out = []
     pending = []  # (delimiter, strip_leading_tabs), in operator order
     quote = None  # "'", '"' or "$'"
@@ -156,6 +160,7 @@ def strip_heredocs(command):
     bracket = 0   # open brackets inside $[
     param = 0     # open braces inside ${
     parens = []   # "(" for a plain subshell, "$" for $( <( >(
+    dq_subst = []  # len(parens) at each $( opened inside a double quote
     plain_close = False
     i, n = 0, len(command)
     while i < n:
@@ -163,6 +168,13 @@ def strip_heredocs(command):
         if quote:
             if c == "\\" and quote in ('"', "$'") and i + 1 < n:
                 out.append(command[i:i + 2])
+                i += 2
+                continue
+            if quote == '"' and command.startswith("$(", i) and not command.startswith("$((", i):
+                parens.append("$")
+                dq_subst.append(len(parens))
+                quote = None
+                out.append("$(")
                 i += 2
                 continue
             out.append(c)
@@ -228,6 +240,10 @@ def strip_heredocs(command):
             param -= 1
         elif c == "(":
             parens.append("$" if i and command[i - 1] in "$<>" else "(")
+        elif c == ")" and dq_subst and len(parens) == dq_subst[-1]:
+            parens.pop()
+            dq_subst.pop()
+            quote = '"'  # back inside the double quote the $( opened in
         elif c == ")":
             plain_close = bool(parens) and parens.pop() == "("
         elif command.startswith("<<", i) and not arith and not bracket and not param:

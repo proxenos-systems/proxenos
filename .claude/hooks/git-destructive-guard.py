@@ -16,7 +16,7 @@
 # call, so no hook sees it).  That is the ONE sanctioned escape.
 #
 # WHAT IT CATCHES (per segment, after a quote-aware split and heredoc/comment
-# stripping; cwd tracked across `cd` segments and `git -C`):
+# stripping; cwd tracked across `cd` segments, `git -C`, `env -C` and `sudo -D`):
 #   whole-tree  reset --hard|--merge · checkout -f · stash drop|clear
 #               -> deny when tracked changes exist in the resolved cwd
 #                  (stash: when the stash has entries -- those are the loss)
@@ -133,7 +133,7 @@ import shlex
 import subprocess
 import sys
 
-from shellsplit import command_head, split_segments, strip_heredocs
+from shellsplit import WRAPPER_VALUE_OPTS, command_head, split_segments, strip_heredocs
 
 HOOK_BASENAME = "git-destructive-guard.py"
 # A project copy silences the --global copy only when it carries the release
@@ -722,7 +722,26 @@ def check(hook_input):
             return release_deny_text(seg, what)
         if name != "git" or not cwd_known:
             continue
-        split = split_git_globals(args, cwd)
+        # env -C D, --chdir D, --chdir=D and sudo -D D, --chdir=D run git in D,
+        # so D's tree is the one to check; a D that is not a directory here (a
+        # variable included) is skipped like a failed `cd` (rr-hf-review1-triage-1).
+        run_cwd, wrapper, k = cwd, None, 0
+        while k < len(tokens) - len(args) - 1:
+            t = tokens[k]
+            if not t.startswith("-"):
+                wrapper = t.rsplit("/", 1)[-1]
+                k += 1
+                continue
+            value = tokens[k + 1] if t in WRAPPER_VALUE_OPTS.get(wrapper, ()) else None
+            d = None
+            if (wrapper, t) in (("env", "-C"), ("env", "--chdir"), ("sudo", "-D")):
+                d = value
+            elif wrapper in ("env", "sudo") and t.startswith("--chdir="):
+                d = t[len("--chdir="):]
+            if d is not None:
+                run_cwd = os.path.join(run_cwd, os.path.expanduser(d))
+            k += 1 if value is None else 2
+        split = split_git_globals(args, run_cwd)
         if split is None:
             continue
         seg_cwd, sub, subargs = split
@@ -1125,6 +1144,33 @@ def _fixtures(dirty, clean):
          "echo $(true)# <<X\ngit reset --hard\nX\necho done", d, False, None),
         ("heredoc after a $'..' quote, reset in its body, dirty (silent)",
          "echo $'x' <<X\ngit reset --hard\nX\necho done", d, False, None),
+        # The PR's review (rr-hf-review1-triage-1): a $( inside a double quote
+        # opens an unquoted context, so its heredoc body drops as a unit and a
+        # quote in the body stays out of the outer quote state.
+        ("\"$(cat <<'EOF'..)\" body with a \" line, then a reset line, dirty (silent)",
+         "git commit -m \"$(cat <<'EOF'\nx\"\ngit reset --hard was the cause\nEOF\n)\"", d, False, None),
+        ("\"$(cat <<'EOF'..)\" body with a \" line, reset after it, dirty (deny)",
+         "git commit -m \"$(cat <<'EOF'\nx\"\nEOF\n)\"\ngit reset --hard", d, True, None),
+        # env -C and sudo -D run git in their directory (rr-hf-review1-triage-1).
+        ("env -C <clean> reset --hard from a dirty cwd (silent)",
+         "env -C %s git reset --hard" % clean, d, False, None),
+        ("env -C <dirty> reset --hard from a clean cwd (deny)",
+         "env -C %s git reset --hard" % dirty, c, True, None),
+        ("env --chdir <dirty> reset --hard from a clean cwd (deny)",
+         "env --chdir %s git reset --hard" % dirty, c, True, None),
+        ("env --chdir=<dirty> reset --hard from a clean cwd (deny)",
+         "env --chdir=%s git reset --hard" % dirty, c, True, None),
+        ("env -u X -C <dirty> reset --hard from a clean cwd (deny)",
+         "env -u X -C %s git reset --hard" % dirty, c, True, None),
+        ("sudo -D <dirty> reset --hard from a clean cwd (deny)",
+         "sudo -D %s git reset --hard" % dirty, c, True, None),
+        ("sudo --chdir=<dirty> reset --hard from a clean cwd (deny)",
+         "sudo --chdir=%s git reset --hard" % dirty, c, True, None),
+        ("env -C . reset --hard, dirty (deny)", "env -C . git reset --hard", d, True, None),
+        ("env -C nonexistent reset --hard, dirty (silent: fail open)",
+         "env -C /nonexistent-dir-xyz git reset --hard", d, False, None),
+        ("env -C \"$D\" reset --hard, dirty (silent: directory unknown)",
+         'env -C "$D" git reset --hard', d, False, None),
     ]
 
 

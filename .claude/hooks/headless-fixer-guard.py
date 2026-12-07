@@ -19,28 +19,16 @@
 #        tool keeps an earlier `cd`, and a child started elsewhere may not load
 #        this checkout's settings).  Where CLAUDE_PROJECT_DIR is unset the
 #        fixed form is refused; the Codex adapter (.codex/hooks) sets none.
-#        Anything else is a claude call when, after heredoc bodies (shellsplit.
-#        strip_heredocs), single-quoted spans (`$'..'` too), double-quoted
-#        spans holding no `$(` or backtick, and comments (shellsplit.
-#        comment_starts) are removed, the text holds the word
-#        `claude` or `claude.exe` (any case: macOS finds `CLAUDE` too) or the
-#        @anthropic-ai/claude-code package name.  The word's edges are the
-#        text's ends, whitespace and ;&|()`<> on both sides, plus =/\{}! before
-#        it.  Command position was a list chase (round 1 found 25+ wrapper,
-#        option, runner and expansion shapes past it); the word scan catches
-#        those shapes, not every spelling of the word (the residuals below),
-#        at the cost of refusing an unquoted bare `claude` used as text
-#        (`echo claude`, `git log --grep claude`), whose deny text says to
-#        single-quote it.  Not refused: `.claude/` paths, CLAUDE.md, the model
-#        id `claude-opus-5-5`, quoted text and heredoc bodies.  The head after
-#        env assignments and wrappers (as git-destructive-guard.py finds `git`)
-#        is still read, which also catches a quoted or escaped head (`"claude"`,
-#        `\claude`; not `$'claude'` or `$"claude"`, residuals), and `npx`,
-#        `bunx`, `pnpm dlx` and `yarn dlx` naming the
-#        package as a quoted token.  When the program at command position runs
-#        a quoted argument as a command (eval, bash|sh|zsh with -c among the
-#        options before any option's value, env with -S or --split-string),
-#        the quoted text is scanned too.
+#        Any other segment (shellsplit.split_segments, after strip_heredocs)
+#        is refused when its head, after env assignments and the wrappers
+#        command_head skips (as git-destructive-guard.py finds `git`), is
+#        claude or claude.exe (any case: macOS finds `CLAUDE` too; a quoted or
+#        escaped head such as `"claude"` or `\claude` included), or npx, bunx,
+#        pnpm dlx or yarn dlx naming the @anthropic-ai/claude-code package.
+#        This is the plain form (rr-hf-review1-triage-1), which replaced round
+#        2's scan for the unquoted word: that scan also refused the word as
+#        text, and with it the usual commit form, a heredoc in `"$(..)"` whose
+#        message names the model.  The word anywhere but the head is text.
 #   (ii) only while PROXENOS_HEADLESS_FIXER=1 (the fixed command sets it for
 #        its child): a POSITIVE form.  The first token is `git`; then diff, log
 #        or show; then the pins: `--no-ext-diff --no-textconv` for diff, plus
@@ -49,7 +37,8 @@
 #        no work-tree or index diff runs.  Every later `-` token is on the
 #        allowed list (git accepts unambiguous prefixes of long options, so a
 #        ban list would leak).  log and show also need `--oneline` or a
-#        `--format=`, and every `--format=` value holds a `%`: a bare log or
+#        `--format=` before any `--` (git reads the tokens after it as paths),
+#        and every `--format=` value holds a `%`: a bare log or
 #        show uses the config's format.pretty, and a value with no `%` is a
 #        builtin or a config alias (pretty.<name>), either of which can hold
 #        `%G`; git never reads a value with a `%` as an alias (measured: git
@@ -68,28 +57,16 @@
 # skipped).  (ii) fails CLOSED: with the marker set, unreadable input or an
 # exception denies.
 #
-# WHAT IT DOES NOT CATCH (named residuals, not fixtures).  (i) reads the typed
-# command only.  These pass: claude inside a quoted string the shell does not
-# run as a command (`cl"au"de` as an argument, a quoted string
-# given to another interpreter: `python3 -c`, `xargs sh -c`); a glob (`claud?`, `[c]laude`); a variable set in an earlier
-# command or from a quoted string (`C='claude'; $C`); an alias or function;
-# and a script that starts claude itself (tools/offload/offload.mjs,
-# tools/m910/run-mjolnir.sh); and the word spelled so that an edge is not one
-# the scan lists (round 2, residuals by ruling rr-hf-design-c-1): next to an
-# expansion (`claude$X`, `claude${X}`, `$1claude`), in a brace expansion
-# (`{claude,-p,x}`, `cl{a,}ude`), or escaped behind a wrapper or option the
-# head read does not skip (`stdbuf -oL c\laude`).  Round 3 (rr-hf-r3-triage-1)
-# named more: a `$'..'` or `$".."` head (`$'claude' -p x`); a backslash-newline
-# inside the word; a quote nested inside `"$(..)"` or `"${..}"`, which puts the
-# quote tracking out of step; a `#` after a case pattern's `)` or an arithmetic
-# `))`, which bash reads as a comment and the scan does not; a `#` inside
-# `${..}` or backticks, which the scan reads as one; a shell's -c after an
-# option's value (`bash -o pipefail -c`); and the native install run by its
-# path (`~/.local/share/claude/versions/<version>`).  (i) guards a session that
-# already holds full Bash against a mistake, and such a session can run a
-# script anyway; the fixer's boundary is (ii), a positive form over a fixed
-# character set that fails closed.  (ii): core.pager (no tty under the Bash tool, so no pager
-# runs); this hook file or python3 missing (the settings wrapper exits 0; both
+# WHAT IT DOES NOT CATCH (named residuals, not fixtures).  (i) reads the head
+# only: claude anywhere but the head passes (text, a substitution, a variable,
+# a script, a quoted string another program runs), as does a head the read
+# does not reach (a wrapper, option or runner command_head does not skip, a
+# redirection or elif first, a quote or comment split_segments misreads, an
+# alias, a function, a glob, the native install run by its version path).
+# (i) guards a session that already holds full Bash against a mistake, and
+# such a session can run a script anyway; the fixer's boundary is (ii), a
+# positive form over a fixed character set that fails closed.  (ii):
+# core.pager (no tty under the Bash tool, so no pager runs); this hook file or python3 missing (the settings wrapper exits 0; both
 # are outside the fixer's reach, which excludes `.claude/` and has no rm); and
 # a git config the fixer wrote.  Measured (M9, 2026-12-06, CLI 2.1.337, -p
 # under acceptEdits, a linked worktree): the CLI's own sensitive-file check
@@ -111,8 +88,7 @@ import shlex
 import subprocess
 import sys
 
-from shellsplit import (WRAPPER_VALUE_OPTS, command_head, comment_starts,
-                        split_segments, strip_heredocs)
+from shellsplit import command_head, split_segments, strip_heredocs
 
 MARKER = "PROXENOS_HEADLESS_FIXER"
 
@@ -129,9 +105,6 @@ FIXED_TAIL = (
 FIXED = re.compile(re.escape(FIXED_HEAD) + r"[0-9a-f]{40}" + re.escape(FIXED_TAIL))
 PLUGIN = re.compile(r"claude plugin (?:test|validate) ([A-Za-z0-9._/][A-Za-z0-9._/-]*)")
 PACKAGE = re.compile(r"@anthropic-ai/claude-code(?:@\S+)?")
-PACKAGE_TEXT = re.compile(r"@anthropic-ai/claude-code", re.I)
-CLAUDE_WORD = re.compile(r"(?:^|(?<=[\s;&|()`<>=/\\{}!]))claude(?:\.exe)?(?=$|[\s;&|()`<>])",
-                         re.I)
 
 OK_CHARS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
                "0123456789 ._/:^~@=,+%-")
@@ -203,7 +176,7 @@ def fixer_refusal(cmd):
     pins = PINS[toks[1]]
     if toks[2:2 + len(pins)] != pins:
         return "the pins must come first: " + " ".join(pins)
-    revs, after_dd = [], False
+    revs, after_dd, shown = [], False, False
     for t in toks[2 + len(pins):]:
         if after_dd:
             continue  # paths after "--"
@@ -218,9 +191,10 @@ def fixer_refusal(cmd):
                 why = format_refusal(t[len("--format="):])
                 if why:
                     return why
+            # Only before `--`: git reads the tokens after it as paths.
+            shown = shown or t == "--oneline" or t.startswith("--format=")
             continue
         return "an option not on the allowed list: " + t
-    shown = [t for t in toks[2 + len(pins):] if t == "--oneline" or t.startswith("--format=")]
     if toks[1] in ("log", "show") and not shown:
         return ("git %s needs --oneline or a --format= with a %% (a bare one uses "
                 "the config's format.pretty)" % toks[1])
@@ -270,110 +244,6 @@ def allowed_claude_form(command, hook_input):
     return bool(m) and in_repo_path(m.group(1), hook_input)
 
 
-def unquoted_text(command):
-    """The command with single-quoted spans (`$'..'` too, where `\\'` does not
-    close it), double-quoted spans holding no `$(` or backtick, and comments
-    (shellsplit.comment_starts) removed; heredoc bodies are already gone.  A
-    kept double-quoted span loses only its quote marks."""
-    out = []
-    parens = []  # "(" for a plain subshell, "$" for $( <( >(
-    plain_close = False
-    i, n = 0, len(command)
-    while i < n:
-        c = command[i]
-        closed_plain, plain_close = plain_close, False
-        if c == "\\" and i + 1 < n:
-            out.append(command[i:i + 2])
-            i += 2
-        elif command.startswith("$'", i):
-            j = i + 2
-            while j < n and command[j] != "'":
-                j += 2 if command[j] == "\\" else 1
-            i = j + 1
-        elif c == "'":
-            j = command.find("'", i + 1)
-            i = n if j < 0 else j + 1
-        elif c == '"':
-            j = i + 1
-            while j < n and command[j] != '"':
-                j += 2 if command[j] == "\\" else 1
-            span = command[i + 1:j]
-            if "$(" in span or "`" in span:
-                out.append(span)
-            i = j + 1
-        elif c == "#" and comment_starts(command, i, closed_plain):
-            j = command.find("\n", i)
-            i = n if j < 0 else j
-        else:
-            if c == "(":
-                parens.append("$" if i and command[i - 1] in "$<>" else "(")
-            elif c == ")":
-                plain_close = bool(parens) and parens.pop() == "("
-            out.append(c)
-            i += 1
-    return "".join(out)
-
-
-SHELLS = ("bash", "sh", "zsh")
-
-
-def runs_quoted_text(tokens):
-    """Whether the program at command position runs a quoted argument as a
-    command: eval, bash|sh|zsh with -c (alone or in a bundle such as -lc), or
-    env with -S or --split-string (rr-hf-r2-triage-1).  A -c or -S anywhere
-    else does not count (`git -c x=y`, `git commit -S`)."""
-    found = command_head(tokens)
-    head = len(tokens) - len(found[1]) - 1 if found else len(tokens)
-    for k in range(head):  # env in the wrapper run: command_head skips its -S value
-        if tokens[k].rsplit("/", 1)[-1] != "env":
-            continue
-        j = k + 1
-        while j < head and tokens[j].startswith("-") and tokens[j] != "--":
-            opt = tokens[j]
-            if (opt.startswith("--split-string")
-                    or (re.fullmatch(r"-[A-Za-z]+", opt) and "S" in opt)
-                    or opt.startswith("-S")):
-                return True
-            j += 2 if opt in WRAPPER_VALUE_OPTS["env"] else 1
-    if not found:
-        return False
-    name, args = found
-    if name == "eval":
-        return True
-    if name in SHELLS:
-        for a in args:
-            if not a.startswith("-") or a == "--":
-                break
-            if re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", a):
-                return True
-    return False
-
-
-def scan_quoted(stripped):
-    """Whether any segment of the (heredoc-stripped) command runs quoted text."""
-    for _piped, seg in split_segments(stripped):
-        try:
-            tokens = shlex.split(seg, comments=True)
-        except ValueError:
-            continue
-        if tokens and runs_quoted_text(tokens):
-            return True
-    return False
-
-
-def claude_word(command):
-    """The unquoted line holding the word claude or the package name, or None.
-    When a segment runs quoted text (runs_quoted_text), quoted spans are
-    scanned too, their quote marks read as spaces."""
-    stripped = strip_heredocs(command)
-    text = (re.sub(r"[\'\"]", " ", stripped) if scan_quoted(stripped)
-            else unquoted_text(stripped))
-    for line in text.split("\n"):
-        if CLAUDE_WORD.search(line) or PACKAGE_TEXT.search(line):
-            return line.strip()
-    return None
-
-
 def claude_segment(command):
     """The first segment whose head runs claude, or None."""
     for _piped, seg in split_segments(strip_heredocs(command)):
@@ -416,19 +286,16 @@ def check(hook_input):
     try:
         if allowed_claude_form(command, hook_input):
             return None
-        seg = claude_segment(command) or claude_word(command)
+        seg = claude_segment(command)
     except Exception:
         return None  # (i) fails open
     if seg is None:
         return None
-    return ("%s: `%s` runs claude, or names it unquoted. A session in this repo "
-            "may run only the fixed headless-fixer command (.claude/skills/"
-            "review-round/SKILL.md, step 1), `claude --version`, or `claude plugin "
-            "test|validate <in-repo path>`, each as the whole command; any unquoted "
-            "word claude or claude.exe, or the package name, counts as a call. If "
-            "the word is only text (a grep pattern, a message), single-quote it. A "
-            "claude run needs its own ruled exception: report the refusal, do not "
-            "retry it in another form." % (ACTOR_I, seg))
+    return ("%s: `%s` runs claude. A session in this repo may run only the fixed "
+            "headless-fixer command (.claude/skills/review-round/SKILL.md, step 1), "
+            "`claude --version`, or `claude plugin test|validate <in-repo path>`, "
+            "each as the whole command. A claude run needs its own ruled exception: "
+            "report the refusal, do not retry it in another form." % (ACTOR_I, seg))
 
 
 def main(argv):
@@ -552,51 +419,21 @@ ROWS_I = [
     ("deny", 0, "bunx " + PKG + " -p hi"),
     ("deny", 0, "pnpm dlx " + PKG + " -p hi"),
     ("deny", 0, "yarn dlx " + PKG + " -p hi"),
-    # rr-hf-r1-triage-1 (design B): an unquoted word claude, or the package name
-    ("deny", 0, "git log --grep claude"),
-    ("deny", 0, "echo claude"),
-    ("deny", 0, "yarn add " + PKG),
+    # rr-hf-review1-triage-1: the word anywhere but the head is text
+    ("allow", 0, "git log --grep claude"),
+    ("allow", 0, "echo claude"),
+    ("allow", 0, "yarn add " + PKG),
+    ("allow", 0, "git commit -m \"$(cat <<'EOF'\nfix: x\n\nCo-Authored-By: Claude Opus 5.5 "
+                 "<noreply@anthropic.com>\nEOF\n)\""),
     ("deny", 0, "claude plugin test --help"),
     ("deny", 0, "claude plugin validate -x"),
-    # round 1's shapes past command position: wrapper options
-    ("deny", 0, "sudo --user root claude -p x"),
-    ("deny", 0, "sudo -iu root claude -p x"),
-    ("deny", 0, "sudo -R / claude -p x"),
-    ("deny", 0, "nice --adjustment 5 claude -p x"),
-    ("deny", 0, "timeout -s KILL 5 claude -p x"),
-    ("deny", 0, "timeout --signal KILL 5 claude -p x"),
-    ("deny", 0, "timeout 1.5 claude -p x"),
-    ("deny", 0, "caffeinate -i claude -p x"),
-    ("deny", 0, "caffeinate -t 5 claude -p x"),
-    ("deny", 0, "time -p claude -p x"),
-    ("deny", 0, "command -p claude -p x"),
-    ("deny", 0, "exec -a n claude -p x"),
-    ("deny", 0, "nohup -- claude -p x"),
-    # unlisted wrappers, a redirection first, elif
-    ("deny", 0, "noglob claude -p x"),
-    ("deny", 0, "stdbuf -oL claude -p x"),
-    ("deny", 0, "arch -arm64 claude -p x"),
-    ("deny", 0, "if false; then :; elif claude -p x; then :; fi"),
-    ("deny", 0, "</dev/null claude -p x"),
-    ("deny", 0, "xargs claude -p x"),
-    ("deny", 0, "eval claude -p x"),
     # other names and runners
     ("deny", 0, "claude.exe -p x"),
     ("deny", 0, "CLAUDE -p x"),
     ("deny", 0, "Claude.exe -p x"),
-    ("deny", 0, "npm exec " + PKG + " -- -p x"),
-    ("deny", 0, "npm x " + PKG + " -- -p x"),
-    ("deny", 0, "bun x " + PKG + " -p x"),
-    ("deny", 0, "npx --package=" + PKG + " claude -p x"),
-    ("deny", 0, "pnpm --silent dlx " + PKG + " -p x"),
     ("deny", 0, 'npx "' + PKG + '" -p x'),
     # expansions, quoting and escapes
-    ("deny", 0, "$(which claude) -p x"),
-    ("deny", 0, '"$(command -v claude)" -p x'),
-    ('deny', 0, 'echo "$(claude -p x)"'),
     ("deny", 0, "echo `claude -p x`"),
-    ("deny", 0, "C=claude; $C -p x"),
-    ("deny", 0, "=claude -p x"),
     ("deny", 0, '"claude" -p x'),
     ("deny", 0, "'claude' -p x"),
     ("deny", 0, "\\claude -p x"),
@@ -623,28 +460,13 @@ ROWS_I = [
     ("allow", 0, "x=$(cat <<EOF\nclaude -p x\nEOF\n)"),
     # rr-hf-r2-triage-1: $'..' is a quote that \' does not close; no heredoc in ${..};
     # a # starts a comment only where bash starts one
-    ("deny", 0, "echo $'\\'';claude -p x #'"),
     ("deny", 0, "echo $'\\' <<X ' #'\nclaude -p x\nX"),
     ("deny", 0, "echo ${v#<<X}\nclaude -p x\nX}"),
-    ("deny", 0, "echo $(true)#; stdbuf -oL claude -p x"),
-    ("deny", 0, "(#don't\nclaude -p x\n)"),
     ("deny", 0, "(true)# <<X\nclaude -p x\nX"),
-    ("deny", 0, "(true)#'\nclaude -p x"),
     ("allow", 0, "echo $(true)# <<X\nclaude -p x\nX\nls"),
     ("allow", 0, "echo $'x' <<X\nclaude -p x\nX\nls"),
     ("allow", 0, "ls # it's fine"),
-    # rr-hf-r2-triage-1: quoted text is scanned when the program at command
-    # position runs it (eval, bash|sh|zsh -c, env -S)
-    ("deny", 0, "eval 'claude -p x'"),
-    ("deny", 0, "bash -c 'claude -p x'"),
-    ("deny", 0, 'sh -c "claude -p x"'),
-    ("deny", 0, "zsh -c 'claude -p x'"),
-    ("deny", 0, "bash -lc 'claude -p x'"),
-    ("deny", 0, "env -S 'claude -p x'"),
-    ("deny", 0, "env --split-string='claude -p x'"),
-    ("deny", 0, "/usr/bin/env -u X -S 'claude -p x'"),
-    ("deny", 0, "env -iS 'claude -p x'"),
-    ("deny", 0, "sudo env -S 'claude -p x'"),
+    # quoted text is not a call (the quoted-text scan is gone, rr-hf-review1-triage-1)
     ("allow", 0, 'git -c x=y commit -m "claude"'),
     ("allow", 0, "git commit -S -m 'claude'"),
     ("allow", 0, "env -u X git commit -S -m 'claude'"),
@@ -768,6 +590,11 @@ ROWS_II = [
     ("deny", 1, "git show --no-ext-diff --no-textconv --no-show-signature HEAD"),
     ("deny", 1, "git show --no-ext-diff --no-textconv --no-show-signature --stat HEAD"),
     ("deny", 1, "git show --no-ext-diff --no-textconv --no-show-signature HEAD:docs/plan-template.md"),
+    # rr-hf-review1-triage-1: --oneline or --format= counts only before `--`
+    ("deny", 1, "git log --no-ext-diff --no-textconv --no-show-signature -- --oneline"),
+    ("deny", 1, "git show --no-ext-diff --no-textconv --no-show-signature HEAD -- --format=%H"),
+    ("deny", 1, "git show --no-ext-diff --no-textconv --no-show-signature HEAD -- --format=x"),
+    ("allow", 1, "git log --no-ext-diff --no-textconv --no-show-signature --oneline -- docs/x"),
     # the fixer runs no claude either
     ("deny", 1, FIX),
 ]

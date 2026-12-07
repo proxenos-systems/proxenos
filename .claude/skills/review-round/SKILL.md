@@ -37,15 +37,17 @@ with `<BASE>` replaced by step 0's full 40-hex sha and nothing else changed:
 ```
 env -u CLAUDE_CODE_MESSAGING_SOCKET -u CLAUDE_CODE_MESSAGING_TOKEN PROXENOS_HEADLESS_FIXER=1 claude -p "/code-review medium --fix <BASE>...HEAD" --model claude-opus-5-5 --permission-mode acceptEdits --strict-mcp-config --tools "Read,Grep,Glob,Edit,Write,Bash" --allowedTools "Bash(git diff:*),Bash(git log:*),Bash(git show:*)" --disallowedTools "Workflow,ScheduleWakeup,ReportFindings,SendMessage,ListAgents" < /dev/null
 ```
+Run it with the Bash tool's `run_in_background: true` (or a 600000 ms
+`timeout`) and read its output when it exits: the default timeout, two
+minutes, can kill a fixer over a real range. A timeout or a kill is a void
+round; revert the fixer's edits.
 `.claude/hooks/headless-fixer-guard.py` refuses the other `claude` calls it
-can see in this repo (the unquoted word `claude`, so single-quote the word
-where it is only text), and holds the child's shell to read-only git while
-the marker is set. It guards against a mistake, not a hostile session: its
-header names what it does not catch (a quoted string, a variable, a glob, an
-alias, a function, a script, the native install run by its path, and
-spellings that hide the word from its scan, such as the word beside an
-expansion or a backslash-newline inside it). The read-only git form is the
-fixer's boundary. The sha is spelled out because
+can see in this repo (a command whose head is `claude`), and holds the
+child's shell to read-only git while the marker is set. It guards against a
+mistake, not a hostile session: its header names what it does not catch
+(claude anywhere but the head, such as text, a substitution, a variable or a
+script, and a head it does not reach, such as a wrapper it does not skip, an
+alias or a function). The read-only git form is the fixer's boundary. The sha is spelled out because
 `/code-review` reads a target as a range only when both ends are plain refs.
 With no target it picks the range itself —
 `@{upstream}...HEAD`, else `main...HEAD` (a stale local `main` drags in other

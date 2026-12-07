@@ -47,7 +47,7 @@ force on the branch a builder works from, the fixer runs with no lock window
 and holds no other lane: the hook holds its shell to read-only git (the
 hook's header names what it does not catch), so it builds nothing, and its
 permission mode, not the hook, keeps its edits to its own worktree. The gate
-and `touched` after it run in the lock, as step 3 of a lane's order says. On
+and `touched` after it still run in the lock (rr-headless-fixer-v8-clear-1). On
 a branch without the hook, the fixer is typed by hand and keeps its lock
 window.
 

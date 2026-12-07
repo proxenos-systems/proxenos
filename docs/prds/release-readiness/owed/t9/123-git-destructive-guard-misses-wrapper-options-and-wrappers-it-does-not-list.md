@@ -24,17 +24,17 @@ allows, each allowed before that PR too:
 - a quoted command run by `env -S` (`env -S 'git reset --hard'`): `command_head` skips the value as an
   option argument.
 
-The headless-fixer guard left command position for its own refusal (a claude call is any unquoted word
-`claude`), because the list stays open; the git guard cannot do the same, since `git` is a word every
-session types.
+The headless-fixer guard reads the head with the same `command_head` and names the same shapes in front
+of claude as residuals of its own (rr-hf-review1-triage-1).
 
 ## Bounds
 
 The shapes are unusual ways to type the command. The heredoc-stripping shapes the same rounds found (a
 `<<` inside quotes, `$'..'`, `${..}`, arithmetic, or a comment after whitespace, `;&|(<>` or a plain
-subshell's `)`) are fixed in that PR, in the shared `shellsplit.strip_heredocs`. Not fixed, and passing
-the git guard before that PR too: a `<<` after a quote nested inside `"$(..)"` or `"${..}"`, and a `<<`
-in a comment after a case pattern's `)` or an arithmetic command's `))`.
+subshell's `)`) are fixed in that PR, in the shared `shellsplit.strip_heredocs`. A quote inside a heredoc
+body in `"$(..)"` is fixed there too (rr-hf-review1-triage-1). Not fixed, and passing the git guard
+before that PR too: a `<<` after a quote nested inside `"${..}"` or a backtick within double quotes, and a
+`<<` in a comment after a case pattern's `)` or an arithmetic command's `))`.
 
 ## Candidate fixes
 
