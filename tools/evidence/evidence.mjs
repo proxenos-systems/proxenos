@@ -37,7 +37,7 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -78,6 +78,7 @@ const VISIBILITIES = ["public", "private"];
 const LOCAL_SHAPED = /^(?:\/|~|file:|\\\\|[a-z]:[\\/])/i;
 // A private archive is named, never linked: `<store>:<path>`, no `//`.
 const PRIVATE_URI = /^[a-z][a-z0-9-]+:(?!\/)\S+$/;
+const ARCHIVE_CHUNK = 1 << 20;
 // The records registered before the verdicts file existed. They stay as they
 // were merged (a closed record takes dated notes only), so the check skips
 // them. Frozen: a record registered later is checked, and joining this set
@@ -646,11 +647,12 @@ export function archiveManifest(dir) {
     for (const name of readdirSync(rel ? join(dir, rel) : dir)) {
       const r = rel ? `${rel}/${name}` : name;
       if (!/^[\x20-\x7e]+$/.test(name) || name.includes("\\")) throw new Error(`${JSON.stringify(r)}: a capture's names are printable ASCII without \`\\\` — rename it`);
-      // A file browser writes these when it opens the folder: refused, so the
-      // digest cannot change under a capture nobody edited.
       // A leading `-` reads as an option to the README's `shasum` one-liner.
       if (name.startsWith("-")) throw new Error(`${JSON.stringify(r)}: a name starting with \`-\` — rename it`);
-      if (name === ".DS_Store" || name === "Thumbs.db") throw new Error(`${r}: a file browser's metadata, not the capture — remove it and hash again`);
+      // The OS writes these beside a capture (a file browser opening the
+      // folder, a copy onto SMB or exFAT): refused, so the digest cannot
+      // change under a capture nobody edited.
+      if (name === ".DS_Store" || name === "Thumbs.db" || name.toLowerCase() === "desktop.ini" || name.startsWith("._")) throw new Error(`${r}: the OS's metadata, not the capture — remove it and hash again`);
       const st = lstatSync(join(dir, r));
       if (st.isDirectory()) walk(r);
       else if (st.isFile()) files.push(r);
@@ -661,10 +663,15 @@ export function archiveManifest(dir) {
   if (files.length === 0) throw new Error(`${dir} holds no files`);
   files.sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
   let bytes = 0;
+  // In chunks: a screen recording passes the 2 GiB one read can return.
+  const chunk = Buffer.alloc(ARCHIVE_CHUNK);
   const manifest = files.map((f) => {
-    const data = readFileSync(join(dir, f));
-    bytes += data.length;
-    return `${createHash("sha256").update(data).digest("hex")}  ${f}\n`;
+    const h = createHash("sha256");
+    const fd = openSync(join(dir, f), "r");
+    try {
+      for (let n; (n = readSync(fd, chunk, 0, chunk.length, null)) > 0; ) { h.update(chunk.subarray(0, n)); bytes += n; }
+    } finally { closeSync(fd); }
+    return `${h.digest("hex")}  ${f}\n`;
   }).join("");
   return { manifest, sha256: createHash("sha256").update(manifest).digest("hex"), files: files.length, bytes };
 }
@@ -808,9 +815,23 @@ export const TEST_ATTR = /^\s*#\[[a-z_:]*test\b/;
 export const FN_LINE = /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:const\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s+([a-z_][a-z0-9_]*)/;
 export const TRAILER = /^Re-verified: (\S+)(?: (\S+))? — (\S.*)$/;
 // A screenshot or recording added or changed under any track's results
-// transcripts (README "Evidence tiers"): it needs a `Ruling:` trailer on the
-// newest commit that adds or changes it, whose ledger row CI's `ruling
-// trailers` step checks. `s`: git allows a line terminator in a path.
+// transcripts (README "Evidence tiers"): the newest commit that writes it
+// must keep it by name (`keptBy`). `s`: git allows a line terminator in a path.
+// A capture is kept only by name: a `Capture-kept: <path> — <ruling id>` line
+// in the commit that writes it, the id also in that commit's `Ruling:` trailer
+// (so CI's `ruling trailers` step checks its ledger row), and never the ruling
+// that keeps captures out. A bare `Ruling:` line, an unrelated decision, keeps
+// nothing. Returns the id, or null.
+const POLICY_RULING = "rr-evidence-tiers-1";
+export function keptBy(body, file) {
+  const lines = body.split("\n").map((l) => l.replace(/\r$/, ""));
+  const ids = lines.flatMap((l) => l.match(/^Ruling:[ \t]*(\S+)\s*$/)?.[1] ?? []);
+  for (const l of lines) {
+    const m = l.match(/^Capture-kept: (.+) — (\S+)$/);
+    if (m && m[1] === file && m[2] !== POLICY_RULING && ids.includes(m[2])) return m[2];
+  }
+  return null;
+}
 export const RAW_MEDIA = /^docs\/prds\/[^/]+\/results\/transcripts\/.+\.(?:png|jpe?g|heic|heif|avif|gif|webp|bmp|tiff?|mov|mp4|m4v|webm|mkv|avi)$/is;
 export const HOW = { splice: /^splice (?=.*(?<![0-9])\d{8}-\d{6}Z-\d+-\d{6}(?![0-9])).* at [0-9a-f]{7,40}$/, mechanical: /^mechanical: \S/, ruling: /^operator ruling \d{4}-\d{2}-\d{2}\b/ };
 
@@ -1056,14 +1077,26 @@ export function touched({ repo = REPO, scopes = SCOPES, base, head = "HEAD" }) {
   // a user's `log.follow` would follow a moved capture to its old path and
   // credit the commit that added it there. `--topo-order`: "newest" is by
   // ancestry, never by a commit date a cherry-pick or a skewed clock wrote.
-  const media = mustGit(repo, ["diff", "--no-color", "--no-ext-diff", "--no-renames", "--diff-filter=AMT", "--name-only", "-z", mb, tip])
-    .split("\0").filter((f) => RAW_MEDIA.test(f))
-    .map((file) => {
-      const adders = mustGit(repo, ["log", "--no-show-signature", "--no-follow", "--topo-order", "--format=%H", "--diff-filter=AMT", "--no-renames", `${mb}..${tip}`, "--", `:(literal)${file}`]).split("\n").filter(Boolean);
-      const newest = adders[0];
-      const ruled = newest !== undefined && /^Ruling:[ \t]*\S/m.test(mustGit(repo, ["log", "--no-show-signature", "-1", "--format=%B", newest]));
-      return { file, ruled: ruled ? newest : null };
-    });
+  // `git log` lists no merge for a path, so a merge whose result differs
+  // there from every parent (its own resolution wrote the bytes) is found by
+  // asking each merge in the range; it is the writer when it is newer, by
+  // ancestry, than every commit `git log` names, and a merge's write is never
+  // ruled.
+  const mediaPaths = mustGit(repo, ["diff", "--no-color", "--no-ext-diff", "--no-renames", "--diff-filter=AMT", "--name-only", "-z", mb, tip])
+    .split("\0").filter((f) => RAW_MEDIA.test(f));
+  const topo = mediaPaths.length ? mustGit(repo, ["rev-list", "--topo-order", `${mb}..${tip}`]).split("\n").filter(Boolean) : [];
+  const mergesIn = mediaPaths.length ? mustGit(repo, ["rev-list", "--merges", `${mb}..${tip}`]).split("\n").filter(Boolean) : [];
+  const blobAt = (rev, file) => { const r = git(repo, ["rev-parse", "--verify", "--quiet", `${rev}:${file}`]); return r.status === 0 ? r.stdout.trim() : null; };
+  const parentsOf = (c) => mustGit(repo, ["rev-list", "--parents", "-n", "1", c]).trim().split(" ").slice(1);
+  const media = mediaPaths.map((file) => {
+    const writers = mustGit(repo, ["log", "--no-show-signature", "--no-follow", "--topo-order", "--format=%H", "--diff-filter=AMT", "--no-renames", `${mb}..${tip}`, "--", `:(literal)${file}`]).split("\n").filter(Boolean);
+    for (const m of mergesIn) { const own = blobAt(m, file); if (own !== null && parentsOf(m).every((p) => blobAt(p, file) !== own)) writers.push(m); }
+    writers.sort((x, y) => topo.indexOf(x) - topo.indexOf(y));
+    const by = writers[0] ?? null;
+    const merge = by !== null && mergesIn.includes(by);
+    const kept = by !== null && !merge ? keptBy(mustGit(repo, ["log", "--no-show-signature", "-1", "--format=%B", by]), file) : null;
+    return { file, by, merge, kept, ruled: kept ? by : null };
+  });
 
   // Each trailer keeps the commit it sits on: it covers a pin's changes in
   // that commit and the commits before it, never a later commit's.
@@ -1114,7 +1147,7 @@ export const touchedPasses = (t) => t.hits.every((h) => h.cover) && t.media.ever
 
 function printTouched(t) {
   const failed = t.hits.filter((h) => !h.cover);
-  console.log(`touched: ${t.pins} pin(s) named by ${t.records} record(s); ${t.mb.slice(0, 8)}..${t.tip.slice(0, 8)} touches ${t.hits.length}, ${failed.length} without a Re-verified trailer`);
+  console.log(`touched: ${t.pins} pin(s) named by ${t.records} record(s); ${t.mb.slice(0, 8)}..${t.tip.slice(0, 8)} touches ${t.hits.length}, ${failed.length} without a Re-verified trailer; writes ${t.media.length} screenshot(s) or recording(s), ${t.media.filter((m) => !m.ruled).length} not kept by a Capture-kept trailer`);
   for (const h of t.hits) {
     const where = `${h.file}:${h.start}-${h.end}`;
     if (h.cover) console.log(`  ok    ${h.record} \`${h.pin}\` (${where}) — Re-verified: ${h.cover.how}`);
@@ -1122,8 +1155,11 @@ function printTouched(t) {
   }
   for (const r of t.refused) console.log(`  refused trailer: ${r.line} — ${r.problem}`);
   for (const m of t.media) {
-    if (m.ruled) console.log(`  ok    ${m.file} — a screenshot or recording, added with a Ruling: trailer at ${m.ruled.slice(0, 8)}`);
-    else console.log(`  FAIL  ${m.file} — a screenshot or recording stays out of the repository: archive it and name it in the record's derivation.raw_archive (tools/evidence/README.md "Evidence tiers"), or add a Ruling: trailer to the commit that adds it`);
+    if (m.ruled) console.log(`  ok    ${m.file} — a screenshot or recording, kept at ${m.ruled.slice(0, 8)} under ${m.kept}`);
+    else {
+      const fix = m.merge ? `merge ${m.by.slice(0, 8)}'s own resolution wrote it, and a merge's write is never ruled: write it in a plain commit` : `or, where a ruling keeps it, add \`Capture-kept: ${m.file} — <ruling id>\` and that ruling's \`Ruling:\` trailer to ${m.by.slice(0, 8)}, the newest commit that writes it`;
+      console.log(`  FAIL  ${m.file} — a screenshot or recording stays out of the repository: archive it and name it in the record's derivation.raw_archive (tools/evidence/README.md "Evidence tiers"), ${fix}`);
+    }
   }
   if (t.advisory.length) {
     console.log("advisory — records whose close texts name a path this diff touches (the PR template's \"Evidence touched\" block):");
@@ -1624,9 +1660,16 @@ function selfTest() {
     w("capture-a/caf\u00e9.png", "x");
     expectThrow("a non-ASCII name in a capture", "printable ASCII", () => archiveManifest(capA));
     rmSync(join(capA, "caf\u00e9.png"));
-    w("capture-a/a/.DS_Store", "x");
-    expectThrow("a file browser's metadata in a capture", "a file browser's metadata", () => archiveManifest(capA));
-    rmSync(join(capA, "a/.DS_Store"));
+    for (const junk of ["a/.DS_Store", "Thumbs.db", "a/Desktop.ini", "._b.txt"]) {
+      w(`capture-a/${junk}`, "x");
+      expectThrow(`the OS's ${junk} in a capture`, "the OS's metadata", () => archiveManifest(capA));
+      rmSync(join(capA, junk));
+    }
+    // A file past one chunk hashes as its whole bytes do.
+    const big = Buffer.alloc(2 * ARCHIVE_CHUNK + 7, 0x61);
+    big[ARCHIVE_CHUNK] = 0x62;
+    w("capture-big/big.bin", big);
+    if (archiveManifest(join(root, "capture-big")).manifest !== `${createHash("sha256").update(big).digest("hex")}  big.bin\n`) throw new Error("self-test: a file past one chunk hashed otherwise than its bytes");
     w("capture-a/a/-x.png", "x");
     expectThrow("a name starting with `-` in a capture", "a name starting with `-`", () => archiveManifest(capA));
     rmSync(join(capA, "a/-x.png"));
@@ -2052,31 +2095,51 @@ ${extra}`;
     }
     // A screenshot or recording added under a results transcripts folder.
     const shot = `${shots}/T1/screen.png`;
+    const kept = (f = shot, id = "rr-x-1") => `Ruling: ${id}\nCapture-kept: ${f} — ${id}`;
     const addShot = (f = shot) => () => w(f, "png bytes");
     expect("a screenshot added", addShot(), "capture", { failed: "", media: shot, pass: "false" });
-    expect("a screenshot added with a Ruling: trailer", addShot(), "capture\n\nRuling: rr-x-1", { media: "", mediaRuled: shot, pass: "true" });
+    expect("a screenshot kept by name under a ruling", addShot(), `capture\n\n${kept()}`, { media: "", mediaRuled: shot, pass: "true" });
+    expect("a Ruling: trailer alone keeps no capture", addShot(), "capture\n\nRuling: rr-x-1", { media: shot, pass: "false" });
+    expect("a Capture-kept line whose id is no Ruling: trailer", addShot(), `capture\n\nRuling: rr-x-2\nCapture-kept: ${shot} — rr-x-1`, { media: shot, pass: "false" });
+    expect("a Capture-kept line naming another path", addShot(), `capture\n\n${kept(`${shots}/T1/other.png`)}`, { media: shot, pass: "false" });
+    expect("the policy's own ruling keeps no capture", addShot(), `capture\n\n${kept(shot, "rr-evidence-tiers-1")}`, { media: shot, pass: "false" });
     expect("an uppercase extension and a space in the name", addShot(`${shots}/T1/Screen Shot 1.PNG`), "capture", { media: `${shots}/T1/Screen Shot 1.PNG` });
     expect("a recording added", addShot(`${shots}/T1/demo.mov`), "capture", { media: `${shots}/T1/demo.mov` });
     expect("a WebM recording added", addShot(`${shots}/T1/demo.webm`), "capture", { media: `${shots}/T1/demo.webm` });
     expect("a text capture added", addShot(`${shots}/T1/audit.jsonl`), "capture", { media: "", pass: "true" });
     expect("an image outside a results transcripts folder", addShot("docs/img/diagram.png"), "diagram", { media: "" });
     expect("a committed screenshot overwritten", addShot(`${shots}/T0/old.png`), "re-crop", { media: `${shots}/T0/old.png`, pass: "false" });
-    expect("a committed screenshot overwritten with a Ruling: trailer", addShot(`${shots}/T0/old.png`), "re-crop\n\nRuling: rr-x-1", { media: "", mediaRuled: `${shots}/T0/old.png` });
-    seq("a ruled add, then new bytes with no trailer", [[addShot(), "capture\n\nRuling: rr-x-1"], [() => w(shot, "other bytes"), "swap"]], { media: shot, pass: "false" });
+    expect("a committed screenshot overwritten with a Ruling: trailer", addShot(`${shots}/T0/old.png`), `re-crop\n\n${kept(`${shots}/T0/old.png`)}`, { media: "", mediaRuled: `${shots}/T0/old.png` });
+    seq("a ruled add, then new bytes with no trailer", [[addShot(), `capture\n\n${kept()}`], [() => w(shot, "other bytes"), "swap"]], { media: shot, pass: "false" });
     expect("a line separator in the name", addShot(`${shots}/T1/a\u2028b.png`), "capture", { media: `${shots}/T1/a\u2028b.png` });
     expect("an M4V recording added", addShot(`${shots}/T1/demo.m4v`), "capture", { media: `${shots}/T1/demo.m4v` });
     expect("a committed screenshot moved", () => g("mv", `${shots}/T0/old.png`, `${shots}/T0/moved.png`), "move", { media: `${shots}/T0/moved.png` });
-    expect("a Ruling: word inside a line is no trailer", addShot(), "capture, see Ruling: rr-x-1", { media: shot });
-    seq("the Ruling: trailer on a later commit than the add", [[addShot(), "capture"], [() => {}, "ruled\n\nRuling: rr-x-1"]], { media: shot });
-    seq("a ruled add removed, then re-added without a trailer", [[addShot(), "capture\n\nRuling: rr-x-1"], [() => rmSync(join(root, shot)), "removed"], [addShot(), "capture again"]], { media: shot, pass: "false" });
+    expect("a Capture-kept inside a line is no trailer", addShot(), `capture, see Capture-kept: ${shot} — rr-x-1\n\nRuling: rr-x-1`, { media: shot });
+    seq("the Ruling: trailer on a later commit than the add", [[addShot(), "capture"], [() => {}, `ruled\n\n${kept()}`]], { media: shot });
+    seq("a ruled add removed, then re-added without a trailer", [[addShot(), `capture\n\n${kept()}`], [() => rmSync(join(root, shot)), "removed"], [addShot(), "capture again"]], { media: shot, pass: "false" });
     seq("a screenshot added, then removed", [[addShot(), "capture"], [() => rmSync(join(root, shot)), "removed"]], { media: "" });
+    // A merge's own resolution writes the capture after ruled commits on both
+    // sides: the merge is the writer, and fails; taking one side's ruled bytes
+    // as they are is no write of its own.
+    const mergeSide = (own) => () => {
+      const side = `side-shot-${cases}`;
+      g("checkout", "-q", "-B", side, `case-${cases}`);
+      commit(() => w(shot, "side bytes"), `side\n\n${kept()}`);
+      g("checkout", "-q", `case-${cases}`);
+      commit(() => w("src/other.rs", "fn q() {}\n"), "branch moves on");
+      g("merge", "-q", "--no-ff", "--no-commit", side);
+      if (own) w(shot, "the merge's own bytes");
+      g("add", "-A"); g("commit", "-q", "--no-edit");
+    };
+    seq("a merge's own resolution writes a capture after ruled commits", [[addShot(), `capture\n\n${kept()}`]], { media: shot, pass: "false" }, "main", mergeSide(true));
+    seq("a merge takes one side's ruled capture as it is", [[addShot(), `capture\n\n${kept()}`]], { media: "", mediaRuled: shot, pass: "true" }, "main", mergeSide(false));
     // The user's git config must not reshape the diff the parse reads.
     for (const [k, v] of [["diff.noprefix", "true"], ["color.ui", "always"], ["color.diff", "always"]]) g("config", k, v);
     expect("the pin edited under diff.noprefix and forced colour", weaken, "weaken", { failed: "the_pinned_case" });
     for (const k of ["diff.noprefix", "color.ui", "color.diff"]) g("config", "--unset", k);
     // Nor follow a moved capture back to a ruled add at its old path.
     g("config", "log.follow", "true");
-    seq("a ruled add, then moved with no trailer, under log.follow", [[addShot(), "capture\n\nRuling: rr-x-1"], [() => g("mv", shot, `${shots}/T1/moved.png`), "move"]], { media: `${shots}/T1/moved.png`, pass: "false" });
+    seq("a ruled add, then moved with no trailer, under log.follow", [[addShot(), `capture\n\n${kept()}`], [() => g("mv", shot, `${shots}/T1/moved.png`), "move"]], { media: `${shots}/T1/moved.png`, pass: "false" });
     g("config", "--unset", "log.follow");
   } finally { rmSync(root, { recursive: true, force: true }); }
   return cases;

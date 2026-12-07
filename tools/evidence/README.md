@@ -138,8 +138,11 @@ each exactly:
   `<sha256 of the file>  <path>` line per file, `/`-separated, sorted by bytes;
   only plain files are allowed, named in printable ASCII other than `\`, and
   no name part may start with `-` (the one-liner's `shasum` would read it as
-  an option), and a `.DS_Store` or `Thumbs.db` a file browser wrote is refused, so opening the
-  folder cannot change its digest: remove it and hash again. A
+  an option), and the metadata the OS writes beside a capture (`.DS_Store`,
+  `Thumbs.db`, `desktop.ini`, an AppleDouble `._*` file from a copy onto SMB
+  or exFAT) is refused, so the digest cannot change under a capture nobody
+  edited: remove it and hash again. Files are read in chunks, so a recording
+  past 2 GiB hashes too. A
   tarball's own hash depends on the tar and zstd versions and on mtimes, so the
   same capture would hash differently on two hosts. The manifest's digest does
   not, and it is the same for a public bundle and a private archive.
@@ -391,12 +394,18 @@ diff from `merge-base(<base>, <head>)` and:
   `.avif`, `.gif`, `.webp`, `.bmp`, `.tif`, `.tiff`, `.mov`, `.mp4`, `.m4v`,
   `.webm`, `.mkv`, `.avi`, any case; a PDF is not on the list, being as often a
   document as a capture) under `docs/prds/<track>/results/transcripts/`
-  ("Evidence tiers"), unless the newest commit that adds or changes it carries
-  a `Ruling:` trailer at column 0, whose ledger row CI's `ruling trailers` step
-  checks. A capture added and removed again in the range is not flagged; an
+  ("Evidence tiers"), unless the newest commit that adds or changes it keeps it
+  by name: a `Capture-kept: <path> — <ruling id>` line at column 0 naming the
+  path exactly, whose id is also that commit's `Ruling:` trailer (so CI's
+  `ruling trailers` step checks its ledger row) and is never
+  `rr-evidence-tiers-1`, the ruling that keeps captures out. A bare `Ruling:`
+  line keeps nothing; a path with a line terminator cannot be named on one line,
+  so it cannot be kept. A capture added and removed again in the range is not flagged; an
   earlier ruled commit does not cover bytes a later one wrote; a committed one
-  moved to a new path is an add; one that only a merge's own resolution writes
-  has no such commit, and fails. Deleting a committed capture is not flagged. The
+  moved to a new path is an add; a merge whose result differs at the path from
+  every parent wrote it itself, counts as the newest writer when it is newer by
+  ancestry than every other, and fails, since a merge's write is never ruled
+  (taking one side's bytes as they are is no write of its own). Deleting a committed capture is not flagged. The
   captures committed before the rule are flagged only when a change writes them;
 - prints, as advice, the records whose close texts backtick a path the diff
   touches: the rows of the PR template's "Evidence touched" block.
