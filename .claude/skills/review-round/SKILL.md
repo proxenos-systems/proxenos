@@ -2,7 +2,6 @@
 name: review-round
 description: The local review round before EVERY push, except the kinds in docs/build/review-process.md "Pushes that skip the local round" — a medium --fix fixer pass, its diff read hunk by hunk, the gate, then a fresh read-only pre-check with the severity floor and one rule-level lens; then the PR's thread lifecycle (threads.sh reply, close-round).
 argument-hint: [lens]
-disable-model-invocation: true
 ---
 Run one local review round in the worktree, before a push (except the kinds in
 "Pushes that skip the local round"). The process page is
@@ -32,9 +31,16 @@ against it holds only this branch's changes. An empty `--stat` (nothing
 committed since the last push) means there is nothing to review: no round,
 not a void one. Note the round number (1 or 2).
 
-**1. Fixer.** Invoke the `code-review` skill with `medium --fix <BASE>...HEAD`
-(the sha spelled out; it reads a target as a range only when both ends are
-plain refs). With no target it picks the range itself —
+**1. Fixer.** Run this one command from Bash in the worktree, as one line,
+with `<BASE>` replaced by step 0's full 40-hex sha and nothing else changed:
+```
+env -u CLAUDE_CODE_MESSAGING_SOCKET -u CLAUDE_CODE_MESSAGING_TOKEN PROXENOS_HEADLESS_FIXER=1 claude -p "/code-review medium --fix <BASE>...HEAD" --model claude-opus-5-5 --permission-mode acceptEdits --strict-mcp-config --tools "Read,Grep,Glob,Edit,Write,Bash" --allowedTools "Bash(git diff:*),Bash(git log:*),Bash(git show:*)" --disallowedTools "Workflow,ScheduleWakeup,ReportFindings,SendMessage,ListAgents" < /dev/null
+```
+`.claude/hooks/headless-fixer-guard.py` refuses any other `claude` call in
+this repo, and holds the child's shell to read-only git while the marker is
+set; its header names what it does not catch. The sha is spelled out because
+`/code-review` reads a target as a range only when both ends are plain refs.
+With no target it picks the range itself —
 `@{upstream}...HEAD`, else `main...HEAD` (a stale local `main` drags in other
 people's commits, and `--fix` edits them) or `HEAD~1` (the last commit only)
 — read from the recipe text of the local CLI (2.1.296; the review job pins
@@ -54,7 +60,10 @@ false):
   a **ruling line** for the operator — `MAJOR <path:line>: <finding> — skipped
   because <reason>` — never an edit you improvise.
 
-**2. Read the fixer's diff.** `git diff` (the fixer's edits), hunk by hunk,
+**2. Read the fixer's diff.** The fixer cannot edit under `.claude/` (its
+permission mode refuses it): fix a `.claude/` hunk the round's findings call
+for by hand, and name it in the pre-check. Then `git diff` (the fixer's
+edits), hunk by hunk,
 and every file in `git status --porcelain` marked `??` that the fixer created
 (`git diff` never shows a new file). Revert, with Edit, every hunk that is
 polish-only or reaches past the finding it answers; delete a new file you do

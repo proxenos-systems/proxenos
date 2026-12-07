@@ -33,13 +33,21 @@ A PR takes the highest tier any of its changes falls in.
 **The local round** (`.claude/skills/review-round/SKILL.md` has the steps):
 commit the work; fix the range by sha (the last push for a fix round; the
 whole PR against `origin/main` before the first push or after main was merged
-in); `/code-review medium --fix <base>...HEAD` as the fixer; read the fixer's
+in); the fixer, `/code-review medium --fix <base>...HEAD`, run as the skill's
+one fixed headless command; read the fixer's
 diff hunk by hunk, new files included, and revert anything polish-only or
 over-reaching; the gate (`scripts/gate.sh fast`, or the affected crate or
 panoptest suites); then a fresh read-only pre-check subagent with the
 severity floor and ONE rule-level lens. Only an answer of exactly `CLEAN` is
 a clean round; an empty or malformed one is void. A MAJOR stops the loop and
 goes to the operator; minors are fixed and committed before round 2.
+
+**The fixer's lock.** Where `.claude/hooks/headless-fixer-guard.py` is in
+force on the branch a builder works from, the fixer runs with no lock window
+and holds no other lane: its shell runs only read-only git, it builds
+nothing, and it edits only its own worktree. The gate and `touched` after it
+run in the lock, as step 3 of a lane's order says. On a branch without the
+hook, the fixer is typed by hand and keeps its lock window.
 
 A PR touching docs/decisions/rulings.md or docs/decisions/pending/: the
 pre-check's lens includes a privacy read of each added or corrected entry
@@ -104,9 +112,11 @@ listed below), and each fix a review asks for runs them again from step 1:
    it (red, with a parsed row), and the round's report names that run. A commit
    that changes a splice's own lines re-cuts that splice in that commit, its
    uncited run before it.
-2. **The local round and its fixes** (the round's steps are above; the skill is
-   not model-invocable, so a builder runs its steps by hand, whole and in order,
-   on its coordinator's go). Text a review triage already names goes in that
+2. **The local round and its fixes** (the round's steps are above). A builder
+   runs them itself, whole and in order, on its coordinator's go, with no typed
+   command: the fixer, the hunk-by-hunk read of its diff, and the gate. The
+   fresh read-only pre-check, and the one pre-check to the arbiter before any
+   fix commit, are unchanged. Text a review triage already names goes in that
    round's fix commit, whose message names both the code and the text; later
    text goes in one docs commit before step 6's freeze. That commit takes the
    local round unless it is kind (a); it, or that round's fix commit when the
