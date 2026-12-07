@@ -38,11 +38,11 @@ unread, which matches the shell: it reads that body as text, not as commands.
   `-k`/`--kill-after`, decimal durations; `caffeinate -t`/`-w`; `exec -a`; `time`/`command`/`nohup` flags),
   wrappers `noglob`/`stdbuf`/`arch`/`elif`, skip leading redirections, a row per shape; or take any unknown
   token before `git` as a wrapper, silent rows for `git` as an argument (`echo git reset --hard`, `man git`).
-  Either way, an option check stops at `--` (#902's /review: `git log ... -- --oneline` passed its fixer form)
-  and allow-lists beat ban lists (its local round 3, 9f16f9d7: a format-placeholder ban leaked `%-%GG`).
+  Either way, option checks stop at `--` (#902's /review: `git log ... -- --oneline` passed #902's fixer form)
+  and allow-lists beat ban lists (#902's local round 3, 9f16f9d7: a format-placeholder ban leaked `%-%GG`).
 - Salvage, with rows, from #902's head: 38186c9acbc123db27ce8b70b1135bc7d930c3e0 (move into `shellsplit.py`),
   f49066f21c40b0a68bfc2c7e585ea7c47877fa0d + 51aade9c62db38b03b5038175055bdaa81856559 (no heredoc delimiter in
-  quotes, arithmetic, `${..}`, `$'..'`, comments) and b2c13e140c7792073db4bf1f048c39df04632efe (option tables,
-  basename read). Alone, b2c13e14 false-denies behind `env -C`; f49066f2 passes a reset after a quoted line in
-  a heredoc in `"$(..)"` (bisected on copies of #902's commits, not measured on main): add #902's two review
-  fixes, in 7729bace6281c5676f39ed2e2646252b26123ac8 on branch chore/headless-fixer, described in its message.
+  quotes, arithmetic, `${..}`, `$'..'`, comments) and b2c13e140c7792073db4bf1f048c39df04632efe (wrapper option
+  tables, basename read). Alone, b2c13e14 false-denies behind `env -C` and f49066f2 passes a reset after a
+  quoted line in a heredoc in `"$(..)"` (bisected on copies of #902's commits, not measured on main): add
+  #902's two review fixes: 7729bace6281c5676f39ed2e2646252b26123ac8 on chore/headless-fixer, see its message.
