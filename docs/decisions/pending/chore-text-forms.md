@@ -1,5 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-tf-r3-triage-1 | 2026-12-06 | Arbiter: the third and last local review round's findings are fixed in one commit, each with a test; in an item filed from the form's date, a shape whose CommonMark reading turns on a list item, quote or HTML block is refused rather than modelled, and the header holds fields only; two git inputs are named as residuals. [§](#rr-tf-r3-triage-1--the-third-and-last-local-review-rounds-triage) |
 | rr-text-forms-r2-triage-1 | 2026-12-06 | Arbiter: the second local review round's findings are fixed in one commit; a close line's counts are optional and follow the record; both history checks read only this tree's own repository; a quote-check fault in older code is filed as an owed item; and a third, last round runs. [§](#rr-text-forms-r2-triage-1--the-second-local-review-rounds-triage) |
 | rr-text-forms-staged-merge-1 | 2026-12-06 | Arbiter: a commit message's owed and future ids are read at the trial merge with the staged patch applied, as a posted text's are, so the operator's no-false-FAIL pick holds in both stages. [§](#rr-text-forms-staged-merge-1--a-commit-messages-ids-are-read-at-the-merge-too) |
 | rr-text-forms-r1-triage-1 | 2026-12-06 | Operator and arbiter: the quote check reads an owed or future id in a posted text at the trial merge, and an id whose file the branch or the patch deletes is found; the local review round's other findings are fixed in one commit and a fence fault in older code is filed as an owed item. [§](#rr-text-forms-r1-triage-1--the-first-local-review-rounds-triage) |
@@ -65,4 +66,14 @@
 - **Question:** The second round's fixer fixed five faults and left seven, and its separate pre-check found six more in the owed form, the close line and the history checks. Which are fixed, how does a close line name a run whose record holds no test counts, and does a third round run?
 - **Decision:** The fixer's five fixes stand. Headings inside block quotes and list items, a comment closed on its first line, the test attribute on the fn's line, paths outside the repository, a tree read through another work tree's repository (in the close-line and the Filed checks), the README's line-ending sentence and an unisolated test clone are fixed in one commit. A close line's passed and failed counts are optional: with a record named, they match the record's when it holds counts and are absent when it holds none. A Rust-comment false pass and a partial clone are named as residuals; a track-blind owed lookup in older code is filed as an owed item. Three findings are declined as the design. A third round runs, and it is the last.
 - **Why:** A written count the record does not hold would state a fact it lacks; the review rounds end only at a round with no correctness finding, or after three.
+- **Supersedes:** none
+
+### rr-tf-r3-triage-1 — the third and last local review round's triage
+
+- **Date:** 2026-12-06
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** The third round's fixer made one fix and left seven findings, and its pre-check found four more. Some are shapes where CommonMark's reading of a heading or fence depends on a list item, quote or HTML block around it. Which are fixed, and how are the container shapes closed in a round that has no review round after it?
+- **Decision:** The fixer's fix stands. The test-search hang, prose or headings in an item's header, the status call's optional lock, symlinks read as files and path-qualified names are fixed in one commit, each with a test that fails without it. The system attributes file and the index's skip flags are named as residuals. The container shapes are refused outright in items filed from the form's date, one test per shape, rather than modelled: an indented heading line, a fence opened indented or inside a list item or quote, an underline inside a quote or list item, and a heading line inside an HTML block.
+- **Why:** A strict refusal closes each false pass by construction without a parser rework that no later round would review, and the PR's review still reads it.
 - **Supersedes:** none

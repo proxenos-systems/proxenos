@@ -7,7 +7,7 @@
 // worked example walks one item through each fate, the promotion included.
 // TRACKER_SOURCE can point at a spliced tracker.mjs for discrimination.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -597,7 +597,7 @@ test('the owed form: fences and headings are read as CommonMark reads them, so n
   assertFinding((await lint(t, { files: formed(`${GAP}~~~\n\`\`\`\n~~~\n## Notes\n\nA note.\n`) })).msgs, notes);
   // a line that opens with inline code is no fence (a ` fence's info string holds no `)
   assertFinding((await lint(t, { files: formed(`${GAP}\`\`\`x\`\`\` is the flag.\n## Notes\n\nA note.\n`) })).msgs, notes);
-  // an ATX heading indented up to three spaces is a heading
+  // an ATX heading indented up to three spaces is a heading, and refused as an indented one
   assertFinding((await lint(t, { files: formed(`${GAP}   ## Notes\n\nA note.\n`) })).msgs, notes);
   // a setext heading is a heading
   assertFinding((await lint(t, { files: formed(`${GAP}\nNotes\n-----\n\nA note.\n`) })).msgs,
@@ -614,6 +614,57 @@ test('the owed form: a heading inside a block quote or a list item is a heading,
     assertFinding((await lint(t, { files: formed(`${GAP}${lead}## Notes\n`) })).msgs,
       new RegExp(`06-formed\\.md:\\d+: an item filed from 2026-12-06 has no heading but its sections .* \\(got \`${lead.replace('.', '\\.')}## Notes\`\\)`));
   }
+});
+
+// Where CommonMark's reading turns on a container, the form refuses the shape outright (rr-tf-r3-triage-1).
+test('the owed form: a heading on a list item\'s line, or indented after a list, is refused', async (t) => {
+  const indented = /06-formed\.md:\d+: .*each at column 0; an indented heading line may sit in a list item or be code \(got `## (Bounds|Notes|Other)`\)/;
+  // on a list item's continuation line, where CommonMark reads it inside the item
+  assertFinding((await lint(t, { files: formed('## The gap\ntext\n- a bullet\n  ## Bounds\n  more\n') })).msgs, indented);
+  // indented after a list: four spaces past a blank line, and five under a `10.` item
+  assertFinding((await lint(t, { files: formed(`${GAP}- a bullet\n\n    ## Notes\n    more\n`) })).msgs, indented);
+  assertFinding((await lint(t, { files: formed(`${GAP}10. item\n     ## Other\n`) })).msgs, indented);
+});
+
+test('the owed form: a fence opened inside a list item or quote, or indented, is refused', async (t) => {
+  const boxed = /06-formed\.md:\d+: a code fence in an item filed from 2026-12-06 opens at column 0, outside a list item or quote \(got `/;
+  // the item's end would close it in CommonMark, so the `## Other` after it is a heading this lint would miss
+  assertFinding((await lint(t, { files: formed(`${GAP}- item\n  \`\`\`\n## Other\nx\n\`\`\`\n`) })).msgs, boxed);
+  assertFinding((await lint(t, { files: formed(`${GAP}- \`\`\`\n  x\n\`\`\`\n`) })).msgs, boxed);
+  assertFinding((await lint(t, { files: formed(`${GAP}> \`\`\`\n> x\n\`\`\`\n`) })).msgs, boxed);
+  assertFinding((await lint(t, { files: formed(`${GAP}  \`\`\`\n  x\n  \`\`\`\n`) })).msgs, boxed);
+  // inline code opening a list item is no fence
+  assert.deepEqual((await lint(t, { files: formed(`${GAP}- \`\`\`x\`\`\` is the flag\n`) })).msgs, []);
+});
+
+test('the owed form: a heading line inside an HTML block is refused', async (t) => {
+  const inHtml = /06-formed\.md:\d+: a heading line inside an HTML block is HTML to CommonMark, never a heading or a section: .* \(got `## Bounds`\)/;
+  for (const tag of ['<details>', '<div>', '<pre>']) {
+    assertFinding((await lint(t, { files: formed(`${GAP}${tag}\n## Bounds\n\nA bound.\n`) })).msgs, inHtml);
+  }
+  // a <pre> block runs past a blank line to its end tag; a closed block hides nothing after its blank line
+  assertFinding((await lint(t, { files: formed(`${GAP}<pre>\n\n## Bounds\n</pre>\n`) })).msgs, inHtml);
+  const html = `${GAP}<details>\n<summary>more</summary>\n</details>\n\n<pre>a</pre>\n## Bounds\n\nA bound.\n`;
+  assert.deepEqual((await lint(t, { files: formed(html) })).msgs, []);
+});
+
+test('the owed form: a line underlined inside a quote or list item is refused', async (t) => {
+  const under = /06-formed\.md:\d+: .*a line underlined with = or - inside a quote or list item is a setext heading there \(got `(> |- )Notes`\)/;
+  assertFinding((await lint(t, { files: formed(`${GAP}> Notes\n> ---\n`) })).msgs, under);
+  assertFinding((await lint(t, { files: formed(`${GAP}- Notes\n  ---\n`) })).msgs, under);
+  assertFinding((await lint(t, { files: formed(`${GAP}> Notes\n> ===\n`) })).msgs, under);
+});
+
+test('the owed form: the header holds fields only, so no heading or prose there escapes the form', async (t) => {
+  const header = (extra, filed = FORM_DATE) => ({ ...WORKED, [`${P8}/06-formed.md`]: item('06', 'Owed', extra, { body: GAP, filed }) });
+  const loose = (await lint(t, { files: header('>\n> ## Notes\n> A narrative the sections would cap.\n') })).msgs;
+  assertFinding(loose, /06-formed\.md:\d+: the header of an item filed from 2026-12-06 holds its fields only: a heading or underline inside it renders as one \(got `> ## Notes`\)/);
+  assertFinding(loose, /06-formed\.md:\d+: the header of an item filed from 2026-12-06 holds its fields only: move free-standing prose to a section \(got `> A narrative the sections would cap\.`\)/);
+  // right after a field it is no wrapped value: CommonMark renders it as a heading
+  assertFinding((await lint(t, { files: header('> ## Notes\n') })).msgs, /holds its fields only: a heading or underline inside it renders as one \(got `> ## Notes`\)/);
+  assertFinding((await lint(t, { files: header('> Bounds\n> ---\n') })).msgs, /holds its fields only: a heading or underline inside it renders as one \(got `> ---`\)/);
+  // an item filed before the form's date keeps its header as written
+  assert.deepEqual((await lint(t, { files: header('>\n> ## Notes\n> A narrative the sections would cap.\n', '2026-12-05') })).msgs, []);
 });
 
 test('the owed form: a comment whose first line holds --> closes there, so the heading after it is read', async (t) => {
@@ -770,6 +821,16 @@ test('the close line: a pin that names a missing test fails', async (t) => {
   }
   assertFinding(await msgsOf(t, GOOD_CLOSE.replace('pin demo::pinned_test', 'pin tools/demo/demo.test.mjs::a case nobody wrote')),
     /pin names `a case nobody wrote`, which tools\/demo\/demo\.test\.mjs does not contain/);
+  // the file holds the test's name as a word: a prefix of a longer name is not it
+  assertFinding(await msgsOf(t, GOOD_CLOSE.replace('pin demo::pinned_test', 'pin tools/demo/demo.test.mjs::the demo case hold')),
+    /pin names `the demo case hold`, which tools\/demo\/demo\.test\.mjs does not contain/);
+});
+
+test('the close line: the path ends at the first ::, and a path-qualified name is refused as one', async (t) => {
+  assertFinding(await msgsOf(t, GOOD_CLOSE.replace('lib.rs::do_thing', 'lib.rs::Demo::do_thing')),
+    /06-formed\.md:\d+: shipped names `Demo::do_thing`, a path-qualified symbol, which is not supported/);
+  assertFinding(await msgsOf(t, GOOD_CLOSE.replace('pin demo::pinned_test', 'pin demo::tests::pinned_test')),
+    /06-formed\.md:\d+: pin names test `tests::pinned_test`, a path-qualified test, which is not supported/);
 });
 
 test('the close line: run is a panoptest run id, its verdict and its counts', async (t) => {
@@ -843,19 +904,100 @@ test('the close line: a malformed registry or verdicts line is a finding, never 
   assert.ok(!msgs.some((m) => /is not in record T99/.test(m)), msgs.join('\n'));
 });
 
-test('the close line: an unreadable file is a finding on its item, never a crash that hides the rest', async (t) => {
-  // a dangling *.rs link in the working tree: the pin's search reads it, and the read fails
+test('the close line: an unreadable file is a finding on its item, never a crash that hides the rest', { skip: process.platform === 'win32' && 'a mode-000 file is readable on Windows' }, async (t) => {
+  // a read probe: where a mode-000 file still reads (root, or CAP_DAC_OVERRIDE in a container), no read can fail
+  const probe = mkdtempSync(path.join(tmpdir(), 'tracker-close-probe-'));
+  t.after(() => rmSync(probe, { recursive: true, force: true }));
+  writeFileSync(path.join(probe, 'locked'), '');
+  chmodSync(path.join(probe, 'locked'), 0o000);
+  try {
+    readFileSync(path.join(probe, 'locked'));
+    t.skip('a mode-000 file is readable here (root, or CAP_DAC_OVERRIDE)');
+    return;
+  } catch {
+    // unreadable, as the case needs
+  }
+  // a *.rs file no one may read, in the working tree: the pin's search reads it, and the read fails (a link is
+  // never read, so the file is a plain one)
   const { msgs } = await closeRun(t, { ...WORKED, ...TREE }, [(git, dir) => {
-    symlinkSync(path.join(dir, 'no-such-target.rs'), path.join(dir, 'crates/demo/src/dangling.rs'));
+    write(dir, 'crates/demo/src/locked.rs', '// no test here\n');
+    chmodSync(path.join(dir, 'crates/demo/src/locked.rs'), 0o000);
     write(dir, CLOSED, closedItem(GOOD_CLOSE.replace('pinned_test', 'no_such_test')));
   }]);
-  assertFinding(msgs, /06-formed\.md:\d+: the close line could not be checked: ENOENT/);
+  assertFinding(msgs, /06-formed\.md:\d+: the close line could not be checked: EACCES/);
 });
 
 test('the close line: a .rs name git would C-quote is read as it is', { skip: process.platform === 'win32' && 'a " is not a Windows file name' }, async (t) => {
   const odd = 'crates/demo/src/we"ird.rs';
   const files = { ...closed(GOOD_CLOSE.replace('pinned_test', 'oddly_named_test')), [odd]: '#[test]\nfn oddly_named_test() {}\n' };
   assert.deepEqual((await closeRun(t, files)).msgs, []);
+});
+
+test('the close line: a symlink, or a path through one, is not a file in either tree', { skip: process.platform === 'win32' && 'a symlink needs a privilege on Windows' }, async (t) => {
+  // committed: a link's blob is its target text, here one that holds the symbol, and one that reads as a test
+  const committed = await closeRun(t, { ...WORKED, ...TREE }, [(git, dir) => {
+    symlinkSync('do_thing', path.join(dir, 'crates/demo/src/link.rs'));
+    symlinkSync('#[test]\nfn link_test() {}', path.join(dir, 'crates/demo/src/odd.rs'));
+    write(dir, CLOSED, closedItem(GOOD_CLOSE.replace('lib.rs::do_thing', 'link.rs::do_thing').replace('pinned_test', 'link_test')));
+    git(['add', '.']);
+    git(['commit', '-q', '-m', 'close 06'], '2026-12-07T12:00:00Z');
+  }]);
+  assertFinding(committed.msgs, /06-formed\.md:\d+: shipped names crates\/demo\/src\/link\.rs, which is not a file in the tree of [0-9a-f]{12}/);
+  assertFinding(committed.msgs, /06-formed\.md:\d+: pin names test `link_test`, which no `#\[test\] fn link_test` under crates\/demo\/ defines in the tree of [0-9a-f]{12}/);
+  // in the working tree: a link to a file outside that holds the symbol and the test, and a path through a dir link
+  const outside = mkdtempSync(path.join(tmpdir(), 'tracker-close-outside-'));
+  t.after(() => rmSync(outside, { recursive: true, force: true }));
+  writeFileSync(path.join(outside, 'far.rs'), '#[test]\nfn far_test() {}\npub fn do_thing() {}\n');
+  const linked = await closeRun(t, { ...WORKED, ...TREE }, [(git, dir) => {
+    symlinkSync(path.join(outside, 'far.rs'), path.join(dir, 'crates/demo/src/far.rs'));
+    symlinkSync(outside, path.join(dir, 'crates/demo/via'));
+    write(dir, CLOSED, closedItem(GOOD_CLOSE.replace('lib.rs::do_thing', 'far.rs::do_thing').replace('pinned_test', 'far_test')));
+  }]);
+  assertFinding(linked.msgs, /06-formed\.md:\d+: shipped names crates\/demo\/src\/far\.rs, which is not a file in the working tree/);
+  assertFinding(linked.msgs, /06-formed\.md:\d+: pin names test `far_test`, which no `#\[test\] fn far_test` under crates\/demo\/ defines in the working tree/);
+  const through = await closeRun(t, { ...WORKED, ...TREE }, [(git, dir) => {
+    symlinkSync(outside, path.join(dir, 'crates/demo/via'));
+    write(dir, CLOSED, closedItem(GOOD_CLOSE.replace('src/lib.rs::do_thing', 'via/far.rs::do_thing')));
+  }]);
+  assertFinding(through.msgs, /06-formed\.md:\d+: shipped names crates\/demo\/via\/far\.rs, which is not a file in the working tree/);
+  // a dangling link: a finding on the item, never a crash
+  const dangling = await closeRun(t, { ...WORKED, ...TREE }, [(git, dir) => {
+    symlinkSync(path.join(dir, 'no-such-target.rs'), path.join(dir, 'crates/demo/src/dangling.rs'));
+    write(dir, CLOSED, closedItem(GOOD_CLOSE.replace('lib.rs::do_thing', 'dangling.rs::do_thing').replace('pinned_test', 'no_such_test')));
+  }]);
+  assertFinding(dangling.msgs, /06-formed\.md:\d+: shipped names crates\/demo\/src\/dangling\.rs, which is not a file in the working tree/);
+  assertFinding(dangling.msgs, /06-formed\.md:\d+: pin names test `no_such_test`, which no `#\[test\] fn no_such_test` under crates\/demo\/ defines in the working tree/);
+  assert.ok(!dangling.msgs.some((m) => /could not be checked/.test(m)), dangling.msgs.join('\n'));
+});
+
+test('the close line check takes no optional lock: its git status never rewrites the index', async (t) => {
+  // an inherited GIT_OPTIONAL_LOCKS=0 would do the flag's work, and hide its absence
+  delete process.env.GIT_OPTIONAL_LOCKS;
+  let before;
+  const { dir } = await closeRun(t, closed(GOOD_CLOSE), [(git, dir) => {
+    // a stat-only change: the content is the commit's, so a status that may lock refreshes the entry and writes
+    const past = new Date('2026-12-01T00:00:00Z');
+    utimesSync(path.join(dir, CLOSED), past, past);
+    before = readFileSync(path.join(dir, '.git/index'));
+  }]);
+  assert.ok(readFileSync(path.join(dir, '.git/index')).equals(before), 'the close-line check rewrote the index');
+});
+
+test('the close line: a failing test search is linear, so a long comment run cannot hang the lint', () => {
+  // run in a child under a timeout, so a search that backtracks fails this test instead of hanging the suite
+  const code = `import { closeLineFindings } from ${JSON.stringify(pathToFileURL(trackerSource).href)};
+const run = (name) => {
+  const src = 'mod tests {\\n    #[test]\\n' + '    // a note about the test\\n'.repeat(40) + '    fn ' + name + '() {}\\n}\\n';
+  const tree = { label: 'mem', isFile: () => true, isDir: (r) => r === 'crates/demo', read: () => src, rsUnder: () => ['crates/demo/src/lib.rs'] };
+  return closeLineFindings('shipped crates/demo/src/lib.rs::tests; deviation none; pin demo::pinned_test; run ${RUN} MET; applies when always', tree);
+};
+console.log(JSON.stringify({ pinned: run('pinned_test'), other: run('other_test') }));`;
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', timeout: 10_000 });
+  assert.equal(r.signal, null, `the search ran past 10 s and was killed (${r.signal})`);
+  assert.equal(r.status, 0, r.stderr);
+  const got = JSON.parse(r.stdout);
+  assert.deepEqual(got.pinned, []);
+  assert.deepEqual(got.other, ['pin names test `pinned_test`, which no `#[test] fn pinned_test` under crates/demo/ defines in mem']);
 });
 
 test('the close line: a log.showSignature config does not change the commit it resolves at', async (t) => {

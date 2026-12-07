@@ -158,15 +158,24 @@ so a shallow clone or a tree without git is a finding, never a pass; `index`,
 order: `## The gap` (required), `## Bounds` and `## Candidate fix` (each
 optional). No text comes before the first section, no other heading appears,
 no section is empty, and a section holds at most 12 nonblank lines. Headings
-and fences are read as CommonMark reads them: an ATX heading may be indented
-up to three spaces or sit inside a block quote or a list item (`> ## h` is a
-heading, never a section), a line underlined with `=` or `-` is a (setext) heading,
-and a `#` line inside a code fence is not a heading; a fence opens on three or
-more `` ` `` or `~` (a `` ` `` fence's info string holds no `` ` ``), closes only
-on a run of the same character at least as long, and one never closed is a
-finding. An HTML comment opened at the start of a line runs to the first line
-holding `-->`, its own first line included (`<!-->` closes at once), and hides
-a heading as a fence does (one never closed is a finding too). The body is read
+and fences are read as CommonMark reads them: a heading inside a block quote
+or a list item (`> ## h`) is a heading, never a section, a line underlined with
+`=` or `-` is a (setext) heading, and a `#` line inside a code fence is not a
+heading; a fence opens on three or more `` ` `` or `~` (a `` ` `` fence's info
+string holds no `` ` ``), closes only on a run of the same character at least
+as long, and one never closed is a finding. An HTML comment opened at the start
+of a line runs to the first line holding `-->`, its own first line included
+(`<!-->` closes at once), and hides a heading as a fence does (one never closed
+is a finding too). Where CommonMark's reading turns on a container, the shape is
+refused instead of read: a heading line with leading whitespace (a list item's
+continuation, or code), a fence opened indented or behind a list or quote
+marker, a line underlined behind a `>` or indented under a list item, and a
+heading line inside an HTML block are each a finding. A line opening with an
+HTML tag (`<details>`, `</div>`) starts an HTML block, which runs to the next
+blank line (`<pre>`, `<script>`, `<style>` and `<textarea>`: to the line
+holding their end tag). The header holds its fields and their wrapped lines
+only: a free-standing prose line in it, or a heading or underline line, is a
+finding. The body is read
 with a CRLF line's `\r` dropped; the header fields are not (a CRLF checkout of
 an item fails its header). An item filed before that date keeps
 the shape it was written in, and a Promoted item keeps its one-line tombstone.
@@ -190,35 +199,46 @@ modified or not yet committed, they resolve in the working tree. Like the
 Filed check, it needs the full history of this tree's own repository: a
 shallow clone, a tree without git, or a tree whose git walks up to another
 work tree's repository (both checks) is a finding. In that tree, every path is
-in the repository (never absolute, never through `..`): `shipped` names a file
-that contains the symbol as a word; `pin` names a crate under `crates/` with a `fn <test>`
-under a `#[test]` or `#[<path>::test]` attribute in one of its `.rs` files (a
-doc comment or a plain fn of that name is not a test; the attribute may share
-the fn's line, and comments and other attributes may sit between), or a file
-path that contains the test's name; `run` is a panoptest run id with its
-verdict and, when the run counted tests, its passed/failed counts; the optional
+in the repository (never absolute, never through `..`), and a symlink or a
+path through one is not a file (a committed link is its target's text, and a
+working-tree link could lead outside); each path ends at the first `::`.
+`shipped` names a file that contains the symbol as a word (one name: a
+path-qualified `Type::method` is a finding); `pin` names a crate under
+`crates/` with a `fn <test>` (one name) under a `#[test]` or `#[<path>::test]`
+attribute in one of its `.rs` files (a doc comment or a plain fn of that name
+is not a test; the attribute may share the fn's line, and comments and other
+attributes may sit between), or a file path that contains the test's name as a
+word; `run` is a panoptest run id with its verdict and, when the run counted
+tests, its passed/failed counts; the optional
 `record` names a record registered in a results directory
 (`evidence-registry.json`), whose `transcripts/<name>/evidence/verdicts.jsonl`
 holds the run (a `show` or a `meta` line) with that verdict, and with those
 passed/failed counts when its verdict holds test counts or with none when it
-holds none (only that file: a `verdicts*.jsonl` salvage file is not read). `applies when` says on which
-setting, platform or state the fix holds. A malformed registry or verdicts
-line, an unreadable file or a failed git call is a finding on its item, never
-a crash that hides the other findings.
+holds none (only that file: a `verdicts*.jsonl` salvage file is not read).
+`applies when` says on which setting, platform or state the fix holds. A
+malformed registry or verdicts line, an unreadable file or a failed git call
+is a finding on its item, never a crash that hides the other findings.
 
 The check's git calls (`status`, `log`, `cat-file`, `ls-tree`, `rev-parse`)
 pin `core.quotePath=false`, `--untracked-files=all`, `--no-show-signature`,
-`cat-file` over `show` (no textconv) and `ls-tree -z`. They inherit the rest
-of the environment, residuals none isolates: the `GIT_*` variables (`GIT_DIR`,
-`GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_CEILING_DIRECTORIES`, `GIT_CONFIG_*`),
-the repository's, global and system config (`core.fsmonitor`, `status.*`
-among them), the repository's attributes and replace refs, `HOME` and
+`--no-optional-locks` on `status` (a read-only check never takes
+`index.lock` or rewrites the index), `cat-file` over `show` (no textconv) and
+`ls-tree -z`. They inherit the rest of the environment, residuals none
+isolates: the `GIT_*` variables (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`,
+`GIT_CEILING_DIRECTORIES`, `GIT_CONFIG_*`), the repository's, global and
+system config (`core.fsmonitor`, `status.*` among them), the repository's
+attributes, the system attributes file (`$(prefix)/etc/gitattributes`; the
+`GIT_ATTR_NOSYSTEM` switch is undocumented) and replace refs, the index's
+assume-unchanged and skip-worktree flags (an edited item so flagged reads
+unmodified, so its close line resolves at its last commit), `HOME` and
 `XDG_CONFIG_HOME` (excludes and attributes) and `PATH` (which git runs). A
 partial clone (`--filter=blob:none`) is not shallow: its `cat-file` and
 `ls-tree` reads fetch missing objects over the network, or fail as findings
 on their items (the Filed check reads the same way). The test match is by
 pattern, not a Rust parse: an attribute and `fn` inside a `/* */` comment or
-a raw string still count as a test.
+a raw string still count as a test, and an attribute holding `//` between the
+test attribute and the `fn` is not read (the test reads as missing, a finding).
+Each line between matches one way only, so a search that fails is linear.
 
 Each dir has a `README.md`:
 
