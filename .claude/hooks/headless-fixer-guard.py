@@ -13,11 +13,24 @@
 #
 #   (i)  every session in this repo: a `claude` call runs only as the fixed
 #        command, `claude --version`, or `claude plugin test|validate <path>`
-#        with an in-repo path.  Found by command position (the head after env
-#        assignments and wrappers, as git-destructive-guard.py finds `git`),
-#        and also `npx`, `bunx`, `pnpm dlx` and `yarn dlx` reaching the
-#        @anthropic-ai/claude-code package.  The allowed forms match the WHOLE
-#        command, so nothing chains onto them.
+#        with an in-repo path that does not start with `-`.  The allowed forms
+#        match the WHOLE command, so nothing chains onto them.  Anything else
+#        is a claude call when, after heredoc bodies (shellsplit.
+#        strip_heredocs), single-quoted spans, double-quoted spans holding no
+#        `$(` or backtick, and comments are removed, the text holds the word
+#        `claude` or `claude.exe` (any case: macOS finds `CLAUDE` too) or the
+#        @anthropic-ai/claude-code package name.  The word's edges are the
+#        text's ends, whitespace and ;&|()`<> on both sides, plus =/\{}! before
+#        it.  Command position was a list chase (round 1 found 25+ wrapper,
+#        option, runner and expansion shapes past it); the word scan closes them
+#        all at the cost of refusing an unquoted bare `claude` used as text
+#        (`echo claude`, `git log --grep claude`), whose deny text says to
+#        single-quote it.  Not refused: `.claude/` paths, CLAUDE.md, the model
+#        id `claude-opus-5-5`, quoted text and heredoc bodies.  The head after
+#        env assignments and wrappers (as git-destructive-guard.py finds `git`)
+#        is still read, which also catches a quoted or escaped head (`"claude"`,
+#        `\claude`), and `npx`, `bunx`, `pnpm dlx` and `yarn dlx` naming the
+#        package as a quoted token.
 #   (ii) only while PROXENOS_HEADLESS_FIXER=1 (the fixed command sets it for
 #        its child): a POSITIVE form.  The first token is `git`; then diff, log
 #        or show; then the pins: `--no-ext-diff --no-textconv` for diff, plus
@@ -25,8 +38,14 @@
 #        revs (A..B, A...B, or A B; each a 7-40 hex sha or HEAD with ~N/^N), so
 #        no work-tree or index diff runs.  Every later `-` token is on the
 #        allowed list (git accepts unambiguous prefixes of long options, so a
-#        ban list would leak), `--format=` takes no `%G` placeholder (it runs
-#        the signature program), and the command uses a fixed character set
+#        ban list would leak).  log and show also need `--oneline` or a
+#        `--format=`, and every `--format=` value holds a `%`: a bare log or
+#        show uses the config's format.pretty, and a value with no `%` is a
+#        builtin or a config alias (pretty.<name>), either of which can hold
+#        `%G`; git never reads a value with a `%` as an alias (measured: git
+#        2.54 rejects the key pretty.%H).  No `%G`, `%+G`, `%-G` or `% G`
+#        placeholder (it runs the signature program), and no `%` left with no
+#        placeholder after it.  The command uses a fixed character set
 #        (no quotes, `$`, backtick, `;`, `&`, `|`, `<`, `>`, `(`, `)`,
 #        backslash, tab or newline).  The marker only narrows.
 #
@@ -35,14 +54,20 @@
 # exception denies.
 #
 # WHAT IT DOES NOT CATCH (named residuals, not fixtures).  (i) reads the typed
-# command only: `bash -c "claude ..."`, `env -S "claude ..."`, `eval`, `xargs
-# claude`, an alias or function, and a script that starts claude itself (tools/offload/offload.mjs,
-# tools/m910/run-mjolnir.sh) all pass.  It guards a session's own typed command,
-# not a hostile session.  (ii): core.pager (no tty under the Bash tool, so no
-# pager runs); this hook file or python3 missing (the settings wrapper exits 0;
-# both are outside the fixer's reach, which excludes `.claude/` and has no rm);
-# and a `.git` config the fixer wrote, which on the allowed forms reaches none
-# of the diff driver, textconv, the signature program or the pager.
+# command only.  These pass: claude inside a quoted string (`bash -c "claude
+# ..."`, `env -S 'claude ...'`, `eval 'claude ...'`, `$'claude'`, `cl"au"de`
+# as an argument); a glob (`claud?`, `[c]laude`); a variable set in an earlier
+# command or from a quoted string (`C='claude'; $C`); an alias or function;
+# and a script that starts claude itself (tools/offload/offload.mjs,
+# tools/m910/run-mjolnir.sh).  It guards a session's own typed command, not a
+# hostile session.  (ii): core.pager (no tty under the Bash tool, so no pager
+# runs); this hook file or python3 missing (the settings wrapper exits 0; both
+# are outside the fixer's reach, which excludes `.claude/` and has no rm); and
+# a git config the fixer wrote (the worktree's config lives in the primary
+# checkout's .git, outside its edit scope; not measured).  Such a config can
+# still name gpg.program, include.path or mailmap.file; with the pins and the
+# format rule, no allowed form runs the diff driver, textconv, the signature
+# program or the pager, but `%aN`/`%aE` in a --format would read a mailmap.
 #
 # Self-test (pure; no git, no model):
 #   python3 .claude/hooks/headless-fixer-guard.py --test
@@ -69,8 +94,11 @@ FIXED_TAIL = (
     '--disallowedTools "Workflow,ScheduleWakeup,ReportFindings,SendMessage,'
     'ListAgents" < /dev/null')
 FIXED = re.compile(re.escape(FIXED_HEAD) + r"[0-9a-f]{40}" + re.escape(FIXED_TAIL))
-PLUGIN = re.compile(r"claude plugin (?:test|validate) ([A-Za-z0-9._/-]+)")
+PLUGIN = re.compile(r"claude plugin (?:test|validate) ([A-Za-z0-9._/][A-Za-z0-9._/-]*)")
 PACKAGE = re.compile(r"@anthropic-ai/claude-code(?:@\S+)?")
+PACKAGE_TEXT = re.compile(r"@anthropic-ai/claude-code", re.I)
+CLAUDE_WORD = re.compile(r"(?:^|(?<=[\s;&|()`<>=/\\{}!]))claude(?:\.exe)?(?=$|[\s;&|()`<>])",
+                         re.I)
 
 OK_CHARS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
                "0123456789 ._/:^~@=,+%-")
@@ -91,7 +119,8 @@ ACTOR_II = ("proxenos headless-fixer guard, refusal (ii) (the headless fixer, "
             "PROXENOS_HEADLESS_FIXER=1)")
 FORM_II = ("git diff --no-ext-diff --no-textconv <two revs> [allowed flags] "
            "[-- paths], or git log|show --no-ext-diff --no-textconv "
-           "--no-show-signature [allowed flags] [revs] [-- paths]")
+           "--no-show-signature, then --oneline or --format=<a value with a %, "
+           "no %G>, [allowed flags] [revs] [-- paths]")
 
 
 def marker_set():
@@ -100,6 +129,28 @@ def marker_set():
 
 # --------------------------------------------------------------------------
 # (ii): the fixer's positive git form
+
+
+def format_refusal(value):
+    """Why a --format= value is refused, or None."""
+    if "%" not in value:
+        return ("a --format= value with no % (a builtin or a config alias "
+                "pretty.<name>, which can run the signature program)")
+    i = 0
+    while i < len(value):
+        if value[i] != "%":
+            i += 1
+            continue
+        if value[i + 1:i + 2] == "%":
+            i += 2
+            continue
+        j = i + 1 + (value[i + 1:i + 2] in ("-", "+", " "))
+        if j >= len(value):
+            return "a % with no placeholder after it in --format"
+        if value[j] == "G":
+            return "a %G placeholder in --format (it runs the signature program)"
+        i = j + 1
+    return None
 
 
 def fixer_refusal(cmd):
@@ -126,10 +177,16 @@ def fixer_refusal(cmd):
             revs.append(t)
             continue
         if t in ALLOWED_FLAGS or t in pins or any(p.fullmatch(t) for p in ALLOWED_PATTERNS):
-            if t.startswith("--format=") and "%G" in t:
-                return "a %G placeholder in --format (it runs the signature program)"
+            if t.startswith("--format="):
+                why = format_refusal(t[len("--format="):])
+                if why:
+                    return why
             continue
         return "an option not on the allowed list: " + t
+    shown = [t for t in toks[2 + len(pins):] if t == "--oneline" or t.startswith("--format=")]
+    if toks[1] in ("log", "show") and not shown:
+        return ("git %s needs --oneline or a --format= with a %% (a bare one uses "
+                "the config's format.pretty)" % toks[1])
     if toks[1] == "diff":
         ok = ((len(revs) == 1 and RANGE.fullmatch(revs[0]))
               or (len(revs) == 2 and all(REV.fullmatch(r) for r in revs)))
@@ -164,6 +221,45 @@ def allowed_claude_form(command, hook_input):
     return bool(m) and in_repo_path(m.group(1), hook_input)
 
 
+def unquoted_text(command):
+    """The command with single-quoted spans, double-quoted spans holding no
+    `$(` or backtick, and comments removed (heredoc bodies are already gone).
+    A kept double-quoted span loses only its quote marks."""
+    out = []
+    i, n = 0, len(command)
+    while i < n:
+        c = command[i]
+        if c == "\\" and i + 1 < n:
+            out.append(command[i:i + 2])
+            i += 2
+        elif c == "'":
+            j = command.find("'", i + 1)
+            i = n if j < 0 else j + 1
+        elif c == '"':
+            j = i + 1
+            while j < n and command[j] != '"':
+                j += 2 if command[j] == "\\" else 1
+            span = command[i + 1:j]
+            if "$(" in span or "`" in span:
+                out.append(span)
+            i = j + 1
+        elif c == "#" and (i == 0 or command[i - 1] in " \t\n;&|()<>"):
+            j = command.find("\n", i)
+            i = n if j < 0 else j
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
+
+
+def claude_word(command):
+    """The unquoted line holding the word claude or the package name, or None."""
+    for line in unquoted_text(strip_heredocs(command)).split("\n"):
+        if CLAUDE_WORD.search(line) or PACKAGE_TEXT.search(line):
+            return line.strip()
+    return None
+
+
 def claude_segment(command):
     """The first segment whose head runs claude, or None."""
     for _piped, seg in split_segments(strip_heredocs(command)):
@@ -177,7 +273,7 @@ def claude_segment(command):
         if found is None:
             continue
         name, args = found
-        if name == "claude":
+        if name.lower() in ("claude", "claude.exe"):
             return seg
         runner = name in ("npx", "bunx") or (name in ("pnpm", "yarn") and args[:1] == ["dlx"])
         if runner and any(PACKAGE.fullmatch(a) for a in args):
@@ -206,17 +302,19 @@ def check(hook_input):
     try:
         if allowed_claude_form(command, hook_input):
             return None
-        seg = claude_segment(command)
+        seg = claude_segment(command) or claude_word(command)
     except Exception:
         return None  # (i) fails open
     if seg is None:
         return None
-    return ("%s: `%s` runs claude. A session in this repo may run only the fixed "
-            "headless-fixer command (.claude/skills/review-round/SKILL.md, step 1), "
-            "`claude --version`, or `claude plugin test|validate <in-repo path>`, "
-            "each as the whole command. Any other claude run needs its own ruled "
-            "exception: report the refusal, do not retry in another form."
-            % (ACTOR_I, seg))
+    return ("%s: `%s` runs claude, or names it unquoted. A session in this repo "
+            "may run only the fixed headless-fixer command (.claude/skills/"
+            "review-round/SKILL.md, step 1), `claude --version`, or `claude plugin "
+            "test|validate <in-repo path>`, each as the whole command; any unquoted "
+            "word claude or claude.exe, or the package name, counts as a call. If "
+            "the word is only text (a grep pattern, a message), single-quote it. A "
+            "claude run needs its own ruled exception: report the refusal, do not "
+            "retry it in another form." % (ACTOR_I, seg))
 
 
 def main(argv):
@@ -265,14 +363,19 @@ ROWS_I = [
     # near misses that are not a claude call
     ("allow", 0, "ls"),
     ("allow", 0, "/usr/bin/env ls"),
-    ("allow", 0, "git log --grep claude"),
-    ("allow", 0, "echo claude"),
+    ("allow", 0, "git log --grep 'claude'"),
+    ("allow", 0, "echo 'claude'"),
+    ("allow", 0, 'grep -rn "claude" docs'),
     ("allow", 0, "cat ~/.claude/settings.json"),
+    ("allow", 0, "ls .claude/hooks && cat CLAUDE.md"),
+    ("allow", 0, "git log --grep=claude-opus-5-5"),
+    ("allow", 0, "cat ~/claude.json"),
+    ("allow", 0, "ls  # claude is not run here"),
     ("allow", 0, 'git commit -m "run claude -p later"'),
     ("allow", 0, "cat > f.md <<'EOF'\nclaude -p hi\nEOF"),
     ("allow", 0, "npx prettier --check docs"),
     ("allow", 0, "pnpm install"),
-    ("allow", 0, "yarn add " + PKG),
+    ("allow", 0, "yarn add '" + PKG + "'"),
     # other claude calls
     ("deny", 0, "claude"),
     ("deny", 0, "claude --help"),
@@ -335,13 +438,82 @@ ROWS_I = [
     ("deny", 0, "bunx " + PKG + " -p hi"),
     ("deny", 0, "pnpm dlx " + PKG + " -p hi"),
     ("deny", 0, "yarn dlx " + PKG + " -p hi"),
+    # rr-hf-r1-triage-1 (design B): an unquoted word claude, or the package name
+    ("deny", 0, "git log --grep claude"),
+    ("deny", 0, "echo claude"),
+    ("deny", 0, "yarn add " + PKG),
+    ("deny", 0, "claude plugin test --help"),
+    ("deny", 0, "claude plugin validate -x"),
+    # round 1's shapes past command position: wrapper options
+    ("deny", 0, "sudo --user root claude -p x"),
+    ("deny", 0, "sudo -iu root claude -p x"),
+    ("deny", 0, "sudo -R / claude -p x"),
+    ("deny", 0, "nice --adjustment 5 claude -p x"),
+    ("deny", 0, "timeout -s KILL 5 claude -p x"),
+    ("deny", 0, "timeout --signal KILL 5 claude -p x"),
+    ("deny", 0, "timeout 1.5 claude -p x"),
+    ("deny", 0, "caffeinate -i claude -p x"),
+    ("deny", 0, "caffeinate -t 5 claude -p x"),
+    ("deny", 0, "time -p claude -p x"),
+    ("deny", 0, "command -p claude -p x"),
+    ("deny", 0, "exec -a n claude -p x"),
+    ("deny", 0, "nohup -- claude -p x"),
+    # unlisted wrappers, a redirection first, elif
+    ("deny", 0, "noglob claude -p x"),
+    ("deny", 0, "stdbuf -oL claude -p x"),
+    ("deny", 0, "arch -arm64 claude -p x"),
+    ("deny", 0, "if false; then :; elif claude -p x; then :; fi"),
+    ("deny", 0, "</dev/null claude -p x"),
+    ("deny", 0, "xargs claude -p x"),
+    ("deny", 0, "eval claude -p x"),
+    # other names and runners
+    ("deny", 0, "claude.exe -p x"),
+    ("deny", 0, "CLAUDE -p x"),
+    ("deny", 0, "Claude.exe -p x"),
+    ("deny", 0, "npm exec " + PKG + " -- -p x"),
+    ("deny", 0, "npm x " + PKG + " -- -p x"),
+    ("deny", 0, "bun x " + PKG + " -p x"),
+    ("deny", 0, "npx --package=" + PKG + " claude -p x"),
+    ("deny", 0, "pnpm --silent dlx " + PKG + " -p x"),
+    ("deny", 0, 'npx "' + PKG + '" -p x'),
+    # expansions, quoting and escapes
+    ("deny", 0, "$(which claude) -p x"),
+    ("deny", 0, '"$(command -v claude)" -p x'),
+    ('deny', 0, 'echo "$(claude -p x)"'),
+    ("deny", 0, "echo `claude -p x`"),
+    ("deny", 0, "C=claude; $C -p x"),
+    ("deny", 0, "=claude -p x"),
+    ("deny", 0, '"claude" -p x'),
+    ("deny", 0, "'claude' -p x"),
+    ("deny", 0, "\\claude -p x"),
+    ("deny", 0, "c''laude -p x"),
+    ("deny", 0, "{ claude -p x; }"),
+    # heredoc strip: no delimiter inside quotes, comments or arithmetic; a body
+    # without its terminator is checked
+    ("deny", 0, 'echo "<<X"\nclaude -p x'),
+    ("deny", 0, "echo '<<X'\nclaude -p x\nX"),
+    ("deny", 0, "echo 'a <<X b'\nclaude -p x\nX"),
+    ("deny", 0, 'echo "a <<X b"\nclaude -p x\nX'),
+    ("deny", 0, "echo $((1<<2))\nclaude -p x"),
+    ("deny", 0, "echo $((1<<X))\nclaude -p x\nX))"),
+    ("deny", 0, "((y = 1<<X))\nclaude -p x\nX))"),
+    ("deny", 0, "echo $[1<<X]\nclaude -p x\nX]"),
+    ("deny", 0, "echo $((1<<X ))\nclaude -p x\nX"),
+    ("deny", 0, "((y = 1<<X ))\nclaude -p x\nX"),
+    ("deny", 0, "echo $[1<<X ]\nclaude -p x\nX"),
+    ("deny", 0, "ls # <<X\nclaude -p x\nX"),
+    ("deny", 0, "cat <<< x\nclaude -p x"),
+    ("deny", 0, "cat <<EOF\nclaude -p x"),
+    ("allow", 0, "cat <<-'E'\"O\"F\n\tclaude -p x\n\tEOF\nls"),
+    ("allow", 0, "cat <<A <<B\nclaude\nA\nclaude\nB\nls"),
+    ("allow", 0, "x=$(cat <<EOF\nclaude -p x\nEOF\n)"),
 ]
 
 ROWS_II = [
     ("allow", 1, "git diff --no-ext-diff --no-textconv %s...HEAD" % B),
     ("allow", 1, "git diff --no-ext-diff --no-textconv --stat %s...HEAD" % B),
     ("allow", 1, "git log --no-ext-diff --no-textconv --no-show-signature --oneline %s..HEAD" % B),
-    ("allow", 1, "git show --no-ext-diff --no-textconv --no-show-signature HEAD:docs/plan-template.md"),
+    ("allow", 1, "git show --no-ext-diff --no-textconv --no-show-signature --oneline HEAD:docs/plan-template.md"),
     ("deny", 1, "git diff %s...HEAD" % B),
     ("deny", 1, "git diff --no-ext-diff %s...HEAD" % B),
     ("deny", 1, "ls"),
@@ -381,8 +553,8 @@ ROWS_II = [
     ("deny", 1, "git log --no-ext-diff --no-textconv --no-show-signature --follow x"),
     ("allow", 1, "git diff --no-ext-diff --no-textconv -U3 %s...HEAD -- docs/plan-template.md" % B),
     ("allow", 1, "git log --no-ext-diff --no-textconv --no-show-signature --format=%%H:%%s -n 5 %s..HEAD" % B),
-    ("allow", 1, "git log --no-ext-diff --no-textconv --no-show-signature -n5 --name-status %s..HEAD" % B),
-    ("allow", 1, "git show --no-ext-diff --no-textconv --no-show-signature --stat HEAD"),
+    ("allow", 1, "git log --no-ext-diff --no-textconv --no-show-signature --oneline -n5 --name-status %s..HEAD" % B),
+    ("allow", 1, "git show --no-ext-diff --no-textconv --no-show-signature --oneline --stat HEAD"),
     ("deny", 1, "git diff --no-ext-diff --no-textconv"),
     ("deny", 1, "git diff --no-ext-diff --no-textconv HEAD"),
     ("deny", 1, "git diff --no-ext-diff --no-textconv --cached"),
@@ -396,13 +568,28 @@ ROWS_II = [
     ("allow", 1, "git diff --no-ext-diff --no-textconv 52fba5c..HEAD^2"),
     ("allow", 1, "git diff --no-ext-diff --no-textconv --name-only HEAD~2...HEAD -- docs"),
     ("allow", 1, "git log --no-ext-diff --no-textconv --no-show-signature --oneline"),
-    ("allow", 1, "git show --no-ext-diff --no-textconv --no-show-signature HEAD"),
+    ("allow", 1, "git show --no-ext-diff --no-textconv --no-show-signature --format=%H%n%B HEAD"),
     # rr-headless-fixer-build-plan-1 Q3: the signature program
     ("deny", 1, "git log --no-ext-diff --no-textconv --no-show-signature --format=%GG -n 1"),
     ("deny", 1, "git log --no-ext-diff --no-textconv --no-show-signature --format=%GS -n 1"),
     ("deny", 1, "git show --no-ext-diff --no-textconv --no-show-signature --format=%H%GK HEAD"),
     ("deny", 1, "git log --no-ext-diff --no-textconv --oneline -n 1"),
     ("deny", 1, "git show --no-ext-diff --no-textconv HEAD"),
+    # rr-hf-r1-triage-1: the sign modifiers, a dangling %, and config formats
+    ("deny", 1, "git log --no-ext-diff --no-textconv --no-show-signature --format=%+GG -n 1"),
+    ("deny", 1, "git log --no-ext-diff --no-textconv --no-show-signature --format=%-GK -n 1"),
+    ("deny", 1, "git log --no-ext-diff --no-textconv --no-show-signature --format=% GS -n 1"),
+    ("deny", 1, "git log --no-ext-diff --no-textconv --no-show-signature --format=%H%"),
+    ("allow", 1, "git log --no-ext-diff --no-textconv --no-show-signature --format=%H%%G -n 1"),
+    ("deny", 1, "git log --no-ext-diff --no-textconv --no-show-signature --format=x -n 1"),
+    ("deny", 1, "git log --no-ext-diff --no-textconv --no-show-signature --format=oneline -n 1"),
+    ("deny", 1, "git log --no-ext-diff --no-textconv --no-show-signature --oneline --format=x -n 1"),
+    ("allow", 1, "git log --no-ext-diff --no-textconv --no-show-signature --format=%H --oneline -n 1"),
+    ("deny", 1, "git log --no-ext-diff --no-textconv --no-show-signature -n 1"),
+    ("deny", 1, "git log --no-ext-diff --no-textconv --no-show-signature -n5 --name-status %s..HEAD" % B),
+    ("deny", 1, "git show --no-ext-diff --no-textconv --no-show-signature HEAD"),
+    ("deny", 1, "git show --no-ext-diff --no-textconv --no-show-signature --stat HEAD"),
+    ("deny", 1, "git show --no-ext-diff --no-textconv --no-show-signature HEAD:docs/plan-template.md"),
     # the fixer runs no claude either
     ("deny", 1, FIX),
 ]

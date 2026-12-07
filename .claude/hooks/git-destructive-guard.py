@@ -1095,6 +1095,27 @@ def _fixtures(dirty, clean):
         ("gh pr create (silent)", "gh pr create --title x --body y", c, False, None),
         ("echo mention of gh release create (silent)", "echo 'later: gh release create v1'", c, False, None),
         ("heredoc mention of git tag v1 (silent)", "cat > /dev/null <<'EOF'\ngit tag v1\nEOF", c, False, None),
+        # shellsplit.strip_heredocs (headless-fixer round 1): no delimiter is
+        # queued inside quotes, a comment or arithmetic, and a body whose
+        # terminator never comes is checked as commands.
+        ("<< inside double quotes, then reset, dirty (deny)", 'echo "<<X"\ngit reset --hard', d, True, None),
+        ("<< inside single quotes, reset, X line, dirty (deny)", "echo '<<X'\ngit reset --hard\nX", d, True, None),
+        ("<<X mid single-quoted text, reset, X line, dirty (deny)", "echo 'a <<X b'\ngit reset --hard\nX", d, True, None),
+        ("<<X mid double-quoted text, reset, X line, dirty (deny)", 'echo "a <<X b"\ngit reset --hard\nX', d, True, None),
+        ("<< inside $((..)), then reset, dirty (deny)", "echo $((1<<2))\ngit reset --hard", d, True, None),
+        ("<< inside $((..)) with a matching line, dirty (deny)", "echo $((1<<X))\ngit reset --hard\nX))", d, True, None),
+        ("<< inside $((..)), word then space, X line, dirty (deny)", "echo $((1<<X ))\ngit reset --hard\nX", d, True, None),
+        ("<< inside a comment, reset, X line, dirty (deny)", "ls # <<X\ngit reset --hard\nX", d, True, None),
+        ("<<< here-string, then reset, dirty (deny)", "cat <<< x\ngit reset --hard", d, True, None),
+        ("heredoc with no terminator, dirty (deny: checked)", "cat <<EOF\ngit reset --hard", d, True, None),
+        ("two heredocs on one line, dirty (silent)",
+         "cat <<A <<'B'\ngit reset --hard\nA\ngit clean -ffdx\nB\necho done", d, False, None),
+        # The delimiter is the word after quote removal, as bash reads it:
+        # 'E'"O"F is EOF, so the E line is body and the reset never runs.
+        ("partly quoted delimiter 'E'\"O\"F, reset in its body, dirty (silent)",
+         "cat <<'E'\"O\"F\nE\ngit reset --hard\nEOF\necho done", d, False, None),
+        ("partly quoted delimiter 'E'\"O\"F, reset after it, dirty (deny)",
+         "cat <<'E'\"O\"F\nE\nEOF\ngit reset --hard", d, True, None),
     ]
 
 

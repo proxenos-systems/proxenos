@@ -36,9 +36,11 @@ with `<BASE>` replaced by step 0's full 40-hex sha and nothing else changed:
 ```
 env -u CLAUDE_CODE_MESSAGING_SOCKET -u CLAUDE_CODE_MESSAGING_TOKEN PROXENOS_HEADLESS_FIXER=1 claude -p "/code-review medium --fix <BASE>...HEAD" --model claude-opus-5-5 --permission-mode acceptEdits --strict-mcp-config --tools "Read,Grep,Glob,Edit,Write,Bash" --allowedTools "Bash(git diff:*),Bash(git log:*),Bash(git show:*)" --disallowedTools "Workflow,ScheduleWakeup,ReportFindings,SendMessage,ListAgents" < /dev/null
 ```
-`.claude/hooks/headless-fixer-guard.py` refuses any other `claude` call in
-this repo, and holds the child's shell to read-only git while the marker is
-set; its header names what it does not catch. The sha is spelled out because
+`.claude/hooks/headless-fixer-guard.py` refuses the other `claude` calls it
+can see in this repo (any unquoted word `claude`, so single-quote the word
+where it is only text), and holds the child's shell to read-only git while
+the marker is set; its header names what it does not catch (a quoted string,
+a glob, an alias, a script). The sha is spelled out because
 `/code-review` reads a target as a range only when both ends are plain refs.
 With no target it picks the range itself —
 `@{upstream}...HEAD`, else `main...HEAD` (a stale local `main` drags in other

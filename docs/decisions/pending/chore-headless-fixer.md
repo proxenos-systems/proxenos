@@ -1,6 +1,7 @@
 | Id | Date | Decision |
 |---|---|---|
 | rr-headless-fixer-build-plan-1 | 2026-12-06 | Arbiter: the headless-fixer guard's build plan, ruled: the guard is routed for Codex too; it finds a claude call by command position, plus npx, bunx, pnpm dlx and yarn dlx reaching the claude-code package; the fixer's git form refuses any %G format placeholder and takes a third pin for log and show. [§](#rr-headless-fixer-build-plan-1--the-headless-fixer-guards-reach-and-the-fixers-git-form) |
+| rr-hf-r1-triage-1 | 2026-12-06 | Arbiter, relaying the operator's pick: after the local round found many ways past the command-position rule, the headless-fixer guard treats any unquoted word claude, claude.exe or the package name as a claude call; heredoc stripping drops only terminated bodies; the fixer's git log and show need --oneline or a format holding a %. [§](#rr-hf-r1-triage-1--the-guard-finds-a-claude-call-by-the-unquoted-word) |
 | rr-headless-fixer-v8-clear-1 | 2026-12-06 | Arbiter, with the operator's greenlight: builders run the local round's fixer themselves as one fixed headless command bound by a repo hook; once that hook is in force, the fixer needs no lock window. [§](#rr-headless-fixer-v8-clear-1--builders-run-the-fixer-as-one-fixed-command-with-no-lock-window) |
 
 ### rr-headless-fixer-build-plan-1 — the headless-fixer guard's reach and the fixer's git form
@@ -12,6 +13,16 @@
 - **Decision:** The hook is routed through the Codex adapter as well, since a Codex session is a session in this repo. It finds a claude call by the command's head after environment assignments and wrappers, as the git guard does, and also refuses npx, bunx, pnpm dlx and yarn dlx running the claude-code package. A shell string, eval, xargs, an alias and a script stay named residuals. In the fixer's form, `--format` takes no %G placeholder, and git log and git show require `--no-show-signature` beside the other two pins; git diff keeps its two.
 - **Why:** A format placeholder or a repository setting could otherwise run the signature program from a command the form allowed, and a plainly typed package runner would otherwise start claude past the head rule.
 - **Supersedes:** none
+
+### rr-hf-r1-triage-1 — the guard finds a claude call by the unquoted word
+
+- **Date:** 2026-12-06
+- **Decided by:** arbiter, relaying the operator's pick of both designs
+- **Status:** in force
+- **Question:** The local round found more than twenty-five commands that start claude past the command-position rule, through wrapper options, unlisted wrappers, runners, other names, expansions and a heredoc-stripping slip, and two ways a configured format could reach the signature program. Does the guard keep listing shapes, or change how it finds a call; and how is the fixer's format bound?
+- **Decision:** The guard changes how it finds a call: once heredoc bodies and quoted text are set aside, any remaining word claude or claude.exe, or the claude-code package name, counts as a claude call, allowed only as a whole allowed form, and the refusal tells the session to quote the word when it is only text. Heredoc stripping drops a body only when its end line is found and opens none inside quotes or arithmetic; the git guard shares that fix. The git guard's other older wrapper gaps become one owed item, not blocking. In the fixer's form, git log and git show need --oneline or a format holding a %, the format refuses the signature placeholders with any modifier, and a plugin path may not start with a dash.
+- **Why:** A list of shapes stays open, and each review round would find the next one; the word rule closes the whole class at the cost of refusing an unquoted bare word used as text, which quoting fixes. A bare log or show, or a format named without a %, reads a format from the repository's configuration, which could run the signature program.
+- **Supersedes:** rr-headless-fixer-build-plan-1, in part: how a claude call is found, and the format rule
 
 ### rr-headless-fixer-v8-clear-1 — builders run the fixer as one fixed command, with no lock window
 

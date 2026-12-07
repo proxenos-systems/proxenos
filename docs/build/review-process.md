@@ -44,10 +44,12 @@ goes to the operator; minors are fixed and committed before round 2.
 
 **The fixer's lock.** Where `.claude/hooks/headless-fixer-guard.py` is in
 force on the branch a builder works from, the fixer runs with no lock window
-and holds no other lane: its shell runs only read-only git, it builds
-nothing, and it edits only its own worktree. The gate and `touched` after it
-run in the lock, as step 3 of a lane's order says. On a branch without the
-hook, the fixer is typed by hand and keeps its lock window.
+and holds no other lane: the hook holds its shell to read-only git (the
+hook's header names what it does not catch), so it builds nothing, and its
+permission mode, not the hook, keeps its edits to its own worktree. The gate
+and `touched` after it run in the lock, as step 3 of a lane's order says. On
+a branch without the hook, the fixer is typed by hand and keeps its lock
+window.
 
 A PR touching docs/decisions/rulings.md or docs/decisions/pending/: the
 pre-check's lens includes a privacy read of each added or corrected entry

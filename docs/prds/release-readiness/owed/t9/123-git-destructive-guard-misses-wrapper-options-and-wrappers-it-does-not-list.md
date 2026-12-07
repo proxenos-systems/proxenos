@@ -1,0 +1,41 @@
+# owed/release-readiness/t9/123 — git-destructive-guard misses wrapper options and wrappers it does not list
+
+> **Status:** Owed
+> **Kind:** limitation
+> **Owed-because:** cost
+> **Blocking:** No: agent tooling, not shipped in the product; every shape below passed the guard before
+> the headless-fixer PR too, and the guard catches a session's own typed command, not a hostile one.
+> **Filed:** 2026-12-06 — headless-fixer, local round 1 (rr-hf-r1-triage-1); number assigned by the
+> orchestrator
+
+## The gap
+
+`.claude/hooks/git-destructive-guard.py` finds `git` at the command's head after environment assignments
+and the wrappers in `shellsplit.WRAPPERS`, skipping the options of `env`, `sudo`, `nice` and `timeout` that
+`shellsplit.WRAPPER_VALUE_OPTS` lists. The headless-fixer PR's first local round measured 18 shapes in
+front of `git reset --hard` in a dirty tree that it allows, each allowed before that PR too:
+
+- wrapper options it does not skip: `sudo --user root`, `sudo -iu root`, `sudo -R /`, `nice --adjustment
+  5`, `timeout -s KILL 5`, `timeout --signal KILL 5`, `timeout 1.5`, `caffeinate -i`, `caffeinate -t 5`,
+  `time -p`, `command -p`, `exec -a n`, `nohup --`;
+- wrappers it does not list: `noglob`, `stdbuf -oL`, `arch -arm64`, `elif`, and a leading redirection
+  (`</dev/null git reset --hard`).
+
+The headless-fixer guard left command position for its own refusal (a claude call is any unquoted word
+`claude`), because the list stays open; the git guard cannot do the same, since `git` is a word every
+session types.
+
+## Bounds
+
+The shapes are unusual ways to type the command. The heredoc-stripping shapes the same round found (`echo "<<X"`, `echo
+$((1<<2))` before the command) are fixed in that PR, in the shared `shellsplit.strip_heredocs`.
+
+## Candidate fixes
+
+- Add the option tables (`sudo` long options and `-R`/`-T`, `nice --adjustment`, `timeout -s`/`--signal`/
+  `-k`/`--kill-after` and decimal durations, `caffeinate -t`/`-w`, `exec -a`, the flags of `time`,
+  `command` and `nohup`) and the wrappers (`noglob`, `stdbuf`, `arch`, `elif`), skip leading
+  redirections, and add a row per shape; the class stays open.
+- Treat any unknown token before `git` in a segment as a wrapper (find `git` as the first word that is
+  a command name after the segment's start), with rows for the commands that take `git` as an argument
+  and must stay silent (`echo git reset --hard`, `man git`).
