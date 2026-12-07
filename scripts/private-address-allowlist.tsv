@@ -2,7 +2,8 @@
 # path<TAB>exact count<TAB>literal-set digest<TAB>reason. FILE entries only,
 # never a glob, so a new file beside a grandfathered one is checked. The
 # digest pins WHICH literals, so one cannot be swapped for another. A count
-# may only fall, by a local `--pin` in a reviewed diff. The re-number scrub
+# falls by a local `--pin` and grows only by a hand edit, each in a reviewed
+# diff. The re-number scrub
 # (docs/release-engineering-followups.md, homelab exposure) shrank it to the
 # closed records a validator checks byte for byte, the M2.4 validator's
 # verbatim copy of its record's text, two range specifications, and two

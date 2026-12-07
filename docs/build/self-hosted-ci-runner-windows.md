@@ -4,7 +4,7 @@
 > (runner id 27) via `vars.WINDOWS_RUNNER`, flipped 2026-09-21T07:54:14Z
 > after its selftest passed 30/30 (M6.6 below). saga is a stopgap: baldur
 > (runner id 26) was retired 2026-09-16 for hardware reclamation (M6.5) and
-> returns once more DDR5 turns up; its address is held.
+> returns once more DDR5 turns up; its DHCP reservation is held.
 >
 > Both arms run the FULL hermetic gate — full-workspace clippy with
 > `proxenos-prover`, nextest, doctests, rustdoc and the §5.1 report — so

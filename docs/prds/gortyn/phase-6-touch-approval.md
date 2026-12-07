@@ -2292,8 +2292,9 @@ ask's lifecycle is 6.4b's, and the door went live at 6.4c.*
     ([`M6.1-install-2-fixed-selfhost.txt`](results/transcripts/M6.1-install-2-fixed-selfhost.txt)).
     `bin/builds/9f1e98f/proxenos-approval` is present, re-signed by selfhost
     (`Identifier=proxenos-approval`, flags `runtime`, TeamIdentifier
-    `ABCDE12345`, a placeholder: the value is redacted here, and the cited
-    transcripts hold it). `selfhost status` reads `approval : helper present
+    `ABCDE12345`, a placeholder: the value is redacted here, and the
+    record [`M6.1.jsonl`](results/M6.1.jsonl) holds it). `selfhost status`
+    reads `approval : helper present
     (builds/9f1e98f/proxenos-approval)`, and after the enroll it reads
     "factor enrolled". The enroll and the touch are P6-1's. The sheet names
     the bare `proxenos-approval` ([`M6.1-touch-sheet.png`](results/transcripts/M6.1-touch-sheet.png)).

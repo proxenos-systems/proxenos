@@ -52,7 +52,7 @@ untrusted code.
 
 saga is a stopgap: baldur (runner id 26) served the lane 2026-08-23 →
 2026-09-16, was retired for hardware reclamation, and returns once more
-DDR5 turns up — its address is held. Because hosted runs the same five
+DDR5 turns up — its DHCP reservation is held. Because hosted runs the same five
 commands, a Windows box is a SPEED decision, not a coverage one. Windows
 **Home** is sufficient: the gate makes no HCS call, and `VirtualMachinePlatform`
 satisfies the `vmcompute`/`computecore` assertions (proved on saga, 30/30).

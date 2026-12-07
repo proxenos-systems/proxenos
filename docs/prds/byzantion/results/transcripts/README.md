@@ -1,0 +1,1 @@
+The source scrub replaced private values in `M10.5.1-entitlementd.log`, `M10.5.1-fsn1.log`, `M10.6-config-replica-parse.log` and `M10.6a-deploy.log`; they stay replaced because the commit hook refuses to re-add them (rr-scrub-restore-hook-1). Every other byte is as captured.

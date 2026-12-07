@@ -1,0 +1,1 @@
+The source scrub replaced private values in `M1.1.jsonl` and `M1.4.jsonl`; they stay replaced because the commit hook refuses to re-add them (rr-scrub-restore-hook-1). Every other byte is as captured.
