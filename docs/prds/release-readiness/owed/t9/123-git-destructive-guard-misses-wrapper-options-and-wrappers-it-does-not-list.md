@@ -31,8 +31,10 @@ session types.
 ## Bounds
 
 The shapes are unusual ways to type the command. The heredoc-stripping shapes the same rounds found (a
-`<<` inside quotes, `$'..'`, `${..}`, arithmetic or a comment before the command) are fixed in that PR,
-in the shared `shellsplit.strip_heredocs`.
+`<<` inside quotes, `$'..'`, `${..}`, arithmetic, or a comment after whitespace, `;&|(<>` or a plain
+subshell's `)`) are fixed in that PR, in the shared `shellsplit.strip_heredocs`. Not fixed, and passing
+the git guard before that PR too: a `<<` after a quote nested inside `"$(..)"` or `"${..}"`, and a `<<`
+in a comment after a case pattern's `)` or an arithmetic command's `))`.
 
 ## Candidate fixes
 

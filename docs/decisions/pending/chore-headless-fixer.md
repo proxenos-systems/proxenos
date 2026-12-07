@@ -4,6 +4,7 @@
 | rr-hf-r1-triage-1 | 2026-12-06 | Arbiter, relaying the operator's pick: after the local round found many ways past the command-position rule, the headless-fixer guard treats any unquoted word claude, claude.exe or the package name as a claude call; heredoc stripping drops only terminated bodies; the fixer's git log and show need --oneline or a format holding a %. [§](#rr-hf-r1-triage-1--the-guard-finds-a-claude-call-by-the-unquoted-word) |
 | rr-hf-r2-triage-1 | 2026-12-06 | Arbiter: after the second local round, heredoc stripping and the word scan model ANSI-C quotes, open no heredoc inside a parameter expansion and take # as a comment only where bash does; quoted text is scanned when eval, a shell's -c or env -S runs it; the fixer's command runs only from the project root, and is refused where CLAUDE_PROJECT_DIR is unset. [§](#rr-hf-r2-triage-1--the-second-rounds-triage-of-the-headless-fixer-guard) |
 | rr-hf-design-c-1 | 2026-12-06 | Arbiter, relaying the operator's pick: the word scan stays as it is; the spellings it misses are named residuals, because the fixer's boundary is the read-only git form. [§](#rr-hf-design-c-1--the-word-scan-stays-and-its-misses-are-residuals) |
+| rr-hf-r3-triage-1 | 2026-12-06 | Arbiter, relaying the operator's picks: the fixer's --format takes only a closed list of placeholders, with no modifier; the other spellings the third round found past the word scan are named residuals, and the comment rule is narrowed to what the code does. [§](#rr-hf-r3-triage-1--a-closed-format-list-and-the-third-rounds-residuals) |
 | rr-headless-fixer-v8-clear-1 | 2026-12-06 | Arbiter, with the operator's greenlight: builders run the local round's fixer themselves as one fixed headless command bound by a repo hook; once that hook is in force, the fixer needs no lock window. [§](#rr-headless-fixer-v8-clear-1--builders-run-the-fixer-as-one-fixed-command-with-no-lock-window) |
 
 ### rr-headless-fixer-build-plan-1 — the headless-fixer guard's reach and the fixer's git form
@@ -45,6 +46,16 @@
 - **Decision:** Neither. The word scan stays as it is, and those spellings are named residuals in the hook's header; the round's findings about them are residuals, not blockers.
 - **Why:** The fixer's boundary is the read-only git form, which is positive, uses a fixed character set and fails closed. The word scan guards other sessions against a mistake, and those sessions already hold full Bash, so a deliberate spelling is a residual whichever scan runs.
 - **Supersedes:** rr-hf-r1-triage-1, in part: that the word scan closes the whole class
+
+### rr-hf-r3-triage-1 — a closed format list, and the third round's residuals
+
+- **Date:** 2026-12-06
+- **Decided by:** arbiter, relaying the operator's picks
+- **Status:** in force
+- **Question:** The third local round, the last, found that `--format=%-%GG` passed the fixer's git form and ran the signature program, and seven more spellings that start claude past the word scan. Is the format rule patched or replaced, and are the spellings fixed?
+- **Decision:** The fixer's `--format=` takes only a closed list of placeholders, the ones needed to read a range (%H %h %P %p %s %b %B %ad %cd %d %n %%); a modifier, a colour, `%(..)`, any `%G`, a name or email placeholder and anything else are refused. The seven spellings are named residuals: a `$'..'` or `$".."` head, a backslash-newline inside the word, a quote nested inside `"$(..)"` or `"${..}"`, a `#` after a case pattern's `)` or an arithmetic `))`, a `#` inside `${..}` or backticks, a shell's -c after an option's value, and the native install run by its path. The comment rule reads `#` as bash does except after a case pattern's `)` or an arithmetic `))`. There is no fourth round.
+- **Why:** git reads a `%` after a modifier as a new placeholder, so a list of banned placeholders leaked; a closed list cannot. The word scan guards sessions that already hold full Bash against a mistake, so a further spelling is a residual, as rr-hf-design-c-1 decided.
+- **Supersedes:** rr-hf-r2-triage-1, in part: that `#` is read as a comment only where bash reads one; and rr-headless-fixer-build-plan-1 and rr-hf-r1-triage-1, in part: the format rule
 
 ### rr-headless-fixer-v8-clear-1 — builders run the fixer as one fixed command, with no lock window
 

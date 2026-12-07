@@ -126,7 +126,9 @@ def comment_starts(command, i, plain_close):
     ;&|(<>, or a `)` that closed a plain `(` (`plain_close`).  After the `)` of
     `$(..)`, `<(..)` or `$((..))` the `#` is part of the word (measured on
     bash 3.2.57 and zsh 5.9).  A wrong guess either way puts the callers' quote
-    tracking out of step with the shell's, so both sides matter."""
+    tracking out of step with the shell's, so both sides matter.  Not known
+    here: a case pattern's `)` and an arithmetic command's `))`, after which
+    bash also starts a comment (a named residual, rr-hf-r3-triage-1)."""
     if i == 0 or command[i - 1] in " \t\n;&|(<>":
         return True
     return command[i - 1] == ")" and plain_close
@@ -144,7 +146,9 @@ def strip_heredocs(command):
     matching line later dropped the lines between unread.  A body is dropped
     only when its terminator line is found; otherwise the lines after it are
     kept and checked as commands (bash would read them as a body to the end,
-    so this errs toward checking)."""
+    so this errs toward checking).  Quote tracking is flat: a quote nested
+    inside `"$(..)"` or `"${..}"` puts it out of step with the shell's (a named
+    residual, rr-hf-r3-triage-1)."""
     out = []
     pending = []  # (delimiter, strip_leading_tabs), in operator order
     quote = None  # "'", '"' or "$'"

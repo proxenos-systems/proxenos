@@ -41,10 +41,11 @@ env -u CLAUDE_CODE_MESSAGING_SOCKET -u CLAUDE_CODE_MESSAGING_TOKEN PROXENOS_HEAD
 can see in this repo (the unquoted word `claude`, so single-quote the word
 where it is only text), and holds the child's shell to read-only git while
 the marker is set. It guards against a mistake, not a hostile session: its
-header names what it does not catch (a quoted string, a glob, an alias, a
-script, and the word beside an expansion, in a brace expansion or escaped
-behind an unskipped wrapper). The read-only git form is the fixer's
-boundary. The sha is spelled out because
+header names what it does not catch (a quoted string, a variable, a glob, an
+alias, a function, a script, the native install run by its path, and
+spellings that hide the word from its scan, such as the word beside an
+expansion or a backslash-newline inside it). The read-only git form is the
+fixer's boundary. The sha is spelled out because
 `/code-review` reads a target as a range only when both ends are plain refs.
 With no target it picks the range itself —
 `@{upstream}...HEAD`, else `main...HEAD` (a stale local `main` drags in other

@@ -35,10 +35,12 @@
 #        id `claude-opus-5-5`, quoted text and heredoc bodies.  The head after
 #        env assignments and wrappers (as git-destructive-guard.py finds `git`)
 #        is still read, which also catches a quoted or escaped head (`"claude"`,
-#        `\claude`), and `npx`, `bunx`, `pnpm dlx` and `yarn dlx` naming the
+#        `\claude`; not `$'claude'` or `$"claude"`, residuals), and `npx`,
+#        `bunx`, `pnpm dlx` and `yarn dlx` naming the
 #        package as a quoted token.  When the program at command position runs
-#        a quoted argument as a command (eval, bash|sh|zsh with -c, env with -S
-#        or --split-string), the quoted text is scanned too.
+#        a quoted argument as a command (eval, bash|sh|zsh with -c among the
+#        options before any option's value, env with -S or --split-string),
+#        the quoted text is scanned too.
 #   (ii) only while PROXENOS_HEADLESS_FIXER=1 (the fixed command sets it for
 #        its child): a POSITIVE form.  The first token is `git`; then diff, log
 #        or show; then the pins: `--no-ext-diff --no-textconv` for diff, plus
@@ -51,9 +53,14 @@
 #        show uses the config's format.pretty, and a value with no `%` is a
 #        builtin or a config alias (pretty.<name>), either of which can hold
 #        `%G`; git never reads a value with a `%` as an alias (measured: git
-#        2.54 rejects the key pretty.%H).  No `%G`, `%+G`, `%-G` or `% G`
-#        placeholder (it runs the signature program), and no `%` left with no
-#        placeholder after it.  The command uses a fixed character set
+#        2.54 rejects the key pretty.%H).  Every placeholder is on a closed
+#        list, the ones needed to read a range: %H %h %P %p %s %b %B %ad %cd
+#        %d %n %% (rr-hf-r3-triage-1).  Anything else is refused: a modifier
+#        (`%-`, `%+`, `% `), a colour, `%(..)`, any `%G`, a name or email
+#        placeholder, a `%` with nothing after it.  A ban list leaked: git
+#        reads a `%` after a modifier as a new placeholder (measured, git
+#        2.54: `%-%H` prints the hash), so `%-%GG` ran the signature program.
+#        The command uses a fixed character set
 #        (no quotes, `$`, backtick, `;`, `&`, `|`, `<`, `>`, `(`, `)`,
 #        backslash, tab or newline).  The marker only narrows.
 #
@@ -63,7 +70,7 @@
 #
 # WHAT IT DOES NOT CATCH (named residuals, not fixtures).  (i) reads the typed
 # command only.  These pass: claude inside a quoted string the shell does not
-# run as a command (`$'claude'`, `cl"au"de` as an argument, a quoted string
+# run as a command (`cl"au"de` as an argument, a quoted string
 # given to another interpreter: `python3 -c`, `xargs sh -c`); a glob (`claud?`, `[c]laude`); a variable set in an earlier
 # command or from a quoted string (`C='claude'; $C`); an alias or function;
 # and a script that starts claude itself (tools/offload/offload.mjs,
@@ -71,7 +78,14 @@
 # the scan lists (round 2, residuals by ruling rr-hf-design-c-1): next to an
 # expansion (`claude$X`, `claude${X}`, `$1claude`), in a brace expansion
 # (`{claude,-p,x}`, `cl{a,}ude`), or escaped behind a wrapper or option the
-# head read does not skip (`stdbuf -oL c\laude`).  (i) guards a session that
+# head read does not skip (`stdbuf -oL c\laude`).  Round 3 (rr-hf-r3-triage-1)
+# named more: a `$'..'` or `$".."` head (`$'claude' -p x`); a backslash-newline
+# inside the word; a quote nested inside `"$(..)"` or `"${..}"`, which puts the
+# quote tracking out of step; a `#` after a case pattern's `)` or an arithmetic
+# `))`, which bash reads as a comment and the scan does not; a `#` inside
+# `${..}` or backticks, which the scan reads as one; a shell's -c after an
+# option's value (`bash -o pipefail -c`); and the native install run by its
+# path (`~/.local/share/claude/versions/<version>`).  (i) guards a session that
 # already holds full Bash against a mistake, and such a session can run a
 # script anyway; the fixer's boundary is (ii), a positive form over a fixed
 # character set that fails closed.  (ii): core.pager (no tty under the Bash tool, so no pager
@@ -83,8 +97,9 @@
 # unchanged.  Paths under the gitdir lie outside the cwd, at the boundary M5
 # and M6b measured; writing them directly is not measured.  Such a config can
 # still name gpg.program, include.path or mailmap.file; with the pins and the
-# format rule, no allowed form runs the diff driver, textconv, the signature
-# program or the pager, but `%aN`/`%aE` in a --format would read a mailmap.
+# format list, no allowed form runs the diff driver, textconv, the signature
+# program or the pager, and no allowed placeholder prints a name or email,
+# which a mailmap rewrites.
 #
 # Self-test (pure; no git, no model):
 #   python3 .claude/hooks/headless-fixer-guard.py --test
@@ -137,8 +152,9 @@ ACTOR_II = ("proxenos headless-fixer guard, refusal (ii) (the headless fixer, "
             "PROXENOS_HEADLESS_FIXER=1)")
 FORM_II = ("git diff --no-ext-diff --no-textconv <two revs> [allowed flags] "
            "[-- paths], or git log|show --no-ext-diff --no-textconv "
-           "--no-show-signature, then --oneline or --format=<a value with a %, "
-           "no %G>, [allowed flags] [revs] [-- paths]")
+           "--no-show-signature, then --oneline or --format=<a value with "
+           "%H %h %P %p %s %b %B %ad %cd %d %n %% only>, [allowed flags] [revs] "
+           "[-- paths]")
 
 
 def marker_set():
@@ -147,6 +163,11 @@ def marker_set():
 
 # --------------------------------------------------------------------------
 # (ii): the fixer's positive git form
+
+
+# The placeholders a --format= value may hold (rr-hf-r3-triage-1): an allow-list,
+# since a ban list leaked (`%-%GG`).  Two-letter ones are tried first.
+FORMAT_PLACEHOLDERS = ("ad", "cd", "H", "h", "P", "p", "s", "b", "B", "d", "n", "%")
 
 
 def format_refusal(value):
@@ -159,15 +180,13 @@ def format_refusal(value):
         if value[i] != "%":
             i += 1
             continue
-        if value[i + 1:i + 2] == "%":
-            i += 2
-            continue
-        j = i + 1 + (value[i + 1:i + 2] in ("-", "+", " "))
-        if j >= len(value):
-            return "a % with no placeholder after it in --format"
-        if value[j] == "G":
-            return "a %G placeholder in --format (it runs the signature program)"
-        i = j + 1
+        for ph in FORMAT_PLACEHOLDERS:
+            if value.startswith(ph, i + 1):
+                i += 1 + len(ph)
+                break
+        else:
+            return ("a --format placeholder outside the allowed set (%s)"
+                    % " ".join("%" + p for p in FORMAT_PLACEHOLDERS))
     return None
 
 
@@ -720,6 +739,30 @@ ROWS_II = [
     ("deny", 1, "git log --no-ext-diff --no-textconv --no-show-signature --format=oneline -n 1"),
     ("deny", 1, "git log --no-ext-diff --no-textconv --no-show-signature --oneline --format=x -n 1"),
     ("allow", 1, "git log --no-ext-diff --no-textconv --no-show-signature --format=%H --oneline -n 1"),
+    # rr-hf-r3-triage-1: a closed placeholder list; a modifier, colour, %(..),
+    # name, email or anything else is refused
+    ("deny", 1, "git log --no-ext-diff --no-textconv --no-show-signature --format=%-%GG -n 1"),
+    ("deny", 1, "git log --no-ext-diff --no-textconv --no-show-signature --format=%+%GG -n 1"),
+    ("deny", 1, "git log --no-ext-diff --no-textconv --no-show-signature --format=% %GG -n 1"),
+    ("deny", 1, "git log --no-ext-diff --no-textconv --no-show-signature --format=%-%H -n 1"),
+    ("deny", 1, "git log --no-ext-diff --no-textconv --no-show-signature --format=%C(red)%H -n 1"),
+    ("deny", 1, "git log --no-ext-diff --no-textconv --no-show-signature --format=%(describe) -n 1"),
+    ("deny", 1, "git log --no-ext-diff --no-textconv --no-show-signature --format=%Cred%H -n 1"),
+    ("deny", 1, "git log --no-ext-diff --no-textconv --no-show-signature --format=%an -n 1"),
+    ("deny", 1, "git log --no-ext-diff --no-textconv --no-show-signature --format=%aN -n 1"),
+    ("deny", 1, "git log --no-ext-diff --no-textconv --no-show-signature --format=%x47 -n 1"),
+    ("allow", 1, "git log --no-ext-diff --no-textconv --no-show-signature --format=%H -n 1"),
+    ("allow", 1, "git log --no-ext-diff --no-textconv --no-show-signature --format=%h -n 1"),
+    ("allow", 1, "git log --no-ext-diff --no-textconv --no-show-signature --format=%P -n 1"),
+    ("allow", 1, "git log --no-ext-diff --no-textconv --no-show-signature --format=%p -n 1"),
+    ("allow", 1, "git log --no-ext-diff --no-textconv --no-show-signature --format=%s -n 1"),
+    ("allow", 1, "git log --no-ext-diff --no-textconv --no-show-signature --format=%b -n 1"),
+    ("allow", 1, "git log --no-ext-diff --no-textconv --no-show-signature --format=%B -n 1"),
+    ("allow", 1, "git log --no-ext-diff --no-textconv --no-show-signature --format=%ad -n 1"),
+    ("allow", 1, "git log --no-ext-diff --no-textconv --no-show-signature --format=%cd -n 1"),
+    ("allow", 1, "git log --no-ext-diff --no-textconv --no-show-signature --format=%d -n 1"),
+    ("allow", 1, "git log --no-ext-diff --no-textconv --no-show-signature --format=x%ny -n 1"),
+    ("allow", 1, "git log --no-ext-diff --no-textconv --no-show-signature --format=100%% -n 1"),
     ("deny", 1, "git log --no-ext-diff --no-textconv --no-show-signature -n 1"),
     ("deny", 1, "git log --no-ext-diff --no-textconv --no-show-signature -n5 --name-status %s..HEAD" % B),
     ("deny", 1, "git show --no-ext-diff --no-textconv --no-show-signature HEAD"),
