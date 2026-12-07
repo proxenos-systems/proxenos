@@ -2,7 +2,7 @@
 # class<TAB>path<TAB>count<TAB>sha256<TAB>reason
 # A = a denylisted public address, checked only by --local-tree (the denylist is local);
 # B = the seats' private DNS suffix, checked by the tree mode (CI) in text, paths and a binary's bytes.
-# count = A: denylisted address hits in the file (check_denylisted's findings);
+# count = A: denylisted address hits in the file (the merged findings, as --local-tree counts them);
 #         B: lines holding the suffix. Exact, both ways: a ratchet that only shrinks, by a reviewed edit.
 # sha256 = the file's bytes (a symlink: its target), so a same-count swap is refused too;
 #          --pin-exceptions writes a missing one and never moves one.

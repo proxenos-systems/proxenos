@@ -42,7 +42,13 @@ UTF-16 file with a BOM is read in every mode, and a binary's bytes, read as
 latin-1, are read for the denylist (`--diff`, `--local-tree`) and the domain
 (`--diff`, the tree mode); `--diff` reads them by the blob ids its diff
 names. The domain split across lines or by string concatenation, or encoded
-(percent or entity escapes, base64, punycode), is not read either.
+(percent or entity escapes, base64, punycode), is not read either. Nor is any
+value in UTF-16 or UTF-32 text with no BOM, in any mode: it reads as a
+binary, and its raw bytes put NULs between the characters. Nor is
+compressed content (zip or gzip entries, a PNG's deflate data). The shapes'
+digits and spaces are ASCII only (re.ASCII): a quad or tuple spaced by an
+em space or a no-break space is not read, so a file's text and raw readings
+agree on every line.
 
 Escape: a line carrying `private-address: fixture` is excused, that line
 only, for a test whose code under test classifies a private address (or a
@@ -110,6 +116,13 @@ unreadable or empty, or holds a bad line, so a machine without the list
 cannot read a pass, and when the tracked tree on disk is not HEAD (a changed
 or staged path, a tracked file with nothing on disk, or an assume-unchanged
 or skip-worktree path), so a pass speaks for HEAD.
+
+Residuals, named, not mechanised: every mode that lists the tree runs `git
+ls-files` or `git status`, which honour GIT_DIR, GIT_WORK_TREE,
+GIT_INDEX_FILE and core.fsmonitor, so an inherited index or a lying
+fsmonitor changes what is read (CI's environment sets none). CI reads the
+exception file's class-A rows only to parse them: their counts and sha256
+are checked by `--local-tree`, on a machine that holds the denylist.
 """
 import codecs
 from collections import Counter
@@ -147,6 +160,9 @@ RANGES = [
     ("fe80/10 link-local", ipaddress.IPv6Network((0xFE80 << 112, 10))),
 ]
 
+# Every shape below is compiled re.ASCII: a Unicode digit or space would join a
+# match in a file's decoded text and not in its raw bytes (or the reverse), and
+# the two readings meet on each line.
 # A dotted run of 4 or 5 numbers (the fifth is netstat's port), dots plain or
 # regex-escaped. Not preceded by a digit or `digit.`, and not followed by
 # another `.digit`, so a component of a longer dotted number never matches.
@@ -154,13 +170,13 @@ _SEP = r"(?:\\?\.)"
 DOTTED = re.compile(
     r"(?<![0-9])(?<![0-9]\.)(?<![0-9]\\\.)"
     rf"(\d+){_SEP}(\d+){_SEP}(\d+){_SEP}(\d+)(?:{_SEP}\d+)?"
-    rf"(?![0-9])(?!{_SEP}\d)")
-DASHED = re.compile(r"(?<![0-9])(?<![0-9]-)(\d{1,3})-(\d{1,3})-(\d{1,3})-(\d{1,3})(?![0-9])(?!-\d)")
+    rf"(?![0-9])(?!{_SEP}\d)", re.ASCII)
+DASHED = re.compile(r"(?<![0-9])(?<![0-9]-)(\d{1,3})-(\d{1,3})-(\d{1,3})-(\d{1,3})(?![0-9])(?!-\d)", re.ASCII)
 _OCTET = r"\s*(0[xX][0-9a-fA-F]{1,2}|\d{1,3})(?:_?u8)?\s*"
 TUPLE = re.compile(
-    rf"(?:\[|\{{|Ipv4Addr::new\(|IPv4\(){_OCTET},{_OCTET},{_OCTET},{_OCTET}[\])}}]")
+    rf"(?:\[|\{{|Ipv4Addr::new\(|IPv4\(){_OCTET},{_OCTET},{_OCTET},{_OCTET}[\])}}]", re.ASCII)
 _SEGMENT = r"\s*(0[xX][0-9a-fA-F]{1,4}|\d{1,5})(?:_?u16)?\s*"
-SEGMENTS = re.compile(r"Ipv6Addr::new\(" + ",".join([_SEGMENT] * 8) + r"\)")
+SEGMENTS = re.compile(r"Ipv6Addr::new\(" + ",".join([_SEGMENT] * 8) + r"\)", re.ASCII)
 # Hex groups with at least two colons; `ipaddress` decides what is an address.
 # A `:` may precede it only after a non-hex character (`listen:` + address), so
 # a start inside a longer address never matches.
@@ -482,7 +498,7 @@ def raw_too(data):
 
 
 def file_sha(root, rel):
-    """sha256 of a tracked path's bytes as git holds them: a symlink's target, else the file."""
+    """sha256 of a tracked path's bytes on disk: a symlink's target, else the file."""
     path = root / rel
     data = (os.readlink(path).encode("utf-8", "surrogateescape") if path.is_symlink()
             else path.read_bytes())
@@ -614,6 +630,11 @@ def pin_exceptions(exc_text, sha_of):
         if raw.startswith("#") or not raw.strip() or len(fields) not in (4, 5):
             out.append(raw)  # a malformed row is left for parse_exceptions to refuse
             continue
+        if len(fields) == 4 and re.fullmatch(r"[0-9a-f]{64}", fields[3]):
+            refusals.append(f"{EXCEPTIONS}:{n}: {shown(fields[1])}: its fourth field is a sha256 "
+                            f"and its reason is missing; --pin-exceptions never moves a pin")
+            out.append(raw)
+            continue
         try:
             now = sha_of(fields[1])
         except OSError:
@@ -721,8 +742,8 @@ def domain_hits(files, raw=None):
 
 def denylisted_hits(files, raw, denylist):
     """{path: [refusal per denylisted address]}: the text and raw readings merged.
-    Two hits of one entry on one line both count (the exception file's counts are
-    check_denylisted's findings)."""
+    Two hits of one entry on one line both count; the exception file's class-A
+    counts are these merged findings, as --local-tree counts them."""
     return kind_hits(files, raw, "denylisted", denylist, lambda path: shown(path, denylist))
 
 
@@ -857,7 +878,7 @@ def check_diff(text, denylist, allowlisted, read_blobs=None):
                 refusals += path_refusals(path)
         elif line.startswith("@@"):
             header = False
-            m = re.match(r"@@ -\S+ \+(\d+)", line)
+            m = re.match(r"@@ -\S+ \+(\d+)", line, re.ASCII)
             n = int(m.group(1)) if m else 0
         elif line.startswith("+") and path is not None:
             for kind, label in line_hits(line[1:], denylist,
@@ -1797,6 +1818,8 @@ def self_test():
         raise FileNotFoundError(path)
     row(any("no such file to pin" in r for r in pin_exceptions("B\tgone.txt\t1\tx\n", gone)[1]),
         "--pin-exceptions: a row for a missing file refused")
+    row(any("its reason is missing" in r for r in pin_exceptions(f"B\tr.txt\t2\t{one}\n", lambda path: Z)[1]),
+        "--pin-exceptions: a four-field row whose fourth field is a sha256 refused (the pin never moves)")
     unet = [ipaddress.ip_network(q(203, 0, 113, 0) + "/24")]
     uinfra = q(203, 0, 113, 9)
     uh = denylisted_hits({"r.txt": f"relay {uinfra}\n", "b.dat": ""},
@@ -1821,6 +1844,18 @@ def self_test():
         row(len(denylisted_hits({"z.txt": data.decode()}, {"z.txt": data.decode("latin-1")},
                                 unet).get("z.txt", [])) == 1,
             f"denylisted hits: text and raw meet when their line numbers drift ({name})")
+    row(private_hits("\uff11" + H) == ["192.168/16"],
+        "a fullwidth digit glued before a quad: the quad is still read (ASCII digits only)")
+    tup = uinfra.split(".")
+    spaced = (f"relay [{tup[0]},\u2003{tup[1]},{tup[2]},{tup[3]}]\n".encode()
+            + f"relay [{tup[0]},".encode() + b"\xa0" + f"{tup[1]},{tup[2]},{tup[3]}]\n".encode() + b"\0")
+    text_lines = spaced.decode("utf-8", "replace").split("\n")[:2]
+    raw_lines = spaced.decode("latin-1").split("\n")[:2]
+    row(all(line_hits(a, unet, private=False) == line_hits(b, unet, private=False)
+            for a, b in zip(text_lines, raw_lines)),
+        "an em space or a no-break byte in a tuple: the text and raw readings agree (ASCII classes only)")
+    row(not [r for r in check_diff(binsec("p.bin"), unet, set(), blobs(spaced)) if "denylisted" in r],
+        "binary arm: neither spacing is read, so one reading cannot cover the other's copy")
 
     print(f"{'FAILED' if failures else 'ok'}: {failures} failing row(s) of {rows}")
     return failures == 0

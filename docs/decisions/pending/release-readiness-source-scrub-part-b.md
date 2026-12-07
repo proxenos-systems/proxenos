@@ -11,6 +11,8 @@
 | rr-scrub-c4-questions-1 | 2026-12-06 | Arbiter: the address check's per-line check becomes one helper, with a self-test row that runs one table of lines through every mode (owed t13/120); t13/86 and t13/120 close in the last commit, citing the cited batch at the final head; the scrub's edits to files that records' close texts name owe no Re-verified trailer. [§](#rr-scrub-c4-questions-1--one-per-line-check-for-every-mode-two-items-close-at-the-final-head) |
 | rr-scrub-c4-draft-1 | 2026-12-06 | Arbiter: the follow-ups homelab item drops its last partial home-network address, and the scrub's as-built names what the re-number invalidated apart from the other private values the scrub removed. [§](#rr-scrub-c4-draft-1--the-homelab-item-drops-its-last-partial-address-the-as-built-splits-what-the-scrub-removed) |
 | rr-scrub-r1-triage-1 | 2026-12-06 | Arbiter: the local round's findings go into one fix commit; the scrub commit's untrue trial claims are corrected there, not rewritten; the exception file pins each file's sha256, and the per-line helper serves every mode. [§](#rr-scrub-r1-triage-1--the-local-rounds-findings-one-fix-commit-no-rewrite) |
+| rr-scrub-r2-triage-1 | 2026-12-06 | Arbiter: the address check's shapes read ASCII digits and spaces only, so a file's two readings agree on each line; the pin refuses a row that would move it; the header names what is not read and the residuals. [§](#rr-scrub-r2-triage-1--the-second-rounds-findings-ascii-classes-and-the-last-gaps) |
+| rr-scrub-r2-q6-2 | 2026-12-06 | Operator: the sandbox rehearsal's App Store ids, which carry the operator's name, stay and are accepted as public. [§](#rr-scrub-r2-q6-2--the-rehearsals-app-store-ids-stay) |
 
 ### rr-classa-keep-pinned-1 — pinned records keep their public infrastructure addresses under a tracked exception
 
@@ -120,4 +122,24 @@
 - **Question:** The local round found that the scrub edited a transcript a validator pins, that the scrub commit's message states three things that are not so (every validator clean, the class-B file counts, and the files no validator reads), that a third rewritten record keeps a home path, and gaps in the address check: two readings of one file counted twice when their line numbers drift, exception rows that pin a count but not the bytes, a per-line helper not every mode used, a self-test that a hook's git variables could aim at the real repository, and a binary's bytes not read for the domain in the tree mode. How are they fixed?
 - **Decision:** One fix commit. The transcript is restored and listed. The scrub commit is not rewritten: the fix commit's message corrects each claim and names it, and the pull request states only the corrected facts. The third record's path is answered and the as-built qualified. The two readings meet on each line's content; each exception row pins its file's sha256; every mode reads lines through the one helper, and the shared self-test row compares counts and words; the self-test clears the git variables; the tree mode reads a binary's bytes for the domain, which found nothing new when measured. Each new or changed row has an uncited splice.
 - **Why:** The round sees the range as one unit, so its fixes are one commit. A commit before the push is not rewritten for a past fault, as for the earlier count fault; the correction is on the record instead. A closed record's bytes do not change, so pinning them costs nothing and refuses a swap a count cannot see.
+- **Supersedes:** none
+
+### rr-scrub-r2-triage-1 — the second round's findings: ASCII classes and the last gaps
+
+- **Date:** 2026-12-06
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** The second round found that the address shapes read Unicode digits and spaces, so a file's decoded text and raw bytes could see different hits on one line and the merge could count two copies as one; that a digit from another script glued before an address hid it in every mode; that the pin could still move on a row missing its reason; and gaps in the header and two docstrings. Which are fixed?
+- **Decision:** All, in one commit. Every shape is compiled to read ASCII digits and spaces only, with rows for the two readings agreeing and for the glued digit; the pin refuses a four-field row whose fourth field is a sha256; the header names compressed content, the git variables and the class-A rows CI does not check as not read or residual; the docstrings and the exception file's header say what is counted and hashed. A record's personal name in an identifier was raised here and withdrawn by rr-scrub-r2-q6-2.
+- **Why:** The two readings meet on each line only if they read the same characters. The digit fault reached the main branch with the check itself. A pin that can move is not a pin.
+- **Supersedes:** none
+
+### rr-scrub-r2-q6-2 — the rehearsal's App Store ids stay
+
+- **Date:** 2026-12-06
+- **Decided by:** the operator
+- **Status:** in force
+- **Question:** The App Store ids of the sandbox rehearsal carry the operator's name, in one record, its transcripts and the entitlement daemon's tests and docs. Are they replaced with the plan's placeholder?
+- **Decision:** No. They stay, and are accepted as public, beside the seat names.
+- **Why:** They name the rehearsal's sandbox products; production already uses the company's ids.
 - **Supersedes:** none

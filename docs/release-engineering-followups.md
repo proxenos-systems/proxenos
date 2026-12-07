@@ -994,8 +994,10 @@ links here rather than carrying the detail inline.
   for an address token keep theirs, rr-scrub-trial1-1), the private
   infrastructure repository's name, and the personal signing team id and
   identity. What stays true, and is accepted as public: the seat and host
-  names, the hardware, and the relays' public host names. History is not
-  rewritten (REL-10), so every removed value stays in the commits before it.
+  names, the hardware, the relays' public host names, and the App Store ids
+  of the sandbox rehearsal, which carry the operator's name
+  (rr-scrub-r2-q6-2). History is not rewritten (REL-10), so every removed
+  value stays in the commits before it.
   Closed records whose bytes a validator or a held digest pins keep their
   values. `scripts/private-value-exceptions.tsv` lists them with an exact
   count and the file's sha256 each: class A (a denylisted public address,
@@ -1007,8 +1009,8 @@ links here rather than carrying the detail inline.
   `docs/prds/gortyn/results/transcripts/M5-ops-redeploy-mac-dev.txt` keeps
   the personal team id: its digest is held in
   `docs/prds/gortyn/results/transcripts/M5-ops-sidecar.json`
-  (rr-scrub-partb-plan-1). Four closed one-line records that nothing pins were
-  edited by replacement, each diff exactly the address tokens:
+  (rr-scrub-partb-plan-1). Four closed records that nothing pins were edited
+  by replacement, each diff exactly the address tokens:
   `docs/prds/byzantion/results/M10.5.1.jsonl`,
   `docs/prds/byzantion/results/M10.6a.jsonl`,
   `spikes/iroh-mesh/results/M1.1.jsonl` and
