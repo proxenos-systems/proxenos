@@ -248,7 +248,7 @@
 
 <!-- owed/release-readiness/t9/122: unfiled -->
 
-<!-- owed/release-readiness/t9/123: unfiled -->
+**[123](./123-git-destructive-guard-misses-wrapper-options-and-wrappers-it-does-not-list.md)** git-destructive-guard misses wrapper options and wrappers it does not list — Owed · limitation · cost.
 
 <!-- owed/release-readiness/t9/124: unfiled -->
 
@@ -263,5 +263,25 @@
 <!-- owed/release-readiness/t9/129: unfiled -->
 
 <!-- owed/release-readiness/t9/130: unfiled -->
+
+<!-- owed/release-readiness/t9/131: unfiled -->
+
+<!-- owed/release-readiness/t9/132: unfiled -->
+
+<!-- owed/release-readiness/t9/133: unfiled -->
+
+<!-- owed/release-readiness/t9/134: unfiled -->
+
+<!-- owed/release-readiness/t9/135: unfiled -->
+
+<!-- owed/release-readiness/t9/136: unfiled -->
+
+<!-- owed/release-readiness/t9/137: unfiled -->
+
+<!-- owed/release-readiness/t9/138: unfiled -->
+
+<!-- owed/release-readiness/t9/139: unfiled -->
+
+<!-- owed/release-readiness/t9/140: unfiled -->
 
 <!-- tracker:index:end -->
