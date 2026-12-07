@@ -7,7 +7,7 @@
 // worked example walks one item through each fate, the promotion included.
 // TRACKER_SOURCE can point at a spliced tracker.mjs for discrimination.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -60,6 +60,8 @@ async function lint(t, { files = WORKED, phase = 'Open', closedAt = null, versio
   copyFileSync(trackerSource, path.join(dir, 'tools/tracker/tracker.mjs'));
   copyFileSync(changelogSource, path.join(dir, 'tools/release/changelog.mjs'));
   copyFileSync(path.join(here, '..', 'release', 'rulings-fold.mjs'), path.join(dir, 'tools/release/rulings-fold.mjs'));
+  mkdirSync(path.join(dir, 'tools/evidence'), { recursive: true });
+  copyFileSync(path.join(here, '..', 'evidence', 'scopes.mjs'), path.join(dir, 'tools/evidence/scopes.mjs'));
   write(dir, 'Cargo.toml', `[workspace.package]\nversion = "${version}"\n`);
   write(dir, 'docs/versioning.md', `| Version | What it marks |\n|---|---|\n| \`0.29.0\` | gortyn/phase-6 close (Touch ID) |\n${rows}`);
   write(dir, 'docs/decisions/README.md', `# Decisions\n\n${marked}`);
@@ -648,6 +650,24 @@ test('the owed form: a heading line inside an HTML block is refused', async (t) 
   assert.deepEqual((await lint(t, { files: formed(html) })).msgs, []);
 });
 
+test('the owed form: an = or - line inside an HTML block is refused, since an inline tag there opens a paragraph', async (t) => {
+  const under = /06-formed\.md:\d+: an = or - line inside an HTML block underlines the line above it .* \(got `(---|===)`\)/;
+  assertFinding((await lint(t, { files: formed(`${GAP}<em>Notes</em>\n---\n`) })).msgs, under);
+  assertFinding((await lint(t, { files: formed(`${GAP}<span>x</span>\n===\n`) })).msgs, under);
+  assertFinding((await lint(t, { files: formed(`${GAP}<em>a</em>\nmore text\n---\n`) })).msgs, under);
+  // after a blank line the block is over, and the line is a thematic break
+  assert.deepEqual((await lint(t, { files: formed(`${GAP}\n<em>Notes</em>\n\n---\n`) })).msgs, []);
+});
+
+test('the owed form: HTML blocks of types 3 to 5 hold their heading lines too, so none counts as a section', async (t) => {
+  const inHtml = /06-formed\.md:\d+: a heading line inside an HTML block is HTML to CommonMark, never a heading or a section: .* \(got `## Bounds`\)/;
+  for (const [open, close] of [['<?x', '?>'], ['<!X', '>'], ['<![CDATA[', ']]>']]) {
+    assertFinding((await lint(t, { files: formed(`${GAP}${open}\n## Bounds\nb\n${close}\n`) })).msgs, inHtml);
+  }
+  // closed on its own line, the block hides nothing after its blank line
+  assert.deepEqual((await lint(t, { files: formed(`${GAP}\n<?x ?>\n\n## Bounds\n\nA bound.\n`) })).msgs, []);
+});
+
 test('the owed form: a line underlined inside a quote or list item is refused', async (t) => {
   const under = /06-formed\.md:\d+: .*a line underlined with = or - inside a quote or list item is a setext heading there \(got `(> |- )Notes`\)/;
   assertFinding((await lint(t, { files: formed(`${GAP}> Notes\n> ---\n`) })).msgs, under);
@@ -988,7 +1008,7 @@ test('the close line: a failing test search is linear, so a long comment run can
   const code = `import { closeLineFindings } from ${JSON.stringify(pathToFileURL(trackerSource).href)};
 const run = (name) => {
   const src = 'mod tests {\\n    #[test]\\n' + '    // a note about the test\\n'.repeat(40) + '    fn ' + name + '() {}\\n}\\n';
-  const tree = { label: 'mem', isFile: () => true, isDir: (r) => r === 'crates/demo', read: () => src, rsUnder: () => ['crates/demo/src/lib.rs'] };
+  const tree = { label: 'mem', isFile: () => true, isDir: (r) => r === 'crates/demo', read: () => src, rsUnder: () => ['crates/demo/src/lib.rs'], rsHolding: () => ['crates/demo/src/lib.rs'] };
   return closeLineFindings('shipped crates/demo/src/lib.rs::tests; deviation none; pin demo::pinned_test; run ${RUN} MET; applies when always', tree);
 };
 console.log(JSON.stringify({ pinned: run('pinned_test'), other: run('other_test') }));`;
@@ -1057,4 +1077,71 @@ test('the close line needs the full history: a shallow clone or a tree without g
   const { owed } = await mod.lintCorpora([]);
   mod.lintCloseLines(owed, findings, shallow);
   assertFinding(findings.map((f) => f.msg), /full git history: this clone is shallow/);
+});
+
+test('the close line and the Filed check know this tree by identity, so another spelling of its path is still it', async (t) => {
+  const { dir } = await closeRun(t, closed(GOOD_CLOSE));
+  const base = path.basename(dir);
+  const other = path.join(path.dirname(dir), base === base.toUpperCase() ? base.toLowerCase() : base.toUpperCase());
+  if (other === dir || !existsSync(other)) return t.skip('a case-sensitive file system: the path has one spelling');
+  const mod = await import(`${pathToFileURL(path.join(dir, 'tools/tracker/tracker.mjs')).href}?${Math.random()}`);
+  const findings = [];
+  const { owed } = await mod.lintCorpora([]);
+  mod.lintCloseLines(owed, findings, other);
+  assert.deepEqual(findings.map((f) => f.msg), []);
+  assert.doesNotThrow(() => mod.readFilings(other));
+});
+
+test('the close line: a test under target or a dot-directory is read in neither tree', async (t) => {
+  const hidden = {
+    'crates/demo/.fixtures/t.rs': '#[test]\nfn dot_dir_test() {}\n',
+    'crates/demo/target/t.rs': '#[test]\nfn target_dir_test() {}\n',
+  };
+  for (const name of ['dot_dir_test', 'target_dir_test']) {
+    const missing = new RegExp(`pin names test \`${name}\`, which no \`#\\[test\\] fn ${name}\` under crates/demo/ defines in (the tree of [0-9a-f]{12}|the working tree)`);
+    // committed and unchanged: read in the tree of its commit
+    const committed = await closeRun(t, { ...closed(GOOD_CLOSE.replace('pinned_test', name)), ...hidden });
+    assertFinding(committed.msgs, missing);
+    assert.ok(committed.msgs.some((m) => /in the tree of/.test(m)), committed.msgs.join('\n'));
+    // edited: read in the working tree, with the same result
+    const edited = await closeRun(t, { ...closed(GOOD_CLOSE.replace('pinned_test', name)), ...hidden },
+      [(git, dir) => write(dir, CLOSED, `${readFileSync(path.join(dir, CLOSED), 'utf8')}\n`)]);
+    assertFinding(edited.msgs, missing);
+    assert.ok(edited.msgs.some((m) => /in the working tree/.test(m)), edited.msgs.join('\n'));
+  }
+});
+
+test('the close line: at a commit, the pin search reads only the .rs files that hold the test name', async (t) => {
+  const others = Object.fromEntries(['a', 'b', 'c'].map((n) => [`crates/demo/src/${n}.rs`, 'fn other() {}\n']));
+  const { dir, git } = await closeRun(t, { ...closed(GOOD_CLOSE), ...others });
+  const mod = await import(`${pathToFileURL(path.join(dir, 'tools/tracker/tracker.mjs')).href}?${Math.random()}`);
+  const sha = git(['rev-parse', 'HEAD']).trim();
+  for (const [close, found] of [[GOOD_CLOSE, true], [GOOD_CLOSE.replace('pinned_test', 'no_such_test'), false]]) {
+    const tree = mod.commitTree(sha, dir);
+    const seen = new Set();
+    const read = tree.read;
+    tree.read = (rel) => {
+      seen.add(rel);
+      return read(rel);
+    };
+    const msgs = mod.closeLineFindings(close, tree);
+    assert.equal(msgs.some((m) => /no `#\[test\] fn/.test(m)), !found, msgs.join('\n'));
+    // lib.rs is read for shipped's symbol, and for the pin only where it holds the name; a.rs to c.rs never
+    assert.deepEqual([...seen].filter((r) => r.endsWith('.rs')).sort(), ['crates/demo/src/lib.rs']);
+  }
+});
+
+test('the close line reads the results directories from tools/evidence/scopes.mjs, the list evidence.mjs reads', async (t) => {
+  const extra = 'docs/prds/extra/results';
+  const files = {
+    ...closed(GOOD_CLOSE.replace('; applies when', '; record T98; applies when')),
+    'tools/evidence/scopes.mjs': `export const SCOPES = ['docs/prds/gortyn/results', 'docs/prds/release-readiness/results', '${extra}'];\n`,
+    [`${extra}/evidence-registry.json`]: '{ "records": { "T98": {} } }\n',
+    [`${extra}/transcripts/T98/evidence/verdicts.jsonl`]:
+      `${JSON.stringify({ id: RUN, show: { verdict: { kind: 'met', counts: { tests: { passed: 1, failed: 1, run: 2 } } } } })}\n`,
+  };
+  assert.deepEqual((await closeRun(t, files)).msgs, []);
+  const evidence = readFileSync(path.join(here, '..', 'evidence', 'evidence.mjs'), 'utf8');
+  assert.match(evidence, /^import \{ SCOPES \} from "\.\/scopes\.mjs";$/m);
+  assert.doesNotMatch(evidence, /^const SCOPES\b/m);
 });

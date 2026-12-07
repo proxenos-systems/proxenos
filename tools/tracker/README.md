@@ -170,10 +170,13 @@ is a finding too). Where CommonMark's reading turns on a container, the shape is
 refused instead of read: a heading line with leading whitespace (a list item's
 continuation, or code), a fence opened indented or behind a list or quote
 marker, a line underlined behind a `>` or indented under a list item, and a
-heading line inside an HTML block are each a finding. A line opening with an
-HTML tag (`<details>`, `</div>`) starts an HTML block, which runs to the next
-blank line (`<pre>`, `<script>`, `<style>` and `<textarea>`: to the line
-holding their end tag). The header holds its fields and their wrapped lines
+heading line, or an `=` or `-` line under a nonblank one, inside an HTML block
+are each a finding (an inline tag such as `<em>` opens a paragraph to
+CommonMark, so a line under it can underline it). A line opening with an HTML
+tag (`<details>`, `</div>`) starts an HTML block, which runs to the next blank
+line (`<pre>`, `<script>`, `<style>` and `<textarea>`: to the line holding
+their end tag); so does one opening with `<?` (to `?>`), `<![CDATA[` (to
+`]]>`) or `<!` and a letter (to `>`). The header holds its fields and their wrapped lines
 only: a free-standing prose line in it, or a heading or underline line, is a
 finding. The body is read
 with a CRLF line's `\r` dropped; the header fields are not (a CRLF checkout of
@@ -198,20 +201,23 @@ today's tree: a later rename leaves a closed item clean. While the item is
 modified or not yet committed, they resolve in the working tree. Like the
 Filed check, it needs the full history of this tree's own repository: a
 shallow clone, a tree without git, or a tree whose git walks up to another
-work tree's repository (both checks) is a finding. In that tree, every path is
+work tree's repository (both checks, which compare the directories by
+identity, so another spelling of the same path is the same tree) is a finding. In that tree, every path is
 in the repository (never absolute, never through `..`), and a symlink or a
 path through one is not a file (a committed link is its target's text, and a
 working-tree link could lead outside); each path ends at the first `::`.
 `shipped` names a file that contains the symbol as a word (one name: a
 path-qualified `Type::method` is a finding); `pin` names a crate under
 `crates/` with a `fn <test>` (one name) under a `#[test]` or `#[<path>::test]`
-attribute in one of its `.rs` files (a doc comment or a plain fn of that name
+attribute in one of its `.rs` files, none under a `target` or dot-directory, in
+either tree (a doc comment or a plain fn of that name
 is not a test; the attribute may share the fn's line, and comments and other
 attributes may sit between), or a file path that contains the test's name as a
 word; `run` is a panoptest run id with its verdict and, when the run counted
 tests, its passed/failed counts; the optional
-`record` names a record registered in a results directory
-(`evidence-registry.json`), whose `transcripts/<name>/evidence/verdicts.jsonl`
+`record` names a record registered in a results directory (one
+`tools/evidence/scopes.mjs` lists, as `evidence.mjs` reads it; its
+`evidence-registry.json`), whose `transcripts/<name>/evidence/verdicts.jsonl`
 holds the run (a `show` or a `meta` line) with that verdict, and with those
 passed/failed counts when its verdict holds test counts or with none when it
 holds none (only that file: a `verdicts*.jsonl` salvage file is not read).

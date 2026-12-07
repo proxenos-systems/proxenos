@@ -35,6 +35,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { FRAGMENT_DIR, lintChangelog, workspaceVersion } from '../release/changelog.mjs';
 import { PENDING_DIR, RULING_ID_RE, fragmentIds, fragmentNames, ledgerIds, lintRulingsFragments } from '../release/rulings-fold.mjs';
+import { SCOPES as RESULT_SCOPES } from '../evidence/scopes.mjs';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..', '..');
@@ -254,8 +255,14 @@ export function owedFormFindings(lines, start) {
         fail(i, `a code fence in an item filed from ${OWED_FORM_SINCE} opens at column 0, outside a list item or quote (got \`${l.trim()}\`)`);
       }
       const tag = l.match(/^ {0,3}<\/?([A-Za-z][A-Za-z0-9-]*)(?=[\s/>]|$)/);
+      // HTML blocks of types 3-5: `<?` to `?>`, `<![CDATA[` to `]]>`, `<!` and a letter to `>`
+      const special = l.match(/^ {0,3}(<\?|<!\[CDATA\[|<![A-Za-z])/);
       const open = l.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
-      if (tag) {
+      if (special) {
+        const end = special[1] === '<?' ? /\?>/ : special[1] === '<![CDATA[' ? /\]\]>/ : />/;
+        inHtml = true;
+        html = end.test(l.slice(special[0].length)) ? null : { end };
+      } else if (tag) {
         // <pre>, <script>, <style> and <textarea> run to their end tag, blank lines included; any other tag to a blank line
         const end = /^(?:pre|script|style|textarea)$/i.test(tag[1]) ? /<\/(?:pre|script|style|textarea)>/i : null;
         inHtml = true;
@@ -266,6 +273,12 @@ export function owedFormFindings(lines, start) {
     const inner = l.replace(containers, '');
     if (inHtml && headingLine.test(inner)) {
       fail(i, `a heading line inside an HTML block is HTML to CommonMark, never a heading or a section: end the block first, with a blank line or its end tag (got \`${l.trim()}\`)`);
+      continue;
+    }
+    // A tag CommonMark does not take as a block start (an inline tag such as `<em>`, not alone on its line) opens
+    // a paragraph, and an = or - line under it makes a setext heading: refused inside any HTML block, not modelled.
+    if (inHtml && /^ {0,3}(=+|-+)[ \t]*$/.test(l) && (lines[i - 1] ?? '').trim() !== '') {
+      fail(i, `an = or - line inside an HTML block underlines the line above it wherever CommonMark reads that line as a paragraph, making a setext heading: end the block first, with a blank line or its end tag (got \`${l.trim()}\`)`);
       continue;
     }
     if (!fence && !hidden && !inHtml && /^[ \t]/.test(l) && headingLine.test(l)) {
@@ -336,8 +349,6 @@ export function owedFormFindings(lines, start) {
 export const CLOSE_LINE_SHAPE = 'shipped <path>::<symbol>; deviation <none or text>; pin <crate or path>::<test>; ' +
   'run <run id> <MET|VIOLATED>[ <passed>/<failed>][; record <name>]; applies when <condition or always>';
 const CLOSE_KEYS = ['shipped', 'deviation', 'pin', 'run', 'record', 'applies when']; // record alone is optional
-// The results directories, as tools/evidence/evidence.mjs SCOPES lists them.
-const RESULT_SCOPES = ['docs/prds/gortyn/results', 'docs/prds/release-readiness/results'];
 const RUN_ID_RE = /^\d{8}-\d{6}Z-\d+-\d{6}$/;
 
 function isFile(abs) {
@@ -376,11 +387,20 @@ export function workingTree(root = REPO_ROOT) {
     isDir: (rel) => linkFree(rel) && statSync(path.join(root, rel)).isDirectory(),
     read: (rel) => readFileSync(path.join(root, rel), 'utf8'),
     rsUnder: (rel) => rsFiles(path.join(root, rel)).map((abs) => path.relative(root, abs)),
+    // read in-process: the cost commitTree's git grep saves is a process per file
+    rsHolding(rel, word) {
+      return this.rsUnder(rel);
+    },
   };
 }
 
+// git in cwd: a name git would C-quote is printed as it is, and a whole tree's listing fits the buffer
+const gitIn = (cwd) => (args) => execFileSync('git', ['-c', 'core.quotePath=false', ...args], { cwd, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 256 * 1024 * 1024 }).toString();
+// the first line of a failed call's reason: git's stderr when it has one
+const errorLine = (e) => String(e.stderr || e.message || e).trim().split('\n')[0];
+
 export function commitTree(sha, cwd = REPO_ROOT) {
-  const git = (args) => execFileSync('git', ['-c', 'core.quotePath=false', ...args], { cwd, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 256 * 1024 * 1024 }).toString();
+  const git = gitIn(cwd);
   // ls-tree -z entries: `<mode> <type> <object>\t<name>`; a symlink is a blob of mode 120000
   const entries = (out) => out.split('\0').filter(Boolean).map((e) => {
     const tab = e.indexOf('\t');
@@ -405,8 +425,23 @@ export function commitTree(sha, cwd = REPO_ROOT) {
     isDir: (rel) => entry(rel)?.type === 'tree',
     // cat-file, never show: no textconv; -z: a name git would C-quote is read as it is
     read: (rel) => git(['cat-file', 'blob', `${sha}:${rel}`]),
+    // as the working tree's walk reads them: no `target` or dot entry below rel, so a pin reads alike in both
     rsUnder: (rel) => entries(git(['ls-tree', '-r', '-z', sha, '--', rel]))
-      .filter((e) => e.type === 'blob' && e.mode !== '120000' && e.name.endsWith('.rs')).map((e) => e.name),
+      .filter((e) => e.type === 'blob' && e.mode !== '120000' && e.name.endsWith('.rs')
+        && !e.name.slice(rel.length + 1).split('/').some((d) => d === 'target' || d.startsWith('.')))
+      .map((e) => e.name),
+    // rsUnder's files that hold word as a word: one git grep, so a pin search reads only those, never one
+    // process per file (exit 1 is no match); --no-color: a color.grep config would wrap the names
+    rsHolding(rel, word) {
+      let out = '';
+      try {
+        out = git(['grep', '--no-color', '-l', '-z', '-F', '-w', '-e', word, sha, '--', rel]);
+      } catch (e) {
+        if (e.status !== 1) throw e;
+      }
+      const held = new Set(out.split('\0').filter(Boolean).map((n) => n.slice(sha.length + 1)));
+      return this.rsUnder(rel).filter((f) => held.has(f));
+    },
   };
 }
 
@@ -462,7 +497,7 @@ export function closeLineFindings(text, tree) {
     if (!/^[A-Za-z0-9_-]+$/.test(pin[1])) out.push(`pin names crate ${pin[1]}, which is not a crate name`);
     else if (pin[2].includes('::')) out.push(`pin names test \`${pin[2]}\`, a path-qualified test, which is not supported: name the test's fn`);
     else if (!tree.isDir(dir)) out.push(`pin names crate ${pin[1]}, which has no ${dir}/ in ${tree.label}`);
-    else if (!tree.rsUnder(dir).some((f) => fnRe.test(tree.read(f)))) out.push(`pin names test \`${pin[2]}\`, which no \`#[test] fn ${pin[2]}\` under ${dir}/ defines in ${tree.label}`);
+    else if (!tree.rsHolding(dir, pin[2]).some((f) => fnRe.test(tree.read(f)))) out.push(`pin names test \`${pin[2]}\`, which no \`#[test] fn ${pin[2]}\` under ${dir}/ defines in ${tree.label}`);
   }
 
   const run = got.run.match(/^(\S+) (MET|VIOLATED)(?: (\d+)\/(\d+))?$/);
@@ -1762,13 +1797,16 @@ export async function lintCorpora(findings) {
 // (rr-hook-lints-plan-1). A rename made with plain `mv` and not staged reads as a new file.
 // The history checks read this tree's own repository: git walks up from cwd, so a tree with no .git of its own
 // under another work tree (a dotfiles home) would read that one's history. Throws, like the shallow check.
+// The same directory by identity, not by spelling: a path in another letter case or a Windows short name
+// is still this tree.
 function ownRepository(git, cwd) {
   const top = git(['rev-parse', '--show-toplevel']).trim();
-  if (realpathSync(top) !== realpathSync(cwd)) throw new Error(`git reads the repository at ${top}, not this tree's own`);
+  const [a, b] = [statSync(top, { bigint: true }), statSync(cwd, { bigint: true })];
+  if (a.dev !== b.dev || a.ino !== b.ino) throw new Error(`git reads the repository at ${top}, not this tree's own`);
 }
 
 export function readFilings(cwd = REPO_ROOT) {
-  const git = (args) => execFileSync('git', ['-c', 'core.quotePath=false', ...args], { cwd, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 256 * 1024 * 1024 }).toString();
+  const git = gitIn(cwd);
   ownRepository(git, cwd);
   if (git(['rev-parse', '--is-shallow-repository']).trim() === 'true') {
     throw new Error('this clone is shallow (git fetch --unshallow)');
@@ -1847,7 +1885,7 @@ export function lintFiledDates(owed, findings, today = localDate()) {
   try {
     read = readFilings();
   } catch (e) {
-    const why = String(e.stderr || e.message || e).trim().split('\n')[0];
+    const why = errorLine(e);
     findings.push({ rel: OWED_ROOT, line: 0, msg: `the Filed-date check needs this repository's full git history: ${why}` });
     return;
   }
@@ -1864,12 +1902,12 @@ export function lintCloseLines(owed, findings, cwd = REPO_ROOT) {
       && OWED_FATE.Fixed[1].test(d.fields.get('Fixed')?.value ?? '');
   });
   if (docs.length === 0) return;
-  const git = (args) => execFileSync('git', ['-c', 'core.quotePath=false', ...args], { cwd, stdio: ['ignore', 'pipe', 'pipe'] }).toString();
+  const git = gitIn(cwd);
   try {
     ownRepository(git, cwd);
     if (git(['rev-parse', '--is-shallow-repository']).trim() === 'true') throw new Error('this clone is shallow (git fetch --unshallow)');
   } catch (e) {
-    const why = String(e.stderr || e.message || e).trim().split('\n')[0];
+    const why = errorLine(e);
     findings.push({ rel: OWED_ROOT, line: 0, msg: `the close-line check needs this repository's full git history: ${why}` });
     return;
   }
@@ -1886,7 +1924,7 @@ export function lintCloseLines(owed, findings, cwd = REPO_ROOT) {
         findings.push({ rel: d.rel, line: fixed.line, msg });
       }
     } catch (e) {
-      const why = String(e.stderr || e.message || e).trim().split('\n')[0];
+      const why = errorLine(e);
       findings.push({ rel: d.rel, line: fixed.line, msg: `the close line could not be checked: ${why}` });
     }
   }

@@ -1,5 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-900-review1-triage-1 | 2026-12-06 | Operator and arbiter: the PR review's nine findings are fixed in one commit; a NOT FOUND owed or future id FAILS the change-text row only where the ids were read at a merge on a fetched base, and reads JUDGE with its reason with no merge or under --local-base. [§](#rr-900-review1-triage-1--the-pr-reviews-first-triage) |
 | rr-tf-r3-triage-1 | 2026-12-06 | Arbiter: the third and last local review round's findings are fixed in one commit, each with a test; in an item filed from the form's date, a shape whose CommonMark reading turns on a list item, quote or HTML block is refused rather than modelled, and the header holds fields only; two git inputs are named as residuals. [§](#rr-tf-r3-triage-1--the-third-and-last-local-review-rounds-triage) |
 | rr-text-forms-r2-triage-1 | 2026-12-06 | Arbiter: the second local review round's findings are fixed in one commit; a close line's counts are optional and follow the record; both history checks read only this tree's own repository; a quote-check fault in older code is filed as an owed item; and a third, last round runs. [§](#rr-text-forms-r2-triage-1--the-second-local-review-rounds-triage) |
 | rr-text-forms-staged-merge-1 | 2026-12-06 | Arbiter: a commit message's owed and future ids are read at the trial merge with the staged patch applied, as a posted text's are, so the operator's no-false-FAIL pick holds in both stages. [§](#rr-text-forms-staged-merge-1--a-commit-messages-ids-are-read-at-the-merge-too) |
@@ -76,4 +77,14 @@
 - **Question:** The third round's fixer made one fix and left seven findings, and its pre-check found four more. Some are shapes where CommonMark's reading of a heading or fence depends on a list item, quote or HTML block around it. Which are fixed, and how are the container shapes closed in a round that has no review round after it?
 - **Decision:** The fixer's fix stands. The test-search hang, prose or headings in an item's header, the status call's optional lock, symlinks read as files and path-qualified names are fixed in one commit, each with a test that fails without it. The system attributes file and the index's skip flags are named as residuals. The container shapes are refused outright in items filed from the form's date, one test per shape, rather than modelled: an indented heading line, a fence opened indented or inside a list item or quote, an underline inside a quote or list item, and a heading line inside an HTML block.
 - **Why:** A strict refusal closes each false pass by construction without a parser rework that no later round would review, and the PR's review still reads it.
+- **Supersedes:** none
+
+### rr-900-review1-triage-1 — the PR review's first triage
+
+- **Date:** 2026-12-06
+- **Decided by:** operator (the change-text row's two cases) and arbiter
+- **Status:** in force
+- **Question:** The PR's first review made nine findings in the new lint rules and checks: two HTML shapes that hide or invent a section, a change-text FAIL read where the ids could not be read safely, a symbolic head read inside the trial, a path compared by spelling, a file set that differs between the two trees, a process per file in the pin search, a hand-copied list, and a copied git wrapper. Which are fixed?
+- **Decision:** All nine are fixed in one commit, each changed rule with a test that fails without it. A NOT FOUND owed or future id FAILS the change-text row only where the ids were read at a merge on a fetched base; with no merge, or under --local-base, it reads JUDGE with its reason. The results directories move to one module that both readers import.
+- **Why:** Each finding is a false pass, a false FAIL or a copy that can drift, and each fix is small; the operator's no-false-FAIL pick covers both cases of the change-text row.
 - **Supersedes:** none
