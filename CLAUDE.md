@@ -399,8 +399,8 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   carrying the change adds the ruling's entry as a fragment under `docs/decisions/pending/`,
   folded into `rulings.md` at the bump (entries immutable; paraphrase only). The ledger
   is a record, not a spec: look up one id, never read it whole.
-- Run `/code-review` and other review workflows from a session on a model
-  below the top (costliest) tier unless the review is what the budget is for:
+- Run `/code-review` and other review workflows from a session on the tier
+  just below the top (costliest) unless the review is what the budget is for:
   workflow agents inherit the session's model.
 - **Explore model by task:** locate/list searches spawn Explore with `model:
   haiku`, effort `high` (pinned); re-read what you act on, and treat its
