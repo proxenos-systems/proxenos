@@ -372,10 +372,8 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
 - After implementation, run the acceptance gate locally before claiming ready.
 - A parallel batch follows [`docs/parallel-batch-protocol.md`](docs/parallel-batch-protocol.md):
   fan out to author, integrate into ONE branch; `main` still moves once.
-- **`main` merges through the merge queue** (ruleset 24759463): enqueue a
-  green head with `tools/fleet/enqueue.sh <pr> --head <sha>` (`gh pr merge`
-  cannot); a queued branch cannot be pushed; rollback = dequeue all + ruleset
-  `disabled` (followups §"Merge queue on `main`").
+- Operator-seat workflow (the merge queue, local commit drafts, compaction):
+  [`docs/build/agent-workflow.md`](docs/build/agent-workflow.md).
 - **A deferral found during a phase is an owed item**
   (`docs/prds/<track>/owed/<phase>/`), never `docs/future/`; the close triages each.
 - **A numbered normative item does not close without a per-item close-text
@@ -400,10 +398,6 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   carrying the change adds the ruling's entry as a fragment under `docs/decisions/pending/`,
   folded into `rulings.md` at the bump (entries immutable; paraphrase only). The ledger
   is a record, not a spec: look up one id, never read it whole.
-- **Draft commit messages on a local model by default**: the `local-draft`
-  skill (the user's `/draft-commit`); a kept local draft adds a
-  `Draft-Provenance:` trailer; `Co-Authored-By` stays for the code
-  (`tools/offload/README.md`).
 - Review workflows' agents inherit the session's model: pick the session
   model for the review's budget before launching one.
 - **Explore model by task:** locate/list searches spawn Explore with `model:
@@ -421,10 +415,6 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
 - **A background loop a session starts names its end** (a deadline or a stop
   command) and is confirmed stopped at session close; the SessionStart hook
   `.claude/hooks/orphan-process-report.py` names survivors to the next session.
-- When compacting, preserve: the active kickoff path, the commit table state,
-  modified files, and the gate commands. `/flushcompact` queues `/flush-state`,
-  then `/compact`; the PreCompact hook (`.claude/hooks/compact-handoff.py`)
-  carries this list, plus every open question.
 
 ## Code conventions
 
