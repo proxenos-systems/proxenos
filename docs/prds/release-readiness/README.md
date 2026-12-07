@@ -665,8 +665,9 @@ pinned its issuer.
   registers an App ID on whichever team a device build uses. So **W1
   registers both App IDs on the PBC team before any R1 device build**, and
   R1 itself sets `DEVELOPMENT_TEAM` to the PBC team on the configurations it
-  touches. Until then the committed project names the personal team
-  (`ABCDE12345`) with the production id and automatic signing, which
+  touches. Until then the committed project named the personal team
+  (`ABCDE12345`; it now names the PBC team, rr-scrub-partb-q5-1) with the
+  production id and automatic signing, which
   registers an explicit App ID only when a capability needs one (In-App
   Purchase, App Groups, push, keychain sharing); otherwise it signs with the
   team's wildcard profile. The house app's builds so far are wildcard-signed:

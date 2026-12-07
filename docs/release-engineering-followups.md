@@ -1014,7 +1014,10 @@ links here rather than carrying the detail inline.
   `docs/prds/byzantion/results/M10.5.1.jsonl`,
   `docs/prds/byzantion/results/M10.6a.jsonl`,
   `spikes/iroh-mesh/results/M1.1.jsonl` and
-  `spikes/iroh-mesh/results/M1.4.jsonl` (rr-record-files-replace-1). The iOS
+  `spikes/iroh-mesh/results/M1.4.jsonl` (rr-record-files-replace-1). Two
+  more, `docs/prds/byzantion/results/M10.5b.jsonl` and
+  `docs/prds/gortyn/results/M6.1.jsonl`, were edited for the team id alone,
+  each diff exactly the placeholder (rr-scrub-partb-plan-1). The iOS
   project names the company's team id, the value the beta release work
   (#759) carries, so its merge meets the same value; the personal id stays in
   history. The touch-approval spike's build script requires

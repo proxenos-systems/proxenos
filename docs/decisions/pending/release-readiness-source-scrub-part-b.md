@@ -13,6 +13,7 @@
 | rr-scrub-r1-triage-1 | 2026-12-06 | Arbiter: the local round's findings go into one fix commit; the scrub commit's untrue trial claims are corrected there, not rewritten; the exception file pins each file's sha256, and the per-line helper serves every mode. [§](#rr-scrub-r1-triage-1--the-local-rounds-findings-one-fix-commit-no-rewrite) |
 | rr-scrub-r2-triage-1 | 2026-12-06 | Arbiter: the address check's shapes read ASCII digits and spaces only, so a file's two readings agree on each line; the pin refuses a row that would move it; the header names what is not read and the residuals. [§](#rr-scrub-r2-triage-1--the-second-rounds-findings-ascii-classes-and-the-last-gaps) |
 | rr-scrub-r2-q6-2 | 2026-12-06 | Operator: the sandbox rehearsal's App Store ids, which carry the operator's name, stay and are accepted as public. [§](#rr-scrub-r2-q6-2--the-rehearsals-app-store-ids-stay) |
+| rr-scrub-r3-triage-1 | 2026-12-06 | Arbiter: the third round adds rows for a reverse-DNS spelling, the marker in every mode and a symlink's target; the header scopes its claim that the two readings agree and names two residuals; a line-ending over-refusal is declined. [§](#rr-scrub-r3-triage-1--the-third-rounds-findings-rows-for-each-mode-and-two-residuals) |
 
 ### rr-classa-keep-pinned-1 — pinned records keep their public infrastructure addresses under a tracked exception
 
@@ -142,4 +143,14 @@
 - **Question:** The App Store ids of the sandbox rehearsal carry the operator's name, in one record, its transcripts and the entitlement daemon's tests and docs. Are they replaced with the plan's placeholder?
 - **Decision:** No. They stay, and are accepted as public, beside the seat names.
 - **Why:** They name the rehearsal's sandbox products; production already uses the company's ids.
+- **Supersedes:** none
+
+### rr-scrub-r3-triage-1 — the third round's findings: rows for each mode, and two residuals
+
+- **Date:** 2026-12-06
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** The third round found two shapes not yet compiled ASCII-only, one of them, the reverse-DNS suffix, folding case beyond ASCII with no row that fails without its fix; no shared row with the marker beside a denylisted address or the domain; an untested symlink branch; a header that says the two readings agree on every line, which is not so for the domain, and names neither git's stat cache nor a checkout that rewrites line endings; an as-built silent on two records edited for the team id; a PRD sentence saying the committed project names the personal team; and the second fix commit's message calling every shape ASCII-only before two were. Which are fixed?
+- **Decision:** All but one, in one commit. The last two shapes are compiled ASCII-only, and rows pin the reverse-DNS spelling, the marker beside each value in every mode, and a symlink's target as hashed, read and pinned. The header limits the agreement to the address shapes and names the stat cache and the line-ending refusal as residuals. The as-built names the two records, the PRD sentence moves to the past, and this commit's message corrects the earlier one, which is not rewritten. A line-ending checkout's over-refusal is declined: it fails closed, and the tree mode runs on Linux.
+- **Why:** A rule needs a row that fails without it. The domain keeps Unicode case folding because a look-alike letter can map to the real name. A wrong claim is corrected forward.
 - **Supersedes:** none

@@ -48,7 +48,10 @@ binary, and its raw bytes put NULs between the characters. Nor is
 compressed content (zip or gzip entries, a PNG's deflate data). The shapes'
 digits and spaces are ASCII only (re.ASCII): a quad or tuple spaced by an
 em space or a no-break space is not read, so a file's text and raw readings
-agree on every line.
+agree on every line for the address shapes. The domain is matched in any
+case with Unicode case folding: in the decoded text a look-alike letter (the
+Kelvin sign, a long s, a dotted or dotless i) still matches, which the raw
+bytes cannot, so the text reading may see more, and the merge keeps it.
 
 Escape: a line carrying `private-address: fixture` is excused, that line
 only, for a test whose code under test classifies a private address (or a
@@ -123,6 +126,19 @@ GIT_INDEX_FILE and core.fsmonitor, so an inherited index or a lying
 fsmonitor changes what is read (CI's environment sets none). CI reads the
 exception file's class-A rows only to parse them: their counts and sha256
 are checked by `--local-tree`, on a machine that holds the denylist.
+The tree mode and `--local-tree` read the checkout, not the blobs: a
+`working-tree-encoding` attribute (UTF-16LE is written with no BOM, so the
+file reads as a binary), a `filter` attribute's smudge (LFS) or a
+sparse checkout makes what is read differ from what is published. CI's
+checkout is full, and a tracked attribute comes only by a reviewed edit.
+`--local-tree`'s HEAD check reads `git status`, which trusts git's stat
+cache: an edit that keeps a file's size and puts its mtime back reads as
+HEAD (more easily under core.checkStat=minimal or core.trustctime=false), so
+a pass can speak for a tree that is not HEAD; the exception rows' sha256
+cover only the listed files. A checkout that rewrites line endings
+(core.autocrlf, an eol=crlf attribute) changes every listed file's bytes, so
+every exception row's sha256 is refused: it fails closed, and the tree mode
+runs on CI's Linux checkout.
 """
 import codecs
 from collections import Counter
@@ -181,8 +197,8 @@ SEGMENTS = re.compile(r"Ipv6Addr::new\(" + ",".join([_SEGMENT] * 8) + r"\)", re.
 # A `:` may precede it only after a non-hex character (`listen:` + address), so
 # a start inside a longer address never matches.
 V6 = re.compile(r"(?<![0-9A-Za-z.])(?<![0-9A-Fa-f:]:)\[?"
-                r"([0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7})(?![0-9A-Za-z:])")
-ARPA = re.compile(r"\.in-addr\.arpa", re.IGNORECASE)
+                r"([0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7})(?![0-9A-Za-z:])", re.ASCII)
+ARPA = re.compile(r"\.in-addr\.arpa", re.IGNORECASE | re.ASCII)
 
 
 def _int(text):
@@ -1191,6 +1207,8 @@ def self_test():
                              ("two of one denylisted entry", f"relay {infra9} via {infra9}\n", [dw, dw]),
                              ("the private domain", f"ssh host.{PRIVATE_DOMAIN}\n", [mw]),
                              ("the private domain twice", f"a.{PRIVATE_DOMAIN} b.{PRIVATE_DOMAIN}\n", [mw]),
+                             ("a marked denylisted address", f"relay {infra9} {MARKER}\n", [dw]),
+                             ("the private domain marked", f"ssh host.{PRIVATE_DOMAIN} {MARKER}\n", [mw]),
                              ("all three", f"{H} {infra9} host.{PRIVATE_DOMAIN}\n", sorted([dw, mw, pw]))]:
         got = {"message": kinds(check_message(line, deny)),
                "diff": kinds(check_diff("diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n"
@@ -1201,6 +1219,13 @@ def self_test():
         same = all(g == want for g in got.values())
         row(same, f"one line through every mode, {name}: {', '.join(want) or 'passes'}",
             "" if same else f" (got {got})")
+    # ARPA folds case in ASCII only: a dotless i is not the reverse-DNS suffix in the
+    # decoded text, as it cannot be in the raw bytes, so the two readings agree.
+    rev = q(9, 1, 168, 192)
+    dotless = f"{rev}.ın-addr.arpa"
+    row(private_hits(f"{rev}.in-addr.arpa") == ["192.168/16"] and private_hits(dotless) == []
+        and line_hits(dotless, [], True) == line_hits(dotless.encode().decode("latin-1"), [], True),
+        "reverse DNS spelled with a dotless i: not read as reverse, as in its raw bytes (ASCII case folding)")
     refs = check_diff(binsec("a.mp1"), deny, set(), blobs(b"\xff\xfe\x01\0" + f"relay {infra9}\n".encode()))
     row(any("denylisted address (entry 1)" in r for r in refs),
         "diff: a binary whose first bytes look like a BOM: its raw bytes read too")
@@ -1820,6 +1845,25 @@ def self_test():
         "--pin-exceptions: a row for a missing file refused")
     row(any("its reason is missing" in r for r in pin_exceptions(f"B\tr.txt\t2\t{one}\n", lambda path: Z)[1]),
         "--pin-exceptions: a four-field row whose fourth field is a sha256 refused (the pin never moves)")
+    # A symlink is published as its target's text: file_sha hashes that text, the
+    # tree mode reads it for the domain, and an exception row pins it.
+    with tempfile.TemporaryDirectory() as sl:
+        sroot, target = Path(sl), f"host.{PRIVATE_DOMAIN}/x"
+        (sroot / "l").symlink_to(target)
+        row(file_sha(sroot, "l") == hashlib.sha256(target.encode()).hexdigest(),
+            "file_sha: a symlink's sha256 is its target's text, not followed")
+        sfiles = tracked_paths(sroot, True, ["l"])[0]
+        row(list(domain_hits(sfiles).values()) == [["l:1: the private domain"]],
+            "tree: the domain in a symlink's target refused")
+        pinned = f"B\tl\t1\t{file_sha(sroot, 'l')}\tx\n"
+        passed = apply_exceptions("B", domain_hits(sfiles), sfiles, pinned, shown,
+                                  lambda path: file_sha(sroot, path)) == []
+        (sroot / "l").unlink()
+        (sroot / "l").symlink_to(f"other.{PRIVATE_DOMAIN}/y")
+        sfiles = tracked_paths(sroot, True, ["l"])[0]
+        row(passed and any("the file is not the bytes" in r for r in apply_exceptions(
+                "B", domain_hits(sfiles), sfiles, pinned, shown, lambda path: file_sha(sroot, path))),
+            "exceptions: a B-listed symlink passes at its target's sha256; re-pointed at its count, refused")
     unet = [ipaddress.ip_network(q(203, 0, 113, 0) + "/24")]
     uinfra = q(203, 0, 113, 9)
     uh = denylisted_hits({"r.txt": f"relay {uinfra}\n", "b.dat": ""},
