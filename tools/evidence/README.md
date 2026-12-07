@@ -134,7 +134,10 @@ each exactly:
 - `sha256`: 64 lowercase hex digits, the digest of the capture's **manifest**,
   never of a tarball: `archive-hash <dir>` prints it. The manifest is one
   `<sha256 of the file>  <path>` line per file, `/`-separated, sorted by bytes;
-  only plain files are allowed, named in printable ASCII other than `\`. A
+  only plain files are allowed, named in printable ASCII other than `\`, and
+  no name part may start with `-` (the one-liner's `shasum` would read it as
+  an option), and a `.DS_Store` or `Thumbs.db` a file browser wrote is refused, so opening the
+  folder cannot change its digest: remove it and hash again. A
   tarball's own hash depends on the tar and zstd versions and on mtimes, so the
   same capture would hash differently on two hosts. The manifest's digest does
   not, and it is the same for a public bundle and a private archive.
@@ -381,15 +384,18 @@ diff from `merge-base(<base>, <head>)` and:
   refusal removed, a bound moved) is neither a splice nor `mechanical:`: it
   takes `operator ruling <date> — superseded by <milestone>`, because changing
   a closed claim is the operator's call;
-- **fails** (exit 1) when the diff adds, on net, a screenshot or recording
-  (`.png`, `.jpg`, `.jpeg`, `.heic`, `.gif`, `.webp`, `.mov`, `.mp4`, any case)
-  under `docs/prds/<track>/results/transcripts/` ("Evidence tiers"), unless the
-  commit that adds it carries a `Ruling:` trailer at column 0, whose ledger row
-  CI's `ruling trailers` step checks. A capture added and removed again in the
-  range is not flagged; a committed one moved to a new path is an add; one that
-  only a merge's own resolution adds has no adding commit, and fails. The
-  captures committed before the rule are never flagged, since only added paths
-  are read;
+- **fails** (exit 1) when the diff adds, overwrites or changes the type of, on
+  net, a screenshot or recording (`.png`, `.jpg`, `.jpeg`, `.heic`, `.heif`,
+  `.avif`, `.gif`, `.webp`, `.bmp`, `.tif`, `.tiff`, `.mov`, `.mp4`, `.m4v`,
+  `.webm`, `.mkv`, `.avi`, any case; a PDF is not on the list, being as often a
+  document as a capture) under `docs/prds/<track>/results/transcripts/`
+  ("Evidence tiers"), unless the newest commit that adds or changes it carries
+  a `Ruling:` trailer at column 0, whose ledger row CI's `ruling trailers` step
+  checks. A capture added and removed again in the range is not flagged; an
+  earlier ruled commit does not cover bytes a later one wrote; a committed one
+  moved to a new path is an add; one that only a merge's own resolution writes
+  has no such commit, and fails. Deleting a committed capture is not flagged. The
+  captures committed before the rule are flagged only when a change writes them;
 - prints, as advice, the records whose close texts backtick a path the diff
   touches: the rows of the PR template's "Evidence touched" block.
 
