@@ -29,18 +29,8 @@ Maintainer notes (stripped from agent context; visible on Read):
 ## Status (snapshot — `git log --oneline` is authoritative)
 
 **Open: none** — gortyn phases 1–8 CLOSED (`0.24.0`–`0.31.0`;
-`docs/prds/gortyn/`); phase-8 = Windows fleet-SSH parity, the key-holding Windows
-seat (verdict MET with stated deviations, `M8.5.jsonl`; mjolnir keeps LAN `:22`).
-Release readiness (PR #519) is next.
-Fleet re-rooted 2026-11-13/14 (release-readiness W3) to epoch 2 / grant seq 1 /
-5 members (the 2026-09-30 trim moved frigg and fulla to the iPad test mesh,
-`tools/fleet/test-mesh.md`, and retired the stale `mac` seat), proxd seats
-loopback-only behind the mesh (the Windows seats still answer on :22);
-enforcement `on` at mac-dev and odin-dev — STANDING — off elsewhere, so the
-next re-mint before the certs lapse 2027-02-11 is load-bearing, and the
-standing grants and K_U, carried onto the new root with their windows, lapse
-first, 2026-12-20 (the Windows seat's re-issue, with a live signature check, is
-owed t6/05): under `on` a lapse is a silent git outage in sandboxes.
+`docs/prds/gortyn/`); phase-8 = Windows fleet-SSH parity (verdict MET with
+stated deviations, `M8.5.jsonl`). Release readiness (PR #519) is next.
 
 Registered audit kinds total **63**; workspace version **0.31.0** (the
 gortyn/phase-8 close). Closed phases:
@@ -393,7 +383,7 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   discriminate*); a named test alone is not proof. A measured correction of a
   fact classifies EVERY prose-sweep hit (`docs/plan-template.md` §Evidence).
 - A discrimination proof is a panoptest run, cited by run id and counts: a hand
-  splice is a patch `git apply`'d, then `discriminate` (Linux-only pins: on odin);
+  splice is a patch `git apply`'d, then `discriminate` (Linux-only pins: on a native-Linux devbox);
   a generator's mutant runs via `mutants-one-workspace`. A prose "red" proves
   nothing: zero-selected must read as an instrument error (`testing` skill).
 - **Show the commit message for review before running `git commit`.**
@@ -414,9 +404,8 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   skill (the user's `/draft-commit`); a kept local draft adds a
   `Draft-Provenance:` trailer; `Co-Authored-By` stays for the code
   (`tools/offload/README.md`).
-- Run `/code-review` and other review workflows from an **Opus 5** session
-  unless the review is what the budget is for — workflow agents inherit the
-  session model (129 security-review agents ran on Fable in 30 days).
+- Review workflows' agents inherit the session's model: pick the session
+  model for the review's budget before launching one.
 - **Explore model by task:** locate/list searches spawn Explore with `model:
   haiku`, effort `high` (pinned); re-read what you act on, and treat its
   "doesn't exist" and "only these" as unverified. Behaviour, analysis and
