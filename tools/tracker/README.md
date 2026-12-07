@@ -163,22 +163,17 @@ or a list item (`> ## h`) is a heading, never a section, a line underlined with
 `=` or `-` is a (setext) heading, and a `#` line inside a code fence is not a
 heading; a fence opens on three or more `` ` `` or `~` (a `` ` `` fence's info
 string holds no `` ` ``), closes only on a run of the same character at least
-as long, and one never closed is a finding. An HTML comment opened at the start
-of a line runs to the first line holding `-->`, its own first line included
-(`<!-->` closes at once), and hides a heading as a fence does (one never closed
-is a finding too). Where CommonMark's reading turns on a container, the shape is
-refused instead of read: a heading line with leading whitespace (a list item's
-continuation, or code), a fence opened indented or behind a list or quote
-marker, a line underlined behind a `>` or indented under a list item, and a
-heading line inside an HTML block are each a finding. HTML blocks start as
-CommonMark starts them: `<pre>`, `<script>`, `<style>` or `<textarea>` (to the
-line holding its end tag), a block-level tag such as `<details>` or `</div>`
-(to the next blank line), `<?` (to `?>`), `<![CDATA[` (to `]]>`), `<!` and a
-letter (to `>`), or one complete tag alone on its line (to the next blank
-line). A tag alone on its line opens a block only after a blank line, so one
-under any other line is a finding. Any other line opening with a tag, such as
-`<em>x</em>`, is paragraph text, and the fence, comment, heading and setext
-rules read it and the line under it like any other line. The header holds its fields and their wrapped lines
+as long, and one never closed is a finding. Where CommonMark's reading turns on
+a container or on the renderer, the shape is refused instead of read: a heading
+line with leading whitespace (a list item's continuation, or code), a fence
+opened indented or behind a list or quote marker, a line underlined behind a
+`>` or indented under a list item, and raw HTML are each a finding. Raw HTML is
+any line outside a fence that opens, after at most three spaces, with `<` and a
+letter, `/`, `!` or `?`: a tag, an HTML comment, `<?` or `<!`. Every HTML block
+starts that way, so no HTML block can hide a heading and no spec version
+decides what counts as one; a URL goes in a markdown link, and a wrapped line
+that would open with `<` is rewrapped. Behind a `>` or a list marker such a
+line is not refused: a heading there is never a section. The header holds its fields and their wrapped lines
 only: a free-standing prose line in it, or a heading or underline line, is a
 finding. The body is read
 with a CRLF line's `\r` dropped; the header fields are not (a CRLF checkout of

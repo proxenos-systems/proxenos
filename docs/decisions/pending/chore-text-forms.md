@@ -1,5 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-tf-delta2-triage-1 | 2026-12-06 | Arbiter: the PR's second delta review's findings are answered in one commit; an item filed from the form's date holds no raw HTML, so the owed form models no HTML block or comment; an unfetched `--base` commit reads JUDGE, not FAIL. [§](#rr-tf-delta2-triage-1--the-prs-second-delta-reviews-triage) |
 | rr-tf-delta1-triage-1 | 2026-12-06 | Arbiter: the PR's first delta review's findings are fixed in one commit; the owed form starts HTML blocks as CommonMark does, refuses a lone tag under a nonblank line, and drops the blanket underline refusal inside HTML blocks. [§](#rr-tf-delta1-triage-1--the-prs-first-delta-reviews-triage) |
 | rr-900-review1-triage-1 | 2026-12-06 | Operator and arbiter: the PR review's nine findings are fixed in one commit; a NOT FOUND owed or future id FAILS the change-text row only where the ids were read at a merge on a fetched base, and reads JUDGE with its reason with no merge or under --local-base. [§](#rr-900-review1-triage-1--the-pr-reviews-first-triage) |
 | rr-tf-r3-triage-1 | 2026-12-06 | Arbiter: the third and last local review round's findings are fixed in one commit, each with a test; in an item filed from the form's date, a shape whose CommonMark reading turns on a list item, quote or HTML block is refused rather than modelled, and the header holds fields only; two git inputs are named as residuals. [§](#rr-tf-r3-triage-1--the-third-and-last-local-review-rounds-triage) |
@@ -94,8 +95,18 @@
 
 - **Date:** 2026-12-06
 - **Decided by:** arbiter
-- **Status:** in force
+- **Status:** partly superseded by rr-tf-delta2-triage-1
 - **Question:** The delta review found that the owed form took any leading tag as an HTML block, so a fence or comment after an inline tag could hide a heading, while the underline refusal added in the first round gave false findings inside real HTML blocks. It also found a change-text FAIL keyed on the wrong condition, a post report judging two heads, a tree interface that ignored its argument, an identity check that inode-less file systems defeat, a test pinning source text, and an extra git call. Which are fixed, and how?
 - **Decision:** All are fixed in one commit. HTML blocks start as CommonMark starts them (types 1 to 7); a tag alone on its line under a nonblank line is refused, because whether it opens a block turns on the line above; the first round's underline refusal is removed and its cases read as setext headings. A NOT FOUND checked id FAILS only when read at the merge's tree. The identity check compares canonical paths where inode numbers are zero, pinned with a stubbed stat.
 - **Why:** Reading an opener as CommonMark does closes the whole class of hidden headings instead of one refusal per consequence, and removes false findings; a tested guard branch is better than a named residual.
 - **Supersedes:** none
+
+### rr-tf-delta2-triage-1 — the PR's second delta review's triage
+
+- **Date:** 2026-12-06
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** The second delta review found three more shapes the owed form's model of HTML blocks misread (a tag name that starts like a type 1 name, a lone closing type 1 tag, and the spec version GitHub's renderer follows), a README rule the code did not enforce, a refusal whose message was false after a heading, four copies of one name list, a file read twice, and an unfetched `--base` commit whose NOT FOUND ids still FAILED. It was the third round on the HTML-block class. Which are fixed, and how?
+- **Decision:** All are answered in one commit. In an item filed from the form's date, a line outside a code fence that opens, after at most three spaces, with `<` and a letter, `/`, `!` or `?` is a finding: comments included, autolinks included (a markdown link serves), and not behind a quote or list marker. The model of HTML blocks and of comments, their messages and the README's HTML paragraph are removed. The working tree reads each file once per close line. A merge on a `--base` commit, which is not fetched, reads a NOT FOUND checked id as JUDGE with its reason. The operator picked no third delta review.
+- **Why:** Every HTML block start opens that way in every spec version and in GitHub's renderer, so one refusal ends the class and the version question; no item filed from the date uses raw HTML.
+- **Supersedes:** rr-tf-delta1-triage-1 (in part: its type 1 to 7 opener and its refusal of a lone tag under a nonblank line)

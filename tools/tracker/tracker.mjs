@@ -207,10 +207,6 @@ const OWED_FATE = {
 // order, each at most OWED_SECTION_MAX nonblank lines, so a reader finds the gap, its bounds and the fix in
 // the same place in every item and the restated prose stays short. Items filed before keep the shape they were
 // written in (none is rewritten); a Promoted item keeps its tombstone line. `owed new` prints the skeleton.
-// CommonMark's type-6 HTML block names (spec 0.31.2, 4.6), for the owed form's reading of HTML blocks
-const HTML_BLOCK_NAMES = 'address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|'
-  + 'fieldset|figcaption|figure|footer|form|frame|frameset|h1|h2|h3|h4|h5|h6|head|header|hr|html|iframe|legend|li|link|'
-  + 'main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul';
 export const OWED_FORM_SINCE = '2026-12-06';
 export const OWED_SECTIONS = ['The gap', 'Bounds', 'Candidate fix'];
 const OWED_SECTION_REQUIRED = 'The gap';
@@ -225,85 +221,48 @@ export function owedFormFindings(lines, start) {
   // Fences and headings as CommonMark reads them, so no shape hides a heading from this rule: a fence opens on
   // three or more ` or ~ indented at most three spaces (a ` fence's info string holds no `), and closes only on
   // a run of the same character at least as long; a heading is ATX indented at most three spaces, or setext.
-  // An HTML comment opened at the start of a line runs to the first line holding `-->`, and hides a heading as a
-  // fence does. A CRLF checkout's `\r` is dropped first, or no heading, underline or fence close would match.
-  // Where CommonMark's reading turns on a container (a list item's content column, an HTML block's end), the
-  // form refuses the shape outright instead of modelling it (rr-tf-r3-triage-1): an indented heading line, a
-  // fence opened indented or behind a list or quote marker, an underline inside a quote or list item, and a
-  // heading line inside an HTML block are each a finding, so none can pass as a section or hide a heading.
+  // A CRLF checkout's `\r` is dropped first, or no heading, underline or fence close would match.
+  // Where CommonMark's reading turns on a container (a list item's content column) or on the renderer, the form
+  // refuses the shape outright instead of modelling it (rr-tf-r3-triage-1): an indented heading line, a fence
+  // opened indented or behind a list or quote marker, an underline inside a quote or list item, and raw HTML are
+  // each a finding, so none can pass as a section or hide a heading.
   lines = lines.map((x) => x.replace(/\r$/, ''));
-  // CommonMark's HTML block starts (spec 0.31.2, 4.6). Type 1 runs to its end tag, blank lines included; types
-  // 6 and 7 run to a blank line. Any other line opening with a tag (an inline tag with text after it) is
-  // paragraph text, read by the fence, comment, heading and setext rules like any other line.
-  const html1 = /^ {0,3}<(?:script|pre|style|textarea)(?=[ \t>]|$)/i;
-  const html6 = new RegExp(`^ {0,3}</?(?:${HTML_BLOCK_NAMES})(?=[ \t]|/?>|$)`, 'i');
-  const attr = `[ \t]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:[ \t]*=[ \t]*(?:[^ \t"'=<>\`]+|'[^']*'|"[^"]*"))?`;
-  const html7 = new RegExp(`^ {0,3}(?:<(?!(?:script|pre|style|textarea)\\b)[A-Za-z][A-Za-z0-9-]*(?:${attr})*[ \t]*/?>|</(?!(?:script|pre|style|textarea)\\b)[A-Za-z][A-Za-z0-9-]*[ \t]*>)[ \t]*$`, 'i');
+  // Raw HTML outside a fence: every HTML block start (a tag, a comment, `<?`, `<!X`, `<![CDATA[`) opens with `<`
+  // and a letter, `/`, `!` or `?` after at most three spaces, in every spec version and in GitHub's renderer, so
+  // refusing that one shape leaves no HTML block to model and no spec version to follow (rr-tf-delta2-triage-1).
+  // Behind a quote or list marker it is not refused: a heading there is never a section, and the line after
+  // such a container ends it, so its heading is read.
+  const rawHtml = /^ {0,3}<[A-Za-z/!?]/;
   const containers = /^(?: {0,3}(?:>[ \t]?|[-+*][ \t]+|\d{1,9}[.)][ \t]+))+/;
   const headingLine = /^[ \t]*#{1,6}(?:[ \t]|$)/;
   let fence = null; // the open fence: { ch, len, line }
-  let comment = null; // the line of the open HTML comment
-  let html = null; // the open HTML block: { end }, the end tag that closes it, or null for the next blank line
   for (let i = start; i < lines.length; i++) {
     const l = lines[i];
-    let hidden = false; // a line of an HTML comment: no heading
-    let inHtml = false; // a line of an HTML block: a heading line here is HTML, and a finding
     if (fence) {
       const close = l.match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/);
       if (close && close[1][0] === fence.ch && close[1].length >= fence.len) fence = null;
-    } else if (comment !== null) {
-      hidden = true;
-      if (l.includes('-->')) comment = null;
-    } else if (html) {
-      inHtml = true;
-      if (html.end ? html.end.test(l) : l.trim() === '') html = null;
-    } else if (/^ {0,3}<!--/.test(l)) {
-      hidden = true;
-      if (!l.slice(l.indexOf('<!--') + 2).includes('-->')) comment = i; // `<!-->` and `<!--->` close on their line
     } else {
       const boxed = l.match(/^([ \t]*(?:(?:>|[-+*]|\d{1,9}[.)])[ \t]*)*)(`{3,}|~{3,})/);
       if (boxed && boxed[1] !== '' && !(boxed[2][0] === '`' && l.slice(boxed[0].length).includes('`'))) {
         fail(i, `a code fence in an item filed from ${OWED_FORM_SINCE} opens at column 0, outside a list item or quote (got \`${l.trim()}\`)`);
       }
-      // HTML blocks of types 3-5: `<?` to `?>`, `<![CDATA[` to `]]>`, `<!` and a letter to `>`
-      const special = l.match(/^ {0,3}(<\?|<!\[CDATA\[|<![A-Za-z])/);
+      if (rawHtml.test(l)) {
+        fail(i, `an item filed from ${OWED_FORM_SINCE} holds no raw HTML, which can hide a heading or render as nothing: use markdown (a link for a URL), or rewrap so no line opens with \`<\` (got \`${l.trim()}\`)`);
+        continue;
+      }
       const open = l.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
-      if (special) {
-        const end = special[1] === '<?' ? /\?>/ : special[1] === '<![CDATA[' ? /\]\]>/ : />/;
-        inHtml = true;
-        html = end.test(l.slice(special[0].length)) ? null : { end };
-      } else if (html1.test(l)) {
-        const end = /<\/(?:script|pre|style|textarea)>/i;
-        inHtml = true;
-        html = end.test(l) ? null : { end };
-      } else if (html6.test(l)) {
-        inHtml = true;
-        html = { end: null };
-      } else if (html7.test(l)) {
-        // a lone tag cannot interrupt a paragraph, so whether it opens a block turns on the line above: refused
-        // under a nonblank line rather than modelled (rr-tf-delta1-triage-1)
-        if ((lines[i - 1] ?? '').trim() !== '') {
-          fail(i, `a tag alone on its line opens an HTML block only after a blank line, and is paragraph text after any other line: put a blank line before it (got \`${l.trim()}\`)`);
-          continue;
-        }
-        inHtml = true;
-        html = { end: null };
-      } else if (open && !(open[1][0] === '`' && open[2].includes('`'))) fence = { ch: open[1][0], len: open[1].length, line: i };
+      if (open && !(open[1][0] === '`' && open[2].includes('`'))) fence = { ch: open[1][0], len: open[1].length, line: i };
     }
     // a heading inside a block quote or a list item (`> ## h`, `- ## h`, `1. ## h`) is a heading too, never a section
     const inner = l.replace(containers, '');
-    if (inHtml && headingLine.test(inner)) {
-      fail(i, `a heading line inside an HTML block is HTML to CommonMark, never a heading or a section: end the block first, with a blank line or its end tag (got \`${l.trim()}\`)`);
-      continue;
-    }
-    if (!fence && !hidden && !inHtml && /^[ \t]/.test(l) && headingLine.test(l)) {
+    if (!fence && /^[ \t]/.test(l) && headingLine.test(l)) {
       fail(i, `an item filed from ${OWED_FORM_SINCE} has no heading but its sections ${want}, each at column 0; an indented heading line may sit in a list item or be code (got \`${l.trim()}\`)`);
       continue;
     }
-    const atx = !fence && !hidden && !inHtml && inner.match(/^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/);
+    const atx = !fence && inner.match(/^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/);
     const heading = atx ? [l, atx[1], inner === l ? atx[2] ?? '' : l.trim()] : null;
     const next = lines[i + 1] ?? '';
-    const setext = !fence && !hidden && !inHtml && !heading && l.trim() !== '' && /^ {0,3}(=+|-+)[ \t]*$/.test(next)
+    const setext = !fence && !heading && l.trim() !== '' && /^ {0,3}(=+|-+)[ \t]*$/.test(next)
       && !/^ {0,3}(`{3,}|~{3,}|>|[-+*][ \t]|\d{1,9}[.)][ \t])/.test(l); // a list item or quote is not underlined
     if (setext) {
       fail(i, `an item filed from ${OWED_FORM_SINCE} has no heading but its sections ${want}; a line underlined with = or - is a setext heading (got \`${l.trim()}\`)`);
@@ -313,7 +272,7 @@ export function owedFormFindings(lines, start) {
     // inside a quote or list item: an underline behind a `>`, or indented under a list item (at column 0 after a
     // list item, `---` is a thematic break and `===` lazy text, so neither is refused)
     const under = /^ {0,3}>/.test(next) ? next.replace(containers, '') : /^[ \t]/.test(next) ? next.trimStart() : null;
-    if (!fence && !hidden && !inHtml && !heading && inner !== l && inner.trim() !== '' && under !== null && /^(=+|-+)[ \t]*$/.test(under)) {
+    if (!fence && !heading && inner !== l && inner.trim() !== '' && under !== null && /^(=+|-+)[ \t]*$/.test(under)) {
       fail(i, `an item filed from ${OWED_FORM_SINCE} has no heading but its sections ${want}; a line underlined with = or - inside a quote or list item is a setext heading there (got \`${l.trim()}\`)`);
       i++;
       continue;
@@ -343,7 +302,6 @@ export function owedFormFindings(lines, start) {
     sections.at(-1).count++;
   }
   if (fence) fail(fence.line, `a code fence opened here is never closed: every heading after it is hidden`);
-  if (comment !== null) fail(comment, `an HTML comment opened here is never closed: every heading after it is hidden`);
   if (!sections.some((x) => x.name === OWED_SECTION_REQUIRED)) {
     fail(start, `an item filed from ${OWED_FORM_SINCE} has a \`## ${OWED_SECTION_REQUIRED}\` section (the form: ${want}, the last two optional)`);
   }
@@ -397,14 +355,21 @@ export function workingTree(root = REPO_ROOT) {
     }
   };
   const rsUnder = (rel) => rsFiles(path.join(root, rel)).map((abs) => path.relative(root, abs));
+  // each file read once per tree (a tree serves one close line): rsHolding reads a file to match the word, and
+  // the pin search reads the files it keeps again
+  const texts = new Map();
+  const read = (rel) => texts.get(rel) ?? texts.set(rel, readFileSync(path.join(root, rel), 'utf8')).get(rel);
   return {
     label: 'the working tree',
     isFile: (rel) => linkFree(rel) && isFile(path.join(root, rel)),
     isDir: (rel) => linkFree(rel) && statSync(path.join(root, rel)).isDirectory(),
-    read: (rel) => readFileSync(path.join(root, rel), 'utf8'),
+    read,
     rsUnder,
     // read in-process, with the word match shipped's symbol takes (commitTree runs one git grep instead)
-    rsHolding: (rel, word) => rsUnder(rel).filter((f) => wordRe(word).test(readFileSync(path.join(root, f), 'utf8'))),
+    rsHolding: (rel, word) => {
+      const re = wordRe(word);
+      return rsUnder(rel).filter((f) => re.test(read(f)));
+    },
   };
 }
 

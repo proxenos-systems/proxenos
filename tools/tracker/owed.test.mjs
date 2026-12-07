@@ -639,54 +639,23 @@ test('the owed form: a fence opened inside a list item or quote, or indented, is
   assert.deepEqual((await lint(t, { files: formed(`${GAP}- \`\`\`x\`\`\` is the flag\n`) })).msgs, []);
 });
 
-test('the owed form: a heading line inside an HTML block is refused', async (t) => {
-  const inHtml = /06-formed\.md:\d+: a heading line inside an HTML block is HTML to CommonMark, never a heading or a section: .* \(got `## Bounds`\)/;
-  for (const tag of ['<details>', '<div>', '<pre>']) {
-    assertFinding((await lint(t, { files: formed(`${GAP}${tag}\n## Bounds\n\nA bound.\n`) })).msgs, inHtml);
+test('the owed form: raw HTML outside a fence is refused, so no HTML block hides a heading on any renderer', async (t) => {
+  const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const raw = (got) => new RegExp(`06-formed\\.md:\\d+: an item filed from 2026-12-06 holds no raw HTML, which can hide a heading or render as nothing: .* \\(got \`${esc(got)}\`\\)`);
+  // every shape a renderer may open an HTML block on (any spec version), and inline tags at a line's start
+  const lines = ['<pre-x>', '</pre>', '<pre/>', '<source src=x> clip', '<search>x', '<textarea>x', '<details>', '<pre>',
+    '<span class="x">', '<em>Notes</em>', '<!-- a note -->', '<!--', '<!-->', '<?x ?>', '<![CDATA[x]]>', '<!X y>', '   <div>',
+    '<https://example.com>'];
+  for (const line of lines) {
+    // under a paragraph line, after a blank line, and directly under a heading
+    for (const body of [`${GAP}${line}\n## Bounds\n\nA bound.\n`, `${GAP}\n${line}\n---\n`, `## The gap\n${line}\n\nThe gap, said once.\n`]) {
+      assertFinding((await lint(t, { files: formed(body) })).msgs, raw(line.trim()));
+    }
   }
-  // a <pre> block runs past a blank line to its end tag; a closed block hides nothing after its blank line
-  assertFinding((await lint(t, { files: formed(`${GAP}<pre>\n\n## Bounds\n</pre>\n`) })).msgs, inHtml);
-  const html = `${GAP}<details>\n<summary>more</summary>\n</details>\n\n<pre>a</pre>\n## Bounds\n\nA bound.\n`;
-  assert.deepEqual((await lint(t, { files: formed(html) })).msgs, []);
-});
-
-test('the owed form: an inline tag with text after it opens no HTML block, so a line under it is a setext heading', async (t) => {
-  const under = /06-formed\.md:\d+: .*a line underlined with = or - is a setext heading \(got `(<em>Notes<\/em>|<span>x<\/span>|more text)`\)/;
-  assertFinding((await lint(t, { files: formed(`${GAP}<em>Notes</em>\n---\n`) })).msgs, under);
-  assertFinding((await lint(t, { files: formed(`${GAP}<span>x</span>\n===\n`) })).msgs, under);
-  assertFinding((await lint(t, { files: formed(`${GAP}<em>a</em>\nmore text\n---\n`) })).msgs, under);
-  // after a blank line the paragraph is over, and the line is a thematic break
-  assert.deepEqual((await lint(t, { files: formed(`${GAP}\n<em>Notes</em>\n\n---\n`) })).msgs, []);
-});
-
-test('the owed form: an inline tag line hides no fence or comment opened under it', async (t) => {
-  const fence = /06-formed\.md:\d+: a code fence opened here is never closed/;
-  assertFinding((await lint(t, { files: formed(`${GAP}<em>x</em>\n\`\`\`\n\n## Bounds\n\nA bound.\n`) })).msgs, fence);
-  const comment = /06-formed\.md:\d+: an HTML comment opened here is never closed/;
-  assertFinding((await lint(t, { files: formed(`${GAP}<em>x</em>\n<!--\n\n## Bounds\n\nA bound.\n`) })).msgs, comment);
-});
-
-test('the owed form: an underline inside a type 1 or type 6 HTML block is HTML, never a finding', async (t) => {
-  assert.deepEqual((await lint(t, { files: formed(`${GAP}\n<details>\n<summary>Log</summary>\n---\n</details>\n`) })).msgs, []);
-  assert.deepEqual((await lint(t, { files: formed(`${GAP}\n<pre>\nfoo\n---\n</pre>\n`) })).msgs, []);
-});
-
-test('the owed form: a tag alone on its line opens a block after a blank line, and under any other line is refused', async (t) => {
-  const inHtml = /06-formed\.md:\d+: a heading line inside an HTML block is HTML to CommonMark, never a heading or a section: .* \(got `## Bounds`\)/;
-  assertFinding((await lint(t, { files: formed(`${GAP}\n<span>\n## Bounds\n\nA bound.\n`) })).msgs, inHtml);
-  const lone = /06-formed\.md:\d+: a tag alone on its line opens an HTML block only after a blank line, and is paragraph text after any other line: put a blank line before it \(got `<span class="x">`\)/;
-  assertFinding((await lint(t, { files: formed(`${GAP}<span class="x">\n<!--\n\n## Bounds\n-->\n`) })).msgs, lone);
-  // a closing tag of a type 1 block, alone, opens nothing: the heading after it is read
-  assert.deepEqual((await lint(t, { files: formed(`${GAP}\n</pre>\n\n## Bounds\n\nA bound.\n`) })).msgs, []);
-});
-
-test('the owed form: HTML blocks of types 3 to 5 hold their heading lines too, so none counts as a section', async (t) => {
-  const inHtml = /06-formed\.md:\d+: a heading line inside an HTML block is HTML to CommonMark, never a heading or a section: .* \(got `## Bounds`\)/;
-  for (const [open, close] of [['<?x', '?>'], ['<!X', '>'], ['<![CDATA[', ']]>']]) {
-    assertFinding((await lint(t, { files: formed(`${GAP}${open}\n## Bounds\nb\n${close}\n`) })).msgs, inHtml);
-  }
-  // closed on its own line, the block hides nothing after its blank line
-  assert.deepEqual((await lint(t, { files: formed(`${GAP}\n<?x ?>\n\n## Bounds\n\nA bound.\n`) })).msgs, []);
+  // not raw HTML: `<` and a space, `<=`, a tag line inside a fence, and a tag behind a quote or list marker
+  assert.deepEqual((await lint(t, { files: formed(`${GAP}< 5 ms is the bound.\n<= 3 retries.\n`) })).msgs, []);
+  assert.deepEqual((await lint(t, { files: formed(`${GAP}\`\`\`\n<div>\n<!--\n\`\`\`\n`) })).msgs, []);
+  assert.deepEqual((await lint(t, { files: formed(`${GAP}> <div>\n\n- <https://example.com>\n`) })).msgs, []);
 });
 
 test('the owed form: a line underlined inside a quote or list item is refused', async (t) => {
@@ -706,23 +675,6 @@ test('the owed form: the header holds fields only, so no heading or prose there 
   assertFinding((await lint(t, { files: header('> Bounds\n> ---\n') })).msgs, /holds its fields only: a heading or underline inside it renders as one \(got `> ---`\)/);
   // an item filed before the form's date keeps its header as written
   assert.deepEqual((await lint(t, { files: header('>\n> ## Notes\n> A narrative the sections would cap.\n', '2026-12-05') })).msgs, []);
-});
-
-test('the owed form: a comment whose first line holds --> closes there, so the heading after it is read', async (t) => {
-  for (const open of ['<!-->', '<!--->', '<!-- a -->']) {
-    assertFinding((await lint(t, { files: formed(`${GAP}${open}\n## Notes\n\nA note.\n`) })).msgs, /\(got `## Notes`\)/);
-  }
-});
-
-test('the owed form: an HTML comment hides a heading as a fence does', async (t) => {
-  // a section inside a comment renders nothing, so it is no section
-  assertFinding((await lint(t, { files: formed(`<!--\n${GAP}-->\n`) })).msgs,
-    /06-formed\.md:\d+: an item filed from 2026-12-06 has a `## The gap` section/);
-  // a heading inside a comment is no heading; a comment closed on its own line hides nothing after it
-  assert.deepEqual((await lint(t, { files: formed(`${GAP}<!--\n## Notes\n-->\n`) })).msgs, []);
-  assertFinding((await lint(t, { files: formed(`${GAP}<!-- a note -->\n## Notes\n\nA note.\n`) })).msgs, /\(got `## Notes`\)/);
-  assertFinding((await lint(t, { files: formed(`${GAP}<!-- a note\n## Notes\n`) })).msgs,
-    /06-formed\.md:\d+: an HTML comment opened here is never closed/);
 });
 
 test('the owed form: a CRLF checkout reads as an LF one', async () => {
