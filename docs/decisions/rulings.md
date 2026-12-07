@@ -3184,7 +3184,7 @@ Field meanings:
 
 - **Date:** 2026-10-29
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-claude-md-hygiene-1
 - **Question:** Plan B for a docs PR on discrimination proofs: a CLAUDE.md workflow bullet to replace the mutant-shaped one, the testing skill's text, one plan-template §Evidence sentence, and a matching line for the builder agent. Approve as drafted, with edits, or hold?
 - **Decision:**
   1. Approved as drafted, as one docs PR with one review and one delta.

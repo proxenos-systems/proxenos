@@ -1,0 +1,19 @@
+# Agent workflow on the operator's seats
+
+Conventions for agent sessions that commit, merge or compact on the
+maintainer's own seats. They moved out of `CLAUDE.md` (which loads into every
+session and is read by every contributor) because they bind only those
+sessions; `CLAUDE.md`'s Workflow conventions point here.
+
+- **`main` merges through the merge queue** (ruleset 24759463): enqueue a
+  green head with `tools/fleet/enqueue.sh <pr> --head <sha>` (`gh pr merge`
+  cannot); a queued branch cannot be pushed; rollback = dequeue all + ruleset
+  `disabled` (followups §"Merge queue on `main`").
+- **Draft commit messages on a local model by default**: the `local-draft`
+  skill (the user's `/draft-commit`); a kept local draft adds a
+  `Draft-Provenance:` trailer; `Co-Authored-By` stays for the code
+  (`tools/offload/README.md`).
+- When compacting, preserve: the active kickoff path, the commit table state,
+  modified files, and the gate commands. `/flushcompact` queues `/flush-state`,
+  then `/compact`; the PreCompact hook (`.claude/hooks/compact-handoff.py`)
+  carries this list, plus every open question.
