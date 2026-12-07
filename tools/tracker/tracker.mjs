@@ -220,19 +220,32 @@ export function owedFormFindings(lines, start) {
   // Fences and headings as CommonMark reads them, so no shape hides a heading from this rule: a fence opens on
   // three or more ` or ~ indented at most three spaces (a ` fence's info string holds no `), and closes only on
   // a run of the same character at least as long; a heading is ATX indented at most three spaces, or setext.
+  // An HTML comment opened at the start of a line runs to the first line holding `-->`, and hides a heading as a
+  // fence does. A CRLF checkout's `\r` is dropped first, or no heading, underline or fence close would match.
+  lines = lines.map((x) => x.replace(/\r$/, ''));
   let fence = null; // the open fence: { ch, len, line }
+  let comment = null; // the line of the open HTML comment
   for (let i = start; i < lines.length; i++) {
     const l = lines[i];
+    let hidden = false; // a line of an HTML comment: no heading
     if (fence) {
       const close = l.match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/);
       if (close && close[1][0] === fence.ch && close[1].length >= fence.len) fence = null;
+    } else if (comment !== null) {
+      hidden = true;
+      if (l.includes('-->')) comment = null;
+    } else if (/^ {0,3}<!--/.test(l)) {
+      hidden = true;
+      if (!l.slice(l.indexOf('<!--') + 2).includes('-->')) comment = i; // `<!-->` and `<!--->` close on their line
     } else {
       const open = l.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
       if (open && !(open[1][0] === '`' && open[2].includes('`'))) fence = { ch: open[1][0], len: open[1].length, line: i };
     }
-    const atx = !fence && l.match(/^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/);
-    const heading = atx ? [l, atx[1], atx[2] ?? ''] : null;
-    const setext = !fence && !heading && l.trim() !== '' && i + 1 < lines.length && /^ {0,3}(=+|-+)[ \t]*$/.test(lines[i + 1])
+    // a heading inside a block quote or a list item (`> ## h`, `- ## h`, `1. ## h`) is a heading too, never a section
+    const inner = l.replace(/^(?: {0,3}(?:>[ \t]?|[-+*][ \t]+|\d{1,9}[.)][ \t]+))+/, '');
+    const atx = !fence && !hidden && inner.match(/^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/);
+    const heading = atx ? [l, atx[1], inner === l ? atx[2] ?? '' : l.trim()] : null;
+    const setext = !fence && !hidden && !heading && l.trim() !== '' && i + 1 < lines.length && /^ {0,3}(=+|-+)[ \t]*$/.test(lines[i + 1])
       && !/^ {0,3}(`{3,}|~{3,}|>|[-+*][ \t]|\d{1,9}[.)][ \t])/.test(l); // a list item or quote is not underlined
     if (setext) {
       fail(i, `an item filed from ${OWED_FORM_SINCE} has no heading but its sections ${want}; a line underlined with = or - is a setext heading (got \`${l.trim()}\`)`);
@@ -264,6 +277,7 @@ export function owedFormFindings(lines, start) {
     sections.at(-1).count++;
   }
   if (fence) fail(fence.line, `a code fence opened here is never closed: every heading after it is hidden`);
+  if (comment !== null) fail(comment, `an HTML comment opened here is never closed: every heading after it is hidden`);
   if (!sections.some((x) => x.name === OWED_SECTION_REQUIRED)) {
     fail(start, `an item filed from ${OWED_FORM_SINCE} has a \`## ${OWED_SECTION_REQUIRED}\` section (the form: ${want}, the last two optional)`);
   }
@@ -282,7 +296,7 @@ export function owedFormFindings(lines, start) {
 // last commit that changed the item, never today's tree, and a later rename leaves a closed item clean; an item
 // modified or not yet committed resolves in the working tree (rr-text-forms-close-tree-1).
 export const CLOSE_LINE_SHAPE = 'shipped <path>::<symbol>; deviation <none or text>; pin <crate or path>::<test>; ' +
-  'run <run id> <MET|VIOLATED> <passed>/<failed>[; record <name>]; applies when <condition or always>';
+  'run <run id> <MET|VIOLATED>[ <passed>/<failed>][; record <name>]; applies when <condition or always>';
 const CLOSE_KEYS = ['shipped', 'deviation', 'pin', 'run', 'record', 'applies when']; // record alone is optional
 // The results directories, as tools/evidence/evidence.mjs SCOPES lists them.
 const RESULT_SCOPES = ['docs/prds/gortyn/results', 'docs/prds/release-readiness/results'];
@@ -358,8 +372,11 @@ export function closeLineFindings(text, tree) {
   for (const [key, value] of Object.entries(got)) if (!value) out.push(`the close line's \`${key}\` field is empty`);
   if (out.length) return out;
 
+  // a path in the repository: never absolute and never through `..`, which the working tree would read outside it
+  const outside = (p) => /^(?:[A-Za-z]:)?[\\/]/.test(p) || p.split(/[\\/]/).includes('..');
   const shipped = got.shipped.match(/^(\S+)::(\S.*)$/);
   if (!shipped) out.push(`shipped is \`<path>::<symbol>\` (got \`${got.shipped}\`)`);
+  else if (outside(shipped[1])) out.push(`shipped names ${shipped[1]}, which is absolute or goes through \`..\`: a path in the repository`);
   else if (!tree.isFile(shipped[1])) out.push(`shipped names ${shipped[1]}, which is not a file in ${tree.label}`);
   else if (!wordRe(shipped[2]).test(tree.read(shipped[1]))) {
     out.push(`shipped names \`${shipped[2]}\`, which ${shipped[1]} does not contain in ${tree.label}`);
@@ -368,19 +385,22 @@ export function closeLineFindings(text, tree) {
   const pin = got.pin.match(/^(\S+)::(\S.*)$/);
   if (!pin) out.push(`pin is \`<crate or path>::<test>\` (got \`${got.pin}\`)`);
   else if (pin[1].includes('/')) {
-    if (!tree.isFile(pin[1])) out.push(`pin names ${pin[1]}, which is not a file in ${tree.label}`);
+    if (outside(pin[1])) out.push(`pin names ${pin[1]}, which is absolute or goes through \`..\`: a path in the repository`);
+    else if (!tree.isFile(pin[1])) out.push(`pin names ${pin[1]}, which is not a file in ${tree.label}`);
     else if (!tree.read(pin[1]).includes(pin[2])) out.push(`pin names \`${pin[2]}\`, which ${pin[1]} does not contain in ${tree.label}`);
   } else {
     const dir = `crates/${pin[1]}`;
     // a test is a fn under a #[test] or #[<path>::test] attribute (other attributes and comments may sit
     // between), on code lines: a doc comment, a string or a plain fn of that name does not define one
-    const fnRe = new RegExp(`^[ \\t]*#\\[(?:[\\w:]+::)?test\\b[^\\]\\n]*\\][ \\t]*\\r?\\n(?:[ \\t]*(?:#\\[[^\\n]*\\])?[ \\t]*(?://[^\\n]*)?\\r?\\n)*[ \\t]*(?:pub(?:\\([^)\\n]*\\))?[ \\t]+)?(?:async[ \\t]+)?fn[ \\t]+${escapeRe(pin[2])}\\b`, 'm');
-    if (!tree.isDir(dir)) out.push(`pin names crate ${pin[1]}, which has no ${dir}/ in ${tree.label}`);
+    const fnRe = new RegExp(`^[ \\t]*#\\[(?:[\\w:]+::)?test\\b[^\\]\\n]*\\](?:[ \\t]*(?://[^\\n]*)?\\r?\\n(?:[ \\t]*(?:#\\[[^\\n]*\\])?[ \\t]*(?://[^\\n]*)?\\r?\\n)*)?[ \\t]*(?:pub(?:\\([^)\\n]*\\))?[ \\t]+)?(?:async[ \\t]+)?fn[ \\t]+${escapeRe(pin[2])}\\b`, 'm');
+    // a crate name, never `.` or `..`: crates/.. is the whole tree, and a test anywhere in it would pass
+    if (!/^[A-Za-z0-9_-]+$/.test(pin[1])) out.push(`pin names crate ${pin[1]}, which is not a crate name`);
+    else if (!tree.isDir(dir)) out.push(`pin names crate ${pin[1]}, which has no ${dir}/ in ${tree.label}`);
     else if (!tree.rsUnder(dir).some((f) => fnRe.test(tree.read(f)))) out.push(`pin names test \`${pin[2]}\`, which no \`#[test] fn ${pin[2]}\` under ${dir}/ defines in ${tree.label}`);
   }
 
-  const run = got.run.match(/^(\S+) (MET|VIOLATED) (\d+)\/(\d+)$/);
-  if (!run || !RUN_ID_RE.test(run[1])) out.push(`run is \`<run id> <MET|VIOLATED> <passed>/<failed>\`, the id as panoptest prints it (got \`${got.run}\`)`);
+  const run = got.run.match(/^(\S+) (MET|VIOLATED)(?: (\d+)\/(\d+))?$/);
+  if (!run || !RUN_ID_RE.test(run[1])) out.push(`run is \`<run id> <MET|VIOLATED>[ <passed>/<failed>]\`, the id as panoptest prints it (got \`${got.run}\`)`);
   else if (got.record !== undefined) {
     // A malformed registry or verdicts line is a finding on this item, never a crash of the whole lint.
     const parse = (rel, json) => {
@@ -397,9 +417,12 @@ export function closeLineFindings(text, tree) {
     });
     const verdicts = scope && `${scope}/transcripts/${got.record}/evidence/verdicts.jsonl`;
     const line = scope && tree.isFile(verdicts) ? tree.read(verdicts).split('\n').map((l) => l.trim() && parse(verdicts, l)).find((o) => o?.id === run[1]) : undefined;
-    const v = line?.show?.verdict;
-    const said = `${run[2]} ${run[3]}/${run[4]}`;
-    const read = v && `${String(v.kind).toUpperCase()} ${v.counts?.tests?.passed}/${v.counts?.tests?.failed}`;
+    // a line is id + show, or id + meta (panoptest's meta.json), as evidence.mjs checkVerdictLines reads it
+    const v = (line?.show ?? line?.meta)?.verdict;
+    // counts as the record holds them: a run whose verdict holds no test counts is written without any
+    const said = run[3] === undefined ? run[2] : `${run[2]} ${run[3]}/${run[4]}`;
+    const tests = v?.counts?.tests;
+    const read = v && (tests ? `${String(v.kind).toUpperCase()} ${tests.passed}/${tests.failed}` : String(v.kind).toUpperCase());
     if (!scope) out.push(`record ${got.record} is registered in no results directory (${RESULT_SCOPES.join(', ')}) in ${tree.label}`);
     else if (!line) out.push(`run ${run[1]} is not in record ${got.record}'s verdicts (${verdicts})`);
     else if (read !== said) out.push(`run ${run[1]} reads ${read} in record ${got.record}'s verdicts (${verdicts}), not ${said}`);
@@ -1659,8 +1682,16 @@ export async function lintCorpora(findings) {
 // renames against HEAD (a staged `git mv`) are carried the same way, with the same -M
 // detection, so a lint run before the commit says what one after it will
 // (rr-hook-lints-plan-1). A rename made with plain `mv` and not staged reads as a new file.
+// The history checks read this tree's own repository: git walks up from cwd, so a tree with no .git of its own
+// under another work tree (a dotfiles home) would read that one's history. Throws, like the shallow check.
+function ownRepository(git, cwd) {
+  const top = git(['rev-parse', '--show-toplevel']).trim();
+  if (realpathSync(top) !== realpathSync(cwd)) throw new Error(`git reads the repository at ${top}, not this tree's own`);
+}
+
 export function readFilings(cwd = REPO_ROOT) {
   const git = (args) => execFileSync('git', ['-c', 'core.quotePath=false', ...args], { cwd, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 256 * 1024 * 1024 }).toString();
+  ownRepository(git, cwd);
   if (git(['rev-parse', '--is-shallow-repository']).trim() === 'true') {
     throw new Error('this clone is shallow (git fetch --unshallow)');
   }
@@ -1757,6 +1788,7 @@ export function lintCloseLines(owed, findings, cwd = REPO_ROOT) {
   if (docs.length === 0) return;
   const git = (args) => execFileSync('git', ['-c', 'core.quotePath=false', ...args], { cwd, stdio: ['ignore', 'pipe', 'pipe'] }).toString();
   try {
+    ownRepository(git, cwd);
     if (git(['rev-parse', '--is-shallow-repository']).trim() === 'true') throw new Error('this clone is shallow (git fetch --unshallow)');
   } catch (e) {
     const why = String(e.stderr || e.message || e).trim().split('\n')[0];

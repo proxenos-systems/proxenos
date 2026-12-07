@@ -246,7 +246,7 @@
 
 **[121](./121-stripfences-toggles-on-either-fence-marker-so-a-citation-after-a-mixed-fence-is-hidden.md)** stripFences toggles on either fence marker, so a citation after a mixed fence is hidden — Owed · defect · minor · cost.
 
-<!-- owed/release-readiness/t9/122: unfiled -->
+**[122](./122-the-quote-check-finds-an-owed-id-in-any-track-so-a-reference-to-the-wrong-track-reads-found.md)** The quote check finds an owed id in any track, so a reference to the wrong track reads FOUND — Owed · defect · minor · cost.
 
 <!-- owed/release-readiness/t9/123: unfiled -->
 

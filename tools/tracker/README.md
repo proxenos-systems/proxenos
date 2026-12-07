@@ -159,11 +159,16 @@ order: `## The gap` (required), `## Bounds` and `## Candidate fix` (each
 optional). No text comes before the first section, no other heading appears,
 no section is empty, and a section holds at most 12 nonblank lines. Headings
 and fences are read as CommonMark reads them: an ATX heading may be indented
-up to three spaces, a line underlined with `=` or `-` is a (setext) heading,
+up to three spaces or sit inside a block quote or a list item (`> ## h` is a
+heading, never a section), a line underlined with `=` or `-` is a (setext) heading,
 and a `#` line inside a code fence is not a heading; a fence opens on three or
 more `` ` `` or `~` (a `` ` `` fence's info string holds no `` ` ``), closes only
 on a run of the same character at least as long, and one never closed is a
-finding. An item filed before that date keeps
+finding. An HTML comment opened at the start of a line runs to the first line
+holding `-->`, its own first line included (`<!-->` closes at once), and hides
+a heading as a fence does (one never closed is a finding too). The body is read
+with a CRLF line's `\r` dropped; the header fields are not (a CRLF checkout of
+an item fails its header). An item filed before that date keeps
 the shape it was written in, and a Promoted item keeps its one-line tombstone.
 `node tools/tracker/tracker.mjs owed new <track>/<phase> --title T --kind K
 [--severity S] --because B --source S [--nn NN]` prints the filled header,
@@ -175,23 +180,28 @@ close-text line (after `<PR or sha> (YYYY-MM-DD) — `) is fields, separated by
 `; `, in this order, none empty and no `;` inside a value:
 
 ```
-shipped <path>::<symbol>; deviation <none or text>; pin <crate or path>::<test>; run <run id> <MET|VIOLATED> <passed>/<failed>[; record <name>]; applies when <condition or always>
+shipped <path>::<symbol>; deviation <none or text>; pin <crate or path>::<test>; run <run id> <MET|VIOLATED>[ <passed>/<failed>][; record <name>]; applies when <condition or always>
 ```
 
 A close line is record text, so the lint resolves its names in the tree of the
 last commit that changed the item file (`git log -1` on its path), never in
 today's tree: a later rename leaves a closed item clean. While the item is
 modified or not yet committed, they resolve in the working tree. Like the
-Filed check, it needs the full history: a shallow clone or a tree without git
-is a finding. In that tree: `shipped` names a file that contains
-the symbol as a word; `pin` names a crate under `crates/` with a `fn <test>`
+Filed check, it needs the full history of this tree's own repository: a
+shallow clone, a tree without git, or a tree whose git walks up to another
+work tree's repository (both checks) is a finding. In that tree, every path is
+in the repository (never absolute, never through `..`): `shipped` names a file
+that contains the symbol as a word; `pin` names a crate under `crates/` with a `fn <test>`
 under a `#[test]` or `#[<path>::test]` attribute in one of its `.rs` files (a
-doc comment or a plain fn of that name is not a test), or a file path that
-contains the test's name; `run` is a panoptest run id with its verdict and
-counts; the optional `record` names a record registered in a results directory
+doc comment or a plain fn of that name is not a test; the attribute may share
+the fn's line, and comments and other attributes may sit between), or a file
+path that contains the test's name; `run` is a panoptest run id with its
+verdict and, when the run counted tests, its passed/failed counts; the optional
+`record` names a record registered in a results directory
 (`evidence-registry.json`), whose `transcripts/<name>/evidence/verdicts.jsonl`
-holds the run with that verdict and those passed/failed counts (only that file:
-a `verdicts*.jsonl` salvage file is not read). `applies when` says on which
+holds the run (a `show` or a `meta` line) with that verdict, and with those
+passed/failed counts when its verdict holds test counts or with none when it
+holds none (only that file: a `verdicts*.jsonl` salvage file is not read). `applies when` says on which
 setting, platform or state the fix holds. A malformed registry or verdicts
 line, an unreadable file or a failed git call is a finding on its item, never
 a crash that hides the other findings.
@@ -201,9 +211,14 @@ pin `core.quotePath=false`, `--untracked-files=all`, `--no-show-signature`,
 `cat-file` over `show` (no textconv) and `ls-tree -z`. They inherit the rest
 of the environment, residuals none isolates: the `GIT_*` variables (`GIT_DIR`,
 `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_CEILING_DIRECTORIES`, `GIT_CONFIG_*`),
-the global and system config (`core.fsmonitor`, `status.*` among them),
-`HOME` and `XDG_CONFIG_HOME` (excludes and attributes) and `PATH` (which git
-runs).
+the repository's, global and system config (`core.fsmonitor`, `status.*`
+among them), the repository's attributes and replace refs, `HOME` and
+`XDG_CONFIG_HOME` (excludes and attributes) and `PATH` (which git runs). A
+partial clone (`--filter=blob:none`) is not shallow: its `cat-file` and
+`ls-tree` reads fetch missing objects over the network, or fail as findings
+on their items (the Filed check reads the same way). The test match is by
+pattern, not a Rust parse: an attribute and `fn` inside a `/* */` comment or
+a raw string still count as a test.
 
 Each dir has a `README.md`:
 

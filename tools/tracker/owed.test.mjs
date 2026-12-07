@@ -609,6 +609,38 @@ test('the owed form: fences and headings are read as CommonMark reads them, so n
   assert.deepEqual((await lint(t, { files: formed(`${GAP}\`\`\`\`\n\`\`\`\n# a comment\n\`\`\`\`\n- an item\n---\n`) })).msgs, []);
 });
 
+test('the owed form: a heading inside a block quote or a list item is a heading, never a section', async (t) => {
+  for (const lead of ['> ', '- ', '1. ']) {
+    assertFinding((await lint(t, { files: formed(`${GAP}${lead}## Notes\n`) })).msgs,
+      new RegExp(`06-formed\\.md:\\d+: an item filed from 2026-12-06 has no heading but its sections .* \\(got \`${lead.replace('.', '\\.')}## Notes\`\\)`));
+  }
+});
+
+test('the owed form: a comment whose first line holds --> closes there, so the heading after it is read', async (t) => {
+  for (const open of ['<!-->', '<!--->', '<!-- a -->']) {
+    assertFinding((await lint(t, { files: formed(`${GAP}${open}\n## Notes\n\nA note.\n`) })).msgs, /\(got `## Notes`\)/);
+  }
+});
+
+test('the owed form: an HTML comment hides a heading as a fence does', async (t) => {
+  // a section inside a comment renders nothing, so it is no section
+  assertFinding((await lint(t, { files: formed(`<!--\n${GAP}-->\n`) })).msgs,
+    /06-formed\.md:\d+: an item filed from 2026-12-06 has a `## The gap` section/);
+  // a heading inside a comment is no heading; a comment closed on its own line hides nothing after it
+  assert.deepEqual((await lint(t, { files: formed(`${GAP}<!--\n## Notes\n-->\n`) })).msgs, []);
+  assertFinding((await lint(t, { files: formed(`${GAP}<!-- a note -->\n## Notes\n\nA note.\n`) })).msgs, /\(got `## Notes`\)/);
+  assertFinding((await lint(t, { files: formed(`${GAP}<!-- a note\n## Notes\n`) })).msgs,
+    /06-formed\.md:\d+: an HTML comment opened here is never closed/);
+});
+
+test('the owed form: a CRLF checkout reads as an LF one', async () => {
+  const { owedFormFindings } = await import(pathToFileURL(trackerSource).href);
+  const crlf = (s) => s.split('\n').map((l) => `${l}\r`);
+  assert.deepEqual(owedFormFindings(crlf('## The gap\n\nThe gap, said once.\n```\n# a comment\n```'), 0), []);
+  const msgs = owedFormFindings(crlf('## The gap\n\nThe gap, said once.\n\nNotes\n-----\n\nA note.'), 0).map((f) => f.msg);
+  assertFinding(msgs, /a line underlined with = or - is a setext heading \(got `Notes`\)/);
+});
+
 test('the owed form binds items filed from its date, never one filed before, never a tombstone', async (t) => {
   assert.deepEqual((await lint(t, { files: formed('Free prose, the old shape.\n', '2026-12-05') })).msgs, []);
   assertFinding((await lint(t, { files: formed('Free prose, the old shape.\n') })).msgs, /the body starts with `## The gap`/);
@@ -660,7 +692,8 @@ test('owed new refuses a bad target, a defect with no severity, a value off its 
 const RUN = '20261206-120000Z-1-000000';
 const TREE = {
   'crates/demo/src/lib.rs': 'pub fn do_thing() {}\n/// #[test]\n/// fn documented_test() {}\nfn helper_test() {}\n#[cfg(test)]\nmod tests {\n'
-    + '    #[test]\n    fn pinned_test() {}\n    #[tokio::test(flavor = "multi_thread")]\n    #[ignore] // slow\n    async fn async_pinned_test() {}\n}\n',
+    + '    #[test]\n    fn pinned_test() {}\n    #[tokio::test(flavor = "multi_thread")]\n    #[ignore] // slow\n    async fn async_pinned_test() {}\n'
+    + '    #[test] fn one_line_test() {}\n    #[test] // why it is here\n    fn commented_test() {}\n}\n',
   'tools/demo/demo.test.mjs': "test('the demo case holds', () => {});\n",
   'docs/prds/release-readiness/results/evidence-registry.json': '{ "records": { "T99": {} } }\n',
   'docs/prds/release-readiness/results/transcripts/T99/evidence/verdicts.jsonl':
@@ -697,6 +730,11 @@ test('the close line: well formed, with or without a record, lints clean', async
     .replace('deviation none', 'deviation the cap is per sandbox, not per seat').replace('applies when always', 'applies when the mesh is on');
   assert.deepEqual(await msgsOf(t, pathPin), []);
   assert.deepEqual(await msgsOf(t, GOOD_CLOSE.replace('pinned_test', 'async_pinned_test')), []);
+  // the attribute on the fn's line, or a comment after it, still marks a test
+  assert.deepEqual(await msgsOf(t, GOOD_CLOSE.replace('pinned_test', 'one_line_test')), []);
+  assert.deepEqual(await msgsOf(t, GOOD_CLOSE.replace('pinned_test', 'commented_test')), []);
+  // a run that counted no tests is written without counts
+  assert.deepEqual(await msgsOf(t, GOOD_CLOSE.replace(`run ${RUN} MET 1/1`, `run ${RUN} MET`)), []);
 });
 
 test('the close line: its fields come in order, none missing, none extra, none empty', async (t) => {
@@ -725,13 +763,18 @@ test('the close line: a pin that names a missing test fails', async (t) => {
     assertFinding(await msgsOf(t, GOOD_CLOSE.replace('pinned_test', name)), new RegExp(`pin names test \`${name}\`, which no`));
   }
   assertFinding(await msgsOf(t, GOOD_CLOSE.replace('pin demo::', 'pin nocrate::')), /pin names crate nocrate, which has no crates\/nocrate\//);
+  // `.` and `..` name no crate: in the working tree crates/.. is the whole tree (an untracked item reads there)
+  for (const dots of ['.', '..']) {
+    const { msgs } = await closeRun(t, { ...WORKED, ...TREE }, [(git, dir) => write(dir, CLOSED, closedItem(GOOD_CLOSE.replace('pin demo::', `pin ${dots}::`)))]);
+    assertFinding(msgs, new RegExp(`pin names crate ${dots.replaceAll('.', '\\.')}, which is not a crate name`));
+  }
   assertFinding(await msgsOf(t, GOOD_CLOSE.replace('pin demo::pinned_test', 'pin tools/demo/demo.test.mjs::a case nobody wrote')),
     /pin names `a case nobody wrote`, which tools\/demo\/demo\.test\.mjs does not contain/);
 });
 
 test('the close line: run is a panoptest run id, its verdict and its counts', async (t) => {
   for (const bad of ['run-1 MET 1/1', `${RUN} PASSED 1/1`, `${RUN} MET 1`]) {
-    assertFinding(await msgsOf(t, GOOD_CLOSE.replace(`run ${RUN} MET 1/1`, `run ${bad}`)), /run is `<run id> <MET\|VIOLATED> <passed>\/<failed>`/);
+    assertFinding(await msgsOf(t, GOOD_CLOSE.replace(`run ${RUN} MET 1/1`, `run ${bad}`)), /run is `<run id> <MET\|VIOLATED>\[ <passed>\/<failed>\]`/);
   }
 });
 
@@ -742,10 +785,51 @@ test('the close line: a named record is registered and holds the run', async (t)
     /run 20261206-120001Z-2-000000 is not in record T99's verdicts \(docs\/prds\/release-readiness\/results\/transcripts\/T99\/evidence\/verdicts\.jsonl\)/);
 });
 
+test('the close line: every path is in the repository, never absolute or through ..', async (t) => {
+  for (const [from, to] of [['shipped crates/demo/src/lib.rs::', 'shipped ../demo/src/lib.rs::'], ['shipped crates/demo/src/lib.rs::', 'shipped /etc/hosts::'],
+    ['pin demo::pinned_test', 'pin tools/../tools/demo/demo.test.mjs::the demo case holds']]) {
+    // untracked, so it resolves in the working tree, where `..` would read outside the repository
+    const { msgs } = await closeRun(t, { ...WORKED, ...TREE }, [(git, dir) => write(dir, CLOSED, closedItem(GOOD_CLOSE.replace(from, to)))]);
+    assertFinding(msgs, /names \S+, which is absolute or goes through `\.\.`: a path in the repository/);
+  }
+});
+
+test('the close line and the Filed check read this tree\'s own repository, never one git walks up to', async (t) => {
+  const { dir } = await closeRun(t, closed(GOOD_CLOSE));
+  const sub = path.join(dir, 'docs');
+  const mod = await import(`${pathToFileURL(path.join(dir, 'tools/tracker/tracker.mjs')).href}?${Math.random()}`);
+  const findings = [];
+  const { owed } = await mod.lintCorpora([]);
+  mod.lintCloseLines(owed, findings, sub);
+  assertFinding(findings.map((f) => f.msg), /the close-line check needs this repository's full git history: git reads the repository at .*, not this tree's own/);
+  assert.throws(() => mod.readFilings(sub), /git reads the repository at .*, not this tree's own/);
+});
+
+test('the close line: counts are the record\'s when it holds them, and absent when it holds none', async (t) => {
+  const rec = GOOD_CLOSE.replace('; applies when', '; record T99; applies when');
+  const ver = 'docs/prds/release-readiness/results/transcripts/T99/evidence/verdicts.jsonl';
+  // the record holds counts: a close line without them is a finding
+  assertFinding(await msgsOf(t, rec.replace('MET 1/1', 'MET')), /reads MET 1\/1 in record T99's verdicts .*, not MET$/);
+  // the record holds none (a weak-evidence run's `"counts":{}`): written without counts it is clean, with any it is a finding
+  const none = `${JSON.stringify({ id: RUN, show: { verdict: { kind: 'met', evidence: 'weak', counts: {} } } })}\n`;
+  assert.deepEqual((await closeRun(t, { ...closed(rec.replace('MET 1/1', 'MET')), [ver]: none })).msgs, []);
+  assertFinding((await closeRun(t, { ...closed(rec.replace('MET 1/1', 'MET 0/0')), [ver]: none })).msgs,
+    /reads MET in record T99's verdicts .*, not MET 0\/0/);
+});
+
 test('the close line: a named record\'s verdict and counts are the run\'s', async (t) => {
   const rec = GOOD_CLOSE.replace('; applies when', '; record T99; applies when');
   assertFinding(await msgsOf(t, rec.replace('MET 1/1', 'VIOLATED 1/1')), new RegExp(`run ${RUN} reads MET 1/1 in record T99's verdicts .*, not VIOLATED 1/1`));
   assertFinding(await msgsOf(t, rec.replace('MET 1/1', 'MET 5/0')), /reads MET 1\/1 in record T99's verdicts .*, not MET 5\/0/);
+});
+
+test('the close line: a record\'s meta line is read as a show line is', async (t) => {
+  const ver = 'docs/prds/release-readiness/results/transcripts/T99/evidence/verdicts.jsonl';
+  const meta = `${JSON.stringify({ id: RUN, meta: { verdict: { kind: 'met', counts: { tests: { passed: 1, failed: 1, run: 2 } } } } })}\n`;
+  const rec = GOOD_CLOSE.replace('; applies when', '; record T99; applies when');
+  assert.deepEqual((await closeRun(t, { ...closed(rec), [ver]: meta })).msgs, []);
+  assertFinding((await closeRun(t, { ...closed(rec.replace('MET 1/1', 'MET 2/0')), [ver]: meta })).msgs,
+    /reads MET 1\/1 in record T99's verdicts .*, not MET 2\/0/);
 });
 
 test('the close line: a malformed registry or verdicts line is a finding, never a crash', async (t) => {
@@ -824,7 +908,8 @@ test('the close line needs the full history: a shallow clone or a tree without g
   const { dir } = await closeRun(t, closed(GOOD_CLOSE), [(git) => git(['commit', '-q', '--allow-empty', '-m', 'two'], '2026-12-07T12:00:00Z')]);
   const shallow = mkdtempSync(path.join(tmpdir(), 'tracker-close-shallow-'));
   t.after(() => rmSync(shallow, { recursive: true, force: true }));
-  execFileSync('git', ['clone', '-q', '--depth', '1', `file://${dir}`, shallow], { stdio: 'pipe' });
+  // hermetic: no inherited global config, hooks or template reach the fixture clone
+  execFileSync('git', ['clone', '-q', '--template=', '--depth', '1', pathToFileURL(dir).href, shallow], { env: gitEnv, stdio: 'pipe' });
   const mod = await import(`${pathToFileURL(path.join(dir, 'tools/tracker/tracker.mjs')).href}?${Math.random()}`);
   const findings = [];
   const { owed } = await mod.lintCorpora([]);
