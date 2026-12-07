@@ -21,6 +21,8 @@
 //   node tools/evidence/evidence.mjs touched <base> [<head>] # CI: docs-tracker on PRs; a cited pin edited needs `Re-verified:`
 //   node tools/evidence/evidence.mjs verdicts --record T9v [--root <abs worktree>] [--from <dir>]... [--home <dir>]... [--out <file>]
 //        # each cited run's verdict beside its record; `validate` checks it is there
+//   node tools/evidence/evidence.mjs archive-hash DIR [--manifest]   # a raw capture's digest, for derivation.raw_archive
+//   node tools/evidence/evidence.mjs archive-verify DIR --record NAME --label LABEL
 //   node tools/evidence/evidence.mjs --self-test           # hermetic
 //
 // `build` derives what is MECHANICAL (the criteria, their lines, the splice
@@ -34,7 +36,8 @@
 // Zero-dependency; node >= 18 and git.
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -63,6 +66,18 @@ const VERDICT_KINDS = ["met", "violated", "instrument_error"];
 // non-path string holding `/home/<x>` (a branch `fix/home/page`) is refused
 // with it, which fails closed (none in any committed verdict, 2026-11-04).
 const HOME_SHAPED = /\/(?:Users|home)\/[^/\\\s"]+|[A-Za-z]:\\Users\\[^\\\s"]+/i;
+// A raw capture kept outside the repository (README "Evidence tiers") is named
+// in `derivation.raw_archive` by the digest of its manifest (`archiveManifest`),
+// so the pointer reads the same whether the bytes went to a public bundle or a
+// private archive.
+const ARCHIVE_KEYS = ["label", "sha256", "visibility"];
+const ARCHIVE_OPTIONAL = ["uri", "note"];
+const VISIBILITIES = ["public", "private"];
+// A pointer that only resolves on the author's machine points nowhere for the
+// next reader: an absolute, home-relative, file: or UNC spelling.
+const LOCAL_SHAPED = /^(?:\/|~|file:|\\\\)/i;
+// A private archive is named, never linked: `<store>:<path>`, no `//`.
+const PRIVATE_URI = /^[a-z][a-z0-9-]+:(?!\/)\S+$/;
 // The records registered before the verdicts file existed. They stay as they
 // were merged (a closed record takes dated notes only), so the check skips
 // them. Frozen: a record registered later is checked, and joining this set
@@ -580,6 +595,86 @@ function checkDocsOnly(repo, ciRun, rev) {
   return problems;
 }
 
+// Each `derivation.raw_archive` entry: the pointer's shape, never whether the
+// archive exists (CI cannot reach a private one; `archive-verify` checks the
+// bytes where they are).
+function checkRawArchive(derivation) {
+  if (derivation === null || typeof derivation !== "object" || !("raw_archive" in derivation)) return [];
+  const list = derivation.raw_archive;
+  if (!Array.isArray(list) || list.length === 0) return ["derivation.raw_archive is not a non-empty array"];
+  const problems = [];
+  const labels = new Set();
+  list.forEach((e, i) => {
+    const at = `derivation.raw_archive[${i}]`;
+    if (e === null || typeof e !== "object" || Array.isArray(e)) { problems.push(`${at} is not an object`); return; }
+    const keys = Object.keys(e);
+    if (ARCHIVE_KEYS.some((k) => !(k in e)) || keys.some((k) => !ARCHIVE_KEYS.includes(k) && !ARCHIVE_OPTIONAL.includes(k))) {
+      problems.push(`${at} keys are ${keys.join(",")}, not ${ARCHIVE_KEYS.join(",")} plus optional ${ARCHIVE_OPTIONAL.join(",")}`);
+    }
+    for (const k of keys) if (typeof e[k] !== "string" || e[k].trim() === "") problems.push(`${at}.${k} is not a non-empty string`);
+    if (typeof e.label === "string") {
+      if (labels.has(e.label)) problems.push(`${at}: duplicate label ${JSON.stringify(e.label)}`);
+      labels.add(e.label);
+    }
+    if (typeof e.sha256 === "string" && !/^[0-9a-f]{64}$/.test(e.sha256)) problems.push(`${at}.sha256 is not 64 lowercase hex digits`);
+    if (typeof e.visibility === "string" && !VISIBILITIES.includes(e.visibility)) problems.push(`${at}.visibility is ${JSON.stringify(e.visibility)}, not one of ${VISIBILITIES.join(", ")}`);
+    if (e.visibility === "public" && !(typeof e.uri === "string" && /^https:\/\/\S+$/.test(e.uri))) problems.push(`${at}: a public archive needs an https:// uri`);
+    if (e.visibility === "private" && typeof e.uri === "string" && !PRIVATE_URI.test(e.uri)) problems.push(`${at}.uri is not <store>:<path> — a private archive is named, never linked`);
+    for (const k of keys) {
+      if (typeof e[k] !== "string") continue;
+      const home = HOME_SHAPED.exec(e[k])?.[0];
+      if (home !== undefined) problems.push(`${at}.${k} holds the home directory ${JSON.stringify(home)}`);
+      // The note is prose ("~30 MB of screenshots"); only the two names are paths.
+      else if ((k === "label" || k === "uri") && LOCAL_SHAPED.test(e[k])) problems.push(`${at}.${k} is a local path`);
+    }
+  });
+  return problems;
+}
+
+// A capture directory's manifest: one `<sha256 of the file>  <path>` line per
+// file, `/`-separated and sorted by bytes, and the digest of that text — the
+// same bytes on any host and from any packaging, where a tarball's own hash
+// depends on the tar and zstd versions and on mtimes. Only plain files, named
+// in printable ASCII other than `\`: a symlink or special file has no bytes of
+// its own, and a name's Unicode normalization or a shell's escaping would
+// change the text between hosts. `(cd DIR && find . -type f | sed 's|^\./||' |
+// LC_ALL=C sort | while IFS= read -r f; do shasum -a 256 "$f"; done) | shasum
+// -a 256` gives the same digest.
+export function archiveManifest(dir) {
+  const files = [];
+  const walk = (rel) => {
+    for (const name of readdirSync(rel ? join(dir, rel) : dir)) {
+      const r = rel ? `${rel}/${name}` : name;
+      if (!/^[\x20-\x7e]+$/.test(name) || name.includes("\\")) throw new Error(`${JSON.stringify(r)}: a capture's names are printable ASCII without \`\\\` — rename it`);
+      const st = lstatSync(join(dir, r));
+      if (st.isDirectory()) walk(r);
+      else if (st.isFile()) files.push(r);
+      else throw new Error(`${r} is not a plain file or directory: a capture is plain files`);
+    }
+  };
+  walk("");
+  if (files.length === 0) throw new Error(`${dir} holds no files`);
+  files.sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
+  let bytes = 0;
+  const manifest = files.map((f) => {
+    const data = readFileSync(join(dir, f));
+    bytes += data.length;
+    return `${createHash("sha256").update(data).digest("hex")}  ${f}\n`;
+  }).join("");
+  return { manifest, sha256: createHash("sha256").update(manifest).digest("hex"), files: files.length, bytes };
+}
+
+// A capture against the record's pointer to it.
+export function verifyArchive({ repo = REPO, scopes = SCOPES, dir, record, label }) {
+  const { scope } = scopeOf(repo, scopes, record);
+  const rec = JSON.parse(readFileSync(join(repo, scope, `${record}.jsonl`), "utf8"));
+  const entries = Array.isArray(rec.derivation?.raw_archive) ? rec.derivation.raw_archive : [];
+  const entry = entries.find((e) => e?.label === label);
+  if (!entry) throw new Error(`${record} has no derivation.raw_archive entry labelled ${JSON.stringify(label)} (it has ${entries.map((e) => JSON.stringify(e?.label)).join(", ") || "none"})`);
+  const got = archiveManifest(dir);
+  return { ok: got.sha256 === entry.sha256, want: entry.sha256, got };
+}
+
 function validateRecord(repo, scope, reg, name, preVerdicts) {
   const problems = [];
   const fail = (m) => problems.push(m);
@@ -591,6 +686,7 @@ function validateRecord(repo, scope, reg, name, preVerdicts) {
   try { rec = JSON.parse(lines[0] ?? ""); } catch (e) { return [`record is not JSON: ${e.message}`]; }
   if (rec.hypothesis !== name) fail(`hypothesis is ${JSON.stringify(rec.hypothesis)}, not ${JSON.stringify(name)}`);
   for (const k of [...BASE_KEYS, ...BUILT_KEYS]) if (!(k in rec)) fail(`record lacks ${k}`);
+  for (const p of checkRawArchive(rec.derivation)) fail(p);
 
   const criteria = Array.isArray(rec.criteria) ? rec.criteria : [];
   if (rec.criteria_count !== criteria.length) fail(`criteria_count is ${rec.criteria_count}, the array has ${criteria.length}`);
@@ -706,6 +802,10 @@ const PATHISH = /`([A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+\/?)`/g;
 export const TEST_ATTR = /^\s*#\[[a-z_:]*test\b/;
 export const FN_LINE = /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:const\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s+([a-z_][a-z0-9_]*)/;
 export const TRAILER = /^Re-verified: (\S+)(?: (\S+))? — (\S.*)$/;
+// A screenshot or recording added under any track's results transcripts
+// (README "Evidence tiers"): it needs a `Ruling:` trailer on the commit that
+// adds it, whose ledger row CI's `ruling trailers` step checks.
+export const RAW_MEDIA = /^docs\/prds\/[^/]+\/results\/transcripts\/.+\.(?:png|jpe?g|heic|gif|webp|mov|mp4)$/i;
 export const HOW = { splice: /^splice (?=.*(?<![0-9])\d{8}-\d{6}Z-\d+-\d{6}(?![0-9])).* at [0-9a-f]{7,40}$/, mechanical: /^mechanical: \S/, ruling: /^operator ruling \d{4}-\d{2}-\d{2}\b/ };
 
 // One `Re-verified:` line as touched reads it: its parts, plus `problem` when
@@ -939,6 +1039,16 @@ export function touched({ repo = REPO, scopes = SCOPES, base, head = "HEAD" }) {
   const { hunks, deleted } = diffHunks(repo, mb, tip);
   const tipLines = new Map();
   const changed = mustGit(repo, ["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--no-renames", "--name-only", mb, tip]).split("\n").filter(Boolean);
+  // Added on net, so a capture added and removed again in the range is gone;
+  // `--no-renames`, so a capture moved to a new path is an add. A capture a
+  // merge's own resolution adds has no adding commit here, and is refused.
+  const media = mustGit(repo, ["diff", "--no-color", "--no-ext-diff", "--no-renames", "--diff-filter=A", "--name-only", "-z", mb, tip])
+    .split("\0").filter((f) => RAW_MEDIA.test(f))
+    .map((file) => {
+      const adders = mustGit(repo, ["log", "--format=%H", "--diff-filter=A", "--no-renames", `${mb}..${tip}`, "--", `:(literal)${file}`]).split("\n").filter(Boolean);
+      const ruled = adders.find((c) => /^Ruling:[ \t]*\S/m.test(mustGit(repo, ["log", "-1", "--format=%B", c])));
+      return { file, ruled: ruled ?? null };
+    });
 
   // Each trailer keeps the commit it sits on: it covers a pin's changes in
   // that commit and the commits before it, never a later commit's.
@@ -981,8 +1091,11 @@ export function touched({ repo = REPO, scopes = SCOPES, base, head = "HEAD" }) {
     record,
     files: changed.filter((f) => [...paths].some((p) => f === p || f.startsWith(p.endsWith("/") ? p : `${p}/`))),
   })).filter((a) => a.files.length > 0);
-  return { mb, tip, records: named.length, pins: pins.size, hits, advisory, refused };
+  return { mb, tip, records: named.length, pins: pins.size, hits, advisory, refused, media };
 }
+
+// The one pass rule `touched`'s exit reads, so the self-test checks the exit's own decision.
+export const touchedPasses = (t) => t.hits.every((h) => h.cover) && t.media.every((m) => m.ruled);
 
 function printTouched(t) {
   const failed = t.hits.filter((h) => !h.cover);
@@ -993,11 +1106,15 @@ function printTouched(t) {
     else console.log(`  FAIL  ${h.record} \`${h.pin}\` (${where}) — ${h.why}; add \`Re-verified: ${h.record} ${h.pin} — <splice <text naming a panoptest run id> at <sha> | mechanical: <why> | operator ruling <date>>\` to a commit in the range at or after the last commit that changes it`);
   }
   for (const r of t.refused) console.log(`  refused trailer: ${r.line} — ${r.problem}`);
+  for (const m of t.media) {
+    if (m.ruled) console.log(`  ok    ${m.file} — a screenshot or recording, added with a Ruling: trailer at ${m.ruled.slice(0, 8)}`);
+    else console.log(`  FAIL  ${m.file} — a screenshot or recording stays out of the repository: archive it and name it in the record's derivation.raw_archive (tools/evidence/README.md "Evidence tiers"), or add a Ruling: trailer to the commit that adds it`);
+  }
   if (t.advisory.length) {
     console.log("advisory — records whose close texts name a path this diff touches (the PR template's \"Evidence touched\" block):");
     for (const a of t.advisory) console.log(`  ${a.record}: ${a.files.join(", ")}`);
   }
-  return failed.length === 0;
+  return touchedPasses(t);
 }
 
 const USAGE = `usage: evidence.mjs build --record NAME --rev SHA --base FILE [--scrape-splices] [--note TEXT]
@@ -1005,6 +1122,8 @@ const USAGE = `usage: evidence.mjs build --record NAME --rev SHA --base FILE [--
        evidence.mjs resolve NAME ID
        evidence.mjs touched BASE [HEAD | --from-merge]
        evidence.mjs verdicts --record NAME [--root DIR] [--from DIR]... [--home DIR]... [--out FILE]
+       evidence.mjs archive-hash DIR [--manifest]
+       evidence.mjs archive-verify DIR --record NAME --label LABEL
        evidence.mjs --self-test`;
 
 // What one `panoptest show <id> --json` answered. Its exit code is the stored
@@ -1081,6 +1200,25 @@ function main(argv) {
     writeFileSync(out, got.lines.join(""), { flag: opts.out ? "wx" : "w" });
     const meta = got.sources.filter((src) => src === "meta").length;
     return void console.log(`${out}: ${got.ids.length} verdicts (${got.ids.length - meta} from the store, ${meta} from run directories)`);
+  }
+  // `--manifest` prints the manifest itself, whose sha256 is the digest: a
+  // reader can check the one against the other with any sha256 tool.
+  if (cmd === "archive-hash" && rest.length >= 1 && rest.length <= 2 && (rest.length === 1 || rest[1] === "--manifest")) {
+    const got = archiveManifest(resolve(rest[0]));
+    if (rest[1] === "--manifest") return void process.stdout.write(got.manifest);
+    return void console.log(`${got.sha256}  (${got.files} files, ${got.bytes} bytes)`);
+  }
+  if (cmd === "archive-verify") {
+    const opts = {};
+    for (let i = 1; i < rest.length; i += 1) {
+      if (["--record", "--label"].includes(rest[i]) && i + 1 < rest.length) opts[rest[i].slice(2)] = rest[++i];
+      else { console.error(USAGE); process.exit(2); }
+    }
+    if (!rest[0] || rest[0].startsWith("--") || !opts.record || !opts.label) { console.error(USAGE); process.exit(2); }
+    let r;
+    try { r = verifyArchive({ dir: resolve(rest[0]), record: opts.record, label: opts.label }); } catch (e) { console.error(e.message); process.exit(2); }
+    if (!r.ok) { console.error(`FAIL: ${opts.record} ${opts.label}: the record pins ${r.want}, ${rest[0]} hashes to ${r.got.sha256} (${r.got.files} files)`); process.exit(1); }
+    return void console.log(`${opts.record} ${opts.label}: ${r.got.sha256} matches (${r.got.files} files, ${r.got.bytes} bytes)`);
   }
   if (cmd === "build") {
     const opts = {};
@@ -1454,6 +1592,54 @@ function selfTest() {
     expectThrow("a record registered in two scopes", "is registered in results and results2", () => collectVerdicts({ ...opts, scopes: [SCOPE, "results2"], record: "T1.1", show, home }));
     rmSync(join(root, "results2"), { recursive: true });
 
+    // A raw capture kept outside the repository, and the record's pointer to it.
+    // Written in two orders; the names sort differently by bytes than by locale
+    // (`Z` before `a`, ` ` before `/`).
+    const capture = (dir, order) => { for (const f of order) w(`${dir}/${f}`, `bytes of ${f}\n`); return join(root, dir); };
+    const names = ["b.txt", "a/c.png", "a b.txt", "Z.txt"];
+    const capA = capture("capture-a", names), capB = capture("capture-b", [...names].reverse());
+    const ma = archiveManifest(capA);
+    const wantManifest = ["Z.txt", "a b.txt", "a/c.png", "b.txt"].map((f) => `${createHash("sha256").update(`bytes of ${f}\n`).digest("hex")}  ${f}\n`).join("");
+    if (ma.manifest !== wantManifest || ma.sha256 !== createHash("sha256").update(wantManifest).digest("hex") || ma.files !== 4) throw new Error(`self-test: the manifest is ${JSON.stringify(ma)}`);
+    if (archiveManifest(capB).sha256 !== ma.sha256) throw new Error("self-test: one capture written in another order hashed differently");
+    symlinkSync(join(capA, "b.txt"), join(capA, "link.txt"));
+    expectThrow("a symlink in a capture", "is not a plain file or directory", () => archiveManifest(capA));
+    rmSync(join(capA, "link.txt"));
+    w("capture-a/caf\u00e9.png", "x");
+    expectThrow("a non-ASCII name in a capture", "printable ASCII", () => archiveManifest(capA));
+    rmSync(join(capA, "caf\u00e9.png"));
+    mkdirSync(join(root, "capture-empty"));
+    expectThrow("an empty capture", "holds no files", () => archiveManifest(join(root, "capture-empty")));
+    const pointer = (extra = {}) => ({ label: "screens", sha256: ma.sha256, visibility: "private", uri: "corporate-records:evidence/T1.1", note: "~4 files of screenshots", ...extra });
+    const publicPointer = { label: "bundle", sha256: ma.sha256, visibility: "public", uri: "https://example.com/evidence/T1.1.tar.zst" };
+    const withArchive = (list) => mutate("T1.1", (r) => { r.derivation.raw_archive = list; });
+    withArchive([pointer(), publicPointer]);
+    { const p = validate(opts); if (p.length) throw new Error(`self-test: a record with a private and a public raw archive failed: ${JSON.stringify(p)}`); }
+    { const r = verifyArchive({ ...opts, dir: capA, record: "T1.1", label: "screens" }); if (!r.ok) throw new Error(`self-test: archive-verify refused its own capture: ${JSON.stringify(r)}`); }
+    w("capture-a/b.txt", "bytes of b.txt, changed\n");
+    if (verifyArchive({ ...opts, dir: capA, record: "T1.1", label: "screens" }).ok) throw new Error("self-test: archive-verify passed a changed byte");
+    refused += 1;
+    expectThrow("an unknown archive label", 'no derivation.raw_archive entry labelled "nope"', () => verifyArchive({ ...opts, dir: capA, record: "T1.1", label: "nope" }));
+    withArchive([]); expectFail("an empty raw_archive", "raw_archive is not a non-empty array");
+    withArchive({ ...pointer() }); expectFail("a raw_archive that is no array", "raw_archive is not a non-empty array");
+    withArchive(["screens"]); expectFail("an entry that is no object", "raw_archive[0] is not an object");
+    withArchive([{ ...pointer(), size: "4" }]); expectFail("an extra key", "raw_archive[0] keys are");
+    withArchive([(({ visibility: _v, ...rest }) => rest)(pointer())]); expectFail("a missing visibility", "raw_archive[0] keys are");
+    withArchive([pointer({ label: "" })]); expectFail("an empty label", "raw_archive[0].label is not a non-empty string");
+    withArchive([pointer(), publicPointer, pointer()]); expectFail("a duplicate label", 'raw_archive[2]: duplicate label "screens"');
+    withArchive([pointer({ sha256: ma.sha256.toUpperCase() })]); expectFail("an uppercase digest", "sha256 is not 64 lowercase hex digits");
+    withArchive([pointer({ sha256: ma.sha256.slice(1) })]); expectFail("a short digest", "sha256 is not 64 lowercase hex digits");
+    withArchive([pointer({ visibility: "internal" })]); expectFail("a visibility outside the two", 'visibility is "internal"');
+    withArchive([{ ...publicPointer, uri: "http://example.com/x" }]); expectFail("a public archive over http", "a public archive needs an https:// uri");
+    withArchive([(({ uri: _u, ...rest }) => rest)(publicPointer)]); expectFail("a public archive with no uri", "a public archive needs an https:// uri");
+    withArchive([pointer({ uri: "https://example.com/private" })]); expectFail("a private archive linked", "is not <store>:<path>");
+    withArchive([pointer({ uri: "/srv/evidence/T1.1" })]); expectFail("a private uri that is an absolute path", "is not <store>:<path>");
+    withArchive([pointer({ label: "~/captures/T1.1" })]); expectFail("a label that is a home-relative path", "raw_archive[0].label is a local path");
+    withArchive([pointer({ label: "file:captures" })]); expectFail("a label that is a file: path", "raw_archive[0].label is a local path");
+    withArchive([pointer({ note: "copied from C:\\Users\\someone\\captures" })]); expectFail("a home directory in the note", "raw_archive[0].note holds the home directory");
+    withArchive([pointer({ uri: "corporate-records:C:\\Users\\someone\\x" })]); expectFail("a Windows home in the uri", "raw_archive[0].uri holds the home directory");
+    withArchive([pointer({ note: 3 })]); expectFail("a note that is no string", "raw_archive[0].note is not a non-empty string");
+
     base(); w(`${SCOPE}/T1.1.jsonl`, built["T1.1"] + built["T1.1"]); expectFail("two JSON lines", "exactly one JSON line");
     base(); rmSync(join(root, SCOPE, "T1.2.jsonl")); expectFail("a registered record that is gone", "record missing");
     base(); w(`${SCOPE}/T1.3.jsonl`, built["T1.1"]); expectFail("an unregistered record", "T1.3.jsonl: not in");
@@ -1692,6 +1878,8 @@ ${extra}`;
     w("src/props.rs", props());
     w("src/ünïcode.rs", "#[test]\nfn unicode_case() {\n    assert!(true);\n}\n");
     w("results/evidence-registry.json", JSON.stringify({ file: "prd.md", id_pattern: "T-\\d+", require_registered: "^T\\d.*\\.jsonl$", records: { "T1.1": { anchor: "*Close texts (2026-01-01, test/1.1" } } }));
+    const shots = "docs/prds/x/results/transcripts";
+    w(`${shots}/T0/old.png`, "an image committed before the rule");
     g("add", "-A"); g("commit", "-qm", "base");
     const rev = g("rev-parse", "--short=8", "HEAD");
     w("results/T1.1.jsonl", JSON.stringify({ hypothesis: "T1.1", criteria_source: { file: "prd.md", rev } }) + "\n");
@@ -1705,12 +1893,12 @@ ${extra}`;
       for (const [change, message] of steps) commit(change, message);
       after();
       const t = touched({ ...opts, base, head: head() });
-      const got = { failed: t.hits.filter((h) => !h.cover).map((h) => h.pin).join(","), covered: t.hits.filter((h) => h.cover).map((h) => h.pin).join(","), advisory: t.advisory.map((a) => a.files.join(",")).join(";"), refused: String(t.refused.length), late: String(t.hits.some((h) => h.cover && h.why.startsWith("changed after"))) };
+      const got = { failed: t.hits.filter((h) => !h.cover).map((h) => h.pin).join(","), covered: t.hits.filter((h) => h.cover).map((h) => h.pin).join(","), advisory: t.advisory.map((a) => a.files.join(",")).join(";"), refused: String(t.refused.length), late: String(t.hits.some((h) => h.cover && h.why.startsWith("changed after"))), media: t.media.filter((m) => !m.ruled).map((m) => m.file).join(","), mediaRuled: t.media.filter((m) => m.ruled).map((m) => m.file).join(","), pass: String(touchedPasses(t)) };
       for (const [k, v] of Object.entries(want)) if (got[k] !== v) throw new Error(`self-test: touched, ${label}: ${k} is ${JSON.stringify(got[k])}, expected ${JSON.stringify(v)} (${JSON.stringify(got)})`);
       cases += 1;
     };
     expect("an unrelated file", () => w("src/other.rs", "fn y() {}\n"), "other", { failed: "", covered: "", advisory: "" });
-    expect("the cited pin edited", () => w("src/door.rs", rust("    assert!(true);")), "weaken", { failed: "the_pinned_case", advisory: "src/door.rs" });
+    expect("the cited pin edited", () => w("src/door.rs", rust("    assert!(true);")), "weaken", { failed: "the_pinned_case", advisory: "src/door.rs", pass: "false" });
     expect("a line inserted inside the pin", () => w("src/door.rs", rust("    assert!(guarded());\n    let _ = 1;")), "insert", { failed: "the_pinned_case" });
     const weaken = () => w("src/door.rs", rust("    assert!(true);"));
     expect("re-proved by a splice", weaken, "weaken\n\nRe-verified: T1.1 the_pinned_case — splice 20261017-120000Z-1-000001 at abc1234", { failed: "", covered: "the_pinned_case" });
@@ -1839,6 +2027,20 @@ ${extra}`;
       if (!refused) throw new Error("self-test: touched, --from-merge on a one-parent HEAD: no instrument error");
       cases += 1;
     }
+    // A screenshot or recording added under a results transcripts folder.
+    const shot = `${shots}/T1/screen.png`;
+    const addShot = (f = shot) => () => w(f, "png bytes");
+    expect("a screenshot added", addShot(), "capture", { failed: "", media: shot, pass: "false" });
+    expect("a screenshot added with a Ruling: trailer", addShot(), "capture\n\nRuling: rr-x-1", { media: "", mediaRuled: shot, pass: "true" });
+    expect("an uppercase extension and a space in the name", addShot(`${shots}/T1/Screen Shot 1.PNG`), "capture", { media: `${shots}/T1/Screen Shot 1.PNG` });
+    expect("a recording added", addShot(`${shots}/T1/demo.mov`), "capture", { media: `${shots}/T1/demo.mov` });
+    expect("a text capture added", addShot(`${shots}/T1/audit.jsonl`), "capture", { media: "", pass: "true" });
+    expect("an image outside a results transcripts folder", addShot("docs/img/diagram.png"), "diagram", { media: "" });
+    expect("a committed screenshot modified", addShot(`${shots}/T0/old.png`), "re-crop", { media: "" });
+    expect("a committed screenshot moved", () => g("mv", `${shots}/T0/old.png`, `${shots}/T0/moved.png`), "move", { media: `${shots}/T0/moved.png` });
+    expect("a Ruling: word inside a line is no trailer", addShot(), "capture, see Ruling: rr-x-1", { media: shot });
+    seq("the Ruling: trailer on a later commit than the add", [[addShot(), "capture"], [() => {}, "ruled\n\nRuling: rr-x-1"]], { media: shot });
+    seq("a screenshot added, then removed", [[addShot(), "capture"], [() => rmSync(join(root, shot)), "removed"]], { media: "" });
     // The user's git config must not reshape the diff the parse reads.
     for (const [k, v] of [["diff.noprefix", "true"], ["color.ui", "always"], ["color.diff", "always"]]) g("config", k, v);
     expect("the pin edited under diff.noprefix and forced colour", weaken, "weaken", { failed: "the_pinned_case" });
