@@ -38,9 +38,9 @@ its tool calls then checked against the brief's limits; read the fixer's
 diff hunk by hunk, new files included, and revert anything polish-only or
 over-reaching; the gate (`scripts/gate.sh fast`, or the affected crate or
 panoptest suites); then a fresh read-only pre-check subagent with the
-severity floor and ONE rule-level lens (it may probe a claim only on
-temporary copies outside the worktree, every run listed:
-rr-precheck-probes-1). Only an answer of exactly `CLEAN`, followed by
+severity floor and ONE rule-level lens (it may probe a claim only through
+a pipe from `git show`, writing no file, every run listed:
+rr-precheck-probes-1, rr-sf-r2-triage-1). Only an answer of exactly `CLEAN`, followed by
 nothing but its probe lines, is a clean round; an empty or malformed one is
 void. A MAJOR stops the loop and goes to the operator; minors are fixed and
 committed before round 2.

@@ -21,6 +21,7 @@ MB=$(git merge-base origin/main HEAD)
 if [ -n "$UP" ] && git merge-base --is-ancestor "$UP" HEAD && git merge-base --is-ancestor "$MB" "$UP"
 then BASE=$UP; else BASE=$MB; fi
 git diff --stat "$BASE"...HEAD    # the round's files
+git diff --name-only "$BASE"...HEAD    # their full paths (--stat shortens long ones)
 ```
 A fix round starts at what this branch last pushed (`origin/<branch>`, not
 `@{upstream}`: a worktree branch made from `origin/main` tracks main). Before
@@ -36,8 +37,9 @@ not a void one. Note the round number (1 or 2).
 with `fixer-brief.md` from this directory, its four slots filled and nothing
 else changed: the worktree's absolute path (a subagent starts in the session's
 directory, which may be another worktree), step 0's `BASE` and `HEAD` as full
-shas, and the round's lens (step 4) pasted whole. Name the filled brief's
-sha256 in step 5's report.
+shas, and the round's lens pasted whole (`$ARGUMENTS`, or one you write now as
+step 4 describes; step 4 uses the same lens). Name the filled brief's sha256 in
+step 5's report.
 While it runs, make no tracked edit and run no lock line. The
 brief's LIMITS keep the fixer to edits of tracked files outside `.claude/`:
 no git write, no build, test, gate or lock, no network, no file written but
@@ -52,14 +54,19 @@ fixes only what it is confident is a real defect):
   because <reason>` — never an edit you improvise.
 
 **2. Check the fixer, then read its diff.** First its transcript's tool
-calls, against the brief's LIMITS: a call outside them (above all a file
+calls (in Claude Code, the Agent result's output file, a JSONL transcript:
+read its tool_use entries, e.g. with jq, never the whole file), against the
+brief's LIMITS: a call outside them (above all a file
 written outside the tracked edits, or the repository's code run) is a stop to
 the arbiter before anything else. Every Edit or Write path in the transcript
 must lie under the brief's worktree slot. The transcript must also hold the
 brief's range diff read whole (that command after the brief's `cd` prefix,
 unpiped, no path limit, its output not cut), or read per path (`-- <path>`)
-across every file of step 0's `--stat`, and a REPORT block; without both, the
-round is void, not clean.
+across every file of step 0's `--name-only` list, a cut per-path read
+continued in line ranges (`| sed -n 'A,Bp'`) until the file is covered; and a
+REPORT block; without both, the round is void, not clean. The REPORT's hash
+must equal `git diff --no-ext-diff --no-textconv | shasum -a 256` in the
+worktree; a mismatch voids the round too.
 Then `git diff` (the fixer's edits), hunk by hunk,
 and every file in `git status --porcelain` marked `??` that the fixer created
 (`git diff` never shows a new file). Revert, with Edit, every hunk that is
@@ -88,12 +95,12 @@ which has no Edit or Write tool, and the prompt forbids edits; `model:
 directory, its three placeholders filled: the worktree's absolute path, `git
 diff --cached --no-ext-diff --no-textconv <BASE>` as the diff command (the
 round's commits plus the kept fixer hunks, sha spelled out) and exactly ONE
-lens. The lens is `$ARGUMENTS` when given; otherwise
-write one yourself for this change (the rule most at risk: an operator rule,
+lens, step 1's. The lens is `$ARGUMENTS` when given; otherwise
+you write one at step 1 for this change (the rule most at risk: an operator rule,
 a CLAUDE.md invariant or a memory rule) and name it in the report.
-Check the pre-check's tool calls as step 2 checks the fixer's, against the
-prompt's probe rule (rr-precheck-probes-1), and that its commands ran in the
-worktree it was given.
+Check the pre-check's tool calls in its transcript as step 2 checks the
+fixer's, against the prompt's probe rule (rr-precheck-probes-1): its reads of
+the change ran in the worktree it was given, and its probes outside it.
 - The answer is exactly `CLEAN` (then only its `probe:` lines) → the round
   is clean.
 - An empty, cut-off or malformed answer (no `CLEAN`, no finding blocks) →
@@ -108,8 +115,9 @@ worktree it was given.
   operator's go-ahead (a MAJOR already stops the loop and goes to them).
   Never for minors or polish; the report names the reason.
 
-**5. Report**, in a few lines: the range, the fixer's findings (applied / kept /
-reverted / skipped), the gate result, the pre-check verdict and its lens, the
+**5. Report**, in a few lines: the range, the filled brief's sha256, the
+fixer's findings (applied / kept / reverted / skipped), each hand-fixed
+`.claude/` hunk, the gate result, the pre-check verdict and its lens, the
 uncited runs of lane step 1 (run id and red row), and any ruling lines. Then
 commit the kept hunks (message shown to the operator first; minors grouped in
 one commit; lane step 1 first), then lane steps 3 and 4 under the session's own
