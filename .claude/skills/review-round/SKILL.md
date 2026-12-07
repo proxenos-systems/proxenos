@@ -56,8 +56,10 @@ calls, against the brief's LIMITS: a call outside them (above all a file
 written outside the tracked edits, or the repository's code run) is a stop to
 the arbiter before anything else. Every Edit or Write path in the transcript
 must lie under the brief's worktree slot. The transcript must also hold the
-brief's range diff read whole (that exact command, no path limit) and a
-REPORT block; without both, the round is void, not clean.
+brief's range diff read whole (that command after the brief's `cd` prefix,
+unpiped, no path limit, its output not cut), or read per path (`-- <path>`)
+across every file of step 0's `--stat`, and a REPORT block; without both, the
+round is void, not clean.
 Then `git diff` (the fixer's edits), hunk by hunk,
 and every file in `git status --porcelain` marked `??` that the fixer created
 (`git diff` never shows a new file). Revert, with Edit, every hunk that is
@@ -83,13 +85,15 @@ working tree.
 **4. Pre-check.** Launch a FRESH subagent (Agent tool, `subagent_type: "Plan"`,
 which has no Edit or Write tool, and the prompt forbids edits; `model:
 "opus"`) with `precheck-prompt.md` from this
-directory, its placeholders filled: `git diff --cached --no-ext-diff
---no-textconv <BASE>` as the diff command (the round's commits plus the kept fixer hunks, sha spelled out) and
-exactly ONE lens. The lens is `$ARGUMENTS` when given; otherwise
+directory, its three placeholders filled: the worktree's absolute path, `git
+diff --cached --no-ext-diff --no-textconv <BASE>` as the diff command (the
+round's commits plus the kept fixer hunks, sha spelled out) and exactly ONE
+lens. The lens is `$ARGUMENTS` when given; otherwise
 write one yourself for this change (the rule most at risk: an operator rule,
 a CLAUDE.md invariant or a memory rule) and name it in the report.
 Check the pre-check's tool calls as step 2 checks the fixer's, against the
-prompt's probe rule (rr-precheck-probes-1).
+prompt's probe rule (rr-precheck-probes-1), and that its commands ran in the
+worktree it was given.
 - The answer is exactly `CLEAN` (then only its `probe:` lines) → the round
   is clean.
 - An empty, cut-off or malformed answer (no `CLEAN`, no finding blocks) →

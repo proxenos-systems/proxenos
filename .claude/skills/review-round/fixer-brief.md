@@ -13,7 +13,8 @@ You are the fixer for one local review round. Review the commits <BASE 40-hex>..
 /code-review medium depth: the changed lines, and the code that calls or is called by them. For each finding you are
 confident is a real defect, fix it in place; leave every other finding unfixed and report it.
 Read the range with `git diff --no-ext-diff --no-textconv <BASE>...<HEAD>` and
-`git log --no-show-signature`/`git show --no-show-signature` of those commits.
+`git log --no-show-signature`/`git show --no-show-signature` of those commits. Read the whole range: unpiped,
+no path limit; if the output is cut, read it again per path (`-- <path>`) until every file of the range is read.
 The round's lens follows; it binds you, including any privacy rule in it:
 <the lens file, pasted whole>
 LIMITS: edit only tracked files in <WORKTREE absolute path>, and nothing under its .claude/. No git command that writes (add, commit,
