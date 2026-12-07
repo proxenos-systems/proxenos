@@ -31,16 +31,20 @@ against it holds only this branch's changes. An empty `--stat` (nothing
 committed since the last push) means there is nothing to review: no round,
 not a void one. Note the round number (1 or 2).
 
-**1. Fixer.** Run this one command from Bash in the worktree, as one line,
+**1. Fixer.** Run this one command from Bash at the worktree's root (the
+guard refuses it from any other directory), as one line,
 with `<BASE>` replaced by step 0's full 40-hex sha and nothing else changed:
 ```
 env -u CLAUDE_CODE_MESSAGING_SOCKET -u CLAUDE_CODE_MESSAGING_TOKEN PROXENOS_HEADLESS_FIXER=1 claude -p "/code-review medium --fix <BASE>...HEAD" --model claude-opus-5-5 --permission-mode acceptEdits --strict-mcp-config --tools "Read,Grep,Glob,Edit,Write,Bash" --allowedTools "Bash(git diff:*),Bash(git log:*),Bash(git show:*)" --disallowedTools "Workflow,ScheduleWakeup,ReportFindings,SendMessage,ListAgents" < /dev/null
 ```
 `.claude/hooks/headless-fixer-guard.py` refuses the other `claude` calls it
-can see in this repo (any unquoted word `claude`, so single-quote the word
+can see in this repo (the unquoted word `claude`, so single-quote the word
 where it is only text), and holds the child's shell to read-only git while
-the marker is set; its header names what it does not catch (a quoted string,
-a glob, an alias, a script). The sha is spelled out because
+the marker is set. It guards against a mistake, not a hostile session: its
+header names what it does not catch (a quoted string, a glob, an alias, a
+script, and the word beside an expansion, in a brace expansion or escaped
+behind an unskipped wrapper). The read-only git form is the fixer's
+boundary. The sha is spelled out because
 `/code-review` reads a target as a range only when both ends are plain refs.
 With no target it picks the range itself —
 `@{upstream}...HEAD`, else `main...HEAD` (a stale local `main` drags in other

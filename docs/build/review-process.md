@@ -115,8 +115,9 @@ listed below), and each fix a review asks for runs them again from step 1:
    that changes a splice's own lines re-cuts that splice in that commit, its
    uncited run before it.
 2. **The local round and its fixes** (the round's steps are above). A builder
-   runs them itself, whole and in order, on its coordinator's go, with no typed
-   command: the fixer, the hunk-by-hunk read of its diff, and the gate. The
+   runs them itself, whole and in order, on its coordinator's go, with no
+   command typed by the operator: the fixer, the hunk-by-hunk read of its
+   diff, and the gate. The
    fresh read-only pre-check, and the one pre-check to the arbiter before any
    fix commit, are unchanged. Text a review triage already names goes in that
    round's fix commit, whose message names both the code and the text; later

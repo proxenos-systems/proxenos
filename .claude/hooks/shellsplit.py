@@ -120,36 +120,53 @@ def _after_terminator(command, i, delim, dash):
     return None
 
 
+def comment_starts(command, i, plain_close):
+    """Whether a `#` at command[i] starts a comment, as bash reads it: at the
+    start of a word, which is the text's start or just after whitespace, one of
+    ;&|(<>, or a `)` that closed a plain `(` (`plain_close`).  After the `)` of
+    `$(..)`, `<(..)` or `$((..))` the `#` is part of the word (measured on
+    bash 3.2.57 and zsh 5.9).  A wrong guess either way puts the callers' quote
+    tracking out of step with the shell's, so both sides matter."""
+    if i == 0 or command[i - 1] in " \t\n;&|(<>":
+        return True
+    return command[i - 1] == ")" and plain_close
+
+
 def strip_heredocs(command):
     """Remove heredoc bodies so a `cat > doc.md <<'EOF' ... git reset --hard
     ... EOF` writes prose about the command without tripping a guard.
 
-    A `<<` opens a heredoc only outside quotes, comments and arithmetic
-    (`$((..))`, `((..))`, `$[..]`); a here-string `<<<` queues none, since its
-    word starts with `<`.  Round 1 of the
-    headless-fixer PR found both ways past the earlier line regex: `echo
-    "<<X"` and `echo $((1<<2))` queued a delimiter that never closed, and every
-    later line was dropped unread.  A body is dropped only when its terminator
-    line is found; otherwise the lines after it are kept and checked as
-    commands (bash would read them as a body to the end, so this errs toward
-    checking)."""
+    A `<<` opens a heredoc only outside quotes (`'..'`, `".."`, and `$'..'`,
+    where `\\'` does not close it), comments (comment_starts), `${..}` and
+    arithmetic (`$((..))`, `((..))`, `$[..]`); a here-string `<<<` queues
+    none, since its word starts with `<`.  The headless-fixer PR's rounds 1 and
+    2 found the ways past: a `<<` inside each of these queued a delimiter, and a
+    matching line later dropped the lines between unread.  A body is dropped
+    only when its terminator line is found; otherwise the lines after it are
+    kept and checked as commands (bash would read them as a body to the end,
+    so this errs toward checking)."""
     out = []
     pending = []  # (delimiter, strip_leading_tabs), in operator order
-    quote = None
+    quote = None  # "'", '"' or "$'"
     arith = 0     # open parens inside $(( / ((
     bracket = 0   # open brackets inside $[
+    param = 0     # open braces inside ${
+    parens = []   # "(" for a plain subshell, "$" for $( <( >(
+    plain_close = False
     i, n = 0, len(command)
     while i < n:
         c = command[i]
         if quote:
-            if c == "\\" and quote == '"' and i + 1 < n:
+            if c == "\\" and quote in ('"', "$'") and i + 1 < n:
                 out.append(command[i:i + 2])
                 i += 2
                 continue
             out.append(c)
-            quote = None if c == quote else quote
+            if c == quote[-1]:
+                quote = None
             i += 1
             continue
+        closed_plain, plain_close = plain_close, False
         if c == "\n":
             out.append(c)
             i += 1
@@ -164,9 +181,14 @@ def strip_heredocs(command):
             out.append(command[i:i + 2])
             i += 2
             continue
+        if command.startswith("$'", i):
+            quote = "$'"
+            out.append("$'")
+            i += 2
+            continue
         if c in "'\"":
             quote = c
-        elif c == "#" and (i == 0 or command[i - 1] in " \t\n;&|()<>"):
+        elif c == "#" and comment_starts(command, i, closed_plain):
             end = command.find("\n", i)
             end = n if end < 0 else end
             out.append(command[i:end])
@@ -191,7 +213,20 @@ def strip_heredocs(command):
             bracket += 1
         elif bracket and c == "]":
             bracket -= 1
-        elif command.startswith("<<", i) and not arith and not bracket:
+        elif command.startswith("${", i):
+            param += 1
+            out.append("${")
+            i += 2
+            continue
+        elif param and c == "{":
+            param += 1
+        elif param and c == "}":
+            param -= 1
+        elif c == "(":
+            parens.append("$" if i and command[i - 1] in "$<>" else "(")
+        elif c == ")":
+            plain_close = bool(parens) and parens.pop() == "("
+        elif command.startswith("<<", i) and not arith and not bracket and not param:
             j = i + 2
             dash = command.startswith("-", j)
             j += dash

@@ -1116,6 +1116,15 @@ def _fixtures(dirty, clean):
          "cat <<'E'\"O\"F\nE\ngit reset --hard\nEOF\necho done", d, False, None),
         ("partly quoted delimiter 'E'\"O\"F, reset after it, dirty (deny)",
          "cat <<'E'\"O\"F\nE\nEOF\ngit reset --hard", d, True, None),
+        # Round 2: $'..' (\' does not close it), ${..}, and where # starts a comment.
+        ("<< inside ${..}, reset, X} line, dirty (deny)", "echo ${v#<<X}\ngit reset --hard\nX}", d, True, None),
+        ("<< after a $'\\' quote, reset, X line, dirty (deny)",
+         "echo $'\\' <<X ' #'\ngit reset --hard\nX", d, True, None),
+        ("<< in a comment after (, reset, X line, dirty (deny)", "(#<<X\ngit reset --hard\nX\n)", d, True, None),
+        ("heredoc after $(..)#, reset in its body, dirty (silent)",
+         "echo $(true)# <<X\ngit reset --hard\nX\necho done", d, False, None),
+        ("heredoc after a $'..' quote, reset in its body, dirty (silent)",
+         "echo $'x' <<X\ngit reset --hard\nX\necho done", d, False, None),
     ]
 
 

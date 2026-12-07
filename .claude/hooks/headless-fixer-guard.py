@@ -14,23 +14,31 @@
 #   (i)  every session in this repo: a `claude` call runs only as the fixed
 #        command, `claude --version`, or `claude plugin test|validate <path>`
 #        with an in-repo path that does not start with `-`.  The allowed forms
-#        match the WHOLE command, so nothing chains onto them.  Anything else
-#        is a claude call when, after heredoc bodies (shellsplit.
-#        strip_heredocs), single-quoted spans, double-quoted spans holding no
-#        `$(` or backtick, and comments are removed, the text holds the word
+#        match the WHOLE command, so nothing chains onto them, and the fixed
+#        command runs only from the project root (CLAUDE_PROJECT_DIR; the Bash
+#        tool keeps an earlier `cd`, and a child started elsewhere may not load
+#        this checkout's settings).  Where CLAUDE_PROJECT_DIR is unset the
+#        fixed form is refused; the Codex adapter (.codex/hooks) sets none.
+#        Anything else is a claude call when, after heredoc bodies (shellsplit.
+#        strip_heredocs), single-quoted spans (`$'..'` too), double-quoted
+#        spans holding no `$(` or backtick, and comments (shellsplit.
+#        comment_starts) are removed, the text holds the word
 #        `claude` or `claude.exe` (any case: macOS finds `CLAUDE` too) or the
 #        @anthropic-ai/claude-code package name.  The word's edges are the
 #        text's ends, whitespace and ;&|()`<> on both sides, plus =/\{}! before
 #        it.  Command position was a list chase (round 1 found 25+ wrapper,
-#        option, runner and expansion shapes past it); the word scan closes them
-#        all at the cost of refusing an unquoted bare `claude` used as text
+#        option, runner and expansion shapes past it); the word scan catches
+#        those shapes, not every spelling of the word (the residuals below),
+#        at the cost of refusing an unquoted bare `claude` used as text
 #        (`echo claude`, `git log --grep claude`), whose deny text says to
 #        single-quote it.  Not refused: `.claude/` paths, CLAUDE.md, the model
 #        id `claude-opus-5-5`, quoted text and heredoc bodies.  The head after
 #        env assignments and wrappers (as git-destructive-guard.py finds `git`)
 #        is still read, which also catches a quoted or escaped head (`"claude"`,
 #        `\claude`), and `npx`, `bunx`, `pnpm dlx` and `yarn dlx` naming the
-#        package as a quoted token.
+#        package as a quoted token.  When the program at command position runs
+#        a quoted argument as a command (eval, bash|sh|zsh with -c, env with -S
+#        or --split-string), the quoted text is scanned too.
 #   (ii) only while PROXENOS_HEADLESS_FIXER=1 (the fixed command sets it for
 #        its child): a POSITIVE form.  The first token is `git`; then diff, log
 #        or show; then the pins: `--no-ext-diff --no-textconv` for diff, plus
@@ -54,17 +62,26 @@
 # exception denies.
 #
 # WHAT IT DOES NOT CATCH (named residuals, not fixtures).  (i) reads the typed
-# command only.  These pass: claude inside a quoted string (`bash -c "claude
-# ..."`, `env -S 'claude ...'`, `eval 'claude ...'`, `$'claude'`, `cl"au"de`
-# as an argument); a glob (`claud?`, `[c]laude`); a variable set in an earlier
+# command only.  These pass: claude inside a quoted string the shell does not
+# run as a command (`$'claude'`, `cl"au"de` as an argument, a quoted string
+# given to another interpreter: `python3 -c`, `xargs sh -c`); a glob (`claud?`, `[c]laude`); a variable set in an earlier
 # command or from a quoted string (`C='claude'; $C`); an alias or function;
 # and a script that starts claude itself (tools/offload/offload.mjs,
-# tools/m910/run-mjolnir.sh).  It guards a session's own typed command, not a
-# hostile session.  (ii): core.pager (no tty under the Bash tool, so no pager
+# tools/m910/run-mjolnir.sh); and the word spelled so that an edge is not one
+# the scan lists (round 2, residuals by ruling rr-hf-design-c-1): next to an
+# expansion (`claude$X`, `claude${X}`, `$1claude`), in a brace expansion
+# (`{claude,-p,x}`, `cl{a,}ude`), or escaped behind a wrapper or option the
+# head read does not skip (`stdbuf -oL c\laude`).  (i) guards a session that
+# already holds full Bash against a mistake, and such a session can run a
+# script anyway; the fixer's boundary is (ii), a positive form over a fixed
+# character set that fails closed.  (ii): core.pager (no tty under the Bash tool, so no pager
 # runs); this hook file or python3 missing (the settings wrapper exits 0; both
 # are outside the fixer's reach, which excludes `.claude/` and has no rm); and
-# a git config the fixer wrote (the worktree's config lives in the primary
-# checkout's .git, outside its edit scope; not measured).  Such a config can
+# a git config the fixer wrote.  Measured (M9, 2026-12-06, CLI 2.1.337, -p
+# under acceptEdits, a linked worktree): the CLI's own sensitive-file check
+# refused both an Edit and a Write of the worktree's `.git` file, and it was
+# unchanged.  Paths under the gitdir lie outside the cwd, at the boundary M5
+# and M6b measured; writing them directly is not measured.  Such a config can
 # still name gpg.program, include.path or mailmap.file; with the pins and the
 # format rule, no allowed form runs the diff driver, textconv, the signature
 # program or the pager, but `%aN`/`%aE` in a --format would read a mailmap.
@@ -79,7 +96,8 @@ import shlex
 import subprocess
 import sys
 
-from shellsplit import command_head, split_segments, strip_heredocs
+from shellsplit import (WRAPPER_VALUE_OPTS, command_head, comment_starts,
+                        split_segments, strip_heredocs)
 
 MARKER = "PROXENOS_HEADLESS_FIXER"
 
@@ -213,25 +231,46 @@ def in_repo_path(path, hook_input):
     return full == root or full.startswith(root + os.sep)
 
 
+def at_project_root(hook_input):
+    """The fixed form runs only from the project root, so its child loads this
+    checkout's settings and with them refusal (ii) (rr-hf-r2-triage-1): the
+    Bash tool keeps a `cd` from an earlier call.  Unset CLAUDE_PROJECT_DIR
+    refuses."""
+    root = os.environ.get("CLAUDE_PROJECT_DIR")
+    cwd = hook_input.get("cwd")
+    return bool(root and cwd) and os.path.realpath(cwd) == os.path.realpath(root)
+
+
 def allowed_claude_form(command, hook_input):
     cmd = command.strip()
-    if FIXED.fullmatch(cmd) or cmd == "claude --version":
+    if FIXED.fullmatch(cmd):
+        return at_project_root(hook_input)
+    if cmd == "claude --version":
         return True
     m = PLUGIN.fullmatch(cmd)
     return bool(m) and in_repo_path(m.group(1), hook_input)
 
 
 def unquoted_text(command):
-    """The command with single-quoted spans, double-quoted spans holding no
-    `$(` or backtick, and comments removed (heredoc bodies are already gone).
-    A kept double-quoted span loses only its quote marks."""
+    """The command with single-quoted spans (`$'..'` too, where `\\'` does not
+    close it), double-quoted spans holding no `$(` or backtick, and comments
+    (shellsplit.comment_starts) removed; heredoc bodies are already gone.  A
+    kept double-quoted span loses only its quote marks."""
     out = []
+    parens = []  # "(" for a plain subshell, "$" for $( <( >(
+    plain_close = False
     i, n = 0, len(command)
     while i < n:
         c = command[i]
+        closed_plain, plain_close = plain_close, False
         if c == "\\" and i + 1 < n:
             out.append(command[i:i + 2])
             i += 2
+        elif command.startswith("$'", i):
+            j = i + 2
+            while j < n and command[j] != "'":
+                j += 2 if command[j] == "\\" else 1
+            i = j + 1
         elif c == "'":
             j = command.find("'", i + 1)
             i = n if j < 0 else j + 1
@@ -243,18 +282,74 @@ def unquoted_text(command):
             if "$(" in span or "`" in span:
                 out.append(span)
             i = j + 1
-        elif c == "#" and (i == 0 or command[i - 1] in " \t\n;&|()<>"):
+        elif c == "#" and comment_starts(command, i, closed_plain):
             j = command.find("\n", i)
             i = n if j < 0 else j
         else:
+            if c == "(":
+                parens.append("$" if i and command[i - 1] in "$<>" else "(")
+            elif c == ")":
+                plain_close = bool(parens) and parens.pop() == "("
             out.append(c)
             i += 1
     return "".join(out)
 
 
+SHELLS = ("bash", "sh", "zsh")
+
+
+def runs_quoted_text(tokens):
+    """Whether the program at command position runs a quoted argument as a
+    command: eval, bash|sh|zsh with -c (alone or in a bundle such as -lc), or
+    env with -S or --split-string (rr-hf-r2-triage-1).  A -c or -S anywhere
+    else does not count (`git -c x=y`, `git commit -S`)."""
+    found = command_head(tokens)
+    head = len(tokens) - len(found[1]) - 1 if found else len(tokens)
+    for k in range(head):  # env in the wrapper run: command_head skips its -S value
+        if tokens[k].rsplit("/", 1)[-1] != "env":
+            continue
+        j = k + 1
+        while j < head and tokens[j].startswith("-") and tokens[j] != "--":
+            opt = tokens[j]
+            if (opt.startswith("--split-string")
+                    or (re.fullmatch(r"-[A-Za-z]+", opt) and "S" in opt)
+                    or opt.startswith("-S")):
+                return True
+            j += 2 if opt in WRAPPER_VALUE_OPTS["env"] else 1
+    if not found:
+        return False
+    name, args = found
+    if name == "eval":
+        return True
+    if name in SHELLS:
+        for a in args:
+            if not a.startswith("-") or a == "--":
+                break
+            if re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", a):
+                return True
+    return False
+
+
+def scan_quoted(stripped):
+    """Whether any segment of the (heredoc-stripped) command runs quoted text."""
+    for _piped, seg in split_segments(stripped):
+        try:
+            tokens = shlex.split(seg, comments=True)
+        except ValueError:
+            continue
+        if tokens and runs_quoted_text(tokens):
+            return True
+    return False
+
+
 def claude_word(command):
-    """The unquoted line holding the word claude or the package name, or None."""
-    for line in unquoted_text(strip_heredocs(command)).split("\n"):
+    """The unquoted line holding the word claude or the package name, or None.
+    When a segment runs quoted text (runs_quoted_text), quoted spans are
+    scanned too, their quote marks read as spaces."""
+    stripped = strip_heredocs(command)
+    text = (re.sub(r"[\'\"]", " ", stripped) if scan_quoted(stripped)
+            else unquoted_text(stripped))
+    for line in text.split("\n"):
         if CLAUDE_WORD.search(line) or PACKAGE_TEXT.search(line):
             return line.strip()
     return None
@@ -507,6 +602,46 @@ ROWS_I = [
     ("allow", 0, "cat <<-'E'\"O\"F\n\tclaude -p x\n\tEOF\nls"),
     ("allow", 0, "cat <<A <<B\nclaude\nA\nclaude\nB\nls"),
     ("allow", 0, "x=$(cat <<EOF\nclaude -p x\nEOF\n)"),
+    # rr-hf-r2-triage-1: $'..' is a quote that \' does not close; no heredoc in ${..};
+    # a # starts a comment only where bash starts one
+    ("deny", 0, "echo $'\\'';claude -p x #'"),
+    ("deny", 0, "echo $'\\' <<X ' #'\nclaude -p x\nX"),
+    ("deny", 0, "echo ${v#<<X}\nclaude -p x\nX}"),
+    ("deny", 0, "echo $(true)#; stdbuf -oL claude -p x"),
+    ("deny", 0, "(#don't\nclaude -p x\n)"),
+    ("deny", 0, "(true)# <<X\nclaude -p x\nX"),
+    ("deny", 0, "(true)#'\nclaude -p x"),
+    ("allow", 0, "echo $(true)# <<X\nclaude -p x\nX\nls"),
+    ("allow", 0, "echo $'x' <<X\nclaude -p x\nX\nls"),
+    ("allow", 0, "ls # it's fine"),
+    # rr-hf-r2-triage-1: quoted text is scanned when the program at command
+    # position runs it (eval, bash|sh|zsh -c, env -S)
+    ("deny", 0, "eval 'claude -p x'"),
+    ("deny", 0, "bash -c 'claude -p x'"),
+    ("deny", 0, 'sh -c "claude -p x"'),
+    ("deny", 0, "zsh -c 'claude -p x'"),
+    ("deny", 0, "bash -lc 'claude -p x'"),
+    ("deny", 0, "env -S 'claude -p x'"),
+    ("deny", 0, "env --split-string='claude -p x'"),
+    ("deny", 0, "/usr/bin/env -u X -S 'claude -p x'"),
+    ("deny", 0, "env -iS 'claude -p x'"),
+    ("deny", 0, "sudo env -S 'claude -p x'"),
+    ("allow", 0, 'git -c x=y commit -m "claude"'),
+    ("allow", 0, "git commit -S -m 'claude'"),
+    ("allow", 0, "env -u X git commit -S -m 'claude'"),
+    ("allow", 0, "bash -c 'echo hi'"),
+    ("allow", 0, "eval 'ls'"),
+]
+
+# rr-hf-r2-triage-1 (3): the fixed form only from the project root.  Rows:
+# (expect, cwd, command); CLAUDE_PROJECT_DIR is ROOT, or unset where cwd is
+# None (the row then runs from ROOT).
+ROWS_CWD = [
+    ("allow", ROOT, FIX),
+    ("deny", ROOT + "/docs", FIX),
+    ("deny", "/tmp", FIX),
+    ("deny", None, FIX),
+    ("allow", ROOT + "/docs", "claude --version"),
 ]
 
 ROWS_II = [
@@ -595,12 +730,12 @@ ROWS_II = [
 ]
 
 
-def _run_row(expect, marker, command):
+def _run_row(expect, marker, command, cwd=ROOT):
     os.environ.pop(MARKER, None)
     if marker:
         os.environ[MARKER] = "1"
     try:
-        reason = check({"tool_name": "Bash", "cwd": ROOT,
+        reason = check({"tool_name": "Bash", "cwd": cwd,
                         "tool_input": {"command": command}})
     finally:
         os.environ.pop(MARKER, None)
@@ -631,6 +766,15 @@ def run_tests():
             print("%s %s#%d exp=%s got=%s marker=%d :: %s" % (
                 "PASS" if ok else "FAIL", table, n, expect, got, marker,
                 command.replace("\n", "\\n")))
+    for n, (expect, cwd, command) in enumerate(ROWS_CWD, 1):
+        total += 1
+        if cwd is None:  # the Codex adapter sets none
+            del os.environ["CLAUDE_PROJECT_DIR"]
+        ok, got = _run_row(expect, 0, command, cwd or ROOT)
+        os.environ["CLAUDE_PROJECT_DIR"] = ROOT
+        failures += not ok
+        print("%s cwd#%d exp=%s got=%s cwd=%s :: %s" % (
+            "PASS" if ok else "FAIL", n, expect, got, cwd, command[:60]))
     for expect, marker, stdin_text, label in (
             ("deny", 1, "not json", "unreadable input, marker set"),
             ("allow", 0, "not json", "unreadable input, marker unset"),

@@ -11,15 +11,18 @@
 ## The gap
 
 `.claude/hooks/git-destructive-guard.py` finds `git` at the command's head after environment assignments
-and the wrappers in `shellsplit.WRAPPERS`, skipping the options of `env`, `sudo`, `nice` and `timeout` that
-`shellsplit.WRAPPER_VALUE_OPTS` lists. The headless-fixer PR's first local round measured 18 shapes in
-front of `git reset --hard` in a dirty tree that it allows, each allowed before that PR too:
+and the wrappers in `shellsplit.WRAPPERS`, skipping the options of `env`, `sudo` and `nice` that
+`shellsplit.WRAPPER_VALUE_OPTS` lists, and `timeout`'s options and duration by its own rule. The
+headless-fixer PR's local rounds measured 19 shapes in front of `git reset --hard` in a dirty tree that it
+allows, each allowed before that PR too:
 
 - wrapper options it does not skip: `sudo --user root`, `sudo -iu root`, `sudo -R /`, `nice --adjustment
   5`, `timeout -s KILL 5`, `timeout --signal KILL 5`, `timeout 1.5`, `caffeinate -i`, `caffeinate -t 5`,
   `time -p`, `command -p`, `exec -a n`, `nohup --`;
 - wrappers it does not list: `noglob`, `stdbuf -oL`, `arch -arm64`, `elif`, and a leading redirection
-  (`</dev/null git reset --hard`).
+  (`</dev/null git reset --hard`);
+- a quoted command run by `env -S` (`env -S 'git reset --hard'`): `command_head` skips the value as an
+  option argument.
 
 The headless-fixer guard left command position for its own refusal (a claude call is any unquoted word
 `claude`), because the list stays open; the git guard cannot do the same, since `git` is a word every
@@ -27,8 +30,9 @@ session types.
 
 ## Bounds
 
-The shapes are unusual ways to type the command. The heredoc-stripping shapes the same round found (`echo "<<X"`, `echo
-$((1<<2))` before the command) are fixed in that PR, in the shared `shellsplit.strip_heredocs`.
+The shapes are unusual ways to type the command. The heredoc-stripping shapes the same rounds found (a
+`<<` inside quotes, `$'..'`, `${..}`, arithmetic or a comment before the command) are fixed in that PR,
+in the shared `shellsplit.strip_heredocs`.
 
 ## Candidate fixes
 
