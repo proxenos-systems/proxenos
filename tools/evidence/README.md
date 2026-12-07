@@ -139,9 +139,9 @@ each exactly:
   only plain files are allowed, named in printable ASCII other than `\`, and
   no name part may start with `-` (the one-liner's `shasum` would read it as
   an option), and the metadata the OS writes beside a capture (`.DS_Store`,
-  `Thumbs.db`, `desktop.ini`, an AppleDouble `._*` file from a copy onto SMB
-  or exFAT) is refused, so the digest cannot change under a capture nobody
-  edited: remove it and hash again. Files are read in chunks, so a recording
+  `Thumbs.db` and `desktop.ini` in any case, an AppleDouble `._*` file from a
+  copy onto SMB or exFAT) is refused, so the digest cannot change under a
+  capture nobody edited: remove it and hash again. Files are read in chunks, so a recording
   past 2 GiB hashes too. A
   tarball's own hash depends on the tar and zstd versions and on mtimes, so the
   same capture would hash differently on two hosts. The manifest's digest does

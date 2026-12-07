@@ -1,6 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
-| rr-evidence-tiers-review1-picks-1 | 2026-12-07 | Operator: on the PR's first review, a screenshot or recording is kept in the repository only by a `Capture-kept: <path> — <ruling id>` line under that ruling's `Ruling:` trailer, never by a bare `Ruling:` line nor by rr-evidence-tiers-1; the closed gortyn/phase-6 and phase-7 data inventories are left as they are. [§](#rr-evidence-tiers-review1-picks-1--a-capture-is-kept-only-by-name-the-closed-prds-stay-as-they-are) |
+| rr-evidence-tiers-review1-picks-1 | 2026-12-07 | Operator: on the PR's first review, a screenshot or recording is kept in the repository only by a `Capture-kept: <path> — <ruling id>` line under that ruling's `Ruling:` trailer, never by a bare `Ruling:` line nor by rr-evidence-tiers-1; the closed gortyn/phase-6 and gortyn/phase-7 data inventories are left as they are. [§](#rr-evidence-tiers-review1-picks-1--a-capture-is-kept-only-by-name-the-closed-prds-stay-as-they-are) |
 | rr-evidence-tiers-1 | 2026-12-07 | Partly superseded by rr-evidence-tiers-review1-picks-1. Operator: only an evidence record and the proofs it cites enter the repository; new screenshots, recordings and sensitive captures are archived privately and pinned by a manifest digest in `derivation.raw_archive`; CI refuses an added or changed screenshot or recording under a results transcripts folder without a `Ruling:` trailer; after go-public, sanitized captures go out as bundles and the rest stays private. [§](#rr-evidence-tiers-1--records-and-cited-proofs-stay-raw-captures-go-to-an-archive-pinned-by-digest) |
 
 ### rr-evidence-tiers-1 — records and cited proofs stay; raw captures go to an archive, pinned by digest
@@ -18,7 +18,7 @@
 - **Date:** 2026-12-07
 - **Decided by:** operator, choosing the option recommended to them on the first question and the other option on the second
 - **Status:** in force
-- **Question:** The PR's first review found that any `Ruling:` line let a screenshot through, an unrelated ruling or rr-evidence-tiers-1 itself included, and that the closed gortyn/phase-6 and phase-7 PRDs' data inventories keep ceremony phone screenshots in git. How is a capture kept, and do those inventories get a dated note?
+- **Question:** The PR's first review found that any `Ruling:` line let a screenshot through, an unrelated ruling or rr-evidence-tiers-1 itself included, and that the closed gortyn/phase-6 and gortyn/phase-7 PRDs' data inventories keep ceremony phone screenshots in git. How is a capture kept, and do those inventories get a dated note?
 - **Decision:** A screenshot or recording that `touched` flags is kept only by a `Capture-kept: <path> — <ruling id>` line in the newest commit that writes it, naming the path exactly, with the same id in that commit's `Ruling:` trailer and never rr-evidence-tiers-1. The two closed data inventories are not changed; a ceremony that keeps its screenshots in git does so under a ruling of its own, named that way.
 - **Why:** The operator gave no reason of their own. The reasons shown with the first option: an unrelated or accidental ruling cannot keep a file, and the decision is visible per file.
 - **Supersedes:** rr-evidence-tiers-1 (in part: the bare `Ruling:` trailer as the way a capture is kept)

@@ -652,7 +652,7 @@ export function archiveManifest(dir) {
       // The OS writes these beside a capture (a file browser opening the
       // folder, a copy onto SMB or exFAT): refused, so the digest cannot
       // change under a capture nobody edited.
-      if (name === ".DS_Store" || name === "Thumbs.db" || name.toLowerCase() === "desktop.ini" || name.startsWith("._")) throw new Error(`${r}: the OS's metadata, not the capture — remove it and hash again`);
+      if ([".ds_store", "thumbs.db", "desktop.ini"].includes(name.toLowerCase()) || name.startsWith("._")) throw new Error(`${r}: the OS's metadata, not the capture — remove it and hash again`);
       const st = lstatSync(join(dir, r));
       if (st.isDirectory()) walk(r);
       else if (st.isFile()) files.push(r);
@@ -1158,9 +1158,9 @@ export function touched({ repo = REPO, scopes = SCOPES, base, head = "HEAD" }) {
 export function mediaLine(m) {
   if (m.ruled) return `  ok    ${m.file} — a screenshot or recording, kept at ${m.ruled.slice(0, 8)} under ${m.kept}`;
   const fix = m.by === null
-    ? "no commit in the range writes it (a merge kept bytes from before the base): write it again in a plain commit"
+    ? `or, where a ruling keeps it: no commit in the range writes it (a merge kept bytes from before the base), so remove it and add it back in a plain commit that carries \`Capture-kept: ${m.file} — <ruling id>\` and that ruling's \`Ruling:\` trailer`
     : m.merge
-      ? `merge ${m.by.slice(0, 8)}'s own resolution wrote it, and a merge's write is never kept: write it in a plain commit`
+      ? `or, where a ruling keeps it: merge ${m.by.slice(0, 8)}'s own resolution wrote it, and a merge's write is never kept, so write it in a plain commit that carries \`Capture-kept: ${m.file} — <ruling id>\` and that ruling's \`Ruling:\` trailer`
       : `or, where a ruling keeps it, add \`Capture-kept: ${m.file} — <ruling id>\` and that ruling's \`Ruling:\` trailer to ${m.by.slice(0, 8)}, the newest commit that writes it`;
   return `  FAIL  ${m.file} — a screenshot or recording stays out of the repository: archive it and name it in the record's derivation.raw_archive (tools/evidence/README.md "Evidence tiers"), ${fix}`;
 }
@@ -1677,7 +1677,7 @@ function selfTest() {
     w("capture-a/caf\u00e9.png", "x");
     expectThrow("a non-ASCII name in a capture", "printable ASCII", () => archiveManifest(capA));
     rmSync(join(capA, "caf\u00e9.png"));
-    for (const junk of ["a/.DS_Store", "Thumbs.db", "a/Desktop.ini", "._b.txt"]) {
+    for (const junk of ["a/.DS_Store", "Thumbs.db", "a/thumbs.db", "a/Desktop.ini", "._b.txt"]) {
       w(`capture-a/${junk}`, "x");
       expectThrow(`the OS's ${junk} in a capture`, "the OS's metadata", () => archiveManifest(capA));
       rmSync(join(capA, junk));
@@ -1977,7 +1977,9 @@ ${extra}`;
       after();
       const t = touched({ ...opts, base, head: head() });
       const got = { failed: t.hits.filter((h) => !h.cover).map((h) => h.pin).join(","), covered: t.hits.filter((h) => h.cover).map((h) => h.pin).join(","), advisory: t.advisory.map((a) => a.files.join(",")).join(";"), refused: String(t.refused.length), late: String(t.hits.some((h) => h.cover && h.why.startsWith("changed after"))), media: t.media.filter((m) => !m.ruled).map((m) => m.file).join(","), mediaRuled: t.media.filter((m) => m.ruled).map((m) => m.file).join(","), pass: String(touchedPasses(t)), lines: t.media.map(mediaLine).join("\n") };
-      for (const [k, v] of Object.entries(want)) if (got[k] !== v) throw new Error(`self-test: touched, ${label}: ${k} is ${JSON.stringify(got[k])}, expected ${JSON.stringify(v)} (${JSON.stringify(got)})`);
+      // `linesHas`: a fragment the report's capture lines must hold, so a row
+      // names WHICH failure it saw, not only that one happened.
+      for (const [k, v] of Object.entries(want)) if (k === "linesHas" ? !got.lines.includes(v) : got[k] !== v) throw new Error(`self-test: touched, ${label}: ${k} is ${JSON.stringify(k === "linesHas" ? got.lines : got[k])}, expected ${k === "linesHas" ? "it to hold " : ""}${JSON.stringify(v)} (${JSON.stringify(got)})`);
       cases += 1;
     };
     expect("an unrelated file", () => w("src/other.rs", "fn y() {}\n"), "other", { failed: "", covered: "", advisory: "" });
@@ -2116,7 +2118,8 @@ ${extra}`;
     const addShot = (f = shot) => () => w(f, "png bytes");
     expect("a screenshot added", addShot(), "capture", { failed: "", media: shot, pass: "false" });
     expect("a screenshot kept by name under a ruling", addShot(), `capture\n\n${kept()}`, { media: "", mediaRuled: shot, pass: "true" });
-    expect("a Ruling: trailer alone keeps no capture", addShot(), "capture\n\nRuling: rr-x-1", { media: shot, pass: "false" });
+    expect("a Ruling: trailer alone keeps no capture", addShot(), "capture\n\nRuling: rr-x-1", { media: shot, pass: "false", linesHas: "the newest commit that writes it" });
+    expect("a Ruling: word inside a line is no trailer for a Capture-kept id", addShot(), `capture, see Ruling: rr-x-1\n\nCapture-kept: ${shot} — rr-x-1`, { media: shot, pass: "false" });
     expect("a Capture-kept line whose id is no Ruling: trailer", addShot(), `capture\n\nRuling: rr-x-2\nCapture-kept: ${shot} — rr-x-1`, { media: shot, pass: "false" });
     expect("a Capture-kept line naming another path", addShot(), `capture\n\n${kept(`${shots}/T1/other.png`)}`, { media: shot, pass: "false" });
     expect("the policy's own ruling keeps no capture", addShot(), `capture\n\n${kept(shot, "rr-evidence-tiers-1")}`, { media: shot, pass: "false" });
@@ -2139,7 +2142,7 @@ ${extra}`;
     // A merge's own resolution writes the capture after ruled commits on both
     // sides: the merge is the writer, and fails; taking one side's ruled bytes
     // as they are is no write of its own.
-    const mergeSide = (own) => () => {
+    const mergeSide = (own, message) => () => {
       const side = `side-shot-${cases}`;
       g("checkout", "-q", "-B", side, `case-${cases}`);
       commit(() => w(shot, "side bytes"), `side\n\n${kept()}`);
@@ -2147,9 +2150,10 @@ ${extra}`;
       commit(() => w("src/other.rs", "fn q() {}\n"), "branch moves on");
       g("merge", "-q", "--no-ff", "--no-commit", side);
       if (own) w(shot, "the merge's own bytes");
-      g("add", "-A"); g("commit", "-q", "--no-edit");
+      g("add", "-A"); if (message) g("commit", "-q", "-m", message); else g("commit", "-q", "--no-edit");
     };
-    seq("a merge's own resolution writes a capture after ruled commits", [[addShot(), `capture\n\n${kept()}`]], { media: shot, pass: "false" }, "main", mergeSide(true));
+    seq("a merge's own resolution writes a capture after ruled commits", [[addShot(), `capture\n\n${kept()}`]], { media: shot, pass: "false", linesHas: "own resolution wrote it" }, "main", mergeSide(true));
+    seq("a merge's own write is not kept even by a Capture-kept line in the merge", [[addShot(), `capture\n\n${kept()}`]], { media: shot, pass: "false", linesHas: "own resolution wrote it" }, "main", mergeSide(true, `merge\n\n${kept()}`));
     seq("a merge takes one side's ruled capture as it is", [[addShot(), `capture\n\n${kept()}`]], { media: "", mediaRuled: shot, pass: "true" }, "main", mergeSide(false));
     // A merge's own write that a later merge discards is not the writer: the
     // ruled commit whose bytes reach the tip is.
@@ -2178,7 +2182,7 @@ ${extra}`;
         g("checkout", "-q", `case-${n}`);
         g("merge", "-q", "--no-ff", "-s", "ours", "-m", "merge the base, keep ours", `upstream-${n}`);
       };
-      seq("a merge keeps a capture's bytes from before the base", [[() => w("src/other.rs", "fn s() {}\n"), "branch"]], { media: `${shots}/T0/old.png`, pass: "false" }, `upstream-${n}`, baseMoves);
+      seq("a merge keeps a capture's bytes from before the base", [[() => w("src/other.rs", "fn s() {}\n"), "branch"]], { media: `${shots}/T0/old.png`, pass: "false", linesHas: "no commit in the range writes it" }, `upstream-${n}`, baseMoves);
     }
     expect("a folded, lowercase Ruling trailer keeps a named capture", addShot(), `capture\n\nruling:\n rr-x-1\nCapture-kept: ${shot} — rr-x-1`, { media: "", mediaRuled: shot, pass: "true" });
     // The user's git config must not reshape the diff the parse reads.
