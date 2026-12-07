@@ -74,8 +74,8 @@ const ARCHIVE_KEYS = ["label", "sha256", "visibility"];
 const ARCHIVE_OPTIONAL = ["uri", "note"];
 const VISIBILITIES = ["public", "private"];
 // A pointer that only resolves on the author's machine points nowhere for the
-// next reader: an absolute, home-relative, file: or UNC spelling.
-const LOCAL_SHAPED = /^(?:\/|~|file:|\\\\)/i;
+// next reader: an absolute (a drive letter too), home-relative, file: or UNC spelling.
+const LOCAL_SHAPED = /^(?:\/|~|file:|\\\\|[a-z]:[\\/])/i;
 // A private archive is named, never linked: `<store>:<path>`, no `//`.
 const PRIVATE_URI = /^[a-z][a-z0-9-]+:(?!\/)\S+$/;
 // The records registered before the verdicts file existed. They stay as they
@@ -1052,11 +1052,14 @@ export function touched({ repo = REPO, scopes = SCOPES, base, head = "HEAD" }) {
   // changes the path counts: an earlier ruled one does not cover bytes a
   // later commit wrote.
   // `--no-show-signature`: a user's `log.showSignature` prints the signature
-  // check into stdout, between the hashes and inside the bodies.
+  // check into stdout, between the hashes and inside the bodies. `--no-follow`:
+  // a user's `log.follow` would follow a moved capture to its old path and
+  // credit the commit that added it there. `--topo-order`: "newest" is by
+  // ancestry, never by a commit date a cherry-pick or a skewed clock wrote.
   const media = mustGit(repo, ["diff", "--no-color", "--no-ext-diff", "--no-renames", "--diff-filter=AMT", "--name-only", "-z", mb, tip])
     .split("\0").filter((f) => RAW_MEDIA.test(f))
     .map((file) => {
-      const adders = mustGit(repo, ["log", "--no-show-signature", "--format=%H", "--diff-filter=AMT", "--no-renames", `${mb}..${tip}`, "--", `:(literal)${file}`]).split("\n").filter(Boolean);
+      const adders = mustGit(repo, ["log", "--no-show-signature", "--no-follow", "--topo-order", "--format=%H", "--diff-filter=AMT", "--no-renames", `${mb}..${tip}`, "--", `:(literal)${file}`]).split("\n").filter(Boolean);
       const newest = adders[0];
       const ruled = newest !== undefined && /^Ruling:[ \t]*\S/m.test(mustGit(repo, ["log", "--no-show-signature", "-1", "--format=%B", newest]));
       return { file, ruled: ruled ? newest : null };
@@ -1655,6 +1658,7 @@ function selfTest() {
     withArchive([pointer({ uri: "/srv/evidence/T1.1" })]); expectFail("a private uri that is an absolute path", "is not <store>:<path>");
     withArchive([pointer({ label: "~/captures/T1.1" })]); expectFail("a label that is a home-relative path", "raw_archive[0].label is a local path");
     withArchive([pointer({ label: "file:captures" })]); expectFail("a label that is a file: path", "raw_archive[0].label is a local path");
+    withArchive([pointer({ label: "D:\\captures\\T1.1" })]); expectFail("a label that is a drive-letter path", "raw_archive[0].label is a local path");
     withArchive([pointer({ note: "copied from C:\\Users\\someone\\captures" })]); expectFail("a home directory in the note", "raw_archive[0].note holds the home directory");
     withArchive([pointer({ uri: "corporate-records:C:\\Users\\someone\\x" })]); expectFail("a Windows home in the uri", "raw_archive[0].uri holds the home directory");
     withArchive([pointer({ note: 3 })]); expectFail("a note that is no string", "raw_archive[0].note is not a non-empty string");
@@ -2070,6 +2074,10 @@ ${extra}`;
     for (const [k, v] of [["diff.noprefix", "true"], ["color.ui", "always"], ["color.diff", "always"]]) g("config", k, v);
     expect("the pin edited under diff.noprefix and forced colour", weaken, "weaken", { failed: "the_pinned_case" });
     for (const k of ["diff.noprefix", "color.ui", "color.diff"]) g("config", "--unset", k);
+    // Nor follow a moved capture back to a ruled add at its old path.
+    g("config", "log.follow", "true");
+    seq("a ruled add, then moved with no trailer, under log.follow", [[addShot(), "capture\n\nRuling: rr-x-1"], [() => g("mv", shot, `${shots}/T1/moved.png`), "move"]], { media: `${shots}/T1/moved.png`, pass: "false" });
+    g("config", "--unset", "log.follow");
   } finally { rmSync(root, { recursive: true, force: true }); }
   return cases;
 }

@@ -52,8 +52,10 @@ repository:
 3. **Raw captures**: screenshots, screen recordings, raw audit and telemetry
    dumps, long logs. They are most of the bytes (about 86 MB of
    `docs/prds/*/results/transcripts/`, 2026-12-07), no tool re-reads them after
-   the close (the closed gortyn validators under `panoptest.toml`'s
-   `gate.evidence` excepted), and they are the largest surface to scrub before
+   the close (the closed gortyn validators under `tools/gortyn-m*` excepted,
+   some of them in `panoptest.toml`'s `gate.evidence` and some, such as
+   `gortyn-m54` and `gortyn-m65`, in no suite), and they are the largest
+   surface to scrub before
    the repository is public.
 
 From 2026-12-07 a new capture that shows a sensitive operational surface (an

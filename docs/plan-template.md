@@ -209,9 +209,10 @@ committed. A new capture of a sensitive operational surface (an app store or
 developer console, a live fleet host or certificate, a billing or account
 screen), and any new screenshot or screen recording, is archived privately and
 named in the record by its digest (`derivation.raw_archive`); CI's `evidence.mjs
-touched` refuses an added screenshot or recording without a `Ruling:` trailer. The plan's
-Evidence line names each such capture and where it is archived. Tiers, pointer
-grammar and the hash helper: `tools/evidence/README.md` "Evidence tiers".
+touched` refuses an added or changed screenshot or recording under
+`docs/prds/<track>/results/transcripts/` without a `Ruling:` trailer. The plan's Evidence line names each such capture and where it is
+archived. Tiers, pointer grammar and the hash helper: `tools/evidence/README.md`
+"Evidence tiers".
 
 **A measurement that corrects a stated fact closes with a sweep, not a list.**
 When a measurement or experiment corrects a mechanism, a timeout, a lifetime or

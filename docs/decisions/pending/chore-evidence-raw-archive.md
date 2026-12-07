@@ -1,6 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
-| rr-evidence-tiers-1 | 2026-12-07 | Operator: only an evidence record and the proofs it cites enter the repository; new screenshots, recordings and sensitive captures are archived privately and pinned by a manifest digest in `derivation.raw_archive`; CI refuses an added or changed screenshot or recording without a `Ruling:` trailer; after go-public, sanitized captures go out as bundles and the rest stays private. [§](#rr-evidence-tiers-1--records-and-cited-proofs-stay-raw-captures-go-to-an-archive-pinned-by-digest) |
+| rr-evidence-tiers-1 | 2026-12-07 | Operator: only an evidence record and the proofs it cites enter the repository; new screenshots, recordings and sensitive captures are archived privately and pinned by a manifest digest in `derivation.raw_archive`; CI refuses an added or changed screenshot or recording under a results transcripts folder without a `Ruling:` trailer; after go-public, sanitized captures go out as bundles and the rest stays private. [§](#rr-evidence-tiers-1--records-and-cited-proofs-stay-raw-captures-go-to-an-archive-pinned-by-digest) |
 
 ### rr-evidence-tiers-1 — records and cited proofs stay; raw captures go to an archive, pinned by digest
 
