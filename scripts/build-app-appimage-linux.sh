@@ -243,6 +243,14 @@ fi
 ( cd "${WORK}" && mkdir -p tool && cd tool && "${PLUGIN}" --appimage-extract >/dev/null )
 APPIMAGETOOL="${WORK}/tool/squashfs-root/usr/bin/appimagetool"
 
+# --appimage-extract creates every directory 0700 since upstream type2-runtime
+# 8f39b89e (2026-09-28), whatever mode the archive holds, and appimagetool
+# refuses an AppDir that other users cannot read (continuous build 370 on).
+# Make the whole AppDir readable and traversable by all before the repack.
+# The tooling is taken unpinned from upstream: owed release-readiness t13/121.
+chmod -R a+rX "${APPDIR}"
+chmod a+rx "${APPDIR}/AppRun"
+
 rm -f "${APPIMAGE}"
 ARCH=x86_64 NO_STRIP=1 "${APPIMAGETOOL}" --no-appstream "${APPDIR}" "${APPIMAGE}"
 
