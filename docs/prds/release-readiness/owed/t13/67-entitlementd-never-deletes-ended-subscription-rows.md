@@ -47,4 +47,4 @@ change checks what the bookkeeping reads from an inactive row, and when.
   either ring today and the host provider's backups and snapshots stay off. Production's backup
   before the first paid release is `owed/release-readiness/t13/73`.
 - **The code lines the gap cites have moved**: `store.rs:58-60` and `:912` are the lines this
-  change rewrote.
+  change rewrote, and the comp row the gap cites (`README.md:551`) now states the 180-day rule.
