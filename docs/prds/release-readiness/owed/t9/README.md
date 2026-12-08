@@ -254,7 +254,7 @@
 
 <!-- owed/release-readiness/t9/125: unfiled -->
 
-<!-- owed/release-readiness/t9/126: unfiled -->
+**[126](./126-evidence-touched-the-capture-check-s-trailer-parse-git-calls-merge-writer-rule-and-report-fields.md)** evidence touched: the capture check's trailer parse, git calls, merge-writer rule and report fields — Owed · deferred-refinement · cost.
 
 <!-- owed/release-readiness/t9/127: unfiled -->
 

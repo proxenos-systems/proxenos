@@ -650,9 +650,10 @@ export function archiveManifest(dir) {
       // A leading `-` reads as an option to the README's `shasum` one-liner.
       if (name.startsWith("-")) throw new Error(`${JSON.stringify(r)}: a name starting with \`-\` — rename it`);
       // The OS writes these beside a capture (a file browser opening the
-      // folder, a copy onto SMB or exFAT): refused, so the digest cannot
-      // change under a capture nobody edited.
-      if ([".ds_store", "thumbs.db", "desktop.ini"].includes(name.toLowerCase()) || name.startsWith("._")) throw new Error(`${r}: the OS's metadata, not the capture — remove it and hash again`);
+      // folder, a copy onto SMB, exFAT or a USB volume): refused, file or
+      // directory, at any depth, so the digest cannot change under a capture
+      // nobody edited.
+      if ([".ds_store", "thumbs.db", "desktop.ini", "ehthumbs.db", ".directory", ".fseventsd", ".spotlight-v100", ".trashes", "$recycle.bin"].includes(name.toLowerCase()) || name.startsWith("._")) throw new Error(`${r}: the OS's metadata, not the capture — remove it and hash again`);
       const st = lstatSync(join(dir, r));
       if (st.isDirectory()) walk(r);
       else if (st.isFile()) files.push(r);
@@ -1077,8 +1078,8 @@ export function touched({ repo = REPO, scopes = SCOPES, base, head = "HEAD" }) {
   const changed = mustGit(repo, ["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--no-renames", "--name-only", mb, tip]).split("\n").filter(Boolean);
   // Added, overwritten or changed in type on net, so a capture added and
   // removed again in the range is gone; `--no-renames`, so a capture moved to
-  // a new path is an add. A capture only a merge's own resolution writes has
-  // no such commit here, and is refused. Only the newest commit that adds or
+  // a new path is an add. A merge whose own resolution writes it is a
+  // writer too, found below. Only the newest commit that adds or
   // changes the path counts: an earlier ruled one does not cover bytes a
   // later commit wrote.
   // `--no-show-signature`: a user's `log.showSignature` prints the signature
@@ -1096,7 +1097,7 @@ export function touched({ repo = REPO, scopes = SCOPES, base, head = "HEAD" }) {
     .split("\0").filter((f) => RAW_MEDIA.test(f));
   const topo = mediaPaths.length ? mustGit(repo, ["rev-list", "--topo-order", `${mb}..${tip}`]).split("\n").filter(Boolean) : [];
   const mergesIn = mediaPaths.length ? mustGit(repo, ["rev-list", "--merges", `${mb}..${tip}`]).split("\n").filter(Boolean) : [];
-  const blobAt = (rev, file) => { const r = git(repo, ["rev-parse", "--verify", "--quiet", `${rev}:${file}`]); return r.status === 0 ? r.stdout.trim() : null; };
+  const blobAt = (rev, file) => lsTreeBlob(rev, file, git(repo, ["ls-tree", "-z", "--full-tree", rev, "--", `:(literal)${file}`]));
   const parentsOf = new Map(mergesIn.map((c) => [c, mustGit(repo, ["rev-list", "--parents", "-n", "1", c]).trim().split(" ").slice(1)]));
   const media = mediaPaths.map((file) => {
     const writers = mustGit(repo, ["log", "--no-show-signature", "--no-follow", "--topo-order", "--format=%H", "--diff-filter=AMT", "--no-renames", `${mb}..${tip}`, "--", `:(literal)${file}`]).split("\n").filter(Boolean);
@@ -1151,6 +1152,20 @@ export function touched({ repo = REPO, scopes = SCOPES, base, head = "HEAD" }) {
     files: changed.filter((f) => [...paths].some((p) => f === p || f.startsWith(p.endsWith("/") ? p : `${p}/`))),
   })).filter((a) => a.files.length > 0);
   return { mb, tip, records: named.length, pins: pins.size, hits, advisory, refused, media };
+}
+
+// The object `file` names at `rev`, from `ls-tree -z`'s answer; null when
+// `rev` has no such path. Not `rev-parse <rev>:<file>`: it exits 1 both for a
+// path the commit lacks and for a tree it cannot read, so a failed read would
+// pass as absent and drop a merge from the writers. `ls-tree` answers an
+// absent path with exit 0 and no entry, and fails on a tree it cannot read
+// (measured, git 2.54.0, 2026-12-08: exit 1 with a subtree object removed).
+export function lsTreeBlob(rev, file, { status, stdout, stderr, error }) {
+  if (error || status !== 0) throw new InstrumentError(`git ls-tree ${rev} -- ${file}: ${error ? error.message : stderr.trim()}`);
+  if (stdout === "") return null;
+  const m = stdout.match(/^\d+ \w+ ([0-9a-f]+)\t([^\0]*)\0$/);
+  if (!m || m[2] !== file) throw new InstrumentError(`git ls-tree ${rev} -- ${file} answered ${JSON.stringify(stdout)}`);
+  return m[1];
 }
 
 // One capture's line in `touched`'s report; every self-test case builds it,
@@ -1677,10 +1692,16 @@ function selfTest() {
     w("capture-a/caf\u00e9.png", "x");
     expectThrow("a non-ASCII name in a capture", "printable ASCII", () => archiveManifest(capA));
     rmSync(join(capA, "caf\u00e9.png"));
-    for (const junk of ["a/.DS_Store", "Thumbs.db", "a/thumbs.db", "a/Desktop.ini", "._b.txt"]) {
+    for (const junk of ["a/.DS_Store", "Thumbs.db", "a/thumbs.db", "a/Desktop.ini", "._b.txt", "a/ehthumbs.db", "a/.directory"]) {
       w(`capture-a/${junk}`, "x");
       expectThrow(`the OS's ${junk} in a capture`, "the OS's metadata", () => archiveManifest(capA));
       rmSync(join(capA, junk));
+    }
+    // A directory the OS writes is refused by its name, at any depth.
+    for (const junk of [".fseventsd", "a/.Spotlight-V100", ".Trashes", "a/$RECYCLE.BIN", "a/.trashes"]) {
+      w(`capture-a/${junk}/x`, "x");
+      expectThrow(`the OS's ${junk} in a capture`, "the OS's metadata", () => archiveManifest(capA));
+      rmSync(join(capA, junk), { recursive: true });
     }
     // A file past one chunk hashes as its whole bytes do.
     const big = Buffer.alloc(2 * ARCHIVE_CHUNK + 7, 0x61);
@@ -1881,6 +1902,22 @@ function selfTest() {
     for (const [status, stdout, stderr, error, want] of table) {
       const got = outcome(status, stdout, stderr, error);
       if (got !== want) throw new Error(`self-test: show exit ${status} (${JSON.stringify(stdout)}, ${JSON.stringify(stderr)}) read as ${JSON.stringify(got)}, not ${JSON.stringify(want)}`);
+      refused += 1;
+    }
+
+    // `ls-tree`'s answer: an absent path is null, and a failed read is an
+    // instrument gap, never absent (a merge's own write would go unseen).
+    const blob = (status, stdout, stderr, error) => { try { return lsTreeBlob("r", "a b.png", { status, stdout, stderr, error }); } catch (e) { return e instanceof InstrumentError ? "gap" : "other"; } };
+    const oid = "0123456789abcdef0123456789abcdef01234567";
+    const missingTree = git(root, ["ls-tree", "-z", "--full-tree", oid, "--", ":(literal)a b.png"]);
+    const blobTable = [[0, "", "", undefined, null], [0, `100644 blob ${oid}\ta b.png\0`, "", undefined, oid],
+      [0, `100644 blob ${oid}\tother.png\0`, "", undefined, "gap"], [0, "garbled", "", undefined, "gap"],
+      [1, "", `error: Could not read ${oid}`, undefined, "gap"], [128, "", "fatal: not a tree object", undefined, "gap"],
+      [null, "", "", new Error("spawnSync git EAGAIN"), "gap"],
+      [missingTree.status, missingTree.stdout, missingTree.stderr, missingTree.error, "gap"]];
+    for (const [status, stdout, stderr, error, want] of blobTable) {
+      const got = blob(status, stdout, stderr, error);
+      if (got !== want) throw new Error(`self-test: ls-tree exit ${status} (${JSON.stringify(stdout)}, ${JSON.stringify(stderr)}) read as ${JSON.stringify(got)}, not ${JSON.stringify(want)}`);
       refused += 1;
     }
 
