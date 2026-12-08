@@ -251,6 +251,11 @@ outside user reaches runs a build that holds it.
   tester gets a build: the root app's keychain service string is renamed.
   The method is the operator's, posed in the item (rr-root-keychain-name-1;
   listed by rr-owed-dist-lines-1117-1).
+- **DIST-16** `owed/release-readiness/t13/107` is settled, before any
+  outside tester gets a build: each of the two beta steps of the US move
+  that are not shown (the relays' voucher-issuer pin and the app's default
+  managed-relay set) is shown, built or dropped. It does not gate internal
+  testing.
 - **DIST-17** `owed/release-readiness/t13/109` is Fixed, before the first
   distribution outside the PBC: a peer that keeps opening handshakes cannot
   keep an endpoint's handshake slots full. It does not gate internal testing.

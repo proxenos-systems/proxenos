@@ -2,12 +2,10 @@
 
 > **Status:** Owed
 > **Kind:** deferred-feature
-> **Severity:** medium
+> **Severity:** low
 > **Owed-because:** cost
 > **Blocking:** Gate BETA, outside distribution: before the first distribution outside the PBC (the operator's pick of 2026-11-27)
 > **Filed:** 2026-11-27 — docs-lane-j, from the operator's pick of that date; number assigned by the orchestrator
-
-*Severity medium is the filer's proposal; the severity is the operator's call, pending.*
 
 ## The gap
 

@@ -2,12 +2,10 @@
 
 > **Status:** Owed
 > **Kind:** defect
-> **Severity:** medium
+> **Severity:** low
 > **Owed-because:** cost
 > **Blocking:** fixed before step A10 runs at the beta's end (the operator's pick of 2026-11-27).
 > **Filed:** 2026-11-27 — docs-lane-j, from the fixer pass of its local review round; number assigned by the orchestrator
-
-*Severity medium is the filer's proposal; the severity is the operator's call, pending.*
 
 ## The gap
 
