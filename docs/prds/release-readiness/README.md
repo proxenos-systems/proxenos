@@ -5501,8 +5501,8 @@ item's fate is recorded in its own header. panoptest 0.6.0-dev on mac-dev, suite
     B3 `20261118-002212Z-74238-000000` MET, 1 / 1; control `20261118-002223Z-75059-000000`
     VIOLATED, 1 / 1 passed. B1's record line was rebuilt from its run folder (the runner had
     stopped on proptest's seed file, which is kept); the checker asks a panicking row for
-    first_issue where the frozen rows named fail_text (`format_freeze_proptest.rs:460`, the
-    assertion; the panic is at `:360`, the macro), an instrument field mismatch, both lines
+    first_issue where the frozen rows named fail_text (`format_freeze_proptest.rs:464`, the
+    assertion; the panic is at `:364`, the macro), an instrument field mismatch, both lines
     recorded. Batch C at 84cb419e (the set rule, the host profile, the suggestion shown exactly,
     the app and the spike): C1 `20261118-004337Z-28791-000000` MET, 1 / 1; C2
     `20261118-004404Z-38987-000000` MET, 1 / 1; C3 `20261118-004423Z-40283-000000` MET, 1 / 1;
