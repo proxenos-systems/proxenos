@@ -31,8 +31,10 @@ disposition recorded for a whole group is written "known, not re-checked".
   | `groups.jsonl` | `4b6565cae376f6c3175254fc39f549c561c8bbd9adac6a9ba1f6f835fa04a290` |
 
 An earlier run at the same H used the instrument before `cb9ef180`. That run read a test that is gone from its
-file at both ends as unchanged since its last citation. That run is superseded and is not committed. The 28 rows
-it misread read "its test fn is gone" here.
+file at both ends as unchanged since its last citation. That run is superseded and is not committed. Compared
+row by row with its output, 31 of the 409 uncovered rows differ here and none changes class: 28 read "its test fn
+is gone at H" where it read "a hunk lands inside it", and 9 read `since_last` "gone" where it read null (6 rows
+are in both).
 
 ## Counts per class
 
@@ -59,7 +61,8 @@ For each of the 409 uncovered rows, the reason its open pins changed (one per op
 The 409 rows name 348 distinct tests (name and file).
 
 **409 is a floor, not a complete count.** The kinds of change in the escape table's (a), (b), (d) and (f) are not
-counted, so a statement made from this census says "at least" or "known so far", never "all".
+counted, and (c) and (g) can read a changed pin as covered, so a statement made from this census says "at least"
+or "known so far", never "all".
 
 ## Groups
 
@@ -132,6 +135,9 @@ What the census cannot see, from the `census` section of `tools/evidence/README.
 - **(e) A name cited before its test existed:** its own class, all 5 listed below.
 - **(f) Work merged after H:** not in this census. Owed item t9/74 (`touched` reading pins that only docs cite)
   covers diffs after H.
+- **(g) A cover read at the citation's path:** when the pin's file is renamed or deleted before the trailer, a
+  later change to the test at its new path still reads covered. Not measured: 131 of the covered rows have a pin
+  whose file is deleted at H, and each names its trailer in `cover`, so each can be read.
 
 (b), the 27 docs:
 

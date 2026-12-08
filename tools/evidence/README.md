@@ -401,6 +401,9 @@ Cargo edit outside the span, `future/0314`):
 - a doc whose text was copied in from another file dates its citations at
   the copy, so a change between the first citation and the copy is missed;
 - a trailer that names a same-named pin of another claim covers this one;
+- a cover is read at the pin's path at the citation, so when that file is
+  renamed or deleted before the trailer, a later change to the test at its
+  new path still reads covered;
 - a name added as a word before it was a citation dates the citation
   earlier, which only widens the comparison;
 - work merged after `<head>`: `touched`, and `t9/74` for the docs outside

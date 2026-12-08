@@ -1064,7 +1064,8 @@ function testFilesAt(repo, rev, name, cache) {
   const read = new Map();
   for (const line of grep.stdout.split("\n").filter(Boolean)) {
     const [, file, n] = line.slice(rev.length + 1).match(/^(.*?):(\d+):/) ?? [];
-    if (!file) continue;
+    // An unparsed line is never dropped: a test it hides would read `not_a_test`.
+    if (!file) throw new InstrumentError(`git grep: an unparsed line ${JSON.stringify(line)}`);
     if (!read.has(file)) read.set(file, readAtRev(repo, rev, file).split("\n"));
     if (pinAt(read.get(file), Number(n), [name])) files.add(file);
   }

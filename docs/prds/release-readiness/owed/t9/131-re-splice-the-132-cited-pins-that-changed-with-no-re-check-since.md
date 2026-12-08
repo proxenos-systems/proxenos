@@ -10,12 +10,13 @@
 ## The gap
 
 The t9/75 census at `3ee931d6092be07a671947201777ae47d85cfddb`
-(`docs/prds/release-readiness/results/t9-75-census/`) found 409 cited tests that changed with no
-`Re-verified:` trailer after the citation. 132 of its rows are in two groups: `changed-after-close` (126: an
-open pin changed after the doc's close) and `unknown-close` (6: no close is derived for the doc). They name 113
-distinct tests across 45 docs. None has been re-spliced since it changed, so whether each still fails when what
-it guards breaks is not known. The rows are the lines of the record's `groups.jsonl` whose `group` is one of
-the two; each carries the doc, the test name, the citing commit, the close and the open pins' files.
+(`docs/prds/release-readiness/results/t9-75-census/`) found 409 citations (of 348 distinct tests) whose
+test changed with no `Re-verified:` trailer after the citation. 132 of its rows are in two groups:
+`changed-after-close` (126: an open pin changed after the doc's close) and `unknown-close` (6: no close is
+derived for the doc). They name 113 distinct tests across 45 docs. None has been re-spliced since it changed, so
+whether each still fails when what it guards breaks is not known. The rows are the lines of the record's
+`groups.jsonl` whose `group` is one of the two; each carries the doc, the test name, the citing commit, the close
+and the open pins' files.
 
 ## Bounds
 

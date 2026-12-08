@@ -10,7 +10,7 @@
 - **Date:** 2026-12-08
 - **Decided by:** operator
 - **Status:** in force
-- **Question:** The t9/75 census found 409 cited tests that changed with no `Re-verified:` trailer, in five groups by cause. How is each disposed of before the repository goes public?
+- **Question:** The t9/75 census found 409 citations (of 348 distinct tests) whose test changed with no `Re-verified:` trailer, in five groups by cause. How is each disposed of before the repository goes public?
 - **Decision:** One disposition per group, the arbiter's recommended split. `changed-after-close` (126) and `unknown-close` (6) are owed as one re-splice batch, `owed/release-readiness/t9/131`, run on the fleet's Linux and Windows hosts under the fleet lock; it does not block going public, and the census record marks those 132 citations pending until it closes. `moved-renamed-or-deleted` (114) is owed as a docs item, `owed/release-readiness/t9/132`, to re-point or annotate each cite. `same-phase-before-close` (103) and `unchanged-since-a-later-citation` (60) are recorded as known, not re-checked.
 - **Why:** A group says how a test came to change, not whether it still discriminates, so none of these dispositions is written as a re-check. The re-splices need fleet runs and are a batch of their own, beyond the census PR.
 - **Supersedes:** none
