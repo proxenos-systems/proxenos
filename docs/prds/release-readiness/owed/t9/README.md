@@ -256,7 +256,7 @@
 
 **[126](./126-evidence-touched-the-capture-check-s-trailer-parse-git-calls-merge-writer-rule-and-report-fields.md)** evidence touched: the capture check's trailer parse, git calls, merge-writer rule and report fields — Owed · deferred-refinement · cost.
 
-<!-- owed/release-readiness/t9/127: unfiled -->
+**[127](./127-the-change-text-check-s-not-found-parse-branch-name-fallback-and-range-forms-a-release-guard-for-t13-121.md)** The change-text check's NOT FOUND parse, branch-name fallback and range forms; a release guard for t13/121 — Owed · defect · minor · cost.
 
 <!-- owed/release-readiness/t9/128: unfiled -->
 

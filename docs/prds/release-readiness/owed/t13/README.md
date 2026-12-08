@@ -249,7 +249,7 @@
 
 <!-- owed/release-readiness/t13/123: unfiled -->
 
-<!-- owed/release-readiness/t13/124: unfiled -->
+**[124](./124-p7-25-s-close-text-names-an-enforcement-posture-claude-md-s-status-no-longer-carries.md)** P7-25's close text names an enforcement posture CLAUDE.md's Status no longer carries — Owed · defect · low · cost.
 
 <!-- owed/release-readiness/t13/125: unfiled -->
 
