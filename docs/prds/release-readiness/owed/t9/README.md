@@ -262,7 +262,7 @@
 
 <!-- owed/release-readiness/t9/129: unfiled -->
 
-<!-- owed/release-readiness/t9/130: unfiled -->
+**[130](./130-evidence-touched-the-log-follow-self-test-row-does-not-discriminate-no-follow.md)** evidence touched: the log.follow self-test row does not discriminate --no-follow — Owed · defect · low · cost.
 
 <!-- owed/release-readiness/t9/131: unfiled -->
 
@@ -283,5 +283,25 @@
 <!-- owed/release-readiness/t9/139: unfiled -->
 
 <!-- owed/release-readiness/t9/140: unfiled -->
+
+<!-- owed/release-readiness/t9/141: unfiled -->
+
+<!-- owed/release-readiness/t9/142: unfiled -->
+
+<!-- owed/release-readiness/t9/143: unfiled -->
+
+<!-- owed/release-readiness/t9/144: unfiled -->
+
+<!-- owed/release-readiness/t9/145: unfiled -->
+
+<!-- owed/release-readiness/t9/146: unfiled -->
+
+<!-- owed/release-readiness/t9/147: unfiled -->
+
+<!-- owed/release-readiness/t9/148: unfiled -->
+
+<!-- owed/release-readiness/t9/149: unfiled -->
+
+<!-- owed/release-readiness/t9/150: unfiled -->
 
 <!-- tracker:index:end -->
