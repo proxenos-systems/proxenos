@@ -1,0 +1,209 @@
+{"doc":"docs/foundation/README.md","close":null,"rule":"unknown","note":"no rule names this doc"}
+{"doc":"docs/foundation/phase-1-identity-and-foundation.md","close":null,"rule":"unknown","note":"foundation/phase-1 close = 0.0.1: no single commit bumps [workspace.package] to it from an earlier version"}
+{"doc":"docs/foundation/phase-1-summary.md","close":null,"rule":"unknown","note":"foundation/phase-1 close = 0.0.1: no single commit bumps [workspace.package] to it from an earlier version"}
+{"doc":"docs/foundation/phase-2-capability-system.md","close":null,"rule":"unknown","note":"foundation/phase-2 close = 0.0.1: no single commit bumps [workspace.package] to it from an earlier version"}
+{"doc":"docs/foundation/phase-2-summary.md","close":null,"rule":"unknown","note":"foundation/phase-2 close = 0.0.1: no single commit bumps [workspace.package] to it from an earlier version"}
+{"doc":"docs/foundation/phase-3-credential-broker.md","close":"f32468615ec0eb060a25e067b8f5e07651f29252","rule":"minor-bump","note":"foundation/phase-3 close = 0.0.2"}
+{"doc":"docs/foundation/phase-3-summary.md","close":"f32468615ec0eb060a25e067b8f5e07651f29252","rule":"minor-bump","note":"foundation/phase-3 close = 0.0.2"}
+{"doc":"docs/foundation/phase-4-sandboxing-substrate.md","close":null,"rule":"unknown","note":"foundation/phase-4: no close row in docs/versioning.md"}
+{"doc":"docs/foundation/phase-4-summary.md","close":null,"rule":"unknown","note":"foundation/phase-4: no close row in docs/versioning.md"}
+{"doc":"docs/future/0001-oci-spec-env-zeroization.md","close":"fad204498f4ec479fc612cd8a03da9e59a9ac41b","rule":"status-line","note":null}
+{"doc":"docs/future/0002-secret-double-copy-dispatch.md","close":"fad204498f4ec479fc612cd8a03da9e59a9ac41b","rule":"status-line","note":null}
+{"doc":"docs/future/0005-rootless-linux-cgroups.md","close":"fad204498f4ec479fc612cd8a03da9e59a9ac41b","rule":"status-line","note":null}
+{"doc":"docs/future/0010-youki-socket-bind-mount-egress.md","close":"d6452b630e01d29aeba82cf5825091ece8703f3f","rule":"status-line","note":"the first of 2 commits writing the status line"}
+{"doc":"docs/future/0016-in-sandbox-plain-http-inference.md","close":"fad204498f4ec479fc612cd8a03da9e59a9ac41b","rule":"status-line","note":null}
+{"doc":"docs/future/0018-async-long-rpc-status.md","close":"fad204498f4ec479fc612cd8a03da9e59a9ac41b","rule":"status-line","note":null}
+{"doc":"docs/future/0022-cross-host-capability-token.md","close":"fad204498f4ec479fc612cd8a03da9e59a9ac41b","rule":"status-line","note":null}
+{"doc":"docs/future/0025-customize-code-review-plugin-output.md","close":"52a1419075d722bbe88521542cff582abff324ed","rule":"status-line","note":null}
+{"doc":"docs/future/0029-native-file-picker-xdg-portal.md","close":"fad204498f4ec479fc612cd8a03da9e59a9ac41b","rule":"status-line","note":null}
+{"doc":"docs/future/0030-terminal-pane-broker-env.md","close":"fad204498f4ec479fc612cd8a03da9e59a9ac41b","rule":"status-line","note":null}
+{"doc":"docs/future/0036-windows-dpapi-credential-custody.md","close":"fad204498f4ec479fc612cd8a03da9e59a9ac41b","rule":"status-line","note":null}
+{"doc":"docs/future/0037-windows-guest-vhdx-rootdisk-host-shares.md","close":"1372dbc696b6b69152f67f8546893bc0e9c8da1d","rule":"status-line","note":null}
+{"doc":"docs/future/0042-mesh-cert-signature-domain-separation.md","close":"def6a4d16f107aad3cadb9d5a9f59b60d9cddbad","rule":"status-line","note":"the first of 2 commits writing the status line"}
+{"doc":"docs/future/0044-ceremony-app-export-lost-on-replay-import.md","close":"f0214e173381a97f506d85c79a3d2f00f53873d5","rule":"status-line","note":"the first of 2 commits writing the status line"}
+{"doc":"docs/future/0046-hosted-relay-tiering-and-free-tier-gate.md","close":"ed6e4df5c09b20e9da4768d634ef91b4d19f3e03","rule":"status-line","note":null}
+{"doc":"docs/future/0047-sandbox-backend-twin-dedup.md","close":"fad204498f4ec479fc612cd8a03da9e59a9ac41b","rule":"status-line","note":null}
+{"doc":"docs/future/0059-hosted-coordinator-directory-never-populated.md","close":"c4d30752d7665469b775b39b89900b870fb2b84a","rule":"status-line","note":null}
+{"doc":"docs/future/0060-attenuation-empty-ports-are-read-two-ways.md","close":"7eda0eb243e8cc53e5db1cbe94b16ca655eb7440","rule":"status-line","note":null}
+{"doc":"docs/future/0065-fleet-pane-display-names.md","close":"199d255edb45b94659778b9dcd15af1300dfe4f5","rule":"status-line","note":null}
+{"doc":"docs/future/0066-ceremony-view-persists-after-sign.md","close":"57c690d6b251f3203f4ce6ab2b2c2c087d630079","rule":"status-line","note":null}
+{"doc":"docs/future/0069-restore-drill-witness-and-se-survival.md","close":"533965f4a607b63b35aa293f6f938a80b2bee269","rule":"status-line","note":null}
+{"doc":"docs/future/0071-refresh-ladder-default-is-off.md","close":"36bbc08c4c077a155a828c838048a616a739ea32","rule":"status-line","note":null}
+{"doc":"docs/future/0072-mutation-testing-for-discriminate-proof.md","close":"17fc493ce22730cbf42201cdcfba241fc144e329","rule":"status-line","note":null}
+{"doc":"docs/future/0081-phase-3-prd-carries-r42s-inverted-sentence.md","close":"d3241197edc1148a981bca4de24595f5eac06f43","rule":"status-line","note":null}
+{"doc":"docs/future/0082-r39-second-local-account-test.md","close":"20239b2aa515278345b9dc318e9a5bc49d5431dc","rule":"status-line","note":null}
+{"doc":"docs/future/0085-vm-oom-classification-loses-a-race.md","close":"517fa247e6ccb6bd8ab3ccbc4743504e3d421d40","rule":"status-line","note":null}
+{"doc":"docs/future/0086-supervisor-owned-linux-exit-leaks-container-state.md","close":"2517774f887dee2b52103299f3e9ddff65c69a90","rule":"status-line","note":null}
+{"doc":"docs/future/0088-termination-reason-records-a-kill-that-may-not-have-happened.md","close":"dbf247f4cf13f50dd7484ddf59022b492c267360","rule":"status-line","note":null}
+{"doc":"docs/future/0089-sandbox-accept-loops-lack-the-listener-hardening.md","close":"31e41d093c6543bd886d406f051021acea358698","rule":"status-line","note":null}
+{"doc":"docs/future/0093-seeded-egress-allowlist.md","close":"b6b69bdaf74b2fea2bb2c265ec7395481161e76b","rule":"status-line","note":null}
+{"doc":"docs/future/0112-noncanonical-admitted-host-names.md","close":"46422ffdcde2de15e0fea97b5c387949ab6ec76c","rule":"status-line","note":null}
+{"doc":"docs/future/0114-grant-plane-audit-row-lost-to-a-cancelled-caller.md","close":"2e8ff293b901ea363ce19b026f51633e6d1a9397","rule":"status-line","note":null}
+{"doc":"docs/future/0118-supervisor-stop-failure-retires-live-sandbox.md","close":"65110c63cde78fff6471d35e75687538b3d40d29","rule":"status-line","note":null}
+{"doc":"docs/future/0120-membership-is-time-blind-between-snapshot-installs.md","close":"d9852ef5256cf3f3a0f9b50b09c7e01c165cb676","rule":"status-line","note":null}
+{"doc":"docs/future/0124-remote-gate-cannot-finish-the-app-tier-on-odin.md","close":"4a3cb732178fe9433d5a1d93371df4c5e4a075c2","rule":"status-line","note":null}
+{"doc":"docs/future/0129-a-moved-door-leaves-the-frozen-identityagent-line-pointing-at-nothing.md","close":"53f67119f9cc5dcfb75d89bfaf074e8c6a3be170","rule":"status-line","note":null}
+{"doc":"docs/future/0132-a-pre-r39-windows-store-refuses-its-own-owner-after-upgrade.md","close":"423fc467b84cf8c43d61a69f33a3040f80c78536","rule":"status-line","note":null}
+{"doc":"docs/future/0140-phase-4-close-texts-carry-sub-obligations-without-a-recorded-discrimination.md","close":"85a483fd6fd6ef523d119dc20b30db54cfef95ca","rule":"status-line","note":null}
+{"doc":"docs/future/0144-a-guest-kernel-command-line-past-2048-bytes-loses-its-mount-tokens.md","close":"1b2c1640f8ba894cb682bb649d62188239bfed23","rule":"status-line","note":null}
+{"doc":"docs/future/0148-the-brokered-bases-github-glob-admits-github-ssh-on-443.md","close":"1b2c1640f8ba894cb682bb649d62188239bfed23","rule":"status-line","note":null}
+{"doc":"docs/future/0150-grant-denied-rows-carry-no-actor-sandbox.md","close":"46b46951a145222a60ec738b1c22439b1d683787","rule":"status-line","note":null}
+{"doc":"docs/future/0153-a-harness-spends-the-brokered-ssh-agent-unprompted.md","close":"d2a7972f1a39bc612a1b9d3f29d3527a4d680ab2","rule":"status-line","note":null}
+{"doc":"docs/future/0155-a-create-that-fails-after-registration-leaves-a-running-sandbox.md","close":"69b4d24daa80acb6ca2e50e2d7389258fc7472ed","rule":"status-line","note":null}
+{"doc":"docs/future/0156-a-direct-capability-revoke-is-unattributed-and-can-land-without-its-row.md","close":"4adf27a6b74a697dede5bcfad2ba8a6aeeadc70c","rule":"status-line","note":null}
+{"doc":"docs/future/0158-egress-has-no-resolved-ip-deny-floor.md","close":"46422ffdcde2de15e0fea97b5c387949ab6ec76c","rule":"status-line","note":null}
+{"doc":"docs/future/0159-clone-namespace-flags-are-unfiltered-in-both-seccomp-filters.md","close":"1f9d652b41347d5dfc682ecada0757273f066f4d","rule":"status-line","note":null}
+{"doc":"docs/future/0181-a-container-sandboxs-memory-limit-does-not-cap-swap.md","close":"df68bf3aa00acd76cae44850f352f27538a476e5","rule":"status-line","note":null}
+{"doc":"docs/future/0182-firecracker-exec-children-keep-full-capabilities.md","close":"df68bf3aa00acd76cae44850f352f27538a476e5","rule":"status-line","note":null}
+{"doc":"docs/future/0183-the-firecracker-rootdisk-differs-on-every-build.md","close":"e1f38fe8b6eb925e247b1a115a32c11d317b29f9","rule":"status-line","note":null}
+{"doc":"docs/future/0185-the-micro-vm-tier-names-only-its-first-missing-prerequisite.md","close":"b63df73219b1ddf484ff9fbbba7bf013cea1c1cc","rule":"status-line","note":null}
+{"doc":"docs/future/0187-firecracker-cannot-carry-a-non-ascii-env-literal.md","close":"b63df73219b1ddf484ff9fbbba7bf013cea1c1cc","rule":"status-line","note":null}
+{"doc":"docs/future/0188-the-relays-default-journal-records-client-addresses.md","close":"32b2c8ab713c0b60df637975f301baf6d883fc79","rule":"status-line","note":null}
+{"doc":"docs/future/0189-the-entitlement-service-logs-each-roots-voucher-fetches.md","close":"59654ed4838465ed3a3324f69dddd07661bd6668","rule":"status-line","note":null}
+{"doc":"docs/future/0191-selfhost-branch-lane-resolves-through-the-stale-run-listing.md","close":"c91ab23548233b4423589edebb39c98d14bfd743","rule":"status-line","note":null}
+{"doc":"docs/future/0192-sandbox-pid-1-never-reaps-adopted-orphans.md","close":"df68bf3aa00acd76cae44850f352f27538a476e5","rule":"status-line","note":null}
+{"doc":"docs/future/0194-a-restarting-backend-answers-404-not-503.md","close":"c866e0b4b306e6c714d263c7ac4142d23a3dcbcd","rule":"status-line","note":null}
+{"doc":"docs/future/0197-the-app-does-not-reconnect-after-a-proxd-restart.md","close":"36bbc08c4c077a155a828c838048a616a739ea32","rule":"status-line","note":null}
+{"doc":"docs/future/0211-an-opaque-endpoint-host-is-not-its-own-canonical-form.md","close":"d7dfe245e2561453553cf34b38b4b961b47acaea","rule":"status-line","note":null}
+{"doc":"docs/future/0212-the-ask-rig-gives-a-helper-ten-seconds-to-send-its-request.md","close":"c796c13dd405a503dfb96933d14719faed8f20d0","rule":"status-line","note":null}
+{"doc":"docs/future/0215-voucher.md","close":"105f8081516a3cba6a44ddbd491c56694732c91f","rule":"status-line","note":null}
+{"doc":"docs/future/0236-hosts-outside-every-provided-group-read-as-covered.md","close":"199d255edb45b94659778b9dcd15af1300dfe4f5","rule":"status-line","note":null}
+{"doc":"docs/future/0237-should-the-container-tier-be-opt-in-on-linux.md","close":"5a1aa75e6fe158f84831e13ccfa839219767c6dc","rule":"status-line","note":null}
+{"doc":"docs/future/0277-rootless-sandboxes-share-a-metadata-writable-rootfs.md","close":"e63092181035c5684d94d64dbf7dbf049bfbd1eb","rule":"status-line","note":null}
+{"doc":"docs/future/0278-ship-an-apparmor-profile-granting-userns.md","close":"bc08950b55e5e9eb4fe74f3b3c63cba1c0cd3f9d","rule":"status-line","note":null}
+{"doc":"docs/future/0323-proxd-leaks-three-descriptors-and-a-thread-per-avf-sandbox.md","close":"f3d7880b3b47ea67104b4d3d8aced87b23cd45a5","rule":"status-line","note":null}
+{"doc":"docs/future/0324-avf-binding-after-arcbox-vz-0-1-6-option-d.md","close":"f3d7880b3b47ea67104b4d3d8aced87b23cd45a5","rule":"status-line","note":null}
+{"doc":"docs/future/0327-coord-publish-voucher-unproven-against-fsn1.md","close":"9212a4ff77d4a85c0e470612f2886139c4122b0a","rule":"status-line","note":null}
+{"doc":"docs/prds/byzantion/phase-1-mesh-transport.md","close":"24e1abc99d0d373bba9e8b7bea216fc5d229a790","rule":"minor-bump","note":"byzantion/phase-1 close = 0.13.0"}
+{"doc":"docs/prds/byzantion/phase-2-fleet-coordination.md","close":"b1680666dde2cab017be2aea699f62427dff5e48","rule":"minor-bump","note":"byzantion/phase-2 close = 0.14.0"}
+{"doc":"docs/prds/byzantion/phase-3-cross-machine-identity.md","close":"2136e85ebd407342f2049e261ee6dfa1df01b761","rule":"minor-bump","note":"byzantion/phase-3 close = 0.15.0"}
+{"doc":"docs/prds/byzantion/phase-4-fleet-aware-routing.md","close":"7a46d6884154cbeafebe9af224045cfc354aa8ac","rule":"minor-bump","note":"byzantion/phase-4 close = 0.16.0"}
+{"doc":"docs/prds/byzantion/phase-5-fleet-discovery-and-embedded-coordinator.md","close":"e3bf9daa16431c9c3d8e0dc3ebabc391dbcdcf6d","rule":"minor-bump","note":"byzantion/phase-5 close = 0.17.0"}
+{"doc":"docs/prds/byzantion/phase-6-fleet-ui-and-relay-selection.md","close":"693dfdbb67ba9cac04af723b062ae21175f112ae","rule":"minor-bump","note":"byzantion/phase-6 close = 0.18.0"}
+{"doc":"docs/prds/byzantion/phase-7-windows-seat.md","close":"32c312dab4ab7c528ee6d5ef3461e77acda64a3b","rule":"minor-bump","note":"byzantion/phase-7 close = 0.19.0"}
+{"doc":"docs/prds/byzantion/phase-8-firecracker-microvm.md","close":"4fbe6ed7bd9023aab8f7a8096b90c3119c0eb21f","rule":"minor-bump","note":"byzantion/phase-8 close = 0.20.0"}
+{"doc":"docs/prds/byzantion/phase-9-writable-workspace.md","close":"1372dbc696b6b69152f67f8546893bc0e9c8da1d","rule":"minor-bump","note":"byzantion/phase-9 close = 0.21.0"}
+{"doc":"docs/prds/gortyn/README.md","close":null,"rule":"unknown","note":"no rule names this doc"}
+{"doc":"docs/prds/gortyn/owed/phase-7/01-the-linux-enroll-does-not-create-the-factors-directory.md","close":"1bc4b8c735511717200e5d354f264701e98c9694","rule":"status-line","note":null}
+{"doc":"docs/prds/gortyn/phase-1-a3-cut-review-brief.md","close":"6257a2e2776402dda5abade90faeada729ee8f54","rule":"minor-bump","note":"gortyn/phase-1 close = 0.24.0"}
+{"doc":"docs/prds/gortyn/phase-1-a3-cut-review.md","close":"6257a2e2776402dda5abade90faeada729ee8f54","rule":"minor-bump","note":"gortyn/phase-1 close = 0.24.0"}
+{"doc":"docs/prds/gortyn/phase-1-capability-grant-model.md","close":"6257a2e2776402dda5abade90faeada729ee8f54","rule":"minor-bump","note":"gortyn/phase-1 close = 0.24.0"}
+{"doc":"docs/prds/gortyn/phase-1-code-security-review.md","close":"6257a2e2776402dda5abade90faeada729ee8f54","rule":"minor-bump","note":"gortyn/phase-1 close = 0.24.0"}
+{"doc":"docs/prds/gortyn/phase-1-grant-arming-runbook.md","close":"6257a2e2776402dda5abade90faeada729ee8f54","rule":"minor-bump","note":"gortyn/phase-1 close = 0.24.0"}
+{"doc":"docs/prds/gortyn/phase-1-grant-ceremony-runbook.md","close":"6257a2e2776402dda5abade90faeada729ee8f54","rule":"minor-bump","note":"gortyn/phase-1 close = 0.24.0"}
+{"doc":"docs/prds/gortyn/phase-1-transition-ceremony-runbook.md","close":"6257a2e2776402dda5abade90faeada729ee8f54","rule":"minor-bump","note":"gortyn/phase-1 close = 0.24.0"}
+{"doc":"docs/prds/gortyn/phase-2-loopback-sshd-runbook.md","close":"1fa31ac3b159386ea155027a525263cc882a862a","rule":"minor-bump","note":"gortyn/phase-2 close = 0.25.0"}
+{"doc":"docs/prds/gortyn/phase-2-ssh-competitive-one-pager.md","close":"1fa31ac3b159386ea155027a525263cc882a862a","rule":"minor-bump","note":"gortyn/phase-2 close = 0.25.0"}
+{"doc":"docs/prds/gortyn/phase-2-ssh-stream-bridge.md","close":"1fa31ac3b159386ea155027a525263cc882a862a","rule":"minor-bump","note":"gortyn/phase-2 close = 0.25.0"}
+{"doc":"docs/prds/gortyn/phase-3-code-security-review.md","close":"284655bf4a3b9aa8b0fdbbe5643a2d50a28e3965","rule":"minor-bump","note":"gortyn/phase-3 close = 0.26.0"}
+{"doc":"docs/prds/gortyn/phase-3-ssh-agent-brokering.md","close":"284655bf4a3b9aa8b0fdbbe5643a2d50a28e3965","rule":"minor-bump","note":"gortyn/phase-3 close = 0.26.0"}
+{"doc":"docs/prds/gortyn/phase-4-mesh-agent-forwarding.md","close":"607f3f7fa674c7e4f3103e58d74e8513a247c143","rule":"minor-bump","note":"gortyn/phase-4 close = 0.27.0"}
+{"doc":"docs/prds/gortyn/phase-4-threat-model-review.md","close":"607f3f7fa674c7e4f3103e58d74e8513a247c143","rule":"minor-bump","note":"gortyn/phase-4 close = 0.27.0"}
+{"doc":"docs/prds/gortyn/phase-5-code-security-review.md","close":"080d745047980300c6b519a60d9d864a23f04e77","rule":"minor-bump","note":"gortyn/phase-5 close = 0.28.0"}
+{"doc":"docs/prds/gortyn/phase-5-sandbox-mesh-ssh.md","close":"080d745047980300c6b519a60d9d864a23f04e77","rule":"minor-bump","note":"gortyn/phase-5 close = 0.28.0"}
+{"doc":"docs/prds/gortyn/phase-6-code-security-review.md","close":"783e5c1f5bc1e4b74876b79c9069a9e6607fb7c3","rule":"minor-bump","note":"gortyn/phase-6 close = 0.29.0"}
+{"doc":"docs/prds/gortyn/phase-6-touch-approval.md","close":"783e5c1f5bc1e4b74876b79c9069a9e6607fb7c3","rule":"minor-bump","note":"gortyn/phase-6 close = 0.29.0"}
+{"doc":"docs/prds/gortyn/phase-7-code-security-review.md","close":"323d8f2b08f1e0b82945f723df8917f7e592d589","rule":"minor-bump","note":"gortyn/phase-7 close = 0.30.0"}
+{"doc":"docs/prds/gortyn/phase-7-yubikey-approval.md","close":"323d8f2b08f1e0b82945f723df8917f7e592d589","rule":"minor-bump","note":"gortyn/phase-7 close = 0.30.0"}
+{"doc":"docs/prds/gortyn/phase-8-code-security-review.md","close":"ed0967a3ff7c0635a09b9481094c190f1cdecce2","rule":"minor-bump","note":"gortyn/phase-8 close = 0.31.0"}
+{"doc":"docs/prds/gortyn/phase-8-windows-fleet-ssh.md","close":"ed0967a3ff7c0635a09b9481094c190f1cdecce2","rule":"minor-bump","note":"gortyn/phase-8 close = 0.31.0"}
+{"doc":"docs/prds/gortyn/results/M2.3-baselines.md","close":null,"rule":"unknown","note":"no rule names this doc"}
+{"doc":"docs/prds/gortyn/results/M2.4-real-fleet.md","close":null,"rule":"unknown","note":"no rule names this doc"}
+{"doc":"docs/prds/gortyn/results/M3.4-real-fleet.md","close":null,"rule":"unknown","note":"no rule names this doc"}
+{"doc":"docs/prds/gortyn/results/M4-fleet-ops.md","close":null,"rule":"unknown","note":"no rule names this doc"}
+{"doc":"docs/prds/gortyn/results/M4.3-baselines.md","close":null,"rule":"unknown","note":"no rule names this doc"}
+{"doc":"docs/prds/gortyn/results/M4.4-door-location.md","close":null,"rule":"unknown","note":"no rule names this doc"}
+{"doc":"docs/prds/gortyn/results/M4.4-probes.md","close":null,"rule":"unknown","note":"no rule names this doc"}
+{"doc":"docs/prds/gortyn/results/M4.6-pins.md","close":null,"rule":"unknown","note":"no rule names this doc"}
+{"doc":"docs/prds/gortyn/results/M4.6-real-fleet.md","close":null,"rule":"unknown","note":"no rule names this doc"}
+{"doc":"docs/prds/gortyn/results/M5-fleet-ops.md","close":null,"rule":"unknown","note":"no rule names this doc"}
+{"doc":"docs/prds/gortyn/results/M5.4-real-fleet.md","close":null,"rule":"unknown","note":"no rule names this doc"}
+{"doc":"docs/prds/gortyn/results/M6-fleet-ops.md","close":null,"rule":"unknown","note":"no rule names this doc"}
+{"doc":"docs/prds/gortyn/results/M6.5-real-fleet.md","close":null,"rule":"unknown","note":"no rule names this doc"}
+{"doc":"docs/prds/gortyn/results/M8-fleet-ops.md","close":null,"rule":"unknown","note":"no rule names this doc"}
+{"doc":"docs/prds/gortyn/results/M8.5-real-fleet.md","close":null,"rule":"unknown","note":"no rule names this doc"}
+{"doc":"docs/prds/gortyn/results/M8.x-pins.md","close":null,"rule":"unknown","note":"no rule names this doc"}
+{"doc":"docs/prds/gortyn/results/hermes-daily.md","close":null,"rule":"unknown","note":"no rule names this doc"}
+{"doc":"docs/prds/gortyn/results/hermes-demo.md","close":null,"rule":"unknown","note":"no rule names this doc"}
+{"doc":"docs/prds/gortyn/results/restore-drill-0069.md","close":null,"rule":"unknown","note":"no rule names this doc"}
+{"doc":"docs/prds/gortyn/results/transcripts/M6-ops/ceremony/expected-diff-29.md","close":null,"rule":"unknown","note":"no rule names this doc"}
+{"doc":"docs/prds/gortyn/results/transcripts/M6.5/day/rulings.md","close":null,"rule":"unknown","note":"no rule names this doc"}
+{"doc":"docs/prds/gortyn/results/transcripts/M8-ops/e31/expected-diff-31.md","close":null,"rule":"unknown","note":"no rule names this doc"}
+{"doc":"docs/prds/gortyn/results/transcripts/M8-ops/e31/ruling-31.md","close":null,"rule":"unknown","note":"no rule names this doc"}
+{"doc":"docs/prds/gortyn/results/transcripts/M8.4-flip-card.md","close":null,"rule":"unknown","note":"no rule names this doc"}
+{"doc":"docs/prds/gortyn/results/transcripts/hermes-daily-s3-fanout-a.md","close":null,"rule":"unknown","note":"no rule names this doc"}
+{"doc":"docs/prds/gortyn/results/transcripts/hermes-daily-s3-fanout-b.md","close":null,"rule":"unknown","note":"no rule names this doc"}
+{"doc":"docs/prds/gortyn/results/transcripts/hermes-daily-s3-fanout-c.md","close":null,"rule":"unknown","note":"no rule names this doc"}
+{"doc":"docs/prds/gortyn/results/transcripts/hermes-daily-s3-serial.md","close":null,"rule":"unknown","note":"no rule names this doc"}
+{"doc":"docs/prds/gortyn/results/transcripts/hermes-daily-s3-targets.md","close":null,"rule":"unknown","note":"no rule names this doc"}
+{"doc":"docs/prds/gortyn/results/transcripts/hermes-daily-s4-mut-b2.md","close":null,"rule":"unknown","note":"no rule names this doc"}
+{"doc":"docs/prds/gortyn/results/transcripts/hermes-daily-s4-openvmm.md","close":null,"rule":"unknown","note":"no rule names this doc"}
+{"doc":"docs/prds/gortyn/results/windows-store-upgrade.md","close":null,"rule":"unknown","note":"no rule names this doc"}
+{"doc":"docs/prds/gortyn/threat-model-review.md","close":null,"rule":"unknown","note":"no rule names this doc"}
+{"doc":"docs/prds/release-readiness/README.md","close":null,"rule":"citing-commit","note":"per row: the close-text block is written at its close"}
+{"doc":"docs/prds/release-readiness/owed/t11/01-firecracker-destroy-check-then-kill.md","close":"37406a6423e988ae3803bd12594b55c189166965","rule":"status-line","note":null}
+{"doc":"docs/prds/release-readiness/owed/t11/07-the-0155-create-rollback-orphans-on-unaddressable.md","close":"0f756133ea51e8ecdd9164a3e5f521ac7c58e3de","rule":"status-line","note":null}
+{"doc":"docs/prds/release-readiness/owed/t11/09-firecracker-0155-unconfirmed-rollback-keeps-the-pending-handshake.md","close":"0cd188bf78e7a1c3626889f0a67d00fb47b5a9d5","rule":"status-line","note":null}
+{"doc":"docs/prds/release-readiness/owed/t11/11-owed-numbers-stop-at-99.md","close":"a2453d2cfc32c1614ee9e4a97bd469187b3a18ce","rule":"status-line","note":null}
+{"doc":"docs/prds/release-readiness/owed/t13/03-a-dead-clients-session-waits-on-its-in-flight-exec.md","close":"47b00825368785a384fadfbb92a8fcb20a660690","rule":"status-line","note":null}
+{"doc":"docs/prds/release-readiness/owed/t13/04-a-revoke-does-not-end-an-open-egress-tunnel.md","close":"2529eec7642a23dd924cb06abff5aed2adf1f0a5","rule":"status-line","note":null}
+{"doc":"docs/prds/release-readiness/owed/t13/105-the-audit-log-does-not-itself-refuse-a-retired-kind.md","close":"1cc83df2c261de3f97759bbdc325d7fbd3adf91b","rule":"status-line","note":null}
+{"doc":"docs/prds/release-readiness/owed/t13/108-an-inbound-mesh-handshake-has-no-deadline.md","close":"194eb3e26253fa91ab38ad368a637c3047d8a6b5","rule":"status-line","note":null}
+{"doc":"docs/prds/release-readiness/owed/t13/11-an-async-launch-mints-grants-after-its-session-closed.md","close":"47b00825368785a384fadfbb92a8fcb20a660690","rule":"status-line","note":null}
+{"doc":"docs/prds/release-readiness/owed/t13/12-a-pre-move-ssh-connection-wedges-new-dials.md","close":"47b00825368785a384fadfbb92a8fcb20a660690","rule":"status-line","note":null}
+{"doc":"docs/prds/release-readiness/owed/t13/14-a-host-ssh-relay-outlives-a-revoke-from-another-session.md","close":"2e8ff293b901ea363ce19b026f51633e6d1a9397","rule":"status-line","note":null}
+{"doc":"docs/prds/release-readiness/owed/t13/22-a-launch-never-consults-its-fired-stop-before-the-create.md","close":"47b00825368785a384fadfbb92a8fcb20a660690","rule":"status-line","note":null}
+{"doc":"docs/prds/release-readiness/owed/t13/50-evidence-verdicts-shortening-left-boundary-on-escaped-and-windows-spellings.md","close":"47b00825368785a384fadfbb92a8fcb20a660690","rule":"status-line","note":null}
+{"doc":"docs/prds/release-readiness/owed/t13/60-the-updater-signature-does-not-bind-the-app-version.md","close":"47b00825368785a384fadfbb92a8fcb20a660690","rule":"status-line","note":null}
+{"doc":"docs/prds/release-readiness/owed/t13/63-the-address-checks-diff-mode-passes-empty-input.md","close":"72d4c84d3fc16ff29f923a7869d2c1dfb83f36b0","rule":"status-line","note":null}
+{"doc":"docs/prds/release-readiness/owed/t13/66-irohs-public-dns-fallback-is-on.md","close":"a00ed21d0a4a5a92bda80ef89b5f439a6c87c5f8","rule":"status-line","note":null}
+{"doc":"docs/prds/release-readiness/owed/t13/67-entitlementd-never-deletes-ended-subscription-rows.md","close":"a00ed21d0a4a5a92bda80ef89b5f439a6c87c5f8","rule":"status-line","note":null}
+{"doc":"docs/prds/release-readiness/owed/t13/92-a-revoked-static-coordinator-keeps-its-live-connection-until-the-seat-restarts.md","close":"d9852ef5256cf3f3a0f9b50b09c7e01c165cb676","rule":"status-line","note":null}
+{"doc":"docs/prds/release-readiness/owed/t13/95-a-relay-can-install-a-member-list-into-a-slot-it-has-just-pruned.md","close":"2d59d67d28e6c14bcfa88e2cb9c56c6dc4cb8774","rule":"status-line","note":null}
+{"doc":"docs/prds/release-readiness/owed/t13/99-the-local-dmg-build-does-not-check-bun-against-the-pin.md","close":"47b00825368785a384fadfbb92a8fcb20a660690","rule":"status-line","note":null}
+{"doc":"docs/prds/release-readiness/owed/t7/02-a-pre-fix-tampered-base-image-survives-the-upgrade.md","close":"63e7187a355a9af5a6293b6842b544e5d4c61fe7","rule":"status-line","note":null}
+{"doc":"docs/prds/release-readiness/owed/t7/05-the-per-exec-wall-time-is-not-enforced.md","close":"7bbb40a7e231aaa1914a223b74517543a5ce852a","rule":"status-line","note":null}
+{"doc":"docs/prds/release-readiness/owed/t7/09-the-firecracker-api-socket-stays-live-after-boot.md","close":"a618387d4939584d65c18d6e2e5781c05e194718","rule":"status-line","note":null}
+{"doc":"docs/prds/release-readiness/owed/t7/25-bun-1-4-2-still-bundles-emsign-ecc-root-ca-g3.md","close":"92a20ad00dc0da164525b3d7cb2f618680651fec","rule":"status-line","note":null}
+{"doc":"docs/prds/release-readiness/owed/t8/03-a-relay-does-not-heal-a-ceiling-dropped-cert.md","close":"a0d8d4bda915d4a09f0793017a0ac0b9fdc49bb5","rule":"status-line","note":null}
+{"doc":"docs/prds/release-readiness/owed/t8/07-the-mesh-cert-fuzz-seeds-predate-the-odin-run.md","close":"ff1ebc9c9f96d7500d60183fe218a64a4d5aed51","rule":"status-line","note":null}
+{"doc":"docs/prds/release-readiness/owed/t8/11-a-seats-address-candidates-reach-a-non-member-through-a-shared-relay.md","close":"5242e402d41a8797dba3932eba12382e8b80f870","rule":"status-line","note":null}
+{"doc":"docs/prds/release-readiness/owed/t9/04-cited-test-run-records-have-no-durable-home.md","close":"f5060728332d72b0d4883415ae6a5161e52c6a16","rule":"status-line","note":null}
+{"doc":"docs/prds/release-readiness/owed/t9/06-fleet-lock-releases-while-the-wrapped-commands-descendants-run.md","close":"cd3bee069b7d83cf35e62496e5a5f209d91f8c78","rule":"status-line","note":null}
+{"doc":"docs/prds/release-readiness/owed/t9/07-a-cancelled-remote-gate-keeps-the-fleet-lock-on-the-box.md","close":"cd3bee069b7d83cf35e62496e5a5f209d91f8c78","rule":"status-line","note":null}
+{"doc":"docs/prds/release-readiness/owed/t9/103-the-shared-key-file-loader-checks-the-mode-not-the-owner.md","close":"d6dda27a4a59f488baf67af79dad757e4559e626","rule":"status-line","note":null}
+{"doc":"docs/prds/release-readiness/owed/t9/33-a-long-lived-integration-branch-takes-main-weekly.md","close":"92f342465e782d034033813611989a4fc86689bc","rule":"status-line","note":null}
+{"doc":"docs/prds/release-readiness/owed/t9/47-a-busy-slot-s-reclaim-has-no-bound.md","close":"9eb5e9b826ccec8dd3d47ef4d09aacd194cb3bff","rule":"status-line","note":null}
+{"doc":"docs/prds/release-readiness/owed/t9/52-the-review-checker-credits-nothing-when-git-s-hash-width-changes.md","close":"5375d97ec84642e59b13179e66175cbf086b42e0","rule":"status-line","note":null}
+{"doc":"docs/prds/release-readiness/owed/t9/76-ci-runners-md-says-linux-app-runner-is-unset-while-the-variable-is-set.md","close":"d57f4531ae4b70959d60bd78ff170ae0ef849c42","rule":"status-line","note":null}
+{"doc":"docs/prds/v1.0/10.5-linux-app-polish.md","close":null,"rule":"unknown","note":"no rule names this doc"}
+{"doc":"docs/prds/v1.0/8r-cleanup-milestone.md","close":null,"rule":"unknown","note":"no rule names this doc"}
+{"doc":"docs/prds/v1.0/README.md","close":null,"rule":"unknown","note":"no rule names this doc"}
+{"doc":"docs/prds/v1.0/phase-1-design-notes.md","close":"e28ed4a5d4a5ae0226e1e10afeca667c75f84f66","rule":"minor-bump","note":"v1.0/phase-1 close = 0.1.0"}
+{"doc":"docs/prds/v1.0/phase-1-milestone-1.3.md","close":"e28ed4a5d4a5ae0226e1e10afeca667c75f84f66","rule":"minor-bump","note":"v1.0/phase-1 close = 0.1.0"}
+{"doc":"docs/prds/v1.0/phase-1-milestone-1.4.md","close":"e28ed4a5d4a5ae0226e1e10afeca667c75f84f66","rule":"minor-bump","note":"v1.0/phase-1 close = 0.1.0"}
+{"doc":"docs/prds/v1.0/phase-1-milestone-1.5.md","close":"e28ed4a5d4a5ae0226e1e10afeca667c75f84f66","rule":"minor-bump","note":"v1.0/phase-1 close = 0.1.0"}
+{"doc":"docs/prds/v1.0/phase-1-milestone-1.6.md","close":"e28ed4a5d4a5ae0226e1e10afeca667c75f84f66","rule":"minor-bump","note":"v1.0/phase-1 close = 0.1.0"}
+{"doc":"docs/prds/v1.0/phase-1-pool-registry.md","close":"e28ed4a5d4a5ae0226e1e10afeca667c75f84f66","rule":"minor-bump","note":"v1.0/phase-1 close = 0.1.0"}
+{"doc":"docs/prds/v1.0/phase-10-design-notes.md","close":null,"rule":"unknown","note":"v1.0/phase-10: no close row in docs/versioning.md"}
+{"doc":"docs/prds/v1.0/phase-10-linux-app.md","close":null,"rule":"unknown","note":"v1.0/phase-10: no close row in docs/versioning.md"}
+{"doc":"docs/prds/v1.0/phase-11-additional-harnesses.md","close":"626284aa6038501ce6b8aa19e616b164ac6bba26","rule":"minor-bump","note":"v1.0/phase-11 close = 0.11.0"}
+{"doc":"docs/prds/v1.0/phase-12-windows-native-sandbox-prd.md","close":"05dd1300b0c95c022bfc390c8a99bff93e5fe6b8","rule":"minor-bump","note":"v1.0/phase-12 close = 0.12.0"}
+{"doc":"docs/prds/v1.0/phase-2-design-notes.md","close":"4e68102434826af684958f23286fe1c8f7cf3187","rule":"minor-bump","note":"v1.0/phase-2 close = 0.2.0"}
+{"doc":"docs/prds/v1.0/phase-2-omlx-adapter.md","close":"4e68102434826af684958f23286fe1c8f7cf3187","rule":"minor-bump","note":"v1.0/phase-2 close = 0.2.0"}
+{"doc":"docs/prds/v1.0/phase-3-design-notes.md","close":null,"rule":"unknown","note":"v1.0/phase-3: its versioning row says the minor was stamped at a later milestone"}
+{"doc":"docs/prds/v1.0/phase-3-network-policy.md","close":null,"rule":"unknown","note":"v1.0/phase-3: its versioning row says the minor was stamped at a later milestone"}
+{"doc":"docs/prds/v1.0/phase-4-design-notes.md","close":"96ab8a278b59cd930e2b5e7ece2cc618d8b3235d","rule":"minor-bump","note":"v1.0/phase-4 close = 0.4.0"}
+{"doc":"docs/prds/v1.0/phase-4-harness-recipes.md","close":"96ab8a278b59cd930e2b5e7ece2cc618d8b3235d","rule":"minor-bump","note":"v1.0/phase-4 close = 0.4.0"}
+{"doc":"docs/prds/v1.0/phase-5-design-notes.md","close":"f4f87fc2841d4b4b2e58eb1aafac66e53aff5999","rule":"minor-bump","note":"v1.0/phase-5 close = 0.5.0"}
+{"doc":"docs/prds/v1.0/phase-5-hosted-adapters.md","close":"f4f87fc2841d4b4b2e58eb1aafac66e53aff5999","rule":"minor-bump","note":"v1.0/phase-5 close = 0.5.0"}
+{"doc":"docs/prds/v1.0/phase-6-design-notes.md","close":"ff2f982949e1b9429f8a6bc97418731875ff96fb","rule":"minor-bump","note":"v1.0/phase-6 close = 0.6.0"}
+{"doc":"docs/prds/v1.0/phase-6-routing.md","close":"ff2f982949e1b9429f8a6bc97418731875ff96fb","rule":"minor-bump","note":"v1.0/phase-6 close = 0.6.0"}
+{"doc":"docs/prds/v1.0/phase-7-design-notes.md","close":"301c03fc30d0d4228032da25e0167bcf3abf317a","rule":"minor-bump","note":"v1.0/phase-7 close = 0.7.0"}
+{"doc":"docs/prds/v1.0/phase-7-endpoint.md","close":"301c03fc30d0d4228032da25e0167bcf3abf317a","rule":"minor-bump","note":"v1.0/phase-7 close = 0.7.0"}
+{"doc":"docs/prds/v1.0/phase-8-control-plane.md","close":"e43379a22546e726cd36ef5b97e079419815fe76","rule":"minor-bump","note":"v1.0/phase-8 close = 0.8.0"}
+{"doc":"docs/prds/v1.0/phase-8-design-notes.md","close":"e43379a22546e726cd36ef5b97e079419815fe76","rule":"minor-bump","note":"v1.0/phase-8 close = 0.8.0"}
+{"doc":"docs/prds/v1.0/phase-8.6-close-checklist.md","close":null,"rule":"unknown","note":"no rule names this doc"}
+{"doc":"docs/prds/v1.0/phase-9-lmstudio-backend.md","close":"96cceb934b01c8a05883d02e73b61604ede48ce4","rule":"minor-bump","note":"v1.0/phase-9 close = 0.9.0"}
+{"doc":"docs/prds/v1.0/phase-9-lmstudio-design-notes.md","close":"96cceb934b01c8a05883d02e73b61604ede48ce4","rule":"minor-bump","note":"v1.0/phase-9 close = 0.9.0"}
+{"doc":"docs/prds/v1.0/pre-1.0-release-readiness.md","close":null,"rule":"unknown","note":"no rule names this doc"}

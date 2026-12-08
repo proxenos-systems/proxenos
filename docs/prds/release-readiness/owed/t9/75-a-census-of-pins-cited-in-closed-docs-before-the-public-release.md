@@ -24,3 +24,7 @@ verifier):
 - for each, its body at the citing commit against the release head;
 - a list of each that changed with no `Re-verified:` trailer in between,
   each then re-verified or recorded.
+
+The census at `3ee931d6092be07a671947201777ae47d85cfddb` is in
+`docs/prds/release-readiness/results/t9-75-census/`: 409 changed tests with no
+trailer, grouped by cause, none of them re-verified or recorded yet.

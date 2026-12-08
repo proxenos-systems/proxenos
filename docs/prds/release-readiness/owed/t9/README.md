@@ -260,7 +260,7 @@
 
 <!-- owed/release-readiness/t9/128: unfiled -->
 
-<!-- owed/release-readiness/t9/129: unfiled -->
+**[129](./129-the-local-checks-private-disclosure-class-stops-on-product-doc-paths-and-test-names.md)** The local checks' private disclosure class stops on product doc paths and test names — Owed · limitation · cost.
 
 <!-- owed/release-readiness/t9/130: unfiled -->
 
