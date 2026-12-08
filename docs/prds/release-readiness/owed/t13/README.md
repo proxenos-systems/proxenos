@@ -259,19 +259,19 @@
 
 <!-- owed/release-readiness/t13/128: unfiled -->
 
-<!-- owed/release-readiness/t13/129: unfiled -->
+**[129](./129-s8-of-the-writable-bind-live-test-fails-on-the-nested-frigg-guests.md)** S8 of the writable-bind live test fails on the nested frigg guests — Owed · defect · moderate · later-phase.
 
-<!-- owed/release-readiness/t13/130: unfiled -->
+**[130](./130-a-firecracker-live-test-that-fails-before-destroy-leaves-an-empty-per-vm-slice.md)** A Firecracker live test that fails before destroy leaves an empty per-VM slice — Owed · defect · minor · later-phase.
 
 <!-- owed/release-readiness/t13/131: unfiled -->
 
-<!-- owed/release-readiness/t13/132: unfiled -->
+**[132](./132-a-large-binary-written-to-the-9p-share-is-slow-under-nested-virtualization.md)** A large binary written to the 9p share is slow under nested virtualization — Owed · limitation · later-phase.
 
-<!-- owed/release-readiness/t13/133: unfiled -->
+**[133](./133-the-9p-share-s-serve-loop-reads-and-writes-its-socket-unbuffered.md)** The 9p share's serve loop reads and writes its socket unbuffered — Owed · defect · minor · later-phase.
 
-<!-- owed/release-readiness/t13/134: unfiled -->
+**[134](./134-the-docs-and-one-code-comment-say-cache-none-refuses-the-mmap-an-exec-needs.md)** The docs and one code comment say `cache=none` refuses the mmap an exec needs — Owed · defect · trivial · later-phase.
 
-<!-- owed/release-readiness/t13/135: unfiled -->
+**[135](./135-the-base-image-doc-says-the-9-4-s8-probe-ran-an-esbuild-that-was-descoped.md)** The base-image doc says the 9.4 S8 probe ran an esbuild that was descoped — Owed · defect · trivial · later-phase.
 
 <!-- owed/release-readiness/t13/136: unfiled -->
 
@@ -282,6 +282,26 @@
 <!-- owed/release-readiness/t13/139: unfiled -->
 
 <!-- owed/release-readiness/t13/140: unfiled -->
+
+<!-- owed/release-readiness/t13/141: unfiled -->
+
+<!-- owed/release-readiness/t13/142: unfiled -->
+
+<!-- owed/release-readiness/t13/143: unfiled -->
+
+<!-- owed/release-readiness/t13/144: unfiled -->
+
+<!-- owed/release-readiness/t13/145: unfiled -->
+
+<!-- owed/release-readiness/t13/146: unfiled -->
+
+<!-- owed/release-readiness/t13/147: unfiled -->
+
+<!-- owed/release-readiness/t13/148: unfiled -->
+
+<!-- owed/release-readiness/t13/149: unfiled -->
+
+<!-- owed/release-readiness/t13/150: unfiled -->
 
 <!-- tracker:index:end -->
 
