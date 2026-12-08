@@ -11,10 +11,10 @@
 # libwayland-*/libepoxy (transitive GTK/WebKit deps): on a host with a newer
 # Mesa (Fedora/Atomic, Mesa 26+) the bundled copies make the webkit web process
 # abort with EGL_BAD_PARAMETER and the webview never paints, so the host's modern
-# copies must load instead. The repack also re-asserts the type-2 runtime (no
-# libfuse2 dep — runs on FUSE2-less Atomic hosts). A HARD step, not optional:
-# the target audience (Atomic, bleeding-edge Mesa) is the worst case. See
-# docs/architecture/linux-packaging.md.
+# copies must load instead. The repack also asserts the repacked AppImage
+# carries a type-2 runtime (no libfuse2 dep — runs on FUSE2-less Atomic hosts).
+# A HARD step, not optional: the target audience (Atomic, bleeding-edge Mesa)
+# is the worst case. See docs/architecture/linux-packaging.md.
 #
 # Build on the OLDEST supported glibc (Ubuntu 22.04, the Tauri-2 floor) for
 # portability across distros, incl. immutable ones (Bazzite/ucore) that ship a
@@ -150,7 +150,8 @@ fi
 #    "Could not create default EGL display: EGL_BAD_PARAMETER" and the webview
 #    never paints. Strip those host-coupled libs so the host's modern copies load
 #    (the standard AppImage posture for driver/display-server libs), then repack.
-#    The repack also re-embeds the type-2 runtime (no libfuse2 dep). See
+#    The repack embeds a type-2 runtime again (no libfuse2 dep; a fresh
+#    download, see the appimagetool note below). See
 #    docs/architecture/linux-packaging.md.
 echo "==> EGL fix: excluding host-coupled libs (libwayland-*/libepoxy) + repacking"
 WORK="$(mktemp -d)"
@@ -232,9 +233,13 @@ echo "==> adding the AppArmor profile template for proxd"
 install -d "${APPDIR}/usr/share/proxenos/apparmor"
 install -m 0644 "${REPO_ROOT}/assets/apparmor/proxd" "${APPDIR}/usr/share/proxenos/apparmor/proxd"
 
-# appimagetool: reuse the one tauri already downloaded (the same type-2 runtime
-# it built the original with). It ships inside linuxdeploy-plugin-appimage.AppImage;
-# extract it (--appimage-extract needs no FUSE, unlike a normal run).
+# appimagetool: reuse the one tauri already downloaded. It fetches the type-2
+# runtime from upstream's continuous release on each run (owed
+# release-readiness t13/121), so nothing checks that the repack embeds the
+# runtime the original was built with; the assertion below checks only that it
+# is a type-2 runtime. appimagetool ships inside
+# linuxdeploy-plugin-appimage.AppImage; extract it (--appimage-extract needs
+# no FUSE, unlike a normal run).
 PLUGIN="${HOME}/.cache/tauri/linuxdeploy-plugin-appimage.AppImage"
 if [[ ! -f "${PLUGIN}" ]]; then
     echo "build-app-appimage-linux.sh: appimagetool source not found at ${PLUGIN}" >&2
@@ -242,6 +247,14 @@ if [[ ! -f "${PLUGIN}" ]]; then
 fi
 ( cd "${WORK}" && mkdir -p tool && cd tool && "${PLUGIN}" --appimage-extract >/dev/null )
 APPIMAGETOOL="${WORK}/tool/squashfs-root/usr/bin/appimagetool"
+
+# --appimage-extract creates every directory 0700 since upstream type2-runtime
+# 8f39b89e (2026-09-28), whatever mode the archive holds, and appimagetool
+# refuses an AppDir that other users cannot read (continuous build 370 does;
+# build 295 did not).
+# Make the whole AppDir readable and traversable by all before the repack.
+# The tooling is taken unpinned from upstream: owed release-readiness t13/121.
+chmod -R a+rX "${APPDIR}"
 
 rm -f "${APPIMAGE}"
 ARCH=x86_64 NO_STRIP=1 "${APPIMAGETOOL}" --no-appstream "${APPDIR}" "${APPIMAGE}"

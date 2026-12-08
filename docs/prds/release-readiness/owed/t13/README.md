@@ -243,7 +243,7 @@
 
 **[120](./120-the-address-check-writes-its-per-line-check-three-times.md)** The address check writes its per-line check three times — Owed · deferred-refinement · cost.
 
-<!-- owed/release-readiness/t13/121: unfiled -->
+**[121](./121-the-appimage-build-takes-its-appimage-tooling-from-unpinned-upstream-downloads.md)** The AppImage build takes its AppImage tooling from unpinned upstream downloads — Owed · hardening · cost.
 
 <!-- owed/release-readiness/t13/122: unfiled -->
 

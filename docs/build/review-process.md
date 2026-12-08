@@ -33,13 +33,22 @@ A PR takes the highest tier any of its changes falls in.
 **The local round** (`.claude/skills/review-round/SKILL.md` has the steps):
 commit the work; fix the range by sha (the last push for a fix round; the
 whole PR against `origin/main` before the first push or after main was merged
-in); `/code-review medium --fix <base>...HEAD` as the fixer; read the fixer's
+in); a fresh subagent fixer with the skill's fixed brief (`fixer-brief.md`),
+its tool calls then checked against the brief's limits; read the fixer's
 diff hunk by hunk, new files included, and revert anything polish-only or
 over-reaching; the gate (`scripts/gate.sh fast`, or the affected crate or
 panoptest suites); then a fresh read-only pre-check subagent with the
-severity floor and ONE rule-level lens. Only an answer of exactly `CLEAN` is
-a clean round; an empty or malformed one is void. A MAJOR stops the loop and
-goes to the operator; minors are fixed and committed before round 2.
+severity floor and ONE rule-level lens (it may probe a claim only through
+a pipe from `git show`, writing no file, every run listed:
+rr-precheck-probes-1, rr-sf-r2-triage-1). Only an answer of exactly `CLEAN`, followed by
+nothing but its probe lines, is a clean round; an empty or malformed one is
+void. A MAJOR stops the loop and goes to the operator; minors are fixed and
+committed before round 2.
+
+**The fixer holds no lock** (rr-subagent-fixer-form-2). It builds and tests
+nothing and edits only the builder's own worktree, so it needs no lane-wide
+hold and no lock window. While it runs, the builder makes no tracked edit and
+runs no lock line.
 
 A PR touching docs/decisions/rulings.md or docs/decisions/pending/: the
 pre-check's lens includes a privacy read of each added or corrected entry
@@ -49,7 +58,7 @@ pre-check's lens includes a privacy read of each added or corrected entry
 (read from the binary the review job pins, 2.1.293): `low` targets min(files
 changed, 4) findings and does one more pass if it has fewer; `high` targets at
 least 5; `medium` asks that every finding be one a maintainer would act on,
-with a verify vote. `--fix` applies whatever survives, so a padded recipe
+with a verify vote. A fixer applies whatever survives, so a padded recipe
 writes padding into the commit. `high` is for a read-only pass a person
 triages: the PR-open review of a T1 PR (its default, which the maintainer's
 offer of effort and model can still change), or an extra local pass the author
@@ -194,7 +203,7 @@ findings are answered in the index comment; nothing checks them.
 | `tools/review/report.py` (S1, #573, merged 2026-10-09) | the workflow's Report step: posts the anchorable findings as ONE review ending each body with the finding marker, lists the rest in the status comment | `tools/review/test_report.py`, in ci.yml's `agent-hooks` lane |
 | `tools/review/threads.sh` | `list`, `reply`, `close-round`, `unminimize` (above) | `panoptest run threads-table` |
 | `tools/review/yield.sh <pr>...` | one Markdown row per review run: run id, when, kind, range, model, effort, state, inline/listed counts, marked threads replied/resolved; then rounds per PR | `panoptest run yield-table` |
-| `.claude/skills/review-round/` | the local round; `precheck-prompt.md` is the pre-check's prompt | used before each push (except the kinds under "A lane's order") |
+| `.claude/skills/review-round/` | the local round; `fixer-brief.md` is the fixer's brief and `precheck-prompt.md` the pre-check's prompt | used before each push (except the kinds under "A lane's order") |
 | `tools/review/probe-permissions.py` | the review job's tool posture against the pinned CLI, judging every call that matches a probe (a deny fails on any call not refused, an allow on any call that leaks); prints a redacted record line for each failed call once its session is over (a Read error result without the planted secret adds its text, redacted, escaped and cut at 400 characters of the escaped form, a cut that may fall inside an escape; no other result's text is printed), a later call's line naming the call and the session, before the probe verdict lines, so a retry that dies (exit 2) leaves the first run's records without their verdict lines | the `review-probe` lane |
 | `tools/review/test_probe_record.py` | the table over the probe's record line: redaction, one printable line, failed probes only, a Read error result's text (redacted, escaped and capped; none for a non-error result, none when it holds the planted secret, and none for Bash or any other unlisted tool; under a redaction that raises only on the error text, the not-printed line, while the same Read call with a non-error result, judged as a deny probe, still prints its normal line), a retry that dies, a re-run probe's record after the retry, a probe skipped in both runs, a null or non-string path (one that is neither a string nor null matches no probe; a Skill call is matched on its skill alone), whether the probe judged a call refused, a deny or a leak on a repeated call (an allow outside the retry leaking in it included), a file left in either session, named once (in the retry, only a file new since run 1; a file that appears just after run 1's transcript is judged is named in run 1; a file left in run 1 keeps its record when the retry dies), each line flushed | ci.yml's `agent-hooks` lane; `panoptest run probe-record-table` |
 

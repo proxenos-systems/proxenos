@@ -244,11 +244,11 @@
 
 <!-- owed/release-readiness/t9/120: unfiled -->
 
-<!-- owed/release-readiness/t9/121: unfiled -->
+**[121](./121-stripfences-toggles-on-either-fence-marker-so-a-citation-after-a-mixed-fence-is-hidden.md)** stripFences toggles on either fence marker, so a citation after a mixed fence is hidden — Owed · defect · minor · cost.
 
-<!-- owed/release-readiness/t9/122: unfiled -->
+**[122](./122-the-quote-check-finds-an-owed-id-in-any-track-so-a-reference-to-the-wrong-track-reads-found.md)** The quote check finds an owed id in any track, so a reference to the wrong track reads FOUND — Owed · defect · minor · cost.
 
-<!-- owed/release-readiness/t9/123: unfiled -->
+**[123](./123-git-destructive-guard-misses-wrapper-options-and-wrappers-it-does-not-list.md)** git-destructive-guard misses wrapper options and wrappers it does not list — Owed · limitation · cost.
 
 <!-- owed/release-readiness/t9/124: unfiled -->
 
@@ -263,5 +263,25 @@
 <!-- owed/release-readiness/t9/129: unfiled -->
 
 <!-- owed/release-readiness/t9/130: unfiled -->
+
+<!-- owed/release-readiness/t9/131: unfiled -->
+
+<!-- owed/release-readiness/t9/132: unfiled -->
+
+<!-- owed/release-readiness/t9/133: unfiled -->
+
+<!-- owed/release-readiness/t9/134: unfiled -->
+
+<!-- owed/release-readiness/t9/135: unfiled -->
+
+<!-- owed/release-readiness/t9/136: unfiled -->
+
+<!-- owed/release-readiness/t9/137: unfiled -->
+
+<!-- owed/release-readiness/t9/138: unfiled -->
+
+<!-- owed/release-readiness/t9/139: unfiled -->
+
+<!-- owed/release-readiness/t9/140: unfiled -->
 
 <!-- tracker:index:end -->

@@ -41,11 +41,11 @@ import { closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, rea
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { SCOPES } from "./scopes.mjs";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
-// The one switch: a results directory joins by carrying an
-// `evidence-registry.json` and being listed here.
-const SCOPES = ["docs/prds/gortyn/results", "docs/prds/release-readiness/results"];
+// The one switch, tools/evidence/scopes.mjs: a results directory joins by
+// carrying an `evidence-registry.json` and being listed there.
 const REGISTRY = "evidence-registry.json";
 const NOTE =
   "`criteria[].close_text_line` is 1-based in `file` AS OF `rev` — resolve with `git show <rev>:<file>`, not against the working tree, which moves every milestone. The close text is the authority; this record indexes it and pins the tree it was true on.";

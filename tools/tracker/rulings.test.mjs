@@ -325,6 +325,8 @@ test('tracker cite skips the rulings ledger and its fragments, and only those', 
   copyFileSync(trackerSource, path.join(dir, 'tools/tracker/tracker.mjs'));
   copyFileSync(path.join(here, '..', 'release', 'changelog.mjs'), path.join(dir, 'tools/release/changelog.mjs'));
   copyFileSync(path.join(here, '..', 'release', 'rulings-fold.mjs'), path.join(dir, 'tools/release/rulings-fold.mjs'));
+  mkdirSync(path.join(dir, 'tools/evidence'), { recursive: true });
+  copyFileSync(path.join(here, '..', 'evidence', 'scopes.mjs'), path.join(dir, 'tools/evidence/scopes.mjs'));
   writeFileSync(path.join(dir, 'docs/decisions/rulings.md'), `${LEDGER}\nPinned by \`ledger_only_name\`.\n`);
   writeFileSync(path.join(dir, 'docs/decisions/pending/a-pr.md'), `${FRAGMENT}\nPinned by \`fragment_only_name\`.\n`);
   // The directory's README is the format spec, not a fragment: it stays in scope.
