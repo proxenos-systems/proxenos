@@ -1906,19 +1906,34 @@ function selfTest() {
     }
 
     // `ls-tree`'s answer: an absent path is null, and a failed read is an
-    // instrument gap, never absent (a merge's own write would go unseen).
-    const blob = (status, stdout, stderr, error) => { try { return lsTreeBlob("r", "a b.png", { status, stdout, stderr, error }); } catch (e) { return e instanceof InstrumentError ? "gap" : "other"; } };
+    // instrument gap, never absent (a merge's own write would go unseen). The
+    // first two rows are controls (absent, present), not refusals.
+    const blob = (status, stdout, stderr, error, file) => { try { return lsTreeBlob("r", file, { status, stdout, stderr, error }); } catch (e) { return e instanceof InstrumentError ? "gap" : "other"; } };
     const oid = "0123456789abcdef0123456789abcdef01234567";
-    const missingTree = git(root, ["ls-tree", "-z", "--full-tree", oid, "--", ":(literal)a b.png"]);
+    // The real case the fix is for: a repository missing a subtree object
+    // on the path, which `rev-parse <rev>:<file>` reads as absent.
+    const holed = join(root, "holed");
+    mkdirSync(join(holed, "d"), { recursive: true });
+    writeFileSync(join(holed, "d", "a b.png"), "x");
+    for (const args of [["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-qm", "x"]]) {
+      const r = spawnSync("git", ["-C", holed, ...args], { encoding: "utf8", env });
+      if (r.status !== 0) throw new Error(`self-test: git ${args.join(" ")} in the holed repository: ${r.stderr}`);
+    }
+    const sub = git(holed, ["rev-parse", "HEAD:d"]).stdout.trim();
+    rmSync(join(holed, ".git", "objects", sub.slice(0, 2), sub.slice(2)));
+    const holedRead = git(holed, ["ls-tree", "-z", "--full-tree", "HEAD", "--", ":(literal)d/a b.png"]);
     const blobTable = [[0, "", "", undefined, null], [0, `100644 blob ${oid}\ta b.png\0`, "", undefined, oid],
+      // First among the refusals, so a splice of the status arm fails here.
+      [holedRead.status, holedRead.stdout, holedRead.stderr, holedRead.error, "gap", "d/a b.png"],
       [0, `100644 blob ${oid}\tother.png\0`, "", undefined, "gap"], [0, "garbled", "", undefined, "gap"],
       [1, "", `error: Could not read ${oid}`, undefined, "gap"], [128, "", "fatal: not a tree object", undefined, "gap"],
       [null, "", "", new Error("spawnSync git EAGAIN"), "gap"],
-      [missingTree.status, missingTree.stdout, missingTree.stderr, missingTree.error, "gap"]];
-    for (const [status, stdout, stderr, error, want] of blobTable) {
-      const got = blob(status, stdout, stderr, error);
+      // An error beside exit 0 and an entry (synthetic): the error arm alone refuses it.
+      [0, `100644 blob ${oid}\ta b.png\0`, "", new Error("spawnSync git ENOBUFS"), "gap"]];
+    for (const [status, stdout, stderr, error, want, file = "a b.png"] of blobTable) {
+      const got = blob(status, stdout, stderr, error, file);
       if (got !== want) throw new Error(`self-test: ls-tree exit ${status} (${JSON.stringify(stdout)}, ${JSON.stringify(stderr)}) read as ${JSON.stringify(got)}, not ${JSON.stringify(want)}`);
-      refused += 1;
+      if (want === "gap") refused += 1;
     }
 
     // `--out` only creates: an existing file is refused before anything is read.
