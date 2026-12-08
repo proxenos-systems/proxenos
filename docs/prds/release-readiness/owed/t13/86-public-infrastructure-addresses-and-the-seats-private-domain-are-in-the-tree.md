@@ -23,6 +23,13 @@ both are in the tree at HEAD:
 - **(C) One home address in code:** `tools/gortyn-m24/validate-m24-evidence.mjs` hard-codes a
   seat's LAN address. REL-2's RFC1918 lint would catch it; it is listed so the scrub does not miss
   a `.mjs` file.
+- **(D) Two personal-name-shaped reverse-DNS identifiers.**
+  Two distinct reverse-DNS ids whose labels read as a person's name are in the tree at beta-2
+  `65be1f7d`: one in 8 files, the other in 7. `ee/crates/proxenos-entitlementd/README.md` holds
+  both, one at its lines 344, 362, 490 and 518, the other at 381 and 458. Neither value is written
+  here. The operator added them to this scrub on 2026-12-08 (rr-759-r14-3): each is replaced at
+  HEAD in every file before the repo goes public; history is not rewritten. The App Store Connect
+  key id and team id in the same file are identifiers, not secrets, and stay public.
 
 The file list with counts (no literals) is in the operator's private notes (W2's public-flip list
 of 2026-11-12).
@@ -33,8 +40,8 @@ At REL-2's scrub, before the public flip: replace each literal at HEAD with a na
 placeholder. Fleet seat names stay public; the private domain suffix stays out of new text from
 now on, save the address check's own pattern (rr-classb-plain-text-1). History is not
 rewritten (REL-10): evidence records pin heads that must stay ancestors.
-Close with a lint or search at the scrub head that shows zero hits for (A) and (B), and that fires
-on a planted literal.
+Close with a lint or search at the scrub head that shows zero hits for (A), (B) and (D), and that
+fires on a planted literal.
 
 ## Shipped ahead of the scrub (2026-12-04)
 
