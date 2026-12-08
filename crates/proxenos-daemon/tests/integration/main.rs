@@ -55,6 +55,9 @@ mod pools_e2e;
 mod recipes_cli_e2e;
 #[cfg(unix)]
 mod recipes_e2e;
+// The shared rig's own pins: a failed attach leaves no live child.
+#[cfg(unix)]
+mod rig_discovery;
 #[cfg(unix)]
 mod routing_e2e;
 #[cfg(unix)]

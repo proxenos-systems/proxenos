@@ -454,7 +454,7 @@ impl LiveDaemon {
         ensure_proxd_signed(Path::new(daemon_bin))?;
         link_shared_firecracker_guest(state_dir.path())?;
         let home = TempDir::new().context("create the daemon's home tempdir")?;
-        let child = Command::new(daemon_bin)
+        let mut child = Command::new(daemon_bin)
             .arg("--state-dir")
             .arg(state_dir.path())
             .arg("--log-level")
@@ -505,10 +505,7 @@ impl LiveDaemon {
             .context("spawn proxd")?;
         let pid = child.id().context("daemon child has no pid")?;
         let discovery = state_dir.path().join("socket-path");
-        let socket_path = wait_for_discovery_file(&discovery, Duration::from_secs(30)).await?;
-        let conn = Connection::connect(&socket_path)
-            .await
-            .with_context(|| format!("connect to {}", socket_path.display()))?;
+        let conn = attach_spawned(&mut child, &discovery, Duration::from_secs(30)).await?;
         Ok(Self {
             child,
             pid,
@@ -580,7 +577,7 @@ impl LiveDaemon {
 
         let daemon_bin = env!("CARGO_BIN_EXE_proxd");
         link_shared_firecracker_guest(self.state_dir.path())?;
-        let child = Command::new(daemon_bin)
+        let mut child = Command::new(daemon_bin)
             .arg("--state-dir")
             .arg(self.state_dir.path())
             .arg("--log-level")
@@ -606,10 +603,7 @@ impl LiveDaemon {
             .spawn()
             .context("respawn proxd")?;
         let pid = child.id().context("respawned proxd has no pid")?;
-        let socket_path = wait_for_discovery_file(&discovery, Duration::from_secs(30)).await?;
-        let conn = Connection::connect(&socket_path)
-            .await
-            .with_context(|| format!("reconnect to {}", socket_path.display()))?;
+        let conn = attach_spawned(&mut child, &discovery, Duration::from_secs(30)).await?;
         self.child = child;
         self.pid = pid;
         self.conn = conn;
@@ -722,6 +716,49 @@ pub fn ensure_proxd_signed(proxd: &Path) -> Result<()> {
 // =============================================================================
 // IPC helpers
 // =============================================================================
+
+/// Wait for a just-spawned proxd's discovery file, then connect to the socket
+/// it names. On ANY failure the child is killed AND reaped before the error
+/// returns: the caller's `?` then drops the state dir's `TempDir`s, and a proxd
+/// still running under them would go on writing into deleted paths
+/// (owed/release-readiness/t13/122). A child that exits during the wait fails
+/// the attach at once with its status, not at the deadline.
+pub async fn attach_spawned(
+    child: &mut Child,
+    discovery: &Path,
+    timeout: Duration,
+) -> Result<Connection> {
+    let attached = async {
+        let deadline = Instant::now() + timeout;
+        let socket_path = loop {
+            if let Some(status) = child.try_wait().context("poll proxd")? {
+                return Err(anyhow!(
+                    "proxd exited before its discovery file appeared: {status}"
+                ));
+            }
+            if discovery.exists() {
+                break PathBuf::from(std::fs::read_to_string(discovery)?.trim());
+            }
+            if Instant::now() >= deadline {
+                return Err(anyhow!("discovery file did not appear in {timeout:?}"));
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        };
+        Connection::connect(&socket_path)
+            .await
+            .with_context(|| format!("connect to {}", socket_path.display()))
+    }
+    .await;
+    let Err(e) = attached else {
+        return attached;
+    };
+    // `kill` is SIGKILL then an awaited `wait`; on a child already reaped
+    // above it is a no-op `Ok`.
+    match child.kill().await {
+        Ok(()) => Err(e),
+        Err(kill) => Err(e.context(format!("and killing proxd failed: {kill}"))),
+    }
+}
 
 pub async fn wait_for_discovery_file(path: &Path, timeout: Duration) -> Result<PathBuf> {
     let deadline = Instant::now() + timeout;
