@@ -14,6 +14,7 @@ node tools/evidence/evidence.mjs validate            # CI: docs-tracker; the pre
 node tools/evidence/evidence.mjs resolve M4.2 SR-1   # print the close text a criterion points at
 node tools/evidence/evidence.mjs touched <base> [<head> | --from-merge]   # CI: docs-tracker, --from-merge, on PRs and queue entries
 node tools/evidence/evidence.mjs verdicts --record T9v [--root <abs worktree>] [--from <dir>]... [--out <file>]
+node tools/evidence/evidence.mjs census [<head>]           # once, before the public release: owed/release-readiness/t9/75
 node tools/evidence/evidence.mjs --self-test         # hermetic; a throwaway git repo
 ```
 
@@ -356,6 +357,50 @@ direction. Measured 2026-10-17 against
 `main`: the 22 registered records name 445 pins, and `gortyn/phase-7` and
 `gortyn/phase-8` each touch 17 of them (M4.x, M6.x) with no trailer; every one
 inspected is a real edit.
+
+## `census`: pins cited in closed docs, once
+
+`touched` guards a later PR, and only for the pins a registered record names
+(`owed/release-readiness/t9/74`). `census [<head>]` is the one-time look
+back that `owed/release-readiness/t9/75` asks for before the repository goes
+public; it is not wired into CI. At `<head>` (default `HEAD`) it reads:
+
+- **the closed docs**: every `.md` under `docs/prds/gortyn/` (bar its
+  `owed/`), `docs/prds/v1.0/` and `docs/foundation/`; byzantion's
+  `phase-1` to `phase-9` files; the release-readiness PRD from its
+  `## Close texts` line to the next `## `; and every owed or future item
+  whose `Status` is `Fixed` or `Resolved` (`CENSUS_*` in `evidence.mjs`);
+- in each, every backticked `lower_snake` name, as `touched` takes them;
+- **the citing commit**: the oldest commit in the doc's history (renames
+  followed) that added a line holding the name as a word;
+- the name's test fns there (`touched`'s `pinAt`), each compared with
+  `<head>` by `touched`'s span reading: a hunk in the span, a changed
+  attribute or doc block, the file deleted or renamed;
+- for a change, a cover: a `Re-verified:` line naming the pin (under any
+  record) in a form `touched` accepts, on a commit after the citation, with
+  no change to the pin after it. A line naming the pin in a refused form is
+  listed beside it.
+
+Beside each changed pin it also gives `since_last`: the change, if any,
+since the NEWEST commit that wrote the name into the doc (`last_cited_at`);
+a pin unchanged since then was edited before a later citation of it.
+
+It prints one JSON line per (doc, name) to stdout and a count per class to
+stderr: `unchanged`, `changed_covered`, `changed_uncovered`,
+`test_after_citation` (no such test at the citing commit, one at `<head>`),
+`not_a_test`, and `no_citing_commit`. `changed_uncovered` is the list each
+hit is triaged from (re-verified or recorded).
+
+Blind spots, besides `touched`'s own (a suite, a macro, prose, a cfg or
+Cargo edit outside the span, `future/0314`):
+
+- a doc whose text was copied in from another file dates its citations at
+  the copy, so a change between the first citation and the copy is missed;
+- a trailer that names a same-named pin of another claim covers this one;
+- a name added as a word before it was a citation dates the citation
+  earlier, which only widens the comparison;
+- work merged after `<head>`: `touched`, and `t9/74` for the docs outside
+  the registry.
 
 ## Collecting a new record
 

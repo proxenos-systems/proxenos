@@ -21,6 +21,7 @@
 //   node tools/evidence/evidence.mjs touched <base> [<head>] # CI: docs-tracker on PRs; a cited pin edited needs `Re-verified:`
 //   node tools/evidence/evidence.mjs verdicts --record T9v [--root <abs worktree>] [--from <dir>]... [--home <dir>]... [--out <file>]
 //        # each cited run's verdict beside its record; `validate` checks it is there
+//   node tools/evidence/evidence.mjs census [<head>]       # once: t9/75's census of pins cited in closed docs
 //   node tools/evidence/evidence.mjs --self-test           # hermetic
 //
 // `build` derives what is MECHANICAL (the criteria, their lines, the splice
@@ -1000,11 +1001,150 @@ function printTouched(t) {
   return failed.length === 0;
 }
 
+// --- census: owed/release-readiness/t9/75, once, before the public release ---
+//
+// `touched` guards later PRs, and only for pins a registered record names
+// (t9/74). Work merged before then may have edited a test that a closed doc
+// cites with no `Re-verified:` trailer. The census reads every backticked
+// test name in the closed docs, takes the commit that first cited it in each
+// doc, and compares the test's span there with the release head, by the same
+// `pinAt` / `spanChange` reading as `touched`. A change is covered by a
+// trailer naming the pin (any record) in a form `readTrailer` accepts, on a
+// commit between the citation and the head, with no change to the pin after
+// it. Blind spots: README "census".
+
+// The closed docs, as t9/75's plan names them: whole folders of closed tracks, the
+// byzantion phases its README marks CLOSED (1 to 9), the release-readiness
+// PRD's close-text section, and every owed or future item that is closed.
+const CENSUS_WHOLE = [/^docs\/prds\/gortyn\/(?!owed\/).*\.md$/, /^docs\/prds\/v1\.0\/.*\.md$/, /^docs\/foundation\/.*\.md$/, /^docs\/prds\/byzantion\/phase-[1-9]-[^/]*\.md$/];
+const CENSUS_SECTIONS = { "docs/prds/release-readiness/README.md": "## Close texts" };
+const CENSUS_ITEM = /^docs\/(?:future|prds\/[^/]+\/owed\/[^/]+)\/(?!README\.md$)[^/]+\.md$/;
+const CENSUS_CLOSED = /^> \*\*Status:\*\* (?:Fixed|Resolved)\b/m;
+
+export function censusCorpus(repo, head) {
+  const files = mustGit(repo, ["-c", "core.quotePath=false", "ls-tree", "-r", "--name-only", head, "--", "docs"]).split("\n").filter(Boolean);
+  const docs = [];
+  for (const file of files) {
+    if (CENSUS_WHOLE.some((re) => re.test(file))) docs.push({ file });
+    else if (file in CENSUS_SECTIONS) docs.push({ file, section: CENSUS_SECTIONS[file] });
+    else if (CENSUS_ITEM.test(file) && CENSUS_CLOSED.test(readAtRev(repo, head, file))) docs.push({ file });
+  }
+  return docs;
+}
+
+// The text from the line that starts with `heading` to the next `## `.
+function sectionOf(text, heading, file) {
+  const lines = text.split("\n");
+  const from = lines.findIndex((l) => l.startsWith(heading));
+  if (from < 0) throw new InstrumentError(`${file}: no line starting ${JSON.stringify(heading)}`);
+  const to = lines.findIndex((l, i) => i > from && l.startsWith("## "));
+  return lines.slice(from, to < 0 ? lines.length : to).join("\n");
+}
+
+// Each commit in `file`'s history (renames followed), oldest first, with the
+// lines it added. A merge shows no diff, so a citation is dated by the
+// branch commit that wrote it.
+function addedLines(repo, head, file) {
+  const log = mustGit(repo, ["-c", "core.quotePath=false", "log", "--follow", "-p", "--no-color", "--no-ext-diff", "--unified=0", "--format=%x1e%H", head, "--", file]);
+  return log.split("\x1e").filter(Boolean).map((entry) => {
+    const [commit, ...rest] = entry.split("\n");
+    return { commit, added: rest.filter((l) => l.startsWith("+") && !l.startsWith("+++")).join("\n") };
+  }).reverse();
+}
+
+const word = (name) => new RegExp(`(?<![A-Za-z0-9_])${name}(?![A-Za-z0-9_])`);
+
+// The test fns named `name` at `rev`, by file (`pinAt`'s reading).
+function testFilesAt(repo, rev, name, cache) {
+  const key = `${rev} ${name}`;
+  if (cache.has(key)) return cache.get(key);
+  const grep = git(repo, ["-c", "core.quotePath=false", "grep", "--no-color", "-n", "-E", `fn ${name}([^A-Za-z0-9_]|$)`, rev, "--", "*.rs"]);
+  if (grep.status > 1) throw new InstrumentError(`git grep: ${grep.stderr.trim()}`);
+  const files = new Set();
+  const read = new Map();
+  for (const line of grep.stdout.split("\n").filter(Boolean)) {
+    const [, file, n] = line.slice(rev.length + 1).match(/^(.*?):(\d+):/) ?? [];
+    if (!file) continue;
+    if (!read.has(file)) read.set(file, readAtRev(repo, rev, file).split("\n"));
+    if (pinAt(read.get(file), Number(n), [name])) files.add(file);
+  }
+  cache.set(key, [...files]);
+  return cache.get(key);
+}
+
+export function census({ repo = REPO, head = "HEAD", docs } = {}) {
+  noShallow(repo);
+  const tip = mustGit(repo, ["rev-parse", head]).trim();
+  docs ??= censusCorpus(repo, tip);
+
+  // Every Re-verified line in the head's history, with the commit it sits on.
+  const trailers = mustGit(repo, ["log", "--format=%x1e%H%n%B", tip]).split("\x1e").filter(Boolean).flatMap((entry) => {
+    const [commit, ...body] = entry.split("\n");
+    return body.map((l) => l.trim()).filter((l) => l.startsWith("Re-verified:")).map((line) => ({ line, commit, ...readTrailer(line) }));
+  });
+  const ancestor = new Map();
+  const isAncestor = (a, b) => {
+    const key = `${a} ${b}`;
+    if (!ancestor.has(key)) ancestor.set(key, git(repo, ["merge-base", "--is-ancestor", a, b]).status === 0);
+    return ancestor.get(key);
+  };
+  const changes = new Map();
+  const changed = (from, file, name) => {
+    const key = `${from} ${file} ${name}`;
+    if (!changes.has(key)) changes.set(key, spanChange(repo, from, tip, file, name));
+    return changes.get(key);
+  };
+  const tests = new Map();
+
+  const rows = [];
+  for (const { file: doc, section } of docs) {
+    const whole = readAtRev(repo, tip, doc);
+    const text = section ? sectionOf(whole, section, doc) : whole;
+    const names = [...new Set([...text.matchAll(IDENT)].map((m) => m[1]))].sort();
+    if (names.length === 0) continue;
+    const history = addedLines(repo, tip, doc);
+    for (const name of names) {
+      const cite = history.find((h) => word(name).test(h.added))?.commit ?? null;
+      // A later commit that wrote the name into the doc again: an edit made
+      // before it may be one the doc's author already saw.
+      const last = history.findLast((h) => word(name).test(h.added))?.commit ?? null;
+      const row = { doc, name, cited_at: cite, last_cited_at: last, class: null, pins: [] };
+      rows.push(row);
+      if (!cite) { row.class = "no_citing_commit"; continue; }
+      const files = testFilesAt(repo, cite, name, tests);
+      if (files.length === 0) {
+        row.class = testFilesAt(repo, tip, name, tests).length > 0 ? "test_after_citation" : "not_a_test";
+        continue;
+      }
+      for (const file of files) {
+        const why = changed(cite, file, name);
+        if (!why) { row.pins.push({ file, why: null, since_last: null, cover: null }); continue; }
+        const sinceLast = last === cite ? why : changed(last, file, name);
+        // The newest accepted trailer after the citation that the pin has not changed since.
+        const cover = trailers.find((t) => !t.problem && t.pin === name && isAncestor(cite, t.commit) && !changed(t.commit, file, name));
+        const refused = trailers.filter((t) => t.problem && t.pin === name && isAncestor(cite, t.commit)).map((t) => `${t.commit.slice(0, 12)} ${t.line}`);
+        row.pins.push({ file, why, since_last: sinceLast, cover: cover ? `${cover.commit.slice(0, 12)} ${cover.line}` : null, ...(refused.length ? { refused } : {}) });
+      }
+      row.class = row.pins.some((p) => p.why && !p.cover) ? "changed_uncovered" : row.pins.some((p) => p.why) ? "changed_covered" : "unchanged";
+    }
+  }
+  return { head: tip, docs: docs.length, rows };
+}
+
+const CENSUS_CLASSES = ["unchanged", "changed_covered", "changed_uncovered", "test_after_citation", "not_a_test", "no_citing_commit"];
+
+function printCensus(c) {
+  for (const r of c.rows) console.log(JSON.stringify(r));
+  const counts = CENSUS_CLASSES.map((k) => `${k} ${c.rows.filter((r) => r.class === k).length}`).join(", ");
+  console.error(`census: ${c.head}, ${c.docs} closed doc(s), ${c.rows.length} (doc, name) pair(s): ${counts}`);
+}
+
 const USAGE = `usage: evidence.mjs build --record NAME --rev SHA --base FILE [--scrape-splices] [--note TEXT]
        evidence.mjs validate
        evidence.mjs resolve NAME ID
        evidence.mjs touched BASE [HEAD | --from-merge]
        evidence.mjs verdicts --record NAME [--root DIR] [--from DIR]... [--home DIR]... [--out FILE]
+       evidence.mjs census [HEAD]
        evidence.mjs --self-test`;
 
 // What one `panoptest show <id> --json` answered. Its exit code is the stored
@@ -1048,6 +1188,7 @@ function main(argv) {
     if (!printTouched(touched({ base: rest[0], head: rest[1] ?? "HEAD" }))) process.exit(1);
     return;
   }
+  if (cmd === "census" && rest.length <= 1) return printCensus(census({ head: rest[0] ?? "HEAD" }));
   if (cmd === "verdicts") {
     const opts = { from: [], home: [] };
     for (let i = 0; i < rest.length; i += 1) {
@@ -1623,7 +1764,8 @@ function selfTest() {
     refused += 1;
 
     const touchedCases = selfTestTouched(env);
-    console.log(`self-test: three records (two PRDs) build and validate at a rev the working tree has moved past, a fourth from a third PRD builds and validates with a three-digit item, ${refused} mutations are refused, the symlinked CLI runs, and touched decides ${touchedCases} cases`);
+    const censusCases = selfTestCensus(env);
+    console.log(`self-test: three records (two PRDs) build and validate at a rev the working tree has moved past, a fourth from a third PRD builds and validates with a three-digit item, ${refused} mutations are refused, the symlinked CLI runs, touched decides ${touchedCases} cases, and census decides ${censusCases} cases`);
   } finally { rmSync(root, { recursive: true, force: true }); }
 }
 
@@ -1843,6 +1985,85 @@ ${extra}`;
     for (const [k, v] of [["diff.noprefix", "true"], ["color.ui", "always"], ["color.diff", "always"]]) g("config", k, v);
     expect("the pin edited under diff.noprefix and forced colour", weaken, "weaken", { failed: "the_pinned_case" });
     for (const k of ["diff.noprefix", "color.ui", "color.diff"]) g("config", "--unset", k);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+  return cases;
+}
+
+// `census` against its own throwaway repo: one closed doc cites eight names
+// at the first commit, a later commit edits some of the tests, a commit
+// carries trailers, a last commit edits more and adds a second closed doc;
+// every (doc, name) pair's class is checked, and the corpus filter too.
+function selfTestCensus(env) {
+  const root = mkdtempSync(join(tmpdir(), "evidence-census-"));
+  const g = (...args) => {
+    const r = spawnSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8", env });
+    if (r.status !== 0) throw new Error(`self-test: git ${args.join(" ")}: ${r.stderr}`);
+    return r.stdout.trim();
+  };
+  const w = (p, s) => { mkdirSync(dirname(join(root, p)), { recursive: true }); writeFileSync(join(root, p), s); };
+  const edit = (p, from, to) => {
+    const before = readFileSync(join(root, p), "utf8");
+    if (!before.includes(from)) throw new Error(`self-test: census fixture: ${p} lacks ${JSON.stringify(from)}`);
+    w(p, before.replace(from, to));
+  };
+  const test = (name, body = "    assert!(true);") => `#[test]\nfn ${name}() {\n${body}\n}\n`;
+  const commit = (message) => { g("add", "-A"); g("commit", "-q", "--allow-empty", "-m", message); };
+  let cases = 0;
+  try {
+    g("init", "-q", "-b", "main");
+    w("src/t.rs", ["kept_case", "edited_case", "covered_case", "late_case", "attr_case", "refused_case"].map((n) => test(n)).join("\n") + "\nfn not_a_test_case() {}\n");
+    w("src/m.rs", test("moved_case"));
+    w("docs/closed.md", "# Closed\n\nPinned by `kept_case`, `edited_case`, `covered_case`, `late_case`,\n`attr_case`, `refused_case`, `src::m::moved_case`, `future_case` and\n`not_a_test_case`.\n");
+    w("docs/open.md", "# Open\n\n`kept_case` is cited in a doc outside the census.\n");
+    w("docs/future/0001-closed.md", "# future/0001\n\n> **Status:** Fixed\n\n`attr_case` pins the fix.\n");
+    w("docs/future/0002-open.md", "# future/0002\n\n> **Status:** Open\n\n`edited_case` is cited by an open item.\n");
+    commit("the citations");
+    edit("src/t.rs", "fn edited_case() {\n    assert!(true);", "fn edited_case() {\n    assert!(false || true);");
+    edit("src/t.rs", "fn covered_case() {\n    assert!(true);", "fn covered_case() {\n    assert!(1 == 1);");
+    edit("src/t.rs", "fn late_case() {\n    assert!(true);", "fn late_case() {\n    assert!(2 == 2);");
+    edit("src/t.rs", "fn refused_case() {\n    assert!(true);", "fn refused_case() {\n    assert!(3 == 3);");
+    commit("the edits");
+    edit("docs/closed.md", "`not_a_test_case`.\n", "`not_a_test_case`.\n\n`late_case` again.\n");
+    commit("the re-verification\n\nRe-verified: X covered_case — mechanical: the assertion is the same truth\nRe-verified: X late_case — mechanical: the assertion is the same truth\nRe-verified: X refused_case — CI run green");
+    edit("src/t.rs", "fn late_case() {\n    assert!(2 == 2);", "fn late_case() {\n    assert!(4 == 4);");
+    edit("src/t.rs", "#[test]\nfn attr_case", "#[test]\n#[ignore]\nfn attr_case");
+    g("mv", "src/m.rs", "src/n.rs");
+    w("src/f.rs", test("future_case"));
+    w("docs/later.md", "# Later\n\n`edited_case` cited after its edit.\n");
+    edit("docs/closed.md", "`late_case` again.\n", "`late_case` again.\n`edited_case` again, after its edit.\n");
+    commit("after the trailers");
+    const docs = censusCorpus(root, "HEAD").filter((d) => d.file.startsWith("docs/future/")).map((d) => d.file);
+    if (JSON.stringify(docs) !== JSON.stringify(["docs/future/0001-closed.md"])) throw new Error(`self-test: census corpus took ${JSON.stringify(docs)} of the items, not the Fixed one alone`);
+    cases += 1;
+    const got = census({ repo: root, docs: [{ file: "docs/closed.md" }, { file: "docs/later.md" }, { file: "docs/future/0001-closed.md" }] });
+    const want = {
+      "docs/closed.md kept_case": "unchanged",
+      "docs/closed.md edited_case": "changed_uncovered",
+      "docs/closed.md covered_case": "changed_covered",
+      "docs/closed.md late_case": "changed_uncovered",
+      "docs/closed.md attr_case": "changed_uncovered",
+      "docs/closed.md refused_case": "changed_uncovered",
+      "docs/closed.md moved_case": "changed_uncovered",
+      "docs/closed.md future_case": "test_after_citation",
+      "docs/closed.md not_a_test_case": "not_a_test",
+      "docs/later.md edited_case": "unchanged",
+      "docs/future/0001-closed.md attr_case": "changed_uncovered",
+    };
+    const seen = Object.fromEntries(got.rows.map((r) => [`${r.doc} ${r.name}`, r.class]));
+    for (const [k, v] of Object.entries(want)) {
+      if (seen[k] !== v) throw new Error(`self-test: census reads ${k} as ${JSON.stringify(seen[k])}, not ${v}`);
+      cases += 1;
+    }
+    if (Object.keys(seen).length !== Object.keys(want).length) throw new Error(`self-test: census read ${JSON.stringify(Object.keys(seen))}`);
+    // The column beside the class: changed since the doc's last citation.
+    const since = (doc, name) => got.rows.find((r) => r.doc === doc && r.name === name).pins.map((p) => p.since_last !== null);
+    for (const [doc, name, want] of [["docs/closed.md", "edited_case", false], ["docs/closed.md", "late_case", true], ["docs/closed.md", "attr_case", true]]) {
+      if (JSON.stringify(since(doc, name)) !== JSON.stringify([want])) throw new Error(`self-test: census reads ${doc} ${name} as changed since its last citation ${JSON.stringify(since(doc, name))}, not [${want}]`);
+      cases += 1;
+    }
+    const refusedRow = got.rows.find((r) => r.name === "refused_case");
+    if (!refusedRow.pins[0].refused?.some((l) => l.includes("CI run green"))) throw new Error(`self-test: census did not list refused_case's refused trailer: ${JSON.stringify(refusedRow)}`);
+    cases += 1;
   } finally { rmSync(root, { recursive: true, force: true }); }
   return cases;
 }
