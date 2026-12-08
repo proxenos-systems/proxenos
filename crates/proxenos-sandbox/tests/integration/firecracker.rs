@@ -2711,9 +2711,10 @@ fn err(r: &ExecutionReport) -> String {
 
 /// The byzantion/9.4 live lane: a REAL Firecracker micro-VM with a writable
 /// host `Bind` served as a 9p share (byzantion/9.3), proving the round-trip
-/// both directions and the S8 mmap-exec property (execve out of a `cache=mmap`
-/// 9p mount). Skips unless PROXENOS_LIVE_FIRECRACKER_TESTS=1 + a guest image
-/// built from a tree carrying the 9.4 `proxenos.mount9p` entrypoint branch.
+/// both directions and the S8 mmap-exec property (an ELF and a shared object
+/// on the `cache=mmap` 9p mount mapped executable). Skips unless
+/// PROXENOS_LIVE_FIRECRACKER_TESTS=1 + a guest image built from a tree carrying
+/// the 9.4 `proxenos.mount9p` entrypoint branch.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn live_fc_writable_bind_roundtrip() {
     let _ = tracing_subscriber::fmt()
@@ -2817,14 +2818,17 @@ async fn live_fc_writable_bind_roundtrip() {
         }
         eprintln!("FC-LIVE-9P: host->guest read OK");
 
-        // S8 (mmap-exec): copy a dynamic binary ONTO the cache=mmap share, then
-        // execve it out of the mount. `cache=none` would refuse the mmap the ELF
-        // loader needs; this proves `cache=mmap` admits execve/dlopen from the
-        // workspace — the property the phase-9 S8 probe cares about (a harness
-        // execve's tools out of /workspace: esbuild, `.node` addons). Node is a
-        // real dynamically-linked binary (it also dlopens libs from the rootfs),
-        // so `node --version` from the share exercises both. Network-free, so it
-        // runs on every live pass; no `cache=loose` fallback is needed.
+        // S8 (mmap-exec): a harness execve's tools out of /workspace and its
+        // runtimes load shared objects from it (esbuild, `.node` addons), so an
+        // ELF on the share must be mapped executable by the kernel's ELF loader,
+        // and a shared object on it by `ld.so` (the `_dl_map_object` path a
+        // `dlopen` takes). Both files are copied from the guest's rootfs and are
+        // small, so the step writes little to the share: `cat` needs only
+        // libc, and libattr is a Pre-Depends of Essential coreutils. Exit 0 alone
+        // does not prove the preload half (`ld.so` only warns about a preload it
+        // cannot map, then runs the program), so the program prints its own maps
+        // and each file must have an executable mapping by its path on the share.
+        let s8_started = std::time::Instant::now();
         let x = try_exec_with_wall(
             &fx,
             s8_pass,
@@ -2833,8 +2837,9 @@ async fn live_fc_writable_bind_roundtrip() {
                 "sh",
                 "-c",
                 concat!(
-                    "cp \"$(command -v node)\" /workspace/node-fromshare",
-                    " && /workspace/node-fromshare --version",
+                    "set -e; cp /usr/bin/cat /workspace/s8-cat; ",
+                    "cp /usr/lib/x86_64-linux-gnu/libattr.so.1 /workspace/s8-libattr.so.1; ",
+                    "LD_PRELOAD=/workspace/s8-libattr.so.1 /workspace/s8-cat /proc/self/maps",
                 ),
             ],
             vec![],
@@ -2842,16 +2847,33 @@ async fn live_fc_writable_bind_roundtrip() {
         )
         .await
         .map_err(|e| format!("S8 mmap-exec: {e}"))?;
+        let s8_ms = s8_started.elapsed().as_millis();
+        let maps = out(&x);
         if x.exit_code != Some(0) {
             return Err(format!(
-                "S8 mmap-exec: a binary on the share must execve (exit_code={:?}); stderr={}",
+                "S8 mmap-exec: the script did not exit 0 (exit_code={:?}, termination={:?}); \
+                 stdout={maps} stderr={}",
                 x.exit_code,
+                x.termination,
                 err(&x)
             ));
         }
+        for path in ["/workspace/s8-cat", "/workspace/s8-libattr.so.1"] {
+            // A maps line's fields: address, perms, offset, dev, inode, path.
+            let mapped_exec = maps.lines().any(|line| {
+                let fields: Vec<&str> = line.split_ascii_whitespace().collect();
+                fields.get(1).is_some_and(|perms| perms.contains('x'))
+                    && fields.get(5) == Some(&path)
+            });
+            if !mapped_exec {
+                return Err(format!(
+                    "S8 mmap-exec: no executable mapping of {path}; stdout={maps} stderr={}",
+                    err(&x)
+                ));
+            }
+        }
         eprintln!(
-            "FC-LIVE-9P: S8 mmap-exec OK (node {} from the share)",
-            out(&x).trim()
+            "FC-LIVE-9P: S8 mmap-exec OK (cat + libattr.so.1 mapped from the share; {s8_ms} ms)"
         );
         Ok(())
     }
