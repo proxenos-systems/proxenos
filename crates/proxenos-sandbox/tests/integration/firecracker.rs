@@ -2743,6 +2743,14 @@ async fn live_fc_writable_bind_roundtrip() {
         }],
         ..live_vm_spec()
     };
+    // Every pass is minted before create (one capability check per exec, as
+    // `exec_sh` makes), and the probe reports each step's failure as a value,
+    // so nothing between create and destroy may panic: a failing step still
+    // destroys the VM before the test asserts.
+    let write_pass = fx.mint_pass().await;
+    let read_pass = fx.mint_pass().await;
+    let s8_pass = fx.mint_pass().await;
+    let destroy_pass = fx.mint_pass().await;
     let sandbox = fx
         .backend
         .create(
@@ -2755,76 +2763,109 @@ async fn live_fc_writable_bind_roundtrip() {
         )
         .await
         .expect("create a real Firecracker sandbox with a writable 9p Bind");
-    wait_for_handshake(&fx, sandbox.id).await;
-    eprintln!("FC-LIVE-9P: booted with /workspace bound over 9p");
+    let probe: Result<(), String> = async {
+        try_wait_for_handshake(&fx, sandbox.id).await?;
+        eprintln!("FC-LIVE-9P: booted with /workspace bound over 9p");
 
-    // Round-trip A: the guest writes -> the host observes the file on the share.
-    let w = exec_sh(
-        &fx,
-        sandbox.id,
-        "echo guest-wrote-this > /workspace/from-guest.txt && sync",
-    )
-    .await;
-    assert_eq!(
-        w.exit_code,
-        Some(0),
-        "guest write failed; stderr={}",
-        err(&w)
-    );
-    let host_saw = std::fs::read_to_string(host_share.path().join("from-guest.txt"))
-        .expect("the host must see the guest-written file on the 9p share");
-    assert_eq!(
-        host_saw.trim(),
-        "guest-wrote-this",
-        "guest->host 9p content"
-    );
-    eprintln!("FC-LIVE-9P: guest->host write OK");
-
-    // Round-trip B: the host wrote from-host.txt at setup -> the guest reads it.
-    let r = exec_sh(&fx, sandbox.id, "cat /workspace/from-host.txt").await;
-    assert_eq!(
-        r.exit_code,
-        Some(0),
-        "guest read failed; stderr={}",
-        err(&r)
-    );
-    assert!(
-        out(&r).contains("host-wrote-this"),
-        "the guest must read the host-written file; out={} stderr={}",
-        out(&r),
-        err(&r)
-    );
-    eprintln!("FC-LIVE-9P: host->guest read OK");
-
-    // S8 (mmap-exec): copy a dynamic binary ONTO the cache=mmap share, then
-    // execve it out of the mount. `cache=none` would refuse the mmap the ELF
-    // loader needs; this proves `cache=mmap` admits execve/dlopen from the
-    // workspace — the property the phase-9 S8 probe cares about (a harness
-    // execve's tools out of /workspace: esbuild, `.node` addons). Node is a
-    // real dynamically-linked binary (it also dlopens libs from the rootfs),
-    // so `node --version` from the share exercises both. Network-free, so it
-    // runs on every live pass; no `cache=loose` fallback is needed.
-    let x = exec_sh(
-        &fx,
-        sandbox.id,
-        "cp \"$(command -v node)\" /workspace/node-fromshare && /workspace/node-fromshare --version",
-    )
-    .await;
-    assert_eq!(
-        x.exit_code,
-        Some(0),
-        "S8 mmap-exec: a binary on the cache=mmap 9p share must execve; stderr={}",
-        err(&x)
-    );
-    eprintln!(
-        "FC-LIVE-9P: S8 mmap-exec OK (node {} from the share)",
-        out(&x).trim()
-    );
-
-    fx.backend
-        .destroy(fx.mint_pass().await, sandbox.id, "test done".into())
+        // Round-trip A: the guest writes -> the host observes the file on the share.
+        let w = try_exec_with_wall(
+            &fx,
+            write_pass,
+            sandbox.id,
+            &[
+                "sh",
+                "-c",
+                "echo guest-wrote-this > /workspace/from-guest.txt && sync",
+            ],
+            vec![],
+            Duration::from_secs(15),
+        )
         .await
-        .unwrap();
+        .map_err(|e| format!("round-trip A (guest write): {e}"))?;
+        if w.exit_code != Some(0) {
+            return Err(format!(
+                "round-trip A: guest write failed (exit_code={:?}); stderr={}",
+                w.exit_code,
+                err(&w)
+            ));
+        }
+        let host_saw = std::fs::read_to_string(host_share.path().join("from-guest.txt"))
+            .map_err(|e| format!("round-trip A: the host must see the guest-written file: {e}"))?;
+        if host_saw.trim() != "guest-wrote-this" {
+            return Err(format!("round-trip A: guest->host 9p content {host_saw:?}"));
+        }
+        eprintln!("FC-LIVE-9P: guest->host write OK");
+
+        // Round-trip B: the host wrote from-host.txt at setup -> the guest reads it.
+        let r = try_exec_with_wall(
+            &fx,
+            read_pass,
+            sandbox.id,
+            &["sh", "-c", "cat /workspace/from-host.txt"],
+            vec![],
+            Duration::from_secs(15),
+        )
+        .await
+        .map_err(|e| format!("round-trip B (guest read): {e}"))?;
+        if r.exit_code != Some(0) || !out(&r).contains("host-wrote-this") {
+            return Err(format!(
+                "round-trip B: guest read failed (exit_code={:?}); out={} stderr={}",
+                r.exit_code,
+                out(&r),
+                err(&r)
+            ));
+        }
+        eprintln!("FC-LIVE-9P: host->guest read OK");
+
+        // S8 (mmap-exec): copy a dynamic binary ONTO the cache=mmap share, then
+        // execve it out of the mount. `cache=none` would refuse the mmap the ELF
+        // loader needs; this proves `cache=mmap` admits execve/dlopen from the
+        // workspace — the property the phase-9 S8 probe cares about (a harness
+        // execve's tools out of /workspace: esbuild, `.node` addons). Node is a
+        // real dynamically-linked binary (it also dlopens libs from the rootfs),
+        // so `node --version` from the share exercises both. Network-free, so it
+        // runs on every live pass; no `cache=loose` fallback is needed.
+        let x = try_exec_with_wall(
+            &fx,
+            s8_pass,
+            sandbox.id,
+            &[
+                "sh",
+                "-c",
+                concat!(
+                    "cp \"$(command -v node)\" /workspace/node-fromshare",
+                    " && /workspace/node-fromshare --version",
+                ),
+            ],
+            vec![],
+            Duration::from_secs(15),
+        )
+        .await
+        .map_err(|e| format!("S8 mmap-exec: {e}"))?;
+        if x.exit_code != Some(0) {
+            return Err(format!(
+                "S8 mmap-exec: a binary on the share must execve (exit_code={:?}); stderr={}",
+                x.exit_code,
+                err(&x)
+            ));
+        }
+        eprintln!(
+            "FC-LIVE-9P: S8 mmap-exec OK (node {} from the share)",
+            out(&x).trim()
+        );
+        Ok(())
+    }
+    .await;
+    if let Err(e) = &probe {
+        eprintln!("FC-LIVE-9P: failed, destroying before the assert: {e}");
+    }
+    fx.backend
+        .destroy(destroy_pass, sandbox.id, "test done".into())
+        .await
+        .expect("destroy the writable-bind sandbox");
+    if let Err(e) = probe {
+        panic!("{e}");
+    }
 }
 
 /// The byzantion/8.2 live lane: boot a REAL Firecracker micro-VM from the
