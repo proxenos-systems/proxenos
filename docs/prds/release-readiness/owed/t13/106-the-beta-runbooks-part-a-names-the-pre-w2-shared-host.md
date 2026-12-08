@@ -20,9 +20,9 @@ commands on `proxenos-entitlement-beta-1`.
 
 ## Smaller stale lines
 
-- `docs/prds/release-readiness/README.md:385-386` (the Defaults bullet on the beta ring's hosts: a
+- `docs/prds/release-readiness/README.md:465-466` (the Defaults bullet on the beta ring's hosts: a
   second compose project on the existing entitlement host; its as-built sentence says otherwise) and
-  `:489` (the custody table's "while co-hosted") read as co-hosted.
+  `:569` (the custody table's "while co-hosted") read as co-hosted.
 - `docs/beta/operator-runbook.md:5`: "Nothing here has been run yet."
 - `docs/beta/operator-runbook.md:338`: Part B's "The operator rules before W2."
 

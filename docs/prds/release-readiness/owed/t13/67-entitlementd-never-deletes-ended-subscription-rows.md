@@ -14,7 +14,7 @@ entitlementd has no retention rule for its rows:
 - An `app_store` row that goes `Inactive` is kept, not deleted, by design: the rebind bookkeeping
   needs the prior row (`ee/crates/proxenos-entitlementd/src/store.rs:58-60`, the same on beta-2).
 - A comp row is deleted only by the operator's `comp remove` (`store.rs:912`). An expired comp row
-  stays (beta-2 `docs/prds/release-readiness/README.md:377`).
+  stays (beta-2 `docs/prds/release-readiness/README.md:551`).
 - The store sets no `secure_delete`.
 
 ## What is owed

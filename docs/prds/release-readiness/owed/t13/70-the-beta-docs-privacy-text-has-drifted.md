@@ -19,17 +19,17 @@ are "Apple's service, not ours" (`docs/beta/README.md:39-40`).
 
 **2. Tester notes.** Two places say the name-or-email ↔ root-fingerprint notes last until the
 beta ends:
-- the PRD's data inventory (`docs/prds/release-readiness/README.md:378`);
+- the PRD's data inventory (`docs/prds/release-readiness/README.md:552`);
 - the notice (`docs/beta/README.md:33`).
 
 The runbook's decommission step deletes them with the volume, within 30 days of the beta's end
-(`docs/beta/operator-runbook.md:252-255`, A10). The fix: both places say the notes are deleted
+(`docs/beta/operator-runbook.md:287-288`, A10). The fix: both places say the notes are deleted
 within 30 days of the beta's end.
 
 **3. "Root hash per mint."** Three places say the entitlement service's log records each mesh's
 root hash on every voucher mint and bind:
 - `ee/crates/proxenos-entitlementd/compose.beta.yaml:76-77`;
-- the PRD's data inventory (`docs/prds/release-readiness/README.md:379`);
+- the PRD's data inventory (`docs/prds/release-readiness/README.md:553`);
 - the notice (`docs/beta/README.md:31`).
 
 The code logs no per-root identifier at info or above:
