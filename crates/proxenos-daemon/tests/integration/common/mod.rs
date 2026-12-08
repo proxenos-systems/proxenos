@@ -718,11 +718,11 @@ pub fn ensure_proxd_signed(proxd: &Path) -> Result<()> {
 // =============================================================================
 
 /// Wait for a just-spawned proxd's discovery file, then connect to the socket
-/// it names. On ANY failure the child is killed AND reaped before the error
-/// returns: the caller's `?` then drops the state dir's `TempDir`s, and a proxd
-/// still running under them would go on writing into deleted paths
-/// (owed/release-readiness/t13/122). A child that exits during the wait fails
-/// the attach at once with its status, not at the deadline.
+/// it names. On ANY failure the child is killed AND reaped (within a bound)
+/// before the error returns: the caller's `?` then drops the state dir's
+/// `TempDir`s, and a proxd still running under them would go on writing into
+/// deleted paths (owed/release-readiness/t13/122). A child that exits during
+/// the wait fails the attach at once with its status, not at the deadline.
 pub async fn attach_spawned(
     child: &mut Child,
     discovery: &Path,
@@ -753,10 +753,16 @@ pub async fn attach_spawned(
         return attached;
     };
     // `kill` is SIGKILL then an awaited `wait`; on a child already reaped
-    // above it is a no-op `Ok`.
-    match child.kill().await {
-        Ok(()) => Err(e),
-        Err(kill) => Err(e.context(format!("and killing proxd failed: {kill}"))),
+    // above it is a no-op `Ok`. The wait is bounded: a proxd SIGKILL cannot
+    // end (stuck in an uninterruptible sleep) must not hang the test, so past
+    // the bound the error says the child was left unreaped.
+    const KILL_REAP_BOUND: Duration = Duration::from_secs(10);
+    match tokio::time::timeout(KILL_REAP_BOUND, child.kill()).await {
+        Ok(Ok(())) => Err(e),
+        Ok(Err(kill)) => Err(e.context(format!("and killing proxd failed: {kill}"))),
+        Err(_) => Err(e.context(format!(
+            "and proxd was not reaped within {KILL_REAP_BOUND:?} of its SIGKILL"
+        ))),
     }
 }
 

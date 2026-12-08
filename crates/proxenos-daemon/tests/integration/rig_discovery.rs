@@ -8,7 +8,7 @@
 //! daemon start is involved.
 
 use crate::common::attach_spawned;
-use anyhow::{Result, anyhow};
+use anyhow::{Context, Result, anyhow};
 use std::process::Stdio;
 use std::time::Duration;
 use tempfile::TempDir;
@@ -27,6 +27,7 @@ async fn a_timed_out_attach_kills_and_reaps_the_child() -> Result<()> {
         .arg("60")
         .stdin(Stdio::null())
         .spawn()?;
+    let pid = child.id().context("the child has no pid")?.to_string();
     let started = Instant::now();
     let err = match attach_spawned(
         &mut child,
@@ -39,8 +40,15 @@ async fn a_timed_out_attach_kills_and_reaps_the_child() -> Result<()> {
         Err(e) => e,
     };
     let elapsed = started.elapsed();
-    let reaped = child.try_wait()?;
-    if reaped.is_none() {
+    // Asked BEFORE this test's own `try_wait`, which would reap a child that
+    // was killed but not waited for: `kill -0` still finds an unreaped
+    // zombie, so only a reap inside the attach reads as gone.
+    let still_there = std::process::Command::new("kill")
+        .args(["-0", &pid])
+        .stderr(Stdio::null())
+        .status()?
+        .success();
+    if child.try_wait()?.is_none() {
         // Leave nothing behind whatever the verdict.
         let _ = child.kill().await;
     }
@@ -49,8 +57,8 @@ async fn a_timed_out_attach_kills_and_reaps_the_child() -> Result<()> {
         "unexpected error: {err:#}"
     );
     anyhow::ensure!(
-        reaped.is_some(),
-        "the child was still running after the failed attach returned"
+        !still_there,
+        "the child was still running, or unreaped, after the failed attach returned"
     );
     anyhow::ensure!(elapsed < PROMPT, "the attach took {elapsed:?}");
     Ok(())

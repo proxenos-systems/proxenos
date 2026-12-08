@@ -247,7 +247,7 @@
 
 **[122](./122-the-daemon-test-rig-leaks-proxd-when-its-discovery-wait-fails.md)** The daemon test rig leaks proxd when its discovery wait fails — Owed · defect · minor · cost.
 
-**[123](./123-four-daemon-e2e-files-spawn-proxd-with-their-own-wait-and-no-kill-on-failure.md)** Four daemon e2e files spawn proxd with their own wait and no kill on failure — Owed · defect · minor · cost.
+**[123](./123-four-daemon-e2e-files-spawn-proxd-with-their-own-wait-and-no-kill-on-failure.md)** Four daemon e2e files spawn proxd with their own wait and no reap on failure — Owed · defect · minor · cost.
 
 <!-- owed/release-readiness/t13/124: unfiled -->
 
