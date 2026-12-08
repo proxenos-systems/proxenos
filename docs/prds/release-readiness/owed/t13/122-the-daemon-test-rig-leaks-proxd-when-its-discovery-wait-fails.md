@@ -1,10 +1,11 @@
 # owed/release-readiness/t13/122 — The daemon test rig leaks proxd when its discovery wait fails
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** minor
 > **Owed-because:** cost
 > **Filed:** 2026-12-08 — the arbiter's rule-24 finding on nightly-cache-refresh run 48025285219 (eir); number assigned by the orchestrator
+> **Fixed:** PR #908 (2026-12-08) — shipped crates/proxenos-daemon/tests/integration/common/mod.rs::attach_spawned; deviation the kill-and-reap is bounded at 10 s, restart's wait for the old proxd stays unbounded, and Drop still sends SIGKILL with no wait (Bounds); pin crates/proxenos-daemon/tests/integration/rig_discovery.rs::a_timed_out_attach_kills_and_reaps_the_child; run 20261208-193252Z-63569-000000 MET 0/1; applies when always
 
 ## The gap
 
@@ -27,8 +28,7 @@ the whole 30 s and reports only that the file did not appear.
 - restart still waits for the old proxd after its SIGKILL with no bound, as before this fix: a proxd that SIGKILL
   cannot end (uninterruptible sleep) holds the restart until nextest's slow-timeout fails the test visibly. Not the
   failed-attach leak this item fixes; no pin can drive it.
-- Four files keep their own spawn and wait, SIGKILL proxd by pid with no reap on an `Err`, and send nothing on a
-  panic: owed/release-readiness/t13/123.
+- Other e2e files keep their own spawn and wait and do not reap proxd on a failure: owed/release-readiness/t13/123.
 
 ## Candidate fix
 
