@@ -213,7 +213,7 @@ cmd = ["node", "tools/evidence/evidence.mjs", "--self-test"]
 parser = "generic"
 expect = "pass"
 timeout = "2m"
-description = "tools/evidence in a throwaway repo: records build and validate at a rev the working tree moved past, and every mutation of a record, the registry or a cited run's verdicts is refused; the verdicts collector writes one line per cited run id from the store or from a copied run directory, with the worktree root and home shortened, a real show sample keeping env var names only, and refuses a run found nowhere or a local path left after shortening; a record that predates the verdicts file is skipped and only that one; touched decides its cases. CI runs the same command (docs-tracker); this registers it for splice proofs"
+description = "tools/evidence in a throwaway repo: records build and validate at a rev the working tree moved past, and every mutation of a record, the registry or a cited run's verdicts is refused; the verdicts collector writes one line per cited run id from the store or from a copied run directory, with the worktree root and home shortened, a real show sample keeping env var names only, and refuses a run found nowhere or a local path left after shortening; a record that predates the verdicts file is skipped and only that one; touched decides its cases; census (t9/75) classes each cited name, its since-last-citation column and a test gone from its file. CI runs the same command (docs-tracker); this registers it for splice proofs"
 
 [suite.ci-gate-table]
 cmd = ["python3", "-I", "scripts/ci-gate-table.py"]

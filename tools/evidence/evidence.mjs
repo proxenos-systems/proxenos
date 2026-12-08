@@ -820,7 +820,7 @@ function whyHit(repo, pin, name, hunks, deleted, to, linesAt) {
 // Whether `from..to` changes the test fns named `name` in `file`, located at
 // `from`: the reason, or null. A file or fn absent at `from` is a change only
 // if it is back at `to` (a pin deleted under its trailer stays deleted).
-function spanChange(repo, from, to, file, name) {
+export function spanChange(repo, from, to, file, name) {
   const at = (rev) => { const r = git(repo, ["show", `${rev}:${file}`]); return r.status === 0 ? r.stdout.split("\n") : null; };
   const testsIn = (lines) => (lines ?? []).flatMap((l, i) => { const p = l.match(FN_LINE)?.[1] === name ? pinAt(lines, i + 1, [name]) : null; return p ? [{ file, ...p }] : []; });
   const spans = testsIn(at(from));
@@ -1119,11 +1119,15 @@ export function census({ repo = REPO, head = "HEAD", docs } = {}) {
       for (const file of files) {
         const why = changed(cite, file, name);
         if (!why) { row.pins.push({ file, why: null, since_last: null, cover: null }); continue; }
-        const sinceLast = last === cite ? why : changed(last, file, name);
+        // `spanChange` reads a test fn absent at both ends as no change, so a
+        // test removed from a file that stays is named here, never left null.
+        const goneAt = (rev) => !testFilesAt(repo, rev, name, tests).includes(file);
+        const whyAt = why !== "its file is deleted" && goneAt(tip) ? `its test fn is gone at ${tip.slice(0, 12)}` : why;
+        const sinceLast = last === cite ? whyAt : goneAt(last) ? "gone" : changed(last, file, name);
         // The newest accepted trailer after the citation that the pin has not changed since.
         const cover = trailers.find((t) => !t.problem && t.pin === name && isAncestor(cite, t.commit) && !changed(t.commit, file, name));
         const refused = trailers.filter((t) => t.problem && t.pin === name && isAncestor(cite, t.commit)).map((t) => `${t.commit.slice(0, 12)} ${t.line}`);
-        row.pins.push({ file, why, since_last: sinceLast, cover: cover ? `${cover.commit.slice(0, 12)} ${cover.line}` : null, ...(refused.length ? { refused } : {}) });
+        row.pins.push({ file, why: whyAt, since_last: sinceLast, cover: cover ? `${cover.commit.slice(0, 12)} ${cover.line}` : null, ...(refused.length ? { refused } : {}) });
       }
       row.class = row.pins.some((p) => p.why && !p.cover) ? "changed_uncovered" : row.pins.some((p) => p.why) ? "changed_covered" : "unchanged";
     }
@@ -2011,9 +2015,9 @@ function selfTestCensus(env) {
   let cases = 0;
   try {
     g("init", "-q", "-b", "main");
-    w("src/t.rs", ["kept_case", "edited_case", "covered_case", "late_case", "attr_case", "refused_case"].map((n) => test(n)).join("\n") + "\nfn not_a_test_case() {}\n");
+    w("src/t.rs", ["kept_case", "edited_case", "covered_case", "late_case", "attr_case", "refused_case", "removed_case", "removed_late_case"].map((n) => test(n)).join("\n") + "\nfn not_a_test_case() {}\n");
     w("src/m.rs", test("moved_case"));
-    w("docs/closed.md", "# Closed\n\nPinned by `kept_case`, `edited_case`, `covered_case`, `late_case`,\n`attr_case`, `refused_case`, `src::m::moved_case`, `future_case` and\n`not_a_test_case`.\n");
+    w("docs/closed.md", "# Closed\n\nPinned by `kept_case`, `edited_case`, `covered_case`, `late_case`,\n`attr_case`, `refused_case`, `src::m::moved_case`, `future_case`,\n`removed_case`, `removed_late_case` and `not_a_test_case`.\n");
     w("docs/open.md", "# Open\n\n`kept_case` is cited in a doc outside the census.\n");
     w("docs/future/0001-closed.md", "# future/0001\n\n> **Status:** Fixed\n\n`attr_case` pins the fix.\n");
     w("docs/future/0002-open.md", "# future/0002\n\n> **Status:** Open\n\n`edited_case` is cited by an open item.\n");
@@ -2022,11 +2026,13 @@ function selfTestCensus(env) {
     edit("src/t.rs", "fn covered_case() {\n    assert!(true);", "fn covered_case() {\n    assert!(1 == 1);");
     edit("src/t.rs", "fn late_case() {\n    assert!(true);", "fn late_case() {\n    assert!(2 == 2);");
     edit("src/t.rs", "fn refused_case() {\n    assert!(true);", "fn refused_case() {\n    assert!(3 == 3);");
+    edit("src/t.rs", `${test("removed_case")}\n`, "");
     commit("the edits");
-    edit("docs/closed.md", "`not_a_test_case`.\n", "`not_a_test_case`.\n\n`late_case` again.\n");
+    edit("docs/closed.md", "`not_a_test_case`.\n", "`not_a_test_case`.\n\n`late_case` again.\n`removed_case` and `removed_late_case` again.\n");
     commit("the re-verification\n\nRe-verified: X covered_case — mechanical: the assertion is the same truth\nRe-verified: X late_case — mechanical: the assertion is the same truth\nRe-verified: X refused_case — CI run green");
     edit("src/t.rs", "fn late_case() {\n    assert!(2 == 2);", "fn late_case() {\n    assert!(4 == 4);");
     edit("src/t.rs", "#[test]\nfn attr_case", "#[test]\n#[ignore]\nfn attr_case");
+    edit("src/t.rs", test("removed_late_case"), "");
     g("mv", "src/m.rs", "src/n.rs");
     w("src/f.rs", test("future_case"));
     w("docs/later.md", "# Later\n\n`edited_case` cited after its edit.\n");
@@ -2046,6 +2052,8 @@ function selfTestCensus(env) {
       "docs/closed.md moved_case": "changed_uncovered",
       "docs/closed.md future_case": "test_after_citation",
       "docs/closed.md not_a_test_case": "not_a_test",
+      "docs/closed.md removed_case": "changed_uncovered",
+      "docs/closed.md removed_late_case": "changed_uncovered",
       "docs/later.md edited_case": "unchanged",
       "docs/future/0001-closed.md attr_case": "changed_uncovered",
     };
@@ -2059,6 +2067,14 @@ function selfTestCensus(env) {
     const since = (doc, name) => got.rows.find((r) => r.doc === doc && r.name === name).pins.map((p) => p.since_last !== null);
     for (const [doc, name, want] of [["docs/closed.md", "edited_case", false], ["docs/closed.md", "late_case", true], ["docs/closed.md", "attr_case", true]]) {
       if (JSON.stringify(since(doc, name)) !== JSON.stringify([want])) throw new Error(`self-test: census reads ${doc} ${name} as changed since its last citation ${JSON.stringify(since(doc, name))}, not [${want}]`);
+      cases += 1;
+    }
+    // A test removed from a file that stays: named gone at the head, and
+    // "gone" at a later citation it was already gone at, never null.
+    for (const [name, sinceWant] of [["removed_case", "gone"], ["removed_late_case", null]]) {
+      const p = got.rows.find((r) => r.doc === "docs/closed.md" && r.name === name).pins;
+      const ok = p.length === 1 && /^its test fn is gone at [0-9a-f]{12}$/.test(p[0].why) && (sinceWant === null ? p[0].since_last !== null && p[0].since_last !== "gone" : p[0].since_last === sinceWant);
+      if (!ok) throw new Error(`self-test: census reads ${name} as ${JSON.stringify(p)}, not gone at the head with since_last ${sinceWant ?? "a change"}`);
       cases += 1;
     }
     const refusedRow = got.rows.find((r) => r.name === "refused_case");

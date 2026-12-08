@@ -383,7 +383,11 @@ public; it is not wired into CI. At `<head>` (default `HEAD`) it reads:
 
 Beside each changed pin it also gives `since_last`: the change, if any,
 since the NEWEST commit that wrote the name into the doc (`last_cited_at`);
-a pin unchanged since then was edited before a later citation of it.
+a pin unchanged since then was edited before a later citation of it. A test
+fn gone from a file that stays is named, never read as unchanged (`touched`'s
+span reading sees no change when the fn is absent at both ends): its change
+reads `its test fn is gone at <head>`, and `since_last` reads `gone` when it
+was already gone at the later citation.
 
 It prints one JSON line per (doc, name) to stdout and a count per class to
 stderr: `unchanged`, `changed_covered`, `changed_uncovered`,
