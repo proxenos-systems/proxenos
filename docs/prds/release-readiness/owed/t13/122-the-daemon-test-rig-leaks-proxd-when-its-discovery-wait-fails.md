@@ -17,16 +17,18 @@ the whole 30 s and reports only that the file did not appear.
 
 ## Bounds
 
-- Test rig only; no product path. Seen twice on eir, 2026-12-08, each time with the eight
-  `base_image::` unpack tests running beside it: host_door's discovery wait (run 48025285219), and
-  `recipes_live_e2e::live_recipe_launch_provisions_sandbox` (run 48032956146), which nextest
-  marked `FAIL + LEAK`.
-- `Drop for LiveDaemon` still sends SIGKILL without a wait (a `Drop` cannot await): after a test
-  fails on a running daemon, a syscall proxd has in flight can finish as its `TempDir`s drop.
-- The fix's kill-and-reap is itself bounded (10 s): a proxd SIGKILL cannot end within it is left
-  unreaped, and the error says so, as its `TempDir`s drop.
-- Four files keep their own spawn and wait, SIGKILL proxd by pid with no reap on an `Err`, and
-  send nothing on a panic: owed/release-readiness/t13/123.
+- Test rig only; no product path. Seen twice on eir, 2026-12-08, each time with the eight `base_image::` unpack
+  tests running beside it: host_door's discovery wait (run 48025285219), and
+  `recipes_live_e2e::live_recipe_launch_provisions_sandbox` (run 48032956146), which nextest marked `FAIL + LEAK`.
+- `Drop for LiveDaemon` still sends SIGKILL without a wait (a `Drop` cannot await): after a test fails on a running
+  daemon, a syscall proxd has in flight can finish as its `TempDir`s drop.
+- The fix's kill-and-reap is itself bounded (10 s): a proxd SIGKILL cannot end within it is left unreaped, and the
+  error says so, as its `TempDir`s drop.
+- restart still waits for the old proxd after its SIGKILL with no bound, as before this fix: a proxd that SIGKILL
+  cannot end (uninterruptible sleep) holds the restart until nextest's slow-timeout fails the test visibly. Not the
+  failed-attach leak this item fixes; no pin can drive it.
+- Four files keep their own spawn and wait, SIGKILL proxd by pid with no reap on an `Err`, and send nothing on a
+  panic: owed/release-readiness/t13/123.
 
 ## Candidate fix
 
