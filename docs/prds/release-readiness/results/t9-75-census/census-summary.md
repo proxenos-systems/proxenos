@@ -1,8 +1,8 @@
 # t9/75 census: pins cited in closed docs that changed after the citation
 
 This is the census for owed item `release-readiness/t9/75`. It is a one-time read of every test that a closed
-doc cites as proof, and whether that test changed after the doc cited it. **It records no dispositions.**
-The table under "Groups" has an empty disposition column; the dispositions come later.
+doc cites as proof, and whether that test changed after the doc cited it. **Its dispositions are by group**
+(ruling rr-pins-census-dispo-1, under "Dispositions"), and none of them re-checks a test.
 
 **No group means a test was re-checked or re-spliced.** A group says only how a cited test came to change. A
 disposition recorded for a whole group is written "known, not re-checked".
@@ -69,13 +69,31 @@ rule and the open pins' files.
 
 | Group | Rows | Distinct tests | Docs | Rows by track | What the rule shows | What it does not show | Disposition |
 |---|---|---|---|---|---|---|---|
-| moved-renamed-or-deleted | 114 | 88 | 34 | gortyn 60, future 31, v1.0 10, release-readiness 8, foundation 3, byzantion 2 | At H, an open pin's file or its test fn is gone from where the doc's citation found it. | Whether a same-named test elsewhere is the same test, or still fails when what it guards breaks. | |
-| unchanged-since-a-later-citation | 60 | 59 | 23 | release-readiness 34, gortyn 23, future 3 | The test changed after the first citation, the doc wrote its name again later, and no open pin changed after that later citation. | That the later citation re-checked the test: writing a name again is not a splice. | |
-| unknown-close | 6 | 6 | 5 | gortyn 5, v1.0 1 | `closes.jsonl` derives no close for the doc (rules below), so no row is judged against a close. | Anything about when the change landed relative to the doc's close. | |
-| same-phase-before-close | 103 | 93 | 17 | gortyn 95, byzantion 3, future 4, v1.0 1 | The test changed after the citation but before the doc's close, and no open pin changed from the close to H. | That anyone reviewed the edit at the close, or that the edited test still fails when what it guards breaks. | |
-| changed-after-close | 126 | 110 | 40 | gortyn 44, future 41, release-readiness 25, byzantion 10, v1.0 6 | An open pin changed after the doc's close (or, for a release-readiness close text, after its own citing commit). | Whether the change weakened the test. | |
+| moved-renamed-or-deleted | 114 | 88 | 34 | gortyn 60, future 31, v1.0 10, release-readiness 8, foundation 3, byzantion 2 | At H, an open pin's file or its test fn is gone from where the doc's citation found it. | Whether a same-named test elsewhere is the same test, or still fails when what it guards breaks. | owed t9/132: re-point or annotate each cite; pending |
+| unchanged-since-a-later-citation | 60 | 59 | 23 | release-readiness 34, gortyn 23, future 3 | The test changed after the first citation, the doc wrote its name again later, and no open pin changed after that later citation. | That the later citation re-checked the test: writing a name again is not a splice. | recorded: known, not re-checked |
+| unknown-close | 6 | 6 | 5 | gortyn 5, v1.0 1 | `closes.jsonl` derives no close for the doc (rules below), so no row is judged against a close. | Anything about when the change landed relative to the doc's close. | owed t9/131: re-splice; pending |
+| same-phase-before-close | 103 | 93 | 17 | gortyn 95, byzantion 3, future 4, v1.0 1 | The test changed after the citation but before the doc's close, and no open pin changed from the close to H. | That anyone reviewed the edit at the close, or that the edited test still fails when what it guards breaks. | recorded: known, not re-checked |
+| changed-after-close | 126 | 110 | 40 | gortyn 44, future 41, release-readiness 25, byzantion 10, v1.0 6 | An open pin changed after the doc's close (or, for a release-readiness close text, after its own citing commit). | Whether the change weakened the test. | owed t9/131: re-splice; pending |
 
 A row's group is about the row, (doc, name). One test cited by two docs can sit in two groups.
+
+## Dispositions
+
+The operator chose the dispositions, one per group (ruling rr-pins-census-dispo-1). Each covers a whole group,
+so no row's disposition says the test was re-checked. To list a group's rows, filter `groups.jsonl` on its
+`group` field.
+
+| Groups | Rows | Disposition |
+|---|---|---|
+| changed-after-close, unknown-close | 132 (113 distinct tests, 45 docs) | Owed `owed/release-readiness/t9/131`: one batch that re-splices each, Linux-only and Windows-only tests on the fleet's hosts. |
+| moved-renamed-or-deleted | 114 (88 distinct tests, 34 docs) | Owed `owed/release-readiness/t9/132`: each cite is re-pointed to where the test now is, or annotated as gone. |
+| same-phase-before-close, unchanged-since-a-later-citation | 163 | Recorded: known, not re-checked. |
+
+**Pending.** Until t9/131 closes, the 132 citations in its groups are pending. Each names a test that changed
+after its doc's close (or whose doc has no derived close), and none of them has been re-spliced since. This does
+not block the repository going public. A re-point under t9/132 moves a citation and does not re-check its test.
+The 163 recorded rows are not re-checked either. Like the census itself, these counts are a floor (see "Counts
+per class").
 
 ## The close table (`closes.jsonl`)
 

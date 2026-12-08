@@ -264,9 +264,9 @@
 
 <!-- owed/release-readiness/t9/130: unfiled -->
 
-<!-- owed/release-readiness/t9/131: unfiled -->
+**[131](./131-re-splice-the-132-cited-pins-that-changed-with-no-re-check-since.md)** Re-splice the 132 cited pins that changed with no re-check since — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t9/132: unfiled -->
+**[132](./132-re-point-or-annotate-the-114-cites-whose-test-moved-or-is-gone.md)** Re-point or annotate the 114 cites whose test moved or is gone — Owed · limitation · cost.
 
 <!-- owed/release-readiness/t9/133: unfiled -->
 
@@ -283,5 +283,25 @@
 <!-- owed/release-readiness/t9/139: unfiled -->
 
 <!-- owed/release-readiness/t9/140: unfiled -->
+
+<!-- owed/release-readiness/t9/141: unfiled -->
+
+<!-- owed/release-readiness/t9/142: unfiled -->
+
+<!-- owed/release-readiness/t9/143: unfiled -->
+
+<!-- owed/release-readiness/t9/144: unfiled -->
+
+<!-- owed/release-readiness/t9/145: unfiled -->
+
+<!-- owed/release-readiness/t9/146: unfiled -->
+
+<!-- owed/release-readiness/t9/147: unfiled -->
+
+<!-- owed/release-readiness/t9/148: unfiled -->
+
+<!-- owed/release-readiness/t9/149: unfiled -->
+
+<!-- owed/release-readiness/t9/150: unfiled -->
 
 <!-- tracker:index:end -->

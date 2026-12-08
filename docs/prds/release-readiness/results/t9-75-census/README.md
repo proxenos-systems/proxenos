@@ -5,7 +5,7 @@ The census of tests cited in closed docs for owed item `release-readiness/t9/75`
 
 | File | What it is |
 |---|---|
-| `census-summary.md` | The run (head, commands, hashes), counts per class, the groups table with an empty disposition column, the close-table rules, the escape table measured, and the hand sample. |
+| `census-summary.md` | The run (head, commands, hashes), counts per class, the groups table with each group's disposition, the close-table rules, the escape table measured, and the hand sample. |
 | `census.jsonl` | `evidence.mjs census` output: one line per (closed doc, cited name), with its class and pins. |
 | `closes.jsonl` | One line per corpus doc: its close commit or `null`, and the rule that gave it. |
 | `group.mjs` | Puts each changed-uncovered row of `census.jsonl` in one group; `--self-test` is panoptest suite `t975-group`. |
