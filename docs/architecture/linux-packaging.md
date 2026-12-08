@@ -435,10 +435,13 @@ non-optional post-build step** in `build-app-appimage-linux.sh`:
 
 1. `--appimage-extract` the freshly built AppImage,
 2. delete `usr/lib/libwayland-*.so*` + `usr/lib/libepoxy.so*` from the AppDir,
-3. repack with the **same `appimagetool`** tauri downloaded (extracted from
+3. make the AppDir readable by all (`chmod -R a+rX`): `--appimage-extract`
+   creates directories 0700, and appimagetool's `continuous` build 370 refuses
+   an AppDir other users cannot read,
+4. repack with the **same `appimagetool`** tauri downloaded (extracted from
    `~/.cache/tauri/linuxdeploy-plugin-appimage.AppImage`), which downloads the
    type-2 runtime from upstream's `continuous` release on each run,
-4. assert `--appimage-version` still reports a `type2-runtime` commit.
+5. assert `--appimage-version` still reports a `type2-runtime` commit.
 
 Hard, not optional, *because* the worst case — newest Mesa against the oldest-
 glibc build userland — **is** the primary audience (immutable Atomic desktops).

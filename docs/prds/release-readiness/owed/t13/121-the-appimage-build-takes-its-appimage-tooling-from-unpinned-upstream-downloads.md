@@ -3,7 +3,8 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** cost
-> **Blocking:** None (the arbiter's default; the operator may set it)
+> **Blocking:** Blocks the next release.yml run (the operator's decision of 2026-12-07: a
+> release would otherwise ship an unreviewed type-2 runtime)
 > **Filed:** 2026-12-07 — the appimage-modes lane (fix/appimage-appdir-modes); number assigned by the orchestrator
 
 ## The gap
