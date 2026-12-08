@@ -95,11 +95,16 @@ filter = """
     (package(proxenos-sandbox) & test(/^native_windows_vm::/)) |
     (package(proxenos-daemon)  & test(/^windows_daemon_e2e::/)) |
     (package(proxenos-ipc)     & test(/^windows_seam::/)) |
-    (package(proxenos-hcs)     & test(/^(hcs_smoke|hvsocket_async)::/))
+    (package(proxenos-hcs)     & test(/^(hcs_smoke|hvsocket_async)::/)) |
+    (package(proxenos-sandbox) & test(/^base_image::/))
 """
 # `backend::fc_cgroup::` (future/0085): the per-VM slice tests share the
 # uid's `proxenos-vm.slice` tree with the live Firecracker tier, and the
 # sweep test stops every empty slice it finds — never beside a live VM exit.
+# `base_image::` (owed/release-readiness/t13/122): each unpacks the whole
+# bundled rootfs, as every Linux proxd start does before its socket binds. All
+# eight ran beside `sandbox_live_e2e::host_door` when its proxd missed the
+# rig's 30 s discovery wait (2026-12-08). Here none overlaps another member.
 test-group = "serial-sandboxes"
 
 [[profile.default.overrides]]
@@ -140,7 +145,8 @@ filter = """
     (package(proxenos-sandbox) & test(/^native_windows_vm::/)) |
     (package(proxenos-daemon)  & test(/^windows_daemon_e2e::/)) |
     (package(proxenos-ipc)     & test(/^windows_seam::/)) |
-    (package(proxenos-hcs)     & test(/^(hcs_smoke|hvsocket_async)::/))
+    (package(proxenos-hcs)     & test(/^(hcs_smoke|hvsocket_async)::/)) |
+    (package(proxenos-sandbox) & test(/^base_image::/))
 """
 test-group = "serial-sandboxes"
 
