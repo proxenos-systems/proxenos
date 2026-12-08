@@ -436,7 +436,8 @@ non-optional post-build step** in `build-app-appimage-linux.sh`:
 1. `--appimage-extract` the freshly built AppImage,
 2. delete `usr/lib/libwayland-*.so*` + `usr/lib/libepoxy.so*` from the AppDir,
 3. repack with the **same `appimagetool`** tauri downloaded (extracted from
-   `~/.cache/tauri/linuxdeploy-plugin-appimage.AppImage` — the same type-2 runtime),
+   `~/.cache/tauri/linuxdeploy-plugin-appimage.AppImage`), which downloads the
+   type-2 runtime from upstream's `continuous` release on each run,
 4. assert `--appimage-version` still reports a `type2-runtime` commit.
 
 Hard, not optional, *because* the worst case — newest Mesa against the oldest-
@@ -452,9 +453,10 @@ Fedora Atomic dropped the FUSE2 (`libfuse.so.2`) packages in the F44 cycle, so a
 code runs. Proxenos's AppImage uses the **static type-2 runtime**
 (`AppImage/type2-runtime`), which carries no `libfuse2` dependency — confirmed by
 `--appimage-version` (a `type2-runtime` commit) and `ldd` (no `libfuse`). The
-exclusion repack uses the same runtime, so the guarantee survives it, and the
-build **asserts** it. Atomic users run the AppImage straight from `$HOME` — no
-`rpm-ostree` FUSE2 layer.
+exclusion repack embeds a type-2 runtime too (a fresh download of the same
+`continuous` release, not checked to be the same build), and the build
+**asserts** that it is one. Atomic users run the AppImage straight from
+`$HOME` — no `rpm-ostree` FUSE2 layer.
 
 ### The Critic pane (dogfooding)
 

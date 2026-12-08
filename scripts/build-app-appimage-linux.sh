@@ -232,9 +232,13 @@ echo "==> adding the AppArmor profile template for proxd"
 install -d "${APPDIR}/usr/share/proxenos/apparmor"
 install -m 0644 "${REPO_ROOT}/assets/apparmor/proxd" "${APPDIR}/usr/share/proxenos/apparmor/proxd"
 
-# appimagetool: reuse the one tauri already downloaded (the same type-2 runtime
-# it built the original with). It ships inside linuxdeploy-plugin-appimage.AppImage;
-# extract it (--appimage-extract needs no FUSE, unlike a normal run).
+# appimagetool: reuse the one tauri already downloaded. It fetches the type-2
+# runtime from upstream's continuous release on each run (owed
+# release-readiness t13/121), so nothing checks that the repack embeds the
+# runtime the original was built with; the assertion below checks only that it
+# is a type-2 runtime. appimagetool ships inside
+# linuxdeploy-plugin-appimage.AppImage; extract it (--appimage-extract needs
+# no FUSE, unlike a normal run).
 PLUGIN="${HOME}/.cache/tauri/linuxdeploy-plugin-appimage.AppImage"
 if [[ ! -f "${PLUGIN}" ]]; then
     echo "build-app-appimage-linux.sh: appimagetool source not found at ${PLUGIN}" >&2
@@ -245,7 +249,8 @@ APPIMAGETOOL="${WORK}/tool/squashfs-root/usr/bin/appimagetool"
 
 # --appimage-extract creates every directory 0700 since upstream type2-runtime
 # 8f39b89e (2026-09-28), whatever mode the archive holds, and appimagetool
-# refuses an AppDir that other users cannot read (continuous build 370 on).
+# refuses an AppDir that other users cannot read (continuous build 370 does;
+# build 295 did not).
 # Make the whole AppDir readable and traversable by all before the repack.
 # The tooling is taken unpinned from upstream: owed release-readiness t13/121.
 chmod -R a+rX "${APPDIR}"

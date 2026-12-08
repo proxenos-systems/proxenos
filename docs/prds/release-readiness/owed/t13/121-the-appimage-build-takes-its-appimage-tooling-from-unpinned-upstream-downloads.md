@@ -21,7 +21,7 @@ app-bundle job failed (nightly-cache-refresh run 47954792595, job 147101877561).
 
 ## Bounds
 
-- The runtime's 0700 directories (upstream 8f39b89e, 2026-09-28) were already shipped: the
+- The runtime's 0700 directories (upstream 8f39b89e, 2026-09-28) were already in CI's builds: the
   AppImage built by the push to main at 3899afe4 (ci.yml run 47932663542, artifact
   `proxenos-appimage`, appimagetool build 295) holds 138 of its 142 directories at 0700, owned by
   root. The other four are the ones the script makes with `install -d`.
