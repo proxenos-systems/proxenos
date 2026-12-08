@@ -113,8 +113,11 @@ voucher check, §10) apply only once the beta relay is in its ceiling.
 - [ ] **Config freeze** for the sitting (B4 §1): no `config.toml` edit on any
       seat except the reference edits §8 stages. `selfhost update` swaps AND
       restarts, so it is not run during the sitting.
-- [ ] No active offload/a2a sessions; the offload tooling is down for the
-      sitting (B4 §1).
+- [ ] Each seat runs a proxd with the stoa change (owed t13/104's cutover
+      sitting is done), and no seat's `config.toml` holds `[mesh]
+      serve_agent`: that proxd refuses to start on it.
+- [ ] No active offload or fleet (stoa) sessions; the offload tooling is
+      down for the sitting (B4 §1, where they are called a2a sessions).
 - [ ] The Bitwarden vault unlocked before any SSH.
 - [ ] Console access verified on Thor, Odin and Mjolnir, and each seat's kit
       (§3) taken on that seat.
@@ -525,16 +528,16 @@ While mac-dev is down, watch from odin-dev. Per seat, at its console:
    - its log: the new snapshot installed at `$E2` with N members (B4 §8.4's
      failure signature `epoch=0 members=0` after `snapshot_rejected` = a
      wrong file), and `grant_set_installed` at seq 1. On a seat with
-     `[mesh] serve_agent = true` (mjolnir keeps it while record (a) runs,
-     M8.5-real-fleet.md §Close-out) the boot logs "serve_agent is set but NO
-     grant set is installed" at boot, although the set is already on disk:
-     the first poll tick loads it after the warning. Misleading, not a
-     failure (`future/0319`); the set is loaded iff the
+     `[mesh] serve_ssh_agent = true` (mjolnir keeps it while record (a)
+     runs, M8.5-real-fleet.md §Close-out) the boot logs "serve_ssh_agent is
+     set but NO grant set is installed" at boot, although the set is already
+     on disk: the first poll tick loads it after the warning. Misleading,
+     not a failure (`future/0319`); the set is loaded iff the
      `grant_set_installed` line follows. On mjolnir, the serve line for
-     record (a) names mac-dev's NEW uuid as its requester (`serve_agent:
+     record (a) names mac-dev's NEW uuid as its requester (`serve_ssh_agent:
      this ssh-signing record names a PEER requester …
-     grant_id=ssh-signing-mjolnir-github-1-r1 requesters=…`, the line
-     gortyn/8.5 L3 logged,
+     grant_id=ssh-signing-mjolnir-github-1-r1 requesters=…`; gortyn/8.5 L3
+     logged the same line under its old name `serve_agent`,
      `../gortyn/results/transcripts/M8.5/l3-01-install-mjolnir.txt`);
    - `fleet status`: `installed_epoch: $E2`, `device_uuid` = its NEW uuid
      (the map's), `members[]` = the new uuids, `coordinator.served_epoch`
