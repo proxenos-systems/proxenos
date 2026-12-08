@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-agora/tests/coord/nonmember_candidates.rs b/crates/proxenos-agora/tests/coord/nonmember_candidates.rs
+index f45419241..a4f9cc479 100644
+--- a/crates/proxenos-agora/tests/coord/nonmember_candidates.rs
++++ b/crates/proxenos-agora/tests/coord/nonmember_candidates.rs
+@@ -191,7 +191,7 @@ fn class_of(ip: IpAddr) -> AddrClass {
+             if matches!(
+                 v6.segments(),
+                 [0x64, 0xff9b, 0, 0, 0, 0, _, _]
+-                    | [0, 0, 0, 0, 0, 0, _, _]
++                    | [0, 0, 0, 0, _, _, _, _]
+                     | [0x64, 0xff9b, 1, ..]
+                     | [0x100, 0, 0, 0, ..]
+                     | [0x100, 0, 0, 1, ..]

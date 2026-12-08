@@ -16,6 +16,12 @@
 > [ADR 0018](0018-cross-node-model-namespace.md) (the namespace decided
 > beside this), Amendment 03 ("remote pool descriptors replicated from
 > peers").
+>
+> **Note (2026-11-26):** the fleet operations this ADR calls the a2a control
+> ALPN (`proxenos/a2a/1`, four mentions in the body) moved to
+> `proxenos/stoa/1` at release-readiness t13/104, with their frames, envelope
+> and gates unchanged; read "a2a" in this ADR as that channel. The inference
+> data plane it decides is unchanged.
 
 ## Context
 

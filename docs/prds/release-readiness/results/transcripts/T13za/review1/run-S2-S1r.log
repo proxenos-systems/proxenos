@@ -1,0 +1,59 @@
+2026-11-28 10:25:21 CST
+unspliced crates/proxenos-ipc/src/transport.rs 0553ddcca5c6287c0d0c4e2d0bd02f0441e4f7d71b949d7457d8530384fae2a5
+spliced S2 crates/proxenos-ipc/src/transport.rs cc56c3c09e1b7dc64debdc9edf5f64fb4b7014c1c06e92c92b75f2101af5a925
+porcelain:  M crates/proxenos-ipc/src/transport.rs 
+=== S2 compile check
+    Checking proxenos-ipc v0.31.0 (<worktree>/crates/proxenos-ipc)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.36s
+=== S2
+suite discriminate-package: MET (strong evidence, 4.4s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261128-162525Z-52933-000000
+full output: .panoptest/runs/20261128-162525Z-52933-000000/
+S2 exit 0
+restored clean after S2
+spliced S1r crates/proxenos-ipc/src/transport.rs c38845fab60a8eceadeb7eb1092cb78208d2e73b7483177d24b55316cb216b40
+porcelain:  M crates/proxenos-ipc/src/transport.rs 
+=== S1r compile check
+    Checking proxenos-ipc v0.31.0 (<worktree>/crates/proxenos-ipc)
+warning: method `handshake_deadline` is never used
+   --> crates/proxenos-ipc/src/transport.rs:672:8
+    |
+581 | impl IrohTransport {
+    | ------------------ method in this implementation
+...
+672 |     fn handshake_deadline(&self) -> Duration {
+    |        ^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `proxenos-ipc` (lib) generated 1 warning
+warning: method `handshake_deadline` is never used
+   --> crates/proxenos-ipc/src/transport.rs:667:8
+    |
+581 | impl IrohTransport {
+    | ------------------ method in this implementation
+...
+667 |     fn handshake_deadline(&self) -> Duration {
+    |        ^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `proxenos-ipc` (lib test) generated 1 warning
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.87s
+=== S1r
+suite discriminate-package: MET (strong evidence, 13.6s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261128-162531Z-53076-000000
+full output: .panoptest/runs/20261128-162531Z-53076-000000/
+S1r exit 0
+restored clean after S1r
+=== control
+suite discriminate-package: VIOLATED (strong evidence, 4.1s, tool exit 0)
+tests: 1 run, 1 passed, 0 failed, 0 skipped
+run 20261128-162544Z-53274-000000
+full output: .panoptest/runs/20261128-162544Z-53274-000000/
+control exit 2
+final porcelain: [] head 131a919f33ce485b23c6dff18e7fcf0a6b02a002
+batch exit=0
+2026-11-28 10:25:49 CST

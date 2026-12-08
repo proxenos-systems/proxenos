@@ -13,7 +13,7 @@
 > in that fix batch by the operator's ruling of 2026-09-23.
 > **Related:** [gortyn/phase-4 PRD](../prds/gortyn/phase-4-mesh-agent-forwarding.md)
 > (decision 2, P4-44), [gortyn/phase-2 PRD](../prds/gortyn/phase-2-ssh-stream-bridge.md)
-> (the dial-leg discipline), `crates/proxenos-mesh/src/agent.rs`,
+> (the dial-leg discipline), `crates/proxenos-mesh/src/ssh_agent.rs`,
 > `crates/proxenos-mesh/src/ssh.rs`, `crates/proxenos-mesh/src/supervisor.rs`.
 
 ## What is duplicated

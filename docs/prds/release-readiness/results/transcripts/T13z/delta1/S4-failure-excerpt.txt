@@ -1,0 +1,5 @@
+    thread 'sqlite::tests::append_or_log_logs_a_refused_retired_kind_with_its_own_text' (177436194) panicked at crates/proxenos-audit/src/sqlite.rs:480:13:
+    no REFUSED line at ERROR for mesh.a2a_requested: [
+        "ERROR proxenos_audit: audit append FAILED; record lost error=audit kind mesh.a2a_requested is retired; no new row may carry it kind=mesh.a2a_requested",
+        "ERROR proxenos_audit: audit append FAILED; record lost error=audit kind mesh.a2a_served is retired; no new row may carry it kind=mesh.a2a_served",
+    ]

@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-agora/src/slots.rs b/crates/proxenos-agora/src/slots.rs
+index 81bbf89..1359008 100644
+--- a/crates/proxenos-agora/src/slots.rs
++++ b/crates/proxenos-agora/src/slots.rs
+@@ -293,7 +293,7 @@ impl MeshSlot {
+         let idle = live.is_empty();
+         #[cfg(test)]
+         self.state.stage(crate::store::Stage::ReclaimBetweenReads);
+-        idle && self.due_for_reclaim(now)
++        idle
+     }
+ 
+     /// May `peer` hold a session on this slot right now? The singular

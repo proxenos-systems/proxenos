@@ -1,0 +1,17 @@
+unspliced crates/proxenos-ipc/src/transport.rs 939b44723eb238e2fcdeb15ce924bbd79cebfceae63c93acdd6dd38870282bb8
+spliced crates/proxenos-ipc/src/transport.rs 8ec5340f10a83ba325eb597d0121425fd76634544ac2b867f2d301b00c060a69
+porcelain:  M crates/proxenos-ipc/src/transport.rs 
+=== S1
+suite discriminate-package: MET (strong evidence, 13.3s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261128-050834Z-76552-000000
+full output: .panoptest/runs/20261128-050834Z-76552-000000/
+S1 exit 0
+restored clean
+=== control
+suite discriminate-package: VIOLATED (strong evidence, 3.9s, tool exit 0)
+tests: 1 run, 1 passed, 0 failed, 0 skipped
+run 20261128-050847Z-76937-000000
+full output: .panoptest/runs/20261128-050847Z-76937-000000/
+control exit 2
+final porcelain: [] head e79c400000c35fc79c41fc3a64769cb691b6d2fa

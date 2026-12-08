@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-agora/tests/coord/nonmember_candidates.rs b/crates/proxenos-agora/tests/coord/nonmember_candidates.rs
+index 0e5a13027..b5c8492eb 100644
+--- a/crates/proxenos-agora/tests/coord/nonmember_candidates.rs
++++ b/crates/proxenos-agora/tests/coord/nonmember_candidates.rs
+@@ -404,7 +404,7 @@ async fn probe_answers(rig: &Rig, packet: &[u8]) -> Vec<Vec<u8>> {
+ }
+ 
+ /// The wrong-version probe's version: unsupported by noq.
+-const PROBE_VERSION: u32 = 0x1a2a_3a4a;
++const PROBE_VERSION: u32 = 1;
+ 
+ /// A long header with `version` and 8-byte connection ids, zero-padded to
+ /// 1200 bytes.

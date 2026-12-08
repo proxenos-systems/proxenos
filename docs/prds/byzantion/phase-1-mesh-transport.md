@@ -50,6 +50,11 @@
 > **`0.13.0`** — the next `0.x` minor. (Recast 2026-07-03: the minor is decoupled
 > from any phase index — `docs/versioning.md`; supersedes the 2026-07-02
 > cross-track-ledger reading.)
+>
+> **Note (2026-11-26):** the fleet operations this phase built on
+> `proxenos/a2a/1` (and its `a2a` service string and `mesh.a2a_*` audit kinds)
+> moved to `proxenos/stoa/1`, `stoa` and `mesh.stoa_*` at release-readiness
+> t13/104. This record is left as written.
 
 ## Phase summary
 

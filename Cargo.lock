@@ -5537,6 +5537,7 @@ version = "0.31.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "futures-util",
  "http",
  "iroh",
  "iroh-relay",
@@ -5547,6 +5548,7 @@ dependencies = [
  "proxenos-mesh",
  "proxenos-mesh-cert",
  "proxenos-types",
+ "rcgen",
  "rustls",
  "serde",
  "serde_json",
@@ -5556,6 +5558,7 @@ dependencies = [
  "toml 0.9.12+spec-1.1.0",
  "tracing",
  "tracing-subscriber",
+ "x509-cert",
 ]
 
 [[package]]
@@ -5614,6 +5617,7 @@ dependencies = [
  "time",
  "tokio",
  "tracing",
+ "tracing-subscriber",
  "uuid",
 ]
 
@@ -5971,6 +5975,7 @@ dependencies = [
  "proxenos-proto",
  "proxenos-types",
  "rand_core 0.6.4",
+ "rustix 1.1.4",
  "tempfile",
  "thiserror 2.0.18",
  "time",

@@ -3,7 +3,8 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** cost
-> **Blocking:** Gate RELEASE (operator ruling rr-t974-scope-2, 2026-11-18): done before the public release.
+> **Blocking:** **The source gate**, under PRD SRC-1 (rr-source-gate-split-1, which moved it there from
+> Gate RELEASE, rr-t974-scope-2): done before the repository goes public.
 > **Filed:** 2026-11-25 — join-j2, from the arbiter's ruling rr-t974-scope-1 on #856's certified review (its finding 7); number assigned by proxenos-cf
 
 ## The gap

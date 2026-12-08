@@ -1,0 +1,5 @@
+DIAG dial 0: bound v4 unspecified=false loopback=true
+DIAG dial 0: bound v6 unspecified=true loopback=false
+DIAG dial 0: non-loopback v6 port_is_bound=true
+DIAG dial 0: non-loopback v6 port_is_bound=true
+        PASS [   3.236s] (1/1) proxenos-agora::coord nonmember_candidates::a_direct_dialer_the_seat_refuses_counts_the_seats_candidate_frames

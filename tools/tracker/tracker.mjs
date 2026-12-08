@@ -28,13 +28,14 @@
 // The schema this enforces is documented in tools/tracker/README.md.
 
 import { execFileSync } from 'node:child_process';
-import { readFileSync, realpathSync } from 'node:fs';
+import { readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import process from 'node:process';
 import { FRAGMENT_DIR, lintChangelog, workspaceVersion } from '../release/changelog.mjs';
 import { PENDING_DIR, RULING_ID_RE, fragmentIds, fragmentNames, ledgerIds, lintRulingsFragments } from '../release/rulings-fold.mjs';
+import { SCOPES as RESULT_SCOPES } from '../evidence/scopes.mjs';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..', '..');
@@ -202,6 +203,316 @@ const OWED_FATE = {
   Promoted: ['Promoted-to', /^future\/\d{4}$/, 'future/NNNN'],
 };
 
+// The owed item form: an item filed on or after OWED_FORM_SINCE holds its body in fixed sections, in this
+// order, each at most OWED_SECTION_MAX nonblank lines, so a reader finds the gap, its bounds and the fix in
+// the same place in every item and the restated prose stays short. Items filed before keep the shape they were
+// written in (none is rewritten); a Promoted item keeps its tombstone line. `owed new` prints the skeleton.
+export const OWED_FORM_SINCE = '2026-12-06';
+export const OWED_SECTIONS = ['The gap', 'Bounds', 'Candidate fix'];
+const OWED_SECTION_REQUIRED = 'The gap';
+export const OWED_SECTION_MAX = 12;
+
+// lines: the whole file; start: the first line after the header blockquote (0-based).
+export function owedFormFindings(lines, start) {
+  const out = [];
+  const fail = (i, msg) => out.push({ line: i + 1, msg });
+  const want = OWED_SECTIONS.map((n) => `\`## ${n}\``).join(', ');
+  const sections = []; // { name, line, count }
+  // Fences and headings as CommonMark reads them, so no shape hides a heading from this rule: a fence opens on
+  // three or more ` or ~ indented at most three spaces (a ` fence's info string holds no `), and closes only on
+  // a run of the same character at least as long; a heading is ATX indented at most three spaces, or setext.
+  // A CRLF checkout's `\r` is dropped first, or no heading, underline or fence close would match.
+  // Where CommonMark's reading turns on a container (a list item's content column) or on the renderer, the form
+  // refuses the shape outright instead of modelling it (rr-tf-r3-triage-1): an indented heading line, a fence
+  // opened indented or behind a list or quote marker, an underline inside a quote or list item, and raw HTML are
+  // each a finding, so none can pass as a section or hide a heading.
+  lines = lines.map((x) => x.replace(/\r$/, ''));
+  // Raw HTML outside a fence: every HTML block start (a tag, a comment, `<?`, `<!X`, `<![CDATA[`) opens with `<`
+  // and a letter, `/`, `!` or `?` after at most three spaces, in every spec version and in GitHub's renderer, so
+  // refusing that one shape leaves no HTML block to model and no spec version to follow (rr-tf-delta2-triage-1).
+  // Behind a quote or list marker it is not refused: a heading there is never a section, and the line after
+  // such a container ends it, so its heading is read.
+  const rawHtml = /^ {0,3}<[A-Za-z/!?]/;
+  const containers = /^(?: {0,3}(?:>[ \t]?|[-+*][ \t]+|\d{1,9}[.)][ \t]+))+/;
+  const headingLine = /^[ \t]*#{1,6}(?:[ \t]|$)/;
+  let fence = null; // the open fence: { ch, len, line }
+  for (let i = start; i < lines.length; i++) {
+    const l = lines[i];
+    if (fence) {
+      const close = l.match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/);
+      if (close && close[1][0] === fence.ch && close[1].length >= fence.len) fence = null;
+    } else {
+      const boxed = l.match(/^([ \t]*(?:(?:>|[-+*]|\d{1,9}[.)])[ \t]*)*)(`{3,}|~{3,})/);
+      if (boxed && boxed[1] !== '' && !(boxed[2][0] === '`' && l.slice(boxed[0].length).includes('`'))) {
+        fail(i, `a code fence in an item filed from ${OWED_FORM_SINCE} opens at column 0, outside a list item or quote (got \`${l.trim()}\`)`);
+      }
+      if (rawHtml.test(l)) {
+        fail(i, `an item filed from ${OWED_FORM_SINCE} holds no raw HTML, which can hide a heading or render as nothing: use markdown (a link for a URL), or rewrap so no line opens with \`<\` (got \`${l.trim()}\`)`);
+        continue;
+      }
+      const open = l.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+      if (open && !(open[1][0] === '`' && open[2].includes('`'))) fence = { ch: open[1][0], len: open[1].length, line: i };
+    }
+    // a heading inside a block quote or a list item (`> ## h`, `- ## h`, `1. ## h`) is a heading too, never a section
+    const inner = l.replace(containers, '');
+    if (!fence && /^[ \t]/.test(l) && headingLine.test(l)) {
+      fail(i, `an item filed from ${OWED_FORM_SINCE} has no heading but its sections ${want}, each at column 0; an indented heading line may sit in a list item or be code (got \`${l.trim()}\`)`);
+      continue;
+    }
+    const atx = !fence && inner.match(/^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/);
+    const heading = atx ? [l, atx[1], inner === l ? atx[2] ?? '' : l.trim()] : null;
+    const next = lines[i + 1] ?? '';
+    const setext = !fence && !heading && l.trim() !== '' && /^ {0,3}(=+|-+)[ \t]*$/.test(next)
+      && !/^ {0,3}(`{3,}|~{3,}|>|[-+*][ \t]|\d{1,9}[.)][ \t])/.test(l); // a list item or quote is not underlined
+    if (setext) {
+      fail(i, `an item filed from ${OWED_FORM_SINCE} has no heading but its sections ${want}; a line underlined with = or - is a setext heading (got \`${l.trim()}\`)`);
+      i++;
+      continue;
+    }
+    // inside a quote or list item: an underline behind a `>`, or indented under a list item (at column 0 after a
+    // list item, `---` is a thematic break and `===` lazy text, so neither is refused)
+    const under = /^ {0,3}>/.test(next) ? next.replace(containers, '') : /^[ \t]/.test(next) ? next.trimStart() : null;
+    if (!fence && !heading && inner !== l && inner.trim() !== '' && under !== null && /^(=+|-+)[ \t]*$/.test(under)) {
+      fail(i, `an item filed from ${OWED_FORM_SINCE} has no heading but its sections ${want}; a line underlined with = or - inside a quote or list item is a setext heading there (got \`${l.trim()}\`)`);
+      i++;
+      continue;
+    }
+    if (heading && heading[1] === '##' && OWED_SECTIONS.includes(heading[2])) {
+      const at = OWED_SECTIONS.indexOf(heading[2]);
+      const prev = sections.at(-1);
+      if (sections.length === 0 && heading[2] !== OWED_SECTION_REQUIRED) {
+        fail(i, `the body's first section is \`## ${OWED_SECTION_REQUIRED}\` (got \`## ${heading[2]}\`)`);
+      } else if (prev && at <= OWED_SECTIONS.indexOf(prev.name)) {
+        fail(i, `sections come once each, in the order ${want} (\`## ${heading[2]}\` after \`## ${prev.name}\`)`);
+      }
+      sections.push({ name: heading[2], line: i, count: 0 });
+      continue;
+    }
+    if (heading) {
+      fail(i, `an item filed from ${OWED_FORM_SINCE} has no heading but its sections ${want} (got \`${l.trim()}\`)`);
+      continue;
+    }
+    if (l.trim() === '') continue;
+    if (sections.length === 0) {
+      if (!out.some((f) => f.msg.startsWith('the body starts'))) {
+        fail(i, `the body starts with \`## ${OWED_SECTION_REQUIRED}\`: no text before the first section`);
+      }
+      continue;
+    }
+    sections.at(-1).count++;
+  }
+  if (fence) fail(fence.line, `a code fence opened here is never closed: every heading after it is hidden`);
+  if (!sections.some((x) => x.name === OWED_SECTION_REQUIRED)) {
+    fail(start, `an item filed from ${OWED_FORM_SINCE} has a \`## ${OWED_SECTION_REQUIRED}\` section (the form: ${want}, the last two optional)`);
+  }
+  for (const x of sections) {
+    if (x.count === 0) fail(x.line, `\`## ${x.name}\` is empty: write it, or delete an optional section you do not use`);
+    if (x.count > OWED_SECTION_MAX) {
+      fail(x.line, `\`## ${x.name}\` has ${x.count} nonblank lines; a section holds at most ${OWED_SECTION_MAX}`);
+    }
+  }
+  return out;
+}
+
+// The close line of an item filed from OWED_FORM_SINCE: the Fixed field's close-text line is fields, so each
+// fact the close rests on is one a lint can resolve instead of a sentence a reader must check. No `;` inside a
+// field's value: it separates the fields. A close line is record text, so its names resolve in the tree of the
+// last commit that changed the item, never today's tree, and a later rename leaves a closed item clean; an item
+// modified or not yet committed resolves in the working tree (rr-text-forms-close-tree-1).
+export const CLOSE_LINE_SHAPE = 'shipped <path>::<symbol>; deviation <none or text>; pin <crate or path>::<test>; ' +
+  'run <run id> <MET|VIOLATED>[ <passed>/<failed>][; record <name>]; applies when <condition or always>';
+const CLOSE_KEYS = ['shipped', 'deviation', 'pin', 'run', 'record', 'applies when']; // record alone is optional
+const RUN_ID_RE = /^\d{8}-\d{6}Z-\d+-\d{6}$/;
+
+function isFile(abs) {
+  try {
+    return statSync(abs).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function rsFiles(dir, out = []) {
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    if (e.name === 'target' || e.name.startsWith('.')) continue;
+    const abs = path.join(dir, e.name);
+    // a symlink is neither walked nor read (isDirectory and isFile are false for one): it could lead outside
+    if (e.isDirectory()) rsFiles(abs, out);
+    else if (e.isFile() && e.name.endsWith('.rs')) out.push(abs);
+  }
+  return out;
+}
+
+// The two trees a close line resolves in, each read through the same five calls (paths repo-relative). In
+// both, a symlink, or a path through one, is neither a file nor a dir: the working tree would follow it, maybe
+// out of the repository, and the commit tree would read the link's target text as the file.
+export function workingTree(root = REPO_ROOT) {
+  const linkFree = (rel) => {
+    try {
+      return realpathSync(path.join(root, rel)) === path.join(realpathSync(root), rel);
+    } catch {
+      return false;
+    }
+  };
+  const rsUnder = (rel) => rsFiles(path.join(root, rel)).map((abs) => path.relative(root, abs));
+  // each file read once per tree (a tree serves one close line): rsHolding reads a file to match the word, and
+  // the pin search reads the files it keeps again
+  const texts = new Map();
+  const read = (rel) => texts.get(rel) ?? texts.set(rel, readFileSync(path.join(root, rel), 'utf8')).get(rel);
+  return {
+    label: 'the working tree',
+    isFile: (rel) => linkFree(rel) && isFile(path.join(root, rel)),
+    isDir: (rel) => linkFree(rel) && statSync(path.join(root, rel)).isDirectory(),
+    read,
+    rsUnder,
+    // read in-process, with the word match shipped's symbol takes (commitTree runs one git grep instead)
+    rsHolding: (rel, word) => {
+      const re = wordRe(word);
+      return rsUnder(rel).filter((f) => re.test(read(f)));
+    },
+  };
+}
+
+// git in cwd: a name git would C-quote is printed as it is, and a whole tree's listing fits the buffer
+const gitIn = (cwd) => (args) => execFileSync('git', ['-c', 'core.quotePath=false', ...args], { cwd, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 256 * 1024 * 1024 }).toString();
+// the first line of a failed call's reason: git's stderr when it has one
+const errorLine = (e) => String(e.stderr || e.message || e).trim().split('\n')[0];
+
+export function commitTree(sha, cwd = REPO_ROOT) {
+  const git = gitIn(cwd);
+  // ls-tree -z entries: `<mode> <type> <object>\t<name>`; a symlink is a blob of mode 120000
+  const entries = (out) => out.split('\0').filter(Boolean).map((e) => {
+    const tab = e.indexOf('\t');
+    const [mode, type] = e.slice(0, tab).split(' ');
+    return { mode, type, name: e.slice(tab + 1) };
+  });
+  // the path's own entry, read from its parent tree by name (a tree object, so no pathspec reads the name)
+  const entry = (rel) => {
+    const at = rel.lastIndexOf('/');
+    try {
+      return entries(git(['ls-tree', '-z', `${sha}:${at < 0 ? '' : rel.slice(0, at)}`])).find((e) => e.name === rel.slice(at + 1)) ?? null;
+    } catch {
+      return null;
+    }
+  };
+  // as the working tree's walk reads them: no `target` or dot entry below rel, so a pin reads alike in both
+  const rsUnder = (rel) => entries(git(['ls-tree', '-r', '-z', sha, '--', rel]))
+    .filter((e) => e.type === 'blob' && e.mode !== '120000' && e.name.endsWith('.rs')
+      && !e.name.slice(rel.length + 1).split('/').some((d) => d === 'target' || d.startsWith('.')))
+    .map((e) => e.name);
+  return {
+    label: `the tree of ${sha.slice(0, 12)}`,
+    isFile: (rel) => {
+      const e = entry(rel);
+      return e?.type === 'blob' && e.mode !== '120000';
+    },
+    isDir: (rel) => entry(rel)?.type === 'tree',
+    // cat-file, never show: no textconv; -z: a name git would C-quote is read as it is
+    read: (rel) => git(['cat-file', 'blob', `${sha}:${rel}`]),
+    rsUnder,
+    // rsUnder's files that hold word as a word: one git grep, so a pin search reads only those, never one
+    // process per file (exit 1 is no match); --no-color: a color.grep config would wrap the names. The one
+    // ls-tree after it stays: it carries the mode that keeps a symlink out, which grep's names do not.
+    rsHolding: (rel, word) => {
+      let out = '';
+      try {
+        out = git(['grep', '--no-color', '-l', '-z', '-F', '-w', '-e', word, sha, '--', rel]);
+      } catch (e) {
+        if (e.status !== 1) throw e;
+      }
+      const held = new Set(out.split('\0').filter(Boolean).map((n) => n.slice(sha.length + 1)));
+      if (!held.size) return [];
+      return rsUnder(rel).filter((f) => held.has(f));
+    },
+  };
+}
+
+const escapeRe = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const wordRe = (x) => new RegExp(`${/^\w/.test(x) ? '\\b' : ''}${escapeRe(x)}${/\w$/.test(x) ? '\\b' : ''}`);
+
+// text: the close-text line after `<PR or sha> (YYYY-MM-DD) — `; tree: workingTree() or commitTree(sha).
+export function closeLineFindings(text, tree) {
+  const out = [];
+  const got = {};
+  let k = 0;
+  for (const seg of text.split(';').map((x) => x.trim())) {
+    while (k < CLOSE_KEYS.length && seg !== CLOSE_KEYS[k] && !seg.startsWith(`${CLOSE_KEYS[k]} `)) {
+      if (CLOSE_KEYS[k] !== 'record') return [`the close line is \`${CLOSE_LINE_SHAPE}\`: expected \`${CLOSE_KEYS[k]} …\` (got \`${seg}\`)`];
+      k++;
+    }
+    if (k === CLOSE_KEYS.length) return [`the close line ends with \`applies when …\` (then got \`${seg}\`)`];
+    got[CLOSE_KEYS[k]] = seg.slice(CLOSE_KEYS[k].length).trim();
+    k++;
+  }
+  const missing = CLOSE_KEYS.slice(k).filter((x) => x !== 'record');
+  if (missing.length) return [`the close line is \`${CLOSE_LINE_SHAPE}\`: missing \`${missing[0]} …\``];
+  for (const [key, value] of Object.entries(got)) if (!value) out.push(`the close line's \`${key}\` field is empty`);
+  if (out.length) return out;
+
+  // a path in the repository: never absolute and never through `..`, which the working tree would read outside it
+  const outside = (p) => /^(?:[A-Za-z]:)?[\\/]/.test(p) || p.split(/[\\/]/).includes('..');
+  // the path ends at the first `::`, so a path-qualified symbol reads as one, and is refused as one
+  const shipped = got.shipped.match(/^(\S+?)::(\S.*)$/);
+  if (!shipped) out.push(`shipped is \`<path>::<symbol>\` (got \`${got.shipped}\`)`);
+  else if (shipped[2].includes('::')) out.push(`shipped names \`${shipped[2]}\`, a path-qualified symbol, which is not supported: name one symbol the file holds`);
+  else if (outside(shipped[1])) out.push(`shipped names ${shipped[1]}, which is absolute or goes through \`..\`: a path in the repository`);
+  else if (!tree.isFile(shipped[1])) out.push(`shipped names ${shipped[1]}, which is not a file in ${tree.label}`);
+  else if (!wordRe(shipped[2]).test(tree.read(shipped[1]))) {
+    out.push(`shipped names \`${shipped[2]}\`, which ${shipped[1]} does not contain in ${tree.label}`);
+  }
+
+  const pin = got.pin.match(/^(\S+?)::(\S.*)$/);
+  if (!pin) out.push(`pin is \`<crate or path>::<test>\` (got \`${got.pin}\`)`);
+  else if (pin[1].includes('/')) {
+    if (outside(pin[1])) out.push(`pin names ${pin[1]}, which is absolute or goes through \`..\`: a path in the repository`);
+    else if (!tree.isFile(pin[1])) out.push(`pin names ${pin[1]}, which is not a file in ${tree.label}`);
+    // as a word, as shipped's symbol is: a test named `open` is not held by a file holding only `reopen_later`
+    else if (!wordRe(pin[2]).test(tree.read(pin[1]))) out.push(`pin names \`${pin[2]}\`, which ${pin[1]} does not contain in ${tree.label}`);
+  } else {
+    const dir = `crates/${pin[1]}`;
+    // a test is a fn under a #[test] or #[<path>::test] attribute (other attributes and comments may sit
+    // between), on code lines: a doc comment, a string or a plain fn of that name does not define one. Each line
+    // between matches one way only (an attribute holds no `//`, the comment starts at the first), so a search that
+    // fails is linear, never a backtrack that hangs the lint on a long comment run.
+    const fnRe = new RegExp(`^[ \\t]*#\\[(?:[\\w:]+::)?test\\b[^\\]\\n]*\\](?:[ \\t]*(?://[^\\r\\n]*)?\\r?\\n(?:[ \\t]*(?:#\\[(?:[^\\r\\n/]|/(?!/))*\\][ \\t]*)?(?://[^\\r\\n]*)?\\r?\\n)*)?[ \\t]*(?:pub(?:\\([^)\\n]*\\))?[ \\t]+)?(?:async[ \\t]+)?fn[ \\t]+${escapeRe(pin[2])}\\b`, 'm');
+    // a crate name, never `.` or `..`: crates/.. is the whole tree, and a test anywhere in it would pass
+    if (!/^[A-Za-z0-9_-]+$/.test(pin[1])) out.push(`pin names crate ${pin[1]}, which is not a crate name`);
+    else if (pin[2].includes('::')) out.push(`pin names test \`${pin[2]}\`, a path-qualified test, which is not supported: name the test's fn`);
+    else if (!tree.isDir(dir)) out.push(`pin names crate ${pin[1]}, which has no ${dir}/ in ${tree.label}`);
+    else if (!tree.rsHolding(dir, pin[2]).some((f) => fnRe.test(tree.read(f)))) out.push(`pin names test \`${pin[2]}\`, which no \`#[test] fn ${pin[2]}\` under ${dir}/ defines in ${tree.label}`);
+  }
+
+  const run = got.run.match(/^(\S+) (MET|VIOLATED)(?: (\d+)\/(\d+))?$/);
+  if (!run || !RUN_ID_RE.test(run[1])) out.push(`run is \`<run id> <MET|VIOLATED>[ <passed>/<failed>]\`, the id as panoptest prints it (got \`${got.run}\`)`);
+  else if (got.record !== undefined) {
+    // A malformed registry or verdicts line is a finding on this item, never a crash of the whole lint.
+    const parse = (rel, json) => {
+      try {
+        return JSON.parse(json);
+      } catch (e) {
+        out.push(`${rel} does not parse in ${tree.label}: ${e.message}`);
+        return null;
+      }
+    };
+    const scope = RESULT_SCOPES.find((d) => {
+      const reg = `${d}/evidence-registry.json`;
+      return tree.isFile(reg) && Object.hasOwn(parse(reg, tree.read(reg))?.records ?? {}, got.record);
+    });
+    const verdicts = scope && `${scope}/transcripts/${got.record}/evidence/verdicts.jsonl`;
+    const line = scope && tree.isFile(verdicts) ? tree.read(verdicts).split('\n').map((l) => l.trim() && parse(verdicts, l)).find((o) => o?.id === run[1]) : undefined;
+    // a line is id + show, or id + meta (panoptest's meta.json), as evidence.mjs checkVerdictLines reads it
+    const v = (line?.show ?? line?.meta)?.verdict;
+    // counts as the record holds them: a run whose verdict holds no test counts is written without any
+    const said = run[3] === undefined ? run[2] : `${run[2]} ${run[3]}/${run[4]}`;
+    const tests = v?.counts?.tests;
+    const read = v && (tests ? `${String(v.kind).toUpperCase()} ${tests.passed}/${tests.failed}` : String(v.kind).toUpperCase());
+    if (!scope) out.push(`record ${got.record} is registered in no results directory (${RESULT_SCOPES.join(', ')}) in ${tree.label}`);
+    else if (!line) out.push(`run ${run[1]} is not in record ${got.record}'s verdicts (${verdicts})`);
+    else if (read !== said) out.push(`run ${run[1]} reads ${read} in record ${got.record}'s verdicts (${verdicts}), not ${said}`);
+  }
+  return out;
+}
+
 function owedCorpus(track, phase) {
   const name = `owed/${track}/${phase}`;
   return {
@@ -243,6 +554,17 @@ function owedCorpus(track, phase) {
         fail(doc.bqStart + 1, 'missing `> **Filed:** YYYY-MM-DD — <source: round, PR or builder>`');
       } else if (!/^\d{4}-\d{2}-\d{2} — \S/.test(filed.value)) {
         fail(filed.line, `Filed must be \`YYYY-MM-DD — <source>\` (got \`${filed.value}\`)`);
+      } else if (filed.value.slice(0, 10) >= OWED_FORM_SINCE && doc.status !== 'Promoted') {
+        // The header holds fields and their wrapped lines only: a heading or prose there would escape the form.
+        const lines = doc.text.split('\n');
+        for (let n = doc.bqStart; n < doc.bqEnd; n++) {
+          if (/^ {0,3}(?:#{1,6}(?:[ \t]|$)|(?:=+|-+)[ \t]*$)/.test(lines[n].replace(/^>[ \t]?/, ''))) {
+            fail(n + 1, `the header of an item filed from ${OWED_FORM_SINCE} holds its fields only: a heading or underline inside it renders as one (got \`${lines[n].trim()}\`)`);
+          } else if (doc.loose.includes(n)) {
+            fail(n + 1, `the header of an item filed from ${OWED_FORM_SINCE} holds its fields only: move free-standing prose to a section (got \`${lines[n].trim()}\`)`);
+          }
+        }
+        for (const f of owedFormFindings(lines, doc.bqEnd)) fail(f.line, f.msg);
       }
       for (const [status, [field, shape, describe]] of Object.entries(OWED_FATE)) {
         const f = fields.get(field);
@@ -460,6 +782,7 @@ function parseDoc(corpusName, file, text, findings) {
   while (i < lines.length && lines[i].trim() === '') i++;
   const bqStart = i;
   const fields = new Map(); // name -> { value, line }
+  const loose = []; // the free-standing prose lines (0-based), which attach to no field
   let prevWasField = null; // name of the field a bare continuation would extend
   for (; i < lines.length && lines[i].startsWith('>'); i++) {
     const line = lines[i];
@@ -496,7 +819,8 @@ function parseDoc(corpusName, file, text, findings) {
       f.value = `${f.value} ${line.replace(/^>\s?/, '').trim()}`.trim();
       continue;
     }
-    // Free-standing blockquote prose — allowed, attaches to nothing.
+    // Free-standing blockquote prose — allowed, attaches to nothing (an owed item's form refuses it).
+    loose.push(i);
   }
   if (i === bqStart) {
     fail(bqStart + 1, 'H1 must be followed by the metadata blockquote (`> **Status:** …`)');
@@ -531,6 +855,7 @@ function parseDoc(corpusName, file, text, findings) {
     fields,
     bqStart,
     bqEnd: i, // the first line after the blockquote (0-based)
+    loose,
     // Retained for the issue mirror: the doc's full text IS the issue body, so
     // the item reads on GitHub without a round trip to the repo.
     text,
@@ -1452,8 +1777,22 @@ export async function lintCorpora(findings) {
 // renames against HEAD (a staged `git mv`) are carried the same way, with the same -M
 // detection, so a lint run before the commit says what one after it will
 // (rr-hook-lints-plan-1). A rename made with plain `mv` and not staged reads as a new file.
+// The history checks read this tree's own repository: git walks up from cwd, so a tree with no .git of its own
+// under another work tree (a dotfiles home) would read that one's history. Throws, like the shallow check.
+// The same directory by identity, not by spelling: a path in another letter case or a Windows short name
+// is still this tree. A file system that reports no inode numbers (0 on some Windows network and virtual file
+// systems) would make every directory one, so there the canonical paths are compared. stat: the tests' stub.
+export function ownRepository(git, cwd, stat = statSync) {
+  const top = git(['rev-parse', '--show-toplevel']).trim();
+  const [a, b] = [stat(top, { bigint: true }), stat(cwd, { bigint: true })];
+  const same = a.ino !== 0n && b.ino !== 0n ? a.dev === b.dev && a.ino === b.ino
+    : realpathSync.native(top) === realpathSync.native(cwd);
+  if (!same) throw new Error(`git reads the repository at ${top}, not this tree's own`);
+}
+
 export function readFilings(cwd = REPO_ROOT) {
-  const git = (args) => execFileSync('git', ['-c', 'core.quotePath=false', ...args], { cwd, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 256 * 1024 * 1024 }).toString();
+  const git = gitIn(cwd);
+  ownRepository(git, cwd);
   if (git(['rev-parse', '--is-shallow-repository']).trim() === 'true') {
     throw new Error('this clone is shallow (git fetch --unshallow)');
   }
@@ -1531,17 +1870,56 @@ export function lintFiledDates(owed, findings, today = localDate()) {
   try {
     read = readFilings();
   } catch (e) {
-    const why = String(e.stderr || e.message || e).trim().split('\n')[0];
+    const why = errorLine(e);
     findings.push({ rel: OWED_ROOT, line: 0, msg: `the Filed-date check needs this repository's full git history: ${why}` });
     return;
   }
   findings.push(...filedDateFindings(docs, read, today));
 }
 
+// Each Fixed close line of an item filed from OWED_FORM_SINCE, resolved in the tree of the last commit that
+// changed the item, or in the working tree while the item is modified or untracked. Like the Filed check, it
+// needs the full history: a shallow clone or a tree without git is one finding, never a pass.
+export function lintCloseLines(owed, findings, cwd = REPO_ROOT) {
+  const docs = owed.flatMap((o) => o.docs).filter((d) => {
+    const filed = d.fields.get('Filed')?.value ?? '';
+    return d.status === 'Fixed' && /^\d{4}-\d{2}-\d{2} — /.test(filed) && filed.slice(0, 10) >= OWED_FORM_SINCE
+      && OWED_FATE.Fixed[1].test(d.fields.get('Fixed')?.value ?? '');
+  });
+  if (docs.length === 0) return;
+  const git = gitIn(cwd);
+  try {
+    ownRepository(git, cwd);
+    if (git(['rev-parse', '--is-shallow-repository']).trim() === 'true') throw new Error('this clone is shallow (git fetch --unshallow)');
+  } catch (e) {
+    const why = errorLine(e);
+    findings.push({ rel: OWED_ROOT, line: 0, msg: `the close-line check needs this repository's full git history: ${why}` });
+    return;
+  }
+  for (const d of docs) {
+    const fixed = d.fields.get('Fixed');
+    // A git error or an unreadable file is a finding on its item, never a crash that hides the other findings.
+    try {
+      // --no-optional-locks: a read-only check never takes index.lock or rewrites the index with a stat refresh
+      const changed = git(['--no-optional-locks', 'status', '--porcelain', '--untracked-files=all', '--', d.rel]).trim() !== '';
+      // --no-show-signature: a log.showSignature config would print the signature check before the hash
+      const sha = changed ? '' : git(['log', '-1', '--no-show-signature', '--format=%H', '--', d.rel]).trim();
+      const tree = sha ? commitTree(sha, cwd) : workingTree(cwd);
+      for (const msg of closeLineFindings(fixed.value.slice(fixed.value.indexOf(') — ') + 4), tree)) {
+        findings.push({ rel: d.rel, line: fixed.line, msg });
+      }
+    } catch (e) {
+      const why = errorLine(e);
+      findings.push({ rel: d.rel, line: fixed.line, msg: `the close line could not be checked: ${why}` });
+    }
+  }
+}
+
 async function cmdLint() {
   const findings = [];
   const { total, owed } = await lintCorpora(findings);
   lintFiledDates(owed, findings);
+  lintCloseLines(owed, findings);
   const owedItems = owed.reduce((n, o) => n + o.docs.length, 0);
   const cite = await runCite(findings);
   await lintClaudeMdShape(findings);
@@ -1606,6 +1984,60 @@ async function cmdIndex() {
     console.error('\ntracker index: schema findings above — index written from parseable docs only');
     process.exit(1);
   }
+}
+
+// `owed new <track>/<phase> ...`: prints a new item's filled header and its empty sections, for the writer to
+// fill and save at the printed path. The number stays NN until it is assigned; the H1 and the filename take it.
+export function owedNewText(target, opts, today = localDate()) {
+  const errs = [];
+  const [track, phase, extra] = (target ?? '').split('/');
+  if (!track || !phase || extra !== undefined || !OWED_SEGMENT_RE.test(track) || !owedPhaseRe(track).test(phase)) {
+    errs.push('the target is <track>/phase-N, or release-readiness/tN');
+  }
+  const kinds = CORPORA.future.kindEnum;
+  const sevs = CORPORA.future.severityEnum;
+  const becauses = ['second-opinion', 'fix-optimization', 'cost', 'later-phase'];
+  const title = (opts.title ?? '').trim();
+  const source = (opts.source ?? '').trim();
+  if (!title || /[\r\n]/.test(title)) errs.push('--title <one line> is required');
+  if (!kinds.includes(opts.kind)) errs.push(`--kind is one of ${kinds.join(' | ')}`);
+  if (opts.kind === 'defect' && !sevs.includes(opts.severity)) errs.push(`--kind defect needs --severity, one of ${sevs.join(' | ')}`);
+  if (opts.severity !== undefined && !sevs.includes(opts.severity)) errs.push(`--severity is one of ${sevs.join(' | ')}`);
+  if (!becauses.includes(opts.because)) errs.push(`--because is one of ${becauses.join(' | ')}`);
+  if (!source || /[\r\n]/.test(source)) errs.push('--source <the round, PR or builder> is required');
+  const nn = opts.nn ?? 'NN';
+  if (opts.nn !== undefined && !new RegExp(`^${OWED_NUM}$`).test(opts.nn)) errs.push(`--nn is ${OWED_SHAPE} (2 digits, then 3 from 100)`);
+  if (errs.length) return { errs };
+  const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'item';
+  const header = [
+    `# owed/${track}/${phase}/${nn} — ${title}`,
+    '',
+    '> **Status:** Owed',
+    `> **Kind:** ${opts.kind}`,
+    ...(opts.severity !== undefined ? [`> **Severity:** ${opts.severity}`] : []),
+    `> **Owed-because:** ${opts.because}`,
+    `> **Filed:** ${today} — ${source}`,
+  ];
+  const body = OWED_SECTIONS.flatMap((n) => ['', `## ${n}`, '']);
+  return { path: `${OWED_ROOT}/${track}/owed/${phase}/${nn}-${slug}.md`, text: `${[...header, ...body].join('\n')}\n` };
+}
+
+function cmdOwed(flags) {
+  const [sub, target, ...rest] = flags;
+  const opts = {};
+  const names = { '--title': 'title', '--kind': 'kind', '--severity': 'severity', '--because': 'because', '--source': 'source', '--nn': 'nn' };
+  let bad = sub !== 'new';
+  for (let i = 0; i < rest.length; i += 2) {
+    if (!names[rest[i]] || rest[i + 1] === undefined || rest[i + 1].startsWith('--')) bad = true;
+    else opts[names[rest[i]]] = rest[i + 1];
+  }
+  const r = bad ? { errs: ['usage: owed new <track>/<phase> --title T --kind K [--severity S] --because B --source S [--nn NN]'] } : owedNewText(target, opts);
+  if (r.errs) {
+    for (const e of r.errs) console.error(`tracker owed new: ${e}`);
+    process.exit(1);
+  }
+  console.error(`save as ${r.path}; fill \`## The gap\`, then fill or delete the two optional sections (each at most ${OWED_SECTION_MAX} nonblank lines)`);
+  process.stdout.write(r.text);
 }
 
 // The close triage's table: every item of one owed dir with its fate, for the
@@ -1948,6 +2380,9 @@ USAGE
                                           trailer block, and each value one ruling id (no ledger read)
   node tools/tracker/tracker.mjs triage <track>/<phase>
                                           print one phase-owed dir's items and fates (the close triage)
+  node tools/tracker/tracker.mjs owed new <track>/<phase> --title T --kind K [--severity S]
+                                          --because B --source S [--nn NN]
+                                          print a new owed item: its filled header and empty sections
   node tools/tracker/tracker.mjs sync [--dry-run] [--expect-clean]
                                           reconcile GitHub issues to the docs (CI: tracker.yml;
                                           needs GH_TOKEN/GITHUB_TOKEN or a local gh login)
@@ -1971,6 +2406,7 @@ else if (cmd === 'index') await cmdIndex();
 else if (cmd === 'rulings') cmdRulings(flags[0], flags[1]);
 else if (cmd === 'ruling-message') cmdRulingMessage(flags[0]);
 else if (cmd === 'triage') await cmdTriage(flags[0]);
+else if (cmd === 'owed') cmdOwed(flags);
 else if (cmd === 'sync')
   await cmdSync({ dryRun: flags.includes('--dry-run'), expectClean: flags.includes('--expect-clean') });
 else {

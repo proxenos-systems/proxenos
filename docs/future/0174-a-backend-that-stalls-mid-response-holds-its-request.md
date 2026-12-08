@@ -28,7 +28,7 @@
   5 s transport keepalive on every connection, so the ~30 s QUIC idle timeout
   never fires while the peer is reachable. That was measured by
   `measure_a_silent_accepted_stream_against_the_quic_idle_timeout`
-  (`crates/proxenos-mesh/src/agent.rs`).
+  (`crates/proxenos-mesh/src/ssh_agent.rs`).
 
 These end a stalled response:
 

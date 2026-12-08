@@ -53,7 +53,7 @@ mod pipe_server;
 #[cfg(windows)]
 mod pipe_security;
 // Windows-only (gortyn/phase-8 review W3): whether this process's token holds
-// a group, enabled — the network-logon read behind the serve_agent refusal.
+// a group, enabled — the network-logon read behind the serve_ssh_agent refusal.
 #[cfg(windows)]
 mod token_groups;
 // `mesh` feature only (ADR 0015): the graduated mesh transport seam —
@@ -126,9 +126,9 @@ pub use pipe_server::{ERROR_PIPE_BUSY, LOCAL_SYSTEM_SID, pipe_server_admitted};
 pub use token_groups::{NETWORK_LOGON_SID, current_token_has_enabled_group};
 #[cfg(feature = "mesh")]
 pub use transport::{
-    AdmissionHook, CloseCause, IrohBiStream, IrohConn, IrohTransport, MembershipView, MeshConn,
-    MeshError, MeshId, MeshStream, MeshTransport, PathKind, PathMetrics, PlainMeshStream,
-    STREAM_RESET_PROTOCOL_ERROR,
+    AdmissionHook, BindAddr, CloseCause, INBOUND_HANDSHAKE_DEADLINE, IrohBiStream, IrohConn,
+    IrohTransport, MembershipView, MeshConn, MeshError, MeshId, MeshStream, MeshTransport,
+    PathKind, PathMetrics, PlainMeshStream, STREAM_RESET_PROTOCOL_ERROR, SourceCap,
 };
 pub use user_lookup::{OsUserName, lookup_local_user, lookup_local_user_by_sid};
 #[cfg(unix)]

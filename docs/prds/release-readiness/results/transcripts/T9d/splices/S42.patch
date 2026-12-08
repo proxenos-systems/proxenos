@@ -1,0 +1,10 @@
+--- a/crates/proxenos-agora/src/door.rs
++++ b/crates/proxenos-agora/src/door.rs
+@@ -378,6 +378,7 @@
+         Arc::new(crate::boot::now_unix),
+         events,
+     );
++    tokio::spawn(door.clone().serve(transport.clone(), CancellationToken::new()));
+     Ok(Some(BoundDoor { door, transport }))
+ }
+ 

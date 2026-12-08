@@ -10,6 +10,8 @@
 `AuditLogExt::append_or_log` (`crates/proxenos-audit/src/lib.rs`) logs a failed append at ERROR
 ("audit append FAILED; record lost") and moves on. That is the policy at every best-effort site
 (38 calls outside tests on the gortyn/phase-8 tree), and the row is lost for good.
+Since 2026-11-27 (#885) one failure has its own arm: a kind the log refuses as retired is logged at
+ERROR as "audit append REFUSED: the kind is retired (a code bug); no row written".
 
 The case the review found: the grant-set install gate remembers a set that does not decode, fails
 verification or is a rollback by its bytes, whether or not its `grant.set_rejected` row landed. A

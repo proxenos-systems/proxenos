@@ -16,14 +16,15 @@
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use prost::Message;
 use proxenos_ipc::{AdmissionHook, CloseCause, IrohTransport, MeshConn, MeshTransport};
 use proxenos_mesh::coord::{
-    CoordRequest, CoordResponse, DirectoryPublish, DirectoryQuery, FetchRequest, NodeAddr,
-    PublishRequest, coord_request, coord_response, read_frame, write_frame,
+    CoordRequest, CoordResponse, DirectoryAck, DirectoryListing, DirectoryPublish, DirectoryQuery,
+    FetchNotNewer, FetchRequest, NodeAddr, PublishInstalled, PublishRequest, coord_request,
+    coord_response, read_frame, write_frame,
 };
 use proxenos_mesh::{
     COORD_ALPN, CoordinatorPeer, KeepaliveConfig, MeshConfig, MeshEvent, MeshSupervisor,
@@ -95,7 +96,7 @@ fn secret(seed: u8) -> iroh::SecretKey {
 }
 
 /// The seat's transport identity, created (0600) before the snapshot is
-/// minted so its id can be a member (the a2a-test idiom).
+/// minted so its id can be a member (the stoa-test idiom).
 fn seat_id(dir: &Path) -> [u8; 32] {
     load_or_create_transport_key(&dir.join("mesh/transport.key"))
         .unwrap()
@@ -163,12 +164,12 @@ async fn seat(dir: &Path, root: &MeshRoot, boot: &[u8], spec: SeatSpec) -> Seat 
         lan_discovery: false,
         loopback_only: true,
         events: Some(ev_tx),
-        a2a_handler: None,
+        stoa_handler: None,
         inference_handler: None,
         ssh_handler: None,
         // gortyn/4.1: `None` IS the inertness claim — no daemon
         // handler exists, so no configuration here can serve.
-        agent_handler: None,
+        ssh_agent_handler: None,
         advertise_inference: false,
         serve_coordinator: spec.serve_coordinator,
         authorized: None,
@@ -912,4 +913,179 @@ async fn a_seat_learns_a_second_coordinator_from_the_directory() {
     m.stop().await;
     s2.stop().await;
     s1.stop().await;
+}
+
+/// What a scripted coordinator saw: one line per accepted connection and
+/// per request, and each connection's close.
+#[derive(Clone, Default)]
+struct CoordLog {
+    lines: Arc<Mutex<Vec<String>>>,
+    closes: Arc<Mutex<Vec<CloseCause>>>,
+}
+
+impl CoordLog {
+    fn note(&self, line: String) {
+        self.lines.lock().unwrap().push(line);
+    }
+    fn lines(&self) -> Vec<String> {
+        self.lines.lock().unwrap().clone()
+    }
+}
+
+/// A raw `proxenos/coord/1` server whose OWN view never changes: it answers
+/// every fetch `NotNewer`, every listing empty, and logs what it is sent.
+/// It stands for a coordinator a snapshot has removed but that keeps
+/// talking to whoever still talks to it.
+async fn scripted_coordinator(
+    seed: u8,
+    own_view: AuthorizedSet,
+    log: CoordLog,
+) -> Arc<IrohTransport> {
+    let t = member_transport(seed, own_view, vec![COORD_ALPN.to_vec()]).await;
+    let acc = t.clone();
+    tokio::spawn(async move {
+        while let Ok(conn) = acc.accept().await {
+            log.note("accepted".to_string());
+            let conn: Arc<dyn MeshConn> = Arc::from(conn);
+            let log = log.clone();
+            tokio::spawn(async move {
+                loop {
+                    let Ok(mut stream) = conn.accept_stream().await else {
+                        let cause = conn.closed().await;
+                        log.closes.lock().unwrap().push(cause);
+                        return;
+                    };
+                    let Ok(req) = read_frame::<_, CoordRequest>(&mut stream).await else {
+                        continue;
+                    };
+                    let body = match req.body {
+                        Some(coord_request::Body::Fetch(f)) => {
+                            log.note(format!("fetch epoch={}", f.installed_epoch));
+                            coord_response::Body::NotNewer(FetchNotNewer {})
+                        }
+                        Some(coord_request::Body::Publish(_)) => {
+                            log.note("publish".to_string());
+                            coord_response::Body::Installed(PublishInstalled { epoch: 0 })
+                        }
+                        Some(coord_request::Body::DirPublish(_)) => {
+                            log.note("dir_publish".to_string());
+                            coord_response::Body::DirAck(DirectoryAck {})
+                        }
+                        Some(coord_request::Body::DirQuery(_)) => {
+                            log.note("dir_query".to_string());
+                            coord_response::Body::Listing(DirectoryListing { entries: vec![] })
+                        }
+                        None => continue,
+                    };
+                    let _ = write_frame(&mut stream, &CoordResponse { body: Some(body) }).await;
+                }
+            });
+        }
+    });
+    t
+}
+
+/// owed t13/92: a seat's STATIC coordinator that an installed snapshot
+/// removes gets no request after the install: the seat's client closes the
+/// live connection revoked (2, the registry sweep's code) and parks, so it
+/// neither fetches at the new epoch nor redials. Pre-fix the client kept
+/// fetching every tick, re-fed the removed coordinator on request and kept
+/// the connection open (the RUN in t13/92). The install sets the
+/// membership before the epoch, so a fetch claiming epoch 2 could only
+/// leave after the client had seen the removal.
+#[tokio::test]
+async fn a_static_coordinator_a_snapshot_removes_gets_no_request_and_is_closed_revoked() {
+    const POLL: Duration = Duration::from_millis(200);
+    let dir = tempfile::tempdir().unwrap();
+    let root = MeshRoot::generate();
+    let authority = root.root_public_sec1();
+    let id_s = seat_id(&dir.path().join("s"));
+    let id_c = *secret(0xc1).public().as_bytes();
+    let id_d = *secret(0xd1).public().as_bytes();
+    let snap1 = snapshot_bytes(
+        &root,
+        1,
+        &[
+            (id_s, "00000000-0000-4000-8000-0000000000a1"),
+            (id_c, "00000000-0000-4000-8000-0000000000c1"),
+        ],
+        &[],
+    );
+    let snap2 = snapshot_bytes(
+        &root,
+        2,
+        &[
+            (id_s, "00000000-0000-4000-8000-0000000000a1"),
+            (id_d, "00000000-0000-4000-8000-0000000000d1"),
+        ],
+        &[],
+    );
+
+    let log = CoordLog::default();
+    let c = scripted_coordinator(0xc1, set_from(&snap1, &authority), log.clone()).await;
+    let mut s = seat(
+        &dir.path().join("s"),
+        &root,
+        &snap1,
+        SeatSpec {
+            serve_coordinator: false,
+            coordinators: vec![CoordinatorPeer {
+                id: id_c,
+                relay_url: None,
+                hints: c.bound_sockets(),
+            }],
+            static_peers: vec![],
+            poll: POLL,
+        },
+    )
+    .await;
+    // The session is up once the self-publish (after the first fetch) lands.
+    tokio::time::timeout(PATIENCE, async {
+        while !log.lines().iter().any(|l| l == "dir_publish") {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("the seat's session with its coordinator");
+
+    std::fs::write(&s.snapshot_path, &snap2).unwrap();
+    await_event(&mut s.events, "epoch 2 installs", |e| {
+        matches!(e, MeshEvent::SnapshotInstalled { epoch: 2, .. })
+    })
+    .await;
+
+    let close = tokio::time::timeout(PATIENCE, async {
+        loop {
+            if let Some(c) = log.closes.lock().unwrap().first().cloned() {
+                return c;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| {
+        panic!(
+            "the removed coordinator's connection stays open: {:?}",
+            log.lines()
+        )
+    });
+    assert!(
+        matches!(&close, CloseCause::Peer { code: 2, reason } if reason == b"revoked"),
+        "closed as a revocation: {close:?}"
+    );
+
+    // Ten ticks later: no request at the new epoch, no re-feed, no redial.
+    tokio::time::sleep(POLL * 10).await;
+    let lines = log.lines();
+    assert!(
+        !lines.iter().any(|l| l == "fetch epoch=2" || l == "publish"),
+        "a removed coordinator is sent nothing after the install: {lines:?}"
+    );
+    assert_eq!(
+        lines.iter().filter(|l| *l == "accepted").count(),
+        1,
+        "the parked client does not redial: {lines:?}"
+    );
+
+    s.stop().await;
 }

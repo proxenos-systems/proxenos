@@ -7,7 +7,7 @@
 //! `peer_audit` idiom, in its own per-plane module (the 2.2 IPC door grows
 //! `dispatch/ssh.rs` beside it).
 //!
-//! The kernel side stays mesh-free: no iroh, no ALPN — and unlike the a2a
+//! The kernel side stays mesh-free: no iroh, no ALPN — and unlike the stoa
 //! seam there is no capability key ANYWHERE in an ssh dial (admission
 //! authority lives on the target, whose plane judges the dialer's device
 //! uuid at admission; the wire carries no envelope). Hence no
@@ -28,7 +28,7 @@ use std::path::{Path, PathBuf};
 pub trait SshStream: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send {}
 impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send> SshStream for T {}
 
-/// Why an outbound ssh dial failed — [`crate::a2a::PeerAuditError`]'s shape
+/// Why an outbound ssh dial failed — [`crate::stoa::PeerAuditError`]'s shape
 /// minus the mint variants (see the module docs). The 2.2 dispatch arm maps
 /// these onto the eight wire error codes (no new codes, the standing rule):
 /// `UnknownPeer` → `not_found`, `Unavailable` → `unavailable`, `Refused` →

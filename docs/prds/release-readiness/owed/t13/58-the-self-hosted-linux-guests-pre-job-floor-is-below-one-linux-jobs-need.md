@@ -4,9 +4,9 @@
 > **Kind:** limitation
 > **Owed-because:** later-phase
 > **Blocking:** None: Nothing for a user or tester: a PR's `linux` check on a warm guest can fail
-> loudly with ENOSPC and is re-run; the merge queue's hosted runs are unaffected, and REL-3's
-> cutover takes the guests out of PR CI (`docs/release-engineering-followups.md:687-752`)
-> (rr-owed-bulk-1117-1).
+> loudly with ENOSPC and is re-run; the merge queue's hosted runs are unaffected. After the flip the
+> guests stay in PR CI for same-repository branches (rr-rel3-split-1), so the re-runs go on: a
+> nuisance, not a gate (`docs/release-engineering-followups.md:692-772`) (rr-owed-bulk-1117-1).
 > **Filed:** 2026-11-05 — #808's delta review (`/review 0bf088bc..` xhigh, run 42010871951, findings 1 and 4), filed owed by the arbiter's ruling grant-plane-ci-6; number assigned by proxenos-cf
 
 ## The gap

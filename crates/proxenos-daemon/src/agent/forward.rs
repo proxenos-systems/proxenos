@@ -2,8 +2,8 @@
 // Copyright 2026 Proxenos Systems PBC
 
 //! The FORWARDING door (gortyn/4.3): a sandbox's agent socket whose keys are
-//! another seat's. The DIALING seat's half of `proxenos/agent/1`; the
-//! key-holding half is `crate::mesh_agent`.
+//! another seat's. The DIALING seat's half of `proxenos/ssh-agent/1`; the
+//! key-holding half is `crate::mesh_ssh_agent`.
 //!
 //! # What this door decides, and what it must not
 //!

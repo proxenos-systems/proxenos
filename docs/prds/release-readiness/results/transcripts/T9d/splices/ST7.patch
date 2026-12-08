@@ -1,0 +1,14 @@
+--- a/crates/proxenos-agora/src/store.rs
++++ b/crates/proxenos-agora/src/store.rs
+@@ -879,11 +879,6 @@
+         let current = self.epoch();
+         if payload.epoch < fence.floor() || payload.epoch < current {
+             return DoorDecision::Refused(R::EarlyEpoch);
+-        }
+-        if payload.epoch == current {
+-            return self
+-                .door_current(bytes, submitter, fence)
+-                .unwrap_or(DoorDecision::Refused(R::EarlyEpoch));
+         }
+         // Step 8.
+         let Ok(candidate) =

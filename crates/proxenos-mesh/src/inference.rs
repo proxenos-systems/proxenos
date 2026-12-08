@@ -10,7 +10,7 @@
 //! pattern admitting the target pool's model); stream LIFE is governed by
 //! the epoch sweep — inference connections register in the supervisor
 //! registry BOTH directions (`ConnKind::Inference`), so a revoked peer's
-//! in-flight generation dies mid-stream. Like the a2a module this crate
+//! in-flight generation dies mid-stream. Like the stoa module this crate
 //! carries the WIRE only and stays audit-free and grant-blind: the injected
 //! [`InferenceHandler`] (the daemon, wrapping its serve-core) runs the whole
 //! gate and writes the seat's audit chain.
@@ -43,7 +43,7 @@
 //!
 //! Timeouts + heartbeats. The serving side emits `InfProgress` on a ~10 s
 //! cadence from stream accept until the first response frame; the requester
-//! bounds dial+first-frame at ~30 s (the a2a parity) then applies a ~60 s
+//! bounds dial+first-frame at ~30 s (the stoa parity) then applies a ~60 s
 //! per-frame gap timeout reset by ANY frame, `InfProgress` included.
 //! `InfRefused` and a pre-header gap timeout are before-first-byte (the
 //! requester's chain walks on); after `InfRespHeader` everything is
@@ -84,14 +84,17 @@ use proxenos_mesh_cert::{AuthorizedSet, CapabilityEnvelope, INFERENCE_ENVELOPE_T
 use tokio::io::AsyncWriteExt;
 use tokio::sync::{mpsc, oneshot};
 
-use crate::a2a::A2aCallError;
+use crate::MeshCallError;
 use crate::coord::{read_frame, write_frame};
 use crate::supervisor::{Event, hex};
 use crate::{CLOSE_SHUTDOWN, INFERENCE_ALPN};
 
-/// Bound on the dial and on the wait for the FIRST response frame (the a2a
+/// Bound on the dial and on the wait for the FIRST response frame (the stoa
 /// `CALL_TIMEOUT` parity) — a wedged peer must not park a dispatch arm.
 const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(30);
+// A dial under this bound must not outlast the accept side's handshake deadline.
+const _: () =
+    assert!(FIRST_FRAME_TIMEOUT.as_nanos() <= proxenos_ipc::INBOUND_HANDSHAKE_DEADLINE.as_nanos());
 
 /// The pre-header per-frame gap timeout, reset by ANY frame (`InfProgress`
 /// included — the heartbeat's whole point). Generous against the ~10 s
@@ -122,8 +125,8 @@ const CHUNK_BYTES: usize = 1024 * 1024;
 /// immediately, and no requester reuses a connection.
 pub const IDLE_CONNECTION_LINGER: Duration = Duration::from_secs(30);
 
-/// The requester's close reason for its request-scoped connection (the a2a
-/// `a2a-done` mirror) — what the serving seat's `conn_closed` line names.
+/// The requester's close reason for its request-scoped connection (the stoa
+/// `stoa-done` mirror) — what the serving seat's `conn_closed` line names.
 const INFERENCE_DONE: &[u8] = b"inference-done";
 
 /// The serving seat's close reason for a connection left idle past
@@ -140,7 +143,7 @@ use proxenos_types::MAX_REQUEST_BODY_BYTES;
 /// oneshot: the loop-minted envelope, the opened bidi stream, and the
 /// request's connection (closed when that handle drops).
 pub(crate) type DialReply =
-    Result<(CapabilityEnvelope, Box<dyn MeshStream>, RequestConn), A2aCallError>;
+    Result<(CapabilityEnvelope, Box<dyn MeshStream>, RequestConn), MeshCallError>;
 
 /// One request's dialed connection, closed (`inference-done`) when this
 /// handle drops. A drop guard because the request can end on paths no
@@ -592,7 +595,7 @@ pub struct RemoteInferenceReply {
 /// The daemon-facing outbound handle (byzantion/4.3): a clonable sender into
 /// the supervisor loop, obtained from
 /// [`MeshSupervisor::inference_client`](crate::MeshSupervisor::inference_client)
-/// between `start` and `run` — the [`crate::A2aClient`] pattern. The loop
+/// between `start` and `run` — the [`crate::StoaClient`] pattern. The loop
 /// owns the mint and the dial-leg spawn; the PUMP runs on the caller's task
 /// (the supervisor loop never pumps inference bytes).
 #[derive(Clone)]
@@ -615,7 +618,7 @@ impl InferenceClient {
     pub async fn serve_remote(
         &self,
         request: RemoteInferenceRequest,
-    ) -> Result<RemoteInferenceReply, A2aCallError> {
+    ) -> Result<RemoteInferenceReply, MeshCallError> {
         let (reply, rx) = oneshot::channel();
         self.tx
             .send(Event::InferenceDial {
@@ -626,11 +629,11 @@ impl InferenceClient {
                 reply,
             })
             .await
-            .map_err(|_| A2aCallError::SupervisorStopped)?;
+            .map_err(|_| MeshCallError::SupervisorStopped)?;
         // From here every early return — and the caller dropping this
         // future — drops `conn`, closing the connection.
         let (envelope, mut stream, conn) =
-            rx.await.map_err(|_| A2aCallError::SupervisorStopped)??;
+            rx.await.map_err(|_| MeshCallError::SupervisorStopped)??;
 
         // The pump — on THIS task, never the loop's. Request out:
         let head = InfFrame {
@@ -648,7 +651,7 @@ impl InferenceClient {
         };
         write_frame(&mut stream, &head)
             .await
-            .map_err(|e| A2aCallError::Unreachable(e.to_string()))?;
+            .map_err(|e| MeshCallError::Unreachable(e.to_string()))?;
         for chunk in request.body.chunks(CHUNK_BYTES) {
             let frame = InfFrame {
                 body: Some(inf_frame::Body::Chunk(InfChunk {
@@ -657,7 +660,7 @@ impl InferenceClient {
             };
             write_frame(&mut stream, &frame)
                 .await
-                .map_err(|e| A2aCallError::Unreachable(e.to_string()))?;
+                .map_err(|e| MeshCallError::Unreachable(e.to_string()))?;
         }
         write_frame(
             &mut stream,
@@ -666,7 +669,7 @@ impl InferenceClient {
             },
         )
         .await
-        .map_err(|e| A2aCallError::Unreachable(e.to_string()))?;
+        .map_err(|e| MeshCallError::Unreachable(e.to_string()))?;
 
         // Response in: dial+first-frame ≈30 s, then the ~60 s gap reset by
         // any frame (heartbeats included) until the header.
@@ -674,23 +677,23 @@ impl InferenceClient {
         let resp_header = loop {
             let frame: InfFrame = tokio::time::timeout(window, read_frame(&mut stream))
                 .await
-                .map_err(|_| A2aCallError::Unreachable("inference response timed out".into()))?
-                .map_err(|e| A2aCallError::Unreachable(e.to_string()))?;
+                .map_err(|_| MeshCallError::Unreachable("inference response timed out".into()))?
+                .map_err(|e| MeshCallError::Unreachable(e.to_string()))?;
             match frame.body {
                 Some(inf_frame::Body::Progress(_)) => {
                     window = PRE_HEADER_GAP_TIMEOUT;
                 }
-                Some(inf_frame::Body::Refused(r)) => return Err(A2aCallError::Refused(r.reason)),
+                Some(inf_frame::Body::Refused(r)) => return Err(MeshCallError::Refused(r.reason)),
                 Some(inf_frame::Body::RespHeader(h)) => break h,
                 _ => {
-                    return Err(A2aCallError::Protocol(
+                    return Err(MeshCallError::Protocol(
                         "unexpected frame before the response header".into(),
                     ));
                 }
             }
         };
         let status = u16::try_from(resp_header.status)
-            .map_err(|_| A2aCallError::Protocol("response status out of range".into()))?;
+            .map_err(|_| MeshCallError::Protocol("response status out of range".into()))?;
 
         // After the header everything is verbatim: a reader task feeds the
         // channel until InfEnd (clean) or an error (truncation — no retry,
@@ -761,13 +764,13 @@ impl InferenceClient {
     /// Every connection is request-scoped, so a seat with no request in
     /// flight answers 0 once its watchers have reported; anything else is a
     /// connection some exit path left open.
-    pub async fn registered_connections(&self) -> Result<usize, A2aCallError> {
+    pub async fn registered_connections(&self) -> Result<usize, MeshCallError> {
         let (reply, rx) = oneshot::channel();
         self.tx
             .send(Event::InferenceConnCount { reply })
             .await
-            .map_err(|_| A2aCallError::SupervisorStopped)?;
-        rx.await.map_err(|_| A2aCallError::SupervisorStopped)
+            .map_err(|_| MeshCallError::SupervisorStopped)?;
+        rx.await.map_err(|_| MeshCallError::SupervisorStopped)
     }
 }
 
@@ -799,11 +802,11 @@ pub(crate) async fn dial(
     let conn = match tokio::time::timeout(FIRST_FRAME_TIMEOUT, dial).await {
         Ok(Ok(c)) => c,
         Ok(Err(e)) => {
-            let _ = reply.send(Err(A2aCallError::Unreachable(e.to_string())));
+            let _ = reply.send(Err(MeshCallError::Unreachable(e.to_string())));
             return;
         }
         Err(_) => {
-            let _ = reply.send(Err(A2aCallError::Unreachable("dial timed out".into())));
+            let _ = reply.send(Err(MeshCallError::Unreachable("dial timed out".into())));
             return;
         }
     };
@@ -817,7 +820,7 @@ pub(crate) async fn dial(
         .is_err()
     {
         conn.close(CLOSE_SHUTDOWN, b"shutdown");
-        let _ = reply.send(Err(A2aCallError::SupervisorStopped));
+        let _ = reply.send(Err(MeshCallError::SupervisorStopped));
         return;
     }
     // Registered: the registry's handle governs the sweep and the watcher's
@@ -831,7 +834,7 @@ pub(crate) async fn dial(
             let _ = reply.send(Ok((envelope, stream, request_conn)));
         }
         Err(e) => {
-            let _ = reply.send(Err(A2aCallError::Unreachable(e.to_string())));
+            let _ = reply.send(Err(MeshCallError::Unreachable(e.to_string())));
         }
     }
 }
@@ -841,7 +844,7 @@ mod tests {
     use super::*;
 
     /// Round-trip every inference frame arm through the shared framing —
-    /// the encode/decode contract (the a2a `frames_round_trip_every_arm`
+    /// the encode/decode contract (the stoa `frames_round_trip_every_arm`
     /// idiom). A new frame arm MUST be added here (the wire tags are
     /// append-only from birth).
     #[tokio::test]
@@ -897,7 +900,7 @@ mod tests {
     }
 
     /// The frame codec property block (the standing table+proptest pair; the
-    /// a2a in-module precedent keeps it out of a new test binary — the macOS
+    /// stoa in-module precedent keeps it out of a new test binary — the macOS
     /// test-binary budget).
     mod frame_proptest {
         use super::*;

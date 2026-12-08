@@ -31,12 +31,21 @@
 # And the addresses lane (release-readiness T9), with the real
 # scripts/check-private-addresses.py copied in and a denylist in $root:
 #  12. a push adding a private literal                 → blocked
-#      (and again with the user's diff.noprefix set: the lane pins its prefixes)
+#      (and again with the user's diff.noprefix set: the lane pins its prefixes;
+#      with a diff.external, and with a textconv, that print clean text: the
+#      lane pins a real diff)
 #  13. the same line carrying the fixture marker       → passes
 #  14. a push adding a denylisted public address       → blocked
 #  15. a private literal added to an allow-listed file → passes (CI pins it)
 #  16. a clean file, the commit MESSAGE carries a literal → blocked
 #  17. that commit already on origin/main, a new clean one on top → passes
+#  21. a push of an empty commit (no file changed)    → passes, said as nothing to check
+#  22. an empty commit whose MESSAGE carries a literal → blocked
+#  23. a UTF-16 file (a binary diff) adding a denylisted address → blocked
+#  24. a text file under a `binary` attribute adding a private literal → blocked
+#  25. a clean binary file                             → passes
+#  26. a binary copied from an edited one holding a denylisted address,
+#      under the user's diff.renames=copies             → blocked (a copy is new)
 #
 # And the avf lane, on the Darwin/arm64 shims with a FAKE scripts/gate.sh
 # (gate.sh avf itself takes the mac-dev lock: scripts/gate-avf-lock-table.sh):
@@ -181,6 +190,25 @@ row "12 a push adding a private literal → blocked" 1 "$(run_hook "$(put "host 
 g checkout -q -b a12n "$base"
 row "12n … with diff.noprefix set → still blocked" 1 \
   "$(c="$(put "host $priv" a.txt)"; GIT_CONFIG_PARAMETERS="'diff.noprefix=true'" run_hook "$c")"
+# An external diff and a textconv that each print clean text: unpinned, they
+# would replace the + lines the lint reads.
+# The shim's body is literal shell, expanded when it runs.
+# shellcheck disable=SC2016
+printf '#!/bin/sh\nprintf "diff --git a/%%s b/%%s\\n--- a/%%s\\n+++ b/%%s\\n@@ -0,0 +1 @@\\n+clean\\n" "$1" "$1" "$1" "$1"\n' \
+  >"$root/extdiff"
+printf '#!/bin/sh\necho clean\n' >"$root/textconv"
+chmod +x "$root/extdiff" "$root/textconv"
+g checkout -q -b a12e "$base"
+row "12e … with a diff.external that prints a clean diff → still blocked" 1 \
+  "$(c="$(put "host $priv" a.txt)"; GIT_CONFIG_PARAMETERS="'diff.external=$root/extdiff'" run_hook "$c")"
+row "12e … said as the literal on a.txt:1, not a dead diff" yes \
+  "$(grep -q 'a.txt:1: private-address literal' "$root/out" && echo yes || echo no)"
+g checkout -q -b a12t "$base"
+row "12t … with a textconv that prints clean text → still blocked" 1 \
+  "$(echo 'a.txt diff=tc' >"$repo/.gitattributes"; c="$(put "host $priv" a.txt)"
+     GIT_CONFIG_PARAMETERS="'diff.tc.textconv=$root/textconv'" run_hook "$c")"
+row "12t … said as the literal on a.txt:1, not a dead diff" yes \
+  "$(grep -q 'a.txt:1: private-address literal' "$root/out" && echo yes || echo no)"
 g checkout -q -b a13 "$base"
 row "13 the literal with the fixture marker → passes" 0 \
   "$(run_hook "$(put "host $priv private-address: fixture" a.txt)")"
@@ -194,6 +222,36 @@ old="$(g rev-parse HEAD)"
 g update-ref refs/remotes/origin/main "$old"   # as if that commit had landed
 row "17 the same message, already on origin/main → passes" 0 "$(run_hook "$(put "ok" b.txt)")"
 g update-ref -d refs/remotes/origin/main
+g checkout -q -b a21 "$base"
+row "21 a push of an empty commit → passes" 0 "$(g commit -q --allow-empty -m "empty"; run_hook "$(g rev-parse HEAD)")"
+row "21 … said as nothing to check" yes \
+  "$(grep -q 'no file changed, nothing to check' "$root/out" && echo yes || echo no)"
+g checkout -q -b a22 "$base"
+row "22 an empty commit whose message carries a literal → blocked" 1 \
+  "$(g commit -q --allow-empty -m "moved to $priv"; run_hook "$(g rev-parse HEAD)")"
+
+# A binary diff section is read from its blobs, by the ids on its index line.
+g checkout -q -b a23 "$base"
+row "23 a UTF-16 file adding a denylisted address → blocked" 1 \
+  "$(python3 -c 'import sys; open(sys.argv[1], "wb").write(("relay " + sys.argv[2] + "\n").encode("utf-16"))' \
+       "$repo/w.txt" "$pub"; g add -A && g commit -qm "add w.txt"; run_hook "$(g rev-parse HEAD)")"
+g checkout -q -b a24 "$base"
+row "24 a *.bin text file adding a private literal → blocked" 1 \
+  "$(echo '*.bin binary' >"$repo/.gitattributes"; run_hook "$(put "host $priv" k.bin)")"
+g checkout -q -b a25 "$base"
+row "25 a clean binary file → passes" 0 \
+  "$(printf '\0\211PNG' >"$repo/c.png"; g add -A && g commit -qm "add c.png"; run_hook "$(g rev-parse HEAD)")"
+
+# The source is committed first (as if already on the remote), then edited
+# and copied in one push: with copies detected, the copy would be judged
+# against its source and pass.
+g checkout -q -b a26 "$base"
+row "26 a binary copy of a file holding a denylisted address, diff.renames=copies → blocked" 1 \
+  "$(python3 -c 'import sys; open(sys.argv[1], "wb").write(b"\0" + ("relay " + sys.argv[2] + "\n").encode() + bytes(range(256)) * 8)' \
+       "$repo/src.bin" "$pub"; g add -A && g commit -qm "add src.bin"; src="$(g rev-parse HEAD)"
+     cp "$repo/src.bin" "$repo/cp.bin"; printf 'z' >>"$repo/cp.bin"; printf 'w' >>"$repo/src.bin"
+     g add -A && g commit -qm "copy src.bin"
+     base="$src" GIT_CONFIG_PARAMETERS="'diff.renames=copies'" run_hook "$(g rev-parse HEAD)")"
 
 # --- the avf lane: the launchd stamp current, so only win and avf run.
 g checkout -q -b avf "$base"
@@ -219,5 +277,5 @@ g checkout -q main
 # Nothing left behind: every temporary worktree was removed.
 [[ "$(g worktree list | wc -l | tr -d ' ')" == 1 ]] || { echo "FAIL a temporary worktree was left registered"; g worktree list; fail=1; }
 
-((fail == 0)) && echo "pre-push-table: OK (21 rows)"
+((fail == 0)) && echo "pre-push-table: OK (29 rows)"
 exit "$fail"

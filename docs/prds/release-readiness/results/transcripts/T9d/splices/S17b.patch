@@ -1,0 +1,15 @@
+diff --git a/crates/proxenos-agora/src/door.rs b/crates/proxenos-agora/src/door.rs
+index ef87bdd78..85d0d2a44 100644
+--- a/crates/proxenos-agora/src/door.rs
++++ b/crates/proxenos-agora/src/door.rs
+@@ -651,8 +651,8 @@ impl SnapshotDoor {
+                 self.counters
+                     .already_current
+                     .fetch_add(1, Ordering::Relaxed);
+-                self.events
+-                    .emit_slot("door_already_current", Some(submitter), None, key, None);
++                let _ = &self.events;
++                let _ = ("door_already_current", key);
+                 Ok(ANSWER_ALREADY_CURRENT)
+             }
+             DoorDecision::Refused(step) => Err(step),

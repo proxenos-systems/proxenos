@@ -1,0 +1,18 @@
+prediction file quiet: sha256 7f6e7c3ac1bf4257f729cc64841b0b69d1c63adb9246b537c0d7cb824d7fc7b8
+table sha256 a844ad951dc52b7ae5da25b3dcd3f52eb465e5fb3c629fefcb514d3f8857058c; polarity discriminate; suite discriminate-package; head 65246aa387f0ac2e1c90eeca1294f4cd3ae7be7c (from --head)
+OK   row 1 control-ipc-quiet 20261130-234042Z-99815-000000 violated
+OK   row 2 control-agora-quiet 20261130-234051Z-201-000000 violated
+OK   row 3 V10b-quiet 20261130-234103Z-529-000000 met
+OK   row 4 S15-quiet 20261130-234127Z-1505-000000 met
+DIFF row 5 R12-quiet :: quiet: first_issue predicted None, table 'crates/proxenos-agora/tests/coord/door.rs:1672'; quiet: a met prediction carries exactly one of first_issue and fail_text, this one carries neither
+OK   row 6 Te 20261130-234200Z-2365-000000 met
+OK   row 7 X1 20261130-234208Z-2676-000000 met
+OK   row 8 X2 20261130-234223Z-3054-000000 met
+OK   row 9 KT1 20261130-234241Z-3453-000000 met
+OK   row 10 NR 20261130-234247Z-3745-000000 met
+OK   row 11 R12s 20261130-234256Z-4036-000000 met
+run ids unique: 11 of 11
+SKIPPED --applied-dir: applied patches were NOT compared with the frozen patches
+SKIPPED --base-file/--target-path: spliced-file hashes were NOT recomputed
+SKIPPED --splice-log: the splice log was NOT compared (patch name, exit, hash)
+TOTAL rows=11 ok=10 DIFF=1 skipped-checks=3 splice-rows-caught=9 of 9 (rows declared uncaught: 0)

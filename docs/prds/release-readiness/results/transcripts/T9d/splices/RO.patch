@@ -1,0 +1,17 @@
+--- a/crates/proxenos-agora/src/lib.rs
++++ b/crates/proxenos-agora/src/lib.rs
+@@ -343,11 +343,11 @@
+         }
+ 
+         shutdown.cancel();
++        if let Some(server) = server.take() {
++            server.shutdown().await?;
++        }
+         if let Some(task) = coord_task {
+             let _ = task.await;
+-        }
+-        if let Some(server) = server.take() {
+-            server.shutdown().await?;
+         }
+         if relay_ended {
+             anyhow::bail!("the relay server task ended on its own; agora stopped");

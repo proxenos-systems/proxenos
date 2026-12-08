@@ -1038,36 +1038,7 @@ impl FirecrackerBackend {
                     let _ = killpg_sigkill(pgid);
                 }
                 backend.attribution.unregister_vsock(cid).await;
-                backend
-                    .control
-                    .pending_nonces
-                    .write()
-                    .await
-                    .remove(&sandbox_id);
-                backend
-                    .control
-                    .pending_credentials
-                    .write()
-                    .await
-                    .remove(&sandbox_id);
-                backend
-                    .control
-                    .pending_client_files
-                    .write()
-                    .await
-                    .remove(&sandbox_id);
-                backend
-                    .control
-                    .pending_notices
-                    .write()
-                    .await
-                    .remove(&sandbox_id);
-                backend
-                    .control
-                    .pending_egress_notices
-                    .write()
-                    .await
-                    .remove(&sandbox_id);
+                backend.forfeit_pending_handshake(sandbox_id).await;
                 let _ = std::fs::remove_dir_all(&dir);
             }
         };
@@ -1503,30 +1474,97 @@ impl FirecrackerBackend {
         let event =
             proxenos_audit::build_event(payload, Some(owner), Some(by_session), owning_task, None);
         if let Err(e) = self.audit.append(event).await {
-            // future/0155: the caller never learns this id. Unregister the
-            // egress entry first, then `destroy()`'s own gated close; no
-            // terminal event (the store just refused one, and there is no
-            // `sandbox.created` for it to close). The supervisor still owns
-            // the reap, as on every destroy.
-            if let Some(egress) = &self.egress {
-                egress.unregister_sandbox_policy(sandbox_id).await;
-            }
-            if let Err(close) = self.close_vm(sandbox_id).await {
-                // An Unconfirmed stop (nothing claimed: the supervisor and the
-                // wall clock still own it) or a row write that failed after
-                // the VMM was observed dead (stopped; the row stays ACTIVE
-                // until reconcile).
-                tracing::warn!(
-                    sandbox_id = %sandbox_id,
-                    error = %close,
-                    "create: the sandbox.created append failed and the rollback did not close \
-                     the row; egress is unregistered (future/0155)"
-                );
-            }
-            return Err(SandboxError::Backend(format!("audit append: {e}")));
+            return Err(self.roll_back_failed_append(sandbox_id, e).await);
         }
 
         Ok(sandbox)
+    }
+
+    /// future/0155: `create`'s rollback when its `sandbox.created` append
+    /// fails, after the row, the active entry, the supervisor and the egress
+    /// policy exist. The caller never learns this id. First, before any stop:
+    /// unregister the egress entry (a sandbox nobody holds must not keep its
+    /// network) and forfeit the pending handshake, so a hello from here on,
+    /// in `close_vm`'s observation window included, cannot complete and is
+    /// sent nothing (owed/release-readiness/t11/09, the #773 shape). A hello
+    /// that took the nonce first keeps its channel (t11/10). Then
+    /// `destroy()`'s own gated close: an Unconfirmed stop claims nothing and
+    /// leaves the sandbox ACTIVE with its entry for its supervisor and wall
+    /// clock. No terminal event is appended: the store just refused one, and
+    /// there is no `sandbox.created` for it to close. The supervisor still
+    /// owns the reap, as on every destroy. Returns the error `create` returns:
+    /// the audit error, naming the sandbox as possibly still running while its
+    /// entry survives the close (the other three tiers' words).
+    async fn roll_back_failed_append(
+        &self,
+        sandbox_id: SandboxId,
+        audit_err: impl std::fmt::Display,
+    ) -> SandboxError {
+        // Released here, ahead of the close, on purpose: the close and the
+        // supervisor release both again on their exits, and both are
+        // idempotent.
+        if let Some(egress) = &self.egress {
+            egress.unregister_sandbox_policy(sandbox_id).await;
+        }
+        self.forfeit_pending_handshake(sandbox_id).await;
+        let Err(close) = self.close_vm(sandbox_id).await else {
+            return SandboxError::Backend(format!("audit append: {audit_err}"));
+        };
+        // An Unconfirmed stop (nothing claimed: the supervisor and the wall
+        // clock still own it) or a row write that failed after the VMM was
+        // observed dead (stopped; the row stays ACTIVE until reconcile).
+        tracing::warn!(
+            sandbox_id = %sandbox_id,
+            error = %close,
+            "create: the sandbox.created append failed and the rollback did not close \
+             the row; egress is unregistered (future/0155)"
+        );
+        // The caller never learns this id; say what may be left. An
+        // Unconfirmed stop keeps the entry; a confirmed stop whose row write
+        // failed released it. The other three tiers' words.
+        if self.active_vms.read().await.contains_key(&sandbox_id) {
+            return SandboxError::Backend(format!(
+                "audit append: {audit_err}; sandbox {sandbox_id} may still be running; its row \
+                 stays active for its supervisor and wall clock"
+            ));
+        }
+        SandboxError::Backend(format!("audit append: {audit_err}"))
+    }
+
+    /// Drop a sandbox's pending handshake: the nonce, so no hello from then
+    /// on completes, and the four post-hello deliveries (credentials, client
+    /// files, the agent and egress refusal notices), so none is sent. One
+    /// list for this backend's own removers: the create rollback,
+    /// `close_vm`'s claimed path and the pre-start rollback. The same five
+    /// maps are also listed in `NativeMacOsVmBackend::forfeit_pending_handshake`
+    /// and in the fc_supervisor_task and vm_supervisor_task walk-backs, so a
+    /// new pending map is added to each.
+    async fn forfeit_pending_handshake(&self, sandbox_id: SandboxId) {
+        self.control
+            .pending_nonces
+            .write()
+            .await
+            .remove(&sandbox_id);
+        self.control
+            .pending_credentials
+            .write()
+            .await
+            .remove(&sandbox_id);
+        self.control
+            .pending_client_files
+            .write()
+            .await
+            .remove(&sandbox_id);
+        self.control
+            .pending_notices
+            .write()
+            .await
+            .remove(&sandbox_id);
+        self.control
+            .pending_egress_notices
+            .write()
+            .await
+            .remove(&sandbox_id);
     }
 
     async fn audit_create_failed(
@@ -1809,31 +1847,7 @@ impl FirecrackerBackend {
         }
 
         self.attribution.unregister_vsock(active.cid).await;
-        self.control
-            .pending_nonces
-            .write()
-            .await
-            .remove(&sandbox_id);
-        self.control
-            .pending_credentials
-            .write()
-            .await
-            .remove(&sandbox_id);
-        self.control
-            .pending_client_files
-            .write()
-            .await
-            .remove(&sandbox_id);
-        self.control
-            .pending_notices
-            .write()
-            .await
-            .remove(&sandbox_id);
-        self.control
-            .pending_egress_notices
-            .write()
-            .await
-            .remove(&sandbox_id);
+        self.forfeit_pending_handshake(sandbox_id).await;
         self.control
             .live_control_channels
             .write()
@@ -2297,6 +2311,8 @@ mod tests {
         backend: Arc<FirecrackerBackend>,
         _tmp: tempfile::TempDir,
         pass: Option<CapabilityCheckPass>,
+        user: UserId,
+        session: SessionId,
         id: SandboxId,
         pid: i32,
         gate: Arc<ExitGate>,
@@ -2415,6 +2431,20 @@ mod tests {
     }
 
     async fn backend_rig() -> BackendRig {
+        backend_rig_with(false, None, |audit| audit).await
+    }
+
+    /// `egress`: wire a real [`EgressProxy`] over the rig's own engine,
+    /// audit log, attribution map and store, so a test can register a policy
+    /// and read whether teardown released it. `vmm`: the VMM binary in place
+    /// of the `sleep` stub (with kernel and rootdisk files for it to be
+    /// configured with). `wrap_audit`: the backend's audit log, built over
+    /// the rig's real one.
+    async fn backend_rig_with(
+        egress: bool,
+        vmm: Option<PathBuf>,
+        wrap_audit: impl FnOnce(Arc<dyn AuditLog>) -> Arc<dyn AuditLog>,
+    ) -> BackendRig {
         use proxenos_audit::SqliteAuditLog;
         use proxenos_capabilities::{
             CapabilityBinding, CapabilityEngine, CapabilityEngineImpl, CapabilityGrant,
@@ -2484,19 +2514,41 @@ mod tests {
             .unwrap();
 
         use std::os::unix::fs::PermissionsExt;
-        let binary = tmp.path().join("vmm-stub");
-        std::fs::write(&binary, "#!/bin/sh\nexec sleep 30\n").unwrap();
-        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let (binary, guest_kernel, guest_rootdisk) = match vmm {
+            Some(vmm) => {
+                let kernel = tmp.path().join("vmlinux");
+                let rootdisk = tmp.path().join("rootdisk.ext4");
+                std::fs::write(&kernel, b"fake").unwrap();
+                std::fs::write(&rootdisk, b"fake").unwrap();
+                (vmm, kernel, rootdisk)
+            }
+            None => {
+                let binary = tmp.path().join("vmm-stub");
+                std::fs::write(&binary, "#!/bin/sh\nexec sleep 30\n").unwrap();
+                std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+                (binary, PathBuf::from("unused"), PathBuf::from("unused"))
+            }
+        };
+        let store = Arc::new(SandboxStore::new(pool));
+        let attribution = Arc::new(Attribution::new());
+        let egress = egress.then(|| {
+            Arc::new(EgressProxy::new(
+                capabilities.clone(),
+                audit.clone(),
+                attribution.clone(),
+                store.clone(),
+            ))
+        });
         let backend = Arc::new(FirecrackerBackend::new(FirecrackerBackendDeps {
             state_dir: tmp.path().to_path_buf(),
-            store: Arc::new(SandboxStore::new(pool)),
-            audit,
-            attribution: Arc::new(Attribution::new()),
+            store,
+            audit: wrap_audit(audit),
+            attribution,
             broker,
             firecracker_binary: binary,
-            guest_kernel: PathBuf::from("unused"),
-            guest_rootdisk: PathBuf::from("unused"),
-            egress: None,
+            guest_kernel,
+            guest_rootdisk,
+            egress,
             inference: None,
             agent: None,
             operator_known_hosts: Vec::new(),
@@ -2514,13 +2566,19 @@ mod tests {
     /// A real child (its own group leader, like the VMM) and real exit
     /// supervisor, with persisted lifecycle rows and the child's pidfd.
     async fn destroy_fixture() -> DestroyFixture {
+        destroy_fixture_with(false).await
+    }
+
+    /// `egress`: the rig's backend and the supervisor share a real
+    /// [`EgressProxy`] (see [`backend_rig_with`]).
+    async fn destroy_fixture_with(egress: bool) -> DestroyFixture {
         let BackendRig {
             backend,
             tmp,
             pass,
             user,
             session,
-        } = backend_rig().await;
+        } = backend_rig_with(egress, None, |audit| audit).await;
         let mut command = tokio::process::Command::new("sleep");
         command.arg("30").kill_on_drop(true).process_group(0);
         let child = command.spawn().unwrap();
@@ -2597,7 +2655,7 @@ mod tests {
                 pending_client_files: backend.control.pending_client_files.clone(),
                 pending_notices: backend.control.pending_notices.clone(),
                 pending_egress_notices: backend.control.pending_egress_notices.clone(),
-                egress: None,
+                egress: backend.egress.clone(),
                 active_vms: backend.active_vms.clone(),
                 sandbox_dir: dir.clone(),
                 vmm_cgroup: None,
@@ -2625,6 +2683,8 @@ mod tests {
             backend,
             _tmp: tmp,
             pass: Some(pass),
+            user,
+            session,
             id: sandbox_id,
             pid,
             gate,
@@ -3060,6 +3120,421 @@ mod tests {
         fixture.assert_active().await;
         assert!(!fixture.pidfd_closed());
         fixture.finish_with_external_sigkill().await;
+    }
+
+    /// owed/release-readiness/t11/09: create's future/0155 rollback forfeits
+    /// all five pending maps BEFORE its close, so a hello in the close's
+    /// observation window, or after an Unconfirmed close, is refused and sent
+    /// nothing; the Unconfirmed close then keeps the sandbox for its
+    /// supervisor and wall clock. The test holds the close's own gate, so the
+    /// close cannot pass it while the maps and the hello are checked: the
+    /// order is by construction, and the bounded wait only sets how long a red
+    /// takes. The unwatchable pidfd (as in
+    /// `destroy_unwatchable_pidfd_keeps_the_entry_and_observer`) makes the
+    /// close Unconfirmed once released. The sandbox's egress policy is
+    /// registered too, and must be gone while the close is held (the
+    /// future/0155 order: egress and the forfeit, both before the close).
+    ///
+    /// Discrimination: with the forfeit after the close, the nonce stays while
+    /// the close is held; with a forfeit of fewer maps, one entry stays; with
+    /// the egress unregister after the close, the policy stays; with the
+    /// suffix's entry check inverted, the caller's error lacks it.
+    #[tokio::test]
+    async fn an_unconfirmed_create_rollback_forfeits_the_handshake_before_its_close() {
+        use super::super::NativeSandboxBackend as _;
+        use proxenos_capabilities::{AllowedDestination, DnsHostPattern, NetworkPolicy, Protocol};
+        let mut fixture = destroy_fixture_with(true).await;
+        let file = std::fs::File::create(fixture.dir.join("not-a-pidfd")).unwrap();
+        fixture.replace_pidfd(file.into()).await;
+        let id = fixture.id;
+        let control = &fixture.backend.control;
+        let nonce = [9u8; 32];
+        control.pending_nonces.write().await.insert(id, nonce);
+        control.pending_credentials.write().await.insert(
+            id,
+            PendingCredentials {
+                owning_task: None,
+                entries: Vec::new(),
+            },
+        );
+        control.pending_client_files.write().await.insert(
+            id,
+            PendingClientFiles::bounded(crate::ssh_plumbing::Plumbing {
+                ssh_config: "Host *\n".into(),
+                known_hosts: "github.com ssh-ed25519 AAAA\n".into(),
+                ordinary: 1,
+                pins: 0,
+                skipped: vec![],
+            })
+            .unwrap(),
+        );
+        let (_agent_notice, agent_slot) = crate::agent::RefusalNotice::slot();
+        control.pending_notices.write().await.insert(id, agent_slot);
+        let (egress_notice, egress_slot) = crate::egress::EgressNotice::slot();
+        control
+            .pending_egress_notices
+            .write()
+            .await
+            .insert(id, egress_slot);
+        let policy = NetworkPolicy::new(
+            vec![
+                AllowedDestination::new(
+                    DnsHostPattern::parse("github.com").unwrap(),
+                    vec![],
+                    vec![Protocol::Ssh],
+                )
+                .unwrap(),
+            ],
+            false,
+            false,
+            None,
+        )
+        .unwrap();
+        fixture
+            .backend
+            .egress
+            .as_ref()
+            .unwrap()
+            .register_sandbox_policy(
+                id,
+                policy,
+                crate::EgressCapabilities {
+                    network_policy: Some(fixture.pass.as_ref().unwrap().capability_id()),
+                    ssh_dial: None,
+                },
+                fixture.user,
+                fixture.session,
+                None,
+                egress_notice,
+            )
+            .await;
+        fixture.backend.attribution.register_vsock(42, id).await;
+        let armed = fixture.backend.teardown_snapshot(id).await;
+        assert!(
+            armed.pending_nonce
+                && armed.pending_egress_notices
+                && armed.egress_policy == Some(true),
+            "armed before the rollback: {armed:?}"
+        );
+
+        let held = fixture.gate.cleanup_in_progress.lock().await;
+        let backend = Arc::clone(&fixture.backend);
+        let rollback =
+            tokio::spawn(async move { backend.roll_back_failed_append(id, "refused").await });
+        let forfeited = tokio::time::timeout(Duration::from_secs(5), async {
+            while control.pending_nonces.read().await.contains_key(&id) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await;
+        assert!(
+            forfeited.is_ok(),
+            "the nonce must be forfeited while the close is held at its gate"
+        );
+        let no_pending = |snap: super::super::TeardownSnapshot| {
+            !snap.pending_nonce
+                && !snap.pending_credentials
+                && !snap.pending_client_files
+                && !snap.pending_notices
+                && !snap.pending_egress_notices
+                && snap.egress_policy == Some(false)
+        };
+        let held_snap = fixture.backend.teardown_snapshot(id).await;
+        assert!(
+            no_pending(held_snap),
+            "while the close is held: {held_snap:?}"
+        );
+        assert!(!rollback.is_finished(), "the close is held at its gate");
+
+        // Ordering (i): a hello that lands while the close is held is refused.
+        let (daemon_end, _guest_end) = tokio::net::UnixStream::pair().unwrap();
+        let hello = fixture
+            .backend
+            .accept_control_handshake(
+                Connection::from_uds_with_cid(daemon_end, 42),
+                SandboxControlHello {
+                    sandbox_id: id,
+                    nonce,
+                    request_id: 1,
+                },
+            )
+            .await;
+        assert!(
+            matches!(hello, Err(SandboxError::Backend(ref e)) if e == "nonce_mismatch"),
+            "{hello:?}"
+        );
+        assert!(!control.has_live_control_channel(id).await);
+
+        drop(held);
+        let err = rollback.await.unwrap();
+        let expected = format!(
+            "audit append: refused; sandbox {id} may still be running; its row stays active for \
+             its supervisor and wall clock"
+        );
+        assert!(
+            matches!(err, SandboxError::Backend(ref e) if *e == expected),
+            "{err:?}"
+        );
+        fixture.assert_active().await;
+        let after = fixture.backend.teardown_snapshot(id).await;
+        assert!(no_pending(after), "after the close: {after:?}");
+        fixture.finish_with_external_sigkill().await;
+    }
+
+    /// The backend's audit log for the test below: it refuses exactly the
+    /// `sandbox.created` append, and first swaps the one live entry's pidfd
+    /// for a regular file, so the rollback's close cannot observe the VMM
+    /// (Unconfirmed, as in `destroy_unwatchable_pidfd_keeps_the_entry_and_observer`).
+    /// It records the VMM's pid first, for the test's [`KillGroupOnDrop`],
+    /// then asserts the sandbox's nonce is still pending, so the test cannot
+    /// pass because the nonce was never armed. Everything else goes to the
+    /// real log.
+    struct SwapsPidfdThenRefusesCreated {
+        inner: Arc<dyn AuditLog>,
+        vms: Arc<std::sync::OnceLock<ActiveVms>>,
+        nonces: Arc<std::sync::OnceLock<PendingNonces>>,
+        vmm_pid: Arc<std::sync::OnceLock<i32>>,
+        not_a_pidfd: PathBuf,
+    }
+
+    type ActiveVms = Arc<RwLock<HashMap<SandboxId, ActiveVm>>>;
+    type PendingNonces = Arc<RwLock<HashMap<SandboxId, [u8; 32]>>>;
+
+    #[async_trait::async_trait]
+    impl AuditLog for SwapsPidfdThenRefusesCreated {
+        async fn append(
+            &self,
+            event: proxenos_audit::AuditEvent,
+        ) -> Result<proxenos_audit::AuditEntry, proxenos_audit::AuditError> {
+            if event.kind != "sandbox.created" {
+                return self.inner.append(event).await;
+            }
+            let vms = self.vms.get().expect("the test sets the entry map first");
+            let mut vms = vms.write().await;
+            let mut entries = vms.iter_mut();
+            let (id, vm) = entries.next().expect("create inserted its entry first");
+            let _ = self.vmm_pid.set(vm.pid);
+            assert!(entries.next().is_none(), "one sandbox in this backend");
+            let nonces = self
+                .nonces
+                .get()
+                .expect("the test sets the nonce map first");
+            assert!(
+                nonces.read().await.contains_key(id),
+                "the nonce is pending at the refused sandbox.created append"
+            );
+            let file = std::fs::File::create(&self.not_a_pidfd).unwrap();
+            vm.pidfd = Arc::new(file.into());
+            Err(proxenos_audit::AuditError::ChainBroken(0))
+        }
+
+        async fn query(
+            &self,
+            filter: proxenos_audit::AuditQuery,
+        ) -> Result<Vec<proxenos_audit::AuditEntry>, proxenos_audit::AuditError> {
+            self.inner.query(filter).await
+        }
+
+        async fn verify_chain(
+            &self,
+            fast: bool,
+        ) -> Result<proxenos_audit::ChainVerification, proxenos_audit::AuditError> {
+            self.inner.verify_chain(fast).await
+        }
+    }
+
+    /// Kills a VMM's process group when dropped, once its pid is recorded
+    /// (at the refused append, or from the entry on an unexpected `Ok`), so a
+    /// red assert or a panic after that does not leave the fake VMM running:
+    /// it is spawned `kill_on_drop(false)` and never exits on its own. A
+    /// panic between the spawn and the append records nothing and leaves it.
+    struct KillGroupOnDrop(Arc<std::sync::OnceLock<i32>>);
+
+    impl Drop for KillGroupOnDrop {
+        fn drop(&mut self) {
+            if let Some(pid) = self
+                .0
+                .get()
+                .copied()
+                .and_then(rustix::process::Pid::from_raw)
+            {
+                let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+            }
+        }
+    }
+
+    /// owed/release-readiness/t11/09 through `create` itself: the test above
+    /// calls the rollback directly, so this one pins that `create`'s refused
+    /// `sandbox.created` append reaches it. The crate's fake VMM answers the
+    /// API and never binds the guest vsock, so the sandbox's nonce stays
+    /// pending until the rollback forfeits it; the audit log above makes the
+    /// close Unconfirmed. Once `create` returns, the nonce is gone (the one map
+    /// this spec arms; the other four are checked absent), the caller's error
+    /// carries the suffix, and the row, the entry and the VMM are kept for the
+    /// supervisor and the wall clock.
+    ///
+    /// The fake VMM is found beside this test binary (Cargo sets
+    /// `CARGO_BIN_EXE_*` for integration tests only); a workspace nextest
+    /// build puts it there, and its absence fails the test.
+    ///
+    /// Discrimination: with `create`'s arm restored to an inline rollback
+    /// that does not forfeit, the nonce is still pending when `create`
+    /// returns. With `create`'s nonce insert removed, the audit log's
+    /// premise assert fails at the refused `sandbox.created` append.
+    #[tokio::test]
+    async fn an_unconfirmed_created_append_forfeits_the_handshake_through_create() {
+        use super::super::NativeSandboxBackend as _;
+        use super::super::fc_cgroup::PlacementError;
+        use crate::spec::{ResourceLimits, WasiFeatures};
+
+        let vmm = std::env::current_exe()
+            .unwrap()
+            .parent()
+            .and_then(|deps| deps.parent())
+            .unwrap()
+            .join("fc-fake-vmm");
+        assert!(
+            vmm.is_file(),
+            "the fake VMM is not built at {}: run the crate's tests through a workspace \
+             nextest build, which builds it for the integration tests",
+            vmm.display()
+        );
+        let scratch = tempfile::TempDir::new().unwrap();
+        let vms = Arc::new(std::sync::OnceLock::new());
+        let wrapper_vms = vms.clone();
+        let nonces = Arc::new(std::sync::OnceLock::new());
+        let wrapper_nonces = nonces.clone();
+        let vmm_pid = Arc::new(std::sync::OnceLock::new());
+        let wrapper_vmm_pid = vmm_pid.clone();
+        let not_a_pidfd = scratch.path().join("not-a-pidfd");
+        let BackendRig {
+            backend,
+            tmp: _tmp,
+            pass,
+            user,
+            session,
+        } = backend_rig_with(false, Some(vmm), move |inner| {
+            Arc::new(SwapsPidfdThenRefusesCreated {
+                inner,
+                vms: wrapper_vms,
+                nonces: wrapper_nonces,
+                vmm_pid: wrapper_vmm_pid,
+                not_a_pidfd,
+            })
+        })
+        .await;
+        if vms.set(backend.active_vms.clone()).is_err() {
+            unreachable!("set once");
+        }
+        if nonces.set(backend.control.pending_nonces.clone()).is_err() {
+            unreachable!("set once");
+        }
+        let spec = SandboxSpec {
+            kind_requested: SandboxKindRequest::NativeVm,
+            limits: ResourceLimits {
+                memory_bytes: 64 * 1024 * 1024,
+                cpu_millicores: 500,
+                pids_max: Some(64),
+                wall_time: Duration::from_secs(60),
+                wasm_fuel: None,
+                wasm_epoch_deadline_ms: None,
+            },
+            mounts: vec![],
+            env: vec![],
+            networking: NetworkingMode::None,
+            wasm_module: None,
+            wasi_features: WasiFeatures {
+                preopened_dirs: vec![],
+                env_vars: vec![],
+                allow_wasi_threads: false,
+                allow_network: false,
+                daemon_host_functions: false,
+            },
+            label: "t11-09-through-create".into(),
+            recipe_id: String::new(),
+            recipe_content_hash: String::new(),
+            name_hint: "t11-09-through-create".into(),
+        };
+
+        // Armed before the spawn: the pid is recorded at the refused append.
+        let vmm_group = KillGroupOnDrop(vmm_pid.clone());
+        let err = backend
+            .create_with_placement(
+                pass,
+                spec,
+                user,
+                None,
+                session,
+                crate::EgressCapabilities::default(),
+                |_, _, _| {
+                    Err(PlacementError::Unavailable(
+                        "not placed in this test".into(),
+                    ))
+                },
+            )
+            .await;
+        let err = match err {
+            Err(err) => err,
+            Ok(_) => {
+                // The wrapper never saw the append, so the guard holds no pid
+                // yet: record the live VMM's before the red, or it is left
+                // running.
+                if let Some(vm) = backend.active_vms.read().await.values().next() {
+                    let _ = vmm_pid.set(vm.pid);
+                }
+                panic!("create succeeded: the sandbox.created append was not refused");
+            }
+        };
+        let (id, pid) = {
+            let vms = backend.active_vms.read().await;
+            let (id, vm) = vms
+                .iter()
+                .next()
+                .expect("the Unconfirmed close keeps the entry");
+            (*id, vm.pid)
+        };
+        assert_eq!(vmm_pid.get(), Some(&pid), "the guard holds this VMM's pid");
+
+        let snap = backend.teardown_snapshot(id).await;
+        assert!(
+            snap.active_entry
+                && !snap.pending_nonce
+                && !snap.pending_credentials
+                && !snap.pending_client_files
+                && !snap.pending_notices
+                && !snap.pending_egress_notices,
+            "once create returns: {snap:?}"
+        );
+        let suffix = format!(
+            "; sandbox {id} may still be running; its row stays active for its supervisor and \
+             wall clock"
+        );
+        assert!(
+            matches!(err, SandboxError::Backend(ref e)
+                if e.starts_with("audit append: ") && e.ends_with(&suffix)),
+            "{err:?}"
+        );
+        let row = backend.store.get_sandbox(id).await.unwrap().unwrap();
+        assert!(
+            row.sandbox.termination_reason.is_none(),
+            "the row stays ACTIVE"
+        );
+        assert!(
+            std::path::Path::new(&format!("/proc/{pid}")).exists(),
+            "the VMM is kept for its supervisor"
+        );
+
+        drop(vmm_group);
+        let released = tokio::time::timeout(Duration::from_secs(5), async {
+            while backend.active_vms.read().await.contains_key(&id) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await;
+        assert!(
+            released.is_ok(),
+            "the supervisor releases the entry once the VMM dies"
+        );
     }
 
     #[test]

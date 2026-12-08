@@ -24,7 +24,9 @@
 #      -m` keeps them (so `commit -v` over a grandfathered literal is refused;
 #      commit without -v there). The pre-push hook
 #      re-reads the pushed range's stored messages (a `--no-verify` commit
-#      included). No python3, or no script: skipped.
+#      included). No python3 that runs, or no script: skipped, with a line
+#      saying so (none for an empty message: `git commit -m` keeps `#`
+#      lines, so a comment-only message may be stored, and gets the line).
 #   6. Every line that starts `Ruling:` (any case; spaces or tabs before the
 #      colon) is a trailer git reads, and its value is one ruling id: the
 #      shape CI's `tracker.mjs rulings` requires (rr-rulings-ledger-28), judged
@@ -41,6 +43,24 @@
 #      step judges the message instead. A `trailer.*`
 #      key in a local git config changes what git reads as a trailer block
 #      here but not in CI, which sets none.
+#   7. After rules 1-6 pass: `scripts/checks.sh staged --local-base --msg
+#      <file>`, the checks on the staged diff and the message, judged on a
+#      merge with this clone's own origin/main: --local-base makes no network
+#      call (no gh call, no fetch), and only this hook passes it; a hand run,
+#      range and CI fetch the base. With no local origin/main it judges the
+#      head with the staged patch. It REFUSES the commit on a real hit of its
+#      disclosure scan (exit 3: a home or scratch path, a session id's form,
+#      an address the address check refused, a desk id, a secret's form),
+#      naming each by class and place; on an input it cannot read (exit 2,
+#      such as a private pattern list this clone requires and lacks); and
+#      when the command or its scanner crashes, saying nothing was scanned.
+#      Every other result passes, with one line naming the report. A line that is not a real hit passes
+#      once a maintainer's ruling answers it in docs/decisions/answered/
+#      (that directory's README). No python3 that runs, or no script:
+#      skipped, with a line saying so. The command's own runs set PROXENOS_CHECKS_INNER, and
+#      this step does not run under it (the command runs this hook on a merge).
+#      A merge in progress (MERGE_HEAD) is not scanned by this step; the
+#      command's range stage judges a merge commit's own lines.
 # Comment lines (`#` first column, git's default cleanup) are ignored, so the
 # commented-out `# Please enter the commit message` boilerplate never counts.
 # Rules 1, 2 and 4 read the message above git's scissors line, where git's
@@ -70,6 +90,20 @@
 # agent-hooks job):   .githooks/commit-msg --test
 set -uo pipefail
 
+# A python3 that runs, not only one on PATH: `command -v` also finds a stub that
+# exits nonzero (Windows' App Execution Alias in WindowsApps), and rules 5 and 7
+# treat such a host as one with no python3, never as a crash. Probed with -I, as
+# the checks run it: a PYTHONHOME or PYTHONPATH that breaks a plain python3, but
+# not one run with -I, must not skip them. Probed once per run: rules 5 and 7
+# share the answer.
+py3_runs=""
+python3_runs() {
+  if [ -z "$py3_runs" ]; then
+    if command -v python3 >/dev/null 2>&1 && python3 -I -c '' >/dev/null 2>&1; then py3_runs=yes; else py3_runs=no; fi
+  fi
+  [ "$py3_runs" = yes ]
+}
+
 check_message() {
   # $1 = path to the message file.  Prints the violation and returns 1.
   local file="$1"
@@ -77,8 +111,14 @@ check_message() {
   # what is left, but `git commit -m` keeps `#` lines.
   local lint
   lint="$(dirname "${BASH_SOURCE[0]}")/../scripts/check-private-addresses.py"
-  if [ -f "$lint" ] && command -v python3 >/dev/null 2>&1; then
+  if [ -f "$lint" ] && python3_runs; then
     python3 -I "$lint" --message "$file" || return 1
+  elif grep -q '[^[:space:]]' "$file"; then
+    # silent only for an empty message: under -m git stores `#` lines, and the
+    # hook cannot know whether git will strip them. Residual: under a UTF-8
+    # locale this class matches neither invalid UTF-8 nor U+00A0, so a message
+    # made only of those gets no line; neither can hold an address literal.
+    echo "commit-msg: SKIPPED rule 5 (scripts/check-private-addresses.py --message): no python3 that runs, or no script." >&2
   fi
 
   # lines: above git's scissors line (rules 1, 2 and 4); all_lines: the whole
@@ -330,8 +370,8 @@ run_tests() {
     [ -n "$skip_out" ] && echo "     $skip_out"
     failures=$((failures+1))
   fi
-  # An empty or comment-only message (git aborts it after this hook): no rule 6,
-  # so no SKIPPED line either.
+  # A comment-only message (git aborts it when an editor ran; under -m git stores
+  # it): no Ruling line, so no rule 6 and no rule-6 SKIPPED line.
   printf '%s' $'# Please enter the commit message\n# On branch main\n' > "$tmp/msg"
   n=$((n+1))
   skip_out="$(PATH="$tmp/nonode" check_message "$tmp/msg" 2>&1)"; skip_rc=$?
@@ -339,6 +379,42 @@ run_tests() {
     echo "PASS comment-only message: no rule 6, no SKIPPED line"
   else
     echo "FAIL comment-only message: no rule 6, no SKIPPED line (rc=$skip_rc)"
+    [ -n "$skip_out" ] && echo "     $skip_out"
+    failures=$((failures+1))
+  fi
+  # On a host whose python3 cannot run (a stub that exits nonzero): a
+  # comment-only message gets rule 5's skip line (`git commit -m` stores `#`
+  # lines); an empty one does not; a message gets it.
+  mkdir -p "$tmp/stubpy"
+  printf '#!/bin/sh\nexit 49\n' > "$tmp/stubpy/python3"; chmod +x "$tmp/stubpy/python3"
+  ln -sf "$(command -v dirname)" "$tmp/stubpy/dirname"
+  ln -sf "$(command -v grep)" "$tmp/stubpy/grep"
+  n=$((n+1))
+  skip_out="$(PATH="$tmp/stubpy" check_message "$tmp/msg" 2>&1)"; skip_rc=$?
+  if [ "$skip_rc" -eq 0 ] && [[ "$skip_out" == *"SKIPPED rule 5"* ]]; then
+    echo "PASS comment-only message, no python3 that runs: SKIPPED rule 5 with a line"
+  else
+    echo "FAIL comment-only message, no python3 that runs: SKIPPED rule 5 with a line (rc=$skip_rc)"
+    [ -n "$skip_out" ] && echo "     $skip_out"
+    failures=$((failures+1))
+  fi
+  printf '\n  \n\n' > "$tmp/msg"
+  n=$((n+1))
+  skip_out="$(PATH="$tmp/stubpy" check_message "$tmp/msg" 2>&1)"; skip_rc=$?
+  if [ "$skip_rc" -eq 0 ] && [[ "$skip_out" != *"SKIPPED rule 5"* ]]; then
+    echo "PASS an empty message, no python3 that runs: no SKIPPED rule 5 line"
+  else
+    echo "FAIL an empty message, no python3 that runs: no SKIPPED rule 5 line (rc=$skip_rc)"
+    [ -n "$skip_out" ] && echo "     $skip_out"
+    failures=$((failures+1))
+  fi
+  printf '%s' $'fix: y\n\nBody.\n\n'"$CAB"$'\n' > "$tmp/msg"
+  n=$((n+1))
+  skip_out="$(PATH="$tmp/stubpy" check_message "$tmp/msg" 2>&1)"; skip_rc=$?
+  if [ "$skip_rc" -eq 0 ] && [[ "$skip_out" == *"SKIPPED rule 5"* ]]; then
+    echo "PASS a message, no python3 that runs: SKIPPED rule 5 with a line"
+  else
+    echo "FAIL a message, no python3 that runs: SKIPPED rule 5 with a line (rc=$skip_rc)"
     [ -n "$skip_out" ] && echo "     $skip_out"
     failures=$((failures+1))
   fi
@@ -381,6 +457,50 @@ run_tests() {
   [ "$failures" -eq 0 ]
 }
 
+run_checks() {
+  # Rule 7. $1 = path to the message file. Returns 1 to refuse the commit.
+  [ -n "${PROXENOS_CHECKS_INNER:-}" ] && return 0
+  local checks out rc report
+  checks="$(dirname "${BASH_SOURCE[0]}")/../scripts/checks.sh"
+  if [ ! -f "$checks" ] || ! python3_runs; then
+    echo "commit-msg: SKIPPED rule 7 (scripts/checks.sh staged): no python3 that runs, or no script." >&2
+    return 0
+  fi
+  out=$(bash "$checks" staged --local-base --msg "$1" 2>&1); rc=$?
+  report=$(printf '%s\n' "$out" | sed -n 's/^checks staged: report //p' | head -1)
+  case $rc in
+    3)
+      echo "commit-msg: refused by the disclosure scan (scripts/checks.sh staged): real hits to fix before committing:"
+      if [ -n "$report" ] && [ -f "$report" ]; then
+        sed -n 's/^ *real hit: fix before committing: \([^ ]* [^|]*\) sha256 [0-9a-f]* | \([^|]*\).*$/  \1 (\2)/p' "$report" \
+          | sed 's/ *)$/)/'
+      fi
+      echo "  Fix each line before committing. A line that is not a real hit passes once a maintainer's"
+      echo "  ruling answers it (docs/decisions/answered/README.md). Report: ${report:-none}"
+      return 1 ;;
+    2)
+      if [ -n "$report" ] && [ -f "$report" ] && grep -q 'the scanner crashed' "$report"; then
+        echo "commit-msg: refused: the disclosure scanner crashed (scripts/checks.sh staged): nothing was scanned."
+      else
+        echo "commit-msg: refused: scripts/checks.sh staged could not read its input:"
+      fi
+      printf '%s\n' "$out" | tail -4 | sed 's/^/  /'
+      return 1 ;;
+    *)
+      local verdict
+      verdict=$(printf '%s\n' "$out" | sed -n 's/^VERDICT: //p' | head -1)
+      if [ -z "$verdict" ]; then
+        # A crash prints no verdict: it refuses, as a scanner crash does, never an advisory pass.
+        echo "commit-msg: refused: scripts/checks.sh staged crashed (exit $rc, no verdict): nothing was scanned."
+        printf '%s\n' "$out" | tail -3 | sed 's/^/  /'
+        return 1
+      fi
+      echo "commit-msg: checks staged: $verdict" \
+        "(advisory: nothing here refuses the commit; report ${report:-none})" >&2
+      return 0 ;;
+  esac
+}
+
 if [ "${1:-}" = "--test" ]; then
   run_tests
   exit $?
@@ -390,3 +510,4 @@ check_message "$1" || {
   echo "commit-msg: rejected (bypass with: git commit --no-verify)"
   exit 1
 }
+run_checks "$1" || exit 1

@@ -175,7 +175,15 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   added NO kind (the total stays 60): it appended fields to `grant.allowed`
   and `grant.denied` (§Factor-signed grant plane, the verdict-kinds bullet) → **61** (+1
   `recipe.updated`, release-readiness T13: the diff of an in-place recipe update; no verdict
-  field). New kinds extend the registry; they never rename or renumber.
+  field) → **63** (+2 `mesh.stoa_requested` and `mesh.stoa_served`, release-readiness t13/104:
+  the fleet operations' request and serving records on `proxenos/stoa/1`, the a2a pair's
+  payloads field for field; `mesh.a2a_requested` and `mesh.a2a_served` RETIRED, still registered
+  and counted). New kinds extend the registry; they never rename or renumber. A RETIRED kind
+  stays registered and counted, so rows that carry it still decode, and the audit log refuses
+  to write it (`AuditError::RetiredKind`, test
+  `append_refuses_a_retired_kind_and_leaves_the_chain_unchanged`); the source scan
+  `retired_audit_kinds_are_never_constructed` is the early warning; a retired kind's name never
+  takes a new meaning.
 - **Mounts are audited facts on both carrying payloads (byzantion/9.1, ADR 0026
   decision 7).** `SandboxCreatedPayload.mounts` (tag 8 — backend truth, emitted at
   all four backend create sites) and `RecipeLaunchedPayload.mounts` (tag 7 —
@@ -563,14 +571,14 @@ See also `docs/architecture/capabilities.md`,
   `gortyn/1.1` installed-grants read occupies 99**
   (`QueryInstalledGrants`=99 — the seat's own factor-grant plane,
   `SystemMetadata`-gated like its nearest twin `QueryAudit` at tag 13; a
-  LOCAL read, deliberately absent from the a2a vocabulary, and behind a
+  LOCAL read, deliberately absent from the stoa vocabulary, and behind a
   single `require_grant_read` wrapper so the recorded `GrantObserve` split
   is a one-function edit; full text in the grant-plane section); **the
   `gortyn/2.2` fleet-SSH door occupies 102–103** (`SshDial`=102 — the SECOND
   mode-switching RPC, the tag-91 contract verbatim: every refusal answers in
   RPC mode before any switch; `SshKnownHosts`=103 — the `KnownHostsCommand`
   read of the pin store, `SystemMetadata`-gated like the local audit read, a
-  LOCAL read absent from the a2a vocabulary; full text in the mesh section);
+  LOCAL read absent from the stoa vocabulary; full text in the mesh section);
   **release-readiness T13's in-place recipe update occupies 104**
   (`UpdateRecipe`=104 — `RecipeManage`-gated like 80–84, a compare-and-swap on
   the content hash the caller loaded, appending `recipe.updated`; full text in
@@ -1854,7 +1862,7 @@ See also `docs/architecture/sandboxing.md`,
   **The ONE exception, and it carries no byte stream (gortyn/4.3).** A sandbox whose
   SPEC carries a forwarding agent mount (a recipe's `agent_forward_target`, or a raw
   create's `forward_target_device_uuid` + `forward_capability_id`) reaches a SECOND
-  off-box path: the forwarding agent door, whose requests cross `proxenos/agent/1` to
+  off-box path: the forwarding agent door, whose requests cross `proxenos/ssh-agent/1` to
   another seat. It is not a hole in
   the rule above and does not widen it, for four structural reasons, each pinned. It is
   MESSAGE-TYPED, never a tunnel: only whole ssh-agent protocol messages cross — an
@@ -4665,8 +4673,13 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   `[mesh]`-config refusal arm tested by the ci.yml no-mesh check; runtime
   enablement stays config-gated (`[mesh]` table presence = mesh on). Admission is the H1
   one-way door — a peer absent from the validated, unrevoked `AuthorizedSet` is
-  rejected at `after_handshake` before any application byte — and enforcement is
-  **symmetric** (every production endpoint installs the hook, dial-side included).
+  rejected at `after_handshake` before any application byte; a dial that a relay
+  attributes to a non-member goes unanswered before the handshake: the relay's
+  attribution can only turn a dial away, never admit one, and the hook stays the
+  authority; the QUIC layer below it still answers a malformed or wrong-version
+  packet statelessly, so this silence does not hide a seat from a prober on its
+  relay — and enforcement is **symmetric** (every production endpoint installs the
+  hook, dial-side included).
   Presence/keepalive is proxd's, never iroh's (H8: iroh does no liveness detection).
   Production relays are self-hosted `iroh-relay` with access control (never an open
   relay; n0's hosted relay is not a production path) — the un-exercised Custom-relay
@@ -4768,20 +4781,24 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   sticky until a newer epoch. The relay heals the same way (§the base
   coordinator). **Mesh dispatch exists and is
   envelope-gated (byzantion/3.2, `future/0022` discharged).** Supervised
-  connections carry presence, and — on `proxenos/a2a/1` only —
-  envelope-gated dispatch: every a2a operation presents a signed capability
+  connections carry presence, and — on `proxenos/stoa/1` only —
+  envelope-gated dispatch: every stoa operation presents a signed capability
   envelope verified against the seat's OWN installed `AuthorizedSet` under
   the five-clause contract (the phase-3 PRD's normative section), wrapping
-  the SAME grant the local gate demands. NO session is ever minted for a
+  the SAME grant the local gate demands. Clauses 2 and 4 are judged at the
+  verifier's clock: an issuer whose certificate has lapsed is refused
+  `unknown_issuer`, and a verifier whose own certificate has lapsed refuses
+  every envelope that reaches clause 4 `audience_mismatch`, as if the lapsed certificate had never
+  entered the set. NO session is ever minted for a
   fleet peer (`open_session` stays `local_os`-bound; the mesh ingress
   attributes via `Requestor::FleetPeer` without one); envelopes never wrap
   `CapabilityIssue`; cross-host re-delegation is default-deny
-  (`future/0006`/`0033` triggers recorded). The a2a ALPN is bound IFF a
+  (`future/0006`/`0033` triggers recorded). The stoa ALPN is bound IFF a
   handler is configured (fail-closed); presence connections still close
   unexpected streams unread. Inbound `proxenos/coord/1` on the daemon
   endpoint is SERVED as of byzantion/5.4 (`serve_coordinator`, default
   false — the phase-2 tripwire retired deliberately with ADR 0020, exactly
-  as the plan of record instructed). The a2a stream semantics are a
+  as the plan of record instructed). The stoa stream semantics are a
   two-way door behind the ALPN version; the envelope wire format is FROZEN
   from birth (domain-separated signature, golden-vectored; a
   trust-affecting change is a new envelope `format_version`).
@@ -4789,7 +4806,7 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   `TerminationReason` idiom) and ADVISORY — a ROUTING INPUT as of
   byzantion/4.2 (candidacy + near-miss only, never authorization: the
   envelope at serve time and membership at admission stay the only
-  gates). Cross-node pool visibility is P2P over a2a (`query_pools`, the
+  gates). Cross-node pool visibility is P2P over stoa (`query_pools`, the
   `op` vocabulary append): the fleet view is RAM-ONLY,
   `device_uuid`-keyed (the peer's `NodeId` is display-only — it is NOT
   fleet-unique), verify-on-ingest (`Local`-sovereignty rows only), lost
@@ -4809,11 +4826,14 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   policy). The transport secret is file-custodied
   (`<state_dir>/mesh/transport.key`, never logged) with owner-only custody
   ENFORCED at startup on both platforms (byzantion/7.3, `future/0036`
-  discharged): unix `0600` + refuse-group/world ↔ Windows owner-only DACL +
+  discharged): unix `0600` + refuse-group/world + refuse a file whose owner
+  is not the process's effective user (a root-owned file included; owed
+  t9/103) ↔ Windows owner-only DACL +
   refuse any grant beyond owner/SYSTEM/Administrators (the Win32-OpenSSH
   posture; the check cannot exclude SYSTEM/Administrators — a file ACL is no
-  boundary against the OS TCB; same `InsecurePermissions` refusal, the error
-  naming the offending principal). Creation is custody-at-birth on both:
+  boundary against the OS TCB; same `InsecurePermissions` refusal as unix's
+  mode check, the error naming the offending principal). Creation is
+  custody-at-birth on both:
   0600 at `open(2)` / `proxenos_ipc::create_owner_only_file` (a share-nothing
   handle whose protected owner-only DACL — owner + SYSTEM — is set before
   anyone else can open the file). The Win32 ACL helper lives in
@@ -4826,22 +4846,18 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   (bound — the coordination service: served by `proxenos-agora` AND, as of
   byzantion/5.4, by the daemon supervisor IFF `serve_coordinator`
   (fail-closed; ADR 0020); spoken client-side by every seat);
-  `proxenos/a2a/1` (bound, byzantion/3.2 — envelope-gated
-  a2a dispatch, offered IFF a handler is configured); `proxenos/inference/1`
+  `proxenos/a2a/1` (**UNBOUND** — bound byzantion/3.2 to the fleet operations until stoa, owed
+  release-readiness t13/104, moved them to `proxenos/stoa/1`; this build has no constant for it
+  and does not offer it. That binding was a mis-implementation of the string's reserved purpose,
+  corrected while only the company's own seats spoke it (rr-fleet-plan2-2): a correction, not a
+  precedent, and the registry stays append-only. Reserved for real A2A); `proxenos/inference/1`
   (BOUND, byzantion/4.3 — the envelope-gated fleet inference data plane,
   ADR 0017; offered IFF `serve_inference` is configured, fail-closed;
   chunked-symmetric framed streams with progress heartbeats; the stream
   semantics stay a two-way door behind the ALPN version);
-  `proxenos/agent/1` (**BOUND**, gortyn/4.1–4.2 — the ssh-agent-forwarding
-  tenant; offered IFF a `MeshConfig` `agent_handler` is configured, the
-  `ssh/1` fail-closed rule verbatim, and set only when `serve_agent` is
-  configured AND the seat has a resolvable upstream: a Unix socket, or on
-  Windows the OpenSSH agent's pipe (every platform since gortyn/8.2; the HCS
-  SANDBOX tier's typed refusals stand, §Sandboxing). FRAMED prost,
-  never 0-RTT; it publishes NO directory service string (unlike `presence`,
-  `a2a`, `inference` and `coord`), because a seat that holds keys must not
-  advertise that it does. The mesh crate carries the wire and stays
-  GRANT-BLIND: every authorization question belongs to the injected handler);
+  `proxenos/agent/1` (**RETIRED** — bound gortyn/4.1 to mesh agent forwarding until stoa, owed
+  release-readiness t13/104, renamed it `proxenos/ssh-agent/1`; this build has no constant for it
+  and does not offer it. Never bound again (rr-stoa-agent1-retired-1));
   `proxenos/ssh/1` (**BOUND**, gortyn/1.1, ADR 0029 — the fleet-SSH stream
   bridge's admission point; offered IFF a `MeshConfig` `ssh_handler` is
   configured — fail-closed on the SERVING direction; since gortyn/2.1 P2-1
@@ -4870,7 +4886,7 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   the other kinds: the clause only fires on a connection whose
   `admitted_services` is non-empty, and that list is empty on every non-ssh
   connection, so splicing the `ConnKind::Ssh` conjunct out **alone
-  SURVIVES**. What actually protects presence, a2a, coord and inference is
+  SURVIVES**. What actually protects presence, stoa, coord and inference is
   that their lists STAY empty — now an enforced guard at the ONE write site
   rather than a property of a careful sender: `Event::SshAdmitted`'s arm
   refuses to record an admitted service on a non-`Ssh` connection. Splicing
@@ -4891,14 +4907,29 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   `covered` (ledger and staleness skipped by design), admission asks `verify`
   (a new operation — budget spent, staleness enforced). The Rust seam
   (`SshHandler`) is NOT frozen by the ALPN registration — only the string
-  is). The directory
+  is); `proxenos/stoa/1` (**BOUND**, release-readiness t13/104 — the fleet operations: one seat's
+  envelope-gated audit and pool reads of another, moved from `proxenos/a2a/1` with their frames,
+  envelope and gates unchanged; offered IFF a handler is configured, fail-closed; the stream
+  semantics stay a two-way door behind the ALPN version); `proxenos/ssh-agent/1` (**BOUND**,
+  release-readiness t13/104, ADR 0029 — the ssh-agent-forwarding tenant, renamed from
+  `proxenos/agent/1` (bound gortyn/4.1–4.2) with its frames byte-identical; offered IFF a
+  `MeshConfig` `ssh_agent_handler` is configured, the `ssh/1` fail-closed rule verbatim, and set
+  only when `serve_ssh_agent` is configured AND the seat has a resolvable upstream: a Unix
+  socket, or on Windows the OpenSSH agent's pipe (every platform since gortyn/8.2; the HCS
+  SANDBOX tier's typed refusals stand, §Sandboxing). FRAMED prost, never 0-RTT; it publishes NO
+  directory service string (unlike `presence`, `stoa`, `inference` and `coord`), because a seat
+  that holds keys must not advertise that it does. The mesh crate carries the wire and stays
+  GRANT-BLIND: every authorization question belongs to the injected handler). The directory
   service-string registry gained `a2a` beside `presence` (byzantion/3.2 —
   self-published IFF the seat serves a2a; advisory only); `inference`
   joined at byzantion/4.2 (self-published IFF the seat serves fleet
   inference; advisory only — NO model IDs or namespace strings ever enter
   the directory, ADR 0018); `coord` joined at byzantion/5.4
   (self-published IFF the seat serves the embedded coordinator; advisory
-  AND consumed — derived coordinator polling).
+  AND consumed — derived coordinator polling); `stoa` joined at release-readiness t13/104
+  (self-published IFF the seat serves stoa; advisory reachability only, never authorization), and
+  `a2a` is UNBOUND since then (this build does not publish it; reserved for real A2A, with
+  `proxenos/a2a/1`).
   The observability contract's event registry is APPEND-ONLY;
   byzantion/1.4 appended the periodic advisory `path_report` (one per
   supervised connection per keepalive interval, target `mesh` at DEBUG —
@@ -5041,7 +5072,12 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   `ssh-keygen -R` remedy — `failed_precondition` does not exist: the eight
   wire codes are append-only and this is a trust refusal, not a transient;
   the dialed stream is dropped pre-splice, landing the zero-byte
-  `clean = false` flow row by design). A `Refused` reason reaches the
+  `clean = false` flow row by design); then, only when a revocation moved the
+  capability engine's generation or the pass's expiry passed since the
+  capability rung, the same capability re-checked → its own codes, the dialed
+  stream dropped pre-splice (owed/release-readiness/t13/14; the door subscribes
+  to the generation before the capability rung, and a first-seen host key the
+  pin rung wrote stays pinned). A `Refused` reason reaches the
   operator BYTE-EXACT iff it is a registered `DenyReason` string
   (`GRANT_DENIAL_REASONS`) that a target can honestly author — gortyn/1.1's
   twelve. The four local-only approval outcomes (`LOCAL_ONLY_REASONS`,
@@ -5056,8 +5092,13 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   `output_chunk` ends it CLIENT-side with no frame at all (`SshClientFrame`
   has no close arm) and the client exits 255, which ssh reports as "proxy
   command exited with status 255"; `SshClosed.reason` ∈ {`eof`, `error`,
-  `shutdown`} is
-  append-only and `closed` is always the final frame; the byte counts are
+  `shutdown`, `capability_revoked`, `capability_expired`} is
+  append-only and `closed` is always the final frame; the last two since
+  owed/release-readiness/t13/14: the relay re-runs the door's capability check
+  whenever a revocation moves the engine's generation and once the pass's
+  expiry passes (wall-clock slices of at most 1 s); a `revoked` refusal closes
+  `capability_revoked`, an `expired` one `capability_expired`, any other
+  refusal `error`; the byte counts are
   the door's own tallies; a vanished client gets no frame and the door
   FINs the mesh stream. The relay runs INLINE on the connection task (the
   attach-relay precedent) so the dialed stream's flow-audit guard drops
@@ -5070,7 +5111,13 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   Pinned by `ssh_dial_refusals_come_before_any_mode_switch` (every rung's
   code AND message — the self rung's included, with a non-covering
   capability — then a `Ping` still answers), `two_door_self_target`, the unset-seam tests, the
-  relay/counts/EOF/shutdown/oversize tests, the pin-semantics wire test,
+  relay/counts/EOF/shutdown/oversize tests,
+  `a_live_ssh_relay_is_cut_when_its_dial_capability_is_revoked_from_another_session`,
+  `a_revoke_during_the_dial_refuses_before_the_switch`,
+  `a_revoke_elsewhere_leaves_a_live_ssh_relay_up`,
+  `a_live_ssh_relay_is_cut_when_its_dial_capability_expires`,
+  `revoking_the_parent_of_the_dial_capability_cuts_a_live_ssh_relay`,
+  `closing_the_session_that_holds_the_parent_cuts_a_live_ssh_relay`, the pin-semantics wire test,
   `ssh_dial_error_wire_codes_are_the_pinned_table`,
   `refused_reason_relay_is_registry_gated`, and the mesh-less daemon e2e
   (tag 103 answers EMPTY, tag 102 answers `unavailable`).
@@ -5148,7 +5195,11 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   verified snapshot — there is **no exempt path and no universal key** (the
   boot-seeded operator slot is a membership *bootstrap*, still voucher-gated).
   QUIC address discovery is not admission: it is served to any prober with no
-  voucher and no membership, and it admits nobody to the relay. A
+  voucher and no membership, and it admits nobody to the relay. Nor is the
+  snapshot door, where a relay runs one: within its connection bounds (below), it
+  completes a handshake with an endpoint of any id and reads one submission from
+  it before any voucher or membership check, and it admits nobody to the relay
+  either. A
   `MeshSlot` IS a per-root `AgoraState`, so a slot installs only against ITS OWN
   pinned root — a mesh-A snapshot can never install into slot B (verify-on-ingest
   is the isolation fence; registry routing is a convenience). Two bounded per-slot
@@ -5162,7 +5213,32 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   the sweep disconnects a slot's connections once `now > horizon +
   sweep_slack_secs`, `entitlement_disconnect`). `get_or_create` is
   **purchase-gated** — only the voucher-verified path (or the boot seed) mints a
-  slot, the coordinator only ever fills an existing one. ONE unified sweep, run on
+  slot, the coordinator only ever fills an existing one.
+  Every intake of a slot's install gate (the boot seed, re-evaluation, a member's
+  publish and the snapshot door) takes its final decision as ONE step at the slot's
+  one entrance, serialized with installs, re-evaluation and slot pruning; pruning
+  detaches a slot only under that step's lock, and the epoch floor is read and
+  raised inside it. A member's publish commits only into a slot still registered at
+  that step, and may still fill an empty one during its warming window. A hosted
+  relay may also run the **snapshot door** (ADR 0028's door amendment): a second
+  endpoint, under its own key and a member of no mesh, that admits NOBODY. A paid
+  voucher plus a root-signed, strictly newer snapshot that names the
+  handshake-proven submitter in the exact verified set committed installs through
+  that same step, only into a slot still registered AND FILLED, under the current
+  epoch/floor checks. The door never creates or fills a slot and never serves a
+  read. It has two answers, "installed" and "already current", each only to a
+  submitter the corresponding verified set names; equality is checked over one
+  coherent installed state. EVERY refusal is one identical answer, an equal or older
+  epoch included. It checks the root's signature alone, then the epoch, before any
+  certificate, and charges nothing per root. Before any handshake, the box's door
+  endpoint caps live connections per validated source address, and so does its
+  coordinator endpoint when its own key sets a share (off by default), keeping
+  nothing after they close; the cap is a relay setting of its own, with its
+  own off. The relay's own refusal state is counts only; with the opt-in event
+  file on, a refusal's event names the endpoint and the slot, never an address, a
+  record like a debug line. Transport state and the standing epoch floors are
+  separate RAM state, with retention stated in the ADR.
+  ONE unified sweep, run on
   every install (via a wake `Notify`) AND the periodic tick, with precedence
   **entitlement-expiry > warming > membership**; dead slots are pruned on the tick
   (the boot slot never). The deny grammar is parsing-stable — `entitlement:
@@ -5677,9 +5753,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   state; no subsequent import — including the monotonic-guard replay —
   may clobber a signed snapshot's export. Capability-key custody is the
   transport-key idiom: `<state_dir>/mesh/capability.key`, hex-seed, never
-  logged, the same owner-only enforcement on both platforms (0600 /
-  owner-only DACL — byzantion/7.3, the same functions); the at-rest-wrap
-  tier is `future/0032`.
+  logged, the same owner-only enforcement on both platforms (0600 and
+  owned by the process's effective user / owner-only DACL — byzantion/7.3,
+  the same functions); the at-rest-wrap tier is `future/0032`.
   The app carries a SECOND composer (byzantion/6.4, ceiling-only over
   the unchanged membership): it emits the same v5 schema — `existing[]`
   verbatim from tag 98 plus the tag-98 `installed_epoch`, `new` always
@@ -5803,7 +5879,7 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   `audit` WIDENS it (an uncovered member dial is admitted advisory; the
   revocation sweep's retention clause collapses to keep). Peer SIGNING is the
   second exception (gortyn/4.2, decision 4): a `Requester::Peer` verdict — a
-  sign asked over `proxenos/agent/1` — is computed and enforced at `off`,
+  sign asked over `proxenos/ssh-agent/1` — is computed and enforced at `off`,
   `audit` and `on` alike, and its retention never collapses to advisory keep;
   the exception is a property of the requester TYPE, never a posture read, so
   the local door's `off`/`audit` behaviour is untouched — pinned by
@@ -5916,20 +5992,20 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   between "withheld" and "malformed".
 - **`GrantObserve` is the recorded org-tier split, with two triggers; either
   one fires ⇒ mint it BEFORE the change lands.** (1) A second local principal
-  appears. (2) **Anyone proposes a grant-read op on the a2a vocabulary** — this
-  one FAILS OPEN: the a2a rule that each op's envelope must dominate the same
+  appears. (2) **Anyone proposes a grant-read op on the stoa vocabulary** — this
+  one FAILS OPEN: the stoa rule that each op's envelope must dominate the same
   grant its local gate demands would mechanically hand such an op
   `SystemMetadata`, so every fleet peer already holding a `query_audit`
   envelope would gain the peer seat's binding graph with no new authorization
   decision anywhere. gortyn/1.1 adds no such op — the vocabulary stays
-  `query_audit` + `query_pools` — but the coupling is invisible from the a2a
+  `query_audit` + `query_pools` — but the coupling is invisible from the stoa
   side and must not be rediscovered.
 - **There are exactly THREE enforcement points, and they share ONE verify
   path** (ADR 0029, spike gate G1): hosted-inference egress
   (`GrantEgressAuthorizer`, behind `proxenos_endpoint::EgressAuthorizer`),
   `proxenos/ssh/1` admission (`KernelSshHandler::admit`), and ssh signing
   (since gortyn/6.4c `signing_verdict_asking` at the local agent door, which
-  may ask, and `signing_verdict_holding` on the `proxenos/agent/1` tenant;
+  may ask, and `signing_verdict_holding` on the `proxenos/ssh-agent/1` tenant;
   `signing_verdict` keeps only test callers). All three go
   through `GrantPlane`, never through `proxenos_grants::verify`/`sign_verdict`
   directly; the local approval path's entries are its `self_seat_verify`,
@@ -5996,9 +6072,9 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   `approval_failed`, `approval_withdrawn`); those four are LOCAL-ONLY: both
   registry-gated relays of a peer's refusal reason refuse them (the dialing
   seat's agent relay gate and the fleet-SSH dial door, tag 102), and the two
-  peer-refusal paths that consult no registry, the a2a peer-audit refusal and
+  peer-refusal paths that consult no registry, the stoa peer-audit refusal and
   the fleet inference dial, print a peer's words attributed to the peer and
-  never write them to this seat's chain (S12). The `proxenos/agent/1` tenant
+  never write them to this seat's chain (S12). The `proxenos/ssh-agent/1` tenant
   never prompts. The sheet is context, never a diff, and its text is the
   daemon's: one line naming the action (a login's destination and user, or
   the SSHSIG namespace), the asking sandbox and its recipe, the key, and the
@@ -6027,9 +6103,9 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   `pin_touch`; `factor_failure` `token_absent`, `token_busy`,
   `smartcard_unavailable`, `pin_required`, `pin_wrong`, `pin_blocked`; and the
   enrollment refusals `bad_token`, `kind_data_mismatch`, `attestation_refused`.
-- **The `proxenos/agent/1` key-holding seat enforces by requester TYPE, not by
+- **The `proxenos/ssh-agent/1` key-holding seat enforces by requester TYPE, not by
   posture, and resolves the requester per REQUEST from ONE snapshot**
-  (gortyn/4.2, `proxenos-daemon/src/mesh_agent.rs`). The local agent door
+  (gortyn/4.2, `proxenos-daemon/src/mesh_ssh_agent.rs`). The local agent door
   (`src/agent.rs`) serves a SANDBOX over a Unix socket and its attribution is
   the listener's; this door serves a PEER SEAT over the mesh and its
   attribution is the CONNECTION's. Everything below follows from that one
@@ -6042,8 +6118,10 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   — cannot become `ForwardAgent yes` to the whole fleet. Retention does not
   collapse either: coverage loss closes the connection at EVERY posture.
   **The snapshot (decision 3).** ONE `AuthorizedSet` per request serves the
-  requester resolution, the cert-EXPIRY check (membership is otherwise
-  time-blind between installs, `future/0120`), the naming gate, the identities
+  requester resolution, the cert-EXPIRY check (the tenant's own, on the
+  request's snapshot; since `future/0120`'s fix the transport gate, the sweep
+  and the grant plane's peer check also judge expiry at the seat's clock), the
+  naming gate, the identities
   coverage filter and the verdict's membership. The session holds NO resolved
   uuid: a newer set that re-bound the endpoint to another device must change
   the next request's verdict on the SAME stream. The `_against(set)` siblings
@@ -6143,7 +6221,7 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   crate's diff over gortyn/phase-4 is empty. No existing gortyn/phase-3
   door test changed: the Rig's `AgentBroker` literal gained a field at
   gortyn/4.3 and another at gortyn/4.6, which also added two tests.
-- **The `proxenos/agent/1` DIALING seat forwards; it never judges, and it
+- **The `proxenos/ssh-agent/1` DIALING seat forwards; it never judges, and it
   never re-opens** (gortyn/4.3, `proxenos-daemon/src/agent/forward.rs`; the
   HOST agent door of gortyn/4.4 is a forwarding door too and inherits every
   rule below). A forwarding door is a sandbox's (or the host's) agent socket
@@ -6340,7 +6418,7 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   stale row, an ask's included, keeps its one window (6.4b's call E, the
   security review's S5), pinned by
   `a_stale_set_never_withholds_a_row_that_records_a_spend_or_an_approval`.
-- **On the `proxenos/agent/1` tenant a REMOTE party sets the refusal rate, so
+- **On the `proxenos/ssh-agent/1` tenant a REMOTE party sets the refusal rate, so
   no-spend refusals are budgeted per (peer, reason) per window** (gortyn/4.2,
   decision 8, `grants/refusal_budget.rs`). The stale-set rule above assumed a
   LOCAL caller — "every other reason is worth a row each time" — and on this

@@ -35,12 +35,14 @@ below `error`, only agora's own targets reach it (an allow-list; iroh and its
 network stack write peer addresses into their own warnings); no line prints a
 span's fields (iroh's `conn` span carries the client's IP and port); and a
 line prints only the fields named in `JOURNAL_FIELDS`, an allow-list of
-identity-free names (counts, outcomes, agora's own configuration and its own
-`coordinator_id`). A device or slot id (`peer`, `endpoint_id`, `slot`, …) is
-never listed, so it is never printed, and neither is a field a future line
-adds until someone lists it. Access events also trace at `debug`. Changing
-any of this is a rebuild: there is no runtime override, by design (the
-identifying build for the operator's own relays is release-readiness T8.6's).
+identity-free names (counts, outcomes, agora's own configuration, its own
+`coordinator_id` and its own certificate's dates). A device or slot id
+(`peer`, `endpoint_id`, `slot`, …) is never listed, so no field carries one
+into the journal, nor does a field a future line adds until someone lists it
+(an id written into a message's text is not caught, `future/0188`). Access
+events also trace at `debug`. Changing any of this is a rebuild: there is no
+runtime override, by design (the identifying build for the operator's own
+relays is release-readiness T8.6's).
 
 **The box clock must be synced before agora starts.** Every install verifies
 each member cert against this box's clock. That check refuses:
@@ -73,6 +75,120 @@ The box contract that prevents both:
   `systemd-time-wait-sync.service` for systemd-timesyncd, or
   `chrony-wait.service` for chrony. Without one, `time-sync.target` is
   reached before the clock syncs.
+
+## The hosted relay box's per-source caps (`[transport]`)
+
+A hosted relay (`[relay.entitlement]`) caps how many live connections one
+source holds on its snapshot door when that runs, and may cap them on its
+coordinator endpoint (ADR 0028's door amendment, rule 7). The two endpoints
+count a source SEPARATELY, each under a key of its own, independent of the
+door's table: connections an address holds on the coordinator never spend
+its allowance at the door, nor the reverse. Each key is an integer of 1 or
+more, or `"off"`.
+
+```toml
+[transport]
+door_per_source_live_conns = 4   # the door's; absent means 4
+```
+
+- **`door_per_source_live_conns`**: absent means 4, a quarter of the door's
+  box-wide bound of 16 live connections (a join holds one for about 17 s of
+  the door's own deadlines: the 10 s read and 5 s answer deadlines, then up
+  to 2 s waiting for the submitter to close; plus its handshake and the
+  door's decision, which the door's deadlines do not cover). A cap turned on
+  by a re-read counts only the connections accepted after it.
+- **`coordinator_per_source_live_conns`**: absent, the coordinator is
+  uncapped (`COORDINATOR_CAP_WHEN_ABSENT` in `src/config.rs`), as ADR 0028's
+  door amendment records, until owed t9/43's starvation run is done. Set it
+  only with a measured basis: a seat over its address's share is refused
+  outright, not queued.
+- **A source is one IPv4 address, or one IPv6 /64.** Every machine behind one
+  address (one NAT, one household, one office, one prefix) SHARES that
+  endpoint's allowance. A machine there that floods also refuses its
+  neighbours on that endpoint.
+- **Only direct connections are counted.** A connection that arrives through
+  a relay has no source address of its own and is not counted. Measured: a
+  seat dialing with the relay URL and no direct hint arrives relayed and is
+  not counted; a dial of the coordinator's address directly is counted, per
+  source. Read, not run: a seat with `direct_hints`, or whose relay hint its
+  relay ceiling strips, dials directly and so is counted. A source's count
+  falls when its connection closes; nothing is kept after.
+- **What a refused client sees:** its connection attempt is refused before
+  any handshake. The dial fails; nothing on the wire names the cap. A first
+  direct attempt from an address not yet proved is answered with QUIC's retry
+  first (one more round trip), so a spoofed address cannot spend a real one's
+  allowance.
+- **Absent table:** both keys' absent values (above).
+  `[transport]` on a single-mesh (non-hosted) relay refuses to start.
+- **The config refuses unknown keys,** so deploy the binary that knows
+  `[transport]` before writing it.
+- **To change either without a restart, edit the key and send SIGUSR1**
+  (`kill -USR1 <pid>`). SIGUSR1 re-reads these two keys and touches nothing
+  else: no slot, no epoch floor, no connection. It takes effect on the next
+  connection. **The only confirmation is agora's log line**
+  `SIGUSR1: per-source caps re-read (0 = off)` with
+  `coordinator_per_source_live_conns` and `door_per_source_live_conns` set to
+  the shares now in force; a file that does not read or parse keeps both
+  current shares and logs a warning saying so. A file that still parses is
+  applied as written, so write the new file in full and move it into place
+  rather than editing it where it is while a signal may arrive.
+- **SIGUSR1 sent to an agora older than this key TERMINATES it:** such a
+  binary has no handler for the signal. Deploy the binary first. SIGUSR1 also
+  terminates a single-mesh (non-hosted) agora of ANY version: only the hosted
+  loop handles it.
+- **SIGHUP and a restart both clear every mesh's epoch floor** (the replay
+  guard against a removed machine's older member list), and a restart also
+  drops every connection. Do not use either to change these keys.
+- Wiring `systemctl reload` to SIGUSR1 is the box's own unit file's choice;
+  agora does not set it.
+
+## The snapshot door (`[relay.entitlement.door]`)
+
+A hosted relay may run the snapshot door (ADR 0028's door amendment): a
+second endpoint, under a key of its own, that takes a newer root-signed
+member list from a machine that list names and offers it to that mesh's
+existing, filled slot. It admits nobody, serves no read, and refuses
+everything else with one identical answer.
+
+```toml
+[relay.entitlement.door]
+bind = "0.0.0.0:<the door's port>"                      # one UDP address, its family only
+transport_key = "/etc/proxenos-agora/door-transport.key" # the door's own key (64 hex, 0600, owned by agora's user)
+```
+
+- **Absent table: no door.** Nothing else changes. The door's key must not
+  be the coordinator's; agora refuses to start if it is.
+- **The port** is the door's fixed port that joining machines use; change it
+  only with the join step. It is not chosen yet: ADR 0028's door amendment
+  records it when it is (whether UDP 443 is free on a relay is unrun).
+- **One address family:** an IPv4 address serves IPv4 only, an IPv6 address
+  IPv6 only (owed t9/59).
+- **The bind address:** `0.0.0.0` listens on every IPv4 interface, and the
+  endpoint tells a peer the machine's interface addresses; binding one
+  specific address narrows what it tells (owed t9/100).
+- **The door's per-source cap** is `[transport]`'s
+  `door_per_source_live_conns` (above), on at 4 when absent, counted apart
+  from the coordinator's.
+- **Logging:** each decision is one `door_installed`, `door_already_current`
+  or `door_refused` line at `debug` (and in the opt-in JSONL sink), naming
+  the submitter's endpoint and
+  the slot only, and on a refusal the refusing step's name (e.g.
+  `signature`), which identifies nobody; the client's one answer is the same
+  whatever the step. At `info`, a `door counts` line when the counts move.
+  A door install also logs the store's `snapshot_installed` line with
+  `source=door` at `info`; a door candidate refused on its epoch at the
+  gate's final check (after its certificate pass) logs the store's
+  `snapshot_rollback_refused` line at `warn`, and one refused on its epoch
+  before that logs no `snapshot_rollback_refused` line. Neither names the
+  submitter.
+  Debug is off by default. The opt-in sink writes on the runtime worker that
+  emits, so a stalled sink can hold a door permit: a refusal's after its
+  close, and a successful answer's before it is sent; an over-bound
+  refusal's also holds the door's accept loop and its stop (owed t9/106).
+  A stalled sink write inside a handler holds the door's stop too: the stop's
+  abort cannot interrupt a synchronous write, and the stop joins its handlers.
+- **Deploy the binary before writing the table** (the config refuses unknown
+  tables). No relay runs the door before its security review.
 
 Everything is behind the `mesh` feature — ON by default since 2026-08-07 (the
 ADR 0015 addendum; this crate carries its own `default = ["mesh"]` because
@@ -110,14 +226,65 @@ box's firewall must allow UDP 7842 inbound, with a per-source limit on new
 flows. agora does not start if it cannot bind UDP 7842 on that address. A
 plain-HTTP relay serves no address discovery.
 
+**A TLS relay checks the certificate it serves.** With `[relay.tls]` set,
+iroh-relay orders and renews the certificate itself: a failed order writes an
+`error` line under `iroh_relay::server`, and the journal shows no line for a
+successful one, which iroh-relay logs at `debug`. So agora connects to its
+own HTTPS listener 10 minutes after it starts and every 6 hours after that,
+reads the dates of the certificate it is serving (never the ACME cache, which
+holds the private key), and writes these lines under `proxenos_agora::cert`:
+- `info` "served certificate", with `not_before`, `not_after` and `renew_at`,
+  at the first check and whenever the dates change, so a renewal shows as a
+  new line;
+- `warn` "certificate renewal overdue" once the renewal point (`renew_at`, a
+  third of the certificate's lifetime before `not_after`, when iroh-relay's
+  ACME client orders) is 24 hours past, sooner for a certificate that lives
+  under 6 days; from 7 days before `not_after` the same line is an `error`. A
+  certificate with at most 7 days left when its renewal becomes overdue, as
+  a short one can have, reads `error` at once, with no `warn` first;
+- `error` "served certificate has lapsed", and `warn` "served certificate is
+  not yet valid";
+- `warn` "certificate check failed", with a `reason` and the check's `error`
+  text, when the read fails. The relay keeps serving.
+
+Every line but "served certificate" repeats at every check while it holds:
+the overdue, lapse, not-yet-valid and failure lines. The first check waits 10
+minutes after each start, so a relay that restarts more often than that runs
+no check. A plain-HTTP relay has no certificate and runs no check. A relay has
+the check once it is redeployed from a build that carries it.
+
+**Those lines warn no one unless something reads them.** A deployment that
+wants the warning needs one of: an alert to a person on any
+`proxenos_agora::cert` line at `warn` or above, and on iroh-relay's ACME
+`error` lines; or a check from outside the box that reads the certificate on
+the relay's public name and port 443 at least daily and alerts at the same
+points. Without one of them the lines can only be read after the fact.
+
+A checker that disconnects right after the TLS handshake, without sending a
+request, can make iroh-relay write a `failed to handle connection` error line.
+A proof run of this change measured such a connection counted as errored:
+splice S7 in owed t8/16 drops the request, and under it iroh-relay's errored
+count read 1 (`20261127-003734Z-40278-000000`). The line itself is read in
+iroh-relay's source, not seen in a journal, and a checker that closes TLS
+cleanly was not tried. Run the checker once, read the relay's journal, and keep
+any alert on error lines from firing on it.
+
 Once a relay a seat uses serves QUIC address discovery, which an agora relay
 does only after it is redeployed from this release with `[relay.tls]` set and
 UDP 7842 open, the addresses the seat advertises include its public address
-and port. A device learns those addresses as soon as its connection to the
+and port. A device can be sent those addresses once its connection to the
 seat completes the handshake, which is before the seat refuses a non-member.
-Any device that knows the seat's endpoint id and can reach the seat, through a
-relay the seat uses that admits that device or on the same local network, can
-learn them this way; endpoint ids are known to current and former members, to
+A seat running this release leaves a dial that a relay attributes to a
+non-member unanswered before the handshake, so a device that reaches it only
+through a relay learns none of them (owed release-readiness t8/11); a seat
+that predates this release still sends them. A direct dial still completes
+the handshake: a device that reaches one of the seat's addresses and its
+port, on the same local network for instance, needs nothing else of the
+seat's; it learns the seat's endpoint id in the handshake and can still be
+sent the others, public ones included (owed t8/13, from a code read of iroh
+1.5.0). And a device on the seat's relay that holds the seat's endpoint id
+can still tell from a crafted packet that the seat is online (owed t8/15).
+Endpoint ids are known to current and former members, to
 the relay's operator, to devices on the local network of a seat that announces
 itself, and to anyone holding a record that lists them. Two cases are
 realistic: a removed member, whose old membership snapshots list every

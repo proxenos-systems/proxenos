@@ -1,0 +1,15 @@
+diff --git a/crates/proxenos-audit/src/lib.rs b/crates/proxenos-audit/src/lib.rs
+index e9ad5face..b848962ef 100644
+--- a/crates/proxenos-audit/src/lib.rs
++++ b/crates/proxenos-audit/src/lib.rs
+@@ -195,10 +195,6 @@ pub trait AuditLogExt: AuditLog {
+         let kind = event.kind.clone();
+         match self.append(event).await {
+             Ok(_) => {}
+-            Err(AuditError::RetiredKind(_)) => tracing::error!(
+-                kind = %kind,
+-                "audit append REFUSED: the kind is retired (a code bug); no row written"
+-            ),
+             Err(e) => {
+                 tracing::error!(error = %e, kind = %kind, "audit append FAILED; record lost");
+             }

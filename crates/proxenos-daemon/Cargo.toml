@@ -40,7 +40,7 @@ proxenos-mesh = { workspace = true, optional = true }
 # exists on every build — so this is no longer a mesh-feature dep. The `prost`
 # entry below made the same move for the same reason.
 async-trait.workspace = true
-# The unverified issuer-claim decode on the a2a denial path (byzantion/3.2,
+# The unverified issuer-claim decode on the stoa denial path (byzantion/3.2,
 # mesh-only) AND the grant-set decode in the installer (gortyn/1.1), which is
 # unconditional — so this is no longer a mesh-feature dep. Graph-neutral in both
 # builds: prost already arrives through proxenos-proto.
@@ -178,7 +178,7 @@ proxenos-sandbox = { workspace = true, features = ["test-seams"] }
 # the operator's agent on the Windows lane; the helper exists only behind this
 # dev-only feature.
 proxenos-ipc = { workspace = true, features = ["test-seams"] }
-# byzantion/3.2: the in-process two-seat a2a e2e (src/a2a.rs unit tests,
+# byzantion/3.2: the in-process two-seat stoa e2e (src/stoa.rs unit tests,
 # mesh feature) uses proxenos-mesh-cert's cert/snapshot/capability-key
 # fixtures; it is a normal dependency as of gortyn/1.1 (the shared membership
 # handle) and no longer needs an entry here. The memory credential backend
@@ -211,7 +211,7 @@ iroh.workspace = true
 proxenos-mesh = { workspace = true, features = ["test-registry-count"] }
 # gortyn/4.2 P4-30: the attested slot's invariance twin. In-module rather than
 # `tests/*_proptest.rs` because proxd is a BINARY crate and an integration
-# target cannot construct `KernelAgentHandler`; the table twin sits beside it.
+# target cannot construct `KernelSshAgentHandler`; the table twin sits beside it.
 proptest.workspace = true
 
 # Phase 12 (M12.5b slice F): the Windows daemon e2e launches a console helper

@@ -20,8 +20,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 # USD/MTok: input, 1-hour write, read, output. Five-minute writes = input * 1.25.
-# https://platform.claude.com/docs/en/about-claude/pricing (2026-10-09)
+# https://platform.claude.com/docs/en/about-claude/pricing (2026-12-02)
 PRICES = [
+    ("fable-5-2", (8, 16, 0.2, 40)),
     ("fable-5-1", (10, 20, 0.25, 50)),
     ("fable-5", (10, 20, 1, 50)),
     ("opus-5-5", (4, 8, 0.2, 20)),
@@ -236,6 +237,43 @@ def summarize(rows):
                 **{key: sum(r[key] for r in rows) for key in ("turns", "raw", "out", "api", "startup")})
 
 
+def sections(text):
+    """Bytes per `##`/`###` section, in file order; each heading owns its lines up
+    to the next `##`/`###` heading, so the sizes sum to the file's. Lines split at
+    "\n" only, and a `##` line inside a ``` or ~~~ fence is not a heading. A fence
+    closes only on a run of its own character at least as long as the opener."""
+    out, name, size, seen, fence = [], "(before the first heading)", 0, Counter(), None
+    for line in re.findall(r"[^\n]*\n|[^\n]+$", text):
+        match, stripped = None, line.strip()
+        if fence:
+            if re.fullmatch(re.escape(fence[0]) + "{%d,}" % fence[1], stripped):
+                fence = None
+        elif (opener := re.match(r"(`{3,}|~{3,})(.*)", stripped)) and \
+                not (opener.group(1)[0] == "`" and "`" in opener.group(2)):
+            fence = (opener.group(1)[0], len(opener.group(1)))
+        else:
+            match = re.match(r"(#{2,3}) (.*?)\s*$", line)
+        if match:
+            out.append((name, size))
+            heading = f"{match.group(1)} {match.group(2)}"
+            seen[heading] += 1
+            name, size = heading + (f" [{seen[heading]}]" if seen[heading] > 1 else ""), 0
+        size += len(line.encode())
+    out.append((name, size))
+    return [(n, b) for n, b in out if b or n != "(before the first heading)"]
+
+
+def growth(then_text, now_text):
+    """Per-section (name, bytes then, bytes now): now's order, then sections gone since.
+    Both sides count LF line endings: a CRLF checkout against the LF blob at a ref would
+    otherwise grow every section by its line count."""
+    then_text, now_text = then_text.replace("\r\n", "\n"), now_text.replace("\r\n", "\n")
+    then, now = dict(sections(then_text)), sections(now_text)
+    rows = [(n, then.get(n, 0), b) for n, b in now]
+    names = {n for n, _ in now}
+    return rows + [(n, b, 0) for n, b in sections(then_text) if n not in names]
+
+
 def per_1k(rows):
     return {kind: sum(r["per_1k"] for r in rs) for kind, rs in rows.items()}
 
@@ -246,9 +284,14 @@ def main():
     ap.add_argument("--days", type=int, default=30)
     ap.add_argument("--until", help="exclusive timestamp cutoff, ISO 8601 with timezone")
     ap.add_argument("--claude-md", action="store_true")
+    ap.add_argument("--since", metavar="REF", help="with --claude-md: bytes per section now and at REF")
     ap.add_argument("--per-line", action="store_true", help="diagnostic: disable usage deduplication")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args()
+    if args.since is not None and not args.claude_md:
+        ap.error("--since requires --claude-md")
+    if args.since is not None and (not args.since or args.since.startswith("-")):
+        ap.error("--since needs a ref that is not empty and does not start with '-'")
     if args.days <= 0:
         ap.error("--days must be positive")
     until = timestamp(args.until) if args.until else datetime.now(timezone.utc)
@@ -266,16 +309,38 @@ def main():
     metadata = dict(days=args.days, until=until.isoformat(), per_line=args.per_line,
                     incomplete=partial, unknown_models=sorted(unknown_models), diagnostics=dict(diagnostics))
     if args.claude_md:
-        size = os.path.getsize(os.path.join(git_path("--show-toplevel") or os.getcwd(), "CLAUDE.md"))
+        path = os.path.join(git_path("--show-toplevel") or os.getcwd(), "CLAUDE.md")
+        size = os.path.getsize(path)
         tokens = size * TOKENS_PER_BYTE
         rate = sum(rates.get(c, 0) for c in CLAUDE_MD_CONTEXTS)
         result = dict(**metadata, bytes=size, tokens=round(tokens), usd_per_1k_month=rate,
                       usd_month=tokens / 1000 * rate)
+        if args.since is not None:
+            then = subprocess.run(["git", "show", f"{args.since}:CLAUDE.md"], capture_output=True)
+            if then.returncode != 0:
+                lines = [x.strip() for x in then.stderr.decode(errors="replace").splitlines() if x.strip()]
+                cause = next((x for x in lines if x.startswith(("fatal:", "error:"))), None)
+                cause = cause or (lines[0] if lines else f"exit {then.returncode}")
+                ap.error(f"--since: git show {args.since}:CLAUDE.md failed: {cause}")
+            with open(path, "rb") as f:
+                now_bytes = f.read()
+            try:
+                rows_since = growth(then.stdout.decode("utf-8"), now_bytes.decode("utf-8"))
+            except UnicodeDecodeError as err:
+                ap.error(f"--since: CLAUDE.md is not UTF-8 ({err})")
+            result["since"] = dict(ref=args.since, sections=[dict(section=n, then=a, now=b, delta=b - a)
+                                                            for n, a, b in rows_since])
         if args.json:
             print(json.dumps(result, indent=2))
         else:
             print(f"CLAUDE.md: {size:,} B ≈ {tokens / 1000:.1f}k tokens × "
                   f"${rate:.2f}/1k/month ≈ ${result['usd_month']:.0f}/month (modeled API-list startup)")
+            if args.since is not None:
+                print(f"since {args.since}:{'then':>9} {'now':>9} {'delta':>9}  section")
+                for n, a, b in rows_since:
+                    print(f"{'':>{len(args.since) + 7}}{a:9,} {b:9,} {b - a:+9,}  {n}")
+                then_total, now_total = sum(r[1] for r in rows_since), sum(r[2] for r in rows_since)
+                print(f"{'':>{len(args.since) + 7}}{then_total:9,} {now_total:9,} {now_total - then_total:+9,}  TOTAL")
     else:
         groups = defaultdict(list)
         for kind, rs in rows.items():

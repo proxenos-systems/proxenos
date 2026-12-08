@@ -20,6 +20,11 @@
 > [decisions/0014-trust-posture-and-recovery-reservation.md](../../decisions/0014-trust-posture-and-recovery-reservation.md),
 > [decisions/0015-mesh-transport-iroh.md](../../decisions/0015-mesh-transport-iroh.md),
 > [architecture/amendments/03-fleet-product-v1.md](../../architecture/amendments/03-fleet-product-v1.md)
+>
+> **Note (2026-11-26):** the fleet operations this phase built on
+> `proxenos/a2a/1` (and its `a2a` service string and `mesh.a2a_*` audit kinds)
+> moved to `proxenos/stoa/1`, `stoa` and `mesh.stoa_*` at release-readiness
+> t13/104. This record is left as written.
 
 **Byzantion** (Βυζάντιον — generation Β; poleis codenames per
 [`docs/naming.md`](../../naming.md); the generation earlier docs label "v2.0") adds

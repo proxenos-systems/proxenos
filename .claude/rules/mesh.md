@@ -39,7 +39,8 @@ only cross-cutting rules.
   publishes, never signs.
 - Transport is iroh behind the `MeshTransport` seam — the `mesh` feature ON by
   default, runtime `[mesh]`-table-gated; the membership gate applies
-  symmetrically (dial-side too); relays are self-hosted only.
+  symmetrically (dial-side too); a dial a relay attributes to a non-member goes
+  unanswered before the handshake; relays are self-hosted only.
 - iroh resolves from crates.io at a floor of `1.5.0` (upstream's path-open
   dedup from 1.4.0, n0-computer/iroh#4551, `docs/future/0121` A; 1.5.0's
   relay and noq fixes); no vendor, no exact pin. Each iroh version move is a
@@ -87,6 +88,13 @@ only cross-cutting rules.
 - The hosted multi-tenant relay is entitlement-gated (ADR 0028): paid voucher
   AND verified-snapshot membership, NO exempt path (QUIC address discovery on
   UDP 7842 answers any prober and relays nothing); RAM-only, ZDR-green.
+- A hosted slot's install gate decides in ONE step with pruning for every
+  intake: a member's publish (still registered), the snapshot door (still
+  registered AND FILLED). The door, under its own key, admits nobody: paid
+  voucher + a root-signed, strictly newer candidate naming the
+  handshake-proven submitter, signature before epoch; one refusal; no per-root
+  charge; a per-source cap before the handshake, its own relay setting;
+  RAM-only bar debug lines, off by default.
 - The seat boundary is ENFORCED at the mesh ingress (envelope-gated dispatch,
   `FleetPeer` attribution); the host listener gained nothing.
 - A FIRST bind on the Apple rail confirms liveness with the App Store Server
@@ -135,14 +143,14 @@ only cross-cutting rules.
   kinds are append-only; `set_installed` carries the anchor + the revoked ids.
 - Tag 99 is a local `SystemMetadata` read returning the whole set in signed
   order, never a verdict; `GrantObserve` is the recorded split with two
-  triggers, one of which (an a2a grant-read op) fails open.
+  triggers, one of which (a stoa grant-read op) fails open.
 - Runtime approval CONSUMES, never creates (gortyn/phase-6, ADR 0034): a
   `human_in_loop` record spends only at the local agent door of the seat with
   the enrolled factor (Touch ID, or a YubiKey PIN + touch at that seat), after
   every standing candidate, one sheet daemon-wide, fallback only before
   readiness; its four reasons are local-only and the tenant never prompts.
 
-### The `proxenos/agent/1` tenant (gortyn/4.1–4.6)
+### The `proxenos/ssh-agent/1` tenant (gortyn/4.1–4.6)
 - BORN GATED: the key-holding seat's `ssh-signing` verdict is enforced at
   EVERY posture for a peer (the requester TYPE, not a posture read); the
   requester resolves per REQUEST from the connection via ONE snapshot, never
@@ -199,14 +207,15 @@ launch-defaults config bullets).**
   (`docs/future/0138`); RETAINED at p95 5,482 µs against 5 ms.
 - Counted budgets were MEASURED live: a use is spent at the VERDICT (a lost
   reply still consumes it), and no set installs mid-leg (`docs/future/0111`:
-  the row's `counted` flag can follow a newer set).
+  the row's `counted` flag now comes from the verdict's own spend; that fix's
+  audit is open).
 - Revocation on the fleet is an ATTRIBUTED close: the key holder's
   `mesh_closed` row and the dialer's log line naming the peer, code 2 and the
   reason, asserted before the held upstream releases.
 
 **Windows seats in the tenant (gortyn/phase-8; full text: invariants.md's
 key-holding seat and launch-defaults config bullets; `results/M8.5-real-fleet.md`).**
-- A Windows seat dials AND serves `proxenos/agent/1`: the upstream is the
+- A Windows seat dials AND serves `proxenos/ssh-agent/1`: the upstream is the
   OpenSSH agent's pipe, admitted only when its OWNER is `LocalSystem` or the
   daemon's own SID, else `upstream_unavailable` before any frame; the HCS
   sandbox tier still has no agent door (refused typed).

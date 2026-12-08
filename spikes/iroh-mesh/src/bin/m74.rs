@@ -121,9 +121,9 @@ use iroh_mesh_spike::snapshot::{ArtifactsDir, hex_decode32, load_signed_snapshot
 use prost::Message as _;
 use proxenos_capabilities::{CapabilityGrant, codec};
 use proxenos_ipc::{AdmissionHook, IrohTransport, MeshConn};
-use proxenos_mesh::a2a::{A2aRequest, A2aResponse, a2a_request, a2a_response};
+use proxenos_mesh::stoa::{StoaRequest, StoaResponse, stoa_request, stoa_response};
 use proxenos_mesh::coord::{read_frame, write_frame};
-use proxenos_mesh::{A2A_ALPN, CLOSE_SHUTDOWN};
+use proxenos_mesh::{STOA_ALPN, CLOSE_SHUTDOWN};
 use proxenos_mesh_cert::{
     AuthorizedSet, CapabilityEnvelope, CapabilityEnvelopePayload, CapabilityKey, VerifierPolicy,
     mint_envelope,
@@ -1146,7 +1146,7 @@ async fn present_expired(
     );
     let transport = IrohTransport::bind(
         artifacts.secret(PRESENTER)?,
-        vec![A2A_ALPN.to_vec()],
+        vec![STOA_ALPN.to_vec()],
         relay_mode,
         AdmissionHook::new(Arc::new(RwLock::new(set))),
         /* loopback_only= */ false,
@@ -1158,7 +1158,7 @@ async fn present_expired(
     let conn: Arc<dyn MeshConn> = Arc::from(
         tokio::time::timeout(
             PATIENCE,
-            transport.dial_with_relay(mjolnir_id, relay, &[], A2A_ALPN),
+            transport.dial_with_relay(mjolnir_id, relay, &[], STOA_ALPN),
         )
         .await
         .map_err(|_| anyhow::anyhow!("a2a dial to {JOINER} timed out"))?
@@ -1169,9 +1169,9 @@ async fn present_expired(
         .open_stream()
         .await
         .map_err(|e| anyhow::anyhow!("open a2a stream: {e}"))?;
-    let frame = A2aRequest {
+    let frame = StoaRequest {
         envelope: Some(envelope),
-        op: Some(a2a_request::Op::QueryAudit(
+        op: Some(stoa_request::Op::QueryAudit(
             proxenos_proto::ipc::QueryAuditLogRequest {
                 since_sequence: Some(0),
                 limit: 10,
@@ -1182,18 +1182,18 @@ async fn present_expired(
     write_frame(&mut stream, &frame)
         .await
         .map_err(|e| anyhow::anyhow!("write a2a request: {e}"))?;
-    let response: A2aResponse = tokio::time::timeout(PATIENCE, read_frame(&mut stream))
+    let response: StoaResponse = tokio::time::timeout(PATIENCE, read_frame(&mut stream))
         .await
         .map_err(|_| anyhow::anyhow!("a2a response timed out"))?
         .map_err(|e| anyhow::anyhow!("read a2a response: {e}"))?;
     let got = match response.body {
-        Some(a2a_response::Body::Refused(r)) => format!("refused:{}", r.reason),
-        Some(a2a_response::Body::QueryAudit(r)) => format!(
+        Some(stoa_response::Body::Refused(r)) => format!("refused:{}", r.reason),
+        Some(stoa_response::Body::QueryAudit(r)) => format!(
             "served:origin={}:entries={}",
             r.origin_device_uuid,
             r.response.map(|resp| resp.entries.len()).unwrap_or(0)
         ),
-        Some(a2a_response::Body::QueryPools(_)) => "protocol:unexpected-query-pools".to_string(),
+        Some(stoa_response::Body::QueryPools(_)) => "protocol:unexpected-query-pools".to_string(),
         None => "protocol:missing-body".to_string(),
     };
     conn.close(CLOSE_SHUTDOWN, b"m74-refusal-done");

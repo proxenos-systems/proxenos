@@ -1,0 +1,15 @@
+diff --git a/crates/proxenos-agora/src/door.rs b/crates/proxenos-agora/src/door.rs
+index ef87bdd78..d3d40f4be 100644
+--- a/crates/proxenos-agora/src/door.rs
++++ b/crates/proxenos-agora/src/door.rs
+@@ -169,8 +169,8 @@ impl DoorRefusal {
+             Self::EmptySlot => "empty_slot",
+             Self::SlotDetached => "slot_detached",
+             Self::CurrentNotNamed => "current_not_named",
+-            Self::Decode => "decode",
+-            Self::Signature => "signature",
++            Self::Decode => "signature",
++            Self::Signature => "decode",
+             Self::EarlyEpoch => "early_epoch",
+             Self::Verify => "verify",
+             Self::NotNamed => "not_named",
