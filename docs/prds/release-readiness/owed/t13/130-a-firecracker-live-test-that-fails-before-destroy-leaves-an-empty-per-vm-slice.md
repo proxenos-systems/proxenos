@@ -20,8 +20,12 @@ test backend of the same uid reconciles.
 
 ## Bounds
 
-- This item's PR makes `live_fc_writable_bind_roundtrip` collect every step's result, destroy the
-  sandbox, then assert. No pin shows that the slice is then gone, so the PR claims no fix.
+- This item's PR makes `live_fc_writable_bind_roundtrip` stop at its first failing step, destroy
+  the sandbox, then assert. No pin shows that the slice is then gone, so the PR claims no fix.
+- `destroy` returns once it sees the VMM dead, but the supervisor stops the slice after its reap
+  (`fc_supervisor_task.rs`); the test ends, dropping the runtime, right after: a pin must wait.
+- Unpinned: a failed `destroy` still panics at its `.expect`. Unconfirmed at `DESTROY_KILL_BOUND`
+  (`backend/firecracker.rs` :1806-1835), its VMM, `kill_on_drop(false)` (:1060), outlives the test.
 - frigg-upgrade's A/B of that test file on hlin (5 runs per arm; diagnosis): the unpatched arm,
   failing S8 at the 15 s wall in all 5 runs, left 5 empty slices; the patched arm, passing all 5,
   left none. No patched run failed a step, so the A/B does not separate the destroy-before-assert
