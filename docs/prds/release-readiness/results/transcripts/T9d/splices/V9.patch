@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-agora/src/door.rs b/crates/proxenos-agora/src/door.rs
+index 5177bee..d61ea38 100644
+--- a/crates/proxenos-agora/src/door.rs
++++ b/crates/proxenos-agora/src/door.rs
+@@ -599,7 +599,7 @@ impl SnapshotDoor {
+     /// delays it.
+     fn refuse(&self, conn: &dyn MeshConn, slot: Option<[u8; 32]>, step: DoorRefusal) {
+         self.counters.refuse(step);
+-        conn.close(REFUSAL_CODE, b"");
++        conn.close(REFUSAL_CODE, step.as_str().as_bytes());
+         self.events.emit_slot(
+             "door_refused",
+             Some(conn.peer_id()),

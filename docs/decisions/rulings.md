@@ -3216,7 +3216,7 @@ Field meanings:
 
 - **Date:** 2026-10-29
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-claude-md-hygiene-1
 - **Question:** Plan B for a docs PR on discrimination proofs: a CLAUDE.md workflow bullet to replace the mutant-shaped one, the testing skill's text, one plan-template §Evidence sentence, and a matching line for the builder agent. Approve as drafted, with edits, or hold?
 - **Decision:**
   1. Approved as drafted, as one docs PR with one review and one delta.
@@ -3393,7 +3393,7 @@ Field meanings:
 
 - **Date:** 2026-10-29
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-review-tiers-1
 - **Question:** A read-only adversarial pass found that while a session's cascade runs, another live session of the same owner could attenuate a parent bound to the closing session and land a live child under a revoked parent. The same race already existed against a plain revoke by id. Fix only the session case inside attenuate, or have both revoke paths hold the seal lock's write side across their walk? The pass also found that an unusable credential handle could be minted after the close, and that a failed snapshot leaves every grant live.
 - **Decision:**
   1. The operator overrode the arbiter's narrower fix and chose the general one. `revoke` and `revoke_session_capabilities` hold the write side across their subtree walk and their rows, so an attenuation lands wholly before the walk or is refused. No owed item is filed for the race. The lock's figures are re-measured, and the PR body states the new consequence: every revoke pauses all mints for the length of its walk.
@@ -3801,7 +3801,7 @@ Field meanings:
 
 - **Date:** 2026-10-25
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-review-tiers-1
 - **Question:** #704's delta round found seven slips that came from citing files present only on main, and one real code finding: Firecracker's destroy checks the VMM's identity and then sends a bare group kill, while the supervisor's ungated reap means the PID could be recycled between the two. How is the branch brought up to date, and is the PRD's correction a MAJOR, with one more delta, or a minor fixed at the cap?
 - **Decision:**
   1. Merge main into the branch as a signed merge commit, fix forward, then fix the text. This was carried out on a replacement branch (rr-704-9).

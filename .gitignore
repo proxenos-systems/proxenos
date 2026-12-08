@@ -13,6 +13,10 @@ target
 # Contains mutation testing data
 **/mutants.out*/
 
+# scripts/checks.sh's reports in public mode (CI set), written to ./checks-reports/ of
+# the directory it runs from: the worktree root when the commit-msg hook runs it.
+/checks-reports/
+
 # panoptest run store (verdicts, violations, and tool artifacts per run).
 # The exact string panoptest's own `init` writes — keep it byte-identical or a
 # future `init` in a fresh clone appends a duplicate.

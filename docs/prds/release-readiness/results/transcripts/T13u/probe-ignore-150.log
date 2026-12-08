@@ -1,0 +1,23 @@
+2026-11-26 10:54:28 CST
+host arm64 27.2.1; main.rs 19acbf3fffed2fca77efff3e378696a68b8a260bab094c93dfd0c820ca5d8a4a  ~/workspace/proxenos-wt/seat-refusal/.claude/v4-measure/probe-ignore-150/src/main.rs; Cargo.toml fad89795dac4793d5e63f845819668b085be06a1feab90da0d032112515d6432  ~/workspace/proxenos-wt/seat-refusal/.claude/v4-measure/probe-ignore-150/Cargo.toml; Cargo.lock 048a5fd6a9b77f48044c7fc188c9a416d126046b3394a27ca6d95d6e48861e9c  ~/workspace/proxenos-wt/seat-refusal/.claude/v4-measure/probe-ignore-150/Cargo.lock; binary 95a8c8d17e97844736c8375737557fd9112d3b7bc00db22eaeedf00aab696f4c  ~/workspace/proxenos-wt/seat-refusal/target/debug/probe-ignore built Nov 26 10:44:15 2026
+C7 run=0
+C7 probe=unsupported_version answers=1 first=[55B/0xf2] seat_incomings=0 gone_notice=true
+C7 probe=short_dcid_initial answers=1 first=[77B/0xc9] seat_incomings=0 gone_notice=true
+C7 probe=unknown_cid_short answers=0 first=[] seat_incomings=0 gone_notice=false
+C7 probe=garbage_initial(control) answers=0 first=[] seat_incomings=1 gone_notice=false
+C7 run=1
+C7 probe=unsupported_version answers=1 first=[55B/0xfd] seat_incomings=0 gone_notice=true
+C7 probe=short_dcid_initial answers=1 first=[77B/0xc9] seat_incomings=0 gone_notice=true
+C7 probe=unknown_cid_short answers=0 first=[] seat_incomings=0 gone_notice=false
+C7 probe=garbage_initial(control) answers=0 first=[] seat_incomings=1 gone_notice=false
+C7 run=2
+C7 probe=unsupported_version answers=1 first=[55B/0xc1] seat_incomings=0 gone_notice=true
+C7 probe=short_dcid_initial answers=1 first=[77B/0xc9] seat_incomings=0 gone_notice=true
+C7 probe=unknown_cid_short answers=0 first=[] seat_incomings=0 gone_notice=false
+C7 probe=garbage_initial(control) answers=0 first=[] seat_incomings=1 gone_notice=false
+C8 run=0 added_after_ms=5000 elapsed_ms=6063 ignored_before_admit=5 outcome=CONNECTED
+C8 run=1 added_after_ms=5000 elapsed_ms=6064 ignored_before_admit=5 outcome=CONNECTED
+C8 run=2 added_after_ms=5000 elapsed_ms=6063 ignored_before_admit=5 outcome=CONNECTED
+C8 run=3 added_after_ms=15000 elapsed_ms=15121 ignored_before_admit=9 outcome=CONNECTED
+C8 run=4 added_after_ms=25000 elapsed_ms=28174 ignored_before_admit=13 outcome=CONNECTED
+2026-11-26 10:56:47 CST

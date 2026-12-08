@@ -33,7 +33,7 @@
 ## Open for the operator (this item's plan): issuer-key custody
 
 Either each new host generates its own issuer key on the box, never copied (beta-2
-`docs/prds/release-readiness/README.md:393`), and the relays re-pin to it; or a custody change.
+`docs/prds/release-readiness/README.md:569`), and the relays re-pin to it; or a custody change.
 The production key gets the same read at the `future/0325` redeploy.
 
 ## The switchover on the enforcement-on seats (mac-dev, odin-dev): a candidate sequence
@@ -43,12 +43,12 @@ The production key gets the same read at the `future/0325` redeploy.
 3. Repoint DNS, then re-pin the relays at once.
 4. In the gap, live connections keep working. New relay connections are refused until the seat's
    forced voucher refresh and rebind, each at most once per 10 minutes per relay
-   (`FORCED_REFRESH_MIN_INTERVAL_SECS = 600`, `crates/proxenos-mesh/src/supervisor.rs:1121`).
+   (`FORCED_REFRESH_MIN_INTERVAL_SECS = 600`, `crates/proxenos-mesh/src/supervisor.rs:1122`).
 5. A seat that stays stuck gets a proxd restart.
 
 No key overlap, on either ring (operator, 2026-11-09): each relay switches to the new key alone,
 and step 4's gap is accepted. Relays could admit two pinned issuers (`issuer_pubs`,
-`crates/proxenos-agora/src/config.rs:119-129`; tested at `crates/proxenos-agora/src/access.rs:839-850`),
+`crates/proxenos-agora/src/config.rs:240-250`; tested at `crates/proxenos-agora/src/access.rs:839-850`),
 but that overlap is not used. This matches `future/0325` step 4 (operator ruling, 2026-11-04),
 which removes the old key's file, with no overlap, for a possibly exposed key.
 

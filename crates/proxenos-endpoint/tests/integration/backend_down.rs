@@ -290,7 +290,7 @@ async fn a_down_model_that_still_resolves_through_a_gated_pool_answers_503() {
 
 // --- mesh --------------------------------------------------------------------
 
-/// A serving peer: its own registry, projected the way its a2a reply does —
+/// A serving peer: its own registry, projected the way its stoa reply does —
 /// every Local backend's view, only routable pools.
 struct Peer {
     h: Harness,

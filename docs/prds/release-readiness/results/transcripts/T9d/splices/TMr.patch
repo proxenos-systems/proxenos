@@ -1,0 +1,11 @@
+--- a/crates/proxenos-agora/src/lib.rs
++++ b/crates/proxenos-agora/src/lib.rs
+@@ -285,7 +285,7 @@
+                     break;
+                 }
+                 _ = int => break,
+-                _ = term => break,
++                _ = term => {}
+                 _ = hup => {
+                     // The deploy channel: re-read the read-only boot file
+                     // through the ONE install gate. Byte-identical re-reads

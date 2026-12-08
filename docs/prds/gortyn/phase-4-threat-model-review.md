@@ -112,6 +112,15 @@ Severity is the reviewer's; every one is FOLDED unless marked otherwise.
    grant omission, `revoked` for device detach. Key-record/grant-clause
    mutations discriminate omission; membership teardown is independently
    effective on detach, including connections with no recorded keys.
+
+   > **Errata (2026-11-30, `docs/future/0120`).** Ruling 2's reason bytes
+   > stand. Since e02de1da a key-holding seat that is itself not a member at
+   > its own clock (its certificate lapsed, or the installed set no longer
+   > binds it) labels the closes its agent clause makes `revoked`, a membership
+   > loss on its own side, even where a record was also omitted. Left beside
+   > the unedited ruling because editing a closed review rewrites the record of
+   > what that phase believed.
+
 3. **Device detach is delivery-bound, and membership is time-blind between
    installs (lens g; verified in the tree).** *Ruled:* stated in G6; the
    key-holding seat checks the requester's cert expiry per request from the

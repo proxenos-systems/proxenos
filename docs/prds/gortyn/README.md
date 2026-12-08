@@ -38,6 +38,13 @@
 > §Capabilities + §Mesh (the frozen rules the plane composes with) ·
 > [ADR 0014](../../decisions/0014-trust-posture-and-recovery-reservation.md)
 > (hardware-rooted trust; phone loss is re-pair).
+>
+> **Note (2026-11-26):** the mesh ssh-agent tenant these phases built on
+> `proxenos/agent/1`, configured by `[mesh].serve_agent`, was renamed
+> `proxenos/ssh-agent/1` and `serve_ssh_agent` at release-readiness t13/104.
+> These records are left as written. The binary-before-config rollout order
+> that gortyn/phase-4 gives for the serving key no longer holds: the key has
+> no alias, so a seat's binary and its config change together.
 
 ## What gortyn is
 

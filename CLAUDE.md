@@ -29,20 +29,10 @@ Maintainer notes (stripped from agent context; visible on Read):
 ## Status (snapshot — `git log --oneline` is authoritative)
 
 **Open: none** — gortyn phases 1–8 CLOSED (`0.24.0`–`0.31.0`;
-`docs/prds/gortyn/`); phase-8 = Windows fleet-SSH parity, the key-holding Windows
-seat (verdict MET with stated deviations, `M8.5.jsonl`; mjolnir keeps LAN `:22`).
-Release readiness (PR #519) is next.
-Fleet re-rooted 2026-11-13/14 (release-readiness W3) to epoch 2 / grant seq 1 /
-5 members (the 2026-09-30 trim moved frigg and fulla to the iPad test mesh,
-`tools/fleet/test-mesh.md`, and retired the stale `mac` seat), proxd seats
-loopback-only behind the mesh (the Windows seats still answer on :22);
-enforcement `on` at mac-dev and odin-dev — STANDING — off elsewhere, so the
-next re-mint before the certs lapse 2027-02-11 is load-bearing, and the
-standing grants and K_U, carried onto the new root with their windows, lapse
-first, 2026-12-20 (the Windows seat's re-issue, with a live signature check, is
-owed t6/05): under `on` a lapse is a silent git outage in sandboxes.
+`docs/prds/gortyn/`); phase-8 = Windows fleet-SSH parity (verdict MET with
+stated deviations, `M8.5.jsonl`). Release readiness (PR #519) is next.
 
-Registered audit kinds total **61**; workspace version **0.31.0** (the
+Registered audit kinds total **63**; workspace version **0.31.0** (the
 gortyn/phase-8 close). Closed phases:
 `docs/versioning.md` (phase↔version table) + the PRD as-builts
 (`docs/prds/*/`, `docs/foundation/phase-N-summary.md`).
@@ -86,8 +76,8 @@ Full text + the phase↔version table: [`docs/versioning.md`](docs/versioning.md
 - `capability_templates.introduced_in_version` is forensic-only — nothing
   branches on it at runtime.
 - A phase close's docs commit runs `tools/context-footprint/measure.py
-  --claude-md` and moves that phase's subtree headlines into its
-  `.claude/rules/` file.
+  --claude-md --since <the previous close's bump commit>` and moves that
+  phase's subtree headlines into its `.claude/rules/` file.
 
 ## Prerequisites
 
@@ -140,8 +130,11 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   means `audit_entries_v2`, never an edit to the function.
 - `GENESIS_HASH` ↔ the genesis hex literal in `0001_initial.sql` stay in lockstep.
 - Every `// AUDITED:` marker ↔ a registered `AuditPayload`; registered kinds
-  total **61** (test `proto_audited_markers_match_registered_kinds`; the
+  total **63** (test `proto_audited_markers_match_registered_kinds`; the
   docs-cited count is CI-checked).
+- A retired audit kind stays registered and counted (its rows still decode);
+  `append` refuses it (`AuditError::RetiredKind`) and its name is never reused
+  (`mesh.a2a_*`, retired for `mesh.stoa_*`).
 - IPC error codes are append-only — exactly the **8** strings; every
   `*Error`→wire mapping targets these.
 - `auth_methods.parameters` is canonical JSON from a `BTreeMap<&str,&str>`;
@@ -285,7 +278,7 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   `AgentForward{[target]}`, at the ONE site every door shares; the presence cap
   is re-checked per REQUEST before any upstream contact, posture-blind.
 - SSH-agent brokering: attribution is the LISTENER's on every local tier and the
-  CONNECTION's on the `proxenos/agent/1` tenant, never a byte or a peer
+  CONNECTION's on the `proxenos/ssh-agent/1` tenant, never a byte or a peer
   credential (VM guest relay adds no authority, absent ⇒ fail-closed; client
   files ride tag 17; HCS refuses typed); no idle deadline by decision.
 - Egress is the only off-box BYTE STREAM (bar the tag-29 agent-forward door):
@@ -379,10 +372,9 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
 - After implementation, run the acceptance gate locally before claiming ready.
 - A parallel batch follows [`docs/parallel-batch-protocol.md`](docs/parallel-batch-protocol.md):
   fan out to author, integrate into ONE branch; `main` still moves once.
-- **`main` merges through the merge queue** (ruleset 24759463): enqueue a
-  green head with `tools/fleet/enqueue.sh <pr> --head <sha>` (`gh pr merge`
-  cannot); a queued branch cannot be pushed; rollback = dequeue all + ruleset
-  `disabled` (followups §"Merge queue on `main`").
+- Merging to `main` (only through the merge queue, bar its documented
+  rollback), local commit drafts and compaction:
+  [`docs/build/agent-workflow.md`](docs/build/agent-workflow.md).
 - **A deferral found during a phase is an owed item**
   (`docs/prds/<track>/owed/<phase>/`), never `docs/future/`; the close triages each.
 - **A numbered normative item does not close without a per-item close-text
@@ -390,11 +382,15 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   discriminate*); a named test alone is not proof. A measured correction of a
   fact classifies EVERY prose-sweep hit (`docs/plan-template.md` §Evidence).
 - A discrimination proof is a panoptest run, cited by run id and counts: a hand
-  splice is a patch `git apply`'d, then `discriminate` (Linux-only pins: on odin);
+  splice is a patch `git apply`'d, then `discriminate` (Linux-only pins: on a native-Linux devbox);
   a generator's mutant runs via `mutants-one-workspace`. A prose "red" proves
   nothing: zero-selected must read as an instrument error (`testing` skill).
-- **Show the commit message for review before running `git commit`**; bodies
-  are verbose (what changed, tests, deps, deviations).
+- **Show the commit message for review before running `git commit`.**
+- **A commit body says what changed and why**, the gate and CI results as
+  printed, deps and deviations. A fact about a run elsewhere goes once into the
+  record or owed item that needs it; the body points there. It names each
+  changed file or group once, in a line or two, and does not restate what the
+  code or its comments already say.
 - **A fix for a bug that reached `main` names its origin**: an
   `Introduced-in: #NNN` trailer (the PR, or a commit when no PR; the scope
   stays as usual). `git log --grep '^Introduced-in:'` counts escaped bugs,
@@ -403,13 +399,9 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   carrying the change adds the ruling's entry as a fragment under `docs/decisions/pending/`,
   folded into `rulings.md` at the bump (entries immutable; paraphrase only). The ledger
   is a record, not a spec: look up one id, never read it whole.
-- **Draft commit messages on a local model by default**: the `local-draft`
-  skill (the user's `/draft-commit`); a kept local draft adds a
-  `Draft-Provenance:` trailer; `Co-Authored-By` stays for the code
-  (`tools/offload/README.md`).
-- Run `/code-review` and other review workflows from an **Opus 5** session
-  unless the review is what the budget is for — workflow agents inherit the
-  session model (129 security-review agents ran on Fable in 30 days).
+- Run `/code-review` and other review workflows from a session on the tier
+  just below the top (costliest) unless the review is what the budget is for:
+  workflow agents inherit the session's model.
 - **Explore model by task:** locate/list searches spawn Explore with `model:
   haiku`, effort `high` (pinned); re-read what you act on, and treat its
   "doesn't exist" and "only these" as unverified. Behaviour, analysis and
@@ -425,10 +417,6 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
 - **A background loop a session starts names its end** (a deadline or a stop
   command) and is confirmed stopped at session close; the SessionStart hook
   `.claude/hooks/orphan-process-report.py` names survivors to the next session.
-- When compacting, preserve: the active kickoff path, the commit table state,
-  modified files, and the gate commands. `/flushcompact` queues `/flush-state`,
-  then `/compact`; the PreCompact hook (`.claude/hooks/compact-handoff.py`)
-  carries this list, plus every open question.
 
 ## Code conventions
 
@@ -472,4 +460,4 @@ and the per-subsystem deep-dives beside it · `principles.md` + `amendments/` ·
 `docs/foundation/` (substrate summaries) · `docs/prds/*/README.md` (phase
 plans) · `crates/*/README.md` · `docs/decisions/` (ADRs) ·
 `docs/future/` (known minor issues; header schema in
-`tools/tracker/README.md`) · `git log` + `git show <sha>` (verbose by design).
+`tools/tracker/README.md`) · `git log` + `git show <sha>`.

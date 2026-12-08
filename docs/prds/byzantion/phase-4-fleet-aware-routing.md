@@ -45,6 +45,11 @@
 > pre-written marked PLANNED; the close drops the marker). Audit kinds move
 > 49 → **51** at the byzantion/4.3 code commit (CI-lockstep counts), never
 > before.
+>
+> **Note (2026-11-26):** the fleet operations this phase built on
+> `proxenos/a2a/1` (and its `a2a` service string and `mesh.a2a_*` audit kinds)
+> moved to `proxenos/stoa/1`, `stoa` and `mesh.stoa_*` at release-readiness
+> t13/104. This record is left as written.
 
 ## Phase summary
 

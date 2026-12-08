@@ -1,0 +1,10 @@
+--- a/crates/proxenos-agora/src/lib.rs
++++ b/crates/proxenos-agora/src/lib.rs
+@@ -270,7 +270,6 @@
+             #[cfg(not(unix))]
+             let term = std::future::pending::<Option<()>>();
+             tokio::select! {
+-                biased;
+                 res = async { server.as_mut().expect("guarded by is_some").join().await },
+                     if server.is_some() =>
+                 {

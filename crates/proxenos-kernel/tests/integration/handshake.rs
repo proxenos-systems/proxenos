@@ -1474,7 +1474,7 @@ async fn a_future_expiry_session_grant_authorizes() {
 
 // =============================================================================
 // byzantion/3.2: the tag-96 outbound arm (query_peer_audit) — gate refusals,
-// error mapping, and the mesh.a2a_requested attribution, hermetic + iroh-free
+// error mapping, and the mesh.stoa_requested attribution, hermetic + iroh-free
 // (the mesh side is a stub PeerAuditDialer behind the kernel seam).
 // =============================================================================
 
@@ -1502,12 +1502,12 @@ struct StubDialer {
 }
 
 #[async_trait::async_trait]
-impl proxenos_kernel::a2a::PeerAuditDialer for StubDialer {
-    fn outbound_ready(&self) -> Result<(), proxenos_kernel::a2a::PeerAuditError> {
+impl proxenos_kernel::stoa::PeerAuditDialer for StubDialer {
+    fn outbound_ready(&self) -> Result<(), proxenos_kernel::stoa::PeerAuditError> {
         match &self.ready {
             Ok(()) => Ok(()),
             Err(path) => {
-                Err(proxenos_kernel::a2a::PeerAuditError::NoCapabilityKey { path: path.clone() })
+                Err(proxenos_kernel::stoa::PeerAuditError::NoCapabilityKey { path: path.clone() })
             }
         }
     }
@@ -1520,19 +1520,19 @@ impl proxenos_kernel::a2a::PeerAuditDialer for StubDialer {
         _since_sequence: Option<u64>,
         _limit: u32,
         _event_kind_filter: String,
-    ) -> Result<proxenos_kernel::a2a::PeerAuditReply, proxenos_kernel::a2a::PeerAuditError> {
+    ) -> Result<proxenos_kernel::stoa::PeerAuditReply, proxenos_kernel::stoa::PeerAuditError> {
         self.calls
             .lock()
             .unwrap()
             .push((peer_device_uuid.clone(), grant_payload, on_behalf_of));
         match peer_device_uuid.as_str() {
-            "dev-refuses" => Err(proxenos_kernel::a2a::PeerAuditError::Refused(
+            "dev-refuses" => Err(proxenos_kernel::stoa::PeerAuditError::Refused(
                 "insufficient_grant".to_string(),
             )),
-            "dev-unknown" => Err(proxenos_kernel::a2a::PeerAuditError::UnknownPeer(
+            "dev-unknown" => Err(proxenos_kernel::stoa::PeerAuditError::UnknownPeer(
                 peer_device_uuid,
             )),
-            _ => Ok(proxenos_kernel::a2a::PeerAuditReply {
+            _ => Ok(proxenos_kernel::stoa::PeerAuditReply {
                 origin_device_uuid: peer_device_uuid,
                 entries: vec![proto::AuditEntry {
                     id: "remote-1".to_string(),
@@ -1591,7 +1591,7 @@ async fn query_peer_audit_unavailable_without_mesh() {
 #[tokio::test]
 async fn query_peer_audit_keyless_names_keyfile_and_leaves_no_phantom_audit() {
     // The phase-3 rider: a keyless seat refuses loudly NAMING the keyfile,
-    // BEFORE mesh.a2a_requested — no phantom delegation record.
+    // BEFORE mesh.stoa_requested — no phantom delegation record.
     let h = Harness::start().await;
     let stub = Arc::new(StubDialer {
         ready: Err("/state/mesh/capability.key".to_string()),
@@ -1617,7 +1617,7 @@ async fn query_peer_audit_keyless_names_keyfile_and_leaves_no_phantom_audit() {
     );
     assert!(stub.calls.lock().unwrap().is_empty(), "no dial happened");
 
-    // No phantom mesh.a2a_requested on the chain.
+    // No phantom mesh.stoa_requested on the chain.
     conn.send(&query_audit_frame(3)).await.unwrap();
     let frame: proto::ServerFrame =
         tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
@@ -1630,7 +1630,7 @@ async fn query_peer_audit_keyless_names_keyfile_and_leaves_no_phantom_audit() {
             assert!(
                 q.entries
                     .iter()
-                    .all(|e| e.event_kind != "mesh.a2a_requested"),
+                    .all(|e| e.event_kind != "mesh.stoa_requested"),
                 "a keyless refusal must not record a delegation"
             );
         }
@@ -1714,7 +1714,7 @@ async fn query_peer_audit_round_trips_and_maps_dialer_errors() {
         }
     }
 
-    // mesh.a2a_requested rides REAL local actors — one per attempted
+    // mesh.stoa_requested rides REAL local actors — one per attempted
     // delegation (the empty-device bad_request produced none; the refused
     // and unknown dials still recorded the authorized intent).
     conn.send(&query_audit_frame(6)).await.unwrap();
@@ -1729,14 +1729,14 @@ async fn query_peer_audit_round_trips_and_maps_dialer_errors() {
             let requested: Vec<_> = q
                 .entries
                 .iter()
-                .filter(|e| e.event_kind == "mesh.a2a_requested")
+                .filter(|e| e.event_kind == "mesh.stoa_requested")
                 .collect();
             assert_eq!(requested.len(), 3);
             for e in &requested {
                 assert_eq!(e.actor_session, session_id, "real local actors");
                 assert!(!e.actor_user.is_empty(), "real local actors");
                 let payload =
-                    proxenos_proto::audit::MeshA2aRequestedPayload::decode(e.payload.as_slice())
+                    proxenos_proto::audit::MeshStoaRequestedPayload::decode(e.payload.as_slice())
                         .unwrap();
                 assert_eq!(payload.op, "query_audit");
                 assert!(!payload.audience_device_uuid.is_empty());
@@ -1843,7 +1843,7 @@ async fn query_fleet_view_gates_and_renders_the_ram_view() {
     assert!(
         h.kernel
             .fleet_view
-            .set(proxenos_kernel::a2a::FleetViewHandle {
+            .set(proxenos_kernel::stoa::FleetViewHandle {
                 view,
                 route_merge: false,
             })
@@ -1956,12 +1956,12 @@ struct FakeMeshStatus {
 }
 
 #[async_trait::async_trait]
-impl proxenos_kernel::a2a::MeshStatusSource for FakeMeshStatus {
+impl proxenos_kernel::stoa::MeshStatusSource for FakeMeshStatus {
     async fn status(
         &self,
-    ) -> Result<proto::QueryMeshStatusResponse, proxenos_kernel::a2a::MeshStatusError> {
+    ) -> Result<proto::QueryMeshStatusResponse, proxenos_kernel::stoa::MeshStatusError> {
         if self.fail.load(std::sync::atomic::Ordering::SeqCst) {
-            return Err(proxenos_kernel::a2a::MeshStatusError {
+            return Err(proxenos_kernel::stoa::MeshStatusError {
                 message: "the mesh supervisor stopped".to_string(),
             });
         }

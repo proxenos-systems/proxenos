@@ -1,0 +1,10 @@
+--- a/crates/proxenos-ipc/src/transport.rs
++++ b/crates/proxenos-ipc/src/transport.rs
+@@ -714,7 +714,6 @@
+         .datagram_receive_buffer_size(None)
+         // The fewest addresses a peer may name for NAT traversal: the door
+         // is dialled directly and gains nothing from more (owed t9/100).
+-        .max_remote_nat_traversal_addresses(8)
+         .build()
+ }
+ 

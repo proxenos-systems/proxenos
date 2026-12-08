@@ -41,7 +41,7 @@
 //! fixed, and true for the sandbox it is shown to. The hook is
 //! [`Coverage::approval`], which only the seat's own local door fills
 //! (gortyn/6.4c), at every posture; the forwarding door and the
-//! `proxenos/agent/1` tenant pass `None`, and their answers are
+//! `proxenos/ssh-agent/1` tenant pass `None`, and their answers are
 //! byte-identical to before. Since `future/0214` every key the local door
 //! lists carries a pointer, at every posture: [`ApprovalPointer::Unavailable`]'s
 //! text where no human-in-loop pointer applies (the operator's Q5 ruling,
@@ -87,7 +87,7 @@ pub struct Coverage<'a> {
     /// (gortyn/6.4c, P6-22, which also orders the listing in three tiers) at
     /// EVERY posture — `Some` with no keys where nothing was read — so `Some`
     /// marks the local door, whose listed keys all carry a notice pointer
-    /// (`future/0214`); the forwarding door and the `proxenos/agent/1` tenant
+    /// (`future/0214`); the forwarding door and the `proxenos/ssh-agent/1` tenant
     /// keep it `None` for good (the tenant withholds human-in-loop keys,
     /// P6-19).
     pub approval: Option<ApprovalKeys<'a>>,
@@ -127,7 +127,7 @@ impl Coverage<'_> {
     /// because protocol restrictions refuse at all three postures and
     /// OpenSSH prints the comment in its sign-failure line when no
     /// `IdentityFile` names the key (`future/0214`, measured 2026-11-04; the
-    /// operator's Q5 ruling). The forwarding door and the `proxenos/agent/1`
+    /// operator's Q5 ruling). The forwarding door and the `proxenos/ssh-agent/1`
     /// tenant (`None`) keep the plain fingerprint: neither writes a notice.
     fn comment(&self, fp: &Fingerprint) -> String {
         match self.approval {

@@ -1,0 +1,113 @@
+# T13w cite sweep: the class of every line in cite-sweep-hits.txt, in the same order.
+# Each class was set by reading the cite in its own sentence, not taken from the script: the script
+# matches a cite's old lines in this README, which shows where those lines went, not which file
+# the cite means.
+# corrected      an open owed item's cite into this README whose target the shift moved: corrected
+#                in this PR to the entry's anchor, with its lines at 6926b8cf beside it
+# corrected-old  the same, for a target an earlier change moved
+# closed         a cite inside a closed record (an evidence record's transcripts, which pin their own
+#                rev, or an owed item already Fixed): left as written; it is true of its own rev
+# other-branch   a cite into the release-readiness/beta-2 branch's README (the data inventory there):
+#                not this README; out of this sweep's scope
+# other-readme   a cite into another file named README.md: not this README
+# not-moved      the cited lines still read as written
+#
+# class	file:line	cite
+other-readme	docs/future/0161-no-ollama-adapter.md:9	README.md:553
+other-readme	docs/future/0190-a-free-relay-tier-design-input.md:1247	README.md:548
+other-readme	docs/future/README.md:356	README.md:553
+other-readme	docs/prds/gortyn/phase-7-yubikey-approval.md:2365	README.md:646
+not-moved	docs/prds/release-readiness/owed/t13/02-the-mesh-does-not-reconnect-after-a-network-move.md:6	README.md:312
+corrected	docs/prds/release-readiness/owed/t13/23-the-agent-dial-leg-keeps-the-cached-connection-wedge.md:9	README.md:3168-3170
+not-moved	docs/prds/release-readiness/owed/t13/26-a-windows-seat-keeps-the-post-sleep-wedge.md:8	README.md:175-176
+corrected	docs/prds/release-readiness/owed/t13/48-a-restarted-relay-is-refilled-by-a-revoked-members-retained-snapshot.md:10	README.md:5582-5589
+other-branch	docs/prds/release-readiness/owed/t13/64-public-relays-and-entitlement-hosts-move-to-us-regions.md:36	docs/prds/release-readiness/README.md:393
+other-branch	docs/prds/release-readiness/owed/t13/65-public-relay-logging-and-metrics.md:23	docs/prds/release-readiness/README.md:381-382
+closed	docs/prds/release-readiness/owed/t13/67-entitlementd-never-deletes-ended-subscription-rows.md:17	docs/prds/release-readiness/README.md:377
+other-branch	docs/prds/release-readiness/owed/t13/70-the-beta-docs-privacy-text-has-drifted.md:21	docs/prds/release-readiness/README.md:378
+other-branch	docs/prds/release-readiness/owed/t13/70-the-beta-docs-privacy-text-has-drifted.md:31	docs/prds/release-readiness/README.md:379
+other-readme	docs/prds/release-readiness/owed/t13/80-a-deletion-request-misses-a-moved-subscribers-older-row.md:33	README.md:241-247
+corrected	docs/prds/release-readiness/owed/t9/02-avf-guest-cold-build-variance.md:10	docs/prds/release-readiness/README.md:2268-2270
+corrected	docs/prds/release-readiness/owed/t9/03-guest-images-differ-across-hosts.md:9	README.md:2278-2281
+not-moved	docs/prds/release-readiness/owed/t9/05-windows-binaries-are-unsigned.md:7	README.md:308
+corrected-old	docs/prds/release-readiness/owed/t9/26-the-updater-upgrade-has-not-run-a-real-update.md:60	docs/prds/release-readiness/README.md:289
+corrected	docs/prds/release-readiness/owed/t9/30-rustsec-2026-0387-is-ignored-until-ssh-key-0-7.md:8	README.md:1161-1164
+not-moved	docs/prds/release-readiness/owed/t9/63-the-citation-check-does-not-cover-owed-items-or-prds.md:11	README.md:312
+not-moved	docs/prds/release-readiness/owed/t9/63-the-citation-check-does-not-cover-owed-items-or-prds.md:13	README.md:289
+closed	docs/prds/release-readiness/results/transcripts/HarnessImageAvf/evidence/sweep-mb/sync_mode_.txt:12	docs/prds/release-readiness/README.md:2721
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-classes.tsv:21	docs/prds/release-readiness/README.md:5601
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-classes.tsv:22	docs/prds/release-readiness/README.md:5605
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-classes.tsv:75	docs/prds/release-readiness/README.md:5597
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-classes.tsv:76	docs/prds/release-readiness/README.md:5601
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-classes.tsv:77	docs/prds/release-readiness/README.md:5607
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-classes.tsv:78	docs/prds/release-readiness/README.md:5610
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-classes.tsv:79	docs/prds/release-readiness/README.md:5612
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-classes.tsv:84	docs/prds/release-readiness/README.md:5602
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-classes.tsv:101	docs/prds/release-readiness/README.md:4941
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-classes.tsv:102	docs/prds/release-readiness/README.md:4966
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-classes.tsv:103	docs/prds/release-readiness/README.md:5602
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-classes.tsv:116	docs/prds/release-readiness/README.md:5597
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-classes.tsv:117	docs/prds/release-readiness/README.md:5602
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-classes.tsv:118	docs/prds/release-readiness/README.md:5605
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-classes.tsv:119	docs/prds/release-readiness/README.md:5607
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-classes.tsv:123	docs/prds/release-readiness/README.md:5602
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-classes.tsv:133	docs/prds/release-readiness/README.md:5601
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-classes.tsv:134	docs/prds/release-readiness/README.md:5602
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-classes.tsv:135	docs/prds/release-readiness/README.md:5605
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-classes.tsv:136	docs/prds/release-readiness/README.md:5608
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-classes.tsv:145	docs/prds/release-readiness/README.md:5603
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-classes.tsv:146	docs/prds/release-readiness/README.md:5603
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-classes.tsv:147	docs/prds/release-readiness/README.md:5612
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-classes.tsv:149	docs/prds/release-readiness/README.md:5603
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-classes.tsv:199	docs/prds/release-readiness/README.md:5603
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-classes.tsv:200	docs/prds/release-readiness/README.md:5603
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-classes.tsv:201	docs/prds/release-readiness/README.md:5603
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-classes.tsv:202	docs/prds/release-readiness/README.md:5612
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-classes.tsv:246	docs/prds/release-readiness/README.md:5601
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-classes.tsv:247	docs/prds/release-readiness/README.md:5603
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-classes.tsv:248	docs/prds/release-readiness/README.md:5605
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-classes.tsv:2645	docs/prds/release-readiness/README.md:3013
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-classes.tsv:2646	docs/prds/release-readiness/README.md:5598
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-classes.tsv:2647	docs/prds/release-readiness/README.md:5604
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-classes.tsv:2648	docs/prds/release-readiness/README.md:5605
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-classes.tsv:2649	docs/prds/release-readiness/README.md:5607
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-classes.tsv:3353	docs/prds/release-readiness/README.md:5594
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-classes.tsv:3354	docs/prds/release-readiness/README.md:5604
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-hits.txt:11	docs/prds/release-readiness/README.md:5601
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-hits.txt:12	docs/prds/release-readiness/README.md:5605
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-hits.txt:68	docs/prds/release-readiness/README.md:5597
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-hits.txt:69	docs/prds/release-readiness/README.md:5601
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-hits.txt:70	docs/prds/release-readiness/README.md:5607
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-hits.txt:71	docs/prds/release-readiness/README.md:5610
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-hits.txt:72	docs/prds/release-readiness/README.md:5612
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-hits.txt:80	docs/prds/release-readiness/README.md:5602
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-hits.txt:100	docs/prds/release-readiness/README.md:4941
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-hits.txt:101	docs/prds/release-readiness/README.md:4966
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-hits.txt:102	docs/prds/release-readiness/README.md:5602
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-hits.txt:118	docs/prds/release-readiness/README.md:5597
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-hits.txt:119	docs/prds/release-readiness/README.md:5602
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-hits.txt:120	docs/prds/release-readiness/README.md:5605
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-hits.txt:121	docs/prds/release-readiness/README.md:5607
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-hits.txt:128	docs/prds/release-readiness/README.md:5602
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-hits.txt:141	docs/prds/release-readiness/README.md:5601
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-hits.txt:142	docs/prds/release-readiness/README.md:5602
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-hits.txt:143	docs/prds/release-readiness/README.md:5605
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-hits.txt:144	docs/prds/release-readiness/README.md:5608
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-hits.txt:156	docs/prds/release-readiness/README.md:5603
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-hits.txt:160	docs/prds/release-readiness/README.md:5603
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-hits.txt:161	docs/prds/release-readiness/README.md:5612
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-hits.txt:166	docs/prds/release-readiness/README.md:5603
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-hits.txt:219	docs/prds/release-readiness/README.md:5603
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-hits.txt:220	docs/prds/release-readiness/README.md:5603
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-hits.txt:221	docs/prds/release-readiness/README.md:5603
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-hits.txt:222	docs/prds/release-readiness/README.md:5612
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-hits.txt:269	docs/prds/release-readiness/README.md:5601
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-hits.txt:270	docs/prds/release-readiness/README.md:5603
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-hits.txt:271	docs/prds/release-readiness/README.md:5605
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-hits.txt:2671	docs/prds/release-readiness/README.md:3013
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-hits.txt:2672	docs/prds/release-readiness/README.md:5598
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-hits.txt:2673	docs/prds/release-readiness/README.md:5604
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-hits.txt:2674	docs/prds/release-readiness/README.md:5605
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-hits.txt:2675	docs/prds/release-readiness/README.md:5607
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-hits.txt:3382	docs/prds/release-readiness/README.md:5594
+closed	docs/prds/release-readiness/results/transcripts/T13t/prose-sweep-hits.txt:3383	docs/prds/release-readiness/README.md:5604

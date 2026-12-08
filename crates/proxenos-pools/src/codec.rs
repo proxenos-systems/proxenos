@@ -60,7 +60,7 @@ pub fn decode_pool(bytes: &[u8]) -> Result<Pool, PoolError> {
 }
 
 /// Project a [`CrossNodeBackendView`] to its proto form (byzantion/4.1 —
-/// wire-consumed by the `query_pools` a2a op at 4.2; the domain-side
+/// wire-consumed by the `query_pools` stoa op at 4.2; the domain-side
 /// projection is [`BackendInstance::cross_node_view`]).
 pub fn cross_node_view_to_proto(v: &CrossNodeBackendView) -> proto::CrossNodeBackendViewProto {
     proto::CrossNodeBackendViewProto {
@@ -95,7 +95,7 @@ pub fn proto_to_cross_node_view(
 }
 
 /// Project a [`Pool`] to its cross-node proto form — what the `query_pools`
-/// a2a response carries (byzantion/4.2; the pools half of the serving-side
+/// stoa response carries (byzantion/4.2; the pools half of the serving-side
 /// projection, beside [`BackendInstance::cross_node_view`]).
 ///
 /// Field-by-field ON PURPOSE, through an exhaustive destructure (no `..`):

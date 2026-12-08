@@ -1,0 +1,8 @@
+# T13y: which checkout's git hooks a linked worktree runs, by core.hooksPath. git 2.54.0, 2026-11-26 on
+# mac-dev, a throwaway repo <scratch>/hp-probe/p with one linked worktree <scratch>/hp-probe/wt, each with
+# its own .githooks/pre-commit that appends one line naming itself. One commit in the worktree per mode:
+# first with core.hooksPath set to the primary's absolute .githooks, then to the relative `.githooks`.
+# abs: the primary's hook ran (its line has no BRANCH); rel: the worktree's own hook ran (BRANCH).
+
+hook from <scratch>/hp-probe/wt file=<scratch>/hp-probe/p/.githooks/pre-commit
+BRANCH hook from <scratch>/hp-probe/wt file=.githooks/pre-commit

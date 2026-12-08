@@ -231,7 +231,7 @@ the claim, and the sweep tool had been in the tree since 2026-08-20.
 `docs-tracker` job runs `node tools/evidence/evidence.mjs touched <base>` on
 every PR and queue entry: a diff that edits or deletes a test a registered
 record's close texts cite fails until a commit in the range re-verifies each
-flagged pin: `splice <run id> at <sha>` (re-proved to discriminate), `mechanical:
+flagged pin, at or after the last commit that changes it: `splice <run id> at <sha>` (re-proved to discriminate), `mechanical:
 <why the assertions are unchanged>`, or an operator ruling (the only form that
 may cover a whole record; a CI run is refused — CI passes a weakened pin). The PR template's "Evidence touched"
 block lists each record the tool names, with re-run green at the head,
@@ -241,7 +241,43 @@ clause-1 or clause-3 record (hardware, a live fleet, a splice, a cfg-out tier)
 needs a re-run or an operator ruling before merge. A claim made only in prose
 is the review's question (`docs/build/review-process.md`).
 
-**Evidence:** _item → clause, per record; or "none — the gate expresses every claim"_
+**A tool that shells out to git or another configurable program states its
+inputs at plan time.** The plan answers four things, in this order:
+
+1. **The construction first.** The tool builds the program's environment from
+   an allow-list, never a deny-list: a deny-list lets the inputs surface one
+   review round at a time.
+2. **The documented inputs.** Read them from the program's own documentation,
+   never from memory. Each one is isolated by step 1, pinned by a flag, or
+   named as a residual in step 3.
+3. **The accepted residuals**, each named.
+4. **One test under a hostile setup.**
+
+For git (checked against git 2.54's git(1), git-config(1) and
+gitattributes(5), and git-init(1)'s "TEMPLATE DIRECTORY" section, which
+git-clone(1)'s `--template` points to):
+
+- no inherited `GIT_*` variable;
+- `GIT_CONFIG_NOSYSTEM=1` and `GIT_CONFIG_GLOBAL=/dev/null`;
+- `HOME` and `XDG_CONFIG_HOME` pointing at an empty directory the tool makes,
+  since gitattributes(5) reads `$XDG_CONFIG_HOME/git/attributes`, else
+  `$HOME/.config/git/attributes`;
+- `--template=<the empty directory the tool makes>` on an `init` or a
+  `clone`, since only the template directory's files are copied;
+- the repository named explicitly (`git -C <repo>`), or
+  `GIT_CEILING_DIRECTORIES` set for a directory that is not one, since with no
+  `GIT_DIR` git finds a repository by walking up from the working directory;
+- `PATH` set by the tool, since git runs the helpers and drivers it finds there;
+- then the documented inputs still left, such as `diff.*`, `merge.*`,
+  `filter.*`, `core.fsmonitor` and `core.hooksPath` in the repository's own
+  config, its attributes files and `url.*.insteadOf`, each pinned by a flag or
+  named as a residual.
+
+The system attributes file (`$(prefix)/etc/gitattributes`) has no documented
+switch, so it is an accepted residual; git also honours an undocumented
+`GIT_ATTR_NOSYSTEM`, which a tool may set, and the file stays a named residual.
+
+**Evidence:** _item → clause, per record; or "none — the gate expresses every claim"; for a tool that shells out to a configurable program, its four answers above_
 
 ### Deferrals — where a gap found during the work goes
 
@@ -309,7 +345,11 @@ whole class of defects:
 - **An evidence record is collected only on a tree CI has already accepted.**
   A record pins a head; a fix after the collection moves the head and the rule
   "never cite an older head" re-collects every leg on every host. Order:
-  push → every lane green → collect → commit the record → push. The local
+  push → every lane green → collect → commit the record → push. The one
+  exception is the docs-only form (`tools/evidence/README.md`,
+  "The docs-only form"): when every commit since the accepted head touches
+  only `docs/` and `changelog.d/` and none is a merge, a record built at the
+  last of them is pushed with it. The local
   cross-target check (`scripts/gate.sh win`) narrows the window but the
   accepted tree is the lanes' verdict, not a local one.
 - **Every background loop a session starts has an end.** A sampler, poller,
@@ -346,7 +386,9 @@ whole class of defects:
       it, or an explicit "none" — a record for a claim the gate already
       expresses is transcription. Any item whose measurement may correct a
       stated fact commits to the classified sweep, not to a list of comments
-      named in advance.
+      named in advance. A tool that shells out to git or another
+      configurable program answers the four input questions, construction
+      first.
 - [ ] If the work spans more than one session: the session plan names the
       session that opens the draft PR (the first one that pushes) and places
       every evidence collection after a CI-green push.

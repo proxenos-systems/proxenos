@@ -1,0 +1,244 @@
+// THROWAWAY instrument for seat-refusal (arbiter rr-seat-refusal-plan-3, conditions 7 and 8).
+// Never committed; no product code. iroh 1.4.1 / iroh-relay 1.4.1 / noq 1.4.0.
+//
+// Condition 7: a stranger on the seat's relay sends crafted QUIC datagrams to a seat whose
+// accept loop ignores every Incoming. Does any answer come back through the relay, and does
+// the stranger then get the relay's EndpointGone notice when the seat leaves?
+//
+// Condition 8: a dialer that is NOT admitted when its dial starts is added to the seat's set
+// mid-dial. Is it admitted within the same dial (a later retransmit arrives as a fresh
+// Incoming), and when?
+
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, RwLock};
+use std::time::{Duration, Instant};
+
+use iroh::endpoint::{IncomingAddr, RelayMode};
+use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMap, RelayUrl, SecretKey};
+use iroh_relay::client::ClientBuilder;
+use iroh_relay::protos::relay::{ClientToRelayMsg, Datagrams, RelayToClientMsg};
+use iroh_relay::server::{RelayConfig, Server, ServerConfig};
+use n0_future::{SinkExt, StreamExt};
+
+const ALPN: &[u8] = b"proxenos/probe/1";
+
+fn key(b: u8) -> SecretKey {
+    SecretKey::from_bytes(&[b; 32])
+}
+
+async fn relay() -> (Server, RelayUrl) {
+    let mut config = ServerConfig::default();
+    config.relay = Some(RelayConfig::new("127.0.0.1:0".parse::<std::net::SocketAddr>().unwrap()));
+    let server = Server::spawn(config).await.unwrap();
+    let url: RelayUrl = format!("http://{}", server.http_addr().unwrap()).parse().unwrap();
+    (server, url)
+}
+
+async fn relay_only(k: SecretKey, url: &RelayUrl) -> Endpoint {
+    let ep = Endpoint::builder(iroh::endpoint::presets::Minimal)
+        .secret_key(k)
+        .alpns(vec![ALPN.to_vec()])
+        .relay_mode(RelayMode::Custom(RelayMap::from_iter([url.clone()])))
+        .clear_ip_transports()
+        .bind()
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(30), ep.online()).await.unwrap();
+    ep
+}
+
+/// Long header, version 0x1a2a3a4a (unsupported): noq answers with Version Negotiation.
+fn probe_unsupported_version() -> Vec<u8> {
+    let mut p = vec![0xC0];
+    p.extend_from_slice(&0x1a2a_3a4au32.to_be_bytes());
+    p.push(8);
+    p.extend_from_slice(&[0xAA; 8]);
+    p.push(8);
+    p.extend_from_slice(&[0xBB; 8]);
+    p.resize(1200, 0);
+    p
+}
+
+/// A v1 Initial whose destination CID is 4 bytes: noq's early validation fails and it answers
+/// with an Initial CONNECTION_CLOSE (keys derived from the public DCID).
+fn probe_short_dcid_initial() -> Vec<u8> {
+    let mut p = vec![0xC3];
+    p.extend_from_slice(&1u32.to_be_bytes());
+    p.push(4);
+    p.extend_from_slice(&[0xCC; 4]);
+    p.push(8);
+    p.extend_from_slice(&[0xDD; 8]);
+    p.push(0); // token length
+    let header_len = p.len() + 2;
+    let rest = 1200 - header_len;
+    p.extend_from_slice(&(0x4000u16 | rest as u16).to_be_bytes());
+    p.resize(1200, 0x5A);
+    p
+}
+
+/// A v1 Initial with an 8-byte DCID and a garbage payload: it passes early validation and
+/// becomes an Incoming, which the seat ignores. The control: silence expected.
+fn probe_garbage_initial() -> Vec<u8> {
+    let mut p = vec![0xC3];
+    p.extend_from_slice(&1u32.to_be_bytes());
+    p.push(8);
+    p.extend_from_slice(&[0xEE; 8]);
+    p.push(8);
+    p.extend_from_slice(&[0xFF; 8]);
+    p.push(0);
+    let header_len = p.len() + 2;
+    let rest = 1200 - header_len;
+    p.extend_from_slice(&(0x4000u16 | rest as u16).to_be_bytes());
+    p.resize(1200, 0x5A);
+    p
+}
+
+/// A short-header packet to a random 8-byte CID: noq validates CIDs with a keyed hash, so a
+/// random CID is expected to be dropped (no stateless reset).
+fn probe_unknown_short() -> Vec<u8> {
+    let mut p = vec![0x40];
+    p.extend_from_slice(&[0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0]);
+    p.resize(1200, 0x33);
+    p
+}
+
+async fn condition7(label: &str, probe: Vec<u8>) {
+    let (_relay, url) = relay().await;
+    let seat = relay_only(key(0x11), &url).await;
+    let seat_id: EndpointId = seat.id();
+    let incomings = Arc::new(AtomicUsize::new(0));
+    {
+        let seat = seat.clone();
+        let incomings = incomings.clone();
+        tokio::spawn(async move {
+            while let Some(i) = seat.accept().await {
+                incomings.fetch_add(1, Ordering::SeqCst);
+                i.ignore();
+            }
+        });
+    }
+    let tls = iroh_relay::tls::CaTlsConfig::default()
+        .client_config(Arc::new(rustls::crypto::ring::default_provider()))
+        .unwrap();
+    let mut stranger = ClientBuilder::new(
+        url.clone(),
+        key(0x44),
+        iroh::dns::DnsResolver::builder().build(),
+    )
+    .tls_client_config(tls)
+    .connect()
+    .await
+    .unwrap();
+    stranger
+        .send(ClientToRelayMsg::Datagrams {
+            dst_endpoint_id: seat_id,
+            datagrams: Datagrams::from(&probe[..]),
+        })
+        .await
+        .unwrap();
+
+    let mut answers: Vec<(usize, u8)> = Vec::new();
+    let mut gone = false;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while let Ok(Some(Ok(msg))) =
+        tokio::time::timeout_at(deadline.into(), stranger.next()).await
+    {
+        if let RelayToClientMsg::Datagrams { remote_endpoint_id, datagrams } = msg {
+            if remote_endpoint_id == seat_id {
+                answers.push((datagrams.contents.len(), datagrams.contents[0]));
+            }
+        }
+    }
+    seat.close().await;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while let Ok(Some(Ok(msg))) =
+        tokio::time::timeout_at(deadline.into(), stranger.next()).await
+    {
+        if let RelayToClientMsg::EndpointGone(id) = msg {
+            if id == seat_id {
+                gone = true;
+            }
+        }
+    }
+    println!(
+        "C7 probe={label} answers={} first=[{}] seat_incomings={} gone_notice={gone}",
+        answers.len(),
+        answers
+            .iter()
+            .map(|(len, b)| format!("{len}B/0x{b:02x}"))
+            .collect::<Vec<_>>()
+            .join(","),
+        incomings.load(Ordering::SeqCst)
+    );
+}
+
+async fn condition8(run: u32, add_after: Duration) {
+    let (_relay, url) = relay().await;
+    let seat = relay_only(key(0x11), &url).await;
+    let allowed: Arc<RwLock<HashSet<EndpointId>>> = Arc::new(RwLock::new(HashSet::new()));
+    let ignored = Arc::new(AtomicUsize::new(0));
+    {
+        let seat = seat.clone();
+        let allowed = allowed.clone();
+        let ignored = ignored.clone();
+        tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Some(i) = seat.accept().await {
+                let refuse = match i.remote_addr() {
+                    IncomingAddr::Relay { endpoint_id, .. } => {
+                        !allowed.read().unwrap().contains(&endpoint_id)
+                    }
+                    _ => false,
+                };
+                if refuse {
+                    ignored.fetch_add(1, Ordering::SeqCst);
+                    i.ignore();
+                } else if let Ok(c) = i.await {
+                    held.push(c);
+                }
+            }
+        });
+    }
+    let dialer_key = key(0x22);
+    let dialer_id = dialer_key.public();
+    let dialer = relay_only(dialer_key, &url).await;
+    {
+        let allowed = allowed.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(add_after).await;
+            allowed.write().unwrap().insert(dialer_id);
+        });
+    }
+    let t0 = Instant::now();
+    let res = tokio::time::timeout(
+        Duration::from_secs(90),
+        dialer.connect(EndpointAddr::new(seat.id()).with_relay_url(url.clone()), ALPN),
+    )
+    .await;
+    let outcome = match res {
+        Err(_) => "SAFETY-TIMEOUT".to_string(),
+        Ok(Ok(_)) => "CONNECTED".to_string(),
+        Ok(Err(e)) => format!("err: {e}"),
+    };
+    println!(
+        "C8 run={run} added_after_ms={} elapsed_ms={} ignored_before_admit={} outcome={outcome}",
+        add_after.as_millis(),
+        t0.elapsed().as_millis(),
+        ignored.load(Ordering::SeqCst)
+    );
+}
+
+#[tokio::main(flavor = "multi_thread", worker_threads = 4)]
+async fn main() {
+    for run in 0..3 {
+        println!("C7 run={run}");
+        condition7("unsupported_version", probe_unsupported_version()).await;
+        condition7("short_dcid_initial", probe_short_dcid_initial()).await;
+        condition7("unknown_cid_short", probe_unknown_short()).await;
+        condition7("garbage_initial(control)", probe_garbage_initial()).await;
+    }
+    for (run, secs) in [(0, 5), (1, 5), (2, 5), (3, 15), (4, 25)] {
+        condition8(run, Duration::from_secs(secs)).await;
+    }
+}

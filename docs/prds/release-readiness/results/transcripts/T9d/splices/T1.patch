@@ -1,0 +1,16 @@
+--- a/crates/proxenos-mesh/src/keyfile.rs
++++ b/crates/proxenos-mesh/src/keyfile.rs
+@@ -333,13 +333,6 @@
+             mode: mode & 0o777,
+         });
+     }
+-    if owner != euid.as_raw() {
+-        return Err(KeyfileError::ForeignOwner {
+-            path: path.display().to_string(),
+-            owner,
+-            euid: euid.as_raw(),
+-        });
+-    }
+     Ok(())
+ }
+ 

@@ -168,7 +168,7 @@ pub fn config_from_file(file: MeshFileConfig, state_dir: &Path) -> anyhow::Resul
         // `lan_discovery = true` opts back in on macOS (accepting the trade).
         lan_discovery: file.lan_discovery.unwrap_or(LAN_DISCOVERY_DEFAULT),
         // Absent = OFF (byzantion/4.2 — the byte-identical-daemon default):
-        // the flag publishes only beside a configured a2a handler (the
+        // the flag publishes only beside a configured stoa handler (the
         // supervisor's honest-signal AND).
         advertise_inference: file.serve_inference.unwrap_or(false),
         // Absent = OFF (byzantion/5.4, ADR 0020 — the same default): the
@@ -179,9 +179,9 @@ pub fn config_from_file(file: MeshFileConfig, state_dir: &Path) -> anyhow::Resul
         // The audit pump's sender is wired by main (startup owns the
         // channel); config resolution stays pure.
         events: None,
-        // The serving-side a2a handler is wired by main beside the events
+        // The serving-side stoa handler is wired by main beside the events
         // sender (it wraps the kernel, which config resolution never sees).
-        a2a_handler: None,
+        stoa_handler: None,
         inference_handler: None,
         // gortyn/1.1: the serving-side ssh handler is wired by main (it wraps
         // the grant plane, which config resolution never sees). Deliberately
@@ -193,9 +193,9 @@ pub fn config_from_file(file: MeshFileConfig, state_dir: &Path) -> anyhow::Resul
         // would add no routing fact.
         ssh_handler: None,
         // gortyn/4.2: the serving-side agent handler is wired by main iff
-        // `[mesh].serve_agent` (it wraps the grant plane and the upstream
+        // `[mesh].serve_ssh_agent` (it wraps the grant plane and the upstream
         // agent socket, which config resolution never sees).
-        agent_handler: None,
+        ssh_agent_handler: None,
         // gortyn/1.1: the membership handle the grant plane shares is
         // allocated by main (which owns both consumers) and injected there,
         // beside the events sender — config resolution stays pure.
@@ -305,7 +305,7 @@ mod tests {
             serve_inference: None,
             serve_coordinator: None,
             serve_ssh: None,
-            serve_agent: None,
+            serve_ssh_agent: None,
             ssh_host_keys_dir: None,
             ssh_target_port: None,
             use_fleet_inference: None,

@@ -51,6 +51,7 @@ mesh = [
     "dep:toml",
     "dep:tracing",
     "dep:tracing-subscriber",
+    "dep:x509-cert",
 ]
 
 [dependencies]
@@ -75,6 +76,9 @@ tokio-util = { workspace = true, optional = true }
 toml = { workspace = true, optional = true }
 tracing = { workspace = true, optional = true }
 tracing-subscriber = { workspace = true, optional = true }
+# The certificate check decodes the validity dates of the leaf its own HTTPS
+# listener serves (src/cert.rs); the workspace's one X.509 decoder.
+x509-cert = { workspace = true, optional = true }
 
 [dev-dependencies]
 # ClientRequest construction in the migrated relay-gate tests (post-handshake
@@ -83,7 +87,13 @@ http = "1"
 # Signs a voucher of a tier `mint_voucher` refuses (the rule-1 test).
 p256 = { workspace = true }
 proptest = { workspace = true }
+# A self-signed certificate of a chosen lifetime for the certificate check's
+# in-process read (src/cert.rs).
+rcgen = { workspace = true }
 tempfile = { workspace = true }
+# test-util on top of the workspace features: paused-clock tests only
+# (`start_paused` drives the door's read deadline in virtual time).
+tokio = { workspace = true, features = ["test-util"] }
 # Test-only features for relay.rs's QAD round trip (ruling
 # rr-relay-qad-client-1): iroh-relay's `test-utils` gives the self-signed QAD
 # server config and the client's cert-skip (`CaTlsConfig::insecure_skip_verify`);
@@ -94,6 +104,10 @@ tempfile = { workspace = true }
 # so an iroh bump may break this test.
 iroh = { workspace = true, features = ["unstable-net-report"] }
 iroh-relay = { workspace = true, features = ["server", "test-utils"] }
+# The `Sink`/`Stream` extension traits for iroh-relay's raw client in the
+# prober test (nonmember_candidates.rs; ruling rr-seat-refusal-plan-4): one
+# lock edge to a package the workspace already resolves.
+futures-util = { workspace = true }
 
 [[bin]]
 name = "proxenos-agora"

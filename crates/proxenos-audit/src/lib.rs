@@ -157,12 +157,21 @@ pub enum AuditError {
     /// malformed timestamp, wrong-sized hash column, etc.).
     #[error("chain integrity violation at sequence {0}")]
     ChainBroken(u64),
+    /// The event's kind is in [`RETIRED_KINDS`]: `append` refused it before
+    /// writing, so the chain and its sequence numbers are unchanged. Only a
+    /// bug in our own code builds such an event.
+    #[error("audit kind {0} is retired; no new row may carry it")]
+    RetiredKind(String),
 }
 
 /// Hash-chained, tamper-evident audit log.
 #[async_trait]
 pub trait AuditLog: Send + Sync {
     /// Append `event` to the log, computing the new entry's hash.
+    /// [`SqliteAuditLog`] refuses an event whose kind is in [`RETIRED_KINDS`]
+    /// with [`AuditError::RetiredKind`] and writes nothing; an implementor
+    /// that stores rows must do the same. A test fake that implements
+    /// `AuditLog` without the log behind it does not refuse.
     async fn append(&self, event: AuditEvent) -> Result<AuditEntry, AuditError>;
     /// Query entries with the given filter.
     async fn query(&self, filter: AuditQuery) -> Result<Vec<AuditEntry>, AuditError>;
@@ -184,16 +193,23 @@ pub trait AuditLogExt: AuditLog {
     /// Append `event`, logging (rather than returning) any failure.
     async fn append_or_log(&self, event: AuditEvent) {
         let kind = event.kind.clone();
-        if let Err(e) = self.append(event).await {
-            tracing::error!(error = %e, kind = %kind, "audit append FAILED; record lost");
+        match self.append(event).await {
+            Ok(_) => {}
+            Err(AuditError::RetiredKind(_)) => tracing::error!(
+                kind = %kind,
+                "audit append REFUSED: the kind is retired (a code bug); no row written"
+            ),
+            Err(e) => {
+                tracing::error!(error = %e, kind = %kind, "audit append FAILED; record lost");
+            }
         }
     }
 }
 
 // Blanket impl: coherence forbids any other impl, so no implementor can
 // override (and weaken) the loss-logging policy. A caller that must know
-// whether its row landed calls `append` itself and logs a loss the same way
-// (`proxenos-daemon`'s `grants::install::audit_rejection`).
+// whether its row landed calls `append` itself and logs the failure with its
+// own text (`proxenos-daemon`'s `grants::install::audit_rejection`).
 impl<T: AuditLog + ?Sized> AuditLogExt for T {}
 
 /// Binding between an audit event kind string and its canonical
@@ -445,12 +461,35 @@ impl AuditPayload for proxenos_proto::audit::MeshPeerRemovedPayload {
 // Requestor::FleetPeer via append-only payload fields (the actor columns
 // stay reserved for local principals), mesh.envelope_denied reasons are
 // append-only from birth. Emitted by the kernel dispatch arm (requested)
-// and the daemon's kernel-wrapping A2aHandler (served/denied).
+// and the daemon's kernel-wrapping StoaHandler (served/denied).
+//
+// The two mesh.a2a_* kinds are RETIRED (release-readiness t13/104): still
+// registered and counted, so rows that carry them still decode; the audit log
+// refuses to write them (`RETIRED_KINDS`, `AuditError::RetiredKind`). The
+// fleet operations write the mesh.stoa_* pair below in their place, field for
+// field.
 impl AuditPayload for proxenos_proto::audit::MeshA2aRequestedPayload {
     const KIND: &'static str = "mesh.a2a_requested";
 }
 impl AuditPayload for proxenos_proto::audit::MeshA2aServedPayload {
     const KIND: &'static str = "mesh.a2a_served";
+}
+
+/// The retired audit kinds: each stays in [`REGISTERED_AUDIT_KINDS`] and
+/// keeps its [`AuditPayload`] impl, so rows that carry it still decode and
+/// verify, and [`SqliteAuditLog`]'s `append` refuses a new event of it with
+/// [`AuditError::RetiredKind`]. The list only grows: a retired name never
+/// takes a new meaning.
+pub const RETIRED_KINDS: &[&str] = &[
+    <proxenos_proto::audit::MeshA2aRequestedPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::MeshA2aServedPayload as AuditPayload>::KIND,
+];
+
+impl AuditPayload for proxenos_proto::audit::MeshStoaRequestedPayload {
+    const KIND: &'static str = "mesh.stoa_requested";
+}
+impl AuditPayload for proxenos_proto::audit::MeshStoaServedPayload {
+    const KIND: &'static str = "mesh.stoa_served";
 }
 impl AuditPayload for proxenos_proto::audit::MeshEnvelopeDeniedPayload {
     const KIND: &'static str = "mesh.envelope_denied";
@@ -572,6 +611,8 @@ pub const REGISTERED_AUDIT_KINDS: &[&str] = &[
     <proxenos_proto::audit::MeshPeerRemovedPayload as AuditPayload>::KIND,
     <proxenos_proto::audit::MeshA2aRequestedPayload as AuditPayload>::KIND,
     <proxenos_proto::audit::MeshA2aServedPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::MeshStoaRequestedPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::MeshStoaServedPayload as AuditPayload>::KIND,
     <proxenos_proto::audit::MeshEnvelopeDeniedPayload as AuditPayload>::KIND,
     <proxenos_proto::audit::MeshInferenceServedPayload as AuditPayload>::KIND,
     <proxenos_proto::audit::MeshInferenceDeniedPayload as AuditPayload>::KIND,
@@ -666,7 +707,7 @@ pub const GRANT_DENIAL_REASONS: &[&str] = &[
 ///
 /// Why they are local-only: an approval is asked only at the local door of the
 /// seat holding the enrolled factor, for that seat's own sandboxes (decision
-/// 2). The `proxenos/agent/1` tenant never prompts, and neither does admission
+/// 2). The `proxenos/ssh-agent/1` tenant never prompts, and neither does admission
 /// or inference egress (decision 7), so no peer can honestly author one — and
 /// a forged `approval_declined` would read on the relaying seat's chain as a
 /// human's decision. So both REGISTRY-GATED relays of a peer's refusal reason
@@ -676,7 +717,7 @@ pub const GRANT_DENIAL_REASONS: &[&str] = &[
 /// at 36 while the registered set grows; and the fleet-SSH dial door (tag 102,
 /// `relayable_deny_reason`) does the same for a target's admission refusal,
 /// so it still relays exactly gortyn/1.1's twelve. Two peer-refusal paths
-/// consult no registry and so not this list either: the a2a peer-audit
+/// consult no registry and so not this list either: the stoa peer-audit
 /// refusal (an IPC error message) and the fleet inference dial (a WARN line
 /// and the error body) print the peer's own words, attributed to the peer,
 /// and neither writes the reason to this seat's chain (the gortyn/phase-6
@@ -2241,6 +2282,179 @@ mod tests {
             offenders.is_empty(),
             "`path_kind_str` / `backend_kind_str` are the ONE mapping for their \
              enum (docs/architecture/invariants.md, Capabilities): {offenders:#?}"
+        );
+    }
+
+    /// The retired-kind rule's early warning (docs/architecture/invariants.md,
+    /// Audit & identity). The rule's check is the write step's refusal
+    /// (`AuditError::RetiredKind`, pinned by the `sqlite` tests
+    /// `append_refuses_a_retired_kind_and_leaves_the_chain_unchanged` and its
+    /// three siblings); it fires only when a path runs. This scan fails at
+    /// authoring time instead, on every `nextest` run, and its checks are not
+    /// extended: a gap found in it later is not patched, because the refusal
+    /// covers it.
+    /// What it checks: each kind in `RETIRED_KINDS` stays registered, so rows
+    /// that carry it still decode; no line under `crates/`, tests included,
+    /// NAMES a retired payload type unless the line decodes it
+    /// (`<Type>::decode`); only this file names the types otherwise, for their
+    /// `impl AuditPayload` and `RETIRED_KINDS`, so the type check skips it; and
+    /// no line quotes a retired kind as a string literal (`"mesh.a2a_served"`),
+    /// this file included, where only its `const KIND` lines and its test
+    /// module may. Known gaps, left open: the type check skips this file, a
+    /// kind computed at runtime (`format!`, a concatenation) is not caught, and
+    /// only `.rs` files under `crates/` are read.
+    #[test]
+    fn retired_audit_kinds_are_never_constructed() {
+        // (retired payload type, its kind from its own impl, the type that
+        // replaced it), one row per `RETIRED_KINDS` entry, in its order.
+        const RETIRED_TYPES: &[(&str, &str, &str)] = &[
+            (
+                "MeshA2aRequestedPayload",
+                <proxenos_proto::audit::MeshA2aRequestedPayload as AuditPayload>::KIND,
+                "MeshStoaRequestedPayload",
+            ),
+            (
+                "MeshA2aServedPayload",
+                <proxenos_proto::audit::MeshA2aServedPayload as AuditPayload>::KIND,
+                "MeshStoaServedPayload",
+            ),
+        ];
+        assert_eq!(
+            RETIRED_TYPES.len(),
+            RETIRED_KINDS.len(),
+            "one (retired type, kind, replacement) row per RETIRED_KINDS entry"
+        );
+        // The rows pair with `RETIRED_KINDS` by position, so each pair is
+        // checked: two swapped rows have the same length.
+        let retired: Vec<(&str, &str, &str)> = RETIRED_TYPES
+            .iter()
+            .zip(RETIRED_KINDS)
+            .map(|((retired, own_kind, replacement), kind)| {
+                assert_eq!(
+                    own_kind, kind,
+                    "the row for {retired} pairs with RETIRED_KINDS entry {kind}"
+                );
+                (*retired, *kind, *replacement)
+            })
+            .collect();
+        let retired = retired.as_slice();
+        for (_, kind, _) in retired {
+            assert!(
+                REGISTERED_AUDIT_KINDS.contains(kind),
+                "retired kind {kind} must stay registered, so rows that carry it decode"
+            );
+        }
+        // Per entry: its construction (`<Type> {`), its decode, its kind as a
+        // literal. Built once, not per scanned line.
+        let needles: Vec<(String, String, String)> = retired
+            .iter()
+            .map(|(retired, kind, replacement)| {
+                (
+                    format!("{replacement} {{"),
+                    format!("{retired}::decode"),
+                    format!("\"{kind}\""),
+                )
+            })
+            .collect();
+        let crates_dir = format!("{}/..", env!("CARGO_MANIFEST_DIR"));
+        let mut stack = vec![std::path::PathBuf::from(&crates_dir)];
+        let mut scanned = 0_usize;
+        let mut offenders: Vec<String> = Vec::new();
+        // This file's `const KIND` lines for the retired kinds, seen by the
+        // literal check: proof that the check reached this file.
+        let mut own_kind_consts = 0_usize;
+        // Each replacement must be found built (`<Type> {`) under crates/: the
+        // scan then provably reaches the code that writes these rows, so a scan
+        // that stopped reaching it fails rather than passing on nothing.
+        let mut replacements_seen = vec![false; retired.len()];
+        while let Some(dir) = stack.pop() {
+            let entries =
+                std::fs::read_dir(&dir).unwrap_or_else(|e| panic!("read {}: {e}", dir.display()));
+            for entry in entries {
+                let path = entry.expect("directory entry").path();
+                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                if path.is_dir() {
+                    // `target/` holds generated copies of workspace sources.
+                    if name != "target" {
+                        stack.push(path);
+                    }
+                    continue;
+                }
+                if !name.ends_with(".rs") {
+                    continue;
+                }
+                // This file names the types for their impls, so the type check
+                // skips it; the literal check does not.
+                let own = path.ends_with("proxenos-audit/src/lib.rs");
+                let text = std::fs::read_to_string(&path)
+                    .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+                scanned += 1;
+                let own_tests_from = if own {
+                    let at = text.lines().position(|l| l == "mod tests {");
+                    Some(at.expect("this file's `mod tests {` line"))
+                } else {
+                    None
+                };
+                for (lineno, line) in text.lines().enumerate() {
+                    for (i, ((retired, kind, replacement), (built, decode, literal))) in
+                        retired.iter().zip(&needles).enumerate()
+                    {
+                        if !own {
+                            if line.contains(built.as_str()) {
+                                replacements_seen[i] = true;
+                            }
+                            if line.contains(retired) && !line.contains(decode.as_str()) {
+                                offenders.push(format!(
+                                    "{}:{}: names {retired}, the RETIRED {kind}, outside a \
+                                     decode; use {replacement}",
+                                    path.display(),
+                                    lineno + 1,
+                                ));
+                            }
+                        }
+                        if !line.contains(literal.as_str()) {
+                            continue;
+                        }
+                        if let Some(tests_from) = own_tests_from {
+                            if lineno >= tests_from {
+                                continue; // this test's own table and doc
+                            }
+                            if line.trim_start().starts_with("const KIND: &'static str = ") {
+                                own_kind_consts += 1;
+                                continue;
+                            }
+                        }
+                        offenders.push(format!(
+                            "{}:{}: spells the RETIRED kind {kind} as a literal; build \
+                             the row with build_event from {replacement}",
+                            path.display(),
+                            lineno + 1,
+                        ));
+                    }
+                }
+            }
+        }
+        assert!(
+            scanned > 100,
+            "the workspace scan found only {scanned} source files"
+        );
+        assert_eq!(
+            own_kind_consts,
+            retired.len(),
+            "the literal check must reach proxenos-audit/src/lib.rs and see each retired \
+             kind's `const KIND` line there"
+        );
+        for (seen, (_, _, replacement)) in replacements_seen.iter().zip(retired) {
+            assert!(
+                seen,
+                "no `{replacement} {{` construction found under crates/: the scan no \
+                 longer reaches the code that writes these rows"
+            );
+        }
+        assert!(
+            offenders.is_empty(),
+            "no line under crates/ may build or quote a RETIRED audit kind \
+             (docs/architecture/invariants.md, Audit & identity): {offenders:#?}"
         );
     }
 

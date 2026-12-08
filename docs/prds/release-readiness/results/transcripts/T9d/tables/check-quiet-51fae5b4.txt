@@ -1,0 +1,11 @@
+prediction file quiet: sha256 23e94d2a50422cc927339fbb974331ad40ea6025e80233c0713857acc67c354c
+table sha256 abf56b32f9f85893a1080e3f5dcd62865da12cb6a328a35da08a76a8d80000bc; polarity discriminate; suite discriminate-package; head 51fae5b4cd1515487c05954a361acf9c3b197151 (from --head)
+OK   row 1 X1 20261129-075211Z-40679-000000 met
+OK   row 2 X2 20261129-075238Z-43659-000000 met
+OK   row 3 control-ipc-quiet 20261129-075249Z-48801-000000 violated
+run ids unique: 3 of 3
+SKIPPED --index: splice/test pairs and index patches were NOT checked
+SKIPPED --applied-dir: applied patches were NOT compared with the frozen patches
+SKIPPED --base-file/--target-path: spliced-file hashes were NOT recomputed
+SKIPPED --splice-log: the splice log was NOT compared (patch name, exit, hash)
+TOTAL rows=3 ok=3 DIFF=0 skipped-checks=4 splice-rows-caught=2 of 2 (rows declared uncaught: 0)

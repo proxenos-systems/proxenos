@@ -39,6 +39,11 @@
 > pre-written marked PLANNED; the close drops the marker). Audit kinds move
 > 46 → **49** at the byzantion/3.2 code commit (CI-lockstep counts), never
 > before.
+>
+> **Note (2026-11-26):** the fleet operations this phase built on
+> `proxenos/a2a/1` (and its `a2a` service string and `mesh.a2a_*` audit kinds)
+> moved to `proxenos/stoa/1`, `stoa` and `mesh.stoa_*` at release-readiness
+> t13/104. This record is left as written.
 
 ## Phase summary
 
@@ -423,6 +428,19 @@ hermetic, iroh-free).**
 > replay. Only the parameter name and prose were ever inverted; the code has
 > always implemented this contract. Corrected at the function's doc comment by
 > repo-correctness hardening R42; left in place here because editing a closed
+> phase's PRD body rewrites the record of what that phase believed.
+
+> **Errata (2026-11-30, `docs/future/0120`).** The envelope validity clauses
+> above (2 and 4) read membership with no clock. Since 91809efd they are
+> judged at the verifier's clock: an issuer whose certificate has lapsed is
+> refused `unknown_issuer`, and a verifier whose own certificate has lapsed
+> refuses every envelope that reaches clause 4 `audience_mismatch`, as if the lapsed certificate had
+> never entered the set. The rule is stated in
+> `docs/architecture/invariants.md`'s mesh-dispatch bullet. Clause 4's
+> wording, "the PRESENTING peer's device UUID", is the inversion the 0081
+> errata above already corrects: the audience is resolved against the
+> verifier's own endpoint. No reason string, wire field or envelope format
+> version changed. Left beside the unedited clauses because editing a closed
 > phase's PRD body rewrites the record of what that phase believed.
 
 *What lands where:* `proxenos-mesh-cert` gains the envelope module (payload +

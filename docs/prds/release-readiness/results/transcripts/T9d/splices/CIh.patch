@@ -1,0 +1,22 @@
+--- a/crates/proxenos-agora/src/lib.rs
++++ b/crates/proxenos-agora/src/lib.rs
+@@ -527,9 +527,6 @@
+         let mut user1 =
+             tokio::signal::unix::signal(tokio::signal::unix::SignalKind::user_defined1())?;
+         #[cfg(unix)]
+-        let mut interrupt =
+-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
+-        #[cfg(unix)]
+         let mut terminate =
+             tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+ 
+@@ -645,9 +642,6 @@
+             let usr1 = user1.recv();
+             #[cfg(not(unix))]
+             let usr1 = std::future::pending::<Option<()>>();
+-            #[cfg(unix)]
+-            let int = interrupt.recv();
+-            #[cfg(not(unix))]
+             let int = tokio::signal::ctrl_c();
+             #[cfg(unix)]
+             let term = terminate.recv();

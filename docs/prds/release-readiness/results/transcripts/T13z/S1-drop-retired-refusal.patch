@@ -1,0 +1,16 @@
+diff --git a/crates/proxenos-audit/src/sqlite.rs b/crates/proxenos-audit/src/sqlite.rs
+index a1c490a77..0081af0f3 100644
+--- a/crates/proxenos-audit/src/sqlite.rs
++++ b/crates/proxenos-audit/src/sqlite.rs
+@@ -130,11 +130,6 @@ impl AuditRow {
+ #[async_trait]
+ impl AuditLog for SqliteAuditLog {
+     async fn append(&self, event: AuditEvent) -> Result<AuditEntry, AuditError> {
+-        // Before the lock and the transaction: a refused kind takes no
+-        // sequence number and leaves the chain as it was.
+-        if RETIRED_KINDS.contains(&event.kind.as_str()) {
+-            return Err(AuditError::RetiredKind(event.kind));
+-        }
+         let _guard = self.write_lock.lock().await;
+ 
+         // A `Transaction` guard (not a raw BEGIN on a pooled connection): if

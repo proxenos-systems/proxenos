@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-agora/src/door.rs b/crates/proxenos-agora/src/door.rs
+index ef87bdd78..5c622d4ef 100644
+--- a/crates/proxenos-agora/src/door.rs
++++ b/crates/proxenos-agora/src/door.rs
+@@ -528,7 +528,7 @@ impl SnapshotDoor {
+             let stream = held.insert(
+                 conn.accept_stream()
+                     .await
+-                    .map_err(|_| DoorRefusal::Unread)?,
++                    .map_err(|_| DoorRefusal::Malformed)?,
+             );
+             let mut body = Vec::new();
+             (&mut *stream)

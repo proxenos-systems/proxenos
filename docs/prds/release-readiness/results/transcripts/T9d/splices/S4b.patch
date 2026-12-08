@@ -1,0 +1,16 @@
+diff --git a/crates/proxenos-ipc/src/transport.rs b/crates/proxenos-ipc/src/transport.rs
+index d978159bd..605c7e3e1 100644
+--- a/crates/proxenos-ipc/src/transport.rs
++++ b/crates/proxenos-ipc/src/transport.rs
+@@ -1381,9 +1381,9 @@ impl IrohConn {
+     /// held application handle nor the watch keeps it alive.
+     fn admitted(conn: Connection, slot: Option<SourceSlot>) -> Self {
+         if let Some(slot) = slot {
+-            let closed = conn.weak_handle().closed();
++            let strong = conn.clone();
+             tokio::spawn(async move {
+-                let _ = closed.await;
++                let _ = strong.closed().await;
+                 drop(slot);
+             });
+         }

@@ -1,0 +1,54 @@
+prediction file shared: sha256 a97d8c8d996767d389c5d8a987aa33b9f2780712a4f484ddb2e0ad4bb2292d86
+table sha256 4117a23d3a22400955da4ba02e5eecc9df9c6dc46edb9c1b52329bf00f257e39; polarity discriminate; suite discriminate-package; head 65246aa387f0ac2e1c90eeca1294f4cd3ae7be7c (from --head)
+OK   row 1 control-ipc 20261130-233312Z-89630-000000 violated
+OK   row 2 control-agora 20261130-233341Z-90164-000000 violated
+OK   row 3 K2a 20261130-233415Z-90694-000000 met
+OK   row 4 K3o 20261130-233423Z-90878-000000 met
+OK   row 5 S27 20261130-233430Z-91098-000000 met
+OK   row 6 S36 20261130-233438Z-91294-000000 met
+OK   row 7 V10b 20261130-233446Z-91485-000000 met
+OK   row 8 K11d 20261130-233510Z-91825-000000 met
+OK   row 9 LW 20261130-233518Z-92039-000000 met
+OK   row 10 LD 20261130-233526Z-92235-000000 met
+OK   row 11 NZ 20261130-233534Z-92433-000000 met
+OK   row 12 NF 20261130-233542Z-92609-000000 met
+OK   row 13 KT3u 20261130-233550Z-92819-000000 met
+OK   row 14 LC 20261130-233558Z-93018-000000 met
+OK   row 15 S15 20261130-233606Z-93237-000000 met
+OK   row 16 S29 20261130-233630Z-93596-000000 met
+OK   row 17 S28 20261130-233638Z-93808-000000 met
+OK   row 18 S41 20261130-233646Z-94010-000000 met
+OK   row 19 CW 20261130-233654Z-94203-000000 met
+OK   row 20 TMr 20261130-233702Z-94416-000000 met
+OK   row 21 TMh 20261130-233711Z-94631-000000 met
+OK   row 22 NT8 20261130-233719Z-94841-000000 met
+OK   row 23 ST1 20261130-233725Z-94996-000000 met
+OK   row 24 ST2 20261130-233734Z-95221-000000 met
+OK   row 25 ST4 20261130-233743Z-95426-000000 met
+OK   row 26 ST7 20261130-233749Z-95612-000000 met
+OK   row 27 SGr 20261130-233759Z-95836-000000 met
+OK   row 28 CIr-t 20261130-233807Z-96031-000000 met
+OK   row 29 CIr-s 20261130-233815Z-96233-000000 met
+OK   row 30 CIh-t 20261130-233823Z-96449-000000 met
+OK   row 31 CIh-s 20261130-233831Z-96632-000000 met
+OK   row 32 DC 20261130-233839Z-96834-000000 met
+OK   row 33 RO 20261130-233849Z-97046-000000 met
+OK   row 34 OKr 20261130-233858Z-97247-000000 met
+OK   row 35 OKh 20261130-233905Z-97424-000000 met
+OK   row 36 R10b 20261130-233914Z-97647-000000 met
+OK   row 37 R11a 20261130-233920Z-97790-000000 met
+DIFF row 38 R12 :: shared: first_issue predicted None, table 'crates/proxenos-agora/tests/coord/door.rs:1672'; shared: a met prediction carries exactly one of first_issue and fail_text, this one carries neither
+OK   row 39 EAr 20261130-233938Z-98235-000000 met
+OK   row 40 EAh 20261130-233948Z-98436-000000 met
+OK   row 41 ETr 20261130-233956Z-98649-000000 met
+OK   row 42 ETh 20261130-234005Z-98854-000000 met
+OK   row 43 EBr 20261130-234014Z-99075-000000 met
+OK   row 44 EBh 20261130-234023Z-99269-000000 met
+OK   row 45 LP 20261130-234031Z-99484-000000 met
+DIFF patch CIh.patch is named by more than one splice: ['CIh-s', 'CIh-t']
+DIFF patch CIr.patch is named by more than one splice: ['CIr-s', 'CIr-t']
+run ids unique: 45 of 45
+SKIPPED --applied-dir: applied patches were NOT compared with the frozen patches
+SKIPPED --base-file/--target-path: spliced-file hashes were NOT recomputed
+SKIPPED --splice-log: the splice log was NOT compared (patch name, exit, hash)
+TOTAL rows=45 ok=44 DIFF=3 skipped-checks=3 splice-rows-caught=43 of 43 (rows declared uncaught: 0)

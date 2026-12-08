@@ -1,0 +1,136 @@
+2026-11-26 20:10:19 CST
+== move of recut-v2's files at 5c6246df (rr-880-batch-files-2)
+e69698b22271c33546c6facb12a1e8c2d96e211d5776182c93648b1cfae5774f  splice-Sg-probe-version-1-v2-at-5c6246df.patch
+moved to recut-v2-at-5c6246df/
+cec792c54e2e1d0e7cbd57f437ad911858220e64c20aef4d6e4badbc7742cf1b  splice-Sh1-stream-ends-at-5c6246df.patch
+moved to recut-v2-at-5c6246df/
+784e53a1162f64b109f5981c120c905e19421787a30d8426e4ee00ccfbc0e289  splice-Sh2-stream-errs-at-5c6246df.patch
+moved to recut-v2-at-5c6246df/
+e22ee0612d3bdef64125372d4d0bf5ec1c6efd0b215565eb168fcf39467e9258  splice-Sj1-relay-not-served-at-5c6246df.patch
+moved to recut-v2-at-5c6246df/
+(eval):1: no matches found: .claude/drafts/review1/*-at-5c6246df.patch
+       0
+tool hashes ok
+batch at HEAD 5c6246dfcf0635303b68a81ff99f79ec615fa71b tree cf42e0b19ec25d2ae3b617529a3505e88cfe0475 2026-11-26 20:10:31 CST
+== re-cuts at 5c6246dfcf0635303b68a81ff99f79ec615fa71b (rr-880-recut-splices-2: only where git apply reports an offset)
+frozen splice-Sh1-stream-ends.patch sha256 4e3555dca5e07305260886935f10633e877a7a220941d1e42aff4be9be34b154
+git apply: Checking patch crates/proxenos-agora/tests/coord/nonmember_candidates.rs... | Hunk #1 succeeded at 420 (offset 32 lines). | Applied patch crates/proxenos-agora/tests/coord/nonmember_candidates.rs cleanly.
+re-cut splice-Sh1-stream-ends-at-5c6246df.patch sha256 cec792c54e2e1d0e7cbd57f437ad911858220e64c20aef4d6e4badbc7742cf1b; @@ numbers shifted (hunk 1: 32); strict_apply at the head = git apply's result = 74c7b28946ded703da6640582469b2552481e4795dfa24675aa153dd9cfa08c8
+frozen splice-Sh2-stream-errs.patch sha256 f64020a82176cf2172f18cd272780621f531af84d9dd8ec6fc27334cf714a82a
+git apply: Checking patch crates/proxenos-agora/tests/coord/nonmember_candidates.rs... | Hunk #1 succeeded at 420 (offset 32 lines). | Applied patch crates/proxenos-agora/tests/coord/nonmember_candidates.rs cleanly.
+re-cut splice-Sh2-stream-errs-at-5c6246df.patch sha256 784e53a1162f64b109f5981c120c905e19421787a30d8426e4ee00ccfbc0e289; @@ numbers shifted (hunk 1: 32); strict_apply at the head = git apply's result = cb174b9fa180d6e9e3462c62f275a09c2ee70b143e889adbf3aa51e55113b1c4
+frozen splice-Sj1-relay-not-served.patch sha256 84b48e10799a562f2bc490a6e61f71e5780d082f7829faae86cd31af486e7f24
+git apply: Checking patch crates/proxenos-agora/tests/coord/nonmember_candidates.rs... | Hunk #1 succeeded at 91 (offset 3 lines). | Applied patch crates/proxenos-agora/tests/coord/nonmember_candidates.rs cleanly.
+re-cut splice-Sj1-relay-not-served-at-5c6246df.patch sha256 e22ee0612d3bdef64125372d4d0bf5ec1c6efd0b215565eb168fcf39467e9258; @@ numbers shifted (hunk 1: 3); strict_apply at the head = git apply's result = e192044407c0d2b225a2930d6e5210d947f9da56bf9b20a304c1fa290e59606f
+frozen splice-Si1-v4-arm-dropped.patch sha256 cc45659df554625f64a6b6550f98e66db8da71559ba890afcfc72feefd5b4c93
+git apply: Checking patch crates/proxenos-agora/tests/coord/nonmember_candidates.rs... | Hunk #1 succeeded at 155 (offset 3 lines). | Applied patch crates/proxenos-agora/tests/coord/nonmember_candidates.rs cleanly.
+re-cut splice-Si1-v4-arm-dropped-at-5c6246df.patch sha256 e2b0f6e3f26007a91e8833b4059b6bfe2e9ef76ec5fab6803ec82c94cf78d6f1; @@ numbers shifted (hunk 1: 3); strict_apply at the head = git apply's result = f7afd0bc1289602e1f53ede31f12dbdb0af3b02529217416fb1450831005a5b1
+frozen splice-Si2-v6-arm-dropped.patch sha256 a9079b4a3e5e74985b08ef70fe697a6d3cd00bfc98022669160fb2e120b0cfa1
+git apply: Checking patch crates/proxenos-agora/tests/coord/nonmember_candidates.rs... | Hunk #1 succeeded at 169 (offset 3 lines). | Applied patch crates/proxenos-agora/tests/coord/nonmember_candidates.rs cleanly.
+re-cut splice-Si2-v6-arm-dropped-at-5c6246df.patch sha256 0305d0e6085daeddae720f10b7ab108796cd2c4b9699821b513bf0c052e70245; @@ numbers shifted (hunk 1: 3); strict_apply at the head = git apply's result = d6e6511b06d62bb1d47070c1442b418ca89e60cb058e662f29be851d4260a5d5
+frozen splice-Sg-probe-version-1-v2.patch sha256 40aa8475c93078c5644e1628fcb61da17b08e5d9b24f28e6ad389f6bba4d6a82
+git apply: Checking patch crates/proxenos-agora/tests/coord/nonmember_candidates.rs... | Hunk #1 succeeded at 446 (offset 42 lines). | Applied patch crates/proxenos-agora/tests/coord/nonmember_candidates.rs cleanly.
+re-cut splice-Sg-probe-version-1-v2-at-5c6246df.patch sha256 b308699231f6ce89472647e85d3ae960e3798b14a18af3bdea4b0c977176d4e5; @@ numbers shifted (hunk 1: 42); strict_apply at the head = git apply's result = 6a7b4f8dc8cd106d877dfd3efc8322e13591d8c8147cb1d901faa9def077f234
+== S-a  2026-11-26 20:10:32 CST  HEAD 5c6246dfcf0635303b68a81ff99f79ec615fa71b  tree cf42e0b19ec25d2ae3b617529a3505e88cfe0475
+patch splice-Sa-check-reverted.patch sha256 255c04bc3c7e639470c2792af79166f028f3dddb9e3231baca2c608aaafca55a; file crates/proxenos-ipc/src/transport.rs at HEAD sha256 46ce25eabeca75f9d1f2f3be91efcf0c50ed9739ae7e0034874a40ecb00c6078
+expected spliced sha256 (strict_apply.py) fd8f5251541ecad2142b47bb6c6c29008b989b9e773f7b6978ebe81546c81be0
+spliced crates/proxenos-ipc/src/transport.rs sha256 fd8f5251541ecad2142b47bb6c6c29008b989b9e773f7b6978ebe81546c81be0 = expected; git apply: no offset
+suite discriminate-package: MET (strong evidence, 14.4s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261127-021032Z-85846-000000
+reversed; crates/proxenos-ipc/src/transport.rs back to 46ce25eabeca75f9d1f2f3be91efcf0c50ed9739ae7e0034874a40ecb00c6078
+tree clean
+== S-b  2026-11-26 20:10:47 CST  HEAD 5c6246dfcf0635303b68a81ff99f79ec615fa71b  tree cf42e0b19ec25d2ae3b617529a3505e88cfe0475
+patch splice-Sb-ignore-every-ip.patch sha256 d5772219b94c3722e3c3ac1c140e966cc1811ad500b4c448c06dd75bdbca4cf6; file crates/proxenos-ipc/src/transport.rs at HEAD sha256 46ce25eabeca75f9d1f2f3be91efcf0c50ed9739ae7e0034874a40ecb00c6078
+expected spliced sha256 (strict_apply.py) bd64c7a041187ce15744aa52c20e4c2d3ec552f6182a165f5c7b6507d5a63ac1
+spliced crates/proxenos-ipc/src/transport.rs sha256 bd64c7a041187ce15744aa52c20e4c2d3ec552f6182a165f5c7b6507d5a63ac1 = expected; git apply: no offset
+suite discriminate-package: MET (strong evidence, 25.4s, tool exit 100)
+tests: 2 run, 0 passed, 2 failed, 0 skipped
+run 20261127-021047Z-90971-000000
+reversed; crates/proxenos-ipc/src/transport.rs back to 46ce25eabeca75f9d1f2f3be91efcf0c50ed9739ae7e0034874a40ecb00c6078
+tree clean
+== S-e  2026-11-26 20:11:12 CST  HEAD 5c6246dfcf0635303b68a81ff99f79ec615fa71b  tree cf42e0b19ec25d2ae3b617529a3505e88cfe0475
+patch splice-Se-refuse-not-ignore.patch sha256 866b979892efb2fb774e65f1f8ff48689b0134b6d946a4728649ff476e985b34; file crates/proxenos-ipc/src/transport.rs at HEAD sha256 46ce25eabeca75f9d1f2f3be91efcf0c50ed9739ae7e0034874a40ecb00c6078
+expected spliced sha256 (strict_apply.py) 6d613cbbc3bcf3fa593ba3963decc5000ac6d72ecbe46d65697097425f41798d
+spliced crates/proxenos-ipc/src/transport.rs sha256 6d613cbbc3bcf3fa593ba3963decc5000ac6d72ecbe46d65697097425f41798d = expected; git apply: no offset
+suite discriminate-package: MET (strong evidence, 11.4s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261127-021112Z-95619-000000
+reversed; crates/proxenos-ipc/src/transport.rs back to 46ce25eabeca75f9d1f2f3be91efcf0c50ed9739ae7e0034874a40ecb00c6078
+tree clean
+== S-g  2026-11-26 20:11:24 CST  HEAD 5c6246dfcf0635303b68a81ff99f79ec615fa71b  tree cf42e0b19ec25d2ae3b617529a3505e88cfe0475
+patch splice-Sg-probe-version-1-v2-at-5c6246df.patch sha256 b308699231f6ce89472647e85d3ae960e3798b14a18af3bdea4b0c977176d4e5; file crates/proxenos-agora/tests/coord/nonmember_candidates.rs at HEAD sha256 f7e7a4f2c3d6d4a6d838aae808d55f77570488b80d0d4058a65d11fdc31ac074
+expected spliced sha256 (strict_apply.py) 6a7b4f8dc8cd106d877dfd3efc8322e13591d8c8147cb1d901faa9def077f234
+spliced crates/proxenos-agora/tests/coord/nonmember_candidates.rs sha256 6a7b4f8dc8cd106d877dfd3efc8322e13591d8c8147cb1d901faa9def077f234 = expected; git apply: no offset
+suite discriminate-package: MET (strong evidence, 10.9s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261127-021124Z-96202-000000
+reversed; crates/proxenos-agora/tests/coord/nonmember_candidates.rs back to f7e7a4f2c3d6d4a6d838aae808d55f77570488b80d0d4058a65d11fdc31ac074
+tree clean
+== S-j1  2026-11-26 20:11:35 CST  HEAD 5c6246dfcf0635303b68a81ff99f79ec615fa71b  tree cf42e0b19ec25d2ae3b617529a3505e88cfe0475
+patch splice-Sj1-relay-not-served-at-5c6246df.patch sha256 e22ee0612d3bdef64125372d4d0bf5ec1c6efd0b215565eb168fcf39467e9258; file crates/proxenos-agora/tests/coord/nonmember_candidates.rs at HEAD sha256 f7e7a4f2c3d6d4a6d838aae808d55f77570488b80d0d4058a65d11fdc31ac074
+expected spliced sha256 (strict_apply.py) e192044407c0d2b225a2930d6e5210d947f9da56bf9b20a304c1fa290e59606f
+spliced crates/proxenos-agora/tests/coord/nonmember_candidates.rs sha256 e192044407c0d2b225a2930d6e5210d947f9da56bf9b20a304c1fa290e59606f = expected; git apply: no offset
+suite discriminate-package: MET (strong evidence, 39.3s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261127-021136Z-97000-000000
+reversed; crates/proxenos-agora/tests/coord/nonmember_candidates.rs back to f7e7a4f2c3d6d4a6d838aae808d55f77570488b80d0d4058a65d11fdc31ac074
+tree clean
+== S-h1  2026-11-26 20:12:15 CST  HEAD 5c6246dfcf0635303b68a81ff99f79ec615fa71b  tree cf42e0b19ec25d2ae3b617529a3505e88cfe0475
+patch splice-Sh1-stream-ends-at-5c6246df.patch sha256 cec792c54e2e1d0e7cbd57f437ad911858220e64c20aef4d6e4badbc7742cf1b; file crates/proxenos-agora/tests/coord/nonmember_candidates.rs at HEAD sha256 f7e7a4f2c3d6d4a6d838aae808d55f77570488b80d0d4058a65d11fdc31ac074
+expected spliced sha256 (strict_apply.py) 74c7b28946ded703da6640582469b2552481e4795dfa24675aa153dd9cfa08c8
+spliced crates/proxenos-agora/tests/coord/nonmember_candidates.rs sha256 74c7b28946ded703da6640582469b2552481e4795dfa24675aa153dd9cfa08c8 = expected; git apply: no offset
+suite discriminate-package: MET (strong evidence, 7.6s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261127-021215Z-7993-000000
+reversed; crates/proxenos-agora/tests/coord/nonmember_candidates.rs back to f7e7a4f2c3d6d4a6d838aae808d55f77570488b80d0d4058a65d11fdc31ac074
+tree clean
+== S-h2  2026-11-26 20:12:23 CST  HEAD 5c6246dfcf0635303b68a81ff99f79ec615fa71b  tree cf42e0b19ec25d2ae3b617529a3505e88cfe0475
+patch splice-Sh2-stream-errs-at-5c6246df.patch sha256 784e53a1162f64b109f5981c120c905e19421787a30d8426e4ee00ccfbc0e289; file crates/proxenos-agora/tests/coord/nonmember_candidates.rs at HEAD sha256 f7e7a4f2c3d6d4a6d838aae808d55f77570488b80d0d4058a65d11fdc31ac074
+expected spliced sha256 (strict_apply.py) cb174b9fa180d6e9e3462c62f275a09c2ee70b143e889adbf3aa51e55113b1c4
+spliced crates/proxenos-agora/tests/coord/nonmember_candidates.rs sha256 cb174b9fa180d6e9e3462c62f275a09c2ee70b143e889adbf3aa51e55113b1c4 = expected; git apply: no offset
+suite discriminate-package: MET (strong evidence, 5.9s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261127-021223Z-10537-000000
+reversed; crates/proxenos-agora/tests/coord/nonmember_candidates.rs back to f7e7a4f2c3d6d4a6d838aae808d55f77570488b80d0d4058a65d11fdc31ac074
+tree clean
+== S-i1  2026-11-26 20:12:29 CST  HEAD 5c6246dfcf0635303b68a81ff99f79ec615fa71b  tree cf42e0b19ec25d2ae3b617529a3505e88cfe0475
+patch splice-Si1-v4-arm-dropped-at-5c6246df.patch sha256 e2b0f6e3f26007a91e8833b4059b6bfe2e9ef76ec5fab6803ec82c94cf78d6f1; file crates/proxenos-agora/tests/coord/nonmember_candidates.rs at HEAD sha256 f7e7a4f2c3d6d4a6d838aae808d55f77570488b80d0d4058a65d11fdc31ac074
+expected spliced sha256 (strict_apply.py) f7afd0bc1289602e1f53ede31f12dbdb0af3b02529217416fb1450831005a5b1
+spliced crates/proxenos-agora/tests/coord/nonmember_candidates.rs sha256 f7afd0bc1289602e1f53ede31f12dbdb0af3b02529217416fb1450831005a5b1 = expected; git apply: no offset
+suite discriminate-package: MET (strong evidence, 4.0s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261127-021229Z-12529-000000
+reversed; crates/proxenos-agora/tests/coord/nonmember_candidates.rs back to f7e7a4f2c3d6d4a6d838aae808d55f77570488b80d0d4058a65d11fdc31ac074
+tree clean
+== S-i2  2026-11-26 20:12:34 CST  HEAD 5c6246dfcf0635303b68a81ff99f79ec615fa71b  tree cf42e0b19ec25d2ae3b617529a3505e88cfe0475
+patch splice-Si2-v6-arm-dropped-at-5c6246df.patch sha256 0305d0e6085daeddae720f10b7ab108796cd2c4b9699821b513bf0c052e70245; file crates/proxenos-agora/tests/coord/nonmember_candidates.rs at HEAD sha256 f7e7a4f2c3d6d4a6d838aae808d55f77570488b80d0d4058a65d11fdc31ac074
+expected spliced sha256 (strict_apply.py) d6e6511b06d62bb1d47070c1442b418ca89e60cb058e662f29be851d4260a5d5
+spliced crates/proxenos-agora/tests/coord/nonmember_candidates.rs sha256 d6e6511b06d62bb1d47070c1442b418ca89e60cb058e662f29be851d4260a5d5 = expected; git apply: no offset
+suite discriminate-package: MET (strong evidence, 3.6s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261127-021234Z-12907-000000
+reversed; crates/proxenos-agora/tests/coord/nonmember_candidates.rs back to f7e7a4f2c3d6d4a6d838aae808d55f77570488b80d0d4058a65d11fdc31ac074
+tree clean
+== CONTROL  2026-11-26 20:12:38 CST  HEAD 5c6246dfcf0635303b68a81ff99f79ec615fa71b  tree cf42e0b19ec25d2ae3b617529a3505e88cfe0475
+suite discriminate-package: VIOLATED (strong evidence, 24.6s, tool exit 0)
+tests: 7 run, 7 passed, 0 failed, 0 skipped
+run 20261127-021238Z-13165-000000
+tree clean
+== P3's print run (F8's stop rule) 2026-11-26 20:13:02 CST
+$ cargo nextest run -p proxenos-agora --features mesh --no-capture -E 'test(/(^|::)a_direct_dialer_the_seat_refuses_counts_the_seats_candidate_frames$/)'
+direct refused dial 0: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 1: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 2: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 3: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 4: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 5: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 6: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 7: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 8: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dial 9: 3 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 1, link-local 0, private 0, shared 0, unspecified 0, other non-global 0, public 2
+direct refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        PASS [   3.144s] (1/1) proxenos-agora::coord nonmember_candidates::a_direct_dialer_the_seat_refuses_counts_the_seats_candidate_frames
+     Summary [   3.145s] 1 test run: 1 passed, 154 skipped
+rc=0
+batch end: tree clean 2026-11-26 20:13:06 CST

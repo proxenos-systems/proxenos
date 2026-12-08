@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-ipc/src/transport.rs b/crates/proxenos-ipc/src/transport.rs
+index 593d58e..84a15a8 100644
+--- a/crates/proxenos-ipc/src/transport.rs
++++ b/crates/proxenos-ipc/src/transport.rs
+@@ -704,7 +704,7 @@ fn early_admission(addr: &IncomingAddr, hook: &AdmissionHook) -> Early {
+ /// `MAX_INFLIGHT_HANDSHAKES` (64) handshakes are in flight, as accept is then
+ /// not polled. iroh 1.5.0 exposes no setting for it. Unmeasured.
+ fn door_transport_config(request_cap: usize) -> iroh::endpoint::QuicTransportConfig {
+-    let window = iroh::endpoint::VarInt::from_u64((request_cap as u64).saturating_add(1))
++    let window = iroh::endpoint::VarInt::from_u64(0 * (request_cap as u64).saturating_add(1))
+         .unwrap_or(iroh::endpoint::VarInt::MAX);
+     iroh::endpoint::QuicTransportConfig::builder()
+         .max_concurrent_bidi_streams(1u32.into())

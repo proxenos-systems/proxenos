@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Proxenos Systems PBC
+#
+# The disclosure scan's GENERIC classes: name<TAB>extended-regex<TAB>rule.
+# scripts/check-disclosure.py reads this file, then the contributor's own
+# private list (same three columns; see that script's header), and judges each
+# matching line by its class's rule. A rule is code in check-disclosure.py,
+# named here; a class whose rule column is empty or names no rule there is a
+# stop on every match. This file matches its own classes, so the scanner
+# exempts this one path by name and nothing else.
+P1-rr-id	\brr-[a-z0-9]+(-[a-z0-9]+)+	ruling-row
+P2-uuid	[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}	nextest-transcript
+P4-path	(/Users/|/home/|[Cc]:\\[Uu]sers\\|/private/tmp|/tmp/claude|scratchpad|\.claude/)	tracked-path
+P5-addr	(\b10\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\b|\b192\.168\.|\b172\.(1[6-9]|2[0-9]|3[01])\.[0-9]|fe80:|\bfd[0-9a-f]{2}:|\b100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9])	address-lane
+P6-email	[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}	noreply
+P8-operator	([Oo]perator)	role-word
+P9-secret	(sk-ant-[A-Za-z0-9_-]{20}|BEGIN [A-Z ]*PRIVATE KEY|ghp_[A-Za-z0-9]{20}|github_pat_[A-Za-z0-9_]{20}|AKIA[0-9A-Z]{16}|xox[bp]-[A-Za-z0-9-]{20})	secret
+P10-desk-id	\barb-[0-9]+	desk-id
+P11-infra-state	[Ff]irewall|nftables|iptables|\bufw\b|firewalld|[Ss]ecurity [Gg]roups?\b|\b(UDP|TCP|[Pp]ort) [0-9]{2,5} (is|was|were|stays|stayed) (open|closed|blocked|filtered|reachable|unreachable)|\b(is|was|were|stays|stayed) (closed|open|blocked|reachable|unreachable) (on|at|from|to) |\b(listens|listening|bound) on (0\.0\.0\.0|\[::\]|all interfaces)	change-text-stop

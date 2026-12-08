@@ -6,7 +6,8 @@
 > **Blocking:** Gate RELEASE (REL-5), for the mirror arm: Someone who rebuilds a tagged guest on
 > another host gets different bytes and cannot confirm the published image; function is
 > unaffected. The mirror arm is ruled as part of REL-5's tag procedure (the item's Q1 paraphrase;
-> `README.md:2278-2281`). The linker and `/etc/hosts` arms could ship in 1.0 with the same-host
+> `README.md` Close texts, the REL-5 entry's operator ruling of 2026-10-18; lines 2289-2292 at
+> 6926b8cf). The linker and `/etc/hosts` arms could ship in 1.0 with the same-host
 > claim (rr-owed-gates-1117-1).
 > **Filed:** 2026-10-18 — release-readiness/T9 (step 0, the cross-host pair)
 
