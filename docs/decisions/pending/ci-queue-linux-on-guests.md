@@ -1,6 +1,9 @@
 | Id | Date | Decision |
 |---|---|---|
-| rr-919-triage-1 | 2026-12-09 | Operator, on the arbiter's triage of the queue change's PR review: the landing gate on warm guests is accepted, with a line in the runner doc's risk row; the hotfix runbook says hosted `linux` is untested since the move; owed items are filed for a hosted canary and for the hosted cache refresh's schedule; the other six findings are declined, each reply saying why. [§](#rr-919-triage-1--the-queue-changes-pr-review) |
+| rr-919-cap-3 | 2026-12-09 | Spent. Arbiter: the cap sits on the `linux` job's nextest step, not the job's env, which the gate table pins equal to the hosted cache refresh's; the gate table's nextest-env row pins the cap beside its four REQUIRE keys, and both come out with t13/144. |
+| rr-919-cap-1 | 2026-12-09 | Operator: until owed t13/144's shared base-image unpack lands, the `linux` job runs its tests at 8 threads, so the guests' concurrent daemon tests stay inside the runner's /tmp share. [§](#rr-919-cap-1--the-guest-tests-run-at-8-threads-until-t13144-lands) |
+| rr-919-round-triage-1 | 2026-12-09 | Spent. Arbiter: triaged the local round over the PR review's fix commit, fixed in one commit: the hosted-lane texts say what holds while LINUX_RUNNER is set, t13/146 says a weaker refresh schedule can let the entry age out, and rr-919-triage-1 becomes a row only. |
+| rr-919-triage-1 | 2026-12-09 | Spent. Operator, on the arbiter's triage of the queue change's PR review: the landing gate on warm guests is accepted, with a line in the runner doc's risk row; the hotfix runbook says hosted `linux` is untested while the lever is set; owed items are filed for a hosted canary and for the hosted cache refresh's schedule; the stale guest labels and two cache comments are fixed; the other six findings are declined, each reply saying why. |
 | rr-lock-miss-1 | 2026-12-09 | Spent. Arbiter: a gate the coordinator reported as run inside the mac-dev lock ran under the plain fleet lock instead. Its pass stands as a pass, but the commit body's line saying where it ran is false. No amend: the next fix commit's gate runs inside the mac-dev lock, and its body corrects the earlier line. |
 | rr-queue-r3-triage-1 | 2026-12-09 | Spent. Arbiter: the queue change's third and last local round is triaged. The fixer's nine fixes stand. The rollback cells in the runner docs, an open-question rationale and the cache report's low-disk note now say an unset moves only jobs queued after it, and that a queue entry is enqueued again on fresh merge words. The guests' disk-floor item says the same. |
 | rr-queue-triage-3 | 2026-12-09 | Operator, on the new fact that unsetting the lever moves only jobs queued after it: queue runs stay on the guests with the corrected wording, and a queue entry of the same unchanged head that is dequeued after a pool outage is enqueued again only on fresh merge words. [§](#rr-queue-triage-3--an-outage-re-enqueue-needs-fresh-merge-words) |
@@ -8,14 +11,14 @@
 | rr-queue-guests-stall-1 | 2026-12-09 | Operator, on a stated trade-off: the merge queue's `linux` job moves to the guest pool although nothing fails the pool over on its own; a pool outage stalls landings until the lever is unset by hand. A watch kept during landings reports a `linux` job left waiting with no runner; after the unset, runs queued later go hosted, and an entry already waiting is dequeued and enqueued again or waits out the queue's check timeout. [§](#rr-queue-guests-stall-1--a-pool-outage-stalls-the-queue) |
 | rr-queue-guests-plan-2 | 2026-12-09 | Spent. Arbiter: the plan to route merge-queue runs of `linux` through the same lever as pull requests is accepted at T2, below the earlier bar of three to five green guest runs by the operator's choice, with a shared pool of four guests, main-push runs left hosted, the gate table's pin changed with it, and every prose hit about queue routing and the watchdog classified in the same commit. |
 
-### rr-919-triage-1 — the queue change's PR review
+### rr-919-cap-1 — the guest tests run at 8 threads until t13/144 lands
 
 - **Date:** 2026-12-09
 - **Decided by:** operator
 - **Status:** in force
-- **Question:** The PR review of the queue change found ten things. Which are fixed, which declined, and which become owed items, where a decline or a doc the operator follows is their call?
-- **Decision:** Accept that the landing gate runs on warm guests, with a line saying so in the runner doc's warm-cache risk row. Qualify the hotfix runbook: hosted `linux` was green until queue runs left it, and no routine run tests it since; file owed t13/145 for a hosted canary. Decline a change to the hosted cache refresh here and file owed t13/146 for its schedule. Decline the fork-routing, pool-load, pre-job-floor, fragment-wording, live-tier and stall-watch findings. Fix the stale guest labels and the two cache comments.
-- **Why:** The operator took the arbiter's recommendations: PR runs already carry the warm-cache risk and the nightly rebuild is cold; the declined points are settled by earlier rulings, fail closed, or are tracked by owed items already filed.
+- **Question:** The guests went from 8 to 12 vCPUs with the same RAM, and at 12 concurrent daemon tests the per-daemon base-image unpacks overrun the runner's share of `/tmp`. The fix, a shared base-image unpack (owed t13/144), is its own change. What relieves the guests' `linux` runs until it lands?
+- **Decision:** The `linux` job sets `NEXTEST_TEST_THREADS` to 8 until owed t13/144's shared base-image unpack lands, then the cap comes out.
+- **Why:** At 8 concurrent tests the guests ran green; hosted runners have fewer vCPUs, so the cap changes nothing there.
 - **Supersedes:** none
 
 ### rr-queue-triage-3 — an outage re-enqueue needs fresh merge words

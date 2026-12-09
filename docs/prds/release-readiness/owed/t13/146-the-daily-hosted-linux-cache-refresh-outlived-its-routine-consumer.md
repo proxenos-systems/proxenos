@@ -7,11 +7,13 @@
 
 ## The gap
 
-`linux-hosted-cache.yml` builds and saves `main`'s hosted `linux` cache entry daily (`cron:
-"41 10 * * *"`) and on every change to a Cargo, lockfile or toolchain file on `main`. Its routine
-consumer was the hosted queue run, which moved to the guest pool on 2026-12-09. The entry now
-serves only a rare `main` push that `preflight` runs and the failover. Each refresh spends hosted
-minutes (about 30 or more per run, a review estimate, not measured), and the entry is several GB
+`linux-hosted-cache.yml` refreshes `main`'s hosted `linux` cache entry daily (`cron:
+"41 10 * * *"`) and on every change to a Cargo, lockfile or toolchain file on `main`. A run whose
+restore is an exact hit only restores the entry (keeping it from ageing out) and builds nothing; a
+miss builds and saves it. Its routine consumer was the hosted queue run, which moved to the guest
+pool on 2026-12-09. The entry now serves only a rare `main` push that `preflight` runs and the
+failover. Each rebuild spends hosted minutes (about 30 or more per run, a review estimate, not
+measured), each run spends at least a restore, and the entry is several GB
 in a repository near its 10 GB cache budget, where it can evict caches the live lanes restore.
 
 ## Bounds
@@ -21,6 +23,7 @@ in a repository near its 10 GB cache budget, where it can evict caches the live 
 
 ## Candidate fix
 
-Refresh weekly or on dispatch only, or only while `LINUX_RUNNER` is unset, keeping the
-toolchain-change trigger if the failover's first run must stay warm. Decide with t13/145, whose
-canary would restore the same entry.
+Refresh weekly or on dispatch only, or only while `LINUX_RUNNER` is unset. A weaker schedule
+can let the entry age out, since the daily exact-hit restore is what keeps it, so the failover's
+first run can build cold even with the key-input push trigger (Cargo.toml, Cargo.lock, the
+toolchain files) kept. Decide with t13/145, whose canary would restore the same entry.

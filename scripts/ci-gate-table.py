@@ -414,7 +414,9 @@ def structure(text, all_jobs):
     # The linux lane never passes a suite by skipping it: each REQUIRE turns
     # that suite's DEFERRED/skip exits into failures, on both runner kinds.
     nextest = step(all_jobs["linux"], "- name: test (nextest, serial-sandboxes enforced)")
-    check("linux-nextest-require-env", env_of(nextest) == {"PROXENOS_REQUIRE_LANDLOCK": '"1"',
+    # NEXTEST_TEST_THREADS is interim (owed t13/144); the shared base-image unpack removes it here and in ci.yml.
+    check("linux-nextest-require-env", env_of(nextest) == {"NEXTEST_TEST_THREADS": '"8"',
+                                                           "PROXENOS_REQUIRE_LANDLOCK": '"1"',
                                                            "PROXENOS_REQUIRE_SECCOMP_PROBE": '"1"',
                                                            "PROXENOS_REQUIRE_LIVE_SANDBOX": '"1"',
                                                            "PROXENOS_REQUIRE_SSH_TOOLS": '"1"'},
