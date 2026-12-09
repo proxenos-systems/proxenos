@@ -386,14 +386,21 @@ tools/fleet/enqueue.sh 565 --head 1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b --res
   `merge_group` run (among the newest 100) changes, until the deadline
   `ENQUEUE_WATCH_MAX_SECS` (default 10800, 3 h); the last wait is cut short
   to the deadline, so the watch ends at it.
+- While that run has no conclusion, `--watch` also reads its jobs and prints
+  ONE line per run when its `linux` job has waited with no runner for
+  `ENQUEUE_STALL_SECS` (default 300) or longer, unless every label it waits
+  for is a GitHub-hosted image name. The line names the run and the wait, never
+  the labels. It is a report only: unsetting the runner lever or re-enqueueing
+  stays a person's call, a failed jobs read prints nothing, and no exit status
+  depends on it.
 
 **Exit:** 0 enqueued (with `--watch` or `--resume`: merged) · 1 refused
 (nothing was enqueued; with `--resume`, also a PR neither queued nor
 merged), or (watching) the PR was CLOSED or OPEN and out of the queue on two
 sweeps in a row ("ejected?" — the PR's timeline says why) · 2 usage (a
 `--head` that is missing, has no value, or is not 40 hex digits, an unknown
-argument, a PR number that is not canonical digits, a poll or deadline that
-is not a positive integer, no `gh`), a failed read before the enqueue, or
+argument, a PR number that is not canonical digits, a poll, deadline or stall threshold
+that is not a positive integer, no `gh`), a failed read before the enqueue, or
 three failed reads in a row while watching · 3 the watch deadline passed with
 the PR still OPEN; the message names its last-seen queue state, and it may
 still merge; re-run with `--resume` · 4 the enqueue call failed and the
