@@ -5582,7 +5582,7 @@ item's fate is recorded in its own header. panoptest 0.6.0-dev on mac-dev, suite
     it, only findings that can change what is composed or signed are fixed, and the certified
     review runs once the outside rounds end (rr-862-review-timing-1).
   - **The fifth cross-model round, the last** (read-only Codex over 0e505f42 and 77512f01,
-    last-message 55679cf5, kept outside the tree in `.claude/records/`; triage
+    last-message 55679cf5, kept outside the tree; triage
     rr-862-codex-delta5-triage-1): BLOCK, with three findings Codex itself labelled display-only,
     the arbiter's read holding each label. The reviewer reported no path that sends relay rows
     other than the snapshot the shown preview checked, and said it did not exercise native focus

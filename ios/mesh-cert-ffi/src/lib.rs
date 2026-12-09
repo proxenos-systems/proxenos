@@ -1194,7 +1194,7 @@ pub unsafe extern "C" fn pxm_assemble_grant_set_v1(
     }
 }
 
-// --- the relay set rule (release-readiness rr-relay-inputs) -----------------
+// --- the relay set rule (release-readiness rr-relay-inputs-1) ---------------
 
 /// Check a relay set against the crate's mint rule
 /// (`proxenos_mesh_cert::relay_set_input_errors`, the ONE rule every door

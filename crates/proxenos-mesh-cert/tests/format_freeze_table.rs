@@ -3476,7 +3476,7 @@ fn snapshot_root_signature_alone_table() {
 }
 
 // =============================================================================
-// The relay-entry input rule (release-readiness rr-relay-inputs): one rule for
+// The relay-entry input rule (release-readiness rr-relay-inputs-1): one rule for
 // a relay's name, address and region at mint, through both builders.
 // =============================================================================
 

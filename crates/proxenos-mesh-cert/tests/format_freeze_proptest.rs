@@ -1093,7 +1093,7 @@ proptest! {
 }
 
 // =============================================================================
-// The relay-entry input rule (release-readiness rr-relay-inputs). Addresses are
+// The relay-entry input rule (release-readiness rr-relay-inputs-1). Addresses are
 // drawn from a mixed alphabet of what a composer could send: ASCII host
 // characters, the look-alike and invisible scalars measured to pass mint
 // before the rule, percent escapes, fullwidth letters, case, ports and paths.

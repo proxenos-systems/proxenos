@@ -14,7 +14,7 @@ doctest runner. The iOS tests run only through `ios/tools/simulator-tests.sh` (C
 
 So the six splices that #828 used for `PeriodTextTests` could not cite a run id. They are patches
 `git apply`'d to the tree and run through `simulator-tests.sh`, each run's failing test names and
-counts saved to a gitignored `.claude/runs/` directory of the builder's worktree. The operator
+counts saved to a gitignored directory of the builder's worktree. The operator
 accepted that form for #828 (rr-ios-subscription-period-2) and ruled this item.
 
 ## Bounds
