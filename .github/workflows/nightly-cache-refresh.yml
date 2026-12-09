@@ -424,7 +424,8 @@ jobs:
           # disk floor. Only root changes what rm can delete; a passwordless
           # sudo grant does not elevate rm.
           uid="$(id -u)" || fail "could not read the runner's uid"
-          [ -n "$uid" ] && [ "$uid" != 0 ] || fail "runner is root (uid ${uid:-unreadable}); the wipe runs only unprivileged"
+          [ -n "$uid" ] || fail "could not read the runner's uid"
+          [ "$uid" != 0 ] || fail "runner is root; the wipe runs only unprivileged"
           ws="$GITHUB_WORKSPACE"
           want="$RUNNER_WORKSPACE/${GITHUB_REPOSITORY#*/}"
           [ "$ws" = "$want" ] || fail "workspace is $ws, not the lanes' checkout $want"
