@@ -103,7 +103,8 @@ below; they remain here to preserve the decision sequence and its measurements.
 - **XFS project quota** as the hard disk bound, since `/var` is XFS with
   `prjquota` and enforcement is *already on*.
 - **SMT re-enabled** (8 → 16 threads).
-- **`vars.LINUX_RUNNER`** as a one-second failover lever back to hosted.
+- **`vars.LINUX_RUNNER`** as a one-second failover lever back to hosted, for jobs
+  queued after the unset (a job already waiting keeps its runner label).
 
 | job | decision | reasoning |
 |---|---|---|
@@ -598,7 +599,7 @@ thresholds, protecting different things:
 
 | condition | action |
 |---|---|
-| quota ≥ `ci_runner_disk_warn_pct` (80%) | `::warning::` in CI + journal + optional webhook |
+| quota ≥ `ci_runner_disk_warn_pct` (80%) | a warning line to the journal (the webhook was dropped, open question 1; CI's own `::warning::` comes from `scripts/ci-cache-report.sh`, not the watchdog) |
 | quota ≥ `ci_runner_quota_halt_pct` (95%) | **stop** `gh-runner@*`, log a HALT line to the journal; the variables are the operator's to unset |
 | `/var` ≥ `ci_runner_var_halt_pct` (90%) | same — protects the LLM tenant regardless of who filled the disk |
 
@@ -610,10 +611,10 @@ against the stopped runners. Refusing new jobs with a clear signal beats dying
 mid-build on ENOSPC — which is exactly the failure the hosted job's `sudo rm -rf` dance
 papers over.
 
-Alerting is host-side (`systemd-cat` to the journal always, plus an optional
-webhook), so it fires **even when CI is not running** — the failure mode a
+Alerting is host-side (`systemd-cat` to the journal; no webhook, open
+question 1), so it fires **even when CI is not running** — the failure mode a
 PR-only warning can never catch. The watchdog also appends
-`timestamp,var_used_pct,quota_used_gb,target_gb` to a rotated
+`timestamp,var_used_pct,quota_used_gb,quota_pct` to a rotated
 `metrics.csv` so growth is visible as a trend before it is an incident.
 
 ### The go-public transition (fleet-wide)
@@ -671,7 +672,7 @@ the repo's canonical pre-1.0 blocker list.
 | Source checkout | The private `proxenos` tree at the built ref | GitHub → frigg disk | `<ci_runner_home>/<n>/_work/proxenos/proxenos` | Overwritten each run; deleted at runner teardown or cache wipe |
 | Podman image storage | Debian-trixie base-image layers built by `build.rs` | registry + local build → frigg disk | rootless podman store under `<ci_runner_home>` | `podman system prune` at 10 d; ended by quota pressure or teardown |
 | CI job logs | Build/test output; env var **names** may appear, values are not echoed | frigg → GitHub Actions log store | GitHub | GitHub's default 90-day workflow log retention |
-| Disk metrics | `timestamp,var_used_pct,quota_used_gb,target_gb` — host telemetry only, no repo content | watchdog → local file; optionally → webhook | `<ci_runner_home>/metrics.csv` | Rotated; 30 days |
+| Disk metrics | `timestamp,var_used_pct,quota_used_gb,quota_pct` — host telemetry only, no repo content | watchdog → local file (no webhook) | `<ci_runner_metrics_dir>/metrics.csv` (`/var/log/proxenos-ci`, outside the runner's home: As-built notes) | Rotated; 30 days |
 | Runner registration record | Runner name, labels, OS — visible in repo settings | frigg → GitHub | GitHub repo settings | Until the runner is deregistered |
 
 ### Custody table
@@ -758,13 +759,14 @@ the go-public posture change is recorded in
 | **Zen 1 makes the serialized test half slower** — structural, ~8m35s, partly `max-threads = 1` by design | the per-segment timing comparison at rollout step 5 | The kill criterion below. This is the leading candidate for abandoning the effort. |
 | **Warm-cache staleness yields a green-but-wrong run** | a hosted run disagreeing with a self-hosted one. Since 2026-12-09 a routine landing gets no hosted `linux` run (its PR and queue runs both go to the guests, and `preflight` skips the `main` push after a green queue run), so that comparison comes only from the failover or a `main` push `preflight` runs; the guests' nightly cold rebuild is the remaining cold build | `git clean -ffd`; never setting `CARGO_TARGET_DIR`; the "hosted wins" tiebreaker. Residual cargo-fingerprint bugs remain — real, not fully eliminable. |
 | **Shared-host contention starves inference** | inference latency; `metrics.csv` trend | `CPUQuota` / `MemoryHigh` / `Nice=5` on the unit for CPU and RAM; XFS quota for disk. |
-| **frigg offline ⇒ jobs queue up to 24 h.** `timeout-minutes` only starts once a job *begins*; no workflow setting shortens the queue wait | PRs and, since 2026-12-09, merge-queue entries sitting in "Queued" | The guests run no watchdog (homelab-iac's guest play replaces it with the sweep's high-water tier), and frigg's own watchdog is tokenless: nothing reroutes by itself. The operator's manual unset of `vars.LINUX_RUNNER`, and of `vars.LINUX_APP_RUNNER` when it points at the pool, is the failover, and it is instant once done; until then queue entries wait and fail at the queue's 120-min check timeout. A hard panic mid-job still costs one 45-min timeout. |
+| **frigg offline ⇒ jobs queue up to 24 h.** `timeout-minutes` only starts once a job *begins*; no workflow setting shortens the queue wait | PRs and, since 2026-12-09, merge-queue entries sitting in "Queued" | The guests run no watchdog (homelab-iac's guest play replaces it with the sweep's high-water tier), and frigg's own watchdog is tokenless: nothing reroutes by itself. The operator's manual unset of `vars.LINUX_RUNNER`, and of `vars.LINUX_APP_RUNNER` when it points at the pool, is the failover. Runs queued after the unset go hosted at once. A job's runner is chosen when the job is queued, so a queue entry whose `linux` job is already waiting is dequeued and enqueued again with fresh merge words (cancelling its run also ejects it), or it waits out the queue's 120-min check timeout. A hard panic mid-job still costs one 45-min timeout. |
 | **Disk fills and wedges both tenants** | warn at 80% of quota; halt at 95% quota / 90% `/var` | On frigg bare metal: XFS project quota returns ENOSPC to the runner only; the halt path stops the runners and logs a HALT line saying to set `vars.LINUX_RUNNER` / `vars.LINUX_APP_RUNNER` back on resume. Nothing fails over by itself (the watchdog is tokenless): the operator's manual unset of `vars.LINUX_RUNNER`, and of `vars.LINUX_APP_RUNNER` when it points at the pool, sends the lanes hosted. A guest runs no watchdog: its cache disk is its own, and a full one is a red job. |
 | **`ee` job timing is unmeasured** — new at byzantion/10.3, absent from every run timed here | first post-merge run | It stays hosted, so it cannot affect this work; it may shift the critical path independently. Measure after phase-10 merges. |
-| ~~The watchdog token is a long-lived secret on the box~~ — **stale: the shipped watchdog is tokenless** | n/a | Halting the runner units host-side IS the failover mechanism; the resume instruction is a journald log line naming the repo variable(s). No standing GitHub credential exists on frigg (registration tokens are minted on the workstation, in memory). |
+| ~~The watchdog token is a long-lived secret on the box~~ — **stale: the shipped watchdog is tokenless** | n/a | Halting the runner units host-side stops the bleeding but fails nothing over: routed runs queue until the operator unsets the lever(s) by hand (the rows above); the resume instruction is a journald log line naming the repo variable(s). No standing GitHub credential exists on frigg (registration tokens are minted on the workstation, in memory). |
 
 **Rollback** is per-step and listed in the milestone table; every step reverts
-independently, and the whole effort reverts by unsetting one repo variable.
+independently, and the whole effort reverts by unsetting its repo variables
+(`LINUX_RUNNER`, and `LINUX_APP_RUNNER` when it points at the pool).
 
 ---
 

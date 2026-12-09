@@ -285,7 +285,7 @@
 
 <!-- owed/release-readiness/t13/141: unfiled -->
 
-<!-- owed/release-readiness/t13/142: unfiled -->
+**[142](./142-the-queue-watch-cannot-see-a-linux-job-waiting-with-no-runner.md)** The queue watch cannot see a `linux` job waiting with no runner — Owed · hardening · later-phase.
 
 <!-- owed/release-readiness/t13/143: unfiled -->
 
@@ -302,6 +302,26 @@
 <!-- owed/release-readiness/t13/149: unfiled -->
 
 <!-- owed/release-readiness/t13/150: unfiled -->
+
+<!-- owed/release-readiness/t13/151: unfiled -->
+
+<!-- owed/release-readiness/t13/152: unfiled -->
+
+<!-- owed/release-readiness/t13/153: unfiled -->
+
+<!-- owed/release-readiness/t13/154: unfiled -->
+
+<!-- owed/release-readiness/t13/155: unfiled -->
+
+<!-- owed/release-readiness/t13/156: unfiled -->
+
+<!-- owed/release-readiness/t13/157: unfiled -->
+
+<!-- owed/release-readiness/t13/158: unfiled -->
+
+<!-- owed/release-readiness/t13/159: unfiled -->
+
+<!-- owed/release-readiness/t13/160: unfiled -->
 
 <!-- tracker:index:end -->
 

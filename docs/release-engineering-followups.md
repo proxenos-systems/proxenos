@@ -516,10 +516,14 @@ links here rather than carrying the detail inline.
   cannot be pushed (GH006, below): dequeue it with `dequeuePullRequest`, then
   re-review and enqueue again with fresh words. **Hotfix or rollback**: dequeue
   every entry, then set the ruleset's `enforcement` to `disabled`; `ci-gate`
-  stays required. If the guests are the outage, unset `LINUX_RUNNER`: hosted
-  `linux` has been green since 2026-10-09 (`build/ci-runners.md`), so PR runs
-  move to hosted and no admin merge is needed. The queue-off fallback is
-  serial direct merges: a PR only
+  stays required. If the guests are the outage, unset `LINUX_RUNNER` (and
+  `LINUX_APP_RUNNER` when it points at the pool): hosted `linux` has been
+  green since 2026-10-09 (`build/ci-runners.md`), so PR and queue runs queued
+  after the unset go hosted and no admin merge is needed. A job's runner is
+  chosen when the job is queued: a queue entry whose `linux` job is already
+  waiting is dequeued and enqueued again with fresh merge words (cancelling
+  its run also ejects it), or it waits out the queue's 120-min check timeout.
+  The queue-off fallback is serial direct merges: a PR only
   when main is in its head and every check is green, `gh pr merge N --merge
   --match-head-commit <sha>`, taking main between merges (the gitignored
   2026-10-02 merge-in-order script; while the ruleset is active it stops with

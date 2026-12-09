@@ -49,7 +49,8 @@ gap: before this lane, no Windows test had ever executed in CI.
   acceptance line; Mjolnir remains the interactive dev/fleet seat). The
   bundle producer `proxd-artifact-windows` stays HOSTED permanently under
   the same trust reasoning as both sibling producers.
-- **`vars.WINDOWS_RUNNER`** is the one-second failover lever — a JSON
+- **`vars.WINDOWS_RUNNER`** is the one-second failover lever (for jobs queued
+  after the unset) — a JSON
   label **array** (`["self-hosted","proxenos-ci","windows","x64"]`), the
   MACOS_RUNNER idiom for the same reasons. Unset ⇒ hosted
   `windows-latest`. It is an operational routing lever, not an authorization

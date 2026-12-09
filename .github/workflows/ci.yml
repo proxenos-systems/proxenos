@@ -229,7 +229,8 @@ jobs:
     if: ${{ !cancelled() && needs.preflight.outputs.run == 'true' }}
     # One repo variable is the whole failover lever. Unset (the default) routes
     # here exactly as before; set to the self-hosted label it routes to frigg,
-    # and unsetting it reverts instantly with no deploy. Every self-hosted
+    # and unsetting it reverts with no deploy, for jobs queued after the unset
+    # (a job's runner is chosen when it is queued). Every self-hosted
     # divergence below keys off the built-in `runner.environment` context
     # ('github-hosted' | 'self-hosted'), so no label plumbing is needed and the
     # job stays green on both. Design + measurements:
@@ -243,8 +244,8 @@ jobs:
     # self-hosted only below). Main-push runs stay hosted: a push
     # that fast-forwards a green queue run skips this lane anyway.
     # linux-hosted-cache.yml keeps main's hosted rust-cache warm for the
-    # failover: with LINUX_RUNNER unset, queue runs are hosted again and
-    # restore that entry.
+    # failover: with LINUX_RUNNER unset, queue runs queued after it are hosted
+    # again and restore that entry.
     runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && vars.LINUX_RUNNER || 'ubuntu-latest' }}
     # A self-hosted runner that wedges would otherwise hold a job for the 6-hour
     # default. Only the jobs that can land on hardware we own carry a timeout

@@ -17,7 +17,8 @@ hardening spec.
   under the same trust reasoning as `proxd-artifact-linux`: this runner
   executes every PR's unreviewed code and keeps a warm ignored `target/`, so
   it must never attest a bundle.
-- **`vars.MACOS_RUNNER`** is the one-second failover lever, holding a JSON
+- **`vars.MACOS_RUNNER`** is the one-second failover lever (for jobs queued
+  after the unset), holding a JSON
   label **array** (`["self-hosted","proxenos-ci","macos","arm64"]`), not a
   scalar — the runner is addressed by its capability-label set, and a scalar
   would silently misroute the day any single label lands on another box.
