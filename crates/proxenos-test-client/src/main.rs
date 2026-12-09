@@ -37,6 +37,7 @@ use std::path::PathBuf;
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> anyhow::Result<std::process::ExitCode> {
     let args = cli::Args::parse();
+    refuse_raw_attach_on_terminal(&args.command)?;
     // The daemon listens on a UDS on Unix (discovered via state-dir/socket) and a
     // named pipe on Windows (well-known name; no on-disk discovery file).
     #[cfg(unix)]
@@ -2006,6 +2007,24 @@ fn record_to_stderr(command: &cli::Command) -> bool {
     false
 }
 
+/// `sandbox attach --raw` turns the guest's echo and the output filter off,
+/// which is for a program reading stdout, never a person's screen. Refused
+/// before the daemon is contacted, so no request is sent and nothing is
+/// minted.
+fn refuse_raw_attach_on_terminal(command: &cli::Command) -> anyhow::Result<()> {
+    #[cfg(unix)]
+    if let cli::Command::Sandbox(cli::SandboxCommand::Attach { raw: true, .. }) = command {
+        use std::os::fd::AsFd;
+        anyhow::ensure!(
+            !rustix::termios::isatty(std::io::stdout().as_fd()),
+            "--raw is for programs: it turns the guest's echo and line editing off, and the \
+             output filter with them; attach without --raw to use a terminal"
+        );
+    }
+    let _ = command;
+    Ok(())
+}
+
 /// The argv an attach runs. `--tmux` starts or rejoins a named session
 /// whose server is named by `socket` ([`tmux_socket_args`]); the session
 /// name, already checked by clap (`cli::tmux_session_name`), lands in that
@@ -2251,15 +2270,9 @@ async fn sandbox_attach(
 
     let summary = resolve_attach_target(conn, target).await?;
     let stdin_is_tty = rustix::termios::isatty(std::io::stdin().as_fd());
+    // `--raw` with a terminal stdout never gets here: `main` refuses it
+    // before connecting (`refuse_raw_attach_on_terminal`).
     let stdout_is_tty = rustix::termios::isatty(std::io::stdout().as_fd());
-    // Before anything is minted: --raw turns the guest's echo and the
-    // output filter off, which is for a program reading stdout, never a
-    // person's screen.
-    anyhow::ensure!(
-        !(raw && stdout_is_tty),
-        "--raw is for programs: it turns the guest's echo and line editing off, and the output \
-         filter with them; attach without --raw to use a terminal"
-    );
     let sandbox_id = summary.id.as_str();
     // The socket depends on the tier; a tier without tmux is refused
     // here, before anything is minted or the terminal changes.
@@ -2383,6 +2396,7 @@ async fn sandbox_attach(
     let mut relay = raw.then(|| attach_raw::RawRelay::new(&nonce));
     enum Step {
         Stdin(Option<Vec<u8>>),
+        MarkerDeadline,
         Winch,
         Signal(&'static str),
         Inbound(Result<Option<proto::AttachServerFrame>, proxenos_ipc::IpcError>),
@@ -2390,8 +2404,12 @@ async fn sandbox_attach(
     enum End {
         Exit(proto::AttachExit),
         Detached(String),
-        RawRefused(attach_raw::RawError),
+        // The exit, when the refusal is the session ending before the
+        // marker: the error carries the child's status.
+        RawRefused(attach_raw::RawError, Option<proto::AttachExit>),
     }
+    let marker_deadline = tokio::time::sleep(attach_raw::MARKER_DEADLINE);
+    tokio::pin!(marker_deadline);
     let end = loop {
         // Under --raw, input waits (in the channel, then the pipe) until
         // the guest says its terminal is raw.
@@ -2406,6 +2424,7 @@ async fn sandbox_attach(
                     _ => std::future::pending().await,
                 }
             } => Step::Stdin(chunk),
+            () = &mut marker_deadline, if !admit => Step::MarkerDeadline,
             _ = winch.recv() => Step::Winch,
             _ = sigterm.recv() => Step::Signal("SIGTERM"),
             _ = sigint.recv() => Step::Signal("SIGINT"),
@@ -2426,7 +2445,7 @@ async fn sandbox_attach(
                                 );
                             }
                             if let Some(e) = step.error {
-                                break End::RawRefused(e);
+                                break End::RawRefused(e, None);
                             }
                             step.stdout
                         }
@@ -2448,7 +2467,7 @@ async fn sandbox_attach(
                 }
                 Some(proto::attach_server_frame::Body::Exit(e)) => {
                     match relay.as_mut().and_then(attach_raw::RawRelay::on_exit) {
-                        Some(refused) => break End::RawRefused(refused),
+                        Some(refused) => break End::RawRefused(refused, Some(e)),
                         None => break End::Exit(e),
                     }
                 }
@@ -2511,15 +2530,33 @@ async fn sandbox_attach(
                     }
                 }
             }
+            Step::MarkerDeadline => {
+                if let Some(e) = relay.as_ref().and_then(attach_raw::RawRelay::on_deadline) {
+                    break End::RawRefused(e, None);
+                }
+            }
             Step::Signal(name) => break End::Detached(format!("{name} received")),
         }
     };
+    // The attach ended another way while the marker was awaited: what the
+    // guest printed is reported, as a later marker would have reported it.
+    if let (End::Detached(_), Some(relay)) = (&end, relay.as_ref())
+        && !relay.held().is_empty()
+    {
+        eprintln!(
+            "--raw: dropped {} byte(s) the guest printed before it was ready: {:?}",
+            relay.held().len(),
+            String::from_utf8_lossy(relay.held())
+        );
+    }
 
     // Put the terminal back BEFORE the summary prints: modes first (they
     // ride the output stream), then the line discipline. Not a filtering
     // decision, so `--raw-output` gets it too. A tee'd session (stdout a
     // pipe, stdin the terminal) still reaches a terminal, hence either.
-    if stdout_is_tty || stdin_is_tty {
+    // Not under --raw: its stdout carries only the program's bytes, which
+    // these would corrupt.
+    if !raw && (stdout_is_tty || stdin_is_tty) {
         let mut out = std::io::stdout().lock();
         let _ = out
             .write_all(&attach_tty::reset_epilogue(alt_screen.alt_screen()))
@@ -2539,7 +2576,14 @@ async fn sandbox_attach(
             "reason": reason,
             "exit_status": attach_tty::DETACHED_STATUS,
         }),
-        End::RawRefused(e) => return Err(anyhow!(e.to_string())),
+        End::RawRefused(refused, None) => return Err(anyhow!(refused.to_string())),
+        End::RawRefused(refused, Some(e)) => {
+            return Err(anyhow!(
+                "{refused} (the program's session ended with exit code {}, signal {})",
+                e.exit_code,
+                e.signal
+            ));
+        }
     })
 }
 

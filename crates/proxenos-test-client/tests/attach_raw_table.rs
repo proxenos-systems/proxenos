@@ -66,6 +66,20 @@ fn a_marker_one_byte_at_a_time_is_found() {
 }
 
 #[test]
+fn a_false_start_of_the_marker_is_dropped_not_mistaken() {
+    let marker = ready();
+    for k in 1..marker.len() {
+        let whole: Vec<u8> = [&marker[..k], &marker[..], b"after"].concat();
+        for a in 0..=whole.len() {
+            let (stdout, dropped, is_ready) = run(&[&whole[..a], &whole[a..]]);
+            assert!(is_ready, "false start {k}, split at {a}");
+            assert_eq!(stdout, b"after", "false start {k}, split at {a}");
+            assert_eq!(dropped, &marker[..k], "false start {k}, split at {a}");
+        }
+    }
+}
+
+#[test]
 fn after_ready_output_passes_unchanged_even_if_it_repeats_the_marker() {
     let mut relay = RawRelay::new(NONCE);
     relay.on_output(&ready());
@@ -161,13 +175,58 @@ fn a_flood_without_the_marker_is_refused() {
 }
 
 #[test]
+fn the_deadline_refuses_only_while_the_marker_is_awaited() {
+    let mut relay = RawRelay::new(NONCE);
+    relay.on_output(b"partial");
+    assert_eq!(relay.on_deadline(), Some(RawError::NoMarkerInTime));
+    assert!(!relay.admits_stdin(), "the deadline sends no input");
+    relay.on_output(&ready());
+    assert_eq!(
+        relay.on_deadline(),
+        None,
+        "after the marker the deadline is moot"
+    );
+}
+
+#[test]
+fn what_the_guest_printed_before_the_marker_is_held_for_the_report() {
+    let mut relay = RawRelay::new(NONCE);
+    assert!(relay.held().is_empty());
+    relay.on_output(b"motd ");
+    relay.on_output(b"text");
+    assert_eq!(relay.held(), b"motd text");
+    relay.on_output(&ready());
+    assert!(relay.held().is_empty(), "nothing is held once ready");
+}
+
+#[test]
 fn the_wrapped_argv_runs_the_program_behind_the_handshake() {
-    let argv = vec!["herdr-core".to_string(), "connect".to_string()];
+    // Arguments a shell would split, expand or end a command at.
+    let argv: Vec<String> = [
+        "my-program",
+        "it's \"quoted\"",
+        "two words",
+        "$HOME $(id) `id`",
+        "a;b && c | d",
+        "-n",
+        "line\nbreak",
+    ]
+    .map(String::from)
+    .to_vec();
     let wrapped = wrap_argv(NONCE, &argv);
     assert_eq!(&wrapped[..2], ["sh", "-c"]);
     assert_eq!(wrapped[3], NONCE, "$0 carries the nonce");
-    assert_eq!(&wrapped[4..], argv.as_slice());
+    assert_eq!(
+        &wrapped[4..],
+        argv.as_slice(),
+        "each argument rides as its own positional, unchanged"
+    );
     let line = &wrapped[2];
+    assert_eq!(
+        line,
+        &wrap_argv(NONCE, &["x".to_string()])[2],
+        "no user byte is spliced into the script text"
+    );
     assert!(
         !line.contains(NONCE),
         "the marker is never in the command text"

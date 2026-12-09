@@ -17,11 +17,23 @@
 //! guest without them is refused by name. The relay loop in `main.rs`
 //! drives [`RawRelay`]; everything here is plain data so the tests run on
 //! every platform.
+//!
+//! The wait for the marker is bounded twice: by [`SCAN_LIMIT`] bytes and by
+//! [`MARKER_DEADLINE`]. Until the marker, local input is held unscanned, so
+//! the `~.` escape cannot end a stalled wait; the deadline does.
+//!
+//! The tests pin the decisions made here. Their call sites in `main.rs`'s
+//! `sandbox_attach` are not pinned by a unit test: the stdin gate on
+//! [`RawRelay::admits_stdin`], the [`eof_bytes`] call, the mapping of
+//! [`RawRelay::on_exit`] to a refusal, and the release of the relay's state
+//! on each way the loop ends. Only a live attach exercises them.
 
 /// The guest-side line. `$0` carries the run's nonce (see [`wrap_argv`]),
 /// so the marker is never part of the command text the guest echoes back
 /// before `stty` runs. `stty` is checked first so a guest without it is
-/// named, not mistaken for one without `sh`.
+/// named, not mistaken for one without `sh`. `exec` takes the program's
+/// name as given: an `sh` that is bash would read a leading `-` in it as an
+/// `exec` option (the shipped guest's `sh` is dash).
 const WRAP: &str = concat!(
     "command -v stty >/dev/null 2>&1 || { printf %s \"$0-NOSTTY\"; exit 127; }; ",
     "stty raw -echo || { printf %s \"$0-STTYFAIL\"; exit 126; }; ",
@@ -31,6 +43,11 @@ const WRAP: &str = concat!(
 /// Output kept while waiting for the marker. Nothing runs in the guest
 /// before `stty`, so more than this means a broken guest, not a slow one.
 pub const SCAN_LIMIT: usize = 64 * 1024;
+
+/// How long the client waits for the marker before refusing. The handshake
+/// is a few shell builtins and one `stty`, so a guest still silent after
+/// this is stalled, not slow.
+pub const MARKER_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// The argv an attach runs under `--raw`: the program behind the
 /// handshake line. `nonce` is fresh per run.
@@ -66,6 +83,8 @@ pub enum RawError {
     EndedBeforeReady { output: Vec<u8> },
     /// [`SCAN_LIMIT`] bytes arrived without the marker.
     NoMarker,
+    /// [`MARKER_DEADLINE`] passed without the marker.
+    NoMarkerInTime,
 }
 
 impl std::fmt::Display for RawError {
@@ -82,6 +101,11 @@ impl std::fmt::Display for RawError {
             Self::NoMarker => write!(
                 f,
                 "the guest printed {SCAN_LIMIT} bytes without the ready marker; {NEEDS}"
+            ),
+            Self::NoMarkerInTime => write!(
+                f,
+                "the guest did not print the ready marker within {} s; {NEEDS}",
+                MARKER_DEADLINE.as_secs()
             ),
         }
     }
@@ -166,6 +190,17 @@ impl RawRelay {
     pub fn on_exit(&mut self) -> Option<RawError> {
         let output = self.waiting.take()?;
         Some(RawError::EndedBeforeReady { output })
+    }
+
+    /// [`MARKER_DEADLINE`] passed. Before the marker, that is a refusal.
+    pub fn on_deadline(&self) -> Option<RawError> {
+        self.waiting.as_ref().map(|_| RawError::NoMarkerInTime)
+    }
+
+    /// What the guest printed while the marker was awaited, for the report
+    /// when the attach ends some other way first. Empty once ready.
+    pub fn held(&self) -> &[u8] {
+        self.waiting.as_deref().unwrap_or_default()
     }
 }
 
