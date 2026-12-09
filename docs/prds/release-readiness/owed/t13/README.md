@@ -249,7 +249,7 @@
 
 **[123](./123-four-daemon-e2e-files-spawn-proxd-with-their-own-wait-and-no-kill-on-failure.md)** Daemon e2e files that spawn proxd with their own wait do not reap it on failure — Owed · defect · minor · cost.
 
-<!-- owed/release-readiness/t13/124: unfiled -->
+**[124](./124-p7-25-s-close-text-names-an-enforcement-posture-claude-md-s-status-no-longer-carries.md)** P7-25's close text names an enforcement posture CLAUDE.md's Status no longer carries — Owed · defect · low · cost.
 
 <!-- owed/release-readiness/t13/125: unfiled -->
 
