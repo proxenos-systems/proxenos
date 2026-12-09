@@ -90,7 +90,9 @@ proptest! {
     fn a_refusal_marker_is_never_held_however_it_is_split(
         stty_failed in any::<bool>(),
         parts in prop::collection::vec(refusal_prefix_part(), 0..24),
-        seed_cuts in cuts(24 * 40 + 41),
+        // 24 heads of at most 43 bytes (the longest marker's), then a
+        // refusal marker of at most 44.
+        seed_cuts in cuts(24 * 43 + 44),
     ) {
         let (suffix, error) = if stty_failed {
             ("STTYFAIL", RawError::SttyFailed)
