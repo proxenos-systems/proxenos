@@ -20,6 +20,11 @@ probe the committed test did not run.
 - Found by the t13/134 sweep (owed/release-readiness/t13/134); not edited in the PR that files it.
 - Since that PR, S8 runs neither node nor esbuild: it maps a copied `cat` and `libattr.so.1` from the
   share. The re-pin comment is a dated record, so the fix corrects what it says ran, not what S8 is now.
+- The byzantion/9.4 close (`docs/prds/byzantion/phase-9-writable-workspace.md` :662–674) bases its S8
+  verdict on the node-from-share probe and says that probe "passes on every live run" (:673). Since
+  that PR its cited pin, `live_fc_writable_bind_roundtrip`, runs no node probe, so those words no
+  longer describe the test. The close is a dated record and is not edited; its verdict now rests on
+  S8's smaller vehicle, one ELF exec and one `ld.so` map from the share.
 
 ## Candidate fix
 

@@ -2712,7 +2712,9 @@ fn err(r: &ExecutionReport) -> String {
 /// The byzantion/9.4 live lane: a REAL Firecracker micro-VM with a writable
 /// host `Bind` served as a 9p share (byzantion/9.3), proving the round-trip
 /// both directions and the S8 mmap-exec property (an ELF and a shared object
-/// on the `cache=mmap` 9p mount mapped executable). Skips unless
+/// on the 9p share mapped executable). S8 does not tell `cache=mmap` from
+/// `cache=none`: both admit the private maps an exec makes
+/// (owed/release-readiness/t13/134). Skips unless
 /// PROXENOS_LIVE_FIRECRACKER_TESTS=1 + a guest image built from a tree carrying
 /// the 9.4 `proxenos.mount9p` entrypoint branch.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2828,6 +2830,7 @@ async fn live_fc_writable_bind_roundtrip() {
         // does not prove the preload half (`ld.so` only warns about a preload it
         // cannot map, then runs the program), so the program prints its own maps
         // and each file must have an executable mapping by its path on the share.
+        // Both maps are private, so S8 pins exec-mappability, not the cache mode.
         let s8_started = std::time::Instant::now();
         let x = try_exec_with_wall(
             &fx,

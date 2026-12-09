@@ -273,7 +273,7 @@
 
 **[135](./135-the-base-image-doc-says-the-9-4-s8-probe-ran-an-esbuild-that-was-descoped.md)** The base-image doc says the 9.4 S8 probe ran an esbuild that was descoped — Owed · defect · trivial · later-phase.
 
-<!-- owed/release-readiness/t13/136: unfiled -->
+**[136](./136-the-self-hosted-runner-doc-times-the-writable-bind-live-test-with-its-old-s8.md)** The self-hosted runner doc times the writable-bind live test with its old S8 — Owed · defect · trivial · later-phase.
 
 <!-- owed/release-readiness/t13/137: unfiled -->
 

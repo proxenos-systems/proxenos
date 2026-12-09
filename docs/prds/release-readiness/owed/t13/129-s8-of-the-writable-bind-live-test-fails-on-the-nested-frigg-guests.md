@@ -29,7 +29,8 @@ the 9p share and ran it under a 15 s wall. Diagnosis of 2026-12-08, hypothesis-g
   `80ea547630b3c06b674e8b8969c08468653509b5c0b5c9b11764950ba5c10f28`, on main at 3ee931d6;
   diagnosis): patched, 5 of 5, S8 18–26 ms, the whole test 1–2 s; unpatched, 0 of 5, each run failing
   S8 at the 15 s wall. The patched file differs from the PR's only in comments.
-- That is a hand run, not CI: the PR's own CI cannot run here while `LINUX_RUNNER` is unset.
+- That is a hand run, not CI, and it is diagnosis. This item's close condition is CI on these guests
+  (Candidate fix).
 
 ## Candidate fix
 
