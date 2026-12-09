@@ -4,7 +4,7 @@
 > **Kind:** defect
 > **Severity:** moderate
 > **Owed-because:** cost
-> **Filed:** 2026-12-09 — the test-client-raw lane (feat/test-client-raw, #916), from its live AVF rehearsal; number assigned by the orchestrator
+> **Filed:** 2026-12-09 — the test-client-raw lane (feat/test-client-raw, #916), from its live AVF rehearsal (rr-916-answers-1); number assigned by the orchestrator
 
 ## The gap
 
