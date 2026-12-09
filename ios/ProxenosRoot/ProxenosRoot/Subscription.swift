@@ -19,7 +19,9 @@ import StoreKit
 /// anything customer-derived. The two identities meet exactly once, at
 /// `POST /v1/subscribe`, behind a proof that this phone holds the root key.
 ///
-/// **A transaction is finished only after it is bound.** An unfinished
+/// **A transaction is finished only after it is bound,** unless a newer
+/// verified transaction of its lineage supersedes it, which is finished
+/// unbound (future/0061; the newest itself still binds first). An unfinished
 /// transaction is re-delivered by `Transaction.updates` on the next launch, so
 /// a bind that fails because the network was down, or because the phone had no
 /// root yet, is retried rather than lost. Finishing first would trade a
@@ -27,14 +29,24 @@ import StoreKit
 @Observable
 @MainActor
 final class SubscriptionStore {
-    /// The subscription group's two products. Ids are configuration in the
-    /// service too (it matches `productId` exactly), so these three places —
-    /// App Store Connect, `Proxenos.storekit`, and entitlementd's
-    /// `--app-store-product-id` — must agree.
+    /// The subscription group's product: yearly only (the monthly plan is
+    /// retired, and a product id is never reusable, so it is never
+    /// registered). Ids are configuration in the service too (it matches
+    /// `productId` exactly), so these places — App Store Connect,
+    /// `Proxenos.storekit` (production only), and each ring's entitlementd
+    /// `PROXENOS_ENTITLEMENT_APPSTORE_PRODUCT_IDS` (`compose.yaml`,
+    /// `compose.beta.yaml`) — must agree; check 5 of
+    /// `ios/tools/assert-bounded-egress.sh` asserts the tree's side. The ring
+    /// is chosen at compile time, as `EntitlementClient.defaultBaseURL` is.
+#if PROXENOS_RING_BETA
     static let productIDs = [
-        "systems.proxenos.relay.monthly",
+        "systems.proxenos.beta.relay.yearly",
+    ]
+#else
+    static let productIDs = [
         "systems.proxenos.relay.yearly",
     ]
+#endif
 
     /// Loaded products, cheapest first. Empty after a failed load — see
     /// `loadFailure`, and note that an EMPTY array with no error is the
@@ -127,8 +139,11 @@ final class SubscriptionStore {
         do {
             switch try await product.purchase() {
             case .success(let verification):
-                status = "Purchased. Binding to this mesh…"
+                let binding = "Purchased. Binding to this mesh…"
+                status = binding
                 await handle(verification)
+                // A superseded purchase leaves its line: clear it, and only it.
+                if status == binding { status = nil }
             case .pending:
                 status =
                     "Waiting for approval. This mesh is entitled once the purchase completes."
@@ -149,18 +164,23 @@ final class SubscriptionStore {
         busy = true
         defer { busy = false }
         lastError = nil
-        status = "Restoring…"
+        let restoring = "Restoring…"
+        status = restoring
         var found = false
         for await entitlement in Transaction.currentEntitlements {
             found = true
             await handle(entitlement)
         }
         if !found {
-            status = "The App Store has no active subscription for this Apple ID."
+            status = "The App Store has no active subscription for this Apple Account."
+        } else if status == restoring {
+            // Every entitlement was superseded: no handling replaced the line.
+            status = nil
         }
     }
 
-    /// Bind one verified transaction to this phone's mesh root.
+    /// Bind one verified transaction to this phone's mesh root, unless a newer
+    /// transaction of the same subscription supersedes it.
     private func handle(_ result: VerificationResult<Transaction>) async {
         // StoreKit's own verification is a local check against the device's
         // trust store; the entitlement service re-verifies the same JWS
@@ -172,17 +192,57 @@ final class SubscriptionStore {
             recordFailure("The App Store returned a transaction that failed verification.")
             return
         }
+        // future/0061: renewals that arrived while the app was closed are all
+        // re-delivered at the next launch, and binding each one cost a Face ID
+        // prompt for a row it could not change. Only the newest of a lineage
+        // can move the row, so an older one is finished unbound. This never
+        // finishes the NEWEST unbound: that one still binds first, so a failed
+        // bind is still re-delivered.
+        if await isSuperseded(transaction) {
+            // `status` is left alone: it may be another handling's line (a
+            // newer sibling's success, or a purchase still binding). The
+            // callers that set an in-progress line clear their own.
+            await transaction.finish()
+            return
+        }
         do {
             try await bind(jws: result.jwsRepresentation)
             entitledUntil = transaction.expirationDate
             // Only now: an unfinished transaction is re-delivered, which is
             // exactly the recovery we want if the bind failed.
             await transaction.finish()
-            status = "This mesh is entitled to Proxenos relays."
+            status = "This mesh is entitled to the paid relays."
         } catch {
             status = nil
             recordFailure(presentableDescription(error))
         }
+    }
+
+    /// Whether a newer verified transaction of the same lineage exists, either
+    /// still queued or already bound. Both sources are needed: delivered
+    /// oldest-first, the newer siblings are still in `Transaction.unfinished`;
+    /// delivered newest-first, the newest is already bound and finished, and
+    /// only `Transaction.latest(for:)` still names it. An unverified sibling
+    /// supersedes nothing — it could never be bound in this one's place.
+    ///
+    /// Why the sweep stays beside `latest(for:)`: Apple documents `latest`
+    /// per PRODUCT and does not say whether it includes unfinished
+    /// transactions. It did in StoreKitTest (measured 2026-10-12); on a
+    /// device that is assumed, and a device that excluded them would make a
+    /// latest-only check bind every queued renewal again, which is the 0061
+    /// bug. A newer transaction under another product id of the group (an
+    /// upgrade) is unreachable today, with one product per ring (check 5 of
+    /// `assert-bounded-egress.sh`). The sweep costs O(N²) reads in the queue
+    /// length N, which is about one renewal a year for a yearly product.
+    private func isSuperseded(_ transaction: Transaction) async -> Bool {
+        var others: [QueuedTransaction] = []
+        for await case .verified(let other) in Transaction.unfinished {
+            others.append(QueuedTransaction(other))
+        }
+        if case .verified(let latest)? = await Transaction.latest(for: transaction.productID) {
+            others.append(QueuedTransaction(latest))
+        }
+        return QueuedTransaction(transaction).isSuperseded(by: others)
     }
 
     /// Bind one verified transaction to this phone's mesh root — refusing, up
@@ -224,6 +284,37 @@ final class SubscriptionStore {
             rootPubSec1: proof.rootPubSec1,
             nonceHex: nonce.hex,
             proofRS64: proof.signatureRS64)
+    }
+}
+
+/// The fields that order one subscription's transactions (future/0061), as a
+/// value so the ordering is table-testable without StoreKit.
+///
+/// A lineage is an `originalID`: every renewal of one subscription shares it.
+/// Within a lineage the newest transaction carries the latest expiry, so it is
+/// the only one whose bind can move the service's row; an older one's bind is
+/// the same-root "period advance" to a period already passed.
+struct QueuedTransaction: Equatable {
+    let id: UInt64
+    let originalID: UInt64
+    let purchaseDate: Date
+
+    /// Strictly newer only, so a transaction never supersedes itself; the id
+    /// breaks a purchase-date tie so exactly one of a lineage is newest.
+    func isSuperseded(by others: [QueuedTransaction]) -> Bool {
+        others.contains { other in
+            other.originalID == originalID
+                && (other.purchaseDate, other.id) > (purchaseDate, id)
+        }
+    }
+}
+
+extension QueuedTransaction {
+    init(_ transaction: Transaction) {
+        self.init(
+            id: transaction.id,
+            originalID: transaction.originalID,
+            purchaseDate: transaction.purchaseDate)
     }
 }
 

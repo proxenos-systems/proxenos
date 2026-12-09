@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Proxenos Systems PBC -->
 
-# `ios/` — Proxenos Root (the phone-held root of trust) and its Rust FFI
+# `ios/` — LLM Root (the phone-held root of trust) and its Rust FFI
 
 Three pieces, one build order:
 
@@ -11,12 +11,112 @@ Three pieces, one build order:
   builds it; CI's `ios` lane does). Its README covers the crate.
 - `ProxenosRoot/` — the Xcode project (app, tests, UI tests). It holds the
   Secure Enclave root key and signs ceremonies; it makes one bounded network
-  call (the entitlement client) and nothing else.
+  call (the entitlement client), and its only system URL hand-offs are the
+  subscription screen's two pinned policy links (Terms of Service, Privacy
+  Policy), which open in Safari.
 - `tools/assert-bounded-egress.sh` — the tripwire for that bound, runbook-
-  invoked before any change under `ios/` (CI does not run it; its output
-  belongs in the commit body).
+  invoked before any change under `ios/`; CI's `agent-hooks` job also runs
+  it on the real tree against the change's base. Its output belongs in the
+  commit body.
+- `tools/test-assert-bounded-egress.sh` — the mutation harness proving that
+  tripwire's checks 3 to 6 still fire; CI's `agent-hooks` job runs it.
 - `tools/simulator-tests.sh` — the app's unit tests on an iOS simulator with
   every environment-gated test armed. CI's `ios` lane runs it; so can you.
+
+## Builds and rings
+
+The app ships as two separate builds, never one build with a switch: a
+runtime-settable entitlement origin is a phishing primitive
+(`docs/future/0057`), so the ring is chosen at compile time.
+
+| Configuration | Bundle id | Ring | Shared scheme |
+|---|---|---|---|
+| Debug, Release | `systems.proxenos.Root` | production | `ProxenosRoot` (tests and run: Debug; archive: Release) |
+| Beta (a copy of Release) | `systems.proxenos.Root.beta` | beta | `ProxenosRoot Beta` (run, profile, archive: Beta) |
+
+Beta alone sets `PROXENOS_RING_BETA`. That flag selects the beta arm of the
+one `#if` block in `EntitlementClient.swift` (the origin) and the one in
+`Subscription.swift` (the product id), selects the `AppIconBeta` set, and
+shows the beta ring banner on every screen and sheet, the system file picker
+excepted (`RingBanner.swift`). The Beta configuration names the app "LLM
+Root Beta" on the home screen (Debug and Release: "LLM Root"); its icon and
+the banner tell it apart as well. The icon is the symbolon mark in the
+ring's colour: production blue `#007BA7` (`AppIcon`),
+beta purple `#8A5BC7` (`AppIconBeta`), each with the asset catalog's three
+iOS appearances (light on white with no alpha, dark and tinted on a
+transparent background). `ios/tools/make-app-icons.py` writes all six PNGs;
+never edit them by hand. Run `ios/tools/make-app-icons.py --check` before
+committing an icon change (it compares decoded pixels); CI does not run it. The test
+targets have Beta configurations too, with their usual bundle ids and no
+flag; the Beta
+scheme runs no tests (a Release-derived configuration cannot build
+`@testable` imports), so the suite runs through `ProxenosRoot`.
+
+Product ids are yearly only: `systems.proxenos.relay.yearly` (production)
+and `systems.proxenos.beta.relay.yearly` (beta). The monthly plan is retired
+and its id is never registered. `Proxenos.storekit` is the production
+product for Xcode's local StoreKit testing; Beta runs against the App Store
+Connect sandbox. The shared schemes carry no StoreKit configuration, by design:
+for a local run pick `Proxenos.storekit` in Edit Scheme ▸ Run ▸ Options, and
+keep that edit out of your commits. To switch rings, build the other scheme;
+never hand-edit the `#if` arms' literals (checks 4 and 5 fail). The ids must also match each ring's entitlementd
+(`ee/crates/proxenos-entitlementd/compose.yaml`, `compose.beta.yaml`); check
+5 of the egress script asserts that.
+
+**Entitlement hosts are permanent.** Never move or rename an entitlement
+host (production `entitlement.proxenos.systems` or beta
+`entitlement.beta.proxenos.systems`) without keeping the old address serving
+real responses for as long as builds that call it are installed. The app
+refuses redirects by design (`RefuseRedirects` in `EntitlementClient.swift`),
+so a redirect cannot move an installed build: the call fails with
+`Failure.redirectRefused`. Moving the server behind a name through DNS is
+fine; changing the name is not.
+
+**Signing team.** App IDs never move between Apple teams, and automatic
+signing registers one on whatever team a device build uses. So every
+configuration names the Proxenos Systems PBC team, never the personal one.
+The project records that team's id, `UFJ6SAQ6QR`, on every configuration,
+so a device build signs on the PBC team; W1
+(`docs/prds/release-readiness/README.md`, Appendix A) registered both App IDs
+on it. The id is not a secret: it ships in every signed build. A simulator
+build still needs `CODE_SIGNING_ALLOWED=NO` and `ARCHS=arm64` (the
+xcframework has no x86_64 simulator slice).
+
+Never install a build from this layout on a device that holds the old
+personal-team app outside the cutover windows (W2/W3): iOS refuses a
+same-id upgrade across teams, and the fix it invites (deleting the old app)
+is a one-way step.
+
+## Archive and export
+
+```
+ios/tools/archive.sh <production|beta> [--build-number N] [--out DIR] [--print]
+```
+
+One ring per run: `production` archives the `ProxenosRoot` scheme's Release
+configuration, `beta` the `ProxenosRoot Beta` scheme's Beta configuration.
+The script reads the resolved bundle id and compilation conditions back from
+`xcodebuild` and refuses a mismatch with the ring, a dirty tree, and any team
+other than the PBC team's id, `UFJ6SAQ6QR`, on every configuration (so it
+refuses a placeholder, any value that is not a team id, and the personal team
+or any other team). It builds the xcframework, archives, and exports an
+`.ipa` for App Store Connect (`destination export`: it never uploads),
+then writes `archive-record.txt` beside it (ring, scheme, configuration,
+commit, version and build number, bundle id, Xcode, the `.ipa`'s SHA-256; no
+signing material). `--print` resolves and checks everything and prints the
+commands without building; it reports a team that is not the PBC team's id
+instead of refusing, so it still runs on such a project.
+
+The build number defaults to `git rev-list --count HEAD`, passed on the
+command line as `CURRENT_PROJECT_VERSION` (no file is rewritten). It only
+grows along descendants of a commit: archive one line of history in order,
+and pass `--build-number` for anything else (a commit off that line, or a
+rebuild App Store Connect already holds a number for). A shallow clone
+refuses, because its count is not the commit's.
+
+Uploading waits for H6: `ITSAppUsesNonExemptEncryption` stays out of the
+project until counsel confirms it (release-readiness PRD, RR-Q02), and the
+upload is W2's.
 
 ## Build the xcframework BEFORE opening the Xcode project
 
@@ -90,5 +190,31 @@ ios/tools/assert-bounded-egress.sh [base-ref]    # default: main
 ```
 
 It asserts that exactly one Swift file speaks the network, that no App
-Transport Security exception exists, and that the ceremony/signing files are
-byte-unchanged against the base. Paste its output into the commit body.
+Transport Security exception exists, that the ceremony/signing files are
+byte-unchanged against the base (apart from listed, approved
+transitions) and stay regular files in the base's mode, in the commit,
+the index and the work tree, that the entitlement origin is one
+immutable constant per ring (check 4), that the product ids are pinned
+per ring and agree with the compose files and `Proxenos.storekit` (check 5),
+and that the app hands a URL to the system only through the two pinned
+policy links in `SubscriptionView.swift` (check 6). Paste its output into
+the commit body.
+
+The base ref is the script's **first argument**. A branch that lands in an
+integration branch passes that branch (`ios/tools/assert-bounded-egress.sh
+origin/release-readiness/beta-2`); an environment variable named `BASE_REF` is
+ignored, and the run silently compares against `main`.
+
+Any edit to checks 3 to 6 runs the harness too:
+
+```
+ios/tools/test-assert-bounded-egress.sh
+```
+
+It copies the files those checks read into throwaway git repositories and
+runs the full script there: the clean copy must pass, and each injected
+violation (a third origin, a `static var`, the flag on Release, a beta
+product id in the production arm, a missing `compose.beta.yaml`, …) must
+fail with its own reason. It then disables checks 3, 4, 5 and 6 in turn, in
+a copy of the script, and requires its own run to fail each time, which
+proves the harness can catch a check that no longer fires.

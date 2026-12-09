@@ -5,7 +5,9 @@ import StoreKit
 import SwiftUI
 
 /// The subscription pane (byzantion/10.4) — the app's second screen, and the
-/// only one that touches the network.
+/// only one that touches the network. It also hands the two pinned policy
+/// URLs to the system browser, the app's only URL hand-offs
+/// (invariants.md's bounded-egress bullet; assert-bounded-egress.sh check 6).
 ///
 /// The copy is deliberately honest about what is being sold and about the two
 /// ways to not buy it. A mesh that runs its own relay, or that stays on the
@@ -33,7 +35,7 @@ struct SubscriptionView: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 RelayPathRow(
-                    title: "Proxenos Relay Subscription",
+                    title: "Relay Subscription",
                     detail: "For the mesh this phone roots, not this phone or an account",
                     hub: "antenna.radiowaves.left.and.right", tint: .blue)
                 RelayPathRow(
@@ -45,7 +47,7 @@ struct SubscriptionView: View {
                 Text(
                     """
                     All three are fully supported; none is degraded. A \
-                    subscription buys Proxenos-run relay transit, nothing else.
+                    subscription buys relay transit run by us, nothing else.
                     """
                 )
                 .font(.footnote)
@@ -97,14 +99,36 @@ struct SubscriptionView: View {
             Section {
                 Text(
                     """
-                    Apple is never told which mesh this is, and Proxenos is \
-                    never told who you are. The two are matched only here, on \
-                    this phone, by a signature from the mesh root — which is \
-                    why Face ID is asked for once the purchase completes.
+                    Apple is never told which mesh this is, and we never learn \
+                    your name, email or Apple Account — your subscription is \
+                    tied only to this mesh's root public key. The two are \
+                    matched only here, on this phone, by a signature from the \
+                    mesh root — which is why Face ID is asked for once the \
+                    purchase completes.
                     """
                 )
                 .font(.footnote)
                 .foregroundStyle(.secondary)
+            }
+
+            // The purchase flow's policy links (App Review 3.1.2). Link
+            // hands the URL to the system, which opens it in Safari; the
+            // app itself fetches nothing.
+            Section {
+                Text(
+                    "By subscribing you agree to Proxenos Systems PBC's Terms of Service and Privacy Policy."
+                )
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                Text(
+                    "Your subscription renews automatically unless you cancel at least 24 hours before the current period ends. Manage or cancel it in the subscription settings of your Apple Account."
+                )
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                Link("Terms of Service", destination: URL(string: "https://www.proxenos.systems/terms/")!)
+                    .font(.footnote)
+                Link("Privacy Policy", destination: URL(string: "https://www.proxenos.systems/privacy/")!)
+                    .font(.footnote)
             }
         }
         .navigationTitle("Relay subscription")
@@ -123,6 +147,7 @@ struct SubscriptionView: View {
             ErrorSheet(error: PresentedError(message: failure.message)) {
                 store.dismissError(id: failure.id)
             }
+            .ringBanner()
             .onAppear { shownErrorID = failure.id }
         }
     }
@@ -154,32 +179,53 @@ struct SubscriptionView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(product.displayName)
-                    if let offer = product.subscription?.introductoryOffer {
-                        Text(introductoryDescription(offer))
+                    if let offer = product.subscription?.introductoryOffer,
+                        let line = introductoryDescription(offer)
+                    {
+                        Text(line)
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
                 }
                 Spacer()
-                Text(product.displayPrice).foregroundStyle(.secondary)
+                Text(priceText(product)).foregroundStyle(.secondary)
             }
         }
         .disabled(store.busy || !rootExists)
     }
 
+    private func priceText(_ product: Product) -> String {
+        let period = product.subscription?.subscriptionPeriod
+        return PeriodText.price(
+            product.displayPrice, unit: period?.unit.text, value: period?.value ?? 1)
+    }
+
     private func introductoryDescription(
         _ offer: Product.SubscriptionOffer
-    ) -> String {
-        let unit: String
-        switch offer.period.unit {
-        case .day: unit = "day"
-        case .week: unit = "week"
-        case .month: unit = "month"
-        case .year: unit = "year"
-        @unknown default: unit = "period"
+    ) -> String? {
+        guard let unit = offer.period.unit.text else { return nil }
+        let mode: PeriodText.OfferMode
+        switch offer.paymentMode {
+        case .freeTrial: mode = .freeTrial
+        case .payAsYouGo: mode = .payAsYouGo
+        case .payUpFront: mode = .payUpFront
+        default: return nil
         }
-        let count = offer.period.value
-        return "\(count) \(unit)\(count == 1 ? "" : "s") free, then renews"
+        return PeriodText.introLine(mode: mode, unit: unit, value: offer.period.value)
+    }
+}
+
+extension Product.SubscriptionPeriod.Unit {
+    /// nil for a unit StoreKit adds later: the price then shows alone and the
+    /// introductory line is left out, rather than guessing a word.
+    fileprivate var text: PeriodText.Unit? {
+        switch self {
+        case .day: .day
+        case .week: .week
+        case .month: .month
+        case .year: .year
+        @unknown default: nil
+        }
     }
 }
 

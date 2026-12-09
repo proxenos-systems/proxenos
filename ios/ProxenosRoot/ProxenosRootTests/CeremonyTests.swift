@@ -11,6 +11,7 @@
 
 import CryptoKit
 import Foundation
+import ProxenosMeshCertFFI
 import Testing
 
 @testable import ProxenosRoot
@@ -1218,12 +1219,9 @@ struct RequestVersionTable {
                         + #""}"#),
                 .badEndpointID(Self.uuidA)
             ),
-            (
-                existingCase(
-                    #"{"uuid": ""# + Self.uuidA + #"", "endpoint_id": ""#
-                        + String(repeating: "11", count: 32) + #""}"#),
-                .missingCapabilityKey(Self.uuidA)
-            ),
+            // (A keyless `existing` entry is no longer a refusal: the keyless
+            // change admits it; KeylessMemberTests decodes it in both
+            // spellings.)
             (
                 existingCase(
                     Self.existingJSON(Self.uuidA, endpoint: "11", capability: "zz")),
@@ -1255,36 +1253,43 @@ struct RequestVersionTable {
                         + "]" + relays),
                 .duplicateCapabilityKey("x")
             ),
-            // The v3 relay rules, carried forward verbatim.
+            // The v3 relay rules, carried forward. Since the relay input
+            // rule, the form rules refuse through mint's own check (the
+            // shim), in mint's words, by position.
             (Self.v5(Self.bothArrays), .missingRelays),
             (
                 relayCase(#"{"name": "", "url": "https://r.example.com"}"#),
-                .badRelayName
+                .badRelayEntry(1, RelayInputRule.nameGrammar)
             ),
             (
                 relayCase(#"{"name": "r", "url": "http://r.example.com"}"#),
-                .badRelayURL("r")
+                .badRelayEntry(1, "url: scheme must be https")
             ),
-            (relayCase(#"{"name": "r", "url": "not a url"}"#), .badRelayURL("r")),
+            (
+                relayCase(#"{"name": "r", "url": "not a url"}"#),
+                .badRelayEntry(1, "url: unparseable URL")
+            ),
             (
                 relayCase(#"{"name": "r", "url": "https://r.example.com."}"#),
-                .badRelayURL("r")
+                .badRelayEntry(1, "url: trailing dot in host")
             ),
             (
                 relayCase(#"{"name": "r", "url": "https://user@r.example.com"}"#),
-                .badRelayURL("r")
+                .badRelayEntry(1, "url: userinfo not allowed")
             ),
             (
                 relayCase(
                     #"{"name": "r", "url": "https://a.example.com"}, "#
                         + #"{"name": "r", "url": "https://b.example.com"}"#),
-                .duplicateRelayName("r")
+                .badRelayEntry(2, "name repeats relay entry 1")
             ),
+            // The two canonical spellings of one bare host (an uppercase
+            // host or `:443` is now refused by its spelling first).
             (
                 relayCase(
-                    #"{"name": "a", "url": "https://R.Example.Com:443"}, "#
+                    #"{"name": "a", "url": "https://r.example.com"}, "#
                         + #"{"name": "b", "url": "https://r.example.com/"}"#),
-                .duplicateRelayURL("b")
+                .badRelayEntry(2, "url repeats relay entry 1 after parse")
             ),
         ]
         for (json, expected) in cases {
@@ -1315,6 +1320,199 @@ struct RequestVersionTable {
         #expect(text.contains("relays"))
         #expect(text.contains("LAN-only"))
         #expect(text.contains("stale composer"))
+    }
+}
+
+/// The relay set rule's phone door: the request decode runs mint's own set
+/// rule through the shim, so it refuses exactly what mint refuses, names a
+/// refused entry by position in mint's words, and shows none of the entry's
+/// invisible or non-ASCII characters.
+struct RelayInputRule {
+    static let grammar =
+        "the grant-id grammar: lowercase ASCII letters and digits in hyphen-separated "
+        + "groups, at most 128 bytes"
+    static let nameGrammar = "name is not in " + grammar
+    static let regionGrammar = "region is not in " + grammar
+
+    /// A well-formed v5 request whose relays are `relaysJSON`.
+    private func decode(_ relaysJSON: String) throws -> CeremonyRequest {
+        let json =
+            #"{"version": 5, "ceremony_id": "c-1", "installed_epoch": 7, "#
+            + #""grants": {"op": "none"}, "existing": [], "new": [{"endpoint_id": ""#
+            + String(repeating: "22", count: 32) + #"", "capability_pubkey": ""#
+            + String(repeating: "c2", count: 32) + #"", "proposed_petname": "odin"}], "#
+            + #""relays": ["# + relaysJSON + "]}"
+        return try JSONDecoder().decode(CeremonyRequest.self, from: Data(json.utf8))
+    }
+
+    private static let hel1 = #"{"name": "hel1", "url": "https://hel1.relay.proxenos.systems"}"#
+
+    /// Every relay installed today decodes, one at a time, with and without
+    /// a region.
+    @Test func installedRelaysDecode() throws {
+        let installed: [(name: String, url: String, region: String?)] = [
+            ("fsn1", "https://fsn1.relay.proxenos.systems", "eu-fsn1"),
+            ("fsn1", "https://fsn1.relay.proxenos.systems", "eu-central"),
+            ("fsn1", "https://fsn1.relay.proxenos.systems", nil),
+            ("hel1", "https://hel1.relay.proxenos.systems", "eu-hel1"),
+            ("usw1-1", "https://usw1-1.relay.beta.proxenos.systems", "us-west"),
+        ]
+        for row in installed {
+            let region = row.region.map { #", "region": ""# + $0 + "\"" } ?? ""
+            let parsed = try decode(
+                #"{"name": ""# + row.name + #"", "url": ""# + row.url + "\"" + region + "}")
+            #expect(
+                parsed.relays
+                    == [CeremonyRequest.Relay(name: row.name, url: row.url, region: row.region)])
+        }
+    }
+
+    /// Each entry the input rule refuses, placed SECOND behind a good one,
+    /// is refused as entry 2 with mint's reason; for an address the reason
+    /// names the canonical spelling to use.
+    @Test func refusalsAreMintsByPosition() {
+        let cases: [(relay: String, reason: String)] = [
+            // A Cyrillic о in the host: the punycode spelling is named.
+            (
+                #"{"name": "fsn1", "url": "https://fsn1.relay.prоxenos.systems"}"#,
+                #"url is not in its canonical spelling; use "https://fsn1.relay.xn--prxenos-bjg.systems""#
+            ),
+            // A zero-width space in the host, which the parser strips.
+            (
+                #"{"name": "fsn1", "url": "https://fsn1.relay.prox​enos.systems"}"#,
+                #"url is not in its canonical spelling; use "https://fsn1.relay.proxenos.systems""#
+            ),
+            (
+                #"{"name": "fsn1", "url": "https://FSN1.relay.proxenos.systems"}"#,
+                #"url is not in its canonical spelling; use "https://fsn1.relay.proxenos.systems""#
+            ),
+            (
+                #"{"name": "fsn1", "url": "https://fsn1.relay.proxenos.systems:443"}"#,
+                #"url is not in its canonical spelling; use "https://fsn1.relay.proxenos.systems""#
+            ),
+            // A Cyrillic ѕ in the name; a non-breaking hyphen in the region.
+            (
+                #"{"name": "fѕn1", "url": "https://fsn1.relay.proxenos.systems"}"#,
+                Self.nameGrammar
+            ),
+            (
+                #"{"name": "fsn1", "url": "https://fsn1.relay.proxenos.systems", "region": "eu‑fsn1"}"#,
+                Self.regionGrammar
+            ),
+        ]
+        for (relay, reason) in cases {
+            #expect(throws: CeremonyRequestError.badRelayEntry(2, reason), "case: \(relay)") {
+                _ = try decode(Self.hel1 + ", " + relay)
+            }
+        }
+    }
+
+    /// A refused entry is named by its own position, not the last one: the
+    /// refused entry comes FIRST, ahead of hel1.
+    @Test func aRefusedEntryIsNamedByItsOwnPosition() {
+        let refused = #"{"name": "fsn1", "url": "https://fsn1.relay.prоxenos.systems"}"#
+        let reason =
+            #"url is not in its canonical spelling; use "https://fsn1.relay.xn--prxenos-bjg.systems""#
+        #expect(throws: CeremonyRequestError.badRelayEntry(1, reason)) {
+            _ = try decode(refused + ", " + Self.hel1)
+        }
+    }
+
+    /// The set rule is mint's: a duplicate is named by its own position and
+    /// the one it repeats, FIRST or LAST; a host that is not a DNS name or an
+    /// IPv4 address is refused with no suggestion; and `/a` and `/%61`, which
+    /// mint signs as two relays, decode as two.
+    @Test func theSetRuleIsMints() throws {
+        let west = #"{"name": "west", "url": "https://a.example.com"}"#
+        let cases: [(relays: String, position: Int, reason: String)] = [
+            (
+                west + ", " + Self.hel1 + #", {"name": "west", "url": "https://b.example.com"}"#,
+                3, "name repeats relay entry 1"
+            ),
+            (
+                west + #", {"name": "east", "url": "https://a.example.com/"}, "# + Self.hel1,
+                2, "url repeats relay entry 1 after parse"
+            ),
+            (
+                #"{"name": "r", "url": "https://ho\"st.example"}, "# + Self.hel1,
+                1,
+                "url: host is not a DNS name (lowercase letters, digits and hyphens in "
+                    + "dot-separated labels, none starting or ending with a hyphen, at most "
+                    + "63 characters a label and 253 in all) or an IPv4 address"
+            ),
+        ]
+        for (relays, position, reason) in cases {
+            #expect(
+                throws: CeremonyRequestError.badRelayEntry(position, reason), "case: \(relays)"
+            ) { _ = try decode(relays) }
+        }
+        let distinct = try decode(
+            #"{"name": "one", "url": "https://r.example.com/a"}, "#
+                + #"{"name": "two", "url": "https://r.example.com/%61"}"#)
+        #expect(
+            distinct.relays.map(\.url) == ["https://r.example.com/a", "https://r.example.com/%61"])
+    }
+
+    /// The presented refusal is ASCII and carries none of the refused
+    /// entry's characters: a look-alike never reaches the screen this way.
+    @Test func refusalNeverEchoesTheEntry() throws {
+        let rows: [(relay: String, refused: String)] = [
+            (#"{"name": "fѕn1", "url": "https://fsn1.relay.proxenos.systems"}"#, "f\u{455}n1"),
+            (
+                #"{"name": "fsn1", "url": "https://fsn1.relay.prоxenos.systems"}"#,
+                "pr\u{43e}xenos"
+            ),
+            (
+                #"{"name": "fsn1", "url": "https://fsn1.relay.proxenos.systems", "region": "eu‑fsn1"}"#,
+                "eu\u{2011}fsn1"
+            ),
+        ]
+        for (relay, refused) in rows {
+            do {
+                _ = try decode(relay)
+                Issue.record("decoded: \(relay)")
+            } catch {
+                let text = presentableDescription(error)
+                #expect(text.hasPrefix("Relay entry 1 is refused: "))
+                let ascii = text.unicodeScalars.allSatisfy { $0.isASCII }
+                #expect(ascii, "case: \(relay)")
+                #expect(!text.contains(refused), "case: \(relay)")
+            }
+        }
+    }
+
+    /// A C caller that passes one slot as both the position and the length
+    /// is refused with nothing written: the position written over the length
+    /// would hand `pxm_buf_free` the wrong allocation size. The set itself
+    /// is refused, so a write would carry a position and a reason.
+    @Test func aliasedOutParamsAreRefusedWithNothingWritten() {
+        let name = Array("fsn1".utf8)
+        let url = Array("https://FSN1.example".utf8)
+        let region = Array("eu".utf8)
+        var outPtr: UnsafeMutablePointer<UInt8>?
+        var shared: size_t = 7
+        let code = name.withUnsafeBufferPointer { nb in
+            url.withUnsafeBufferPointer { ub in
+                region.withUnsafeBufferPointer { rb in
+                    let ptrs: [UnsafePointer<UInt8>?] = [nb.baseAddress, ub.baseAddress, rb.baseAddress]
+                    let lens = [size_t(name.count), size_t(url.count), size_t(region.count)]
+                    return ptrs.withUnsafeBufferPointer { p in
+                        lens.withUnsafeBufferPointer { l in
+                            withUnsafeMutablePointer(to: &shared) { slot in
+                                pxm_relay_set_input_error(
+                                    p.baseAddress, l.baseAddress,
+                                    p.baseAddress! + 1, l.baseAddress! + 1,
+                                    p.baseAddress! + 2, l.baseAddress! + 2,
+                                    1, slot, &outPtr, slot)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        #expect(code == PXM_ERR_INVALID_ARGUMENT)
+        #expect(shared == 7)
+        #expect(outPtr == nil)
     }
 }
 
@@ -1758,5 +1956,132 @@ struct RestoreReconciliation {
             signer: SoftwareSigner(), store: store,
             confirmedLastSignedEpoch: 0, confirmedLastSignedGrantSeq: 0)
         #expect(artifacts.epoch == 1)
+    }
+}
+
+/// The re-root's phone half (release-readiness R4): what a FRESH phone under
+/// a new root does with the two request shapes the composer can emit from
+/// the fleet's installed snapshot. The composer half (`compose-request
+/// --new-root`) and the agora/seat half (`tools/reroot/rehearse-loopback.sh`)
+/// are proved in the spike; this suite proves the signer's floor decides
+/// which one a new root can start from.
+struct ReRootGenesis {
+    /// The installed fleet the re-root leaves: two members at epoch 29.
+    private static let retiring = [
+        (uuid: fixtureUUID("seat-a"), endpoint: "11", cap: "c1"),
+        (uuid: fixtureUUID("seat-b"), endpoint: "22", cap: "c2"),
+    ]
+
+    /// The request as `compose-request` writes it: v5, no `existing`, every
+    /// installed member as `new` with its keys verbatim and its retiring
+    /// uuid as the proposed petname, `grants: none`, at `installedEpoch`
+    /// (0 for `--new-root`, the installed epoch for `--transition`).
+    private static func composed(installedEpoch: UInt64, id: String) throws -> CeremonyRequest {
+        let rows = retiring.map { member in
+            #"{"capability_pubkey": ""# + fixtureCapabilityHex(member.cap)
+                + #"", "endpoint_id": ""# + String(repeating: member.endpoint, count: 32)
+                + #"", "proposed_petname": ""# + member.uuid + #""}"#
+        }
+        let json =
+            #"{"ceremony_id": ""# + id + #"", "existing": [], "grants": {"op": "none"}, "#
+            + #""installed_epoch": "# + String(installedEpoch) + #", "new": ["#
+            + rows.joined(separator: ", ") + #"], "relays": [], "version": 5}"#
+        return try JSONDecoder().decode(CeremonyRequest.self, from: Data(json.utf8))
+    }
+
+    /// A phone that has never signed: the provision path's confirmed zeros.
+    private static func signFresh(
+        _ request: CeremonyRequest, store: AnchorBackedBaselineStore, signer: RootSigner
+    ) throws -> CeremonyEngine.Artifacts {
+        try CeremonyEngine.sign(
+            request: request, signer: signer, store: store,
+            confirmedLastSignedEpoch: 0, confirmedLastSignedGrantSeq: 0)
+    }
+
+    /// `--new-root`'s shape signs as the new root's epoch 1: every member
+    /// re-enrolled under a FRESH uuid, the retiring uuid kept only as the
+    /// phone-local petname.
+    @Test func theNewRootShapeSignsAsEpochOne() throws {
+        let store = AnchorBackedBaselineStore()
+        let artifacts = try Self.signFresh(
+            try Self.composed(installedEpoch: 0, id: "genesis"), store: store,
+            signer: SoftwareSigner())
+        #expect(artifacts.epoch == 1)
+        #expect(artifacts.certCount == 2)
+        #expect(artifacts.grantSet == nil, "a genesis leaves the grant plane untouched")
+        let retired = Set(Self.retiring.map(\.uuid))
+        #expect(artifacts.allocatedUUIDs.count == 2)
+        #expect(artifacts.allocatedUUIDs.allSatisfy(DeviceIdentity.isCanonicalDeviceUUID))
+        #expect(retired.isDisjoint(with: artifacts.allocatedUUIDs))
+        let petnames = try #require(try store.load()?.petnames)
+        #expect(Set(petnames.values) == retired)
+    }
+
+    /// `--transition`'s shape carries the installed epoch, and a fresh
+    /// phone's epoch 1 is not above it: the floor refuses, so a new root
+    /// cannot start from the transition request.
+    @Test func theTransitionShapeRefusesOnAFreshPhone() throws {
+        let store = AnchorBackedBaselineStore()
+        #expect(throws: CeremonyError.epochBehindFleet(signing: 1, installed: 29)) {
+            _ = try Self.signFresh(
+                try Self.composed(installedEpoch: 29, id: "transition"), store: store,
+                signer: SoftwareSigner())
+        }
+        #expect(try store.load() == nil, "the refusal recorded nothing")
+    }
+
+    /// The runbook's trap, pinned so nobody relies on the phone to catch it:
+    /// the OLD phone (baseline 29) signs the `--new-root` request as epoch
+    /// 30 — an all-new membership that drops every installed member. Only
+    /// the fingerprint check before import stands between the two.
+    @Test func theOldPhoneWouldSignTheGenesisAsAnIdentityReset() throws {
+        let members = Self.retiring.map { member in
+            CeremonyRequest.Member(
+                name: member.uuid, endpointIDHex: String(repeating: member.endpoint, count: 32),
+                capabilityPubkeyHex: fixtureCapabilityHex(member.cap))
+        }
+        let store = InMemoryBaselineStore(baseline: baseline(epoch: 29, members: members))
+        let artifacts = try CeremonyEngine.sign(
+            request: try Self.composed(installedEpoch: 0, id: "genesis"),
+            signer: SoftwareSigner(), store: store)
+        #expect(artifacts.epoch == 30)
+        let signed = Set(store.baseline?.members.map(\.name) ?? [])
+        #expect(signed.isDisjoint(with: Self.retiring.map(\.uuid)))
+    }
+
+    /// Signing 2: the first grant set under the new root, at epoch 2 with
+    /// every member `existing` under its NEW uuid and the standing grants
+    /// re-issued against those uuids — grant seq 1 from the bootstrap
+    /// floor.
+    @Test func theSecondSigningCarriesTheGrantsAtSeqOne() throws {
+        let signer = SoftwareSigner()
+        let store = AnchorBackedBaselineStore()
+        let t0: UInt64 = 1_800_000_000
+        let now = Date(timeIntervalSince1970: TimeInterval(t0))
+        let genesis = try CeremonyEngine.sign(
+            request: try Self.composed(installedEpoch: 0, id: "genesis"), signer: signer,
+            store: store, confirmedLastSignedEpoch: 0, confirmedLastSignedGrantSeq: 0, now: now)
+        let existing = zip(genesis.allocatedUUIDs, Self.retiring).map { uuid, member in
+            CeremonyRequest.Existing(
+                uuid: uuid, endpointIDHex: String(repeating: member.endpoint, count: 32),
+                capabilityPubkeyHex: fixtureCapabilityHex(member.cap))
+        }
+        let seat = genesis.allocatedUUIDs[0]
+        let record = CeremonyRequest.GrantRecord(
+            grantID: "adm-reroot-1", subjectUser: "123e4567-e89b-12d3-a456-426614174000",
+            seatDeviceUUID: seat, grantClass: .sshAdmission,
+            binding: .sshAdmission(
+                .init(dialerDeviceUUIDs: [genesis.allocatedUUIDs[1]], targetServices: ["ssh"])),
+            notBeforeUnix: t0, expiresAtUnix: t0 + 3_600, useCount: nil, humanInLoop: false)
+        let grants = CeremonyRequest(
+            version: 5, ceremonyID: "grants", installedEpoch: 1, existing: existing, new: [],
+            relays: [],
+            grants: .replace(
+                .init(installedSeq: 0, refreshIntervalSecs: 604_800, records: [record])))
+        let artifacts = try CeremonyEngine.sign(
+            request: grants, signer: signer, store: store, now: now)
+        #expect(artifacts.epoch == 2)
+        #expect(artifacts.grantSetSeq == 1)
+        #expect(artifacts.grantSet?.isEmpty == false)
     }
 }

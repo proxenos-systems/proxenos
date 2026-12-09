@@ -4589,7 +4589,10 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   arrive as files and signed artifacts leave as files, and that isolation
   is load-bearing, not incidental. The relay-subscription pane adds
   **exactly two origins**: the entitlement service (the app's own egress)
-  and StoreKit (OS-mediated, no app-level socket). The rules:
+  and StoreKit (OS-mediated, no app-level socket); these are the app's own
+  network origins. Since 2026-11-04 the purchase screen also lets the user
+  open a third host, `www.proxenos.systems`, in Safari: the two pinned
+  policy URLs below. The app opens no socket to it. The rules:
   - **ONE network-bearing source file** in the app target
     (`EntitlementClient.swift`), with the origin a build CONSTANT — never a
     field, a discovered value, or anything a ceremony request can
@@ -4599,22 +4602,38 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
     its `Info.plist` from build settings, so an exception would live as
     `INFOPLIST_KEY_NSAppTransportSecurity*` in the pbxproj — that is where
     the check looks.)
-  - **The ceremony and signing paths stay byte-unchanged**, proven by diff
-    rather than asserted: `CeremonyEngine`, `CeremonyRequest`, `RootSigner`,
-    `SecureEnclaveSigner`, `MeshCertFFI`, `RootQR`, `Baseline`,
+  - **The ceremony and signing paths stay byte-unchanged**, proven from each
+    path's entry (mode and blob) in the commit, the index and the work tree
+    rather than asserted, apart from an exact, commit-cited transition listed
+    in the script's `APPROVED_CHANGES`: `CeremonyEngine`, `CeremonyRequest`,
+    `RootSigner`, `SecureEnclaveSigner`, `MeshCertFFI`, `RootQR`, `Baseline`,
     `MembershipDiff`, `GrantDiff` (the ninth, joined at gortyn/1.1 M7).
+  - **System URL hand-offs are pinned (2026-11-04, the operator's ruling,
+    #813).** The pane hands exactly two fixed URLs to the system browser:
+    the Terms of Service (`https://www.proxenos.systems/terms/`) and the
+    Privacy Policy (`https://www.proxenos.systems/privacy/`), which App
+    Review 3.1.2 requires in the purchase flow. They are handed off from
+    `SubscriptionView.swift` alone. A hand-off opens no app-level socket and
+    sends no app bytes; the system opens the page. No other file hands a URL
+    to the system (`Link`, `openURL`, `UIApplication.shared.open`, an
+    in-app browser).
   - **Nothing root-signed leaves except the subscribe-bind proof**, which is
     scoped to one server nonce and one Apple transaction and is worthless
     outside that pair.
-  Enforced by `ios/tools/assert-bounded-egress.sh` — **runbook-invoked, not
-  CI-covered** (CI's `ios` lane runs the app's tests, not this script; its
-  output belongs in the commit body of any `ios/` change). The subscribe-bind message is assembled
+  Enforced by `ios/tools/assert-bounded-egress.sh`, run on the real tree in
+  CI's `agent-hooks` job against the change's own base (a pull request's base
+  tip, a queue entry's base, a push's before-sha); a change to a signing path
+  passes only as an exact, commit-cited transition listed in the script
+  (`APPROVED_CHANGES`) (CI runs the PR's own copy of the script, so an edit to
+  the script itself is guarded by review; a GitHub-side guard is
+  owed/release-readiness/t9/24). The subscribe-bind message is assembled
   in native Swift rather than through `ios/mesh-cert-ffi`: a deliberate,
   bounded exception to the stamping discipline above, admissible because the
   artifact is a challenge-response — nothing stamped, nothing persisted, no
   validity window beyond the nonce's — and because routing it through the
   shim would require rebuilding the signing XCFramework, which is exactly
-  the diff the third rule keeps empty. The committed
+  the diff the third rule keeps empty unless an exact transition is
+  approved. The committed
   `subscribe-bind-*` vectors are what keep the two implementations honest;
   ARTIFACT assembly (certs, snapshots) stays FFI-only, without exception.
   The entitlement service's `/v1/*` shapes are now a **cross-boundary
@@ -5670,12 +5689,17 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   `grant-approval-render-v1.json`); ONE `.userPresence` evaluation
   covers certs + snapshot + grant records + set, and the signed
   `grant-set-<seq>.bin` exports beside the snapshot under the same
-  drops-together persistence. Relay entries pre-validate on-phone as a MIRROR
-  of the mint rules — canonical https URL (non-empty host, no trailing
-  dot, no userinfo/query/fragment), non-empty unique names, unique
-  NORMALIZED URLs (lowercased host, default port dropped — the
-  parsed-equality approximation); the crate re-validates
-  authoritatively at mint through the shim, which force-stamps the
+  drops-together persistence. Relay entries pre-validate on-phone
+  through the shim with the mint's own set check (the phase-5 rider as
+  amended: each entry a canonical https URL (non-empty host, no trailing
+  dot, no userinfo/query/fragment) already in its canonical spelling,
+  its host lowercase LDH labels, none starting or ending with a hyphen,
+  within DNS's length limits (63 bytes a label, 253 in all), or a
+  dotted-quad IPv4 address, names and
+  regions in the grant-id grammar; across the set, unique names and
+  URLs unique after parse, a duplicate refused by its position); the
+  crate re-validates authoritatively at mint through
+  the shim, which force-stamps the
   relay roles (the phone check is UX-loud pre-validation, never the
   enforcement). The v4-era digest construction (kept VERBATIM under
   v5, before the appended grant block above) folds — after the

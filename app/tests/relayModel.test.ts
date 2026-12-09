@@ -7,6 +7,10 @@
 import { describe, expect, it } from "vitest";
 import {
   changeCount,
+  composeDraftKey,
+  composeReady,
+  composedRelayUrl,
+  previewSlot,
   changeLabel,
   diffSelections,
   draftChangeLabel,
@@ -22,6 +26,7 @@ import {
   savedSummary,
   toggle,
   undoChange,
+  RELAY_URL_PREFIX,
   type RelayFacts,
 } from "../src/lib/relayModel";
 
@@ -225,5 +230,96 @@ describe("undo of a dropped unknown name on a key-absent draft", () => {
     const undone = undoChange(draft, saved, drop!, A);
     expect(undone).toEqual(["fsn1", "beta", "ghost"]);
     expect(diffSelections(saved, undone, A)).toEqual([{ kind: "add", name: "beta" }]);
+  });
+});
+
+describe("the composer's address field", () => {
+  it("starts with https:// and leaves the untouched prefix as it is", () => {
+    expect(RELAY_URL_PREFIX).toBe("https://");
+    expect(composedRelayUrl("https://")).toBe("https://");
+  });
+  it("keeps a host typed after the prefix", () => {
+    expect(composedRelayUrl("https://fsn1.relay.proxenos.systems")).toBe(
+      "https://fsn1.relay.proxenos.systems",
+    );
+  });
+  it("drops the prefix when a full address is pasted after it", () => {
+    expect(composedRelayUrl("https://https://fsn1.relay.proxenos.systems")).toBe(
+      "https://fsn1.relay.proxenos.systems",
+    );
+    // Its own scheme is kept, for the input rule to refuse by name.
+    expect(composedRelayUrl("https://http://fsn1.relay.proxenos.systems")).toBe(
+      "http://fsn1.relay.proxenos.systems",
+    );
+  });
+  it("leaves an address that replaced the prefix alone", () => {
+    expect(composedRelayUrl("https://hel1.relay.proxenos.systems/")).toBe(
+      "https://hel1.relay.proxenos.systems/",
+    );
+    expect(composedRelayUrl("hel1.relay.proxenos.systems")).toBe("hel1.relay.proxenos.systems");
+  });
+});
+
+describe("composeReady (the composer's Compose button and its click)", () => {
+  const a = [{ name: "r", url: "https://a.example", region: null }];
+  const b = [{ name: "r", url: "https://b.example", region: null }];
+  const clean = { errors: [] as string[] };
+
+  it("is off while the shown preview is an earlier draft's, even a clean one", () => {
+    expect(composeReady(clean, composeDraftKey(a), composeDraftKey(b), 1, false, false)).toBe(false);
+  });
+
+  it("is on when the shown preview was computed for exactly the current draft", () => {
+    expect(composeReady(clean, composeDraftKey(a), composeDraftKey(a), 1, false, false)).toBe(true);
+  });
+
+  it("is off with a refusal, with no preview, and before any reply", () => {
+    const key = composeDraftKey(a);
+    expect(composeReady({ errors: ["relay entry 1: url"] }, key, key, 1, false, false)).toBe(false);
+    expect(composeReady(null, key, key, 1, false, false)).toBe(false);
+    expect(composeReady(clean, null, key, 1, false, false)).toBe(false);
+  });
+
+  it("is off while a request is in flight, even when the key matches the shown preview", () => {
+    // Preview A shown, a row added then removed before its reply: the key is A's again.
+    const key = composeDraftKey(a);
+    expect(composeReady(clean, key, key, 1, false, true)).toBe(false);
+    expect(composeReady(clean, key, key, 1, false, false)).toBe(true);
+  });
+
+  it("takes an empty draft only with the LAN-only confirmation", () => {
+    const empty = composeDraftKey([]);
+    expect(composeReady(clean, empty, empty, 0, false, false)).toBe(false);
+    expect(composeReady(clean, empty, empty, 0, true, false)).toBe(true);
+  });
+
+  it("keys a draft by every row's bytes, region absence included", () => {
+    expect(composeDraftKey(a)).toBe(composeDraftKey([{ ...a[0] }]));
+    expect(composeDraftKey(a)).not.toBe(composeDraftKey([{ ...a[0], region: "" }]));
+    expect(composeDraftKey(a)).not.toBe(composeDraftKey([{ ...a[0], name: "r " }]));
+  });
+});
+
+describe("previewSlot (the compose preview's slot)", () => {
+  const clean = ["fsn1 row", "hel1 row"];
+
+  it("shows a clean set's own rows", () => {
+    expect(previewSlot([], ["a"], clean)).toEqual({ rows: ["a"], rowsHidden: false, refused: false });
+  });
+
+  it("keeps the last clean rows, hidden, under a refused set's sentence", () => {
+    expect(previewSlot(["relay entry 1: url"], [], clean)).toEqual({
+      rows: clean,
+      rowsHidden: true,
+      refused: true,
+    });
+  });
+
+  it("has no rows to keep before any clean preview", () => {
+    expect(previewSlot(["relay entry 1: url"], [], null)).toEqual({
+      rows: [],
+      rowsHidden: true,
+      refused: true,
+    });
   });
 });

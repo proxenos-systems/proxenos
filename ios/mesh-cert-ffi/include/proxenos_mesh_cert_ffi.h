@@ -49,9 +49,8 @@ extern "C" {
 #define PXM_ERR_BAD_CERT_BYTES 4
 /* An error the marshaling layer did not expect — a shim bug, not yours. */
 #define PXM_ERR_INTERNAL 5
-/* A relay entry failed the crate's mint-time validation: canonical https
- * URL (non-empty host, no trailing dot, no userinfo/query/fragment),
- * non-empty unique names, URL uniqueness after parse. byzantion/5.2. */
+/* A relay entry failed the crate's mint-time validation: the relay set rule
+ * (pxm_relay_set_input_error). byzantion/5.2. */
 #define PXM_ERR_INVALID_RELAY_ENTRY 6
 /* Signing bytes handed to an assembler do not start with the expected
  * domain label — a stale or cross-typed signer output. byzantion/5.2. */
@@ -330,6 +329,27 @@ int32_t pxm_grant_set_signing_bytes_v1(
 int32_t pxm_assemble_grant_set_v1(
     const uint8_t *signing_bytes, size_t signing_bytes_len,
     const uint8_t *sig64, size_t sig64_len,
+    uint8_t **out_ptr, size_t *out_len);
+
+/* Check a relay set against the crate's mint rule
+ * (proxenos_mesh_cert::relay_set_input_errors, the ONE rule every door
+ * applies), as three parallel string columns like
+ * pxm_external_snapshot_signing_bytes's. The request decode calls this
+ * before the approval screen. On PXM_OK *out_position is the first refused
+ * entry's 1-based position and the out-buffer the crate's reason as UTF-8,
+ * which never carries an entry's text; when the set passes, *out_position is
+ * 0 and the buffer EMPTY. Release the buffer with pxm_buf_free either way.
+ * PXM_ERR_INVALID_ARGUMENT (out params untouched): a NULL pointer, out
+ * params that overlap (they must be three distinct objects), or a string
+ * that is not UTF-8. The overlap check compares addresses only: one object
+ * mapped at two addresses is not detected and breaks this contract. An
+ * empty region string = unspecified. */
+int32_t pxm_relay_set_input_error(
+    const uint8_t *const *relay_name_ptrs, const size_t *relay_name_lens,
+    const uint8_t *const *relay_url_ptrs, const size_t *relay_url_lens,
+    const uint8_t *const *relay_region_ptrs, const size_t *relay_region_lens,
+    size_t relay_count,
+    size_t *out_position,
     uint8_t **out_ptr, size_t *out_len);
 
 /* Release a pxm_* out-buffer. NULL ptr is a no-op; (ptr, len) must be

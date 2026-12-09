@@ -17,23 +17,22 @@
 //! digest. The ceiling-only compose NEVER emits `new` members or petnames
 //! (the array stays present-and-empty), and its v5 `grants` block is
 //! pinned to the ONE value the app can express — `{"op":"none"}`, the
-//! grant plane structurally untouched — which is why the app still needs
-//! no mesh-cert and no grants dep (the spike CLI is the ratified grant
-//! composer seat; operator decision at Chunk E plan review). Known gap
+//! grant plane structurally untouched — which is why the app composes no
+//! grant (the spike CLI is the ratified grant composer seat; operator
+//! decision at Chunk E plan review). Known gap
 //! until this chunk's phone increment (M5b) lands: the app emits v5 while
 //! the on-device decode still accepts v4 — no ceremony runs in that
 //! window, and a v5 file refuses LOUDLY on-device (`unsupportedVersion`),
 //! never silently (the same gap v4 crossed at B-series).
 //!
-//! Relay validation MIRRORS mint (`proxenos-mesh-cert`'s private
-//! `relay_url_canonical` + `validate_and_stamp_relays`): UX-loud
-//! pre-validation, never the enforcement — the cert crate re-validates
-//! authoritatively at mint through the shim. The empty relay set needs
+//! Relay validation CALLS mint's own set rule
+//! (`proxenos_mesh_cert::relay_set_input_errors`, the one rule every door
+//! shares): UX-loud pre-validation, never the enforcement — the cert crate re-validates authoritatively at mint
+//! through the shim. The empty relay set needs
 //! the explicit LAN-only confirmation (the composer-side XOR discipline:
 //! `--relay …` XOR `--lan-only`; an accidental empty ceiling must be
 //! impossible to emit silently).
 
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use sha2::Digest;
@@ -156,59 +155,23 @@ fn request_v5_bytes(
 
 // --- validation (the mint mirror) ---------------------------------------
 
-/// The pinned canonical-form rules for a relay URL — a MIRROR of the
-/// mint rules (the ADR 0019 rider; `proxenos-mesh-cert`'s private
-/// `relay_url_canonical`, kept textually in lockstep): parseable https
-/// URL, non-empty host, no trailing dot (iroh's `RelayUrl` treats
-/// `host.` and `host` as DIFFERENT urls), no userinfo/query/fragment.
-/// Returns the parsed URL — its normalized form is the uniqueness key
-/// (parsed equality, never raw strings).
-fn relay_url_canonical(raw: &str) -> Result<url::Url, &'static str> {
-    let parsed: url::Url = raw.parse().map_err(|_| "unparseable URL")?;
-    if parsed.scheme() != "https" {
-        return Err("scheme must be https");
-    }
-    match parsed.host_str() {
-        None | Some("") => return Err("missing host"),
-        Some(host) if host.ends_with('.') => return Err("trailing dot in host"),
-        Some(_) => {}
-    }
-    if !parsed.username().is_empty() || parsed.password().is_some() {
-        return Err("userinfo not allowed");
-    }
-    if parsed.query().is_some() {
-        return Err("query not allowed");
-    }
-    if parsed.fragment().is_some() {
-        return Err("fragment not allowed");
-    }
-    Ok(parsed)
-}
-
 /// Every mint refusal for the drafted relay set, collected (mint refuses
-/// on the first; a preview wants them all). Message text follows mint's
-/// `InvalidRelayEntry` strings so the operator sees the same words the
-/// authoritative check would use.
+/// on the first; a preview wants them all), in mint's own words: each named by
+/// its position, never by its text.
 fn validate_relays(relays: &[CeremonyRelayInput]) -> Vec<String> {
-    let mut errors = Vec::new();
-    let mut seen_names: HashSet<&str> = HashSet::new();
-    let mut seen_urls: HashSet<url::Url> = HashSet::new();
-    for entry in relays {
-        if entry.name.is_empty() {
-            errors.push(format!("empty name ({:?})", entry.url));
-        } else if !seen_names.insert(&entry.name) {
-            errors.push(format!("duplicate name {:?}", entry.name));
-        }
-        match relay_url_canonical(&entry.url) {
-            Err(reason) => errors.push(format!("{reason} ({:?})", entry.url)),
-            Ok(parsed) => {
-                if !seen_urls.insert(parsed) {
-                    errors.push(format!("duplicate URL after parse ({:?})", entry.url));
-                }
-            }
-        }
-    }
-    errors
+    let entries: Vec<proxenos_mesh_cert::RelayEntry> = relays
+        .iter()
+        .map(|r| proxenos_mesh_cert::RelayEntry {
+            name: r.name.clone(),
+            url: r.url.clone(),
+            region: r.region.clone().unwrap_or_default(),
+            roles: 0,
+        })
+        .collect();
+    proxenos_mesh_cert::relay_set_input_errors(&entries)
+        .into_iter()
+        .map(|(position, reason)| format!("relay entry {position}: {reason}"))
+        .collect()
 }
 
 /// The composer-side XOR discipline (`--relay …` XOR `--lan-only`): an
@@ -225,24 +188,36 @@ fn check_lan_only(relays_empty: bool, lan_only_confirmed: bool) -> Result<(), &'
     }
 }
 
-/// Boundary normalization for operator-typed rows: trim name/url, and an
-/// empty or whitespace-only region collapses to `None` (the tag-98 seed
-/// already carries `None`; typed input may carry `""`). The mint-mirror
-/// rules then apply to the normalized values.
+/// Boundary normalization for operator-typed rows: only an empty region
+/// collapses to `None` (the tag-98 seed already carries `None`; typed
+/// input may carry `""`). Every other byte reaches the set rule as the
+/// field holds it, so a stray space draws mint's own refusal, never a
+/// silent repair here.
 fn normalize(relays: Vec<CeremonyRelayInput>) -> Vec<CeremonyRelayInput> {
     relays
         .into_iter()
         .map(|r| CeremonyRelayInput {
-            name: r.name.trim().to_string(),
-            url: r.url.trim().to_string(),
-            region: r
-                .region
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string),
+            region: r.region.filter(|s| !s.is_empty()),
+            ..r
         })
         .collect()
+}
+
+/// The preview's refusals and diff rows. A set with any refusal shows no
+/// rows: a refused entry's text never renders, and dropping only the
+/// refused rows would show an installed relay under a refused entry's
+/// name as removed, which is false.
+fn preview_rows(
+    baseline: &[MeshRelayAuthorizedView],
+    relays: &[CeremonyRelayInput],
+) -> (Vec<String>, Vec<CeremonyDiffRow>) {
+    let errors = validate_relays(relays);
+    let rows = if errors.is_empty() {
+        diff_rows(baseline, relays)
+    } else {
+        Vec::new()
+    };
+    (errors, rows)
 }
 
 // --- diff projection ------------------------------------------------------
@@ -401,9 +376,10 @@ pub async fn ceremony_preview(
             Ok(fp) => (Some(fp), None),
             Err(e) => (None, Some(e)),
         };
+    let (errors, rows) = preview_rows(&status.relays.authorized, &relays);
     Ok(CeremonyPreview {
-        errors: validate_relays(&relays),
-        rows: diff_rows(&status.relays.authorized, &relays),
+        errors,
+        rows,
         lan_only: relays.is_empty(),
         member_names: status
             .members
@@ -717,6 +693,20 @@ mod tests {
             relay("hel1", HEL1, None),
         ]);
         assert!(errors.is_empty(), "{errors:?}");
+        // Every relay installed in a snapshot today, one compose each.
+        for installed in [
+            relay("fsn1", FSN1, Some("eu-fsn1")),
+            relay("fsn1", FSN1, Some("eu-central")),
+            relay("hel1", HEL1, Some("eu-hel1")),
+            relay(
+                "usw1-1",
+                "https://usw1-1.relay.beta.proxenos.systems",
+                Some("us-west"),
+            ),
+        ] {
+            let errors = validate_relays(std::slice::from_ref(&installed));
+            assert!(errors.is_empty(), "{installed:?}: {errors:?}");
+        }
     }
 
     #[test]
@@ -745,26 +735,45 @@ mod tests {
                 "scheme must be https",
             ),
             (vec![relay("a", "not a url", None)], "unparseable URL"),
-            (vec![relay("", FSN1, None)], "empty name"),
+            (
+                vec![relay("", FSN1, None)],
+                "relay entry 1: name is not in the grant-id grammar",
+            ),
             (
                 vec![relay("a", FSN1, None), relay("a", HEL1, None)],
-                "duplicate name \"a\"",
+                "relay entry 2: name repeats relay entry 1",
             ),
-            // Parsed equality is the uniqueness key: case-folded host...
+            // Parsed equality is the uniqueness key: the two canonical
+            // spellings of one bare host.
             (
                 vec![
-                    relay("a", "https://Host.Example", None),
-                    relay("b", "https://host.example", None),
+                    relay("a", "https://host.example", None),
+                    relay("b", "https://host.example/", None),
                 ],
-                "duplicate URL after parse",
+                "relay entry 2: url repeats relay entry 1 after parse",
             ),
-            // ...and the dropped default port.
+            // The input rule, shared with mint: a non-canonical spelling
+            // refuses naming the fix...
             (
-                vec![
-                    relay("a", "https://host.example:443", None),
-                    relay("b", "https://host.example", None),
-                ],
-                "duplicate URL after parse",
+                vec![relay("a", "https://Host.Example:443", None)],
+                "relay entry 1: url is not in its canonical spelling; use \"https://host.example\"",
+            ),
+            (
+                vec![relay(
+                    "a",
+                    "https://fsn1.relay.pr\u{43e}xenos.systems",
+                    None,
+                )],
+                "use \"https://fsn1.relay.xn--prxenos-bjg.systems\"",
+            ),
+            // ...and a name or region outside the grant-id grammar refuses.
+            (
+                vec![relay("f\u{455}n1", FSN1, None)],
+                "relay entry 1: name is not in the grant-id grammar",
+            ),
+            (
+                vec![relay("fsn1", FSN1, Some("EU fsn1"))],
+                "relay entry 1: region is not in the grant-id grammar",
             ),
         ];
         for (input, want) in arms {
@@ -774,6 +783,64 @@ mod tests {
                 "expected {want:?} in {errors:?}",
             );
         }
+    }
+
+    /// A refused entry is reported by position, never echoed: a look-alike
+    /// or invisible character must not reach the screen that reports it.
+    #[test]
+    fn validation_never_echoes_a_refused_value() {
+        for (name, url, region) in [
+            ("fsn1", "https://fsn1.relay.prox\u{200b}enos.systems", None),
+            ("fsn1", "https://fsn1.relay.pr\u{43e}xenos.systems", None),
+            ("f\u{455}n1", FSN1, None),
+            ("fsn1", FSN1, Some("eu\u{2011}fsn1")),
+        ] {
+            let errors = validate_relays(&[relay(name, url, region)]);
+            assert_eq!(errors.len(), 1, "{errors:?}");
+            assert!(errors[0].is_ascii(), "{errors:?}");
+            for raw in [name, url, region.unwrap_or("")] {
+                if !raw.is_ascii() {
+                    assert!(!errors[0].contains(raw), "echoed {raw:?}: {errors:?}");
+                }
+            }
+        }
+    }
+
+    /// A row the input rule refused never reaches the uniqueness checks: a
+    /// second look-alike row would otherwise be reported as a duplicate BY
+    /// VALUE, echoing it. Two refused rows, two positional errors, nothing
+    /// else.
+    #[test]
+    fn validation_never_dedups_a_refused_row() {
+        let lookalike = "https://fsn1.relay.pr\u{43e}xenos.systems";
+        for rows in [
+            vec![
+                relay("f\u{455}n1", FSN1, None),
+                relay("f\u{455}n1", HEL1, None),
+            ],
+            vec![relay("a", lookalike, None), relay("b", lookalike, None)],
+        ] {
+            let errors = validate_relays(&rows);
+            assert_eq!(errors.len(), 2, "{errors:?}");
+            assert!(errors[0].starts_with("relay entry 1: "), "{errors:?}");
+            assert!(errors[1].starts_with("relay entry 2: "), "{errors:?}");
+            assert!(errors.iter().all(|e| e.is_ascii()), "{errors:?}");
+        }
+    }
+
+    /// A refused row is named by its own position, not the last one: the
+    /// refused row comes FIRST, ahead of an installed relay.
+    #[test]
+    fn validation_names_a_refused_row_by_its_own_position() {
+        let rows = [
+            relay("fsn1", "https://fsn1.relay.pr\u{43e}xenos.systems", None),
+            relay("hel1", HEL1, Some("eu-hel1")),
+        ];
+        assert_eq!(
+            validate_relays(&rows),
+            ["relay entry 1: url is not in its canonical spelling; \
+                 use \"https://fsn1.relay.xn--prxenos-bjg.systems\""]
+        );
     }
 
     #[test]
@@ -788,15 +855,68 @@ mod tests {
     }
 
     #[test]
-    fn normalize_trims_and_collapses_empty_region() {
-        let out = normalize(vec![CeremonyRelayInput {
-            name: " fsn1 ".to_string(),
-            url: format!(" {FSN1} "),
-            region: Some("  ".to_string()),
-        }]);
-        assert_eq!(out[0].name, "fsn1");
-        assert_eq!(out[0].url, FSN1);
-        assert_eq!(out[0].region, None);
+    fn normalize_keeps_bytes_and_collapses_only_an_empty_region() {
+        let out = normalize(vec![
+            relay(" fsn1 ", &format!(" {FSN1} "), Some("  ")),
+            relay("hel1", HEL1, Some("")),
+        ]);
+        assert_eq!(out[0].name, " fsn1 ");
+        assert_eq!(out[0].url, format!(" {FSN1} "));
+        assert_eq!(out[0].region.as_deref(), Some("  "));
+        assert_eq!(out[1].region, None);
+    }
+
+    /// A typed stray space is mint's refusal, by position, at both doors'
+    /// shared path (normalize, then the set rule), never a silent repair.
+    #[test]
+    fn a_stray_space_is_refused_not_trimmed() {
+        for (row, want) in [
+            (
+                relay("fsn1", FSN1, Some(" ")),
+                "relay entry 1: region is not in the grant-id grammar",
+            ),
+            (
+                relay("fsn1", &format!(" {FSN1}"), None),
+                "relay entry 1: url",
+            ),
+            (
+                relay("fsn1", &format!("{FSN1} "), None),
+                "relay entry 1: url",
+            ),
+            (
+                relay("fsn1 ", FSN1, None),
+                "relay entry 1: name is not in the grant-id grammar",
+            ),
+        ] {
+            let errors = validate_relays(&normalize(vec![row]));
+            assert_eq!(errors.len(), 1, "{errors:?}");
+            assert!(errors[0].starts_with(want), "expected {want:?}: {errors:?}");
+        }
+    }
+
+    /// A set with any refusal previews no rows, so a refused entry's text
+    /// (a directional control in its name, say) never renders; a clean set
+    /// previews exactly its diff.
+    #[test]
+    fn a_refused_set_previews_no_rows() {
+        let baseline = vec![authorized("fsn1", FSN1, None)];
+        let refused = vec![relay("fsn1", FSN1, None), relay("hel1\u{202e}", HEL1, None)];
+        let (errors, rows) = preview_rows(&baseline, &refused);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(
+            errors[0].starts_with("relay entry 2: name is not in the grant-id grammar"),
+            "{errors:?}"
+        );
+        assert!(rows.is_empty(), "{rows:?}");
+
+        let clean = vec![relay("fsn1", FSN1, None), relay("hel1", HEL1, None)];
+        let (errors, rows) = preview_rows(&baseline, &clean);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(
+            format!("{rows:?}"),
+            format!("{:?}", diff_rows(&baseline, &clean))
+        );
+        assert_eq!(rows.len(), 2);
     }
 
     // --- the diff-row projection table ---

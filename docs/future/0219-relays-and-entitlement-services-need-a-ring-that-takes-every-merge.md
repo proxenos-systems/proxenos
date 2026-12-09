@@ -14,7 +14,7 @@
 > [`0188`](0188-the-relays-default-journal-records-client-addresses.md) and
 > [`0189`](0189-the-entitlement-service-logs-each-roots-voucher-fetches.md)
 > (the privacy items that apply once outsiders use a ring);
-> `docs/beta/README.md` on `release-readiness/beta` (the tester ring);
+> `docs/beta/README.md` on `release-readiness/beta-2` (the tester ring);
 > `docs/prds/release-readiness/README.md` §Rings and §T8.
 
 ## The operator's direction (2026-10-12)

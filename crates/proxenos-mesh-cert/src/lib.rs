@@ -986,13 +986,17 @@ pub struct RevocationList {
 #[derive(Clone, PartialEq, Message)]
 pub struct RelayEntry {
     /// The stable human handle — the diff/display/selection key (URLs may
-    /// rotate under a name by ceremony). Mint requires non-empty and unique.
+    /// rotate under a name by ceremony). Mint requires the grant-id grammar
+    /// and uniqueness ([`relay_set_input_errors`]).
     #[prost(string, tag = "1")]
     pub name: String,
     /// The enforcement key: signed as the exact string, compared seat-side as
     /// parsed-URL equality, never raw strings. Mint enforces the canonical
     /// form (https, non-empty host, no trailing dot, no
-    /// userinfo/query/fragment; unique after parse).
+    /// userinfo/query/fragment; unique after parse), a DNS-name or IPv4 host
+    /// and the canonical spelling ([`relay_set_input_errors`]); verify
+    /// enforces the form only, so an entry signed before the input rule keeps
+    /// its meaning.
     #[prost(string, tag = "2")]
     pub url: String,
     /// Closed bitflags ([`RELAY_ROLE_RELAY`] is the only bit v2 mints; bit 2
@@ -1001,7 +1005,7 @@ pub struct RelayEntry {
     #[prost(uint32, tag = "3")]
     pub roles: u32,
     /// Advisory display/grouping tag (e.g. `eu-fsn1`), never enforcement.
-    /// Empty = unspecified.
+    /// Empty = unspecified; otherwise mint requires the grant-id grammar.
     #[prost(string, tag = "4")]
     pub region: String,
 }
@@ -1150,7 +1154,7 @@ pub enum CertError {
     /// The snapshot's `format_version` is not one this validator implements.
     #[error("unsupported snapshot format_version")]
     UnsupportedSnapshotFormatVersion,
-    /// A relay entry failed mint-time validation (the canonical-form rules,
+    /// A relay entry failed mint-time validation (the relay input rule,
     /// name/URL uniqueness) — an honest phone never emits a bad entry, so the
     /// builders refuse at the source (the force-stamp discipline). The reason
     /// string is diagnostic, not a stable vocabulary.
@@ -1302,9 +1306,9 @@ impl MeshRoot {
     }
 
     /// [`sign_snapshot`](Self::sign_snapshot) with an authorized-relay
-    /// ceiling (byzantion/5.1, ADR 0019). Entries are validated + role-stamped
-    /// at mint (the canonical-form rules; see [`RelayEntry`]) — malformed
-    /// input refuses, an honest signer never emits a bad entry.
+    /// ceiling (byzantion/5.1, ADR 0019). Entries are validated by the relay
+    /// set rule ([`relay_set_input_errors`]) and role-stamped at mint —
+    /// malformed input refuses, an honest signer never emits a bad entry.
     pub fn sign_snapshot_with_relays(
         &self,
         epoch: u64,
@@ -1573,6 +1577,11 @@ fn labeled(label: &[u8], payload_bytes: &[u8]) -> Vec<u8> {
 /// treats `host.` and `host` as DIFFERENT urls), no userinfo/query/fragment.
 /// Returns the parsed URL — its normalized form is the uniqueness key
 /// (parsed equality, never raw strings).
+///
+/// Shared by mint AND verify ([`parse_relay_entries`]), so it is never
+/// tightened: an already-signed entry must keep the meaning it was installed
+/// with. Mint's stricter input rule is [`relay_entry_input_error`], layered
+/// on top at mint only.
 fn relay_url_canonical(raw: &str) -> Result<url::Url, &'static str> {
     let parsed: url::Url = raw.parse().map_err(|_| "unparseable URL")?;
     if parsed.scheme() != "https" {
@@ -1595,41 +1604,162 @@ fn relay_url_canonical(raw: &str) -> Result<url::Url, &'static str> {
     Ok(parsed)
 }
 
-/// Validate + stamp a relay set at mint: every entry is force-stamped
-/// `roles = `[`RELAY_ROLE_RELAY`] (caller-supplied roles are overwritten —
-/// the mint stamping discipline; the proto3 default 0 grants nothing, so a
-/// builder bypass fails closed); names must be non-empty and unique; URLs
-/// must pass the canonical form and be unique AFTER parse. Malformed input
-/// REFUSES — an honest phone never emits a bad entry.
+/// Why one relay entry may not be minted, or `None` when it may: the ONE
+/// input rule for a relay's name, address and region, applied by every door
+/// that admits a relay entry through the set rule
+/// ([`relay_set_input_errors`]), so the doors accept and refuse the same
+/// inputs by construction.
+///
+/// - `name`, and `region` when non-empty (empty = unspecified), are in the
+///   grant-id grammar: lowercase ASCII letters and digits in single-hyphen
+///   groups, at most [`GRANT_MAX_ID_BYTES`]. These strings head the rows a
+///   person approves from, so they get a positive ASCII profile: no
+///   invisible and no non-ASCII character passes it (the frozen scalar rule,
+///   [`grant_v1_string_has_allowed_scalars`], refuses only the invisible
+///   class). ASCII look-alikes (`l` and `1`, `rn` and `m`) still pass; no
+///   character rule closes those.
+/// - `url` passes the rider's rules (`relay_url_canonical`), its host is a
+///   DNS name (lowercase ASCII letters, digits and hyphens in dot-separated
+///   labels, `xn--` included, no label starting or ending with a hyphen, at
+///   most 63 bytes a label and 253 in all) or a dotted-quad IPv4 address,
+///   AND it is already
+///   in its canonical spelling: exactly what `url::Url` serializes it to, or
+///   that less its final `/` when the path is `/` alone (the spelling every
+///   installed relay was signed in). The host inside that serialization is
+///   what `proxenos_grants::canonical_endpoint_host` derives (the same parser
+///   and IDNA stack; pinned by a parity table in that crate, which depends on
+///   this one and so cannot be called from here). So the address that is
+///   signed and shown is ASCII, and the key a seat parses is the text the
+///   approver read.
+///
+/// The reason names the field and, for a spelling refusal, the canonical
+/// spelling as the fix (always accepted by this function: one correction ends
+/// the loop). No reason shows an invisible or non-ASCII character from the
+/// entry: the fix is the parser's ASCII spelling, where a look-alike host
+/// reads as `xn--…`.
+pub fn relay_entry_input_error(name: &str, url: &str, region: &str) -> Option<String> {
+    relay_entry_input(name, url, region).err()
+}
+
+/// [`relay_entry_input_error`], returning the parsed URL (mint's uniqueness
+/// key) on success.
+fn relay_entry_input(name: &str, url: &str, region: &str) -> Result<url::Url, String> {
+    let grammar = format!(
+        "the grant-id grammar: lowercase ASCII letters and digits in hyphen-separated \
+         groups, at most {GRANT_MAX_ID_BYTES} bytes"
+    );
+    if !grant::is_canonical_grant_id(name) {
+        return Err(format!("name is not in {grammar}"));
+    }
+    if !region.is_empty() && !grant::is_canonical_grant_id(region) {
+        return Err(format!("region is not in {grammar}"));
+    }
+    let parsed = relay_url_canonical(url).map_err(|reason| format!("url: {reason}"))?;
+    // Checked on the parser's own host, before the spelling, so a suggested
+    // spelling always passes this rule: one correction ends the loop.
+    // DNS's limits: `url::Url` does not apply them (non-strict WHATWG
+    // domain-to-ASCII). The parsed host never ends in a dot (the rider
+    // refuses one), so 253 bytes is the whole name's limit.
+    let dns_or_ipv4 = match parsed.host() {
+        Some(url::Host::Ipv4(_)) => true,
+        Some(url::Host::Domain(domain)) => {
+            domain.len() <= 253
+                && domain.split('.').all(|label| {
+                    !label.is_empty()
+                        && label.len() <= 63
+                        && !label.starts_with('-')
+                        && !label.ends_with('-')
+                        && label
+                            .bytes()
+                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                })
+        }
+        _ => false,
+    };
+    if !dns_or_ipv4 {
+        return Err(
+            "url: host is not a DNS name (lowercase letters, digits and hyphens in \
+                    dot-separated labels, none starting or ending with a hyphen, at most \
+                    63 characters a label and 253 in all) or an IPv4 address"
+                .to_string(),
+        );
+    }
+    let serialized = parsed.as_str();
+    // `url::Url` always serializes a non-empty path, so a bare host carries
+    // a final `/` that iroh's own normalization supplies anyway; the
+    // installed relays were signed without it, so that one spelling is the
+    // canonical one and the serialization itself is also accepted.
+    let canonical = if parsed.path() == "/" {
+        serialized.strip_suffix('/').unwrap_or(serialized)
+    } else {
+        serialized
+    };
+    if url != canonical && url != serialized {
+        return Err(format!(
+            "url is not in its canonical spelling; use \"{canonical}\""
+        ));
+    }
+    Ok(parsed)
+}
+
+/// Why a relay SET may not be minted, as `(position, reason)` pairs in entry
+/// order, 1-based; empty when it may. The ONE set rule every door applies
+/// (mint, the phone's request decode through the FFI shim, and both
+/// composers): each entry passes [`relay_entry_input_error`]; then, among the
+/// entries that passed, names are unique and URLs are unique after parse. A
+/// duplicate is named by its position and the earlier position it repeats,
+/// never by its text.
+pub fn relay_set_input_errors(relays: &[RelayEntry]) -> Vec<(usize, String)> {
+    let mut errors = Vec::new();
+    let mut names: HashMap<&str, usize> = HashMap::new();
+    let mut urls: HashMap<url::Url, usize> = HashMap::new();
+    for (index, entry) in relays.iter().enumerate() {
+        let position = index + 1;
+        let parsed = match relay_entry_input(&entry.name, &entry.url, &entry.region) {
+            Ok(parsed) => parsed,
+            Err(reason) => {
+                errors.push((position, reason));
+                continue;
+            }
+        };
+        match names.get(entry.name.as_str()) {
+            Some(first) => errors.push((position, format!("name repeats relay entry {first}"))),
+            None => {
+                names.insert(&entry.name, position);
+            }
+        }
+        match urls.get(&parsed) {
+            Some(first) => errors.push((
+                position,
+                format!("url repeats relay entry {first} after parse"),
+            )),
+            None => {
+                urls.insert(parsed, position);
+            }
+        }
+    }
+    errors
+}
+
+/// Validate + stamp a relay set at mint: the set rule
+/// ([`relay_set_input_errors`]) refuses with its first reason, then every
+/// entry is force-stamped `roles = `[`RELAY_ROLE_RELAY`] (caller-supplied
+/// roles are overwritten — the mint stamping discipline; the proto3 default 0
+/// grants nothing, so a builder bypass fails closed). Malformed input REFUSES
+/// — an honest phone never emits a bad entry.
 fn validate_and_stamp_relays(relays: &[RelayEntry]) -> Result<Vec<RelayEntry>, CertError> {
-    let mut seen_names: HashSet<&str> = HashSet::new();
-    let mut seen_urls: HashSet<url::Url> = HashSet::new();
-    let mut stamped = Vec::with_capacity(relays.len());
-    for entry in relays {
-        if entry.name.is_empty() {
-            return Err(CertError::InvalidRelayEntry("empty name".into()));
-        }
-        if !seen_names.insert(&entry.name) {
-            return Err(CertError::InvalidRelayEntry(format!(
-                "duplicate name {:?}",
-                entry.name
-            )));
-        }
-        let parsed = relay_url_canonical(&entry.url).map_err(|reason| {
-            CertError::InvalidRelayEntry(format!("{reason} ({:?})", entry.url))
-        })?;
-        if !seen_urls.insert(parsed) {
-            return Err(CertError::InvalidRelayEntry(format!(
-                "duplicate URL after parse ({:?})",
-                entry.url
-            )));
-        }
-        stamped.push(RelayEntry {
+    if let Some((position, reason)) = relay_set_input_errors(relays).into_iter().next() {
+        return Err(CertError::InvalidRelayEntry(format!(
+            "relay entry {position}: {reason}"
+        )));
+    }
+    Ok(relays
+        .iter()
+        .map(|entry| RelayEntry {
             roles: RELAY_ROLE_RELAY,
             ..entry.clone()
-        });
-    }
-    Ok(stamped)
+        })
+        .collect())
 }
 
 /// The verify-side relay parse — fail-closed is ceiling-SHRINK: entries with
@@ -3522,28 +3652,44 @@ mod tests {
                 ],
             ),
             (
-                // url::Url normalizes case + the empty path — parsed equality
-                // catches what raw string compare would miss.
+                // url::Url normalizes the empty path — parsed equality catches
+                // what raw string compare would miss. Both spellings pass the
+                // input rule, so the uniqueness check is what refuses (an
+                // uppercase host here would be refused by the spelling rule
+                // first and test nothing about uniqueness).
                 "duplicate URL after parse",
                 vec![
-                    entry("a", "https://R.Example.Com"),
+                    entry("a", "https://r.example.com"),
                     entry("b", "https://r.example.com/"),
                 ],
             ),
         ];
         for (case, relays) in bad_sets {
-            let got = root.sign_snapshot_with_relays(1, &[], &[], relays);
-            assert!(
-                matches!(got, Err(CertError::InvalidRelayEntry(_))),
-                "{case}: expected InvalidRelayEntry, got {got:?}"
-            );
+            let got = root
+                .sign_snapshot_with_relays(1, &[], &[], relays)
+                .map(|_| ());
             // The external builder enforces the SAME rules at the source.
             let got_ext =
-                external_snapshot_signing_bytes(1, &[], None, relays, &root.root_public_sec1());
-            assert!(
-                matches!(got_ext, Err(CertError::InvalidRelayEntry(_))),
-                "{case} (external): expected InvalidRelayEntry, got {got_ext:?}"
-            );
+                external_snapshot_signing_bytes(1, &[], None, relays, &root.root_public_sec1())
+                    .map(|_| ());
+            for (builder, got) in [("internal", got), ("external", got_ext)] {
+                let Err(CertError::InvalidRelayEntry(msg)) = &got else {
+                    panic!("{case} ({builder}): expected InvalidRelayEntry, got {got:?}")
+                };
+                // A uniqueness case must be refused BY the uniqueness check,
+                // by position: were the input rule to refuse one of its
+                // entries first, the check could be broken and stay green.
+                let want = match *case {
+                    "duplicate name" => Some("relay entry 2: name repeats relay entry 1"),
+                    "duplicate URL after parse" => {
+                        Some("relay entry 2: url repeats relay entry 1 after parse")
+                    }
+                    _ => None,
+                };
+                if let Some(want) = want {
+                    assert_eq!(msg, want, "{case} ({builder})");
+                }
+            }
         }
     }
 
@@ -3617,6 +3763,50 @@ mod tests {
         let set2 =
             AuthorizedSet::from_snapshot(&snap2, &root.root_public_sec1(), NOW, POLICY).unwrap();
         assert_eq!(set2.relays().len(), 1);
+    }
+
+    /// The input rule binds MINT only: an already-signed snapshot whose relay
+    /// entries mint now refuses (a look-alike host, an invisible character,
+    /// an uppercase host, a name and region outside the grammar) still
+    /// verifies with every entry KEPT, exactly as installed. A seat never
+    /// starts dropping a relay it accepted the day before.
+    #[test]
+    fn the_relay_input_rule_never_changes_what_an_already_signed_snapshot_means() {
+        let root = MeshRoot::generate();
+        let cert = mint_for(&root, [42u8; 32], "00000000-0000-4000-8000-0000000000aa");
+        let entry = |name: &str, url: &str, region: &str| RelayEntry {
+            name: name.to_string(),
+            url: url.to_string(),
+            roles: RELAY_ROLE_RELAY,
+            region: region.to_string(),
+        };
+        let relays = vec![
+            entry(
+                "f\u{455}n1",
+                "https://fsn1.relay.pr\u{43e}xenos.systems",
+                "eu-fsn1",
+            ),
+            entry("zwsp", "https://fsn1.relay.prox\u{200b}enos.example", ""),
+            entry("UPPER", "https://HEL1.relay.proxenos.systems", "Eu Hel1"),
+        ];
+        for relay in &relays {
+            assert!(
+                relay_entry_input_error(&relay.name, &relay.url, &relay.region).is_some(),
+                "fixture must be one mint refuses: {relay:?}"
+            );
+        }
+        let payload = SnapshotPayload {
+            format_version: SNAPSHOT_FORMAT_VERSION,
+            epoch: 1,
+            authority_key_sec1: root.root_public_sec1(),
+            certs: vec![cert],
+            revocation: None,
+            relays: relays.clone(),
+        };
+        let snap = root.sign_snapshot_raw_for_tests(&payload);
+        let set =
+            AuthorizedSet::from_snapshot(&snap, &root.root_public_sec1(), NOW, POLICY).unwrap();
+        assert_eq!(set.relays(), relays.as_slice());
     }
 
     #[test]

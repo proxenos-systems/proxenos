@@ -6,10 +6,13 @@
 > (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Every ceremony
 > re-mints every member cert with `not_after` = signing time +
 > `CeremonyEngine.defaultValiditySeconds`
-> (`ios/ProxenosRoot/ProxenosRoot/CeremonyEngine.swift`), which is 30 days. The
+> (`ios/ProxenosRoot/ProxenosRoot/CeremonyEngine.swift`), which was 30 days
+> until 2026-10-11 and is 90 days from that change (release-readiness R4; see
+> its 2026-10-11 note). The
 > value has two references in the app, no UI, no composer flag and no recorded
-> rationale, and no verifier enforces a ceiling on it — envelopes cap at 7 days
-> and grants at their class ceiling, a member cert at nothing. With renewal a
+> rationale, and until release-readiness T8.3 (2026-10-21; its note below) no
+> verifier enforced a ceiling on it — envelopes cap at 7 days and grants at
+> their class ceiling, a member cert at nothing. With renewal a
 > manual, attended, AirDrop-proximity ceremony, 30 days makes the cert the
 > fleet's binding cadence and its lapse a synchronized cliff: all nine certs are
 > minted in one Face-ID window, so a missed ceremony plus any daemon restart
@@ -26,6 +29,21 @@
 > grant-side twin), [future/0116](0116-aging-band-warning-names-only-the-set-age.md),
 > [future/0120](0120-membership-is-time-blind-between-snapshot-installs.md),
 > [future/0131](0131-the-approval-surface-after-the-first-renewal-shaped-ceremony.md).
+
+## 2026-10-11: the stopgap taken — 90 days (release-readiness R4)
+
+The trigger above fired: the re-root (release-readiness W3) and the
+cutover's attended windows make the phone + composer absence long, so the
+constant moved to 90 days in its own commit on `release-readiness/beta`,
+per the table below. It reaches `main` with the beta branch, as check 3's
+one enumerated expected FAIL (`ios/tools/assert-bounded-egress.sh`), which
+the script's one `APPROVED_CHANGES` entry now passes
+(owed/release-readiness/t9/23). A phone signs 90-day certs only from a build
+carrying the change, so the old-app fallback still mints 30. Nothing else
+moved: no verifier ceiling, no composer flag, no approval-screen date (`future/0131`; T3 pass 1 adds
+the `not_after` line). This item stays **Open** until a 90-day ceremony is
+observed — the W2 test-mesh rehearsal — and the "What the ADR inherits"
+list below stays the ADR's.
 
 ## Ruled 2026-09-21: it stays 30 days for now
 
@@ -46,7 +64,9 @@ if a deciding fact changes:
 - **Changing it is cheap when wanted.** `assert-bounded-egress.sh`'s
   byte-unchanged list is a merge-base tripwire proving a change that CLAIMS
   not to touch the signing paths did not — not a freeze; a deliberate
-  one-line edit is legitimate, its diff goes in the commit body, and nothing
+  one-line edit is legitimate, its diff goes in the commit body (and, since
+  owed/release-readiness/t9/23 runs the check in CI, its exact transition
+  goes in the script's `APPROVED_CHANGES`), and nothing
   on the wire or in the committed vectors moves. The cost is that there is no
   iOS CI lane: build, deploy to the device, and confirm the baseline line
   still reads the current epoch and member count. (Since 2026-10-08 CI's

@@ -1,0 +1,16 @@
+extracted: not_same_file() { [ -r "$1" ] && ! cmp -s "$1" "$2"; }
+ok    6 ref readable, target differs: pass
+ok    6 ref readable, target absent: pass
+ok    6 ref readable, target same: fail
+ok    6 ref missing, target present: fail
+ok    6 ref missing, target absent: fail
+extracted:
+A_VOUCHERS2=("$KIT2"/displaced-switch-*/voucher)
+{ [ "${#A_VOUCHERS2[@]}" -eq 1 ] && [ -s "${A_VOUCHERS2[0]}" ]; } \
+  || die "8: expected exactly one non-empty displaced voucher in $KIT2, found: ${A_VOUCHERS2[*]}"
+A_VOUCHER2=${A_VOUCHERS2[0]}
+ok    5 one non-empty voucher resolves: pass
+ok    5 no voucher: the block refuses (FAIL line): pass
+ok    5 two vouchers: the block refuses (FAIL line): pass
+ok    5 one empty voucher: the block refuses (FAIL line): pass
+result: GREEN

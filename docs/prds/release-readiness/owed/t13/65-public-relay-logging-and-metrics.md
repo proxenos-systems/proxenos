@@ -11,7 +11,7 @@
 
 **Logging on each public relay:**
 - A build of agora that includes the `future/0188` fix.
-- The journald drop-in from beta-2's runbook (`docs/beta/operator-runbook.md:480-499`, §B5):
+- The journald drop-in from beta-2's runbook (`docs/beta/operator-runbook.md:541-544`, §B5):
   `Storage=volatile`, `MaxRetentionSec=7day`, `MaxFileSec=1day`.
 - `events_jsonl` unset.
 
@@ -20,7 +20,7 @@ that no open owed item and no W2 or W3 step reads them. The purge is one-way; th
 survive it.
 
 **The PRD's data inventory:** the same change updates beta-2's data-inventory rows for the relay
-(beta-2 `docs/prds/release-readiness/README.md:381-382`).
+(beta-2 `docs/prds/release-readiness/README.md:555-556`).
 
 **Aggregate relay metrics, when built:**
 - Counters and gauges only, with coarse labels (relay, region).
