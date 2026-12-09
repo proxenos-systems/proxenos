@@ -502,9 +502,26 @@ pub enum SandboxCommand {
         /// other APC/PM/SOS string, tmux passthrough, iTerm2's tmux
         /// integration, kitty remote control, C1 controls in any encoding,
         /// malformed UTF-8 — because the program in the sandbox is
-        /// untrusted. Inline images need this flag.
-        #[arg(long, default_value_t = false)]
+        /// untrusted. Inline images need this flag. --raw turns it on.
+        #[arg(long, default_value_t = false, default_value_if("raw", "true", "true"))]
         raw_output: bool,
+        /// For a program on the other end, not a person: the guest terminal
+        /// is set raw (no echo, no Ctrl-C translation, no line editing)
+        /// BEFORE any input is sent, so the program's first bytes arrive
+        /// unchanged. The guest runs `sh -c '… stty raw -echo …; exec
+        /// PROGRAM'`, so it needs `sh` and `stty`; without them the attach is
+        /// refused by name. Implies --raw-output: the output filter is off,
+        /// so whatever reads this output is responsible for any terminal
+        /// escapes in it. Refused when stdout is a terminal. Stdin's end
+        /// sends nothing (0x04 would be data), and the exit record is
+        /// printed to stderr, so stdout carries only the program's bytes.
+        #[arg(
+            long,
+            default_value_t = false,
+            requires = "argv",
+            conflicts_with = "tmux"
+        )]
+        raw: bool,
     },
     /// Send a signal to a sandbox.
     Signal {
@@ -2094,6 +2111,28 @@ mod tests {
             }
             other => panic!("expected Attach, got {other:?}"),
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn attach_raw_names_a_program_and_excludes_tmux() {
+        match parse_attach(&["sbx", "--raw", "--arg", "prog"]).unwrap() {
+            SandboxCommand::Attach {
+                raw, raw_output, ..
+            } => {
+                assert!(raw);
+                assert!(
+                    raw_output,
+                    "--raw implies --raw-output: the filter would corrupt a program's bytes"
+                );
+            }
+            other => panic!("expected Attach, got {other:?}"),
+        }
+        assert!(
+            parse_attach(&["sbx", "--raw"]).is_err(),
+            "--raw needs an explicit program, never the default shell"
+        );
+        assert!(parse_attach(&["sbx", "--raw", "--tmux"]).is_err());
     }
 
     #[cfg(unix)]
