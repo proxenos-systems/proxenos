@@ -1172,6 +1172,19 @@ jobs:
           echo "windows_seam: 5/5 armed hermetic assertions passed"
           echo "live-gated inventory: 16/16 cases collected with live opt-ins unset"
           echo "note: nextest reports PASS for both assertions and in-test early returns; the live inventory does not claim those assertions ran"
+      - name: Cache report
+        # KEEP IN LOCKSTEP with nightly-cache-refresh.yml refresh-windows' copy.
+        # Reports only (see the script header): between the nightly wipes
+        # (refresh-windows), this and the bootstrap disk floor are the
+        # visibility into the warm target/. A report never fails the job:
+        # continue-on-error covers a parse that breaks under Git-Bash and a du
+        # over a grown target/ that hits the step timeout. The job's own
+        # timeout still binds the whole job, this step included.
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: bash
+        run: scripts/ci-cache-report.sh
 
   app:
     needs: preflight
