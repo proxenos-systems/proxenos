@@ -3,7 +3,9 @@
 # §4.4): fail LOUDLY if any capability the runner's labels advertise is
 # dishonest, and confirm the credential-absence posture a dedicated runner
 # box promises (§4.3/§3.6). Run at the start of every self-hosted macOS job
-# (guarded on runner.environment) and by hand during provisioning.
+# (guarded on runner.environment) and by hand during provisioning; the
+# nightly refresh job (nightly-cache-refresh.yml refresh-macos) runs it after
+# its wipe, since it holds the disk floor.
 #
 # Design rules:
 # - No silent skips (§3.3): every check either passes or FAILS the script.

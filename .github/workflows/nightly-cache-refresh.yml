@@ -306,6 +306,19 @@ jobs:
           set -euo pipefail
           fail() { echo "::error title=target wipe refused::$*"; exit 1; }
           [ "$RUNNER_ENV" = self-hosted ] || fail "runner is $RUNNER_ENV; only a self-hosted runner keeps a target/ to wipe"
+          # Only as the lanes' identity: NETWORK SERVICE (S-1-5-20), not
+          # elevated. The bootstrap assertions check the same, with the same
+          # expressions (scripts/runner-bootstrap-assert-windows.ps1, its
+          # service identity section), but run after this step since they
+          # hold the disk floor; an elevated delete below could reach past an
+          # inner junction. The SID test catches SYSTEM and any admin account;
+          # the role test is the backstop. Its first real run is the first
+          # nightly: until then, that -Command runs under the box's execution
+          # policy is assumed (refused, it fails closed, deleting nothing).
+          who="$(powershell.exe -NoProfile -NonInteractive -Command \
+            "\$i = [Security.Principal.WindowsIdentity]::GetCurrent(); \$a = ([Security.Principal.WindowsPrincipal]\$i).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator); Write-Output (\$i.Name + ' ' + \$i.User.Value + ' admin=' + \$a); if (\$i.User.Value -ne 'S-1-5-20' -or \$a) { exit 3 }" \
+            | tr -d '\r')" || fail "runner identity ${who:-unreadable}: the wipe runs only as NETWORK SERVICE (S-1-5-20), not elevated"
+          echo "runner identity: $who"
           # The lanes check out to the default path; so must this job.
           ws="$(cygpath -u "$GITHUB_WORKSPACE")"
           want="$(cygpath -u "$RUNNER_WORKSPACE")/${GITHUB_REPOSITORY#*/}"
@@ -341,7 +354,8 @@ jobs:
         # The lane's posture check (never elevated, no credentials), run
         # after the wipe and before the warm. It holds the 60 GB disk floor,
         # so run first it would stop a runner under the floor from ever
-        # being wiped; the wipe step's own checks guard what it deletes.
+        # being wiped; the wipe step's own checks, its identity check
+        # included, guard what it deletes.
         # shell: cmd for the reason ci.yml gives.
         if: runner.environment == 'self-hosted'
         shell: cmd

@@ -2,7 +2,8 @@
 # spec 4.4 / 3.3) -- the Windows sibling of runner-bootstrap-assert-macos.sh.
 # Run at the START of every self-hosted windows job, AFTER the rustup step
 # (a rust-toolchain.toml pin bump must install itself before being
-# asserted).
+# asserted); the nightly refresh job (nightly-cache-refresh.yml
+# refresh-windows) runs it after its wipe, since it holds the disk floor.
 #
 # Design rules (the macOS script's, restated):
 #   - No silent skips: every check either passes or FAILS the run.
