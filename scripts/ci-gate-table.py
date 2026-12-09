@@ -314,7 +314,7 @@ def structure(text, all_jobs):
           f"ci.yml linux {linux_free!r} vs refresh {refresh_free!r}")
 
     # The refresh builds what the lane builds on hosted, or main's entry lacks
-    # what a queue run needs. Every cargo command in the lane's hosted steps
+    # what a hosted queue run (the failover) needs. Every cargo command in the lane's hosted steps
     # is either built by the refresh (nextest with its test filters dropped
     # against the refresh's with --no-run, which each must carry) or one of
     # RUN_ONLY, whose dependency builds the others already make or which

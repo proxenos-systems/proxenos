@@ -517,9 +517,11 @@ links here rather than carrying the detail inline.
   re-review and enqueue again with fresh words. **Hotfix or rollback**: dequeue
   every entry, then set the ruleset's `enforcement` to `disabled`; `ci-gate`
   stays required. If the guests are the outage, unset `LINUX_RUNNER` (and
-  `LINUX_APP_RUNNER` when it points at the pool): hosted `linux` has been
-  green since 2026-10-09 (`build/ci-runners.md`), so PR and queue runs queued
-  after the unset go hosted and no admin merge is needed. A job's runner is
+  `LINUX_APP_RUNNER` when it points at the pool): PR and queue runs queued
+  after the unset go hosted and no admin merge is needed. Hosted `linux` was
+  green from 2026-10-09 (`build/ci-runners.md`) until queue runs left it on
+  2026-12-09; no routine run has tested it since (t13/145), so a failover can
+  meet a hosted-only red. A job's runner is
   chosen when the job is queued: a queue entry whose `linux` job is already
   waiting is dequeued and enqueued again with fresh merge words (cancelling
   its run also ejects it), or it waits out the queue's 120-min check timeout.

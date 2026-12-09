@@ -327,12 +327,12 @@ jobs:
         if: runner.environment == 'github-hosted'
         with:
           # A queue entry's cache scope is restored by nothing but a retry of
-          # that entry, and the repo sits near its 10 GB cache budget: queue
-          # runs restore main's entries and write none.
+          # that entry, and the repo sits near its 10 GB cache budget: hosted
+          # queue runs (the failover) restore main's entries and write none.
           save-if: ${{ github.event_name != 'merge_group' }}
           # Named on both sides: it equals this job's id, but the refresh job's
-          # id differs, and linux-hosted-cache.yml must write the key queue
-          # runs restore. Naming it means a rename of either job cannot split
+          # id differs, and linux-hosted-cache.yml must write the key hosted
+          # queue runs (the failover) restore. Naming it means a rename of either job cannot split
           # them.
           shared-key: linux
           # The spike is its own workspace with its own target/, so without
