@@ -252,10 +252,11 @@ jobs:
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\runner-bootstrap-assert-windows.ps1
       - name: Wipe target/ (checked, renamed aside, then deleted)
         # Every check runs before the rename and fails the job without
-        # deleting anything. The rename makes the delete's duration
-        # irrelevant to the next job; the delete names only the renamed
-        # folder. This job holds the runner's one slot, so nothing else is
-        # using target/ (no process check needed).
+        # deleting anything. The rename means an interrupted delete never
+        # leaves a half-deleted target/ for cargo to reuse; the next lane
+        # job's Reset tree removes a leftover aside. The delete names only
+        # the renamed folder. This job holds the runner's one slot, so
+        # nothing else is using target/ (no process check needed).
         shell: bash
         env:
           RUNNER_ENV: ${{ runner.environment }}
@@ -284,7 +285,7 @@ jobs:
           # Restricted execution policy does not block it.
           tw="$(cygpath -w "$ws/target")"
           powershell.exe -NoProfile -NonInteractive -Command \
-            "if ((Get-Item -LiteralPath '$tw' -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { exit 3 }" \
+            "if ((Get-Item -LiteralPath '$tw' -Force -ErrorAction Stop).Attributes -band [IO.FileAttributes]::ReparsePoint) { exit 3 }" \
             || fail "$tw is a reparse point (a symlink, junction or mount point), or could not be read"
           aside="$ws/target.wipe-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           { [ ! -e "$aside" ] && [ ! -L "$aside" ]; } || fail "$aside already exists"
@@ -292,7 +293,8 @@ jobs:
           echo "target/ before the wipe (one day's growth): $kib KiB"
           mv target "$aside"
           echo "renamed $ws/target -> $aside"
-          # rm does not descend into a link or junction inside the tree.
+          # By design, not measured on this runner: rm removes a link or
+          # junction inside the tree without descending into it.
           rm -rf -- "$aside"
           echo "deleted $aside"
       # The windows lane's build commands, verbatim, so its next job finds
@@ -368,7 +370,9 @@ jobs:
           fi
           { [ -d target ] && [ ! -L target ]; } || fail "$ws/target is not a real directory"
           # Same filesystem as its parent, so mv is a rename, never a copy.
-          [ "$(stat -f %d target)" = "$(stat -f %d .)" ] || fail "$ws/target is a mount point"
+          tdev="$(stat -f %d target)"
+          pdev="$(stat -f %d .)"
+          [ -n "$tdev" ] && [ "$tdev" = "$pdev" ] || fail "$ws/target is a mount point"
           aside="$ws/target.wipe-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           { [ ! -e "$aside" ] && [ ! -L "$aside" ]; } || fail "$aside already exists"
           kib="$(du -sk target | cut -f1)" || kib=unknown

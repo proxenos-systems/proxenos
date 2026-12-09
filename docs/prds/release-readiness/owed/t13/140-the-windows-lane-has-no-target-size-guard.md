@@ -8,8 +8,8 @@
 ## The gap
 
 `scripts/ci-cache-report.sh` warns when the in-tree `target/` passes `CI_CACHE_WARN_TARGET_GIB`
-(default 100), and the linux and macos lanes and the nightly refresh jobs run it. The windows lane
-does not: `docs/build/self-hosted-ci-runner-windows.md` lists "`ci-cache-report.sh` does not run
+(default 100), and the linux and macos lanes and the nightly refresh jobs other than
+`refresh-windows` run it. The windows lane and `refresh-windows` do not: `docs/build/self-hosted-ci-runner-windows.md` lists "`ci-cache-report.sh` does not run
 here" as a known limit, because its `df` parsing is untested on Git-Bash. The self-hosted Windows
 runner's `target/` is the one that grew to 298.5 GB, and its lane would not warn if
 `nightly-cache-refresh.yml`'s `refresh-windows` stopped reaching it.

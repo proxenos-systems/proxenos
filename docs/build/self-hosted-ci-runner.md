@@ -984,8 +984,8 @@ projection: ~51–61 GB steady state).
 
 ### Nightly cache refresh — both lanes
 
-`.github/workflows/nightly-cache-refresh.yml` wipes BOTH self-hosted build
-caches and rebuilds them cold on a schedule (`17 14 * * *` — 7:17am PDT /
+`.github/workflows/nightly-cache-refresh.yml` wipes BOTH self-hosted Linux
+build caches and rebuilds them cold on a schedule (`17 14 * * *` — 7:17am PDT /
 6:17am PST, the operator's quiet hours and out of the hours merges are most
 often queued, since a merge-queue linux job routed to the guests would wait
 for the refresh and build cold; an off-`:00` minute dodges GitHub's
@@ -996,6 +996,10 @@ the `_work` checkout — the exact operation the CI lanes' checkout guard
 prevents, run while the job holds the instance's only slot so the tree is
 idle by construction — then rebuilds via `scripts/gate.sh` (the canonical
 runner, zero command drift) plus the mesh lanes (LOCKSTEP with ci.yml).
+The same workflow's `refresh-windows` and `refresh-macos` jobs wipe and
+re-warm the Windows and macOS runners' in-tree `target/`; their runner docs
+(`self-hosted-ci-runner-windows.md`, `self-hosted-ci-runner-macos.md`) cover
+them.
 
 Each lane's disk steady-state therefore becomes ONE day's growth rather than
 an unbounded plateau — the reason the cache-HDD lever likely never triggers.
