@@ -27,8 +27,8 @@ name: linux-hosted-cache
 # builds nothing. rust-cache prunes the workspace's own artifacts before
 # saving, so a build without the tests warms what matters.
 #
-# A red run is a SIGNAL (a queue run will build colder), never a merge
-# blocker. Every build step still runs after an earlier one fails, and the
+# A red run is a SIGNAL (a hosted `linux` run will build colder), never a
+# merge blocker. Every build step still runs after an earlier one fails, and the
 # entry is saved anyway (`cache-on-failure`), so a failure costs that step's
 # artifacts, not the whole entry. The price: the saved entry is exact for
 # its key, so later runs restore it and build nothing until the key changes.

@@ -1236,9 +1236,9 @@ jobs:
     # checks (~2 min warm, ~10 cold) run beside the AppImage build instead of
     # in front of it, since that job is the workflow's critical path. Beside
     # it on HOSTED runners only: pointed at the self-hosted guest pool through
-    # vars.LINUX_APP_RUNNER, the two jobs and `linux` share two runners and
-    # queue. rust-cache keys each entry by job id, so this job's debug
-    # artifacts and that job's release ones never overwrite each other.
+    # vars.LINUX_APP_RUNNER, the two jobs and `linux` share the pool's four
+    # runners and queue. rust-cache keys each entry by job id, so this job's
+    # debug artifacts and that job's release ones never overwrite each other.
     # The two jobs' setup steps are one block written twice, and
     # scripts/ci-gate-table.py fails when they differ (bun aside, which only
     # the bundle needs).
@@ -2833,9 +2833,9 @@ jobs:
     # so MSRV survives the queue being off. ci-gate requires it on
     # merge_group and on a push with run=true, and accepts it skipped on a
     # pull_request and under the push-skip rule.
-    # Hosted, not the self-hosted pool: the pool's two guests already carry
-    # the linux lane on every PR, and a second persistent toolchain there is
-    # state nothing reaps. No rust-cache either: a cold check is minutes, and
+    # Hosted, not the self-hosted pool: the pool's guests already carry the
+    # linux lane on every PR and queue entry, and a second persistent
+    # toolchain there is state nothing reaps. No rust-cache either: a cold check is minutes, and
     # the repo sits near its cache budget.
     needs: preflight
     if: needs.preflight.outputs.run == 'true' && (github.event_name == 'merge_group' || github.event_name == 'push')

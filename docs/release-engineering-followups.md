@@ -472,10 +472,11 @@ links here rather than carrying the detail inline.
   `linux-app-build` (the last two since #550) run on every `main` push, so
   their caches stay warm. `fuzz` has no regular `main` refresh while
   `preflight` skips it, and keeps its PR-scoped writes. `linux` is skipped on
-  a queue-tested push too, and has run hosted on queue runs since #551, so
-  its `main` entry comes from `linux-hosted-cache.yml` instead
-  (`build/ci-runners.md`); queue runs restore it as an exact hit (`full
-  match: true` on 2026-10-10). Revisit the remaining hosted gate caches at
+  a queue-tested push too, and ran hosted on queue runs from #551
+  (2026-10-09) until 2026-12-09, when queue runs moved to the guest pool
+  with pull requests, so its `main` entry comes from `linux-hosted-cache.yml`
+  instead, kept warm for the failover (`build/ci-runners.md`); hosted queue
+  runs restored it as an exact hit (`full match: true` on 2026-10-10). Revisit the remaining hosted gate caches at
   go-public.
 - **Merge queue on `main` — ENABLED 2026-10-09 (the S3 drill record)**: the
   queue is ruleset `24759463` ("main — merge queue", `~DEFAULT_BRANCH`, no
@@ -599,8 +600,10 @@ links here rather than carrying the detail inline.
   `linux` wait under the queue (p90 and worst over about three days) against
   the 10-05–10-08 baseline (p90 20.4 min, worst 62.4); a nightly
   Firecracker live tier on `main`, if the gap R9 accepted ever bites (the
-  tree that lands runs no live tier since #551 landed hosted queue runs on
-  2026-10-09), or at go-public; pruning superseded `main` rust-cache keys per
+  tree that landed ran no live tier from #551's hosted queue runs on
+  2026-10-09 until queue runs moved to the guest pool on 2026-12-09; the gap
+  reopens only while `vars.LINUX_RUNNER` is unset, the failover), or at
+  go-public; pruning superseded `main` rust-cache keys per
   job in `cache-cleanup.yml`; cancelling a queue run its entry's rebuild
   superseded (GitHub leaves it running: F's held hlin-1 for 5½ min after E's
   ejection, time a PR's `linux` could need; a `merge_group` concurrency group
