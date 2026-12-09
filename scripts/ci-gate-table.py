@@ -434,6 +434,22 @@ def structure(text, all_jobs):
     check("linux-nofile-below-target-fails-fast", block is not None
           and block.start() < script.find("cargo nextest run --workspace --exclude proxenos-factor --exclude proxenos-piv-card --profile ci"), script)
 
+    # The Firecracker live tier is held to the same rule (t13/139): its
+    # fixture fails under the switch where it would skip, and a runner
+    # without read-write /dev/kvm fails the step rather than reading green.
+    fc_live = step(all_jobs["linux"], "- name: test (firecracker live tier, self-hosted only)")
+    check("linux-fc-live-require-env", env_of(fc_live) == {"PROXENOS_LIVE_FIRECRACKER_TESTS": '"1"',
+                                                          "PROXENOS_REQUIRE_LIVE_SANDBOX": '"1"',
+                                                          "FC_GUEST_RESULT": "${{ needs.guest-image-firecracker.result }}"},
+          repr(env_of(fc_live)))
+    fc_script = run_script(fc_live)
+    no_kvm = re.compile(r'if \[ ! -r /dev/kvm \] \|\| \[ ! -w /dev/kvm \]; then\n'
+                        r'  echo "::error::[^\n]*"\n'
+                        r'  exit 1\nfi\n')
+    kvm_arm = no_kvm.search(fc_script)
+    check("linux-fc-live-no-kvm-fails", kvm_arm is not None
+          and kvm_arm.start() < fc_script.find("cargo nextest run -p proxenos-sandbox"), fc_script)
+
 
 def verdict_rows(gate):
     verdict = step(gate, "- name: Verdict over every gate job")

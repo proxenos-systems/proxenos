@@ -463,10 +463,11 @@ async fn build_live_fixture() -> Option<Fixture> {
 
 /// A live-fixture give-up AFTER the opt-in (an unset or missing VMM, kernel
 /// or rootdisk): a failure under `PROXENOS_REQUIRE_LIVE_SANDBOX` (ci.yml's
-/// Firecracker live-tier step), else a `DEFERRED[live-sandbox]` skip line, the
-/// daemon suites' `defer_live_sandbox` shape. The opt-in itself never comes
-/// here: the workspace test step sets the switch without the opt-in, hosted
-/// runners included, and there these tests must still skip.
+/// Firecracker live-tier step), else a `DEFERRED[live-sandbox]` skip line: the
+/// daemon suites' `defer_live_sandbox` shape, but with no test name. The
+/// opt-in itself never comes here: the workspace test step sets the switch
+/// without the opt-in, hosted runners included, and there these tests must
+/// still skip.
 #[track_caller]
 fn defer_live_firecracker(why: &str) {
     assert!(

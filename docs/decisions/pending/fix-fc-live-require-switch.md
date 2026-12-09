@@ -1,0 +1,3 @@
+| Id | Date | Decision |
+|---|---|---|
+| rr-920-review1-triage-1 | 2026-12-09 | Spent. Arbiter, with the operator's approval: of the first pull-request review's eight findings on the Firecracker live-tier fix, three are fixed in one commit (a gate-table check on the live-tier step's require switch and its failure on a runner without read-write `/dev/kvm`, the runner guide's sentence that a runner without the artifact paths skips, and the skip helper's comment, which now says its line carries no test name), four are declined with their reasons, and one, the owed item still open, is answered by its planned close. |

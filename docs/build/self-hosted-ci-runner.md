@@ -1170,7 +1170,9 @@ Recorded because each cost real time or would have failed silently.
 - **The Firecracker artifact paths live in the runner's environment, not in
   `ci.yml`.** The toolchain env file exports
   `PROXENOS_FIRECRACKER_{BINARY,GUEST_KERNEL,GUEST_ROOTDISK}`, so the workflow
-  names no host-specific path and a runner without them reports and skips.
+  names no host-specific path. ci.yml's live-tier step overrides all three and
+  does not skip: a runner without read-write `/dev/kvm`, or with an unset or
+  missing VMM, kernel or rootdisk, fails it (the FC step, above).
 - **The artifacts had to leave the home directory.** `~core` is 0700, so a
   dedicated runner user could not read the firecracker binary or guest images
   staged there during milestone 1; and charging fixed assets to a churn quota is
