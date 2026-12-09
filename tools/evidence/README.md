@@ -367,7 +367,8 @@ public; it is not wired into CI. At `<head>` (default `HEAD`) it reads:
 
 - **the closed docs**: every `.md` under `docs/prds/gortyn/` (bar its
   `owed/`), `docs/prds/v1.0/` and `docs/foundation/`; byzantion's
-  `phase-1` to `phase-9` files; the release-readiness PRD from its
+  `phase-1` to `phase-10` files and `vllm-backend.md`;
+  `docs/prds/repo-correctness-hardening.md`; the release-readiness PRD from its
   `## Close texts` line to the next `## `; and every owed or future item
   whose `Status` is `Fixed` or `Resolved` (`CENSUS_*` in `evidence.mjs`);
 - in each, every backticked `lower_snake` name, as `touched` takes them;
@@ -406,6 +407,8 @@ Cargo edit outside the span, `future/0314`):
   new path still reads covered;
 - a name added as a word before it was a citation dates the citation
   earlier, which only widens the comparison;
+- a test fn is looked for only in `*.rs` files, so a cited node, Python or
+  Swift test reads `not_a_test`;
 - work merged after `<head>`: `touched`, and `t9/74` for the docs outside
   the registry.
 

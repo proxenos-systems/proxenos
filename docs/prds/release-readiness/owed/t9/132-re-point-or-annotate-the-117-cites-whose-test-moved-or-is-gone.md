@@ -1,4 +1,4 @@
-# owed/release-readiness/t9/132 — Re-point or annotate the 114 cites whose test moved or is gone
+# owed/release-readiness/t9/132 — Re-point or annotate the 117 cites whose test moved or is gone
 
 > **Status:** Owed
 > **Kind:** limitation
@@ -10,9 +10,9 @@
 ## The gap
 
 The t9/75 census at `3ee931d6092be07a671947201777ae47d85cfddb`
-(`docs/prds/release-readiness/results/t9-75-census/`) puts 114 rows in the `moved-renamed-or-deleted` group:
+(`docs/prds/release-readiness/results/t9-75-census/`) puts 117 rows in the `moved-renamed-or-deleted` group:
 at that head, an open pin's file or its test fn is gone from where the doc's citation found it. The rows name
-88 distinct tests across 34 closed docs, and a reader who follows one of these cites finds no test at the place
+91 distinct tests across 36 closed docs, and a reader who follows one of these cites finds no test at the place
 it names. The rows are the lines of the record's `groups.jsonl` whose `group` is `moved-renamed-or-deleted`;
 each carries the doc, the test name, the citing commit and the files the citation found.
 

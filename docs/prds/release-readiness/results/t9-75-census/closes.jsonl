@@ -75,6 +75,8 @@
 {"doc":"docs/future/0324-avf-binding-after-arcbox-vz-0-1-6-option-d.md","close":"f3d7880b3b47ea67104b4d3d8aced87b23cd45a5","rule":"status-line","note":null}
 {"doc":"docs/future/0327-coord-publish-voucher-unproven-against-fsn1.md","close":"9212a4ff77d4a85c0e470612f2886139c4122b0a","rule":"status-line","note":null}
 {"doc":"docs/prds/byzantion/phase-1-mesh-transport.md","close":"24e1abc99d0d373bba9e8b7bea216fc5d229a790","rule":"minor-bump","note":"byzantion/phase-1 close = 0.13.0"}
+{"doc":"docs/prds/byzantion/phase-10-audit-findings.md","close":"8a56c747c69f0928a844502394bae87728d9d5e2","rule":"minor-bump","note":"byzantion/phase-10 close = 0.22.0"}
+{"doc":"docs/prds/byzantion/phase-10-billing-and-subscription.md","close":"8a56c747c69f0928a844502394bae87728d9d5e2","rule":"minor-bump","note":"byzantion/phase-10 close = 0.22.0"}
 {"doc":"docs/prds/byzantion/phase-2-fleet-coordination.md","close":"b1680666dde2cab017be2aea699f62427dff5e48","rule":"minor-bump","note":"byzantion/phase-2 close = 0.14.0"}
 {"doc":"docs/prds/byzantion/phase-3-cross-machine-identity.md","close":"2136e85ebd407342f2049e261ee6dfa1df01b761","rule":"minor-bump","note":"byzantion/phase-3 close = 0.15.0"}
 {"doc":"docs/prds/byzantion/phase-4-fleet-aware-routing.md","close":"7a46d6884154cbeafebe9af224045cfc354aa8ac","rule":"minor-bump","note":"byzantion/phase-4 close = 0.16.0"}
@@ -83,6 +85,7 @@
 {"doc":"docs/prds/byzantion/phase-7-windows-seat.md","close":"32c312dab4ab7c528ee6d5ef3461e77acda64a3b","rule":"minor-bump","note":"byzantion/phase-7 close = 0.19.0"}
 {"doc":"docs/prds/byzantion/phase-8-firecracker-microvm.md","close":"4fbe6ed7bd9023aab8f7a8096b90c3119c0eb21f","rule":"minor-bump","note":"byzantion/phase-8 close = 0.20.0"}
 {"doc":"docs/prds/byzantion/phase-9-writable-workspace.md","close":"1372dbc696b6b69152f67f8546893bc0e9c8da1d","rule":"minor-bump","note":"byzantion/phase-9 close = 0.21.0"}
+{"doc":"docs/prds/byzantion/vllm-backend.md","close":null,"rule":"unknown","note":"no rule names this doc"}
 {"doc":"docs/prds/gortyn/README.md","close":null,"rule":"unknown","note":"no rule names this doc"}
 {"doc":"docs/prds/gortyn/owed/phase-7/01-the-linux-enroll-does-not-create-the-factors-directory.md","close":"1bc4b8c735511717200e5d354f264701e98c9694","rule":"status-line","note":null}
 {"doc":"docs/prds/gortyn/phase-1-a3-cut-review-brief.md","close":"6257a2e2776402dda5abade90faeada729ee8f54","rule":"minor-bump","note":"gortyn/phase-1 close = 0.24.0"}
@@ -176,6 +179,7 @@
 {"doc":"docs/prds/release-readiness/owed/t9/47-a-busy-slot-s-reclaim-has-no-bound.md","close":"9eb5e9b826ccec8dd3d47ef4d09aacd194cb3bff","rule":"status-line","note":null}
 {"doc":"docs/prds/release-readiness/owed/t9/52-the-review-checker-credits-nothing-when-git-s-hash-width-changes.md","close":"5375d97ec84642e59b13179e66175cbf086b42e0","rule":"status-line","note":null}
 {"doc":"docs/prds/release-readiness/owed/t9/76-ci-runners-md-says-linux-app-runner-is-unset-while-the-variable-is-set.md","close":"d57f4531ae4b70959d60bd78ff170ae0ef849c42","rule":"status-line","note":null}
+{"doc":"docs/prds/repo-correctness-hardening.md","close":null,"rule":"unknown","note":"no rule names this doc"}
 {"doc":"docs/prds/v1.0/10.5-linux-app-polish.md","close":null,"rule":"unknown","note":"no rule names this doc"}
 {"doc":"docs/prds/v1.0/8r-cleanup-milestone.md","close":null,"rule":"unknown","note":"no rule names this doc"}
 {"doc":"docs/prds/v1.0/README.md","close":null,"rule":"unknown","note":"no rule names this doc"}

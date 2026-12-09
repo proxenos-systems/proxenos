@@ -1013,10 +1013,12 @@ function printTouched(t) {
 // commit between the citation and the head, with no change to the pin after
 // it. Blind spots: README "census".
 
-// The closed docs, as t9/75's plan names them: whole folders of closed tracks, the
-// byzantion phases its README marks CLOSED (1 to 9), the release-readiness
-// PRD's close-text section, and every owed or future item that is closed.
-const CENSUS_WHOLE = [/^docs\/prds\/gortyn\/(?!owed\/).*\.md$/, /^docs\/prds\/v1\.0\/.*\.md$/, /^docs\/foundation\/.*\.md$/, /^docs\/prds\/byzantion\/phase-[1-9]-[^/]*\.md$/];
+// The closed docs: whole folders of closed tracks, the byzantion phases its
+// README marks CLOSED (1 to 10), the two other PRDs whose headers read CLOSED
+// at H (byzantion's vLLM backend and repo-correctness hardening), the
+// release-readiness PRD's close-text section, and every owed or future item
+// that is closed.
+const CENSUS_WHOLE = [/^docs\/prds\/gortyn\/(?!owed\/).*\.md$/, /^docs\/prds\/v1\.0\/.*\.md$/, /^docs\/foundation\/.*\.md$/, /^docs\/prds\/byzantion\/phase-(?:[1-9]|10)-[^/]*\.md$/, /^docs\/prds\/byzantion\/vllm-backend\.md$/, /^docs\/prds\/repo-correctness-hardening\.md$/];
 const CENSUS_SECTIONS = { "docs/prds/release-readiness/README.md": "## Close texts" };
 const CENSUS_ITEM = /^docs\/(?:future|prds\/[^/]+\/owed\/[^/]+)\/(?!README\.md$)[^/]+\.md$/;
 const CENSUS_CLOSED = /^> \*\*Status:\*\* (?:Fixed|Resolved)\b/m;
@@ -2038,7 +2040,12 @@ function selfTestCensus(env) {
     w("src/f.rs", test("future_case"));
     w("docs/later.md", "# Later\n\n`edited_case` cited after its edit.\n");
     edit("docs/closed.md", "`late_case` again.\n", "`late_case` again.\n`edited_case` again, after its edit.\n");
+    for (const f of ["byzantion/phase-10-x.md", "byzantion/vllm-backend.md", "byzantion/vllm-backend-design-notes.md", "repo-correctness-hardening.md", "byzantion/phase-11-x.md"]) w(`docs/prds/${f}`, "# Doc\n");
     commit("after the trailers");
+    // The closed docs outside a track's phase files are named one by one; an open phase or a design note is not read.
+    const prds = censusCorpus(root, "HEAD").filter((d) => d.file.startsWith("docs/prds/")).map((d) => d.file).sort();
+    if (JSON.stringify(prds) !== JSON.stringify(["docs/prds/byzantion/phase-10-x.md", "docs/prds/byzantion/vllm-backend.md", "docs/prds/repo-correctness-hardening.md"])) throw new Error(`self-test: census corpus took ${JSON.stringify(prds)} of the prds docs`);
+    cases += 1;
     const docs = censusCorpus(root, "HEAD").filter((d) => d.file.startsWith("docs/future/")).map((d) => d.file);
     if (JSON.stringify(docs) !== JSON.stringify(["docs/future/0001-closed.md"])) throw new Error(`self-test: census corpus took ${JSON.stringify(docs)} of the items, not the Fixed one alone`);
     cases += 1;

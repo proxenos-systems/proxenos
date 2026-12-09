@@ -26,9 +26,9 @@ verifier):
   each then re-verified or recorded.
 
 The census at `3ee931d6092be07a671947201777ae47d85cfddb` is in
-`docs/prds/release-readiness/results/t9-75-census/`: 409 citations (of 348
+`docs/prds/release-readiness/results/t9-75-census/`: 426 citations (of 362
 distinct tests) whose test changed with no trailer, grouped by cause. Its
-dispositions are by group (rr-pins-census-dispo-1): 132 rows are owed a
-re-splice (`owed/release-readiness/t9/131`), 114 cites are owed a re-point or
-an annotation (`owed/release-readiness/t9/132`), and 163 are recorded as known,
-not re-checked.
+dispositions are by group (rr-pins-census-dispo-1, rr-910-review1-triage-2):
+177 rows are owed a re-splice (`owed/release-readiness/t9/131`), 117 cites are
+owed a re-point or an annotation (`owed/release-readiness/t9/132`), and 132 are
+recorded as known, not re-checked.

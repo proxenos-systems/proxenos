@@ -1514,7 +1514,7 @@ links here rather than carrying the detail inline.
      be a design change.
 
 - **Cited proofs pending re-check** (`owed/release-readiness/t9/131`): a census
-  found at least 132 places where a closed doc cites a test as proof and the
+  found at least 177 places where a closed doc cites a test as proof and the
   test changed after the doc closed (or after its citation, where the doc's
   close date could not be found), with no re-check since. Until t9/131
   re-splices them, those citations are pending: the doc names the test, but

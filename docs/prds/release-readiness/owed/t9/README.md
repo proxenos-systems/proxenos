@@ -264,9 +264,9 @@
 
 <!-- owed/release-readiness/t9/130: unfiled -->
 
-**[131](./131-re-splice-the-132-cited-pins-that-changed-with-no-re-check-since.md)** Re-splice the 132 cited pins that changed with no re-check since — Owed · hardening · cost.
+**[131](./131-re-splice-the-177-cited-pins-that-changed-with-no-re-check-since.md)** Re-splice the 177 cited pins that changed with no re-check since — Owed · hardening · cost.
 
-**[132](./132-re-point-or-annotate-the-114-cites-whose-test-moved-or-is-gone.md)** Re-point or annotate the 114 cites whose test moved or is gone — Owed · limitation · cost.
+**[132](./132-re-point-or-annotate-the-117-cites-whose-test-moved-or-is-gone.md)** Re-point or annotate the 117 cites whose test moved or is gone — Owed · limitation · cost.
 
 <!-- owed/release-readiness/t9/133: unfiled -->
 
