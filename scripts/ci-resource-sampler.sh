@@ -164,6 +164,6 @@ case "${1:-}" in
   start) start ;;
   stop) stop ;;
   loop) loop ;;
-  *) echo "usage: $0 start|stop" >&2 ;;
+  *) echo "usage: ci-resource-sampler.sh start|stop" >&2 ;;
 esac
 exit 0

@@ -37,8 +37,9 @@ by the same lever as pull requests (#919), so a red there ejects the queue entry
 
 The operator's pick: unpack the bundled base image once per hash onto the runner's disk and share it
 into each test daemon's `${state_dir}/base-image`, as the Firecracker guest image is shared; the
-state dirs stay on `/tmp`. Until that lands, the self-hosted `linux` job caps its tests at 8 threads
-(`NEXTEST_TEST_THREADS`), an interim relief that comes out with the fix: the fix removes the cap
-from the nextest step in `ci.yml` and its key from `scripts/ci-gate-table.py`'s
-`linux-nextest-require-env` row, both in one change. The close names a guest run
+state dirs stay on `/tmp`. Until the fix's change, the self-hosted `linux` job capped its tests at 8
+threads (`NEXTEST_TEST_THREADS`, #919), an interim relief that comes out with the fix: the fix's
+first commit removes the cap from the nextest step in `ci.yml` and its key from
+`scripts/ci-gate-table.py`'s `linux-nextest-require-env` row, both in one change, ahead of the
+unpack. The close names a guest run
 at the gate's concurrency, with the cap removed, that the fix keeps green.

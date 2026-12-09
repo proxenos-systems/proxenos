@@ -3,7 +3,7 @@
 > **Status:** Owed
 > **Kind:** deferred-feature
 > **Owed-because:** cost
-> **Filed:** 2026-12-09 — the shared-base-image lane (t13/144's proof), from its plan's sampler scope
+> **Filed:** 2026-12-09 — the shared-base-image lane (t13/144's proof), from its plan's sampler scope; number assigned by the orchestrator
 
 ## The gap
 
@@ -17,10 +17,9 @@ up only as a failed test.
 ## Bounds
 
 - Informational only. No job's result depends on it.
-- The Linux sampler reads `/proc/pressure`, `/proc/meminfo`, `df` and `quota`. None of these
-  exist in the same form on macOS or Windows.
-- Its overhead was measured only on the Linux guests (the PR body of the change that added
-  it); nothing was measured on macOS or Windows.
+- The Linux sampler reads `/proc/pressure`, `/proc/meminfo`, `df` and `quota`. Neither `/proc`
+  file exists on macOS or Windows.
+- Its overhead on the Linux guests is not measured yet. Nothing is measured on macOS or Windows.
 
 ## Candidate fix
 
