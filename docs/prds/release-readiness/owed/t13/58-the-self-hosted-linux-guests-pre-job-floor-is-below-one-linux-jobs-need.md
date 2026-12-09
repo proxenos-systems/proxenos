@@ -5,8 +5,8 @@
 > **Owed-because:** later-phase
 > **Blocking:** None: Nothing for a user or tester: a `linux` check on a warm guest can fail
 > loudly with ENOSPC. A PR run is re-run; since 2026-12-09 merge-queue runs go to the guests too,
-> where the same failure ejects the entry, which is enqueued again: a landing's delay, never a
-> silent pass. After the flip the
+> where the same failure ejects the entry, which is enqueued again on fresh merge words: a
+> landing's delay, never a silent pass. After the flip the
 > guests stay in PR CI for same-repository branches (rr-rel3-split-1), so the re-runs go on: a
 > nuisance, not a gate (`docs/release-engineering-followups.md:700-780`) (rr-owed-bulk-1117-1).
 > **Filed:** 2026-11-05 — #808's delta review (`/review 0bf088bc..` xhigh, run 42010871951, findings 1 and 4), filed owed by the arbiter's ruling grant-plane-ci-6; number assigned by proxenos-cf
@@ -37,7 +37,8 @@ persists on the guests like the other in-tree targets (`git clean -ffd` keeps ig
 - The floor lives in the guests' host configuration, outside this repo. Raising it is an
   infra change made at the next guest rebuild, and out of #808's scope.
 - A guest failure here costs a re-run on a cleared guest, or in the merge queue an ejection
-  and a re-enqueue. It is not a silent pass: the ENOSPC fails the required `linux` check.
+  and a re-enqueue on fresh merge words. It is not a silent pass: the ENOSPC fails the
+  required `linux` check.
 
 ## Candidate fixes
 

@@ -25,8 +25,11 @@ it, and what to check when something queues.
 | nightly cache refresh | per-member fan-out | `vars.LINUX_POOL_MEMBERS` | — |
 | `linux-hosted-cache.yml` (main's rust-cache for `linux`'s hosted runs) | hosted always | — | — |
 
-Every lever is an instant, deploy-free rollback: unset the variable and the
-lane is hosted again on the next run. `linux`'s became one on 2026-10-09,
+Every lever is a deploy-free rollback: unset the variable and the lane's
+jobs queued after the unset run hosted (a job's runner is chosen when it is
+queued; a queue entry whose job already waits is dequeued and enqueued again
+with fresh merge words, its run cancelled, or left to the queue's 120-min
+check timeout). `linux`'s became one on 2026-10-09,
 when its hosted lane went green (Measured baselines below); queue and
 main-push runs ran it hosted from then until 2026-12-09, when queue runs
 moved to the guests. The levers are independent.

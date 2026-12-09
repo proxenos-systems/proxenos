@@ -272,7 +272,7 @@ def structure(text, all_jobs):
 
     # The guests serve pull requests and merge-queue runs (queue runs since
     # 2026-12-09); push runs of `linux` are hosted, with the hosted budget. With
-    # the lever unset every run is hosted and restores the entry
+    # the lever unset every run queued after the unset is hosted and restores the entry
     # linux-hosted-cache.yml writes on main. That entry matches only on the
     # same shared key, the same CARGO* environment (the workflow `env`, with
     # no job-level env beside it) and the same toolchain file.

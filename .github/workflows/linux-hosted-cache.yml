@@ -4,8 +4,8 @@ name: linux-hosted-cache
 #
 # `linux` runs on the self-hosted guests for pull requests and merge-queue
 # runs while vars.LINUX_RUNNER is set; main-push runs are hosted (ci.yml's job
-# header says why). With the lever unset (the failover) queue runs are hosted
-# too: they restore main's cache entries and save none, and a main push that
+# header says why). With the lever unset (the failover) queue runs whose job
+# is queued after the unset are hosted too: they restore main's cache entries and save none, and a main push that
 # fast-forwards a green queue run skips the lane. ci.yml still writes this
 # entry, but only from a main push that runs the lane, which happens when
 # preflight cannot skip it (the queue off, or a merge tree that differs from

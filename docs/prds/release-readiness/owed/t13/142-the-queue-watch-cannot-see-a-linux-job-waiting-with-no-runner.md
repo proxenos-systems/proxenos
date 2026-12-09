@@ -10,8 +10,8 @@
 Since 2026-12-09 the merge queue's `linux` job runs on the guest pool, and nothing fails the pool
 over by itself (rr-queue-guests-stall-1). If the pool is down, a queue entry's `linux` job waits
 for a runner until the queue's 120-min check timeout ejects the entry. The only repository tool
-that watches the queue, `tools/fleet/enqueue.sh --watch`, reads each `merge_group` run's overall
-status and conclusion (`gh run list --event merge_group`). It never reads the run's jobs, so a
+that watches the queue, `tools/fleet/enqueue.sh --watch`, reads only the PR's newest `merge_group` run's
+overall status and conclusion (`gh run list --event merge_group`). It never reads the run's jobs, so a
 run whose `linux` job sits unassigned looks the same as a healthy `in_progress` run.
 
 Today a stall is caught by a watch that a session keeps during landings, not by repository

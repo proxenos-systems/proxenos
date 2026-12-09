@@ -230,7 +230,11 @@ jobs:
     # One repo variable is the whole failover lever. Unset (the default) routes
     # here exactly as before; set to the self-hosted label it routes to frigg,
     # and unsetting it reverts with no deploy, for jobs queued after the unset
-    # (a job's runner is chosen when it is queued). Every self-hosted
+    # (a job's runner is chosen when it is queued): a queue entry whose job
+    # already waits is dequeued and enqueued again with fresh merge words, its
+    # run cancelled, or left to the queue's 120-min check timeout
+    # (docs/release-engineering-followups.md, the queue's hotfix paragraph).
+    # Every self-hosted
     # divergence below keys off the built-in `runner.environment` context
     # ('github-hosted' | 'self-hosted'), so no label plumbing is needed and the
     # job stays green on both. Design + measurements:
@@ -646,7 +650,9 @@ jobs:
     # and a scalar would have to pick ONE label. `proxenos-ci` reads like a
     # future fleet-wide pool label, and the day it lands on a Linux box a
     # scalar match would route macOS jobs there silently. Unset ⇒ hosted
-    # macos-15, instantly, independent of the Linux levers — 15, not 14,
+    # macos-15 for jobs queued after the unset (the linux job's lever comment
+    # says what a waiting queue entry needs), independent of the Linux
+    # levers — 15, not 14,
     # because the approval-helper smoke below needs Swift 6 and the macOS 15
     # SDK (scripts/build-approval-helper-macos.sh).
     runs-on: ${{ fromJSON(vars.MACOS_RUNNER || '"macos-15"') }}
@@ -904,7 +910,9 @@ jobs:
     # JSON-label-ARRAY idiom for the same reason (the box is addressed by
     # its capability-label set, hardening §3.4/§4.1; a scalar would have
     # to pick ONE label and collide with fleet-wide labels). Unset ⇒
-    # hosted windows-latest, instantly, independent of the other levers —
+    # hosted windows-latest for jobs queued after the unset (the linux job's
+    # lever comment says what a waiting queue entry needs), independent of
+    # the other levers —
     # and since the z3 step below closed the prover gap, that fallback is
     # now a full gate rather than a coverage downgrade.
     runs-on: ${{ fromJSON(vars.WINDOWS_RUNNER || '"windows-latest"') }}
