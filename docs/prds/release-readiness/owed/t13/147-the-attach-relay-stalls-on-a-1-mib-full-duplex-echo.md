@@ -9,19 +9,19 @@
 ## The gap
 
 `proxenos-test-client sandbox attach` stops moving bytes when a program in the sandbox echoes its
-input back while the client is still sending it, at 1 MiB. It does so on main's client, not only
-under #916's `--raw`. Uncited rehearsals on macOS (AVF tier, a throwaway daemon, `head -c N` in the
-guest, the input written at once):
+input back while the client is still sending it: at 1 MiB (main's client too) and once at 256 KiB.
+Uncited rehearsals on macOS (AVF, a throwaway daemon, `head -c N` in the guest, input sent at once):
 
-- Main's plain `attach` (no flags), on printable input: 16 KiB passed three times. At 1 MiB, the
-  first run stopped after 4,694 bytes and was killed at 60 s; the next two gave 0 bytes.
-- #916's client (head 5f267917), plain and `--raw`, at 1 MiB: 0 bytes, three runs of each, then.
-  Earlier, `--raw` stopped after 41,914 bytes in a new sandbox's first 1 MiB run, and after 32,196
-  where an earlier run had been killed; 16, 64 and 256 KiB, and 1 MiB one way, passed.
-- A sitting's runs shared one sandbox, and a killed attach may leave its program running in the
-  guest, so a run is clean only if no earlier run in its sandbox was killed.
+- Main's plain `attach` (no flags), on printable input: 16 KiB passed 3 of 3 and 256 KiB 2 of 2. At
+  1 MiB, the first run stopped after 4,694 bytes (killed at 60 s); the next two gave 0 bytes.
+- #916's `--raw` (heads 5f267917 and b8b49b71): 16 and 64 KiB, and 1 MiB one way, passed; 256 KiB
+  passed 3 of 4 (the stop: after 2,048 bytes, in a clean run); 1 MiB stopped after 41,914 and 32,196
+  bytes (the second after a killed run). Plain and `--raw` at 1 MiB, three each: 0 bytes.
+- Runs shared a sandbox until the 256 KiB sitting, whose runs each had a fresh one; a killed attach
+  may leave its program running, so a run is clean only if no earlier run in its sandbox was killed.
 
-So attach is a byte pipe one way, and both ways only up to the sizes measured.
+So attach is a byte pipe one way; both ways at once, every run passed up to 64 KiB, 5 of 6 at
+256 KiB (#916's 3 of 4, main's 2 of 2), and none at 1 MiB.
 
 ## Bounds
 
@@ -39,3 +39,5 @@ So attach is a byte pipe one way, and both ways only up to the sizes measured.
   send never stops the output read.
 - First, confirm the hypothesis with a client-side trace of where the loop waits during a stall,
   and check the daemon's per-connection relay for the same shape.
+
+This fix is the next lane after #916 merges.
