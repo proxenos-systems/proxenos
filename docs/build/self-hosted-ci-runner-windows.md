@@ -256,12 +256,15 @@ distinguished the two.
   the same failure. The machine policy is deliberately NOT relaxed: the
   constraint lives in the workflows, where a reviewer sees it.
 - **The `target/` size warning is report-only**: `ci-cache-report.sh`
-  runs last in the lane and in `refresh-windows`, under
-  `continue-on-error` and a 10-min step timeout, so a Git-Bash parse
-  failure or a slow `du` never fails the job. The job's 60-min timeout
-  still binds: if the steps before it run past ~50 min, the report can
-  run into it. The longest of 51 PR windows jobs (2026-12-06 to
-  2026-12-09, all self-hosted) took 36.6 min; the median, 3.8 min.
+  runs last in the lane and in `refresh-windows` (skipped on a cancelled
+  job), under `continue-on-error` and a 10-min step timeout, so a
+  Git-Bash parse failure or a slow `du` never fails the job. Each job's
+  60-min timeout still binds: if the steps before it run past ~50 min,
+  the report can run into it. In the lane, the longest of 51 PR windows
+  jobs (2026-12-06 to 2026-12-09, all self-hosted) took 36.6 min; the
+  median, 3.8 min. `refresh-windows` has no recorded run yet (it landed
+  2026-12-09); its timeout comment cites a cold Windows job (clippy,
+  nextest, rustdoc) at 17m51s.
 - **No automated live-HCS verdict** — the first SYSTEM-task boundary failed
   security review and is removed. The `hcs` label stays absent; redesigning
   the privileged operation and an unforgeable result channel is a separate

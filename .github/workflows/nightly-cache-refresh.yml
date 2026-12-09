@@ -380,7 +380,7 @@ jobs:
       - name: Cache report
         # ci.yml's windows step, verbatim. KEEP IN LOCKSTEP with it. After a
         # refused wipe this sizes the target/ that was left in place.
-        if: always()
+        if: ${{ !cancelled() }}
         continue-on-error: true
         timeout-minutes: 10
         shell: bash

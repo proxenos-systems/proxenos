@@ -16,7 +16,7 @@
 # closed, a merge whose state lags its entry's removal, an entry that shows
 # up a sweep late, a queue or PR state that cannot be read, and the deadline
 # (set, reached on a failed sweep, cut short to, and the 3 h default), and the
-# stall line: once per run past ENQUEUE_STALL_SECS, silent below it, on
+# stall line: once per run at or past ENQUEUE_STALL_SECS, silent below it, on
 # hosted labels, on a job with a runner or already started, on a failed jobs
 # read and on a concluded run (no jobs read at all), and a bad
 # ENQUEUE_STALL_SECS. The fake counts queue reads (the check before the PR's
@@ -562,6 +562,12 @@ jobs watch-stall-new-run 3 queued '' pool-a 330
 put watch-stall-new-run want_jobs '901\n902'
 row watch-stall-new-run 0 4 "1 --head $SHA --watch" \
   'merge_group run 901: its linux job has waited 412s' 'merge_group run 902: its linux job has waited 330s'
+
+# "Or longer": the wait at exactly the threshold fires.
+stall_pr watch-stall-at-threshold
+jobs watch-stall-at-threshold 2 queued '' pool-a 300
+put watch-stall-at-threshold want_jobs '901'
+row watch-stall-at-threshold 0 3 "1 --head $SHA --watch" "once:$STALL" 'has waited 300s with no runner'
 
 stall_pr watch-stall-below
 jobs watch-stall-below 2 queued '' pool-a 299

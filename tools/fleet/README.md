@@ -390,7 +390,9 @@ tools/fleet/enqueue.sh 565 --head 1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b --res
   ONE line per run when its `linux` job has waited with no runner for
   `ENQUEUE_STALL_SECS` (default 300) or longer, unless every label it waits
   for is a GitHub-hosted image name. The line names the run and the wait, never
-  the labels. It is a report only: unsetting the runner lever or re-enqueueing
+  the labels. Only `linux` is read: a `windows` or `macos` job waiting on its
+  self-hosted runner is not reported (owed release-readiness/t13/150). It is a
+  report only: unsetting the runner lever or re-enqueueing
   stays a person's call, a failed jobs read prints nothing, and no exit status
   depends on it.
 

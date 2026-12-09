@@ -1,0 +1,3 @@
+| Id | Date | Decision |
+|---|---|---|
+| rr-cif-round1-1 | 2026-12-09 | Spent. Arbiter: triaged the first local round of the Windows cache report's placement and the queue watch's stall line, fixed in one commit: the cache report in the windows lane and refresh-windows runs unless the job is cancelled; the runner doc names its measured line as the lane's and says refresh-windows has no recorded run yet; a test pins that a wait of exactly the stall threshold is reported; the watch's docs say it reads only the `linux` job, with owed t13/150 filed for a windows or macOS job waiting on its runner. Guarding the free-space read against a filesystem name with a space is declined; owed t13/140 and t13/142 are set Fixed in the final head's docs commit, not before. |

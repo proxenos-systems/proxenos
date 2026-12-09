@@ -60,8 +60,10 @@
 # job queued with no runner, on labels that are not all GitHub-hosted image
 # names (`ubuntu-*`, `windows-*`, `macos-*`), for ENQUEUE_STALL_SECS (default
 # 300) or longer gets ONE line per run naming the run and the wait (the queue
-# runs that job on a runner pool nothing fails over by itself). Report only:
-# a failed jobs read is "none", and no exit status depends on it.
+# runs that job on a runner pool nothing fails over by itself). Only `linux`
+# is read: a windows or macos job waiting on its self-hosted runner is not
+# reported (owed t13/150). Report only: a failed jobs read is "none", and no
+# exit status depends on it.
 # tools/fleet/test-enqueue.sh is the table.
 #
 # Exit: 0 enqueued (with --watch or --resume: merged); 1 refused by this
