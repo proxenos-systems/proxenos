@@ -299,7 +299,7 @@
 
 <!-- owed/release-readiness/t13/148: unfiled -->
 
-<!-- owed/release-readiness/t13/149: unfiled -->
+**[149](./149-the-resource-sampler-runs-only-on-the-linux-guest-jobs-not-on-macos-and-windows.md)** The resource sampler runs only on the Linux guest jobs, not on the macOS and Windows runners — Owed · deferred-feature · cost.
 
 <!-- owed/release-readiness/t13/150: unfiled -->
 
