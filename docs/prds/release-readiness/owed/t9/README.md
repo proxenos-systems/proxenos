@@ -254,15 +254,15 @@
 
 <!-- owed/release-readiness/t9/125: unfiled -->
 
-<!-- owed/release-readiness/t9/126: unfiled -->
+**[126](./126-evidence-touched-the-capture-check-s-trailer-parse-git-calls-merge-writer-rule-and-report-fields.md)** evidence touched: the capture check's trailer parse, git calls, merge-writer rule and report fields — Owed · deferred-refinement · cost.
 
-<!-- owed/release-readiness/t9/127: unfiled -->
+**[127](./127-the-change-text-check-s-not-found-parse-branch-name-fallback-and-range-forms-a-release-guard-for-t13-121.md)** The change-text check's NOT FOUND parse, branch-name fallback and range forms; a release guard for t13/121 — Owed · defect · minor · cost.
 
 <!-- owed/release-readiness/t9/128: unfiled -->
 
 **[129](./129-the-local-checks-private-disclosure-class-stops-on-product-doc-paths-and-test-names.md)** The local checks' private disclosure class stops on product doc paths and test names — Owed · limitation · cost.
 
-<!-- owed/release-readiness/t9/130: unfiled -->
+**[130](./130-evidence-touched-the-log-follow-self-test-row-does-not-discriminate-no-follow.md)** evidence touched: the log.follow self-test row does not discriminate --no-follow — Owed · defect · low · cost.
 
 **[131](./131-re-splice-the-177-cited-pins-that-changed-with-no-re-check-since.md)** Re-splice the 177 cited pins that changed with no re-check since — Owed · hardening · cost.
 

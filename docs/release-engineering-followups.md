@@ -1468,6 +1468,26 @@ links here rather than carrying the detail inline.
        unrestricted.
      - The v1 floor is a deliberate decision, and the behaviour stays. The
        comment should state the trade-off accurately.
+- **Raw evidence captures: offload after go-public (decided 2026-12-07)**. Tier 3 of
+  `tools/evidence/README.md` "Evidence tiers" (screenshots, recordings, raw
+  dumps; about 86 MB of `docs/prds/*/results/transcripts/` on 2026-12-07) stays
+  in the tree and in history through the public flip; from 2026-12-07 new
+  screenshots, recordings and sensitive captures are archived privately and
+  pinned by digest (`derivation.raw_archive`). At the first track after
+  go-public:
+  1. **Public destination: content-addressed bundles plus a private archive.**
+     Sanitized captures go out as `.tar.zst` bundles (GitHub Releases or an
+     object store), each named in its record by the manifest digest
+     `archive-hash` prints and an `https://` `uri`; unscrubbed screenshots,
+     live fleet telemetry and store or account ceremonies stay private
+     (`visibility: "private"`). Not a sibling evidence repository: it would hold
+     the binaries in git for good and need its own license, CI and scrub lane.
+     Packing the bundle is the build left for then; hashing and verifying exist.
+  2. **Clearing the working tree of historical captures is a separate decision**
+     taken then. No file that `panoptest.toml`'s `gate.evidence` validators
+     (`m23-evidence` … `m46-evidence`) or `tools/gortyn-m*` read moves until those
+     validators are updated or retired by an operator ruling. History is never
+     rewritten (provenance timestamps, above).
 - **Linux bundles carry the Firecracker guest and VMM (recorded
   2026-10-01).** CI's `guest-image-firecracker` job builds the guest from the
   same commit, and every Linux proxd bundle embeds it; so does the release
