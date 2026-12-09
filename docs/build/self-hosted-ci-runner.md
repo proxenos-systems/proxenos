@@ -270,9 +270,9 @@ below). The FC step:
 
 - sets `PROXENOS_LIVE_FIRECRACKER_TESTS=1` and
   `PROXENOS_FIRECRACKER_{GUEST_KERNEL,GUEST_ROOTDISK}` **in that step only**,
-  over the two files of the guest this commit built (below), and
-  `PROXENOS_REQUIRE_LIVE_SANDBOX=1`, so an unset or missing VMM, kernel or
-  rootdisk fails the tests instead of skipping them;
+  over the two files of the guest this commit built (below), and sets
+  `PROXENOS_REQUIRE_LIVE_SANDBOX=1` (as the workspace test step does), so an
+  unset or missing VMM, kernel or rootdisk fails the tests instead of skipping them;
 - uses the VMM the Linux bundle ships as `PROXENOS_FIRECRACKER_BINARY`:
   `assets/firecracker-vmm/fetch.sh` fetches the same pinned, sha256-checked
   release (since 2026-10-01; the runner's env file supplied it before; since

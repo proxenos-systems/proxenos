@@ -585,7 +585,7 @@ jobs:
         # overridden, never read. A runner without read-write /dev/kvm fails
         # the step: the embed step's PROXENOS_REQUIRE_FIRECRACKER_TIER should
         # already have failed the daemon tests there, so reaching that arm
-        # means that gate passed by skipping. PROXENOS_REQUIRE_LIVE_SANDBOX
+        # should mean that gate did not fire. PROXENOS_REQUIRE_LIVE_SANDBOX
         # makes the live fixture fail, naming what is missing, where it would
         # otherwise skip to a pass (an unset or missing VMM, kernel or
         # rootdisk). The egress clone arms stay opt-in behind
