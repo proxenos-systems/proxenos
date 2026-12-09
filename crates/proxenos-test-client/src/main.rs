@@ -12,6 +12,8 @@
 #[cfg(unix)]
 mod attach_filter;
 #[cfg(unix)]
+mod attach_raw;
+#[cfg(unix)]
 mod attach_tty;
 mod cli;
 
@@ -35,6 +37,7 @@ use std::path::PathBuf;
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> anyhow::Result<std::process::ExitCode> {
     let args = cli::Args::parse();
+    refuse_raw_attach_on_terminal(&args.command)?;
     // The daemon listens on a UDS on Unix (discovered via state-dir/socket) and a
     // named pipe on Windows (well-known name; no on-disk discovery file).
     #[cfg(unix)]
@@ -91,7 +94,12 @@ async fn main() -> anyhow::Result<std::process::ExitCode> {
     };
     let _ = close_session(&mut conn).await;
 
-    println!("{}", serde_json::to_string_pretty(&result)?);
+    let record = serde_json::to_string_pretty(&result)?;
+    if record_to_stderr(&args.command) {
+        eprintln!("{record}");
+    } else {
+        println!("{record}");
+    }
     // The commands that report a run rather than a value: the exec
     // driver's verdict, and an attach's program status, ride the exit
     // status so a runner can gate on it without parsing stdout (the record
@@ -1760,6 +1768,7 @@ async fn sandbox_dispatch(
             cwd,
             term,
             raw_output,
+            raw,
         } => {
             let env = attach_env(env, tmux.is_some());
             sandbox_attach(
@@ -1772,6 +1781,7 @@ async fn sandbox_dispatch(
                 cwd,
                 term.as_deref(),
                 *raw_output,
+                *raw,
             )
             .await
         }
@@ -1984,6 +1994,35 @@ impl Drop for RawModeGuard {
             &self.saved,
         );
     }
+}
+
+/// Where the closing record goes: stdout, except under `sandbox attach
+/// --raw`, whose stdout carries only the guest program's bytes.
+fn record_to_stderr(command: &cli::Command) -> bool {
+    #[cfg(unix)]
+    if let cli::Command::Sandbox(cli::SandboxCommand::Attach { raw, .. }) = command {
+        return *raw;
+    }
+    let _ = command;
+    false
+}
+
+/// `sandbox attach --raw` turns the guest's echo and the output filter off,
+/// which is for a program reading stdout, never a person's screen. Refused
+/// before the daemon is contacted, so no request is sent and nothing is
+/// minted.
+fn refuse_raw_attach_on_terminal(command: &cli::Command) -> anyhow::Result<()> {
+    #[cfg(unix)]
+    if let cli::Command::Sandbox(cli::SandboxCommand::Attach { raw: true, .. }) = command {
+        use std::os::fd::AsFd;
+        anyhow::ensure!(
+            !rustix::termios::isatty(std::io::stdout().as_fd()),
+            "--raw is for programs: it turns the guest's echo and line editing off, and the \
+             output filter with them; attach without --raw to use a terminal"
+        );
+    }
+    let _ = command;
+    Ok(())
 }
 
 /// The argv an attach runs. `--tmux` starts or rejoins a named session
@@ -2224,11 +2263,16 @@ async fn sandbox_attach(
     cwd: &str,
     term: Option<&str>,
     raw_output: bool,
+    raw: bool,
 ) -> anyhow::Result<Value> {
     use std::io::Write as _;
     use std::os::fd::AsFd;
 
     let summary = resolve_attach_target(conn, target).await?;
+    let stdin_is_tty = rustix::termios::isatty(std::io::stdin().as_fd());
+    // `--raw` with a terminal stdout never gets here: `main` refuses it
+    // before connecting (`refuse_raw_attach_on_terminal`).
+    let stdout_is_tty = rustix::termios::isatty(std::io::stdout().as_fd());
     let sandbox_id = summary.id.as_str();
     // The socket depends on the tier; a tier without tmux is refused
     // here, before anything is minted or the terminal changes.
@@ -2238,6 +2282,14 @@ async fn sandbox_attach(
             Some((session, tmux_socket_args(&summary.kind, session)?)),
         ),
         None => attach_argv(argv, None),
+    };
+    // A fresh nonce per run: the guest program starts only after the
+    // marker, so it cannot print the marker to fake readiness.
+    let nonce = format!("PXR{}", uuid::Uuid::new_v4().simple());
+    let argv = if raw {
+        attach_raw::wrap_argv(&nonce, &argv)
+    } else {
+        argv
     };
     // Before anything is minted or the terminal changes: a short prefix or
     // a launch name can match a sandbox other than the one meant.
@@ -2263,8 +2315,6 @@ async fn sandbox_attach(
         }
     };
 
-    let stdin_is_tty = rustix::termios::isatty(std::io::stdin().as_fd());
-    let stdout_is_tty = rustix::termios::isatty(std::io::stdout().as_fd());
     let (rows, cols) = if stdin_is_tty {
         local_winsize().unwrap_or((0, 0))
     } else {
@@ -2310,7 +2360,7 @@ async fn sandbox_attach(
     let mut sigint = signal(SignalKind::interrupt()).context("install SIGINT handler")?;
     let mut sighup = signal(SignalKind::hangup()).context("install SIGHUP handler")?;
     let mut sigquit = signal(SignalKind::quit()).context("install SIGQUIT handler")?;
-    let raw = if stdin_is_tty {
+    let raw_mode = if stdin_is_tty {
         Some(RawModeGuard::enable()?)
     } else {
         None
@@ -2342,9 +2392,12 @@ async fn sandbox_attach(
     // `~.` is the operator's way out; only a person at a terminal types
     // it, so piped input is never scanned for it.
     let mut escape = stdin_is_tty.then(attach_tty::EscapeScanner::new);
-    let mut alt_screen = attach_tty::AltScreenObserver::default();
+    // It feeds only the reset epilogue, which --raw skips.
+    let mut alt_screen = (!raw).then(attach_tty::AltScreenObserver::default);
+    let mut relay = raw.then(|| attach_raw::RawRelay::new(&nonce));
     enum Step {
         Stdin(Option<Vec<u8>>),
+        MarkerDeadline,
         Winch,
         Signal(&'static str),
         Inbound(Result<Option<proto::AttachServerFrame>, proxenos_ipc::IpcError>),
@@ -2352,16 +2405,27 @@ async fn sandbox_attach(
     enum End {
         Exit(proto::AttachExit),
         Detached(String),
+        // The exit, when the refusal is the session ending before the
+        // marker: the error carries the child's status.
+        RawRefused(attach_raw::RawError, Option<proto::AttachExit>),
     }
+    let marker_deadline = tokio::time::sleep(attach_raw::MARKER_DEADLINE);
+    tokio::pin!(marker_deadline);
     let end = loop {
+        // Under --raw, input waits (in the channel, then the pipe) until
+        // the guest says its terminal is raw.
+        let admit = relay
+            .as_ref()
+            .is_none_or(attach_raw::RawRelay::admits_stdin);
         let step = tokio::select! {
             inbound = conn.recv::<proto::AttachServerFrame>() => Step::Inbound(inbound),
             chunk = async {
                 match stdin_rx.as_mut() {
-                    Some(rx) => rx.recv().await,
-                    None => std::future::pending().await,
+                    Some(rx) if admit => rx.recv().await,
+                    _ => std::future::pending().await,
                 }
             } => Step::Stdin(chunk),
+            () = &mut marker_deadline, if !admit => Step::MarkerDeadline,
             _ = winch.recv() => Step::Winch,
             _ = sigterm.recv() => Step::Signal("SIGTERM"),
             _ = sigint.recv() => Step::Signal("SIGINT"),
@@ -2371,6 +2435,19 @@ async fn sandbox_attach(
         match step {
             Step::Inbound(Ok(Some(frame))) => match frame.body {
                 Some(proto::attach_server_frame::Body::OutputChunk(chunk)) => {
+                    let chunk = match relay.as_mut() {
+                        Some(relay) => {
+                            let step = relay.on_output(&chunk);
+                            if !step.dropped.is_empty() {
+                                eprintln!("{}", attach_raw::dropped_report(&step.dropped));
+                            }
+                            if let Some(e) = step.error {
+                                break End::RawRefused(e, None);
+                            }
+                            step.stdout
+                        }
+                        None => chunk,
+                    };
                     let bytes = match filter.as_mut() {
                         Some(f) => {
                             filtered.clear();
@@ -2379,13 +2456,20 @@ async fn sandbox_attach(
                         }
                         None => &chunk,
                     };
-                    alt_screen.observe(bytes);
+                    if let Some(alt_screen) = alt_screen.as_mut() {
+                        alt_screen.observe(bytes);
+                    }
                     let mut out = std::io::stdout().lock();
                     if let Err(e) = out.write_all(bytes).and_then(|()| out.flush()) {
                         break End::Detached(format!("writing the output failed: {e}"));
                     }
                 }
-                Some(proto::attach_server_frame::Body::Exit(e)) => break End::Exit(e),
+                Some(proto::attach_server_frame::Body::Exit(e)) => {
+                    match relay.as_mut().and_then(attach_raw::RawRelay::on_exit) {
+                        Some(refused) => break End::RawRefused(refused, Some(e)),
+                        None => break End::Exit(e),
+                    }
+                }
                 None => {}
             },
             Step::Inbound(Ok(None)) => {
@@ -2421,12 +2505,12 @@ async fn sandbox_attach(
             }
             Step::Stdin(None) => {
                 stdin_rx = None;
-                // A frame carries bytes, not an end-of-input, so piped
-                // input's end is the line discipline's: ^D. Without it a
-                // shell reading the pipe would wait forever.
-                if !stdin_is_tty {
+                // Piped input in cooked mode ends with ^D, or a shell
+                // reading the pipe would wait forever; `eof_bytes` says why
+                // --raw sends nothing.
+                if let Some(eof) = attach_raw::eof_bytes(raw, stdin_is_tty) {
                     let frame = proto::AttachClientFrame {
-                        body: Some(proto::attach_client_frame::Body::StdinChunk(vec![0x04])),
+                        body: Some(proto::attach_client_frame::Body::StdinChunk(eof)),
                     };
                     if let Err(e) = conn.send(&frame).await {
                         break End::Detached(format!("sending end-of-input failed: {e}"));
@@ -2445,21 +2529,39 @@ async fn sandbox_attach(
                     }
                 }
             }
+            Step::MarkerDeadline => {
+                if let Some(e) = relay.as_ref().and_then(attach_raw::RawRelay::on_deadline) {
+                    break End::RawRefused(e, None);
+                }
+            }
             Step::Signal(name) => break End::Detached(format!("{name} received")),
         }
     };
+    // The attach ended another way while the marker was awaited (a peer
+    // close, a signal, a refusal marker, the deadline): what the guest
+    // printed is reported, as a later marker would have reported it. An
+    // exit before the marker took it into its refusal (`on_exit`).
+    if let Some(relay) = relay.as_ref()
+        && !relay.held().is_empty()
+    {
+        eprintln!("{}", attach_raw::dropped_report(relay.held()));
+    }
 
     // Put the terminal back BEFORE the summary prints: modes first (they
     // ride the output stream), then the line discipline. Not a filtering
     // decision, so `--raw-output` gets it too. A tee'd session (stdout a
     // pipe, stdin the terminal) still reaches a terminal, hence either.
-    if stdout_is_tty || stdin_is_tty {
+    // Not under --raw (no observer is built): its stdout carries only the
+    // program's bytes, which these would corrupt.
+    if let Some(alt_screen) = alt_screen.as_ref()
+        && (stdout_is_tty || stdin_is_tty)
+    {
         let mut out = std::io::stdout().lock();
         let _ = out
             .write_all(&attach_tty::reset_epilogue(alt_screen.alt_screen()))
             .and_then(|()| out.flush());
     }
-    drop(raw);
+    drop(raw_mode);
     Ok(match end {
         End::Exit(e) => json!({
             "sandbox_id": sandbox_id,
@@ -2467,13 +2569,56 @@ async fn sandbox_attach(
             "signal": e.signal,
             "exit_status": attach_tty::exit_status(e.exit_code, e.signal),
         }),
-        End::Detached(reason) => json!({
-            "sandbox_id": sandbox_id,
-            "detached": true,
-            "reason": reason,
-            "exit_status": attach_tty::DETACHED_STATUS,
-        }),
+        End::Detached(reason) => detached_record(
+            sandbox_id,
+            &reason,
+            relay.as_ref().is_some_and(|r| !r.admits_stdin()),
+        ),
+        End::RawRefused(refused, exit) => raw_refusal_record(sandbox_id, &refused, exit.as_ref()),
     })
+}
+
+/// The record for a session that ended without the program's status.
+/// `before_ready` says a `--raw` attach ended this way while the marker was
+/// still awaited, so the program never started; that is not a refusal
+/// (the guest refused nothing), so `refused` stays for the guest's own.
+#[cfg(unix)]
+fn detached_record(sandbox_id: &str, reason: &str, before_ready: bool) -> Value {
+    let mut record = json!({
+        "sandbox_id": sandbox_id,
+        "detached": true,
+        "reason": reason,
+        "exit_status": attach_tty::DETACHED_STATUS,
+    });
+    if before_ready {
+        record["before_ready"] = json!(true);
+    }
+    record
+}
+
+/// The record for a `--raw` handshake the guest refused. The program never
+/// ran, so the status is the one for a session that ended without the
+/// program's own (255, `attach`'s documented contract), and `reason` says
+/// why; the session's own exit rides along when there was one. A refusal
+/// marker (no `stty`, `stty` failed) ends the attach before the session's
+/// exit is read, so that record carries none.
+#[cfg(unix)]
+fn raw_refusal_record(
+    sandbox_id: &str,
+    refused: &attach_raw::RawError,
+    exit: Option<&proto::AttachExit>,
+) -> Value {
+    let mut record = json!({
+        "sandbox_id": sandbox_id,
+        "refused": true,
+        "reason": refused.to_string(),
+        "exit_status": attach_tty::DETACHED_STATUS,
+    });
+    if let Some(e) = exit {
+        record["exit_code"] = json!(e.exit_code);
+        record["signal"] = json!(e.signal);
+    }
+    record
 }
 
 /// The local terminal's size: from stdin (the terminal the operator types
@@ -6459,6 +6604,67 @@ mod audit_payload_tests {
 #[cfg(all(test, unix))]
 mod attach_tests {
     use super::*;
+
+    /// A refused handshake exits 255 like any session that ended without the
+    /// program's status, never with a code the program could have chosen.
+    #[test]
+    fn a_refused_handshake_records_why_and_exits_255() {
+        let record = raw_refusal_record("sbx", &attach_raw::RawError::NoStty, None);
+        assert_eq!(record["exit_status"], 255);
+        assert_eq!(record["refused"], true);
+        assert!(record["reason"].as_str().unwrap().contains("stty"));
+        assert!(record.get("exit_code").is_none());
+        // 127 (a shell's "not found") is a status the session's own exit
+        // would give if it were used; -1 would map to 255 and hide that.
+        let exit = proto::AttachExit {
+            exit_code: 127,
+            signal: 0,
+        };
+        let record = raw_refusal_record(
+            "sbx",
+            &attach_raw::RawError::EndedBeforeReady { output: Vec::new() },
+            Some(&exit),
+        );
+        assert_eq!(
+            record["exit_status"], 255,
+            "the session's 127 is not the status"
+        );
+        assert_eq!(record["exit_code"], 127);
+    }
+
+    /// A `--raw` attach that ends before the marker (a peer close, a signal)
+    /// says the program never started, and is still no refusal; any other
+    /// detach keeps the record it had.
+    #[test]
+    fn a_detach_before_the_marker_says_the_program_never_started() {
+        let record = detached_record("sbx", "SIGTERM received", true);
+        assert_eq!(record["detached"], true);
+        assert_eq!(record["before_ready"], true);
+        assert_eq!(record["exit_status"], 255);
+        assert!(record.get("refused").is_none());
+        let record = detached_record("sbx", "detached with ~.", false);
+        assert_eq!(record["detached"], true);
+        assert!(record.get("before_ready").is_none());
+        assert_eq!(record["exit_status"], 255);
+    }
+
+    /// Under `--raw` stdout is the guest program's alone, so the closing
+    /// record goes to stderr; every other command keeps it on stdout.
+    #[test]
+    fn the_record_goes_to_stderr_only_under_raw() {
+        let parse = |extra: &[&str]| {
+            let mut argv = vec!["proxenos-test-client"];
+            argv.extend_from_slice(extra);
+            cli::Args::try_parse_from(argv).unwrap().command
+        };
+        assert!(record_to_stderr(&parse(&[
+            "sandbox", "attach", "sbx", "--raw", "--arg", "prog"
+        ])));
+        assert!(!record_to_stderr(&parse(&[
+            "sandbox", "attach", "sbx", "--arg", "prog"
+        ])));
+        assert!(!record_to_stderr(&parse(&["get-identity"])));
+    }
 
     #[test]
     fn attach_argv_defaults_tmux_and_explicit() {

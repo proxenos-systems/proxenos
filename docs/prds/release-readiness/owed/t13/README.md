@@ -295,9 +295,9 @@
 
 **[146](./146-the-daily-hosted-linux-cache-refresh-outlived-its-routine-consumer.md)** The daily hosted `linux` cache refresh outlived its routine consumer — Owed · deferred-refinement · cost.
 
-<!-- owed/release-readiness/t13/147: unfiled -->
+**[147](./147-the-attach-relay-stalls-on-a-1-mib-full-duplex-echo.md)** The attach relay stalls on a 1 MiB full-duplex echo — Owed · defect · moderate · cost.
 
-<!-- owed/release-readiness/t13/148: unfiled -->
+**[148](./148-a-throwaway-proxd-s-native-linux-sandbox-exits-at-create-on-odin.md)** A throwaway proxd's native_linux sandbox exits at create on odin — Owed · limitation · cost.
 
 <!-- owed/release-readiness/t13/149: unfiled -->
 
