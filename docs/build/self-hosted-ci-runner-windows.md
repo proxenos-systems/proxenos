@@ -227,9 +227,14 @@ distinguished the two.
 
 ## Known limits (accepted at M6)
 
-- **No disk eviction timer** — the bootstrap disk floor (60 GB against a
-  1.8 TB drive) is the only backstop; the iac sweep timer is a follow-on
-  shared with fulla.
+- **Eviction is the nightly wipe** — `nightly-cache-refresh.yml`'s
+  `refresh-windows` job wipes the warm in-tree `target/` each night and
+  rebuilds it with this lane's commands (the `target/` had reached 298.5 GB);
+  the bootstrap disk floor (60 GB against a 1.8 TB drive) stays the backstop.
+  The wipe does not touch NETWORK SERVICE's temp folder, which grows without
+  bound and needs a hand cleanup (owed release-readiness/t9/38).
+  A failed delete leaves `target.wipe-<run>-<attempt>`, which nothing removes:
+  delete it by hand when that nightly is red (owed release-readiness/t13/143).
 - **One runner serializes** PR windows jobs the hosted pool ran in
   parallel — measured at flip; the variable is the rollback.
 - **OS drift is loud, not absorbed**: the build-number pin (26300) fails
@@ -248,8 +253,8 @@ distinguished the two.
   the same failure. The machine policy is deliberately NOT relaxed: the
   constraint lives in the workflows, where a reviewer sees it.
 - **`ci-cache-report.sh` does not run here** (bash `df` parsing is
-  untested on Git-Bash); the disk floor covers the gap until the sweep
-  timer lands.
+  untested on Git-Bash); the lane has no `target/` size warning (owed
+  release-readiness/t13/140).
 - **No automated live-HCS verdict** — the first SYSTEM-task boundary failed
   security review and is removed. The `hcs` label stays absent; redesigning
   the privileged operation and an unforgeable result channel is a separate

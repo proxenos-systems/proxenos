@@ -281,13 +281,13 @@
 
 **[139](./139-the-firecracker-live-tests-self-skip-to-a-pass-with-no-require-switch-consulted.md)** The Firecracker live tests self-skip to a pass with no require switch consulted — Owed · defect · minor · cost.
 
-<!-- owed/release-readiness/t13/140: unfiled -->
+**[140](./140-the-windows-lane-has-no-target-size-guard.md)** The windows lane has no target/ size guard — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t13/141: unfiled -->
+**[141](./141-a-warm-macos-lane-job-recompiled-proxenos-sandbox-and-its-dependents.md)** A warm macos-lane job recompiled proxenos-sandbox and its dependents — Owed · limitation · later-phase.
 
 <!-- owed/release-readiness/t13/142: unfiled -->
 
-<!-- owed/release-readiness/t13/143: unfiled -->
+**[143](./143-a-failed-nightly-target-delete-leaves-an-aside-that-nothing-removes.md)** A failed nightly target/ delete leaves an aside that nothing removes — Owed · limitation · cost.
 
 <!-- owed/release-readiness/t13/144: unfiled -->
 
@@ -302,6 +302,26 @@
 <!-- owed/release-readiness/t13/149: unfiled -->
 
 <!-- owed/release-readiness/t13/150: unfiled -->
+
+<!-- owed/release-readiness/t13/151: unfiled -->
+
+<!-- owed/release-readiness/t13/152: unfiled -->
+
+<!-- owed/release-readiness/t13/153: unfiled -->
+
+<!-- owed/release-readiness/t13/154: unfiled -->
+
+<!-- owed/release-readiness/t13/155: unfiled -->
+
+<!-- owed/release-readiness/t13/156: unfiled -->
+
+<!-- owed/release-readiness/t13/157: unfiled -->
+
+<!-- owed/release-readiness/t13/158: unfiled -->
+
+<!-- owed/release-readiness/t13/159: unfiled -->
+
+<!-- owed/release-readiness/t13/160: unfiled -->
 
 <!-- tracker:index:end -->
 

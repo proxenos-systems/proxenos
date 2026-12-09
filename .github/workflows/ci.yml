@@ -875,8 +875,9 @@ jobs:
       - name: Cache report
         # Reports only, both runner types (see the script header): on hosted
         # it documents headroom, on self-hosted it shows whether the warm
-        # target/ is growing — fulla has no eviction timer yet, so this and
-        # the bootstrap disk floor are the visibility.
+        # target/ is growing — between nightly-cache-refresh.yml's wipes
+        # (refresh-macos), this and the bootstrap disk floor are the
+        # visibility.
         if: always()
         run: scripts/ci-cache-report.sh
 
@@ -934,6 +935,7 @@ jobs:
         shell: bash
         run: git clean -ffd && git reset --hard HEAD
       - name: eol=lf paths are checked out LF
+        # KEEP IN LOCKSTEP with nightly-cache-refresh.yml refresh-windows' copy.
         # .gitattributes pins *.rs / *.sh / *.sql to LF because tests read them
         # byte for byte. A checkout made before a rule existed keeps its CRLF
         # files (checkout and reset rewrite only what changed), so a persistent
