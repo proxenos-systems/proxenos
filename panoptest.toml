@@ -220,7 +220,7 @@ cmd = ["node", "docs/prds/release-readiness/results/t9-75-census/group.mjs", "--
 parser = "generic"
 expect = "pass"
 timeout = "2m"
-description = "owed t9/75's census grouping, end to end in a throwaway repo: census then group.mjs routes on the census's fields, six rows across the five groups (a test gone at the head first, an edit before a later citation, an unknown close never same-phase, an edit before the close, an edit after it, and a test absent at the close but back at the head). CI does not run it: group.mjs presents a one-time record for the dispositions and is not a gate on later changes; this registers it for splice proofs"
+description = "owed t9/75's census grouping, end to end in a throwaway repo: census then group.mjs routes on the census's fields, seven rows across the five groups in the order group.mjs tests them (a test gone at the head; an unknown close, never same-phase; three changed after the close: an edit, a test absent at the close but back at the head, and an edit cited again later and unchanged since; an edit before a later citation; an edit before the close), and a run through a symlink reaches the usage line. CI does not run it: group.mjs presents a one-time record for the dispositions and is not a gate on later changes; this registers it for splice proofs"
 
 [suite.ci-gate-table]
 cmd = ["python3", "-I", "scripts/ci-gate-table.py"]
