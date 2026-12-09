@@ -5,7 +5,8 @@ name: nightly-cache-refresh
 # in-tree target (refresh-linux) on every guest, and the warm in-tree target
 # of the self-hosted Windows and macOS runners (refresh-windows,
 # refresh-macos). Design: docs/build/self-hosted-ci-runner.md "Phase 2".
-# Three purposes:
+# Three purposes (1 and 3 cover all four jobs; 2 and the pool fan-out below
+# cover the guest jobs):
 #   1. Disk: each lane's steady-state becomes ONE day's growth instead of an
 #      unbounded plateau (the in-tree target had grown 25.5G -> 60G in eleven
 #      days; TTL-based sweeping structurally lags churn — a workspace-wide
@@ -240,6 +241,46 @@ jobs:
         if: runner.environment == 'self-hosted'
         shell: bash
         run: git clean -ffd && git reset --hard HEAD
+      - name: eol=lf paths are checked out LF
+        # The windows lane's step, verbatim, so the warm builds the same bytes.
+        # .gitattributes pins *.rs / *.sh / *.sql to LF because tests read them
+        # byte for byte. A checkout made before a rule existed keeps its CRLF
+        # files (checkout and reset rewrite only what changed), so a persistent
+        # runner's tree can disagree with the rules this commit carries; the
+        # job's autocrlf setting stops new CRLF, not the CRLF already written.
+        # The job heals it here: drop ONLY the CRLF paths from the index and
+        # reset, which rewrites those files under this commit's attributes.
+        # Every other file keeps its mtime, so cargo rebuilds only the crates
+        # that held one. Each rewrite is a warning annotation, so a heal after
+        # the first one is drift worth a look; CRLF that survives the rewrite
+        # fails the job.
+        shell: bash
+        run: |
+          set -euo pipefail
+          list="$RUNNER_TEMP/eol-lf-crlf-paths"
+          crlf_paths() {
+            local rec
+            : > "$list"
+            while IFS= read -r -d '' rec; do
+              if [[ "${rec%%$'\t'*}" =~ ^i/lf\ +w/crlf\ +attr/.*eol=lf ]]; then
+                printf '%s\0' "${rec#*$'\t'}" >> "$list"
+              fi
+            done < <(git ls-files -z --eol)
+            tr -cd '\0' < "$list" | wc -c | tr -d ' '
+          }
+          n="$(crlf_paths)"
+          if [ "$n" -gt 0 ]; then
+            echo "::warning::$n eol=lf file(s) were checked out CRLF; rewriting only those under this commit's attributes"
+            GIT_LITERAL_PATHSPECS=1 git rm --cached -q --pathspec-from-file="$list" --pathspec-file-nul
+            git reset -q --hard
+            n="$(crlf_paths)"
+          fi
+          if [ "$n" -gt 0 ]; then
+            tr '\0' '\n' < "$list" | head -n 20
+            echo "::error::$n eol=lf file(s) are still checked out CRLF after the rewrite (the first 20 above)"
+            exit 1
+          fi
+          echo "every eol=lf path is checked out LF"
       - name: Rust toolchain (rust-toolchain.toml)
         shell: bash
         run: |
@@ -247,12 +288,6 @@ jobs:
           rustup show active-toolchain || rustup toolchain install
           rustup show active-toolchain
           rustc -vV
-      - name: Runner bootstrap assertions (self-hosted)
-        # The lane's posture check (never elevated, no credentials), run
-        # before anything is deleted. shell: cmd for the reason ci.yml gives.
-        if: runner.environment == 'self-hosted'
-        shell: cmd
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\runner-bootstrap-assert-windows.ps1
       - name: Wipe target/ (checked, renamed aside, then deleted)
         # Every check runs before the rename and fails the job without
         # deleting anything. The rename means an interrupted delete never
@@ -296,14 +331,21 @@ jobs:
             || fail "$tw is a reparse point (a symlink, junction or mount point), or could not be read"
           aside="$ws/target.wipe-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           { [ ! -e "$aside" ] && [ ! -L "$aside" ]; } || fail "$aside already exists"
-          kib="$(du -sk target | cut -f1)" || kib=unknown
-          echo "target/ before the wipe (one day's growth): $kib KiB"
           mv target "$aside"
           echo "renamed $ws/target -> $aside"
           # By design, not measured on this runner: rm removes a link or
           # junction inside the tree without descending into it.
           rm -rf -- "$aside"
           echo "deleted $aside"
+      - name: Runner bootstrap assertions (self-hosted)
+        # The lane's posture check (never elevated, no credentials), run
+        # after the wipe and before the warm. It holds the 60 GB disk floor,
+        # so run first it would stop a runner under the floor from ever
+        # being wiped; the wipe step's own checks guard what it deletes.
+        # shell: cmd for the reason ci.yml gives.
+        if: runner.environment == 'self-hosted'
+        shell: cmd
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\runner-bootstrap-assert-windows.ps1
       # The windows lane's build commands, verbatim, so its next job finds
       # every artifact fresh. Doctests are not warmed: they compile when they
       # run (no --no-run), and nextest has already built their libraries.
@@ -344,9 +386,6 @@ jobs:
           rustup show active-toolchain || rustup toolchain install
           rustup show active-toolchain
           rustc -vV
-      - name: Runner bootstrap assertions (self-hosted)
-        if: runner.environment == 'self-hosted'
-        run: scripts/runner-bootstrap-assert-macos.sh
       - name: Provide empty prebuilt macOS guest image
         # Verbatim from the macos lane: proxenos-sandbox's build.rs watches
         # this variable, so a warm built without it would not be the
@@ -388,6 +427,10 @@ jobs:
           echo "renamed $ws/target -> $aside"
           rm -rf -- "$aside"
           echo "deleted $aside"
+      - name: Runner bootstrap assertions (self-hosted)
+        # After the wipe, as in refresh-windows: it holds the disk floor.
+        if: runner.environment == 'self-hosted'
+        run: scripts/runner-bootstrap-assert-macos.sh
       # The macos lane's build commands, verbatim. Not warmed: rustfmt (no
       # build), doctests (compiled when run), and the factor-FFI, approval
       # helper and test-binary exec steps (their own targets, or no build).

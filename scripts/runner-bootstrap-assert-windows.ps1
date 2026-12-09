@@ -177,7 +177,7 @@ else { Fail 'computecore.dll missing -- HCS platform absent' }
 # --- Disk floors ------------------------------------------------------------
 $freeGb = [math]::Floor((Get-PSDrive C).Free / 1GB)
 if ($freeGb -ge $WorkMinGb) { Ok ("C: free " + $freeGb + " GB") }
-else { Fail ("C: free " + $freeGb + " GB below the " + $WorkMinGb + " GB floor -- the nightly wipe (nightly-cache-refresh.yml refresh-windows) bounds target/; this floor is the backstop") }
+else { Fail ("C: free " + $freeGb + " GB below the " + $WorkMinGb + " GB floor -- the nightly wipe (nightly-cache-refresh.yml refresh-windows) bounds target/ only; NETWORK SERVICE's temp folder grows without bound (owed release-readiness/t9/38) and needs a hand cleanup") }
 $tmpFreeGb = [math]::Floor((Get-PSDrive ([IO.Path]::GetTempPath().Substring(0,1))).Free / 1GB)
 if ($tmpFreeGb -ge $TmpMinGb) { Ok ("TEMP volume free " + $tmpFreeGb + " GB") }
 else { Fail ("TEMP volume free " + $tmpFreeGb + " GB below the " + $TmpMinGb + " GB floor") }

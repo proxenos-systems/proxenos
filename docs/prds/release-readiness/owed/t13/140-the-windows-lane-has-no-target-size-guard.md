@@ -16,8 +16,8 @@ runner's `target/` is the one that grew to 298.5 GB, and its lane would not warn
 
 ## Bounds
 
-- `refresh-windows` prints `target/`'s size before each nightly wipe, so the nightly run shows one
-  day's growth; a nightly that does not run shows nothing.
+- `refresh-windows` wipes `target/` each night without sizing it (a `du` over the tree before the
+  delete could take much of the job's timeout), so nothing on Windows reports its size.
 - The bootstrap disk floor (60 GB free) still fails the lane before the disk fills.
 
 ## Candidate fix

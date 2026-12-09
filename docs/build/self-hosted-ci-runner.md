@@ -982,7 +982,7 @@ upgrade; a dedicated cache HDD is a further operator-offered lever, deferred
 until measurements show the 110 GiB cap actually binds (single-runner
 projection: ~51–61 GB steady state).
 
-### Nightly cache refresh — both lanes
+### Nightly cache refresh — the Linux lanes
 
 `.github/workflows/nightly-cache-refresh.yml` wipes BOTH self-hosted Linux
 build caches and rebuilds them cold on a schedule (`17 14 * * *` — 7:17am PDT /
