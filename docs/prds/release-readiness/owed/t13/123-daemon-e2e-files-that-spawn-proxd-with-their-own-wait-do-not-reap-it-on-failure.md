@@ -31,5 +31,10 @@ In each case proxd can still be running, or unreaped, as the test's `TempDir`s a
 
 ## Candidate fix
 
-Have the four call the shared rig's `attach_spawned` after their spawn, and drop their local
-copies of `wait_for_discovery_file`.
+Have the six unix files (`e2e.rs`, `capabilities_e2e.rs`, `credentials_e2e.rs`, `sandbox_e2e.rs`,
+`host_door_e2e.rs` and `serve_ssh_agent_e2e.rs`) call the shared rig's `attach_spawned` after
+their spawn, and drop the first four's local copies of `wait_for_discovery_file`. The two Windows
+files (`host_door_pipe_e2e.rs` and `windows_daemon_e2e.rs`) cannot: the rig is `cfg(unix)`
+(`tests/integration/main.rs` :30-31), and proxd writes no discovery file on Windows
+(`src/main.rs` :1631-1643), which `attach_spawned` waits for. Their kill-and-reap on a failed
+start is open: a Windows-side equivalent, not designed here.

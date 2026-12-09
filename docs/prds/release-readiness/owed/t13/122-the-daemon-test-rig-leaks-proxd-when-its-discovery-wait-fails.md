@@ -29,6 +29,7 @@ the whole 30 s and reports only that the file did not appear.
   cannot end (uninterruptible sleep) holds the restart until nextest's slow-timeout fails the test visibly. Not the
   failed-attach leak this item fixes; no pin can drive it.
 - Other e2e files keep their own spawn and wait and do not reap proxd on a failure: owed/release-readiness/t13/123.
+- The close's run discriminates its first pin only; the second has none (owed/release-readiness/t13/138).
 
 ## Candidate fix
 

@@ -264,13 +264,13 @@
 
 **[130](./130-evidence-touched-the-log-follow-self-test-row-does-not-discriminate-no-follow.md)** evidence touched: the log.follow self-test row does not discriminate --no-follow — Owed · defect · low · cost.
 
-**[131](./131-re-splice-the-177-cited-pins-that-changed-with-no-re-check-since.md)** Re-splice the 177 cited pins that changed with no re-check since — Owed · hardening · cost.
+**[131](./131-re-splice-the-177-cited-pins-that-changed-with-no-accepted-re-verified-trailer-since.md)** Re-splice the 177 cited pins that changed with no accepted Re-verified trailer since — Owed · hardening · cost.
 
 **[132](./132-re-point-or-annotate-the-117-cites-whose-test-moved-or-is-gone.md)** Re-point or annotate the 117 cites whose test moved or is gone — Owed · limitation · cost.
 
-<!-- owed/release-readiness/t9/133: unfiled -->
+**[133](./133-evidence-touched-keptby-takes-a-ruling-line-from-anywhere-in-the-body-not-git-s-trailer-block.md)** evidence touched: keptBy takes a Ruling: line from anywhere in the body, not git's trailer block — Owed · defect · trivial · cost.
 
-<!-- owed/release-readiness/t9/134: unfiled -->
+**[134](./134-the-census-self-test-reads-no-section-document-so-the-corpus-s-section-branch-has-no-pin.md)** The census self-test reads no section document, so the corpus's section branch has no pin — Owed · defect · minor · cost.
 
 <!-- owed/release-readiness/t9/135: unfiled -->
 
