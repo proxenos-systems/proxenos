@@ -1,7 +1,19 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-trc-triage-5 | 2026-12-09 | Spent. Arbiter: round 3's triage of the raw attach: the second report site capped, the refusal-record row un-blinded, a detach before the marker marked `before_ready`, the shared pre-handshake paths left unchanged. |
+| rr-trc-m1-1 | 2026-12-09 | Operator: a refused raw-attach handshake prints a record on stderr and exits 255. [§](#rr-trc-m1-1--a-refused-raw-handshake-exits-255-with-a-record) |
 | rr-herdr-plan-2 | 2026-12-08 | Arbiter: the client-side raw attach is accepted as scoped: test-client only, no wire or invariant change, refused when stdout is a terminal. [§](#rr-herdr-plan-2--the-client-side-raw-attachs-scope) |
 | rr-herdr-plan-1 | 2026-12-08 | Operator: raw attach for program-to-program use is built client-side now; the wire option waits for its trigger. [§](#rr-herdr-plan-1--client-side-raw-attach-now-the-wire-option-on-trigger) |
+
+### rr-trc-m1-1 — a refused raw handshake exits 255 with a record
+
+- **Date:** 2026-12-09
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** When the guest refuses the raw attach's handshake (no `stty`, `stty` failed, `sh` never started, no marker), what does a runner that reads exit codes see?
+- **Decision:** A record on stderr naming `refused`, the reason, and the session's own exit status when there was one; the attach exits 255, the status `attach` documents for a session that ended without the program's.
+- **Why:** Exiting 1 with no record could not be told apart from a program that ran and exited 1.
+- **Supersedes:** none
 
 ### rr-herdr-plan-2 — the client-side raw attach's scope
 

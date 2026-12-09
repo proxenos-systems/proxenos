@@ -439,7 +439,8 @@ pub enum SandboxCommand {
     /// program leaves on (mouse, bracketed paste, alternate screen, keypad,
     /// colors). Exit status: the program's own, 128+N if signal N killed
     /// it, 255 if the session ended without one (detached, the connection
-    /// failed, or a signal ended the client); the printed record says why.
+    /// failed, a signal ended the client, or a --raw handshake was refused);
+    /// the printed record says why.
     #[cfg(unix)]
     Attach {
         /// The sandbox: its UUID, a unique UUID prefix (4+ hex chars),
@@ -515,7 +516,9 @@ pub enum SandboxCommand {
         /// escapes in it. Refused when stdout is a terminal. Stdin's end
         /// sends nothing (0x04 would be data), and the exit record is
         /// printed to stderr, so stdout carries only the program's bytes. A
-        /// refused handshake exits 255, its record saying why.
+        /// refused handshake exits 255, its record saying why; a session
+        /// that ends before the guest is ready (a signal, a lost connection)
+        /// exits 255 with `before_ready` in its record.
         #[arg(
             long,
             default_value_t = false,

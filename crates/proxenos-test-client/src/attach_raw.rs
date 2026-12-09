@@ -30,10 +30,10 @@
 //! [`RawRelay::on_output`]'s and [`RawRelay::on_exit`]'s errors to a
 //! refusal, the use of [`OutputStep::stdout`] in place of the chunk and the
 //! report of [`OutputStep::dropped`], the [`eof_bytes`] call, the report of
-//! [`RawRelay::held`], the
-//! skipped reset epilogue, and the release of the relay's state on each way
-//! the loop ends; in `main`, the refusal when stdout is a terminal. Only a
-//! live attach exercises them.
+//! [`RawRelay::held`], the `before_ready` flag a detach's record takes from
+//! [`RawRelay::admits_stdin`], the skipped reset epilogue, and the release of the relay's state on each way
+//! the loop ends; in `main`, the refusal when stdout is a terminal and the
+//! closing record's move to stderr. Only a live attach exercises them.
 
 /// The guest-side line. `$0` carries the run's nonce (see [`wrap_argv`]),
 /// so the marker is never part of the command text the guest echoes back
@@ -106,7 +106,8 @@ pub enum RawError {
     /// `stty raw -echo` ran and failed.
     SttyFailed,
     /// The session ended before the marker: most likely the guest has no
-    /// `sh`. `output` is what the guest printed (its own error, if any).
+    /// `sh`. `output` is what the guest printed (its own error, if any);
+    /// the message quotes at most [`REPORT_PREFIX`] bytes of it.
     EndedBeforeReady { output: Vec<u8> },
     /// [`SCAN_LIMIT`] bytes arrived without the marker.
     NoMarker,
@@ -120,11 +121,21 @@ impl std::fmt::Display for RawError {
         match self {
             Self::NoStty => write!(f, "the guest has no stty; {NEEDS}"),
             Self::SttyFailed => write!(f, "`stty raw -echo` failed in the guest; {NEEDS}"),
-            Self::EndedBeforeReady { output } => write!(
-                f,
-                "the guest could not start sh; {NEEDS}. The guest printed: {:?}",
-                String::from_utf8_lossy(output)
-            ),
+            Self::EndedBeforeReady { output } => {
+                let shown = &output[..output.len().min(REPORT_PREFIX)];
+                let cut = if shown.len() < output.len() {
+                    format!(" (the first {REPORT_PREFIX})")
+                } else {
+                    String::new()
+                };
+                write!(
+                    f,
+                    "the session ended before the ready marker, most likely because the guest \
+                     could not start sh; {NEEDS}. The guest printed {} byte(s){cut}: {:?}",
+                    output.len(),
+                    String::from_utf8_lossy(shown)
+                )
+            }
             Self::NoMarker => write!(
                 f,
                 "the guest printed {SCAN_LIMIT} bytes without the ready marker; {NEEDS}"

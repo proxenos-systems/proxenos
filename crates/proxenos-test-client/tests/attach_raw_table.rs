@@ -163,6 +163,30 @@ fn an_exit_before_the_marker_is_refused_with_the_guest_text() {
 }
 
 #[test]
+fn an_exit_refusal_counts_all_the_guest_printed_and_quotes_a_bounded_prefix() {
+    let mut relay = RawRelay::new(NONCE);
+    relay.on_output(b"sh: not found");
+    let short = relay.on_exit().expect("refused").to_string();
+    assert!(
+        short.contains("printed 13 byte(s): \"sh: not found\""),
+        "{short}"
+    );
+    let mut relay = RawRelay::new(NONCE);
+    relay.on_output(&vec![b'x'; SCAN_LIMIT]);
+    let flood = relay.on_exit().expect("refused").to_string();
+    let head = format!("printed {SCAN_LIMIT} byte(s) (the first {REPORT_PREFIX})");
+    assert!(
+        flood.contains(&head),
+        "the count is the whole, not the quote"
+    );
+    assert!(
+        flood.len() < REPORT_PREFIX + 300,
+        "the quote is bounded, not the whole flood: {} bytes",
+        flood.len()
+    );
+}
+
+#[test]
 fn an_exit_after_ready_is_an_ordinary_exit() {
     let mut relay = RawRelay::new(NONCE);
     relay.on_output(&ready());

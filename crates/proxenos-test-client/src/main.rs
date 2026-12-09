@@ -2564,14 +2564,31 @@ async fn sandbox_attach(
             "signal": e.signal,
             "exit_status": attach_tty::exit_status(e.exit_code, e.signal),
         }),
-        End::Detached(reason) => json!({
-            "sandbox_id": sandbox_id,
-            "detached": true,
-            "reason": reason,
-            "exit_status": attach_tty::DETACHED_STATUS,
-        }),
+        End::Detached(reason) => detached_record(
+            sandbox_id,
+            &reason,
+            relay.as_ref().is_some_and(|r| !r.admits_stdin()),
+        ),
         End::RawRefused(refused, exit) => raw_refusal_record(sandbox_id, &refused, exit.as_ref()),
     })
+}
+
+/// The record for a session that ended without the program's status.
+/// `before_ready` says a `--raw` attach ended this way while the marker was
+/// still awaited, so the program never started; that is not a refusal
+/// (the guest refused nothing), so `refused` stays for the guest's own.
+#[cfg(unix)]
+fn detached_record(sandbox_id: &str, reason: &str, before_ready: bool) -> Value {
+    let mut record = json!({
+        "sandbox_id": sandbox_id,
+        "detached": true,
+        "reason": reason,
+        "exit_status": attach_tty::DETACHED_STATUS,
+    });
+    if before_ready {
+        record["before_ready"] = json!(true);
+    }
+    record
 }
 
 /// The record for a `--raw` handshake the guest refused. The program never
@@ -6581,8 +6598,6 @@ mod audit_payload_tests {
 mod attach_tests {
     use super::*;
 
-    /// Under `--raw` stdout is the guest program's alone, so the closing
-    /// record goes to stderr; every other command keeps it on stdout.
     /// A refused handshake exits 255 like any session that ended without the
     /// program's status, never with a code the program could have chosen.
     #[test]
@@ -6592,8 +6607,10 @@ mod attach_tests {
         assert_eq!(record["refused"], true);
         assert!(record["reason"].as_str().unwrap().contains("stty"));
         assert!(record.get("exit_code").is_none());
+        // 127 (a shell's "not found") is a status the session's own exit
+        // would give if it were used; -1 would map to 255 and hide that.
         let exit = proto::AttachExit {
-            exit_code: -1,
+            exit_code: 127,
             signal: 0,
         };
         let record = raw_refusal_record(
@@ -6603,11 +6620,29 @@ mod attach_tests {
         );
         assert_eq!(
             record["exit_status"], 255,
-            "the session's -1 is not the status"
+            "the session's 127 is not the status"
         );
-        assert_eq!(record["exit_code"], -1);
+        assert_eq!(record["exit_code"], 127);
     }
 
+    /// A `--raw` attach that ends before the marker (a peer close, a signal)
+    /// says the program never started, and is still no refusal; any other
+    /// detach keeps the record it had.
+    #[test]
+    fn a_detach_before_the_marker_says_the_program_never_started() {
+        let record = detached_record("sbx", "SIGTERM received", true);
+        assert_eq!(record["detached"], true);
+        assert_eq!(record["before_ready"], true);
+        assert_eq!(record["exit_status"], 255);
+        assert!(record.get("refused").is_none());
+        let record = detached_record("sbx", "detached with ~.", false);
+        assert_eq!(record["detached"], true);
+        assert!(record.get("before_ready").is_none());
+        assert_eq!(record["exit_status"], 255);
+    }
+
+    /// Under `--raw` stdout is the guest program's alone, so the closing
+    /// record goes to stderr; every other command keeps it on stdout.
     #[test]
     fn the_record_goes_to_stderr_only_under_raw() {
         let parse = |extra: &[&str]| {
