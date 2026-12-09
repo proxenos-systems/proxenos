@@ -775,7 +775,7 @@ Each is independently revertible; none is entered until the previous is green.
 | 0 | ~~**Baseline frozen**~~ — **DONE** | **MET:** three hosted `linux` runs — **27m45s** (`29960188434`), **25m57s** (`29816482843`), **25m22s** (`29974999503`); `linux-app-build` 14m11s / 13m01s / 13m14s alongside | n/a |
 | 1 | ~~**Toolchain only**~~ — **DONE 2026-07-26** (validated ad-hoc over SSH as `core`; still to be codified into `install-tools.yml` and re-run as `ghrunner`) | **MET:** 151/151, 0 skipped, `native_linux::` tests ran 8–13s each. See "Milestone 1 — VALIDATED" above | `brew uninstall`; nothing else touched |
 | 1b | ~~**Codify** milestone 1 into the playbooks, re-run as the `ghrunner` user~~ — **DONE 2026-07-26** | **MET:** 151 run / 151 passed / 0 skipped as `ghrunner`, `native_linux::` 8–12s each, base image built for real by rootless podman | revert the playbook |
-| 1c | ~~**FC artifacts** — firecracker binary + guest image at stable paths~~ — **DONE 2026-07-26** | shared, root-owned: `/usr/local/bin/firecracker` + `/var/lib/proxenos-ci/guest/` | delete them; the tier self-skips again |
+| 1c | ~~**FC artifacts** — firecracker binary + guest image at stable paths~~ — **DONE 2026-07-26** | shared, root-owned: `/usr/local/bin/firecracker` + `/var/lib/proxenos-ci/guest/` | delete them; the tier self-skips again (no longer: the live-tier step reads neither path; the FC step, above) |
 | 2 | ~~**Quota + timers**, no runner yet~~ — **DONE 2026-07-26** | **MET:** cap enforced (a 300 MiB write capped at 99 MiB with `/var` 165 G free and both tenants unaffected); both watchdog thresholds fire; the 5-min timer self-triggered | remove project id; `systemctl disable --now` the timers |
 | 3 | ~~**One runner**, label `frigg-ci`, `vars.LINUX_RUNNER` left **unset**~~ — **DONE 2026-07-26** | **MET:** `frigg-1` online/idle, labels `[self-hosted, Linux, X64, frigg-ci]`, repo variables still **0** | `systemctl disable --now gh-runner@1`; `config.sh remove` |
 | 4 | **`ci.yml` PR** merged, still hosted | CI green with the variable unset — proves every guard no-ops on hosted | revert the PR |
@@ -1170,9 +1170,11 @@ Recorded because each cost real time or would have failed silently.
 - **The Firecracker artifact paths live in the runner's environment, not in
   `ci.yml`.** The toolchain env file exports
   `PROXENOS_FIRECRACKER_{BINARY,GUEST_KERNEL,GUEST_ROOTDISK}`, so the workflow
-  names no host-specific path. ci.yml's live-tier step overrides all three and
-  does not skip: a runner without read-write `/dev/kvm`, or with an unset or
-  missing VMM, kernel or rootdisk, fails it (the FC step, above).
+  names no host-specific path. ci.yml's live tier no longer reads them: the
+  embed step exports the VMM's path and the live-tier step the kernel's and
+  rootdisk's. Once the guest image job has succeeded, that step does not skip:
+  a runner without read-write `/dev/kvm`, or with an unset or missing VMM,
+  kernel or rootdisk, fails it (the FC step, above).
 - **The artifacts had to leave the home directory.** `~core` is 0700, so a
   dedicated runner user could not read the firecracker binary or guest images
   staged there during milestone 1; and charging fixed assets to a churn quota is
