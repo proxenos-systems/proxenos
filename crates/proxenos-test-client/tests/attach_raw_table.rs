@@ -150,6 +150,24 @@ fn a_failing_stty_is_refused_by_name() {
     assert_eq!(step.error, Some(RawError::SttyFailed));
 }
 
+/// A refusal marker is the wrapper's: what is held for the report stops
+/// before it, however the marker was split.
+#[test]
+fn a_refusal_marker_is_not_held_as_guest_output() {
+    for (suffix, error) in [
+        ("NOSTTY", RawError::NoStty),
+        ("STTYFAIL", RawError::SttyFailed),
+    ] {
+        let marker = format!("{NONCE}-{suffix}");
+        let (head, tail) = marker.as_bytes().split_at(5);
+        let mut relay = RawRelay::new(NONCE);
+        assert_eq!(relay.on_output(b"sh: motd\n").error, None);
+        assert_eq!(relay.on_output(head).error, None);
+        assert_eq!(relay.on_output(tail).error, Some(error));
+        assert_eq!(relay.held(), b"sh: motd\n", "{suffix}");
+    }
+}
+
 #[test]
 fn an_exit_before_the_marker_is_refused_with_the_guest_text() {
     let mut relay = RawRelay::new(NONCE);

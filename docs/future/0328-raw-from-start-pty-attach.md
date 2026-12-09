@@ -23,9 +23,11 @@ with the guest command running `stty raw -echo` first:
 The same writes sent after a one-second delay, and 1 MiB in each direction, came through intact. A
 transport that speaks as soon as the attach starts therefore cannot use a plain attach.
 
-The test-client's `--raw` works around this client-side. It wraps the program in
-`sh -c 'stty raw -echo && printf <marker> && exec "$@"'` and holds stdin until the marker arrives.
-Only the test-client gets that, and only on guests with `sh` and `stty`.
+The test-client's `--raw` works around this client-side. It wraps the program in an `sh -c` line
+(`attach_raw::WRAP` in `proxenos-test-client`) that checks for `stty`, sets the terminal raw, prints
+a per-run marker and `exec`s the program; a missing `stty` and a failing one each print their own
+refusal marker instead. Stdin is held until the ready marker arrives. Only the test-client gets
+that, and only on guests with `sh` and `stty`.
 
 ## The design sketch
 

@@ -2455,7 +2455,10 @@ async fn sandbox_attach(
                         }
                         None => &chunk,
                     };
-                    alt_screen.observe(bytes);
+                    // It feeds only the reset epilogue, which --raw skips.
+                    if !raw {
+                        alt_screen.observe(bytes);
+                    }
                     let mut out = std::io::stdout().lock();
                     if let Err(e) = out.write_all(bytes).and_then(|()| out.flush()) {
                         break End::Detached(format!("writing the output failed: {e}"));
@@ -2594,7 +2597,9 @@ fn detached_record(sandbox_id: &str, reason: &str, before_ready: bool) -> Value 
 /// The record for a `--raw` handshake the guest refused. The program never
 /// ran, so the status is the one for a session that ended without the
 /// program's own (255, `attach`'s documented contract), and `reason` says
-/// why; the session's own exit rides along when there was one.
+/// why; the session's own exit rides along when there was one. A refusal
+/// marker (no `stty`, `stty` failed) ends the attach before the session's
+/// exit is read, so that record carries none.
 #[cfg(unix)]
 fn raw_refusal_record(
     sandbox_id: &str,

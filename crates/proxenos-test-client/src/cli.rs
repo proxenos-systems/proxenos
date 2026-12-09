@@ -514,8 +514,9 @@ pub enum SandboxCommand {
         /// refused by name. Implies --raw-output: the output filter is off,
         /// so whatever reads this output is responsible for any terminal
         /// escapes in it. Refused when stdout is a terminal. Stdin's end
-        /// sends nothing (0x04 would be data), and the exit record is
-        /// printed to stderr, so stdout carries only the program's bytes. A
+        /// sends nothing (0x04 would be data), so the program must end on
+        /// its own; a signal detaches. The exit record is printed to
+        /// stderr, so stdout carries only the program's bytes. A
         /// refused handshake exits 255, its record saying why; a session
         /// that ends before the guest is ready (a signal, a lost connection)
         /// exits 255 with `before_ready` in its record.

@@ -31,9 +31,11 @@
 //! refusal, the use of [`OutputStep::stdout`] in place of the chunk and the
 //! report of [`OutputStep::dropped`], the [`eof_bytes`] call, the report of
 //! [`RawRelay::held`], the `before_ready` flag a detach's record takes from
-//! [`RawRelay::admits_stdin`], the skipped reset epilogue, and the release of the relay's state on each way
-//! the loop ends; in `main`, the refusal when stdout is a terminal and the
-//! closing record's move to stderr. Only a live attach exercises them.
+//! [`RawRelay::admits_stdin`], the skipped reset epilogue and the skipped
+//! alternate-screen observer that feeds it, and the release of the relay's
+//! state on each way the loop ends; in `main`, the refusal when stdout is a
+//! terminal and the closing record's move to stderr. Only a live attach
+//! exercises them.
 
 /// The guest-side line. `$0` carries the run's nonce (see [`wrap_argv`]),
 /// so the marker is never part of the command text the guest echoes back
@@ -58,17 +60,23 @@ pub const REPORT_PREFIX: usize = 256;
 /// The stderr line for bytes the guest printed before the marker: their
 /// count, and at most [`REPORT_PREFIX`] of them, escaped.
 pub fn dropped_report(dropped: &[u8]) -> String {
-    let shown = &dropped[..dropped.len().min(REPORT_PREFIX)];
-    let cut = if shown.len() < dropped.len() {
+    let (cut, quoted) = bounded_quote(dropped);
+    format!(
+        "--raw: dropped {} byte(s) the guest printed before it was ready{cut}: {quoted}",
+        dropped.len()
+    )
+}
+
+/// The one bounded quote both reports use: at most [`REPORT_PREFIX`] bytes,
+/// escaped, and the note that says so when that cut any.
+fn bounded_quote(bytes: &[u8]) -> (String, String) {
+    let shown = &bytes[..bytes.len().min(REPORT_PREFIX)];
+    let cut = if shown.len() < bytes.len() {
         format!(" (the first {REPORT_PREFIX})")
     } else {
         String::new()
     };
-    format!(
-        "--raw: dropped {} byte(s) the guest printed before it was ready{cut}: {:?}",
-        dropped.len(),
-        String::from_utf8_lossy(shown)
-    )
+    (cut, format!("{:?}", String::from_utf8_lossy(shown)))
 }
 
 /// How long the client waits for the marker before refusing. The handshake
@@ -122,18 +130,12 @@ impl std::fmt::Display for RawError {
             Self::NoStty => write!(f, "the guest has no stty; {NEEDS}"),
             Self::SttyFailed => write!(f, "`stty raw -echo` failed in the guest; {NEEDS}"),
             Self::EndedBeforeReady { output } => {
-                let shown = &output[..output.len().min(REPORT_PREFIX)];
-                let cut = if shown.len() < output.len() {
-                    format!(" (the first {REPORT_PREFIX})")
-                } else {
-                    String::new()
-                };
+                let (cut, quoted) = bounded_quote(output);
                 write!(
                     f,
                     "the session ended before the ready marker, most likely because the guest \
-                     could not start sh; {NEEDS}. The guest printed {} byte(s){cut}: {:?}",
-                    output.len(),
-                    String::from_utf8_lossy(shown)
+                     could not start sh; {NEEDS}. The guest printed {} byte(s){cut}: {quoted}",
+                    output.len()
                 )
             }
             Self::NoMarker => write!(
@@ -195,8 +197,9 @@ impl RawRelay {
                 ..OutputStep::default()
             };
         };
+        let before = buf.len();
         buf.extend_from_slice(chunk);
-        if let Some(at) = find(buf, &self.ready_marker) {
+        if let Some(at) = find_new(buf, before, &self.ready_marker) {
             let stdout = buf[at + self.ready_marker.len()..].to_vec();
             let mut dropped = std::mem::take(buf);
             dropped.truncate(at);
@@ -207,9 +210,14 @@ impl RawRelay {
                 error: None,
             };
         }
-        let error = if find(buf, &self.no_stty_marker).is_some() {
+        // A refusal marker is the wrapper's, not the guest's: the held
+        // bytes stop before it, so the report quotes only what the guest
+        // printed.
+        let error = if let Some(at) = find_new(buf, before, &self.no_stty_marker) {
+            buf.truncate(at);
             Some(RawError::NoStty)
-        } else if find(buf, &self.stty_failed_marker).is_some() {
+        } else if let Some(at) = find_new(buf, before, &self.stty_failed_marker) {
+            buf.truncate(at);
             Some(RawError::SttyFailed)
         } else if buf.len() > SCAN_LIMIT {
             Some(RawError::NoMarker)
@@ -244,4 +252,12 @@ impl RawRelay {
 
 fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|w| w == needle)
+}
+
+/// [`find`] over only the part of `buf` the bytes from `before` on can
+/// complete: an earlier match would have ended the wait already, so each
+/// chunk costs its own length, not the whole held buffer's.
+fn find_new(buf: &[u8], before: usize, needle: &[u8]) -> Option<usize> {
+    let from = before.saturating_sub(needle.len().saturating_sub(1));
+    find(&buf[from..], needle).map(|at| from + at)
 }
