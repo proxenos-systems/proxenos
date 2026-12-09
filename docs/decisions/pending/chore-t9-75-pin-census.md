@@ -1,5 +1,8 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-910-record-5 | 2026-12-08 | Spent. Arbiter: the record-text diff is accepted by hash after the verifier's recount. |
+| rr-910-record-4 | 2026-12-08 | Spent. Operator, in the arbiter's tab: the release-engineering-followups bullet takes the reworded line, and t9/131's title and file name stay, with the rename left to a follow-up docs PR. |
+| rr-910-record-3 | 2026-12-08 | Spent. Arbiter, on #910's record check: seven wording fixes to the census record texts before the merge clear. The texts count only an accepted `Re-verified:` trailer as a re-check, and say that 9 rows carry one the census refused in form. |
 | rr-910-step6-sheet-1 | 2026-12-08 | Spent. Arbiter, on #910's freeze sheet: the self-test splices are proved in the generic-parser form (exit code plus a named error row), three more claims get their own splices, and the grouping suite's description in panoptest.toml is rewritten to the seven rows the self-test decides, in its order. |
 | rr-910-delta-triage-1 | 2026-12-08 | Spent. Arbiter, on #910's delta review: the census summary names its instrument by the commit that regenerated the record as well as by its sha256, because the merge of main changed the file in the tree; the review's findings on code merged in from main are routed out of this PR. |
 | rr-pins-9-waiver-4 | 2026-12-08 | Arbiter, extending rr-pins-9-waiver-1 on its own basis: the regenerated census record adds one line of the local checks' private class, a test name tracked at main 3ee931d6, kept as printed; the waived set is now 68 stops, one uuid line and 67 of the private class, with no answered-stop line for the new one. [§](#rr-pins-9-waiver-4--the-census-records-waiver-after-the-regeneration) |

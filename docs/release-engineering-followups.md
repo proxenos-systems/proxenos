@@ -1536,7 +1536,8 @@ links here rather than carrying the detail inline.
 - **Cited proofs pending re-check** (`owed/release-readiness/t9/131`): a census
   found at least 177 places where a closed doc cites a test as proof and the
   test changed after the doc closed (or after its citation, where the doc's
-  close date could not be found), with no re-check since. Until t9/131
-  re-splices them, those citations are pending: the doc names the test, but
-  whether it still fails when what it guards breaks is not known. The list, and
-  how it was made: `docs/prds/release-readiness/results/t9-75-census/`.
+  close date could not be found), with no accepted `Re-verified:` trailer since
+  (9 carry one the census refused in form). Until t9/131 re-splices them, those
+  citations are pending: the doc names the test, but whether it still fails when
+  what it guards breaks is not known. The list, and how it was made:
+  `docs/prds/release-readiness/results/t9-75-census/`.

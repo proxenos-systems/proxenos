@@ -1,7 +1,8 @@
 # t9/75 census: pins cited in closed docs that changed after the citation
 
-This is the census for owed item `release-readiness/t9/75`. It is a one-time read of every test that a closed
-doc cites as proof, and whether that test changed after the doc cited it. **Its dispositions are by group**
+This is the census for owed item `release-readiness/t9/75`. It is a one-time read of every backticked
+`lower_snake` name in a closed doc and, where the name is a test fn, whether that test changed after the doc cited
+it. What it cannot see is listed under "Escape table, measured". **Its dispositions are by group**
 (rulings rr-pins-census-dispo-1 and rr-910-review1-triage-2, under "Dispositions"), and none of them re-checks a
 test.
 
@@ -17,9 +18,16 @@ disposition recorded for a whole group is written "known, not re-checked".
 - **Commands**, from the repo root:
 
   ```
-  node tools/evidence/evidence.mjs census 3ee931d6092be07a671947201777ae47d85cfddb > census.jsonl
-  node docs/prds/release-readiness/results/t9-75-census/group.mjs 3ee931d6092be07a671947201777ae47d85cfddb > groups.jsonl
+  D=docs/prds/release-readiness/results/t9-75-census
+  node tools/evidence/evidence.mjs census 3ee931d6092be07a671947201777ae47d85cfddb > $D/census.jsonl
+  node $D/group.mjs 3ee931d6092be07a671947201777ae47d85cfddb > $D/groups.jsonl
   ```
+
+  `closes.jsonl` comes from no command here: it is committed as data, and its rules are under "The close table".
+  `group.mjs` reads `census.jsonl` and `closes.jsonl` from its own folder. As run, each output went to a scratch
+  file first and was then copied into this folder; the hashes below are the committed files'. Run again on
+  2026-12-08 with `tools/evidence/evidence.mjs` and `group.mjs` at `881d492c64977e0d58b9fa79a57baea0ba7b980e`,
+  both commands wrote `census.jsonl` and `groups.jsonl` byte for byte as committed.
 
   The census took 5 min 7 s wall time on macOS and exited 0. `group.mjs` exited 0.
 - **Inputs and outputs (sha256):**
@@ -46,7 +54,8 @@ the run read null (6 rows are in both).
 
 ## Counts per class
 
-The corpus has 213 closed docs. 193 of them cite at least one backticked name, giving 4942 (doc, name) pairs:
+The corpus has 213 closed docs. 193 of them cite at least one backticked `lower_snake` name, giving 4942 (doc,
+name) pairs:
 
 | Class | Pairs |
 |---|---|
@@ -56,6 +65,10 @@ The corpus has 213 closed docs. 193 of them cite at least one backticked name, g
 | not a test fn at the citation, one at H (`test_after_citation`) | 15 |
 | not a test fn | 3164 |
 | no citing commit found | 0 |
+
+Covered means an accepted `Re-verified:` trailer: the census reads no other kind of re-check. 9 of the 426
+uncovered rows (8 in changed-after-close, 1 in unknown-close) carry a `Re-verified:` line the census refused in
+form; each is listed in its pin's `refused` field in `census.jsonl`.
 
 For each of the 426 uncovered rows, the reason its open pins changed (one per open pin):
 
@@ -74,8 +87,10 @@ or "known so far", never "all".
 
 ## Groups
 
-`group.mjs` puts each of the 426 changed-uncovered rows in one group, by the census's own fields; the first
-group that matches wins. `groups.jsonl` has one line per row: doc, name, group, citing commit, close, the close's
+`group.mjs` puts each of the 426 changed-uncovered rows in one group; the first group that matches wins. It
+reads the row's census fields (each open pin's `why`, `since_last` and file, the citing commit and the last citing
+commit), the doc's `close` and `rule` from `closes.jsonl`, and makes two git reads: whether the citing commit is
+an ancestor of the close, and whether each open pin's span changed from the close to H. `groups.jsonl` has one line per row: doc, name, group, citing commit, close, the close's
 rule and the open pins' files.
 
 | Group | Rows | Distinct tests | Docs | Rows by track | What the rule shows | What it does not show | Disposition |
@@ -104,14 +119,17 @@ Each covers a whole group, so no row's disposition says the test was re-checked.
 | unchanged-since-a-later-citation, same-phase-before-close | 132 | Recorded: known, not re-checked. |
 
 **Pending.** Until t9/131 closes, the 177 citations in its groups are pending. Each names a test that changed
-after its doc's close (or whose doc has no derived close), and none of them has been re-spliced since. This does
+after its doc's close (or whose doc has no derived close), with no accepted `Re-verified:` trailer since; 9 of
+them carry a `Re-verified:` line the census refused in form (see "Counts per class"). This does
 not block the repository going public. A re-point under t9/132 moves a citation and does not re-check its test.
 The 132 recorded rows are not re-checked either. Like the census itself, these counts are a floor (see "Counts
 per class").
 
 ## The close table (`closes.jsonl`)
 
-`closes.jsonl` has one row per corpus doc: its close commit, or `null`, and the rule that gave it, with a note.
+`closes.jsonl` has one row per corpus doc: its close commit, or `null`, the rule that gave it, and a `note`.
+Every row outside `status-line` has a note (the version it read, or why no rule gave a close); 3 of the 103
+`status-line` rows do, and the other 100 have `null`.
 The table is committed as data. The script that derived it is not committed; its rules are these:
 
 | Rule | Docs | How the close is found |
@@ -229,12 +247,18 @@ the span were counted with `git log -L <start>,<end>:<file> <from>..H`. What eac
 `unknown-close` sample. Of the 6 moved rows, 5 have a file absent at H, each with a same-named `fn`
 elsewhere; 1 has its file present without the `fn`, and no same-named `fn` anywhere.
 
-Two caveats from the hand-check method. Neither changes a reading:
+Three caveats from the hand-check method. None changes a reading:
 
 - `git log -L :<name>:<file>` (git's funcname form) silently matches nothing for an indented Rust `fn` under git's
   default funcname heuristic, so the check uses explicit line ranges.
 - A range that starts at the `#[test]` line misses edits to the doc lines above it. In an earlier sample, one
-  test's only change was to its doc lines. The ranges here start above the doc lines, as the census's span does.
+  test's only change was to its doc lines. The ranges here start above the doc lines, as the census's span does,
+  except for the two rows in the next caveat.
+- The `awk` walk-up stops at a doc line that ends in `;`. For two sampled rows the range started inside the doc
+  comment: `openssh_identity_agent_precedence_direct_name_versus_short_alias` (`crates/proxenos-ssh/src/enable.rs`,
+  from line 3523, not 3515) and `the_destination_comes_from_the_operators_stores_by_host_key`
+  (`crates/proxenos-daemon/src/approval/sheet_tests.rs`, from line 1081, not 1079). Re-counted from above the doc
+  lines, both read as before (cite..H 1; and 2, 0, 0). No other sampled row's range changes.
 
 The 30 rows:
 
