@@ -2438,11 +2438,7 @@ async fn sandbox_attach(
                         Some(relay) => {
                             let step = relay.on_output(&chunk);
                             if !step.dropped.is_empty() {
-                                eprintln!(
-                                    "--raw: dropped {} byte(s) the guest printed before it was ready: {:?}",
-                                    step.dropped.len(),
-                                    String::from_utf8_lossy(&step.dropped)
-                                );
+                                eprintln!("{}", attach_raw::dropped_report(&step.dropped));
                             }
                             if let Some(e) = step.error {
                                 break End::RawRefused(e, None);
@@ -2538,16 +2534,14 @@ async fn sandbox_attach(
             Step::Signal(name) => break End::Detached(format!("{name} received")),
         }
     };
-    // The attach ended another way while the marker was awaited: what the
-    // guest printed is reported, as a later marker would have reported it.
-    if let (End::Detached(_), Some(relay)) = (&end, relay.as_ref())
+    // The attach ended another way while the marker was awaited (a peer
+    // close, a signal, a refusal marker, the deadline): what the guest
+    // printed is reported, as a later marker would have reported it. An
+    // exit before the marker took it into its refusal (`on_exit`).
+    if let Some(relay) = relay.as_ref()
         && !relay.held().is_empty()
     {
-        eprintln!(
-            "--raw: dropped {} byte(s) the guest printed before it was ready: {:?}",
-            relay.held().len(),
-            String::from_utf8_lossy(relay.held())
-        );
+        eprintln!("{}", attach_raw::dropped_report(relay.held()));
     }
 
     // Put the terminal back BEFORE the summary prints: modes first (they
@@ -2576,15 +2570,31 @@ async fn sandbox_attach(
             "reason": reason,
             "exit_status": attach_tty::DETACHED_STATUS,
         }),
-        End::RawRefused(refused, None) => return Err(anyhow!(refused.to_string())),
-        End::RawRefused(refused, Some(e)) => {
-            return Err(anyhow!(
-                "{refused} (the program's session ended with exit code {}, signal {})",
-                e.exit_code,
-                e.signal
-            ));
-        }
+        End::RawRefused(refused, exit) => raw_refusal_record(sandbox_id, &refused, exit.as_ref()),
     })
+}
+
+/// The record for a `--raw` handshake the guest refused. The program never
+/// ran, so the status is the one for a session that ended without the
+/// program's own (255, `attach`'s documented contract), and `reason` says
+/// why; the session's own exit rides along when there was one.
+#[cfg(unix)]
+fn raw_refusal_record(
+    sandbox_id: &str,
+    refused: &attach_raw::RawError,
+    exit: Option<&proto::AttachExit>,
+) -> Value {
+    let mut record = json!({
+        "sandbox_id": sandbox_id,
+        "refused": true,
+        "reason": refused.to_string(),
+        "exit_status": attach_tty::DETACHED_STATUS,
+    });
+    if let Some(e) = exit {
+        record["exit_code"] = json!(e.exit_code);
+        record["signal"] = json!(e.signal);
+    }
+    record
 }
 
 /// The local terminal's size: from stdin (the terminal the operator types
@@ -6573,6 +6583,31 @@ mod attach_tests {
 
     /// Under `--raw` stdout is the guest program's alone, so the closing
     /// record goes to stderr; every other command keeps it on stdout.
+    /// A refused handshake exits 255 like any session that ended without the
+    /// program's status, never with a code the program could have chosen.
+    #[test]
+    fn a_refused_handshake_records_why_and_exits_255() {
+        let record = raw_refusal_record("sbx", &attach_raw::RawError::NoStty, None);
+        assert_eq!(record["exit_status"], 255);
+        assert_eq!(record["refused"], true);
+        assert!(record["reason"].as_str().unwrap().contains("stty"));
+        assert!(record.get("exit_code").is_none());
+        let exit = proto::AttachExit {
+            exit_code: -1,
+            signal: 0,
+        };
+        let record = raw_refusal_record(
+            "sbx",
+            &attach_raw::RawError::EndedBeforeReady { output: Vec::new() },
+            Some(&exit),
+        );
+        assert_eq!(
+            record["exit_status"], 255,
+            "the session's -1 is not the status"
+        );
+        assert_eq!(record["exit_code"], -1);
+    }
+
     #[test]
     fn the_record_goes_to_stderr_only_under_raw() {
         let parse = |extra: &[&str]| {

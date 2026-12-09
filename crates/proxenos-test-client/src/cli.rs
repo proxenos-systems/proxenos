@@ -514,7 +514,8 @@ pub enum SandboxCommand {
         /// so whatever reads this output is responsible for any terminal
         /// escapes in it. Refused when stdout is a terminal. Stdin's end
         /// sends nothing (0x04 would be data), and the exit record is
-        /// printed to stderr, so stdout carries only the program's bytes.
+        /// printed to stderr, so stdout carries only the program's bytes. A
+        /// refused handshake exits 255, its record saying why.
         #[arg(
             long,
             default_value_t = false,

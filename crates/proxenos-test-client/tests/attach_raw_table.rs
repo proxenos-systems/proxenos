@@ -10,7 +10,9 @@
 #[path = "../src/attach_raw.rs"]
 mod attach_raw;
 
-use attach_raw::{RawError, RawRelay, SCAN_LIMIT, eof_bytes, wrap_argv};
+use attach_raw::{
+    REPORT_PREFIX, RawError, RawRelay, SCAN_LIMIT, dropped_report, eof_bytes, wrap_argv,
+};
 
 const NONCE: &str = "PXR0123456789abcdef0123456789abcdef";
 
@@ -197,6 +199,20 @@ fn what_the_guest_printed_before_the_marker_is_held_for_the_report() {
     assert_eq!(relay.held(), b"motd text");
     relay.on_output(&ready());
     assert!(relay.held().is_empty(), "nothing is held once ready");
+}
+
+#[test]
+fn a_dropped_bytes_report_counts_all_and_quotes_a_bounded_prefix() {
+    let short = dropped_report(b"motd");
+    assert!(short.contains("dropped 4 byte(s)") && short.contains("\"motd\""));
+    let flood = vec![b'x'; SCAN_LIMIT];
+    let report = dropped_report(&flood);
+    assert!(report.contains(&format!("dropped {SCAN_LIMIT} byte(s)")));
+    assert!(
+        report.len() < REPORT_PREFIX + 200,
+        "the quote is bounded, not the whole flood: {} bytes",
+        report.len()
+    );
 }
 
 #[test]

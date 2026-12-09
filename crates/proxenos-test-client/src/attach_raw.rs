@@ -22,18 +22,25 @@
 //! [`MARKER_DEADLINE`]. Until the marker, local input is held unscanned, so
 //! the `~.` escape cannot end a stalled wait; the deadline does.
 //!
-//! The tests pin the decisions made here. Their call sites in `main.rs`'s
-//! `sandbox_attach` are not pinned by a unit test: the stdin gate on
-//! [`RawRelay::admits_stdin`], the [`eof_bytes`] call, the mapping of
-//! [`RawRelay::on_exit`] to a refusal, and the release of the relay's state
-//! on each way the loop ends. Only a live attach exercises them.
+//! The tests pin the decisions made here. Their call sites in `main.rs`
+//! are not pinned by a unit test: in `sandbox_attach`, the [`wrap_argv`]
+//! call and the [`RawRelay`] built from the same nonce, the stdin gate on
+//! [`RawRelay::admits_stdin`], the [`MARKER_DEADLINE`] arm and its
+//! [`RawRelay::on_deadline`] mapping, the mapping of
+//! [`RawRelay::on_output`]'s and [`RawRelay::on_exit`]'s errors to a
+//! refusal, the use of [`OutputStep::stdout`] in place of the chunk and the
+//! report of [`OutputStep::dropped`], the [`eof_bytes`] call, the report of
+//! [`RawRelay::held`], the
+//! skipped reset epilogue, and the release of the relay's state on each way
+//! the loop ends; in `main`, the refusal when stdout is a terminal. Only a
+//! live attach exercises them.
 
 /// The guest-side line. `$0` carries the run's nonce (see [`wrap_argv`]),
 /// so the marker is never part of the command text the guest echoes back
 /// before `stty` runs. `stty` is checked first so a guest without it is
 /// named, not mistaken for one without `sh`. `exec` takes the program's
-/// name as given: an `sh` that is bash would read a leading `-` in it as an
-/// `exec` option (the shipped guest's `sh` is dash).
+/// name as given: bash's `exec` reads a leading `-` in it as an option;
+/// what dash's does with one was not measured.
 const WRAP: &str = concat!(
     "command -v stty >/dev/null 2>&1 || { printf %s \"$0-NOSTTY\"; exit 127; }; ",
     "stty raw -echo || { printf %s \"$0-STTYFAIL\"; exit 126; }; ",
@@ -43,6 +50,26 @@ const WRAP: &str = concat!(
 /// Output kept while waiting for the marker. Nothing runs in the guest
 /// before `stty`, so more than this means a broken guest, not a slow one.
 pub const SCAN_LIMIT: usize = 64 * 1024;
+
+/// How much of the bytes dropped before the marker a report quotes; the
+/// count is always the whole.
+pub const REPORT_PREFIX: usize = 256;
+
+/// The stderr line for bytes the guest printed before the marker: their
+/// count, and at most [`REPORT_PREFIX`] of them, escaped.
+pub fn dropped_report(dropped: &[u8]) -> String {
+    let shown = &dropped[..dropped.len().min(REPORT_PREFIX)];
+    let cut = if shown.len() < dropped.len() {
+        format!(" (the first {REPORT_PREFIX})")
+    } else {
+        String::new()
+    };
+    format!(
+        "--raw: dropped {} byte(s) the guest printed before it was ready{cut}: {:?}",
+        dropped.len(),
+        String::from_utf8_lossy(shown)
+    )
+}
 
 /// How long the client waits for the marker before refusing. The handshake
 /// is a few shell builtins and one `stty`, so a guest still silent after
