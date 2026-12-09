@@ -163,8 +163,9 @@ this run measured:
 - **(a) A pin cited as a suite, in prose or as a macro-generated test:** invisible; not measured.
 - **(b) A doc whose text was copied in from elsewhere** gets a late citing commit, so a change before the copy is
   missed. The census cannot tell a copied doc from one written whole in one commit. Listed: 30 docs where more
-  than 20 candidates share one citing commit and that commit is the doc's first (its oldest in git history, a
-  read no committed output shows), 1145 candidates between them; 48 of those rows are among the 426 uncovered.
+  than 20 candidates share one citing commit and that commit is the doc's first (its oldest in git history with
+  renames followed, as the census dates a citation; a read no committed output shows), 1145 candidates between
+  them; 48 of those rows are among the 426 uncovered.
   A change made before the copy would hide in their unchanged rows. Listed below.
 - **(c) A trailer for a same-named pin of another claim over-credits:** each of the 303 covered rows names its
   trailer in its pin's `cover` field in `census.jsonl`, so each can be read.

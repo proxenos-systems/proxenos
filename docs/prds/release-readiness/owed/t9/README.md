@@ -268,7 +268,7 @@
 
 **[132](./132-re-point-or-annotate-the-117-cites-whose-test-moved-or-is-gone.md)** Re-point or annotate the 117 cites whose test moved or is gone — Owed · limitation · cost.
 
-**[133](./133-evidence-touched-keptby-takes-a-ruling-line-from-anywhere-in-the-body-not-git-s-trailer-block.md)** evidence touched: keptBy takes a Ruling: line from anywhere in the body, not git's trailer block — Owed · defect · minor · cost.
+**[133](./133-evidence-touched-keptby-takes-a-ruling-line-from-anywhere-in-the-body-not-git-s-trailer-block.md)** evidence touched: keptBy takes a Ruling: line from anywhere in the body, not git's trailer block — Owed · defect · trivial · cost.
 
 **[134](./134-the-census-self-test-reads-no-section-document-so-the-corpus-s-section-branch-has-no-pin.md)** The census self-test reads no section document, so the corpus's section branch has no pin — Owed · defect · minor · cost.
 

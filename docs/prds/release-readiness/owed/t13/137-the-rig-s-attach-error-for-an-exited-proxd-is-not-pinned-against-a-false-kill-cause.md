@@ -21,7 +21,7 @@ checks two substrings only, so it would not catch an extra cause.
 - Test rig only; no product path.
 - A source read, not a run: tokio 1.53.3 (the lockfile's) returns `Ok` from `start_kill` on a
   child already reaped, and `wait` then returns its stored status (`src/process/mod.rs`
-  :1247-1252, :1326-1330), so by that reading the exited arm adds no cause.
+  :1247-1252, :1326-1330, :1379-1390), so by that reading the exited arm adds no cause.
 - The arm where `try_wait` itself returns `Err` (`poll proxd`) also reaches `kill()`; what that adds
   is not read.
 

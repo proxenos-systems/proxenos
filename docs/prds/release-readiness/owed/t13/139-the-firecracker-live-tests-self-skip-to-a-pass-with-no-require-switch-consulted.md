@@ -13,15 +13,19 @@
 `build_live_fixture_with` (:465-489) returns `None` when a VMM, kernel or rootdisk path does not
 exist, after a `skipping firecracker live test` line, and when one of those variables is unset,
 with no line at all; each caller then returns, and nextest counts a pass. The egress git-clone arms
-(:3176-3179) skip the same way without `PROXENOS_LIVE_INTERNET_TESTS`. So on the guest CI lane a
-misprovisioned runner reads green: only the log's `skipping` lines and the tests' names show it.
+(:3176-3179) skip the same way without `PROXENOS_LIVE_INTERNET_TESTS`. Wherever the tests run
+without the guest CI lane's step (a local run), a missing VMM, kernel or rootdisk reads green; only
+the `skipping` lines and the tests' names show it.
 
 ## Bounds
 
 - Test code only; no product path.
 - docs/future/0299 covers the same shape in `native_linux.rs` only.
-- ci.yml's Firecracker live-tier step checks the archive and the VMM before it runs the tests;
-  inside the tests nothing fails.
+- ci.yml's Firecracker live-tier step (:589-611) sets `PROXENOS_LIVE_FIRECRACKER_TESTS`, fails on
+  a missing archive or VMM, and extracts and exports the kernel and rootdisk, so the fixture's
+  give-ups cannot fire there. What reads green on that lane instead: the step's `/dev/kvm` arm
+  (:599-602) exits 0 with a `::notice::` and runs no test, and the egress git-clone arms skip on
+  every run, since the step never sets `PROXENOS_LIVE_INTERNET_TESTS`.
 
 ## Candidate fix
 
