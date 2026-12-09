@@ -3477,9 +3477,10 @@ fn snapshot_root_signature_alone_table() {
 
 // =============================================================================
 // The relay-entry input rule (release-readiness rr-relay-host-profile-2,
-// rr-relay-host-length-2, rr-relay-host-hyphen-2, rr-relay-suggestion-2 and
-// rr-relay-inputs-names-1): one rule for a relay's name, address and region at
-// mint, through both builders.
+// rr-relay-host-length-2, rr-relay-host-hyphen-2, rr-relay-suggestion-2,
+// rr-relay-inputs-names-1, rr-relay-set-rule-2 and rr-relay-inputs-norm-1):
+// one rule for a relay's name, address and region at mint, through both
+// builders.
 // =============================================================================
 
 /// Every relay entry installed in a snapshot today (the fleet's `fsn1` and the
