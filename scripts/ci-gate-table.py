@@ -415,7 +415,7 @@ def structure(text, all_jobs):
     # that suite's DEFERRED/skip exits into failures, on both runner kinds.
     nextest = step(all_jobs["linux"], "- name: test (nextest, serial-sandboxes enforced)")
     # NEXTEST_TEST_THREADS is interim (owed t13/144); the shared base-image unpack removes it here and in ci.yml.
-    check("linux-nextest-require-env", env_of(nextest) == {"NEXTEST_TEST_THREADS": '"8"',
+    check("linux-nextest-require-env", env_of(nextest) == {"NEXTEST_TEST_THREADS": "${{ runner.environment == 'github-hosted' && 'num-cpus' || '8' }}",
                                                            "PROXENOS_REQUIRE_LANDLOCK": '"1"',
                                                            "PROXENOS_REQUIRE_SECCOMP_PROBE": '"1"',
                                                            "PROXENOS_REQUIRE_LIVE_SANDBOX": '"1"',

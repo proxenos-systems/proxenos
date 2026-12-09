@@ -14,7 +14,8 @@ routine run tests the hosted `linux` lane, and the hotfix runbook's failover (un
 `LINUX_RUNNER`, so runs queued after the unset go hosted) rests on a lane last seen green before
 the move. A hosted-only regression (the runner image's disk, AppArmor user
 namespaces, `RLIMIT_NOFILE`, ssh tooling) would surface only during a pool outage, when every
-re-enqueued entry fails `linux` on hosted.
+re-enqueued entry fails `linux` on hosted, or on a rare `main` push that `preflight` runs (those
+runs are hosted).
 
 ## Bounds
 

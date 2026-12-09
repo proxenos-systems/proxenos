@@ -289,7 +289,7 @@
 
 <!-- owed/release-readiness/t13/143: unfiled -->
 
-<!-- owed/release-readiness/t13/144: unfiled -->
+**[144](./144-the-daemon-e2e-tests-on-the-linux-guests-fail-unpacking-their-images-into-tmp.md)** The daemon e2e tests on the Linux guests fail unpacking their images into /tmp — Owed · defect · moderate · cost.
 
 **[145](./145-no-routine-run-tests-the-hosted-linux-lane-the-failover-relies-on.md)** No routine run tests the hosted `linux` lane the failover relies on — Owed · hardening · later-phase.
 

@@ -521,12 +521,14 @@ jobs:
         # NEXTEST_TEST_THREADS is interim, until owed t13/144's shared base-image
         # unpack lands: the guests went from 8 to 12 vCPUs with the same RAM, and
         # at 12 concurrent daemon tests the per-daemon base-image unpacks overrun
-        # the runner's ~4.67 GiB share of /tmp; at 8 they ran green. Hosted
-        # runners have fewer vCPUs, so it changes nothing there. It is set on this
-        # step, not the job: the hosted cache refresh must build with the job's env
-        # (ci-gate-table.py's linux-cache-same-env), and it builds nothing here.
+        # the runner's ~4.67 GiB share of /tmp; at 8 they ran green. A hosted run
+        # gets "num-cpus", nextest's own default (the CI profile sets no thread
+        # count), so hosted runs keep their concurrency; a bare 8 would raise it.
+        # It is set on this step, not the job: the hosted cache refresh must build
+        # with the job's env (ci-gate-table.py's linux-cache-same-env), and the
+        # cap changes no build.
         env:
-          NEXTEST_TEST_THREADS: "8"
+          NEXTEST_TEST_THREADS: ${{ runner.environment == 'github-hosted' && 'num-cpus' || '8' }}
           PROXENOS_REQUIRE_LANDLOCK: "1"
           PROXENOS_REQUIRE_SECCOMP_PROBE: "1"
           PROXENOS_REQUIRE_LIVE_SANDBOX: "1"

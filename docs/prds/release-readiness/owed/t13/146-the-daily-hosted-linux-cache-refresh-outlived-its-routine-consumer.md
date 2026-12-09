@@ -26,4 +26,5 @@ in a repository near its 10 GB cache budget, where it can evict caches the live 
 Refresh weekly or on dispatch only, or only while `LINUX_RUNNER` is unset. A weaker schedule
 can let the entry age out, since the daily exact-hit restore is what keeps it, so the failover's
 first run can build cold even with the key-input push trigger (Cargo.toml, Cargo.lock, the
-toolchain files) kept. Decide with t13/145, whose canary would restore the same entry.
+toolchain files, .cargo/config.toml) kept. Decide with t13/145, whose canary would restore the
+same entry.
