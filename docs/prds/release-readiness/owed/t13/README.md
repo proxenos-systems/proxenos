@@ -247,7 +247,7 @@
 
 **[122](./122-the-daemon-test-rig-leaks-proxd-when-its-discovery-wait-fails.md)** The daemon test rig leaks proxd when its discovery wait fails — Fixed · defect · minor · cost. Fixed: PR #908 (2026-12-08) — shipped crates/proxenos-daemon/tests/integration/common/mod.rs::attach_spawned; deviation the kill-and-reap is bounded at 10 s, restart's wait for the old proxd stays unbounded, and Drop still sends SIGKILL with no wait (Bounds); pin crates/proxenos-daemon/tests/integration/rig_discovery.rs::a_timed_out_attach_kills_and_reaps_the_child; run 20261208-193252Z-63569-000000 MET 0/1; applies when always
 
-**[123](./123-four-daemon-e2e-files-spawn-proxd-with-their-own-wait-and-no-kill-on-failure.md)** Daemon e2e files that spawn proxd with their own wait do not reap it on failure — Owed · defect · minor · cost.
+**[123](./123-daemon-e2e-files-that-spawn-proxd-with-their-own-wait-do-not-reap-it-on-failure.md)** Daemon e2e files that spawn proxd with their own wait do not reap it on failure — Owed · defect · minor · cost.
 
 **[124](./124-p7-25-s-close-text-names-an-enforcement-posture-claude-md-s-status-no-longer-carries.md)** P7-25's close text names an enforcement posture CLAUDE.md's Status no longer carries — Owed · defect · low · cost.
 

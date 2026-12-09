@@ -3,7 +3,8 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** cost
-> **Blocking:** No: the repository goes public with these 177 citations marked pending in the census record
+> **Blocking:** No: the repository goes public with these 177 citations, and any moved test t9/132 adds, marked
+> pending in the census record
 > (rr-pins-census-dispo-1, rr-910-review1-triage-2).
 > **Filed:** 2026-12-08 — the t9/75 census's dispositions; number assigned by the orchestrator
 > (rr-pins-q4-1)
@@ -24,7 +25,7 @@ and the open pins' files.
 
 ## Bounds
 
-- **Pending.** Until this item closes, these 177 citations are pending: each names a test that changed after
+- **Pending.** Until this item closes, these 177 citations, and any moved test t9/132 adds, are pending: each names a test that changed after
   its doc's close, or whose doc has no derived close, with no accepted `Re-verified:` trailer since (9 carry one
   refused in form). The census record
   says so under "Dispositions".

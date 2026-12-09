@@ -122,7 +122,8 @@ Each covers a whole group, so no row's disposition says the test was re-checked.
 | moved-renamed-or-deleted | 117 (91 distinct tests, 36 docs) | Owed `owed/release-readiness/t9/132`: each cite is re-pointed to where the test now is, or annotated as gone. |
 | unchanged-since-a-later-citation, same-phase-before-close | 132 | Recorded: known, not re-checked. |
 
-**Pending.** Until t9/131 closes, the 177 citations in its groups are pending. Each names a test that changed
+**Pending.** Until t9/131 closes, the 177 citations in its groups, and any moved test t9/132 adds to its batch,
+are pending. Each names a test that changed
 after its doc's close (or whose doc has no derived close), with no accepted `Re-verified:` trailer since; 9 of
 them carry a `Re-verified:` line the census refused in form (see "Counts per class"). This does
 not block the repository going public (ruling rr-pins-census-dispo-1). A re-point under t9/132 moves a citation
@@ -164,8 +165,10 @@ this run measured:
 - **(b) A doc whose text was copied in from elsewhere** gets a late citing commit, so a change before the copy is
   missed. The census cannot tell a copied doc from one written whole in one commit. Listed: 30 docs where more
   than 20 candidates share one citing commit and that commit is the doc's first (its oldest in git history with
-  renames followed, as the census dates a citation; a read no committed output shows), 1145 candidates between
-  them; 48 of those rows are among the 426 uncovered.
+  renames followed, as the census dates a citation), 1145 candidates between them; 48 of those rows are among
+  the 426 uncovered. No committed file lists them; they are recomputed from `census.jsonl` by grouping its rows
+  by (doc, citing commit), keeping the groups over 20, and reading each doc's oldest commit with `git log
+  --follow`.
   A change made before the copy would hide in their unchanged rows. Listed below.
 - **(c) A trailer for a same-named pin of another claim over-credits:** each of the 303 covered rows names its
   trailer in its pin's `cover` field in `census.jsonl`, so each can be read.
@@ -178,8 +181,9 @@ this run measured:
   whose file is deleted at H, and each names its trailer in `cover`, so each can be read.
 - **(h) A test outside a `.rs` file** (a node, Python or Swift test): the census looks for test fns in `*.rs`
   only, so such a cited name reads `not_a_test`. Not measured.
-- **(i) A name added as a word before it was a citation** dates the citation earlier, which only widens the
-  comparison. Not measured this run.
+- **(i) A name added as a word before it was a citation** dates the citation earlier. That widens the
+  comparison, and it also lets a `Re-verified:` trailer between the word and the citation count as cover, so a
+  row can read covered that is not. Not measured this run.
 
 (b), the 30 docs:
 

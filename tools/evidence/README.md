@@ -501,7 +501,9 @@ Cargo edit outside the span, `future/0314`):
   renamed or deleted before the trailer, a later change to the test at its
   new path still reads covered;
 - a name added as a word before it was a citation dates the citation
-  earlier, which only widens the comparison;
+  earlier: that widens the comparison, and a `Re-verified:` trailer
+  between the word and the citation then counts as cover, so a row can
+  read covered that is not;
 - a test fn is looked for only in `*.rs` files, so a cited node, Python or
   Swift test reads `not_a_test`;
 - work merged after `<head>`: `touched`, and `t9/74` for the docs outside
