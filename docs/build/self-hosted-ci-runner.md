@@ -985,8 +985,10 @@ projection: ~51–61 GB steady state).
 ### Nightly cache refresh — both lanes
 
 `.github/workflows/nightly-cache-refresh.yml` wipes BOTH self-hosted build
-caches and rebuilds them cold on a schedule (`17 11 * * *` — 4:17am PDT /
-3:17am PST, the operator's quiet hours; an off-`:00` minute dodges GitHub's
+caches and rebuilds them cold on a schedule (`17 14 * * *` — 7:17am PDT /
+6:17am PST, the operator's quiet hours and out of the hours merges are most
+often queued, since a merge-queue linux job routed to the guests would wait
+for the refresh and build cold; an off-`:00` minute dodges GitHub's
 contended top-of-hour cron slot): `refresh-app` wipes the executing
 instance's `ci-app-cache/target-<instance>` (keeping the small bounded
 `/root` mount), and `refresh-linux` runs a deliberate `git clean -ffdx` on

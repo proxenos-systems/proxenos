@@ -54,13 +54,16 @@ name: nightly-cache-refresh
 
 on:
   schedule:
-    # 11:17 UTC = 4:17am PDT / 3:17am PST — the operator's quiet hours. An
+    # 14:17 UTC = 7:17am PDT / 6:17am PST — the operator's quiet hours, and
+    # out of the hours merges are most often queued: a merge-queue linux job
+    # routed to the guests this workflow wipes and rebuilds cold (up to ~90
+    # min each) waits for one during the refresh and then builds cold. An
     # off-:00 minute dodges GitHub's contended top-of-hour cron slot, which
     # routinely fires 10-30 min late. Deliberately NO added jitter: the
     # collision domain is the runner's single job slot, and serialization is
     # structural — one job per instance, so this refresh queues behind
     # anything running and vice versa.
-    - cron: "17 11 * * *"
+    - cron: "17 14 * * *"
   workflow_dispatch:
 
 permissions:
