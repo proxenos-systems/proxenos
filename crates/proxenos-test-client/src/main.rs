@@ -2392,7 +2392,8 @@ async fn sandbox_attach(
     // `~.` is the operator's way out; only a person at a terminal types
     // it, so piped input is never scanned for it.
     let mut escape = stdin_is_tty.then(attach_tty::EscapeScanner::new);
-    let mut alt_screen = attach_tty::AltScreenObserver::default();
+    // It feeds only the reset epilogue, which --raw skips.
+    let mut alt_screen = (!raw).then(attach_tty::AltScreenObserver::default);
     let mut relay = raw.then(|| attach_raw::RawRelay::new(&nonce));
     enum Step {
         Stdin(Option<Vec<u8>>),
@@ -2455,8 +2456,7 @@ async fn sandbox_attach(
                         }
                         None => &chunk,
                     };
-                    // It feeds only the reset epilogue, which --raw skips.
-                    if !raw {
+                    if let Some(alt_screen) = alt_screen.as_mut() {
                         alt_screen.observe(bytes);
                     }
                     let mut out = std::io::stdout().lock();
@@ -2551,9 +2551,11 @@ async fn sandbox_attach(
     // ride the output stream), then the line discipline. Not a filtering
     // decision, so `--raw-output` gets it too. A tee'd session (stdout a
     // pipe, stdin the terminal) still reaches a terminal, hence either.
-    // Not under --raw: its stdout carries only the program's bytes, which
-    // these would corrupt.
-    if !raw && (stdout_is_tty || stdin_is_tty) {
+    // Not under --raw (no observer is built): its stdout carries only the
+    // program's bytes, which these would corrupt.
+    if let Some(alt_screen) = alt_screen.as_ref()
+        && (stdout_is_tty || stdin_is_tty)
+    {
         let mut out = std::io::stdout().lock();
         let _ = out
             .write_all(&attach_tty::reset_epilogue(alt_screen.alt_screen()))

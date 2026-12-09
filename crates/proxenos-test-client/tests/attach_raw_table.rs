@@ -151,20 +151,43 @@ fn a_failing_stty_is_refused_by_name() {
 }
 
 /// A refusal marker is the wrapper's: what is held for the report stops
-/// before it, however the marker was split.
+/// before it, however the marker was split. The guest's text arrives on
+/// its own or in the chunk with the marker's head, and a prefix longer
+/// than the marker makes the search start past the held buffer's start.
 #[test]
 fn a_refusal_marker_is_not_held_as_guest_output() {
+    let long = vec![b'x'; 100];
     for (suffix, error) in [
         ("NOSTTY", RawError::NoStty),
         ("STTYFAIL", RawError::SttyFailed),
     ] {
-        let marker = format!("{NONCE}-{suffix}");
-        let (head, tail) = marker.as_bytes().split_at(5);
-        let mut relay = RawRelay::new(NONCE);
-        assert_eq!(relay.on_output(b"sh: motd\n").error, None);
-        assert_eq!(relay.on_output(head).error, None);
-        assert_eq!(relay.on_output(tail).error, Some(error));
-        assert_eq!(relay.held(), b"sh: motd\n", "{suffix}");
+        let marker = format!("{NONCE}-{suffix}").into_bytes();
+        for prefix in [&b""[..], b"sh: motd\n", &long] {
+            for split in 0..=marker.len() {
+                let (head, tail) = marker.split_at(split);
+                for together in [false, true] {
+                    let mut chunks: Vec<Vec<u8>> = if together {
+                        vec![[prefix, head].concat()]
+                    } else {
+                        vec![prefix.to_vec(), head.to_vec()]
+                    };
+                    chunks.push(tail.to_vec());
+                    chunks.retain(|c| !c.is_empty());
+                    let mut relay = RawRelay::new(NONCE);
+                    let last = chunks.len() - 1;
+                    for (i, chunk) in chunks.iter().enumerate() {
+                        let want = (i == last).then(|| error.clone());
+                        assert_eq!(relay.on_output(chunk).error, want, "{suffix} {split}");
+                    }
+                    assert_eq!(
+                        relay.held(),
+                        prefix,
+                        "{suffix}, prefix {}, split {split}, together {together}",
+                        prefix.len()
+                    );
+                }
+            }
+        }
     }
 }
 

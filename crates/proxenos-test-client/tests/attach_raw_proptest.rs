@@ -4,13 +4,14 @@
 //! Property twin of `attach_raw_table.rs`: however the output frames split
 //! the guest's bytes, the handshake gives the same result — the program's
 //! bytes after the marker, untouched; what came before it, dropped; and no
-//! input admitted until the last byte of the marker has arrived.
+//! input admitted until the last byte of the marker has arrived. A refusal
+//! marker is never held as the guest's output, however it was split.
 
 #[allow(dead_code)]
 #[path = "../src/attach_raw.rs"]
 mod attach_raw;
 
-use attach_raw::RawRelay;
+use attach_raw::{RawError, RawRelay};
 use proptest::prelude::*;
 
 const NONCE: &str = "PXR0123456789abcdef0123456789abcdef";
@@ -84,4 +85,52 @@ proptest! {
         prop_assert_eq!(stdout, suffix);
         prop_assert_eq!(dropped, prefix);
     }
+
+    #[test]
+    fn a_refusal_marker_is_never_held_however_it_is_split(
+        stty_failed in any::<bool>(),
+        parts in prop::collection::vec(refusal_prefix_part(), 0..24),
+        seed_cuts in cuts(24 * 40 + 41),
+    ) {
+        let (suffix, error) = if stty_failed {
+            ("STTYFAIL", RawError::SttyFailed)
+        } else {
+            ("NOSTTY", RawError::NoStty)
+        };
+        let refusal = format!("{NONCE}-{suffix}").into_bytes();
+        let prefix = parts.concat();
+        let whole: Vec<u8> = [&prefix[..], &refusal].concat();
+        // The refusal first completes at the end, and nothing else does.
+        prop_assume!(first_at(&whole, &refusal) == Some(prefix.len()));
+        for other in [marker(), format!("{NONCE}-NOSTTY").into_bytes(), format!("{NONCE}-STTYFAIL").into_bytes()] {
+            prop_assume!(other == refusal || first_at(&whole, &other).is_none());
+        }
+        let mut points: Vec<usize> = seed_cuts.into_iter().filter(|&c| c < whole.len()).collect();
+        points.push(whole.len());
+
+        let mut relay = RawRelay::new(NONCE);
+        let mut start = 0;
+        for end in points {
+            if end <= start {
+                continue;
+            }
+            let step = relay.on_output(&whole[start..end]);
+            let want = (end == whole.len()).then(|| error.clone());
+            prop_assert_eq!(step.error, want);
+            start = end;
+        }
+        prop_assert_eq!(relay.held(), &prefix[..]);
+    }
+}
+
+/// One part of what the guest prints before a refusal marker: a byte, or
+/// the leading bytes of any of the run's markers (false starts).
+fn refusal_prefix_part() -> impl Strategy<Value = Vec<u8>> {
+    let heads = |m: Vec<u8>| (1..m.len()).prop_map(move |k| m[..k].to_vec());
+    prop_oneof![
+        any::<u8>().prop_map(|b| vec![b]),
+        heads(marker()),
+        heads(format!("{NONCE}-NOSTTY").into_bytes()),
+        heads(format!("{NONCE}-STTYFAIL").into_bytes()),
+    ]
 }

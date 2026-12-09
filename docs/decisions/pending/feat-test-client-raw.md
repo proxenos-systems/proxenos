@@ -1,5 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-916-delta-triage-1 | 2026-12-09 | Spent. Arbiter: the delta review's test and cleanup findings fixed at once (a property twin and a full split sweep for the refusal-marker rule, the one-caller search helper inlined, the alternate-screen observer built only when not raw); its three text findings wait for the operator. |
 | rr-916-triage-1 | 2026-12-09 | Spent. Operator, on the arbiter's triage of the PR review: a refusal marker is no longer reported as guest output, the marker search scans only new bytes, one helper quotes both bounded reports, the alternate-screen observer is skipped under raw, future 0328's wrapper sentence is corrected; stdin's end still sends nothing and a marker refusal still carries no exit status, each now said in the docs. |
 | rr-trc-triage-5 | 2026-12-09 | Spent. Arbiter: round 3's triage of the raw attach: the second report site capped, the refusal-record row un-blinded, a detach before the marker marked `before_ready`, the shared pre-handshake paths left unchanged. |
 | rr-trc-m1-1 | 2026-12-09 | Operator: a refused raw-attach handshake prints a record on stderr and exits 255. [§](#rr-trc-m1-1--a-refused-raw-handshake-exits-255-with-a-record) |

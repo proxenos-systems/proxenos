@@ -250,14 +250,14 @@ impl RawRelay {
     }
 }
 
-fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack.windows(needle.len()).position(|w| w == needle)
-}
-
-/// [`find`] over only the part of `buf` the bytes from `before` on can
-/// complete: an earlier match would have ended the wait already, so each
-/// chunk costs its own length, not the whole held buffer's.
+/// Where `needle` first occurs in `buf`, searching only the part the bytes
+/// from `before` on can complete: an earlier match would have ended the
+/// wait already, so each chunk costs its own length, not the whole held
+/// buffer's.
 fn find_new(buf: &[u8], before: usize, needle: &[u8]) -> Option<usize> {
     let from = before.saturating_sub(needle.len().saturating_sub(1));
-    find(&buf[from..], needle).map(|at| from + at)
+    buf[from..]
+        .windows(needle.len())
+        .position(|w| w == needle)
+        .map(|at| from + at)
 }
