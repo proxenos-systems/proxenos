@@ -262,9 +262,9 @@ distinguished the two.
   60-min timeout still binds: if the steps before it run past ~50 min,
   the report can run into it. In the lane, the longest of 51 PR windows
   jobs (2026-12-06 to 2026-12-09, all self-hosted) took 36.6 min; the
-  median, 3.8 min. `refresh-windows` has no recorded run yet (it landed
-  2026-12-09); its timeout comment cites a cold Windows job (clippy,
-  nextest, rustdoc) at 17m51s.
+  median, 3.8 min. As of 2026-12-09, the day it landed, `refresh-windows`
+  has no recorded run; its timeout comment cites a cold Windows job
+  (clippy, nextest, rustdoc) at 17m51s.
 - **No automated live-HCS verdict** — the first SYSTEM-task boundary failed
   security review and is removed. The `hcs` label stays absent; redesigning
   the privileged operation and an unforgeable result channel is a separate

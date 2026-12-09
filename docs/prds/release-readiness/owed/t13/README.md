@@ -301,7 +301,7 @@
 
 <!-- owed/release-readiness/t13/149: unfiled -->
 
-**[150](./150-the-queue-watch-does-not-report-a-windows-or-macos-job-waiting-on-its-self-hosted-runner.md)** The queue watch does not report a windows or macos job waiting on its self-hosted runner — Owed · hardening · later-phase.
+**[150](./150-the-queue-watch-does-not-report-a-job-other-than-linux-waiting-on-its-self-hosted-runner.md)** The queue watch does not report a job other than linux waiting on its self-hosted runner — Owed · hardening · later-phase.
 
 <!-- owed/release-readiness/t13/151: unfiled -->
 

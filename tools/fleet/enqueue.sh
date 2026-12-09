@@ -61,8 +61,10 @@
 # names (`ubuntu-*`, `windows-*`, `macos-*`), for ENQUEUE_STALL_SECS (default
 # 300) or longer gets ONE line per run naming the run and the wait (the queue
 # runs that job on a runner pool nothing fails over by itself). Only `linux`
-# is read: a windows or macos job waiting on its self-hosted runner is not
-# reported (owed t13/150). Report only: a failed jobs read is "none", and no
+# is read: any other job waiting on a self-hosted runner is not reported
+# (windows, macos, ios through WINDOWS_RUNNER, MACOS_RUNNER, IOS_RUNNER;
+# linux-app-check and linux-app-build through LINUX_APP_RUNNER, which can name
+# the same guest pool; owed t13/150). Report only: a failed jobs read is "none", and no
 # exit status depends on it.
 # tools/fleet/test-enqueue.sh is the table.
 #
