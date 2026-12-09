@@ -189,7 +189,9 @@ impl RawRelay {
         self.waiting.is_none()
     }
 
-    /// One output chunk from the guest.
+    /// One output chunk from the guest. An `error` in the step ends the
+    /// relay: the caller stops there, and a later call is undefined (the
+    /// marker scan resumes past bytes it has already judged).
     pub fn on_output(&mut self, chunk: &[u8]) -> OutputStep {
         let Some(buf) = self.waiting.as_mut() else {
             return OutputStep {
@@ -253,7 +255,8 @@ impl RawRelay {
 /// Where `needle` first occurs in `buf`, searching only the part the bytes
 /// from `before` on can complete: an earlier match would have ended the
 /// wait already, so each chunk costs its own length, not the whole held
-/// buffer's.
+/// buffer's. That cost is not pinned: a full rescan gives the same answers,
+/// and a timing test would be flaky.
 fn find_new(buf: &[u8], before: usize, needle: &[u8]) -> Option<usize> {
     let from = before.saturating_sub(needle.len().saturating_sub(1));
     buf[from..]

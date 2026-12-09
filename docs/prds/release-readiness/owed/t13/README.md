@@ -295,13 +295,33 @@
 
 <!-- owed/release-readiness/t13/146: unfiled -->
 
-<!-- owed/release-readiness/t13/147: unfiled -->
+**[147](./147-the-attach-relay-stalls-on-a-1-mib-full-duplex-echo.md)** The attach relay stalls on a 1 MiB full-duplex echo — Owed · defect · moderate · cost.
 
-<!-- owed/release-readiness/t13/148: unfiled -->
+**[148](./148-a-throwaway-proxd-s-native-linux-sandbox-exits-at-create-on-odin.md)** A throwaway proxd's native_linux sandbox exits at create on odin — Owed · limitation · cost.
 
 <!-- owed/release-readiness/t13/149: unfiled -->
 
 <!-- owed/release-readiness/t13/150: unfiled -->
+
+<!-- owed/release-readiness/t13/151: unfiled -->
+
+<!-- owed/release-readiness/t13/152: unfiled -->
+
+<!-- owed/release-readiness/t13/153: unfiled -->
+
+<!-- owed/release-readiness/t13/154: unfiled -->
+
+<!-- owed/release-readiness/t13/155: unfiled -->
+
+<!-- owed/release-readiness/t13/156: unfiled -->
+
+<!-- owed/release-readiness/t13/157: unfiled -->
+
+<!-- owed/release-readiness/t13/158: unfiled -->
+
+<!-- owed/release-readiness/t13/159: unfiled -->
+
+<!-- owed/release-readiness/t13/160: unfiled -->
 
 <!-- tracker:index:end -->
 
