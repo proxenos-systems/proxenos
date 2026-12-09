@@ -1,5 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-759-tail2-6 | 2026-12-08 | Spent. Arbiter: triaged the first local review round of the beta-2 docs tail: the partly superseded relay-refusal entry gets its remaining part restated as a new entry with a section, and its marker lists every partial supersession; the re-root runbook glosses its seat-profile placeholder; the phone shim's set-rule comment cites the set rule's own entry; the filers' names in Filed lines stay, as an earlier ruling keeps them. |
 | rr-759-tail2-1 | 2026-12-08 | Spent. Arbiter: accepted the plan for the beta-2 docs tail that fixes or keeps, with a reason, each tree line the integration PR's class pass left unruled, with one change: no section is added to a merged ledger row; each in-force row without one is restated as a new entry with a section, and the old row is marked superseded by it. |
 | rr-759-history-1 | 2026-12-08 | Operator: a one-time exception to the standing direction that keeps an outside review tool's name out of public ids: the relay-input PR's ids that carry it stay wherever they appear, and new ids follow the direction; private paths and unledgered ids in stored commit messages also stay. [§](#rr-759-history-1--a-one-time-exception-for-ids-that-carry-an-outside-tools-name) |
 | rr-759-range-3 | 2026-12-08 | Arbiter: the beta-2-to-main integration PR's range does not stand until a docs tail into beta-2 fixes or keeps, with a reason, each unruled tree line from its class pass; it also sets the class rulings later ranges cite. [§](#rr-759-range-3--a-docs-tail-for-the-integration-range-and-four-class-rulings) |
@@ -10,6 +11,7 @@
 | rr-relay-host-profile-2 | 2026-12-08 | Arbiter: restates rr-relay-host-profile-1 (decided by the operator) with the section the ledger's rule 2 requires; the decision is unchanged. [§](#rr-relay-host-profile-2--the-relay-host-profile) |
 | rr-relayinputs2-c6-approve-2 | 2026-12-08 | Arbiter: restates rr-relayinputs2-c6-approve-1 (decided by the operator) with the section the ledger's rule 2 requires; the decision is unchanged. [§](#rr-relayinputs2-c6-approve-2--the-phones-request-decode-refuses-what-mint-would-refuse) |
 | rr-relayinputs2-prefill-2 | 2026-12-08 | Arbiter: restates rr-relayinputs2-prefill-1 (decided by the operator) with the section the ledger's rule 2 requires; the decision is unchanged. [§](#rr-relayinputs2-prefill-2--the-composers-relay-address-field-starts-with-https) |
+| rr-relayinputs2-string-2 | 2026-12-08 | Arbiter: restates the part of rr-relayinputs2-string-1 still in force (decided by the operator) with the section the ledger's rule 2 requires; that part is unchanged. [§](#rr-relayinputs2-string-2--the-phones-relay-refusal-sentence-gives-the-position-then-mints-reason) |
 
 ### rr-759-history-1 — a one-time exception for ids that carry an outside tool's name
 
@@ -100,3 +102,13 @@
 - **Decision:** Restating rr-relayinputs2-prefill-1, decided by the operator: In the desktop app's ceremony composer, a new relay row's address field starts with `https://`, the only scheme a relay may use, and when a full address is pasted after that prefix the doubled prefix is dropped.
 - **Why:** Restates rr-relayinputs2-prefill-1 with the section the ledger's rule 2 requires; the decision is unchanged.
 - **Supersedes:** rr-relayinputs2-prefill-1 (restated with a section; unchanged)
+
+### rr-relayinputs2-string-2 — the phone's relay refusal sentence gives the position, then mint's reason
+
+- **Date:** 2026-12-08
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** rr-relayinputs2-string-1 is partly superseded, and its remaining part still binds the phone but has no section, which the ledger's rule 2 requires, and a merged row cannot gain one. What does that remaining part decide, restated as an entry with a section?
+- **Decision:** Restating the part of rr-relayinputs2-string-1 still in force, decided by the operator: when the phone refuses a relay entry, the sentence a person sees gives the entry's position first and then mint's own reason.
+- **Why:** Restates the part of rr-relayinputs2-string-1 still in force with the section the ledger's rule 2 requires; that part is unchanged.
+- **Supersedes:** rr-relayinputs2-string-1 (in part: the refusal sentence's order; restated with a section, unchanged)
