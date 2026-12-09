@@ -76,5 +76,5 @@ if [ "$target_gib" -gt "$warn_target_gib" ]; then
 fi
 
 if [ "$free_gib" -lt "$warn_free_gib" ]; then
-    echo "::warning title=CI cache disk low::${free_gib} GiB free on the runner; build caches total $((total_kib / 1024 / 1024)) GiB. A self-hosted guest reclaims at its next job start (the pre-job floor) or at the nightly cache refresh, never mid-job: if a step here hit ENOSPC, re-run it on a clear disk. On a hosted runner this run may be close to ENOSPC."
+    echo "::warning title=CI cache disk low::${free_gib} GiB free on the runner; build caches total $((total_kib / 1024 / 1024)) GiB. A self-hosted guest reclaims at its next job start (the pre-job floor) or at the nightly cache refresh, never mid-job: if a step here hit ENOSPC, re-run a PR run on a clear disk; a merge-queue entry is ejected and is enqueued again on fresh merge words. On a hosted runner this run may be close to ENOSPC."
 fi

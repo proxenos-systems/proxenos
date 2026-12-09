@@ -229,29 +229,35 @@ jobs:
     if: ${{ !cancelled() && needs.preflight.outputs.run == 'true' }}
     # One repo variable is the whole failover lever. Unset (the default) routes
     # here exactly as before; set to the self-hosted label it routes to frigg,
-    # and unsetting it reverts instantly with no deploy. Every self-hosted
+    # and unsetting it reverts with no deploy, for jobs queued after the unset
+    # (a job's runner is chosen when it is queued): a queue entry whose job
+    # already waits is dequeued and enqueued again with fresh merge words, its
+    # run cancelled, or left to the queue's 120-min check timeout
+    # (docs/release-engineering-followups.md, the queue's hotfix paragraph).
+    # Every self-hosted
     # divergence below keys off the built-in `runner.environment` context
     # ('github-hosted' | 'self-hosted'), so no label plumbing is needed and the
     # job stays green on both. Design + measurements:
     # docs/build/self-hosted-ci-runner.md
     #
-    # The lever routes PULL REQUESTS only. Queue and main-push runs are hosted,
-    # so the two guests serve nothing but PRs. With the merge queue, each queued
-    # PR adds a run, up to three at once, and a main push that fast-forwards a
-    # green queue run skips this lane anyway.
-    # The cost was accepted on 2026-10-08: the tree that lands gets no
-    # Firecracker live tier (KVM, self-hosted only below). Every PR still runs
-    # it, against the main its run merged with. A slower queue run delays a
-    # landing; a slower PR run delays the author. linux-hosted-cache.yml keeps
-    # main's hosted rust-cache warm, since queue runs never save one.
-    runs-on: ${{ github.event_name == 'pull_request' && vars.LINUX_RUNNER || 'ubuntu-latest' }}
+    # The lever routes PULL REQUESTS and MERGE-QUEUE runs (queue runs since
+    # 2026-12-09; PRs only from 2026-10-08). The guest pool serves both: each
+    # queued PR adds a run, up to three at once, beside open PRs' runs. #910's
+    # PR run did this job in 12 min on guest eir-1; its hosted queue run took
+    # 36 min. The tree that lands now gets the Firecracker live tier (KVM,
+    # self-hosted only below). Main-push runs stay hosted: a push
+    # that fast-forwards a green queue run skips this lane anyway.
+    # linux-hosted-cache.yml keeps main's hosted rust-cache warm for the
+    # failover: with LINUX_RUNNER unset, queue runs queued after it are hosted
+    # again and restore that entry.
+    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && vars.LINUX_RUNNER || 'ubuntu-latest' }}
     # A self-hosted runner that wedges would otherwise hold a job for the 6-hour
     # default. Only the jobs that can land on hardware we own carry a timeout
     # (this one, linux-app-check and linux-app-build). The guests get 45. Hosted
     # gets 75, the linux-app-build budget: hosted was ~26 min warm (1585 s) and
     # a cold run, after a toolchain bump, is longer. The queue's check timeout
     # (120) bounds it from above.
-    timeout-minutes: ${{ github.event_name == 'pull_request' && vars.LINUX_RUNNER != '' && 45 || 75 }}
+    timeout-minutes: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && vars.LINUX_RUNNER != '' && 45 || 75 }}
     steps:
       - name: Free up runner disk
         # The linux job builds + embeds the real ~94 MB base image across every
@@ -321,12 +327,12 @@ jobs:
         if: runner.environment == 'github-hosted'
         with:
           # A queue entry's cache scope is restored by nothing but a retry of
-          # that entry, and the repo sits near its 10 GB cache budget: queue
-          # runs restore main's entries and write none.
+          # that entry, and the repo sits near its 10 GB cache budget: hosted
+          # queue runs (the failover) restore main's entries and write none.
           save-if: ${{ github.event_name != 'merge_group' }}
           # Named on both sides: it equals this job's id, but the refresh job's
-          # id differs, and linux-hosted-cache.yml must write the key queue
-          # runs restore. Naming it means a rename of either job cannot split
+          # id differs, and linux-hosted-cache.yml must write the key hosted
+          # queue runs (the failover) restore. Naming it means a rename of either job cannot split
           # them.
           shared-key: linux
           # The spike is its own workspace with its own target/, so without
@@ -512,7 +518,17 @@ jobs:
         # ssh-keygen once made all of them skip on the self-hosted guests
         # (each "passed" in ~0.02 s) with the lane green. Both runner kinds
         # run them for real now, so a skip is a regression.
+        # NEXTEST_TEST_THREADS is interim, until owed t13/144's shared base-image
+        # unpack lands: the guests went from 8 to 12 vCPUs with the same RAM, and
+        # at 12 concurrent daemon tests the per-daemon base-image unpacks overrun
+        # the runner's ~4.67 GiB share of /tmp; at 8 they ran green. A hosted run
+        # gets "num-cpus", nextest's own default (the CI profile sets no thread
+        # count), so hosted runs keep their concurrency; a bare 8 would raise it.
+        # It is set on this step, not the job: the hosted cache refresh must build
+        # with the job's env (ci-gate-table.py's linux-cache-same-env), and the
+        # cap changes no build.
         env:
+          NEXTEST_TEST_THREADS: ${{ runner.environment == 'github-hosted' && 'num-cpus' || '8' }}
           PROXENOS_REQUIRE_LANDLOCK: "1"
           PROXENOS_REQUIRE_SECCOMP_PROBE: "1"
           PROXENOS_REQUIRE_LIVE_SANDBOX: "1"
@@ -644,7 +660,9 @@ jobs:
     # and a scalar would have to pick ONE label. `proxenos-ci` reads like a
     # future fleet-wide pool label, and the day it lands on a Linux box a
     # scalar match would route macOS jobs there silently. Unset ⇒ hosted
-    # macos-15, instantly, independent of the Linux levers — 15, not 14,
+    # macos-15 for jobs queued after the unset (the linux job's lever comment
+    # says what a waiting queue entry needs), independent of the Linux
+    # levers — 15, not 14,
     # because the approval-helper smoke below needs Swift 6 and the macOS 15
     # SDK (scripts/build-approval-helper-macos.sh).
     runs-on: ${{ fromJSON(vars.MACOS_RUNNER || '"macos-15"') }}
@@ -903,7 +921,9 @@ jobs:
     # JSON-label-ARRAY idiom for the same reason (the box is addressed by
     # its capability-label set, hardening §3.4/§4.1; a scalar would have
     # to pick ONE label and collide with fleet-wide labels). Unset ⇒
-    # hosted windows-latest, instantly, independent of the other levers —
+    # hosted windows-latest for jobs queued after the unset (the linux job's
+    # lever comment says what a waiting queue entry needs), independent of
+    # the other levers —
     # and since the z3 step below closed the prover gap, that fallback is
     # now a full gate rather than a coverage downgrade.
     runs-on: ${{ fromJSON(vars.WINDOWS_RUNNER || '"windows-latest"') }}
@@ -1237,9 +1257,9 @@ jobs:
     # checks (~2 min warm, ~10 cold) run beside the AppImage build instead of
     # in front of it, since that job is the workflow's critical path. Beside
     # it on HOSTED runners only: pointed at the self-hosted guest pool through
-    # vars.LINUX_APP_RUNNER, the two jobs and `linux` share two runners and
-    # queue. rust-cache keys each entry by job id, so this job's debug
-    # artifacts and that job's release ones never overwrite each other.
+    # vars.LINUX_APP_RUNNER, the two jobs and `linux` share the pool's four
+    # runners and queue. rust-cache keys each entry by job id, so this job's
+    # debug artifacts and that job's release ones never overwrite each other.
     # The two jobs' setup steps are one block written twice, and
     # scripts/ci-gate-table.py fails when they differ (bun aside, which only
     # the bundle needs).
@@ -2834,9 +2854,9 @@ jobs:
     # so MSRV survives the queue being off. ci-gate requires it on
     # merge_group and on a push with run=true, and accepts it skipped on a
     # pull_request and under the push-skip rule.
-    # Hosted, not the self-hosted pool: the pool's two guests already carry
-    # the linux lane on every PR, and a second persistent toolchain there is
-    # state nothing reaps. No rust-cache either: a cold check is minutes, and
+    # Hosted, not the self-hosted pool: the pool's guests already carry the
+    # linux lane on every PR and queue entry, and a second persistent
+    # toolchain there is state nothing reaps. No rust-cache either: a cold check is minutes, and
     # the repo sits near its cache budget.
     needs: preflight
     if: needs.preflight.outputs.run == 'true' && (github.event_name == 'merge_group' || github.event_name == 'push')

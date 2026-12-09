@@ -11,5 +11,7 @@ self-hosted-runner:
     - linux-vm
     - nested-kvm
     - host-frigg
+    - guest-eir
+    - guest-gna
     - guest-hlin
     - guest-syn

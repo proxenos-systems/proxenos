@@ -270,17 +270,18 @@ def structure(text, all_jobs):
     check("app-cache-step-has-id", all("        id: cache\n" in next(cache_steps(all_jobs[n]), "")
                                          for n in ("linux-app-check", "linux-app-build")))
 
-    # The guests serve pull requests only (2026-10-08): queue and push runs of
-    # `linux` are hosted, with the hosted budget, and restore the entry
+    # The guests serve pull requests and merge-queue runs (queue runs since
+    # 2026-12-09); push runs of `linux` are hosted, with the hosted budget. With
+    # the lever unset every run queued after the unset is hosted and restores the entry
     # linux-hosted-cache.yml writes on main. That entry matches only on the
     # same shared key, the same CARGO* environment (the workflow `env`, with
     # no job-level env beside it) and the same toolchain file.
     linux = all_jobs["linux"]
-    check("linux-guests-pr-only", job_key(linux, "runs-on")
-          == "${{ github.event_name == 'pull_request' && vars.LINUX_RUNNER || 'ubuntu-latest' }}",
+    check("linux-guests-pr-and-queue", job_key(linux, "runs-on")
+          == "${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && vars.LINUX_RUNNER || 'ubuntu-latest' }}",
           f"runs-on: {job_key(linux, 'runs-on')}")
     check("linux-timeout-guests-45-hosted-75", job_key(linux, "timeout-minutes")
-          == "${{ github.event_name == 'pull_request' && vars.LINUX_RUNNER != '' && 45 || 75 }}",
+          == "${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && vars.LINUX_RUNNER != '' && 45 || 75 }}",
           f"timeout-minutes: {job_key(linux, 'timeout-minutes')}")
     refresh_text = WORKFLOW.with_name("linux-hosted-cache.yml").read_text()
     refresh = jobs(refresh_text).get("refresh-linux-cache", "")
@@ -313,7 +314,7 @@ def structure(text, all_jobs):
           f"ci.yml linux {linux_free!r} vs refresh {refresh_free!r}")
 
     # The refresh builds what the lane builds on hosted, or main's entry lacks
-    # what a queue run needs. Every cargo command in the lane's hosted steps
+    # what a hosted queue run (the failover) needs. Every cargo command in the lane's hosted steps
     # is either built by the refresh (nextest with its test filters dropped
     # against the refresh's with --no-run, which each must carry) or one of
     # RUN_ONLY, whose dependency builds the others already make or which
@@ -413,7 +414,9 @@ def structure(text, all_jobs):
     # The linux lane never passes a suite by skipping it: each REQUIRE turns
     # that suite's DEFERRED/skip exits into failures, on both runner kinds.
     nextest = step(all_jobs["linux"], "- name: test (nextest, serial-sandboxes enforced)")
-    check("linux-nextest-require-env", env_of(nextest) == {"PROXENOS_REQUIRE_LANDLOCK": '"1"',
+    # NEXTEST_TEST_THREADS is interim (owed t13/144); the shared base-image unpack removes it here and in ci.yml.
+    check("linux-nextest-require-env", env_of(nextest) == {"NEXTEST_TEST_THREADS": "${{ runner.environment == 'github-hosted' && 'num-cpus' || '8' }}",
+                                                           "PROXENOS_REQUIRE_LANDLOCK": '"1"',
                                                            "PROXENOS_REQUIRE_SECCOMP_PROBE": '"1"',
                                                            "PROXENOS_REQUIRE_LIVE_SANDBOX": '"1"',
                                                            "PROXENOS_REQUIRE_SSH_TOOLS": '"1"'},

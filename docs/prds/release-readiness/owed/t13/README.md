@@ -285,15 +285,15 @@
 
 **[141](./141-a-warm-macos-lane-job-recompiled-proxenos-sandbox-and-its-dependents.md)** A warm macos-lane job recompiled proxenos-sandbox and its dependents — Owed · limitation · later-phase.
 
-<!-- owed/release-readiness/t13/142: unfiled -->
+**[142](./142-the-queue-watch-cannot-see-a-linux-job-waiting-with-no-runner.md)** The queue watch cannot see a `linux` job waiting with no runner — Owed · hardening · later-phase.
 
 **[143](./143-a-failed-nightly-target-delete-leaves-an-aside-that-nothing-removes.md)** A failed nightly target/ delete leaves an aside that nothing removes — Owed · limitation · cost.
 
-<!-- owed/release-readiness/t13/144: unfiled -->
+**[144](./144-the-daemon-e2e-tests-on-the-linux-guests-fail-unpacking-their-images-into-tmp.md)** The daemon e2e tests on the Linux guests fail unpacking their images into /tmp — Owed · defect · moderate · cost.
 
-<!-- owed/release-readiness/t13/145: unfiled -->
+**[145](./145-no-routine-run-tests-the-hosted-linux-lane-the-failover-relies-on.md)** No routine run tests the hosted `linux` lane the failover relies on — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t13/146: unfiled -->
+**[146](./146-the-daily-hosted-linux-cache-refresh-outlived-its-routine-consumer.md)** The daily hosted `linux` cache refresh outlived its routine consumer — Owed · deferred-refinement · cost.
 
 <!-- owed/release-readiness/t13/147: unfiled -->
 
