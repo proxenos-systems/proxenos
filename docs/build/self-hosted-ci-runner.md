@@ -987,10 +987,12 @@ projection: ~51–61 GB steady state).
 `.github/workflows/nightly-cache-refresh.yml` wipes BOTH self-hosted Linux
 build caches and rebuilds them cold on a schedule (`17 14 * * *` — 7:17am PDT /
 6:17am PST, the operator's quiet hours and out of the hours merges are most
-often queued, since a merge-queue linux job routed to the guests would wait
-for the refresh and build cold; an off-`:00` minute dodges GitHub's
-contended top-of-hour cron slot): `refresh-app` wipes the executing
-instance's `ci-app-cache/target-<instance>` (keeping the small bounded
+often queued, since a merge-queue job routed to the guests waits for the
+refresh and builds cold (`linux-app-check` and `linux-app-build` run on
+`merge_group` and reach the guests when `LINUX_APP_RUNNER` points there;
+the `linux` lane routes only `pull_request` runs there); an off-`:00` minute
+dodges GitHub's contended top-of-hour cron slot): `refresh-app` wipes the
+executing instance's `ci-app-cache/target-<instance>` (keeping the small bounded
 `/root` mount), and `refresh-linux` runs a deliberate `git clean -ffdx` on
 the `_work` checkout — the exact operation the CI lanes' checkout guard
 prevents, run while the job holds the instance's only slot so the tree is

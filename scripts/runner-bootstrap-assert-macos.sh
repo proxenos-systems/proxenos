@@ -150,7 +150,7 @@ free_gb() { df -g "$1" 2>/dev/null | awk 'NR==2 {print $4}'; }
 work_free="$(free_gb "$HOME")"
 [ "${work_free:-0}" -ge "$WORK_MIN_GB" ] \
     && ok "work volume ${work_free}G free (floor ${WORK_MIN_GB}G)" \
-    || fail "work volume has ${work_free:-?}G free, floor is ${WORK_MIN_GB}G — no eviction timer exists on this box yet; this floor is the only backstop"
+    || fail "work volume has ${work_free:-?}G free, floor is ${WORK_MIN_GB}G — the nightly wipe (nightly-cache-refresh.yml refresh-macos) bounds target/; this floor is the backstop"
 tmp_free="$(free_gb "${TMPDIR:-/tmp}")"
 [ "${tmp_free:-0}" -ge "$TMP_MIN_GB" ] \
     && ok "tmp ${tmp_free}G free (floor ${TMP_MIN_GB}G)" \

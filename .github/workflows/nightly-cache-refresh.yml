@@ -55,11 +55,14 @@ name: nightly-cache-refresh
 on:
   schedule:
     # 14:17 UTC = 7:17am PDT / 6:17am PST — the operator's quiet hours, and
-    # out of the hours merges are most often queued: a merge-queue linux job
+    # out of the hours merges are most often queued: a merge-queue job
     # routed to the guests this workflow wipes and rebuilds cold (up to ~90
-    # min each) waits for one during the refresh and then builds cold. An
-    # off-:00 minute dodges GitHub's contended top-of-hour cron slot, which
-    # routinely fires 10-30 min late. Deliberately NO added jitter: the
+    # min each) waits for one during the refresh and then builds cold. Such
+    # a job is linux-app-check or linux-app-build when LINUX_APP_RUNNER
+    # points at the guests (both run on merge_group); ci.yml's linux lane
+    # routes only pull_request runs there. An off-:00 minute dodges
+    # GitHub's contended top-of-hour cron slot, which routinely fires 10-30
+    # min late. Deliberately NO added jitter: the
     # collision domain is the runner's single job slot, and serialization is
     # structural — one job per instance, so this refresh queues behind
     # anything running and vice versa.
@@ -253,10 +256,14 @@ jobs:
       - name: Wipe target/ (checked, renamed aside, then deleted)
         # Every check runs before the rename and fails the job without
         # deleting anything. The rename means an interrupted delete never
-        # leaves a half-deleted target/ for cargo to reuse; the next lane
-        # job's Reset tree removes a leftover aside. The delete names only
-        # the renamed folder. This job holds the runner's one slot, so
-        # nothing else is using target/ (no process check needed).
+        # leaves a half-deleted target/ for cargo to reuse. A leftover aside
+        # stays until removed by hand (owed t13/143): the lanes' Reset tree
+        # (git clean without -x) keeps the ignored paths in it (.gitignore's
+        # bare `debug` matches its debug/), and the next night's aside takes
+        # a new name (git's documented behaviour, seen with git 2.54 on
+        # macOS, not measured on this runner). The delete names only the
+        # renamed folder. This job holds the runner's one slot, so nothing else is
+        # using target/ (no process check needed).
         shell: bash
         env:
           RUNNER_ENV: ${{ runner.environment }}

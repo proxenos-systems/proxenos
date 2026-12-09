@@ -287,7 +287,7 @@
 
 <!-- owed/release-readiness/t13/142: unfiled -->
 
-<!-- owed/release-readiness/t13/143: unfiled -->
+**[143](./143-a-failed-nightly-target-delete-leaves-an-aside-that-nothing-removes.md)** A failed nightly target/ delete leaves an aside that nothing removes — Owed · limitation · cost.
 
 <!-- owed/release-readiness/t13/144: unfiled -->
 

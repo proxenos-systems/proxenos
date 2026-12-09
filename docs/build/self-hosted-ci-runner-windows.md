@@ -231,6 +231,8 @@ distinguished the two.
   `refresh-windows` job wipes the warm in-tree `target/` each night and
   rebuilds it with this lane's commands (the `target/` had reached 298.5 GB);
   the bootstrap disk floor (60 GB against a 1.8 TB drive) stays the backstop.
+  A failed delete leaves `target.wipe-<run>-<attempt>`, which nothing removes:
+  delete it by hand when that nightly is red (owed release-readiness/t13/143).
 - **One runner serializes** PR windows jobs the hosted pool ran in
   parallel — measured at flip; the variable is the rollback.
 - **OS drift is loud, not absorbed**: the build-number pin (26300) fails
