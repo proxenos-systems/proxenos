@@ -11,9 +11,9 @@ disposition recorded for a whole group is written "known, not re-checked".
 ## What was run
 
 - **Head H:** `3ee931d6092be07a671947201777ae47d85cfddb` (`origin/main` when the census ran).
-- **Instrument:** `tools/evidence/evidence.mjs` as committed with this record (sha256
-  `e67037141e9c3333d697d660e58cc77ea349aae640bffe810c7e1a0070ae82a1`); what it reads and its escape table are in
-  `tools/evidence/README.md`, section `census`.
+- **Instrument:** `tools/evidence/evidence.mjs` at `860662f82136f1ef0b575f46326f78149f69c968`, the commit that
+  regenerated this record (sha256 `e67037141e9c3333d697d660e58cc77ea349aae640bffe810c7e1a0070ae82a1`); what it reads
+  and its escape table are in `tools/evidence/README.md`, section `census`.
 - **Commands**, from the repo root:
 
   ```
