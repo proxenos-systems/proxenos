@@ -1,7 +1,7 @@
 # T1-02 — mjolnir's seat runner after the task stop (owed t1/02)
 
 Measured 2026-10-30 (UTC) on mjolnir's live seat, from mac-dev over
-`tools/fleet/win-pwsh --batch`, in the rr-t1-02 session. proxenos-cf granted
+`tools/fleet/win-pwsh --batch`, in a release-readiness builder session. proxenos-cf granted
 the mjolnir token for each read, and the operator said ready in that session
 before the stop. The batches wrote no file on mjolnir and bounded their own
 waits (the stop batch had a 150 s deadline). The cleanup ended two processes

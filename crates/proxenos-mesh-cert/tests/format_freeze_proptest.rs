@@ -1093,10 +1093,12 @@ proptest! {
 }
 
 // =============================================================================
-// The relay-entry input rule (release-readiness rr-relay-inputs). Addresses are
-// drawn from a mixed alphabet of what a composer could send: ASCII host
-// characters, the look-alike and invisible scalars measured to pass mint
-// before the rule, percent escapes, fullwidth letters, case, ports and paths.
+// The relay-entry input rule (release-readiness rr-relay-host-profile-2,
+// rr-relay-host-length-2, rr-relay-host-hyphen-2, rr-relay-suggestion-2,
+// rr-relay-inputs-names-1 and rr-relay-inputs-norm-1). Addresses are drawn
+// from a mixed alphabet of what a composer could send: ASCII host characters,
+// the look-alike and invisible scalars measured to pass mint before the rule,
+// percent escapes, fullwidth letters, case, ports and paths.
 // =============================================================================
 
 fn relay_url_strategy() -> impl Strategy<Value = String> {

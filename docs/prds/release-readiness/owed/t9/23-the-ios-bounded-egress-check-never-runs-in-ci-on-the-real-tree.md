@@ -2,7 +2,7 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** cost
-> **Filed:** 2026-10-29 — the release-readiness coordinator's slot B15 (`.claude/rr-launch-round-1026.md`), by the operator's ruling of 2026-10-26 (cf-egress-check3-1: the W1–W3 phone builds run the check with an explicit beta-2 base, plus this owed item to run it in CI); written up by the t9/23 builder
+> **Filed:** 2026-10-29 — the release-readiness coordinator's slot B15, by the operator's ruling of 2026-10-26 (cf-egress-check3-1: the W1–W3 phone builds run the check with an explicit beta-2 base, plus this owed item to run it in CI); written up by the t9/23 builder
 
 ## The gap
 

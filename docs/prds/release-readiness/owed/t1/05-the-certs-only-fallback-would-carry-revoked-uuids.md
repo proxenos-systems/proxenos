@@ -21,7 +21,7 @@ on this path nothing leaves a revoked uuid out of `--existing`.
 
 ## Bounds
 
-Traced at `be3c0604` (rr-arbiter-session):
+Traced at `be3c0604` (the arbiter session):
 
 - The phone's FFI signs snapshots with NO revocation list
   (`ios/mesh-cert-ffi/src/lib.rs` ~:430-433: "Revocation is deliberately

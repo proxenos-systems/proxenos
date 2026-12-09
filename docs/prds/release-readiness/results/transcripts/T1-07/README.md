@@ -1,6 +1,6 @@
 # T1-07 — the proofs for owed t1/07's shell fixes (items 4, 5 and 6)
 
-Measured 2026-11-09 (PST) on mac-dev in the rr-t1-07 session, first at the
+Measured 2026-11-09 (PST) on mac-dev in a release-readiness builder session, first at the
 heads the fixes were committed at, then re-run at `95a9c302` (#830's head
 after its beta-2 merge, the rig and runbook text unchanged since), where every
 output below was byte-identical to the first run. The operator accepted this

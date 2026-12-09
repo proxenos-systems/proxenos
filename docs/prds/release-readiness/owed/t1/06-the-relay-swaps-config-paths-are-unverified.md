@@ -22,7 +22,7 @@ But it shows only after the step the runbook calls one-way.
 
 ## Bounds
 
-Facts (rr-arbiter-session, at `be3c0604`):
+Facts (the arbiter session, at `be3c0604`):
 
 - Production's config is `/etc/proxenos-agora/config.toml`, not
   `agora.toml` (the fsn1 commands in `docs/beta/operator-runbook.md`).

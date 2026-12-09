@@ -1,6 +1,6 @@
 # T1-03 — the loopback rehearsal after R4b (owed t1/03)
 
-Measured 2026-11-06 (PST) on mac-dev, in the rr-w3-ceremony-fixes session,
+Measured 2026-11-06 (PST) on mac-dev, in a release-readiness builder session,
 with `tools/reroot/rehearse-loopback.sh` as committed at the head named below
 (clean worktree; `git rev-parse HEAD^{tree}` recorded before the run), under
 `tools/fleet/fleet-lock.sh`. The rig runs on 127.0.0.1 only, with its own
