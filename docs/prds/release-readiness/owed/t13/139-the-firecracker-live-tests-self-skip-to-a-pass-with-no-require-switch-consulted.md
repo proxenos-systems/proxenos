@@ -15,21 +15,27 @@ opt-in, :466-472, with a `skipping` line), when a VMM, kernel or rootdisk path d
 exist, after a `skipping firecracker live test` line, and when one of those variables is unset,
 with no line at all; each caller then returns, and nextest counts a pass. The egress git-clone arms
 (:3176-3179) skip the same way without `PROXENOS_LIVE_INTERNET_TESTS`. Wherever the tests run
-without the guest CI lane's step (a local run), a missing VMM, kernel or rootdisk reads green; only
-the `skipping` lines and the tests' names show it.
+without the guest CI lane's step (a local run), an unset opt-in or a missing VMM, kernel or
+rootdisk reads green; only the `skipping` lines and the tests' names show it.
 
 ## Bounds
 
-- Test code only; no product path.
-- docs/future/0299 covers the same shape in `native_linux.rs` only.
-- ci.yml's Firecracker live-tier step (:589-611) sets `PROXENOS_LIVE_FIRECRACKER_TESTS`, fails on
-  a missing archive or VMM, and extracts and exports the kernel and rootdisk, so the fixture's
-  give-ups cannot fire there. What reads green on that lane instead: the step's no-guest arm
-  (:595-598) and its `/dev/kvm` arm (:599-602) each exit 0 with a `::notice::` and run no test, and the egress git-clone arms skip
-  unless the runner's env file sets `PROXENOS_LIVE_INTERNET_TESTS`, since the step does not set it
+- Test code only; no product path. docs/future/0299 covers the same shape in `native_linux.rs` only.
+- ci.yml's live-tier step (:589-611) sets `PROXENOS_LIVE_FIRECRACKER_TESTS`, fails on a missing
+  archive or VMM, and exports the kernel and rootdisk, so the fixture's give-ups cannot fire there.
+  Its no-guest arm (:595-598) and `/dev/kvm` arm (:599-602) exit 0 with a `::notice::`; after the
+  first, the `Require this commit's Firecracker guest image` step (:614-625) fails the lane; the
+  second follows the embed step's `PROXENOS_REQUIRE_FIRECRACKER_TIER=1` (:441-446), so the
+  workspace nextest step (:486) has already failed the daemon tests. What reads green there: the
+  egress git-clone arms, unless the runner's env file sets `PROXENOS_LIVE_INTERNET_TESTS`
   (a recorded skip: `docs/build/self-hosted-ci-runner.md` :255-257).
+- The workspace nextest step sets `PROXENOS_REQUIRE_LIVE_SANDBOX` (:518) on every Linux runner,
+  hosted included, without the opt-in (only :591 sets it) and runs these tests: today the opt-in
+  give-up is what skips them there.
 
 ## Candidate fix
 
-In 0299's shape: under the switch each give-up fails, the opt-in arm included; without it, a `DEFERRED[live-sandbox]` line.
-ci.yml's Firecracker live-tier step sets the switch.
+In 0299's shape: under the switch each give-up after the opt-in fails; without it, a
+`DEFERRED[live-sandbox]` line. ci.yml's Firecracker live-tier step sets the switch. The opt-in
+give-up fails only under a switch that only the live-tier step sets, since the workspace step sets
+`PROXENOS_REQUIRE_LIVE_SANDBOX` without the opt-in (Bounds).

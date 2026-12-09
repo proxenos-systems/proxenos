@@ -86,7 +86,7 @@ For each of the 426 uncovered rows, the reason its open pins changed (one per op
 The 426 rows name 362 distinct tests (name and file), with 360 distinct names.
 
 **426 is a floor, not a complete count.** The kinds of change in the escape table's (a), (b), (d), (f) and (h) are
-not counted, and (c) and (g) can read a changed pin as covered, so a statement made from this census says "at least"
+not counted, and (c), (g) and (i) can read a changed pin as covered, so a statement made from this census says "at least"
 or "known so far", never "all".
 
 ## Groups
@@ -167,8 +167,8 @@ this run measured:
   than 20 candidates share one citing commit and that commit is the doc's first (its oldest in git history with
   renames followed, as the census dates a citation), 1145 candidates between them; 48 of those rows are among
   the 426 uncovered. No committed file lists them; they are recomputed from `census.jsonl` by grouping its rows
-  by (doc, citing commit), keeping the groups over 20, and reading each doc's oldest commit with `git log
-  --follow`.
+  by `doc` and `cited_at`, keeping the groups over 20, and keeping of those each whose `cited_at` is its doc's
+  oldest commit by `git log --follow`.
   A change made before the copy would hide in their unchanged rows. Listed below.
 - **(c) A trailer for a same-named pin of another claim over-credits:** each of the 303 covered rows names its
   trailer in its pin's `cover` field in `census.jsonl`, so each can be read.
