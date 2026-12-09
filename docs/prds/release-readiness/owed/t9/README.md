@@ -260,13 +260,13 @@
 
 <!-- owed/release-readiness/t9/128: unfiled -->
 
-<!-- owed/release-readiness/t9/129: unfiled -->
+**[129](./129-the-local-checks-private-disclosure-class-stops-on-product-doc-paths-and-test-names.md)** The local checks' private disclosure class stops on product doc paths and test names — Owed · limitation · cost.
 
 **[130](./130-evidence-touched-the-log-follow-self-test-row-does-not-discriminate-no-follow.md)** evidence touched: the log.follow self-test row does not discriminate --no-follow — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t9/131: unfiled -->
+**[131](./131-re-splice-the-177-cited-pins-that-changed-with-no-re-check-since.md)** Re-splice the 177 cited pins that changed with no re-check since — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t9/132: unfiled -->
+**[132](./132-re-point-or-annotate-the-117-cites-whose-test-moved-or-is-gone.md)** Re-point or annotate the 117 cites whose test moved or is gone — Owed · limitation · cost.
 
 <!-- owed/release-readiness/t9/133: unfiled -->
 
