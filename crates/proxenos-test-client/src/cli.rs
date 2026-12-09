@@ -516,13 +516,13 @@ pub enum SandboxCommand {
         /// escapes in it. Refused when stdout is a terminal. Stdin's end
         /// sends nothing (0x04 would be data), so the program must end on
         /// its own; a signal detaches, and so does `~.` at the start of a
-        /// line once the guest is ready, when stdin is a terminal. Piped
-        /// stdin is not scanned: a `~.` in it is sent as data. The exit
-        /// record is printed to stderr, so stdout carries only the
-        /// program's bytes. A refused handshake exits 255, its record
-        /// saying why; a session that ends before the guest is ready (a
-        /// signal, a lost connection) exits 255 with `before_ready` in its
-        /// record.
+        /// line once the guest is ready, when stdin is a terminal. Stdin
+        /// that is not a terminal (a pipe, a file) is not scanned: a `~.`
+        /// in it is sent as data. The exit record is printed to stderr, so
+        /// stdout carries only the program's bytes. A refused handshake
+        /// exits 255, its record saying why; a session that ends before the
+        /// guest is ready (a signal, a lost connection) exits 255 with
+        /// `before_ready` in its record.
         #[arg(
             long,
             default_value_t = false,

@@ -16,10 +16,10 @@ guest, the input written at once):
 - Main's plain `attach` (no flags), on printable input: 16 KiB passed three times. At 1 MiB, the
   first run stopped after 4,694 bytes and was killed at 60 s; the next two gave 0 bytes.
 - #916's client (head 5f267917), plain and `--raw`, at 1 MiB: 0 bytes, three runs of each, then.
-  Earlier, in a fresh sandbox, `--raw` stopped after 32,196 bytes (41,914 on another try); 16, 64
-  and 256 KiB passed, as did 1 MiB one way in either direction.
+  Earlier, `--raw` stopped after 41,914 bytes in a new sandbox's first 1 MiB run, and after 32,196
+  where an earlier run had been killed; 16, 64 and 256 KiB, and 1 MiB one way, passed.
 - A sitting's runs shared one sandbox, and a killed attach may leave its program running in the
-  guest, so only a sitting's first 1 MiB run is clean.
+  guest, so a run is clean only if no earlier run in its sandbox was killed.
 
 So attach is a byte pipe one way, and both ways only up to the sizes measured.
 
