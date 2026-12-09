@@ -687,7 +687,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0327](./0327-coord-publish-voucher-unproven-against-fsn1.md)** coord-publish's voucher path is unproven against the real fsn1 — Resolved · limitation. **Gate RELEASE** of the release-readiness PRD (Appendix B, REL-9): before `coord-publish` is relied on for an fsn1 revocation, one attended operator window proves its `--voucher` rides the real entitlement-gated relay. Until then the ceremony runbook's fsn1 step falls back to the boot-file copy and records the failure. Filed 2026-11-04 by release-readiness T13l (PR #808; number reserved by proxenos-cf, arbiter ruling grant-plane-19 (b)).
 
-<!-- future/0328: unfiled -->
+**[0328](./0328-raw-from-start-pty-attach.md)** A raw-from-start mode on PTY attach (wire option) — Open · deferred-feature. Not blocking. Today the test-client's `sandbox attach --raw` sets the guest terminal raw through an `sh`/`stty` handshake, client-side. Trigger: (a) an integration that uses attach as a program-to-program transport is shipped or documented, or (b) a second program-to-program consumer of attach appears (an IPC client other than the test-client, or a guest without `sh`/`stty`).
 
 <!-- future/0329: unfiled -->
 
