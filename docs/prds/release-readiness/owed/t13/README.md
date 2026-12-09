@@ -275,11 +275,11 @@
 
 **[136](./136-the-self-hosted-runner-doc-times-the-writable-bind-live-test-with-its-old-s8.md)** The self-hosted runner doc times the writable-bind live test with its old S8 — Owed · defect · trivial · later-phase.
 
-<!-- owed/release-readiness/t13/137: unfiled -->
+**[137](./137-the-rig-s-attach-error-for-an-exited-proxd-is-not-pinned-against-a-false-kill-cause.md)** The rig's attach error for an exited proxd is not pinned against a false kill cause — Owed · defect · trivial · cost.
 
-<!-- owed/release-readiness/t13/138: unfiled -->
+**[138](./138-t13-122-is-closed-fixed-with-a-discrimination-run-for-one-of-its-two-pins.md)** t13/122 is closed Fixed with a discrimination run for one of its two pins — Owed · defect · minor · cost.
 
-<!-- owed/release-readiness/t13/139: unfiled -->
+**[139](./139-the-firecracker-live-tests-self-skip-to-a-pass-with-no-require-switch-consulted.md)** The Firecracker live tests self-skip to a pass with no require switch consulted — Owed · defect · minor · cost.
 
 <!-- owed/release-readiness/t13/140: unfiled -->
 

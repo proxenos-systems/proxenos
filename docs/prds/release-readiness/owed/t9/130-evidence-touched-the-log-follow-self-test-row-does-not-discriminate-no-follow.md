@@ -4,7 +4,7 @@
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** cost
-> **Blocking:** None (the arbiter's default; the operator may set it)
+> **Blocking:** None
 > **Filed:** 2026-12-08 — #905's cited-batch pre-run (splices Q and R), routed by the arbiter; number
 > assigned by the orchestrator
 

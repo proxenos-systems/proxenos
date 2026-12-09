@@ -31,5 +31,7 @@ In each case proxd can still be running, or unreaped, as the test's `TempDir`s a
 
 ## Candidate fix
 
-Have the four call the shared rig's `attach_spawned` after their spawn, and drop their local
-copies of `wait_for_discovery_file`.
+Have all eight files (`e2e.rs`, `capabilities_e2e.rs`, `credentials_e2e.rs`, `sandbox_e2e.rs`,
+`host_door_e2e.rs`, `serve_ssh_agent_e2e.rs`, `host_door_pipe_e2e.rs` and `windows_daemon_e2e.rs`)
+call the shared rig's `attach_spawned` after their spawn, and drop the first four's local copies of
+`wait_for_discovery_file`.

@@ -11,7 +11,8 @@ disposition recorded for a whole group is written "known, not re-checked".
 
 ## What was run
 
-- **Head H:** `3ee931d6092be07a671947201777ae47d85cfddb` (`origin/main` when the census ran).
+- **Head H:** `3ee931d6092be07a671947201777ae47d85cfddb`, `main`'s tip when the census first ran. The record
+  was regenerated at the same H (ruling rr-910-review1-triage-2), after `main` had moved past it.
 - **Instrument:** `tools/evidence/evidence.mjs` at `860662f82136f1ef0b575f46326f78149f69c968`, the commit that
   regenerated this record (sha256 `e67037141e9c3333d697d660e58cc77ea349aae640bffe810c7e1a0070ae82a1`); what it reads
   and its escape table are in `tools/evidence/README.md`, section `census`.
@@ -29,12 +30,15 @@ disposition recorded for a whole group is written "known, not re-checked".
   2026-12-08 with `tools/evidence/evidence.mjs` and `group.mjs` at `881d492c64977e0d58b9fa79a57baea0ba7b980e`,
   both commands wrote `census.jsonl` and `groups.jsonl` byte for byte as committed.
 
-  The census took 5 min 7 s wall time on macOS and exited 0. `group.mjs` exited 0.
+  The run's time file, `census-v3-time.txt`, committed here byte for byte, holds `census rc=0 307s` and
+  `closes rc=0`: the census exited 0 after 307 s, and the step that derived `closes.jsonl` exited 0. It holds no exit status
+  for `group.mjs`.
 - **Inputs and outputs (sha256):**
 
   | File | sha256 |
   |---|---|
   | `census.jsonl` | `ed2c3e98dc01d1afd5c3760560d907a739dfbdbae07b76ba513543f6dba251aa` |
+  | `census-v3-time.txt` | `1045cc274215d75503b45b9ba54134fa42318fccb374b70fe2a98e7096d15c75` |
   | `closes.jsonl` | `dc8ea7a9d632e28e89233ce4849db430b2e1daedf2dd67bd077ab9e11b50f47c` |
   | `group.mjs` | `b535826e3d04e13114ba5436db302ea854a38f1ee4f1c84d39a7a30faca878a7` |
   | `groups.jsonl` | `496984b9f6bcf7878fb50f3c11eb5168316661897e395f26569a685241da4f66` |
@@ -79,7 +83,7 @@ For each of the 426 uncovered rows, the reason its open pins changed (one per op
 | its test fn is gone at H | 31 |
 | its attributes or doc lines changed | 2 |
 
-The 426 rows name 362 distinct tests (name and file).
+The 426 rows name 362 distinct tests (name and file), with 360 distinct names.
 
 **426 is a floor, not a complete count.** The kinds of change in the escape table's (a), (b), (d), (f) and (h) are
 not counted, and (c) and (g) can read a changed pin as covered, so a statement made from this census says "at least"
@@ -121,21 +125,22 @@ Each covers a whole group, so no row's disposition says the test was re-checked.
 **Pending.** Until t9/131 closes, the 177 citations in its groups are pending. Each names a test that changed
 after its doc's close (or whose doc has no derived close), with no accepted `Re-verified:` trailer since; 9 of
 them carry a `Re-verified:` line the census refused in form (see "Counts per class"). This does
-not block the repository going public. A re-point under t9/132 moves a citation and does not re-check its test.
-The 132 recorded rows are not re-checked either. Like the census itself, these counts are a floor (see "Counts
-per class").
+not block the repository going public (ruling rr-pins-census-dispo-1). A re-point under t9/132 moves a citation
+and does not re-check its test. The 132 recorded rows are not re-checked either. Like the census itself, these
+counts are a floor (see "Counts per class").
 
 ## The close table (`closes.jsonl`)
 
 `closes.jsonl` has one row per corpus doc: its close commit, or `null`, the rule that gave it, and a `note`.
 Every row outside `status-line` has a note (the version it read, or why no rule gave a close); 3 of the 103
 `status-line` rows do, and the other 100 have `null`.
-The table is committed as data. The script that derived it is not committed; its rules are these:
+The table is committed as data. The derivation that found the close commits is not committed, and no output of
+its git reads is either: each rule below says what it looked for, which git history can check.
 
 | Rule | Docs | How the close is found |
 |---|---|---|
-| `minor-bump` | 57 | A phase file (`docs/prds/{gortyn,byzantion,v1.0}/phase-N-*.md` or `docs/foundation/phase-N-*.md`): `docs/versioning.md` names the version that closed that phase in exactly one row; the close is the one commit that sets `[workspace.package] version` in `Cargo.toml` to it from an earlier version. |
-| `status-line` | 103 | An owed or future item: the first commit that writes its `Fixed` or `Resolved` Status line (the note says when more than one commit wrote it). |
+| `minor-bump` | 57 | A phase file (`docs/prds/{gortyn,byzantion,v1.0}/phase-N-*.md` or `docs/foundation/phase-N-*.md`): it took the version `docs/versioning.md` names as that phase's close, and looked for the one commit that sets `[workspace.package] version` in `Cargo.toml` to it from an earlier version. gortyn/phase-1 has two rows, a spike close at `0.23.0` and a close at `0.24.0`; the rule takes the close row, and `closes.jsonl` notes `0.24.0` for each of its docs. |
+| `status-line` | 103 | An owed or future item: it looked for the first commit that writes its `Fixed` or `Resolved` Status line (the note says when it found more than one). |
 | `citing-commit` | 1 | The release-readiness README's `## Close texts` section: a close text is written at its close, so each row's close is its own citing commit. |
 | `unknown` | 52 | None of the rules above gives one commit. |
 
@@ -144,21 +149,23 @@ other docs outside the phase-file pattern (`gortyn/threat-model-review.md`, `byz
 `repo-correctness-hardening.md`, and in v1.0 `10.5-linux-app-polish.md`, `8r-cleanup-milestone.md`,
 `phase-8.6-close-checklist.md`, `pre-1.0-release-readiness.md`), and 10 that a stricter reading of the phase rule leaves unknown:
 
-- `foundation/phase-1` and `foundation/phase-2` (4 docs): their versioning row is `0.0.1`, the first version, so
-  no commit bumps to it from an earlier one.
+- `foundation/phase-1` and `foundation/phase-2` (4 docs): their versioning row is `0.0.1`, the first version; the
+  derivation's note for each says no single commit bumps `[workspace.package]` to it from an earlier version.
 - `foundation/phase-4` and `v1.0/phase-10` (4 docs): `docs/versioning.md` has no close row for them.
 - `v1.0/phase-3` (2 docs): its versioning row says the minor was stamped at a later milestone, so the bump is not
   that phase's close.
 
 ## Escape table, measured
 
-What the census cannot see, from the `census` section of `tools/evidence/README.md`, with what this run measured:
+What the census cannot see or classes apart, from the `census` section of `tools/evidence/README.md`, with what
+this run measured:
 
 - **(a) A pin cited as a suite, in prose or as a macro-generated test:** invisible; not measured.
 - **(b) A doc whose text was copied in from elsewhere** gets a late citing commit, so a change before the copy is
-  missed. The census cannot tell a copied doc from one written whole in one commit. Measured: 30 docs whose first
-  commit adds more than 20 candidates, 1145 candidates between them; 48 of those rows are among the 426 uncovered.
-  Their unchanged rows are the ones a copy could hide. Listed below.
+  missed. The census cannot tell a copied doc from one written whole in one commit. Listed: 30 docs where more
+  than 20 candidates share one citing commit and that commit is the doc's first (its oldest in git history, a
+  read no committed output shows), 1145 candidates between them; 48 of those rows are among the 426 uncovered.
+  A change made before the copy would hide in their unchanged rows. Listed below.
 - **(c) A trailer for a same-named pin of another claim over-credits:** each of the 303 covered rows names its
   trailer in its pin's `cover` field in `census.jsonl`, so each can be read.
 - **(d) A `cfg` on the module, or a Cargo edit outside the span:** invisible (as `touched`, `docs/future/0314`).
@@ -170,10 +177,12 @@ What the census cannot see, from the `census` section of `tools/evidence/README.
   whose file is deleted at H, and each names its trailer in `cover`, so each can be read.
 - **(h) A test outside a `.rs` file** (a node, Python or Swift test): the census looks for test fns in `*.rs`
   only, so such a cited name reads `not_a_test`. Not measured.
+- **(i) A name added as a word before it was a citation** dates the citation earlier, which only widens the
+  comparison. Not measured this run.
 
 (b), the 30 docs:
 
-| Doc | Its first commit | Candidates it adds | Of them changed-uncovered |
+| Doc | Its first commit (git history) | Candidates it adds | Of them changed-uncovered |
 |---|---|---|---|
 | `docs/prds/gortyn/results/M4.6-pins.md` | `85a483fd6fd6ef523d119dc20b30db54cfef95ca` | 136 | 25 |
 | `docs/prds/byzantion/phase-10-billing-and-subscription.md` | `ed6e4df5c09b20e9da4768d634ef91b4d19f3e03` | 58 | 0 |
@@ -245,15 +254,13 @@ the span were counted with `git log -L <start>,<end>:<file> <from>..H`. What eac
 
 **Result: all 30 rows agree with their group.** The closes table has `close: null` for each of the 6 docs in the
 `unknown-close` sample. Of the 6 moved rows, 5 have a file absent at H, each with a same-named `fn`
-elsewhere; 1 has its file present without the `fn`, and no same-named `fn` anywhere.
+elsewhere; 1 has its file present without the `fn`, and no same-named `fn` in any `.rs` file at H.
 
 Three caveats from the hand-check method. None changes a reading:
 
-- `git log -L :<name>:<file>` (git's funcname form) silently matches nothing for an indented Rust `fn` under git's
-  default funcname heuristic, so the check uses explicit line ranges.
-- A range that starts at the `#[test]` line misses edits to the doc lines above it. In an earlier sample, one
-  test's only change was to its doc lines. The ranges here start above the doc lines, as the census's span does,
-  except for the two rows in the next caveat.
+- The check uses explicit line ranges, not git's funcname form (`git log -L :<name>:<file>`).
+- A range that starts at the `#[test]` line misses edits to the doc lines above it. The ranges here start above
+  the doc lines, as the census's span does, except for the two rows in the next caveat.
 - The `awk` walk-up stops at a doc line that ends in `;`. For two sampled rows the range started inside the doc
   comment: `openssh_identity_agent_precedence_direct_name_versus_short_alias` (`crates/proxenos-ssh/src/enable.rs`,
   from line 3523, not 3515) and `the_destination_comes_from_the_operators_stores_by_host_key`

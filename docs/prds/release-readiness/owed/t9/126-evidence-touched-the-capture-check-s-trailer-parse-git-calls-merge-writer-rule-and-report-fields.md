@@ -3,7 +3,7 @@
 > **Status:** Owed
 > **Kind:** deferred-refinement
 > **Owed-because:** cost
-> **Blocking:** None (the arbiter's default; the operator may set it)
+> **Blocking:** None
 > **Filed:** 2026-12-08 — #905's first delta review (findings 3, 5, 6 and 7), held out of its fix
 > commit by the arbiter's triage; number assigned by the orchestrator
 

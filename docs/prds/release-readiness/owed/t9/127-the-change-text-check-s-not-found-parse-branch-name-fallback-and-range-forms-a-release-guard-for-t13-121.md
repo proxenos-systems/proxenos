@@ -4,7 +4,7 @@
 > **Kind:** defect
 > **Severity:** minor
 > **Owed-because:** cost
-> **Blocking:** None (the arbiter's default; the operator may set it)
+> **Blocking:** None
 > **Filed:** 2026-12-08 — #905's second delta review (findings 2, 3, 4 and 6), on code merged from main by
 > #900 and #907; routed by the arbiter's triage; number assigned by the orchestrator
 
