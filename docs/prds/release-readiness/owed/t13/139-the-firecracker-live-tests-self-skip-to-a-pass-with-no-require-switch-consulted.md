@@ -24,8 +24,9 @@ the `skipping` lines and the tests' names show it.
 - ci.yml's Firecracker live-tier step (:589-611) sets `PROXENOS_LIVE_FIRECRACKER_TESTS`, fails on
   a missing archive or VMM, and extracts and exports the kernel and rootdisk, so the fixture's
   give-ups cannot fire there. What reads green on that lane instead: the step's `/dev/kvm` arm
-  (:599-602) exits 0 with a `::notice::` and runs no test, and the egress git-clone arms skip on
-  every run, since the step never sets `PROXENOS_LIVE_INTERNET_TESTS`.
+  (:599-602) exits 0 with a `::notice::` and runs no test, and the egress git-clone arms skip
+  unless the runner's env file sets `PROXENOS_LIVE_INTERNET_TESTS`, since the step does not set it
+  (a recorded skip: `docs/build/self-hosted-ci-runner.md` :255-257).
 
 ## Candidate fix
 

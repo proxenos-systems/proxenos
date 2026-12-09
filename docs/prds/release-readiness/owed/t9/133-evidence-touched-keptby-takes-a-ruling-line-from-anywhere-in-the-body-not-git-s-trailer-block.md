@@ -11,18 +11,18 @@
 
 `keptBy` in `tools/evidence/evidence.mjs` (:829-839) collects a ruling id from every body line that
 matches `ruling:` at column 0, wherever it sits, not only from git's trailer block.
-`tools/evidence/README.md` (:402-404) and the comment above `keptBy` both say the id is the
+`tools/evidence/README.md` (:402-404) and the comments at and in `keptBy` both say the id is the
 commit's `Ruling:` trailer, read as git parses it, so the stated contract and the code differ. A
 local `touched` run reads such a line as keeping a capture, with nothing to refuse it.
 
 ## Bounds
 
 - Tooling only (`touched`'s capture check); no product path.
-- In CI, the same job's `ruling trailers` step (`.github/workflows/ci.yml` :3108-3116,
+- In CI, the same job's `ruling trailers` step (`.github/workflows/ci.yml` :3105-3121,
   `tracker.mjs rulings`) refuses a column-0 `Ruling:` line git did not parse as a trailer, on the
-  same events and base as `touched`, so a range carrying one fails there before such an id can
-  keep a capture. The local commit-msg hook (`tracker.mjs ruling-message`) refuses it too, where
-  the hook runs.
+  same events and base as `touched`. It runs after `touched` (:3092-3104), so a range carrying
+  one fails the job there even when `touched` read the line as keeping a capture. The local
+  commit-msg hook (`tracker.mjs ruling-message`) refuses it too, where the hook runs.
 
 ## Candidate fix
 
