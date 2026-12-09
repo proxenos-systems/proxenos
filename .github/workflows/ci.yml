@@ -582,13 +582,21 @@ jobs:
         # fetched, the Linux bundle's pinned, sha256-checked release. The
         # runner env file's
         # PROXENOS_FIRECRACKER_{BINARY,GUEST_KERNEL,GUEST_ROOTDISK} are
-        # overridden, never read; a runner without read-write /dev/kvm reports
-        # and skips. The embed step's job-level variables reach this step too:
-        # the sandbox tier ignores the embed, and the build sees the same
-        # value as every other step, so the variable costs no rebuild.
+        # overridden, never read. A runner without read-write /dev/kvm fails
+        # the step: the embed step's PROXENOS_REQUIRE_FIRECRACKER_TIER should
+        # already have failed the daemon tests there, so reaching that arm
+        # means that gate passed by skipping. PROXENOS_REQUIRE_LIVE_SANDBOX
+        # makes the live fixture fail, naming what is missing, where it would
+        # otherwise skip to a pass (an unset or missing VMM, kernel or
+        # rootdisk). The egress clone arms stay opt-in behind
+        # PROXENOS_LIVE_INTERNET_TESTS, which this step does not set. The embed
+        # step's job-level variables reach this step too: the sandbox tier
+        # ignores the embed, and the build sees the same value as every other
+        # step, so the variable costs no rebuild.
         if: runner.environment == 'self-hosted'
         env:
           PROXENOS_LIVE_FIRECRACKER_TESTS: "1"
+          PROXENOS_REQUIRE_LIVE_SANDBOX: "1"
           FC_GUEST_RESULT: ${{ needs.guest-image-firecracker.result }}
         run: |
           set -euo pipefail
@@ -597,8 +605,8 @@ jobs:
             exit 0
           fi
           if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
-            echo "::notice::/dev/kvm is not read-write on this runner; skipping the live micro-VM tier."
-            exit 0
+            echo "::error::/dev/kvm is not read-write on this runner: the live micro-VM tier cannot run."
+            exit 1
           fi
           archive="${PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE:?the embed step did not run}"
           [ -s "$archive" ] || { echo "::error::guest archive missing or empty: $archive"; exit 1; }

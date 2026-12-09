@@ -452,12 +452,44 @@ impl AgentConnectionSink for StubAgentSink {
 /// The env-gated live-lane fixture (Odin): a REAL `firecracker` binary + a
 /// REAL guest image (`vmlinux` + `rootdisk.ext4`), returned iff
 /// `PROXENOS_LIVE_FIRECRACKER_TESTS=1` AND the three artifact env vars point at
-/// existing files. `None` skips the test (the AVF-idiom gate). The artifact
+/// existing files. `None` skips the test (the AVF-idiom gate); past the opt-in,
+/// a give-up goes through [`defer_live_firecracker`]. The artifact
 /// env vars are TEST inputs only — the daemon reads the embedded, digest-pinned
 /// image (byzantion/8.2); the backend takes plain paths, so a live test sources
 /// them however it likes.
 async fn build_live_fixture() -> Option<Fixture> {
     build_live_fixture_with(None).await
+}
+
+/// A live-fixture give-up AFTER the opt-in (an unset or missing VMM, kernel
+/// or rootdisk): a failure under `PROXENOS_REQUIRE_LIVE_SANDBOX` (ci.yml's
+/// Firecracker live-tier step), else a `DEFERRED[live-sandbox]` skip line, the
+/// daemon suites' `defer_live_sandbox` shape. The opt-in itself never comes
+/// here: the workspace test step sets the switch without the opt-in, hosted
+/// runners included, and there these tests must still skip.
+#[track_caller]
+fn defer_live_firecracker(why: &str) {
+    assert!(
+        std::env::var_os("PROXENOS_REQUIRE_LIVE_SANDBOX").is_none(),
+        "PROXENOS_REQUIRE_LIVE_SANDBOX is set, but the Firecracker live fixture could not be \
+         built: {why}"
+    );
+    eprintln!("skipping firecracker live test: DEFERRED[live-sandbox]: {why}");
+}
+
+/// The existing file `name` points at, or `None` after
+/// [`defer_live_firecracker`] (which fails the test under the switch).
+#[track_caller]
+fn live_artifact(name: &str) -> Option<PathBuf> {
+    let Some(p) = std::env::var_os(name).map(PathBuf::from) else {
+        defer_live_firecracker(&format!("{name} is unset"));
+        return None;
+    };
+    if !p.exists() {
+        defer_live_firecracker(&format!("{name} = {} does not exist", p.display()));
+        return None;
+    }
+    Some(p)
 }
 
 /// [`build_live_fixture`] with an agent sink wired into the backend, for the
@@ -471,22 +503,9 @@ async fn build_live_fixture_with(agent: Option<Arc<StubAgentSink>>) -> Option<Fi
         );
         return None;
     }
-    let binary = PathBuf::from(std::env::var_os("PROXENOS_FIRECRACKER_BINARY")?);
-    let guest_kernel = PathBuf::from(std::env::var_os("PROXENOS_FIRECRACKER_GUEST_KERNEL")?);
-    let guest_rootdisk = PathBuf::from(std::env::var_os("PROXENOS_FIRECRACKER_GUEST_ROOTDISK")?);
-    for (name, p) in [
-        ("PROXENOS_FIRECRACKER_BINARY", &binary),
-        ("PROXENOS_FIRECRACKER_GUEST_KERNEL", &guest_kernel),
-        ("PROXENOS_FIRECRACKER_GUEST_ROOTDISK", &guest_rootdisk),
-    ] {
-        if !p.exists() {
-            eprintln!(
-                "skipping firecracker live test: {name} = {} does not exist",
-                p.display()
-            );
-            return None;
-        }
-    }
+    let binary = live_artifact("PROXENOS_FIRECRACKER_BINARY")?;
+    let guest_kernel = live_artifact("PROXENOS_FIRECRACKER_GUEST_KERNEL")?;
+    let guest_rootdisk = live_artifact("PROXENOS_FIRECRACKER_GUEST_ROOTDISK")?;
 
     let tmp = TempDir::new().unwrap();
     let state_dir = tmp.path().to_path_buf();

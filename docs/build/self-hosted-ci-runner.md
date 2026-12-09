@@ -270,12 +270,14 @@ below). The FC step:
 
 - sets `PROXENOS_LIVE_FIRECRACKER_TESTS=1` and
   `PROXENOS_FIRECRACKER_{GUEST_KERNEL,GUEST_ROOTDISK}` **in that step only**,
-  over the two files of the guest this commit built (below);
+  over the two files of the guest this commit built (below), and
+  `PROXENOS_REQUIRE_LIVE_SANDBOX=1`, so an unset or missing VMM, kernel or
+  rootdisk fails the tests instead of skipping them;
 - uses the VMM the Linux bundle ships as `PROXENOS_FIRECRACKER_BINARY`:
   `assets/firecracker-vmm/fetch.sh` fetches the same pinned, sha256-checked
   release (since 2026-10-01; the runner's env file supplied it before; since
   2026-10-09 the embed step fetches it once for the whole job). A runner
-  without read-write `/dev/kvm` reports and skips;
+  without read-write `/dev/kvm` fails the step;
 - needs no embed: the sandbox tier reads the kernel/rootdisk paths directly.
   The job-level `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE` reaches this step
   unused, with the same value as every other cargo step, so it costs no
