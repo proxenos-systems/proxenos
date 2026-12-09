@@ -935,6 +935,7 @@ jobs:
         shell: bash
         run: git clean -ffd && git reset --hard HEAD
       - name: eol=lf paths are checked out LF
+        # KEEP IN LOCKSTEP with nightly-cache-refresh.yml refresh-windows' copy.
         # .gitattributes pins *.rs / *.sh / *.sql to LF because tests read them
         # byte for byte. A checkout made before a rule existed keeps its CRLF
         # files (checkout and reset rewrite only what changed), so a persistent

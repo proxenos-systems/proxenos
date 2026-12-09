@@ -243,6 +243,7 @@ jobs:
         run: git clean -ffd && git reset --hard HEAD
       - name: eol=lf paths are checked out LF
         # The windows lane's step, verbatim, so the warm builds the same bytes.
+        # KEEP IN LOCKSTEP with ci.yml's windows job.
         # .gitattributes pins *.rs / *.sh / *.sql to LF because tests read them
         # byte for byte. A checkout made before a rule existed keeps its CRLF
         # files (checkout and reset rewrite only what changed), so a persistent
@@ -309,12 +310,13 @@ jobs:
           # Only as the lanes' identity: NETWORK SERVICE (S-1-5-20), not
           # elevated. The bootstrap assertions check the same, with the same
           # expressions (scripts/runner-bootstrap-assert-windows.ps1, its
-          # service identity section), but run after this step since they
-          # hold the disk floor; an elevated delete below could reach past an
-          # inner junction. The SID test catches SYSTEM and any admin account;
-          # the role test is the backstop. Its first real run is the first
-          # nightly: until then, that -Command runs under the box's execution
-          # policy is assumed (refused, it fails closed, deleting nothing).
+          # service identity section; KEEP IN LOCKSTEP), but run after this
+          # step since they hold the disk floor; an elevated delete below could
+          # reach past an inner junction. The SID test catches SYSTEM and any
+          # admin account; the role test is the backstop. Its first real run
+          # is the first nightly: until then, that -Command runs under the
+          # box's execution policy is assumed (refused, it fails closed,
+          # deleting nothing).
           who="$(powershell.exe -NoProfile -NonInteractive -Command \
             "\$i = [Security.Principal.WindowsIdentity]::GetCurrent(); \$a = ([Security.Principal.WindowsPrincipal]\$i).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator); Write-Output (\$i.Name + ' ' + \$i.User.Value + ' admin=' + \$a); if (\$i.User.Value -ne 'S-1-5-20' -or \$a) { exit 3 }" \
             | tr -d '\r')" || fail "runner identity ${who:-unreadable}: the wipe runs only as NETWORK SERVICE (S-1-5-20), not elevated"
@@ -337,7 +339,8 @@ jobs:
           { [ -d target ] && [ ! -L target ]; } || fail "$ws/target is not a real directory"
           # A junction or mount point is a reparse point, which bash's -L
           # may not report. -Command is not a script file, so the box's
-          # Restricted execution policy does not block it.
+          # Restricted execution policy should not block it: assumed until the
+          # first nightly, as for the identity check above.
           tw="$(cygpath -w "$ws/target")"
           powershell.exe -NoProfile -NonInteractive -Command \
             "if ((Get-Item -LiteralPath '$tw' -Force -ErrorAction Stop).Attributes -band [IO.FileAttributes]::ReparsePoint) { exit 3 }" \
@@ -416,6 +419,12 @@ jobs:
           set -euo pipefail
           fail() { echo "::error title=target wipe refused::$*"; exit 1; }
           [ "$RUNNER_ENV" = self-hosted ] || fail "runner is $RUNNER_ENV; only a self-hosted runner keeps a target/ to wipe"
+          # Never as root. The bootstrap assertions refuse a root runner (their
+          # sudo posture probe) but run after this step, since they hold the
+          # disk floor. Only root changes what rm can delete; a passwordless
+          # sudo grant does not elevate rm.
+          uid="$(id -u)" || fail "could not read the runner's uid"
+          [ -n "$uid" ] && [ "$uid" != 0 ] || fail "runner is root (uid ${uid:-unreadable}); the wipe runs only unprivileged"
           ws="$GITHUB_WORKSPACE"
           want="$RUNNER_WORKSPACE/${GITHUB_REPOSITORY#*/}"
           [ "$ws" = "$want" ] || fail "workspace is $ws, not the lanes' checkout $want"
@@ -435,8 +444,6 @@ jobs:
           [ -n "$tdev" ] && [ "$tdev" = "$pdev" ] || fail "$ws/target is a mount point"
           aside="$ws/target.wipe-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           { [ ! -e "$aside" ] && [ ! -L "$aside" ]; } || fail "$aside already exists"
-          kib="$(du -sk target | cut -f1)" || kib=unknown
-          echo "target/ before the wipe (one day's growth): $kib KiB"
           mv target "$aside"
           echo "renamed $ws/target -> $aside"
           rm -rf -- "$aside"
