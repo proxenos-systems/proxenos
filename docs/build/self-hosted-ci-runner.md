@@ -456,11 +456,13 @@ both runner types with no label plumbing:
     timeout-minutes: 45
 ```
 
-**As built since 2026-10-08:** the lever routes pull requests only
-(`github.event_name == 'pull_request' && vars.LINUX_RUNNER || 'ubuntu-latest'`).
-Merge-queue and main-push runs are hosted, with a 75-minute budget, and restore
-main's entry from `linux-hosted-cache.yml`. The guests serve only pull requests,
-and the tree that lands gets no Firecracker live tier; every PR still runs it.
+**As built since 2026-12-09:** the lever routes pull requests and merge-queue
+runs (`(github.event_name == 'pull_request' || github.event_name == 'merge_group')
+&& vars.LINUX_RUNNER || 'ubuntu-latest'`), so the tree that lands gets the
+Firecracker live tier. Main-push runs are hosted, with a 75-minute budget, and
+restore main's entry from `linux-hosted-cache.yml`; so are queue runs when the
+lever is unset. From 2026-10-08 to 2026-12-09 the lever routed pull requests
+only, and the tree that landed got no Firecracker live tier.
 Why and how: [`ci-runners.md`](ci-runners.md).
 
 Four steps become hosted-only, each correct on its own merits:
@@ -754,8 +756,8 @@ the go-public posture change is recorded in
 | **Zen 1 makes the serialized test half slower** — structural, ~8m35s, partly `max-threads = 1` by design | the per-segment timing comparison at rollout step 5 | The kill criterion below. This is the leading candidate for abandoning the effort. |
 | **Warm-cache staleness yields a green-but-wrong run** | a hosted run disagreeing with a self-hosted one | `git clean -ffd`; never setting `CARGO_TARGET_DIR`; the "hosted wins" tiebreaker. Residual cargo-fingerprint bugs remain — real, not fully eliminable. |
 | **Shared-host contention starves inference** | inference latency; `metrics.csv` trend | `CPUQuota` / `MemoryHigh` / `Nice=5` on the unit for CPU and RAM; XFS quota for disk. |
-| **frigg offline ⇒ jobs queue up to 24 h.** `timeout-minutes` only starts once a job *begins*; no workflow setting shortens the queue wait | PRs sitting in "Queued" | The watchdog unsets `vars.LINUX_RUNNER` host-side within 5 min. Manual lever is instant. A hard panic mid-job still costs one 45-min timeout. |
-| **Disk fills and wedges both tenants** | warn at 80% of quota; halt at 95% quota / 90% `/var` | XFS project quota returns ENOSPC to the runner only; the halt path stops runners and fails over to hosted. |
+| **frigg offline ⇒ jobs queue up to 24 h.** `timeout-minutes` only starts once a job *begins*; no workflow setting shortens the queue wait | PRs and, since 2026-12-09, merge-queue entries sitting in "Queued" | The shipped watchdog is tokenless (row below): it stops the runners and logs the variable to unset; it does NOT unset `vars.LINUX_RUNNER`. The operator's manual unset is the failover, and it is instant once done; until then queue entries wait and fail at the queue's 120-min check timeout. A hard panic mid-job still costs one 45-min timeout. |
+| **Disk fills and wedges both tenants** | warn at 80% of quota; halt at 95% quota / 90% `/var` | XFS project quota returns ENOSPC to the runner only; the halt path stops the runners and logs the variable to unset. Nothing fails over by itself (the watchdog is tokenless, row below): the operator's manual unset of `vars.LINUX_RUNNER` sends the lanes hosted. |
 | **`ee` job timing is unmeasured** — new at byzantion/10.3, absent from every run timed here | first post-merge run | It stays hosted, so it cannot affect this work; it may shift the critical path independently. Measure after phase-10 merges. |
 | ~~The watchdog token is a long-lived secret on the box~~ — **stale: the shipped watchdog is tokenless** | n/a | Halting the runner units host-side IS the failover mechanism; the resume instruction is a journald log line naming the repo variable(s). No standing GitHub credential exists on frigg (registration tokens are minted on the workstation, in memory). |
 

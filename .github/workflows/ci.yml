@@ -235,23 +235,24 @@ jobs:
     # job stays green on both. Design + measurements:
     # docs/build/self-hosted-ci-runner.md
     #
-    # The lever routes PULL REQUESTS only. Queue and main-push runs are hosted,
-    # so the two guests serve nothing but PRs. With the merge queue, each queued
-    # PR adds a run, up to three at once, and a main push that fast-forwards a
-    # green queue run skips this lane anyway.
-    # The cost was accepted on 2026-10-08: the tree that lands gets no
-    # Firecracker live tier (KVM, self-hosted only below). Every PR still runs
-    # it, against the main its run merged with. A slower queue run delays a
-    # landing; a slower PR run delays the author. linux-hosted-cache.yml keeps
-    # main's hosted rust-cache warm, since queue runs never save one.
-    runs-on: ${{ github.event_name == 'pull_request' && vars.LINUX_RUNNER || 'ubuntu-latest' }}
+    # The lever routes PULL REQUESTS and MERGE-QUEUE runs (queue runs since
+    # 2026-12-09; PRs only from 2026-10-08). The guest pool serves both: each
+    # queued PR adds a run, up to three at once, beside open PRs' runs. #910's
+    # PR run did this job in 12 min on guest eir-1; its hosted queue run took
+    # 36 min. The tree that lands now gets the Firecracker live tier (KVM,
+    # self-hosted only below). Main-push runs stay hosted: a push
+    # that fast-forwards a green queue run skips this lane anyway.
+    # linux-hosted-cache.yml keeps main's hosted rust-cache warm for the
+    # failover: with LINUX_RUNNER unset, queue runs are hosted again and
+    # restore that entry.
+    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && vars.LINUX_RUNNER || 'ubuntu-latest' }}
     # A self-hosted runner that wedges would otherwise hold a job for the 6-hour
     # default. Only the jobs that can land on hardware we own carry a timeout
     # (this one, linux-app-check and linux-app-build). The guests get 45. Hosted
     # gets 75, the linux-app-build budget: hosted was ~26 min warm (1585 s) and
     # a cold run, after a toolchain bump, is longer. The queue's check timeout
     # (120) bounds it from above.
-    timeout-minutes: ${{ github.event_name == 'pull_request' && vars.LINUX_RUNNER != '' && 45 || 75 }}
+    timeout-minutes: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && vars.LINUX_RUNNER != '' && 45 || 75 }}
     steps:
       - name: Free up runner disk
         # The linux job builds + embeds the real ~94 MB base image across every
