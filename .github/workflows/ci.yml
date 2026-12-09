@@ -875,8 +875,9 @@ jobs:
       - name: Cache report
         # Reports only, both runner types (see the script header): on hosted
         # it documents headroom, on self-hosted it shows whether the warm
-        # target/ is growing — fulla has no eviction timer yet, so this and
-        # the bootstrap disk floor are the visibility.
+        # target/ is growing — between nightly-cache-refresh.yml's wipes
+        # (refresh-macos), this and the bootstrap disk floor are the
+        # visibility.
         if: always()
         run: scripts/ci-cache-report.sh
 

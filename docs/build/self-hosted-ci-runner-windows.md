@@ -227,9 +227,10 @@ distinguished the two.
 
 ## Known limits (accepted at M6)
 
-- **No disk eviction timer** — the bootstrap disk floor (60 GB against a
-  1.8 TB drive) is the only backstop; the iac sweep timer is a follow-on
-  shared with fulla.
+- **Eviction is the nightly wipe** — `nightly-cache-refresh.yml`'s
+  `refresh-windows` job wipes the warm in-tree `target/` each night and
+  rebuilds it with this lane's commands (the `target/` had reached 298.5 GB);
+  the bootstrap disk floor (60 GB against a 1.8 TB drive) stays the backstop.
 - **One runner serializes** PR windows jobs the hosted pool ran in
   parallel — measured at flip; the variable is the rollback.
 - **OS drift is loud, not absorbed**: the build-number pin (26300) fails

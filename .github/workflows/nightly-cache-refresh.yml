@@ -1,9 +1,11 @@
 name: nightly-cache-refresh
 
-# Wipe BOTH self-hosted build caches and rebuild them from cold — the
+# Wipe the self-hosted build caches and rebuild them from cold — the
 # containerized app-build cache (refresh-app) and the linux lane's warm
-# in-tree target (refresh-linux). Design: docs/build/self-hosted-ci-runner.md
-# "Phase 2". Three purposes:
+# in-tree target (refresh-linux) on every guest, and the warm in-tree target
+# of the self-hosted Windows and macOS runners (refresh-windows,
+# refresh-macos). Design: docs/build/self-hosted-ci-runner.md "Phase 2".
+# Three purposes:
 #   1. Disk: each lane's steady-state becomes ONE day's growth instead of an
 #      unbounded plateau (the in-tree target had grown 25.5G -> 60G in eleven
 #      days; TTL-based sweeping structurally lags churn — a workspace-wide
@@ -18,8 +20,8 @@ name: nightly-cache-refresh
 #
 # A red nightly is a SIGNAL (cold path broke), never a merge blocker.
 #
-# EVERY POOL MEMBER, not whichever one wins the queue. Both jobs fan out over
-# vars.LINUX_POOL_MEMBERS, so each self-hosted runner is wiped and rebuilt on
+# EVERY POOL MEMBER, not whichever one wins the queue. Both guest jobs fan out
+# over vars.LINUX_POOL_MEMBERS, so each guest runner is wiped and rebuilt on
 # both lanes every night. Before this, a single unpinned job landed on one
 # member and the others could go days without a wipe — which quietly breaks
 # purpose 1 above, since "one day's growth" becomes "however many nights since
@@ -44,6 +46,11 @@ name: nightly-cache-refresh
 # wherever CI should run, and clear LINUX_POOL_MEMBERS to stop this workflow.
 # Clearing either lane variable alone still disables that lane's refresh, which
 # is the incident-revert posture the jobs below already had.
+#
+# refresh-windows and refresh-macos are not pool jobs: each runs on the one
+# runner its lane's variable (WINDOWS_RUNNER, MACOS_RUNNER) routes to, and
+# clearing that variable, the lane's own rollback, stops it.
+# LINUX_POOL_MEMBERS does not.
 
 on:
   schedule:
@@ -194,6 +201,200 @@ jobs:
         run: |
           cargo clippy -p proxenos-daemon --no-default-features --all-targets -- -D warnings
           cargo nextest run -p proxenos-daemon --no-default-features --no-tests=fail -E 'test(mesh_refusal)'
+      - name: Report build-cache disk usage
+        if: always()
+        run: scripts/ci-cache-report.sh
+
+  refresh-windows:
+    # The windows lane's twin: wipe the self-hosted Windows runner's warm
+    # in-tree target/ and rebuild it with the lane's own commands. A
+    # persistent runner's target/ only grows (one reached 298.5 GB, and
+    # the lane's rustdoc step went from ~2 min to ~26 min); a nightly wipe
+    # bounds it to one day's growth. Keyed on the lane's own lever, so
+    # unsetting WINDOWS_RUNNER (the lane's rollback) also stops this job.
+    if: vars.WINDOWS_RUNNER != ''
+    # The fallback is ci.yml's and is never reached: the `if` above skips the
+    # job first. It is there so an unset variable never meets fromJSON('').
+    # Reached anyway, the wipe step refuses a hosted runner.
+    runs-on: ${{ fromJSON(vars.WINDOWS_RUNNER || '"windows-latest"') }}
+    # A cold Windows job measured 17m51s (clippy + nextest + rustdoc); ~3x.
+    timeout-minutes: 60
+    # The windows lane's autocrlf setting (see its comment in ci.yml): this
+    # job's checkout must write the same LF bytes the lane builds.
+    env:
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: "false"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          # Not -x: the wipe below removes target/ alone, after its checks.
+          clean: ${{ runner.environment == 'github-hosted' }}
+      - name: Reset tree, preserving ignored build caches (self-hosted)
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        run: git clean -ffd && git reset --hard HEAD
+      - name: Rust toolchain (rust-toolchain.toml)
+        shell: bash
+        run: |
+          rustup --version
+          rustup show active-toolchain || rustup toolchain install
+          rustup show active-toolchain
+          rustc -vV
+      - name: Runner bootstrap assertions (self-hosted)
+        # The lane's posture check (never elevated, no credentials), run
+        # before anything is deleted. shell: cmd for the reason ci.yml gives.
+        if: runner.environment == 'self-hosted'
+        shell: cmd
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\runner-bootstrap-assert-windows.ps1
+      - name: Wipe target/ (checked, renamed aside, then deleted)
+        # Every check runs before the rename and fails the job without
+        # deleting anything. The rename makes the delete's duration
+        # irrelevant to the next job; the delete names only the renamed
+        # folder. This job holds the runner's one slot, so nothing else is
+        # using target/ (no process check needed).
+        shell: bash
+        env:
+          RUNNER_ENV: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error title=target wipe refused::$*"; exit 1; }
+          [ "$RUNNER_ENV" = self-hosted ] || fail "runner is $RUNNER_ENV; only a self-hosted runner keeps a target/ to wipe"
+          # The lanes check out to the default path; so must this job.
+          ws="$(cygpath -u "$GITHUB_WORKSPACE")"
+          want="$(cygpath -u "$RUNNER_WORKSPACE")/${GITHUB_REPOSITORY#*/}"
+          [ "$ws" = "$want" ] || fail "workspace is $ws, not the lanes' checkout $want"
+          # Where cargo builds here (CARGO_TARGET_DIR or a config target-dir
+          # would move it): it must be the target/ this step wipes.
+          td="$(cargo metadata --no-deps --format-version 1 \
+            | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p' | sed 's/\\\\/\\/g')"
+          [ -n "$td" ] || fail "cargo metadata reported no target_directory"
+          [ "$(cygpath -u "$td")" = "$ws/target" ] || fail "cargo builds in $td, not $ws/target"
+          cd "$ws"
+          if [ ! -e target ] && [ ! -L target ]; then
+            echo "no target/ in $ws: nothing to wipe"
+            exit 0
+          fi
+          { [ -d target ] && [ ! -L target ]; } || fail "$ws/target is not a real directory"
+          # A junction or mount point is a reparse point, which bash's -L
+          # may not report. -Command is not a script file, so the box's
+          # Restricted execution policy does not block it.
+          tw="$(cygpath -w "$ws/target")"
+          powershell.exe -NoProfile -NonInteractive -Command \
+            "if ((Get-Item -LiteralPath '$tw' -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { exit 3 }" \
+            || fail "$tw is a reparse point (a symlink, junction or mount point), or could not be read"
+          aside="$ws/target.wipe-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          { [ ! -e "$aside" ] && [ ! -L "$aside" ]; } || fail "$aside already exists"
+          kib="$(du -sk target | cut -f1)" || kib=unknown
+          echo "target/ before the wipe (one day's growth): $kib KiB"
+          mv target "$aside"
+          echo "renamed $ws/target -> $aside"
+          # rm does not descend into a link or junction inside the tree.
+          rm -rf -- "$aside"
+          echo "deleted $aside"
+      # The windows lane's build commands, verbatim, so its next job finds
+      # every artifact fresh. Doctests are not warmed: they compile when they
+      # run (no --no-run), and nextest has already built their libraries.
+      - name: clippy (full workspace)
+        shell: bash
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: nextest (build only)
+        env:
+          PROXENOS_RUN_WINDOWS_IPC_TESTS: "1"
+        shell: bash
+        run: cargo nextest run --workspace --profile ci --color never --no-run
+      - name: rustdoc
+        shell: bash
+        run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace
+
+  refresh-macos:
+    # The macos lane's twin, on the self-hosted macOS runner: same wipe, then
+    # the lane's build commands. That runner also takes the ios lane
+    # (IOS_RUNNER names the same box), but the ios lane builds only in its
+    # own workspaces' targets (ios/mesh-cert-ffi, macos/proxenos-factor-ffi),
+    # which stay; the shared root target/ is the macos lane's, so its lever
+    # gates this job.
+    if: vars.MACOS_RUNNER != ''
+    # Unreachable fallback, as in refresh-windows.
+    runs-on: ${{ fromJSON(vars.MACOS_RUNNER || '"macos-15"') }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          clean: ${{ runner.environment == 'github-hosted' }}
+      - name: Reset tree, preserving ignored build caches (self-hosted)
+        if: runner.environment == 'self-hosted'
+        run: git clean -ffd && git reset --hard HEAD
+      - name: Rust toolchain (rust-toolchain.toml)
+        shell: bash
+        run: |
+          rustup --version
+          rustup show active-toolchain || rustup toolchain install
+          rustup show active-toolchain
+          rustc -vV
+      - name: Runner bootstrap assertions (self-hosted)
+        if: runner.environment == 'self-hosted'
+        run: scripts/runner-bootstrap-assert-macos.sh
+      - name: Provide empty prebuilt macOS guest image
+        # Verbatim from the macos lane: proxenos-sandbox's build.rs watches
+        # this variable, so a warm built without it would not be the
+        # lane's cache.
+        run: |
+          img="$RUNNER_TEMP/empty-macos-guest.tar.zst"
+          touch "$img"
+          echo "PROXENOS_PREBUILT_MACOS_GUEST_IMAGE=$img" >> "$GITHUB_ENV"
+      - name: Wipe target/ (checked, renamed aside, then deleted)
+        # refresh-windows' wipe, in macOS terms.
+        env:
+          RUNNER_ENV: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error title=target wipe refused::$*"; exit 1; }
+          [ "$RUNNER_ENV" = self-hosted ] || fail "runner is $RUNNER_ENV; only a self-hosted runner keeps a target/ to wipe"
+          ws="$GITHUB_WORKSPACE"
+          want="$RUNNER_WORKSPACE/${GITHUB_REPOSITORY#*/}"
+          [ "$ws" = "$want" ] || fail "workspace is $ws, not the lanes' checkout $want"
+          td="$(cargo metadata --no-deps --format-version 1 \
+            | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')"
+          [ -n "$td" ] || fail "cargo metadata reported no target_directory"
+          [ "$td" = "$ws/target" ] || fail "cargo builds in $td, not $ws/target"
+          cd "$ws"
+          if [ ! -e target ] && [ ! -L target ]; then
+            echo "no target/ in $ws: nothing to wipe"
+            exit 0
+          fi
+          { [ -d target ] && [ ! -L target ]; } || fail "$ws/target is not a real directory"
+          # Same filesystem as its parent, so mv is a rename, never a copy.
+          [ "$(stat -f %d target)" = "$(stat -f %d .)" ] || fail "$ws/target is a mount point"
+          aside="$ws/target.wipe-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          { [ ! -e "$aside" ] && [ ! -L "$aside" ]; } || fail "$aside already exists"
+          kib="$(du -sk target | cut -f1)" || kib=unknown
+          echo "target/ before the wipe (one day's growth): $kib KiB"
+          mv target "$aside"
+          echo "renamed $ws/target -> $aside"
+          rm -rf -- "$aside"
+          echo "deleted $aside"
+      # The macos lane's build commands, verbatim. Not warmed: rustfmt (no
+      # build), doctests (compiled when run), and the factor-FFI, approval
+      # helper and test-binary exec steps (their own targets, or no build).
+      - name: clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: test binaries (nextest, build only)
+        # The lane builds these through scripts/warm-macos-test-binaries.sh
+        # (`cargo nextest list --profile ci`), the same build.
+        run: cargo nextest run --workspace --profile ci --no-run
+      - name: doc
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --no-deps --workspace
+      - name: clippy (proxenos-app, desktop)
+        run: cargo clippy -p proxenos-app --features desktop --all-targets -- -D warnings
+      - name: test binaries (proxenos-app, desktop, build only)
+        run: cargo nextest run -p proxenos-app --features desktop --no-run
+      - name: doc (proxenos-app, desktop)
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --no-deps -p proxenos-app --features desktop
       - name: Report build-cache disk usage
         if: always()
         run: scripts/ci-cache-report.sh
