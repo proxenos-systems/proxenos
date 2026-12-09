@@ -8,9 +8,9 @@
 
 ## The gap
 
-`proxenos-test-client sandbox attach` stops moving bytes when a program in the sandbox echoes its
-input back while the client is still sending it: at 1 MiB (main's client too) and once at 256 KiB.
-Uncited rehearsals on macOS (AVF, a throwaway daemon, `head -c N` in the guest, input sent at once):
+`proxenos-test-client sandbox attach` stalls when a sandboxed program echoes its input back while
+the client still sends it: at 1 MiB (main's client too), sometimes at 256 KiB. Uncited AVF runs
+before 2026-12-09 14:00 PST (a throwaway daemon, `head -c N` in the guest, input sent at once):
 
 - Main's plain `attach` (no flags), on printable input: 16 KiB passed 3 of 3 and 256 KiB 2 of 2. At
   1 MiB, the first run stopped after 4,694 bytes (killed at 60 s); the next two gave 0 bytes.
@@ -20,8 +20,8 @@ Uncited rehearsals on macOS (AVF, a throwaway daemon, `head -c N` in the guest, 
 - Runs shared a sandbox until the 256 KiB sitting, whose runs each had a fresh one; a killed attach
   may leave its program running, so a run is clean only if no earlier run in its sandbox was killed.
 
-So attach is a byte pipe one way; both ways at once, every run passed up to 64 KiB, 5 of 6 at
-256 KiB (#916's 3 of 4, main's 2 of 2), and none at 1 MiB.
+So attach is a byte pipe one way; both ways at once, in those runs, all passed up to 64 KiB, most
+but not all at 256 KiB (only `--raw` stopped), none at 1 MiB; #916's description counts later runs.
 
 ## Bounds
 

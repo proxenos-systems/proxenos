@@ -1,5 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-916-counts-1 | 2026-12-09 | Spent. Operator: the attach-raw changelog and the stall item carry no running count of the 256 KiB runs, because each proof run adds one; the change's description carries the counts. |
 | rr-916-bound-texts-2 | 2026-12-09 | Spent. Arbiter: the both-ways bound is restated over every run: up to 64 KiB all passed, at 256 KiB this change passed three of four and main's client two of two, at 1 MiB none; the stall item names its fix as the next lane after this change. |
 | rr-916-duplex-4 | 2026-12-09 | Spent. Operator: with main's client passing at 256 KiB, the full-duplex stall still does not block this change, which merges with its measured limit stated; the stall's fix is its own lane right after it merges. |
 | rr-916-round2-triage-1 | 2026-12-09 | Spent. Arbiter: the second local round's text fixes: the raw help says any stdin that is not a terminal is not scanned; the stall item tells a clean first run from one that followed a killed run; the changelog names the platform its byte-pipe bound was measured on. |
