@@ -1,6 +1,7 @@
 | Id | Date | Decision |
 |---|---|---|
-| rr-precheck-round1-triage-1 | 2026-12-09 | Arbiter: the probe sentence first accepted was wrong for a pre-check spawned from a builder's own worktree, whose shell starts inside it (measured); each probe now begins with a `cd` out of the worktree, the change-reading paragraph excepts probes, and the skill's step 4 voids any answer holding a line beyond the word or blocks and the probe lines. [§](#rr-precheck-round1-triage-1--a-probe-starts-outside-the-worktree-and-step-4-voids-extra-lines) |
+| rr-precheck-round2-triage-1 | 2026-12-09 | Arbiter, the operator told with a veto: a MAJOR block in a void pre-check answer still stops the loop; a blank separator line does not void an answer; the prompt names the files it reads under the worktree's path. [§](#rr-precheck-round2-triage-1--a-void-answers-major-still-stops-the-loop) |
+| rr-precheck-round1-triage-1 | 2026-12-09 | Arbiter, the operator told with a veto: the probe sentence first accepted was wrong for a pre-check spawned from a builder's own worktree, whose shell starts inside it (measured); each probe now begins with a `cd` out of the worktree, the change-reading paragraph excepts probes, and the skill's step 4 voids any answer holding a line beyond the word or blocks and the probe lines. [§](#rr-precheck-round1-triage-1--a-probe-starts-outside-the-worktree-and-step-4-voids-extra-lines) |
 | rr-precheck-line-1 | 2026-12-09 | Arbiter, the operator told with a veto: the line that held in testing ships as the pre-check's closing answer line, over the shorter line first shown, because it also covers an answer with finding blocks, not only a CLEAN one. [§](#rr-precheck-line-1--the-tested-answer-line-ships) |
 | rr-precheck-form-1 | 2026-12-08 | Operator: fix the pre-check prompt's answer form, so nothing may follow the answer and its probe lines, in a small one-commit skills PR from its own lane. [§](#rr-precheck-form-1--the-pre-checks-answer-ends-at-its-probe-lines) |
 
@@ -20,16 +21,26 @@
 - **Decided by:** operator
 - **Status:** in force
 - **Question:** The pre-check prompt asks for the word or finding blocks, then probe lines, but does not say nothing else may follow, and live rounds showed trailing text. Fix it, and how?
-- **Decision:** Fix it in a small skills PR from its own lane, one commit changing the skill's prompt file and its ruling fragment; the probe sentence also says a probe starts from outside the worktree (it sharpens rr-precheck-probes-1).
+- **Decision:** Fix it in a small skills PR from its own lane, one commit changing the skill's prompt file and its ruling fragment.
 - **Why:** An answer with trailing lines leaves the builder to judge whether the round is clean; a rule that such an answer voids the round makes the reading mechanical.
 - **Supersedes:** none
 
 ### rr-precheck-round1-triage-1 — a probe starts outside the worktree, and step 4 voids extra lines
 
 - **Date:** 2026-12-09
-- **Decided by:** arbiter
+- **Decided by:** arbiter, the operator told with a veto
 - **Status:** in force
 - **Question:** The first accepted probe sentence said the probe's working directory is not the worktree. The local round's fixer reported, and a fresh subagent confirmed, that a pre-check spawned from a builder's tab inside its own worktree starts its shell there. What does the prompt say, and does step 4 of the skill change?
 - **Decision:** Each probe command begins with a `cd` to the filesystem root, since the shell may start inside the worktree; the paragraph that has the reader `cd` into the worktree to read the change excepts probes, and says the shell may start anywhere. Step 4 of the skill gains one bullet: an answer holding any line other than the word or the finding blocks, then probe lines, is void. No owed item: the prompt and its reader change together in this PR.
 - **Why:** The sentence held only for a pre-check spawned from outside the worktree; obeying it inside one ran the probe in the worktree, against rr-precheck-probes-1. Widening step 4 keeps the prompt and its reader in agreement.
+- **Supersedes:** rr-precheck-form-1 in part (the PR has two commits and also changes the skill's step 4)
+
+### rr-precheck-round2-triage-1 — a void answer's MAJOR still stops the loop
+
+- **Date:** 2026-12-09
+- **Decided by:** arbiter, the operator told with a veto
+- **Status:** in force
+- **Question:** The second local round found that step 4's new bullet could void an answer holding a MAJOR, so a clean rerun would let the change be pushed; that the bullet, read literally, voided an answer for its blank separator lines; and that the prompt named two files by relative path while saying the shell may start anywhere. What changes?
+- **Decision:** A MAJOR block in a void answer still stops the loop. A blank separator line is not an answer line, so the bullet counts non-blank lines, and the prompt's tested answer line stays as it is. The prompt names both files under the worktree's path. The round 1 entry now says the operator was told with a veto and that it supersedes rr-precheck-form-1 in part, and form-1's Decision drops a probe clause that was the arbiter's, not the operator's. No third local round unless the operator asks for one.
+- **Why:** A rerun that answers CLEAN would drop a defect already seen. Both pre-check answers of the second round separated their parts with blank lines. A relative path can reach another checkout's copy.
 - **Supersedes:** none

@@ -20,7 +20,7 @@ masks.
 begin every command that reads the change, a probe excepted, with
 `cd {WORKTREE} && `. Read it in
 full with `cd {WORKTREE} && {DIFF_COMMAND}`, then read the source
-around each hunk as far as you need to judge it. Read `CLAUDE.md` for the
+around each hunk as far as you need to judge it. Read `{WORKTREE}/CLAUDE.md` for the
 repo's invariants.
 
 **Severity floor.** Report only behaviour, security or documented-contract
@@ -46,7 +46,7 @@ either way, then one line per probe you ran, `probe: <command> -> <what it showe
 
 MAJOR = a behaviour or security defect, or a broken documented contract.
 Before rating a finding about how we handle what third parties publish about
-their packages, read the third-party paragraph in docs/build/review-process.md
+their packages, read the third-party paragraph in {WORKTREE}/docs/build/review-process.md
 and rate by it.
 Your whole answer is that word or those blocks, then only probe: lines; any
 other line voids the round (no summary, no praise, no style notes).
