@@ -303,7 +303,7 @@
 
 <!-- owed/release-readiness/t13/150: unfiled -->
 
-<!-- owed/release-readiness/t13/151: unfiled -->
+**[151](./151-plain-attach-stalls-on-a-1-mib-echo-in-the-daemon-s-control-channel.md)** Plain attach stalls on a 1 MiB echo in the daemon's control channel — Owed · defect · moderate · cost.
 
 <!-- owed/release-readiness/t13/152: unfiled -->
 
@@ -322,6 +322,26 @@
 <!-- owed/release-readiness/t13/159: unfiled -->
 
 <!-- owed/release-readiness/t13/160: unfiled -->
+
+<!-- owed/release-readiness/t13/161: unfiled -->
+
+<!-- owed/release-readiness/t13/162: unfiled -->
+
+<!-- owed/release-readiness/t13/163: unfiled -->
+
+<!-- owed/release-readiness/t13/164: unfiled -->
+
+<!-- owed/release-readiness/t13/165: unfiled -->
+
+<!-- owed/release-readiness/t13/166: unfiled -->
+
+<!-- owed/release-readiness/t13/167: unfiled -->
+
+<!-- owed/release-readiness/t13/168: unfiled -->
+
+<!-- owed/release-readiness/t13/169: unfiled -->
+
+<!-- owed/release-readiness/t13/170: unfiled -->
 
 <!-- tracker:index:end -->
 
