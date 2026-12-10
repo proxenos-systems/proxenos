@@ -303,7 +303,7 @@
 
 <!-- owed/release-readiness/t13/150: unfiled -->
 
-**[151](./151-plain-attach-stalls-on-a-1-mib-echo-in-the-daemon-s-control-channel.md)** Plain attach stalls on a 1 MiB echo in the daemon's control channel — Owed · defect · moderate · cost.
+**[151](./151-attach-stalls-on-a-1-mib-echo-in-the-daemon-s-control-channel.md)** Attach stalls on a 1 MiB echo in the daemon's control channel — Owed · defect · moderate · cost.
 
 <!-- owed/release-readiness/t13/152: unfiled -->
 
