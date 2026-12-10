@@ -1,10 +1,11 @@
 # owed/release-readiness/t13/147 — The attach relay stalls on a 1 MiB full-duplex echo
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** moderate
 > **Owed-because:** cost
 > **Filed:** 2026-12-09 — the test-client-raw lane (feat/test-client-raw, #916), from its live AVF rehearsal (rr-916-answers-1); number assigned by the orchestrator
+> **Fixed:** PR #925 (2026-12-09) — shipped crates/proxenos-test-client/src/attach_relay.rs::relay; deviation `--raw` is not stall-free: in the final live run it stalled 1 of 3 at 1 MiB and plain mode 3 of 3, a daemon-side stall that owed/release-readiness/t13/151 holds (traced for plain, inferred for `--raw`); pin crates/proxenos-test-client/src/attach_relay.rs::p1_a_1_mib_echo_completes; run 20261210-040117Z-19657-000000 MET 0/2; applies when always
 
 ## The gap
 
@@ -26,10 +27,11 @@ but not all at 256 KiB (only `--raw` stopped), none at 1 MiB; #916's description
 ## Bounds
 
 - Measured on AVF only; the Linux tiers were not run.
-- The cause is not established. The hypothesis (assumed): the relay loop awaits the stdin frame's
-  send (`crates/proxenos-test-client/src/main.rs`, the `Step::Stdin` arm's `conn.send(..).await`)
-  inside the loop that also reads the guest's output (the `tokio::select!` above it). If the guest
-  blocks writing output that nobody reads, it stops reading stdin, and that send never completes.
+- At filing, before the fix, the cause was not established. The hypothesis (assumed): the relay loop
+  awaited the stdin frame's send (`crates/proxenos-test-client/src/main.rs` at 787f82d4, the
+  `Step::Stdin` arm's `conn.send(..).await`) inside the loop that also read the guest's output. The
+  attach-stall lane's trace placed the `--raw` stall between that loop and the daemon's attach relay
+  (rr-stall-scope-1), and ce8cb033 replaced the loop (`crates/proxenos-test-client/src/attach_relay.rs`).
 - A person typing at a terminal does not reach these volumes; a program-to-program user of attach
   does.
 
