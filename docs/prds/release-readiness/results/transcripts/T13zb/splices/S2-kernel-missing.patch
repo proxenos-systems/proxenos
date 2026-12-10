@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-sandbox/tests/integration/firecracker.rs b/crates/proxenos-sandbox/tests/integration/firecracker.rs
+index ac6b348cb..26f979f77 100644
+--- a/crates/proxenos-sandbox/tests/integration/firecracker.rs
++++ b/crates/proxenos-sandbox/tests/integration/firecracker.rs
+@@ -486,6 +486,7 @@ fn live_artifact(name: &str) -> Option<PathBuf> {
+         defer_live_firecracker(&format!("{name} is unset"));
+         return None;
+     };
++    let p = if name == "PROXENOS_FIRECRACKER_GUEST_KERNEL" { PathBuf::from("/nonexistent/fc-splice/vmlinux") } else { p };
+     if !p.exists() {
+         defer_live_firecracker(&format!("{name} = {} does not exist", p.display()));
+         return None;

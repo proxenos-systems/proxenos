@@ -1,0 +1,23 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index 2576c4d13..8129ccfab 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -600,14 +600,14 @@ jobs:
+           FC_GUEST_RESULT: ${{ needs.guest-image-firecracker.result }}
+         run: |
+           set -euo pipefail
+-          if [ "$FC_GUEST_RESULT" != success ]; then
+-            echo "::notice::no Firecracker guest from this commit (guest-image-firecracker: ${FC_GUEST_RESULT}); the live tier cannot run. The 'Require this commit's Firecracker guest image' step fails the lane."
+-            exit 0
+-          fi
+           if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
+             echo "::error::/dev/kvm is not read-write on this runner: the live micro-VM tier cannot run."
+             exit 1
+           fi
++          if [ "$FC_GUEST_RESULT" != success ]; then
++            echo "::notice::no Firecracker guest from this commit (guest-image-firecracker: ${FC_GUEST_RESULT}); the live tier cannot run. The 'Require this commit's Firecracker guest image' step fails the lane."
++            exit 0
++          fi
+           archive="${PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE:?the embed step did not run}"
+           [ -s "$archive" ] || { echo "::error::guest archive missing or empty: $archive"; exit 1; }
+           [ -x "${PROXENOS_FIRECRACKER_BINARY:?}" ] || { echo "::error::VMM not executable: $PROXENOS_FIRECRACKER_BINARY"; exit 1; }
