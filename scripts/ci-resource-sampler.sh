@@ -61,7 +61,7 @@ sample() {
 }
 
 # This user's own quota on /tmp, "used_kib limit_kib" (limit `na` when none),
-# straight from the kernel, with no `quota` tool on the runner; tmpfs has no
+# straight from the kernel, with no external tool; tmpfs has no
 # block device for the old quotactl(2), so quotactl_fd(2) on an O_RDONLY fd of
 # /tmp. Q_GETQUOTA on one's own uid needs no privilege. The layout is struct
 # if_dqblk in <linux/quota.h>: bhardlimit is in 1 KiB blocks, curspace in
@@ -92,8 +92,8 @@ print(d.curspace // 1024, d.bhardlimit or "na")
 
 # Why the quota columns read as they do, as one fixed token, so the public log
 # says it with no text of the reader's own: absent (no python3), exit N (the
-# read failed with errno N; 38 unsupported, 3 no quota on /tmp), no limit (no
-# hard limit for this user), unparsed (output not two numbers), or read.
+# read failed with errno N), no limit (no hard limit for this user), unparsed
+# (output not two numbers), or read.
 quota_reason() {
   local out rc
   out=$(quota_read 2>/dev/null)
