@@ -449,6 +449,19 @@ def structure(text, all_jobs):
     kvm_arm = no_kvm.search(fc_script)
     check("linux-fc-live-no-kvm-fails", kvm_arm is not None
           and kvm_arm.start() < fc_script.find("cargo nextest run -p proxenos-sandbox"), fc_script)
+    # Its `if:` and its one exit 0 are pinned too, as fetch and embed are
+    # (GUEST_GUARD): a guard that never holds, or a guest arm that also takes
+    # a green guest, would skip the tier while every row above still passed.
+    fc_guard = re.search(r"^        if: (.*)$", fc_live, re.M)
+    check("linux-fc-live-self-hosted-only",
+          fc_guard is not None and fc_guard.group(1) == "runner.environment == 'self-hosted'",
+          fc_guard.group(1) if fc_guard else "no if:")
+    no_guest = re.compile(r'if \[ "\$FC_GUEST_RESULT" != success \]; then\n'
+                          r'  echo "::notice::[^\n]*"\n'
+                          r'  exit 0\nfi\n')
+    guest_arm = no_guest.search(fc_script)
+    check("linux-fc-live-no-guest-arm-only", guest_arm is not None
+          and guest_arm.start() < fc_script.find("cargo nextest run -p proxenos-sandbox"), fc_script)
 
 
 def verdict_rows(gate):
