@@ -125,7 +125,7 @@ pub async fn relay<W: Write>(
                         }
                     }
                     if detach {
-                        return End::Detached("detached with ~.".to_string());
+                        return End::Detached(ESCAPED.to_string());
                     }
                     continue;
                 }
@@ -246,14 +246,30 @@ pub async fn relay<W: Write>(
         }
     };
 
-    // Reader first: when the program exits, the daemon sends the exit frame
-    // and then closes, so a send in flight can fail in the same poll. The
-    // exit status is the better report. Polling order is not pinned: no test
-    // can make both halves ready in one poll on demand.
-    let end = tokio::select! {
-        biased;
-        end = reader => end,
-        end = writer => end,
+    // Neither half goes first: a reader that always finds output waiting
+    // would spend each poll's budget before the writer was polled, holding
+    // off input and `~.` for as long as the output lasts. When the program
+    // exits, the daemon sends the exit frame and then closes, so a send in
+    // flight can fail in the same poll. On a failed send the reader gets one
+    // more poll, best effort: the exit, if the reader has already seen it,
+    // is reported in place of the failed send. One poll turns no I/O driver,
+    // so an exit not yet seen leaves the send's reason. Neither is pinned: a
+    // pin could only race.
+    let end = {
+        tokio::pin!(reader);
+        let first = tokio::select! {
+            end = &mut reader => Ok(end),
+            end = writer => Err(end),
+        };
+        match first {
+            Ok(end) => end,
+            Err(End::Detached(reason)) if reason != ESCAPED => tokio::select! {
+                biased;
+                end = &mut reader => end,
+                () = std::future::ready(()) => End::Detached(reason),
+            },
+            Err(end) => end,
+        }
     };
     Relayed {
         end,
@@ -261,6 +277,9 @@ pub async fn relay<W: Write>(
         alt_screen,
     }
 }
+
+/// The writer's one end that is not a failed send.
+const ESCAPED: &str = "detached with ~.";
 
 fn admits(relay: Option<&attach_raw::RawRelay>) -> bool {
     relay.is_none_or(attach_raw::RawRelay::admits_stdin)
@@ -270,8 +289,8 @@ fn admits(relay: Option<&attach_raw::RawRelay>) -> bool {
 ///
 /// The signal exit is not driven here: a signal reaches the relay only
 /// through the process-wide handlers `sandbox_attach` installs (rr-process-4),
-/// and it leaves by the same `select!` as `~.` and the peer's close, which
-/// these do drive.
+/// and it ends the reader's `select!`, as the peer's close does, which these
+/// do drive (`~.` ends the writer instead).
 #[cfg(test)]
 mod tests {
     use super::*;
