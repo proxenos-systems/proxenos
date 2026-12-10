@@ -14,7 +14,8 @@
 # $RUNNER_TEMP/resource-sampler.log: pressure stall averages (avg10) from
 # /proc/pressure, MemAvailable and swap in use from /proc/meminfo, used and size
 # in KiB of /tmp and of the workspace's filesystem (df), and the runner user's
-# /tmp quota use and limit in KiB (quota; `na` without the tool or a quota).
+# /tmp quota use and limit in KiB (read from the kernel by quota_read; `na`
+# when it cannot, and one `# quota:` line at the start says why).
 # It reads only; it walks no tree and writes nothing but its log. The log and
 # the summary are public with the repository, so only numbers reach them: no
 # host name, address, user name, path or device.
@@ -53,13 +54,61 @@ sample() {
   # -P keeps each filesystem on one line; only the numeric columns are kept.
   dfs=$(df -Pk /tmp "${GITHUB_WORKSPACE:-$PWD}" 2>/dev/null |
     awk 'NR > 1 && $3 ~ /^[0-9]+$/ { printf "%s %s ", $3, $2; n++ } END { while (n++ < 2) printf "na na "; }')
-  # `quota -f /tmp` reports this user on /tmp alone; its last line is the
-  # filesystem's: blocks (a trailing * when over the soft limit) and, two
-  # fields on, the hard limit. Digits only, so no other text can pass.
-  quota_line=$(quota -w -f /tmp 2>/dev/null |
-    awk 'END { b = $2; l = $4; gsub(/[^0-9]/, "", b); gsub(/[^0-9]/, "", l); if (b == "") b = "na"; if (l == "") l = "na"; printf "%s %s", b, l }')
-  [ -n "$quota_line" ] || quota_line="na na"
+  # Digits only (or `na` for no limit), so no other text can pass.
+  quota_line=$(quota_read 2>/dev/null)
+  [[ "$quota_line" =~ ^[0-9]+\ ([0-9]+|na)$ ]] || quota_line="na na"
   printf '%s %s%s' "$procs" "$dfs" "$quota_line"
+}
+
+# This user's own quota on /tmp, "used_kib limit_kib" (limit `na` when none),
+# straight from the kernel, with no `quota` tool on the runner; tmpfs has no
+# block device for the old quotactl(2), so quotactl_fd(2) on an O_RDONLY fd of
+# /tmp. Q_GETQUOTA on one's own uid needs no privilege. The layout is struct
+# if_dqblk in <linux/quota.h>: bhardlimit is in 1 KiB blocks, curspace in
+# bytes. 443 is quotactl_fd on x86_64 and aarch64 alike. On failure it prints
+# nothing and exits with the errno (38 on any other architecture); 127 when
+# there is no python3.
+quota_read() {
+  command -v python3 >/dev/null 2>&1 || return 127
+  python3 -I -c '
+import ctypes, os, sys
+nr = {"x86_64": 443, "aarch64": 443}.get(os.uname().machine)
+if nr is None:
+    sys.exit(38)
+class Dqblk(ctypes.Structure):
+    _fields_ = [(f, ctypes.c_uint64) for f in ("bhardlimit", "bsoftlimit", "curspace", "ihardlimit",
+                                                "isoftlimit", "curinodes", "btime", "itime")] + [("valid", ctypes.c_uint32)]
+libc = ctypes.CDLL(None, use_errno=True)
+libc.syscall.restype = ctypes.c_long
+fd = os.open("/tmp", os.O_RDONLY | os.O_DIRECTORY)
+d = Dqblk()
+# QCMD(Q_GETQUOTA = 0x800007, USRQUOTA = 0)
+if libc.syscall(ctypes.c_long(nr), ctypes.c_long(fd), ctypes.c_long(0x800007 << 8),
+                ctypes.c_long(os.getuid()), ctypes.byref(d)) != 0:
+    sys.exit(ctypes.get_errno() or 1)
+print(d.curspace // 1024, d.bhardlimit or "na")
+'
+}
+
+# Why the quota columns read as they do, as one fixed token, so the public log
+# says it with no text of the reader's own: absent (no python3), exit N (the
+# read failed with errno N; 38 unsupported, 3 no quota on /tmp), no limit (no
+# hard limit for this user), unparsed (output not two numbers), or read.
+quota_reason() {
+  local out rc
+  out=$(quota_read 2>/dev/null)
+  rc=$?
+  if [ "$rc" -eq 127 ]; then
+    echo absent
+  elif [ "$rc" -ne 0 ]; then
+    echo "exit $rc"
+  elif [[ "$out" =~ ^[0-9]+\ na$ ]]; then
+    echo "no limit"
+  elif [[ "$out" =~ ^[0-9]+\ [0-9]+$ ]]; then
+    echo read
+  else
+    echo unparsed
+  fi
 }
 
 loop() {
@@ -91,6 +140,7 @@ start() {
   {
     echo "# resource sampler: interval ${interval} s, log cap ${cap_bytes} bytes, deadline ${deadline_s} s; psi = avg10, sizes in KiB"
     echo "# $fields"
+    echo "# quota: $(quota_reason)"
   } >"$log" || return
   local prio=(nice -n 19)
   if ionice -c 3 true 2>/dev/null; then
@@ -106,6 +156,7 @@ start() {
 peaks() {
   awk -v fields="$fields" -v interval="$interval" '
     BEGIN { n = split(fields, name, " ") }
+    /^# quota: / { reason = substr($0, 10); next }
     /^#/ { next }
     {
       samples++
@@ -122,7 +173,9 @@ peaks() {
       printf "| swap in use, peak (KiB) | %s |\n", show(8)
       printf "| /tmp used, peak (KiB) of size | %s of %s |\n", show(9), show(10)
       printf "| workspace filesystem used, peak (KiB) of size | %s of %s |\n", show(11), show(12)
-      printf "| runner user /tmp quota used, peak (KiB) of limit | %s of %s |\n", show(13), show(14)
+      clipped = ((13 in best) && (14 in best) && best[14] > 0 && best[13] >= best[14]) ? " (at the limit, clipped)" : ""
+      printf "| runner user /tmp quota used, peak (KiB) of limit | %s of %s%s |\n", show(13), show(14), clipped
+      printf "| quota reading | %s |\n", (reason == "" ? "na" : reason)
     }' "$log"
 }
 

@@ -17,8 +17,8 @@ up only as a failed test.
 ## Bounds
 
 - Informational only. No job's result depends on it.
-- The Linux sampler reads `/proc/pressure`, `/proc/meminfo`, `df` and `quota`. Neither `/proc`
-  file exists on macOS or Windows.
+- The Linux sampler reads `/proc/pressure`, `/proc/meminfo`, `df` and the runner user's `/tmp`
+  quota (`quotactl_fd`, through `python3`). Neither `/proc` file exists on macOS or Windows.
 - Its overhead on the Linux guests is not measured yet. Nothing is measured on macOS or Windows.
 
 ## Candidate fix
