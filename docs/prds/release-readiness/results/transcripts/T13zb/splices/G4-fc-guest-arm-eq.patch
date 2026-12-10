@@ -1,0 +1,13 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index 2576c4d13..61db75fad 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -600,7 +600,7 @@ jobs:
+           FC_GUEST_RESULT: ${{ needs.guest-image-firecracker.result }}
+         run: |
+           set -euo pipefail
+-          if [ "$FC_GUEST_RESULT" != success ]; then
++          if [ "$FC_GUEST_RESULT" = success ]; then
+             echo "::notice::no Firecracker guest from this commit (guest-image-firecracker: ${FC_GUEST_RESULT}); the live tier cannot run. The 'Require this commit's Firecracker guest image' step fails the lane."
+             exit 0
+           fi

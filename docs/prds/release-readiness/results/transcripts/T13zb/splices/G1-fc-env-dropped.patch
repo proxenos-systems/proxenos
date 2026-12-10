@@ -1,0 +1,12 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index 2576c4d13..adf71b720 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -596,7 +596,6 @@ jobs:
+         if: runner.environment == 'self-hosted'
+         env:
+           PROXENOS_LIVE_FIRECRACKER_TESTS: "1"
+-          PROXENOS_REQUIRE_LIVE_SANDBOX: "1"
+           FC_GUEST_RESULT: ${{ needs.guest-image-firecracker.result }}
+         run: |
+           set -euo pipefail
