@@ -255,9 +255,20 @@ distinguished the two.
   dispatch after registration, before the flip could route the gate lane into
   the same failure. The machine policy is deliberately NOT relaxed: the
   constraint lives in the workflows, where a reviewer sees it.
-- **`ci-cache-report.sh` does not run here** (bash `df` parsing is
-  untested on Git-Bash); the lane has no `target/` size warning (owed
-  release-readiness/t13/140).
+- **The `target/` size warning is report-only**: `ci-cache-report.sh`
+  runs last in the lane and in `refresh-windows` (skipped on a cancelled
+  job) and, with `CI_CACHE_REPORT_TARGET_ONLY`, sizes only `target/` and
+  free space, `target/` first. A `du` that prints its total past an
+  unreadable entry (a file antivirus holds, say) is reported as a lower
+  bound and still warns; a `du` or `df` read with no number is printed as
+  such, never fatal, and `continue-on-error` with a 10-min step timeout
+  keeps a slow `du` from failing the job. Each job's
+  60-min timeout still binds: if the steps before it run past ~50 min,
+  the report can run into it. In the lane, the longest of 51 PR windows
+  jobs (2026-12-06 to 2026-12-09, all self-hosted) took 36.6 min; the
+  median, 3.8 min. As of 2026-12-09, the day it landed, `refresh-windows`
+  has no recorded run; its timeout comment cites a cold Windows job
+  (clippy, nextest, rustdoc) at 17m51s.
 - **No automated live-HCS verdict** — the first SYSTEM-task boundary failed
   security review and is removed. The `hcs` label stays absent; redesigning
   the privileged operation and an unforgeable result channel is a separate

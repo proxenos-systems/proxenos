@@ -281,11 +281,11 @@
 
 **[139](./139-the-firecracker-live-tests-self-skip-to-a-pass-with-no-require-switch-consulted.md)** The Firecracker live tests self-skip to a pass with no require switch consulted — Owed · defect · minor · cost.
 
-**[140](./140-the-windows-lane-has-no-target-size-guard.md)** The windows lane has no target/ size guard — Owed · hardening · cost.
+**[140](./140-the-windows-lane-has-no-target-size-guard.md)** The windows lane has no target/ size guard — Fixed · hardening · cost. Fixed: PR #922 (2026-12-09) — shipped scripts/ci-cache-report.sh::size_kib; deviation on Windows only target/ and free space are sized, and the warning has not fired on a runner: #922's windows job 148835778250 at f164143b printed "target/: 16 GiB (warn above 100 GiB)", under the mark, and no du there exited non-zero after printing its total; pin scripts/test-ci-cache-report.sh::target-first; run 20261210-024759Z-94127-000000 VIOLATED; applies when the windows lane or refresh-windows runs, the only steps that set CI_CACHE_REPORT_TARGET_ONLY
 
 **[141](./141-a-warm-macos-lane-job-recompiled-proxenos-sandbox-and-its-dependents.md)** A warm macos-lane job recompiled proxenos-sandbox and its dependents — Owed · limitation · later-phase.
 
-**[142](./142-the-queue-watch-cannot-see-a-linux-job-waiting-with-no-runner.md)** The queue watch cannot see a `linux` job waiting with no runner — Owed · hardening · later-phase.
+**[142](./142-the-queue-watch-cannot-see-a-linux-job-waiting-with-no-runner.md)** The queue watch cannot see a `linux` job waiting with no runner — Fixed · hardening · later-phase. Fixed: PR #922 (2026-12-09) — shipped tools/fleet/enqueue.sh::linux_stall; deviation the line never prints the labels (rr-cif-plan-1), only the linux job is read (owed release-readiness/t13/150), hosted is decided by label prefix, which assumes no self-hosted label starts with one, the wait counts from the job's creation, which comes after its needs finish, and it has not run against a real pool outage; pin tools/fleet/test-enqueue.sh::watch-stall-fires; run 20261210-024900Z-55085-000000 VIOLATED; applies when enqueue.sh --watch runs and the PR's newest merge_group run has no conclusion
 
 **[143](./143-a-failed-nightly-target-delete-leaves-an-aside-that-nothing-removes.md)** A failed nightly target/ delete leaves an aside that nothing removes — Owed · limitation · cost.
 
@@ -301,7 +301,7 @@
 
 <!-- owed/release-readiness/t13/149: unfiled -->
 
-<!-- owed/release-readiness/t13/150: unfiled -->
+**[150](./150-the-queue-watch-does-not-report-a-job-other-than-linux-waiting-on-its-self-hosted-runner.md)** The queue watch does not report a job other than linux waiting on its self-hosted runner — Owed · hardening · later-phase.
 
 <!-- owed/release-readiness/t13/151: unfiled -->
 
@@ -322,6 +322,26 @@
 <!-- owed/release-readiness/t13/159: unfiled -->
 
 <!-- owed/release-readiness/t13/160: unfiled -->
+
+<!-- owed/release-readiness/t13/161: unfiled -->
+
+<!-- owed/release-readiness/t13/162: unfiled -->
+
+<!-- owed/release-readiness/t13/163: unfiled -->
+
+<!-- owed/release-readiness/t13/164: unfiled -->
+
+<!-- owed/release-readiness/t13/165: unfiled -->
+
+<!-- owed/release-readiness/t13/166: unfiled -->
+
+<!-- owed/release-readiness/t13/167: unfiled -->
+
+<!-- owed/release-readiness/t13/168: unfiled -->
+
+<!-- owed/release-readiness/t13/169: unfiled -->
+
+<!-- owed/release-readiness/t13/170: unfiled -->
 
 <!-- tracker:index:end -->
 
