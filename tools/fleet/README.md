@@ -389,15 +389,15 @@ tools/fleet/enqueue.sh 565 --head 1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b --res
 - While that run has no conclusion, `--watch` also reads its jobs and prints
   ONE line per run when its `linux` job has waited with no runner for
   `ENQUEUE_STALL_SECS` (default 300) or longer, unless every label it waits
-  for is a GitHub-hosted image name. The line names the run and the wait, never
-  the labels. Only `linux` is read: any other job waiting on a self-hosted
-  runner is not reported (windows, macos, ios through WINDOWS_RUNNER,
-  MACOS_RUNNER, IOS_RUNNER; linux-app-check and linux-app-build through
-  LINUX_APP_RUNNER, which can name the same guest pool; owed
-  release-readiness/t13/150). It is a
-  report only: unsetting the runner lever or re-enqueueing
-  stays a person's call, a failed jobs read prints nothing, and no exit status
-  depends on it.
+  for is a GitHub-hosted image name. That test assumes no self-hosted label
+  starts with `ubuntu-`, `windows-` or `macos-`. The line names the run and
+  the wait, never the labels. Only `linux` is read: any other job waiting on
+  a self-hosted runner is not reported (windows, macos, ios through
+  WINDOWS_RUNNER, MACOS_RUNNER, IOS_RUNNER; linux-app-check and linux-app-build
+  through LINUX_APP_RUNNER, which can name the same guest pool; owed
+  release-readiness/t13/150). It is a report only: unsetting the runner lever or
+  re-enqueueing stays a person's call, a failed jobs read prints nothing, and no
+  exit status depends on it.
 
 **Exit:** 0 enqueued (with `--watch` or `--resume`: merged) · 1 refused
 (nothing was enqueued; with `--resume`, also a PR neither queued nor

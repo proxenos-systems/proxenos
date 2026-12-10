@@ -1,9 +1,10 @@
 # owed/release-readiness/t13/142 — The queue watch cannot see a `linux` job waiting with no runner
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** hardening
 > **Owed-because:** later-phase
 > **Filed:** 2026-12-09 — the queue-on-guests change (ci/queue-linux-on-guests), from its local round 2's pre-check triage (rr-queue-guests-stall-1 names the watch it relies on); number assigned by the orchestrator
+> **Fixed:** PR #922 (2026-12-09) — shipped tools/fleet/enqueue.sh::linux_stall; deviation the line never prints the labels (rr-cif-plan-1), only the linux job is read (owed release-readiness/t13/150), hosted is decided by label prefix, which assumes no self-hosted label starts with one, the wait counts from the job's creation, which comes after its needs finish, and it has not run against a real pool outage; pin tools/fleet/test-enqueue.sh::watch-stall-fires; run 20261210-024900Z-55085-000000 VIOLATED; applies when enqueue.sh --watch runs and the PR's newest merge_group run has no conclusion
 
 ## The gap
 
@@ -28,3 +29,10 @@ tooling.
 In `--watch`, also read the newest `merge_group` run's jobs (`gh run view <id> --json jobs`) and
 print a line naming the run and the wait when the `linux` job has been `queued` with no runner
 for longer than a threshold (default a few minutes, overridable). The exit status is unchanged.
+
+What shipped (commits 3f7f98d2, 6f9d117f, 6fc51691, f164143b): the threshold is
+`ENQUEUE_STALL_SECS` (default 300), and the line prints once per run. It stays silent below the
+threshold, when every label is a GitHub-hosted image name (`ubuntu-`, `windows-`, `macos-`), once
+the job has a runner or has started, on a wait that is not a whole number, on a run with no
+`linux` job and on a failed jobs read; a concluded run's jobs are never read. Pins and splice
+runs: #922's body table.

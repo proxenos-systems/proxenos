@@ -1179,11 +1179,13 @@ jobs:
         # (refresh-windows), this and the bootstrap disk floor are the
         # visibility into the warm target/. CI_CACHE_REPORT_TARGET_ONLY: this
         # lane sizes target/ and free space only (the script header says why).
-        # A report never fails the job: a failed du or df read is printed, and
-        # continue-on-error covers a du over a grown target/ that hits the
-        # step timeout. The job's own timeout still binds the whole job, this
-        # step included. Skipped on a cancelled job: a superseded push must
-        # not hold the one Windows runner for a du.
+        # A report never fails the job: a du that prints its total past an
+        # unreadable entry is a lower bound that still warns, a read with no
+        # number is printed as such, and continue-on-error covers a du over a
+        # grown target/ that hits the step timeout. The job's own timeout
+        # still binds the whole job, this step included. Skipped on a
+        # cancelled job: a superseded push must not hold the one Windows
+        # runner for a du.
         if: ${{ !cancelled() }}
         continue-on-error: true
         timeout-minutes: 10
