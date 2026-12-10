@@ -184,6 +184,14 @@ jobs:
         # the seccomp-probe fixture target, node_modules. TTL-based sweeping
         # cannot bound this dir (see the header); a nightly reset can.
         run: git clean -ffdx && git reset --hard HEAD
+      - name: Share one base-image unpack across the daemon tests
+        # The gate's test daemons link one base-image unpack under this
+        # directory, on the runner's disk; unset, the fixture would put that
+        # ~0.9 GB copy in the guest's /tmp tmpfs, against the runner user's
+        # quota, and leave it there for the next PR run
+        # (owed/release-readiness/t13/144).
+        # KEEP IN LOCKSTEP with ci.yml's linux-job copy (the variable's path).
+        run: echo "PROXENOS_TEST_BASE_IMAGE_DIR=${RUNNER_TOOL_CACHE}/proxenos-base-image-unpacked" >>"$GITHUB_ENV"
       - name: Full gate (canonical runner, cold)
         # scripts/gate.sh is the repo's canonical gate (fmt, clippy, nextest,
         # doctests, doc) — reusing it here means zero command drift with the

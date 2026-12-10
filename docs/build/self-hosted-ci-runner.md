@@ -393,14 +393,18 @@ Now, on the guests only:
   through `link_shared_images`) does for it what the bullet above does for
   the guest, through the same private-directory, lock and eviction code:
   one unpack per image hash in `<base>/proxenos-test-base-image-u<uid>/<sha>/`,
-  and `${state_dir}/base-image` a single symlink to it. proxd reads the
-  `.hash` through the link and skips its unpack; on a mismatch it removes
-  the link, never the shared tree, and unpacks its own copy. No sandbox
+  and `${state_dir}/base-image` a single symlink to its `base-image`. proxd reads the
+  `.hash` through the link and skips its unpack; on a mismatch, while the
+  link's target exists, it removes the link, never the shared tree, and
+  unpacks its own copy. A dangling link (its unpack evicted by a run with
+  another image) makes proxd refuse to start. No sandbox
   writes the tree: it is the rootfs every native sandbox mounts read-only.
   `<base>` is `PROXENOS_TEST_BASE_IMAGE_DIR`, which a step of its own sets
   to `$RUNNER_TOOL_CACHE/proxenos-base-image-unpacked` on every self-hosted
-  run, with or without the guest embed; elsewhere it is the temp dir
-  (owed/release-readiness/t13/144).
+  run, with or without the guest embed, in ci.yml's `linux` job and in
+  nightly-cache-refresh.yml's `refresh-linux` job; elsewhere it is the temp
+  dir (owed/release-readiness/t13/144). The `linux` job's step also removes
+  this user's copy from `/tmp`, a leftover of a run without the variable.
 - **Why the copy is not in the guests' `/tmp`.** The first CI run of the
   embed (run 37910947678, `syn-1`) failed 11 daemon tests on both tries with
   `Disk quota exceeded`. The guests' `/tmp` is a 5.9 GB tmpfs mounted with
@@ -439,7 +443,7 @@ Now, on the guests only:
   is also `unavailable`, now fails rather than skipping. The G1/notice
   host-tools skip and the opt-in tests' env gates do not go through it.
 - **If the image job fails**, both guest steps skip (the base-image step
-  still runs). Nothing embeds, the
+  still runs). No Firecracker guest embeds, the
   daemon's Firecracker tests skip as on hosted, and the lane's last step still
   fails naming the image job.
 

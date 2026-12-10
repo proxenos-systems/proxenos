@@ -470,8 +470,17 @@ jobs:
         # dir; it keeps one hash there and evicts the rest. Not under the
         # Firecracker guard: a failed guest-image job still embeds the base
         # image. Hosted runners leave it unset (the temp dir, disk-backed).
+        # A copy of this user's in /tmp is a leftover from a run without
+        # the variable; it is removed, as the embed step removes its own
+        # (the fixture makes only that one directory: its lock is inside).
+        # KEEP IN LOCKSTEP with nightly-cache-refresh.yml refresh-linux' copy
+        # (the variable's path).
         if: runner.environment == 'self-hosted'
-        run: echo "PROXENOS_TEST_BASE_IMAGE_DIR=${RUNNER_TOOL_CACHE}/proxenos-base-image-unpacked" >>"$GITHUB_ENV"
+        run: |
+          stale="${TMPDIR:-/tmp}/proxenos-test-base-image-u$(id -u)"
+          rm -rf -- "$stale" \
+            || echo "::warning::could not remove the leftover fixture copy ${stale}"
+          echo "PROXENOS_TEST_BASE_IMAGE_DIR=${RUNNER_TOOL_CACHE}/proxenos-base-image-unpacked" >>"$GITHUB_ENV"
       - name: rustfmt
         run: cargo fmt --all -- --check
       - name: clippy

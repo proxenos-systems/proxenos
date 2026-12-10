@@ -263,8 +263,24 @@ fn shared_unpack(
                     if path == root || path == lock_path {
                         continue;
                     }
+                    // A directory leaves its hash's name (one rename) before
+                    // the removal: a run killed mid-removal must not leave a
+                    // part-tree there that `complete` could pass as whole
+                    // (for the base image, `complete` reads only the `.hash` and one file).
+                    // The leftover is evicted by the next pass.
                     let removed = match entry.file_type() {
-                        Ok(t) if t.is_dir() => std::fs::remove_dir_all(&path),
+                        Ok(t) if t.is_dir() => {
+                            let name = entry.file_name();
+                            let name = name.to_string_lossy();
+                            if name.starts_with(".evicting-") {
+                                std::fs::remove_dir_all(&path)
+                            } else {
+                                let doomed = private
+                                    .join(format!(".evicting-{name}-{}", std::process::id()));
+                                std::fs::rename(&path, &doomed)
+                                    .and_then(|()| std::fs::remove_dir_all(&doomed))
+                            }
+                        }
                         _ => std::fs::remove_file(&path),
                     };
                     if let Err(e) = removed {
@@ -387,13 +403,15 @@ pub fn link_shared_firecracker_guest(state_dir: &Path) -> Result<()> {
 /// `${state_dir}/base-image/` at startup unless the `.hash` there matches the
 /// embedded archive. At gate concurrency on the CI guests those per-daemon
 /// unpacks overran the runner's share of the `/tmp` tmpfs. proxd reads the
-/// `.hash` through the link and skips its unpack; on a mismatch it removes
-/// the link, never the shared tree, and unpacks its own copy
-/// (`proxenos_sandbox::unpack_if_needed`). Sharing is safe because no sandbox
-/// writes the tree: it is the rootfs every native sandbox mounts read-only,
-/// already shared by all of one daemon's sandboxes. Only youki's mount-point
-/// creation, before that read-only mount, adds empty directories and files
-/// there, as it does in a daemon's own copy.
+/// `.hash` through the link and skips its unpack; on a mismatch, while the
+/// link's target exists, it removes the link, never the shared tree, and
+/// unpacks its own copy (`proxenos_sandbox::unpack_if_needed`). A dangling
+/// link (its unpack evicted by a run with another image) makes proxd refuse
+/// to start; only this fixture makes such a link. Sharing is safe because
+/// no sandbox writes the tree: it is the rootfs every native sandbox mounts
+/// read-only, already shared by all of one daemon's sandboxes. Only youki's
+/// mount-point creation, before that read-only mount, adds empty directories
+/// and files there, as it does in a daemon's own copy.
 ///
 /// A no-op when the embedded archive is empty: every non-Linux build.
 pub fn link_shared_base_image(state_dir: &Path) -> Result<()> {
