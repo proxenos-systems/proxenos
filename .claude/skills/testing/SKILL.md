@@ -6,16 +6,20 @@ description: How to run Proxenos's tests correctly — cargo-nextest with the se
 # Running Proxenos tests
 
 ## The acceptance gate
-Run `scripts/gate.sh` (or `/gate`): fmt, clippy, `cargo nextest run --workspace`,
-`cargo test --doc --workspace`, and `cargo doc -D warnings`. Never claim green
-without `GATE: PASSED`.
+Run `scripts/gate.sh` (or `/gate`): the lockfile check, fmt, clippy, the spike
+check, `cargo nextest run --workspace`, `cargo test --doc --workspace`, and
+`cargo doc -D warnings`. Never claim green without `GATE: PASSED`.
 
 The full tier ALSO runs the app's **desktop** lane (see below). `scripts/gate.sh
-fast` is the inner-loop tier — fmt + clippy + nextest only (skips the doctest,
-`cargo doc` and app gates) for quick iteration during a change. A commit must
-still pass the FULL gate (`scripts/gate.sh`, no arg). The live/devbox/AVF tests
-are a separate manual tier (see "Live sandbox / VM tests" below); they are
-env-gated and not part of either `gate.sh` tier.
+fast` is the inner-loop tier — lockfiles, fmt, clippy, spike check, nextest
+(skips the doctest, `cargo doc` and app gates): for quick iteration, and as one
+of a review round's gates (the review-round skill's step 3); a round's gate
+counts for the commit holding the tree it gated (`docs/build/review-process.md`,
+lane step 3). The FULL gate (`scripts/gate.sh`,
+no arg) runs before a PR's first push and before claiming ready, docs-only PRs
+included: `proxenos-audit`'s docs-currency tests read `CLAUDE.md`,
+`invariants.md` and `versioning.md`. The live/devbox/AVF tests are a separate manual tier (see "Live sandbox / VM tests"
+below); they are env-gated and not part of either `gate.sh` tier.
 
 ## The app's desktop lane (`scripts/gate.sh app`; in the full tier too)
 `proxenos-app`'s GUI modules sit behind the `desktop` feature, so
@@ -27,12 +31,13 @@ literal: red on the `macos` and `linux-app-build` CI jobs with every local tier
 green, including `gate.sh win`. So the lane is in the FULL tier rather than
 behind a path-scoped pre-push hook, which that change would not have triggered.
 
-Six checks: clippy / nextest / doc for `-p proxenos-app --features desktop`, the
+Eight checks: clippy / nextest / doc for `-p proxenos-app --features desktop`, the
 ts-rs bindings drift check (`git diff --exit-code -- app/src/lib/bindings`,
-which the test step's export tests feed), then `bun run check` and
-`bun run build`. ~6 s warm, and it does not thrash the workspace cache
-(measured 2026-09-18: 0 s / 3 s / 2 s / 1 s, and the next `--workspace` clippy
-1 s). The frontend half needs `bun` plus an installed `app/node_modules` — both
+which the test step's export tests feed), then `bun run check`, `bun run test`,
+`bun run build`, and `node --test app/tests/*.test.mjs` (a `SKIP` line unless
+Node is 22.18+ or 23.6+). ~6 s warm, and it does not thrash the workspace cache
+(measured 2026-09-18, before the two test steps: 0 s / 3 s / 2 s / 1 s, and the
+next `--workspace` clippy 1 s). The frontend half needs `bun` plus an installed `app/node_modules` — both
 missing is a loud `SKIP` line, never a silent pass and never a failure, so a
 host without bun still gets a usable gate. Run `cd app && bun install` once.
 Proven to discriminate both ways (2026-09-18): dropping the field from
@@ -546,9 +551,10 @@ ios/tools/simulator-tests.sh --check-prereqs     # only judge the box: SDK, the 
   **pre-push hook** (`.githooks/pre-push`) runs the AVF suite automatically when a
   push touches the sandbox/AVF/recipe paths, and the Windows cross-check above on
   any Rust change — activate once per clone with
-  `git config core.hooksPath .githooks` (bypass a run with `git push --no-verify`);
-  the same activation turns on `.githooks/commit-msg`, which checks the trailer
-  block's shape on every commit (`git commit --no-verify` bypasses).
+  `git config core.hooksPath .githooks`; the same activation turns on
+  `.githooks/commit-msg`, which checks the trailer block's shape on every commit.
+  `git push --no-verify` and `git commit --no-verify` skip these hooks: that is
+  the operator's call, never a session's.
   They additionally need the embedded guest image non-empty AND the test binary
   codesigned with the `com.apple.security.virtualization` entitlement (else they
   self-skip even with the env var): build with a valid

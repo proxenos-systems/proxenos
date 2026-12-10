@@ -36,7 +36,8 @@ gpt-oss), so a draft never burns its budget on chain-of-thought.
 
 ## Rules
 
-- Show the draft **verbatim** for review. NEVER run `git commit` / `gh pr create` yourself.
+- Show the draft **verbatim** for review. The skill itself never runs `git commit` or
+  `gh pr create`; committing and opening the PR follow the session's own rules.
 - No open model matches Claude's writing — for a side-by-side calibration against
   Claude, use `/draft-critic`.
 

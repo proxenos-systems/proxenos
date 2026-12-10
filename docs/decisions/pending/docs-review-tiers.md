@@ -17,7 +17,7 @@
 
 - **Date:** 2026-11-27
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-review-post-unasked-1
 - **Question:** The first review of the PR carrying rr-review-tiers-1 found that the tier lists left some paths in no tier and gave no tier for a PR whose changes fall in more than one, that T3's one delta had no earning condition, that T1 changed nothing at a PR's first review while a separate "risky PR" list chose its effort, and that the PR template did not prompt for the tier the rule depends on. How are they settled?
 - **Decision:** A PR takes the highest tier any of its changes falls in. `.github/workflows/` is T1 and `.claude/skills/` is T2. On T3 the one delta is earned only by a factual defect (a wrong cite, run id or pin), never by wording. A T1 PR's first review runs at `high` effort by default, in place of the doc's separate "risky PR" list; the maintainer's offer of effort and model can still change it. The PR template's Summary gains a one-line Tier prompt.
 - **Why:** A rule that names a tier for every PR and an earning condition for every delta leaves nothing to guess at the delta request.

@@ -230,7 +230,8 @@ Draft-Provenance: commit message body by Qwen3.6-35B-A3B-OptiQ-4bit (local, via 
 ```
 
 The block's shape is enforced by the committed `.githooks/commit-msg` hook (activated with
-the pre-push hook by `git config core.hooksPath .githooks`; `--no-verify` bypasses): a
+the pre-push hook by `git config core.hooksPath .githooks`; `--no-verify` bypasses, which
+is the operator's call, never a session's): a
 `Co-Authored-By:` trailer is the first trailer line, `Draft-Provenance:` is the last line
 of the message, and no `Claude-Session:` line appears anywhere. A `Ruling:` line, when the
 commit rests on a ruling, sits between them.
