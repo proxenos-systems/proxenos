@@ -435,6 +435,21 @@ def structure(text, all_jobs):
     check("linux-nofile-below-target-fails-fast", block is not None
           and block.start() < script.find("cargo nextest run --workspace --exclude proxenos-factor --exclude proxenos-piv-card --profile ci"), script)
 
+    # The Firecracker live tier (t13/139) is pinned whole, comments aside: its
+    # `if:`, its env (the require switch among it), no other key (no
+    # continue-on-error), and its script, whose one exit 0 is the no-guest
+    # arm, whose /dev/kvm arm then fails the step, and whose nextest line
+    # swallows nothing. Any edit to the step fails this row until FC_LIVE_STEP
+    # is updated on purpose in the same change. A comment line holding `${{`
+    # fails it too: GitHub expands an expression in `run:` text before the
+    # shell sees it, comment lines included, so it could add a command.
+    fc_found = found_step(all_jobs["linux"], "      - name: test (firecracker live tier, self-hosted only)\n")
+    fc_live = code(fc_found) if fc_found else "no 'test (firecracker live tier, self-hosted only)' step\n"
+    fc_hidden = [line for line in (fc_found or "").splitlines() if line.lstrip().startswith("#") and "${{" in line]
+    check("linux-fc-live-step-exact", fc_live == FC_LIVE_STEP and not fc_hidden,
+          "".join(difflib.unified_diff(FC_LIVE_STEP.splitlines(keepends=True), fc_live.splitlines(keepends=True),
+                                       "FC_LIVE_STEP", "ci.yml")) + "".join(f"comment with an expression: {line}\n" for line in fc_hidden))
+
 
 def verdict_rows(gate):
     verdict = step(gate, "- name: Verdict over every gate job")
@@ -828,6 +843,33 @@ def directive_rows(all_jobs, root):
 EMBED = "      - name: Embed this commit's Firecracker guest (self-hosted only)\n"
 FETCH = "      - name: Fetch this commit's Firecracker guest image (self-hosted only)\n"
 GUEST_GUARD = "runner.environment == 'self-hosted' && needs.guest-image-firecracker.result == 'success'"
+FC_LIVE_STEP = """      - name: test (firecracker live tier, self-hosted only)
+        if: runner.environment == 'self-hosted'
+        env:
+          PROXENOS_LIVE_FIRECRACKER_TESTS: "1"
+          PROXENOS_REQUIRE_LIVE_SANDBOX: "1"
+          FC_GUEST_RESULT: ${{ needs.guest-image-firecracker.result }}
+        run: |
+          set -euo pipefail
+          if [ "$FC_GUEST_RESULT" != success ]; then
+            echo "::notice::no Firecracker guest from this commit (guest-image-firecracker: ${FC_GUEST_RESULT}); the live tier cannot run. The 'Require this commit's Firecracker guest image' step fails the lane."
+            exit 0
+          fi
+          if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
+            echo "::error::/dev/kvm is not read-write on this runner: the live micro-VM tier cannot run."
+            exit 1
+          fi
+          archive="${PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE:?the embed step did not run}"
+          [ -s "$archive" ] || { echo "::error::guest archive missing or empty: $archive"; exit 1; }
+          [ -x "${PROXENOS_FIRECRACKER_BINARY:?}" ] || { echo "::error::VMM not executable: $PROXENOS_FIRECRACKER_BINARY"; exit 1; }
+          dir="${RUNNER_TEMP}/fc-guest"
+          mkdir -p "$dir"
+          trap 'rm -rf "$dir"' EXIT
+          zstd -dc "$archive" | tar -C "$dir" -xf - vmlinux rootdisk.ext4
+          export PROXENOS_FIRECRACKER_GUEST_KERNEL="$dir/vmlinux"
+          export PROXENOS_FIRECRACKER_GUEST_ROOTDISK="$dir/rootdisk.ext4"
+          sha256sum "$PROXENOS_FIRECRACKER_BINARY" "$PROXENOS_FIRECRACKER_GUEST_KERNEL" "$PROXENOS_FIRECRACKER_GUEST_ROOTDISK"
+          cargo nextest run -p proxenos-sandbox --profile ci -E 'test(/^firecracker::live_/)'"""
 PREBUILT_SET = re.compile(r"PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE(=|: )")
 REQUIRE_SET = re.compile(r"PROXENOS_REQUIRE_FIRECRACKER_TIER(=|: )")
 UNPACK_DIR_SET = re.compile(r"PROXENOS_TEST_FC_GUEST_DIR(=|: )")

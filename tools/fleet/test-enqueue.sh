@@ -15,10 +15,15 @@
 # refusing a PR neither queued nor merged, and --watch's exits: merged, ejected,
 # closed, a merge whose state lags its entry's removal, an entry that shows
 # up a sweep late, a queue or PR state that cannot be read, and the deadline
-# (set, reached on a failed sweep, cut short to, and the 3 h default). The
-# fake counts queue reads (the check before the PR's own state is read 1,
-# each watch sweep one more); a scenario's `queue.N` / `state.N` / `run.N` answer from read N on until a
-# higher N takes over. Registered in panoptest.toml.
+# (set, reached on a failed sweep, cut short to, and the 3 h default), and the
+# stall line: once per run at or past ENQUEUE_STALL_SECS, silent below it, on
+# hosted labels (ubuntu-, windows-, macos-), on a job with a runner or
+# already started, on a wait that is not a whole number, on a run with no
+# `linux` job, on a failed jobs read and on a concluded run (no jobs read at
+# all), and a bad ENQUEUE_STALL_SECS. The fake counts queue reads (the check before the PR's
+# own state is read 1, each watch sweep one more); a scenario's `queue.N` /
+# `state.N` / `run.N` / `jobs.N` answer from read N on until a higher N takes
+# over. Registered in panoptest.toml.
 set -uo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -79,6 +84,14 @@ case "$*" in
     latest state OPEN; echo ;;
   'run list --event merge_group --limit 100 --json databaseId,headBranch,status,conclusion --jq '*)
     latest run ;;
+  # A run's jobs, as the filter prints the `linux` one: status, runner name,
+  # labels and seconds waited, unit-separated; nothing when the run has no
+  # `linux` job, which the filter's `// empty` makes so (matched here, since
+  # the fake stands in for gh's jq). Each read records its run id.
+  'api repos/{owner}/{repo}/actions/runs/'*'/jobs?per_page=100 --jq [.jobs[] | select(.name == "linux")][0] // empty'*)
+    id="${2#repos/\{owner\}/\{repo\}/actions/runs/}"; echo "${id%%/*}" >>"$FAKE/jobs_read"
+    if [ -e "$FAKE/jobsfail" ]; then echo 'HTTP 502: Bad Gateway' >&2; exit 1; fi
+    latest jobs ;;
   *) echo "$*" >>"$FAKE/unexpected"; echo "fake gh: unexpected call: $*" >&2; exit 99 ;;
 esac
 EOF
@@ -118,16 +131,19 @@ fails=0
 # `watch_max` set ENQUEUE_POLL_SECS and ENQUEUE_WATCH_MAX_SECS, and every
 # interval the watch sleeps must equal the first (60 when unset), unless
 # `want_slept` lists the exact waits, one a line. `no_gh` runs the script with
-# no gh on PATH.
+# no gh on PATH. `stall_secs` sets ENQUEUE_STALL_SECS. A needle `none:TEXT`
+# must appear on no line. A scenario with `want_jobs` must read the jobs of
+# exactly those runs, one a line in order (an empty file: no jobs read).
 row() {
   local name="$1" want_exit="$2" want_reads="$3" args="$4"; shift 4
-  local fake="$tmp/$name" out status reads pid killer needle poll max path="$tmp/bin:$PATH" verdict=PASS
+  local fake="$tmp/$name" out status reads pid killer needle poll max stall path="$tmp/bin:$PATH" verdict=PASS
   echo 0 >"$fake/reads"
   poll="$(cat "$fake/poll_secs" 2>/dev/null)"
   max="$(cat "$fake/watch_max" 2>/dev/null)"
+  stall="$(cat "$fake/stall_secs" 2>/dev/null)"
   [ -e "$fake/no_gh" ] && path="$tmp/nogh"
   # shellcheck disable=SC2086 # the args column is word-split on purpose
-  PATH="$path" FAKE="$fake" ENQUEUE_POLL_SECS="$poll" ENQUEUE_WATCH_MAX_SECS="$max" \
+  PATH="$path" FAKE="$fake" ENQUEUE_POLL_SECS="$poll" ENQUEUE_WATCH_MAX_SECS="$max" ENQUEUE_STALL_SECS="$stall" \
     "$here/enqueue.sh" $args >"$fake/out" 2>&1 &
   pid=$!
   # A watch that never decides is a failed row, not a hung table. The killer
@@ -162,12 +178,20 @@ row() {
       verdict="FAIL (slept $(sort -u "$fake/slept" | tr '\n' ' ')between sweeps, expected ${poll:-60})"
     fi
   fi
+  if [ "$verdict" = PASS ] && [ -e "$fake/want_jobs" ] \
+    && [ "$(cat "$fake/jobs_read" 2>/dev/null)" != "$(cat "$fake/want_jobs")" ]; then
+    verdict="FAIL (read the jobs of runs '$(tr '\n' ' ' <"$fake/jobs_read" 2>/dev/null)', expected '$(tr '\n' ' ' <"$fake/want_jobs")')"
+  fi
   if [ "$verdict" = PASS ]; then
     for needle in "$@"; do
       case "$needle" in
         once:*)
           if [ "$(grep -Fc -- "${needle#once:}" <<<"$out")" -ne 1 ]; then
             verdict="FAIL (not on exactly one line: ${needle#once:})"; break
+          fi ;;
+        none:*)
+          if grep -Fq -- "${needle#none:}" <<<"$out"; then
+            verdict="FAIL (present, must not be: ${needle#none:})"; break
           fi ;;
         *) grep -Fq -- "$needle" <<<"$out" || { verdict="FAIL (missing: $needle)"; break; } ;;
       esac
@@ -224,6 +248,10 @@ row watch-max-zero 2 0 "1 --head $SHA --watch" 'ENQUEUE_WATCH_MAX_SECS must be a
 ok_pr watch-max-octal
 put watch-max-octal watch_max '010'
 row watch-max-octal 2 0 "1 --head $SHA --watch" 'ENQUEUE_WATCH_MAX_SECS must be a positive integer of seconds: 010'
+
+ok_pr stall-secs-octal
+put stall-secs-octal stall_secs '010'
+row stall-secs-octal 2 0 "1 --head $SHA --watch" 'ENQUEUE_STALL_SECS must be a positive integer of seconds: 010'
 
 ok_pr gh-missing
 put gh-missing no_gh ''
@@ -498,6 +526,121 @@ put watch-deadline-default poll_secs '600'
 put watch-deadline-default queue.2 '#1:3:QUEUED\n'
 row watch-deadline-default 3 20 "1 --head $SHA --watch" \
   "gave up after 10800s (ENQUEUE_WATCH_MAX_SECS=10800) — #1's last-seen queue state: #1:3:QUEUED"
+
+# --- the stall line: report only ---------------------------------------------
+
+# jobs <scenario> <N> <status> <runner name> <labels> <seconds waited>: the
+# `linux` job as the jobs filter prints it, from queue read N on. The labels
+# are made up; the script never prints them.
+jobs() { local IFS="$US" f=("$3" "$4" "$5" "$6"); printf '%s\n' "${f[*]}" >"$tmp/$1/jobs.$2"; }
+# A queue run in progress at sweep 2 (read 2) whose PR merges at sweep 3.
+stall_pr() {
+  ok_pr "$1"
+  put "$1" want_oid "$SHA\n"
+  put "$1" queue.2 '#1:1:AWAITING_CHECKS\n'
+  put "$1" run.2 '901 in_progress\n'
+  put "$1" state.3 'MERGED'
+}
+STALL='its linux job has waited'
+
+# Past the 300 s default: one line naming the run and the wait, and that run's
+# jobs are not read again; the exit is the merge's.
+stall_pr watch-stall-fires
+put watch-stall-fires state.3 'OPEN'
+put watch-stall-fires state.4 'MERGED'
+jobs watch-stall-fires 2 queued '' pool-a 412
+jobs watch-stall-fires 3 queued '' pool-a 472
+put watch-stall-fires want_jobs '901'
+row watch-stall-fires 0 4 "1 --head $SHA --watch" 'none:a read failed' \
+  "once:$STALL" 'merge_group run 901: its linux job has waited 412s with no runner (ENQUEUE_STALL_SECS=300); report only' \
+  'MERGED #1 after 120s'
+
+# A second run (an entry re-built) gets its own line.
+stall_pr watch-stall-new-run
+put watch-stall-new-run state.3 'OPEN'
+put watch-stall-new-run run.3 '902 in_progress\n'
+put watch-stall-new-run state.4 'MERGED'
+jobs watch-stall-new-run 2 queued '' pool-a 412
+jobs watch-stall-new-run 3 queued '' pool-a 330
+put watch-stall-new-run want_jobs '901\n902'
+row watch-stall-new-run 0 4 "1 --head $SHA --watch" \
+  'merge_group run 901: its linux job has waited 412s' 'merge_group run 902: its linux job has waited 330s'
+
+# "Or longer": the wait at exactly the threshold fires.
+stall_pr watch-stall-at-threshold
+jobs watch-stall-at-threshold 2 queued '' pool-a 300
+put watch-stall-at-threshold want_jobs '901'
+row watch-stall-at-threshold 0 3 "1 --head $SHA --watch" "once:$STALL" 'has waited 300s with no runner'
+
+stall_pr watch-stall-below
+jobs watch-stall-below 2 queued '' pool-a 299
+put watch-stall-below want_jobs '901'
+row watch-stall-below 0 3 "1 --head $SHA --watch" "none:$STALL" 'MERGED #1 after 60s'
+
+stall_pr watch-stall-threshold
+put watch-stall-threshold stall_secs '900'
+jobs watch-stall-threshold 2 queued '' pool-a 899
+put watch-stall-threshold want_jobs '901'
+row watch-stall-threshold 0 3 "1 --head $SHA --watch" "none:$STALL" 'MERGED #1 after 60s'
+
+stall_pr watch-stall-hosted
+jobs watch-stall-hosted 2 queued '' 'ubuntu-latest' 900
+put watch-stall-hosted want_jobs '901'
+row watch-stall-hosted 0 3 "1 --head $SHA --watch" "none:$STALL" 'MERGED #1 after 60s'
+
+# One label that is not a hosted image name is enough.
+stall_pr watch-stall-mixed-labels
+jobs watch-stall-mixed-labels 2 queued '' 'ubuntu-latest,pool-a' 900
+put watch-stall-mixed-labels want_jobs '901'
+row watch-stall-mixed-labels 0 3 "1 --head $SHA --watch" "once:$STALL"
+
+stall_pr watch-stall-assigned
+jobs watch-stall-assigned 2 queued 'runner-1' pool-a 900
+put watch-stall-assigned want_jobs '901'
+row watch-stall-assigned 0 3 "1 --head $SHA --watch" "none:$STALL" 'MERGED #1 after 60s'
+
+stall_pr watch-stall-started
+jobs watch-stall-started 2 in_progress '' pool-a 900
+put watch-stall-started want_jobs '901'
+row watch-stall-started 0 3 "1 --head $SHA --watch" "none:$STALL" 'MERGED #1 after 60s'
+
+# The other hosted image names are hosted too.
+stall_pr watch-stall-hosted-windows
+jobs watch-stall-hosted-windows 2 queued '' 'windows-latest' 900
+put watch-stall-hosted-windows want_jobs '901'
+row watch-stall-hosted-windows 0 3 "1 --head $SHA --watch" "none:$STALL" 'MERGED #1 after 60s'
+
+stall_pr watch-stall-hosted-macos
+jobs watch-stall-hosted-macos 2 queued '' 'macos-15' 900
+put watch-stall-hosted-macos want_jobs '901'
+row watch-stall-hosted-macos 0 3 "1 --head $SHA --watch" "none:$STALL" 'MERGED #1 after 60s'
+
+# A wait that is not a whole number of seconds never reaches the comparison.
+stall_pr watch-stall-bad-wait
+jobs watch-stall-bad-wait 2 queued '' pool-a '12:00'
+put watch-stall-bad-wait want_jobs '901'
+row watch-stall-bad-wait 0 3 "1 --head $SHA --watch" "none:$STALL" 'none:syntax error' 'MERGED #1 after 60s'
+
+# A run with no `linux` job: the filter prints nothing, and nothing is said.
+stall_pr watch-stall-no-linux-job
+put watch-stall-no-linux-job want_jobs '901'
+row watch-stall-no-linux-job 0 3 "1 --head $SHA --watch" "none:$STALL" 'MERGED #1 after 60s'
+
+# A jobs read that fails is "none": no line, no failed-read count, the same
+# exit and sweeps as without it.
+stall_pr watch-stall-read-fails
+put watch-stall-read-fails jobsfail ''
+jobs watch-stall-read-fails 2 queued '' pool-a 900
+put watch-stall-read-fails want_jobs '901'
+row watch-stall-read-fails 0 3 "1 --head $SHA --watch" "none:$STALL" 'none:a read failed' 'none:HTTP 502' \
+  'MERGED #1 after 60s'
+
+# A concluded run's jobs are never read.
+stall_pr watch-stall-concluded
+put watch-stall-concluded run.2 '901 failure\n'
+jobs watch-stall-concluded 2 queued '' pool-a 900
+put watch-stall-concluded want_jobs ''
+row watch-stall-concluded 0 3 "1 --head $SHA --watch" "none:$STALL" 'MERGED #1 after 60s'
 
 if [ "$fails" -ne 0 ]; then echo "test-enqueue: $fails row(s) FAILED"; exit 1; fi
 echo 'test-enqueue: every row PASSED'

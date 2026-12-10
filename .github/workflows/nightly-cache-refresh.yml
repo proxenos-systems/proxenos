@@ -385,6 +385,16 @@ jobs:
       - name: rustdoc
         shell: bash
         run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace
+      - name: Cache report
+        # ci.yml's windows step, verbatim. KEEP IN LOCKSTEP with it. After a
+        # refused wipe this sizes the target/ that was left in place.
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: bash
+        env:
+          CI_CACHE_REPORT_TARGET_ONLY: "1"
+        run: scripts/ci-cache-report.sh
 
   refresh-macos:
     # The macos lane's twin, on the self-hosted macOS runner: same wipe, then

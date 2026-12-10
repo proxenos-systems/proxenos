@@ -279,13 +279,13 @@
 
 **[138](./138-t13-122-is-closed-fixed-with-a-discrimination-run-for-one-of-its-two-pins.md)** t13/122 is closed Fixed with a discrimination run for one of its two pins — Owed · defect · minor · cost.
 
-**[139](./139-the-firecracker-live-tests-self-skip-to-a-pass-with-no-require-switch-consulted.md)** The Firecracker live tests self-skip to a pass with no require switch consulted — Owed · defect · minor · cost.
+**[139](./139-the-firecracker-live-tests-self-skip-to-a-pass-with-no-require-switch-consulted.md)** The Firecracker live tests self-skip to a pass with no require switch consulted — Fixed · defect · minor · cost. Fixed: PR #920 (2026-12-09) — shipped crates/proxenos-sandbox/tests/integration/firecracker.rs::defer_live_firecracker; deviation the live-tier step's `/dev/kvm` arm fails the step by reading only, never by a run, and both opt-ins stay plain skips (Bounds); pin crates/proxenos-sandbox/tests/integration/firecracker.rs::live_boot_handshake_exec_and_mac_stack; run 20261210-022146Z-2445331-000000 MET 0/1; record T13zb; applies when PROXENOS_REQUIRE_LIVE_SANDBOX is set, as in ci.yml's Firecracker live-tier step
 
-**[140](./140-the-windows-lane-has-no-target-size-guard.md)** The windows lane has no target/ size guard — Owed · hardening · cost.
+**[140](./140-the-windows-lane-has-no-target-size-guard.md)** The windows lane has no target/ size guard — Fixed · hardening · cost. Fixed: PR #922 (2026-12-09) — shipped scripts/ci-cache-report.sh::size_kib; deviation on Windows only target/ and free space are sized, and the warning has not fired on a runner: #922's windows job 148835778250 at f164143b printed "target/: 16 GiB (warn above 100 GiB)", under the mark, and no du there exited non-zero after printing its total; pin scripts/test-ci-cache-report.sh::target-first; run 20261210-024759Z-94127-000000 VIOLATED; applies when the windows lane or refresh-windows runs, the only steps that set CI_CACHE_REPORT_TARGET_ONLY
 
 **[141](./141-a-warm-macos-lane-job-recompiled-proxenos-sandbox-and-its-dependents.md)** A warm macos-lane job recompiled proxenos-sandbox and its dependents — Owed · limitation · later-phase.
 
-**[142](./142-the-queue-watch-cannot-see-a-linux-job-waiting-with-no-runner.md)** The queue watch cannot see a `linux` job waiting with no runner — Owed · hardening · later-phase.
+**[142](./142-the-queue-watch-cannot-see-a-linux-job-waiting-with-no-runner.md)** The queue watch cannot see a `linux` job waiting with no runner — Fixed · hardening · later-phase. Fixed: PR #922 (2026-12-09) — shipped tools/fleet/enqueue.sh::linux_stall; deviation the line never prints the labels (rr-cif-plan-1), only the linux job is read (owed release-readiness/t13/150), hosted is decided by label prefix, which assumes no self-hosted label starts with one, the wait counts from the job's creation, which comes after its needs finish, and it has not run against a real pool outage; pin tools/fleet/test-enqueue.sh::watch-stall-fires; run 20261210-024900Z-55085-000000 VIOLATED; applies when enqueue.sh --watch runs and the PR's newest merge_group run has no conclusion
 
 **[143](./143-a-failed-nightly-target-delete-leaves-an-aside-that-nothing-removes.md)** A failed nightly target/ delete leaves an aside that nothing removes — Owed · limitation · cost.
 
@@ -295,15 +295,15 @@
 
 **[146](./146-the-daily-hosted-linux-cache-refresh-outlived-its-routine-consumer.md)** The daily hosted `linux` cache refresh outlived its routine consumer — Owed · deferred-refinement · cost.
 
-<!-- owed/release-readiness/t13/147: unfiled -->
+**[147](./147-the-attach-relay-stalls-on-a-1-mib-full-duplex-echo.md)** The attach relay stalls on a 1 MiB full-duplex echo — Fixed · defect · moderate · cost. Fixed: PR #925 (2026-12-09) — shipped crates/proxenos-test-client/src/attach_relay.rs::relay; deviation `--raw` is not stall-free: in the final live run it stalled 1 of 3 at 1 MiB and plain mode 3 of 3, a daemon-side stall that owed/release-readiness/t13/151 holds (traced for plain, inferred for `--raw`); pin crates/proxenos-test-client/src/attach_relay.rs::p1_a_1_mib_echo_completes; run 20261210-040117Z-19657-000000 MET 0/2; applies when always
 
-<!-- owed/release-readiness/t13/148: unfiled -->
+**[148](./148-a-throwaway-proxd-s-native-linux-sandbox-exits-at-create-on-odin.md)** A throwaway proxd's native_linux sandbox exits at create on odin — Owed · limitation · cost.
 
 **[149](./149-the-resource-sampler-runs-only-on-the-linux-guest-jobs-not-on-macos-and-windows.md)** The resource sampler runs only on the Linux guest jobs, not on the macOS and Windows runners — Owed · deferred-feature · cost.
 
-<!-- owed/release-readiness/t13/150: unfiled -->
+**[150](./150-the-queue-watch-does-not-report-a-job-other-than-linux-waiting-on-its-self-hosted-runner.md)** The queue watch does not report a job other than linux waiting on its self-hosted runner — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t13/151: unfiled -->
+**[151](./151-attach-stalls-on-a-1-mib-echo-in-the-daemon-s-control-channel.md)** Attach stalls on a 1 MiB echo in the daemon's control channel — Owed · defect · moderate · cost.
 
 <!-- owed/release-readiness/t13/152: unfiled -->
 
@@ -322,6 +322,26 @@
 <!-- owed/release-readiness/t13/159: unfiled -->
 
 <!-- owed/release-readiness/t13/160: unfiled -->
+
+<!-- owed/release-readiness/t13/161: unfiled -->
+
+<!-- owed/release-readiness/t13/162: unfiled -->
+
+<!-- owed/release-readiness/t13/163: unfiled -->
+
+<!-- owed/release-readiness/t13/164: unfiled -->
+
+<!-- owed/release-readiness/t13/165: unfiled -->
+
+<!-- owed/release-readiness/t13/166: unfiled -->
+
+<!-- owed/release-readiness/t13/167: unfiled -->
+
+<!-- owed/release-readiness/t13/168: unfiled -->
+
+<!-- owed/release-readiness/t13/169: unfiled -->
+
+<!-- owed/release-readiness/t13/170: unfiled -->
 
 <!-- tracker:index:end -->
 

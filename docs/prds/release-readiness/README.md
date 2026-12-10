@@ -6625,6 +6625,79 @@ the counts' comment. Neither of the last two changes what the test asserts.)*
     (62 run: 62 passed, 2 skipped) and its doctests (1 passed); and on f5947105's staged merge;
     `fast` and `win` also PASSED before 6a944601 and 131a919f.
 
+*Close texts (2026-12-09, release-readiness/T13zb — the referenced form, as T13za's block above:
+the item below is indexed by `results/T13zb.jsonl`, registered in
+`results/evidence-registry.json`, and its cited runs' verdicts are
+`results/transcripts/T13zb/evidence/verdicts.jsonl`. Branch `fix/fc-live-require-switch` from
+main e487c2cf. One batch at eba288d0, on a clean tree dirty only by the splice: S1-S4 and their
+control on odin (Linux, x86_64), G1-G10, C1 and their control on mac-dev (macOS 27.2.1, arm64);
+the predictions, the patches, the scripts and the batch logs are in `results/transcripts/T13zb/`.
+The commits after eba288d0 up to this record's rev change docs only.)*
+
+- **owed/release-readiness/t13/139 — The Firecracker live tests self-skip to a pass with no
+  require switch consulted**
+  - **What shipped** (fb5df270): in `crates/proxenos-sandbox/tests/integration/firecracker.rs`,
+    the live fixture's give-ups after the opt-in (an unset or missing VMM, kernel or rootdisk)
+    go through `live_artifact` to `defer_live_firecracker`. Under
+    `PROXENOS_REQUIRE_LIVE_SANDBOX` the test fails, naming what is missing; without it, a
+    `skipping firecracker live test: DEFERRED[live-sandbox]` line. ci.yml's Firecracker
+    live-tier step sets the switch, and its `/dev/kvm` arm fails the step (`::error::`,
+    `exit 1`) where it had exited 0 with a `::notice::`. The opt-in
+    `PROXENOS_LIVE_FIRECRACKER_TESTS` and the egress arms' `PROXENOS_LIVE_INTERNET_TESTS` stay
+    plain `skipping` lines (rr-fc-selfskip-plan-1), so the workspace test step, which sets the
+    switch without the opt-in on every Linux runner, still skips these tests.
+  - **What shipped** (322196aa, 2a6574b5, d22482d9): `scripts/ci-gate-table.py`'s row
+    `linux-fc-live-step-exact` pins the live-tier step whole: its text, comment lines left out,
+    must equal `FC_LIVE_STEP`, and no comment line may hold `${{`, since GitHub expands an
+    expression in `run:` text before the shell runs. It replaced four piecemeal rows after the
+    review rounds (rr-920-delta2-triage-1). 8e493219, 5ae001c0 and eba288d0 change only
+    comments and docs.
+  - **The pin, both ways** (panoptest `discriminate`, filter
+    `test(/(^|::)live_boot_handshake_exec_and_mac_stack$/)`, on odin with
+    `PROXENOS_REQUIRE_LIVE_SANDBOX=1`, `PROXENOS_LIVE_FIRECRACKER_TESTS=1` and the three artifact
+    paths set, the predictions frozen first). Splice S1 (`e1cb92f3e9405951`, the VMM's path
+    replaced by a missing file) `20261210-022146Z-2445331-000000` MET, 1 run / 0 passed / 1
+    failed, the pin failing at `firecracker.rs:508:18`, "PROXENOS_REQUIRE_LIVE_SANDBOX is set,
+    but the Firecracker live fixture could not be built: PROXENOS_FIRECRACKER_BINARY =
+    /nonexistent/fc-splice/firecracker does not exist"; S2 (`885952f45f44b6a3`, the kernel's)
+    `20261210-022150Z-2445896-000000` MET, 1 / 0 / 1, at `:509:24`; S3 (`80da8357351bf0e9`, the
+    rootdisk's) `20261210-022152Z-2446457-000000` MET, 1 / 0 / 1, at `:510:26`; S4
+    (`d794565af97efcab`, the kernel's variable unset) `20261210-022154Z-2447017-000000` MET,
+    1 / 0 / 1, at `:508:24`, "… PROXENOS_FIRECRACKER_GUEST_KERNEL_SPLICED_UNSET is unset"
+    (`S1-failure-excerpt.txt` … `S4-failure-excerpt.txt`); control
+    `20261210-022105Z-2416630-000000` VIOLATED, 1 run / 1 passed / 0 failed. Odin's run records
+    hold no git head: the driver logged HEAD eba288d0 and a clean tree before its sync, and on
+    odin the spliced file's sha256 was checked before each splice (`e39f3e6f…`, the head's),
+    after the apply (the predicted spliced sha256) and after the reverse. That ties the spliced
+    file, not the whole tree.
+  - **The gate-table row, both ways** (panoptest `ci-gate-table`, on mac-dev; each run records
+    head eba288d0, dirty by its splice, the control clean): G1-G10 each VIOLATED, with exactly
+    `linux-fc-live-step-exact` failing and 592 rows passing: G1 (`2b15a7afec008635`, the
+    switch's env line dropped) `20261210-021602Z-97818-000000`, G2 (`f7af5fe9ff9c1120`, the
+    `/dev/kvm` arm exits 0) `20261210-021621Z-7039-000000`, G3 (`6e311b4d9a8d3f31`, the step's
+    `if:` never true) `20261210-021639Z-16063-000000`, G4 (`72b1d7d36550df89`, the no-guest
+    arm's condition inverted) `20261210-021657Z-24360-000000`, G5 (`bdbdf939a954341e`,
+    `continue-on-error: true`) `20261210-021715Z-32208-000000`, G6 (`69c287e588216be2`,
+    `|| true` on the nextest line) `20261210-021736Z-46898-000000`, G7 (`c83aa691edcfa879`, a
+    second `exit 0`) `20261210-021801Z-60389-000000`, G8 (`bdfe586ff20faec2`, a bare `exit`)
+    `20261210-021830Z-79792-000000`, G9 (`a25468672a0ce988`, the two arms swapped)
+    `20261210-021858Z-98729-000000`, G10 (`2798b4dbecda9b6e`, an expression in a script comment)
+    `20261210-021923Z-17913-000000`; C1 (`a0812799ef9f0f16`, a comment-only edit)
+    `20261210-021942Z-26462-000000` MET, 593 passing; control `20261210-022001Z-41396-000000`
+    MET, 593 passing.
+  - **Not pinned by a run:** the `/dev/kvm` arm's `exit 1` (rr-fc-selfskip-plan-1), read only.
+    The embed step's `PROXENOS_REQUIRE_FIRECRACKER_TIER=1` should fail the daemon tests first,
+    and the live-tier step, whose `if:` holds no `always()`, is then skipped; the arm's text is
+    pinned by the row.
+  - **Deviations:** the `/dev/kvm` arm is proved by reading only; both opt-ins stay plain skips;
+    the skip line carries no test name (declined in review, rr-920-review1-triage-1). A batch at
+    d22482d9 had the same verdicts and counts; it was made again at eba288d0, whose comment edit
+    is in the file the G splices edit (rr-920-final-docs-1), and nothing in it is cited.
+  - **Gates:** `scripts/gate.sh fast` PASSED before each commit, and `scripts/gate.sh win`
+    before eba288d0 and in the pre-push hook of the first two pushes (8e493219, 5ae001c0). CI
+    at eba288d0: run 48453052828 green, the Firecracker live tier 14 of 14 on a self-hosted
+    runner.
+
 *Close texts (2026-12-09, release-readiness/T13zc — the referenced form, as T13za's block above:
 the item below is indexed by `results/T13zc.jsonl`, registered in
 `results/evidence-registry.json`, and its cited runs' verdicts are

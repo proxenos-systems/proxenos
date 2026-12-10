@@ -154,6 +154,10 @@
       "id_pattern": "owed/release-readiness/t13/(?:\\d{2}|[1-9]\\d{2})",
       "anchor": "*Close texts (2026-11-28, release-readiness/T13za — "
     },
+    "T13zb": {
+      "id_pattern": "owed/release-readiness/t13/(?:\\d{2}|[1-9]\\d{2})",
+      "anchor": "*Close texts (2026-12-09, release-readiness/T13zb — "
+    },
     "T13zc": {
       "id_pattern": "owed/release-readiness/t13/(?:\\d{2}|[1-9]\\d{2})",
       "anchor": "*Close texts (2026-12-09, release-readiness/T13zc — "

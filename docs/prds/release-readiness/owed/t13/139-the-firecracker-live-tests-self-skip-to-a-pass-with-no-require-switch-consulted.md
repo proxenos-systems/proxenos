@@ -1,11 +1,12 @@
 # owed/release-readiness/t13/139 — The Firecracker live tests self-skip to a pass with no require switch consulted
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** minor
 > **Owed-because:** cost
 > **Filed:** 2026-12-09 — a side-agent note relayed by the s8-exec lane, routed by the arbiter
 > (rr-fc-selfskip-1); number assigned by the orchestrator
+> **Fixed:** PR #920 (2026-12-09) — shipped crates/proxenos-sandbox/tests/integration/firecracker.rs::defer_live_firecracker; deviation the live-tier step's `/dev/kvm` arm fails the step by reading only, never by a run, and both opt-ins stay plain skips (Bounds); pin crates/proxenos-sandbox/tests/integration/firecracker.rs::live_boot_handshake_exec_and_mac_stack; run 20261210-022146Z-2445331-000000 MET 0/1; record T13zb; applies when PROXENOS_REQUIRE_LIVE_SANDBOX is set, as in ci.yml's Firecracker live-tier step
 
 ## The gap
 
@@ -22,17 +23,17 @@ tests' names show it.
 ## Bounds
 
 - Test code only; no product path. docs/future/0299 covers the same shape in `native_linux.rs` only.
-- ci.yml's live-tier step (:571-613) sets `PROXENOS_LIVE_FIRECRACKER_TESTS`, fails on a missing
-  archive or VMM, and exports the kernel and rootdisk, so the fixture's give-ups cannot fire there.
-  Its no-guest arm (:595-598) and `/dev/kvm` arm (:599-602) exit 0 with a `::notice::`. After the
-  first, the `Require this commit's Firecracker guest image` step (:614-625) fails the lane; the
-  second is not reached, as the embed step's `PROXENOS_REQUIRE_FIRECRACKER_TIER=1` (:446) fails the
-  workspace nextest step (:486) on the daemon tests and the live-tier step's `if:` (:589) holds no
-  `always()`. What reads green there: the egress git-clone arms, unless the runner's env file sets
-  `PROXENOS_LIVE_INTERNET_TESTS` (a recorded skip: `docs/build/self-hosted-ci-runner.md` :255-257).
-- The workspace nextest step sets `PROXENOS_REQUIRE_LIVE_SANDBOX` (:518) on every Linux runner,
-  hosted included, without the opt-in (only :591 sets it) and runs these tests: today the opt-in
-  give-up is what skips them there.
+- ci.yml's live-tier step (:571-621) sets `PROXENOS_LIVE_FIRECRACKER_TESTS` and the switch
+  (:598-599), fails on a missing archive or VMM, and exports the kernel and rootdisk, so the
+  fixture's give-ups cannot fire there. Its no-guest arm (:603-606) exits 0 with a `::notice::`, and
+  the next step (:622-633) fails the lane. Its `/dev/kvm` arm (:607-610) fails the step
+  (`::error::`, `exit 1`), though the embed step's `PROXENOS_REQUIRE_FIRECRACKER_TIER=1` (:446)
+  should fail the workspace nextest step (:486) first, and the step's `if:` (:596) holds no
+  `always()`. The gate table's `linux-fc-live-step-exact` row pins the step whole. What reads green
+  there: the egress git-clone arms, unless the runner's env file sets `PROXENOS_LIVE_INTERNET_TESTS`
+  (a recorded skip: `docs/build/self-hosted-ci-runner.md` :255-257).
+- The workspace nextest step sets the switch (:518) on every Linux runner, hosted included, without
+  the opt-in (only :598 sets it), so the opt-in's `skipping` give-up skips these tests there.
 
 ## Candidate fix
 

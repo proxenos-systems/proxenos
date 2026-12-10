@@ -1,0 +1,127 @@
+S1 S1-vmm-missing.patch crates/proxenos-sandbox/tests/integration/firecracker.rs e39f3e6f66c04b4c2c46c755619ddf6d676aebdc7ecb041088a603dd6684369f 645ffa37f7a835fa48e8f46c06d964c6081f48f46f2c556a507851f982e5c18b
+S2 S2-kernel-missing.patch crates/proxenos-sandbox/tests/integration/firecracker.rs e39f3e6f66c04b4c2c46c755619ddf6d676aebdc7ecb041088a603dd6684369f 0ed5c35255638e29084ea4017cb8467cd9806cd589857ed2703c484071b443e4
+S3 S3-rootdisk-missing.patch crates/proxenos-sandbox/tests/integration/firecracker.rs e39f3e6f66c04b4c2c46c755619ddf6d676aebdc7ecb041088a603dd6684369f 5244675100368097a45dde29f2e8c28f48252e6eec634e8d41947819b63df97d
+S4 S4-kernel-var-unset.patch crates/proxenos-sandbox/tests/integration/firecracker.rs e39f3e6f66c04b4c2c46c755619ddf6d676aebdc7ecb041088a603dd6684369f 0b69712282981a86e3bd9ae60401691cbada8ccc061dafac79a1335971f58b4b
+stage: fleet/proxenos-fc-selfskip.upload.1796869249-76826  start: Wed Dec  9 18:20:49 PST 2026
+HEAD: eba288d094a3630e2dbe72547732f6da6e8c13ea
+status --porcelain (empty = clean; uncited: the staged files):
+date: Wed Dec  9 06:21:03 PM PST 2026
+panoptest: panoptest 0.6.0-dev
+fetch-firecracker: downloading firecracker-v1.16.2-x86_64.tgz
+fetch-firecracker: ok -> ~/fleet/proxenos-fc-selfskip-aux/fc-vmm/firecracker (v1.16.2, sha256 8227875ceda44177a4d501052dae4a2f9d7837362f5399f02cf0748e68418377)
+8227875ceda44177a4d501052dae4a2f9d7837362f5399f02cf0748e68418377  ~/fleet/proxenos-fc-selfskip-aux/fc-vmm/firecracker
+d3ecb779914f2dedc5a90929ceaf77da3aab691cb240a861437fabdefccf2fd8  ~/fleet/proxenos-fc-selfskip-aux/vmlinux
+da125e601ec8c8ffac5da83827609702766b50ebf3e8672087517e4cbd451a2d  ~/fleet/proxenos-fc-selfskip-aux/rootdisk.ext4
+PROXENOS_REQUIRE_LIVE_SANDBOX=1
+PROXENOS_LIVE_FIRECRACKER_TESTS=1
+PROXENOS_FIRECRACKER_BINARY=~/fleet/proxenos-fc-selfskip-aux/fc-vmm/firecracker
+PROXENOS_FIRECRACKER_GUEST_KERNEL=~/fleet/proxenos-fc-selfskip-aux/vmlinux
+PROXENOS_FIRECRACKER_GUEST_ROOTDISK=~/fleet/proxenos-fc-selfskip-aux/rootdisk.ext4
+PROXENOS_LIVE_INTERNET_TESTS unset
+== CONTROL (unspliced)
+suite discriminate: VIOLATED (strong evidence, 41.5s, tool exit 0)
+tests: 1 run, 1 passed, 0 failed, 0 skipped
+run 20261210-022105Z-2416630-000000
+full output: .panoptest/runs/20261210-022105Z-2416630-000000/
+control exit: 2
+-- control: 20261210-022105Z-2416630-000000
+suite discriminate: VIOLATED (strong evidence, 41.5s, tool exit 0)
+tests: 1 run, 1 passed, 0 failed, 0 skipped
+run 20261210-022105Z-2416630-000000
+full output: .panoptest/runs/20261210-022105Z-2416630-000000/
+   REQUIRE-switch failures: 0
+        PASS [   1.139s] (1/1) proxenos-sandbox::integration firecracker::live_boot_handshake_exec_and_mac_stack
+===== S1
+suite discriminate: MET (strong evidence, 3.2s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261210-022146Z-2445331-000000
+full output: .panoptest/runs/20261210-022146Z-2445331-000000/
+splice exit: 0
+-- splice S1: 20261210-022146Z-2445331-000000
+suite discriminate: MET (strong evidence, 3.2s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261210-022146Z-2445331-000000
+full output: .panoptest/runs/20261210-022146Z-2445331-000000/
+   REQUIRE-switch failures: 1
+        FAIL [   0.003s] (1/1) proxenos-sandbox::integration firecracker::live_boot_handshake_exec_and_mac_stack
+    test firecracker::live_boot_handshake_exec_and_mac_stack ... FAILED
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 163 filtered out; finished in 0.00s
+    thread 'firecracker::live_boot_handshake_exec_and_mac_stack' (2445873) panicked at crates/proxenos-sandbox/tests/integration/firecracker.rs:508:18:
+    PROXENOS_REQUIRE_LIVE_SANDBOX is set, but the Firecracker live fixture could not be built: PROXENOS_FIRECRACKER_BINARY = /nonexistent/fc-splice/firecracker does not exist
+        FAIL [   0.003s] (1/1) proxenos-sandbox::integration firecracker::live_boot_handshake_exec_and_mac_stack
+restored: unspliced hash
+===== S2
+suite discriminate: MET (strong evidence, 1.9s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261210-022150Z-2445896-000000
+full output: .panoptest/runs/20261210-022150Z-2445896-000000/
+splice exit: 0
+-- splice S2: 20261210-022150Z-2445896-000000
+suite discriminate: MET (strong evidence, 1.9s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261210-022150Z-2445896-000000
+full output: .panoptest/runs/20261210-022150Z-2445896-000000/
+   REQUIRE-switch failures: 1
+        FAIL [   0.003s] (1/1) proxenos-sandbox::integration firecracker::live_boot_handshake_exec_and_mac_stack
+    test firecracker::live_boot_handshake_exec_and_mac_stack ... FAILED
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 163 filtered out; finished in 0.00s
+    thread 'firecracker::live_boot_handshake_exec_and_mac_stack' (2446434) panicked at crates/proxenos-sandbox/tests/integration/firecracker.rs:509:24:
+    PROXENOS_REQUIRE_LIVE_SANDBOX is set, but the Firecracker live fixture could not be built: PROXENOS_FIRECRACKER_GUEST_KERNEL = /nonexistent/fc-splice/vmlinux does not exist
+        FAIL [   0.003s] (1/1) proxenos-sandbox::integration firecracker::live_boot_handshake_exec_and_mac_stack
+restored: unspliced hash
+===== S3
+suite discriminate: MET (strong evidence, 1.9s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261210-022152Z-2446457-000000
+full output: .panoptest/runs/20261210-022152Z-2446457-000000/
+splice exit: 0
+-- splice S3: 20261210-022152Z-2446457-000000
+suite discriminate: MET (strong evidence, 1.9s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261210-022152Z-2446457-000000
+full output: .panoptest/runs/20261210-022152Z-2446457-000000/
+   REQUIRE-switch failures: 1
+        FAIL [   0.003s] (1/1) proxenos-sandbox::integration firecracker::live_boot_handshake_exec_and_mac_stack
+    test firecracker::live_boot_handshake_exec_and_mac_stack ... FAILED
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 163 filtered out; finished in 0.00s
+    thread 'firecracker::live_boot_handshake_exec_and_mac_stack' (2446994) panicked at crates/proxenos-sandbox/tests/integration/firecracker.rs:510:26:
+    PROXENOS_REQUIRE_LIVE_SANDBOX is set, but the Firecracker live fixture could not be built: PROXENOS_FIRECRACKER_GUEST_ROOTDISK = /nonexistent/fc-splice/rootdisk.ext4 does not exist
+        FAIL [   0.003s] (1/1) proxenos-sandbox::integration firecracker::live_boot_handshake_exec_and_mac_stack
+restored: unspliced hash
+===== S4
+suite discriminate: MET (strong evidence, 2.9s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261210-022154Z-2447017-000000
+full output: .panoptest/runs/20261210-022154Z-2447017-000000/
+splice exit: 0
+-- splice S4: 20261210-022154Z-2447017-000000
+suite discriminate: MET (strong evidence, 2.9s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261210-022154Z-2447017-000000
+full output: .panoptest/runs/20261210-022154Z-2447017-000000/
+   REQUIRE-switch failures: 1
+        FAIL [   0.004s] (1/1) proxenos-sandbox::integration firecracker::live_boot_handshake_exec_and_mac_stack
+    test firecracker::live_boot_handshake_exec_and_mac_stack ... FAILED
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 163 filtered out; finished in 0.00s
+    thread 'firecracker::live_boot_handshake_exec_and_mac_stack' (2447556) panicked at crates/proxenos-sandbox/tests/integration/firecracker.rs:508:24:
+    PROXENOS_REQUIRE_LIVE_SANDBOX is set, but the Firecracker live fixture could not be built: PROXENOS_FIRECRACKER_GUEST_KERNEL_SPLICED_UNSET is unset
+        FAIL [   0.004s] (1/1) proxenos-sandbox::integration firecracker::live_boot_handshake_exec_and_mac_stack
+restored: unspliced hash
+== leftovers (this user's firecracker processes; units)
+no firecracker process
+  proxenos-dogfood.service loaded active running Proxenos self-hosted dogfood daemon (selfhost)
+  proxenos-vm.slice        loaded active active  Slice /proxenos/vm
+run ids, oldest first:
+20261210-022105Z-2416630-000000
+20261210-022146Z-2445331-000000
+20261210-022150Z-2445896-000000
+20261210-022152Z-2446457-000000
+20261210-022154Z-2447017-000000
+date: Wed Dec  9 06:21:56 PM PST 2026
+cleanup: stage, uploads and ~/fleet/proxenos-fc-selfskip-aux removed; ~/fleet/proxenos-fc-selfskip kept (its target/ and .panoptest/runs)
+copied: 20261210-022105Z-2416630-000000
+20261210-022146Z-2445331-000000
+20261210-022150Z-2445896-000000
+20261210-022152Z-2446457-000000
+20261210-022154Z-2447017-000000
+end: Wed Dec  9 18:22:02 PST 2026

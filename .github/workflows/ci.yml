@@ -617,13 +617,21 @@ jobs:
         # fetched, the Linux bundle's pinned, sha256-checked release. The
         # runner env file's
         # PROXENOS_FIRECRACKER_{BINARY,GUEST_KERNEL,GUEST_ROOTDISK} are
-        # overridden, never read; a runner without read-write /dev/kvm reports
-        # and skips. The embed step's job-level variables reach this step too:
-        # the sandbox tier ignores the embed, and the build sees the same
-        # value as every other step, so the variable costs no rebuild.
+        # overridden, never read. Without read-write /dev/kvm the embed step's
+        # PROXENOS_REQUIRE_FIRECRACKER_TIER should fail the daemon tests first,
+        # skipping this step (its if: has no always()); its /dev/kvm arm is for
+        # a runner where that gate did not fire. PROXENOS_REQUIRE_LIVE_SANDBOX
+        # makes the live fixture fail, naming what is missing, where it would
+        # otherwise skip to a pass (an unset or missing VMM, kernel or
+        # rootdisk). The egress clone arms stay opt-in behind
+        # PROXENOS_LIVE_INTERNET_TESTS, which this step does not set. The embed
+        # step's job-level variables reach this step too: the sandbox tier
+        # ignores the embed, and the build sees the same value as every other
+        # step, so the variable costs no rebuild.
         if: runner.environment == 'self-hosted'
         env:
           PROXENOS_LIVE_FIRECRACKER_TESTS: "1"
+          PROXENOS_REQUIRE_LIVE_SANDBOX: "1"
           FC_GUEST_RESULT: ${{ needs.guest-image-firecracker.result }}
         run: |
           set -euo pipefail
@@ -632,8 +640,8 @@ jobs:
             exit 0
           fi
           if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
-            echo "::notice::/dev/kvm is not read-write on this runner; skipping the live micro-VM tier."
-            exit 0
+            echo "::error::/dev/kvm is not read-write on this runner: the live micro-VM tier cannot run."
+            exit 1
           fi
           archive="${PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE:?the embed step did not run}"
           [ -s "$archive" ] || { echo "::error::guest archive missing or empty: $archive"; exit 1; }
@@ -959,8 +967,9 @@ jobs:
     # and since the z3 step below closed the prover gap, that fallback is
     # now a full gate rather than a coverage downgrade.
     runs-on: ${{ fromJSON(vars.WINDOWS_RUNNER || '"windows-latest"') }}
-    # Bounds a wedged box. The self-hosted arm measures ~2 min warm; the
-    # hosted arm builds cold behind rust-cache and is the binding case.
+    # Bounds a wedged box. The self-hosted arm's measured job times are in
+    # docs/build/self-hosted-ci-runner-windows.md's limits; the hosted arm
+    # builds cold behind rust-cache and is the binding case.
     timeout-minutes: 60
     # Git for Windows sets core.autocrlf=true in its system config, which
     # writes every text file CRLF unless an eol rule says otherwise. Turned
@@ -1204,6 +1213,26 @@ jobs:
           echo "windows_seam: 5/5 armed hermetic assertions passed"
           echo "live-gated inventory: 16/16 cases collected with live opt-ins unset"
           echo "note: nextest reports PASS for both assertions and in-test early returns; the live inventory does not claim those assertions ran"
+      - name: Cache report
+        # KEEP IN LOCKSTEP with nightly-cache-refresh.yml refresh-windows' copy.
+        # Reports only (see the script header): between the nightly wipes
+        # (refresh-windows), this and the bootstrap disk floor are the
+        # visibility into the warm target/. CI_CACHE_REPORT_TARGET_ONLY: this
+        # lane sizes target/ and free space only (the script header says why).
+        # A report never fails the job: a du that prints its total past an
+        # unreadable entry is a lower bound that still warns, a read with no
+        # number is printed as such, and continue-on-error covers a du over a
+        # grown target/ that hits the step timeout. The job's own timeout
+        # still binds the whole job, this step included. Skipped on a
+        # cancelled job: a superseded push must not hold the one Windows
+        # runner for a du.
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: bash
+        env:
+          CI_CACHE_REPORT_TARGET_ONLY: "1"
+        run: scripts/ci-cache-report.sh
 
   app:
     needs: preflight

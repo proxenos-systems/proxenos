@@ -41,8 +41,11 @@ panoptest suites); then a fresh read-only pre-check subagent with the
 severity floor and ONE rule-level lens (it may probe a claim only through
 a pipe from `git show`, writing no file, every run listed:
 rr-precheck-probes-1, rr-sf-r2-triage-1). Only an answer of exactly `CLEAN`, followed by
-nothing but its probe lines, is a clean round; an empty or malformed one is
-void. A MAJOR stops the loop and goes to the operator; minors are fixed and
+nothing but its probe lines, is a clean round;
+an empty or malformed one, or one holding any non-blank line besides `CLEAN`,
+the finding blocks and the probe lines, is void, and its finding blocks still
+count. A MAJOR stops the loop and goes to the
+operator, as does a second void answer in a row; minors are fixed and
 committed before round 2.
 
 **The fixer holds no lock** (rr-subagent-fixer-form-2). It builds and tests
