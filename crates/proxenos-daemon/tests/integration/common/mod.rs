@@ -245,6 +245,37 @@ fn shared_unpack(
     lock.lock()
         .with_context(|| format!("lock {}", lock_path.display()))?;
 
+    // Every call, before the check, removes the `.evicting-*` trees a run
+    // killed mid-eviction left: a call whose hash is complete evicts nothing,
+    // so without this sweep they would stay until the image changes. Safe
+    // because an eviction in progress holds the lock. Best effort, as the
+    // eviction below.
+    match std::fs::read_dir(&private) {
+        Ok(entries) => {
+            for entry in entries {
+                let entry = match entry {
+                    Ok(entry) => entry,
+                    Err(e) => {
+                        eprintln!("{who}: cannot read {}: {e}", private.display());
+                        continue;
+                    }
+                };
+                if !entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(".evicting-")
+                {
+                    continue;
+                }
+                let path = entry.path();
+                if let Err(e) = std::fs::remove_dir_all(&path) {
+                    eprintln!("{who}: could not remove {}: {e}", path.display());
+                }
+            }
+        }
+        Err(e) => eprintln!("{who}: cannot list {}: {e}", private.display()),
+    }
+
     let root = private.join(hash);
     if !complete(&root) {
         // Keep one image: evict every other hash's unpack. Best effort: a
@@ -267,7 +298,7 @@ fn shared_unpack(
                     // the removal: a run killed mid-removal must not leave a
                     // part-tree there that `complete` could pass as whole
                     // (for the base image, `complete` reads only the `.hash` and one file).
-                    // The leftover is evicted by the next pass.
+                    // The next call's sweep above removes the leftover.
                     let removed = match entry.file_type() {
                         Ok(t) if t.is_dir() => {
                             let name = entry.file_name();
