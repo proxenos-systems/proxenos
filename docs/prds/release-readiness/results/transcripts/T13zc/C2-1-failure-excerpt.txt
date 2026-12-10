@@ -1,0 +1,1 @@
+    Error: /tmp/.tmpZd8nHR/.tmpPD6i7x/base-image is not a symlink: the fixture fell back (its stderr line says why) or proxd unpacked its own base image

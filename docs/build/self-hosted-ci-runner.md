@@ -388,10 +388,39 @@ Now, on the guests only:
   Otherwise the daemon unpacks its own copy and the fixture prints one line
   saying why (proved on Odin with the directory chmodded 0777: the line
   printed, proxd unpacked, the test passed). A run with a different guest
-  evicts the copy that running daemons link to, so two checkouts with
-  different guests must not share a base at once (CI runs one job per
-  guest). The fixture's own hash of the archive costs ~50 ms per test on Odin
-  (median of 59 spawns), one pass per test process.
+  evicts the copy that running daemons link to, so two runs with different
+  images must not share a `<base>` at once. On the CI guests `<base>` is in
+  the runner's tool cache, and each guest has one runner, which runs one job
+  at a time. The fixture's own hash of the guest archive costs ~50 ms per
+  test on Odin (median of 59 spawns), one pass per test process.
+- **The base image too.** Every Linux proxd unpacks the ~0.9 GB base image
+  into its own `${state_dir}/base-image/` unless the `.hash` there matches,
+  so the same fixture's `link_shared_base_image` (called with the guest's
+  through `link_shared_images`) does for it what the bullet above does for
+  the guest, through the same private-directory, lock and eviction code:
+  one unpack per image hash in `<base>/proxenos-test-base-image-u<uid>/<sha>/`,
+  and `${state_dir}/base-image` a single symlink to its `base-image`. proxd reads the
+  `.hash` through the link and skips its unpack; on a mismatch, while the
+  link's target exists, it removes the link, never the shared tree, and
+  unpacks its own copy. A dangling link (its unpack evicted by a run with
+  another image) makes proxd refuse to start. The tree is the rootfs every
+  native sandbox mounts read-only, but youki's mount-point creation, before
+  that read-only mount, adds empty directories and files to it. Those
+  leftovers persist across tests, and across runs until the image hash
+  changes, so a guest mount path must keep one kind (file or directory) in
+  every test. The fixture's hash pass over this archive, one per test
+  process, is unmeasured; the ~50 ms above is the guest archive's.
+  `<base>` is `PROXENOS_TEST_BASE_IMAGE_DIR`, which a step of its own sets
+  to `$RUNNER_TOOL_CACHE/proxenos-base-image-unpacked` on every self-hosted
+  run, with or without the guest embed, in ci.yml's `linux` job and in
+  nightly-cache-refresh.yml's `refresh-linux` job; elsewhere it is the temp
+  dir (owed/release-readiness/t13/144). The `linux` job's step also removes
+  this user's copy from `/tmp`, a leftover of a run without the variable.
+  Locally, Linux gates run at once on one machine from checkouts with
+  different images (several worktrees, say) must each set their own
+  `PROXENOS_TEST_BASE_IMAGE_DIR`, and their own `PROXENOS_TEST_FC_GUEST_DIR`
+  for the guest: in a shared `<base>` one gate's eviction removes the copy
+  the other gate's daemons link to.
 - **Why the copy is not in the guests' `/tmp`.** The first CI run of the
   embed (run 37910947678, `syn-1`) failed 11 daemon tests on both tries with
   `Disk quota exceeded`. The guests' `/tmp` is a 5.9 GB tmpfs mounted with
@@ -401,7 +430,9 @@ Now, on the guests only:
   which predate the embed, did the rest. The copy now lives on the runner's
   disk, so the embed adds nothing to `/tmp`, and the embed step removes this
   user's fixture copies from `/tmp` (any there is a leftover, like that
-  run's). Test state dirs stay in `/tmp`: the Firecracker backend refuses a
+  run's). The per-daemon base-image unpacks then still overran the
+  runner's `/tmp` quota at the guests' full concurrency until they were
+  shared too (the bullet above). Test state dirs stay in `/tmp`: the Firecracker backend refuses a
   state dir whose `fc/<sandbox id>/v.sock_52007` path passes 107 bytes,
   which leaves about 54 characters for the state dir, and `/tmp/.tmpXXXXXX`
   is 15. Leftover test directories in `/tmp` are this host's concern: a test
@@ -427,7 +458,8 @@ Now, on the guests only:
   `LiveDaemon`'s `Drop`. On the guests a 9p share-budget refusal, which
   is also `unavailable`, now fails rather than skipping. The G1/notice
   host-tools skip and the opt-in tests' env gates do not go through it.
-- **If the image job fails**, both new steps skip. Nothing embeds, the
+- **If the image job fails**, both guest steps skip (the base-image step
+  still runs). No Firecracker guest embeds, the
   daemon's Firecracker tests skip as on hosted, and the lane's last step still
   fails naming the image job.
 

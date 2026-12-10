@@ -289,7 +289,7 @@
 
 **[143](./143-a-failed-nightly-target-delete-leaves-an-aside-that-nothing-removes.md)** A failed nightly target/ delete leaves an aside that nothing removes — Owed · limitation · cost.
 
-**[144](./144-the-daemon-e2e-tests-on-the-linux-guests-fail-unpacking-their-images-into-tmp.md)** The daemon e2e tests on the Linux guests fail unpacking their images into /tmp — Owed · defect · moderate · cost.
+**[144](./144-the-daemon-e2e-tests-on-the-linux-guests-fail-unpacking-their-images-into-tmp.md)** The daemon e2e tests on the Linux guests fail unpacking their images into /tmp — Fixed · defect · moderate · cost. Fixed: PR #921 (2026-12-09) — shipped crates/proxenos-daemon/tests/integration/common/mod.rs::link_shared_base_image; deviation the shared copy keeps youki's mount points until the image hash changes, runs with different images must not share one directory, and the measure is the guest job's /tmp peak (0.82 GiB against 3.73 and 4.32 GiB before), the runs before the fix having passed; pin crates/proxenos-daemon/tests/integration/shared_base_image.rs::a_test_daemon_links_the_shared_base_image_and_keeps_it_across_a_restart; run 20261210-032057Z-2710770-000000 MET 0/1; record T13zc; applies when the embedded base image is non-empty, on Linux, for test daemons whose spawn calls the fixture
 
 **[145](./145-no-routine-run-tests-the-hosted-linux-lane-the-failover-relies-on.md)** No routine run tests the hosted `linux` lane the failover relies on — Owed · hardening · later-phase.
 
@@ -299,7 +299,7 @@
 
 **[148](./148-a-throwaway-proxd-s-native-linux-sandbox-exits-at-create-on-odin.md)** A throwaway proxd's native_linux sandbox exits at create on odin — Owed · limitation · cost.
 
-<!-- owed/release-readiness/t13/149: unfiled -->
+**[149](./149-the-resource-sampler-runs-only-on-the-linux-guest-jobs-not-on-macos-and-windows.md)** The resource sampler runs only on the Linux guest jobs, not on the macOS and Windows runners — Owed · deferred-feature · cost.
 
 **[150](./150-the-queue-watch-does-not-report-a-job-other-than-linux-waiting-on-its-self-hosted-runner.md)** The queue watch does not report a job other than linux waiting on its self-hosted runner — Owed · hardening · later-phase.
 

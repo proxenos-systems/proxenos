@@ -20,7 +20,7 @@
 
 - **Date:** 2026-12-09
 - **Decided by:** arbiter
-- **Status:** in force
+- **Status:** partly superseded by rr-sbi-cap-order-1
 - **Question:** The cap sat on the `linux` job's nextest step as a bare 8. The CI profile sets no thread count, so nextest's default is the runner's CPU count, and GitHub's documented hosted Linux runner for a private repository has 2 vCPUs: a bare 8 raised every hosted run of the step, main pushes and the failover among them, from 2 concurrent tests to 8. What value keeps the guests' relief and leaves hosted runs as they were?
 - **Decision:** The step sets `NEXTEST_TEST_THREADS` to an expression: nextest's `num-cpus` on a GitHub-hosted runner and 8 on any other. The gate table's row for the step's env pins that exact expression beside the four REQUIRE keys. Both come out with owed t13/144's shared base-image unpack.
 - **Why:** `num-cpus` is nextest's own default, so hosted runs keep their concurrency by construction; a hosted change on every hosted run of the step would be unmeasured.
@@ -30,7 +30,7 @@
 
 - **Date:** 2026-12-09
 - **Decided by:** operator
-- **Status:** partly superseded by rr-919-cap-5
+- **Status:** partly superseded by rr-919-cap-5; rr-sbi-cap-order-1
 - **Question:** The guests went from 8 to 12 vCPUs with the same RAM, and at 12 concurrent daemon tests the per-daemon base-image unpacks overrun the runner's share of `/tmp`. The fix, a shared base-image unpack (owed t13/144), is its own change. What relieves the guests' `linux` runs until it lands?
 - **Decision:** The `linux` job sets `NEXTEST_TEST_THREADS` to 8 until owed t13/144's shared base-image unpack lands, then the cap comes out.
 - **Why:** At 8 concurrent tests the guests ran green; hosted runners have fewer vCPUs, so the cap changes nothing there.

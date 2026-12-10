@@ -1,11 +1,12 @@
 # owed/release-readiness/t13/144 — The daemon e2e tests on the Linux guests fail unpacking their images into /tmp
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** moderate
 > **Owed-because:** cost
 > **Filed:** 2026-12-09 — a guest CI failure on #916, diagnosed by the verifier from local reads and the provisioning record,
 > filed by the arbiter's ruling (rr-guest-fail-2); number assigned by the orchestrator
+> **Fixed:** PR #921 (2026-12-09) — shipped crates/proxenos-daemon/tests/integration/common/mod.rs::link_shared_base_image; deviation the shared copy keeps youki's mount points until the image hash changes, runs with different images must not share one directory, and the measure is the guest job's /tmp peak (0.82 GiB against 3.73 and 4.32 GiB before), the runs before the fix having passed; pin crates/proxenos-daemon/tests/integration/shared_base_image.rs::a_test_daemon_links_the_shared_base_image_and_keeps_it_across_a_restart; run 20261210-032057Z-2710770-000000 MET 0/1; record T13zc; applies when the embedded base image is non-empty, on Linux, for test daemons whose spawn calls the fixture
 
 ## The gap
 
@@ -37,8 +38,10 @@ by the same lever as pull requests (#919), so a red there ejects the queue entry
 
 The operator's pick: unpack the bundled base image once per hash onto the runner's disk and share it
 into each test daemon's `${state_dir}/base-image`, as the Firecracker guest image is shared; the
-state dirs stay on `/tmp`. Until that lands, the self-hosted `linux` job caps its tests at 8 threads
-(`NEXTEST_TEST_THREADS`), an interim relief that comes out with the fix: the fix removes the cap
-from the nextest step in `ci.yml` and its key from `scripts/ci-gate-table.py`'s
-`linux-nextest-require-env` row, both in one change. The close names a guest run
+state dirs stay on `/tmp`. Until the fix's change, the self-hosted `linux` job capped its tests at 8
+threads (`NEXTEST_TEST_THREADS`, #919), an interim relief that comes out with the fix: the fix's
+first commit removes the cap from the nextest step in `ci.yml` and its key from
+`scripts/ci-gate-table.py`'s `linux-nextest-require-env` row, both in one change, ahead of the
+unpack on the fix's branch, so the run before the unpack is at the guests' full concurrency; on
+`main` the cap leaves only with the unpack (rr-sbi-cap-order-1). The close names a guest run
 at the gate's concurrency, with the cap removed, that the fix keeps green.
