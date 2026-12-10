@@ -409,7 +409,8 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
 - **PR review**: post `/review [delta] [effort]` where
   `docs/build/review-process.md` sets one (PR open; each earned `delta`) without
   waiting for the operator; the round before each push and the threads after
-  it are there too. A Fable review is the operator's call.
+  it are there too. A Fable review is the operator's call, and a third or
+  later `delta` on one PR needs the operator's go-ahead.
 - **Review question for every per-request resource** (connection, stream,
   task, permit, counter): where is it released on each exit path, and which
   test pins that release? (`RouterState`'s balance rule, generalized.)

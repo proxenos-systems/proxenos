@@ -336,9 +336,11 @@ Linux" for the broader Aurora/KDE Plasma setup notes.
 
 ### The acceptance gate
 
-Every commit must leave the gate green — `fmt`, `clippy`, the `cargo-nextest` test run,
-doctests, and a clean `cargo doc`. Run it with [`scripts/gate.sh`](scripts/gate.sh)
-(`scripts/gate.sh fast` for the inner loop).
+[`scripts/gate.sh`](scripts/gate.sh) is the acceptance gate: the lockfile check, `fmt`,
+`clippy`, the spike check, the `cargo-nextest` test run, doctests, a clean `cargo doc`, and
+the app's desktop lane. Run it before a PR's first push and before marking it ready;
+`scripts/gate.sh fast` (the same without doctests, `cargo doc` and the app lane) is the
+inner loop.
 
 ## The control-plane app
 

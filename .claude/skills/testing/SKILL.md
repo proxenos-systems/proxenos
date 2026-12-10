@@ -15,8 +15,9 @@ fast` is the inner-loop tier — lockfiles, fmt, clippy, spike check, nextest
 (skips the doctest, `cargo doc` and app gates): for quick iteration, and as a
 review round's gate, which counts for the commit holding the tree it gated
 (`docs/build/review-process.md`, lane step 3). The FULL gate (`scripts/gate.sh`,
-no arg) runs before a PR's first push and before claiming ready. The
-live/devbox/AVF tests are a separate manual tier (see "Live sandbox / VM tests"
+no arg) runs before a PR's first push and before claiming ready, docs-only PRs
+included: `proxenos-audit`'s docs-currency tests read `CLAUDE.md`,
+`invariants.md` and `versioning.md`. The live/devbox/AVF tests are a separate manual tier (see "Live sandbox / VM tests"
 below); they are env-gated and not part of either `gate.sh` tier.
 
 ## The app's desktop lane (`scripts/gate.sh app`; in the full tier too)

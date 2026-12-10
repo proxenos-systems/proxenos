@@ -16,8 +16,11 @@
 #   scripts/gate.sh app      the app's feature-gated desktop lane + the frontend
 #                            checks (~6 s warm; ALSO run by the full tier)
 #
-# `fast` is for quick iteration during a change; the FULL gate is what a commit
-# must pass. The test gate runs cargo-nextest, the workspace runner (honoring
+# `fast` is for quick iteration during a change, and is a review round's gate,
+# which counts for the commit holding the tree it gated; the FULL gate runs
+# before a PR's first push and before claiming ready, a docs-only PR included
+# (docs/build/review-process.md).
+# The test gate runs cargo-nextest, the workspace runner (honoring
 # the serial-sandboxes group in .config/nextest.toml); without it, full and
 # fast refuse (exit 2) rather than fall back to plain `cargo test`, which is
 # not a supported path for the workspace (.config/nextest.toml). The full tier
