@@ -411,6 +411,11 @@ Now, on the guests only:
   nightly-cache-refresh.yml's `refresh-linux` job; elsewhere it is the temp
   dir (owed/release-readiness/t13/144). The `linux` job's step also removes
   this user's copy from `/tmp`, a leftover of a run without the variable.
+  Locally, Linux gates run at once on one machine from checkouts with
+  different images (several worktrees, say) must each set their own
+  `PROXENOS_TEST_BASE_IMAGE_DIR`, and their own `PROXENOS_TEST_FC_GUEST_DIR`
+  for the guest: in a shared `<base>` one gate's eviction removes the copy
+  the other gate's daemons link to.
 - **Why the copy is not in the guests' `/tmp`.** The first CI run of the
   embed (run 37910947678, `syn-1`) failed 11 daemon tests on both tries with
   `Disk quota exceeded`. The guests' `/tmp` is a 5.9 GB tmpfs mounted with
