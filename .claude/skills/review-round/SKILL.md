@@ -105,6 +105,9 @@ the change ran in the worktree it was given, and its probes outside it.
   is clean.
 - An empty, cut-off or malformed answer (no `CLEAN`, no finding blocks) →
   the round is VOID, not clean: run the pre-check again, never push on it.
+- An answer holding any line other than the word `CLEAN` or the finding
+  blocks, then `probe:` lines → VOID too (the prompt's answer line): run the
+  pre-check again.
 - A MAJOR → STOP. The loop ends; the finding goes to the operator.
 - Minors at or above the floor → fix them, then commit the round's kept hunks
   and these fixes (message shown to the operator first; lane step 1 first) so
