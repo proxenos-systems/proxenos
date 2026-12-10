@@ -7,10 +7,13 @@
 //! Two halves of the connection, two loops, one task: the writer sends
 //! stdin, the end of input and resizes; the reader takes the guest's output
 //! and exit, the `--raw` marker deadline and the local signals. A send that
-//! waits on a full socket therefore never stops the output read. One loop
-//! doing both stalled a program that echoes its input while the client was
-//! still sending (owed release-readiness t13/147): the client waited on its
-//! send while the daemon waited on its echo, and neither read.
+//! waits on a full socket therefore never stops the output read. That holds
+//! on the socket side only: the reader's write to stdout blocks, and the
+//! runtime has one thread (`main`'s `current_thread`), so a full local
+//! stdout holds the writer too. One loop doing both stalled a program that
+//! echoes its input while the client was still sending
+//! (owed/release-readiness/t13/147): the client waited on its send while the
+//! daemon waited on its echo, and neither read.
 
 use std::future::Future;
 use std::io::Write;
