@@ -41,5 +41,6 @@ state dirs stay on `/tmp`. Until the fix's change, the self-hosted `linux` job c
 threads (`NEXTEST_TEST_THREADS`, #919), an interim relief that comes out with the fix: the fix's
 first commit removes the cap from the nextest step in `ci.yml` and its key from
 `scripts/ci-gate-table.py`'s `linux-nextest-require-env` row, both in one change, ahead of the
-unpack. The close names a guest run
+unpack on the fix's branch, so the run before the unpack is at the guests' full concurrency; on
+`main` the cap leaves only with the unpack (rr-sbi-cap-order-1). The close names a guest run
 at the gate's concurrency, with the cap removed, that the fix keeps green.
