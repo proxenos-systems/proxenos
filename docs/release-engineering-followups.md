@@ -472,10 +472,11 @@ links here rather than carrying the detail inline.
   `linux-app-build` (the last two since #550) run on every `main` push, so
   their caches stay warm. `fuzz` has no regular `main` refresh while
   `preflight` skips it, and keeps its PR-scoped writes. `linux` is skipped on
-  a queue-tested push too, and has run hosted on queue runs since #551, so
-  its `main` entry comes from `linux-hosted-cache.yml` instead
-  (`build/ci-runners.md`); queue runs restore it as an exact hit (`full
-  match: true` on 2026-10-10). Revisit the remaining hosted gate caches at
+  a queue-tested push too, and ran hosted on queue runs from #551
+  (2026-10-09) until 2026-12-09, when queue runs moved to the guest pool
+  with pull requests, so its `main` entry comes from `linux-hosted-cache.yml`
+  instead, kept warm for the failover (`build/ci-runners.md`); hosted queue
+  runs restored it as an exact hit (`full match: true` on 2026-10-10). Revisit the remaining hosted gate caches at
   go-public.
 - **Merge queue on `main` — ENABLED 2026-10-09 (the S3 drill record)**: the
   queue is ruleset `24759463` ("main — merge queue", `~DEFAULT_BRANCH`, no
@@ -515,10 +516,16 @@ links here rather than carrying the detail inline.
   cannot be pushed (GH006, below): dequeue it with `dequeuePullRequest`, then
   re-review and enqueue again with fresh words. **Hotfix or rollback**: dequeue
   every entry, then set the ruleset's `enforcement` to `disabled`; `ci-gate`
-  stays required. If the guests are the outage, unset `LINUX_RUNNER`: hosted
-  `linux` has been green since 2026-10-09 (`build/ci-runners.md`), so PR runs
-  move to hosted and no admin merge is needed. The queue-off fallback is
-  serial direct merges: a PR only
+  stays required. If the guests are the outage, unset `LINUX_RUNNER` (and
+  `LINUX_APP_RUNNER` when it points at the pool): PR and queue runs queued
+  after the unset go hosted and no admin merge is needed. Hosted `linux` was
+  green from 2026-10-09 (`build/ci-runners.md`) until queue runs left it on
+  2026-12-09; while `LINUX_RUNNER` is set, no routine run tests it (t13/145),
+  so a failover can meet a hosted-only red. A job's runner is
+  chosen when the job is queued: a queue entry whose `linux` job is already
+  waiting is dequeued and enqueued again with fresh merge words (cancelling
+  its run also ejects it), or it waits out the queue's 120-min check timeout.
+  The queue-off fallback is serial direct merges: a PR only
   when main is in its head and every check is green, `gh pr merge N --merge
   --match-head-commit <sha>`, taking main between merges (the gitignored
   2026-10-02 merge-in-order script; while the ruleset is active it stops with
@@ -599,8 +606,10 @@ links here rather than carrying the detail inline.
   `linux` wait under the queue (p90 and worst over about three days) against
   the 10-05–10-08 baseline (p90 20.4 min, worst 62.4); a nightly
   Firecracker live tier on `main`, if the gap R9 accepted ever bites (the
-  tree that lands runs no live tier since #551 landed hosted queue runs on
-  2026-10-09), or at go-public; pruning superseded `main` rust-cache keys per
+  tree that landed ran no live tier from #551's hosted queue runs on
+  2026-10-09 until queue runs moved to the guest pool on 2026-12-09; the gap
+  reopens only while `vars.LINUX_RUNNER` is unset, the failover), or at
+  go-public; pruning superseded `main` rust-cache keys per
   job in `cache-cleanup.yml`; cancelling a queue run its entry's rebuild
   superseded (GitHub leaves it running: F's held hlin-1 for 5½ min after E's
   ejection, time a PR's `linux` could need; a `merge_group` concurrency group

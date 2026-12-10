@@ -34,18 +34,27 @@ cd "$(dirname "$0")/.."
 # than where the build has already failed.
 warn_free_gib="${CI_CACHE_WARN_FREE_GIB:-6}"
 
+# High-water mark for the in-tree target/ alone, in GiB. A self-hosted runner's
+# target/ is wiped each night by nightly-cache-refresh.yml, so one day's growth
+# sits far below this; crossing it means the nightly wipe stopped reaching this
+# runner (the macOS runner's target/ had grown to 146 GB before it had one).
+# A warning only: a size never fails a job.
+warn_target_gib="${CI_CACHE_WARN_TARGET_GIB:-100}"
+
 echo "== filesystem =="
 df -h .
 
 echo
 echo "== build caches =="
 total_kib=0
+target_kib=0
 for d in target ee/target spikes/iroh-mesh/target crates/proxenos-sandbox/tests/fixtures/seccomp-probe/target ios/mesh-cert-ffi/target macos/proxenos-factor-ffi/target "${CARGO_HOME:-$HOME/.cargo}" "$HOME/ci-app-cache" \
          "$HOME/Library/Developer/CoreSimulator" "$HOME/Library/Developer/XCTestDevices" "$HOME/Library/Logs/CoreSimulator"; do
     if [ -d "$d" ]; then
         # -x so a bind-mounted or symlinked CARGO_HOME cannot inflate the total
         # with another filesystem's contents.
         kib=$(du -sxk "$d" 2>/dev/null | cut -f1)
+        if [ "$d" = target ]; then target_kib=$kib; fi
         printf '  %-64s %8s MiB\n' "$d" "$((kib / 1024))"
         total_kib=$((total_kib + kib))
     else
@@ -60,6 +69,12 @@ free_gib=$((free_kib / 1024 / 1024))
 echo
 echo "free: ${free_gib} GiB (warn below ${warn_free_gib} GiB)"
 
+target_gib=$((target_kib / 1024 / 1024))
+echo "target/: ${target_gib} GiB (warn above ${warn_target_gib} GiB)"
+if [ "$target_gib" -gt "$warn_target_gib" ]; then
+    echo "::warning title=CI target/ large::target/ is ${target_gib} GiB on this runner (warn above ${warn_target_gib} GiB). nightly-cache-refresh.yml wipes it each night on a self-hosted runner: check that its last run reached this one."
+fi
+
 if [ "$free_gib" -lt "$warn_free_gib" ]; then
-    echo "::warning title=CI cache disk low::${free_gib} GiB free on the runner; build caches total $((total_kib / 1024 / 1024)) GiB. A self-hosted guest reclaims at its next job start (the pre-job floor) or at the nightly cache refresh, never mid-job: if a step here hit ENOSPC, re-run it on a clear disk. On a hosted runner this run may be close to ENOSPC."
+    echo "::warning title=CI cache disk low::${free_gib} GiB free on the runner; build caches total $((total_kib / 1024 / 1024)) GiB. A self-hosted guest reclaims at its next job start (the pre-job floor) or at the nightly cache refresh, never mid-job: if a step here hit ENOSPC, re-run a PR run on a clear disk; a merge-queue entry is ejected and is enqueued again on fresh merge words. On a hosted runner this run may be close to ENOSPC."
 fi
