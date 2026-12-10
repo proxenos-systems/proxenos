@@ -139,17 +139,15 @@ there, and never holds a push.
 
 - At PR open, the default is `/review medium` — `high` by default for a T1 PR
   (`docs/build/review-process.md`, "Risk tiers"): it pads, so it runs only where a
-  person triages its findings and nothing applies them. **Ask the operator before posting
-  any `/review`.**
+  person triages its findings and nothing applies them. Post the `/review` request
+  without waiting for the operator (operator, 2026-12-07 and 2026-12-09).
 - Before fixing a `/review` finding, classify it. A **patch** (a wrong cite,
   count or anchor, a missing case of a settled rule) is fixed as usual. A
   **design** finding is one whose right fix adds a check, a dependency, a
   platform behaviour or a normative claim: write no text for it yet; send a
   proposal (the change, and what it assumes) to whoever settles it (the
   operator, or the coordinator that relayed it), then write the settled
-  form. A fix that designs in passing is unreviewed surface: the gortyn
-  phase-7 PRD's round-2 fix added a live-session check from an assumed
-  logind reading, and the delta found three MAJORs in it (2026-10-12).
+  form. A fix that designs in passing is unreviewed surface.
 - Every fix commit's body ends with the claims the fix ADDS (not the
   findings it answers), one line each, marked `cited <path:line or
   measurement>` or `assumed`. An `assumed` claim never stands as normative

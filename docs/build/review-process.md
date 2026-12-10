@@ -14,7 +14,7 @@ on are under Metrics below.
 | moment | what | effort |
 |---|---|---|
 | before EVERY push | the `review-round` skill (`/review-round [lens]`) in the worktree, unless the push is one of the kinds in [A lane's order](#a-lanes-order) | `medium` |
-| PR open | a maintainer's `/review medium` (asked for, never assumed) | `medium`; `high` by default for a T1 PR |
+| PR open | `/review medium`, posted by the PR's session without waiting for the operator (operator, 2026-12-07 and 2026-12-09) | `medium`; `high` by default for a T1 PR |
 | after each review's fix push | the round again, a reply on every finding, `close-round`, then `/review delta medium` when the PR's tier earns it (below) | `medium` |
 
 **Risk tiers.** Every PR carries one, named in its first body and judged
@@ -63,8 +63,8 @@ changed, 4) findings and does one more pass if it has fewer; `high` targets at
 least 5; `medium` asks that every finding be one a maintainer would act on,
 with a verify vote. A fixer applies whatever survives, so a padded recipe
 writes padding into the commit. `high` is for a read-only pass a person
-triages: the PR-open review of a T1 PR (its default, which the maintainer's
-offer of effort and model can still change), or an extra local pass the author
+triages: the PR-open review of a T1 PR (its default, which the operator
+can still change), or an extra local pass the author
 asks for. `low` is never used.
 
 **The severity floor**, in every pre-check and (with S2) every `delta`:

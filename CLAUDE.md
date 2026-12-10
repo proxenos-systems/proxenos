@@ -402,14 +402,14 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
 - Run `/code-review` and other review workflows from a session on the tier
   just below the top (costliest) unless the review is what the budget is for:
   workflow agents inherit the session's model.
-- **Explore model by task:** locate/list searches spawn Explore with `model:
-  haiku`, effort `high` (pinned); re-read what you act on, and treat its
-  "doesn't exist" and "only these" as unverified. Behaviour, analysis and
-  absence questions stay on the default model.
-- **PR review is on demand**: a maintainer comments `/review [delta]
-  [effort] [model]`; the round before each push and the threads after it:
-  `docs/build/review-process.md`. Offer effort/model options calibrated
-  to the PR's risk and scope, with cost and time — never a fixed rule.
+- **Explore model by task:** when a locate/list search is broad enough to
+  delegate, spawn Explore with `model: haiku`, effort `high` (pinned); re-read
+  what you act on, and treat its "doesn't exist" and "only these" as unverified.
+  Behaviour, analysis and absence questions stay on the default model.
+- **PR review**: post `/review [delta] [effort]` where
+  `docs/build/review-process.md` sets one (PR open; each earned `delta`) without
+  waiting for the operator; the round before each push and the threads after
+  it are there too. A Fable review is the operator's call.
 - **Review question for every per-request resource** (connection, stream,
   task, permit, counter): where is it released on each exit path, and which
   test pins that release? (`RouterState`'s balance rule, generalized.)
