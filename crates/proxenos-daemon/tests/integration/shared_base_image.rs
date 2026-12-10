@@ -20,7 +20,8 @@ fn assert_linked_to_the_shared_copy(state_dir: &Path, hash: &str) -> Result<()> 
         std::fs::symlink_metadata(&dest).with_context(|| format!("lstat {}", dest.display()))?;
     ensure!(
         meta.file_type().is_symlink(),
-        "{} is not a symlink: proxd unpacked its own base image",
+        "{} is not a symlink: the fixture fell back (its stderr line says why) \
+         or proxd unpacked its own base image",
         dest.display()
     );
     let target = std::fs::read_link(&dest)?;

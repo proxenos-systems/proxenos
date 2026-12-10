@@ -383,10 +383,11 @@ Now, on the guests only:
   Otherwise the daemon unpacks its own copy and the fixture prints one line
   saying why (proved on Odin with the directory chmodded 0777: the line
   printed, proxd unpacked, the test passed). A run with a different guest
-  evicts the copy that running daemons link to, so two checkouts with
-  different guests must not share a base at once (CI runs one job per
-  guest). The fixture's own hash of the archive costs ~50 ms per test on Odin
-  (median of 59 spawns), one pass per test process.
+  evicts the copy that running daemons link to, so two runs with different
+  images must not share a `<base>` at once. On the CI guests `<base>` is in
+  the runner's tool cache, and each guest has one runner, which runs one job
+  at a time. The fixture's own hash of the guest archive costs ~50 ms per
+  test on Odin (median of 59 spawns), one pass per test process.
 - **The base image too.** Every Linux proxd unpacks the ~0.9 GB base image
   into its own `${state_dir}/base-image/` unless the `.hash` there matches,
   so the same fixture's `link_shared_base_image` (called with the guest's
@@ -397,8 +398,13 @@ Now, on the guests only:
   `.hash` through the link and skips its unpack; on a mismatch, while the
   link's target exists, it removes the link, never the shared tree, and
   unpacks its own copy. A dangling link (its unpack evicted by a run with
-  another image) makes proxd refuse to start. No sandbox
-  writes the tree: it is the rootfs every native sandbox mounts read-only.
+  another image) makes proxd refuse to start. The tree is the rootfs every
+  native sandbox mounts read-only, but youki's mount-point creation, before
+  that read-only mount, adds empty directories and files to it. Those
+  leftovers persist across tests, and across runs until the image hash
+  changes, so a guest mount path must keep one kind (file or directory) in
+  every test. The fixture's hash pass over this archive, one per test
+  process, is unmeasured; the ~50 ms above is the guest archive's.
   `<base>` is `PROXENOS_TEST_BASE_IMAGE_DIR`, which a step of its own sets
   to `$RUNNER_TOOL_CACHE/proxenos-base-image-unpacked` on every self-hosted
   run, with or without the guest embed, in ci.yml's `linux` job and in

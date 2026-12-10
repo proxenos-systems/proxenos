@@ -66,15 +66,15 @@ sample() {
 # /tmp. Q_GETQUOTA on one's own uid needs no privilege. The layout is struct
 # if_dqblk in <linux/quota.h>: bhardlimit is in 1 KiB blocks, curspace in
 # bytes. 443 is quotactl_fd on x86_64 and aarch64 alike. On failure it prints
-# nothing and exits with the errno (38 on any other architecture); 127 when
-# there is no python3.
+# nothing and exits with the errno; 200, which no errno uses, on any other
+# architecture; 127 when there is no python3.
 quota_read() {
   command -v python3 >/dev/null 2>&1 || return 127
   python3 -I -c '
 import ctypes, os, sys
 nr = {"x86_64": 443, "aarch64": 443}.get(os.uname().machine)
 if nr is None:
-    sys.exit(38)
+    sys.exit(200)
 class Dqblk(ctypes.Structure):
     _fields_ = [(f, ctypes.c_uint64) for f in ("bhardlimit", "bsoftlimit", "curspace", "ihardlimit",
                                                 "isoftlimit", "curinodes", "btime", "itime")] + [("valid", ctypes.c_uint32)]
@@ -91,9 +91,10 @@ print(d.curspace // 1024, d.bhardlimit or "na")
 }
 
 # Why the quota columns read as they do, as one fixed token, so the public log
-# says it with no text of the reader's own: absent (no python3), exit N (the
-# read failed with errno N), no limit (no hard limit for this user), unparsed
-# (output not two numbers), or read.
+# says it with no text of the reader's own: absent (no python3), exit 200 (no
+# quotactl_fd number for this architecture), exit N (the read failed with
+# errno N), no limit (no hard limit for this user), unparsed (output not two
+# numbers), or read.
 quota_reason() {
   local out rc
   out=$(quota_read 2>/dev/null)

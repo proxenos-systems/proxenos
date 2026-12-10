@@ -20,6 +20,8 @@ up only as a failed test.
 - The Linux sampler reads `/proc/pressure`, `/proc/meminfo`, `df` and the runner user's `/tmp`
   quota (`quotactl_fd`, through `python3`). Neither `/proc` file exists on macOS or Windows.
 - Its overhead on the Linux guests is not measured yet. Nothing is measured on macOS or Windows.
+- The quota reader starts `python3` on every sample, about 2,000 times in a 3 h job: an input to
+  that overhead measurement.
 
 ## Candidate fix
 

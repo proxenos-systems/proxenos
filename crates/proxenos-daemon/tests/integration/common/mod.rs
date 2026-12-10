@@ -169,8 +169,9 @@ struct SharedUnpack {
 /// the sticky bit. Otherwise this returns `None` after one line on stderr, and
 /// the daemon unpacks its own copy. Inside it, the lock and the per-hash
 /// unpacks are this user's alone. A run with a different image evicts the
-/// copy that running daemons link to, so two checkouts with different images
-/// must not share a base at once (CI runs one job per runner).
+/// copy that running daemons link to, so two runs with different images must
+/// not share a `<base>` at once. On the CI guests `<base>` is in the runner's
+/// tool cache, and each guest has one runner, which runs one job at a time.
 ///
 /// `complete(root)` says whether `root` holds a whole unpack; when it does
 /// not, `unpack(root)` makes one.
@@ -302,15 +303,13 @@ fn shared_unpack(
                     let removed = match entry.file_type() {
                         Ok(t) if t.is_dir() => {
                             let name = entry.file_name();
-                            let name = name.to_string_lossy();
-                            if name.starts_with(".evicting-") {
-                                std::fs::remove_dir_all(&path)
-                            } else {
-                                let doomed = private
-                                    .join(format!(".evicting-{name}-{}", std::process::id()));
-                                std::fs::rename(&path, &doomed)
-                                    .and_then(|()| std::fs::remove_dir_all(&doomed))
-                            }
+                            let doomed = private.join(format!(
+                                ".evicting-{}-{}",
+                                name.to_string_lossy(),
+                                std::process::id()
+                            ));
+                            std::fs::rename(&path, &doomed)
+                                .and_then(|()| std::fs::remove_dir_all(&doomed))
                         }
                         _ => std::fs::remove_file(&path),
                     };
@@ -442,19 +441,32 @@ pub fn link_shared_firecracker_guest(state_dir: &Path) -> Result<()> {
 /// no sandbox writes the tree: it is the rootfs every native sandbox mounts
 /// read-only, already shared by all of one daemon's sandboxes. Only youki's
 /// mount-point creation, before that read-only mount, adds empty directories
-/// and files there, as it does in a daemon's own copy.
+/// and files there, as it does in a daemon's own copy. Here those leftovers
+/// persist across tests, and across runs until the image hash changes, so a
+/// guest mount path must keep one kind (file or directory) in every test.
 ///
 /// A no-op when the embedded archive is empty: every non-Linux build.
 pub fn link_shared_base_image(state_dir: &Path) -> Result<()> {
     if proxenos_sandbox::BASE_IMAGE_TARBALL.is_empty() {
         return Ok(());
     }
-    // One hash pass per test process, as the guest's above.
+    // One hash pass per test process, as the guest's above. Its cost for
+    // this archive is unmeasured: the ~50 ms above is the guest's.
     static HASH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     let hash = HASH.get_or_init(|| proxenos_types::hex(&proxenos_sandbox::embedded_hash()));
     let dest = proxenos_sandbox::rootfs_path(state_dir);
     if std::fs::read_to_string(dest.join(".hash")).is_ok_and(|h| h.trim() == hash) {
         return Ok(()); // a restart on the same state dir
+    }
+    // A real directory is proxd's own copy, from an earlier fall-back. It is
+    // left to proxd, whose `unpack_if_needed` restores owner access before
+    // it wipes a stale tree.
+    if std::fs::symlink_metadata(&dest).is_ok_and(|m| m.is_dir()) {
+        eprintln!(
+            "link_shared_base_image: {} is proxd's own copy; left to proxd",
+            dest.display()
+        );
+        return Ok(());
     }
 
     let complete = |root: &Path| {
@@ -491,9 +503,8 @@ pub fn link_shared_base_image(state_dir: &Path) -> Result<()> {
         return Ok(());
     };
 
-    // Cleared first: proxd's own copy (after a fall-back) or a stale link.
+    // Cleared first: a stale link (or a file).
     match std::fs::symlink_metadata(&dest) {
-        Ok(m) if m.is_dir() => std::fs::remove_dir_all(&dest),
         Ok(_) => std::fs::remove_file(&dest),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(e),
