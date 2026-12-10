@@ -55,9 +55,10 @@ pub struct Relayed {
 ///
 /// `stdin` is the bounded queue the stdin reader fills; a send waiting on
 /// the daemon holds it, then the pipe, so memory stays bounded. `resize`
-/// carries the latest terminal size: only a change is sent, and a size
-/// set while a send is pending replaces the older one. Every exit drops
-/// the other loop where it waits, with its borrow of the connection.
+/// carries the latest terminal size: every size set is sent, the same one
+/// again included, and sizes set while a send is pending coalesce into the
+/// latest (a watch keeps one value). Every exit drops the other loop where
+/// it waits, with its borrow of the connection.
 pub async fn relay<W: Write>(
     conn: &mut Connection,
     stdin: mpsc::Receiver<Vec<u8>>,
@@ -245,9 +246,14 @@ pub async fn relay<W: Write>(
         }
     };
 
+    // Reader first: when the program exits, the daemon sends the exit frame
+    // and then closes, so a send in flight can fail in the same poll. The
+    // exit status is the better report. Polling order is not pinned: no test
+    // can make both halves ready in one poll on demand.
     let end = tokio::select! {
-        end = writer => end,
+        biased;
         end = reader => end,
+        end = writer => end,
     };
     Relayed {
         end,
@@ -482,7 +488,16 @@ mod tests {
         })
         .await
         .expect("the relay did not end on the peer's close");
-        assert!(matches!(relayed.end, End::Detached(_)));
+        let End::Detached(reason) = &relayed.end else {
+            panic!("the relay did not end detached");
+        };
+        // The writer's failed send, or the reader's close or reset.
+        assert!(
+            reason.starts_with("sending input failed: ")
+                || reason.starts_with("the daemon closed the connection without")
+                || reason.starts_with("reading from the daemon failed: "),
+            "not the peer's close: {reason}"
+        );
     }
 
     /// `~.` at a terminal ends the relay through the writer; what came
@@ -558,5 +573,56 @@ mod tests {
             panic!("no resize frame: {frame:?}");
         };
         assert_eq!((size.rows, size.cols), (40, 120));
+    }
+
+    /// Two sizes set before the writer runs go out as ONE frame carrying
+    /// the latest; a size set after that frame goes out as the next one,
+    /// so the writer reads the watch each time and holds no older size.
+    #[tokio::test]
+    async fn resizes_coalesce_into_the_latest() {
+        let (mut client, mut daemon) = pair();
+        let (_stdin_tx, stdin_rx) = mpsc::channel(16);
+        let (resize_tx, resize_rx) = watch::channel((0, 0));
+        resize_tx.send_replace((40, 120));
+        resize_tx.send_replace((50, 160));
+        let daemon = tokio::spawn(async move {
+            let first = daemon.recv::<proto::AttachClientFrame>().await;
+            resize_tx.send_replace((60, 200));
+            let second = daemon.recv::<proto::AttachClientFrame>().await;
+            let sizes = vec![first, second];
+            let exit = proto::AttachExit {
+                exit_code: 0,
+                signal: 0,
+            };
+            send_out(&mut daemon, Out::Exit(exit)).await;
+            while let Ok(Some(_)) = daemon.recv::<proto::AttachClientFrame>().await {}
+            sizes
+        });
+        let mut out = Vec::new();
+        tokio::time::timeout(
+            DEADLINE,
+            relay(
+                &mut client,
+                stdin_rx,
+                resize_rx,
+                std::future::pending(),
+                &mut out,
+                mode(false, false),
+            ),
+        )
+        .await
+        .expect("the relay did not end on the exit");
+        drop(client);
+        let frames = daemon.await.expect("daemon task");
+        let sizes: Vec<(u32, u32)> = frames
+            .into_iter()
+            .map(|frame| match frame {
+                Ok(Some(proto::AttachClientFrame {
+                    body: Some(In::Resize(size)),
+                })) => (size.rows, size.cols),
+                other => panic!("not a resize frame: {other:?}"),
+            })
+            .collect();
+        assert_eq!(sizes, [(50, 160), (60, 200)]);
     }
 }

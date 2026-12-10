@@ -14,7 +14,7 @@
 //! marker is stripped from the output, wherever the frames split it.
 //!
 //! This is the client's half only; the guest needs `sh` and `stty`, and a
-//! guest without them is refused by name. The relay loop in `main.rs`
+//! guest without them is refused by name. The relay in `attach_relay.rs`
 //! drives [`RawRelay`]; everything here is plain data so the tests run on
 //! every platform.
 //!
@@ -22,11 +22,13 @@
 //! [`MARKER_DEADLINE`]. Until the marker, local input is held unscanned, so
 //! the `~.` escape cannot end a stalled wait; the deadline does.
 //!
-//! The tests pin the decisions made here. Their call sites in `main.rs`
-//! are not pinned by a unit test: in `sandbox_attach`, the [`wrap_argv`]
-//! call and the [`RawRelay`] built from the same nonce, the stdin gate on
-//! [`RawRelay::admits_stdin`], the [`MARKER_DEADLINE`] arm and its
-//! [`RawRelay::on_deadline`] mapping, the mapping of
+//! The tests pin the decisions made here. Their call sites in `main.rs` and
+//! `attach_relay.rs` are not pinned by a unit test, bar what the relay's
+//! `--raw` echo pin needs (input admitted once the marker comes, the marker
+//! kept out of the output): in `sandbox_attach` and its relay, the
+//! [`wrap_argv`] call and the [`RawRelay`] built from the same nonce, the
+//! stdin gate on [`RawRelay::admits_stdin`], the [`MARKER_DEADLINE`] arm
+//! and its [`RawRelay::on_deadline`] mapping, the mapping of
 //! [`RawRelay::on_output`]'s and [`RawRelay::on_exit`]'s errors to a
 //! refusal, the use of [`OutputStep::stdout`] in place of the chunk and the
 //! report of [`OutputStep::dropped`], the [`eof_bytes`] call, the report of

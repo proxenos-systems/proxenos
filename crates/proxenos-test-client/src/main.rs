@@ -94,7 +94,9 @@ async fn main() -> anyhow::Result<std::process::ExitCode> {
         cli::Command::Peer(cmd) => peer_dispatch(&mut conn, cmd).await?,
         cli::Command::Fleet(cmd) => fleet_dispatch(&mut conn, cmd).await?,
     };
-    let _ = close_session(&mut conn).await;
+    if owes_close_session(&args.command) {
+        let _ = close_session(&mut conn).await;
+    }
 
     let record = serde_json::to_string_pretty(&result)?;
     if record_to_stderr(&args.command) {
@@ -2007,6 +2009,22 @@ fn record_to_stderr(command: &cli::Command) -> bool {
     }
     let _ = command;
     false
+}
+
+/// Whether the command still owes the daemon a `CloseSession`. An attach
+/// that returned Ok switched the connection to the PTY relay (every refusal
+/// before the switch is an Err), and the daemon ends the session itself when
+/// the relay ends: its attach arm leaves the dispatch loop and the teardown
+/// closes the session. So no answer to a `CloseSession` ever comes, and a
+/// client ended by a signal while the daemon is stuck (t13/151) would wait
+/// for one forever.
+fn owes_close_session(command: &cli::Command) -> bool {
+    #[cfg(unix)]
+    if let cli::Command::Sandbox(cli::SandboxCommand::Attach { .. }) = command {
+        return false;
+    }
+    let _ = command;
+    true
 }
 
 /// `sandbox attach --raw` turns the guest's echo and the output filter off,
@@ -6549,6 +6567,29 @@ mod attach_tests {
             "sandbox", "attach", "sbx", "--arg", "prog"
         ])));
         assert!(!record_to_stderr(&parse(&["get-identity"])));
+    }
+
+    /// After an attach the daemon has closed the session itself, so the
+    /// client sends no `CloseSession`; every other command still does.
+    #[test]
+    fn only_an_attach_skips_close_session() {
+        let parse = |extra: &[&str]| {
+            let mut argv = vec!["proxenos-test-client"];
+            argv.extend_from_slice(extra);
+            cli::Args::try_parse_from(argv).unwrap().command
+        };
+        let rows: [(&[&str], bool); 4] = [
+            (&["sandbox", "attach", "sbx", "--arg", "prog"], false),
+            (
+                &["sandbox", "attach", "sbx", "--raw", "--arg", "prog"],
+                false,
+            ),
+            (&["get-identity"], true),
+            (&["open-session"], true),
+        ];
+        for (argv, owes) in rows {
+            assert_eq!(owes_close_session(&parse(argv)), owes, "{argv:?}");
+        }
     }
 
     #[test]

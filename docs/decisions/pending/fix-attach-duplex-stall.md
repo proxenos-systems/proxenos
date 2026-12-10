@@ -1,5 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-stall-round1-triage-1 | 2026-12-09 | Spent. Arbiter: the first local review round's findings are all fixed in one commit: the relay prefers the program's exit over a failed send; an attach sends no CloseSession, since the daemon closes the session itself when attach ends; the resize doc and a coalescing pin; and the changelog and owed/release-readiness/t13/151 claim only what was measured. |
 | rr-stall-scope-1 | 2026-12-09 | Operator: the attach stall fix is client-only: the client's relay reads output while it sends input, which ends the `--raw` stall; the plain-mode stall in the daemon's control channel is filed as its own owed item for a later lane. [§](#rr-stall-scope-1--the-attach-stall-fix-is-client-only-the-plain-mode-stall-is-owed) |
 
 ### rr-stall-scope-1 — the attach stall fix is client-only; the plain-mode stall is owed

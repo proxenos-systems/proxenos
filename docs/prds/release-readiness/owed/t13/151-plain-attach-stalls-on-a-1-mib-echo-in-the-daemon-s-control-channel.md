@@ -26,7 +26,10 @@ result (a lane file, not in the repository), sha256
 - `--raw` with the split client was not affected in any run up to 4 MiB (1 MiB 2 of 2, 4 MiB 2 of 2,
   each about 1 s). That is a count of four runs, not a bound.
 - Measured on AVF only. The owner task serves every VM tier, so the other tiers are assumed to share it.
-- A person typing at a terminal does not reach these volumes; a program echoing a large input back does.
+- Assumed, not measured: a person typing at a terminal stays far below these volumes, and a program
+  echoing a large input back does not. Plain mode with the split client was not run below 1 MiB. With
+  the old client (t13/147:15-18), plain passed 256 KiB 2 of 2, and `--raw` stopped once in 4 there,
+  after 2,048 bytes.
 
 ## Candidate fix
 
