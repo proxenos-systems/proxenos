@@ -49,4 +49,4 @@ Before rating a finding about how we handle what third parties publish about
 their packages, read the third-party paragraph in {WORKTREE}/docs/build/review-process.md
 and rate by it.
 Your whole answer is that word or those blocks, then only probe: lines; any
-other line voids the round (no summary, no praise, no style notes).
+other non-blank line voids the round (no summary, no praise, no style notes).

@@ -107,7 +107,9 @@ the change ran in the worktree it was given, and its probes outside it.
   the round is VOID, not clean: run the pre-check again, never push on it.
 - An answer holding any non-blank line other than the word `CLEAN` or the
   finding blocks, then `probe:` lines → VOID too (the prompt's answer line):
-  run the pre-check again. A MAJOR block in a void answer still stops the loop.
+  run the pre-check again. Every finding block in a void answer still counts:
+  a MAJOR stops the loop, and a minor at or above the floor is fixed. A second
+  void answer in a row stops the loop, as a MAJOR does.
 - A MAJOR → STOP. The loop ends; the finding goes to the operator.
 - Minors at or above the floor → fix them, then commit the round's kept hunks
   and these fixes (message shown to the operator first; lane step 1 first) so
