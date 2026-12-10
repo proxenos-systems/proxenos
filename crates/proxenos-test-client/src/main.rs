@@ -14,6 +14,8 @@ mod attach_filter;
 #[cfg(unix)]
 mod attach_raw;
 #[cfg(unix)]
+mod attach_relay;
+#[cfg(unix)]
 mod attach_tty;
 mod cli;
 
@@ -92,7 +94,9 @@ async fn main() -> anyhow::Result<std::process::ExitCode> {
         cli::Command::Peer(cmd) => peer_dispatch(&mut conn, cmd).await?,
         cli::Command::Fleet(cmd) => fleet_dispatch(&mut conn, cmd).await?,
     };
-    let _ = close_session(&mut conn).await;
+    if owes_close_session(&args.command) {
+        let _ = close_session(&mut conn).await;
+    }
 
     let record = serde_json::to_string_pretty(&result)?;
     if record_to_stderr(&args.command) {
@@ -2007,6 +2011,22 @@ fn record_to_stderr(command: &cli::Command) -> bool {
     false
 }
 
+/// Whether the command still owes the daemon a `CloseSession`. An attach
+/// that returned Ok switched the connection to the PTY relay (every refusal
+/// before the switch is an Err), and the daemon ends the session itself when
+/// the relay ends: its attach arm leaves the dispatch loop and the teardown
+/// closes the session. So no answer to a `CloseSession` ever comes, and a
+/// client ended by a signal while the daemon is stuck (t13/151) would wait
+/// for one forever.
+fn owes_close_session(command: &cli::Command) -> bool {
+    #[cfg(unix)]
+    if let cli::Command::Sandbox(cli::SandboxCommand::Attach { .. }) = command {
+        return false;
+    }
+    let _ = command;
+    true
+}
+
 /// `sandbox attach --raw` turns the guest's echo and the output filter off,
 /// which is for a program reading stdout, never a person's screen. Refused
 /// before the daemon is contacted, so no request is sent and nothing is
@@ -2383,160 +2403,41 @@ async fn sandbox_attach(
         }
     });
 
-    // `stdin_rx` becomes None after local-EOF so the select stops
-    // polling a closed receiver (output keeps relaying — a piped
-    // driver may close stdin and still want the child's last words).
-    let mut stdin_rx = Some(stdin_rx);
-    let mut filter = (!raw_output).then(attach_filter::OutputFilter::new);
-    let mut filtered = Vec::new();
-    // `~.` is the operator's way out; only a person at a terminal types
-    // it, so piped input is never scanned for it.
-    let mut escape = stdin_is_tty.then(attach_tty::EscapeScanner::new);
-    // It feeds only the reset epilogue, which --raw skips.
-    let mut alt_screen = (!raw).then(attach_tty::AltScreenObserver::default);
-    let mut relay = raw.then(|| attach_raw::RawRelay::new(&nonce));
-    enum Step {
-        Stdin(Option<Vec<u8>>),
-        MarkerDeadline,
-        Winch,
-        Signal(&'static str),
-        Inbound(Result<Option<proto::AttachServerFrame>, proxenos_ipc::IpcError>),
-    }
-    enum End {
-        Exit(proto::AttachExit),
-        Detached(String),
-        // The exit, when the refusal is the session ending before the
-        // marker: the error carries the child's status.
-        RawRefused(attach_raw::RawError, Option<proto::AttachExit>),
-    }
-    let marker_deadline = tokio::time::sleep(attach_raw::MARKER_DEADLINE);
-    tokio::pin!(marker_deadline);
-    let end = loop {
-        // Under --raw, input waits (in the channel, then the pipe) until
-        // the guest says its terminal is raw.
-        let admit = relay
-            .as_ref()
-            .is_none_or(attach_raw::RawRelay::admits_stdin);
-        let step = tokio::select! {
-            inbound = conn.recv::<proto::AttachServerFrame>() => Step::Inbound(inbound),
-            chunk = async {
-                match stdin_rx.as_mut() {
-                    Some(rx) if admit => rx.recv().await,
-                    _ => std::future::pending().await,
-                }
-            } => Step::Stdin(chunk),
-            () = &mut marker_deadline, if !admit => Step::MarkerDeadline,
-            _ = winch.recv() => Step::Winch,
-            _ = sigterm.recv() => Step::Signal("SIGTERM"),
-            _ = sigint.recv() => Step::Signal("SIGINT"),
-            _ = sighup.recv() => Step::Signal("SIGHUP"),
-            _ = sigquit.recv() => Step::Signal("SIGQUIT"),
-        };
-        match step {
-            Step::Inbound(Ok(Some(frame))) => match frame.body {
-                Some(proto::attach_server_frame::Body::OutputChunk(chunk)) => {
-                    let chunk = match relay.as_mut() {
-                        Some(relay) => {
-                            let step = relay.on_output(&chunk);
-                            if !step.dropped.is_empty() {
-                                eprintln!("{}", attach_raw::dropped_report(&step.dropped));
-                            }
-                            if let Some(e) = step.error {
-                                break End::RawRefused(e, None);
-                            }
-                            step.stdout
-                        }
-                        None => chunk,
-                    };
-                    let bytes = match filter.as_mut() {
-                        Some(f) => {
-                            filtered.clear();
-                            f.push(&chunk, &mut filtered);
-                            &filtered
-                        }
-                        None => &chunk,
-                    };
-                    if let Some(alt_screen) = alt_screen.as_mut() {
-                        alt_screen.observe(bytes);
-                    }
-                    let mut out = std::io::stdout().lock();
-                    if let Err(e) = out.write_all(bytes).and_then(|()| out.flush()) {
-                        break End::Detached(format!("writing the output failed: {e}"));
+    let (resize_tx, resize_rx) = tokio::sync::watch::channel((rows, cols));
+    // Resizes go to the relay's writer; a signal ends the relay.
+    let local_end = async {
+        loop {
+            tokio::select! {
+                _ = winch.recv() => {
+                    if let Some(size) = local_winsize() {
+                        resize_tx.send_replace(size);
                     }
                 }
-                Some(proto::attach_server_frame::Body::Exit(e)) => {
-                    match relay.as_mut().and_then(attach_raw::RawRelay::on_exit) {
-                        Some(refused) => break End::RawRefused(refused, Some(e)),
-                        None => break End::Exit(e),
-                    }
-                }
-                None => {}
-            },
-            Step::Inbound(Ok(None)) => {
-                break End::Detached(
-                    "the daemon closed the connection without the program's exit status \
-                     (sandbox teardown or daemon shutdown)"
-                        .to_string(),
-                );
+                _ = sigterm.recv() => return "SIGTERM",
+                _ = sigint.recv() => return "SIGINT",
+                _ = sighup.recv() => return "SIGHUP",
+                _ = sigquit.recv() => return "SIGQUIT",
             }
-            Step::Inbound(Err(e)) => {
-                break End::Detached(format!("reading from the daemon failed: {e}"));
-            }
-            Step::Stdin(Some(chunk)) => {
-                let (send, detach) = match escape.as_mut() {
-                    Some(scanner) => {
-                        let mut send = Vec::with_capacity(chunk.len());
-                        let detach = scanner.scan(&chunk, &mut send);
-                        (send, detach)
-                    }
-                    None => (chunk, false),
-                };
-                if !send.is_empty() {
-                    let frame = proto::AttachClientFrame {
-                        body: Some(proto::attach_client_frame::Body::StdinChunk(send)),
-                    };
-                    if let Err(e) = conn.send(&frame).await {
-                        break End::Detached(format!("sending input failed: {e}"));
-                    }
-                }
-                if detach {
-                    break End::Detached("detached with ~.".to_string());
-                }
-            }
-            Step::Stdin(None) => {
-                stdin_rx = None;
-                // Piped input in cooked mode ends with ^D, or a shell
-                // reading the pipe would wait forever; `eof_bytes` says why
-                // --raw sends nothing.
-                if let Some(eof) = attach_raw::eof_bytes(raw, stdin_is_tty) {
-                    let frame = proto::AttachClientFrame {
-                        body: Some(proto::attach_client_frame::Body::StdinChunk(eof)),
-                    };
-                    if let Err(e) = conn.send(&frame).await {
-                        break End::Detached(format!("sending end-of-input failed: {e}"));
-                    }
-                }
-            }
-            Step::Winch => {
-                if let Some((rows, cols)) = local_winsize() {
-                    let frame = proto::AttachClientFrame {
-                        body: Some(proto::attach_client_frame::Body::Resize(
-                            proto::AttachResize { rows, cols },
-                        )),
-                    };
-                    if let Err(e) = conn.send(&frame).await {
-                        break End::Detached(format!("sending a resize failed: {e}"));
-                    }
-                }
-            }
-            Step::MarkerDeadline => {
-                if let Some(e) = relay.as_ref().and_then(attach_raw::RawRelay::on_deadline) {
-                    break End::RawRefused(e, None);
-                }
-            }
-            Step::Signal(name) => break End::Detached(format!("{name} received")),
         }
     };
+    let attach_relay::Relayed {
+        end,
+        relay,
+        alt_screen,
+    } = attach_relay::relay(
+        conn,
+        stdin_rx,
+        resize_rx,
+        local_end,
+        &mut std::io::stdout(),
+        attach_relay::Mode {
+            raw,
+            raw_output,
+            stdin_is_tty,
+            nonce: &nonce,
+        },
+    )
+    .await;
     // The attach ended another way while the marker was awaited (a peer
     // close, a signal, a refusal marker, the deadline): what the guest
     // printed is reported, as a later marker would have reported it. An
@@ -2563,18 +2464,20 @@ async fn sandbox_attach(
     }
     drop(raw_mode);
     Ok(match end {
-        End::Exit(e) => json!({
+        attach_relay::End::Exit(e) => json!({
             "sandbox_id": sandbox_id,
             "exit_code": e.exit_code,
             "signal": e.signal,
             "exit_status": attach_tty::exit_status(e.exit_code, e.signal),
         }),
-        End::Detached(reason) => detached_record(
+        attach_relay::End::Detached(reason) => detached_record(
             sandbox_id,
             &reason,
             relay.as_ref().is_some_and(|r| !r.admits_stdin()),
         ),
-        End::RawRefused(refused, exit) => raw_refusal_record(sandbox_id, &refused, exit.as_ref()),
+        attach_relay::End::RawRefused(refused, exit) => {
+            raw_refusal_record(sandbox_id, &refused, exit.as_ref())
+        }
     })
 }
 
@@ -6664,6 +6567,29 @@ mod attach_tests {
             "sandbox", "attach", "sbx", "--arg", "prog"
         ])));
         assert!(!record_to_stderr(&parse(&["get-identity"])));
+    }
+
+    /// After an attach the daemon has closed the session itself, so the
+    /// client sends no `CloseSession`; every other command still does.
+    #[test]
+    fn only_an_attach_skips_close_session() {
+        let parse = |extra: &[&str]| {
+            let mut argv = vec!["proxenos-test-client"];
+            argv.extend_from_slice(extra);
+            cli::Args::try_parse_from(argv).unwrap().command
+        };
+        let rows: [(&[&str], bool); 4] = [
+            (&["sandbox", "attach", "sbx", "--arg", "prog"], false),
+            (
+                &["sandbox", "attach", "sbx", "--raw", "--arg", "prog"],
+                false,
+            ),
+            (&["get-identity"], true),
+            (&["open-session"], true),
+        ];
+        for (argv, owes) in rows {
+            assert_eq!(owes_close_session(&parse(argv)), owes, "{argv:?}");
+        }
     }
 
     #[test]
