@@ -30,12 +30,13 @@ literal: red on the `macos` and `linux-app-build` CI jobs with every local tier
 green, including `gate.sh win`. So the lane is in the FULL tier rather than
 behind a path-scoped pre-push hook, which that change would not have triggered.
 
-Six checks: clippy / nextest / doc for `-p proxenos-app --features desktop`, the
+Eight checks: clippy / nextest / doc for `-p proxenos-app --features desktop`, the
 ts-rs bindings drift check (`git diff --exit-code -- app/src/lib/bindings`,
-which the test step's export tests feed), then `bun run check` and
-`bun run build`. ~6 s warm, and it does not thrash the workspace cache
-(measured 2026-09-18: 0 s / 3 s / 2 s / 1 s, and the next `--workspace` clippy
-1 s). The frontend half needs `bun` plus an installed `app/node_modules` — both
+which the test step's export tests feed), then `bun run check`, `bun run test`,
+`bun run build`, and `node --test app/tests/*.test.mjs` (a `SKIP` line below
+Node 22.18). ~6 s warm, and it does not thrash the workspace cache
+(measured 2026-09-18, before the two test steps: 0 s / 3 s / 2 s / 1 s, and the
+next `--workspace` clippy 1 s). The frontend half needs `bun` plus an installed `app/node_modules` — both
 missing is a loud `SKIP` line, never a silent pass and never a failure, so a
 host without bun still gets a usable gate. Run `cd app && bun install` once.
 Proven to discriminate both ways (2026-09-18): dropping the field from

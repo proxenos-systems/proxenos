@@ -1,6 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
-| rr-prompt-audit-picks-1 | 2026-12-09 | Operator, on a prompt audit of the agent instruction files: a review round's fast gate counts for the commit holding the tree it gated, and the full gate runs before a PR's first push and before claiming ready, a docs-only PR included; the local-draft skill itself never commits, while committing follows the session's own rules; skipping a hook with `--no-verify` is the operator's call. [§](#rr-prompt-audit-picks-1--three-instruction-conflicts-settled) |
+| rr-prompt-audit-picks-1 | 2026-12-10 | Operator, on a prompt audit of the agent instruction files: a review round's gate counts for the commit holding the tree it gated, and the full gate runs before a PR's first push and before claiming ready, a docs-only PR included; the local-draft skill itself never commits, while committing follows the session's own rules; skipping a hook with `--no-verify` is the operator's call. [§](#rr-prompt-audit-picks-1--three-instruction-conflicts-settled) |
 | rr-review-post-unasked-1 | 2026-12-09 | Operator: a session posts the PR-open `/review` and each `delta` its tier earns, as the review process sets them, without waiting for the operator; a Fable review stays the operator's call. [§](#rr-review-post-unasked-1--sessions-post-review-without-waiting) |
 
 ### rr-review-post-unasked-1 — sessions post `/review` without waiting
@@ -15,10 +15,10 @@
 
 ### rr-prompt-audit-picks-1 — three instruction conflicts settled
 
-- **Date:** 2026-12-09
+- **Date:** 2026-12-10
 - **Decided by:** operator
 - **Status:** in force
-- **Question:** A prompt audit found three pairs of instruction files that disagreed. The testing skill required the full gate on every commit while the review round gates its fix commit with the fast tier; the local-draft skill said never to run `git commit` while CLAUDE.md has the session commit once the message is reviewed; the testing skill documented `--no-verify` without saying who may use it. Which rule stands in each?
-- **Decision:** A review round's gate (the fast tier) counts for the commit holding the tree it gated, as lane step 3 of the review process says, and the full gate runs before a PR's first push and before claiming ready. A docs-only PR is no exception. The local-draft skill itself never runs `git commit` or `gh pr create`; committing and opening the PR follow the session's own rules. `git push --no-verify` and `git commit --no-verify` are the operator's call, never a session's.
+- **Question:** A prompt audit found three pairs of instruction files that disagreed. The testing skill required the full gate on every commit while the review round gates its fix commit with its own, lighter gate; the local-draft skill said never to run `git commit` while CLAUDE.md has the session commit once the message is reviewed; the testing skill documented `--no-verify` without saying who may use it. Which rule stands in each?
+- **Decision:** A review round's gate (its step 3: the fast tier, the affected crate's nextest run, or for tools and docs the affected suites and `tracker.mjs lint`) counts for the commit holding the tree it gated, as lane step 3 of the review process says, and the full gate runs before a PR's first push and before claiming ready. A docs-only PR is no exception. The local-draft skill itself never runs `git commit` or `gh pr create`; committing and opening the PR follow the session's own rules. `git push --no-verify` and `git commit --no-verify` are the operator's call, never a session's.
 - **Why:** Each conflict left a session to pick a rule on its own; the picks match the process page and the existing commit flow, and keep hook bypasses with the operator. The first local round asked whether a docs-only PR could skip the full gate. The operator first exempted text-only PRs, then withdrew the exemption when the round's pre-check showed that Markdown and comments can still turn the gate red: `proxenos-audit`'s docs-currency tests read CLAUDE.md, invariants.md and versioning.md, and the app's type-check depends on a reference comment.
 - **Supersedes:** none
