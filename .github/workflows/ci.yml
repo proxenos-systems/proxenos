@@ -927,8 +927,9 @@ jobs:
     # and since the z3 step below closed the prover gap, that fallback is
     # now a full gate rather than a coverage downgrade.
     runs-on: ${{ fromJSON(vars.WINDOWS_RUNNER || '"windows-latest"') }}
-    # Bounds a wedged box. The self-hosted arm measures ~2 min warm; the
-    # hosted arm builds cold behind rust-cache and is the binding case.
+    # Bounds a wedged box. The self-hosted arm's measured job times are in
+    # docs/build/self-hosted-ci-runner-windows.md's limits; the hosted arm
+    # builds cold behind rust-cache and is the binding case.
     timeout-minutes: 60
     # Git for Windows sets core.autocrlf=true in its system config, which
     # writes every text file CRLF unless an eol rule says otherwise. Turned
@@ -1176,16 +1177,19 @@ jobs:
         # KEEP IN LOCKSTEP with nightly-cache-refresh.yml refresh-windows' copy.
         # Reports only (see the script header): between the nightly wipes
         # (refresh-windows), this and the bootstrap disk floor are the
-        # visibility into the warm target/. A report never fails the job:
-        # continue-on-error covers a parse that breaks under Git-Bash and a du
-        # over a grown target/ that hits the step timeout. The job's own
-        # timeout still binds the whole job, this step included. Skipped on a
-        # cancelled job: a superseded push must not hold the one Windows runner
-        # for a du.
+        # visibility into the warm target/. CI_CACHE_REPORT_TARGET_ONLY: this
+        # lane sizes target/ and free space only (the script header says why).
+        # A report never fails the job: a failed du or df read is printed, and
+        # continue-on-error covers a du over a grown target/ that hits the
+        # step timeout. The job's own timeout still binds the whole job, this
+        # step included. Skipped on a cancelled job: a superseded push must
+        # not hold the one Windows runner for a du.
         if: ${{ !cancelled() }}
         continue-on-error: true
         timeout-minutes: 10
         shell: bash
+        env:
+          CI_CACHE_REPORT_TARGET_ONLY: "1"
         run: scripts/ci-cache-report.sh
 
   app:

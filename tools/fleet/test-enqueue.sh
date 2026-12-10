@@ -17,9 +17,10 @@
 # up a sweep late, a queue or PR state that cannot be read, and the deadline
 # (set, reached on a failed sweep, cut short to, and the 3 h default), and the
 # stall line: once per run at or past ENQUEUE_STALL_SECS, silent below it, on
-# hosted labels, on a job with a runner or already started, on a failed jobs
-# read and on a concluded run (no jobs read at all), and a bad
-# ENQUEUE_STALL_SECS. The fake counts queue reads (the check before the PR's
+# hosted labels (ubuntu-, windows-, macos-), on a job with a runner or
+# already started, on a wait that is not a whole number, on a run with no
+# `linux` job, on a failed jobs read and on a concluded run (no jobs read at
+# all), and a bad ENQUEUE_STALL_SECS. The fake counts queue reads (the check before the PR's
 # own state is read 1, each watch sweep one more); a scenario's `queue.N` /
 # `state.N` / `run.N` / `jobs.N` answer from read N on until a higher N takes
 # over. Registered in panoptest.toml.
@@ -84,8 +85,10 @@ case "$*" in
   'run list --event merge_group --limit 100 --json databaseId,headBranch,status,conclusion --jq '*)
     latest run ;;
   # A run's jobs, as the filter prints the `linux` one: status, runner name,
-  # labels and seconds waited, unit-separated. Each read records its run id.
-  'api repos/{owner}/{repo}/actions/runs/'*'/jobs?per_page=100 --jq '*)
+  # labels and seconds waited, unit-separated; nothing when the run has no
+  # `linux` job, which the filter's `// empty` makes so (matched here, since
+  # the fake stands in for gh's jq). Each read records its run id.
+  'api repos/{owner}/{repo}/actions/runs/'*'/jobs?per_page=100 --jq [.jobs[] | select(.name == "linux")][0] // empty'*)
     id="${2#repos/\{owner\}/\{repo\}/actions/runs/}"; echo "${id%%/*}" >>"$FAKE/jobs_read"
     if [ -e "$FAKE/jobsfail" ]; then echo 'HTTP 502: Bad Gateway' >&2; exit 1; fi
     latest jobs ;;
@@ -600,6 +603,28 @@ stall_pr watch-stall-started
 jobs watch-stall-started 2 in_progress '' pool-a 900
 put watch-stall-started want_jobs '901'
 row watch-stall-started 0 3 "1 --head $SHA --watch" "none:$STALL" 'MERGED #1 after 60s'
+
+# The other hosted image names are hosted too.
+stall_pr watch-stall-hosted-windows
+jobs watch-stall-hosted-windows 2 queued '' 'windows-latest' 900
+put watch-stall-hosted-windows want_jobs '901'
+row watch-stall-hosted-windows 0 3 "1 --head $SHA --watch" "none:$STALL" 'MERGED #1 after 60s'
+
+stall_pr watch-stall-hosted-macos
+jobs watch-stall-hosted-macos 2 queued '' 'macos-15' 900
+put watch-stall-hosted-macos want_jobs '901'
+row watch-stall-hosted-macos 0 3 "1 --head $SHA --watch" "none:$STALL" 'MERGED #1 after 60s'
+
+# A wait that is not a whole number of seconds never reaches the comparison.
+stall_pr watch-stall-bad-wait
+jobs watch-stall-bad-wait 2 queued '' pool-a '12:00'
+put watch-stall-bad-wait want_jobs '901'
+row watch-stall-bad-wait 0 3 "1 --head $SHA --watch" "none:$STALL" 'none:syntax error' 'MERGED #1 after 60s'
+
+# A run with no `linux` job: the filter prints nothing, and nothing is said.
+stall_pr watch-stall-no-linux-job
+put watch-stall-no-linux-job want_jobs '901'
+row watch-stall-no-linux-job 0 3 "1 --head $SHA --watch" "none:$STALL" 'MERGED #1 after 60s'
 
 # A jobs read that fails is "none": no line, no failed-read count, the same
 # exit and sweeps as without it.

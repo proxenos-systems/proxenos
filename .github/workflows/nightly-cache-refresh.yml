@@ -384,6 +384,8 @@ jobs:
         continue-on-error: true
         timeout-minutes: 10
         shell: bash
+        env:
+          CI_CACHE_REPORT_TARGET_ONLY: "1"
         run: scripts/ci-cache-report.sh
 
   refresh-macos:
