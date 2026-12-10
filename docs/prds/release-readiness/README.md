@@ -6629,7 +6629,7 @@ the counts' comment. Neither of the last two changes what the test asserts.)*
 the item below is indexed by `results/T13zc.jsonl`, registered in
 `results/evidence-registry.json`, and its cited runs' verdicts are
 `results/transcripts/T13zc/evidence/verdicts.jsonl`. Branch `test/shared-base-image` from
-main 69654eed. One batch at e703326c on odin (Linux, x86_64), on a clean tree dirty only by the
+main 31b1910e. One batch at e703326c on odin (Linux, x86_64), on a clean tree dirty only by the
 splice: C2-1 and its control; the predictions, the patch, the scripts and the batch log are in
 `results/transcripts/T13zc/`. The commits after e703326c up to this record's rev change docs
 only.)*
@@ -6638,23 +6638,32 @@ only.)*
   their images into /tmp**
   - **What shipped** (6d3632ff, 57a393e4, f5fb25d1, e703326c): in
     `crates/proxenos-daemon/tests/integration/common/mod.rs`, `link_shared_images` runs at every
-    test daemon's spawn and restart. It unpacks the embedded base image once per hash into
+    spawn and restart of the rig's test daemons, and in the e2e suites that call it before they
+    start their own proxd; the isolated `proxd` runs of `join_e2e`, `startup_lock_e2e` and
+    `identity_e2e` do not call it. It unpacks the embedded base image once per hash into
     `<base>/proxenos-test-base-image-u<uid>/<hash>/base-image`, under a lock, and links it as the
     daemon's `${state_dir}/base-image`, as the rig already did for the Firecracker guest image.
     proxd reads `.hash` through the link and skips its own unpack. `<base>` is
     `PROXENOS_TEST_BASE_IMAGE_DIR`, which the `linux` job and the nightly `refresh-linux` job set
     to the runner's tool cache on the self-hosted guests; elsewhere it is the temp dir. Other
     hashes' copies are evicted under the lock, and a cancelled eviction's leftover is swept on
-    every call. A state dir that already holds proxd's own `base-image` directory keeps it, with
-    one stderr line. The state dirs stay on `/tmp`. On macOS and Windows no base image is
-    embedded, the pin is compiled out and the link returns at once.
-  - **What shipped** (5b4bce1b, c468a4f7, 36ac369c): `scripts/ci-resource-sampler.sh`, an
-    informational sampler on the guest Linux jobs (`linux`, `linux-app-check`,
-    `linux-app-build`). Every 5 s it logs pressure, memory, swap, `/tmp` and workspace use and
-    the runner user's `/tmp` quota, read from the kernel since c468a4f7. Every step is
-    continue-on-error. The `linux` job's interim `NEXTEST_TEST_THREADS: 8` cap (#919) came out
-    in 5b4bce1b, ahead of the shared unpack (rr-sbi-cap-order-1), so the runs before the fix
-    are at the guests' full concurrency.
+    every call that reaches the lock. A state dir that already holds proxd's own `base-image`
+    directory keeps it; one stderr line says so only when that copy's `.hash` is missing or
+    stale. The state dirs stay on `/tmp`. Read in code, not run: on Linux proxd's startup unpacks
+    the embedded base image into its own state dir whatever its `--backend` (the
+    `target_os = "linux"` block of `main.rs`), before the mesh supervisor logs `mesh_started`, so
+    the `join_e2e` daemon that waits for that line, started with `--backend memory`, unpacks its
+    own copy; each `startup_lock_e2e` run is refused before the state dir is prepared, and
+    `proxd identity` runs instead of the daemon. On macOS and Windows the pin is compiled out. On
+    macOS no base image is embedded and the link returns at once; on Windows the shared fixture
+    (`mod common`, `cfg(unix)`) is not compiled.
+  - **What shipped** (5b4bce1b, b27c210d, c468a4f7, 36ac369c, e703326c):
+    `scripts/ci-resource-sampler.sh`, an informational sampler on the guest Linux jobs (`linux`,
+    `linux-app-check`, `linux-app-build`). Every 5 s it logs pressure, memory, swap, `/tmp` and
+    workspace use and the runner user's `/tmp` quota, read from the kernel since c468a4f7. Every
+    step is continue-on-error. The `linux` job's interim `NEXTEST_TEST_THREADS: 8` cap (#919) came
+    out in 5b4bce1b, ahead of the shared unpack (rr-sbi-cap-order-1), so the runs before the fix are
+    at the guests' full concurrency.
   - **The pin, both ways** (panoptest `discriminate`, filter
     `test(/(^|::)a_test_daemon_links_the_shared_base_image_and_keeps_it_across_a_restart$/)`, on
     odin, with `PROXENOS_TEST_BASE_IMAGE_DIR` unset so that `<base>` is the temp dir, the
@@ -6678,21 +6687,25 @@ only.)*
     the quota columns `na` (the reader came in c468a4f7); after it 864,680 KiB (0.82 GiB, t=121 s,
     no sample over 1 GiB). After it the runner user's own quota use peaked at 868,220 KiB of a limit
     of 4,893,068 KiB (4.67 GiB), 17.7%; the before runs predate the quota reader, so their limit was
-    not read: their peaks, whole mount and on another guest, are 79.8% and 92.5% of that limit if it
+    not read: their peaks, whole mount and on another guest, are 79.9% and 92.5% of that limit if it
     was the same. The sampler's own cost: 1.49 s and 1.42 s of CPU and logs of 11,146 and 11,210
     bytes before; 2.44 s and 9,714 bytes after, where each sample also starts the quota reader (owed
     t13/149).
   - **Not pinned by a run:** the lock, the eviction and its sweep, and the early return for
-    proxd's own copy are test-fixture code, read only; the CI steps that set `<base>` ran in
-    CI. The sampler is informational and fails no job.
+    proxd's own copy are test-fixture code, read only. Of the CI steps that set `<base>`, only
+    the `linux` job's ran in CI; the nightly `refresh-linux` step runs from main, after the merge.
+    The sampler is informational and fails no job.
   - **Deviations:** the shared copy is not read-only. youki's mount points for the native tier's
     guest paths stay in it across tests and runs until the image hash changes, so a guest mount path
     keeps one kind in every test; a check of every path the native tier mounts found none used as
     both a file and a directory (rr-921-delta-triage-1). The eviction needs two runs with different
     images never to share a `<base>` at once, so parallel local Linux gates from checkouts with
     different images each set their own `<base>` (the runner guide, rr-921-parallel-note-1). The two
-    runs before the fix passed: the before measure is their `/tmp` peak, not a red. The base image's
-    hash cost at startup is unmeasured. macOS and Windows have no sampler (owed t13/149).
+    runs before the fix passed: the before measure is their `/tmp` peak, not a red. Read in code,
+    not run: `join_e2e`'s daemon (the `mesh` feature, a default) unpacks its own base-image copy
+    under the temp dir; the after-fix peak includes it, and it stays unlinked by choice
+    (rr-921-recordcheck-1). The base image's hash cost at startup is unmeasured. macOS and Windows
+    have no sampler (owed t13/149).
   - **Gates:** `scripts/gate.sh fast` and `scripts/gate.sh win` PASSED before each code commit,
     as each commit's body quotes. CI at e703326c: run 48463496810 green, 18 checks passed and 7
     skipped.
