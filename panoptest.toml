@@ -115,7 +115,7 @@ cmd = ["scripts/test-ci-cache-report.sh"]
 parser = "generic"
 expect = "pass"
 timeout = "2m"
-description = "ci-cache-report.sh sizes target/ first and prints its line and its over-100-GiB warning before any other read; a du that fails (target/'s or another cache's) prints unreadable, adds nothing and never ends the report, which still reaches the free-space line; a df free column that is not a number is printed as read, never computed; free space under 6 GiB warns; CI_CACHE_REPORT_TARGET_ONLY sizes target/ and free space only, with no other du; with a mocked du and df"
+description = "ci-cache-report.sh sizes target/ before any df and prints its line and its over-100-GiB warning before any other line, compared in KiB (one KiB over warns, the mark does not); a du that prints its total and exits non-zero is a lower bound (at least), still warns and marks the total; a du that prints no number is unreadable in the target/ line, the table and the target-only low-disk line, never 0, and adds nothing; no read ends the report, which still reaches the free-space line; a df free column that is not a number is printed as read, never computed; free space under 6 GiB warns; CI_CACHE_REPORT_TARGET_ONLY sizes target/ and free space only, with no other du; with a mocked du and df that log every call"
 
 [suite.threads-table]
 cmd = ["tools/review/test-threads.sh"]

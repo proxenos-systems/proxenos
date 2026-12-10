@@ -258,9 +258,11 @@ distinguished the two.
 - **The `target/` size warning is report-only**: `ci-cache-report.sh`
   runs last in the lane and in `refresh-windows` (skipped on a cancelled
   job) and, with `CI_CACHE_REPORT_TARGET_ONLY`, sizes only `target/` and
-  free space, `target/` first. A `du` or `df` read that fails is printed,
-  never fatal, and `continue-on-error` with a 10-min step timeout keeps a
-  slow `du` from failing the job. Each job's
+  free space, `target/` first. A `du` that prints its total past an
+  unreadable entry (a file antivirus holds, say) is reported as a lower
+  bound and still warns; a `du` or `df` read with no number is printed as
+  such, never fatal, and `continue-on-error` with a 10-min step timeout
+  keeps a slow `du` from failing the job. Each job's
   60-min timeout still binds: if the steps before it run past ~50 min,
   the report can run into it. In the lane, the longest of 51 PR windows
   jobs (2026-12-06 to 2026-12-09, all self-hosted) took 36.6 min; the
