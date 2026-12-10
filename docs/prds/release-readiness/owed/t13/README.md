@@ -279,7 +279,7 @@
 
 **[138](./138-t13-122-is-closed-fixed-with-a-discrimination-run-for-one-of-its-two-pins.md)** t13/122 is closed Fixed with a discrimination run for one of its two pins — Owed · defect · minor · cost.
 
-**[139](./139-the-firecracker-live-tests-self-skip-to-a-pass-with-no-require-switch-consulted.md)** The Firecracker live tests self-skip to a pass with no require switch consulted — Owed · defect · minor · cost.
+**[139](./139-the-firecracker-live-tests-self-skip-to-a-pass-with-no-require-switch-consulted.md)** The Firecracker live tests self-skip to a pass with no require switch consulted — Fixed · defect · minor · cost. Fixed: PR #920 (2026-12-09) — shipped crates/proxenos-sandbox/tests/integration/firecracker.rs::defer_live_firecracker; deviation the live-tier step's `/dev/kvm` arm fails the step by reading only, never by a run, and both opt-ins stay plain skips (Bounds); pin crates/proxenos-sandbox/tests/integration/firecracker.rs::live_boot_handshake_exec_and_mac_stack; run 20261210-022146Z-2445331-000000 MET 0/1; record T13zb; applies when PROXENOS_REQUIRE_LIVE_SANDBOX is set, as in ci.yml's Firecracker live-tier step
 
 **[140](./140-the-windows-lane-has-no-target-size-guard.md)** The windows lane has no target/ size guard — Owed · hardening · cost.
 

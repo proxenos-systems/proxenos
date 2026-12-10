@@ -1,5 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-920-main-merge-1 | 2026-12-09 | Spent. Arbiter: main is merged into the branch before the record's commit, since that commit's owed index row would otherwise conflict with main's and the pull request could not be enqueued; the merge carries no hand edit, the gate-table splices are run again uncited at the merge head, as the only proof rows on files main also changed, and the record keeps the head CI accepted as its rev. |
 | rr-920-split-1 | 2026-12-09 | Spent. Arbiter: the close of owed t13/139 follows record T13za's form: one commit with the corrected comment and doc text, the proof batch at that commit, then a docs commit with the item's close, the close texts and the transcripts, and after CI a last commit with the record built at that head. |
 | rr-odin-pipe-1 | 2026-12-09 | Spent. Arbiter: the devbox splice batch's child script reads its suite check's pipe to the end instead of stopping it early, a fault that had falsely stopped another pull request's batch; the change only fixes a fault, and the script was cleared again before the proof batch. |
 | rr-920-d2-close-1 | 2026-12-09 | Spent. Arbiter: the second delta review's round is closed with its five findings answered, and no further review round runs before the one cited proof batch. |
