@@ -84,10 +84,12 @@ panoptest suites (`start_run` with `root` = this worktree) and
 `node tools/tracker/tracker.mjs lint` when docs or CLAUDE.md changed;
 `python3 .codex/hooks/test_pre_tool_use.py` when a skill is added or renamed
 (each needs its `.agents/skills/` link, and `agents/openai.yaml` when it sets
-`disable-model-invocation`; ci.yml's `agent-hooks` lane runs it). A red
-gate is fixed, the fix staged (`git add <path>…`, by name) and the gate
-re-run before step 4: the pre-check and the commit read the index, not the
-working tree.
+`disable-model-invocation`; ci.yml's `agent-hooks` lane runs it). A docs
+round that touches `CLAUDE.md`, `docs/architecture/invariants.md` or
+`docs/versioning.md` also runs `cargo nextest run -p proxenos-audit`, whose
+docs-currency tests read those files. A red gate is fixed, the fix staged
+(`git add <path>…`, by name) and the gate re-run before step 4: the
+pre-check and the commit read the index, not the working tree.
 
 **4. Pre-check.** Launch a FRESH subagent (Agent tool, `subagent_type: "Plan"`,
 which has no Edit or Write tool, and the prompt forbids edits; `model:

@@ -12,9 +12,10 @@ check, `cargo nextest run --workspace`, `cargo test --doc --workspace`, and
 
 The full tier ALSO runs the app's **desktop** lane (see below). `scripts/gate.sh
 fast` is the inner-loop tier — lockfiles, fmt, clippy, spike check, nextest
-(skips the doctest, `cargo doc` and app gates): for quick iteration, and as a
-review round's gate, which counts for the commit holding the tree it gated
-(`docs/build/review-process.md`, lane step 3). The FULL gate (`scripts/gate.sh`,
+(skips the doctest, `cargo doc` and app gates): for quick iteration, and as one
+of a review round's gates (the review-round skill's step 3); a round's gate
+counts for the commit holding the tree it gated (`docs/build/review-process.md`,
+lane step 3). The FULL gate (`scripts/gate.sh`,
 no arg) runs before a PR's first push and before claiming ready, docs-only PRs
 included: `proxenos-audit`'s docs-currency tests read `CLAUDE.md`,
 `invariants.md` and `versioning.md`. The live/devbox/AVF tests are a separate manual tier (see "Live sandbox / VM tests"
@@ -33,8 +34,8 @@ behind a path-scoped pre-push hook, which that change would not have triggered.
 Eight checks: clippy / nextest / doc for `-p proxenos-app --features desktop`, the
 ts-rs bindings drift check (`git diff --exit-code -- app/src/lib/bindings`,
 which the test step's export tests feed), then `bun run check`, `bun run test`,
-`bun run build`, and `node --test app/tests/*.test.mjs` (a `SKIP` line below
-Node 22.18). ~6 s warm, and it does not thrash the workspace cache
+`bun run build`, and `node --test app/tests/*.test.mjs` (a `SKIP` line unless
+Node is 22.18+ or 23.6+). ~6 s warm, and it does not thrash the workspace cache
 (measured 2026-09-18, before the two test steps: 0 s / 3 s / 2 s / 1 s, and the
 next `--workspace` clippy 1 s). The frontend half needs `bun` plus an installed `app/node_modules` — both
 missing is a loud `SKIP` line, never a silent pass and never a failure, so a

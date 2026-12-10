@@ -127,6 +127,9 @@ listed below), and each fix a review asks for runs them again from step 1:
    local round's gate counts when the commit holds the tree it gated; the full
    gate, `scripts/gate.sh`, runs before a PR's first push and before claiming
    ready, a docs-only PR included); `evidence.mjs touched` runs in CI's form, at the head that will be pushed.
+   A docs round that touches `CLAUDE.md`, `docs/architecture/invariants.md` or
+   `docs/versioning.md` also runs `cargo nextest run -p proxenos-audit`, whose
+   docs-currency tests read those files.
 4. **The push.** A push never waits for a proof batch.
 5. **The PR's reviews and deltas** (the tier rules above). While a review is
    open, the PR body names no proof table for the newest fixes.
