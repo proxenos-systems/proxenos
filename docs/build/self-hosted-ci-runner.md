@@ -387,6 +387,20 @@ Now, on the guests only:
   different guests must not share a base at once (CI runs one job per
   guest). The fixture's own hash of the archive costs ~50 ms per test on Odin
   (median of 59 spawns), one pass per test process.
+- **The base image too.** Every Linux proxd unpacks the ~0.9 GB base image
+  into its own `${state_dir}/base-image/` unless the `.hash` there matches,
+  so the same fixture's `link_shared_base_image` (called with the guest's
+  through `link_shared_images`) does for it what the bullet above does for
+  the guest, through the same private-directory, lock and eviction code:
+  one unpack per image hash in `<base>/proxenos-test-base-image-u<uid>/<sha>/`,
+  and `${state_dir}/base-image` a single symlink to it. proxd reads the
+  `.hash` through the link and skips its unpack; on a mismatch it removes
+  the link, never the shared tree, and unpacks its own copy. No sandbox
+  writes the tree: it is the rootfs every native sandbox mounts read-only.
+  `<base>` is `PROXENOS_TEST_BASE_IMAGE_DIR`, which a step of its own sets
+  to `$RUNNER_TOOL_CACHE/proxenos-base-image-unpacked` on every self-hosted
+  run, with or without the guest embed; elsewhere it is the temp dir
+  (owed/release-readiness/t13/144).
 - **Why the copy is not in the guests' `/tmp`.** The first CI run of the
   embed (run 37910947678, `syn-1`) failed 11 daemon tests on both tries with
   `Disk quota exceeded`. The guests' `/tmp` is a 5.9 GB tmpfs mounted with
@@ -396,7 +410,9 @@ Now, on the guests only:
   which predate the embed, did the rest. The copy now lives on the runner's
   disk, so the embed adds nothing to `/tmp`, and the embed step removes this
   user's fixture copies from `/tmp` (any there is a leftover, like that
-  run's). Test state dirs stay in `/tmp`: the Firecracker backend refuses a
+  run's). The per-daemon base-image unpacks then still overran the
+  runner's `/tmp` quota at the guests' full concurrency until they were
+  shared too (the bullet above). Test state dirs stay in `/tmp`: the Firecracker backend refuses a
   state dir whose `fc/<sandbox id>/v.sock_52007` path passes 107 bytes,
   which leaves about 54 characters for the state dir, and `/tmp/.tmpXXXXXX`
   is 15. Leftover test directories in `/tmp` are this host's concern: a test
@@ -422,7 +438,8 @@ Now, on the guests only:
   `LiveDaemon`'s `Drop`. On the guests a 9p share-budget refusal, which
   is also `unavailable`, now fails rather than skipping. The G1/notice
   host-tools skip and the opt-in tests' env gates do not go through it.
-- **If the image job fails**, both new steps skip. Nothing embeds, the
+- **If the image job fails**, both guest steps skip (the base-image step
+  still runs). Nothing embeds, the
   daemon's Firecracker tests skip as on hosted, and the lane's last step still
   fails naming the image job.
 

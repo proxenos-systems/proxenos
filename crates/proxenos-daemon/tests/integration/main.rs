@@ -62,6 +62,9 @@ mod rig_discovery;
 mod routing_e2e;
 #[cfg(unix)]
 mod sandbox_e2e;
+// Only a Linux proxd embeds, and unpacks, a base image.
+#[cfg(target_os = "linux")]
+mod shared_base_image;
 // Writes a `[mesh]` table, which a mesh-less proxd refuses.
 #[cfg(all(unix, feature = "mesh"))]
 mod serve_ssh_agent_e2e;

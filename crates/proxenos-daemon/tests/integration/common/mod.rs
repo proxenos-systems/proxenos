@@ -138,64 +138,61 @@ fn dbus_unix_path_address_escapes_what_the_spec_requires() {
     assert_eq!(dbus_unix_path_address(non_utf8), "unix:path=/tmp/%ff/bus");
 }
 
-/// Give a test daemon's state dir the embedded Firecracker guest as
-/// symlinks into ONE shared unpack, so the daemon does not unpack its own
-/// copy. Call it before every `proxd` spawn.
+/// Give a test daemon's state dir the embedded images as links into ONE
+/// shared unpack each ([`link_shared_firecracker_guest`],
+/// [`link_shared_base_image`]), so the daemon unpacks neither. Call it before
+/// every `proxd` spawn.
+pub fn link_shared_images(state_dir: &Path) -> Result<()> {
+    link_shared_firecracker_guest(state_dir)?;
+    link_shared_base_image(state_dir)
+}
+
+/// A shared unpack's directory, `<private>/<hash>`, and the held lock that
+/// keeps every other test from evicting or re-unpacking it until the links
+/// are made (dropping it unlocks).
+struct SharedUnpack {
+    root: PathBuf,
+    _lock: std::fs::File,
+}
+
+/// The part every shared unpack has in common: find (or create) this user's
+/// private directory `<base>/<prefix>-u<uid>/`, lock it, and make sure
+/// `<private>/<hash>` holds a complete unpack, evicting every other hash's.
 ///
-/// A `proxd` built with `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE` unpacks
-/// the ~540 MB guest into `${state_dir}/firecracker-guest/` at startup unless
-/// the `.hash` there matches the embedded archive. Each test daemon gets a
-/// fresh tempdir state dir, so at gate concurrency those copies filled a
-/// 16 GiB `/tmp` tmpfs (24 ENOSPC failures, byzantion/8.5). Here the
-/// product's own `unpack_if_needed` runs once per guest hash into a shared
-/// directory, and each daemon then finds a matching `.hash` and keeps the
-/// links. Sharing is safe because nothing writes the files after the unpack:
-/// the backend attaches the rootdisk `is_read_only` and only reads the
-/// kernel. A run with a different guest evicts the copy that running daemons
-/// link to, so two checkouts with different guests must not share a base at
-/// once (CI runs one job per guest).
+/// `<base>` is `$<env_var>` when set (CI points it at the runner's disk: the
+/// guests' `/tmp` is a small tmpfs with a per-user quota) and the temp dir
+/// otherwise. Symlinks, unlike hard links, reach another filesystem. The
+/// private directory is created 0700. The uid in its name only keeps users
+/// apart: anyone can create that name in a shared `/tmp`, so it is used only
+/// when it is a real directory (not a symlink), owned by this uid and writable
+/// by nobody else, inside an absolute base that no one else can write without
+/// the sticky bit. Otherwise this returns `None` after one line on stderr, and
+/// the daemon unpacks its own copy. Inside it, the lock and the per-hash
+/// unpacks are this user's alone. A run with a different image evicts the
+/// copy that running daemons link to, so two checkouts with different images
+/// must not share a base at once (CI runs one job per runner).
 ///
-/// The shared directory is `<base>/proxenos-test-fc-guest-u<uid>/`, where
-/// `<base>` is `PROXENOS_TEST_FC_GUEST_DIR` when set (CI points it at the
-/// runner's disk: the guests' `/tmp` is a small tmpfs with a per-user
-/// quota) and the temp dir otherwise. Symlinks, unlike hard links, reach
-/// another filesystem. The directory is created 0700. The uid in its name
-/// only keeps users apart: anyone can create that name in a shared `/tmp`,
-/// so it is used only when it is a real directory (not a symlink), owned by
-/// this uid and writable by nobody else, inside an absolute base that no one
-/// else can write without the sticky bit. Otherwise the daemon unpacks its
-/// own copy, and one line on stderr says why. Inside it, the lock and the
-/// per-hash unpacks are this user's alone.
-///
-/// A no-op when the embedded archive is empty: every non-Linux build, and a
-/// Linux build without the hatch (the hosted CI lane).
-pub fn link_shared_firecracker_guest(state_dir: &Path) -> Result<()> {
-    use proxenos_sandbox::firecracker_guest_image as guest;
+/// `complete(root)` says whether `root` holds a whole unpack; when it does
+/// not, `unpack(root)` makes one.
+fn shared_unpack(
+    who: &str,
+    state_dir: &Path,
+    env_var: &str,
+    prefix: &str,
+    hash: &str,
+    complete: impl Fn(&Path) -> bool,
+    unpack: impl FnOnce(&Path) -> Result<()>,
+) -> Result<Option<SharedUnpack>> {
     use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
-    if guest::FIRECRACKER_GUEST_IMAGE_TARBALL.is_empty() {
-        return Ok(());
-    }
-    // One hash pass over the ~115 MB archive per test process: nextest runs
-    // each test in its own process, so the cache spares only a second spawn
-    // in that process (a restart, or a test with two daemons). Measured ~50
-    // ms a pass on Odin (median of 59 spawns), so it stays rather than
-    // become a build-time constant.
-    static HASH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    let hash = HASH.get_or_init(|| proxenos_types::hex(&guest::embedded_hash()));
-    let linked = guest::guest_image_paths(state_dir);
-    let dest = state_dir.join("firecracker-guest");
-    if std::fs::read_to_string(dest.join(".hash")).is_ok_and(|h| h.trim() == hash) {
-        return Ok(()); // a restart on the same state dir
-    }
     let fall_back = |why: String| {
-        eprintln!("link_shared_firecracker_guest: {why}; proxd unpacks its own guest copy");
-        Ok(())
+        eprintln!("{who}: {why}; proxd unpacks its own copy");
+        Ok(None)
     };
 
     let uid = std::fs::metadata(state_dir)
         .with_context(|| format!("stat {}", state_dir.display()))?
         .uid();
-    let base = std::env::var_os("PROXENOS_TEST_FC_GUEST_DIR")
+    let base = std::env::var_os(env_var)
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
     // Relative symlink targets would resolve against the state dir.
@@ -217,7 +214,7 @@ pub fn link_shared_firecracker_guest(state_dir: &Path) -> Result<()> {
         Ok(_) => {}
         Err(e) => return fall_back(format!("cannot stat {}: {e}", base.display())),
     }
-    let private = base.join(format!("proxenos-test-fc-guest-u{uid}"));
+    let private = base.join(format!("{prefix}-u{uid}"));
     match std::fs::DirBuilder::new().mode(0o700).create(&private) {
         Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
             return fall_back(format!("cannot create {}: {e}", private.display()));
@@ -243,20 +240,14 @@ pub fn link_shared_firecracker_guest(state_dir: &Path) -> Result<()> {
         .write(true)
         .open(&lock_path)
         .with_context(|| format!("open {}", lock_path.display()))?;
-    // Held through the links below, so no other test evicts or re-unpacks
+    // Held through the caller's links, so no other test evicts or re-unpacks
     // the files between the check and the link; a dead holder releases it.
     lock.lock()
         .with_context(|| format!("lock {}", lock_path.display()))?;
 
-    let shared_root = private.join(hash);
-    let shared = guest::guest_image_paths(&shared_root);
-    let shared_dir = shared_root.join("firecracker-guest");
-    let complete = std::fs::read_to_string(shared_dir.join(".hash"))
-        .is_ok_and(|h| h.trim() == hash)
-        && shared.kernel.is_file()
-        && shared.rootdisk.is_file();
-    if !complete {
-        // Keep one guest: evict every other hash's unpack. Best effort: a
+    let root = private.join(hash);
+    if !complete(&root) {
+        // Keep one image: evict every other hash's unpack. Best effort: a
         // failure is printed and never fails a spawn.
         match std::fs::read_dir(&private) {
             Ok(entries) => {
@@ -264,15 +255,12 @@ pub fn link_shared_firecracker_guest(state_dir: &Path) -> Result<()> {
                     let entry = match entry {
                         Ok(entry) => entry,
                         Err(e) => {
-                            eprintln!(
-                                "link_shared_firecracker_guest: cannot read {}: {e}",
-                                private.display()
-                            );
+                            eprintln!("{who}: cannot read {}: {e}", private.display());
                             continue;
                         }
                     };
                     let path = entry.path();
-                    if path == shared_root || path == lock_path {
+                    if path == root || path == lock_path {
                         continue;
                     }
                     let removed = match entry.file_type() {
@@ -280,29 +268,89 @@ pub fn link_shared_firecracker_guest(state_dir: &Path) -> Result<()> {
                         _ => std::fs::remove_file(&path),
                     };
                     if let Err(e) = removed {
-                        eprintln!(
-                            "link_shared_firecracker_guest: could not evict {}: {e}",
-                            path.display()
-                        );
+                        eprintln!("{who}: could not evict {}: {e}", path.display());
                     }
                 }
             }
-            Err(e) => eprintln!(
-                "link_shared_firecracker_guest: cannot list {}: {e}",
-                private.display()
-            ),
+            Err(e) => eprintln!("{who}: cannot list {}: {e}", private.display()),
         }
+        unpack(&root)?;
+    }
+    Ok(Some(SharedUnpack { root, _lock: lock }))
+}
+
+/// Give a test daemon's state dir the embedded Firecracker guest as
+/// symlinks into ONE shared unpack (see [`shared_unpack`]), so the daemon
+/// does not unpack its own copy.
+///
+/// A `proxd` built with `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE` unpacks
+/// the ~540 MB guest into `${state_dir}/firecracker-guest/` at startup unless
+/// the `.hash` there matches the embedded archive. Each test daemon gets a
+/// fresh tempdir state dir, so at gate concurrency those copies filled a
+/// 16 GiB `/tmp` tmpfs (24 ENOSPC failures, byzantion/8.5). Here the
+/// product's own `unpack_if_needed` runs once per guest hash into
+/// `<base>/proxenos-test-fc-guest-u<uid>/<hash>/` (`<base>`:
+/// `PROXENOS_TEST_FC_GUEST_DIR`), and each daemon then finds a matching
+/// `.hash` and keeps the links. Sharing is safe because nothing writes the
+/// files after the unpack: the backend attaches the rootdisk `is_read_only`
+/// and only reads the kernel.
+///
+/// A no-op when the embedded archive is empty: every non-Linux build, and a
+/// Linux build without the hatch (the hosted CI lane).
+pub fn link_shared_firecracker_guest(state_dir: &Path) -> Result<()> {
+    use proxenos_sandbox::firecracker_guest_image as guest;
+    use std::os::unix::fs::DirBuilderExt as _;
+    if guest::FIRECRACKER_GUEST_IMAGE_TARBALL.is_empty() {
+        return Ok(());
+    }
+    // One hash pass over the ~115 MB archive per test process: nextest runs
+    // each test in its own process, so the cache spares only a second spawn
+    // in that process (a restart, or a test with two daemons). Measured ~50
+    // ms a pass on Odin (median of 59 spawns), so it stays rather than
+    // become a build-time constant.
+    static HASH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let hash = HASH.get_or_init(|| proxenos_types::hex(&guest::embedded_hash()));
+    let linked = guest::guest_image_paths(state_dir);
+    let dest = state_dir.join("firecracker-guest");
+    if std::fs::read_to_string(dest.join(".hash")).is_ok_and(|h| h.trim() == hash) {
+        return Ok(()); // a restart on the same state dir
+    }
+
+    let complete = |root: &Path| {
+        let shared = guest::guest_image_paths(root);
+        std::fs::read_to_string(root.join("firecracker-guest").join(".hash"))
+            .is_ok_and(|h| h.trim() == hash)
+            && shared.kernel.is_file()
+            && shared.rootdisk.is_file()
+    };
+    let unpack = |root: &Path| -> Result<()> {
         // `unpack_if_needed` trusts a matching `.hash` alone, so a copy that
         // lost a file to a /tmp cleaner must go before it runs.
+        let shared_dir = root.join("firecracker-guest");
         match std::fs::remove_dir_all(&shared_dir) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
                 return Err(e).with_context(|| format!("clear {}", shared_dir.display()));
             }
             _ => {}
         }
-        guest::unpack_if_needed(&shared_root)
-            .with_context(|| format!("unpack the guest into {}", shared_root.display()))?;
-    }
+        guest::unpack_if_needed(root)
+            .with_context(|| format!("unpack the guest into {}", root.display()))?;
+        Ok(())
+    };
+    let Some(shared) = shared_unpack(
+        "link_shared_firecracker_guest",
+        state_dir,
+        "PROXENOS_TEST_FC_GUEST_DIR",
+        "proxenos-test-fc-guest",
+        hash,
+        complete,
+        unpack,
+    )?
+    else {
+        return Ok(());
+    };
+    let from = guest::guest_image_paths(&shared.root);
+    let shared_dir = shared.root.join("firecracker-guest");
 
     // Cleared first: an earlier call on this state dir that failed mid-link
     // left links without a `.hash`, and linking over them would hit EEXIST.
@@ -319,13 +367,92 @@ pub fn link_shared_firecracker_guest(state_dir: &Path) -> Result<()> {
     // `.hash` last, so only a complete set carries the sentinel the fast
     // path above and the daemon's own unpack trust.
     for (from, to) in [
-        (shared.kernel, linked.kernel),
-        (shared.rootdisk, linked.rootdisk),
+        (from.kernel, linked.kernel),
+        (from.rootdisk, linked.rootdisk),
         (shared_dir.join(".hash"), dest.join(".hash")),
     ] {
         std::os::unix::fs::symlink(&from, &to)
             .with_context(|| format!("symlink {} -> {}", to.display(), from.display()))?;
     }
+    Ok(())
+}
+
+/// Give a test daemon's state dir the embedded base image as ONE symlink,
+/// `${state_dir}/base-image` -> `<base>/proxenos-test-base-image-u<uid>/<hash>/base-image`,
+/// into a shared unpack (see [`shared_unpack`]; `<base>`:
+/// `PROXENOS_TEST_BASE_IMAGE_DIR`), so the daemon does not unpack its own
+/// copy (owed/release-readiness/t13/144).
+///
+/// A Linux `proxd` unpacks the ~0.9 GB base image into
+/// `${state_dir}/base-image/` at startup unless the `.hash` there matches the
+/// embedded archive. At gate concurrency on the CI guests those per-daemon
+/// unpacks overran the runner's share of the `/tmp` tmpfs. proxd reads the
+/// `.hash` through the link and skips its unpack; on a mismatch it removes
+/// the link, never the shared tree, and unpacks its own copy
+/// (`proxenos_sandbox::unpack_if_needed`). Sharing is safe because no sandbox
+/// writes the tree: it is the rootfs every native sandbox mounts read-only,
+/// already shared by all of one daemon's sandboxes. Only youki's mount-point
+/// creation, before that read-only mount, adds empty directories and files
+/// there, as it does in a daemon's own copy.
+///
+/// A no-op when the embedded archive is empty: every non-Linux build.
+pub fn link_shared_base_image(state_dir: &Path) -> Result<()> {
+    if proxenos_sandbox::BASE_IMAGE_TARBALL.is_empty() {
+        return Ok(());
+    }
+    // One hash pass per test process, as the guest's above.
+    static HASH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let hash = HASH.get_or_init(|| proxenos_types::hex(&proxenos_sandbox::embedded_hash()));
+    let dest = proxenos_sandbox::rootfs_path(state_dir);
+    if std::fs::read_to_string(dest.join(".hash")).is_ok_and(|h| h.trim() == hash) {
+        return Ok(()); // a restart on the same state dir
+    }
+
+    let complete = |root: &Path| {
+        let image = proxenos_sandbox::rootfs_path(root);
+        std::fs::read_to_string(image.join(".hash")).is_ok_and(|h| h.trim() == hash)
+            && image
+                .join("usr/local/bin/proxenos-agent-entrypoint")
+                .is_file()
+    };
+    let unpack = |root: &Path| -> Result<()> {
+        // `unpack_if_needed` trusts a matching `.hash` alone; without it, it
+        // restores owner access, wipes and unpacks a whole tree.
+        let sentinel = proxenos_sandbox::rootfs_path(root).join(".hash");
+        match std::fs::remove_file(&sentinel) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(e).with_context(|| format!("remove {}", sentinel.display()));
+            }
+            _ => {}
+        }
+        proxenos_sandbox::unpack_if_needed(root)
+            .with_context(|| format!("unpack the base image into {}", root.display()))?;
+        Ok(())
+    };
+    let Some(shared) = shared_unpack(
+        "link_shared_base_image",
+        state_dir,
+        "PROXENOS_TEST_BASE_IMAGE_DIR",
+        "proxenos-test-base-image",
+        hash,
+        complete,
+        unpack,
+    )?
+    else {
+        return Ok(());
+    };
+
+    // Cleared first: proxd's own copy (after a fall-back) or a stale link.
+    match std::fs::symlink_metadata(&dest) {
+        Ok(m) if m.is_dir() => std::fs::remove_dir_all(&dest),
+        Ok(_) => std::fs::remove_file(&dest),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
+    .with_context(|| format!("clear {}", dest.display()))?;
+    let image = proxenos_sandbox::rootfs_path(&shared.root);
+    std::os::unix::fs::symlink(&image, &dest)
+        .with_context(|| format!("symlink {} -> {}", dest.display(), image.display()))?;
     Ok(())
 }
 
@@ -452,7 +579,7 @@ impl LiveDaemon {
         // No-op on Linux.
         #[cfg(target_os = "macos")]
         ensure_proxd_signed(Path::new(daemon_bin))?;
-        link_shared_firecracker_guest(state_dir.path())?;
+        link_shared_images(state_dir.path())?;
         let home = TempDir::new().context("create the daemon's home tempdir")?;
         let mut child = Command::new(daemon_bin)
             .arg("--state-dir")
@@ -576,7 +703,7 @@ impl LiveDaemon {
         let _ = std::fs::remove_file(&discovery);
 
         let daemon_bin = env!("CARGO_BIN_EXE_proxd");
-        link_shared_firecracker_guest(self.state_dir.path())?;
+        link_shared_images(self.state_dir.path())?;
         let mut child = Command::new(daemon_bin)
             .arg("--state-dir")
             .arg(self.state_dir.path())

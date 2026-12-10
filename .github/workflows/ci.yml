@@ -460,6 +460,18 @@ jobs:
             echo "PROXENOS_REQUIRE_FIRECRACKER_TIER=1"
             echo "PROXENOS_TEST_FC_GUEST_DIR=${RUNNER_TOOL_CACHE}/proxenos-fc-guest-unpacked"
           } >>"$GITHUB_ENV"
+      - name: Share one base-image unpack across the daemon tests (self-hosted only)
+        # Every test proxd on Linux unpacks the ~0.9 GB base image into its
+        # own tempdir state dir unless a current copy is there; at the guests'
+        # concurrency those unpacks overran the runner's share of the /tmp
+        # tmpfs (owed/release-readiness/t13/144). The fixture
+        # (`link_shared_base_image`) unpacks once per image hash under this
+        # directory, on the runner's disk, and symlinks it into each state
+        # dir; it keeps one hash there and evicts the rest. Not under the
+        # Firecracker guard: a failed guest-image job still embeds the base
+        # image. Hosted runners leave it unset (the temp dir, disk-backed).
+        if: runner.environment == 'self-hosted'
+        run: echo "PROXENOS_TEST_BASE_IMAGE_DIR=${RUNNER_TOOL_CACHE}/proxenos-base-image-unpacked" >>"$GITHUB_ENV"
       - name: rustfmt
         run: cargo fmt --all -- --check
       - name: clippy
