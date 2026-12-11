@@ -32,8 +32,8 @@ but not all at 256 KiB (only `--raw` stopped), none at 1 MiB; #916's description
   `Step::Stdin` arm's `conn.send(..).await`) inside the loop that also read the guest's output. The
   attach-stall lane's trace placed the `--raw` stall between that loop and the daemon's attach relay
   (rr-stall-scope-1), and ce8cb033 replaced the loop (`crates/proxenos-test-client/src/attach_relay.rs`).
-- Assumed, not measured: a person typing at a terminal does not reach these volumes; a
-  program-to-program user of attach does.
+- Assumed, not measured (marked so after the close, in PR #927): a person typing at a terminal does
+  not reach these volumes; a program-to-program user of attach does.
 
 ## Candidate fix
 

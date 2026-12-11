@@ -34,7 +34,7 @@ stall is inferred, not traced, to be the same: the daemon logged the same WARN a
 - Not this item: the client's own write to a full local stdout still holds its input (one thread, the stdout
   write blocks; `crates/proxenos-test-client/src/attach_relay.rs`, the module doc).
 - Assumed, not measured: a person typing stays far below these volumes, and a program echoing a large input
-  back does not. With the old client (t13/147:16-19), plain passed 256 KiB 2 of 2, `--raw` 3 of 4.
+  back does not. The old client at 256 KiB (t13/147's gap, the plain and `--raw` bullets): plain 2 of 2, `--raw` 3 of 4.
 
 ## Candidate fix
 
