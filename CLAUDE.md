@@ -86,7 +86,9 @@ Rust pinned in `rust-toolchain.toml` (MSRV **1.91**); plus `protoc` and system
 
 ## Acceptance gate
 
-Every commit must leave the gate green:
+Every commit is gated: a review round's gate counts for the commit holding the
+tree it gated, and the full gate runs before a PR's first push and before
+claiming ready, docs-only PRs included (`docs/build/review-process.md`):
 
 ```
 scripts/gate.sh          # full gate: lockfiles, fmt, clippy, spike check, nextest, doctests, doc, app-desktop
