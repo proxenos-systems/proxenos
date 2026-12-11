@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# #929 final-head AVF build: UNPATCHED proxd + test client at 69d76a047e3c94ff2f7b51d7a31ff169e21be65b, ad-hoc signed
+# with proxd's entitlements (Virtualization.framework). Run under: macdev-lock-v2.sh --class shared --name stall-trace -- this
+set -euo pipefail
+W=<worktree>
+T=$W/<scratch>
+cd "$W"
+[ "$(git rev-parse HEAD)" = 69d76a047e3c94ff2f7b51d7a31ff169e21be65b ] || { echo "not at the final head"; exit 2; }
+[ -z "$(git status --porcelain -- crates Cargo.toml Cargo.lock)" ] || { echo "tree not clean"; exit 2; }
+echo "head $(git rev-parse HEAD)"; date
+mkdir -p "$T/bin-final"
+cargo build -p proxenos-daemon --bin proxd -p proxenos-test-client --bin proxenos-test-client
+cp target/debug/proxd target/debug/proxenos-test-client "$T/bin-final/"
+codesign --sign - --force --options runtime --entitlements crates/proxenos-daemon/proxd.entitlements "$T/bin-final/proxd"
+shasum -a 256 "$T"/bin-final/*
+date

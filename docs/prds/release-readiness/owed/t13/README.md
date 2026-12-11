@@ -303,15 +303,15 @@
 
 **[150](./150-the-queue-watch-does-not-report-a-job-other-than-linux-waiting-on-its-self-hosted-runner.md)** The queue watch does not report a job other than linux waiting on its self-hosted runner — Fixed · hardening · later-phase. Fixed: PR #928 (2026-12-11) — shipped tools/fleet/enqueue.sh::self_hosted_stalls; deviation the line never prints the labels, hosted is decided by label prefix, which assumes no self-hosted label starts with one, a job is not named while a sibling of its run in progress on a runner asked for every label it asks for, and that hold has four limits read from the code and docs/build/ci-runners.md, not measured: on a pool of several runners, members that are down are not named while one of them serves a sibling of the run, only siblings in the same run count, so a job waiting behind another run's job on a one-runner pool is named, the wait counts from the job's creation, so a sweep between a sibling's end and the waiting job's runner names it once with its whole wait, and a runner that dies mid-job keeps its job in progress and the jobs behind it held until GitHub gives up on that runner, and it has not run against a real pool outage; pin tools/fleet/test-enqueue.sh::watch-stall-windows-job; run 20261211-083346Z-15710-000000 VIOLATED; applies when enqueue.sh --watch runs and the PR's newest merge_group run has no conclusion
 
-**[151](./151-attach-stalls-on-a-1-mib-echo-in-the-daemon-s-control-channel.md)** Attach stalls on a 1 MiB echo in the daemon's control channel — Owed · defect · moderate · cost.
+**[151](./151-attach-stalls-on-a-1-mib-echo-in-the-daemon-s-control-channel.md)** Attach stalls on a 1 MiB echo in the daemon's control channel — Fixed · defect · moderate · cost. Fixed: PR #929 (2026-12-11) — shipped crates/proxenos-sandbox/src/backend/control_channel.rs::owner_task; deviation the daemon's attach relay is split too (crates/proxenos-kernel/src/dispatch/sandbox.rs run_attach_relay), the HCS leg is not runnable since the test client's attach is Unix-only, each counted live leg's isolation check lists proxd's inherited working directory, and t13/155's second part (a connected client that stops reading) stays owed; pin crates/proxenos-sandbox/tests/integration/attach_channel.rs::owner_reads_the_guest_while_a_send_to_it_waits; run 20261211-191727Z-32084-000000 MET 0/1; record T13zd; applies when always
 
 **[152](./152-a-round-s-proxenos-audit-gate-misses-the-audit-tests-reads-beyond-the-three-docs.md)** A round's proxenos-audit gate misses the audit tests' reads beyond the three docs — Owed · limitation · cost.
 
 **[153](./153-odin-s-panoptest-runs-record-no-commit-or-tree-state.md)** Odin's panoptest runs record no commit or tree state — Owed · limitation · cost.
 
-<!-- owed/release-readiness/t13/154: unfiled -->
+**[154](./154-a-credentialenv-frame-dropped-unsent-is-not-zeroized.md)** A `CredentialEnv` frame dropped unsent is not zeroized — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t13/155: unfiled -->
+**[155](./155-one-attach-client-that-stops-reading-backs-up-its-sandbox-s-control-plane.md)** One attach client that stops reading backs up its sandbox's control plane — Owed · limitation · cost.
 
 **[156](./156-a-join-s-install-record-rename-was-denied-on-the-windows-ci-runner.md)** A join's install-record rename was denied on the Windows CI runner — Owed · defect · moderate · cost.
 

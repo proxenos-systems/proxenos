@@ -1,0 +1,15 @@
+--- a/crates/proxenos-sandbox/src/backend/control_channel.rs
++++ b/crates/proxenos-sandbox/src/backend/control_channel.rs
+@@ -453,11 +453,7 @@
+     frame: &mut SandboxControlFrame,
+ ) -> Result<(), proxenos_ipc::IpcError> {
+     tx.send(&*frame).await?;
+-    if let Some(ScfBody::CredentialEnv(ce)) = &mut frame.body {
+-        for entry in &mut ce.entries {
+-            entry.value.zeroize();
+-        }
+-    }
++    // SPLICE P4: the zeroize loop removed.
+     Ok(())
+ }
+ 

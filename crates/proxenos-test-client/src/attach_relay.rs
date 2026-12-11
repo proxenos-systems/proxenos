@@ -340,7 +340,8 @@ mod tests {
         daemon.send(&frame).await.is_ok()
     }
 
-    /// The daemon relay's one-loop shape (`run_attach_relay`): read one
+    /// The daemon relay's one-loop shape (`run_attach_relay` before
+    /// owed/release-readiness/t13/151 split it), kept as the model: read one
     /// frame, then await the echo of its input before reading again. After
     /// `exit_after` bytes it sends the exit and keeps reading to the
     /// client's close, so the exit is never raced by a closed socket.
@@ -388,7 +389,7 @@ mod tests {
         }
     }
 
-    /// P1: 1 MiB of input, echoed by a daemon of today's one-loop shape,
+    /// P1: 1 MiB of input, echoed by a daemon of the pre-split one-loop shape,
     /// all comes back and the relay ends on the exit, within the deadline.
     async fn echo_round_trip(raw: bool) {
         let (mut client, daemon) = pair();

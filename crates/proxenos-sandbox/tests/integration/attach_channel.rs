@@ -24,7 +24,7 @@ use proxenos_capabilities::{
     CapabilityBinding, CapabilityEngine, CapabilityEngineImpl, CapabilityGrant,
 };
 use proxenos_proto::sandbox_control::sandbox_control_frame::Body as ScfBody;
-use proxenos_proto::sandbox_control::{ExitFrame, PtyOutput, SandboxControlFrame};
+use proxenos_proto::sandbox_control::{ExitFrame, PtyInput, PtyOutput, SandboxControlFrame};
 use proxenos_sandbox::backend::control_channel::LiveControlChannel;
 use proxenos_sandbox::{AttachCommand, AttachEvent};
 use proxenos_store::Store;
@@ -36,7 +36,7 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
 
-struct Harness {
+struct Harness<G = proxenos_ipc::Connection> {
     _tmp: TempDir,
     audit: Arc<dyn AuditLog>,
     sandbox_id: SandboxId,
@@ -46,10 +46,16 @@ struct Harness {
     cap_id: String,
     channel: LiveControlChannel,
     /// The "entrypoint" side of the control connection.
-    guest: proxenos_ipc::Connection,
+    guest: G,
 }
 
 async fn harness() -> Harness {
+    harness_with(|guest_side| proxenos_ipc::Connection::from_uds_server(guest_side).unwrap()).await
+}
+
+/// [`harness`] with the guest end wrapped by `wrap` (a raw stream, for a
+/// guest that writes bytes no `Connection` would).
+async fn harness_with<G>(wrap: impl FnOnce(tokio::net::UnixStream) -> G) -> Harness<G> {
     let tmp = TempDir::new().unwrap();
     let store = Store::open(tmp.path()).await.unwrap();
     let audit: Arc<dyn AuditLog> =
@@ -80,7 +86,7 @@ async fn harness() -> Harness {
 
     let (daemon_side, guest_side) = tokio::net::UnixStream::pair().unwrap();
     let daemon_conn = proxenos_ipc::Connection::from_uds_server(daemon_side).unwrap();
-    let guest = proxenos_ipc::Connection::from_uds_server(guest_side).unwrap();
+    let guest = wrap(guest_side);
 
     let channel = LiveControlChannel::spawn(sandbox_id, daemon_conn, None, None);
     Harness {
@@ -402,4 +408,214 @@ async fn channel_death_ends_stream_and_audits_disconnect() {
         proxenos_proto::audit::SandboxExecFailedPayload::decode(failed[0].payload.as_slice())
             .unwrap();
     assert_eq!(payload.reason, "entrypoint_disconnected");
+}
+
+/// The deadline P1, P3 and P5 hold the channel to: far above the time 8 MiB
+/// takes through a socket pair, far below "never".
+const STALL_DEADLINE: Duration = Duration::from_secs(20);
+const ECHO_INPUT_BYTES: usize = 4 * 1024 * 1024;
+const ECHO_CHUNK_BYTES: usize = 4 * 1024;
+
+/// A one-loop guest like the real control loop: it reads one frame and,
+/// for a `PtyInput`, sends its bytes back twice (a cooked terminal's echo
+/// plus the program's own output) before it reads again, so its output
+/// outruns its input. After `total` input bytes it sends the exit.
+async fn echo_twice_guest(mut guest: proxenos_ipc::Connection, exec_id: i64, total: usize) {
+    let _ = guest.recv::<SandboxControlFrame>().await; // ExecRequest
+    let mut seen = 0;
+    while seen < total {
+        let Ok(Some(frame)) = guest.recv::<SandboxControlFrame>().await else {
+            return;
+        };
+        let Some(ScfBody::PtyInput(input)) = frame.body else {
+            continue;
+        };
+        seen += input.chunk.len();
+        for _ in 0..2 {
+            let out = SandboxControlFrame {
+                body: Some(ScfBody::PtyOutput(PtyOutput {
+                    exec_id,
+                    chunk: input.chunk.clone(),
+                })),
+            };
+            if guest.send(&out).await.is_err() {
+                return;
+            }
+        }
+    }
+    let _ = guest
+        .send(&SandboxControlFrame {
+            body: Some(ScfBody::ExitFrame(ExitFrame {
+                exec_id,
+                exit_code: 0,
+                signal: 0,
+            })),
+        })
+        .await;
+    // Stay open until the daemon side is done with the attach.
+    let _ = guest.recv::<SandboxControlFrame>().await;
+}
+
+fn pty_input(exec_id: i64, chunk: Vec<u8>) -> SandboxControlFrame {
+    SandboxControlFrame {
+        body: Some(ScfBody::PtyInput(PtyInput { exec_id, chunk })),
+    }
+}
+
+/// t13/151 (P1): the owner task reads the guest while a send to it waits.
+/// The input goes onto the outgoing FIFO from its own task (as the attach
+/// relay's `send_stdin` does) and the events are drained here, so only the
+/// owner can be the bottleneck. With one owner loop the owner blocks in a
+/// send to a guest that is itself blocked sending output the owner no
+/// longer reads, and nothing moves until the deadline.
+#[tokio::test]
+async fn owner_reads_the_guest_while_a_send_to_it_waits() {
+    let h = harness().await;
+    let exec_id = 13;
+    let mut session = h
+        .channel
+        .start_attach(
+            h.sandbox_id,
+            exec_id,
+            &attach_cmd(),
+            h.audit.clone(),
+            h.cap_id.clone(),
+        )
+        .await
+        .expect("start_attach");
+    let guest = tokio::spawn(echo_twice_guest(h.guest, exec_id, ECHO_INPUT_BYTES));
+    let outgoing = h.channel.outgoing.clone();
+    let input = tokio::spawn(async move {
+        for _ in 0..ECHO_INPUT_BYTES / ECHO_CHUNK_BYTES {
+            let frame = pty_input(exec_id, vec![b'x'; ECHO_CHUNK_BYTES]);
+            if outgoing.send(frame).await.is_err() {
+                return;
+            }
+        }
+    });
+
+    let drained = tokio::time::timeout(STALL_DEADLINE, async {
+        let mut output = 0usize;
+        loop {
+            match session.next_event().await {
+                Some(AttachEvent::Output(chunk)) => output += chunk.len(),
+                Some(AttachEvent::Exit { exit_code, signal }) => {
+                    return (output, Some((exit_code, signal)));
+                }
+                None => return (output, None),
+            }
+        }
+    })
+    .await;
+    input.abort();
+    guest.abort();
+    let (output, exit) = drained.expect(
+        "the attach stalled: the owner stopped routing the guest's output while it waited \
+         to send the guest input",
+    );
+    assert_eq!(output, 2 * ECHO_INPUT_BYTES, "every echoed byte arrives");
+    assert_eq!(exit, Some((0, 0)), "the exit follows the output");
+}
+
+/// t13/151 (P3): the owner ends on a receive error while a send waits. The
+/// guest stops reading, the FIFO fills behind a send the owner cannot
+/// finish, then the guest writes one frame that does not decode and stays
+/// open. The reader loop's end must end the owner (its writer is dropped
+/// mid-send) and run the cleanup: the attach's event stream ends and its
+/// exit-waiter audits `entrypoint_disconnected`. Waiting for BOTH loops
+/// would wait forever on the blocked send.
+#[tokio::test]
+async fn owner_ends_on_a_receive_error_while_a_send_waits() {
+    use tokio::io::AsyncWriteExt;
+
+    let mut h = harness_with(|guest_side| guest_side).await;
+    let exec_id = 17;
+    let mut session = h
+        .channel
+        .start_attach(
+            h.sandbox_id,
+            exec_id,
+            &attach_cmd(),
+            h.audit.clone(),
+            h.cap_id.clone(),
+        )
+        .await
+        .expect("start_attach");
+
+    // Fill the socket and then the FIFO: a send that waits this long means
+    // the FIFO is full, so the owner's send to the guest is blocked.
+    let mut blocked = false;
+    for _ in 0..100_000 {
+        let frame = pty_input(exec_id, vec![b'y'; ECHO_CHUNK_BYTES]);
+        let sent =
+            tokio::time::timeout(Duration::from_millis(500), h.channel.outgoing.send(frame)).await;
+        if sent.is_err() {
+            blocked = true;
+            break;
+        }
+    }
+    assert!(
+        blocked,
+        "the owner's send never blocked: the test means nothing"
+    );
+
+    // A length prefix and a body that is not a `SandboxControlFrame`: field 1,
+    // length-delimited, five bytes long, with none following.
+    let malformed: [u8; 6] = [0, 0, 0, 2, 0x0A, 0x05];
+    h.guest.write_all(&malformed).await.unwrap();
+    h.guest.flush().await.unwrap();
+
+    let ended = tokio::time::timeout(STALL_DEADLINE, session.next_event()).await;
+    assert!(
+        matches!(ended, Ok(None)),
+        "the owner must end on the receive error and close the attach, got {ended:?}"
+    );
+    let failed = wait_for_kind(&h.audit, "sandbox.exec_failed").await;
+    let payload =
+        proxenos_proto::audit::SandboxExecFailedPayload::decode(failed[0].payload.as_slice())
+            .unwrap();
+    assert_eq!(payload.reason, "entrypoint_disconnected");
+    // The guest end stays open to here: a close would fail the blocked send.
+    drop(h.guest);
+}
+
+/// t13/151 (P5): the owner ends when its WRITER ends first. One frame over
+/// the frame cap: the write half refuses it in the encoder before writing a
+/// byte (`FrameTooLarge`), so the writer loop ends on a send error while the
+/// guest stays open and the reader keeps waiting. The cleanup must still
+/// run: the attach's event stream ends and its exit-waiter audits
+/// `entrypoint_disconnected`. P3 pins the reader-first exit.
+#[tokio::test]
+async fn owner_ends_when_its_writer_ends_first() {
+    let mut h = harness().await;
+    let exec_id = 19;
+    let mut session = h
+        .channel
+        .start_attach(
+            h.sandbox_id,
+            exec_id,
+            &attach_cmd(),
+            h.audit.clone(),
+            h.cap_id.clone(),
+        )
+        .await
+        .expect("start_attach");
+    let _ = recv_guest(&mut h.guest).await; // ExecRequest
+
+    let over_cap = pty_input(exec_id, vec![0; proxenos_ipc::MAX_FRAME_BYTES]);
+    assert!(over_cap.encoded_len() > proxenos_ipc::MAX_FRAME_BYTES);
+    h.channel.outgoing.send(over_cap).await.unwrap();
+
+    let ended = tokio::time::timeout(STALL_DEADLINE, session.next_event()).await;
+    assert!(
+        matches!(ended, Ok(None)),
+        "the owner must end on the writer's send error and close the attach, got {ended:?}"
+    );
+    let failed = wait_for_kind(&h.audit, "sandbox.exec_failed").await;
+    let payload =
+        proxenos_proto::audit::SandboxExecFailedPayload::decode(failed[0].payload.as_slice())
+            .unwrap();
+    assert_eq!(payload.reason, "entrypoint_disconnected");
+    // The guest end stays open to here: its close would end the reader too.
+    drop(h.guest);
 }

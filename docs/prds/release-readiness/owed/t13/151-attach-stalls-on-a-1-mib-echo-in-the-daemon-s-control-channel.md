@@ -1,10 +1,11 @@
 # owed/release-readiness/t13/151 — Attach stalls on a 1 MiB echo in the daemon's control channel
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** moderate
 > **Owed-because:** cost
 > **Filed:** 2026-12-09 — the attach-stall lane (fix/attach-duplex-stall), from its attach trace (rr-stall-scope-1); number assigned by the orchestrator
+> **Fixed:** PR #929 (2026-12-11) — shipped crates/proxenos-sandbox/src/backend/control_channel.rs::owner_task; deviation the daemon's attach relay is split too (crates/proxenos-kernel/src/dispatch/sandbox.rs run_attach_relay), the HCS leg is not runnable since the test client's attach is Unix-only, each counted live leg's isolation check lists proxd's inherited working directory, and t13/155's second part (a connected client that stops reading) stays owed; pin crates/proxenos-sandbox/tests/integration/attach_channel.rs::owner_reads_the_guest_while_a_send_to_it_waits; run 20261211-191727Z-32084-000000 MET 0/1; record T13zd; applies when always
 
 ## The gap
 

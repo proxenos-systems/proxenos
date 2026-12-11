@@ -1,0 +1,5 @@
+== IP sockets of pid 53777 (expect none)
+== paths under the real HOME outside the run dir (expect none)
+proxd   53777 dustin  cwd      DIR               1,13      1568           434843221 <worktree>
+== config.toml: absent
+A1 socket under the fresh runtime dir /tmp/st.9UXFMK: yes

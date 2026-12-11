@@ -1,0 +1,16 @@
+diff --git a/crates/proxenos-kernel/src/dispatch/sandbox.rs b/crates/proxenos-kernel/src/dispatch/sandbox.rs
+index c2f3e590a..bc6d26020 100644
+--- a/crates/proxenos-kernel/src/dispatch/sandbox.rs
++++ b/crates/proxenos-kernel/src/dispatch/sandbox.rs
+@@ -845,10 +845,10 @@ pub(crate) async fn run_attach_relay(
+     // FIFO, and a receiver nobody reads would hold the owner's reader on a
+     // full event channel, so the guest's output, and the FIFO with it,
+     // would never drain. Dropped, the reader's sends to it fail at once.
+-    drop(session);
+     if hang_up {
+         input.close().await;
+     }
++    drop(session);
+ }
+ 
+ /// Map a [`SandboxError`] onto one of the eight append-only wire

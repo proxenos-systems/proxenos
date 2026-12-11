@@ -956,14 +956,18 @@ See also `docs/architecture/credentials.md`,
   pending entry, resolves each via `Broker::use_handle_from_sandbox`, packs the
   resolved bytes into a `CredentialEnv` frame, and ships it through the
   LiveControlChannel. The control-channel owner task
-  (`backend/control_channel.rs::owner_task`) calls `String::zeroize()` on each
-  entry's `value` field IMMEDIATELY after `conn.send` returns, overwriting the
-  heap-resident bytes via volatile writes the optimizer cannot elide. The only
+  (`backend/control_channel.rs::owner_task`, its writer's `send_then_scrub`) calls
+  `String::zeroize()` on each entry's `value` field IMMEDIATELY after the
+  connection's send returns successfully, overwriting the heap-resident bytes via
+  volatile writes the optimizer cannot elide. After a successful send, the only
   remaining non-Zeroizing window on the daemon side is the short-lived `BytesMut` ->
   `Bytes` chain inside tokio's `Framed::send`; it is documented in
   `docs/future/0001-oci-spec-env-zeroization.md` and is fundamentally narrower than
   the previous OCI / config.json window (microseconds inside a write buffer vs.
-  seconds on tmpfs + libcontainer-internal `Vec<String>` copies). The create-time
+  seconds on tmpfs + libcontainer-internal `Vec<String>` copies). A frame dropped
+  unsent (a failed send, the writer dropped mid-send when its reader ends first,
+  or a frame still queued when the owner ends) is not zeroized (owed
+  release-readiness/t13/154). The create-time
   invariant — that an `EnvValue::Credential` never reaches the OCI spec env (and
   from there config.json / the kernel cmdline) — is enforced deterministically by
   the `split_env` unit tests in

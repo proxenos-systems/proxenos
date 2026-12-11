@@ -1,0 +1,180 @@
+#!/usr/bin/env bash
+# #929 final-head live leg (t13/151 + t13/155 part 1), one tier per invocation, on UNPATCHED binaries built at
+# the final head. A THROWAWAY daemon (A1): memory credential backend; its own HOME under the run dir, its own
+# fresh state dir (a short mktemp dir beside the real HOME, on the run's filesystem: v5) and TMPDIR =
+# XDG_RUNTIME_DIR (a fresh mktemp dir under /tmp); a scrubbed env; no [mesh] and no http_listen (config.toml is written only
+# for the container tier and holds only [sandbox] allow_container). Stopped on every exit, by its own pid.
+# Each run: a FRESH sandbox (the seeded pi recipe, or on the container tier a pi recipe registered with
+# --tier container), `head -c N` in the guest echoing N bytes sent at once, killed at 60 s, then destroyed.
+# A `probe` item also runs a second attach (`echo probe-ok`) into the same sandbox 5 s into a 4 MiB attach:
+# the control plane must answer it within 20 s.
+#
+# Usage: TIER=avf|fc|container BIN=<dir holding proxd and proxenos-test-client> OUT=<dir for results> \
+#          [PROXENOS_FIRECRACKER_BINARY=<VMM, v1.16.x at or above the daemon's floor>]   (TIER=fc: required) \
+#          driver-final.sh LABEL:MODE:SIZE ...      (MODE raw|plain|probe; probe implies raw)
+# Linux tiers: the daemon reaches the user's systemd manager through the session bus, passed explicitly as
+# DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/<uid>/bus (XDG_RUNTIME_DIR stays the fresh private dir: A1). The
+# Firecracker slice lock lives in XDG_RUNTIME_DIR, so this daemon's slice sweep is not serialized with another
+# daemon of this uid: the seat and the lock's holders are recorded (the operator's pick: beside the seat), and
+# any other proxd of this uid refuses.
+# Run under the tier's QUIET hold (mac-dev: macdev-lock-v2.sh --class quiet; odin: fleet-lock), after rule 6's
+# disk-floor check. Attach is Unix-only in the test client (cli.rs `#[cfg(unix)] Attach`): there is no HCS leg.
+set -uo pipefail
+: "${TIER:?TIER=avf|fc|container}" "${BIN:?BIN=dir of proxd + proxenos-test-client}" "${OUT:?OUT=results dir}"
+case "$TIER" in avf|fc|container) ;; *) echo "TIER must be avf, fc or container"; exit 2;; esac
+# v6 (rr-929-batch-1): OUT absolute, so every host path the daemon is handed is absolute.
+mkdir -p "$OUT" && OUT=$(cd "$OUT" && pwd) || { echo "OUT unusable; no run"; exit 2; }
+STAMP=$(date -u +%Y%m%dT%H%M%SZ)
+R=$OUT/final-$TIER-$STAMP
+mkdir -p "$R/home" "$R/ws" "$R/harness"
+# v5 (rr-929-odin-v4-ie-1): the state dir is SHORT, so sd/fc/<uuid>/<mux socket> fits SUN_LEN: a fresh mktemp dir
+# beside the real HOME (never ~/.proxenos), refused below unless it is on $OUT's filesystem; its path is recorded.
+# v6 (rr-929-batch-1): SD is a subdirectory of the mktemp dir, so proxd's early lock (beside SD) lands inside it.
+SDP=$(mktemp -d "$HOME/s.XXXXXX") || { echo "mktemp of the state dir failed; no run"; exit 7; }
+SD=$SDP/d
+mkdir "$SD" || { echo "mkdir of the state dir failed; no run"; exit 7; }
+# The runtime dir (IPC socket, per-VM listeners) must be short for SUN_LEN: a fresh private dir under /tmp.
+RT=$(mktemp -d /tmp/st.XXXXXX)
+CLIENT=$BIN/proxenos-test-client
+PROXD=$BIN/proxd
+PI=<pinned-uuid>
+REAL_HOME=$HOME
+export HOME="$R/home"
+DPID=""
+stop_daemon() {
+  if [ -n "$DPID" ] && kill -0 "$DPID" 2>/dev/null; then
+    kill -TERM "$DPID"; for _ in $(seq 1 30); do kill -0 "$DPID" 2>/dev/null || break; sleep 1; done
+    kill -0 "$DPID" 2>/dev/null && kill -KILL "$DPID"
+  fi
+  if [ -n "$DPID" ]; then
+    if kill -0 "$DPID" 2>/dev/null; then echo "DAEMON STILL ALIVE pid=$DPID" | tee -a "$R/summary.txt"
+    else echo "daemon pid=$DPID stopped (kill -0 fails)" | tee -a "$R/summary.txt"; fi
+  fi
+}
+trap stop_daemon EXIT
+# The floor is measured on the filesystem the run writes to ($OUT), not on / (odin's / is composefs, 0 free).
+if [ "$(uname -s)" = Darwin ]; then
+  avail_gib=$(df -g "$OUT" | tail -1 | awk '{print $4}'); b64() { base64 -b 76; }
+  sd_dev=$(stat -f %d "$SD"); out_dev=$(stat -f %d "$OUT")
+else
+  avail_gib=$(df -BG --output=avail "$OUT" | tail -1 | tr -dc '0-9'); b64() { base64 -w 76; }
+  sd_dev=$(stat -c %d "$SD"); out_dev=$(stat -c %d "$OUT")
+fi
+[ "$sd_dev" = "$out_dev" ] || { echo "state dir $SD not on \$OUT's filesystem ($sd_dev vs $out_dev); no run" | tee "$R/refused.txt"; exit 7; }
+EXTRA_ENV=()
+if [ "$(uname -s)" = Linux ]; then
+  # Beside odin's seat (the operator's pick, ow 1686, rr-929-odin-beside-1): the seat proxd (an exe under
+  # */.proxenos/selfhost/*) and the holders of the uid's slice lock are RECORDED, not refused. Any other proxd of
+  # this uid (an exe named proxd* or `current` outside selfhost, or a --state-dir argv: a second throwaway) refuses.
+  # Known, unmeasured risk: this daemon's slice lock is in its own XDG_RUNTIME_DIR, so its startup slice sweep is not
+  # serialized with the seat's placement; a seat Firecracker launch at that instant can fail.
+  me=$$ others="" seen=""
+  LOCK=/run/user/$(id -u)/proxenos-vm-$(id -u).lock
+  for d in /proc/[0-9]*; do
+    pid=${d#/proc/}; [ "$pid" = "$me" ] && continue
+    [ "$(stat -c %u "$d" 2>/dev/null)" = "$(id -u)" ] || continue
+    exe=$(readlink "$d/exe" 2>/dev/null || true); base=${exe##*/}
+    args=$(tr '\0' ' ' < "$d/cmdline" 2>/dev/null || true)
+    for fd in "$d"/fd/*; do
+      [ "$(readlink "$fd" 2>/dev/null)" = "$LOCK" ] && { seen="$seen
+  lock holder: pid $pid exe $exe"; break; }
+    done
+    case "$exe" in */.proxenos/selfhost/*) seen="$seen
+  seat: pid $pid exe $exe argv: $args"; continue;; esac
+    case "$base" in proxd*|current) others="$others $pid($exe)"; continue;; esac
+    case " $args " in *" --state-dir "*|*" --state-dir="*) others="$others $pid(--state-dir: $args)";; esac
+  done
+  SEAT_SEEN="${seen:-
+  none}"
+  [ -z "$others" ] || { echo "another proxd of this uid, not the seat:$others; no run" | tee "$R/refused.txt"; exit 7; }
+  BUS=/run/user/$(id -u)/bus
+  [ -S "$BUS" ] || { echo "no user session bus at $BUS; no run" | tee "$R/refused.txt"; exit 7; }
+  EXTRA_ENV+=("DBUS_SESSION_BUS_ADDRESS=unix:path=$BUS")
+fi
+if [ "$TIER" = fc ]; then
+  : "${PROXENOS_FIRECRACKER_BINARY:?TIER=fc needs PROXENOS_FIRECRACKER_BINARY}"
+  [ -x "$PROXENOS_FIRECRACKER_BINARY" ] || { echo "not executable: $PROXENOS_FIRECRACKER_BINARY"; exit 7; }
+  EXTRA_ENV+=("PROXENOS_FIRECRACKER_BINARY=$PROXENOS_FIRECRACKER_BINARY")
+fi
+{ echo "driver sha256 $(shasum -a 256 "$0" 2>/dev/null | cut -d' ' -f1 || sha256sum "$0" | cut -d' ' -f1)"
+  echo "tier $TIER host $(uname -sm)"; echo "start $(date)"
+  df -h "$OUT" | tail -1; echo "avail_gib=$avail_gib (on \$OUT)"; echo "extra env: ${EXTRA_ENV[*]:-none}"
+  echo "state dir $SD in $SDP (fs dev $sd_dev = \$OUT's)"
+  echo "beside (seat and slice-lock holders at start):${SEAT_SEEN:-
+  n/a (not Linux)}"
+  [ "$TIER" = fc ] && "$PROXENOS_FIRECRACKER_BINARY" --version 2>&1 | head -1
+  (shasum -a 256 "$CLIENT" "$PROXD" 2>/dev/null || sha256sum "$CLIENT" "$PROXD"); echo "runs: $*"; } > "$R/summary.txt"
+# A2: rule 6's floor, checked here as well as before the hold.
+[ "$avail_gib" -ge 20 ] || { echo "DISK FLOOR: ${avail_gib} GiB < 20; no run" | tee -a "$R/summary.txt"; exit 4; }
+if [ "$TIER" = container ]; then
+  printf '[sandbox]\nallow_container = true\n' > "$SD/config.toml"
+fi
+
+env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="$R/home" TMPDIR="$RT" XDG_RUNTIME_DIR="$RT" \
+  PROXENOS_SKIP_BACKEND_DOCTOR=1 PROXENOS_POOL_PROBE_INTERVAL=86400 ${EXTRA_ENV[@]+"${EXTRA_ENV[@]}"} \
+  "$PROXD" --state-dir "$SD" --backend memory --log-level warn > "$R/daemon.log" 2>&1 &
+DPID=$!
+echo "daemon pid=$DPID runtime_dir=$RT" >> "$R/summary.txt"
+for _ in $(seq 1 60); do [ -s "$SD/socket-path" ] && break; kill -0 "$DPID" 2>/dev/null || break; sleep 1; done
+[ -s "$SD/socket-path" ] || { echo "daemon never wrote socket-path" | tee -a "$R/summary.txt"; exit 3; }
+kill -0 "$DPID" 2>/dev/null || { echo "daemon exited at start" | tee -a "$R/summary.txt"; exit 3; }
+# A1 evidence: what the throwaway daemon holds, and that nothing is outside the run dir or listening on IP.
+sleep 2
+{ echo "socket-path: $(cat "$SD/socket-path")"; lsof -n -P -p "$DPID" 2>&1; } > "$R/a1-lsof.txt"
+{ echo "== IP sockets of pid $DPID (expect none)"; lsof -n -P -a -p "$DPID" -i 2>&1;
+  echo "== paths under the real HOME outside the run dir (expect none)";
+  /usr/bin/grep -F "$REAL_HOME/" "$R/a1-lsof.txt" | /usr/bin/grep -vF "$R/" | /usr/bin/grep -vF "$SDP/" | /usr/bin/grep -vF "$BIN/" || true;
+  echo "== config.toml: $( [ -e "$SD/config.toml" ] && cat "$SD/config.toml" || echo absent)"; } > "$R/a1-check.txt"
+case "$(cat "$SD/socket-path")" in "$RT"/*) echo "A1 socket under the fresh runtime dir $RT: yes" >> "$R/a1-check.txt";;
+  *) echo "A1 socket under the fresh runtime dir: NO" | tee -a "$R/summary.txt"; exit 5;; esac
+
+RECIPE=$PI
+if [ "$TIER" = container ]; then
+  reg=$("$CLIENT" --state-dir "$SD" recipe register --name st-pi-container --harness pi --tier container 2> "$R/register.err")
+  echo "$reg" > "$R/register.json"
+  RECIPE=$(printf '%s\n' "$reg" | /usr/bin/grep -o '"id": *"[0-9a-f-]*"' | head -1 | /usr/bin/grep -o '[0-9a-f]\{8\}-[0-9a-f-]*')
+  [ -n "$RECIPE" ] || { echo "container recipe register FAILED" | tee -a "$R/summary.txt"; exit 6; }
+  echo "container recipe $RECIPE" >> "$R/summary.txt"
+fi
+
+run() {
+  local label=$1 mode=$2 size=$3 d=$R/$1
+  mkdir -p "$d"
+  local roles=() launch sid
+  # On a Linux VM-floor recipe the harness is VM-private and --harness is refused; the workspace is optional.
+  case "$TIER" in avf|container) roles=(--workspace "$R/ws" --harness "$R/harness");; fc) roles=();; esac
+  launch=$("$CLIENT" --state-dir "$SD" recipe launch "$RECIPE" ${roles[@]+"${roles[@]}"} --exec true --keep 2> "$d/launch.err")
+  echo "$launch" > "$d/launch.json"
+  sid=$(printf '%s\n' "$launch" | /usr/bin/grep -o '"sandbox_id": *"[0-9a-f-]*"' | head -1 | /usr/bin/grep -o '[0-9a-f]\{8\}-[0-9a-f-]*')
+  if [ -z "$sid" ]; then echo "$label LAUNCH FAILED" | tee -a "$R/summary.txt"; return; fi
+  local flags=()
+  if [ "$mode" = plain ]; then head -c $((size*3/4+64)) /dev/urandom | b64 | head -c "$size" > "$d/in"
+  else head -c "$size" /dev/urandom > "$d/in"; flags=(--raw); fi
+  local t0; t0=$(date +%s)
+  ( trap - EXIT; exec timeout -s KILL 60 "$CLIENT" --state-dir "$SD" sandbox attach "$sid" ${flags[@]+"${flags[@]}"} \
+    --arg head --arg=-c --arg="$size" < "$d/in" > "$d/out" 2> "$d/err" ) &
+  local cpid=$! probe=n/a
+  if [ "$mode" = probe ]; then
+    sleep 5
+    ( trap - EXIT; exec timeout -s KILL 20 "$CLIENT" --state-dir "$SD" sandbox attach "$sid" --raw \
+      --arg echo --arg probe-ok < /dev/null > "$d/probe.out" 2> "$d/probe.err" ); local prc=$?
+    if [ $prc = 0 ] && /usr/bin/grep -q probe-ok "$d/probe.out"; then probe=answered; else probe="NO-ANSWER(rc=$prc)"; fi
+  fi
+  wait $cpid; local rc=$?
+  local t1; t1=$(date +%s)
+  local outn; outn=$(wc -c < "$d/out" | tr -d ' ')
+  local same=n/a
+  [ "$mode" != plain ] && { cmp -s "$d/in" "$d/out" && same=yes || same=no; }
+  local verdict=PASS; [ $rc = 0 ] || verdict=STOP
+  [ "$mode" = probe ] && [ "$probe" != answered ] && verdict=STOP
+  echo "$label mode=$mode size=$size sid=$sid rc=$rc secs=$((t1-t0)) out_bytes=$outn raw_out_equals_in=$same probe=$probe $verdict" | tee -a "$R/summary.txt"
+  "$CLIENT" --state-dir "$SD" sandbox destroy "$sid" --reason final-leg > "$d/destroy.out" 2>&1 || echo "$label destroy failed" >> "$R/summary.txt"
+}
+
+for item in "$@"; do
+  IFS=: read -r label mode size <<< "$item"
+  run "$label" "$mode" "$size"
+done
+/usr/bin/grep -c 'control-channel' "$R/daemon.log" | sed 's/^/daemon.log control-channel lines: /' >> "$R/summary.txt"
+echo "end $(date)" >> "$R/summary.txt"
+echo "RESULT_DIR $R"

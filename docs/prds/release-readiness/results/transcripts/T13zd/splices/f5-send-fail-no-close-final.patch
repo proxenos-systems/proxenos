@@ -1,0 +1,11 @@
+--- a/crates/proxenos-kernel/src/dispatch/sandbox.rs
++++ b/crates/proxenos-kernel/src/dispatch/sandbox.rs
+@@ -789,7 +789,7 @@
+                             body: Some(proto::attach_server_frame::Body::OutputChunk(chunk)),
+                         };
+                         if client_tx.send(&frame).await.is_err() {
+-                            return true;
++                            return false;
+                         }
+                     }
+                     Some(proxenos_sandbox::AttachEvent::Exit { exit_code, signal }) => {

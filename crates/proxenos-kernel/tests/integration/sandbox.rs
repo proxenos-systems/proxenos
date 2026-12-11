@@ -4,10 +4,12 @@
 //! Wire-level exercise of the sandbox dispatch handlers (IPC tags 40–45,
 //! attach 91, network events 61) over the shared harness with the extended
 //! `FakeSandboxRegistry` — the in-crate mirror of `proxenos-daemon`'s
-//! `sandbox_e2e.rs`. The one deliberately-unreachable piece is
-//! `run_attach_relay`'s success body (`AttachSession::new` is `pub(crate)`
-//! to proxenos-sandbox): every attach REFUSAL is covered; the relay itself
-//! is the classified survivor in future/0074.
+//! `sandbox_e2e.rs`. The one piece this wire-level harness does not reach is
+//! `run_attach_relay`'s success body (the fake registry returns no
+//! `AttachSession`): every attach REFUSAL is covered here, and the relay
+//! itself is exercised by the unit pin
+//! `dispatch::sandbox::tests::attach_relay_reads_output_while_input_waits`
+//! over a real `LiveControlChannel` (owed/release-readiness/t13/151).
 
 #![cfg(unix)]
 

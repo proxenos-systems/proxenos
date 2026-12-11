@@ -9,19 +9,27 @@
 //! backticks rather than intra-doc-links — the targets
 //! aren't both in scope on either platform.
 //!
-//! Single owner-task drives the connection's I/O via `tokio::select!`
-//! between three arms:
+//! Single owner-task drives the connection's I/O. Since t13/151 it
+//! splits the connection and runs one loop per direction, so a send to
+//! the guest that waits never stops the routing of the guest's frames:
 //!
-//! - **outbound mpsc** — the backend's `exec_in` and `signal` paths
-//!   push [`SandboxControlFrame`]s onto an `mpsc::Sender` they each
-//!   hold; the owner task pops and sends.
-//! - **refusal notice** (gortyn/6.2) — on a VM tier with an agent door,
-//!   the sandbox's latest-value notice slot; the owner task sends each
-//!   newest line as a tag-18 frame, outside the FIFO.
-//! - **inbound `recv`** — the owner task awaits the next inbound
-//!   frame, decodes, and routes `ExecOutput`/`ExitFrame` to the
-//!   matching exec_id slot (and, since v1.0/8.1, `PtyOutput` to the
-//!   matching attach slot).
+//! - **the writer loop** `tokio::select!`s between three sources, and
+//!   sends on the write half:
+//!   - **outbound mpsc** — the backend's `exec_in` and `signal` paths
+//!     push [`SandboxControlFrame`]s onto an `mpsc::Sender` they each
+//!     hold; the owner task pops and sends.
+//!   - **refusal notice** (gortyn/6.2) — on a VM tier with an agent door,
+//!     the sandbox's latest-value notice slot; the owner task sends each
+//!     newest line as a tag-18 frame, outside the FIFO (and the egress
+//!     notice slot, as tag 21, on the same terms).
+//! - **the reader loop** awaits the next inbound frame on the read half,
+//!   decodes, and routes `ExecOutput`/`ExitFrame` to the matching
+//!   exec_id slot (and, since v1.0/8.1, `PtyOutput` to the matching
+//!   attach slot).
+//!
+//! The first loop to end ends both. One reader still serves every exec
+//! and attach of the sandbox: a consumer that stops reading its own
+//! stream backs up the reader, and so the guest, for all of them.
 //!
 //! On disconnect or write error, the owner task drains the active-exec
 //! and active-attach maps (closing exit channels, signaling failure to
@@ -431,6 +439,35 @@ async fn next_notice(slot: &mut Option<crate::agent::NoticeSlot>) -> Option<Arc<
     }
 }
 
+/// Send one outgoing frame, then scrub what it carried. For a
+/// `CredentialEnv` frame (H.3 of v1-prelim-housekeeping) the per-entry
+/// `value` strings are zeroed immediately after the send returns —
+/// `String::zeroize()` overwrites the heap-resident bytes via volatile
+/// writes the optimizer cannot elide. The encoded frame still lives briefly
+/// in tokio's `BytesMut` -> `Bytes` write-buffer chain inside `Framed`; that
+/// residual is short-lived, outside our reach without bypassing the codec,
+/// and is documented as the only remaining non-Zeroizing window after a
+/// successful send. A failed send returns before the scrub, as it always
+/// has; a frame dropped unsent is not scrubbed (owed
+/// release-readiness/t13/154).
+async fn send_then_scrub(
+    tx: &mut proxenos_ipc::ConnectionWriteHalf<'_>,
+    frame: &mut SandboxControlFrame,
+) -> Result<(), proxenos_ipc::IpcError> {
+    tx.send(&*frame).await?;
+    if let Some(ScfBody::CredentialEnv(ce)) = &mut frame.body {
+        for entry in &mut ce.entries {
+            entry.value.zeroize();
+        }
+    }
+    Ok(())
+}
+
+/// The connection's two directions run as two loops over its split halves,
+/// inside this one task, and the first to end ends both (t13/151): a send to
+/// the guest that waits (the guest is not reading because it is itself
+/// blocked sending output) no longer stops the routing of the guest's
+/// frames. The same shape as the ssh door's `run_ssh_relay`.
 #[allow(clippy::too_many_arguments)]
 async fn owner_task(
     sandbox_id: proxenos_types::SandboxId,
@@ -442,91 +479,86 @@ async fn owner_task(
     active_attaches: Arc<Mutex<HashMap<i64, ActiveAttach>>>,
     pending_flushes: Arc<Mutex<HashMap<u64, oneshot::Sender<FlushReply>>>>,
 ) {
-    loop {
-        tokio::select! {
-            // gortyn/6.2 (P6-10, Q07): the refusal notice, from its own
-            // latest-value slot — never a FIFO slot, so a flood of notices
-            // takes no exec or PTY capacity and collapses to the newest line.
-            // The connection is still ONE writer: a notice waits behind a
-            // frame already being sent, and a frame behind a notice.
-            notice = next_notice(&mut notices) => {
-                let Some(line) = notice else {
-                    // The door's end is gone (the sandbox's agent channel
-                    // closed): retire the arm; the channel lives on.
-                    notices = None;
-                    continue;
-                };
-                let frame = SandboxControlFrame {
-                    body: Some(ScfBody::AgentRefusalNotice(AgentRefusalNotice {
-                        line: line.as_bytes().to_vec(),
-                    })),
-                };
-                if let Err(e) = conn.send(&frame).await {
-                    tracing::warn!(
-                        sandbox_id = %sandbox_id,
-                        error = %e,
-                        "control-channel owner: send failed; closing"
-                    );
-                    break;
-                }
-            }
-            // future/0214: the egress refusal notice, from its own
-            // latest-value slot on the same terms as tag 18 — no FIFO
-            // capacity, the newest content wins — as tag 21. The slot's
-            // sender lives in the sandbox's egress policy registration, so
-            // `unregister_sandbox_policy` (once no CONNECT holds a clone)
-            // retires this arm.
-            notice = next_notice(&mut egress_notices) => {
-                let Some(content) = notice else {
-                    egress_notices = None;
-                    continue;
-                };
-                let frame = SandboxControlFrame {
-                    body: Some(ScfBody::EgressRefusalNotice(EgressRefusalNotice {
-                        content: content.as_bytes().to_vec(),
-                    })),
-                };
-                if let Err(e) = conn.send(&frame).await {
-                    tracing::warn!(
-                        sandbox_id = %sandbox_id,
-                        error = %e,
-                        "control-channel owner: send failed; closing"
-                    );
-                    break;
-                }
-            }
-            // Outbound: drain the mpsc and send. For `CredentialEnv`
-            // frames (H.3 of v1-prelim-housekeeping), the daemon
-            // immediately zeroes the per-entry `value` strings after
-            // `conn.send` returns — `String::zeroize()` overwrites
-            // the heap-resident bytes via volatile writes that the
-            // optimizer cannot elide. The encoded frame still lives
-            // briefly in tokio's `BytesMut` -> `Bytes` write-buffer
-            // chain inside `Framed`; that residual is short-lived,
-            // outside our reach without bypassing the codec, and is
-            // documented as the only remaining non-Zeroizing window.
-            maybe_frame = outgoing_rx.recv() => {
-                let Some(mut frame) = maybe_frame else {
-                    tracing::info!(sandbox_id = %sandbox_id, "control-channel owner: all outgoing senders dropped; closing");
-                    break;
-                };
-                if let Err(e) = conn.send(&frame).await {
-                    tracing::warn!(
-                        sandbox_id = %sandbox_id,
-                        error = %e,
-                        "control-channel owner: send failed; closing"
-                    );
-                    break;
-                }
-                if let Some(ScfBody::CredentialEnv(ce)) = &mut frame.body {
-                    for entry in &mut ce.entries {
-                        entry.value.zeroize();
+    {
+        let (mut tx, mut rx) = conn.split();
+        // The write half's ONE writer: the two notice slots and the FIFO.
+        let writer = async {
+            loop {
+                tokio::select! {
+                    // gortyn/6.2 (P6-10, Q07): the refusal notice, from its own
+                    // latest-value slot — never a FIFO slot, so a flood of notices
+                    // takes no exec or PTY capacity and collapses to the newest line.
+                    // The write half is still ONE writer: a notice waits behind a
+                    // frame already being sent, and a frame behind a notice.
+                    notice = next_notice(&mut notices) => {
+                        let Some(line) = notice else {
+                            // The door's end is gone (the sandbox's agent channel
+                            // closed): retire the arm; the channel lives on.
+                            notices = None;
+                            continue;
+                        };
+                        let frame = SandboxControlFrame {
+                            body: Some(ScfBody::AgentRefusalNotice(AgentRefusalNotice {
+                                line: line.as_bytes().to_vec(),
+                            })),
+                        };
+                        if let Err(e) = tx.send(&frame).await {
+                            tracing::warn!(
+                                sandbox_id = %sandbox_id,
+                                error = %e,
+                                "control-channel owner: send failed; closing"
+                            );
+                            return;
+                        }
+                    }
+                    // future/0214: the egress refusal notice, from its own
+                    // latest-value slot on the same terms as tag 18 — no FIFO
+                    // capacity, the newest content wins — as tag 21. The slot's
+                    // sender lives in the sandbox's egress policy registration, so
+                    // `unregister_sandbox_policy` (once no CONNECT holds a clone)
+                    // retires this arm.
+                    notice = next_notice(&mut egress_notices) => {
+                        let Some(content) = notice else {
+                            egress_notices = None;
+                            continue;
+                        };
+                        let frame = SandboxControlFrame {
+                            body: Some(ScfBody::EgressRefusalNotice(EgressRefusalNotice {
+                                content: content.as_bytes().to_vec(),
+                            })),
+                        };
+                        if let Err(e) = tx.send(&frame).await {
+                            tracing::warn!(
+                                sandbox_id = %sandbox_id,
+                                error = %e,
+                                "control-channel owner: send failed; closing"
+                            );
+                            return;
+                        }
+                    }
+                    // Outbound: drain the mpsc and send; a `CredentialEnv`
+                    // frame is scrubbed after its send (`send_then_scrub`).
+                    maybe_frame = outgoing_rx.recv() => {
+                        let Some(mut frame) = maybe_frame else {
+                            tracing::info!(sandbox_id = %sandbox_id, "control-channel owner: all outgoing senders dropped; closing");
+                            return;
+                        };
+                        if let Err(e) = send_then_scrub(&mut tx, &mut frame).await {
+                            tracing::warn!(
+                                sandbox_id = %sandbox_id,
+                                error = %e,
+                                "control-channel owner: send failed; closing"
+                            );
+                            return;
+                        }
                     }
                 }
             }
-            // Inbound: decode, route.
-            recv_result = conn.recv::<SandboxControlFrame>() => {
-                match recv_result {
+        };
+        // Inbound: decode, route.
+        let reader = async {
+            loop {
+                match rx.recv::<SandboxControlFrame>().await {
                     Ok(Some(frame)) => match frame.body {
                         Some(ScfBody::ExecOutput(out)) => {
                             route_exec_output(&active_execs, out).await;
@@ -565,7 +597,7 @@ async fn owner_task(
                     },
                     Ok(None) => {
                         tracing::info!(sandbox_id = %sandbox_id, "control-channel owner: peer closed");
-                        break;
+                        return;
                     }
                     Err(e) => {
                         tracing::warn!(
@@ -573,10 +605,17 @@ async fn owner_task(
                             error = %e,
                             "control-channel owner: recv error"
                         );
-                        break;
+                        return;
                     }
                 }
             }
+        };
+        // The first loop to end drops the other mid-await. The read half's
+        // `recv` is cancel-safe; a dropped send leaves at most a partial
+        // frame on a connection that is being dropped anyway.
+        tokio::select! {
+            () = writer => {}
+            () = reader => {}
         }
     }
 
@@ -593,9 +632,12 @@ async fn owner_task(
 ///
 /// The slot's sender is CLONED OUT and the mutex dropped before the
 /// bounded `send` is awaited (R21/N5). Holding it across the send let a
-/// stalled exec consumer block the owner task's inbound arm, which
-/// stops its outbound drain, which fills `outgoing` — the mechanism
-/// that parks `attach_in` and wedges the backend's control plane.
+/// stalled exec consumer block the owner task's routing and, with the
+/// mutex held, every slot registration and removal on the channel — the
+/// mechanism that parked `attach_in` and wedged the backend's control
+/// plane. (A parked router still stops the owner's reader loop; that
+/// backs up the guest for every exec and attach of the sandbox, the
+/// residual head-of-line the module doc names.)
 async fn route_exec_output(active_execs: &Arc<Mutex<HashMap<i64, ActiveExec>>>, out: ExecOutput) {
     let stdout_disc = proxenos_proto::sandbox_control::exec_output::Stream::Stdout as i32;
     let tx = {
@@ -663,14 +705,13 @@ mod tests {
     /// N5 (repo-correctness hardening): the routing helpers must not
     /// hold their registration mutex across the bounded send.
     ///
-    /// This is the mechanism that makes R21 reachable. `owner_task`'s
-    /// inbound arm calls `route_exec_output`/`route_pty_output`; if
-    /// either parks WITH the mutex held, the owner task stops draining
-    /// `outgoing_rx`, `outgoing` (bounded 64) fills, and every
-    /// `exec_in`/`attach_in`/`signal` on that sandbox parks on the
-    /// send. Holding the mutex additionally blocks `exec_in`'s slot
-    /// registration and slot removal, so a single stalled
-    /// consumer freezes the channel's whole bookkeeping surface.
+    /// This is the mechanism that made R21 reachable. `owner_task`'s
+    /// reader loop calls `route_exec_output`/`route_pty_output`; if
+    /// either parks WITH the mutex held, `exec_in`'s slot registration
+    /// and slot removal block too, so a single stalled consumer freezes
+    /// the channel's whole bookkeeping surface. (When the owner was one
+    /// loop, the same park also stopped it draining `outgoing_rx`;
+    /// t13/151 split the loops.)
     ///
     /// Saturate a slot's stream sender, park the router on it, and
     /// assert the map is still lockable.
@@ -722,6 +763,95 @@ mod tests {
         );
 
         routing.abort();
+    }
+
+    /// t13/151: a `CredentialEnv` frame's values are
+    /// zeroized once its send succeeds, through the ONE function the
+    /// owner's writer loop uses. The peer still receives the plaintext
+    /// values, so the scrub follows the send and does not precede it.
+    /// Zeroized means the bytes in each value's own buffer read as zero
+    /// (#929's review): an empty value alone would also pass `clear()`,
+    /// which leaves the bytes, or `mem::take`, which frees them unscrubbed.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn credential_env_is_zeroized_after_its_send() {
+        use proxenos_proto::sandbox_control::{CredentialEntry, CredentialEnv};
+
+        let (ours, theirs) = tokio::net::UnixStream::pair().unwrap();
+        let mut conn = proxenos_ipc::Connection::from_uds_with_cid(ours, 3);
+        let mut peer = proxenos_ipc::Connection::from_uds_with_cid(theirs, 3);
+
+        let mut frame = SandboxControlFrame {
+            body: Some(ScfBody::CredentialEnv(CredentialEnv {
+                entries: vec![
+                    CredentialEntry {
+                        name: "API_KEY".into(),
+                        value: "first-secret".into(),
+                    },
+                    CredentialEntry {
+                        name: "OTHER".into(),
+                        value: "second-secret".into(),
+                    },
+                ],
+            })),
+        };
+        // Each value's buffer: where it is, how big, how much was written.
+        let buffers: Vec<(*const u8, usize, usize)> = match &frame.body {
+            Some(ScfBody::CredentialEnv(ce)) => ce
+                .entries
+                .iter()
+                .map(|e| (e.value.as_ptr(), e.value.capacity(), e.value.len()))
+                .collect(),
+            _ => unreachable!(),
+        };
+        {
+            let (mut tx, _rx) = conn.split();
+            send_then_scrub(&mut tx, &mut frame).await.unwrap();
+        }
+
+        let Some(ScfBody::CredentialEnv(sent)) = &mut frame.body else {
+            panic!("the frame's body changed kind");
+        };
+        assert_eq!(sent.entries.len(), 2);
+        for (entry, &(ptr, capacity, len)) in sent.entries.iter_mut().zip(&buffers) {
+            assert!(
+                entry.value.is_empty(),
+                "{}'s value must be zeroized after a successful send",
+                entry.name
+            );
+            // `String` has no `as_ptr` of its own: through `Deref` it would
+            // be the now-empty `str`'s, good for no bytes. `Vec::as_ptr` is
+            // the buffer's own pointer, taken without a reference to the
+            // bytes.
+            // SAFETY: `as_mut_vec` asks that the bytes stay UTF-8 while the
+            // borrow lives; nothing is written through it.
+            let buffer = unsafe { entry.value.as_mut_vec() }.as_ptr();
+            assert!(
+                buffer == ptr && entry.value.capacity() == capacity,
+                "{}'s value must keep its buffer: a replaced one leaves the old bytes unscrubbed",
+                entry.name
+            );
+            // SAFETY: `buffer` is the value's own buffer pointer, so it may
+            // read the whole allocation, which the value owns and so is
+            // live, `capacity` bytes long per the check above. Its first
+            // `len` bytes are initialized: the scrub keeps the buffer the
+            // value was built in (the check alone cannot show that, as a
+            // freed address may be reused), and zeroize writes zeros over
+            // the whole capacity.
+            let bytes = unsafe { std::slice::from_raw_parts(buffer, len) };
+            assert!(
+                bytes.iter().all(|&b| b == 0),
+                "{}'s value bytes must read as zero after a successful send",
+                entry.name
+            );
+        }
+
+        let received: SandboxControlFrame = peer.recv().await.unwrap().unwrap();
+        let Some(ScfBody::CredentialEnv(got)) = received.body else {
+            panic!("the peer must receive the CredentialEnv frame");
+        };
+        let values: Vec<&str> = got.entries.iter().map(|e| e.value.as_str()).collect();
+        assert_eq!(values, ["first-secret", "second-secret"]);
     }
 
     /// The `route_pty_output` twin of the above.
