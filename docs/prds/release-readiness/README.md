@@ -6783,6 +6783,137 @@ only.)*
     as each commit's body quotes. CI at e703326c: run 48463496810 green, 18 checks passed and 7
     skipped.
 
+*Close texts (2026-12-11, release-readiness/T13zd — the referenced form, as T13za's block above:
+the item below is indexed by `results/T13zd.jsonl`, registered in
+`results/evidence-registry.json`, and its cited runs' verdicts are
+`results/transcripts/T13zd/evidence/verdicts.jsonl`. Branch `fix/control-channel-duplex-stall`
+(PR #929) from main 41fe01b7, its final head the merge 69d76a04 of main acf2c1ac. One batch at
+69d76a04 on mac-dev (macOS, arm64), the predictions frozen first (rr-929-freeze-1), on a clean
+tree dirty only by the splice: 14 splices and one control. The predictions, the patches, the
+runner and the batch log, the live-leg driver and the mac-dev leg's summary are in
+`results/transcripts/T13zd/`. The commits after 69d76a04 up to this record's rev change docs
+only.)*
+
+- **owed/release-readiness/t13/151 — Attach stalls on a 1 MiB echo in the daemon's control
+  channel**
+  - **What shipped** (f32df4a8): in `crates/proxenos-sandbox/src/backend/control_channel.rs`,
+    `owner_task` splits the guest connection and runs one loop per direction in one task, the
+    first to end ending both: the writer keeps the two notice slots and the FIFO, their order and
+    their exits; the reader keeps the routing; the cleanup is unchanged. A blocked send to the
+    guest no longer stops the read of its output. A `CredentialEnv` frame's send and its zeroize
+    are one function, `send_then_scrub`, so a test pins the scrub.
+  - **What shipped** (0f52ec68, a58ad296): in `crates/proxenos-kernel/src/dispatch/sandbox.rs`,
+    `run_attach_relay` splits the client connection into a downstream loop (events to the
+    client) and an upstream loop (client frames to the session), shutdown first, the first to end
+    ending both. `AttachInput` (`crates/proxenos-sandbox/src/attach.rs`) is the session's input
+    side as its own handle. Since a58ad296, input that meets a dead control channel stops the
+    upstream loop, and the downstream loop still sends the queued output and the exit.
+  - **What shipped** (d4e43e51, t13/155 part 1, rr-929-t155p1-1): the relay ends both loops and
+    drops the attach session before it queues its hang-up, so with the FIFO full a client that
+    goes, a failed send to it, or shutdown no longer keeps the sandbox's control plane stalled.
+    The pins' fixes since (b6adaa7d, fe2db37e, 95c7af9f, e74811f7) and the docs the split made
+    stale (48987557, b6adaa7d, 513ab6eb) are in those commits' bodies.
+  - **The pins, both ways** (panoptest `discriminate`, at 69d76a04, one pin selected per run;
+    each splice MET, 1 run / 0 passed / 1 failed, at the frozen line with the frozen message):
+    `owner_reads_the_guest_while_a_send_to_it_waits`, P1 (the one-loop owner restored)
+    `20261211-191727Z-32084-000000`, attach_channel.rs:512 "the attach stalled: the owner stopped
+    routing the guest's output while it waited to send the guest input: Elapsed(())";
+    `attach_relay_reads_output_while_input_waits`, P2 (the one-loop relay restored, the owner
+    split kept) `20261211-191812Z-33584-000000`, dispatch/sandbox.rs:1177 "the attach stalled:
+    the relay stopped reading output while it waited to queue input: Elapsed(())";
+    `owner_ends_on_a_receive_error_while_a_send_waits`, P3 (`join!` for `select!`)
+    `20261211-191902Z-34929-000000`, attach_channel.rs:569;
+    `owner_ends_when_its_writer_ends_first`, P5 (the writer's end skips the cleanup)
+    `20261211-191949Z-36516-000000`, attach_channel.rs:610;
+    `credential_env_is_zeroized_after_its_send`, P4 (no zeroize)
+    `20261211-192035Z-38158-000000`, control_channel.rs:813, S1 (`clear()`)
+    `20261211-192056Z-39170-000000`, :842, and S2 (`mem::take`) `20261211-192117Z-40278-000000`,
+    :829; `attach_relay_delivers_queued_output_after_input_meets_a_dead_channel`, F2 (the
+    upstream loop returns) `20261211-192139Z-41348-000000`, dispatch/sandbox.rs:1466, left
+    `(0, None)`; the relay's other ends, each splice removing the one hang-up or return its pin
+    observes: F5a `attach_relay_hangs_up_when_the_client_goes` `20261211-192201Z-42447-000000`
+    (:1312), F5b `attach_relay_hangs_up_when_an_output_send_fails`
+    `20261211-192216Z-42956-000000` (:1344), F5c `attach_relay_hangs_up_on_shutdown`
+    `20261211-192230Z-43540-000000` (:1359), F5d `attach_relay_ends_when_the_control_channel_dies`
+    `20261211-192244Z-44179-000000` (:1375); and t13/155 part 1's two pins under one splice that
+    keeps the session across the hang-up, `attach_relay_hangs_up_a_full_fifo_when_the_client_goes`
+    `20261211-192257Z-44693-000000` (:1561) and `attach_relay_hangs_up_a_full_fifo_on_shutdown`
+    `20261211-192311Z-45637-000000` (:1583). Control, all 12 pins unspliced,
+    `20261211-192324Z-46151-000000` VIOLATED, 12 run / 12 passed / 0 failed. Every run's
+    `meta.json` holds head 69d76a04; the 14 splice runs read dirty (the splice), the control
+    clean. Five splices were re-cut at 69d76a04 with their original mutations (the prediction's
+    section 1).
+  - **C2, corrected by measurement:** the plan inferred that its echo-twice guest stalls a
+    one-loop relay once the owner is split. It does not: with that guest, the one-loop relay
+    spliced in passed (`20261211-061719Z-77820-000000` VIOLATED, 1 passed; control
+    `20261211-061745Z-95873-000000`). A program that writes its output before it reads its
+    input does stall it (`20261211-061907Z-55097-000000` MET, 1 failed; unspliced
+    `20261211-061902Z-53261-000000` VIOLATED, 1 passed), so P2 models that program
+    (rr-stall-build-p2-1). These four runs were at f32df4a8's tree with P2's test edited in,
+    before 0f52ec68, uncited at the time; the cited P2 run is the one above.
+  - **The live legs** (rr-929-freeze-1, the prediction's section 5: plain and `--raw` at 16 KiB,
+    64 KiB, 256 KiB, 1 MiB and 4 MiB, 3 runs each, a fresh sandbox per run, `head -c N` in the
+    guest echoing N bytes sent at once, killed at 60 s, then a probe: a 4 MiB `--raw` attach
+    and, 5 s in, a second attach into the same sandbox that must answer in 20 s; binaries
+    unpatched, built at 69d76a04; a throwaway daemon apart from the installed one, under a quiet
+    hold, after a 20 GiB disk floor). Each leg: 30 of 30 matrix runs rc 0, every `--raw` run's
+    output equal to its input, the probe answered, `daemon.log control-channel lines: 0`.
+    - AVF, mac-dev (driver v6 `9e106549…`, rr-929-driver-v6-freeze-1), 19:26:41-19:30:10Z:
+      proxd `caa0953e…`, test client `d6e153b1…`; summary.txt `54e62223…`,
+      a1-check.txt `713867f3…`, both in `results/transcripts/T13zd/`.
+    - Firecracker, odin (relayed by the orchestrator; driver v6), 19:39:10-19:40:50Z,
+      Firecracker v1.16.2, the guest image from CI run 48854009957 at 69d76a04 (sha256
+      `75ee9d14…`, checked by the arbiter): proxd `6a9253d2…`, test client `adf07427…`;
+      summary.txt `14244f45…`, a1-check.txt `8525fbd1…` (rr-929-fc-v6-read-1).
+    - The Linux container tier, odin (relayed; driver v5 `11d89777…`; `config.toml` holds only
+      `[sandbox] allow_container = true`, the prediction's term), 19:22:22-19:22:53Z: proxd
+      `44408696…`, test client `adf07427…`; summary.txt `4ea69456…`, a1-check.txt `dabe7c0b…`
+      (rr-929-container-read-1). Its summary.txt ends with the embedded Firecracker guest image's
+      line, which the orchestrator's wrapper appended to every tier: it describes the build, not
+      this leg, which boots no Firecracker guest.
+    - HCS, mjolnir: not runnable, not counted: the test client's `sandbox attach` is
+      `#[cfg(unix)]` (`crates/proxenos-test-client/src/cli.rs:444`) (rr-929-legs-1).
+  - **Runs not counted:** AVF on driver v5, 19:24:06Z, an instrument error, no item ran: a
+    relative results dir made every launch's host paths relative, and the item list was built in
+    zsh, whose `:r` modifier garbled the 15 `--raw` items (rr-929-batch-1). Firecracker on driver
+    v5, odin (relayed), 19:22:09Z: 31 of 31 launches failed. The first launch's setup command
+    stopped on `mkdir: cannot create directory '/harness/.pi': Read-only file system`, and the
+    other 30 were refused because that sandbox held the harness image. Odin's guest image
+    predated the harness-image attach (8dcdca268), so its entrypoint never mounted the image;
+    the counted re-run used CI's image for 69d76a04 (rr-929-fc-guest-image-1). Both odin tiers
+    on driver v4: instrument errors, no item ran (rr-929-odin-v4-ie-1).
+  - **Not pinned by a run:** the shared code path across the VM tiers is read, not run per tier
+    (the tiers share `LiveControlChannel`; the transports differ). t13/155's second part, a
+    connected client that stops reading, stays owed.
+  - **The sweep** (run at 48987557's tree, its classes carried through the local rounds' fixes,
+    not re-run at 69d76a04; `scripts/prose-grep.sh` over `crates/` and `docs/` for `owner task`,
+    `owner_task`, `run_attach_relay`, `attach relay`, `one-select`, `outbound drain`,
+    `head-of-line`, and `select!` in the two files): every hit is true as written, corrected in
+    this PR (the module, N5 and relay docs, control_host.rs, the test client's relay doc, the
+    kernel tests' docs, future/0074 and future/0001 by dated notes, invariants.md's scrub
+    paragraph (rr-stall-build-inv-1), the credentials README), filed (t13/155, t13/154), or on
+    another subject (the vsock port split, the mesh and IPC admissions).
+  - **Deviations:** the A1 check's "paths under the real HOME outside the run dir (expect none)"
+    lists proxd's working directory on every counted leg, inherited from the launching shell: a
+    directory reference, not written state (rr-929-avf-v6-read-1). Quoted from each a1-check.txt,
+    home paths shortened:
+    - AVF: `proxd   53777 dustin  cwd      DIR               1,13      1568           434843221 <worktree>`
+    - Firecracker: `proxd   3663755 dustin cwd       DIR               0,64       476 58218867 <home>/fleet/st929-final`
+    - The container leg: `proxd   3547921 dustin cwd       DIR               0,64       294 58218867 <home>/fleet/st929-final`
+      and its descriptor on the daemon's early lock, which driver v5 left beside a state dir in
+      odin's real HOME (v6 moves the state dir inside a fresh temporary directory):
+      `proxd   3547921 dustin   9w      REG               0,64         0 58312063 <home>/.s.EJwcNg.proxd-lock`
+      (rr-929-container-read-1).
+    - The odin legs ran beside the seat's installed daemon (rr-929-odin-beside-1, the operator's
+      pick). The throwaway's Firecracker slice lock was in its own runtime dir, so its startup
+      slice sweep was not serialized with the seat's placement: a known, unmeasured risk. The seat
+      was active before and after each odin leg.
+    - P2 models an output-before-input program, not the plan's echo-twice guest
+      (rr-stall-build-p2-1); t13/155 part 1 is fixed in this PR (rr-929-t155p1-1).
+  - **Gates:** `scripts/gate.sh fast` and `scripts/gate.sh win` PASSED before each code commit,
+    as each commit's body quotes. CI at 69d76a04: run 48854009957 green, 19 checks passed and 7
+    skipped.
+
 ## Appendix A — W1 operator checklist (the Apple portal)
 
 1. Confirm the Proxenos Systems PBC developer membership is Active; record

@@ -24,8 +24,8 @@ no stalled client.
 - Fixed in #929 (rr-929-t155p1-1): a client that disconnects, or daemon shutdown, with the FIFO full
   no longer keeps it. The relay releases the attach session, and with it the event channel, before it
   queues its hang-up, so the reader's sends to that attach fail at once and the guest's output drains
-  (pins `attach_relay_hangs_up_a_full_fifo_when_the_client_goes` and
-  `attach_relay_hangs_up_a_full_fifo_on_shutdown`).
+  (pins `attach_relay_hangs_up_a_full_fifo_when_the_client_goes`, run `20261211-192257Z-44693-000000`,
+  and `attach_relay_hangs_up_a_full_fifo_on_shutdown`, run `20261211-192311Z-45637-000000`, each MET 0/1).
 - The relay's hang-up, the shutdown one included, still waits for room in the FIFO when the guest
   reads none of it (inferred; whether proxd's shutdown bounds this wait is not traced).
 - A relay waiting to queue input on the full FIFO sees its client go late, as the gap says (inferred).

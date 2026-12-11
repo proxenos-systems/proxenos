@@ -1,0 +1,90 @@
+-- head 69d76a047e3c94ff2f7b51d7a31ff169e21be65b porcelain []
+== p1-one-loop-owner spliced; target owner_reads_the_guest_while_a_send_to_it_waits; diff sha256 0f6f25277987edb7a3d2c7e7a4b14cb9cf56b211f8ac2625e65fb36af6c57bd8
+suite discriminate: MET (strong evidence, 45.4s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261211-191727Z-32084-000000
+full output: .panoptest/runs/20261211-191727Z-32084-000000/
+-- head 69d76a047e3c94ff2f7b51d7a31ff169e21be65b porcelain []
+== p2-one-loop-relay-final spliced; target attach_relay_reads_output_while_input_waits; diff sha256 f116c62593b66dbccc2000145bd9c3a7fa8deea59ef7e5bd47c24cfc19998883
+suite discriminate: MET (strong evidence, 49.1s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261211-191812Z-33584-000000
+full output: .panoptest/runs/20261211-191812Z-33584-000000/
+-- head 69d76a047e3c94ff2f7b51d7a31ff169e21be65b porcelain []
+== p3-join-both-loops spliced; target owner_ends_on_a_receive_error_while_a_send_waits; diff sha256 86dcb5d98514e79662fe536a6505bc246952541bbba5abf2938be8388284b065
+suite discriminate: MET (strong evidence, 46.9s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261211-191902Z-34929-000000
+full output: .panoptest/runs/20261211-191902Z-34929-000000/
+-- head 69d76a047e3c94ff2f7b51d7a31ff169e21be65b porcelain []
+== p5-writer-first-skips-cleanup spliced; target owner_ends_when_its_writer_ends_first; diff sha256 f41c010a877b12094abb08fb8331c88a567b3994879ffea515b35d9e15b69b65
+suite discriminate: MET (strong evidence, 46.1s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261211-191949Z-36516-000000
+full output: .panoptest/runs/20261211-191949Z-36516-000000/
+-- head 69d76a047e3c94ff2f7b51d7a31ff169e21be65b porcelain []
+== p4-no-zeroize spliced; target credential_env_is_zeroized_after_its_send; diff sha256 3f863483ceac2c720a65375693594e7ba6cb54d41dc756456cd5280e77ea19a6
+suite discriminate: MET (strong evidence, 20.8s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261211-192035Z-38158-000000
+full output: .panoptest/runs/20261211-192035Z-38158-000000/
+-- head 69d76a047e3c94ff2f7b51d7a31ff169e21be65b porcelain []
+== f3-clear spliced; target credential_env_is_zeroized_after_its_send; diff sha256 17f8abeab1bbd1564ff87567a045714615ae2847fe3abd560dd7b6f46d1ff465
+suite discriminate: MET (strong evidence, 21.2s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261211-192056Z-39170-000000
+full output: .panoptest/runs/20261211-192056Z-39170-000000/
+-- head 69d76a047e3c94ff2f7b51d7a31ff169e21be65b porcelain []
+== f3-take spliced; target credential_env_is_zeroized_after_its_send; diff sha256 dc72900132aea91c178f1c70f01f368cd1ac7c0407f2041117e15bd4cd8885ad
+suite discriminate: MET (strong evidence, 21.3s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261211-192117Z-40278-000000
+full output: .panoptest/runs/20261211-192117Z-40278-000000/
+-- head 69d76a047e3c94ff2f7b51d7a31ff169e21be65b porcelain []
+== d1-f2-upstream-returns spliced; target attach_relay_delivers_queued_output_after_input_meets_a_dead_channel; diff sha256 07c097d27112f419b5e60c82e77d6896c728da6bfe960a3fb4143f94bdfaf22f
+suite discriminate: MET (strong evidence, 22.5s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261211-192139Z-41348-000000
+full output: .panoptest/runs/20261211-192139Z-41348-000000/
+-- head 69d76a047e3c94ff2f7b51d7a31ff169e21be65b porcelain []
+== f5-eof-no-close-final spliced; target attach_relay_hangs_up_when_the_client_goes; diff sha256 0c7d1bdb1e9b9995a7681faf2f7e58f783020b26010c40b9d7b626db621f66dd
+suite discriminate: MET (strong evidence, 14.3s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261211-192201Z-42447-000000
+full output: .panoptest/runs/20261211-192201Z-42447-000000/
+-- head 69d76a047e3c94ff2f7b51d7a31ff169e21be65b porcelain []
+== f5-send-fail-no-close-final spliced; target attach_relay_hangs_up_when_an_output_send_fails; diff sha256 fe2a44c0c63e7dbc126257c0a83e0cf37ea21e7d33c26ea4bc657ce085d00fe6
+suite discriminate: MET (strong evidence, 13.9s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261211-192216Z-42956-000000
+full output: .panoptest/runs/20261211-192216Z-42956-000000/
+-- head 69d76a047e3c94ff2f7b51d7a31ff169e21be65b porcelain []
+== f5-shutdown-no-close-final spliced; target attach_relay_hangs_up_on_shutdown; diff sha256 fd77cc2ed835917c1dd29152b276dd8719ac4229b96acdd45bb59c1e65ed29d6
+suite discriminate: MET (strong evidence, 13.6s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261211-192230Z-43540-000000
+full output: .panoptest/runs/20261211-192230Z-43540-000000/
+-- head 69d76a047e3c94ff2f7b51d7a31ff169e21be65b porcelain []
+== f5-none-waits-final spliced; target attach_relay_ends_when_the_control_channel_dies; diff sha256 2a60beeed80adee3ea91f4eadaa96ffcc242a65f6db4e44978f908a692196341
+suite discriminate: MET (strong evidence, 13.5s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261211-192244Z-44179-000000
+full output: .panoptest/runs/20261211-192244Z-44179-000000/
+-- head 69d76a047e3c94ff2f7b51d7a31ff169e21be65b porcelain []
+== t155p1-session-held spliced; target attach_relay_hangs_up_a_full_fifo_when_the_client_goes; diff sha256 fff6cc3fc5dc0345bfa113f7f26bf6af44fbc0d82390b349052a8dfa00169aeb
+suite discriminate: MET (strong evidence, 13.7s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261211-192257Z-44693-000000
+full output: .panoptest/runs/20261211-192257Z-44693-000000/
+-- head 69d76a047e3c94ff2f7b51d7a31ff169e21be65b porcelain []
+== t155p1-session-held spliced; target attach_relay_hangs_up_a_full_fifo_on_shutdown; diff sha256 fff6cc3fc5dc0345bfa113f7f26bf6af44fbc0d82390b349052a8dfa00169aeb
+suite discriminate: MET (strong evidence, 12.3s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261211-192311Z-45637-000000
+full output: .panoptest/runs/20261211-192311Z-45637-000000/
+== control (unspliced): all 12 pins
+suite discriminate: VIOLATED (strong evidence, 9.1s, tool exit 0)
+tests: 12 run, 12 passed, 0 failed, 0 skipped
+run 20261211-192324Z-46151-000000
+full output: .panoptest/runs/20261211-192324Z-46151-000000/
+restored

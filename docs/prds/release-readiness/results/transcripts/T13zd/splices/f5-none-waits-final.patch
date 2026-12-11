@@ -1,0 +1,11 @@
+--- a/crates/proxenos-kernel/src/dispatch/sandbox.rs
++++ b/crates/proxenos-kernel/src/dispatch/sandbox.rs
+@@ -805,7 +805,7 @@
+                     // The control channel died (sandbox teardown): nothing
+                     // more can arrive; the connection closing on return is
+                     // the client's signal.
+-                    None => return false,
++                    None => std::future::pending().await,
+                 }
+             }
+         };

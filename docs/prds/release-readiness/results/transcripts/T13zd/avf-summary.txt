@@ -1,0 +1,47 @@
+driver sha256 9e10654947695dd0001af6bae508c5bf8296611a5db23060f322f1783300bc87
+tier avf host Darwin arm64
+start Fri Dec 11 11:26:41 PST 2026
+/dev/disk3s5   1.8Ti   1.4Ti   411Gi    78%    8.0M  4.3G    0%   /System/Volumes/Data
+avail_gib=410 (on $OUT)
+extra env: none
+state dir <home>/s.ANgWHp/d in <home>/s.ANgWHp (fs dev 16777229 = $OUT's)
+beside (seat and slice-lock holders at start):
+  n/a (not Linux)
+d6e153b1fcab8ceacc89870f98e342a2c7d43da38f23b772f47dc8384ce6977a  <worktree>/<scratch>/bin-final/proxenos-test-client
+caa0953eb2118ec5c9ea253c81467c80bd07ab925f6f955e4c5cc930661eae62  <worktree>/<scratch>/bin-final/proxd
+runs: p16384-1:plain:16384 r16384-1:raw:16384 p16384-2:plain:16384 r16384-2:raw:16384 p16384-3:plain:16384 r16384-3:raw:16384 p65536-1:plain:65536 r65536-1:raw:65536 p65536-2:plain:65536 r65536-2:raw:65536 p65536-3:plain:65536 r65536-3:raw:65536 p262144-1:plain:262144 r262144-1:raw:262144 p262144-2:plain:262144 r262144-2:raw:262144 p262144-3:plain:262144 r262144-3:raw:262144 p1048576-1:plain:1048576 r1048576-1:raw:1048576 p1048576-2:plain:1048576 r1048576-2:raw:1048576 p1048576-3:plain:1048576 r1048576-3:raw:1048576 p4194304-1:plain:4194304 r4194304-1:raw:4194304 p4194304-2:plain:4194304 r4194304-2:raw:4194304 p4194304-3:plain:4194304 r4194304-3:raw:4194304 probe:probe:4194304
+daemon pid=53777 runtime_dir=/tmp/st.9UXFMK
+p16384-1 mode=plain size=16384 sid=<sid> rc=0 secs=0 out_bytes=33304 raw_out_equals_in=n/a probe=n/a PASS
+r16384-1 mode=raw size=16384 sid=<sid> rc=0 secs=0 out_bytes=16384 raw_out_equals_in=yes probe=n/a PASS
+p16384-2 mode=plain size=16384 sid=<sid> rc=0 secs=0 out_bytes=33304 raw_out_equals_in=n/a probe=n/a PASS
+r16384-2 mode=raw size=16384 sid=<sid> rc=0 secs=0 out_bytes=16384 raw_out_equals_in=yes probe=n/a PASS
+p16384-3 mode=plain size=16384 sid=<sid> rc=0 secs=0 out_bytes=33304 raw_out_equals_in=n/a probe=n/a PASS
+r16384-3 mode=raw size=16384 sid=<sid> rc=0 secs=0 out_bytes=16384 raw_out_equals_in=yes probe=n/a PASS
+p65536-1 mode=plain size=65536 sid=<sid> rc=0 secs=0 out_bytes=132671 raw_out_equals_in=n/a probe=n/a PASS
+r65536-1 mode=raw size=65536 sid=<sid> rc=0 secs=0 out_bytes=65536 raw_out_equals_in=yes probe=n/a PASS
+p65536-2 mode=plain size=65536 sid=<sid> rc=0 secs=0 out_bytes=132604 raw_out_equals_in=n/a probe=n/a PASS
+r65536-2 mode=raw size=65536 sid=<sid> rc=0 secs=0 out_bytes=65536 raw_out_equals_in=yes probe=n/a PASS
+p65536-3 mode=plain size=65536 sid=<sid> rc=0 secs=0 out_bytes=132886 raw_out_equals_in=n/a probe=n/a PASS
+r65536-3 mode=raw size=65536 sid=<sid> rc=0 secs=0 out_bytes=65536 raw_out_equals_in=yes probe=n/a PASS
+p262144-1 mode=plain size=262144 sid=<sid> rc=0 secs=0 out_bytes=531008 raw_out_equals_in=n/a probe=n/a PASS
+r262144-1 mode=raw size=262144 sid=<sid> rc=0 secs=0 out_bytes=262144 raw_out_equals_in=yes probe=n/a PASS
+p262144-2 mode=plain size=262144 sid=<sid> rc=0 secs=0 out_bytes=530320 raw_out_equals_in=n/a probe=n/a PASS
+r262144-2 mode=raw size=262144 sid=<sid> rc=0 secs=0 out_bytes=262144 raw_out_equals_in=yes probe=n/a PASS
+p262144-3 mode=plain size=262144 sid=<sid> rc=0 secs=0 out_bytes=528541 raw_out_equals_in=n/a probe=n/a PASS
+r262144-3 mode=raw size=262144 sid=<sid> rc=0 secs=0 out_bytes=262144 raw_out_equals_in=yes probe=n/a PASS
+p1048576-1 mode=plain size=1048576 sid=<sid> rc=0 secs=1 out_bytes=2121516 raw_out_equals_in=n/a probe=n/a PASS
+r1048576-1 mode=raw size=1048576 sid=<sid> rc=0 secs=0 out_bytes=1048576 raw_out_equals_in=yes probe=n/a PASS
+p1048576-2 mode=plain size=1048576 sid=<sid> rc=0 secs=0 out_bytes=2117483 raw_out_equals_in=n/a probe=n/a PASS
+r1048576-2 mode=raw size=1048576 sid=<sid> rc=0 secs=0 out_bytes=1048576 raw_out_equals_in=yes probe=n/a PASS
+p1048576-3 mode=plain size=1048576 sid=<sid> rc=0 secs=0 out_bytes=2118131 raw_out_equals_in=n/a probe=n/a PASS
+r1048576-3 mode=raw size=1048576 sid=<sid> rc=0 secs=0 out_bytes=1048576 raw_out_equals_in=yes probe=n/a PASS
+p4194304-1 mode=plain size=4194304 sid=<sid> rc=0 secs=0 out_bytes=8490193 raw_out_equals_in=n/a probe=n/a PASS
+r4194304-1 mode=raw size=4194304 sid=<sid> rc=0 secs=0 out_bytes=4194304 raw_out_equals_in=yes probe=n/a PASS
+p4194304-2 mode=plain size=4194304 sid=<sid> rc=0 secs=0 out_bytes=8466990 raw_out_equals_in=n/a probe=n/a PASS
+r4194304-2 mode=raw size=4194304 sid=<sid> rc=0 secs=0 out_bytes=4194304 raw_out_equals_in=yes probe=n/a PASS
+p4194304-3 mode=plain size=4194304 sid=<sid> rc=0 secs=0 out_bytes=8471143 raw_out_equals_in=n/a probe=n/a PASS
+r4194304-3 mode=raw size=4194304 sid=<sid> rc=0 secs=0 out_bytes=4194304 raw_out_equals_in=yes probe=n/a PASS
+probe mode=probe size=4194304 sid=<sid> rc=0 secs=5 out_bytes=4194304 raw_out_equals_in=yes probe=answered PASS
+daemon.log control-channel lines: 0
+end Fri Dec 11 11:30:10 PST 2026
+daemon pid=53777 stopped (kill -0 fails)
