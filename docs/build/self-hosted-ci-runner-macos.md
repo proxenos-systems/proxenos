@@ -133,8 +133,11 @@ unchanged — no bun exists in either lane.
   it by that exact name after the same checks as `target/` (owed
   release-readiness/t13/143). An aside that fails those checks (a link, or
   another filesystem mounted there) fails the wipe, and so the nightly, every
-  night until it is removed by hand; `target/` is not wiped meanwhile. Before
-  this, such an aside was never looked at and the night went on.
+  night until it is removed by hand; `target/` is not wiped meanwhile. An
+  earlier aside that passes them but cannot be deleted is named in an error
+  and `target/` is still wiped, but the wipe step then fails, so that night's
+  warm is skipped, every night until the aside is removed by hand. Before
+  this, an aside was never looked at and the night went on.
 - **One runner** serializes PR `macos` and `ios` jobs the hosted pool ran in
   parallel — a measured decision at flip time; each lane's variable is its
   rollback.

@@ -241,8 +241,11 @@ distinguished the two.
   `target/` (owed release-readiness/t13/143). An aside that fails those checks
   (a link or a reparse point, or one that cannot be read) fails the wipe, and
   so the nightly, every night until it is removed by hand; `target/` is not
-  wiped meanwhile. Before this, such an aside was never looked at and the
-  night went on.
+  wiped meanwhile. An earlier aside that passes them but cannot be deleted (a
+  locked or denied file, perhaps why it was left) is named in an error and
+  `target/` is still wiped, but the wipe step then fails, so that night's warm
+  is skipped, every night until the aside is removed by hand. Before this, an
+  aside was never looked at and the night went on.
 - **One runner serializes** PR windows jobs the hosted pool ran in
   parallel — measured at flip; the variable is the rollback.
 - **OS drift is loud, not absorbed**: the build-number pin (26300) fails
