@@ -1,9 +1,20 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-929-t155p1-1 | 2026-12-11 | Operator: this change also fixes the first part of owed/release-readiness/t13/155, the attach relay's hang-up that waited on a full outgoing FIFO when the client disconnected or the daemon shut down, in its own commit; the second part, a connected client that stops reading, stays owed. [§](#rr-929-t155p1-1--this-change-fixes-the-hang-up-part-of-t13155) |
 | rr-929-fable1-triage-1 | 2026-12-10 | Arbiter: of the nine findings in this change's first review, three are fixed in it (the relay dropped queued output when input met a dead control channel; the scrub pin could not tell a zeroize from an empty value; the relay's other ends had no pins), the R21/N5 close gets a dated note, and the other five stand as filed, ruled or covered later. [§](#rr-929-fable1-triage-1--the-first-reviews-three-code-findings-are-fixed-in-this-change) |
 | rr-stall-build-inv-1 | 2026-12-10 | Operator: the credential-scrub paragraph in invariants.md is reworded in this change, since the split made two of its claims untrue: it names the writer's send-then-scrub and limits the only-window claim to a successful send, and it says a frame dropped unsent is not zeroized. [§](#rr-stall-build-inv-1--the-credential-scrub-invariant-is-reworded-in-this-change) |
 | rr-stall-build-p2-1 | 2026-12-10 | Arbiter: the attach relay's pin uses a program that writes its output before it reads its input, since a program that echoes its input at once does not stall a one-loop relay once the owner is split; the relay split stays. [§](#rr-stall-build-p2-1--the-relay-pin-uses-an-output-before-input-program) |
 | rr-st-plan-1 | 2026-12-10 | Arbiter: the plan for owed/release-readiness/t13/151 is accepted with four conditions, among them that the zeroize after a `CredentialEnv` send is pinned by a test through the one function the writer uses. [§](#rr-st-plan-1--the-plan-for-t13151-is-accepted-with-four-conditions) |
+
+### rr-929-t155p1-1 — this change fixes the hang-up part of t13/155
+
+- **Date:** 2026-12-11
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Owed item t13/155 has two parts. In the first, the attach relay's hang-up, sent when the client disconnects or the daemon shuts down, waits on a full outgoing FIFO while the relay still holds the attach's event channel, so the owner's reader stays parked and the sandbox's control plane stays stalled. In the second, a client that stays connected but stops reading stalls it. Does this change take the first part?
+- **Decision:** Yes, as its own commit. The relay sends every hang-up only after it has released the attach session and its event channel, so the owner's reader can drain the guest's output while the hang-up waits. Two pins cover a disconnect and a shutdown with the FIFO full, each proved with a splice that keeps the session across the hang-up. The owed item is narrowed to the second part, which stays owed.
+- **Why:** The first part is a small change on the relay this change already rewrites, and it can be proved with a pin on the existing rig. The second part needs per-consumer isolation on the owner's reader, a larger design.
+- **Supersedes:** none
 
 ### rr-929-fable1-triage-1 — the first review's three code findings are fixed in this change
 
