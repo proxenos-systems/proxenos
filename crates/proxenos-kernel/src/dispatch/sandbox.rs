@@ -1488,9 +1488,11 @@ mod tests {
     /// blocked sending output. The guest writes more output than the owner
     /// can take while the attach's events go unread, and reads nothing until
     /// those writes complete; the client types and never reads, so its input
-    /// fills the FIFO behind a guest socket nobody reads. Returns the guest's
-    /// task, which then reports whether it sees the hang-up, and the client's
-    /// typing task, which holds the client until it is aborted.
+    /// fills the FIFO behind a guest socket nobody reads. It waits until the
+    /// FIFO has no room and the guest is still blocked, and fails if that
+    /// never happens. Returns the guest's task, which then reports whether it
+    /// sees the hang-up, the client's typing task, which holds the client
+    /// until it is aborted, and the control channel, kept alive.
     #[cfg(unix)]
     async fn fill_fifo_with_the_guest_blocked(
         rig: Rig,
@@ -1499,6 +1501,7 @@ mod tests {
         tokio::task::JoinHandle<()>,
         CancellationToken,
         tokio::task::JoinHandle<()>,
+        proxenos_sandbox::backend::control_channel::LiveControlChannel,
     ) {
         use std::time::Duration;
 
@@ -1526,13 +1529,18 @@ mod tests {
             };
             while client.send(&chunk).await.is_ok() {}
         });
-        // Time for the output to back up and the input to fill the FIFO.
-        tokio::time::sleep(Duration::from_millis(500)).await;
+        let channel = rig.channel;
+        let filled = tokio::time::timeout(HANG_UP_DEADLINE, async {
+            while channel.outgoing.capacity() != 0 || guest.is_finished() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await;
         assert!(
-            !guest.is_finished(),
-            "the guest's output never backed up: the test means nothing"
+            filled.is_ok(),
+            "the FIFO never filled: the test means nothing"
         );
-        (guest, typing, rig.shutdown, rig.relay)
+        (guest, typing, rig.shutdown, rig.relay, channel)
     }
 
     /// t13/155 part 1: a client that goes while the outgoing FIFO is full and
@@ -1544,7 +1552,8 @@ mod tests {
     #[tokio::test]
     async fn attach_relay_hangs_up_a_full_fifo_when_the_client_goes() {
         let rig = Rig::start().await;
-        let (guest, typing, _shutdown, relay) = fill_fifo_with_the_guest_blocked(rig).await;
+        let (guest, typing, _shutdown, relay, _channel) =
+            fill_fifo_with_the_guest_blocked(rig).await;
         typing.abort();
         let _ = typing.await;
         let hung_up = tokio::time::timeout(HANG_UP_DEADLINE, guest).await;
@@ -1561,7 +1570,8 @@ mod tests {
     #[tokio::test]
     async fn attach_relay_hangs_up_a_full_fifo_on_shutdown() {
         let rig = Rig::start().await;
-        let (guest, typing, shutdown, relay) = fill_fifo_with_the_guest_blocked(rig).await;
+        let (guest, typing, shutdown, relay, _channel) =
+            fill_fifo_with_the_guest_blocked(rig).await;
         shutdown.cancel();
         let hung_up = tokio::time::timeout(HANG_UP_DEADLINE, guest).await;
         typing.abort();
