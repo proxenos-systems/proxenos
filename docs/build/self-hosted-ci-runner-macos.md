@@ -127,21 +127,21 @@ unchanged — no bun exists in either lane.
 - **Eviction is the nightly wipe** — `nightly-cache-refresh.yml`'s
   `refresh-macos` job wipes the warm in-tree `target/` each night and
   rebuilds it with the `macos` lane's commands (the `target/` had reached
-  146 GB); the bootstrap disk floor plus the cache report stay the backstops.
-  The FFI workspaces' own targets are not wiped. A failed or interrupted
-  delete leaves `target.wipe-<run>-<attempt>`; the next night's wipe deletes
-  it by that exact name after the same checks as `target/` (owed
-  release-readiness/t13/143). An aside that fails those checks (a link, or
-  another filesystem mounted there) is never deleted: it is named in an
-  error and skipped, `target/` is still wiped, and the wipe step fails, so
-  the nightly does, every night until it is removed by hand. An
-  earlier aside that passes them but cannot be deleted is named in an error
-  and `target/` is still renamed and its delete tried, but the wipe step then
-  fails, so that night's warm is skipped, each night the aside still cannot
-  be deleted (a lock may clear; a denied file is removed by hand). This
-  night's aside that cannot be deleted is named in an error too, and the next
-  night retries it. Before
-  this, an aside was never looked at and the night went on.
+  146 GB); the bootstrap disk floor plus the cache report stay the
+  backstops. The FFI workspaces' own targets are not wiped. A failed or
+  interrupted delete leaves `target.wipe-<run>-<attempt>`; the next night's
+  wipe deletes it by that exact name after the same checks as `target/`
+  (owed release-readiness/t13/143). An aside that fails those checks (a
+  link, or another filesystem mounted there) is never deleted: it is named
+  in an error and skipped, `target/` is still wiped, and the wipe step
+  fails, so the nightly does, every night until it passes the checks or is
+  removed by hand. An earlier aside that passes them but cannot be deleted
+  is named in an error and `target/` is still renamed and its delete tried,
+  but the wipe step then fails, so that night's warm is skipped, each night
+  the aside still cannot be deleted (a lock may clear; a denied file is
+  removed by hand). This night's aside that cannot be deleted is named in an
+  error too, and the next night retries it. Before this, an aside was never
+  looked at and the night went on.
 - **One runner** serializes PR `macos` and `ios` jobs the hosted pool ran in
   parallel — a measured decision at flip time; each lane's variable is its
   rollback.

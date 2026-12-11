@@ -312,17 +312,15 @@ jobs:
         # one this step makes and passes target/'s checks, and only by that
         # exact path; one that fails them is never deleted: it is named in an
         # error and skipped, target/ is still wiped, and the step fails each
-        # night until it is removed by hand. A failed check on target/ itself
-        # (or on the identity or workspace) still refuses the whole step,
-        # deleting nothing. An earlier aside that passes them but cannot be
-        # deleted (a locked or denied file, maybe why it was left) is named in
-        # an error and does not stop target/'s wipe; the step then fails, so
-        # that night's warm is skipped, each night it still cannot be deleted
-        # (a lock may clear; a denied file is removed by hand). This night's
-        # aside that cannot be deleted is named in an error too, and the step
-        # fails; the next night retries it. This job holds the runner's one
-        # slot, so nothing else is using target/ or an aside (no process check
-        # needed).
+        # night until it passes the checks or is removed by hand. An earlier
+        # aside that passes them but cannot be deleted (a locked or denied
+        # file, maybe why it was left) is named in an error and does not stop
+        # target/'s wipe; the step then fails, so that night's warm is
+        # skipped, each night it still cannot be deleted (a lock may clear; a
+        # denied file is removed by hand). This night's aside that cannot be
+        # deleted is named in an error too, and the step fails; the next night
+        # retries it. This job holds the runner's one slot, so nothing else is
+        # using target/ or an aside (no process check needed).
         shell: bash
         env:
           RUNNER_ENV: ${{ runner.environment }}
@@ -383,7 +381,7 @@ jobs:
               if checked_dir "$a"; then
                 asides+=("$a")
               else
-                echo "::error title=target wipe::skipped an earlier aside: $why; it fails this step each night until removed by hand"
+                echo "::error title=target wipe::skipped an earlier aside: $why; it fails this step each night until it passes the checks or is removed by hand"
                 bad=1
               fi
             else
@@ -542,7 +540,7 @@ jobs:
               if checked_dir "$a"; then
                 asides+=("$a")
               else
-                echo "::error title=target wipe::skipped an earlier aside: $why; it fails this step each night until removed by hand"
+                echo "::error title=target wipe::skipped an earlier aside: $why; it fails this step each night until it passes the checks or is removed by hand"
                 bad=1
               fi
             else

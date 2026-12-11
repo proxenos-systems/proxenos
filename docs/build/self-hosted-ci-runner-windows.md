@@ -235,20 +235,20 @@ distinguished the two.
   rebuilds it with this lane's commands (the `target/` had reached 298.5 GB);
   the bootstrap disk floor (60 GB against a 1.8 TB drive) stays the backstop.
   The wipe does not touch NETWORK SERVICE's temp folder, which grows without
-  bound and needs a hand cleanup (owed release-readiness/t9/38).
-  A failed or interrupted delete leaves `target.wipe-<run>-<attempt>`; the
-  next night's wipe deletes it by that exact name after the same checks as
-  `target/` (owed release-readiness/t13/143). An aside that fails those checks
-  (a link or a reparse point, or one that cannot be read) is never deleted:
-  it is named in an error and skipped, `target/` is still wiped, and the wipe
-  step fails, so the nightly does, every night until it is removed by hand. An earlier aside that passes them but cannot be deleted (a
-  locked or denied file, perhaps why it was left) is named in an error and
-  `target/` is still renamed and its delete tried, but the wipe step then
-  fails, so that night's warm is skipped, each night the aside still cannot be
-  deleted (a lock may clear; a denied file is removed by hand). This night's
-  aside that cannot be deleted is named in an error too, and the next night
-  retries it. Before this, an
-  aside was never looked at and the night went on.
+  bound and needs a hand cleanup (owed release-readiness/t9/38). A failed or
+  interrupted delete leaves `target.wipe-<run>-<attempt>`; the next night's
+  wipe deletes it by that exact name after the same checks as `target/` (owed
+  release-readiness/t13/143). An aside that fails those checks (a link or a
+  reparse point, or one that cannot be read) is never deleted: it is named in
+  an error and skipped, `target/` is still wiped, and the wipe step fails, so
+  the nightly does, every night until it passes the checks or is removed by
+  hand. An earlier aside that passes them but cannot be deleted (a locked or
+  denied file, perhaps why it was left) is named in an error and `target/` is
+  still renamed and its delete tried, but the wipe step then fails, so that
+  night's warm is skipped, each night the aside still cannot be deleted (a
+  lock may clear; a denied file is removed by hand). This night's aside that
+  cannot be deleted is named in an error too, and the next night retries it.
+  Before this, an aside was never looked at and the night went on.
 - **One runner serializes** PR windows jobs the hosted pool ran in
   parallel — measured at flip; the variable is the rollback.
 - **OS drift is loud, not absorbed**: the build-number pin (26300) fails
