@@ -116,6 +116,28 @@ tools/fleet/fleet-lock.sh --self-test    # prove the lock still engages
   tests self-skip without a base image. Set `FLEET_BASE_IMAGE` (passed through as
   `PROXENOS_PREBUILT_BASE_IMAGE`) to a **current** one on the devbox — stale → false
   results; rebuild (`assets/base-image/build.sh`, needs podman) when unsure.
+- **A Firecracker build embeds whatever guest image you name.**
+  `crates/proxenos-sandbox/build.rs` copies
+  `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE` into proxd as is. It reruns when
+  the path or the file changes, but nothing compares the image to the tree.
+  The image carries the guest `proxenos-agent-entrypoint`, so a stale image
+  runs the OLD guest against the new host. On 2026-12-11, #929's Firecracker
+  leg on odin failed on a read-only `/harness`. The cause was a 2026-09-09
+  image that predated the harness-image attach in 8dcdca268. With CI's image
+  for the same commit, the leg passed 31/31 (the record:
+  `docs/prds/release-readiness/owed/t13/151-attach-stalls-on-a-1-mib-echo-in-the-daemon-s-control-channel.md`).
+  - **The reliable way:** an image built from the exact commit you build
+    proxd at, or CI's `firecracker-guest-image` artifact for that commit (the
+    `guest-image-firecracker` job; `gh run download <run> -n
+    firecracker-guest-image`). CI keeps it for ONE day (`retention-days: 1`).
+    After that, rebuild it with `assets/firecracker-guest/build.sh` or re-run
+    CI for the commit. Put it on its own path: never overwrite an image
+    another run may be using. Then point the variable at it and rebuild proxd.
+  - **A quick catch, one way only:** an image whose mtime
+    (`ls -l --time-style=full-iso <image>`) is older than
+    `git log -1 --format=%ci -- crates/proxenos-agent-entrypoint assets/firecracker-guest`
+    at the commit you build is stale. A newer mtime proves nothing: a copy
+    can reset it, and a build can come from an older checkout.
 - **Where each gate class runs:** the full gate runs on the **host shell**
   (rootless, no sudo — cgroup-v2 + unprivileged userns are on by default on
   Fedora/Atomic), because rootless youki doesn't nest cleanly inside a default
