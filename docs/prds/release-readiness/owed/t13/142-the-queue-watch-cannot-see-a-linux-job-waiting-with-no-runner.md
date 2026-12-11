@@ -4,7 +4,7 @@
 > **Kind:** hardening
 > **Owed-because:** later-phase
 > **Filed:** 2026-12-09 — the queue-on-guests change (ci/queue-linux-on-guests), from its local round 2's pre-check triage (rr-queue-guests-stall-1 names the watch it relies on); number assigned by the orchestrator
-> **Fixed:** PR #922 (2026-12-09) — shipped tools/fleet/enqueue.sh::linux_stall; deviation the line never prints the labels (rr-cif-plan-1), only the linux job is read (owed release-readiness/t13/150), hosted is decided by label prefix, which assumes no self-hosted label starts with one, the wait counts from the job's creation, which comes after its needs finish, and it has not run against a real pool outage; pin tools/fleet/test-enqueue.sh::watch-stall-fires; run 20261210-024900Z-55085-000000 VIOLATED; applies when enqueue.sh --watch runs (and under --resume, which sets the same watch, though no pin runs the stall path under --resume) and the PR's newest merge_group run has no conclusion
+> **Fixed:** PR #922 (2026-12-09) and PR #928 (2026-12-11) — shipped tools/fleet/enqueue.sh::self_hosted_stalls; deviation #928 (owed t13/150) reads every self-hosted job, not linux alone, names each once per run and job, and holds a job while a sibling of the run in progress on a runner asked for all its labels (four limits, in t13/150's close), the line never prints the labels (rr-cif-plan-1), hosted is decided by label prefix, which assumes no self-hosted label starts with one, the wait counts from the job's creation, which comes after its needs finish, and it has not run against a real pool outage; pin tools/fleet/test-enqueue.sh::watch-stall-fires; run 20261211-083423Z-40552-000000 VIOLATED; applies when enqueue.sh --watch runs (and under --resume, which sets the same watch, though no pin runs the stall path under --resume) and the PR's newest merge_group run has no conclusion
 
 ## The gap
 
@@ -36,3 +36,7 @@ threshold, when every label is a GitHub-hosted image name (`ubuntu-`, `windows-`
 the job has a runner or has started, on a wait that is not a whole number, on a run with no
 `linux` job and on a failed jobs read; a concluded run's jobs are never read. Pins and splice
 runs: #922's body table.
+
+Superseded by PR #928 (owed t13/150): `self_hosted_stalls` replaced `linux_stall`, the line is once per
+run and job, and a run with no `linux` job is no longer silent. #922's run 20261210-024900Z-55085-000000
+proved the pin on linux_stall; #928's body table holds its pins and splice runs.

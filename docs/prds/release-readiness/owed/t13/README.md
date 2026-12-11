@@ -285,7 +285,7 @@
 
 **[141](./141-a-warm-macos-lane-job-recompiled-proxenos-sandbox-and-its-dependents.md)** A warm macos-lane job recompiled proxenos-sandbox and its dependents — Owed · limitation · later-phase.
 
-**[142](./142-the-queue-watch-cannot-see-a-linux-job-waiting-with-no-runner.md)** The queue watch cannot see a `linux` job waiting with no runner — Fixed · hardening · later-phase. Fixed: PR #922 (2026-12-09) — shipped tools/fleet/enqueue.sh::linux_stall; deviation the line never prints the labels (rr-cif-plan-1), only the linux job is read (owed release-readiness/t13/150), hosted is decided by label prefix, which assumes no self-hosted label starts with one, the wait counts from the job's creation, which comes after its needs finish, and it has not run against a real pool outage; pin tools/fleet/test-enqueue.sh::watch-stall-fires; run 20261210-024900Z-55085-000000 VIOLATED; applies when enqueue.sh --watch runs (and under --resume, which sets the same watch, though no pin runs the stall path under --resume) and the PR's newest merge_group run has no conclusion
+**[142](./142-the-queue-watch-cannot-see-a-linux-job-waiting-with-no-runner.md)** The queue watch cannot see a `linux` job waiting with no runner — Fixed · hardening · later-phase. Fixed: PR #922 (2026-12-09) and PR #928 (2026-12-11) — shipped tools/fleet/enqueue.sh::self_hosted_stalls; deviation #928 (owed t13/150) reads every self-hosted job, not linux alone, names each once per run and job, and holds a job while a sibling of the run in progress on a runner asked for all its labels (four limits, in t13/150's close), the line never prints the labels (rr-cif-plan-1), hosted is decided by label prefix, which assumes no self-hosted label starts with one, the wait counts from the job's creation, which comes after its needs finish, and it has not run against a real pool outage; pin tools/fleet/test-enqueue.sh::watch-stall-fires; run 20261211-083423Z-40552-000000 VIOLATED; applies when enqueue.sh --watch runs (and under --resume, which sets the same watch, though no pin runs the stall path under --resume) and the PR's newest merge_group run has no conclusion
 
 **[143](./143-a-failed-nightly-target-delete-leaves-an-aside-that-nothing-removes.md)** A failed nightly target/ delete leaves an aside that nothing removes — Owed · limitation · cost.
 
@@ -301,7 +301,7 @@
 
 **[149](./149-the-resource-sampler-runs-only-on-the-linux-guest-jobs-not-on-macos-and-windows.md)** The resource sampler runs only on the Linux guest jobs, not on the macOS and Windows runners — Owed · deferred-feature · cost.
 
-**[150](./150-the-queue-watch-does-not-report-a-job-other-than-linux-waiting-on-its-self-hosted-runner.md)** The queue watch does not report a job other than linux waiting on its self-hosted runner — Owed · hardening · later-phase.
+**[150](./150-the-queue-watch-does-not-report-a-job-other-than-linux-waiting-on-its-self-hosted-runner.md)** The queue watch does not report a job other than linux waiting on its self-hosted runner — Fixed · hardening · later-phase. Fixed: PR #928 (2026-12-11) — shipped tools/fleet/enqueue.sh::self_hosted_stalls; deviation the line never prints the labels, hosted is decided by label prefix, which assumes no self-hosted label starts with one, a job is not named while a sibling of its run in progress on a runner asked for every label it asks for, and that hold has four limits read from the code and docs/build/ci-runners.md, not measured: on a pool of several runners, members that are down are not named while one of them serves a sibling of the run, only siblings in the same run count, so a job waiting behind another run's job on a one-runner pool is named, the wait counts from the job's creation, so a sweep between a sibling's end and the waiting job's runner names it once with its whole wait, and a runner that dies mid-job keeps its job in progress and the jobs behind it held until GitHub gives up on that runner, and it has not run against a real pool outage; pin tools/fleet/test-enqueue.sh::watch-stall-windows-job; run 20261211-083346Z-15710-000000 VIOLATED; applies when enqueue.sh --watch runs and the PR's newest merge_group run has no conclusion
 
 **[151](./151-attach-stalls-on-a-1-mib-echo-in-the-daemon-s-control-channel.md)** Attach stalls on a 1 MiB echo in the daemon's control channel — Owed · defect · moderate · cost.
 
@@ -313,7 +313,7 @@
 
 <!-- owed/release-readiness/t13/155: unfiled -->
 
-<!-- owed/release-readiness/t13/156: unfiled -->
+**[156](./156-a-join-s-install-record-rename-was-denied-on-the-windows-ci-runner.md)** A join's install-record rename was denied on the Windows CI runner — Owed · defect · moderate · cost.
 
 <!-- owed/release-readiness/t13/157: unfiled -->
 

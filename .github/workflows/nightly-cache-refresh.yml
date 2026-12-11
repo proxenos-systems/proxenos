@@ -298,16 +298,29 @@ jobs:
           rustup show active-toolchain
           rustc -vV
       - name: Wipe target/ (checked, renamed aside, then deleted)
-        # Every check runs before the rename and fails the job without
-        # deleting anything. The rename means an interrupted delete never
-        # leaves a half-deleted target/ for cargo to reuse. A leftover aside
-        # stays until removed by hand (owed t13/143): the lanes' Reset tree
-        # (git clean without -x) keeps the ignored paths in it (.gitignore's
-        # bare `debug` matches its debug/), and the next night's aside takes
-        # a new name (git's documented behaviour, seen with git 2.54 on
-        # macOS, not measured on this runner). The delete names only the
-        # renamed folder. This job holds the runner's one slot, so nothing else is
-        # using target/ (no process check needed).
+        # Every check runs before the first delete. A failed check on target/,
+        # the identity or the workspace fails the job without deleting
+        # anything; an earlier aside that fails one is skipped instead
+        # (below). The rename means an interrupted delete never
+        # leaves a half-deleted target/ for cargo to reuse. Its aside, left by
+        # a failed or interrupted delete, is removed by the next night's run
+        # (owed t13/143): the lanes' Reset tree (git clean without -x) keeps
+        # the ignored paths in it (.gitignore's bare `debug` matches its
+        # debug/; git's documented behaviour, seen with git 2.54 on macOS, not
+        # measured on this runner), and each night's aside takes a new name.
+        # The glob below only lists: a listed name is deleted only if it is
+        # one this step makes and passes target/'s checks, and only by that
+        # exact path; one that fails them is never deleted: it is named in an
+        # error and skipped, target/ is still wiped, and the step fails each
+        # night until it passes the checks or is removed by hand. An earlier
+        # aside that passes them but cannot be deleted (a locked or denied
+        # file, maybe why it was left) is named in an error and does not stop
+        # target/'s wipe; the step then fails, so that night's warm is
+        # skipped, each night it still cannot be deleted (a lock may clear; a
+        # denied file is removed by hand). This night's aside that cannot be
+        # deleted is named in an error too, and the step fails; the next night
+        # retries it. This job holds the runner's one slot, so nothing else is
+        # using target/ or an aside (no process check needed).
         shell: bash
         env:
           RUNNER_ENV: ${{ runner.environment }}
@@ -340,27 +353,76 @@ jobs:
           [ -n "$td" ] || fail "cargo metadata reported no target_directory"
           [ "$(cygpath -u "$td")" = "$ws/target" ] || fail "cargo builds in $td, not $ws/target"
           cd "$ws"
-          if [ ! -e target ] && [ ! -L target ]; then
+          # A real directory: not a link, not a reparse point (a junction or
+          # mount point, which bash's -L may not report), readable. -Command
+          # is not a script file, so the box's Restricted execution policy
+          # should not block it: assumed until the first nightly, as for the
+          # identity check above.
+          # It names what failed in $why and returns 1; the caller decides.
+          checked_dir() {
+            { [ -d "$1" ] && [ ! -L "$1" ]; } || { why="$ws/$1 is not a real directory"; return 1; }
+            local w
+            w="$(cygpath -w "$ws/$1")"
+            powershell.exe -NoProfile -NonInteractive -Command \
+              "if ((Get-Item -LiteralPath '$w' -Force -ErrorAction Stop).Attributes -band [IO.FileAttributes]::ReparsePoint) { exit 3 }" \
+              || { why="$w is a reparse point (a symlink, junction or mount point), or could not be read"; return 1; }
+          }
+          # Earlier nights' asides, listed in $ws only. nullglob is set for
+          # the listing alone.
+          shopt -s nullglob
+          listed=(target.wipe-*)
+          shopt -u nullglob
+          asides=()
+          bad=0
+          for a in ${listed[@]+"${listed[@]}"}; do
+            if [[ "$a" =~ ^target\.wipe-[0-9]+-[0-9]+$ ]]; then
+              # One that fails a check is never deleted: it is named, skipped,
+              # and fails the step at its end; target/ is still wiped.
+              if checked_dir "$a"; then
+                asides+=("$a")
+              else
+                echo "::error title=target wipe::skipped an earlier aside: $why; it fails this step each night until it passes the checks or is removed by hand"
+                bad=1
+              fi
+            else
+              # Printable ASCII only: a newline in a name would start a
+              # workflow command of its own.
+              echo "::warning title=target wipe::left $(printf '%s' "$ws/$a" | LC_ALL=C tr -c ' -~' '?') in place: not a name this step makes"
+            fi
+          done
+          have_target=0
+          if [ -e target ] || [ -L target ]; then
+            checked_dir target || fail "$why"
+            have_target=1
+          fi
+          aside="target.wipe-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          { [ ! -e "$aside" ] && [ ! -L "$aside" ]; } || fail "$ws/$aside already exists"
+          # Every check has run: only now is anything deleted, and only what
+          # passed. An earlier aside that cannot be deleted is named and does
+          # not stop target/'s wipe; the step fails at its end.
+          for a in ${asides[@]+"${asides[@]}"}; do
+            # By design, not measured on this runner: rm removes a link or
+            # junction inside the tree without descending into it.
+            if rm -rf -- "$ws/${a:?}"; then
+              echo "deleted an earlier aside, $ws/$a"
+            else
+              echo "::error title=target wipe::could not delete the earlier aside $ws/$a; it fails this step each night it still cannot be deleted (a lock may clear; a denied file is removed by hand)"
+              bad=1
+            fi
+          done
+          if [ "$have_target" = 0 ]; then
             echo "no target/ in $ws: nothing to wipe"
+            [ "$bad" = 0 ] || exit 1
             exit 0
           fi
-          { [ -d target ] && [ ! -L target ]; } || fail "$ws/target is not a real directory"
-          # A junction or mount point is a reparse point, which bash's -L
-          # may not report. -Command is not a script file, so the box's
-          # Restricted execution policy should not block it: assumed until the
-          # first nightly, as for the identity check above.
-          tw="$(cygpath -w "$ws/target")"
-          powershell.exe -NoProfile -NonInteractive -Command \
-            "if ((Get-Item -LiteralPath '$tw' -Force -ErrorAction Stop).Attributes -band [IO.FileAttributes]::ReparsePoint) { exit 3 }" \
-            || fail "$tw is a reparse point (a symlink, junction or mount point), or could not be read"
-          aside="$ws/target.wipe-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          { [ ! -e "$aside" ] && [ ! -L "$aside" ]; } || fail "$aside already exists"
           mv target "$aside"
-          echo "renamed $ws/target -> $aside"
-          # By design, not measured on this runner: rm removes a link or
-          # junction inside the tree without descending into it.
-          rm -rf -- "$aside"
-          echo "deleted $aside"
+          echo "renamed $ws/target -> $ws/$aside"
+          if ! rm -rf -- "$ws/${aside:?}"; then
+            echo "::error title=target wipe::could not delete this night's aside $ws/$aside (target/ was renamed, not deleted); the next night retries it"
+            exit 1
+          fi
+          echo "deleted $ws/$aside"
+          [ "$bad" = 0 ] || exit 1
       - name: Runner bootstrap assertions (self-hosted)
         # The lane's posture check (never elevated, no credentials), run
         # after the wipe and before the warm. It holds the 60 GB disk floor,
@@ -452,21 +514,71 @@ jobs:
           [ -n "$td" ] || fail "cargo metadata reported no target_directory"
           [ "$td" = "$ws/target" ] || fail "cargo builds in $td, not $ws/target"
           cd "$ws"
-          if [ ! -e target ] && [ ! -L target ]; then
+          # A real directory that is not itself a mount point (on its parent's
+          # filesystem), so mv is a rename, never a copy. Only the named
+          # directory is checked: rm -rf still descends into a filesystem
+          # mounted below it, as it already did on target/ before this step
+          # deleted earlier asides.
+          # It names what failed in $why and returns 1, as in refresh-windows.
+          checked_dir() {
+            { [ -d "$1" ] && [ ! -L "$1" ]; } || { why="$ws/$1 is not a real directory"; return 1; }
+            local tdev pdev
+            tdev="$(stat -f %d "$1")"
+            pdev="$(stat -f %d .)"
+            { [ -n "$tdev" ] && [ "$tdev" = "$pdev" ]; } || { why="$ws/$1 is a mount point, or could not be read"; return 1; }
+          }
+          # Earlier nights' asides, as in refresh-windows.
+          shopt -s nullglob
+          listed=(target.wipe-*)
+          shopt -u nullglob
+          asides=()
+          bad=0
+          for a in ${listed[@]+"${listed[@]}"}; do
+            if [[ "$a" =~ ^target\.wipe-[0-9]+-[0-9]+$ ]]; then
+              # One that fails a check is never deleted: it is named, skipped,
+              # and fails the step at its end; target/ is still wiped.
+              if checked_dir "$a"; then
+                asides+=("$a")
+              else
+                echo "::error title=target wipe::skipped an earlier aside: $why; it fails this step each night until it passes the checks or is removed by hand"
+                bad=1
+              fi
+            else
+              # Printable ASCII only: a newline in a name would start a
+              # workflow command of its own.
+              echo "::warning title=target wipe::left $(printf '%s' "$ws/$a" | LC_ALL=C tr -c ' -~' '?') in place: not a name this step makes"
+            fi
+          done
+          have_target=0
+          if [ -e target ] || [ -L target ]; then
+            checked_dir target || fail "$why"
+            have_target=1
+          fi
+          aside="target.wipe-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          { [ ! -e "$aside" ] && [ ! -L "$aside" ]; } || fail "$ws/$aside already exists"
+          # Every check has run: only now is anything deleted, as in
+          # refresh-windows.
+          for a in ${asides[@]+"${asides[@]}"}; do
+            if rm -rf -- "$ws/${a:?}"; then
+              echo "deleted an earlier aside, $ws/$a"
+            else
+              echo "::error title=target wipe::could not delete the earlier aside $ws/$a; it fails this step each night it still cannot be deleted (a lock may clear; a denied file is removed by hand)"
+              bad=1
+            fi
+          done
+          if [ "$have_target" = 0 ]; then
             echo "no target/ in $ws: nothing to wipe"
+            [ "$bad" = 0 ] || exit 1
             exit 0
           fi
-          { [ -d target ] && [ ! -L target ]; } || fail "$ws/target is not a real directory"
-          # Same filesystem as its parent, so mv is a rename, never a copy.
-          tdev="$(stat -f %d target)"
-          pdev="$(stat -f %d .)"
-          [ -n "$tdev" ] && [ "$tdev" = "$pdev" ] || fail "$ws/target is a mount point"
-          aside="$ws/target.wipe-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          { [ ! -e "$aside" ] && [ ! -L "$aside" ]; } || fail "$aside already exists"
           mv target "$aside"
-          echo "renamed $ws/target -> $aside"
-          rm -rf -- "$aside"
-          echo "deleted $aside"
+          echo "renamed $ws/target -> $ws/$aside"
+          if ! rm -rf -- "$ws/${aside:?}"; then
+            echo "::error title=target wipe::could not delete this night's aside $ws/$aside (target/ was renamed, not deleted); the next night retries it"
+            exit 1
+          fi
+          echo "deleted $ws/$aside"
+          [ "$bad" = 0 ] || exit 1
       - name: Runner bootstrap assertions (self-hosted)
         # After the wipe, as in refresh-windows: it holds the disk floor.
         if: runner.environment == 'self-hosted'

@@ -27,3 +27,6 @@ either runner. The next night's aside takes a new name, so repeated failed delet
 - A step that removes earlier asides by exact name, each checked as the wipe checks `target/`,
   never by a glob.
 - Or an operator runbook line: remove `target.wipe-*` by hand when a nightly wipe is red.
+- Shipped in PR #928, in both wipe steps (`refresh-windows`, `refresh-macos`): the next night's
+  run deletes an earlier aside by its exact name after `target/`'s checks. This item closes when
+  an in-tree pin drives a wipe step.

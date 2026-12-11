@@ -152,7 +152,7 @@ free_gb() { df -g "$1" 2>/dev/null | awk 'NR==2 {print $4}'; }
 work_free="$(free_gb "$HOME")"
 [ "${work_free:-0}" -ge "$WORK_MIN_GB" ] \
     && ok "work volume ${work_free}G free (floor ${WORK_MIN_GB}G)" \
-    || fail "work volume has ${work_free:-?}G free, floor is ${WORK_MIN_GB}G — the nightly wipe (nightly-cache-refresh.yml refresh-macos) bounds target/ on each night its wipe step succeeds (not while that step refuses or fails, and a leftover target.wipe-* stays until removed by hand, owed release-readiness/t13/143); this floor is the backstop"
+    || fail "work volume has ${work_free:-?}G free, floor is ${WORK_MIN_GB}G — the nightly wipe (nightly-cache-refresh.yml refresh-macos) bounds target/ when its wipe step runs (not while a check refuses; a target.wipe-* left by a failed delete is retried each night, and fails that night's step while it still cannot be deleted, owed release-readiness/t13/143); this floor is the backstop"
 tmp_free="$(free_gb "${TMPDIR:-/tmp}")"
 [ "${tmp_free:-0}" -ge "$TMP_MIN_GB" ] \
     && ok "tmp ${tmp_free}G free (floor ${TMP_MIN_GB}G)" \

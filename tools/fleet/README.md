@@ -387,15 +387,28 @@ tools/fleet/enqueue.sh 565 --head 1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b --res
   `ENQUEUE_WATCH_MAX_SECS` (default 10800, 3 h); the last wait is cut short
   to the deadline, so the watch ends at it.
 - While that run has no conclusion, `--watch` also reads its jobs and prints
-  ONE line per run when its `linux` job has waited with no runner for
+  ONE line per run and job for every job that has waited with no runner for
   `ENQUEUE_STALL_SECS` (default 300) or longer, unless every label it waits
-  for is a GitHub-hosted image name. That test assumes no self-hosted label
-  starts with `ubuntu-`, `windows-` or `macos-`. The line names the run and
-  the wait, never the labels. Only `linux` is read: any other job waiting on
-  a self-hosted runner is not reported (windows, macos, ios through
-  WINDOWS_RUNNER, MACOS_RUNNER, IOS_RUNNER; linux-app-check and linux-app-build
-  through LINUX_APP_RUNNER, which can name the same guest pool; owed
-  release-readiness/t13/150). It is a report only: unsetting the runner lever or
+  for is a GitHub-hosted image name: `linux`, `windows`, `macos`, `ios`,
+  `linux-app-check` and `linux-app-build` alike, whichever runner lever routes
+  them. That test assumes no self-hosted label starts with `ubuntu-`,
+  `windows-` or `macos-`. A job is not named while a sibling in the same run
+  is in progress on a runner and asked for every label it asks for: it is
+  busy, not down (`macos` and `ios` share one runner and serialize). Four
+  limits, read from the code and [`ci-runners.md`](../../docs/build/ci-runners.md),
+  not measured: on a pool of several runners (the guest pool has four),
+  members that are down are not named while one of them serves a sibling of
+  the run, so the line names a pool with no runner serving the run; and only
+  siblings in the same run count, so a job waiting behind another run's job
+  on a one-runner pool (two queue entries building) is named. The wait counts
+  from the job's creation, so a sweep that reads the jobs after a sibling ends
+  and before the waiting job gets its runner names it once, with its whole
+  wait, on a runner that is up. A runner that dies mid-job keeps its job in
+  progress, and so the jobs behind it held, until GitHub gives up on that
+  runner (a timeout not measured here). The
+  line names the run, the job and the wait, never the labels; the job's
+  name is printed with every byte outside printable
+  ASCII as a space. It is a report only: unsetting the runner lever or
   re-enqueueing stays a person's call, a failed jobs read prints nothing, and no
   exit status depends on it.
 
