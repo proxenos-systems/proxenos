@@ -747,15 +747,6 @@ pub(crate) async fn handle_sandbox_attach(
     Ok(true)
 }
 
-/// One step of the post-switch relay select. Pulled into a value so
-/// the `select!` arms only *construct* (no conflicting `conn` /
-/// `session` borrows in the bodies); the match below acts.
-enum AttachRelayStep {
-    Shutdown,
-    Event(Option<proxenos_sandbox::AttachEvent>),
-    Inbound(Result<Option<proto::AttachClientFrame>, IpcError>),
-}
-
 /// The post-switch duplex relay: session events → `AttachServerFrame`s
 /// (output, then the final exit), client frames → the attach session
 /// (stdin bytes, resizes). Ends when the child exits (exit frame sent,
@@ -763,77 +754,82 @@ enum AttachRelayStep {
 /// via `close()` — in-guest SIGHUP; no reattach in v1.0), the sandbox
 /// dies (event stream ends), or the daemon shuts down.
 ///
-/// The ONE-select shape is deliberate here and is not a candidate for the
-/// ssh door's duplex split (`dispatch/ssh.rs`, gortyn/2.2): a PTY's output
-/// is bounded by the terminal reading it and its stdin by the operator
-/// typing, so there is no independent far-end pump for a stalled write to
-/// starve — the ssh relay's independently pollable halves are the
-/// exception, not the rule.
+/// Each direction is its own loop over the connection's split halves, in
+/// this one task, with shutdown first and the first loop to end ending
+/// the other — the ssh door's `run_ssh_relay` shape (`dispatch/ssh.rs`).
+/// One loop doing both stalled (t13/151): a program that echoes a large
+/// input fills the attach's event channel while the relay waits to queue
+/// more input on the sandbox's full outgoing FIFO, and the owner task
+/// that would drain that FIFO waits on the full event channel.
 pub(crate) async fn run_attach_relay(
     conn: &mut Connection,
     mut session: proxenos_sandbox::AttachSession,
     shutdown: &CancellationToken,
 ) {
-    loop {
-        let step = tokio::select! {
-            biased;
-            _ = shutdown.cancelled() => AttachRelayStep::Shutdown,
-            event = session.next_event() => AttachRelayStep::Event(event),
-            inbound = conn.recv::<proto::AttachClientFrame>() => AttachRelayStep::Inbound(inbound),
-        };
-        match step {
-            AttachRelayStep::Shutdown => {
-                session.close().await;
-                return;
-            }
-            AttachRelayStep::Event(Some(proxenos_sandbox::AttachEvent::Output(chunk))) => {
-                let frame = proto::AttachServerFrame {
-                    body: Some(proto::attach_server_frame::Body::OutputChunk(chunk)),
-                };
-                if conn.send(&frame).await.is_err() {
-                    session.close().await;
+    let input = session.input();
+    let (mut client_tx, mut client_rx) = conn.split();
+    let downstream = async {
+        loop {
+            match session.next_event().await {
+                Some(proxenos_sandbox::AttachEvent::Output(chunk)) => {
+                    let frame = proto::AttachServerFrame {
+                        body: Some(proto::attach_server_frame::Body::OutputChunk(chunk)),
+                    };
+                    if client_tx.send(&frame).await.is_err() {
+                        input.close().await;
+                        return;
+                    }
+                }
+                Some(proxenos_sandbox::AttachEvent::Exit { exit_code, signal }) => {
+                    let frame = proto::AttachServerFrame {
+                        body: Some(proto::attach_server_frame::Body::Exit(proto::AttachExit {
+                            exit_code,
+                            signal,
+                        })),
+                    };
+                    let _ = client_tx.send(&frame).await;
                     return;
                 }
-            }
-            AttachRelayStep::Event(Some(proxenos_sandbox::AttachEvent::Exit {
-                exit_code,
-                signal,
-            })) => {
-                let frame = proto::AttachServerFrame {
-                    body: Some(proto::attach_server_frame::Body::Exit(proto::AttachExit {
-                        exit_code,
-                        signal,
-                    })),
-                };
-                let _ = conn.send(&frame).await;
-                return;
-            }
-            // The control channel died (sandbox teardown): nothing
-            // more can arrive; the connection closing on return is
-            // the client's signal.
-            AttachRelayStep::Event(None) => return,
-            AttachRelayStep::Inbound(Ok(Some(frame))) => {
-                let forwarded = match frame.body {
-                    Some(proto::attach_client_frame::Body::StdinChunk(chunk)) => {
-                        session.send_stdin(chunk).await
-                    }
-                    Some(proto::attach_client_frame::Body::Resize(r)) => {
-                        session.resize(r.rows, r.cols).await
-                    }
-                    None => Ok(()),
-                };
-                // A dead control channel: the exit/None event will end
-                // the relay, but don't keep accepting input meanwhile.
-                if forwarded.is_err() {
-                    return;
-                }
-            }
-            // Client gone (clean EOF or error): hang the PTY up.
-            AttachRelayStep::Inbound(Ok(None) | Err(_)) => {
-                session.close().await;
-                return;
+                // The control channel died (sandbox teardown): nothing
+                // more can arrive; the connection closing on return is
+                // the client's signal.
+                None => return,
             }
         }
+    };
+    let upstream = async {
+        loop {
+            match client_rx.recv::<proto::AttachClientFrame>().await {
+                Ok(Some(frame)) => {
+                    let forwarded = match frame.body {
+                        Some(proto::attach_client_frame::Body::StdinChunk(chunk)) => {
+                            input.send_stdin(chunk).await
+                        }
+                        Some(proto::attach_client_frame::Body::Resize(r)) => {
+                            input.resize(r.rows, r.cols).await
+                        }
+                        None => Ok(()),
+                    };
+                    // A dead control channel: the exit/None event will end
+                    // the relay, but don't keep accepting input meanwhile.
+                    if forwarded.is_err() {
+                        return;
+                    }
+                }
+                // Client gone (clean EOF or error): hang the PTY up.
+                Ok(None) | Err(_) => {
+                    input.close().await;
+                    return;
+                }
+            }
+        }
+    };
+    tokio::pin!(downstream, upstream);
+    tokio::select! {
+        biased;
+        _ = shutdown.cancelled() => input.close().await,
+        () = &mut downstream => {}
+        () = &mut upstream => {}
     }
 }
 
@@ -1019,5 +1015,160 @@ mod tests {
         let id = Uuid::new_v4();
         assert_eq!(parse_sandbox_id(&id.to_string()), Some(SandboxId(id)));
         assert_eq!(parse_sandbox_id("nope"), None);
+    }
+
+    /// t13/151 (P2): the attach relay reads the sandbox's output while
+    /// the client's input waits for room on the outgoing FIFO. The full
+    /// daemon path — `run_attach_relay` over a real `LiveControlChannel`,
+    /// the client's sends and reads on separate halves, a guest whose
+    /// program writes all its output before it reads any input — must
+    /// deliver all output and the exit. A relay that does both directions
+    /// in one loop waits in `send_stdin` on the FIFO the unread input has
+    /// filled, the owner task then waits on the attach's full event
+    /// channel, and the program never gets to its input. (A guest that
+    /// echoes each input chunk at once does not stall a one-loop relay once
+    /// the owner task is split: one guest read frees the FIFO slot the
+    /// relay waits on before the event channel can fill.)
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn attach_relay_reads_output_while_input_waits() {
+        use proxenos_audit::AuditLog;
+        use proxenos_proto::sandbox_control::sandbox_control_frame::Body as ScfBody;
+        use proxenos_proto::sandbox_control::{ExitFrame, PtyOutput, SandboxControlFrame};
+        use proxenos_sandbox::backend::control_channel::LiveControlChannel;
+        use std::time::Duration;
+
+        const INPUT_BYTES: usize = 4 * 1024 * 1024;
+        const OUTPUT_BYTES: usize = 4 * 1024 * 1024;
+        const CHUNK_BYTES: usize = 4 * 1024;
+        const EXEC_ID: i64 = 21;
+
+        // The audit rows have no seeded identity behind them; the attach's
+        // audit appends log their refusal and the relay is unaffected.
+        let tmp = tempfile::TempDir::new().unwrap();
+        let store = proxenos_store::Store::open(tmp.path()).await.unwrap();
+        let audit: Arc<dyn AuditLog> = Arc::new(
+            proxenos_audit::SqliteAuditLog::open(store.pool().clone())
+                .await
+                .unwrap(),
+        );
+        let sandbox_id = SandboxId(Uuid::new_v4());
+
+        let (daemon_side, guest_side) = tokio::net::UnixStream::pair().unwrap();
+        let channel = LiveControlChannel::spawn(
+            sandbox_id,
+            Connection::from_uds_server(daemon_side).unwrap(),
+            None,
+            None,
+        );
+        let mut guest = Connection::from_uds_server(guest_side).unwrap();
+        let session = channel
+            .start_attach(
+                sandbox_id,
+                EXEC_ID,
+                &proxenos_sandbox::AttachCommand {
+                    argv: vec!["/bin/cat".into()],
+                    env: vec![],
+                    cwd: None,
+                    rows: 24,
+                    cols: 80,
+                    term: String::new(),
+                },
+                audit,
+                "cap".into(),
+            )
+            .await
+            .expect("start_attach");
+
+        // The program writes all its output BEFORE it reads any input (a
+        // banner, a file), while the client has already sent more input
+        // than the FIFO and the sockets hold.
+        let guest_task = tokio::spawn(async move {
+            let _ = guest.recv::<SandboxControlFrame>().await; // ExecRequest
+            for _ in 0..OUTPUT_BYTES / CHUNK_BYTES {
+                let out = SandboxControlFrame {
+                    body: Some(ScfBody::PtyOutput(PtyOutput {
+                        exec_id: EXEC_ID,
+                        chunk: vec![b'o'; CHUNK_BYTES],
+                    })),
+                };
+                if guest.send(&out).await.is_err() {
+                    return;
+                }
+            }
+            let mut seen = 0;
+            while seen < INPUT_BYTES {
+                let Ok(Some(frame)) = guest.recv::<SandboxControlFrame>().await else {
+                    return;
+                };
+                if let Some(ScfBody::PtyInput(input)) = frame.body {
+                    seen += input.chunk.len();
+                }
+            }
+            let exit = SandboxControlFrame {
+                body: Some(ScfBody::ExitFrame(ExitFrame {
+                    exec_id: EXEC_ID,
+                    exit_code: 0,
+                    signal: 0,
+                })),
+            };
+            let _ = guest.send(&exit).await;
+            let _ = guest.recv::<SandboxControlFrame>().await;
+        });
+
+        let (relay_side, client_side) = tokio::net::UnixStream::pair().unwrap();
+        let shutdown = CancellationToken::new();
+        let relay_task = tokio::spawn({
+            let shutdown = shutdown.clone();
+            async move {
+                let mut conn = Connection::from_uds_server(relay_side).unwrap();
+                run_attach_relay(&mut conn, session, &shutdown).await;
+            }
+        });
+
+        let mut client = Connection::from_uds_server(client_side).unwrap();
+        let outcome = tokio::time::timeout(Duration::from_secs(20), async {
+            let (mut tx, mut rx) = client.split();
+            let send_all = async {
+                for _ in 0..INPUT_BYTES / CHUNK_BYTES {
+                    let frame = proto::AttachClientFrame {
+                        body: Some(proto::attach_client_frame::Body::StdinChunk(vec![
+                            b'z';
+                            CHUNK_BYTES
+                        ])),
+                    };
+                    if tx.send(&frame).await.is_err() {
+                        return;
+                    }
+                }
+            };
+            let read_all = async {
+                let mut output = 0usize;
+                loop {
+                    match rx.recv::<proto::AttachServerFrame>().await {
+                        Ok(Some(frame)) => match frame.body {
+                            Some(proto::attach_server_frame::Body::OutputChunk(chunk)) => {
+                                output += chunk.len();
+                            }
+                            Some(proto::attach_server_frame::Body::Exit(exit)) => {
+                                return (output, Some((exit.exit_code, exit.signal)));
+                            }
+                            _ => {}
+                        },
+                        _ => return (output, None),
+                    }
+                }
+            };
+            tokio::join!(send_all, read_all).1
+        })
+        .await;
+        shutdown.cancel();
+        relay_task.abort();
+        guest_task.abort();
+        let (output, exit) = outcome.expect(
+            "the attach stalled: the relay stopped reading output while it waited to queue input",
+        );
+        assert_eq!(output, OUTPUT_BYTES, "every output byte reaches the client");
+        assert_eq!(exit, Some((0, 0)), "the exit follows the output");
     }
 }

@@ -127,7 +127,7 @@ pub(crate) mod test_support;
 pub mod wasm;
 pub mod windows_guest_image;
 
-pub use attach::{AttachCommand, AttachEvent, AttachSession};
+pub use attach::{AttachCommand, AttachEvent, AttachInput, AttachSession};
 pub use attribution::Attribution;
 pub use backend::{NativeSandboxBackend, WasmSandboxBackend};
 pub use base_image::{
