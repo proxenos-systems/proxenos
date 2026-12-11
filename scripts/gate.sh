@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Proxenos acceptance gate — a token-efficient wrapper around the checks every
-# commit must leave green (CLAUDE.md). One PASS/FAIL line per gate; full output
-# is shown ONLY for a failing gate, so a green run is a handful of lines.
+# Proxenos acceptance gate — a token-efficient wrapper around the checks the
+# acceptance gate runs (CLAUDE.md, "Acceptance gate"). One PASS/FAIL line per
+# gate; full output is shown ONLY for a failing gate, so a green run is a
+# handful of lines.
 #
 # Tiers:
 #   scripts/gate.sh          full (default): lockfiles, fmt, clippy, spike check, nextest, doctests, doc
