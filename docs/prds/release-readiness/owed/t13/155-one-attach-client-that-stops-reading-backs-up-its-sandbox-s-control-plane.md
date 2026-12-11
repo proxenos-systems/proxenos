@@ -12,7 +12,11 @@ attach's output for a sandbox. An attach client that stays connected but stops r
 (its stdout blocked) fills that attach's event channel; the reader waits on it, the guest's output
 backs up behind it, and the guest's control loop, the stream's only reader, then stops taking input, so
 the outgoing FIFO fills. Every `exec_in` and `signal` on that sandbox then waits, and a flush waits
-until its own deadline. A client that reads again clears it, and so does one that disconnects.
+until its own deadline. A client that reads again clears it, and so does that client disconnecting:
+its relay is then sending to it, and the send fails. Another attach's relay that waits to queue input
+on the full FIFO, with no output of its own to send, sees its client go only once the FIFO has room: it
+outlives that client, but neither begins the stall nor keeps it. Not t13/151's stall: that one needed
+no stalled client.
 
 ## Bounds
 
@@ -22,10 +26,12 @@ until its own deadline. A client that reads again clears it, and so does one tha
   queues its hang-up, so the reader's sends to that attach fail at once and the guest's output drains
   (pins `attach_relay_hangs_up_a_full_fifo_when_the_client_goes` and
   `attach_relay_hangs_up_a_full_fifo_on_shutdown`).
-- The relay's hang-up still waits for room in the outgoing FIFO: with a guest that reads none of it,
-  the hang-up, the shutdown one included, still waits (inferred; whether proxd's shutdown bounds this
-  wait is not traced).
-- Not t13/151's stall: that one needed no stalled client.
+- The relay's hang-up, the shutdown one included, still waits for room in the FIFO when the guest
+  reads none of it (inferred; whether proxd's shutdown bounds this wait is not traced).
+- A relay waiting to queue input on the full FIFO sees its client go late, as the gap says (inferred).
+- Since #929, input that meets a dead control channel leaves the relay's input loop waiting, so a
+  client that stays connected but stops reading keeps its relay task and socket after the sandbox is
+  gone, until it disconnects or proxd shuts down (inferred).
 
 ## Candidate fix
 

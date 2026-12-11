@@ -827,8 +827,11 @@ mod tests {
             // SAFETY: the value still owns the allocation at `ptr` (same
             // pointer and capacity, checked just above), so it is live, and
             // its first `len` bytes were initialized when the value was
-            // built; neither a scrub nor `clear()` de-initializes them.
-            let bytes = unsafe { std::slice::from_raw_parts(ptr, len) };
+            // built; neither a scrub nor `clear()` de-initializes them. The
+            // pointer is taken again here, after the scrub wrote the bytes
+            // through a `&mut`: the one taken before may no longer be valid
+            // to read through, and this one, from the same owner, is.
+            let bytes = unsafe { std::slice::from_raw_parts(entry.value.as_ptr(), len) };
             assert!(
                 bytes.iter().all(|&b| b == 0),
                 "{}'s value bytes must read as zero after a successful send",

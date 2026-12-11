@@ -1202,8 +1202,6 @@ mod tests {
     struct Rig {
         _tmp: tempfile::TempDir,
         _store: proxenos_store::Store,
-        audit: Arc<dyn proxenos_audit::AuditLog>,
-        sandbox_id: SandboxId,
         channel: proxenos_sandbox::backend::control_channel::LiveControlChannel,
         guest: tokio::net::UnixStream,
         client: Connection,
@@ -1265,8 +1263,6 @@ mod tests {
             Rig {
                 _tmp: tmp,
                 _store: store,
-                audit,
-                sandbox_id,
                 channel,
                 guest,
                 client: Connection::from_uds_server(client_side).unwrap(),
@@ -1424,22 +1420,10 @@ mod tests {
         wire.extend_from_slice(&[0, 0, 0, 2, 0x0A, 0x05]);
         rig.guest.write_all(&wire).await.unwrap();
 
-        // The owner has ended once a new attach cannot queue its request.
-        let mut probe_id = RIG_EXEC_ID + 1;
+        // The owner has ended, its cleanup done, once its FIFO's receiver,
+        // which it holds to its return, is dropped.
         let dead = tokio::time::timeout(HANG_UP_DEADLINE, async {
-            while rig
-                .channel
-                .start_attach(
-                    rig.sandbox_id,
-                    probe_id,
-                    &cat_command(),
-                    rig.audit.clone(),
-                    "cap".into(),
-                )
-                .await
-                .is_ok()
-            {
-                probe_id += 1;
+            while !rig.channel.outgoing.is_closed() {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         })
@@ -1489,8 +1473,10 @@ mod tests {
     /// can take while the attach's events go unread, and reads nothing until
     /// those writes complete; the client types and never reads, so its input
     /// fills the FIFO behind a guest socket nobody reads. It waits until the
-    /// FIFO has no room and the guest is still blocked, and fails if that
-    /// never happens. Returns the guest's task, which then reports whether it
+    /// FIFO has no room while the guest is still in its send loop (a flag it
+    /// sets once its sends are done: after them it reads the FIFO, so a full
+    /// FIFO then says nothing of a blocked guest), and fails if that never
+    /// happens. Returns the guest's task, which then reports whether it
     /// sees the hang-up, the client's typing task, which holds the client
     /// until it is aborted, and the control channel, kept alive.
     #[cfg(unix)]
@@ -1510,6 +1496,8 @@ mod tests {
         const CHUNK_BYTES: usize = 16 * 1024;
         const GUEST_CHUNKS: usize = 256;
 
+        let sent = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let guest_sent = sent.clone();
         let guest = tokio::spawn(async move {
             let mut guest = Connection::from_uds_server(rig.guest).unwrap();
             for _ in 0..GUEST_CHUNKS {
@@ -1517,6 +1505,7 @@ mod tests {
                     return false;
                 }
             }
+            guest_sent.store(true, std::sync::atomic::Ordering::SeqCst);
             guest_sees_hang_up(&mut guest).await
         });
         let mut client = rig.client;
@@ -1531,7 +1520,10 @@ mod tests {
         });
         let channel = rig.channel;
         let filled = tokio::time::timeout(HANG_UP_DEADLINE, async {
-            while channel.outgoing.capacity() != 0 || guest.is_finished() {
+            while channel.outgoing.capacity() != 0
+                || sent.load(std::sync::atomic::Ordering::SeqCst)
+                || guest.is_finished()
+            {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         })
