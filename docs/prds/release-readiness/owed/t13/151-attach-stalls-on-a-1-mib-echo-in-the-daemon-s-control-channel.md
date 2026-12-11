@@ -24,7 +24,7 @@ stall is inferred, not traced, to be the same: the daemon logged the same WARN a
 ## Bounds
 
 - The lane's final live run, 2026-12-09 at head 8fb648eee4299cdbdc74633648782333c94e2bf6 (AVF, a throwaway
-  daemon, a fresh sandbox per run, each killed at 60 s): plain passed 16, 64 and 256 KiB 3 of 3 each and 1 MiB
+  daemon, a fresh sandbox per run, each bounded by a 60 s kill): plain passed 16, 64 and 256 KiB 3 of 3 each and 1 MiB
   0 of 3 (stopped after 28,678, 24,896 and 49,653 bytes); `--raw` passed 16, 64 and 256 KiB 3 of 3 each,
   output equal to input, and 1 MiB 2 of 3 (one stopped after 259,676 bytes). After each of the four stopped
   runs, and no other, the daemon logged `WARN proxenos_sandbox::backend::control_channel: control-channel
@@ -34,7 +34,7 @@ stall is inferred, not traced, to be the same: the daemon logged the same WARN a
 - Not this item: the client's own write to a full local stdout still holds its input (one thread, the stdout
   write blocks; `crates/proxenos-test-client/src/attach_relay.rs`, the module doc).
 - Assumed, not measured: a person typing stays far below these volumes, and a program echoing a large input
-  back does not. With the old client (t13/147:15-18), plain passed 256 KiB 2 of 2, `--raw` 3 of 4.
+  back does not. The old client at 256 KiB (t13/147's gap, the plain and `--raw` bullets): plain 2 of 2, `--raw` 3 of 4.
 
 ## Candidate fix
 
