@@ -1,8 +1,19 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-929-fable1-triage-1 | 2026-12-10 | Arbiter: of the nine findings in this change's first review, three are fixed in it (the relay dropped queued output when input met a dead control channel; the scrub pin could not tell a zeroize from an empty value; the relay's other ends had no pins), the R21/N5 close gets a dated note, and the other five stand as filed, ruled or covered later. [§](#rr-929-fable1-triage-1--the-first-reviews-three-code-findings-are-fixed-in-this-change) |
 | rr-stall-build-inv-1 | 2026-12-10 | Operator: the credential-scrub paragraph in invariants.md is reworded in this change, since the split made two of its claims untrue: it names the writer's send-then-scrub and limits the only-window claim to a successful send, and it says a frame dropped unsent is not zeroized. [§](#rr-stall-build-inv-1--the-credential-scrub-invariant-is-reworded-in-this-change) |
 | rr-stall-build-p2-1 | 2026-12-10 | Arbiter: the attach relay's pin uses a program that writes its output before it reads its input, since a program that echoes its input at once does not stall a one-loop relay once the owner is split; the relay split stays. [§](#rr-stall-build-p2-1--the-relay-pin-uses-an-output-before-input-program) |
 | rr-st-plan-1 | 2026-12-10 | Arbiter: the plan for owed/release-readiness/t13/151 is accepted with four conditions, among them that the zeroize after a `CredentialEnv` send is pinned by a test through the one function the writer uses. [§](#rr-st-plan-1--the-plan-for-t13151-is-accepted-with-four-conditions) |
+
+### rr-929-fable1-triage-1 — the first review's three code findings are fixed in this change
+
+- **Date:** 2026-12-10
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** The change's first review raised nine findings. Which are fixed in this change, and which stand?
+- **Decision:** Three are fixed in one commit. The relay's input loop no longer ends the relay when input meets a dead control channel, so the output and the exit already queued still reach the client. The credential-scrub pin reads each value's bytes, so emptying a value without zeroizing it fails the pin. Each of the relay's other ends gets a pin: a client that goes, a failed send to the client, shutdown, and a dead control channel. A dated note at the R21/N5 close of the repo-correctness-hardening PRD says the split removed N5's mechanism. The other five stand: the disconnect-with-a-full-FIFO wedge and the frames dropped unscrubbed are already owed items (t13/155 and t13/154), the missing `Introduced-in:` trailers ride the record commit, the VM transports are covered by the live legs at the final head, and the session's input methods are one-line forwards to the new input handle.
+- **Why:** The first was a behaviour change this change introduced, and the other two were pins that did not prove what they were said to prove. Each of the rest is already filed, ruled, or covered by a later step.
+- **Supersedes:** none
 
 ### rr-stall-build-inv-1 — the credential-scrub invariant is reworded in this change
 

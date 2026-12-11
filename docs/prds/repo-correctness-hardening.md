@@ -396,6 +396,11 @@ pools · **low**.
 > **Note (2026-11-01):** R23's durable half closed with #796: `proxenos-avf` completes each start
 > per VM, so the start lock is retired (the lock half); the detached start's ownership is kept,
 > pinned by `a_timed_out_start_still_completes_and_rolls_back` (the ownership half).
+> **Note (2026-12-10):** #929 split the control-channel owner into a writer and a reader loop
+> (`owed/release-readiness/t13/151`), which removes N5's mechanism: a parked router no longer stops
+> the owner draining the outgoing FIFO. R21's path to a full FIFO is now inferred (one attach client
+> that stops reading, `owed/release-readiness/t13/155`); the assertions of R21's and N5's pins are
+> unchanged, their doc comments reworded.
 
 The largest cluster, spanning all four sandbox backends. Grouped because the fixes
 share shape and should land with a cross-backend test.

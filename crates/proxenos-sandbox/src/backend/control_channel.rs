@@ -769,6 +769,9 @@ mod tests {
     /// zeroized once its send succeeds, through the ONE function the
     /// owner's writer loop uses. The peer still receives the plaintext
     /// values, so the scrub follows the send and does not precede it.
+    /// Zeroized means the bytes in each value's own buffer read as zero
+    /// (#929's review): an empty value alone would also pass `clear()`,
+    /// which leaves the bytes, or `mem::take`, which frees them unscrubbed.
     #[cfg(unix)]
     #[tokio::test]
     async fn credential_env_is_zeroized_after_its_send() {
@@ -792,6 +795,15 @@ mod tests {
                 ],
             })),
         };
+        // Each value's buffer: where it is, how big, how much was written.
+        let buffers: Vec<(*const u8, usize, usize)> = match &frame.body {
+            Some(ScfBody::CredentialEnv(ce)) => ce
+                .entries
+                .iter()
+                .map(|e| (e.value.as_ptr(), e.value.capacity(), e.value.len()))
+                .collect(),
+            _ => unreachable!(),
+        };
         {
             let (mut tx, _rx) = conn.split();
             send_then_scrub(&mut tx, &mut frame).await.unwrap();
@@ -801,10 +813,25 @@ mod tests {
             panic!("the frame's body changed kind");
         };
         assert_eq!(sent.entries.len(), 2);
-        for entry in &sent.entries {
+        for (entry, &(ptr, capacity, len)) in sent.entries.iter().zip(&buffers) {
             assert!(
                 entry.value.is_empty(),
                 "{}'s value must be zeroized after a successful send",
+                entry.name
+            );
+            assert!(
+                entry.value.as_ptr() == ptr && entry.value.capacity() == capacity,
+                "{}'s value must keep its buffer: a replaced one leaves the old bytes unscrubbed",
+                entry.name
+            );
+            // SAFETY: the value still owns the allocation at `ptr` (same
+            // pointer and capacity, checked just above), so it is live, and
+            // its first `len` bytes were initialized when the value was
+            // built; neither a scrub nor `clear()` de-initializes them.
+            let bytes = unsafe { std::slice::from_raw_parts(ptr, len) };
+            assert!(
+                bytes.iter().all(|&b| b == 0),
+                "{}'s value bytes must read as zero after a successful send",
                 entry.name
             );
         }
