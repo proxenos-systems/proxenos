@@ -285,7 +285,7 @@
 
 **[141](./141-a-warm-macos-lane-job-recompiled-proxenos-sandbox-and-its-dependents.md)** A warm macos-lane job recompiled proxenos-sandbox and its dependents — Owed · limitation · later-phase.
 
-**[142](./142-the-queue-watch-cannot-see-a-linux-job-waiting-with-no-runner.md)** The queue watch cannot see a `linux` job waiting with no runner — Fixed · hardening · later-phase. Fixed: PR #922 (2026-12-09) — shipped tools/fleet/enqueue.sh::linux_stall; deviation the line never prints the labels (rr-cif-plan-1), only the linux job is read (owed release-readiness/t13/150), hosted is decided by label prefix, which assumes no self-hosted label starts with one, the wait counts from the job's creation, which comes after its needs finish, and it has not run against a real pool outage; pin tools/fleet/test-enqueue.sh::watch-stall-fires; run 20261210-024900Z-55085-000000 VIOLATED; applies when enqueue.sh --watch runs and the PR's newest merge_group run has no conclusion
+**[142](./142-the-queue-watch-cannot-see-a-linux-job-waiting-with-no-runner.md)** The queue watch cannot see a `linux` job waiting with no runner — Fixed · hardening · later-phase. Fixed: PR #922 (2026-12-09) — shipped tools/fleet/enqueue.sh::linux_stall; deviation the line never prints the labels (rr-cif-plan-1), only the linux job is read (owed release-readiness/t13/150), hosted is decided by label prefix, which assumes no self-hosted label starts with one, the wait counts from the job's creation, which comes after its needs finish, and it has not run against a real pool outage; pin tools/fleet/test-enqueue.sh::watch-stall-fires; run 20261210-024900Z-55085-000000 VIOLATED; applies when enqueue.sh --watch runs (and under --resume, which sets the same watch, though no pin runs the stall path under --resume) and the PR's newest merge_group run has no conclusion
 
 **[143](./143-a-failed-nightly-target-delete-leaves-an-aside-that-nothing-removes.md)** A failed nightly target/ delete leaves an aside that nothing removes — Owed · limitation · cost.
 
@@ -305,9 +305,9 @@
 
 **[151](./151-attach-stalls-on-a-1-mib-echo-in-the-daemon-s-control-channel.md)** Attach stalls on a 1 MiB echo in the daemon's control channel — Owed · defect · moderate · cost.
 
-<!-- owed/release-readiness/t13/152: unfiled -->
+**[152](./152-a-round-s-proxenos-audit-gate-misses-the-audit-tests-reads-beyond-the-three-docs.md)** A round's proxenos-audit gate misses the audit tests' reads beyond the three docs — Owed · limitation · cost.
 
-<!-- owed/release-readiness/t13/153: unfiled -->
+**[153](./153-odin-s-panoptest-runs-record-no-commit-or-tree-state.md)** Odin's panoptest runs record no commit or tree state — Owed · limitation · cost.
 
 **[154](./154-a-credentialenv-frame-dropped-unsent-is-not-zeroized.md)** A `CredentialEnv` frame dropped unsent is not zeroized — Owed · hardening · cost.
 
