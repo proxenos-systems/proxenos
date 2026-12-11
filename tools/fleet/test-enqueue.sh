@@ -19,7 +19,8 @@
 # stall line: once per run and job at or past ENQUEUE_STALL_SECS (a job other
 # than linux, two jobs in one run, a second job that starts waiting after the
 # first was named, a job beside others that must not be named), silent below
-# it, on hosted labels (ubuntu-, windows-, macos-), on a job with a runner or
+# it, while a sibling in progress on a runner asked for all its labels, on
+# hosted labels (ubuntu-, windows-, macos-), on a job with a runner or
 # already started, on a wait that is not a whole number, on a run with no
 # jobs, on a failed jobs read and on a concluded run (no jobs read at all),
 # never printing the labels and printing a name's control bytes as spaces,
@@ -92,6 +93,11 @@ case "$*" in
   # unit-separated; nothing for a run with no jobs. Each read records its run
   # id.
   'api repos/{owner}/{repo}/actions/runs/'*'/jobs?per_page=100 --jq .jobs[] | [(.name | @base64), '*)
+    # The whole filter, not only this prefix: a filter that changes (fields
+    # reordered, one dropped) no longer prints what these rows answer with.
+    if [ "$4" != "$(cat "$FAKE/../jobs_filter")" ]; then
+      echo "$*" >>"$FAKE/unexpected"; echo "fake gh: not the jobs filter the table pins" >&2; exit 99
+    fi
     id="${2#repos/\{owner\}/\{repo\}/actions/runs/}"; echo "${id%%/*}" >>"$FAKE/jobs_read"
     if [ -e "$FAKE/jobsfail" ]; then echo 'HTTP 502: Bad Gateway' >&2; exit 1; fi
     latest jobs ;;
@@ -117,6 +123,14 @@ case "$*" in
 esac
 EOF
 chmod +x "$tmp/bin/gh" "$tmp/bin/sleep" "$tmp/bin/date"
+# The jobs filter enqueue.sh must send, byte for byte: its own copy here, so a
+# change to the script's filter fails every row that reads jobs until the
+# rows' answers (and this copy) follow it.
+printf '%s' "$(cat <<'F'
+.jobs[] | [(.name | @base64), .status, (.runner_name // ""), (.labels | join(",")),
+         (now - (.created_at | fromdateiso8601) | floor | tostring)] | join("\u001f")
+F
+)" >"$tmp/jobs_filter"
 # A PATH with no gh at all, for the row that needs one: only what the script
 # runs before it looks for gh.
 ln -s "$(command -v bash)" "$tmp/nogh/bash"
@@ -605,6 +619,30 @@ jobs watch-stall-second-job-later 3 ios queued '' mac-pool 310
 put watch-stall-second-job-later want_jobs '901\n901'
 row watch-stall-second-job-later 0 4 "1 --head $SHA --watch" \
   'once:its linux job has waited' 'its linux job has waited 412s' 'once:its ios job has waited 310s'
+
+# Busy, not down: a sibling in progress on a runner asked for every label
+# the waiting job asks for (macos and ios share one runner and serialize).
+stall_pr watch-stall-sibling-busy
+jobs watch-stall-sibling-busy 2 macos in_progress 'runner-mac' 'self-hosted,proxenos-ci,macos,arm64' 900
+jobs watch-stall-sibling-busy 2 ios queued '' 'self-hosted,proxenos-ci,macos,arm64' 900
+put watch-stall-sibling-busy want_jobs '901'
+row watch-stall-sibling-busy 0 3 "1 --head $SHA --watch" "none:$STALL" 'MERGED #1 after 60s'
+
+# The same for linux-app-check beside a running linux on the guest pool's label.
+stall_pr watch-stall-sibling-linux-app
+jobs watch-stall-sibling-linux-app 2 linux in_progress 'runner-guest' 'linux-vm' 900
+jobs watch-stall-sibling-linux-app 2 linux-app-check queued '' 'linux-vm' 900
+put watch-stall-sibling-linux-app want_jobs '901'
+row watch-stall-sibling-linux-app 0 3 "1 --head $SHA --watch" "none:$STALL" 'MERGED #1 after 60s'
+
+# No sibling holds ios's runner: one finished on its labels, one running on
+# other labels. ios is named.
+stall_pr watch-stall-sibling-none
+jobs watch-stall-sibling-none 2 macos completed 'runner-mac' 'self-hosted,proxenos-ci,macos,arm64' 900
+jobs watch-stall-sibling-none 2 linux in_progress 'runner-guest' 'linux-vm' 900
+jobs watch-stall-sibling-none 2 ios queued '' 'self-hosted,proxenos-ci,macos,arm64' 900
+put watch-stall-sibling-none want_jobs '901'
+row watch-stall-sibling-none 0 3 "1 --head $SHA --watch" "once:$STALL" 'its ios job has waited 900s'
 
 # Only the job that is waiting is named: not one on hosted labels, one with a
 # runner, or one below the threshold, in the same run.

@@ -132,8 +132,9 @@ unchanged — no bun exists in either lane.
   delete leaves `target.wipe-<run>-<attempt>`; the next night's wipe deletes
   it by that exact name after the same checks as `target/` (owed
   release-readiness/t13/143). An aside that fails those checks (a link, or
-  another filesystem mounted there) fails the wipe, and so the nightly, every
-  night until it is removed by hand; `target/` is not wiped meanwhile. An
+  another filesystem mounted there) is never deleted: it is named in an
+  error and skipped, `target/` is still wiped, and the wipe step fails, so
+  the nightly does, every night until it is removed by hand. An
   earlier aside that passes them but cannot be deleted is named in an error
   and `target/` is still renamed and its delete tried, but the wipe step then
   fails, so that night's warm is skipped, each night the aside still cannot

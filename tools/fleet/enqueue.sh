@@ -216,16 +216,33 @@ fi
 # (they are a repo variable's value). gh's jq does the date arithmetic. The
 # name crosses jq as base64, so no byte in it can split a row or a field, and
 # is decoded here with every byte outside printable ASCII made a space, so
-# what reaches the terminal is plain text.
+# what reaches the terminal is plain text. A job is busy, not down, while a
+# sibling in the same run is in progress on a runner and asked for every
+# label it asks for: `macos` and `ios` share one runner and serialize, so one
+# of them always waits for the other (rr-928-review1-triage-1).
 self_hosted_stalls() {
-  local rows name64 status runner labels waited
+  local rows name64 status runner labels waited busy="" sib rest l all held
   rows="$(gh api "repos/{owner}/{repo}/actions/runs/$1/jobs?per_page=100" \
     --jq '.jobs[] | [(.name | @base64), .status, (.runner_name // ""), (.labels | join(",")),
          (now - (.created_at | fromdateiso8601) | floor | tostring)] | join("\u001f")' 2>/dev/null)" || return 0
   while IFS=$'\037' read -r name64 status runner labels waited; do
+    [[ "$status" == in_progress && -n "$runner" ]] && busy+="$labels"$'\n'
+  done <<<"$rows"
+  while IFS=$'\037' read -r name64 status runner labels waited; do
     [[ "$status" == queued && -z "$runner" && "$waited" =~ ^[0-9]+$ ]] || continue
     [[ "$labels" =~ ^(ubuntu|windows|macos)-[^,]*(,(ubuntu|windows|macos)-[^,]*)*$ ]] && continue
     [[ "$waited" -ge "$stall" ]] || continue
+    held=0
+    while IFS= read -r sib; do
+      [[ -n "$sib" ]] || continue
+      all=1 rest="$labels,"
+      while [[ -n "$rest" ]]; do
+        l="${rest%%,*}" rest="${rest#*,}"
+        [[ ",$sib," == *",$l,"* ]] || { all=0; break; }
+      done
+      [[ "$all" -eq 1 ]] && { held=1; break; }
+    done <<<"$busy"
+    [[ "$held" -eq 1 ]] && continue
     printf '%s\037%s\n' "$(printf '%s' "$name64" | base64 -d 2>/dev/null | LC_ALL=C tr -c ' -~' ' ')" "$waited"
   done <<<"$rows"
   return 0

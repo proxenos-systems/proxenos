@@ -392,8 +392,11 @@ tools/fleet/enqueue.sh 565 --head 1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b --res
   for is a GitHub-hosted image name: `linux`, `windows`, `macos`, `ios`,
   `linux-app-check` and `linux-app-build` alike, whichever runner lever routes
   them. That test assumes no self-hosted label starts with `ubuntu-`,
-  `windows-` or `macos-`. The line names the run, the job and the wait, never
-  the labels; the job's name is printed with every byte outside printable
+  `windows-` or `macos-`. A job is not named while a sibling in the same run
+  is in progress on a runner and asked for every label it asks for: it is
+  busy, not down (`macos` and `ios` share one runner and serialize). The
+  line names the run, the job and the wait, never the labels; the job's
+  name is printed with every byte outside printable
   ASCII as a space. It is a report only: unsetting the runner lever or
   re-enqueueing stays a person's call, a failed jobs read prints nothing, and no
   exit status depends on it.

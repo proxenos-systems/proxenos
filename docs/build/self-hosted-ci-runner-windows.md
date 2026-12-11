@@ -239,9 +239,9 @@ distinguished the two.
   A failed or interrupted delete leaves `target.wipe-<run>-<attempt>`; the
   next night's wipe deletes it by that exact name after the same checks as
   `target/` (owed release-readiness/t13/143). An aside that fails those checks
-  (a link or a reparse point, or one that cannot be read) fails the wipe, and
-  so the nightly, every night until it is removed by hand; `target/` is not
-  wiped meanwhile. An earlier aside that passes them but cannot be deleted (a
+  (a link or a reparse point, or one that cannot be read) is never deleted:
+  it is named in an error and skipped, `target/` is still wiped, and the wipe
+  step fails, so the nightly does, every night until it is removed by hand. An earlier aside that passes them but cannot be deleted (a
   locked or denied file, perhaps why it was left) is named in an error and
   `target/` is still renamed and its delete tried, but the wipe step then
   fails, so that night's warm is skipped, each night the aside still cannot be

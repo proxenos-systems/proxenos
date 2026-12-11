@@ -308,8 +308,11 @@ jobs:
         # measured on this runner), and each night's aside takes a new name.
         # The glob below only lists: a listed name is deleted only if it is
         # one this step makes and passes target/'s checks, and only by that
-        # exact path; one that fails them fails the job every night until
-        # removed by hand. An earlier aside that passes them but cannot be
+        # exact path; one that fails them is never deleted: it is named in an
+        # error and skipped, target/ is still wiped, and the step fails each
+        # night until it is removed by hand. A failed check on target/ itself
+        # (or on the identity or workspace) still refuses the whole step,
+        # deleting nothing. An earlier aside that passes them but cannot be
         # deleted (a locked or denied file, maybe why it was left) is named in
         # an error and does not stop target/'s wipe; the step then fails, so
         # that night's warm is skipped, each night it still cannot be deleted
@@ -355,13 +358,14 @@ jobs:
           # is not a script file, so the box's Restricted execution policy
           # should not block it: assumed until the first nightly, as for the
           # identity check above.
+          # It names what failed in $why and returns 1; the caller decides.
           checked_dir() {
-            { [ -d "$1" ] && [ ! -L "$1" ]; } || fail "$ws/$1 is not a real directory"
+            { [ -d "$1" ] && [ ! -L "$1" ]; } || { why="$ws/$1 is not a real directory"; return 1; }
             local w
             w="$(cygpath -w "$ws/$1")"
             powershell.exe -NoProfile -NonInteractive -Command \
               "if ((Get-Item -LiteralPath '$w' -Force -ErrorAction Stop).Attributes -band [IO.FileAttributes]::ReparsePoint) { exit 3 }" \
-              || fail "$w is a reparse point (a symlink, junction or mount point), or could not be read"
+              || { why="$w is a reparse point (a symlink, junction or mount point), or could not be read"; return 1; }
           }
           # Earlier nights' asides, listed in $ws only. nullglob is set for
           # the listing alone.
@@ -369,10 +373,17 @@ jobs:
           listed=(target.wipe-*)
           shopt -u nullglob
           asides=()
+          bad=0
           for a in ${listed[@]+"${listed[@]}"}; do
             if [[ "$a" =~ ^target\.wipe-[0-9]+-[0-9]+$ ]]; then
-              checked_dir "$a"
-              asides+=("$a")
+              # One that fails a check is never deleted: it is named, skipped,
+              # and fails the step at its end; target/ is still wiped.
+              if checked_dir "$a"; then
+                asides+=("$a")
+              else
+                echo "::error title=target wipe::skipped an earlier aside: $why; it fails this step each night until removed by hand"
+                bad=1
+              fi
             else
               # Printable ASCII only: a newline in a name would start a
               # workflow command of its own.
@@ -381,15 +392,14 @@ jobs:
           done
           have_target=0
           if [ -e target ] || [ -L target ]; then
-            checked_dir target
+            checked_dir target || fail "$why"
             have_target=1
           fi
           aside="target.wipe-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           { [ ! -e "$aside" ] && [ ! -L "$aside" ]; } || fail "$ws/$aside already exists"
-          # Every check has passed: only now is anything deleted. An earlier
-          # aside that cannot be deleted is named and does not stop target/'s
-          # wipe; the step fails at its end.
-          bad=0
+          # Every check has run: only now is anything deleted, and only what
+          # passed. An earlier aside that cannot be deleted is named and does
+          # not stop target/'s wipe; the step fails at its end.
           for a in ${asides[@]+"${asides[@]}"}; do
             # By design, not measured on this runner: rm removes a link or
             # junction inside the tree without descending into it.
@@ -509,22 +519,30 @@ jobs:
           # directory is checked: rm -rf still descends into a filesystem
           # mounted below it, as it already did on target/ before this step
           # deleted earlier asides.
+          # It names what failed in $why and returns 1, as in refresh-windows.
           checked_dir() {
-            { [ -d "$1" ] && [ ! -L "$1" ]; } || fail "$ws/$1 is not a real directory"
+            { [ -d "$1" ] && [ ! -L "$1" ]; } || { why="$ws/$1 is not a real directory"; return 1; }
             local tdev pdev
             tdev="$(stat -f %d "$1")"
             pdev="$(stat -f %d .)"
-            [ -n "$tdev" ] && [ "$tdev" = "$pdev" ] || fail "$ws/$1 is a mount point"
+            { [ -n "$tdev" ] && [ "$tdev" = "$pdev" ]; } || { why="$ws/$1 is a mount point, or could not be read"; return 1; }
           }
           # Earlier nights' asides, as in refresh-windows.
           shopt -s nullglob
           listed=(target.wipe-*)
           shopt -u nullglob
           asides=()
+          bad=0
           for a in ${listed[@]+"${listed[@]}"}; do
             if [[ "$a" =~ ^target\.wipe-[0-9]+-[0-9]+$ ]]; then
-              checked_dir "$a"
-              asides+=("$a")
+              # One that fails a check is never deleted: it is named, skipped,
+              # and fails the step at its end; target/ is still wiped.
+              if checked_dir "$a"; then
+                asides+=("$a")
+              else
+                echo "::error title=target wipe::skipped an earlier aside: $why; it fails this step each night until removed by hand"
+                bad=1
+              fi
             else
               # Printable ASCII only: a newline in a name would start a
               # workflow command of its own.
@@ -533,14 +551,13 @@ jobs:
           done
           have_target=0
           if [ -e target ] || [ -L target ]; then
-            checked_dir target
+            checked_dir target || fail "$why"
             have_target=1
           fi
           aside="target.wipe-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           { [ ! -e "$aside" ] && [ ! -L "$aside" ]; } || fail "$ws/$aside already exists"
-          # Every check has passed: only now is anything deleted, as in
+          # Every check has run: only now is anything deleted, as in
           # refresh-windows.
-          bad=0
           for a in ${asides[@]+"${asides[@]}"}; do
             if rm -rf -- "$ws/${a:?}"; then
               echo "deleted an earlier aside, $ws/$a"
