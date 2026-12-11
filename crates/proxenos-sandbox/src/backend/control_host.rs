@@ -614,10 +614,9 @@ impl ControlHost {
 
         // Register active-exec slot BEFORE sending the request.
         // Lift the channel out and drop the read guard BEFORE taking
-        // `active_execs` — that mutex is held by the owner task's
-        // routing path across a bounded send, so holding the
-        // write-preferring `live_control_channels` read lock over it
-        // is a narrower instance of R21.
+        // `active_execs` — the owner task's routing path takes that
+        // mutex, so holding the write-preferring `live_control_channels`
+        // read lock over it is a narrower instance of R21.
         let ch = {
             let channels = self.live_control_channels.read().await;
             channels.get(&sandbox_id).cloned()

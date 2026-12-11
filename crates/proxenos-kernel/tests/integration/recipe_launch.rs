@@ -344,10 +344,10 @@ impl SandboxRegistry for FakeSandboxRegistry {
         _sandbox_id: SandboxId,
         _command: proxenos_sandbox::AttachCommand,
     ) -> Result<proxenos_sandbox::AttachSession, SandboxError> {
-        // A modeled transport failure: `AttachSession::new` is pub(crate)
-        // to proxenos-sandbox, so no fake can return Ok — the relay
-        // success path is out of scope (future/0074, the classified
-        // run_attach_relay survivor). Every REFUSAL path stays testable.
+        // A modeled transport failure: this fake builds no
+        // `AttachSession`, so the relay success path is out of scope here
+        // (the in-crate unit pin over a real control channel reaches it,
+        // owed/release-readiness/t13/151). Every REFUSAL path stays testable.
         Err(SandboxError::FeatureUnsupported(
             "attach success is not modeled by the fake".into(),
         ))

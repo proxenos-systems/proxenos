@@ -309,9 +309,9 @@
 
 <!-- owed/release-readiness/t13/153: unfiled -->
 
-<!-- owed/release-readiness/t13/154: unfiled -->
+**[154](./154-a-credentialenv-frame-dropped-unsent-is-not-zeroized.md)** A `CredentialEnv` frame dropped unsent is not zeroized — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t13/155: unfiled -->
+**[155](./155-one-attach-client-that-stops-reading-backs-up-its-sandbox-s-control-plane.md)** One attach client that stops reading backs up its sandbox's control plane — Owed · limitation · cost.
 
 <!-- owed/release-readiness/t13/156: unfiled -->
 

@@ -340,7 +340,8 @@ mod tests {
         daemon.send(&frame).await.is_ok()
     }
 
-    /// The daemon relay's one-loop shape (`run_attach_relay`): read one
+    /// The daemon relay's one-loop shape (`run_attach_relay` before
+    /// owed/release-readiness/t13/151 split it), kept as the model: read one
     /// frame, then await the echo of its input before reading again. After
     /// `exit_after` bytes it sends the exit and keeps reading to the
     /// client's close, so the exit is never raced by a closed socket.
