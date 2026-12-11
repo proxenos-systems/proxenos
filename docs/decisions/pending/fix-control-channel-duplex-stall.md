@@ -1,7 +1,18 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-stall-build-inv-1 | 2026-12-10 | Operator: the credential-scrub paragraph in invariants.md is reworded in this change, since the split made two of its claims untrue: it names the writer's send-then-scrub and limits the only-window claim to a successful send, and it says a frame dropped unsent is not zeroized. [§](#rr-stall-build-inv-1--the-credential-scrub-invariant-is-reworded-in-this-change) |
 | rr-stall-build-p2-1 | 2026-12-10 | Arbiter: the attach relay's pin uses a program that writes its output before it reads its input, since a program that echoes its input at once does not stall a one-loop relay once the owner is split; the relay split stays. [§](#rr-stall-build-p2-1--the-relay-pin-uses-an-output-before-input-program) |
 | rr-st-plan-1 | 2026-12-10 | Arbiter: the plan for owed/release-readiness/t13/151 is accepted with four conditions, among them that the zeroize after a `CredentialEnv` send is pinned by a test through the one function the writer uses. [§](#rr-st-plan-1--the-plan-for-t13151-is-accepted-with-four-conditions) |
+
+### rr-stall-build-inv-1 — the credential-scrub invariant is reworded in this change
+
+- **Date:** 2026-12-10
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The plan left the credential-scrub paragraph of invariants.md unchanged. The change's local review then found it untrue in two places: it names a send call the split replaced, and it calls the encoder's buffer the only window where a credential stays unscrubbed, while a frame dropped unsent (a failed send, the writer dropped mid-send, a frame still queued when the owner ends) is never scrubbed, one of those exits new with the split. Is the paragraph reworded now?
+- **Decision:** Yes, in this change. The paragraph names the writer's send-then-scrub, says the scrub follows a successful send, limits the only-window claim to after a successful send, and adds that a frame dropped unsent is not zeroized, pointing at the owed item for those exits.
+- **Why:** A new fact from the review: the earlier keep-it decision rested on the paragraph still being true, and it no longer was.
+- **Supersedes:** none
 
 ### rr-st-plan-1 — the plan for t13/151 is accepted with four conditions
 

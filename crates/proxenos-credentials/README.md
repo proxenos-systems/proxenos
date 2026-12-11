@@ -161,7 +161,7 @@ pending entry via `Broker::use_handle_from_sandbox`, builds a
 `CredentialEnv` frame, and ships it through the
 `LiveControlChannel`. The control-channel owner task scrubs the
 in-frame `String` values via `String::zeroize()` immediately
-after `conn.send` returns.
+after the connection's send returns successfully.
 
 The heap-scrub test (PRD line 833 mandate) is implemented as
 `credential_bytes_not_added_to_daemon_heap_by_create` in

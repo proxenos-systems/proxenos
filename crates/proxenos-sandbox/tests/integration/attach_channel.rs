@@ -410,7 +410,7 @@ async fn channel_death_ends_stream_and_audits_disconnect() {
     assert_eq!(payload.reason, "entrypoint_disconnected");
 }
 
-/// The deadline P1 and P3 hold the channel to: far above the time 8 MiB
+/// The deadline P1, P3 and P5 hold the channel to: far above the time 8 MiB
 /// takes through a socket pair, far below "never".
 const STALL_DEADLINE: Duration = Duration::from_secs(20);
 const ECHO_INPUT_BYTES: usize = 4 * 1024 * 1024;
@@ -576,5 +576,46 @@ async fn owner_ends_on_a_receive_error_while_a_send_waits() {
             .unwrap();
     assert_eq!(payload.reason, "entrypoint_disconnected");
     // The guest end stays open to here: a close would fail the blocked send.
+    drop(h.guest);
+}
+
+/// t13/151 (P5): the owner ends when its WRITER ends first. One frame over
+/// the frame cap: the write half refuses it in the encoder before writing a
+/// byte (`FrameTooLarge`), so the writer loop ends on a send error while the
+/// guest stays open and the reader keeps waiting. The cleanup must still
+/// run: the attach's event stream ends and its exit-waiter audits
+/// `entrypoint_disconnected`. P3 pins the reader-first exit.
+#[tokio::test]
+async fn owner_ends_when_its_writer_ends_first() {
+    let mut h = harness().await;
+    let exec_id = 19;
+    let mut session = h
+        .channel
+        .start_attach(
+            h.sandbox_id,
+            exec_id,
+            &attach_cmd(),
+            h.audit.clone(),
+            h.cap_id.clone(),
+        )
+        .await
+        .expect("start_attach");
+    let _ = recv_guest(&mut h.guest).await; // ExecRequest
+
+    let over_cap = pty_input(exec_id, vec![0; proxenos_ipc::MAX_FRAME_BYTES]);
+    assert!(over_cap.encoded_len() > proxenos_ipc::MAX_FRAME_BYTES);
+    h.channel.outgoing.send(over_cap).await.unwrap();
+
+    let ended = tokio::time::timeout(STALL_DEADLINE, session.next_event()).await;
+    assert!(
+        matches!(ended, Ok(None)),
+        "the owner must end on the writer's send error and close the attach, got {ended:?}"
+    );
+    let failed = wait_for_kind(&h.audit, "sandbox.exec_failed").await;
+    let payload =
+        proxenos_proto::audit::SandboxExecFailedPayload::decode(failed[0].payload.as_slice())
+            .unwrap();
+    assert_eq!(payload.reason, "entrypoint_disconnected");
+    // The guest end stays open to here: its close would end the reader too.
     drop(h.guest);
 }

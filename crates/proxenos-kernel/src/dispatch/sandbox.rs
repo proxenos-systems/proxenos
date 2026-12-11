@@ -757,10 +757,12 @@ pub(crate) async fn handle_sandbox_attach(
 /// Each direction is its own loop over the connection's split halves, in
 /// this one task, with shutdown first and the first loop to end ending
 /// the other — the ssh door's `run_ssh_relay` shape (`dispatch/ssh.rs`).
-/// One loop doing both stalled (t13/151): a program that echoes a large
-/// input fills the attach's event channel while the relay waits to queue
-/// more input on the sandbox's full outgoing FIFO, and the owner task
-/// that would drain that FIFO waits on the full event channel.
+/// One loop doing both stalled (t13/151): with a large input already sent,
+/// a program that writes its output before it reads its input fills the
+/// attach's event channel while the relay waits to queue more input on
+/// the sandbox's full outgoing FIFO; the owner's reader then waits on that
+/// full channel, the guest's output backs up, and the program never
+/// reaches the input that would free the FIFO.
 pub(crate) async fn run_attach_relay(
     conn: &mut Connection,
     mut session: proxenos_sandbox::AttachSession,

@@ -446,8 +446,10 @@ async fn next_notice(slot: &mut Option<crate::agent::NoticeSlot>) -> Option<Arc<
 /// writes the optimizer cannot elide. The encoded frame still lives briefly
 /// in tokio's `BytesMut` -> `Bytes` write-buffer chain inside `Framed`; that
 /// residual is short-lived, outside our reach without bypassing the codec,
-/// and is documented as the only remaining non-Zeroizing window. A failed
-/// send returns before the scrub, as it always has.
+/// and is documented as the only remaining non-Zeroizing window after a
+/// successful send. A failed send returns before the scrub, as it always
+/// has; a frame dropped unsent is not scrubbed (owed
+/// release-readiness/t13/154).
 async fn send_then_scrub(
     tx: &mut proxenos_ipc::ConnectionWriteHalf<'_>,
     frame: &mut SandboxControlFrame,

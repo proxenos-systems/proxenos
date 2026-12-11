@@ -389,7 +389,7 @@ mod tests {
         }
     }
 
-    /// P1: 1 MiB of input, echoed by a daemon of today's one-loop shape,
+    /// P1: 1 MiB of input, echoed by a daemon of the pre-split one-loop shape,
     /// all comes back and the relay ends on the exit, within the deadline.
     async fn echo_round_trip(raw: bool) {
         let (mut client, daemon) = pair();

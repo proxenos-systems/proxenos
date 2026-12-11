@@ -104,6 +104,14 @@ that drove the decision:
 
 ## Residual narrow window
 
+**Correction (2026-12-10, owed/release-readiness/t13/151):** the window
+below is the only one after a SUCCESSFUL send. A `CredentialEnv` frame
+dropped unsent (a failed send, the owner's writer dropped mid-send when
+its reader ends first, or a frame still queued when the owner ends) is
+not zeroized: owed/release-readiness/t13/154. The owner's send is now
+its writer's `send_then_scrub` over the connection's write half; the
+`conn.send` named above and below is that send.
+
 The only remaining non-Zeroizing daemon-side heap window is the
 encoded frame inside tokio's `Framed<UnixStream, LengthDelimitedCodec>`
 write buffer chain: `BytesMut` -> `Bytes` -> kernel write buffer ->
