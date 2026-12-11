@@ -18,10 +18,11 @@ on each PR, against the driver log and the sha256 checks.
 ## Bounds
 
 - Until this is fixed, r13 on odin runs is ruled a form per PR.
-- The drivers seen so far are lane files, not in the repository. Where the fix lands (a repository tool,
-  panoptest, or a driver template) is open.
+- The drivers seen so far are lane files, in the repository only as record transcripts (T13zb's and
+  T13zc's). Where the fix lands (a repository tool, panoptest, or a driver template) is open.
 
 ## Candidate fix
 
 The odin driver, or panoptest itself, records in the run record the head the synced tree came from and a
-check that the tree is clean apart from the splice. Then r13 can read them the same way it reads a local run.
+check that the tree is clean apart from the splice, and the driver copies the record back into the
+worktree's `.panoptest/runs`. Then r13 can read them the same way it reads a local run.
