@@ -305,9 +305,9 @@
 
 **[151](./151-attach-stalls-on-a-1-mib-echo-in-the-daemon-s-control-channel.md)** Attach stalls on a 1 MiB echo in the daemon's control channel — Owed · defect · moderate · cost.
 
-<!-- owed/release-readiness/t13/152: unfiled -->
+**[152](./152-a-round-s-proxenos-audit-gate-misses-the-audit-tests-reads-beyond-the-three-docs.md)** A round's proxenos-audit gate misses the audit tests' reads beyond the three docs — Owed · limitation · cost.
 
-<!-- owed/release-readiness/t13/153: unfiled -->
+**[153](./153-odin-s-panoptest-runs-record-no-commit-or-tree-state.md)** Odin's panoptest runs record no commit or tree state — Owed · limitation · cost.
 
 <!-- owed/release-readiness/t13/154: unfiled -->
 
