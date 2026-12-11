@@ -394,7 +394,13 @@ tools/fleet/enqueue.sh 565 --head 1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b --res
   them. That test assumes no self-hosted label starts with `ubuntu-`,
   `windows-` or `macos-`. A job is not named while a sibling in the same run
   is in progress on a runner and asked for every label it asks for: it is
-  busy, not down (`macos` and `ios` share one runner and serialize). The
+  busy, not down (`macos` and `ios` share one runner and serialize). Two
+  limits, read from the code and [`ci-runners.md`](../../docs/build/ci-runners.md),
+  not measured: on a pool of several runners (the guest pool has four),
+  members that are down are not named while one of them serves a sibling of
+  the run, so the line names a pool with no runner serving the run; and only
+  siblings in the same run count, so a job waiting behind another run's job
+  on a one-runner pool (two queue entries building) is named. The
   line names the run, the job and the wait, never the labels; the job's
   name is printed with every byte outside printable
   ASCII as a space. It is a report only: unsetting the runner lever or

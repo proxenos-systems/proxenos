@@ -298,8 +298,10 @@ jobs:
           rustup show active-toolchain
           rustc -vV
       - name: Wipe target/ (checked, renamed aside, then deleted)
-        # Every check runs before the first delete and fails the job without
-        # deleting anything. The rename means an interrupted delete never
+        # Every check runs before the first delete. A failed check on target/,
+        # the identity or the workspace fails the job without deleting
+        # anything; an earlier aside that fails one is skipped instead
+        # (below). The rename means an interrupted delete never
         # leaves a half-deleted target/ for cargo to reuse. Its aside, left by
         # a failed or interrupted delete, is removed by the next night's run
         # (owed t13/143): the lanes' Reset tree (git clean without -x) keeps

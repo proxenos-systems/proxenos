@@ -644,6 +644,21 @@ jobs watch-stall-sibling-none 2 ios queued '' 'self-hosted,proxenos-ci,macos,arm
 put watch-stall-sibling-none want_jobs '901'
 row watch-stall-sibling-none 0 3 "1 --head $SHA --watch" "once:$STALL" 'its ios job has waited 900s'
 
+# A running sibling that asked for only some of the waiting job's labels does
+# not hold it: every label must be among the sibling's (rr-928-fix1-precheck-1).
+stall_pr watch-stall-sibling-partial
+jobs watch-stall-sibling-partial 2 macos in_progress 'runner-mac' 'self-hosted,proxenos-ci,macos' 900
+jobs watch-stall-sibling-partial 2 ios queued '' 'self-hosted,proxenos-ci,ios' 900
+put watch-stall-sibling-partial want_jobs '901'
+row watch-stall-sibling-partial 0 3 "1 --head $SHA --watch" "once:$STALL" 'its ios job has waited 900s'
+
+# A sibling in progress with no runner named holds nothing.
+stall_pr watch-stall-sibling-no-runner
+jobs watch-stall-sibling-no-runner 2 macos in_progress '' 'self-hosted,proxenos-ci,macos,arm64' 900
+jobs watch-stall-sibling-no-runner 2 ios queued '' 'self-hosted,proxenos-ci,macos,arm64' 900
+put watch-stall-sibling-no-runner want_jobs '901'
+row watch-stall-sibling-no-runner 0 3 "1 --head $SHA --watch" "once:$STALL" 'its ios job has waited 900s'
+
 # Only the job that is waiting is named: not one on hosted labels, one with a
 # runner, or one below the threshold, in the same run.
 stall_pr watch-stall-mixed-run

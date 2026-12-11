@@ -219,7 +219,13 @@ fi
 # what reaches the terminal is plain text. A job is busy, not down, while a
 # sibling in the same run is in progress on a runner and asked for every
 # label it asks for: `macos` and `ios` share one runner and serialize, so one
-# of them always waits for the other (rr-928-review1-triage-1).
+# of them always waits for the other (rr-928-review1-triage-1). Two limits,
+# read from this code and docs/build/ci-runners.md, not measured
+# (rr-928-fix1-precheck-1): on a pool of several runners (the guest pool has
+# four), members that are down are not named while one of them serves a
+# sibling of the run; the line names a pool with no runner serving the run.
+# Only siblings in the same run count, so a job waiting behind another run's
+# job on a one-runner pool (two queue entries building) is named.
 self_hosted_stalls() {
   local rows name64 status runner labels waited busy="" sib rest l all held
   rows="$(gh api "repos/{owner}/{repo}/actions/runs/$1/jobs?per_page=100" \
