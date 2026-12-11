@@ -97,7 +97,7 @@ impl AttachSession {
         }
     }
 
-    /// The session's input side as its own handle, so one task can send
+    /// The session's input side as its own handle, so one loop can send
     /// input while another waits on [`Self::next_event`] (t13/151: a relay
     /// that did both in one loop stalled on a program that writes its
     /// output before it reads a large input).
