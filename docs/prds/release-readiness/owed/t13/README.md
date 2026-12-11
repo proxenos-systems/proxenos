@@ -303,7 +303,7 @@
 
 **[150](./150-the-queue-watch-does-not-report-a-job-other-than-linux-waiting-on-its-self-hosted-runner.md)** The queue watch does not report a job other than linux waiting on its self-hosted runner — Owed · hardening · later-phase.
 
-**[151](./151-attach-stalls-on-a-1-mib-echo-in-the-daemon-s-control-channel.md)** Attach stalls on a 1 MiB echo in the daemon's control channel — Owed · defect · moderate · cost.
+**[151](./151-attach-stalls-on-a-1-mib-echo-in-the-daemon-s-control-channel.md)** Attach stalls on a 1 MiB echo in the daemon's control channel — Fixed · defect · moderate · cost. Fixed: PR #929 (2026-12-11) — shipped crates/proxenos-sandbox/src/backend/control_channel.rs::owner_task; deviation the daemon's attach relay is split too (crates/proxenos-kernel/src/dispatch/sandbox.rs run_attach_relay), the HCS leg is not runnable since the test client's attach is Unix-only, each counted live leg's isolation check lists proxd's inherited working directory, and t13/155's second part (a connected client that stops reading) stays owed; pin crates/proxenos-sandbox/tests/integration/attach_channel.rs::owner_reads_the_guest_while_a_send_to_it_waits; run 20261211-191727Z-32084-000000 MET 0/1; record T13zd; applies when always
 
 **[152](./152-a-round-s-proxenos-audit-gate-misses-the-audit-tests-reads-beyond-the-three-docs.md)** A round's proxenos-audit gate misses the audit tests' reads beyond the three docs — Owed · limitation · cost.
 
