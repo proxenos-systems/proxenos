@@ -38,3 +38,5 @@ no stalled client.
 - Per-consumer isolation on the reader: route into a consumer without awaiting its room (drop or
   disconnect a consumer that stays full), or give each attach its own data path, so one consumer cannot
   hold the reader.
+- For the relay that outlives its sandbox: once input has met a dead control channel, a deadline on
+  the downstream loop's send to the client, so a client that does not read cannot keep the relay.

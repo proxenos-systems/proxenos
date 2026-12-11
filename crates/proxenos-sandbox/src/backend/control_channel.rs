@@ -809,29 +809,36 @@ mod tests {
             send_then_scrub(&mut tx, &mut frame).await.unwrap();
         }
 
-        let Some(ScfBody::CredentialEnv(sent)) = &frame.body else {
+        let Some(ScfBody::CredentialEnv(sent)) = &mut frame.body else {
             panic!("the frame's body changed kind");
         };
         assert_eq!(sent.entries.len(), 2);
-        for (entry, &(ptr, capacity, len)) in sent.entries.iter().zip(&buffers) {
+        for (entry, &(ptr, capacity, len)) in sent.entries.iter_mut().zip(&buffers) {
             assert!(
                 entry.value.is_empty(),
                 "{}'s value must be zeroized after a successful send",
                 entry.name
             );
+            // `String` has no `as_ptr` of its own: through `Deref` it would
+            // be the now-empty `str`'s, good for no bytes. `Vec::as_ptr` is
+            // the buffer's own pointer, taken without a reference to the
+            // bytes.
+            // SAFETY: `as_mut_vec` asks that the bytes stay UTF-8 while the
+            // borrow lives; nothing is written through it.
+            let buffer = unsafe { entry.value.as_mut_vec() }.as_ptr();
             assert!(
-                entry.value.as_ptr() == ptr && entry.value.capacity() == capacity,
+                buffer == ptr && entry.value.capacity() == capacity,
                 "{}'s value must keep its buffer: a replaced one leaves the old bytes unscrubbed",
                 entry.name
             );
-            // SAFETY: the value still owns the allocation at `ptr` (same
-            // pointer and capacity, checked just above), so it is live, and
-            // its first `len` bytes were initialized when the value was
-            // built; neither a scrub nor `clear()` de-initializes them. The
-            // pointer is taken again here, after the scrub wrote the bytes
-            // through a `&mut`: the one taken before may no longer be valid
-            // to read through, and this one, from the same owner, is.
-            let bytes = unsafe { std::slice::from_raw_parts(entry.value.as_ptr(), len) };
+            // SAFETY: `buffer` is the value's own buffer pointer, so it may
+            // read the whole allocation, which the value owns and so is
+            // live, `capacity` bytes long per the check above. Its first
+            // `len` bytes are initialized: the scrub keeps the buffer the
+            // value was built in (the check alone cannot show that, as a
+            // freed address may be reused), and zeroize writes zeros over
+            // the whole capacity.
+            let bytes = unsafe { std::slice::from_raw_parts(buffer, len) };
             assert!(
                 bytes.iter().all(|&b| b == 0),
                 "{}'s value bytes must read as zero after a successful send",

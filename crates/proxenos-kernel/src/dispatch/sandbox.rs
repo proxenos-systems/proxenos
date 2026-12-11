@@ -752,7 +752,9 @@ pub(crate) async fn handle_sandbox_attach(
 /// (stdin bytes, resizes). Ends when the child exits (exit frame sent,
 /// connection closes after return), the client disconnects (PTY hangup
 /// via `close()` — in-guest SIGHUP; no reattach in v1.0), the sandbox
-/// dies (event stream ends), or the daemon shuts down.
+/// dies (event stream ends, once the downstream loop is not waiting to
+/// send to a client that does not read: owed/release-readiness/t13/155),
+/// or the daemon shuts down.
 ///
 /// Each direction is its own loop over the connection's split halves, in
 /// this one task, with shutdown first and the first loop to end ending
@@ -1420,8 +1422,8 @@ mod tests {
         wire.extend_from_slice(&[0, 0, 0, 2, 0x0A, 0x05]);
         rig.guest.write_all(&wire).await.unwrap();
 
-        // The owner has ended, its cleanup done, once its FIFO's receiver,
-        // which it holds to its return, is dropped.
+        // The owner has ended once its FIFO's receiver is dropped: a
+        // forward then fails, which is all this pin needs.
         let dead = tokio::time::timeout(HANG_UP_DEADLINE, async {
             while !rig.channel.outgoing.is_closed() {
                 tokio::time::sleep(Duration::from_millis(10)).await;
@@ -1478,7 +1480,8 @@ mod tests {
     /// FIFO then says nothing of a blocked guest), and fails if that never
     /// happens. Returns the guest's task, which then reports whether it
     /// sees the hang-up, the client's typing task, which holds the client
-    /// until it is aborted, and the control channel, kept alive.
+    /// until it is aborted, the control channel, kept alive, and the flag,
+    /// for the pin to check again just before its trigger.
     #[cfg(unix)]
     async fn fill_fifo_with_the_guest_blocked(
         rig: Rig,
@@ -1488,6 +1491,7 @@ mod tests {
         CancellationToken,
         tokio::task::JoinHandle<()>,
         proxenos_sandbox::backend::control_channel::LiveControlChannel,
+        std::sync::Arc<std::sync::atomic::AtomicBool>,
     ) {
         use std::time::Duration;
 
@@ -1505,7 +1509,7 @@ mod tests {
                     return false;
                 }
             }
-            guest_sent.store(true, std::sync::atomic::Ordering::SeqCst);
+            guest_sent.store(true, std::sync::atomic::Ordering::Relaxed);
             guest_sees_hang_up(&mut guest).await
         });
         let mut client = rig.client;
@@ -1521,7 +1525,7 @@ mod tests {
         let channel = rig.channel;
         let filled = tokio::time::timeout(HANG_UP_DEADLINE, async {
             while channel.outgoing.capacity() != 0
-                || sent.load(std::sync::atomic::Ordering::SeqCst)
+                || sent.load(std::sync::atomic::Ordering::Relaxed)
                 || guest.is_finished()
             {
                 tokio::time::sleep(Duration::from_millis(10)).await;
@@ -1532,7 +1536,7 @@ mod tests {
             filled.is_ok(),
             "the FIFO never filled: the test means nothing"
         );
-        (guest, typing, rig.shutdown, rig.relay, channel)
+        (guest, typing, rig.shutdown, rig.relay, channel, sent)
     }
 
     /// t13/155 part 1: a client that goes while the outgoing FIFO is full and
@@ -1544,8 +1548,12 @@ mod tests {
     #[tokio::test]
     async fn attach_relay_hangs_up_a_full_fifo_when_the_client_goes() {
         let rig = Rig::start().await;
-        let (guest, typing, _shutdown, relay, _channel) =
+        let (guest, typing, _shutdown, relay, _channel, sent) =
             fill_fifo_with_the_guest_blocked(rig).await;
+        assert!(
+            !sent.load(std::sync::atomic::Ordering::Relaxed),
+            "the guest finished sending before the client went: the test means nothing"
+        );
         typing.abort();
         let _ = typing.await;
         let hung_up = tokio::time::timeout(HANG_UP_DEADLINE, guest).await;
@@ -1562,8 +1570,12 @@ mod tests {
     #[tokio::test]
     async fn attach_relay_hangs_up_a_full_fifo_on_shutdown() {
         let rig = Rig::start().await;
-        let (guest, typing, shutdown, relay, _channel) =
+        let (guest, typing, shutdown, relay, _channel, sent) =
             fill_fifo_with_the_guest_blocked(rig).await;
+        assert!(
+            !sent.load(std::sync::atomic::Ordering::Relaxed),
+            "the guest finished sending before shutdown: the test means nothing"
+        );
         shutdown.cancel();
         let hung_up = tokio::time::timeout(HANG_UP_DEADLINE, guest).await;
         typing.abort();
