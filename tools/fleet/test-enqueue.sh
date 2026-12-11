@@ -16,11 +16,14 @@
 # closed, a merge whose state lags its entry's removal, an entry that shows
 # up a sweep late, a queue or PR state that cannot be read, and the deadline
 # (set, reached on a failed sweep, cut short to, and the 3 h default), and the
-# stall line: once per run at or past ENQUEUE_STALL_SECS, silent below it, on
-# hosted labels (ubuntu-, windows-, macos-), on a job with a runner or
+# stall line: once per run and job at or past ENQUEUE_STALL_SECS (a job other
+# than linux, two jobs in one run, a second job that starts waiting after the
+# first was named, a job beside others that must not be named), silent below
+# it, on hosted labels (ubuntu-, windows-, macos-), on a job with a runner or
 # already started, on a wait that is not a whole number, on a run with no
-# `linux` job, on a failed jobs read and on a concluded run (no jobs read at
-# all), and a bad ENQUEUE_STALL_SECS. The fake counts queue reads (the check before the PR's
+# jobs, on a failed jobs read and on a concluded run (no jobs read at all),
+# never printing the labels and printing a name's control bytes as spaces,
+# and a bad ENQUEUE_STALL_SECS. The fake counts queue reads (the check before the PR's
 # own state is read 1, each watch sweep one more); a scenario's `queue.N` /
 # `state.N` / `run.N` / `jobs.N` answer from read N on until a higher N takes
 # over. Registered in panoptest.toml.
@@ -84,11 +87,11 @@ case "$*" in
     latest state OPEN; echo ;;
   'run list --event merge_group --limit 100 --json databaseId,headBranch,status,conclusion --jq '*)
     latest run ;;
-  # A run's jobs, as the filter prints the `linux` one: status, runner name,
-  # labels and seconds waited, unit-separated; nothing when the run has no
-  # `linux` job, which the filter's `// empty` makes so (matched here, since
-  # the fake stands in for gh's jq). Each read records its run id.
-  'api repos/{owner}/{repo}/actions/runs/'*'/jobs?per_page=100 --jq [.jobs[] | select(.name == "linux")][0] // empty'*)
+  # A run's jobs, as the filter prints them: one row per job, its name in
+  # base64, then status, runner name, labels and seconds waited,
+  # unit-separated; nothing for a run with no jobs. Each read records its run
+  # id.
+  'api repos/{owner}/{repo}/actions/runs/'*'/jobs?per_page=100 --jq .jobs[] | [(.name | @base64), '*)
     id="${2#repos/\{owner\}/\{repo\}/actions/runs/}"; echo "${id%%/*}" >>"$FAKE/jobs_read"
     if [ -e "$FAKE/jobsfail" ]; then echo 'HTTP 502: Bad Gateway' >&2; exit 1; fi
     latest jobs ;;
@@ -529,10 +532,13 @@ row watch-deadline-default 3 20 "1 --head $SHA --watch" \
 
 # --- the stall line: report only ---------------------------------------------
 
-# jobs <scenario> <N> <status> <runner name> <labels> <seconds waited>: the
-# `linux` job as the jobs filter prints it, from queue read N on. The labels
-# are made up; the script never prints them.
-jobs() { local IFS="$US" f=("$3" "$4" "$5" "$6"); printf '%s\n' "${f[*]}" >"$tmp/$1/jobs.$2"; }
+# jobs <scenario> <N> <name> <status> <runner name> <labels> <seconds waited>:
+# one job, as the jobs filter prints it, added to what the jobs read answers
+# from queue read N on. The labels are made up; the script never prints them.
+jobs() {
+  local IFS="$US" f=("$(printf '%s' "$3" | base64 | tr -d '\n')" "$4" "$5" "$6" "$7")
+  printf '%s\n' "${f[*]}" >>"$tmp/$1/jobs.$2"
+}
 # A queue run in progress at sweep 2 (read 2) whose PR merges at sweep 3.
 stall_pr() {
   ok_pr "$1"
@@ -541,16 +547,17 @@ stall_pr() {
   put "$1" run.2 '901 in_progress\n'
   put "$1" state.3 'MERGED'
 }
-STALL='its linux job has waited'
+STALL='job has waited'
 
-# Past the 300 s default: one line naming the run and the wait, and that run's
-# jobs are not read again; the exit is the merge's.
+# Past the 300 s default: one line naming the run, the job and the wait. The
+# run is read again on the next sweep, and the job is not named again; the
+# exit is the merge's.
 stall_pr watch-stall-fires
 put watch-stall-fires state.3 'OPEN'
 put watch-stall-fires state.4 'MERGED'
-jobs watch-stall-fires 2 queued '' pool-a 412
-jobs watch-stall-fires 3 queued '' pool-a 472
-put watch-stall-fires want_jobs '901'
+jobs watch-stall-fires 2 linux queued '' pool-a 412
+jobs watch-stall-fires 3 linux queued '' pool-a 472
+put watch-stall-fires want_jobs '901\n901'
 row watch-stall-fires 0 4 "1 --head $SHA --watch" 'none:a read failed' \
   "once:$STALL" 'merge_group run 901: its linux job has waited 412s with no runner (ENQUEUE_STALL_SECS=300); report only' \
   'MERGED #1 after 120s'
@@ -560,77 +567,138 @@ stall_pr watch-stall-new-run
 put watch-stall-new-run state.3 'OPEN'
 put watch-stall-new-run run.3 '902 in_progress\n'
 put watch-stall-new-run state.4 'MERGED'
-jobs watch-stall-new-run 2 queued '' pool-a 412
-jobs watch-stall-new-run 3 queued '' pool-a 330
+jobs watch-stall-new-run 2 linux queued '' pool-a 412
+jobs watch-stall-new-run 3 linux queued '' pool-a 330
 put watch-stall-new-run want_jobs '901\n902'
 row watch-stall-new-run 0 4 "1 --head $SHA --watch" \
   'merge_group run 901: its linux job has waited 412s' 'merge_group run 902: its linux job has waited 330s'
 
+# Any job, not only linux: a windows job on its self-hosted runner's labels.
+stall_pr watch-stall-windows-job
+jobs watch-stall-windows-job 2 windows queued '' win-pool 412
+put watch-stall-windows-job want_jobs '901'
+row watch-stall-windows-job 0 3 "1 --head $SHA --watch" "once:$STALL" \
+  'merge_group run 901: its windows job has waited 412s with no runner'
+
+# Two jobs waiting in one run: one line each, each once over two sweeps.
+stall_pr watch-stall-two-jobs
+put watch-stall-two-jobs state.3 'OPEN'
+put watch-stall-two-jobs state.4 'MERGED'
+jobs watch-stall-two-jobs 2 linux queued '' pool-a 412
+jobs watch-stall-two-jobs 2 macos queued '' mac-pool 500
+jobs watch-stall-two-jobs 3 linux queued '' pool-a 472
+jobs watch-stall-two-jobs 3 macos queued '' mac-pool 560
+put watch-stall-two-jobs want_jobs '901\n901'
+row watch-stall-two-jobs 0 4 "1 --head $SHA --watch" \
+  'once:its linux job has waited' 'once:its macos job has waited' \
+  'its linux job has waited 412s' 'its macos job has waited 500s'
+
+# A job that crosses the threshold a sweep after another job in the SAME run
+# was named still gets its line.
+stall_pr watch-stall-second-job-later
+put watch-stall-second-job-later state.3 'OPEN'
+put watch-stall-second-job-later state.4 'MERGED'
+jobs watch-stall-second-job-later 2 linux queued '' pool-a 412
+jobs watch-stall-second-job-later 2 ios queued '' mac-pool 250
+jobs watch-stall-second-job-later 3 linux queued '' pool-a 472
+jobs watch-stall-second-job-later 3 ios queued '' mac-pool 310
+put watch-stall-second-job-later want_jobs '901\n901'
+row watch-stall-second-job-later 0 4 "1 --head $SHA --watch" \
+  'once:its linux job has waited' 'its linux job has waited 412s' 'once:its ios job has waited 310s'
+
+# Only the job that is waiting is named: not one on hosted labels, one with a
+# runner, or one below the threshold, in the same run.
+stall_pr watch-stall-mixed-run
+jobs watch-stall-mixed-run 2 factor-helper queued '' 'ubuntu-latest' 900
+jobs watch-stall-mixed-run 2 linux-app-check queued '' pool-a 900
+jobs watch-stall-mixed-run 2 windows queued 'runner-1' win-pool 900
+jobs watch-stall-mixed-run 2 macos queued '' mac-pool 299
+put watch-stall-mixed-run want_jobs '901'
+row watch-stall-mixed-run 0 3 "1 --head $SHA --watch" "once:$STALL" \
+  'its linux-app-check job has waited 900s' 'none:factor-helper' 'none:its windows job' 'none:its macos job'
+
+# The labels decide and are never printed.
+stall_pr watch-stall-labels-unprinted
+jobs watch-stall-labels-unprinted 2 linux queued '' 'self-hosted,guest-pool-label' 900
+put watch-stall-labels-unprinted want_jobs '901'
+row watch-stall-labels-unprinted 0 3 "1 --head $SHA --watch" "once:$STALL" 'its linux job has waited 900s' \
+  'none:guest-pool-label' 'none:self-hosted'
+
+# A name's bytes outside printable ASCII print as spaces: an escape sequence,
+# a newline, the unit separator and a C1 control (U+009B, 0xC2 0x9B) reach
+# the terminal as plain text. The C1 control's two bytes are the two spaces
+# before `e` (a lone 0xC2 cannot be a grep needle in a UTF-8 locale).
+stall_pr watch-stall-control-chars
+jobs watch-stall-control-chars 2 $'a\033[2Jb\nc\037d\302\233e' queued '' pool-a 900
+put watch-stall-control-chars want_jobs '901'
+row watch-stall-control-chars 0 3 "1 --head $SHA --watch" "once:$STALL" \
+  'its a [2Jb c d  e job has waited 900s' "none:"$'\033'
+
 # "Or longer": the wait at exactly the threshold fires.
 stall_pr watch-stall-at-threshold
-jobs watch-stall-at-threshold 2 queued '' pool-a 300
+jobs watch-stall-at-threshold 2 linux queued '' pool-a 300
 put watch-stall-at-threshold want_jobs '901'
 row watch-stall-at-threshold 0 3 "1 --head $SHA --watch" "once:$STALL" 'has waited 300s with no runner'
 
 stall_pr watch-stall-below
-jobs watch-stall-below 2 queued '' pool-a 299
+jobs watch-stall-below 2 linux queued '' pool-a 299
 put watch-stall-below want_jobs '901'
 row watch-stall-below 0 3 "1 --head $SHA --watch" "none:$STALL" 'MERGED #1 after 60s'
 
 stall_pr watch-stall-threshold
 put watch-stall-threshold stall_secs '900'
-jobs watch-stall-threshold 2 queued '' pool-a 899
+jobs watch-stall-threshold 2 linux queued '' pool-a 899
 put watch-stall-threshold want_jobs '901'
 row watch-stall-threshold 0 3 "1 --head $SHA --watch" "none:$STALL" 'MERGED #1 after 60s'
 
 stall_pr watch-stall-hosted
-jobs watch-stall-hosted 2 queued '' 'ubuntu-latest' 900
+jobs watch-stall-hosted 2 linux queued '' 'ubuntu-latest' 900
 put watch-stall-hosted want_jobs '901'
 row watch-stall-hosted 0 3 "1 --head $SHA --watch" "none:$STALL" 'MERGED #1 after 60s'
 
 # One label that is not a hosted image name is enough.
 stall_pr watch-stall-mixed-labels
-jobs watch-stall-mixed-labels 2 queued '' 'ubuntu-latest,pool-a' 900
+jobs watch-stall-mixed-labels 2 linux queued '' 'ubuntu-latest,pool-a' 900
 put watch-stall-mixed-labels want_jobs '901'
 row watch-stall-mixed-labels 0 3 "1 --head $SHA --watch" "once:$STALL"
 
 stall_pr watch-stall-assigned
-jobs watch-stall-assigned 2 queued 'runner-1' pool-a 900
+jobs watch-stall-assigned 2 linux queued 'runner-1' pool-a 900
 put watch-stall-assigned want_jobs '901'
 row watch-stall-assigned 0 3 "1 --head $SHA --watch" "none:$STALL" 'MERGED #1 after 60s'
 
 stall_pr watch-stall-started
-jobs watch-stall-started 2 in_progress '' pool-a 900
+jobs watch-stall-started 2 linux in_progress '' pool-a 900
 put watch-stall-started want_jobs '901'
 row watch-stall-started 0 3 "1 --head $SHA --watch" "none:$STALL" 'MERGED #1 after 60s'
 
 # The other hosted image names are hosted too.
 stall_pr watch-stall-hosted-windows
-jobs watch-stall-hosted-windows 2 queued '' 'windows-latest' 900
+jobs watch-stall-hosted-windows 2 windows queued '' 'windows-latest' 900
 put watch-stall-hosted-windows want_jobs '901'
 row watch-stall-hosted-windows 0 3 "1 --head $SHA --watch" "none:$STALL" 'MERGED #1 after 60s'
 
 stall_pr watch-stall-hosted-macos
-jobs watch-stall-hosted-macos 2 queued '' 'macos-15' 900
+jobs watch-stall-hosted-macos 2 macos queued '' 'macos-15' 900
 put watch-stall-hosted-macos want_jobs '901'
 row watch-stall-hosted-macos 0 3 "1 --head $SHA --watch" "none:$STALL" 'MERGED #1 after 60s'
 
 # A wait that is not a whole number of seconds never reaches the comparison.
 stall_pr watch-stall-bad-wait
-jobs watch-stall-bad-wait 2 queued '' pool-a '12:00'
+jobs watch-stall-bad-wait 2 linux queued '' pool-a '12:00'
 put watch-stall-bad-wait want_jobs '901'
 row watch-stall-bad-wait 0 3 "1 --head $SHA --watch" "none:$STALL" 'none:syntax error' 'MERGED #1 after 60s'
 
-# A run with no `linux` job: the filter prints nothing, and nothing is said.
-stall_pr watch-stall-no-linux-job
-put watch-stall-no-linux-job want_jobs '901'
-row watch-stall-no-linux-job 0 3 "1 --head $SHA --watch" "none:$STALL" 'MERGED #1 after 60s'
+# A run with no jobs: the filter prints nothing, and nothing is said.
+stall_pr watch-stall-no-jobs
+put watch-stall-no-jobs want_jobs '901'
+row watch-stall-no-jobs 0 3 "1 --head $SHA --watch" "none:$STALL" 'MERGED #1 after 60s'
 
 # A jobs read that fails is "none": no line, no failed-read count, the same
 # exit and sweeps as without it.
 stall_pr watch-stall-read-fails
 put watch-stall-read-fails jobsfail ''
-jobs watch-stall-read-fails 2 queued '' pool-a 900
+jobs watch-stall-read-fails 2 linux queued '' pool-a 900
 put watch-stall-read-fails want_jobs '901'
 row watch-stall-read-fails 0 3 "1 --head $SHA --watch" "none:$STALL" 'none:a read failed' 'none:HTTP 502' \
   'MERGED #1 after 60s'
@@ -638,7 +706,7 @@ row watch-stall-read-fails 0 3 "1 --head $SHA --watch" "none:$STALL" 'none:a rea
 # A concluded run's jobs are never read.
 stall_pr watch-stall-concluded
 put watch-stall-concluded run.2 '901 failure\n'
-jobs watch-stall-concluded 2 queued '' pool-a 900
+jobs watch-stall-concluded 2 linux queued '' pool-a 900
 put watch-stall-concluded want_jobs ''
 row watch-stall-concluded 0 3 "1 --head $SHA --watch" "none:$STALL" 'MERGED #1 after 60s'
 

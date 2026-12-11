@@ -387,15 +387,14 @@ tools/fleet/enqueue.sh 565 --head 1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b --res
   `ENQUEUE_WATCH_MAX_SECS` (default 10800, 3 h); the last wait is cut short
   to the deadline, so the watch ends at it.
 - While that run has no conclusion, `--watch` also reads its jobs and prints
-  ONE line per run when its `linux` job has waited with no runner for
+  ONE line per run and job for every job that has waited with no runner for
   `ENQUEUE_STALL_SECS` (default 300) or longer, unless every label it waits
-  for is a GitHub-hosted image name. That test assumes no self-hosted label
-  starts with `ubuntu-`, `windows-` or `macos-`. The line names the run and
-  the wait, never the labels. Only `linux` is read: any other job waiting on
-  a self-hosted runner is not reported (windows, macos, ios through
-  WINDOWS_RUNNER, MACOS_RUNNER, IOS_RUNNER; linux-app-check and linux-app-build
-  through LINUX_APP_RUNNER, which can name the same guest pool; owed
-  release-readiness/t13/150). It is a report only: unsetting the runner lever or
+  for is a GitHub-hosted image name: `linux`, `windows`, `macos`, `ios`,
+  `linux-app-check` and `linux-app-build` alike, whichever runner lever routes
+  them. That test assumes no self-hosted label starts with `ubuntu-`,
+  `windows-` or `macos-`. The line names the run, the job and the wait, never
+  the labels; the job's name is printed with every byte outside printable
+  ASCII as a space. It is a report only: unsetting the runner lever or
   re-enqueueing stays a person's call, a failed jobs read prints nothing, and no
   exit status depends on it.
 

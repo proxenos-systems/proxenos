@@ -56,16 +56,16 @@
 # queue state, so a stuck queue cannot hold a session forever. The last wait is
 # cut short to the deadline, so the watch ends at it, not up to an interval
 # past it.
-# While that run has no conclusion, each sweep also reads its jobs: a `linux`
-# job queued with no runner, on labels that are not all GitHub-hosted image
-# names (`ubuntu-*`, `windows-*`, `macos-*`), for ENQUEUE_STALL_SECS (default
-# 300) or longer gets ONE line per run naming the run and the wait (the queue
-# runs that job on a runner pool nothing fails over by itself). Only `linux`
-# is read: any other job waiting on a self-hosted runner is not reported
-# (windows, macos, ios through WINDOWS_RUNNER, MACOS_RUNNER, IOS_RUNNER;
-# linux-app-check and linux-app-build through LINUX_APP_RUNNER, which can name
-# the same guest pool; owed t13/150). Report only: a failed jobs read is "none", and no
-# exit status depends on it.
+# While that run has no conclusion, each sweep also reads its jobs: every job
+# queued with no runner, on labels that are not all GitHub-hosted image names
+# (`ubuntu-*`, `windows-*`, `macos-*`), for ENQUEUE_STALL_SECS (default 300)
+# or longer gets ONE line per run and job naming the run, the job and the wait
+# (each runner lever, LINUX_RUNNER, LINUX_APP_RUNNER, WINDOWS_RUNNER,
+# MACOS_RUNNER and IOS_RUNNER, routes its jobs to runners nothing fails over
+# by itself). The job's name is printed with every byte outside printable
+# ASCII as a space (a merge_group run's job names come from the PR's own
+# workflow); its labels never are. Report only: a failed jobs read is "none",
+# and no exit status depends on it.
 # tools/fleet/test-enqueue.sh is the table.
 #
 # Exit: 0 enqueued (with --watch or --resume: merged); 1 refused by this
@@ -210,25 +210,29 @@ else
   seen="${got} (the enqueue's answer; not read since)"
 fi
 
-# The seconds run $1's `linux` job has waited, printed only when it is queued
-# with no runner, not on GitHub-hosted labels alone, and has waited
-# ENQUEUE_STALL_SECS or longer. The labels decide; they are never printed
-# (they are a repo variable's value). gh's jq does the date arithmetic.
-linux_stall() {
-  local row status runner labels waited
-  row="$(gh api "repos/{owner}/{repo}/actions/runs/$1/jobs?per_page=100" \
-    --jq '[.jobs[] | select(.name == "linux")][0] // empty
-      | [.status, (.runner_name // ""), (.labels | join(",")),
+# Every job of run $1 that is queued with no runner, not on GitHub-hosted
+# labels alone, and has waited ENQUEUE_STALL_SECS or longer, as one
+# "name<US>seconds" line each. The labels decide; they are never printed
+# (they are a repo variable's value). gh's jq does the date arithmetic. The
+# name crosses jq as base64, so no byte in it can split a row or a field, and
+# is decoded here with every byte outside printable ASCII made a space, so
+# what reaches the terminal is plain text.
+self_hosted_stalls() {
+  local rows name64 status runner labels waited
+  rows="$(gh api "repos/{owner}/{repo}/actions/runs/$1/jobs?per_page=100" \
+    --jq '.jobs[] | [(.name | @base64), .status, (.runner_name // ""), (.labels | join(",")),
          (now - (.created_at | fromdateiso8601) | floor | tostring)] | join("\u001f")' 2>/dev/null)" || return 0
-  IFS=$'\037' read -r status runner labels waited <<<"$row"
-  [[ "$status" == queued && -z "$runner" && "$waited" =~ ^[0-9]+$ ]] || return 0
-  [[ "$labels" =~ ^(ubuntu|windows|macos)-[^,]*(,(ubuntu|windows|macos)-[^,]*)*$ ]] && return 0
-  [[ "$waited" -ge "$stall" ]] && echo "$waited"
+  while IFS=$'\037' read -r name64 status runner labels waited; do
+    [[ "$status" == queued && -z "$runner" && "$waited" =~ ^[0-9]+$ ]] || continue
+    [[ "$labels" =~ ^(ubuntu|windows|macos)-[^,]*(,(ubuntu|windows|macos)-[^,]*)*$ ]] && continue
+    [[ "$waited" -ge "$stall" ]] || continue
+    printf '%s\037%s\n' "$(printf '%s' "$name64" | base64 -d 2>/dev/null | LC_ALL=C tr -c ' -~' ' ')" "$waited"
+  done <<<"$rows"
   return 0
 }
 
 last=""
-stall_run=""
+reported=""
 absent=0
 failures=0
 started="$(date +%s)"
@@ -287,14 +291,18 @@ while :; do
     CLOSED) echo "#${pr} was CLOSED without merging" >&2; exit 1 ;;
   esac
   # Only on a sweep that goes on: a run with no conclusion shows its status
-  # (GitHub's run statuses), which is when its linux job can still be waiting.
+  # (GitHub's run statuses), which is when its jobs can still be waiting. A run
+  # is read on every such sweep, so a job that starts waiting after another has
+  # been reported is still seen; `reported` holds each run:job already named.
   case "${run#* }" in
     requested|queued|pending|waiting|in_progress)
-      if [[ "${run%% *}" != "$stall_run" ]] && waited="$(linux_stall "${run%% *}")" && [[ -n "$waited" ]]; then
-        printf '%s  merge_group run %s: its linux job has waited %ss with no runner (ENQUEUE_STALL_SECS=%s); report only, nothing was changed\n' \
-          "$(date -u +%H:%M:%SZ)" "${run%% *}" "$waited" "$stall"
-        stall_run="${run%% *}"
-      fi ;;
+      while IFS=$'\037' read -r job waited; do
+        [[ -n "$waited" ]] || continue
+        grep -Fxq -- "${run%% *}:${job}" <<<"$reported" && continue
+        printf '%s  merge_group run %s: its %s job has waited %ss with no runner (ENQUEUE_STALL_SECS=%s); report only, nothing was changed\n' \
+          "$(date -u +%H:%M:%SZ)" "${run%% *}" "$job" "$waited" "$stall"
+        reported+="${run%% *}:${job}"$'\n'
+      done < <(self_hosted_stalls "${run%% *}") ;;
   esac
   if mine="$(grep "^#${pr}:" <<<"$entries")"; then
     absent=0
