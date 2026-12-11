@@ -135,8 +135,11 @@ unchanged — no bun exists in either lane.
   another filesystem mounted there) fails the wipe, and so the nightly, every
   night until it is removed by hand; `target/` is not wiped meanwhile. An
   earlier aside that passes them but cannot be deleted is named in an error
-  and `target/` is still wiped, but the wipe step then fails, so that night's
-  warm is skipped, every night until the aside is removed by hand. Before
+  and `target/` is still renamed and its delete tried, but the wipe step then
+  fails, so that night's warm is skipped, each night the aside still cannot
+  be deleted (a lock may clear; a denied file is removed by hand). This
+  night's aside that cannot be deleted is named in an error too, and the next
+  night retries it. Before
   this, an aside was never looked at and the night went on.
 - **One runner** serializes PR `macos` and `ios` jobs the hosted pool ran in
   parallel — a measured decision at flip time; each lane's variable is its

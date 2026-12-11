@@ -312,9 +312,12 @@ jobs:
         # removed by hand. An earlier aside that passes them but cannot be
         # deleted (a locked or denied file, maybe why it was left) is named in
         # an error and does not stop target/'s wipe; the step then fails, so
-        # that night's warm is skipped, and every night does the same until it
-        # is removed by hand. This job holds the runner's one slot, so nothing
-        # else is using target/ or an aside (no process check needed).
+        # that night's warm is skipped, each night it still cannot be deleted
+        # (a lock may clear; a denied file is removed by hand). This night's
+        # aside that cannot be deleted is named in an error too, and the step
+        # fails; the next night retries it. This job holds the runner's one
+        # slot, so nothing else is using target/ or an aside (no process check
+        # needed).
         shell: bash
         env:
           RUNNER_ENV: ${{ runner.environment }}
@@ -393,7 +396,7 @@ jobs:
             if rm -rf -- "$ws/${a:?}"; then
               echo "deleted an earlier aside, $ws/$a"
             else
-              echo "::error title=target wipe::could not delete the earlier aside $ws/$a; it fails this step every night until removed by hand"
+              echo "::error title=target wipe::could not delete the earlier aside $ws/$a; it fails this step each night it still cannot be deleted (a lock may clear; a denied file is removed by hand)"
               bad=1
             fi
           done
@@ -404,7 +407,10 @@ jobs:
           fi
           mv target "$aside"
           echo "renamed $ws/target -> $ws/$aside"
-          rm -rf -- "$ws/${aside:?}"
+          if ! rm -rf -- "$ws/${aside:?}"; then
+            echo "::error title=target wipe::could not delete this night's aside $ws/$aside (target/ was renamed, not deleted); the next night retries it"
+            exit 1
+          fi
           echo "deleted $ws/$aside"
           [ "$bad" = 0 ] || exit 1
       - name: Runner bootstrap assertions (self-hosted)
@@ -501,7 +507,8 @@ jobs:
           # A real directory that is not itself a mount point (on its parent's
           # filesystem), so mv is a rename, never a copy. Only the named
           # directory is checked: rm -rf still descends into a filesystem
-          # mounted below it, as it did on target/ before asides were removed.
+          # mounted below it, as it already did on target/ before this step
+          # deleted earlier asides.
           checked_dir() {
             { [ -d "$1" ] && [ ! -L "$1" ]; } || fail "$ws/$1 is not a real directory"
             local tdev pdev
@@ -538,7 +545,7 @@ jobs:
             if rm -rf -- "$ws/${a:?}"; then
               echo "deleted an earlier aside, $ws/$a"
             else
-              echo "::error title=target wipe::could not delete the earlier aside $ws/$a; it fails this step every night until removed by hand"
+              echo "::error title=target wipe::could not delete the earlier aside $ws/$a; it fails this step each night it still cannot be deleted (a lock may clear; a denied file is removed by hand)"
               bad=1
             fi
           done
@@ -549,7 +556,10 @@ jobs:
           fi
           mv target "$aside"
           echo "renamed $ws/target -> $ws/$aside"
-          rm -rf -- "$ws/${aside:?}"
+          if ! rm -rf -- "$ws/${aside:?}"; then
+            echo "::error title=target wipe::could not delete this night's aside $ws/$aside (target/ was renamed, not deleted); the next night retries it"
+            exit 1
+          fi
           echo "deleted $ws/$aside"
           [ "$bad" = 0 ] || exit 1
       - name: Runner bootstrap assertions (self-hosted)
