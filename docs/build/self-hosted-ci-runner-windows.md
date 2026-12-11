@@ -236,8 +236,13 @@ distinguished the two.
   the bootstrap disk floor (60 GB against a 1.8 TB drive) stays the backstop.
   The wipe does not touch NETWORK SERVICE's temp folder, which grows without
   bound and needs a hand cleanup (owed release-readiness/t9/38).
-  A failed delete leaves `target.wipe-<run>-<attempt>`, which nothing removes:
-  delete it by hand when that nightly is red (owed release-readiness/t13/143).
+  A failed or interrupted delete leaves `target.wipe-<run>-<attempt>`; the
+  next night's wipe deletes it by that exact name after the same checks as
+  `target/` (owed release-readiness/t13/143). An aside that fails those checks
+  (a link or a reparse point, or one that cannot be read) fails the wipe, and
+  so the nightly, every night until it is removed by hand; `target/` is not
+  wiped meanwhile. Before this, such an aside was never looked at and the
+  night went on.
 - **One runner serializes** PR windows jobs the hosted pool ran in
   parallel — measured at flip; the variable is the rollback.
 - **OS drift is loud, not absorbed**: the build-number pin (26300) fails

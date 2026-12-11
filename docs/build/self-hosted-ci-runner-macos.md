@@ -128,9 +128,13 @@ unchanged — no bun exists in either lane.
   `refresh-macos` job wipes the warm in-tree `target/` each night and
   rebuilds it with the `macos` lane's commands (the `target/` had reached
   146 GB); the bootstrap disk floor plus the cache report stay the backstops.
-  The FFI workspaces' own targets are not wiped. A failed delete leaves
-  `target.wipe-<run>-<attempt>`, which nothing removes: delete it by hand
-  when that nightly is red (owed release-readiness/t13/143).
+  The FFI workspaces' own targets are not wiped. A failed or interrupted
+  delete leaves `target.wipe-<run>-<attempt>`; the next night's wipe deletes
+  it by that exact name after the same checks as `target/` (owed
+  release-readiness/t13/143). An aside that fails those checks (a link, or
+  another filesystem mounted there) fails the wipe, and so the nightly, every
+  night until it is removed by hand; `target/` is not wiped meanwhile. Before
+  this, such an aside was never looked at and the night went on.
 - **One runner** serializes PR `macos` and `ios` jobs the hosted pool ran in
   parallel — a measured decision at flip time; each lane's variable is its
   rollback.
