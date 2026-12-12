@@ -4315,20 +4315,13 @@ See also `LICENSE`, `NOTICE`, `CONTRIBUTING.md`, `CLA-individual.md` /
 - **Mobile apps ship AGPL-3.0-only; for app repos the HA-CAA is a DISTRIBUTION
   prerequisite, not relicense optionality** (decided 2026-07-03; full statement in
   `licensing-and-contribution.md` "Mobile app licensing", mirrored in
-  `CONTRIBUTING.md`). Rationale: App Store terms are incompatible with (A)GPL
-  obligations (the VLC precedent), so the first-party store build is lawful only
-  while Proxenos Systems PBC holds complete copyright in the app — a single
-  unassigned outside patch makes the store binary an infringement of that
-  contributor's rights. Source-available was rejected (forfeits F-Droid; reads as a
-  tell on the most trust-sensitive component; buys nothing platform terms don't
-  already provide). Enforcement: no outside contribution merges into an app repo
-  without an executed HA-CAA — CI-gated alongside the SPDX checks. Scope line
-  (deliberate, one-way): attested-build gating (App Attest / Play Integrity, key
-  attestation) may be required for the **managed mesh tier only** — the sovereign
-  tier pairs any client by design, and narrowing that later would be the
-  tivoization drift this product exists to oppose. Auditability is delivered by
-  engineering (reproducible builds + published build attestation), not license
-  text; anti-clone weight rests on the PROXENOS mark + copyright standing.
+  `CONTRIBUTING.md`). Enforcement: no outside contribution merges into an app repo
+  without an executed HA-CAA, gated by the required CLA check on each pull request,
+  armed when the repository goes public. Scope line (deliberate, one-way):
+  attested-build gating (App Attest / Play Integrity, key attestation) may be
+  required for the **managed mesh tier only**; the sovereign tier pairs any client
+  by design. Auditability is delivered by engineering (reproducible builds +
+  published build attestation), not license text.
 
 ---
 
