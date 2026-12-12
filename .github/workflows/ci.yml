@@ -250,14 +250,15 @@ jobs:
     # linux-hosted-cache.yml keeps main's hosted rust-cache warm for the
     # failover: with LINUX_RUNNER unset, queue runs queued after it are hosted
     # again and restore that entry.
-    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && vars.LINUX_RUNNER || 'ubuntu-latest' }}
+    # PROBE ONLY, never merged: forces this job hosted for one run.
+    runs-on: ubuntu-latest
     # A self-hosted runner that wedges would otherwise hold a job for the 6-hour
     # default. Only the jobs that can land on hardware we own carry a timeout
     # (this one, linux-app-check and linux-app-build). The guests get 45. Hosted
     # gets 75, the linux-app-build budget: hosted was ~26 min warm (1585 s) and
     # a cold run, after a toolchain bump, is longer. The queue's check timeout
     # (120) bounds it from above.
-    timeout-minutes: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && vars.LINUX_RUNNER != '' && 45 || 75 }}
+    timeout-minutes: 75
     steps:
       - name: Free up runner disk
         # The linux job builds + embeds the real ~94 MB base image across every
