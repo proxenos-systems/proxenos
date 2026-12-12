@@ -76,13 +76,23 @@ standing `verify_snapshot`/`dump_members` pair.
       (rr-licence-texts-36).
 - [ ] Fleet healthy at the current epoch: `proxenos-test-client fleet
       status` shows the expected members and `installed_epoch`; capture it
-      (it is also the compose input's cross-check).
+      (it is also the compose input's cross-check). Healthy is each peer's
+      `presence`, read on both ends of every pair the ceremony relies on,
+      never a count of peers.
 - [ ] The subject user uuid in hand: an audit row's `actor_user` on the
       seat(s) the grants bind (`proxenos-test-client query-audit --limit 5`
       — the query returns OLDEST rows first, which lands on the
       authoritative `user.created` row and its `username`). A grant's
       `subject_user` is the seat's local human UserId — a wrong uuid
       authorizes nobody, visibly, in audit mode.
+- [ ] **Every `models` string is the provider catalog's exact id.** The
+      endpoint checks a grant against the pool's `model_variant_id` byte for
+      byte (`crates/proxenos-endpoint/src/serve.rs`), so an alias such as
+      `claude-haiku-4-5` covers no pool whose id is dated, and on an armed
+      seat that request is refused `no_matching_grant`. Before the compose,
+      read the ids the bound seat's own probe produced (`proxenos-test-client
+      pool list` there; register and probe the backend first if the record
+      is its first) and copy them into the manifest.
 - [ ] Per-seat `[grants]` posture READ and recorded — this ceremony
       installs; the arming runbook arms. *Amended 2026-09-21:* "`off`
       everywhere" was the first ceremony's precondition, not a standing
@@ -130,7 +140,7 @@ Write the grants manifest — the COMPLETE desired standing set:
         "provider_scopes": [
           { "provider": "anthropic", "any_endpoint_host": false,
             "endpoint_host": "api.anthropic.com",
-            "any_model": false, "models": ["claude-haiku-4-5"] }
+            "any_model": false, "models": ["claude-haiku-4-5-20251001"] }
         ],
         "any_request_class": false, "request_classes": ["small"]
       },
@@ -178,10 +188,17 @@ block, `installed_epoch` = the fleet's. AirDrop to the phone.
 `WindowWiden`, so extending a standing record is omit + NEW id (the fleet's
 convention: a `-2`, `-3` suffix), bindings byte-identical. The composer then
 reports `0 carried id(s)` and `N installed id(s) not carried forward`, a
-counted record starts a FRESH budget, and the phone shows N revocations and
-N additions with nothing pairing them (`future/0131`) — hand the approver an
-old → new table whose only deltas are the id and the window, and diff the
-renewed bindings against the PREVIOUS set's signed bindings at §5.
+counted record starts a FRESH budget. The phone pairs each such renewal: a
+revoked record and an added one whose signed bytes differ only in id,
+`not_before_unix`, `expires_at_unix` and `use_count` show as ONE row under
+"Reissued by this ceremony (N)", and the approve button counts them as "N
+reissued" (`pairReissues` in `ios/ProxenosRoot/ProxenosRoot/GrantDiff.swift`).
+A record whose binding or any other field changed, or one that shares its
+pairing key with a third record, does not pair: it shows as a revocation and
+an addition. Write the expected diff in the phone's terms (REVOKED, Reissued,
+Added, Changed, the unchanged count); still hand the approver an old → new
+table whose only deltas are the id and the window, and diff the renewed
+bindings against the PREVIOUS set's signed bindings at §5.
 
 **A member drop.** `--existing` lists the members who STAY; the leaving uuid
 is simply absent, and the new snapshot tombstones it (ADR 0030). Before
@@ -198,9 +215,14 @@ coordinator the drop can travel through.
 ## 4. Phone: approve + sign
 
 EXPECT at import, in screen order — Membership (every continuing member
-unchanged) → Relays (unchanged) → **Grant plane**: `Grant set: seq
+unchanged; with no member or relay change, the one line "Membership and
+relay ceiling unchanged — a re-mint refreshing validity windows.", which is
+the screen's relay statement: there is no separate Relays screen, and a
+relay change shows as its own "Relay authorized", "Relay de-authorized" or
+"Relay changed" row) → **Grant plane**: `Grant set: seq
 (last) → $SEQ`, the cadence row, the fleet-scope row, then the sections —
-REVOKED first and always expanded (first ceremony: none), ADDED (every
+REVOKED first and always expanded (first ceremony: none), REISSUED (§3's
+paired renewals), ADDED (every
 new grant's full card: seat petname + words, the subject's "any
 principal, including agents" line with the NEW-user badge on first
 appearance, window, budget, bindings dimension by dimension — amber `ANY`
