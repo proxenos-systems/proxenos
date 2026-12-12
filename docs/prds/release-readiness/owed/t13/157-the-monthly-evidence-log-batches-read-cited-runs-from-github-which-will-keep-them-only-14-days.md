@@ -1,4 +1,4 @@
-# owed/release-readiness/t13/NN — the monthly evidence-log batches read cited runs from GitHub, which will keep them only 14 days
+# owed/release-readiness/t13/157 — the monthly evidence-log batches read cited runs from GitHub, which will keep them only 14 days
 
 > **Status:** Owed
 > **Kind:** defect
@@ -6,7 +6,7 @@
 > **Owed-because:** cost
 > **Blocking:** Fixed before the first monthly logs batch made after retention is cut to 14 days (rr-owed-monthly-sourcing-1).
 > **Filed:** 2026-12-12 — orchestrator, from the operator's go-public SRC-7 option-1 pick (the
-> release-readiness PRD's SRC-7); number placeholder until proxenos-cf assigns
+> release-readiness PRD's SRC-7); number assigned by the orchestrator
 
 ## The gap
 

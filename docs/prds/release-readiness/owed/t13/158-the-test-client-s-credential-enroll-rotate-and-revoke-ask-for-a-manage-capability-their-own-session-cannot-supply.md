@@ -1,4 +1,4 @@
-# owed/release-readiness/t13/NN — the test client's credential enroll, rotate and revoke ask for a manage capability their own session cannot supply
+# owed/release-readiness/t13/158 — the test client's credential enroll, rotate and revoke ask for a manage capability their own session cannot supply
 
 > **Status:** Owed
 > **Kind:** defect
@@ -6,7 +6,7 @@
 > **Owed-because:** cost
 > **Blocking:** None (operator, 2026-12-12)
 > **Filed:** 2026-12-12 — docs-golive, from the standing-grant ceremony of 2026-12-11 (its key was
-> enrolled through the app); arbiter ruling rr-docs-golive-t605-1; number placeholder until assigned
+> enrolled through the app); arbiter ruling rr-docs-golive-t605-1; number assigned by the orchestrator
 
 ## The gap
 
