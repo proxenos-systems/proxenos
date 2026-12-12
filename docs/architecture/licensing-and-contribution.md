@@ -87,10 +87,11 @@ full use of their own work). This is deliberately the *strict* end:
   project's favor, so changing the CLA for *future* contributors never un-assigns
   what is already assigned. The reverse (license → assignment) would require
   re-papering every prior contributor, so we start strict.
-- The **protective invariant is CLA *coverage***, not the flavor. The bot records
-  per-contributor which agreement was signed, so the flavor may evolve (on
-  evidence of contributor friction — PR sign-off drop-off) without ever leaving a
-  gap. Trigger on data, not anticipation.
+- The **protective invariant is CLA *coverage***, not the flavor. The app records
+  each contributor's individual agreement, and an employer's entity agreement is
+  filed by hand before that person's pull request merges, so the flavor may evolve
+  (on evidence of contributor friction — PR sign-off drop-off) without ever
+  leaving a gap. Trigger on data, not anticipation.
 
 **The load-bearing selection (§2.3 "Outbound License").** Harmony separates *who
 owns* the contribution (the assignment, §2.1/2.2) from *what the project promises

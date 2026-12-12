@@ -304,7 +304,9 @@ numbered SRC-n. Done when:
   2026-11-02). No workflow here uses that trigger, so the block adds no
   control to this line and removes no step.
 - **REL-4, whole.** Patent and trademark are filed; the CLA is armed at the
-  flip; the `deny.toml` mask set is re-dispositioned.
+  flip, and that clause is evidenced as the flip's own step, right after the
+  repository goes public, while the rest of REL-4 is checked before the flip;
+  the `deny.toml` mask set is re-dispositioned.
 - **REL-10, whole.** An accepted-risk line exists for the personal email in
   history (`.mailmap:1` plus ~495 commits). History is never rewritten
   here: evidence records pin heads that must stay ancestors.

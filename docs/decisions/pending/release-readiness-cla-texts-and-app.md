@@ -1,8 +1,19 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-933-934-picks-and-recordcheck-1 | 2026-12-12 | Operator: the REL-4 line's CLA clause is evidenced as the flip's own step; both agreement texts stay unchanged after the pull-request review. [§](#rr-933-934-picks-and-recordcheck-1--the-rel-4-line-and-the-texts-after-review) |
 | rr-b4-cla-approved-1 | 2026-12-12 | Operator: the two contributor agreement texts, `CLA-individual.md` and `CLA-entity.md`, are approved by name at their committed hashes. [§](#rr-b4-cla-approved-1--the-two-agreement-texts-approved) |
 | rr-go-public-d7-tool-1 | 2026-12-11 | Operator: the hosted CLA Assistant GitHub App enforces the CLA, in place of the CLA Assistant Lite workflow. [§](#rr-go-public-d7-tool-1--the-hosted-cla-assistant-app) |
 | rr-go-public-d7-repick-3 | 2026-12-11 | Operator: the CLA texts are the stock Harmony Contributor Assignment Agreements with Section 2.3 Option Five, armed at the flip. [§](#rr-go-public-d7-repick-3--the-stock-harmony-texts-armed-at-the-flip) |
+
+### rr-933-934-picks-and-recordcheck-1 — the REL-4 line and the texts after review
+
+- **Date:** 2026-12-12
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** After the pull-request review, how does the REL-4 line read, do the agreement texts change, and who decides the enforcement if the `license/cla` check cannot be required?
+- **Decision:** The REL-4 line is approved as worded: the CLA clause is evidenced as the flip's own step, right after the repository goes public, and the rest of REL-4 is checked before the flip. Both agreement texts stay unchanged after the pull-request review. The follow-ups say that if the check does not report on merge-queue refs it cannot be required, and how the CLA is enforced is then the operator's decision before outside pull requests are accepted.
+- **Why:** none recorded beyond the approval
+- **Supersedes:** rr-b4-cla-approved-1, for the REL-4 line only
 
 ### rr-b4-cla-approved-1 — the two agreement texts approved
 

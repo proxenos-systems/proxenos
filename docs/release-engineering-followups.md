@@ -165,16 +165,21 @@ links here rather than carrying the detail inline.
   with a `metadata` file whose form asks for agreement (required), full legal name
   (required), email (prefilled from GitHub) and whether the signer signs for
   themselves or for their employer (required), and link the repository to it at
-  cla-assistant.io; require the `license/cla` check on `main` (it would join
+  cla-assistant.io; allow the bot accounts that open pull requests here
+  (`dependabot[bot]` today) in the app's dashboard, before the check is
+  required; require the `license/cla` check on `main` (it would join
   `ci-gate`, which classic protection and the queue's ruleset both require; it
-  is required only after it is shown to report on merge-queue refs); export the
+  is required only after it is shown to report on merge-queue refs; if it does
+  not report there, it cannot be required, and how the CLA is enforced is then
+  the operator's decision before outside pull requests are accepted); export the
   signer list
   as CSV monthly, at each agreement-text change and before each tagged release,
   into `corporate-records/ip/`, each export beside a note of the agreement version
   signed (the commit hash of the CLA files and the Gist revision). An employer's
   entity agreement is signed out of band (a signed copy emailed to
-  legal@proxenos.systems) and filed in `corporate-records/ip/` before that
-  person's PR merges, as are the other executed instruments (employee/contractor
+  legal@proxenos.systems) and filed in `corporate-records/ip/`, noted with the
+  GitHub accounts it covers, before that person's PR merges, as are the other
+  executed instruments (employee/contractor
   IP assignments). Arming does not open outside pull requests, which are not
   accepted yet.
   (2) **Entity / IP assignment — RESOLVED at `0.16.1` (2026-07-09)**: the PBC is
