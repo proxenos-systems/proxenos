@@ -1550,6 +1550,8 @@ def lever_rows(text):
                            ("none", "steps: []")):
         unit(f"new-{label}-job-fails", False, fixture(extra=f"  new:\n    needs: preflight\n    {runs_on}\n"))
     unit("hosted-job-passes", True, fixture(extra="  new:\n    runs-on: ubuntu-latest\n    timeout-minutes: 30\n"))
+    unit("hosted-job-variable-timeout-fails", False, fixture(
+        extra="  new:\n    runs-on: ubuntu-latest\n    timeout-minutes: ${{ vars.NEW_TIMEOUT || 30 }}\n"))
     unit("lever-string-on-another-job-fails", False,
          fixture(extra=f"  new:\n    needs: preflight\n    runs-on: {LEVERS['macos'][0]}\n"))
     # The lint on fixture lines: every runs-on form that is not a hosted image
