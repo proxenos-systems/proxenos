@@ -1001,6 +1001,14 @@ links here rather than carrying the detail inline.
   section's `index` line, never by path. A transcript copied from a seat
   names each host by its bare seat name: strip the domain by hand before the
   commit.
+- **Old history is published as it stands (PRD REL-10 and SRC-6)**:
+
+  Accepted risk: the founder's personal email appears in .mailmap and as
+  author on about 495 early commits. History is not rewritten, because
+  evidence records pin commits that must stay ancestors.
+
+  Accepted risk: old commits contain home-directory paths and machine names.
+  The current tree is scrubbed; history is not rewritten, for the same reason.
 - **Dependency-advisory posture: a scheduled loud non-blocking lane; masks are
   loans that clear at the release.** Split 2026-08-07 (the DOMPurify
   GHSA-55q2-fjhq-7xh7 red-wall across every open PR was the forcing case):
