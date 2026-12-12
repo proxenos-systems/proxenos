@@ -660,13 +660,39 @@ PR-only warning can never catch. The watchdog also appends
 ### The go-public transition (fleet-wide)
 
 The current repo-scoped, non-ephemeral runners are a private-repository
-optimization, not a public-PR execution substrate. The go-public work is
-split in two (PRD REL-3; the follow-ups doc's fleet item is canonical). At
-the visibility flip, no fork's pull request may reach a self-hosted runner:
-the runners may stay for same-repository branches, with every `pull_request`
-and `merge_group` job routing a fork's pull request to a GitHub-hosted runner
-and no fork run approved while a self-hosted label exists. Before outside
-contributions are accepted, cut over: atomically delete
+optimization, not a public-PR execution substrate. The go-public work is split
+in two (PRD REL-3; the follow-ups doc's fleet item is canonical). At the
+visibility flip, a fork's pull request's own runs are GitHub-hosted, and a
+fork's pull request is never enqueued: the runners may stay for
+same-repository branches and the merge queue, with every `pull_request` job
+routing a fork's pull request to a GitHub-hosted runner and no fork run
+approved while a self-hosted label exists. `ci.yml` does this routing: each
+lever reads `preflight`'s `self_hosted_ok`, which is `'false'` for a pull
+request whose head is not a branch of this repository (and for an event with
+no routing rule); a push, a dispatch and a same-repository pull request keep
+the levers as set ([ci-runners.md](ci-runners.md), "A lever routes this
+repository's own branches only"). The queue stays on owned hardware so the
+tree that lands gets the Firecracker live tier. A wanted outside change is
+re-pushed as a branch here after review, `tools/fleet/enqueue.sh` refuses a
+fork's pull request, and `preflight` fails a merge-queue run whose newest
+entry is a fork's pull request, or cannot be read, before any job reaches
+owned hardware, as long as the fork leaves the workflow files unedited; the
+stated residual is a pull request enqueued behind a fork's before that fork
+entry's run fails, a window of minutes, which runs on owned hardware with the
+fork's change in its tree. A fork's own run is hosted and may fail on a
+hardware-only check, accepted for now. That routing, the tripwire, and the
+line lint in `scripts/ci-gate-table.py` over every workflow's runners stop a
+mistake; none is a security boundary. A fork's pull-request run, and a queue
+run holding a fork's change, execute the fork's own copy of the workflow, so a
+fork that edits `preflight`, or adds a workflow, defeats the tripwire, and a
+fork can edit the lint too. The boundary is fork-run approval, never approving
+a fork's run while a self-hosted runner exists; and never enqueueing a fork's
+pull request and the cutover below, the only controls against a hostile fork
+in the queue; the cutover comes before outside contributions are accepted. The
+live proof is the operator's synthetic fork pull request from an outside
+account, after the flip; until then, the table's rows.
+Before outside contributions are accepted, cut over:
+atomically delete
 `LINUX_RUNNER`, `LINUX_APP_RUNNER`, `MACOS_RUNNER`, `IOS_RUNNER`, and
 `WINDOWS_RUNNER`, clear
 `LINUX_POOL_MEMBERS`, then disable the local services and remove every

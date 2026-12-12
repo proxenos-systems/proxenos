@@ -21,6 +21,11 @@ delete `tools/fleet/` and nothing else breaks.
 2. **SSH.** Add the host to `~/.ssh/config` (auth via your existing agent; keep
    `ForwardAgent no`). Off-network, the Mac's WireGuard→Unifi tunnel + Technitium
    DNS make `odin.idealsolenoid.com` resolve and route unchanged.
+   On mac-dev, `ssh odin-dev` is the mesh door (`Host odin-dev` /
+   `HostName <uuid>.mesh`), not a LAN path: it rides the standing grant set's
+   ssh-admission record on odin-dev for dialer mac-dev, so if that record
+   lapses, the remote Linux gate from mac-dev stops. Its renewal is the grant
+   ceremony's (`docs/prds/gortyn/phase-1-grant-ceremony-runbook.md`).
 
 3. **Remote toolchain.** On the atomic-Fedora devbox, get the toolchain + build deps
    on the host shell **without rpm-ostree layering** — Homebrew-on-host (recommended;
