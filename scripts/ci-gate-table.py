@@ -1363,7 +1363,7 @@ def runs_on_problem(name, block, allowed=None):
 
 def lever_problems(text):
     """ci.yml: every job's runs-on is a hosted image name or exactly its LEVERS string, and a job
-    outside LEVERS holds no expression or variable in its timeout-minutes."""
+    outside LEVERS holds no expression or variable on its timeout-minutes key's own line."""
     problems = []
     found = jobs(text)
     for name, block in found.items():

@@ -13,7 +13,8 @@
 | rr-931-delta2-triage-1 | 2026-12-12 | Arbiter: the second follow-up review's four findings are text: the queue residual is a window of minutes, not seconds; the tripwire holds only while a fork leaves the workflow files unedited, so never enqueueing a fork's pull request, with the self-hosted runner cutover, is the only control against a hostile one; only the newest entry is checked; and rr-rel3-split-1's flip-part text stands amended. [§](#rr-931-delta2-triage-1--the-tripwire-claims-only-what-it-checks) |
 | rr-931-textround-triage-1 | 2026-12-12 | Arbiter: the local round on the text commit found no correctness finding; its minor and three of its nits are fixed in words, so every mirror names both controls against a hostile fork in the queue, and the residual's claim that a later entry's run goes to completion narrows, on the operator's pick, to its reaching owned hardware. [§](#rr-931-textround-triage-1--every-mirror-names-both-controls) |
 | rr-931-s15-row-1 | 2026-12-12 | Operator, via the arbiter: the table check that fails a job outside LEVERS whose timeout reads a variable gets its own row before the proof batch is frozen, in one commit with its own local round. [§](#rr-931-s15-row-1--the-variable-timeout-check-gets-a-row) |
-| rr-931-s15-round-triage-1 | 2026-12-12 | Arbiter: the round on the row commit found the check read only the dotted `vars.` form, so a job outside LEVERS now fails on any expression in its timeout, with rows for the index syntax and a non-variable expression, before the proof batch is frozen. [§](#rr-931-s15-round-triage-1--any-expression-in-an-unlisted-jobs-timeout-fails) |
+| rr-931-s15-round-triage-1 | 2026-12-12 | Arbiter: the round on the row commit found the check read only the dotted `vars.` form, so a job outside LEVERS now fails on any expression on its timeout key's own line, with rows for the index syntax and a non-variable expression, before the proof batch is frozen. [§](#rr-931-s15-round-triage-1--any-expression-on-an-unlisted-jobs-timeout-keys-own-line-fails) |
+| rr-931-round2-triage-1 | 2026-12-12 | Operator, via the arbiter: the second round found both timeout checks read only the key's own line; the limit is stated, not fixed, and the lint is not hardened further. [§](#rr-931-round2-triage-1--the-timeout-checks-limit-is-stated-not-fixed) |
 
 ### rr-go-public-b2-2 — fork routing is a flip requirement
 
@@ -145,12 +146,22 @@
 - **Why:** The operator gave no reason beyond the pick.
 - **Supersedes:** rr-931-textround-triage-1's closing of the local rounds, for this one commit
 
-### rr-931-s15-round-triage-1 — any expression in an unlisted job's timeout fails
+### rr-931-s15-round-triage-1 — any expression on an unlisted job's timeout key's own line fails
 
 - **Date:** 2026-12-12
 - **Decided by:** arbiter (the operator told, for veto)
 - **Status:** in force
 - **Question:** The local round on the row commit for rr-931-s15-row-1 found that the check it pins reads only the dotted form: `${{ vars['NEW_TIMEOUT'] || 30 }}` on a job outside LEVERS passed it, and the line lint does not catch it either. It also found the new entry naming its decider two ways, its question calling a since-superseded head final, and the checker's docstring naming only its runs-on rule. Are these owed or fixed?
-- **Decision:** All are fixed in one commit before the freeze. A job outside LEVERS fails when its timeout-minutes holds any expression or variable, the same test the LEVERS constant-timeout branch uses, with rows for the index syntax and for a non-variable expression; the docstring names both rules; the entry's wording is corrected. A second local round runs on that commit.
+- **Decision:** All are fixed in one commit before the freeze. A job outside LEVERS fails when its timeout-minutes holds any expression or variable on the key's own line, the same test the LEVERS constant-timeout branch uses, with rows for the index syntax and for a non-variable expression; the docstring names both rules; the entry's wording is corrected. A second local round runs on that commit.
 - **Why:** The fix follows the operator's pick of a row first: a check proven only on one spelling is not the check it claims to be.
+- **Supersedes:** none
+
+### rr-931-round2-triage-1 — the timeout checks' limit is stated, not fixed
+
+- **Date:** 2026-12-12
+- **Decided by:** operator (relayed by the arbiter)
+- **Status:** in force
+- **Question:** The second local round, on the commit for rr-931-s15-round-triage-1, found that both timeout checks in `lever_problems` read only the `timeout-minutes` key's own line: an expression in a block scalar, on a following line or under an oddly spelled key passes both. Is the code fixed, or the limit stated?
+- **Decision:** The limit is stated, and the lint is not hardened further. A value on a following line or an oddly spelled key is not seen. The check is a lint against mistakes; the controls against a hostile fork are the ones rr-931-delta2-triage-1 names. The text saying "any expression" now says "on the key's own line"; no owed item is filed.
+- **Why:** A hand-written check over workflow text cannot be made complete, so the project does not try; that would take a well-supported library that gives the guarantee.
 - **Supersedes:** none
