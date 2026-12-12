@@ -1,5 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-src1-census-round1-triage-1 | 2026-12-12 | Arbiter: the local round's findings on the t9/75 delta: the record's account of t13/142's change is corrected and named a candidate weakening, the close texts say where #910's run ids are recorded, and two smaller record fixes go in; two nits are declined. [§](#rr-src1-census-round1-triage-1--the-local-rounds-findings-on-the-t975-delta) |
 | rr-src1-census-waiver-1 | 2026-12-12 | Arbiter, under the operator's earlier waiver for #910: the disclosure scan's 60 stops on the t9/75 delta census's output are waived, not fixed: every stopped line copies a line of the census record already tracked on main, and the record stays the census's whole output. [§](#rr-src1-census-waiver-1--the-delta-census-outputs-disclosure-stops-are-waived) |
 | rr-src1-census-close-1 | 2026-12-12 | Arbiter, with the new owed item's Blocking the operator's pick: t9/75 closes Fixed on the census and its delta at 9f122691, with t9/131 and t9/132 open as deviations; the census's unreadable Fixed-line pins are checked by hand, and the gap is a new owed item, Blocking None. [§](#rr-src1-census-close-1--t975-closes-fixed-on-the-census-and-its-delta-at-9f122691) |
 
@@ -21,4 +22,14 @@
 - **Question:** The disclosure scan stops on 60 lines of the t9/75 delta census's committed output (59 of the private class and one uuid line), and the commit-msg hook refuses the uuid line. Are they fixed or waived?
 - **Decision:** Waived. Each stopped line is byte for byte a line of the census record at 3ee931d6 already tracked on main, which rr-pins-9-waiver-1, -2 and -4 waived there; the record stays the census's whole output. The uuid line's answer, under the same key main already answers at the old path, goes in this branch's answered-stop file.
 - **Why:** Cutting or redacting a line would make the record differ from what the census printed, and the text is already tracked on main.
+- **Supersedes:** none
+
+### rr-src1-census-round1-triage-1 — the local round's findings on the t9/75 delta
+
+- **Date:** 2026-12-12
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** The local round over the delta record and the close texts found two major and two minor findings and three nits. Which are fixed, and how?
+- **Decision:** One docs-only fix commit. The record's account of t13/142's change is corrected: its asserted lines and its setup are unchanged, the string its check matches was shortened, and that is named a candidate weakening for t9/131's re-splice. The close texts say that #910's 14 run ids and their verdicts are recorded in its pull-request description, not in a committed file, rather than registering a record for them. t13/147's row names its two comment edits exactly, t9/75's Fixed line separates #910's census from this close's delta, and the comparison table counts the changed-covered rows that read differently. The nits on t9/131's title and on the Filed line's source are declined.
+- **Why:** A record must say exactly what changed and where its proof lives. Registering a record only to commit run verdicts already accepted at #910's merge costs more than stating where they are; the arbiter reads the runs themselves at the record check.
 - **Supersedes:** none

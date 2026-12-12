@@ -6928,7 +6928,8 @@ only.)*
     branch has no self-test pin), t9/NN (a new-form Fixed line's pin is outside the census) and t9/74 (diffs
     after `9f122691`).
   - **Proof:** #910's cited batch at `881d492c64977e0d58b9fa79a57baea0ba7b980e`, panoptest suites
-    `evidence-self-test` and `t975-group`, each verdict exit-code-only with its named row. Controls MET:
+    `evidence-self-test` and `t975-group`, each verdict exit-code-only with its named row. The ids and verdicts
+    are recorded in #910's pull-request description, not in a committed file. Controls MET:
     `20261209-044637Z-19561-000000`, `20261209-044705Z-44043-000000`. Splices VIOLATED (12):
     `20261209-044706Z-44725-000000`, `20261209-044735Z-68890-000000`, `20261209-044803Z-93299-000000`,
     `20261209-044832Z-18609-000000`, `20261209-044903Z-43033-000000`, `20261209-044933Z-66944-000000`,

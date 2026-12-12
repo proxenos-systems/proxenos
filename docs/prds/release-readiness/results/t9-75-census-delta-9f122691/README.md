@@ -50,6 +50,7 @@ Keyed by (doc, name), H's committed `census.jsonl` and `groups.jsonl` against th
 | Changed-uncovered at H, not at H2 | 0 |
 | Changed-uncovered rows in a different group | 0 of 426 (the groups file is the same bytes) |
 | Changed-uncovered rows whose pins read differently | 31, all `moved-renamed-or-deleted`: the head in `its test fn is gone at <head>` (`why`, and `since_last` in 25) |
+| Changed-covered rows whose pins read differently | 20: 15 only by the head in `why` (and `since_last` in 10); 5 by `cover`, a later accepted `Re-verified:` trailer covering an edit after H |
 
 Of the 19 closed docs new at H2, 11 cite a backticked name, each an owed item made Fixed after H, and none of
 their rows is changed-uncovered. The groups' rule would have caught a recorded row (same-phase-before-close or
@@ -72,14 +73,17 @@ that writes its `Fixed` Status, the census record's `status-line` rule) to H2, r
 | t13/140 | `scripts/test-ci-cache-report.sh::target-first` | `f0b7a43b` | file unchanged |
 | t13/142 | `tools/fleet/test-enqueue.sh::watch-stall-fires` | `f0b7a43b` | **changed, no trailer**: `68663598`, `c5abeb29`, `eb0badb7` |
 | t13/144 | `crates/proxenos-daemon/tests/integration/shared_base_image.rs::a_test_daemon_links_the_shared_base_image_and_keeps_it_across_a_restart` | `0ca26cca` | file unchanged |
-| t13/147 | `crates/proxenos-test-client/src/attach_relay.rs::p1_a_1_mib_echo_completes` | `5ead2efc` | span unchanged; the file's 2 commits change 3 doc-comment lines of the helper it calls, `echo_round_trip` |
+| t13/147 | `crates/proxenos-test-client/src/attach_relay.rs::p1_a_1_mib_echo_completes` | `5ead2efc` | span unchanged; the file's 2 commits change doc comments only: 1 line of `echo_round_trip`'s, the helper it calls (`b6adaa7d`), and 1 line made 2 of `one_loop_echo_daemon`'s, the daemon that helper spawns (`48987557`) |
 | t13/150 | `tools/fleet/test-enqueue.sh::watch-stall-windows-job` | `df33ec8c` | file unchanged |
 | t13/151 | `crates/proxenos-sandbox/tests/integration/attach_channel.rs::owner_reads_the_guest_while_a_send_to_it_waits` | `f06d3b48` | file unchanged |
 
-t13/142's case kept its asserted lines (the expected stall line and the merge line) byte for byte; its fixture
-lines changed: each `jobs` line gained the job name `linux`, `want_jobs` went from `'901'` to `'901\n901'`, and
-the `stall_pr` setup above it changed. It changed after its item's close with no `Re-verified:` trailer, so it
-takes changed-after-close's disposition: owed `release-readiness/t9/131`.
+t13/142's case keeps its `row` lines (the expected stall line and the merge line) byte for byte, and the
+`stall_pr()` setup is unchanged. What changed: `68663598` shortened `STALL`, the string the row's `once:$STALL` check
+matches, from `'its linux job has waited'` to `'job has waited'`; it rewrote the `jobs()` helper, and each of the
+case's `jobs` lines gained the job name `linux`; and `want_jobs` went from `'901'` to `'901\n901'`. A shorter
+matched string can pass where the old one failed, so this is a candidate weakening: it is what t9/131's re-splice
+is for. It changed after its item's close with no `Re-verified:` trailer, so it takes changed-after-close's
+disposition: owed `release-readiness/t9/131`.
 
 ## Dispositions
 
