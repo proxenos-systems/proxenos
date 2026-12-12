@@ -181,15 +181,17 @@ jobs:
         # A group's tree holds every entry ahead of it, and
         # merge_group.base_sha is the entry just ahead, not main. So the walk
         # runs head_sha's first-parent chain down to main (an entry ahead that
-        # has merged since is main's, as on a push): each commit on it must be
+        # merged before this run's checkout is main's, as on a push; one that
+        # merges during the run reads closed, so the group routes hosted):
+        # each commit on it must be
         # the queue's two-parent merge of one entry, whose second parent is
         # that entry's PR head. Its pull requests must all be from this
         # repository, and one must be open with that exact head, which a
         # commit main already holds is not (so a queue that stopped making
         # merge commits fails closed). It reads only that immutable history,
         # never the queue's current state (an entry ejected after the group was
-        # built is still in this tree) and never commit-message or ref-name
-        # text. Any error, any unknown, any other repository's PR and a walk
+        # built is still in this tree) and never commit-message text or a
+        # branch name a pull request chooses. Any error, any unknown, any other repository's PR and a walk
         # past MAX_ENTRIES (the queue builds up to 3 entries at once) route
         # hosted, with a warning.
         #

@@ -41,8 +41,8 @@ whatever the lever says unless it is `'true'`. On a pull request it is
 `'true'` only when the head is a branch of this repository; a fork's head, or
 a deleted fork's, gives `'false'`. On a merge-queue run it is `'true'` only
 when every pull request in the part of the group's tree that `main` does not
-already hold is from this repository (an entry ahead that has merged since is
-`main`'s, as on a push): the `route` step walks the group head's first-parent
+already hold is from this repository (an entry ahead that merged before the
+run's checkout is `main`'s, as on a push): the `route` step walks the group head's first-parent
 chain down to `main`, reads the pull requests behind each queue merge commit,
 and routes hosted on a cross-repository one, on a commit that is not a queue
 merge of an open pull request, on more than 10 queue commits, or on anything
@@ -61,11 +61,13 @@ the visibility boundary below). Nothing has exercised the fork path live: no
 fork can open a pull request before the flip, so the table's rows are its
 proof until the operator's synthetic fork pull request from an outside
 account after the flip. A residual, by design: once the repository is public,
-anyone can open a fork pull request at the head commit of one of this
-repository's queued pull requests; the lookup then returns both, and that
-pull request's queue runs go hosted (slower, without the Firecracker tier)
-until the fork pull request is closed. It fails closed, so it costs time, not
-safety.
+anyone can open a fork pull request at, or built on, the head commit of one
+of this repository's queued pull requests; the lookup then returns both, and
+that pull request's queue runs go hosted (slower, without the Firecracker
+tier) until the fork pull request is closed. And when the entry just ahead
+merges between a run's checkout and its lookups (tens of seconds), its pull
+request reads closed and that run goes hosted. Both fail closed, so they cost
+time, not safety.
 
 **Visibility boundary.** This table describes the current private-repository
 routing. Before public launch, delete `LINUX_RUNNER`, `LINUX_APP_RUNNER`,

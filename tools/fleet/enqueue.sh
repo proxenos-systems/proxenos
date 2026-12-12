@@ -157,7 +157,7 @@ fi
 # as that tree's own ci.yml says). A null reads as unknown and is refused too.
 # The merge button in the web UI does not pass through this check.
 [[ "$cross" == false ]] \
-  || refuse "#${pr}'s head is not a branch of this repository (isCrossRepository ${cross:-<null>}); a fork's pull request is never enqueued or watched here: re-push the reviewed change as a branch here, and if it is already in the queue (the web UI's merge button), dequeue it"
+  || refuse "#${pr}'s head is not a branch of this repository (isCrossRepository ${cross:-<null>}); a fork's pull request is never enqueued here, and a queued one is not watched: re-push the reviewed change as a branch here, and if it is already in the queue (the web UI's merge button), dequeue it"
 
 # The queue before the PR's own state: a queued PR is watched or refused on
 # that alone, whatever its merge state reads while it is queued.

@@ -1357,15 +1357,39 @@ HOSTED_IMAGE = re.compile(r"(ubuntu|windows|macos)-[A-Za-z0-9.-]+")
 TRUSTED_EVENTS = {"push", "schedule", "workflow_dispatch"}
 
 
-def triggers(text):
-    """The workflow's `on:` events (quoted key, inline list or block); None when there is no `on:`."""
-    match = re.search(r"""^['"]?on['"]?:(.*)\n((?:(?:  .*)?\n)*)""", text, flags=re.M)
-    if not match:
+def trusted_only(text):
+    """True only for a workflow whose `on:` is, in one of two narrow forms, events in TRUSTED_EVENTS alone.
+
+    None when there is no `on:` key. Whole-line comments are dropped first.
+    The forms: `on: push` / `on: [push, schedule]` (a trailing comment
+    allowed), or a block whose every two-space line is a bare `<event>:` and
+    whose every other line is indented deeper. Anything else (a block list,
+    another indent, a value after an event key, a repeated `on:`) is untrusted,
+    so its jobs face the allow-list: the table fails closed on a form it does
+    not parse, never open.
+    """
+    lines = [line for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+    keys = [n for n, line in enumerate(lines) if re.match(r"""['"]?on['"]?\s*:""", line)]
+    if not keys:
         return None
-    inline = match.group(1).strip()
+    if len(keys) != 1:
+        return False
+    first = keys[0]
+    inline = re.sub(r"\s+#.*$", "", lines[first].split(":", 1)[1]).strip()
     if inline:
-        return set(re.findall(r"[A-Za-z_]+", inline))
-    return set(re.findall(r"^  ([A-Za-z_]+):", match.group(2), flags=re.M))
+        match = re.fullmatch(r"\[?\s*([A-Za-z_]+(?:\s*,\s*[A-Za-z_]+)*)\s*\]?", inline)
+        return bool(match) and set(re.split(r"\s*,\s*", match.group(1))) <= TRUSTED_EVENTS
+    events = set()
+    for line in lines[first + 1:]:
+        if not line.startswith(" "):
+            break
+        if line.startswith("   "):
+            continue
+        event = re.fullmatch(r"  ([A-Za-z_]+):(?:\s+#.*)?", line)
+        if not event:
+            return False
+        events.add(event.group(1))
+    return bool(events) and events <= TRUSTED_EVENTS
 
 
 def runs_on_problem(name, block, allowed=None):
@@ -1406,13 +1430,16 @@ def lever_problems(text):
 
 
 def other_workflow_problems(text):
-    """A workflow other than ci.yml: on any event beyond TRUSTED_EVENTS, every job runs on a hosted image."""
-    events = triggers(text)
-    if events is None:
+    """A workflow other than ci.yml: unless trusted_only, every job runs on a hosted image."""
+    trusted = trusted_only(text)
+    if trusted is None:
         return ["no `on:` the table can read"]
-    if events <= TRUSTED_EVENTS:
+    if trusted:
         return []
-    return [problem for name, block in jobs(text).items() if (problem := runs_on_problem(name, block))]
+    found = jobs(text) if "\njobs:\n" in text else {}
+    if not found:
+        return ["no two-space job under a bare `jobs:`: the table cannot check its runners"]
+    return [problem for name, block in found.items() if (problem := runs_on_problem(name, block))]
 
 
 def lever_rows(text):
@@ -1484,7 +1511,19 @@ def lever_rows(text):
             ("no-on", "name: x\n", hosted_job, False),
             ("issue-comment-hosted", "on:\n  issue_comment:\n", hosted_job, True),
             ("schedule-only-lever", "on:\n  schedule:\n    - cron: '0 0 * * *'\n  workflow_dispatch:\n", lever_job, True),
-            ("push-label-only", "on:\n  push:\n    tags: ['v*']\n", label_job, True)):
+            ("push-label-only", "on:\n  push:\n    tags: ['v*']\n", label_job, True),
+            ("block-list-on-label-only", "on:\n  - push\n  - pull_request\n", label_job, False),
+            ("four-space-on-label-only", "on:\n    pull_request:\n", label_job, False),
+            ("four-space-jobs-self-hosted", "on:\n  pull_request:\n",
+             "jobs:\n    x:\n        runs-on: [self-hosted]\n", False),
+            ("column-0-comment-in-on-label-only", "on:\n  push:\n# later\n  pull_request:\n", label_job, False),
+            ("inline-comment-on-label-only", "on: # push\n  pull_request:\n", label_job, False),
+            ("event-with-a-value-label-only", "on:\n  push: {branches: [main]}\n", label_job, False),
+            ("two-on-keys-label-only", "on:\n  push:\non:\n  pull_request:\n", label_job, False),
+            ("inline-push-list-label-only", "on: [push, workflow_dispatch] # main only\n", label_job, True),
+            ("comments-in-schedule-label-only",
+             "on:\n  schedule:\n    # a note\n    - cron: '1 2 * * *'\n  # dispatch too\n  workflow_dispatch:\n",
+             label_job, True)):
         problems = other_workflow_problems(on + job)
         check(f"lever-unit-other-workflow-{label}-{'passes' if want else 'fails'}", (not problems) == want,
               "\n".join(problems) or "no problem found, want one")
