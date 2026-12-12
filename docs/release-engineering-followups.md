@@ -706,17 +706,19 @@ links here rather than carrying the detail inline.
   REL-3, rr-rel3-split-1):
   - **At the flip (the source gate, REL-3's flip part):** the runners may stay
     for same-repository branches while no fork's pull request can reach them.
-    Step 6's approval setting is on; every `pull_request` and `merge_group`
-    job routes a fork's pull request to a GitHub-hosted runner, as the
-    workflow files show (done in `ci.yml`: each lever reads `preflight`'s
-    `self_hosted_ok`, false for a fork's pull request and for a queue group
-    holding one; [`ci-runners.md`](build/ci-runners.md)); no
+    Step 6's approval setting is on; every `pull_request` job routes a
+    fork's pull request to a GitHub-hosted runner, as the workflow files
+    show (done in `ci.yml`: each lever reads `preflight`'s `self_hosted_ok`,
+    false for a fork's pull request; the merge queue stays on owned
+    hardware, reached by a fork's code only through a maintainer's enqueue
+    after review; [`ci-runners.md`](build/ci-runners.md)); no
     `pull_request_target` job checks out the pull request's code; and a
     fork's run is never approved while a self-hosted label exists (a wanted
     outside change is re-pushed as an internal branch after review). That
     routing is not itself the control: a fork's run executes the fork's own
-    workflow, and a queue group runs the `ci.yml` in its own tree, so a fork
-    pull request's workflow edits are reviewed before it is enqueued. The
+    workflow, and a queued fork pull request runs its own `ci.yml` on owned
+    hardware, so a fork pull request, its workflow edits included, is
+    reviewed before it is enqueued. The
     proof, the operator's step from an outside account after the flip: a
     synthetic fork pull request runs only hosted jobs, or none until
     approved.

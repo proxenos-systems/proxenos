@@ -151,10 +151,9 @@ if [[ "$watch" -eq 1 && "$state" == MERGED ]]; then
   echo "MERGED #${pr} at the approved head (before this run)"
   exit 0
 fi
-# A fork's pull request is never enqueued from here: a queue group runs the
-# ci.yml in its own tree, so a fork's workflow edits would decide that group's
-# routing (ci.yml's `route` step routes a group holding one hosted, but only
-# as that tree's own ci.yml says). A null reads as unknown and is refused too.
+# A fork's pull request is never enqueued from here: the queue runs on owned
+# hardware, and a group runs the ci.yml in its own tree, so a fork's code and
+# workflow edits would run there. A null reads as unknown and is refused too.
 # The merge button in the web UI does not pass through this check.
 [[ "$cross" == false ]] \
   || refuse "#${pr}'s head is not a branch of this repository (isCrossRepository ${cross:-<null>}); a fork's pull request is never enqueued here, and a queued one is not watched: re-push the reviewed change as a branch here, and if it is already in the queue (the web UI's merge button), dequeue it"

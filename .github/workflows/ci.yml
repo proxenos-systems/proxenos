@@ -94,7 +94,6 @@ jobs:
     permissions:
       contents: read
       actions: read # the merge_group run + jobs lookup in (a)
-      pull-requests: read # the queue entries' pull requests in `route`
     env:
       GH_TOKEN: ${{ github.token }}
     outputs:
@@ -163,99 +162,41 @@ jobs:
           echo "no push-skip directive in $scanned commit(s) of $BASE..$HEAD_SHA${TITLE:+ or the PR title}"
       - id: route
         # Whether this run's code may reach a self-hosted runner. A fork's pull
-        # request, and a merge-queue group holding one anywhere in the part of
-        # its tree main does not already hold, may not (go-public, REL-3's flip
-        # part): their jobs stay on hosted runners
-        # whatever a lever says. A push and a dispatch run main's reviewed code
-        # and keep the levers as set.
+        # request may not (go-public, REL-3's flip part): its jobs stay on
+        # hosted runners whatever a lever says, and may fail where a check
+        # needs owned hardware, which is accepted for now. Everything else
+        # keeps the levers as set: a same-repository pull request, a push, a
+        # dispatch, and the merge queue, which runs on owned hardware so the
+        # tree that lands gets the Firecracker live tier. A fork's code reaches
+        # the queue only when a maintainer enqueues it after review.
         #
-        # This is routing against mistakes, not a security boundary. A fork's
-        # PR run executes the fork's own copy of this file, and a queue group
-        # runs the ci.yml in its own tree, so a fork's workflow edit decides its
-        # own routing. The boundary is fork-run approval, never approving a
-        # fork's run while a self-hosted runner exists, reviewing a fork PR's
-        # workflow edits before it is enqueued, tools/fleet/enqueue.sh's
-        # refusal of a cross-repository PR (the web merge button bypasses it),
-        # and the cutover before outside contributions
+        # This is routing against mistakes, not a security boundary: a fork's
+        # PR run executes the fork's own copy of this file. The boundary is
+        # fork-run approval, never approving a fork's run while a self-hosted
+        # runner exists, reviewing a fork PR (its workflow edits included)
+        # before it is enqueued, tools/fleet/enqueue.sh's refusal of a
+        # cross-repository PR (the web merge button bypasses it), and the
+        # cutover before outside contributions
         # (docs/build/self-hosted-ci-runner.md, "The go-public transition").
         #
-        # A group's tree holds every entry ahead of it, and
-        # merge_group.base_sha is the entry just ahead, not main. So the walk
-        # runs head_sha's first-parent chain down to main (an entry ahead that
-        # merged before this run's checkout is main's, as on a push; one that
-        # merges during the run reads closed, so the group routes hosted):
-        # each commit on it must be
-        # the queue's two-parent merge of one entry, whose second parent is
-        # that entry's PR head. Its pull requests must all be from this
-        # repository, and one must be open with that exact head, which a
-        # commit main already holds is not (so a queue that stopped making
-        # merge commits fails closed). It reads only that immutable history,
-        # never the queue's current state (an entry ejected after the group was
-        # built is still in this tree) and never commit-message text or a
-        # branch name a pull request chooses. Any error, any unknown, any other repository's PR and a walk
-        # past MAX_ENTRIES (the queue builds up to 3 entries at once) route
-        # hosted, with a warning.
-        #
-        # The output is written once, as the last act, and 'true' only after
-        # every check passed; continue-on-error and the 5-minute bound mean a
-        # crash or a hung lookup leaves no output, which every lever reads as
-        # hosted, and never fails the job.
-        timeout-minutes: 5
-        continue-on-error: true
+        # The output is written once, as the step's last act. No
+        # continue-on-error: a crash fails preflight, and with it the run,
+        # rather than quietly sending a queue run to hosted runners.
         env:
           EVENT: ${{ github.event_name }}
           REPO: ${{ github.repository }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-          HEAD_SHA: ${{ github.event.merge_group.head_sha }}
-          BASE_REF: ${{ github.event.merge_group.base_ref }}
-          MAX_ENTRIES: "10"
         run: |
           set -uo pipefail
           route() { echo "self_hosted_ok=$1" >>"$GITHUB_OUTPUT"; echo "self_hosted_ok=$1: $2"; exit 0; }
-          hosted() { echo "::warning::$1; routing to hosted runners only"; route false "$1"; }
           case "$EVENT" in
-            push | workflow_dispatch) route true "$EVENT; the routing levers apply as set" ;;
+            push | workflow_dispatch | merge_group) route true "$EVENT; the routing levers apply as set" ;;
             pull_request)
               [ -n "$HEAD_REPO" ] && [ "$HEAD_REPO" = "$REPO" ] && route true "the head is a branch of $REPO"
               route false "the head repository ${HEAD_REPO:-<none: a deleted fork>} is not $REPO; hosted runners only" ;;
-            merge_group) ;;
-            *) hosted "no routing rule for $EVENT" ;;
           esac
-          main="refs/remotes/origin/${BASE_REF#refs/heads/}"
-          { [ -n "$BASE_REF" ] && git rev-parse -q --verify "$main^{commit}" >/dev/null; } \
-            || hosted "the queue's base branch ${BASE_REF:-<none>} is not in the checkout"
-          { [ -n "$HEAD_SHA" ] && git rev-parse -q --verify "$HEAD_SHA^{commit}" >/dev/null; } \
-            || hosted "the group head ${HEAD_SHA:-<none>} is not a commit in the checkout"
-          entries="$(git rev-list --first-parent "$HEAD_SHA" --not "$main")" \
-            || hosted "cannot walk $HEAD_SHA down to $main"
-          [ -n "$entries" ] || hosted "$HEAD_SHA holds no commit ahead of $main"
-          [ "$(wc -l <<<"$entries")" -le "$MAX_ENTRIES" ] \
-            || hosted "$HEAD_SHA is more than $MAX_ENTRIES queue commits ahead of $main"
-          count=0
-          while read -r entry; do
-            read -r -a parents <<<"$(git rev-list --parents -n1 "$entry")"
-            [ "${#parents[@]}" -eq 3 ] || hosted "queue commit $entry is not a two-parent merge"
-            head="${parents[2]}"
-            # stdin is the walk's own list: the lookup must not read it.
-            prs="$(gh api "repos/$REPO/commits/$head/pulls?per_page=100" </dev/null)" \
-              || hosted "cannot list the pull requests of $head"
-            # 100 is the page size: a full page cannot prove it saw them all.
-            verdict="$(jq -r --arg repo "$REPO" --arg head "$head" '
-              if type != "array" or length == 0 or length >= 100 then "unknown"
-              elif any(.[]; (try .head.repo.full_name catch null) != $repo) then "cross"
-              elif any(.[]; (try (.state == "open" and .head.sha == $head) catch false))
-                then "same #" + ([.[].number | tostring] | join(" #"))
-              else "unknown" end' <<<"$prs")" \
-              || hosted "unparseable pull requests for $head"
-            case "$verdict" in
-              same*) count=$((count + 1)); echo "queue commit $entry: ${verdict#same }, from $REPO" ;;
-              cross) hosted "queue commit $entry merges a pull request from another repository (head $head)" ;;
-              *) hosted "no open pull request has head $head (queue commit $entry), or its pull requests cannot be determined" ;;
-            esac
-          done <<<"$entries"
-          [ "$count" -eq "$(wc -l <<<"$entries")" ] \
-            || hosted "checked $count of $(wc -l <<<"$entries" | tr -d ' ') queue commits"
-          route true "every pull request in the group's $count queue commit(s) is from $REPO"
+          echo "::warning::no routing rule for $EVENT; routing to hosted runners only"
+          route false "no routing rule for $EVENT"
       - id: decide
         env:
           EVENT: ${{ github.event_name }}
@@ -350,8 +291,8 @@ jobs:
     # linux-hosted-cache.yml keeps main's hosted rust-cache warm for the
     # failover: with LINUX_RUNNER unset, queue runs queued after it are hosted
     # again and restore that entry.
-    # self_hosted_ok (preflight's `route` step) keeps a fork's pull request, and
-    # a queue group holding one, on the hosted default whatever the lever says.
+    # self_hosted_ok (preflight's `route` step) keeps a fork's pull request on
+    # the hosted default whatever the lever says.
     runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.preflight.outputs.self_hosted_ok == 'true' && vars.LINUX_RUNNER || 'ubuntu-latest' }}
     # A self-hosted runner that wedges would otherwise hold a job for the 6-hour
     # default. Only the jobs that can land on hardware we own carry a timeout
@@ -807,8 +748,8 @@ jobs:
     # levers — 15, not 14,
     # because the approval-helper smoke below needs Swift 6 and the macOS 15
     # SDK (scripts/build-approval-helper-macos.sh).
-    # self_hosted_ok (preflight's `route` step) keeps a fork's pull request, and
-    # a queue group holding one, on the hosted default whatever the lever says.
+    # self_hosted_ok (preflight's `route` step) keeps a fork's pull request on
+    # the hosted default whatever the lever says.
     runs-on: ${{ fromJSON(needs.preflight.outputs.self_hosted_ok == 'true' && vars.MACOS_RUNNER || '"macos-15"') }}
     # A self-hosted runner that wedges would otherwise hold a job for the
     # 6-hour default (the linux lane's timeout rationale). Hosted baseline is
@@ -1070,8 +1011,8 @@ jobs:
     # the other levers —
     # and since the z3 step below closed the prover gap, that fallback is
     # now a full gate rather than a coverage downgrade.
-    # self_hosted_ok (preflight's `route` step) keeps a fork's pull request, and
-    # a queue group holding one, on the hosted default whatever the lever says.
+    # self_hosted_ok (preflight's `route` step) keeps a fork's pull request on
+    # the hosted default whatever the lever says.
     runs-on: ${{ fromJSON(needs.preflight.outputs.self_hosted_ok == 'true' && vars.WINDOWS_RUNNER || '"windows-latest"') }}
     # Bounds a wedged box. The self-hosted arm's measured job times are in
     # docs/build/self-hosted-ci-runner-windows.md's limits; the hosted arm
@@ -1438,8 +1379,8 @@ jobs:
     # floor is a property of the ARTIFACT, not the host; on hosted the shim is
     # a transparent exec, so the commands below stay byte-identical on both.
     # Design + measurements: docs/build/self-hosted-ci-runner.md ("Phase 2").
-    # self_hosted_ok (preflight's `route` step) keeps a fork's pull request, and
-    # a queue group holding one, on the hosted default whatever the lever says.
+    # self_hosted_ok (preflight's `route` step) keeps a fork's pull request on
+    # the hosted default whatever the lever says.
     runs-on: ${{ needs.preflight.outputs.self_hosted_ok == 'true' && vars.LINUX_APP_RUNNER || 'ubuntu-22.04' }}
     # Same reasoning as the linux job: bound a wedged self-hosted box. Hosted
     # needs more room: the first hosted run after the lane moved back there
@@ -1643,8 +1584,8 @@ jobs:
     # floor is a property of the ARTIFACT, not the host; on hosted the shim is
     # a transparent exec, so the commands below stay byte-identical on both.
     # Design + measurements: docs/build/self-hosted-ci-runner.md ("Phase 2").
-    # self_hosted_ok (preflight's `route` step) keeps a fork's pull request, and
-    # a queue group holding one, on the hosted default whatever the lever says.
+    # self_hosted_ok (preflight's `route` step) keeps a fork's pull request on
+    # the hosted default whatever the lever says.
     runs-on: ${{ needs.preflight.outputs.self_hosted_ok == 'true' && vars.LINUX_APP_RUNNER || 'ubuntu-22.04' }}
     # Same reasoning as the linux job: bound a wedged self-hosted box. Hosted
     # needs more room: the first hosted run after the lane moved back there
@@ -3752,8 +3693,8 @@ jobs:
     # nothing this lane builds.
     needs: preflight
     if: needs.preflight.outputs.run == 'true'
-    # self_hosted_ok (preflight's `route` step) keeps a fork's pull request, and
-    # a queue group holding one, on the hosted default whatever the lever says.
+    # self_hosted_ok (preflight's `route` step) keeps a fork's pull request on
+    # the hosted default whatever the lever says.
     runs-on: ${{ fromJSON(needs.preflight.outputs.self_hosted_ok == 'true' && vars.IOS_RUNNER || '"macos-26"') }}
     # The 6-hour default would let a wedged simulator hold a self-hosted
     # runner, and every PR's `macos` job queues behind it.

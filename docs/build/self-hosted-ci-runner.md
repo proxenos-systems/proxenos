@@ -663,27 +663,29 @@ The current repo-scoped, non-ephemeral runners are a private-repository
 optimization, not a public-PR execution substrate. The go-public work is
 split in two (PRD REL-3; the follow-ups doc's fleet item is canonical). At
 the visibility flip, no fork's pull request may reach a self-hosted runner:
-the runners may stay for same-repository branches, with every `pull_request`
-and `merge_group` job routing a fork's pull request to a GitHub-hosted runner
-and no fork run approved while a self-hosted label exists. `ci.yml` does
-this routing: each lever reads `preflight`'s `self_hosted_ok`, which is
-`'true'` only for a same-repository pull request and for a queue group every
-one of whose pull requests is from this repository, read from the group's own
-tree; anything it cannot determine routes hosted
+the runners may stay for same-repository branches and the merge queue, with
+every `pull_request` job routing a fork's pull request to a GitHub-hosted
+runner and no fork run approved while a self-hosted label exists. `ci.yml`
+does this routing: each lever reads `preflight`'s `self_hosted_ok`, which is
+`'false'` only for a pull request whose head is not a branch of this
+repository (and for an event with no routing rule); a push, a dispatch, a
+same-repository pull request and a merge-queue run keep the levers as set
 ([ci-runners.md](ci-runners.md), "A lever routes this repository's own
-branches only"). That expression, and the line lint in
-`scripts/ci-gate-table.py` over every workflow's runners, stop a mistake;
-neither is a security boundary. A fork's pull-request run executes the fork's
-own copy of the workflow, a queue group runs the `ci.yml` in its own tree, so
-a queued fork pull request's workflow edits would decide that group's
-routing, and a fork can edit the lint too. The boundary is fork-run
-approval, never approving a fork's run while a self-hosted runner exists;
-reviewing a fork pull request's workflow edits before it is enqueued;
-`tools/fleet/enqueue.sh`'s refusal of a cross-repository pull request (which
-the web UI's merge button bypasses); and the cutover below, before outside
-contributions are accepted. The live proof is the
-operator's synthetic fork pull request from an outside account, after the
-flip. Before outside contributions are accepted, cut over: atomically delete
+branches only"). The queue stays on owned hardware so the tree that lands
+gets the Firecracker live tier; a fork's code reaches it only when a
+maintainer enqueues it after review, and a fork's own run is hosted and may
+fail on a hardware-only check, accepted for now. That expression, and the
+line lint in `scripts/ci-gate-table.py` over every workflow's runners, stop
+a mistake; neither is a security boundary. A fork's pull-request run
+executes the fork's own copy of the workflow, and a fork can edit the lint
+too. The boundary is fork-run approval, never approving a fork's run while a
+self-hosted runner exists; reviewing a fork pull request, its workflow edits
+included, before it is enqueued; `tools/fleet/enqueue.sh`'s refusal of a
+cross-repository pull request (which the web UI's merge button bypasses);
+and the cutover below, before outside contributions are accepted. The live
+proof is the operator's synthetic fork pull request from an outside account,
+after the flip. Before outside contributions are accepted, cut over:
+atomically delete
 `LINUX_RUNNER`, `LINUX_APP_RUNNER`, `MACOS_RUNNER`, `IOS_RUNNER`, and
 `WINDOWS_RUNNER`, clear
 `LINUX_POOL_MEMBERS`, then disable the local services and remove every

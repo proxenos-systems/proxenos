@@ -7,6 +7,7 @@
 | rr-b2-r2-triage-1 | 2026-12-11 | Arbiter: the second local review's findings are fixed in one commit: the workflow table fails closed on any trigger form it does not parse, and a queue run routed hosted when the entry ahead merges mid-run is a stated residual. [§](#rr-b2-r2-triage-1--the-second-local-reviews-fixes) |
 | rr-b2-option-a-1 | 2026-12-11 | Operator, via the arbiter: the workflow table's trigger-reading check on other workflows gives way to a plain line lint over every workflow file, stated as a check against mistakes and not a security boundary; the boundary at the flip is the repository's settings and review. [§](#rr-b2-option-a-1--a-line-lint-not-a-boundary) |
 | rr-b2-option-a-2 | 2026-12-11 | Arbiter: the lint's self-hosted rule reads self-hosted as a runner label (a list item or a quoted value outside a comparison), not as a word in prose; its exceptions are named by file and exact line. [§](#rr-b2-option-a-2--self-hosted-as-a-label) |
+| rr-931-review1-triage-2 | 2026-12-12 | Operator, via the arbiter: the merge queue stays on owned hardware and only a fork's pull request runs hosted, so the route step decides pull requests alone and the queue walk goes; the first review's lint fixes land with it. [§](#rr-931-review1-triage-2--the-queue-stays-on-owned-hardware) |
 
 ### rr-go-public-b2-2 — fork routing is a flip requirement
 
@@ -77,3 +78,13 @@
 - **Decision:** A line fails when it names self-hosted as a runner label: in a flow list, as a block-list item, or as a quoted value, single or double, that is not one side of an equality or inequality comparison. Prose passes. The exceptions are named by file and exact line text.
 - **Why:** The rule exists to catch a runner choice, and those forms are how one is written.
 - **Supersedes:** none
+
+### rr-931-review1-triage-2 — the queue stays on owned hardware
+
+- **Date:** 2026-12-12
+- **Decided by:** operator (relayed by the arbiter)
+- **Status:** in force
+- **Question:** The first review of #931 found that a queue run sent to hosted runners lands its tree without the Firecracker live tier, and that a third party could cause it after the flip by opening a fork pull request at a queued head. Should the queue keep its group walk?
+- **Decision:** No. The merge queue stays on owned hardware so the tree that lands keeps that tier; a fork's code reaches it only when a maintainer enqueues it after review, which the enqueue script's refusal of a cross-repository pull request backs (the web merge button bypasses it). The route step decides pull requests alone, from the event, with no API call: a same-repository head keeps the levers, any other head routes hosted, and a fork's own run may fail on a check that needs owned hardware, accepted for now. A crash fails the run rather than routing hosted. The review's lint fixes land with it: an excepted line must still be in its file, an excepted file names no event beyond schedule and dispatch, and the hosted image names are an explicit list, with the never-a-hosted-label rule for owned runners written into the runner docs.
+- **Why:** Routing a queue group hosted traded the live tier for a guard the queue does not need when only reviewed pull requests reach it, and it let an outsider choose that trade.
+- **Supersedes:** rr-kickoffs-b2-archive-1 (the whole-group queue decision), and the queue-walk parts of rr-b2-plan-1, rr-b2-r1-triage-1 and rr-b2-r2-triage-1

@@ -37,48 +37,43 @@ moved to the guests. The levers are independent.
 **A lever routes this repository's own branches only.** Each lever above
 (the six jobs with a `vars.*_RUNNER` lever) reads `preflight`'s
 `self_hosted_ok` output first, and a job routes to its hosted default
-whatever the lever says unless it is `'true'`. On a pull request it is
-`'true'` only when the head is a branch of this repository; a fork's head, or
-a deleted fork's, gives `'false'`. On a merge-queue run it is `'true'` only
-when every pull request in the part of the group's tree that `main` does not
-already hold is from this repository (an entry ahead that merged before the
-run's checkout is `main`'s, as on a push): the `route` step walks the group
-head's first-parent chain down to `main`, reads the pull requests behind each
-queue merge commit, and routes hosted on a cross-repository one, on a commit
-that is not a queue merge of an open pull request, on more than 10 queue
-commits, on a walk it did not finish, or on anything it cannot determine; a
-crash or a lookup that outruns the step's 5 minutes leaves no output, which
-reads as hosted too. A push to `main` and a dispatch keep the levers as set.
+whatever the lever says unless it is `'true'`. The `route` step decides it
+from the event alone, with no API call: on a pull request it is `'true'` only
+when the head is a branch of this repository (a fork's head, or a deleted
+fork's, gives `'false'`); on a merge-queue run, a push to `main` and a
+dispatch it is `'true'`, and the levers apply as set; on any other event it
+is `'false'`. A crash fails `preflight`, and the run with it, rather than
+quietly sending a queue run to hosted runners.
+
+The merge queue runs on owned hardware, so the tree that lands gets the
+Firecracker live tier. A fork's code reaches the queue only when a maintainer
+enqueues it after review; `tools/fleet/enqueue.sh` refuses a cross-repository
+pull request (the web UI's merge button bypasses that refusal). A fork's own
+pull-request run is hosted, and may fail on a check that needs owned
+hardware: accepted for now, by the operator's decision.
 
 `scripts/ci-gate-table.py` pins each lever to its job, and lints every
 workflow file line by line: a `runs-on:` must carry, on its own line, a
-GitHub-hosted image name (`ubuntu-*`, `windows-*`, `macos-*`), one of
-`ci.yml`'s pinned lever lines, or a line on its short list of excepted
-schedule and dispatch jobs that use owned hardware today; any other line
-naming a runner variable or a `self-hosted` label fails. No self-hosted
-runner of this repository may carry a label of the hosted form (read
-2026-12-11: none does), or the name alone would reach it.
+GitHub-hosted image name on its explicit list, one of `ci.yml`'s pinned
+lever lines, or a line on its short list of excepted schedule and dispatch
+jobs that use owned hardware today; any other line naming a runner variable
+or a `self-hosted` label fails. An excepted line must still be in its file,
+and an excepted file may name no event but schedule and dispatch. No
+self-hosted runner may carry a label of the hosted form (see "Labels" below),
+or the name alone would reach it.
 
 **Neither the routing nor the lint is a security boundary.** They stop a
 maintainer's mistake. A fork's pull-request run executes the fork's own
-workflow file, a queue group runs the `ci.yml` in its own tree, and a fork can
-edit the table too. The boundary at the flip is the repository's settings and
-its people: fork-run approval, never approving a fork's run while a
-self-hosted runner exists; review of a fork pull request's workflow edits
-before it is enqueued; `tools/fleet/enqueue.sh`'s refusal of a
-cross-repository pull request (the web UI's merge button bypasses it); and
-the planned cutover below, before outside contributions are accepted.
-Nothing has exercised the fork path live: no
-fork can open a pull request before the flip, so the table's rows are its
-proof until the operator's synthetic fork pull request from an outside
-account after the flip. A residual, by design: once the repository is public,
-anyone can open a fork pull request at, or built on, the head commit of one
-of this repository's queued pull requests; the lookup then returns both, and
-that pull request's queue runs go hosted (slower, without the Firecracker
-tier) until the fork pull request is closed. And when the entry just ahead
-merges between a run's checkout and its lookups (tens of seconds), its pull
-request reads closed and that run goes hosted. Both fail closed, so they cost
-time, not safety.
+workflow file, and a fork can edit the table too. The boundary at the flip
+is the repository's settings and its people: fork-run approval, never
+approving a fork's run while a self-hosted runner exists; review of a fork
+pull request, its workflow edits included, before it is enqueued;
+`tools/fleet/enqueue.sh`'s refusal of a cross-repository pull request (the
+web UI's merge button bypasses it); and the planned cutover below, before
+outside contributions are accepted. Nothing has exercised the fork path
+live: no fork can open a pull request before the flip, so the table's rows
+are its proof until the operator's synthetic fork pull request from an
+outside account after the flip.
 
 **Visibility boundary.** This table describes the current private-repository
 routing. Before outside contributions are accepted (REL-3's contributions
@@ -93,9 +88,9 @@ Labels and these failover variables select capacity; neither authorizes
 untrusted code.
 
 At the flip itself (REL-3's flip part) the runners may stay for this
-repository's branches: the guard above keeps a fork's pull request and any
-queue group holding one on hosted runners, as the workflow files show, behind
-the boundary named above.
+repository's branches and the merge queue: the guard above keeps a fork's
+pull request on hosted runners, as the workflow files show, behind the
+boundary named above.
 
 ## The boxes
 
@@ -121,6 +116,12 @@ requires `WINDOWS_RUNNER` to be unset.
 
 Labels are CAPABILITIES, never hostnames (a hostname appears only in ops
 docs). `.github/actionlint.yaml` mirrors the label set for local linting.
+**Labels: never give a self-hosted runner a GitHub-style label** (`ubuntu-*`,
+`macos-*`, `windows-*`): a job asking for that name, a fork's included, could
+then land on owned hardware, and `scripts/ci-gate-table.py` would stay green,
+since it passes the hosted names in its `HOSTED_IMAGES` list as GitHub's own.
+CI's token cannot read the runner list, so this rule is checked by hand when
+a runner is added or relabelled (2026-12-11: none of the 7 does).
 
 ## Operating notes
 
