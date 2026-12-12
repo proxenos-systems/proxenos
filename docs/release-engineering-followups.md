@@ -151,29 +151,30 @@ links here rather than carrying the detail inline.
   (`docs/decisions/0009-agpl-open-core-and-cla.md`) shipped the CLA,
   commercial-license, and security docs as *scaffolds* (drafts, `<PLACEHOLDER>`
   tokens, a wired-but-unarmed CLA bot). Before the repository goes **public** /
-  before a tagged release: (1) **CLA finalization + arming** — counsel finalizes
-  the HA-CAA CLA (remove the DRAFT banner; fill entity/jurisdiction/effective-date)
-  and **verifies the Harmony §2.3 outbound option is "any terms," not OSI/FSF-only**
-  (the make-or-break selection — without it the assignment cannot be dual-licensed),
-  then arm the CLA bot's required status check (`.github/cla-assistant.yml` →
-  `arm: true` + branch protection); no external PRs are accepted until armed.
-  **Its purpose, stated (rr-w1-3, 2026-11-05):** the assignment is intended to let one
-  entity, the PBC, ship the AGPL code under App Store terms.
-  **Signature-store plumbing (decided 2026-07-31)**: implement arming via the
-  `contributor-assistant/github-action` (CLA Assistant Lite — gates the PR until
-  the contributor click-signs via PR comment) and point its signature store at a
-  **private** repo, superseding the yml scaffold's "dedicated branch/file in
-  this repo" suggestion (update that comment when arming) — either
-  `proxenos-systems/corporate-records` (live as of 2026-07-31: the
-  company-records archive whose `ip/` holds the executed founder/entity
-  agreements; the action's API commits are GitHub-web-flow-signed, so that
-  repo's required-signatures ruleset stays green) or a dedicated
-  `cla-signatures` repo (smaller blast radius — the public repo's workflow
-  token needs `contents: write` on whichever store it targets). Pick at arming
-  time; the executed heavyweight instruments (entity CLAs, employee/contractor
-  IP assignments) are deposited in `corporate-records/ip/` either way, each
-  beside a note of the CLA text version signed (commit hash of
-  `CLA-individual.md` / `CLA-entity.md`).
+  before a tagged release: (1) **CLA texts final; armed at the flip** —
+  `CLA-individual.md` and `CLA-entity.md` are the Harmony Contributor Assignment
+  Agreements (HA-CAA-I and HA-CAA-E, v1.0) with Section 2.3 Option Five, their
+  placeholders filled. The hosted **CLA Assistant** GitHub App (cla-assistant.io,
+  operated by SAP) enforces it, armed at the flip; SAP's hosted service holds the
+  signer records (each signer's GitHub account, the fields its form asks for, the
+  signing time and the agreement version signed). The operator's steps, each an
+  outside-platform act with its own go: install the app on the public repository
+  only; put the individual agreement, byte-identical to the merged file, in a Gist
+  owned by a dedicated PBC-controlled GitHub account (a Gist cannot be org-owned),
+  with a `metadata` file whose form asks for agreement (required), full legal name
+  (required), email (prefilled from GitHub) and whether the signer signs for
+  themselves or for their employer (required), and link the repository to it at
+  cla-assistant.io; require the `license/cla` check on `main` (it would be the
+  second required check beside `ci-gate`: first verify that it reports on
+  merge-queue refs, or leave it out of the queue's rule); export the signer list
+  as CSV monthly, at each agreement-text change and before each tagged release,
+  into `corporate-records/ip/`, each export beside a note of the agreement version
+  signed (the commit hash of the CLA files and the Gist revision). An employer's
+  entity agreement is signed out of band (a signed copy emailed to
+  legal@proxenos.systems) and filed in `corporate-records/ip/` before that
+  person's PR merges, as are the other executed instruments (employee/contractor
+  IP assignments). Arming does not open outside pull requests, which are not
+  accepted yet.
   (2) **Entity / IP assignment — RESOLVED at `0.16.1` (2026-07-09)**: the PBC is
   **formed** (**Proxenos Systems PBC**, a Delaware public benefit corporation) and
   the founder→PBC IP assignment is **executed** — not via the standalone
@@ -182,7 +183,7 @@ links here rather than carrying the detail inline.
   Stock Purchase Agreement, executed 2026-06-22**: the founder's entire right,
   title and interest in the Technology, all Derivatives, all Intellectual
   Property Rights and Embodiments, with Exhibit C (Excluded IP) = "None" (the
-  HA-CAA's "successors and assigns" keeps existing CLA signatures valid). Clean
+  HA-CAA's Section 6.3 binds any assignee of its rights to the agreement). Clean
   title established, the `0.16.1` sweep flipped every
   `// Copyright … Dustin Douglas` header workspace-wide to **Proxenos Systems
   PBC**, updated `NOTICE` / copyright-holder references, and armed a CI holder

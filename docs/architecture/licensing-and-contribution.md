@@ -215,8 +215,10 @@ licenses`) is the gate.
 
 ## Pre-release
 
-The relicense ships the CLA, commercial-license, and security docs as
-*scaffolds* (drafts + placeholders + a wired-but-unarmed CLA bot). The
-finalize-and-arm steps before going public are tracked in
+The relicense shipped the CLA, commercial-license, and security docs as
+*scaffolds* (drafts + placeholders + a wired-but-unarmed CLA bot). The CLA
+texts are now final (the Harmony HA-CAA with Section 2.3 Option Five); arming
+the CLA at the flip, through the hosted CLA Assistant app, and the other
+go-public steps are tracked in
 [`docs/release-engineering-followups.md`](../release-engineering-followups.md) →
 "Licensing & legal go-public items".
