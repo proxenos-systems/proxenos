@@ -1,11 +1,19 @@
 # owed/release-readiness/t9/75 — A census, before the public release, of pins cited in closed docs and edited since
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** hardening
 > **Owed-because:** cost
 > **Blocking:** **The source gate**, under PRD SRC-1 (rr-source-gate-split-1, which moved it there from
 > Gate RELEASE, rr-t974-scope-2): done before the repository goes public.
 > **Filed:** 2026-11-25 — join-j2, from the arbiter's ruling rr-t974-scope-1 on #856's certified review (its finding 7); number assigned by proxenos-cf
+> **Fixed:** PR #910 (2026-12-09) — shipped `tools/evidence/evidence.mjs`'s `census`, and the census record at
+> `3ee931d6` (`docs/prds/release-readiness/results/t9-75-census/`) with its delta at `9f122691`
+> (`results/t9-75-census-delta-9f122691/`: no new row, no row in a new group); deviation: no cited test is
+> re-checked: 177 rows and t13/142's `watch-stall-fires` are pending t9/131, 117 rows t9/132 (both Blocking: No,
+> rr-pins-census-dispo-1), 132 recorded as known; the count is a floor (the record's escape table); t9/134
+> (the close-texts branch has no self-test pin), t9/NN (a new-form Fixed line's pin is outside the census) and
+> t9/74 (diffs after `9f122691`) stay open; pins: panoptest suites `evidence-self-test` and `t975-group`, #910's
+> cited batch at `881d492c`: 2 controls MET, 12 splices VIOLATED (run ids in the PRD's SRC-1 close text)
 
 ## The gap
 
