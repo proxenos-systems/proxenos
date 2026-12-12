@@ -160,13 +160,15 @@ links here rather than carrying the detail inline.
   signing time and the agreement version signed). The operator's steps, each an
   outside-platform act with its own go: install the app on the public repository
   only; put the individual agreement, byte-identical to the merged file, in a Gist
-  owned by a dedicated PBC-controlled GitHub account (a Gist cannot be org-owned),
+  owned by a dedicated PBC-controlled GitHub account (a Gist belongs to a user
+  account),
   with a `metadata` file whose form asks for agreement (required), full legal name
   (required), email (prefilled from GitHub) and whether the signer signs for
   themselves or for their employer (required), and link the repository to it at
-  cla-assistant.io; require the `license/cla` check on `main` (it would be the
-  second required check beside `ci-gate`: first verify that it reports on
-  merge-queue refs, or leave it out of the queue's rule); export the signer list
+  cla-assistant.io; require the `license/cla` check on `main` (it would join
+  `ci-gate`, which classic protection and the queue's ruleset both require; it
+  is required only after it is shown to report on merge-queue refs); export the
+  signer list
   as CSV monthly, at each agreement-text change and before each tagged release,
   into `corporate-records/ip/`, each export beside a note of the agreement version
   signed (the commit hash of the CLA files and the Gist revision). An employer's
@@ -183,8 +185,9 @@ links here rather than carrying the detail inline.
   Stock Purchase Agreement, executed 2026-06-22**: the founder's entire right,
   title and interest in the Technology, all Derivatives, all Intellectual
   Property Rights and Embodiments, with Exhibit C (Excluded IP) = "None" (the
-  HA-CAA's Section 6.3 binds any assignee of its rights to the agreement). Clean
-  title established, the `0.16.1` sweep flipped every
+  HA-CAA's Section 6.3 makes any assignment of the rights received through it
+  conditional on the assignee agreeing in writing to abide by it). Clean title
+  established, the `0.16.1` sweep flipped every
   `// Copyright … Dustin Douglas` header workspace-wide to **Proxenos Systems
   PBC**, updated `NOTICE` / copyright-holder references, and armed a CI holder
   check — the `license` job now enforces the holder line beside the SPDX tag.
