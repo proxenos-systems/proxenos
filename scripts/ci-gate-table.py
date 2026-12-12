@@ -1362,7 +1362,8 @@ def runs_on_problem(name, block, allowed=None):
 
 
 def lever_problems(text):
-    """ci.yml: every job's runs-on is a hosted image name or exactly its LEVERS string."""
+    """ci.yml: every job's runs-on is a hosted image name or exactly its LEVERS string, and a job
+    outside LEVERS holds no expression or variable in its timeout-minutes."""
     problems = []
     found = jobs(text)
     for name, block in found.items():
@@ -1370,8 +1371,9 @@ def lever_problems(text):
         if problem:
             problems.append(problem)
         timeout = job_key(block, "timeout-minutes") or ""
-        if name not in LEVERS and "vars." in timeout:
-            problems.append(f"{name}: timeout-minutes {timeout!r} reads a variable but the job is not in LEVERS")
+        if name not in LEVERS and ("vars." in timeout or "${{" in timeout):
+            problems.append(f"{name}: timeout-minutes {timeout!r} holds an expression or a variable but the job is "
+                            "not in LEVERS")
     for name, (runs_on, timeout) in LEVERS.items():
         block = found.get(name)
         if block is None:
@@ -1552,6 +1554,10 @@ def lever_rows(text):
     unit("hosted-job-passes", True, fixture(extra="  new:\n    runs-on: ubuntu-latest\n    timeout-minutes: 30\n"))
     unit("hosted-job-variable-timeout-fails", False, fixture(
         extra="  new:\n    runs-on: ubuntu-latest\n    timeout-minutes: ${{ vars.NEW_TIMEOUT || 30 }}\n"))
+    unit("hosted-job-index-syntax-timeout-fails", False, fixture(
+        extra="  new:\n    runs-on: ubuntu-latest\n    timeout-minutes: ${{ vars['NEW_TIMEOUT'] || 30 }}\n"))
+    unit("hosted-job-matrix-timeout-fails", False, fixture(
+        extra="  new:\n    runs-on: ubuntu-latest\n    timeout-minutes: ${{ matrix.minutes }}\n"))
     unit("lever-string-on-another-job-fails", False,
          fixture(extra=f"  new:\n    needs: preflight\n    runs-on: {LEVERS['macos'][0]}\n"))
     # The lint on fixture lines: every runs-on form that is not a hosted image

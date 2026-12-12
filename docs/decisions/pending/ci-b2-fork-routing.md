@@ -12,7 +12,8 @@
 | rr-931-prd-amend-1 | 2026-12-12 | Arbiter: the REL-3 flip-part amendment is accepted with its headline narrowed to what the residual allows: a fork's pull request's own runs are GitHub-hosted, and a fork's pull request is never enqueued. [§](#rr-931-prd-amend-1--the-amended-headline-claims-no-more-than-the-residual-allows) |
 | rr-931-delta2-triage-1 | 2026-12-12 | Arbiter: the second follow-up review's four findings are text: the queue residual is a window of minutes, not seconds; the tripwire holds only while a fork leaves the workflow files unedited, so never enqueueing a fork's pull request, with the self-hosted runner cutover, is the only control against a hostile one; only the newest entry is checked; and rr-rel3-split-1's flip-part text stands amended. [§](#rr-931-delta2-triage-1--the-tripwire-claims-only-what-it-checks) |
 | rr-931-textround-triage-1 | 2026-12-12 | Arbiter: the local round on the text commit found no correctness finding; its minor and three of its nits are fixed in words, so every mirror names both controls against a hostile fork in the queue, and the residual's claim that a later entry's run goes to completion narrows, on the operator's pick, to its reaching owned hardware. [§](#rr-931-textround-triage-1--every-mirror-names-both-controls) |
-| rr-931-s15-row-1 | 2026-12-12 | Arbiter, on the operator's pick: the table check that fails a job outside LEVERS whose timeout reads a variable gets its own row before the proof batch is frozen, in one commit with its own local round. [§](#rr-931-s15-row-1--the-variable-timeout-check-gets-a-row) |
+| rr-931-s15-row-1 | 2026-12-12 | Operator, via the arbiter: the table check that fails a job outside LEVERS whose timeout reads a variable gets its own row before the proof batch is frozen, in one commit with its own local round. [§](#rr-931-s15-row-1--the-variable-timeout-check-gets-a-row) |
+| rr-931-s15-round-triage-1 | 2026-12-12 | Arbiter: the round on the row commit found the check read only the dotted `vars.` form, so a job outside LEVERS now fails on any expression in its timeout, with rows for the index syntax and a non-variable expression, before the proof batch is frozen. [§](#rr-931-s15-round-triage-1--any-expression-in-an-unlisted-jobs-timeout-fails) |
 
 ### rr-go-public-b2-2 — fork routing is a flip requirement
 
@@ -137,9 +138,19 @@
 ### rr-931-s15-row-1 — the variable-timeout check gets a row
 
 - **Date:** 2026-12-12
-- **Decided by:** the operator, relayed by the arbiter
+- **Decided by:** operator (relayed by the arbiter)
 - **Status:** in force
-- **Question:** The uncited pre-run at #931's final head found one check in `scripts/ci-gate-table.py` that no row exercises: a job outside LEVERS whose timeout reads a variable must fail. Removing it left every row passing. Should it be recorded as an untested check, or get a row before the proof batch is frozen?
+- **Question:** The uncited pre-run at 52f6427d, #931's head before the row commit, found one check in `scripts/ci-gate-table.py` that no row exercises: a job outside LEVERS whose timeout reads a variable must fail. Removing it left every row passing. Should it be recorded as an untested check, or get a row before the proof batch is frozen?
 - **Decision:** A row first, in one commit that changes nothing else. A local round runs on that commit, and the proof batch is then frozen at the new head with the check's splice in it. This reopens the local rounds that rr-931-textround-triage-1 closed, for this commit only.
 - **Why:** The operator gave no reason beyond the pick.
 - **Supersedes:** rr-931-textround-triage-1's closing of the local rounds, for this one commit
+
+### rr-931-s15-round-triage-1 — any expression in an unlisted job's timeout fails
+
+- **Date:** 2026-12-12
+- **Decided by:** arbiter (the operator told, for veto)
+- **Status:** in force
+- **Question:** The local round on the row commit for rr-931-s15-row-1 found that the check it pins reads only the dotted form: `${{ vars['NEW_TIMEOUT'] || 30 }}` on a job outside LEVERS passed it, and the line lint does not catch it either. It also found the new entry naming its decider two ways, its question calling a since-superseded head final, and the checker's docstring naming only its runs-on rule. Are these owed or fixed?
+- **Decision:** All are fixed in one commit before the freeze. A job outside LEVERS fails when its timeout-minutes holds any expression or variable, the same test the LEVERS constant-timeout branch uses, with rows for the index syntax and for a non-variable expression; the docstring names both rules; the entry's wording is corrected. A second local round runs on that commit.
+- **Why:** The fix follows the operator's pick of a row first: a check proven only on one spelling is not the check it claims to be.
+- **Supersedes:** none
