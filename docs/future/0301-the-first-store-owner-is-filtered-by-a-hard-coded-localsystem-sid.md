@@ -2,7 +2,9 @@
 
 > **Status:** Open
 > **Kind:** design-input
-> **Blocking:** Not blocking. On an empty store, the first connecting
+> **Blocking:** **The first signed Windows binary** (rr-sweep-picks-1): fixed
+> before it ships; accepted at the source gate (PRD SRC-2) and named in
+> `docs/security-posture.md`. On an empty store, the first connecting
 > principal becomes its owner (the rule `future/0262` §Bounds states), and
 > the gortyn/phase-8 security review's W4 fix refuses that only for
 > `LocalSystem`, by naming its SID in the platform-neutral identity store.

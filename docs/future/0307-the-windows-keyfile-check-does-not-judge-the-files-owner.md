@@ -2,7 +2,9 @@
 
 > **Status:** Open
 > **Kind:** hardening
-> **Blocking:** Not blocking. On Windows, the mesh keyfiles (`transport.key`,
+> **Blocking:** **The first signed Windows binary** (rr-sweep-picks-1): fixed
+> before it ships; accepted at the source gate (PRD SRC-2) and named in
+> `docs/security-posture.md`. On Windows, the mesh keyfiles (`transport.key`,
 > `capability.key`) are refused only when their DACL grants anyone beyond the
 > file's owner, SYSTEM and Administrators. Who the owner is goes unchecked.
 > The gortyn/phase-8 Astra round brought the mesh trust files under the

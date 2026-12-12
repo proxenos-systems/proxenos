@@ -2,7 +2,9 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** cost
-> **Blocking:** Gate RELEASE (REL-9; T6): Same helper, same sender: a writable Plan9 share's host
+> **Blocking:** Gate RELEASE (REL-9; T6); and **the first signed
+> Windows binary** (rr-sweep-picks-1): fixed before it ships; accepted at the source gate
+> (PRD SRC-2) and named in `docs/security-posture.md`: Same helper, same sender: a writable Plan9 share's host
 > folder is not checked against the connecting user. Whether the share is served with more than
 > the per-VM worker account's rights is unmeasured; if it is, a guest can write a folder its user
 > cannot. The first step is one measurement on the Windows seat (rr-owed-gates-1117-1).

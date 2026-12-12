@@ -12,13 +12,13 @@ links here rather than carrying the detail inline.
 > the AGPL relicense makes the tree readable by anyone, at which moment a
 > fail-open filesystem boundary in a shipped sandbox stops being a bug and
 > becomes a working roadmap against every deployed instance. It was the
-> critical finding, and it is fixed. **Two items remain open by decision, both
-> recorded in that PRD's close section — R23's durable half (an `unsafe` ObjC
-> rewrite in a vendored crate; the reachable defect is closed by the shipped
-> mitigation) and N6 (a registered audit kind with no producer, a governance
-> question). Neither is a publish blocker; both should be named in whatever
-> security posture statement accompanies the flip**, since a reader of the
-> public tree can find them from this file.
+> critical finding, and it is fixed. **One item remains open by decision,
+> recorded in that PRD's close section: N6 (a registered audit kind with no
+> producer, a governance question). R23's durable half, the other item the
+> close deferred, closed with #796. N6 is not a publish blocker; it is named in
+> the security posture statement,
+> [`docs/security-posture.md`](security-posture.md)**, since a reader of the
+> public tree can find it from this file.
 
 - **Memory backend gating**: `proxenos-daemon` currently links
   `proxenos-credentials` with `test-memory-backend` enabled, which means

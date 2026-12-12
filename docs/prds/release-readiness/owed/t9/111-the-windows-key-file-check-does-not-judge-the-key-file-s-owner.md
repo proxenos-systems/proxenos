@@ -4,7 +4,9 @@
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** second-opinion
-> **Blocking:** The first public production release; its first step is the run that confirms it (the operator's pick, rr-867-secreview-d1-1).
+> **Blocking:** The first public production release; its first step is the run that confirms it (the operator's pick, rr-867-secreview-d1-1);
+> and **the first signed Windows binary** (rr-src2-list2-picks-1): fixed before it ships; accepted at the
+> source gate (PRD SRC-2) and named in `docs/security-posture.md`.
 > **Filed:** 2026-11-30 — join-r2b, from #867's second security review (rr-867-secreview-d1-1); number assigned by the orchestrator
 
 ## The gap
