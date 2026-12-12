@@ -77,14 +77,14 @@ If you type a beta `comp add` against production's project, it fails with
 
 ### A1. DNS
 
-`entitlement.beta.proxenos.systems` A `<entitlement host address>`, DNS only (grey cloud),
+`entitlement.beta.proxenos.systems` A `<production entitlement host address>`, DNS only (grey cloud),
 the same as production's record. Check it from outside the homelab resolver:
 
 ```
 ! dig +short entitlement.beta.proxenos.systems @1.1.1.1
 ```
 
-Expect `<entitlement host address>`. **Undo:** delete the record.
+Expect `<production entitlement host address>`. **Undo:** delete the record.
 
 ### A2. Build the image on the host
 
@@ -93,8 +93,8 @@ sha (`<sha>` below). The Dockerfile copies only the paths below, and `.dockerign
 only these.
 
 ```
-! git -C ~/workspace/proxenos archive --format=tar <sha> Cargo.toml Cargo.lock .dockerignore crates/proxenos-mesh-cert ee | ssh root@<entitlement host> 'mkdir -p /srv/build/proxenos-beta && tar -x -C /srv/build/proxenos-beta'
-! ssh root@<entitlement host> 'cd /srv/build/proxenos-beta && DOCKER_BUILDKIT=1 docker build -f ee/crates/proxenos-entitlementd/Dockerfile -t proxenos-entitlementd:beta -t proxenos-entitlementd:beta-<sha> .'
+! git -C ~/workspace/proxenos archive --format=tar <sha> Cargo.toml Cargo.lock .dockerignore crates/proxenos-mesh-cert ee | ssh root@<production entitlement host> 'mkdir -p /srv/build/proxenos-beta && tar -x -C /srv/build/proxenos-beta'
+! ssh root@<production entitlement host> 'cd /srv/build/proxenos-beta && DOCKER_BUILDKIT=1 docker build -f ee/crates/proxenos-entitlementd/Dockerfile -t proxenos-entitlementd:beta -t proxenos-entitlementd:beta-<sha> .'
 ```
 
 BuildKit is required: stock Debian `docker build` refuses `RUN --mount`
@@ -105,7 +105,7 @@ runs a different tag, so its image is not affected.
 ### A3. The beta issuer key
 
 ```
-! ssh root@<entitlement host> 'install -d -m 0750 -o 10001 -g 10001 /srv/proxenos-beta && docker run --rm -v /srv/proxenos-beta:/work proxenos-entitlementd:beta keygen --out /work/issuer.key --pub-out /work/issuer.pub && chown 10001:10001 /srv/proxenos-beta/issuer.key && chmod 0600 /srv/proxenos-beta/issuer.key && ls -ln /srv/proxenos-beta/'
+! ssh root@<production entitlement host> 'install -d -m 0750 -o 10001 -g 10001 /srv/proxenos-beta && docker run --rm -v /srv/proxenos-beta:/work proxenos-entitlementd:beta keygen --out /work/issuer.key --pub-out /work/issuer.pub && chown 10001:10001 /srv/proxenos-beta/issuer.key && chmod 0600 /srv/proxenos-beta/issuer.key && ls -ln /srv/proxenos-beta/'
 ```
 
 `keygen` prints `issuer_pub_sec1` and `issuer_key_id`. Write the
@@ -127,8 +127,8 @@ The download is named `AuthKey_<KEYID>.p8`. Copy it to the host as
 `asc.p8`, so the key id is never in a filename on the host:
 
 ```
-! scp ~/.proxenos/secrets/<the downloaded .p8> root@<entitlement host>:/srv/proxenos-beta/asc.p8
-! ssh root@<entitlement host> 'chown 10001:10001 /srv/proxenos-beta/asc.p8 && chmod 0600 /srv/proxenos-beta/asc.p8 && ls -ln /srv/proxenos-beta/'
+! scp ~/.proxenos/secrets/<the downloaded .p8> root@<production entitlement host>:/srv/proxenos-beta/asc.p8
+! ssh root@<production entitlement host> 'chown 10001:10001 /srv/proxenos-beta/asc.p8 && chmod 0600 /srv/proxenos-beta/asc.p8 && ls -ln /srv/proxenos-beta/'
 ```
 
 On your Mac, rename the download too (for example to
@@ -143,9 +143,9 @@ sha. On the host, replace the two `<…>` ASC values with the real ones. The
 committed file never holds them.
 
 ```
-! git -C ~/workspace/proxenos show <sha>:ee/crates/proxenos-entitlementd/compose.beta.yaml | ssh root@<entitlement host> 'install -d -m 0700 /root/entitlementd-beta && cat > /root/entitlementd-beta/compose.beta.yaml && chmod 0600 /root/entitlementd-beta/compose.beta.yaml'
-! ssh -t root@<entitlement host> 'editor /root/entitlementd-beta/compose.beta.yaml'
-! ssh root@<entitlement host> 'docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml config --quiet && echo OK; grep -c "<the " /root/entitlementd-beta/compose.beta.yaml'
+! git -C ~/workspace/proxenos show <sha>:ee/crates/proxenos-entitlementd/compose.beta.yaml | ssh root@<production entitlement host> 'install -d -m 0700 /root/entitlementd-beta && cat > /root/entitlementd-beta/compose.beta.yaml && chmod 0600 /root/entitlementd-beta/compose.beta.yaml'
+! ssh -t root@<production entitlement host> 'editor /root/entitlementd-beta/compose.beta.yaml'
+! ssh root@<production entitlement host> 'docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml config --quiet && echo OK; grep -c "<the " /root/entitlementd-beta/compose.beta.yaml'
 ```
 
 Expect `OK`, then `0`: no placeholder is left. The file is kept away from
@@ -155,7 +155,7 @@ Expect `OK`, then `0`: no placeholder is left. The file is kept away from
 ### A6. Start it
 
 ```
-! ssh root@<entitlement host> 'docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml up -d && sleep 5 && curl -fsS http://127.0.0.1:8651/healthz && echo && docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml logs --no-color | grep -E "serving|app store rail|asc_key_rejected|forwarded"'
+! ssh root@<production entitlement host> 'docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml up -d && sleep 5 && curl -fsS http://127.0.0.1:8651/healthz && echo && docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml logs --no-color | grep -E "serving|app store rail|asc_key_rejected|forwarded"'
 ```
 
 Expect all of these:
@@ -170,14 +170,14 @@ Expect all of these:
 Then confirm production is unchanged:
 
 ```
-! ssh root@<entitlement host> 'curl -fsS http://127.0.0.1:8650/healthz; echo; docker ps --format "{{.Names}} {{.Image}} {{.Ports}}"'
+! ssh root@<production entitlement host> 'curl -fsS http://127.0.0.1:8650/healthz; echo; docker ps --format "{{.Names}} {{.Image}} {{.Ports}}"'
 ```
 
 **Undo:** remove A6b's weekly recreate FIRST (if it exists), or its next
 run starts the ring again, then take the project down:
 
 ```
-! ssh root@<entitlement host> 'rm -f /etc/cron.d/entitlementd-beta-log; docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml down'
+! ssh root@<production entitlement host> 'rm -f /etc/cron.d/entitlementd-beta-log; docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml down'
 ```
 
 That keeps the volume; `-v` is only for decommission (A10).
@@ -194,14 +194,14 @@ so a weekly recreate bounds it at about 7 days (the operator's ruling,
 2026-10-11). Each recreate refuses vouchers for a few seconds; seats retry.
 
 ```
-! ssh root@<entitlement host> 'printf "%s\n" "# entitlementd-beta: recreating the container deletes its log (retention <= 7 days)" "0 4 * * 1 root docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml up -d --force-recreate >/dev/null 2>&1 && logger -t entitlementd-beta-log \"weekly recreate ok\" || logger -p user.err -t entitlementd-beta-log \"weekly recreate FAILED: the log retention bound is not enforced\"" > /etc/cron.d/entitlementd-beta-log && chmod 0644 /etc/cron.d/entitlementd-beta-log && cat /etc/cron.d/entitlementd-beta-log'
+! ssh root@<production entitlement host> 'printf "%s\n" "# entitlementd-beta: recreating the container deletes its log (retention <= 7 days)" "0 4 * * 1 root docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml up -d --force-recreate >/dev/null 2>&1 && logger -t entitlementd-beta-log \"weekly recreate ok\" || logger -p user.err -t entitlementd-beta-log \"weekly recreate FAILED: the log retention bound is not enforced\"" > /etc/cron.d/entitlementd-beta-log && chmod 0644 /etc/cron.d/entitlementd-beta-log && cat /etc/cron.d/entitlementd-beta-log'
 ```
 
 Check once by hand that a recreate empties the log. Expect a new container
 id, `/healthz` answering `ok`, and only the startup lines in the log:
 
 ```
-! ssh root@<entitlement host> 'docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml ps -q; docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml up -d --force-recreate && sleep 5 && docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml ps -q && curl -fsS http://127.0.0.1:8651/healthz && echo && docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml logs --no-color | wc -l'
+! ssh root@<production entitlement host> 'docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml ps -q; docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml up -d --force-recreate && sleep 5 && docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml ps -q && curl -fsS http://127.0.0.1:8651/healthz && echo && docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml logs --no-color | wc -l'
 ```
 
 This recreate is the only thing enforcing the 7-day bound, so check it
@@ -209,7 +209,7 @@ after each Monday, and whenever you are on the host. The container must be
 younger than 7 days, and the journal must show `ok`, never `FAILED`:
 
 ```
-! ssh root@<entitlement host> 'c=$(docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml ps -q); if [ -z "$c" ]; then echo "entitlementd-beta container NOT RUNNING"; else docker inspect --format "created {{.Created}}" $c; fi; journalctl -t entitlementd-beta-log --since "-8 days" --no-pager'
+! ssh root@<production entitlement host> 'c=$(docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml ps -q); if [ -z "$c" ]; then echo "entitlementd-beta container NOT RUNNING"; else docker inspect --format "created {{.Created}}" $c; fi; journalctl -t entitlementd-beta-log --since "-8 days" --no-pager'
 ```
 
 If it failed, or the container is NOT RUNNING, run the recreate by hand
@@ -234,9 +234,9 @@ entitlement.beta.proxenos.systems {
 ```
 
 ```
-! ssh root@<entitlement host> 'cp -a /etc/caddy/Caddyfile /root/Caddyfile.pre-beta'
-! ssh -t root@<entitlement host> 'editor /etc/caddy/Caddyfile'
-! ssh root@<entitlement host> 'caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile && systemctl reload caddy && sleep 10 && journalctl -u caddy -n 20 --no-pager | grep -E "certificate obtained|error"'
+! ssh root@<production entitlement host> 'cp -a /etc/caddy/Caddyfile /root/Caddyfile.pre-beta'
+! ssh -t root@<production entitlement host> 'editor /etc/caddy/Caddyfile'
+! ssh root@<production entitlement host> 'caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile && systemctl reload caddy && sleep 10 && journalctl -u caddy -n 20 --no-pager | grep -E "certificate obtained|error"'
 ! curl -fsS https://entitlement.beta.proxenos.systems/healthz; echo; curl -fsS https://entitlement.proxenos.systems/healthz
 ```
 
@@ -254,8 +254,8 @@ Then run the round trip. The CLI reads the ASC values, bundle id and
 environment from the container's environment, so it needs no flags:
 
 ```
-! ssh root@<entitlement host> 'docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml exec entitlementd-beta proxenos-entitlementd appstore test-notification'
-! ssh root@<entitlement host> 'docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml exec entitlementd-beta proxenos-entitlementd appstore test-notification --token <token>'
+! ssh root@<production entitlement host> 'docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml exec entitlementd-beta proxenos-entitlementd appstore test-notification'
+! ssh root@<production entitlement host> 'docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml exec entitlementd-beta proxenos-entitlementd appstore test-notification --token <token>'
 ```
 
 Run the second line a few seconds after the first, with the token the first
@@ -274,8 +274,8 @@ repository.**
 
 ```
 ! date -u -v+90d +%F
-! ssh root@<entitlement host> 'docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml exec entitlementd-beta proxenos-entitlementd comp add <hash> --until <YYYY-MM-DD, at most 90 days out>'
-! ssh root@<entitlement host> 'docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml exec entitlementd-beta proxenos-entitlementd comp list'
+! ssh root@<production entitlement host> 'docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml exec entitlementd-beta proxenos-entitlementd comp add <hash> --until <YYYY-MM-DD, at most 90 days out>'
+! ssh root@<production entitlement host> 'docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml exec entitlementd-beta proxenos-entitlementd comp list'
 ```
 
 **Undo:** `… exec entitlementd-beta proxenos-entitlementd comp remove
@@ -288,10 +288,10 @@ Destroy the volume **within 30 days of the beta's end**. The issuer key goes
 with it, and so does the tester map in your notes.
 
 ```
-! ssh root@<entitlement host> 'rm -f /etc/cron.d/entitlementd-beta-log && ls /etc/cron.d/'
-! ssh root@<entitlement host> 'docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml down -v && docker volume ls | grep -c entitlement-beta-data'
-! ssh root@<entitlement host> 'shred -u /srv/proxenos-beta/issuer.key /srv/proxenos-beta/asc.p8 && rm /srv/proxenos-beta/issuer.pub /root/entitlementd-beta/compose.beta.yaml && rmdir /srv/proxenos-beta /root/entitlementd-beta'
-! ssh root@<entitlement host> 'docker image rm proxenos-entitlementd:beta $(docker image ls --format "{{.Repository}}:{{.Tag}}" proxenos-entitlementd | grep ":beta-"); rm -r /srv/build/proxenos-beta; docker image ls proxenos-entitlementd'
+! ssh root@<production entitlement host> 'rm -f /etc/cron.d/entitlementd-beta-log && ls /etc/cron.d/'
+! ssh root@<production entitlement host> 'docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml down -v && docker volume ls | grep -c entitlement-beta-data'
+! ssh root@<production entitlement host> 'shred -u /srv/proxenos-beta/issuer.key /srv/proxenos-beta/asc.p8 && rm /srv/proxenos-beta/issuer.pub /root/entitlementd-beta/compose.beta.yaml && rmdir /srv/proxenos-beta /root/entitlementd-beta'
+! ssh root@<production entitlement host> 'docker image rm proxenos-entitlementd:beta $(docker image ls --format "{{.Repository}}:{{.Tag}}" proxenos-entitlementd | grep ":beta-"); rm -r /srv/build/proxenos-beta; docker image ls proxenos-entitlementd'
 ```
 
 The weekly recreate goes first: left in place, its next run would start
@@ -304,8 +304,8 @@ may have changed since A7, so don't restore the A7 copy over it. Then
 validate, reload, check production, and delete the A7 copy:
 
 ```
-! ssh -t root@<entitlement host> 'editor /etc/caddy/Caddyfile'
-! ssh root@<entitlement host> 'caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile && systemctl reload caddy && curl -fsS http://127.0.0.1:8650/healthz && rm /root/Caddyfile.pre-beta'
+! ssh -t root@<production entitlement host> 'editor /etc/caddy/Caddyfile'
+! ssh root@<production entitlement host> 'caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile && systemctl reload caddy && curl -fsS http://127.0.0.1:8650/healthz && rm /root/Caddyfile.pre-beta'
 ! curl -fsS https://entitlement.proxenos.systems/healthz
 ```
 
@@ -314,7 +314,7 @@ ACME account is shared with production, so it stays. The Debian package
 keeps its data under `/var/lib/caddy`:
 
 ```
-! ssh root@<entitlement host> 'find /var/lib/caddy -type d -path "*/certificates/*" -name entitlement.beta.proxenos.systems -print -prune -exec rm -r {} +; find /var/lib/caddy -name "*entitlement.beta.proxenos.systems*" | wc -l'
+! ssh root@<production entitlement host> 'find /var/lib/caddy -type d -path "*/certificates/*" -name entitlement.beta.proxenos.systems -print -prune -exec rm -r {} +; find /var/lib/caddy -name "*entitlement.beta.proxenos.systems*" | wc -l'
 ```
 
 Expect the removed directory's path, then `0`.
