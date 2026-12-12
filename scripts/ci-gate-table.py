@@ -57,8 +57,8 @@ CONTEXTS = {"pull_request": "refs/pull/1/merge",
 
 # Every job a routing lever (vars.*_RUNNER) can send to a self-hosted runner,
 # with its runs-on and timeout-minutes exactly. Each lever reads preflight's
-# self_hosted_ok, so a fork's pull request and a queue group holding one stay
-# hosted, and a hosted runner gets the hosted timeout. None: a constant
+# self_hosted_ok, so a fork's pull request stays hosted (a queue run holding
+# one fails in preflight), and a hosted runner gets the hosted timeout. None: a constant
 # timeout, which must name no variable.
 SELF_HOSTED_OK = "needs.preflight.outputs.self_hosted_ok == 'true'"
 PR_OR_QUEUE = "(github.event_name == 'pull_request' || github.event_name == 'merge_group')"
@@ -417,23 +417,25 @@ def structure(text, all_jobs):
           "concurrency:\n  group: linux-hosted-cache-${{ github.ref }}\n  cancel-in-progress: false\n"
           in refresh_text)
 
-    # Preflight's lookup needs actions: read, and job-level permissions
-    # replace the workflow's, so contents must be restated. Nothing more: the
-    # token stays read-only, and `route` makes no API call.
+    # Preflight's lookup needs actions: read and `route`'s queue tripwire
+    # pull-requests: read; job-level permissions replace the workflow's, so
+    # contents is restated. Nothing more: the token stays read-only.
     pre = all_jobs["preflight"]
     perms = [line.split("#", 1)[0].strip() for line in job_permissions(pre).splitlines()]
-    check("preflight-permissions", perms == ["contents: read", "actions: read"], repr(perms))
+    check("preflight-permissions", perms == ["contents: read", "actions: read", "pull-requests: read"], repr(perms))
     check("preflight-self-hosted-ok-output",
           "      self_hosted_ok: ${{ steps.route.outputs.self_hosted_ok }}\n" in pre)
     check("preflight-route-env", env_of(step(pre, "- id: route")) == {
         "EVENT": "${{ github.event_name }}", "REPO": "${{ github.repository }}",
-        "HEAD_REPO": "${{ github.event.pull_request.head.repo.full_name }}"},
+        "HEAD_REPO": "${{ github.event.pull_request.head.repo.full_name }}",
+        "HEAD_REF": "${{ github.event.merge_group.head_ref }}",
+        "BASE_REF": "${{ github.event.merge_group.base_ref }}"},
           repr(env_of(step(pre, "- id: route"))))
     route_step = step(pre, "- id: route")
-    # A crash fails preflight (and the run) rather than quietly sending a queue
-    # run to hosted runners, which would cost the landing tree its live tier.
-    check("preflight-route-fails-loud", not re.search(r"^\s*(continue-on-error|timeout-minutes)\s*:", route_step,
-                                                     flags=re.M), route_step[:200])
+    # A crash, a hung lookup or a tripped queue fails preflight (and the run)
+    # rather than quietly sending a queue run to hosted runners.
+    check("preflight-route-fails-loud", not re.search(r"^\s*continue-on-error\s*:", route_step, flags=re.M)
+          and "        timeout-minutes: 2\n" in route_step, route_step[:200])
     check("preflight-token", "    env:\n      GH_TOKEN: ${{ github.token }}\n" in pre)
     decide = step(pre, "- id: decide")
     check("preflight-decide-env", env_of(decide) == {"EVENT": "${{ github.event_name }}",
@@ -1402,28 +1404,34 @@ RUNNER_EXCEPTIONS = {
     "runner-selftest.yml": {"runs-on: [self-hosted, proxenos-ci, macos, arm64]"},
     "runner-selftest-windows.yml": {"runs-on: [self-hosted, proxenos-ci, windows, x64]"},
 }
-# Every GitHub event but schedule and workflow_dispatch: an excepted file
-# naming one as an `on:` key, list item or inline value has left the trusted
-# kinds, and its owned-hardware lines with them. A word grep, no YAML parse.
-UNTRUSTED_EVENTS = (
-    "branch_protection_rule|check_run|check_suite|create|delete|deployment|deployment_status|discussion|"
-    "discussion_comment|fork|gollum|issue_comment|issues|label|merge_group|milestone|page_build|public|"
-    "pull_request|pull_request_review|pull_request_review_comment|pull_request_target|push|registry_package|"
-    "release|repository_dispatch|status|watch|workflow_call|workflow_run")
-# An event key ends at its colon or opens a mapping or list (`status: "x"` in a
-# script is a value, not an event).
-EVENT_LINE = re.compile(rf"""^(?:-\s*)?['"]?(?:{UNTRUSTED_EVENTS})['"]?\s*(?:$|:\s*(?:$|#|\{{|\[|null\b|~))"""
-                        rf"""|^['"]?on['"]?\s*:.*\b(?:{UNTRUSTED_EVENTS})\b""")
+# Each excepted file's trigger block, exactly: an allow-list by text, no YAML
+# parse. Its one top-level `on:` key and the lines under it, comment and blank
+# lines dropped, must equal the pin, so any added event, list or inline form
+# fails, an event GitHub adds later included. Changing a trigger here is a
+# reviewed edit, like the lines above.
+EXCEPTED_TRIGGERS = {
+    "nightly-cache-refresh.yml": 'on:\n  schedule:\n    - cron: "17 14 * * *"\n  workflow_dispatch:',
+    "runner-selftest.yml": 'on:\n  workflow_dispatch:\n    inputs:\n      avf:\n'
+                           '        description: "Also build, sign, and run the live AVF suites directly"\n'
+                           '        type: boolean\n        default: false',
+    "runner-selftest-windows.yml": "on:\n  workflow_dispatch:",
+}
+ON_KEY = re.compile(r"""^['"]?on['"]?\s*:""")
 
 
 def excepted_file_problems(name, text):
-    """An excepted file still holds each excepted line, and names no event beyond schedule and dispatch."""
+    """An excepted file still holds each excepted line, and its triggers are exactly the pinned block."""
     lines = [line.strip() for line in text.splitlines()]
     problems = [f"{name}: excepted line no longer in the file: {line!r}"
                 for line in sorted(RUNNER_EXCEPTIONS[name]) if line not in lines]
-    problems += [f"{name}:{number}: an excepted file names an event beyond schedule and dispatch: {line!r}"
-                 for number, line in enumerate(lines, 1)
-                 if not line.startswith("#") and EVENT_LINE.search(line)]
+    kept = [line.rstrip() for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+    starts = [index for index, line in enumerate(kept) if ON_KEY.match(line)]
+    if len(starts) != 1:
+        return problems + [f"{name}: {len(starts)} top-level `on:` keys, want exactly 1"]
+    end = next((index for index in range(starts[0] + 1, len(kept)) if not kept[index][0].isspace()), len(kept))
+    block = "\n".join(kept[starts[0]:end])
+    if block != EXCEPTED_TRIGGERS[name]:
+        problems.append(f"{name}: triggers are not the pinned schedule/dispatch block:\n{block}")
     return problems
 
 
@@ -1466,7 +1474,7 @@ def runner_lint(name, text):
             value = runs_on.group(1).strip()
             if not value:
                 problems.append(f"{name}:{number}: runs-on with nothing after the colon")
-            elif not value in HOSTED_IMAGES:
+            elif value not in HOSTED_IMAGES:
                 problems.append(f"{name}:{number}: runs-on {value!r} is not a hosted image name, a pinned "
                                 "lever or an excepted line")
         elif RUNNER_VARIABLE.search(stripped) or names_a_label(stripped):
@@ -1582,23 +1590,29 @@ def lever_rows(text):
     for label, value in (("unlisted-hosted-name", "ubuntu-24.04"), ("hosted-shaped-label", "macos-15-arm64"),
                          ("hosted-prefix-label", "ubuntu-proxenos")):
         lint_row(label, "other.yml", job + f"    runs-on: {value}\n", False)
-    selftest = "name: s\non:\n  workflow_dispatch:\njobs:\n  x:\n    runs-on: [self-hosted, proxenos-ci, macos, arm64]\n"
+    selftest = ("name: s\non:\n  # a comment line is dropped\n  workflow_dispatch:\n\njobs:\n  x:\n"
+                "    runs-on: [self-hosted, proxenos-ci, windows, x64]\n")
 
     def excepted_row(label, body, want):
-        problems = excepted_file_problems("runner-selftest.yml", body)
+        problems = excepted_file_problems("runner-selftest-windows.yml", body)
         check(f"runner-exceptions-{label}-{'passes' if want else 'fails'}", (not problems) == want,
               "\n".join(problems) or "no problem found, want one")
 
     excepted_row("dispatch-only", selftest + "    steps:\n      - run: git push --dry-run  # a word, not an event\n"
                  "        with:\n          status: \"success\",\n", True)
-    excepted_row("stale-line", selftest.replace("arm64]", "arm64, x]"), False)
+    excepted_row("stale-line", selftest.replace("x64]", "x64, x]"), False)
     for label, on in (("pull-request-key", "on:\n  workflow_dispatch:\n  pull_request:\n"),
+                      ("unlisted-event-key", "on:\n  workflow_dispatch:\n  project_card:\n"),
                       ("quoted-key", "on:\n  workflow_dispatch:\n  'pull_request_target':\n"),
                       ("inline-list", "on: [workflow_dispatch, push]\n"),
                       ("inline-one", "on: merge_group\n"),
+                      ("inline-dispatch", "on: workflow_dispatch\n"),
                       ("flow-mapping-key", "on:\n  workflow_dispatch:\n  push: {branches: [main]}\n"),
-                      ("block-list", "on:\n  - workflow_dispatch\n  - issue_comment\n")):
-        excepted_row(label, selftest.replace("on:\n  workflow_dispatch:\n", on), False)
+                      ("block-list", "on:\n  - workflow_dispatch\n  - issue_comment\n"),
+                      ("dispatch-with-inputs", "on:\n  workflow_dispatch:\n    inputs: {}\n"),
+                      ("second-on-key", "on:\n  workflow_dispatch:\n'on':\n  push:\n"),
+                      ("no-on-key", "")):
+        excepted_row(label, selftest.replace("on:\n  # a comment line is dropped\n  workflow_dispatch:\n", on), False)
     lint_row("hosted-and-prose", "other.yml", job + "    runs-on: macos-15\n    steps:\n"
              "      - name: Reset (self-hosted only)\n        if: runner.environment == 'self-hosted'\n"
              "      # runs-on: [self-hosted]\n"
@@ -1606,31 +1620,47 @@ def lever_rows(text):
 
 
 def route_rows(all_jobs, root):
-    """preflight's `route` step: a pull request from another repository routes hosted; nothing calls the API."""
+    """preflight's `route` step: a fork's pull request routes hosted; a queue run whose newest entry is a fork's fails."""
     script = run_script(step(all_jobs["preflight"], "- id: route"))
     root = root / "route"
     bin_dir = root / "bin"
     bin_dir.mkdir(parents=True)
-    calls, output = root / "gh-calls", root / "output"
+    calls, output, body = root / "gh-calls", root / "output", root / "gh-body"
     gh = bin_dir / "gh"
-    gh.write_text(f"#!/bin/sh\necho \"$*\" >>{calls}\nexit 99\n")
+    gh.write_text(f'#!/bin/sh\necho "$*" >>{calls}\n[ -z "$GH_FAIL" ] || {{ echo "gh: HTTP 502" >&2; exit 1; }}\n'
+                  f'cat {body}\n')
     gh.chmod(0o755)
+    sha = "0123456789abcdef0123456789abcdef01234567"
+    queue = f"refs/heads/gh-readonly-queue/main/pr-42-{sha}"
+    lookup = [f"api repos/{REPO}/pulls/42"]
 
-    def row(name, want, event, head_repo="", says=(), warns=False):
+    def pull(repo):
+        return {"number": 42, "head": {"sha": sha, "repo": None if repo is None else {"full_name": repo}}}
+
+    # want: True or False (the output), or "fail" (a nonzero exit, nothing written).
+    def row(name, want, event, head_repo="", head_ref="", base_ref="refs/heads/main", answer=None, gh_fail=False,
+            says=(), warns=False, gh_calls=(), output_path=None):
         calls.write_text("")
         output.write_text("")
-        env = dict(os.environ, PATH=str(bin_dir) + os.pathsep + os.environ["PATH"], GITHUB_OUTPUT=str(output),
-                   EVENT=event, REPO=REPO, HEAD_REPO=head_repo)
+        body.write_text(answer if isinstance(answer, str) else json.dumps(answer))
+        env = dict(os.environ, PATH=str(bin_dir) + os.pathsep + os.environ["PATH"],
+                   GITHUB_OUTPUT=str(output_path or output), EVENT=event, REPO=REPO, HEAD_REPO=head_repo,
+                   HEAD_REF=head_ref, BASE_REF=base_ref, GH_FAIL="1" if gh_fail else "")
         result = subprocess.run(["bash", "-c", script], cwd=root, env=env, capture_output=True, text=True)
         log = result.stdout + result.stderr
         problems = []
-        if result.returncode != 0 or output.read_text() != f"self_hosted_ok={str(want).lower()}\n":
+        if want == "fail":
+            if result.returncode == 0 or output.read_text():
+                problems.append(f"exit {result.returncode}, output {output.read_text()!r}, want a failure and no output")
+            if "::error::" not in log:
+                problems.append("no ::error:: line")
+        elif result.returncode != 0 or output.read_text() != f"self_hosted_ok={str(want).lower()}\n":
             problems.append(f"exit {result.returncode}, output {output.read_text()!r}, want self_hosted_ok={want}")
         problems += [f"log lacks {text!r}" for text in says if text not in log]
         if ("::warning::" in log) != warns:
             problems.append("a ::warning:: was " + ("expected" if warns else "not expected"))
-        if calls.read_text():
-            problems.append(f"gh was called: {calls.read_text()!r}")
+        if calls.read_text().splitlines() != list(gh_calls):
+            problems.append(f"gh calls {calls.read_text().splitlines()} != {list(gh_calls)}")
         check(f"route-{name}", not problems, "\n".join(problems) + "\n" + log)
 
     row("pull-request-same-repo-self-hosted", True, "pull_request", head_repo=REPO,
@@ -1639,9 +1669,41 @@ def route_rows(all_jobs, root):
         says=("outsider/proxenos is not",))
     row("pull-request-same-name-other-owner-hosted", False, "pull_request", head_repo="outsider/" + REPO.split("/")[1])
     row("pull-request-deleted-fork-hosted", False, "pull_request", says=("a deleted fork",))
-    for event in ("merge_group", "push", "workflow_dispatch"):
+    for event in ("push", "workflow_dispatch"):
         row(f"{event.replace('_', '-')}-keeps-the-levers", True, event, says=(f"{event}; the routing levers",))
     row("unknown-event-hosted", False, "schedule", says=("no routing rule for schedule",), warns=True)
+
+    # The queue: its newest entry, from the queue branch's name, must be a
+    # branch here; anything else fails the run, never a hosted downgrade.
+    row("queue-same-repo-entry-self-hosted", True, "merge_group", head_ref=queue, answer=pull(REPO),
+        says=("newest entry #42",), gh_calls=lookup)
+    row("queue-fork-entry-fails", "fail", "merge_group", head_ref=queue, answer=pull("outsider/proxenos"),
+        says=("outsider/proxenos is not",), gh_calls=lookup)
+    row("queue-same-name-other-owner-entry-fails", "fail", "merge_group", head_ref=queue,
+        answer=pull("outsider/" + REPO.split("/")[1]), gh_calls=lookup)
+    row("queue-deleted-fork-entry-fails", "fail", "merge_group", head_ref=queue, answer=pull(None),
+        says=("a deleted fork",), gh_calls=lookup)
+    row("queue-lookup-error-fails", "fail", "merge_group", head_ref=queue, gh_fail=True,
+        says=("cannot look up pull request #42",), gh_calls=lookup)
+    for label, answer in (("not-json", "<html>"), ("not-an-object", [pull(REPO)]), ("no-head", {"number": 42}),
+                          ("head-not-an-object", {"number": 42, "head": "x"}), ("empty", "")):
+        row(f"queue-lookup-{label}-fails", "fail", "merge_group", head_ref=queue, answer=answer,
+            says=("cannot read pull request #42",), gh_calls=lookup)
+    for label, head_ref, base_ref in (
+            ("no-head-ref", "", "refs/heads/main"),
+            ("no-base-ref", queue, ""),
+            ("other-base", queue, "refs/heads/release"),
+            ("not-a-queue-branch", "refs/heads/feature/pr-42-" + sha, "refs/heads/main"),
+            ("short-sha", queue[:-1], "refs/heads/main"),
+            ("upper-hex", queue[:-1] + "A", "refs/heads/main"),
+            ("suffix", queue + "-x", "refs/heads/main"),
+            ("no-number", f"refs/heads/gh-readonly-queue/main/pr--{sha}", "refs/heads/main"),
+            ("zero-led-number", f"refs/heads/gh-readonly-queue/main/pr-042-{sha}", "refs/heads/main"),
+            ("nested-base", f"refs/heads/gh-readonly-queue/main/x/pr-42-{sha}", "refs/heads/main")):
+        row(f"queue-branch-{label}-fails", "fail", "merge_group", head_ref=head_ref, base_ref=base_ref,
+            answer=pull(REPO))
+    # A failed write of the answer fails the step: no silent hosted downgrade.
+    row("output-unwritable-fails", "fail", "push", output_path=root)
 
 
 def main():

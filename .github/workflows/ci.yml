@@ -94,6 +94,7 @@ jobs:
     permissions:
       contents: read
       actions: read # the merge_group run + jobs lookup in (a)
+      pull-requests: read # the queue's newest entry in `route`
     env:
       GH_TOKEN: ${{ github.token }}
     outputs:
@@ -164,36 +165,64 @@ jobs:
         # Whether this run's code may reach a self-hosted runner. A fork's pull
         # request may not (go-public, REL-3's flip part): its jobs stay on
         # hosted runners whatever a lever says, and may fail where a check
-        # needs owned hardware, which is accepted for now. Everything else
-        # keeps the levers as set: a same-repository pull request, a push, a
-        # dispatch, and the merge queue, which runs on owned hardware so the
-        # tree that lands gets the Firecracker live tier. A fork's code reaches
-        # the queue only when a maintainer enqueues it after review.
+        # needs owned hardware, which is accepted for now. A same-repository
+        # pull request, a push and a dispatch keep the levers as set.
         #
-        # This is routing against mistakes, not a security boundary: a fork's
-        # PR run executes the fork's own copy of this file. The boundary is
-        # fork-run approval, never approving a fork's run while a self-hosted
-        # runner exists, reviewing a fork PR (its workflow edits included)
-        # before it is enqueued, tools/fleet/enqueue.sh's refusal of a
-        # cross-repository PR (the web merge button bypasses it), and the
-        # cutover before outside contributions
+        # The merge queue runs on owned hardware, so the tree that lands gets
+        # the Firecracker live tier, and a fork's pull request is never
+        # enqueued: a wanted outside change is re-pushed as a branch here after
+        # review, and tools/fleet/enqueue.sh refuses a fork's. The web merge
+        # button bypasses that refusal, so this step is a tripwire: it reads
+        # the run's newest entry from the queue branch's name
+        # (gh-readonly-queue/<base>/pr-<N>-<sha>), looks up pull request N, and
+        # FAILS the run when its head is another repository's, or when the name
+        # or the lookup cannot be read, before any job reaches owned hardware.
+        # Each entry is the newest in its own group's run, so a fork's entry
+        # fails its own run; an entry queued behind it within the seconds
+        # before that run fails still runs (PRD REL-3, its flip part).
+        #
+        # This is routing and a tripwire against mistakes, not a security
+        # boundary: a fork's PR run executes the fork's own copy of this file.
+        # The boundary is fork-run approval, never approving a fork's run while
+        # a self-hosted runner exists, never enqueueing a fork's pull request,
+        # and the cutover before outside contributions
         # (docs/build/self-hosted-ci-runner.md, "The go-public transition").
         #
-        # The output is written once, as the step's last act. No
-        # continue-on-error: a crash fails preflight, and with it the run,
-        # rather than quietly sending a queue run to hosted runners.
+        # The output is written once, as the step's last act, and a failed
+        # write fails the step. No continue-on-error: a crash fails preflight,
+        # and the run with it, rather than quietly sending a queue run hosted.
+        timeout-minutes: 2
         env:
           EVENT: ${{ github.event_name }}
           REPO: ${{ github.repository }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          HEAD_REF: ${{ github.event.merge_group.head_ref }}
+          BASE_REF: ${{ github.event.merge_group.base_ref }}
         run: |
           set -uo pipefail
-          route() { echo "self_hosted_ok=$1" >>"$GITHUB_OUTPUT"; echo "self_hosted_ok=$1: $2"; exit 0; }
+          route() {
+            echo "self_hosted_ok=$1" >>"$GITHUB_OUTPUT" || { echo "::error::cannot write self_hosted_ok"; exit 1; }
+            echo "self_hosted_ok=$1: $2"; exit 0
+          }
+          tripwire() { echo "::error::merge queue: $1; a fork's pull request is never enqueued (dequeue it, and re-push the reviewed change as a branch here)"; exit 1; }
           case "$EVENT" in
-            push | workflow_dispatch | merge_group) route true "$EVENT; the routing levers apply as set" ;;
+            push | workflow_dispatch) route true "$EVENT; the routing levers apply as set" ;;
             pull_request)
               [ -n "$HEAD_REPO" ] && [ "$HEAD_REPO" = "$REPO" ] && route true "the head is a branch of $REPO"
               route false "the head repository ${HEAD_REPO:-<none: a deleted fork>} is not $REPO; hosted runners only" ;;
+            merge_group)
+              base="${BASE_REF#refs/heads/}"
+              [[ "$HEAD_REF" =~ ^refs/heads/gh-readonly-queue/(.+)/pr-([1-9][0-9]*)-[0-9a-f]{40}$ \
+                && "${BASH_REMATCH[1]}" == "$base" ]] \
+                || tripwire "cannot read a pull request number from the queue branch ${HEAD_REF:-<none>} (base ${base:-<none>})"
+              number="${BASH_REMATCH[2]}"
+              pr="$(gh api "repos/$REPO/pulls/$number" </dev/null)" \
+                || tripwire "cannot look up pull request #$number"
+              head="$(jq -er 'if type == "object" and (.head | type) == "object"
+                then (.head.repo.full_name // "<none: a deleted fork>") else error("not a pull request") end' <<<"$pr")" \
+                || tripwire "cannot read pull request #$number's head repository"
+              [ "$head" = "$REPO" ] || tripwire "#$number's head repository $head is not $REPO"
+              route true "merge_group; its newest entry #$number is a branch of $REPO" ;;
           esac
           echo "::warning::no routing rule for $EVENT; routing to hosted runners only"
           route false "no routing rule for $EVENT"

@@ -281,13 +281,22 @@ numbered SRC-n. Done when:
   *(2026-11-09: "release" here means the repository going public. An
   external TestFlight build is not gated by the re-number or the scrub;
   rr-owed-filing-5.)*
-- **REL-3, its flip part** (rr-rel3-split-1). No fork's pull request can
-  reach a self-hosted runner:
+- **REL-3, its flip part** (rr-rel3-split-1; amended by
+  rr-931-delta1-triage-1). A fork's pull request's own runs are
+  GitHub-hosted, and a fork's pull request is never enqueued:
   - fork-PR workflow approval is set to "Require approval for all outside
     collaborators";
-  - every pull-request and merge-queue job routes a fork's pull request to
-    a GitHub-hosted runner, and only a same-repository branch to a
-    self-hosted one, as the workflow files show;
+  - every pull-request job routes a fork's pull request to a GitHub-hosted
+    runner, and only a same-repository branch to a self-hosted one, as the
+    workflow files show;
+  - merge-queue jobs run on owned hardware, and a fork's pull request is
+    never enqueued: a wanted outside change is re-pushed as an internal
+    branch after review, and `tools/fleet/enqueue.sh` refuses a fork's pull
+    request. `preflight` fails a merge-queue run whose newest entry is a
+    fork's pull request, or cannot be read, before any job reaches owned
+    hardware. The stated residual: a pull request enqueued within seconds
+    behind a fork's, before that fork entry's own run fails, still runs on
+    owned hardware with the fork's change in its tree;
   - no `pull_request_target` job checks out the pull request's code;
   - a written rule: a fork's workflow run is never approved while a
     self-hosted label exists, and a wanted outside change is re-pushed as
@@ -296,8 +305,9 @@ numbered SRC-n. Done when:
     issues are welcome. The operator approves its wording. It is policy,
     not a control: the approval setting and the never-approve rule are the
     control;
-  - the proof: a synthetic fork pull request runs only hosted jobs, or none
-    until approved.
+  - the proof: a synthetic fork pull request's own run is hosted only, or
+    none until approved; until the flip, the queue tripwire's proof is
+    `scripts/ci-gate-table.py`'s route rows.
 
   GitHub blocks `pull_request_target` by default in public repositories
   from 2026-12-02 unless an Actions event policy allows it (its changelog,

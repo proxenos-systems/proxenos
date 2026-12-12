@@ -38,19 +38,29 @@ moved to the guests. The levers are independent.
 (the six jobs with a `vars.*_RUNNER` lever) reads `preflight`'s
 `self_hosted_ok` output first, and a job routes to its hosted default
 whatever the lever says unless it is `'true'`. The `route` step decides it
-from the event alone, with no API call: on a pull request it is `'true'` only
-when the head is a branch of this repository (a fork's head, or a deleted
-fork's, gives `'false'`); on a merge-queue run, a push to `main` and a
-dispatch it is `'true'`, and the levers apply as set; on any other event it
-is `'false'`. A crash fails `preflight`, and the run with it, rather than
-quietly sending a queue run to hosted runners.
+from the event: on a pull request it is `'true'` only when the head is a
+branch of this repository (a fork's head, or a deleted fork's, gives
+`'false'`); on a push to `main` and a dispatch it is `'true'`, and the levers
+apply as set; on any other event it is `'false'`. On a merge-queue run it is
+`'true'`, after the tripwire below passes. A crash, or a failed write of the
+answer, fails `preflight`, and the run with it, rather than quietly sending a
+queue run to hosted runners.
 
 The merge queue runs on owned hardware, so the tree that lands gets the
-Firecracker live tier. A fork's code reaches the queue only when a maintainer
-enqueues it after review; `tools/fleet/enqueue.sh` refuses a cross-repository
-pull request (the web UI's merge button bypasses that refusal). A fork's own
-pull-request run is hosted, and may fail on a check that needs owned
-hardware: accepted for now, by the operator's decision.
+Firecracker live tier, and a fork's pull request is never enqueued: a wanted
+outside change is re-pushed as a branch here after review, and
+`tools/fleet/enqueue.sh` refuses a cross-repository pull request. The web
+UI's merge button bypasses that refusal, so `route` is also a tripwire: it
+reads a queue run's newest entry from the queue branch's name
+(`gh-readonly-queue/<base>/pr-<N>-<sha>`), looks up pull request N, and fails
+the run when its head is another repository's, or when the name or the lookup
+cannot be read, before any job reaches owned hardware. Each entry is the
+newest in its own group's run, so a fork's entry fails its own run. The
+stated residual: a pull request enqueued within seconds behind a fork's,
+before that fork entry's run fails, still runs on owned hardware with the
+fork's change in its tree. A fork's own pull-request run is hosted, and may
+fail on a check that needs owned hardware: accepted for now, by the
+operator's decision.
 
 `scripts/ci-gate-table.py` pins each lever to its job, and lints every
 workflow file line by line: a `runs-on:` must carry, on its own line, a
@@ -58,22 +68,21 @@ GitHub-hosted image name on its explicit list, one of `ci.yml`'s pinned
 lever lines, or a line on its short list of excepted schedule and dispatch
 jobs that use owned hardware today; any other line naming a runner variable
 or a `self-hosted` label fails. An excepted line must still be in its file,
-and an excepted file may name no event but schedule and dispatch. No
+and an excepted file's triggers must be exactly its pinned schedule and
+dispatch block. No
 self-hosted runner may carry a label of the hosted form (see "Labels" below),
 or the name alone would reach it.
 
-**Neither the routing nor the lint is a security boundary.** They stop a
-maintainer's mistake. A fork's pull-request run executes the fork's own
-workflow file, and a fork can edit the table too. The boundary at the flip
-is the repository's settings and its people: fork-run approval, never
-approving a fork's run while a self-hosted runner exists; review of a fork
-pull request, its workflow edits included, before it is enqueued;
-`tools/fleet/enqueue.sh`'s refusal of a cross-repository pull request (the
-web UI's merge button bypasses it); and the planned cutover below, before
-outside contributions are accepted. Nothing has exercised the fork path
-live: no fork can open a pull request before the flip, so the table's rows
-are its proof until the operator's synthetic fork pull request from an
-outside account after the flip.
+**Neither the routing, the tripwire nor the lint is a security boundary.**
+They stop a maintainer's mistake. A fork's pull-request run executes the
+fork's own workflow file, and a fork can edit the table too. The boundary at
+the flip is the repository's settings and its people: fork-run approval,
+never approving a fork's run while a self-hosted runner exists; never
+enqueueing a fork's pull request; and the planned cutover below, before
+outside contributions are accepted. Nothing has exercised the fork path live:
+no fork can open a pull request before the flip, so the table's rows are its
+proof until the operator's synthetic fork pull request from an outside
+account after the flip.
 
 **Visibility boundary.** This table describes the current private-repository
 routing. Before outside contributions are accepted (REL-3's contributions
@@ -89,8 +98,8 @@ untrusted code.
 
 At the flip itself (REL-3's flip part) the runners may stay for this
 repository's branches and the merge queue: the guard above keeps a fork's
-pull request on hosted runners, as the workflow files show, behind the
-boundary named above.
+pull request on hosted runners, as the workflow files show, and out of the
+queue, behind the boundary named above.
 
 ## The boxes
 

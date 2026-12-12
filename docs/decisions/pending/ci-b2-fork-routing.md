@@ -8,6 +8,8 @@
 | rr-b2-option-a-1 | 2026-12-11 | Operator, via the arbiter: the workflow table's trigger-reading check on other workflows gives way to a plain line lint over every workflow file, stated as a check against mistakes and not a security boundary; the boundary at the flip is the repository's settings and review. [§](#rr-b2-option-a-1--a-line-lint-not-a-boundary) |
 | rr-b2-option-a-2 | 2026-12-11 | Arbiter: the lint's self-hosted rule reads self-hosted as a runner label (a list item or a quoted value outside a comparison), not as a word in prose; its exceptions are named by file and exact line. [§](#rr-b2-option-a-2--self-hosted-as-a-label) |
 | rr-931-review1-triage-2 | 2026-12-12 | Operator, via the arbiter: the merge queue stays on owned hardware and only a fork's pull request runs hosted, so the route step decides pull requests alone and the queue walk goes; the first review's lint fixes land with it. [§](#rr-931-review1-triage-2--the-queue-stays-on-owned-hardware) |
+| rr-931-delta1-triage-1 | 2026-12-12 | Operator, via the arbiter: a fork's pull request is never enqueued, and preflight fails a merge-queue run whose newest entry is a fork's pull request or cannot be read; the PRD's REL-3 flip part is amended to say so, with the residual stated. [§](#rr-931-delta1-triage-1--a-forks-pull-request-is-never-enqueued) |
+| rr-931-prd-amend-1 | 2026-12-12 | Arbiter: the REL-3 flip-part amendment is accepted with its headline narrowed to what the residual allows: a fork's pull request's own runs are GitHub-hosted, and a fork's pull request is never enqueued. [§](#rr-931-prd-amend-1--the-amended-headline-claims-no-more-than-the-residual-allows) |
 
 ### rr-go-public-b2-2 — fork routing is a flip requirement
 
@@ -88,3 +90,23 @@
 - **Decision:** No. The merge queue stays on owned hardware so the tree that lands keeps that tier; a fork's code reaches it only when a maintainer enqueues it after review, which the enqueue script's refusal of a cross-repository pull request backs (the web merge button bypasses it). The route step decides pull requests alone, from the event, with no API call: a same-repository head keeps the levers, any other head routes hosted, and a fork's own run may fail on a check that needs owned hardware, accepted for now. A crash fails the run rather than routing hosted. The review's lint fixes land with it: an excepted line must still be in its file, an excepted file names no event beyond schedule and dispatch, and the hosted image names are an explicit list, with the never-a-hosted-label rule for owned runners written into the runner docs.
 - **Why:** Routing a queue group hosted traded the live tier for a guard the queue does not need when only reviewed pull requests reach it, and it let an outsider choose that trade.
 - **Supersedes:** rr-kickoffs-b2-archive-1 (the whole-group queue decision), and the queue-walk parts of rr-b2-plan-1, rr-b2-r1-triage-1 and rr-b2-r2-triage-1
+
+### rr-931-delta1-triage-1 — a fork's pull request is never enqueued
+
+- **Date:** 2026-12-12
+- **Decided by:** operator (relayed by the arbiter)
+- **Status:** in force
+- **Question:** The follow-up review of #931 found that the PRD's REL-3 flip part still said every merge-queue job routes a fork's pull request to a hosted runner, while the queue now always runs on owned hardware, so a fork's pull request queued through the web merge button, which bypasses the enqueue script, would run its own code there. Amend the PRD, add a guard, or both?
+- **Decision:** Both. The PRD's REL-3 flip part says what ships: merge-queue jobs run on owned hardware; a fork's pull request is never enqueued, a wanted outside change being re-pushed as an internal branch after review; the enqueue script refuses a fork's pull request; and preflight fails a merge-queue run whose newest entry is a fork's pull request, or cannot be read, before any job reaches owned hardware. Its residual is stated: a pull request queued within seconds behind a fork's, before that fork entry's own run fails, still runs. The guard reads the entry's number from the queue branch's name with an anchored pattern and makes one lookup; a failure of either fails the run, never a hosted downgrade. The flip part's proof becomes the synthetic fork pull request's own hosted run, with the table's rows as the guard's proof until the flip. Review findings on the doc wording, the excepted files' triggers (pinned exactly), the unchecked output write and two small fixes are fixed; the git-environment finding is declined, as main has no such line.
+- **Why:** The written rule already kept fork pull requests out of the queue; the web button was the one way around it, and one lookup closes it without giving up the live tier. Saying so in the PRD keeps the REL-3 close honest.
+- **Supersedes:** the part of rr-931-review1-triage-2 that lets a maintainer enqueue a fork's pull request after review. It amends rr-rel3-split-1's flip-part text in the PRD for the merge queue, and brings back, as a tripwire, the entry-number reading of rr-go-public-b2-2.
+
+### rr-931-prd-amend-1 — the amended headline claims no more than the residual allows
+
+- **Date:** 2026-12-12
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** The drafted headline of the amended REL-3 flip part said a fork's pull request runs on GitHub-hosted runners only. Its own residual lets a fork's change run on owned hardware inside a later queue entry's tree. Does the headline stand?
+- **Decision:** No. The headline reads that a fork's pull request's own runs are GitHub-hosted, and that a fork's pull request is never enqueued; the rest of the amendment stands as drafted. The docs that restate the flip part use the same words.
+- **Why:** A headline that its own residual contradicts would make a REL-3 close false on the queue path.
+- **Supersedes:** none

@@ -154,7 +154,8 @@ fi
 # A fork's pull request is never enqueued from here: the queue runs on owned
 # hardware, and a group runs the ci.yml in its own tree, so a fork's code and
 # workflow edits would run there. A null reads as unknown and is refused too.
-# The merge button in the web UI does not pass through this check.
+# The merge button in the web UI does not pass through this check; ci.yml's
+# preflight `route` step fails a queue run whose newest entry is a fork's.
 [[ "$cross" == false ]] \
   || refuse "#${pr}'s head is not a branch of this repository (isCrossRepository ${cross:-<null>}); a fork's pull request is never enqueued here, and a queued one is not watched: re-push the reviewed change as a branch here, and if it is already in the queue (the web UI's merge button), dequeue it"
 
