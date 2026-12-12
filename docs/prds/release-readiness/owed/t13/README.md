@@ -315,9 +315,9 @@
 
 **[156](./156-a-join-s-install-record-rename-was-denied-on-the-windows-ci-runner.md)** A join's install-record rename was denied on the Windows CI runner — Owed · defect · moderate · cost.
 
-<!-- owed/release-readiness/t13/157: unfiled -->
+**[157](./157-the-monthly-evidence-log-batches-read-cited-runs-from-github-which-will-keep-them-only-14-days.md)** the monthly evidence-log batches read cited runs from GitHub, which will keep them only 14 days — Owed · defect · medium · cost.
 
-<!-- owed/release-readiness/t13/158: unfiled -->
+**[158](./158-the-test-client-s-credential-enroll-rotate-and-revoke-ask-for-a-manage-capability-their-own-session-cannot-supply.md)** the test client's credential enroll, rotate and revoke ask for a manage capability their own session cannot supply — Owed · defect · minor · cost.
 
 <!-- owed/release-readiness/t13/159: unfiled -->
 
