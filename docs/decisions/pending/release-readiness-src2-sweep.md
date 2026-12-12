@@ -1,10 +1,32 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-src2-posture-v6-approved-1 | 2026-12-12 | Operator: the security posture statement is approved by name at its committed text, replacing the earlier approved text; the follow-ups paragraph is approved as worded. [§](#rr-src2-posture-v6-approved-1--the-redrafted-security-posture-statement-approved) |
+| rr-src2-round1-triage-1 | 2026-12-12 | Arbiter, triaging the SRC-2 branch's local review round: R23's durable half, closed with #796, leaves the security posture statement; rr-sweep-picks-1's fault exception names only the case fixed first; the statement's rows found wider or narrower than their items are redrafted for the operator's approval. [§](#rr-src2-round1-triage-1--the-src-2-local-rounds-triage) |
 | rr-src2-posture-approved-1 | 2026-12-12 | Operator: the security posture statement is approved by name at its committed text; the PRD SRC-2 pointer and the follow-ups sentence are approved as worded. [§](#rr-src2-posture-approved-1--the-security-posture-statement-and-its-pointers-approved) |
 | rr-src2-list2-picks-1 | 2026-12-12 | Operator, on the SRC-2 sweep's items that had no pick: each is accepted and named in the security posture statement, except a Windows key-file item, which joins the items fixed before the first signed Windows binary, and a `cookie` advisory, which is fixed before the source gate by a lockfile bump; the `rsa` advisory's earlier acceptance covers all four of its alerts; the Blocking line for the Windows items is approved as worded. [§](#rr-src2-list2-picks-1--the-src-2-sweeps-unpicked-items) |
 | rr-go-public-picks-2 | 2026-12-11 | Operator: the last go-public picks. Owed t9/94 and future/0305 do not block the flip; every non-main branch is reviewed one by one before the flip, with no bulk delete; the follow-ups fleet item's never-approve sentence is REL-3's written rule, with one line in the agent workflow doc; the accepted-risk lines for REL-10 and SRC-6 and CONTRIBUTING's line are approved as worded. [§](#rr-go-public-picks-2--the-last-go-public-picks) |
 | rr-go-public-picks-1 | 2026-12-11 | Operator, on go-public picks: `future/0325` stays a gate on the first release and does not block the source gate. [§](#rr-go-public-picks-1--future0325-is-a-release-gate-only) |
 | rr-sweep-picks-1 | 2026-11-28 | Operator, on the security sweep's 80 open items outside denial of service and address disclosure, grouped by gravity: nine are fixed before the source gate; eight Windows items are accepted at the source gate and fixed before the first signed Windows binary; the other 63 are accepted and named in the security posture statement. [§](#rr-sweep-picks-1--the-security-sweeps-picks) |
+
+### rr-src2-posture-v6-approved-1 — the redrafted security posture statement approved
+
+- **Date:** 2026-12-12
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Is the security posture statement, redrafted after the local review round, approved, and is the follow-ups paragraph naming it approved as worded?
+- **Decision:** The security posture statement is approved by name at its committed text, replacing the earlier approved text; the follow-ups paragraph is approved as worded.
+- **Why:** none recorded beyond the approval.
+- **Supersedes:** rr-src2-posture-approved-1, for the statement's text and the follow-ups sentence
+
+### rr-src2-round1-triage-1 — the SRC-2 local round's triage
+
+- **Date:** 2026-12-12
+- **Decided by:** arbiter (the triage); the redrafted texts are the operator's to approve, under their own id
+- **Status:** in force
+- **Question:** The local review round found R23's durable half named as open in the security posture statement, rows wider or narrower than their items, and rr-sweep-picks-1's fault exception paraphrased wider than the pick. What changes?
+- **Decision:** R23's durable half leaves the statement and the follow-ups paragraph's open list. rr-sweep-picks-1's Why names only the case fixed first. The rows the round found wider or narrower than their items are redrafted to the items' own words. `owed/release-readiness/t11/10` stays accepted.
+- **Why:** R23's durable half closed with #796, as `docs/prds/repo-correctness-hardening.md` records. The pick accepted `owed/release-readiness/t11/10` and fixed `owed/release-readiness/t11/09` first.
+- **Supersedes:** rr-src2-list2-picks-1, for R23's durable half only
 
 ### rr-src2-posture-approved-1 — the security posture statement and its pointers approved
 
@@ -53,5 +75,5 @@
 - **Status:** in force
 - **Question:** The security sweep of `main` at `8943b618235b` found 80 open items whose worst effect is outside denial of service and address disclosure, grouped in five tiers by gravity. Fix each before the source gate, or accept and name it in the security posture statement?
 - **Decision:** Nine are fixed before the source gate. Eight Windows items are accepted at the source gate and fixed before the first signed Windows binary. The other 63 are accepted and named in the security posture statement.
-- **Why:** An outside actor that crosses a named boundary is fixed first, unless the crossing needs a configuration the product warns about or does not support. A party the mesh trusts or once trusted is fixed where the seat fails to end its reach, and accepted where only a relay lags or the reach is the single-owner design. A fault that leaves a record or an observation wrong is accepted, unless a credential reaches a sandbox whose authority was revoked. Risks that land at a release, and stated design limits, are accepted and named.
+- **Why:** An outside actor that crosses a named boundary is fixed first, unless the crossing needs a configuration the product warns about or does not support. A party the mesh trusts or once trusted is fixed where the seat fails to end its reach, and accepted where only a relay lags or the reach is the single-owner design. A fault that leaves a record or an observation wrong is accepted, except the one case fixed first: a sandbox whose create failed and whose handshake was never forfeited. Risks that land at a release, and stated design limits, are accepted and named.
 - **Supersedes:** none
