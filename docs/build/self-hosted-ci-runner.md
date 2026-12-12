@@ -665,7 +665,20 @@ split in two (PRD REL-3; the follow-ups doc's fleet item is canonical). At
 the visibility flip, no fork's pull request may reach a self-hosted runner:
 the runners may stay for same-repository branches, with every `pull_request`
 and `merge_group` job routing a fork's pull request to a GitHub-hosted runner
-and no fork run approved while a self-hosted label exists. Before outside
+and no fork run approved while a self-hosted label exists. `ci.yml` does
+this routing: each lever reads `preflight`'s `self_hosted_ok`, which is
+`'true'` only for a same-repository pull request and for a queue group every
+one of whose pull requests is from this repository, read from the group's own
+tree; anything it cannot determine routes hosted
+([ci-runners.md](ci-runners.md), "A lever routes this repository's own
+branches only"). That expression is routing, not the security control. A
+fork's pull-request run executes the fork's own copy of the workflow, and a
+queue group runs the `ci.yml` in its own tree, so a queued fork pull request's
+workflow edits would decide that group's routing. The controls are the
+fork-approval setting, never approving a fork's run while a self-hosted label
+exists, and reviewing a fork pull request's workflow edits before it is
+enqueued. The live proof is the operator's synthetic fork pull request from an
+outside account, after the flip. Before outside
 contributions are accepted, cut over: atomically delete
 `LINUX_RUNNER`, `LINUX_APP_RUNNER`, `MACOS_RUNNER`, `IOS_RUNNER`, and
 `WINDOWS_RUNNER`, clear

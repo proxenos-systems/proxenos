@@ -34,6 +34,22 @@ when its hosted lane went green (Measured baselines below); queue and
 main-push runs ran it hosted from then until 2026-12-09, when queue runs
 moved to the guests. The levers are independent.
 
+**A lever routes this repository's own branches only.** Each lever above
+(the six jobs with a `vars.*_RUNNER` lever) reads `preflight`'s
+`self_hosted_ok` output first, and a job routes to its hosted default
+whatever the lever says unless it is `'true'`. On a pull request it is
+`'true'` only when the head is a branch of this repository; a fork's head, or
+a deleted fork's, gives `'false'`. On a merge-queue run it is `'true'` only
+when every pull request in the group's tree is from this repository: the
+`route` step walks the group head's first-parent chain down to `main`, reads
+the pull request behind each queue merge commit, and routes hosted on a
+cross-repository one, or on anything it cannot determine. A push to `main` and
+a dispatch keep the levers as set. `scripts/ci-gate-table.py` pins every
+lever's `runs-on` and timeout and fails on a lever that skips the guard. This
+is routing, not the security control: a fork's run executes the fork's own
+workflow file, and a queue group runs the `ci.yml` in its own tree (see the
+visibility boundary below).
+
 **Visibility boundary.** This table describes the current private-repository
 routing. Before public launch, delete `LINUX_RUNNER`, `LINUX_APP_RUNNER`,
 `MACOS_RUNNER`, `IOS_RUNNER`, and `WINDOWS_RUNNER`, and clear
@@ -44,6 +60,13 @@ or manual tier, or as a clean disposable worker, defined by the
 [fleet go-public design](self-hosted-ci-runner.md#the-go-public-transition-fleet-wide).
 Labels and these failover variables select capacity; neither authorizes
 untrusted code.
+
+At the flip itself (REL-3's flip part) the runners may stay for this
+repository's branches: the guard above keeps a fork's pull request and any
+queue group holding one on hosted runners, as the workflow files show. What
+stops a fork's code reaching a runner is the fork-approval setting, never
+approving a fork's run while a self-hosted label exists, and reviewing a
+fork pull request's workflow edits before it is enqueued.
 
 ## The boxes
 
