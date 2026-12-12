@@ -5,6 +5,8 @@
 | rr-b2-plan-1 | 2026-12-11 | Arbiter: the plan is cleared: the queue decision walks the group head's first-parent chain down to `main` and reads the pull request behind each queue merge commit; the hosted `linux` lane is checked once, by a throwaway draft pull request, before the routing merges. [§](#rr-b2-plan-1--the-first-parent-walk-and-the-hosted-linux-probe) |
 | rr-b2-r1-triage-1 | 2026-12-11 | Arbiter: the first local review's findings are fixed in one commit: the workflow table's runner check becomes an allow-list, the queue walk also requires an open pull request at each entry's head, is capped and time-bounded and writes its answer only at the end, and a fork pull request at, or built on, a queued pull request's head downgrading its queue run to hosted stays as a stated residual. [§](#rr-b2-r1-triage-1--the-first-local-reviews-fixes) |
 | rr-b2-r2-triage-1 | 2026-12-11 | Arbiter: the second local review's findings are fixed in one commit: the workflow table fails closed on any trigger form it does not parse, and a queue run routed hosted when the entry ahead merges mid-run is a stated residual. [§](#rr-b2-r2-triage-1--the-second-local-reviews-fixes) |
+| rr-b2-option-a-1 | 2026-12-11 | Operator, via the arbiter: the workflow table's trigger-reading check on other workflows gives way to a plain line lint over every workflow file, stated as a check against mistakes and not a security boundary; the boundary at the flip is the repository's settings and review. [§](#rr-b2-option-a-1--a-line-lint-not-a-boundary) |
+| rr-b2-option-a-2 | 2026-12-11 | Arbiter: the lint's self-hosted rule reads self-hosted as a runner label (a list item or a quoted value outside a comparison), not as a word in prose; its exceptions are named by file and exact line. [§](#rr-b2-option-a-2--self-hosted-as-a-label) |
 
 ### rr-go-public-b2-2 — fork routing is a flip requirement
 
@@ -54,4 +56,24 @@
 - **Question:** The second local review found that the workflow table's check on other workflows could still be passed by how a workflow's trigger block is written (a list, another indent, a comment line, a comment after `on:`), and that an entry ahead merging during a queue run routes that run hosted while the text said it would not. Which are fixed?
 - **Decision:** The table fails closed: a workflow counts as started only by push, schedule or dispatch in two narrow written forms, every other form has its runners checked, and a workflow whose jobs the table cannot find fails. The merge-during-the-run case keeps its code and is stated as a residual, with the text corrected; four wording fixes follow.
 - **Why:** Failing closed on an unparsed form ends the chase after each new spelling. The race costs one slower run in a window of seconds, and closing it would need a second fetch and walk, or accepting merged pull requests, which weakens the check that a commit main already holds is no entry.
+- **Supersedes:** none
+
+### rr-b2-option-a-1 — a line lint, not a boundary
+
+- **Date:** 2026-12-11
+- **Decided by:** operator (relayed by the arbiter)
+- **Status:** in force
+- **Question:** Each local review found another way to write a workflow's triggers that the table's check misread. Should the table keep parsing triggers, or step back?
+- **Decision:** Step back. The trigger reading and its trusted-event set go; a line lint over every `.yml` and `.yaml` workflow file takes their place: each `runs-on:` carries, on its own line, a hosted image name, one of `ci.yml`'s pinned lever lines or a named exception for the schedule and dispatch jobs on owned hardware today, and no other line names a runner variable or a self-hosted label. It is written down as a check against mistakes, not a security boundary, since a fork's pull request can edit it. The boundary at the flip is fork-run approval with no approval while self-hosted runners exist, review of workflow edits before enqueue, the enqueue script's refusal (which the web merge button bypasses), and the planned cutover before outside contributions. Two round-three fixes stay: the queue walk's lookup cannot read the walk's own list, and a walk that did not finish routes hosted.
+- **Why:** A parser chased spellings without end and still could not be the control, because the code it checks is the code a fork changes. A lint catches a maintainer's slip at low cost and claims nothing more.
+- **Supersedes:** the other-workflow parts of rr-b2-r1-triage-1 and rr-b2-r2-triage-1
+
+### rr-b2-option-a-2 — self-hosted as a label
+
+- **Date:** 2026-12-11
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** Read literally, the lint's rule that no line may name self-hosted would fail some sixty lines of step names, conditions and messages that select no runner. How is it read?
+- **Decision:** A line fails when it names self-hosted as a runner label: in a flow list, as a block-list item, or as a quoted value, single or double, that is not one side of an equality or inequality comparison. Prose passes. The exceptions are named by file and exact line text.
+- **Why:** The rule exists to catch a runner choice, and those forms are how one is written.
 - **Supersedes:** none

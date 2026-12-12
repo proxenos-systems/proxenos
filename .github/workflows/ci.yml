@@ -169,14 +169,15 @@ jobs:
         # whatever a lever says. A push and a dispatch run main's reviewed code
         # and keep the levers as set.
         #
-        # This is routing, not the security control. A fork's PR run executes
-        # the fork's own copy of this file, and a queue group runs the ci.yml
-        # in its own tree, so a fork's workflow edit decides its own routing.
-        # The controls are the fork-approval setting, never approving a fork's
-        # run while a self-hosted label exists, reviewing a fork PR's workflow
-        # edits before it is enqueued, and tools/fleet/enqueue.sh's refusal of
-        # a cross-repository PR (docs/build/self-hosted-ci-runner.md, "The
-        # go-public transition").
+        # This is routing against mistakes, not a security boundary. A fork's
+        # PR run executes the fork's own copy of this file, and a queue group
+        # runs the ci.yml in its own tree, so a fork's workflow edit decides its
+        # own routing. The boundary is fork-run approval, never approving a
+        # fork's run while a self-hosted runner exists, reviewing a fork PR's
+        # workflow edits before it is enqueued, tools/fleet/enqueue.sh's
+        # refusal of a cross-repository PR (the web merge button bypasses it),
+        # and the cutover before outside contributions
+        # (docs/build/self-hosted-ci-runner.md, "The go-public transition").
         #
         # A group's tree holds every entry ahead of it, and
         # merge_group.base_sha is the entry just ahead, not main. So the walk
@@ -235,7 +236,8 @@ jobs:
             read -r -a parents <<<"$(git rev-list --parents -n1 "$entry")"
             [ "${#parents[@]}" -eq 3 ] || hosted "queue commit $entry is not a two-parent merge"
             head="${parents[2]}"
-            prs="$(gh api "repos/$REPO/commits/$head/pulls?per_page=100")" \
+            # stdin is the walk's own list: the lookup must not read it.
+            prs="$(gh api "repos/$REPO/commits/$head/pulls?per_page=100" </dev/null)" \
               || hosted "cannot list the pull requests of $head"
             # 100 is the page size: a full page cannot prove it saw them all.
             verdict="$(jq -r --arg repo "$REPO" --arg head "$head" '
@@ -251,6 +253,8 @@ jobs:
               *) hosted "no open pull request has head $head (queue commit $entry), or its pull requests cannot be determined" ;;
             esac
           done <<<"$entries"
+          [ "$count" -eq "$(wc -l <<<"$entries")" ] \
+            || hosted "checked $count of $(wc -l <<<"$entries" | tr -d ' ') queue commits"
           route true "every pull request in the group's $count queue commit(s) is from $REPO"
       - id: decide
         env:

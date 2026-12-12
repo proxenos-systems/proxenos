@@ -42,22 +42,33 @@ whatever the lever says unless it is `'true'`. On a pull request it is
 a deleted fork's, gives `'false'`. On a merge-queue run it is `'true'` only
 when every pull request in the part of the group's tree that `main` does not
 already hold is from this repository (an entry ahead that merged before the
-run's checkout is `main`'s, as on a push): the `route` step walks the group head's first-parent
-chain down to `main`, reads the pull requests behind each queue merge commit,
-and routes hosted on a cross-repository one, on a commit that is not a queue
-merge of an open pull request, on more than 10 queue commits, or on anything
-it cannot determine; a crash or a lookup that outruns the step's 5 minutes
-leaves no output, which reads as hosted too. A push to `main` and a dispatch
-keep the levers as set. `scripts/ci-gate-table.py` holds every job's
-`runs-on` in `ci.yml`, and in any other workflow an event beyond push,
-schedule and dispatch can start, to an allow-list: a GitHub-hosted image name
-(`ubuntu-*`, `windows-*`, `macos-*`) or exactly that job's guarded lever. No
-self-hosted runner of this repository may carry a label of that hosted form
-(read 2026-12-11: none does), or the name alone would reach it.
+run's checkout is `main`'s, as on a push): the `route` step walks the group
+head's first-parent chain down to `main`, reads the pull requests behind each
+queue merge commit, and routes hosted on a cross-repository one, on a commit
+that is not a queue merge of an open pull request, on more than 10 queue
+commits, on a walk it did not finish, or on anything it cannot determine; a
+crash or a lookup that outruns the step's 5 minutes leaves no output, which
+reads as hosted too. A push to `main` and a dispatch keep the levers as set.
 
-This is routing, not the security control: a fork's run executes the fork's
-own workflow file, and a queue group runs the `ci.yml` in its own tree (see
-the visibility boundary below). Nothing has exercised the fork path live: no
+`scripts/ci-gate-table.py` pins each lever to its job, and lints every
+workflow file line by line: a `runs-on:` must carry, on its own line, a
+GitHub-hosted image name (`ubuntu-*`, `windows-*`, `macos-*`), one of
+`ci.yml`'s pinned lever lines, or a line on its short list of excepted
+schedule and dispatch jobs that use owned hardware today; any other line
+naming a runner variable or a `self-hosted` label fails. No self-hosted
+runner of this repository may carry a label of the hosted form (read
+2026-12-11: none does), or the name alone would reach it.
+
+**Neither the routing nor the lint is a security boundary.** They stop a
+maintainer's mistake. A fork's pull-request run executes the fork's own
+workflow file, a queue group runs the `ci.yml` in its own tree, and a fork can
+edit the table too. The boundary at the flip is the repository's settings and
+its people: fork-run approval, never approving a fork's run while a
+self-hosted runner exists; review of a fork pull request's workflow edits
+before it is enqueued; `tools/fleet/enqueue.sh`'s refusal of a
+cross-repository pull request (the web UI's merge button bypasses it); and
+the planned cutover below, before outside contributions are accepted.
+Nothing has exercised the fork path live: no
 fork can open a pull request before the flip, so the table's rows are its
 proof until the operator's synthetic fork pull request from an outside
 account after the flip. A residual, by design: once the repository is public,
@@ -70,8 +81,9 @@ request reads closed and that run goes hosted. Both fail closed, so they cost
 time, not safety.
 
 **Visibility boundary.** This table describes the current private-repository
-routing. Before public launch, delete `LINUX_RUNNER`, `LINUX_APP_RUNNER`,
-`MACOS_RUNNER`, `IOS_RUNNER`, and `WINDOWS_RUNNER`, and clear
+routing. Before outside contributions are accepted (REL-3's contributions
+part), delete `LINUX_RUNNER`, `LINUX_APP_RUNNER`, `MACOS_RUNNER`,
+`IOS_RUNNER`, and `WINDOWS_RUNNER`, and clear
 `LINUX_POOL_MEMBERS`; then
 disable and remove every repo-scoped runner. All `pull_request` and
 `merge_group` gates run hosted. Hardware may return only in the reviewed-main
@@ -82,12 +94,8 @@ untrusted code.
 
 At the flip itself (REL-3's flip part) the runners may stay for this
 repository's branches: the guard above keeps a fork's pull request and any
-queue group holding one on hosted runners, as the workflow files show. What
-stops a fork's code reaching a runner is the fork-approval setting, never
-approving a fork's run while a self-hosted label exists, reviewing a fork
-pull request's workflow edits before it is enqueued, and
-`tools/fleet/enqueue.sh`'s refusal of a cross-repository pull request (the
-merge button in the web UI bypasses that refusal).
+queue group holding one on hosted runners, as the workflow files show, behind
+the boundary named above.
 
 ## The boxes
 

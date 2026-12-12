@@ -671,14 +671,17 @@ this routing: each lever reads `preflight`'s `self_hosted_ok`, which is
 one of whose pull requests is from this repository, read from the group's own
 tree; anything it cannot determine routes hosted
 ([ci-runners.md](ci-runners.md), "A lever routes this repository's own
-branches only"). That expression is routing, not the security control. A
-fork's pull-request run executes the fork's own copy of the workflow, and a
-queue group runs the `ci.yml` in its own tree, so a queued fork pull request's
-workflow edits would decide that group's routing. The controls are the
-fork-approval setting, never approving a fork's run while a self-hosted label
-exists, reviewing a fork pull request's workflow edits before it is enqueued,
-and `tools/fleet/enqueue.sh`'s refusal of a cross-repository pull request
-(which the web UI's merge button bypasses). The live proof is the
+branches only"). That expression, and the line lint in
+`scripts/ci-gate-table.py` over every workflow's runners, stop a mistake;
+neither is a security boundary. A fork's pull-request run executes the fork's
+own copy of the workflow, a queue group runs the `ci.yml` in its own tree, so
+a queued fork pull request's workflow edits would decide that group's
+routing, and a fork can edit the lint too. The boundary is fork-run
+approval, never approving a fork's run while a self-hosted runner exists;
+reviewing a fork pull request's workflow edits before it is enqueued;
+`tools/fleet/enqueue.sh`'s refusal of a cross-repository pull request (which
+the web UI's merge button bypasses); and the cutover below, before outside
+contributions are accepted. The live proof is the
 operator's synthetic fork pull request from an outside account, after the
 flip. Before outside contributions are accepted, cut over: atomically delete
 `LINUX_RUNNER`, `LINUX_APP_RUNNER`, `MACOS_RUNNER`, `IOS_RUNNER`, and

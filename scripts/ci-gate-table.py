@@ -571,6 +571,8 @@ if pulls:
     if body == "hang":
         import time
         time.sleep(600)
+    if os.environ.get("GH_EAT_STDIN"):
+        sys.stdin.read()
 elif args[1].startswith(repo + "workflows/ci.yml/runs?"):
     body = case.get("runs", {"total_count": 0, "workflow_runs": []})
 elif jobs:
@@ -1352,45 +1354,6 @@ def tag_policy_rows(root):
 # a label of this form (read 2026-12-11: 7 repository runners, 0 organization
 # runners, none matching), so this name alone never reaches owned hardware.
 HOSTED_IMAGE = re.compile(r"(ubuntu|windows|macos)-[A-Za-z0-9.-]+")
-# Events only main's reviewed code (or a maintainer's dispatch) can start. A
-# workflow on any other event can run what a pull request or comment brings.
-TRUSTED_EVENTS = {"push", "schedule", "workflow_dispatch"}
-
-
-def trusted_only(text):
-    """True only for a workflow whose `on:` is, in one of two narrow forms, events in TRUSTED_EVENTS alone.
-
-    None when there is no `on:` key. Whole-line comments are dropped first.
-    The forms: `on: push` / `on: [push, schedule]` (a trailing comment
-    allowed), or a block whose every two-space line is a bare `<event>:` and
-    whose every other line is indented deeper. Anything else (a block list,
-    another indent, a value after an event key, a repeated `on:`) is untrusted,
-    so its jobs face the allow-list: the table fails closed on a form it does
-    not parse, never open.
-    """
-    lines = [line for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")]
-    keys = [n for n, line in enumerate(lines) if re.match(r"""['"]?on['"]?\s*:""", line)]
-    if not keys:
-        return None
-    if len(keys) != 1:
-        return False
-    first = keys[0]
-    inline = re.sub(r"\s+#.*$", "", lines[first].split(":", 1)[1]).strip()
-    if inline:
-        match = re.fullmatch(r"\[?\s*([A-Za-z_]+(?:\s*,\s*[A-Za-z_]+)*)\s*\]?", inline)
-        return bool(match) and set(re.split(r"\s*,\s*", match.group(1))) <= TRUSTED_EVENTS
-    events = set()
-    for line in lines[first + 1:]:
-        if not line.startswith(" "):
-            break
-        if line.startswith("   "):
-            continue
-        event = re.fullmatch(r"  ([A-Za-z_]+):(?:\s+#.*)?", line)
-        if not event:
-            return False
-        events.add(event.group(1))
-    return bool(events) and events <= TRUSTED_EVENTS
-
 
 def runs_on_problem(name, block, allowed=None):
     """An allow-list: exactly one one-line runs-on, a hosted image name or the job's own LEVERS string."""
@@ -1429,25 +1392,87 @@ def lever_problems(text):
     return problems
 
 
-def other_workflow_problems(text):
-    """A workflow other than ci.yml: unless trusted_only, every job runs on a hosted image."""
-    trusted = trusted_only(text)
-    if trusted is None:
-        return ["no `on:` the table can read"]
-    if trusted:
-        return []
-    found = jobs(text) if "\njobs:\n" in text else {}
-    if not found:
-        return ["no two-space job under a bare `jobs:`: the table cannot check its runners"]
-    return [problem for name, block in found.items() if (problem := runs_on_problem(name, block))]
+# The schedule and dispatch jobs that run on owned hardware today, line for
+# line: the lint below passes each only in its own file. Adding one is a
+# reviewed edit here.
+RUNNER_EXCEPTIONS = {
+    "nightly-cache-refresh.yml": {
+        "if: vars.LINUX_APP_RUNNER != '' && vars.LINUX_POOL_MEMBERS != ''",
+        "if: vars.LINUX_RUNNER != '' && vars.LINUX_POOL_MEMBERS != ''",
+        "runs-on: ${{ fromJSON(format('[\"self-hosted\",\"{0}\"]', matrix.member)) }}",
+        "if: vars.WINDOWS_RUNNER != ''",
+        "runs-on: ${{ fromJSON(vars.WINDOWS_RUNNER || '\"windows-latest\"') }}",
+        "if: vars.MACOS_RUNNER != ''",
+        "runs-on: ${{ fromJSON(vars.MACOS_RUNNER || '\"macos-15\"') }}",
+        '[ "$RUNNER_ENV" = self-hosted ] || fail "runner is $RUNNER_ENV; only a self-hosted runner keeps a '
+        'target/ to wipe"',
+    },
+    "runner-selftest.yml": {"runs-on: [self-hosted, proxenos-ci, macos, arm64]"},
+    "runner-selftest-windows.yml": {"runs-on: [self-hosted, proxenos-ci, windows, x64]"},
+}
+# A runner variable, by dot or bracket, and self-hosted as a runner label (in
+# a flow list, a block-list item, or quoted, single or double). Prose such as a
+# step's name, and a quoted `== 'self-hosted'` comparison, select no runner.
+RUNNER_VARIABLE = re.compile(r"""vars\s*(?:\.\s*\w*RUNNER\b|\[\s*['"]\w*RUNNER['"])""")
+SELF_HOSTED_LABEL = re.compile(r"""\[[^\]]*\bself-hosted\b|^-\s*['"]?self-hosted\b""")
+QUOTED_SELF_HOSTED = re.compile(r"""(['"])self-hosted\1""")
+
+
+def names_a_label(line):
+    if SELF_HOSTED_LABEL.search(line):
+        return True
+    return any(not line[:m.start()].rstrip().endswith(("==", "!=")) and
+               not line[m.end():].lstrip().startswith(("==", "!="))
+               for m in QUOTED_SELF_HOSTED.finditer(line))
+
+
+def runner_lint(name, text):
+    """A line lint, no YAML or trigger parsing: a mistake check, not a security boundary.
+
+    Every `runs-on:` holds, on its own line, a hosted image name, one of
+    ci.yml's pinned lever lines (in ci.yml only) or a RUNNER_EXCEPTIONS line;
+    any other line naming a runner variable or a self-hosted label fails
+    unless it is pinned or excepted. A fork's pull request can edit this
+    file, so it stops a maintainer's slip, never an attacker.
+    """
+    pinned = ({f"runs-on: {runs_on}" for runs_on, _ in LEVERS.values()}
+              | {f"timeout-minutes: {timeout}" for _, timeout in LEVERS.values() if timeout}
+              if name == WORKFLOW.name else set())
+    allowed = pinned | RUNNER_EXCEPTIONS.get(name, set())
+    problems = []
+    for number, line in enumerate(text.splitlines(), 1):
+        stripped = line.strip()
+        if stripped.startswith("#") or stripped in allowed:
+            continue
+        runs_on = re.match(r"(?:-\s*)?runs-on\s*:(.*)$", stripped)
+        if runs_on:
+            value = runs_on.group(1).strip()
+            if not value:
+                problems.append(f"{name}:{number}: runs-on with nothing after the colon")
+            elif not HOSTED_IMAGE.fullmatch(value):
+                problems.append(f"{name}:{number}: runs-on {value!r} is not a hosted image name, a pinned "
+                                "lever or an excepted line")
+        elif RUNNER_VARIABLE.search(stripped) or names_a_label(stripped):
+            problems.append(f"{name}:{number}: names a runner variable or self-hosted label outside a pinned "
+                            f"or excepted line: {stripped!r}")
+    return problems
+
+
+def workflow_files(directory):
+    """Every file GitHub runs as a workflow: .yml and .yaml alike."""
+    return sorted([*directory.glob("*.yml"), *directory.glob("*.yaml")])
 
 
 def lever_rows(text):
     check("levers-all-guarded", not lever_problems(text), "\n".join(lever_problems(text)))
-    others = {path.name: other_workflow_problems(path.read_text())
-              for path in sorted(WORKFLOW.parent.glob("*.yml")) if path.name != WORKFLOW.name}
-    check("levers-none-in-other-pr-workflows", not any(others.values()),
-          "\n".join(f"{name}: {line}" for name, lines in others.items() for line in lines))
+    lint = [problem for path in workflow_files(WORKFLOW.parent)
+            for problem in runner_lint(path.name, path.read_text())]
+    with tempfile.TemporaryDirectory() as temp:
+        for name in ("a.yml", "b.yaml", "c.txt"):
+            (Path(temp) / name).write_text("")
+        got = [path.name for path in workflow_files(Path(temp))]
+        check("lever-unit-workflow-files-include-yaml", got == ["a.yml", "b.yaml"], repr(got))
+    check("runner-lint-every-workflow", not lint, "\n".join(lint))
 
     # The checkers on fixture text: the guarded table passes, each way of
     # losing a guard fails.
@@ -1496,37 +1521,46 @@ def lever_rows(text):
     unit("hosted-job-passes", True, fixture(extra="  new:\n    runs-on: ubuntu-latest\n    timeout-minutes: 30\n"))
     unit("lever-string-on-another-job-fails", False,
          fixture(extra=f"  new:\n    needs: preflight\n    runs-on: {LEVERS['macos'][0]}\n"))
-    lever_job = "jobs:\n  x:\n    runs-on: ${{ fromJSON(vars.MACOS_RUNNER || '\"macos-15\"') }}\n"
-    label_job = "jobs:\n  x:\n    runs-on: [proxenos-ci, linux]\n"
-    hosted_job = "jobs:\n  x:\n    runs-on: ubuntu-latest\n"
-    for label, on, job, want in (
-            ("pull-request-lever", "on:\n  pull_request:\n", lever_job, False),
-            ("queue-lever", "on:\n  merge_group:\n    types: [checks_requested]\n", lever_job, False),
-            ("inline-list-lever", "on: [push, pull_request]\n", lever_job, False),
-            ("pull-request-label-only", "on:\n  pull_request:\n", label_job, False),
-            ("issue-comment-label-only", "on:\n  issue_comment:\n    types: [created]\n", label_job, False),
-            ("workflow-run-label-only", "on:\n  workflow_run:\n    workflows: [CI]\n", label_job, False),
-            ("pr-review-label-only", "on:\n  pull_request_review:\n", label_job, False),
-            ("quoted-on-label-only", '"on":\n  pull_request:\n', label_job, False),
-            ("no-on", "name: x\n", hosted_job, False),
-            ("issue-comment-hosted", "on:\n  issue_comment:\n", hosted_job, True),
-            ("schedule-only-lever", "on:\n  schedule:\n    - cron: '0 0 * * *'\n  workflow_dispatch:\n", lever_job, True),
-            ("push-label-only", "on:\n  push:\n    tags: ['v*']\n", label_job, True),
-            ("block-list-on-label-only", "on:\n  - push\n  - pull_request\n", label_job, False),
-            ("four-space-on-label-only", "on:\n    pull_request:\n", label_job, False),
-            ("four-space-jobs-self-hosted", "on:\n  pull_request:\n",
-             "jobs:\n    x:\n        runs-on: [self-hosted]\n", False),
-            ("column-0-comment-in-on-label-only", "on:\n  push:\n# later\n  pull_request:\n", label_job, False),
-            ("inline-comment-on-label-only", "on: # push\n  pull_request:\n", label_job, False),
-            ("event-with-a-value-label-only", "on:\n  push: {branches: [main]}\n", label_job, False),
-            ("two-on-keys-label-only", "on:\n  push:\non:\n  pull_request:\n", label_job, False),
-            ("inline-push-list-label-only", "on: [push, workflow_dispatch] # main only\n", label_job, True),
-            ("comments-in-schedule-label-only",
-             "on:\n  schedule:\n    # a note\n    - cron: '1 2 * * *'\n  # dispatch too\n  workflow_dispatch:\n",
-             label_job, True)):
-        problems = other_workflow_problems(on + job)
-        check(f"lever-unit-other-workflow-{label}-{'passes' if want else 'fails'}", (not problems) == want,
+    # The lint on fixture lines: every runs-on form that is not a hosted image
+    # name, a pinned lever or an excepted line fails, in any file.
+    def lint_row(label, name, body, want):
+        problems = runner_lint(name, body)
+        check(f"runner-lint-{label}-{'passes' if want else 'fails'}", (not problems) == want,
               "\n".join(problems) or "no problem found, want one")
+
+    job = "jobs:\n  x:\n"
+    for label, lines in (("other-image", "    runs-on: self-hosted"),
+                         ("self-hosted-list", "    runs-on: [self-hosted, linux]"),
+                         ("label-only-list", "    runs-on: [proxenos-ci, linux]"),
+                         ("block-list", "    runs-on:\n      - self-hosted\n      - linux"),
+                         ("block-list-label-only", "    runs-on:\n      - proxenos-ci"),
+                         ("matrix", "    runs-on: ${{ matrix.r }}"),
+                         ("group", "    runs-on: {group: big}"),
+                         ("bracket-vars", "    runs-on: ${{ vars['LINUX_RUNNER'] || 'ubuntu-latest' }}"),
+                         ("folded", "    runs-on: >-\n      self-hosted"),
+                         ("quoted-hosted", "    runs-on: 'ubuntu-latest'"),
+                         ("trailing-comment", "    runs-on: ubuntu-latest # hosted"),
+                         ("empty", "    runs-on:"),
+                         ("list-item-runs-on", "    - runs-on: [self-hosted]"),
+                         ("variable-elsewhere", "    runs-on: ubuntu-latest\n    env:\n      R: ${{ vars.LINUX_RUNNER }}"),
+                         ("label-in-a-matrix", "    strategy:\n      matrix:\n        r: [self-hosted]"),
+                         ("label-in-a-string", "    with:\n      labels: '[\"self-hosted\"]'"),
+                         ("single-quoted-matrix-value", "    strategy:\n      matrix:\n        r: 'self-hosted'"),
+                         ("double-quoted-matrix-value", '    strategy:\n      matrix:\n        r: "self-hosted"'),
+                         ("single-quoted-flow-item", "    strategy:\n      matrix:\n        r: ['self-hosted']"),
+                         ("single-quoted-block-item", "    labels:\n      - 'self-hosted'"),
+                         ("block-list-label-elsewhere", "    labels:\n      - self-hosted"),
+                         ("lever-outside-ci", f"    runs-on: {LEVERS['macos'][0]}"),
+                         ("exception-in-another-file", "    runs-on: [self-hosted, proxenos-ci, macos, arm64]")):
+        lint_row(label, "other.yml", job + lines + "\n", False)
+    lint_row("yaml-extension", "other.yaml", job + "    runs-on: [self-hosted]\n", False)
+    lint_row("lever-in-ci", WORKFLOW.name, job + f"    runs-on: {LEVERS['macos'][0]}\n", True)
+    lint_row("exception-in-its-file", "runner-selftest.yml",
+             job + "    runs-on: [self-hosted, proxenos-ci, macos, arm64]\n", True)
+    lint_row("hosted-and-prose", "other.yml", job + "    runs-on: macos-15\n    steps:\n"
+             "      - name: Reset (self-hosted only)\n        if: runner.environment == 'self-hosted'\n"
+             "      # runs-on: [self-hosted]\n"
+             "        if: 'self-hosted' != runner.environment && runner.environment == \"self-hosted\"\n", True)
 
 
 def pr_of(number, repo, sha, state="open"):
@@ -1604,18 +1638,20 @@ def route_rows(all_jobs, root):
     def lookups(*heads):
         return [f"api repos/{REPO}/commits/{head}/pulls?per_page=100" for head in heads]
 
-    def route_env(event, head_sha, base_ref, head_repo, pulls):
+    def route_env(event, head_sha, base_ref, head_repo, pulls, eat_stdin=False):
         fixture.write_text(json.dumps({"pulls": same if pulls is None else pulls}))
         calls.write_text("")
         output.write_text("")
         return dict(env, PATH=str(bin_dir) + os.pathsep + env["PATH"], GH_CASE=str(fixture),
                     GH_LOG=str(calls), GITHUB_OUTPUT=str(output), GH_TOKEN="fake", EVENT=event,
-                    REPO=REPO, HEAD_REPO=head_repo, HEAD_SHA=head_sha, BASE_REF=base_ref, MAX_ENTRIES="10")
+                    REPO=REPO, HEAD_REPO=head_repo, HEAD_SHA=head_sha, BASE_REF=base_ref, MAX_ENTRIES="10",
+                    **({"GH_EAT_STDIN": "1"} if eat_stdin else {}))
 
     def row(name, want, event="merge_group", head_sha="", base_ref="refs/heads/main", head_repo="",
-            pulls=None, says=(), warns=None, gh_calls=None):
-        run_env = route_env(event, head_sha, base_ref, head_repo, pulls)
-        result = subprocess.run(["bash", "-c", script], cwd=repo, env=run_env, capture_output=True, text=True)
+            pulls=None, says=(), warns=None, gh_calls=None, eat_stdin=False, body=None):
+        run_env = route_env(event, head_sha, base_ref, head_repo, pulls, eat_stdin)
+        result = subprocess.run(["bash", "-c", body or script], cwd=repo, env=run_env, capture_output=True,
+                                text=True)
         log = result.stdout + result.stderr
         problems = []
         if result.returncode != 0 or output.read_text() != f"self_hosted_ok={str(want).lower()}\n":
@@ -1651,6 +1687,13 @@ def route_rows(all_jobs, root):
     row("queue-fork-sharing-the-head-commit-hosted", False, head_sha=all_same,
         pulls=dict(same, **{s2: [pr_of(2, REPO, s2), pr_of(5, "outsider/proxenos", s2)]}))
     row("queue-one-entry-self-hosted", True, head_sha=one_entry, gh_calls=lookups(s1))
+    # A lookup that reads stdin cannot eat the walk's remaining entries...
+    row("queue-lookup-reading-stdin-walks-all", True, head_sha=all_same, eat_stdin=True,
+        gh_calls=lookups(s2, s1))
+    # ...and were it able to, the count check routes hosted rather than trust a short walk.
+    unguarded = script.replace(' </dev/null)"', ')"')
+    row("queue-short-walk-hosted", False, head_sha=all_same, eat_stdin=True, body=unguarded,
+        says=("checked 1 of 2",), gh_calls=lookups(s2))
     # An entry ahead that has merged since is main's: the walk stops at it.
     git("update-ref", "refs/remotes/origin/advanced", git("rev-parse", f"{fork_ahead}^1"))
     row("queue-fork-ahead-merged-since-self-hosted", True, head_sha=fork_ahead, base_ref="refs/heads/advanced",
