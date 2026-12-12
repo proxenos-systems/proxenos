@@ -85,9 +85,10 @@ standing `verify_snapshot`/`dump_members` pair.
       authoritative `user.created` row and its `username`). A grant's
       `subject_user` is the seat's local human UserId — a wrong uuid
       authorizes nobody, visibly, in audit mode.
-- [ ] **Every `models` string is the provider catalog's exact id.** The
-      endpoint checks a grant against the pool's `model_variant_id` byte for
-      byte (`crates/proxenos-endpoint/src/serve.rs`), so an alias such as
+- [ ] **Every `models` string is the provider catalog's exact id.** A
+      grant is checked against the pool's `model_variant_id` byte for byte
+      (`crates/proxenos-endpoint/src/serve.rs` passes the pool's id;
+      `crates/proxenos-grants/src/verify.rs` compares), so an alias such as
       `claude-haiku-4-5` covers no pool whose id is dated, and on an armed
       seat that request is refused `no_matching_grant`. Before the compose,
       read the ids the bound seat's own probe produced (`proxenos-test-client
@@ -215,7 +216,7 @@ coordinator the drop can travel through.
 ## 4. Phone: approve + sign
 
 EXPECT at import, in screen order — Membership (every continuing member
-unchanged; with no member or relay change, the one line "Membership and
+unchanged; with no member or relay change, the line "Membership and
 relay ceiling unchanged — a re-mint refreshing validity windows.", which is
 the screen's relay statement: there is no separate Relays screen, and a
 relay change shows as its own "Relay authorized", "Relay de-authorized" or
