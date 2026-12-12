@@ -16,9 +16,9 @@
 # reviewed.
 #
 # So this reads the PR once and refuses unless its head is exactly the
-# approved one and it is OPEN, not a draft, based on main, MERGEABLE and CLEAN
-# (every check green) and not already in the queue; then it enqueues THAT
-# read's full head. With `--watch` or `--resume`, a PR whose head reads as
+# approved one, its head is a branch of this repository (never a fork's), and
+# it is OPEN, not a draft, based on main, MERGEABLE and CLEAN (every check
+# green) and not already in the queue; then it enqueues THAT read's full head. With `--watch` or `--resume`, a PR whose head reads as
 # the approved one and that is already in the queue is watched instead of
 # refused (its branch cannot be pushed while it is queued, GH006), and its
 # state is not checked — no OPEN, draft, base, mergeable or merge-state
@@ -130,13 +130,13 @@ queue_entries() {
 # whitespace, so `read` would collapse an empty (null) field and shift every
 # field after it into the wrong name. The title is last, so a separator or a
 # stray character in it stays in the title.
-if ! row="$(gh pr view "$pr" --json id,state,isDraft,baseRefName,mergeable,mergeStateStatus,headRefOid,title \
-  --jq '[.id, .state, .isDraft, .baseRefName, .mergeable, .mergeStateStatus, .headRefOid, .title]
+if ! row="$(gh pr view "$pr" --json id,state,isDraft,baseRefName,mergeable,mergeStateStatus,headRefOid,isCrossRepository,title \
+  --jq '[.id, .state, .isDraft, .baseRefName, .mergeable, .mergeStateStatus, .headRefOid, .isCrossRepository, .title]
     | map(if . == null then "" else tostring end) | join("\u001f")' 2>"$err")"; then
   echo "cannot read #${pr}: $(head -n 1 "$err")" >&2
   exit 2
 fi
-IFS=$'\037' read -r node_id state is_draft base mergeable merge_state head title <<<"$row"
+IFS=$'\037' read -r node_id state is_draft base mergeable merge_state head cross title <<<"$row"
 
 printf '#%s  %s\n' "$pr" "$title"
 printf 'head %s\n' "$head"
@@ -150,6 +150,13 @@ if [[ "$watch" -eq 1 && "$state" == MERGED ]]; then
   echo "MERGED #${pr} at the approved head (before this run)"
   exit 0
 fi
+# A fork's pull request is never enqueued from here: a queue group runs the
+# ci.yml in its own tree, so a fork's workflow edits would decide that group's
+# routing (ci.yml's `route` step routes a group holding one hosted, but only
+# as that tree's own ci.yml says). A null reads as unknown and is refused too.
+# The merge button in the web UI does not pass through this check.
+[[ "$cross" == false ]] \
+  || refuse "#${pr}'s head is not a branch of this repository (isCrossRepository ${cross:-<null>}); a fork's pull request is never enqueued: re-push the reviewed change as a branch here"
 
 # The queue before the PR's own state: a queued PR is watched or refused on
 # that alone, whatever its merge state reads while it is queued.

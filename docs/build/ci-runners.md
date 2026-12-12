@@ -65,8 +65,10 @@ At the flip itself (REL-3's flip part) the runners may stay for this
 repository's branches: the guard above keeps a fork's pull request and any
 queue group holding one on hosted runners, as the workflow files show. What
 stops a fork's code reaching a runner is the fork-approval setting, never
-approving a fork's run while a self-hosted label exists, and reviewing a
-fork pull request's workflow edits before it is enqueued.
+approving a fork's run while a self-hosted label exists, reviewing a fork
+pull request's workflow edits before it is enqueued, and
+`tools/fleet/enqueue.sh`'s refusal of a cross-repository pull request (the
+merge button in the web UI bypasses that refusal).
 
 ## The boxes
 

@@ -676,8 +676,9 @@ fork's pull-request run executes the fork's own copy of the workflow, and a
 queue group runs the `ci.yml` in its own tree, so a queued fork pull request's
 workflow edits would decide that group's routing. The controls are the
 fork-approval setting, never approving a fork's run while a self-hosted label
-exists, and reviewing a fork pull request's workflow edits before it is
-enqueued. The live proof is the operator's synthetic fork pull request from an
+exists, reviewing a fork pull request's workflow edits before it is enqueued,
+and `tools/fleet/enqueue.sh`'s refusal of a cross-repository pull request
+(which the web UI's merge button bypasses). The live proof is the operator's synthetic fork pull request from an
 outside account, after the flip. Before outside
 contributions are accepted, cut over: atomically delete
 `LINUX_RUNNER`, `LINUX_APP_RUNNER`, `MACOS_RUNNER`, `IOS_RUNNER`, and

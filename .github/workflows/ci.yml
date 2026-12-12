@@ -172,9 +172,10 @@ jobs:
         # the fork's own copy of this file, and a queue group runs the ci.yml
         # in its own tree, so a fork's workflow edit decides its own routing.
         # The controls are the fork-approval setting, never approving a fork's
-        # run while a self-hosted label exists, and reviewing a fork PR's
-        # workflow edits before it is enqueued
-        # (docs/build/self-hosted-ci-runner.md, "The go-public transition").
+        # run while a self-hosted label exists, reviewing a fork PR's workflow
+        # edits before it is enqueued, and tools/fleet/enqueue.sh's refusal of
+        # a cross-repository PR (docs/build/self-hosted-ci-runner.md, "The
+        # go-public transition").
         #
         # A group's tree holds every entry ahead of it, and
         # merge_group.base_sha is the entry just ahead, not main. So the walk

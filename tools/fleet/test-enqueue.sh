@@ -8,7 +8,8 @@
 # argument, a non-canonical PR number, a bad ENQUEUE_POLL_SECS or
 # ENQUEUE_WATCH_MAX_SECS, no gh), each read that must fail closed (the PR, a
 # head that is not a full SHA, the queue before the enqueue), each refusal
-# (closed, draft, a base other than main, CONFLICTING, UNKNOWN, a null field,
+# (a head from another repository or a null isCrossRepository, closed, draft,
+# a base other than main, CONFLICTING, UNKNOWN, a null field,
 # every merge state but CLEAN, a moved head, already queued), the enqueue
 # itself — the fake must be sent the FULL head — a failed enqueue call (exit
 # 4), a queued or merged PR watched again (--watch, --resume), --resume
@@ -52,7 +53,7 @@ latest() {
   return 0
 }
 case "$*" in
-  'pr view '[0-9]*' --json id,state,isDraft,baseRefName,mergeable,mergeStateStatus,headRefOid,title --jq '*)
+  'pr view '[0-9]*' --json id,state,isDraft,baseRefName,mergeable,mergeStateStatus,headRefOid,isCrossRepository,title --jq '*)
     if [ -e "$FAKE/prfail" ]; then cat "$FAKE/prfail" >&2; exit 1; fi
     # The stored row is unit-separated; a tab-separated filter (@tsv) gets
     # tabs, so a script reading tabs is tested on its own terms.
@@ -219,11 +220,12 @@ row() {
 }
 scenario() { mkdir -p "$tmp/$1"; }
 put() { printf '%b' "$3" >"$tmp/$1/$2"; }
-# pr <scenario> <state> <isDraft> <base> <mergeable> <mergeStateStatus> [head]:
-# the one PR read, as the script's filter prints it (unit-separated; a null
-# field is empty).
+# pr <scenario> <state> <isDraft> <base> <mergeable> <mergeStateStatus> [head]
+# [isCrossRepository]: the one PR read, as the script's filter prints it
+# (unit-separated; a null field is empty, so an explicit '' is a null
+# isCrossRepository; unset is false).
 pr() {
-  local IFS="$US" fields=(PR_kwDOtest "$2" "$3" "$4" "$5" "$6" "${7:-$SHA}" 'tools(fleet): a title')
+  local IFS="$US" fields=(PR_kwDOtest "$2" "$3" "$4" "$5" "$6" "${7:-$SHA}" "${8-false}" 'tools(fleet): a title')
   printf '%s\n' "${fields[*]}" >"$tmp/$1/pr"
 }
 ok_pr() { scenario "$1"; pr "$1" OPEN false main MERGEABLE CLEAN; }
@@ -278,7 +280,9 @@ row gh-missing 2 0 "1 --head $SHA" 'gh is not installed'
 
 scenario pr-unreadable
 put pr-unreadable prfail 'GraphQL: Could not resolve to a PullRequest with the number of 1. (repository.pullRequest)\n'
-row pr-unreadable 2 0 "1 --head $SHA" 'cannot read #1: GraphQL: Could not resolve to a PullRequest'
+# It stops at the failed read: the head check after it would refuse an empty
+# row too, and must not be what this row sees.
+row pr-unreadable 2 0 "1 --head $SHA" 'cannot read #1: GraphQL: Could not resolve to a PullRequest' 'none:not a full SHA'
 
 # A head that is not 40 hex digits can never be a valid expectedHeadOid.
 scenario head-not-full
@@ -292,6 +296,16 @@ put queue-unreadable queuefail '1\n'
 row queue-unreadable 2 1 "1 --head $SHA" "cannot read main's merge queue: HTTP 502"
 
 # --- refusals: exit 1, nothing enqueued --------------------------------------
+
+# A fork's pull request, or one GitHub does not say is from this repository,
+# is refused before the queue is read.
+scenario cross-repo
+pr cross-repo OPEN false main MERGEABLE CLEAN "$SHA" true
+row cross-repo 1 0 "1 --head $SHA" "#1's head is not a branch of this repository (isCrossRepository true)" 'never enqueued'
+
+scenario cross-repo-null
+pr cross-repo-null OPEN false main MERGEABLE CLEAN "$SHA" ''
+row cross-repo-null 1 0 "1 --head $SHA" '(isCrossRepository <null>)'
 
 scenario closed
 pr closed CLOSED false main UNKNOWN UNKNOWN
