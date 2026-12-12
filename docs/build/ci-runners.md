@@ -40,15 +40,32 @@ moved to the guests. The levers are independent.
 whatever the lever says unless it is `'true'`. On a pull request it is
 `'true'` only when the head is a branch of this repository; a fork's head, or
 a deleted fork's, gives `'false'`. On a merge-queue run it is `'true'` only
-when every pull request in the group's tree is from this repository: the
-`route` step walks the group head's first-parent chain down to `main`, reads
-the pull request behind each queue merge commit, and routes hosted on a
-cross-repository one, or on anything it cannot determine. A push to `main` and
-a dispatch keep the levers as set. `scripts/ci-gate-table.py` pins every
-lever's `runs-on` and timeout and fails on a lever that skips the guard. This
-is routing, not the security control: a fork's run executes the fork's own
-workflow file, and a queue group runs the `ci.yml` in its own tree (see the
-visibility boundary below).
+when every pull request in the part of the group's tree that `main` does not
+already hold is from this repository (an entry ahead that has merged since is
+`main`'s, as on a push): the `route` step walks the group head's first-parent
+chain down to `main`, reads the pull requests behind each queue merge commit,
+and routes hosted on a cross-repository one, on a commit that is not a queue
+merge of an open pull request, on more than 10 queue commits, or on anything
+it cannot determine; a crash or a lookup that outruns the step's 5 minutes
+leaves no output, which reads as hosted too. A push to `main` and a dispatch
+keep the levers as set. `scripts/ci-gate-table.py` holds every job's
+`runs-on` in `ci.yml`, and in any other workflow an event beyond push,
+schedule and dispatch can start, to an allow-list: a GitHub-hosted image name
+(`ubuntu-*`, `windows-*`, `macos-*`) or exactly that job's guarded lever. No
+self-hosted runner of this repository may carry a label of that hosted form
+(read 2026-12-11: none does), or the name alone would reach it.
+
+This is routing, not the security control: a fork's run executes the fork's
+own workflow file, and a queue group runs the `ci.yml` in its own tree (see
+the visibility boundary below). Nothing has exercised the fork path live: no
+fork can open a pull request before the flip, so the table's rows are its
+proof until the operator's synthetic fork pull request from an outside
+account after the flip. A residual, by design: once the repository is public,
+anyone can open a fork pull request at the head commit of one of this
+repository's queued pull requests; the lookup then returns both, and that
+pull request's queue runs go hosted (slower, without the Firecracker tier)
+until the fork pull request is closed. It fails closed, so it costs time, not
+safety.
 
 **Visibility boundary.** This table describes the current private-repository
 routing. Before public launch, delete `LINUX_RUNNER`, `LINUX_APP_RUNNER`,

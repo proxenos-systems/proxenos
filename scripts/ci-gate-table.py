@@ -430,7 +430,12 @@ def structure(text, all_jobs):
         "EVENT": "${{ github.event_name }}", "REPO": "${{ github.repository }}",
         "HEAD_REPO": "${{ github.event.pull_request.head.repo.full_name }}",
         "HEAD_SHA": "${{ github.event.merge_group.head_sha }}",
-        "BASE_REF": "${{ github.event.merge_group.base_ref }}"}, repr(env_of(step(pre, "- id: route"))))
+        "BASE_REF": "${{ github.event.merge_group.base_ref }}", "MAX_ENTRIES": '"10"'},
+          repr(env_of(step(pre, "- id: route"))))
+    route_step = step(pre, "- id: route")
+    # A hung lookup or a crash leaves no output (hosted) and never fails the job.
+    check("preflight-route-bounded", "        timeout-minutes: 5\n" in route_step
+          and "        continue-on-error: true\n" in route_step, route_step[:200])
     check("preflight-token", "    env:\n      GH_TOKEN: ${{ github.token }}\n" in pre)
     decide = step(pre, "- id: decide")
     check("preflight-decide-env", env_of(decide) == {"EVENT": "${{ github.event_name }}",
@@ -563,6 +568,9 @@ jobs = re.fullmatch(re.escape(repo) + r"runs/([0-9]+)/jobs\\?(.*)", args[1])
 pulls = re.fullmatch("repos/" + re.escape(os.environ["REPO"]) + r"/commits/([0-9a-f]{40})/pulls\\?per_page=100", args[1])
 if pulls:
     body = case.get("pulls", {}).get(pulls.group(1), [])
+    if body == "hang":
+        import time
+        time.sleep(600)
 elif args[1].startswith(repo + "workflows/ci.yml/runs?"):
     body = case.get("runs", {"total_count": 0, "workflow_runs": []})
 elif jobs:
@@ -1340,33 +1348,53 @@ def tag_policy_rows(root):
     row("four-part version fails", "v1.2.3.4", main, False, "neither")
     row("other v-word fails", "vendor", main, False, "neither")
 
+# A GitHub-hosted image name. No self-hosted runner of this repository carries
+# a label of this form (read 2026-12-11: 7 repository runners, 0 organization
+# runners, none matching), so this name alone never reaches owned hardware.
+HOSTED_IMAGE = re.compile(r"(ubuntu|windows|macos)-[A-Za-z0-9.-]+")
+# Events only main's reviewed code (or a maintainer's dispatch) can start. A
+# workflow on any other event can run what a pull request or comment brings.
+TRUSTED_EVENTS = {"push", "schedule", "workflow_dispatch"}
+
+
 def triggers(text):
-    """The workflow's `on:` events: an inline list or the block's two-space keys."""
-    match = re.search(r"^on:(.*)\n((?:(?:  .*)?\n)*)", text, flags=re.M)
+    """The workflow's `on:` events (quoted key, inline list or block); None when there is no `on:`."""
+    match = re.search(r"""^['"]?on['"]?:(.*)\n((?:(?:  .*)?\n)*)""", text, flags=re.M)
     if not match:
-        return set()
+        return None
     inline = match.group(1).strip()
     if inline:
         return set(re.findall(r"[A-Za-z_]+", inline))
     return set(re.findall(r"^  ([A-Za-z_]+):", match.group(2), flags=re.M))
 
 
+def runs_on_problem(name, block, allowed=None):
+    """An allow-list: exactly one one-line runs-on, a hosted image name or the job's own LEVERS string."""
+    keys = re.findall(r"^\s*runs-on\s*:", block, flags=re.M)
+    value = job_key(block, "runs-on")
+    if len(keys) != 1 or not value:
+        return f"{name}: {len(keys)} runs-on key(s), want exactly one one-line value"
+    if value == allowed or HOSTED_IMAGE.fullmatch(value):
+        return None
+    return f"{name}: runs-on {value!r} is neither a hosted image name nor its guarded lever"
+
+
 def lever_problems(text):
-    """ci.yml: every job a lever routes is in LEVERS, with its strings exactly and preflight in needs."""
+    """ci.yml: every job's runs-on is a hosted image name or exactly its LEVERS string."""
     problems = []
     found = jobs(text)
     for name, block in found.items():
-        runs_on = job_key(block, "runs-on") or ""
+        problem = runs_on_problem(name, block, LEVERS.get(name, (None,))[0])
+        if problem:
+            problems.append(problem)
         timeout = job_key(block, "timeout-minutes") or ""
-        if name not in LEVERS and ("vars." in runs_on + timeout or "self-hosted" in runs_on):
-            problems.append(f"{name}: routes by a variable or a self-hosted label but is not in LEVERS")
+        if name not in LEVERS and "vars." in timeout:
+            problems.append(f"{name}: timeout-minutes {timeout!r} reads a variable but the job is not in LEVERS")
     for name, (runs_on, timeout) in LEVERS.items():
         block = found.get(name)
         if block is None:
             problems.append(f"{name}: no such job")
             continue
-        if job_key(block, "runs-on") != runs_on:
-            problems.append(f"{name}: runs-on {job_key(block, 'runs-on')!r}, want {runs_on!r}")
         got = job_key(block, "timeout-minutes")
         if timeout is None and (got is None or "vars." in got or "${{" in got):
             problems.append(f"{name}: timeout-minutes {got!r}, want a constant")
@@ -1378,12 +1406,13 @@ def lever_problems(text):
 
 
 def other_workflow_problems(text):
-    """A workflow other than ci.yml that a pull request or a queue entry runs names no lever."""
-    if not triggers(text) & {"pull_request", "pull_request_target", "merge_group"}:
+    """A workflow other than ci.yml: on any event beyond TRUSTED_EVENTS, every job runs on a hosted image."""
+    events = triggers(text)
+    if events is None:
+        return ["no `on:` the table can read"]
+    if events <= TRUSTED_EVENTS:
         return []
-    return [f"{name}: runs-on {job_key(block, 'runs-on')!r} in a workflow a pull request or queue entry runs"
-            for name, block in jobs(text).items()
-            if re.search(r"vars\.|self-hosted", job_key(block, "runs-on") or "")]
+    return [problem for name, block in jobs(text).items() if (problem := runs_on_problem(name, block))]
 
 
 def lever_rows(text):
@@ -1422,23 +1451,48 @@ def lever_rows(text):
     unit("no-preflight-need-fails", False, fixture(lambda b: b["windows"].update({"needs": "[guest]"})))
     unit("constant-timeout-reading-a-lever-fails", False, fixture(lambda b: b["ios"].update(
         {"timeout-minutes": "${{ vars.IOS_RUNNER && 30 || 45 }}"})))
-    unit("new-lever-job-fails", False,
-         fixture(extra="  new:\n    needs: preflight\n    runs-on: ${{ vars.NEW_RUNNER || 'ubuntu-latest' }}\n"))
-    unit("new-self-hosted-job-fails", False,
-         fixture(extra="  new:\n    needs: preflight\n    runs-on: [self-hosted, linux]\n"))
+    # Every runs-on form that is not a hosted image name or the job's own
+    # guarded lever fails, however the YAML spells it.
+    for label, runs_on in (("lever", "runs-on: ${{ vars.NEW_RUNNER || 'ubuntu-latest' }}"),
+                           ("self-hosted-list", "runs-on: [self-hosted, linux]"),
+                           ("label-only-list", "runs-on: [proxenos-ci, linux]"),
+                           ("block-list", "runs-on:\n      - self-hosted\n      - linux"),
+                           ("matrix", "runs-on: ${{ matrix.r }}"),
+                           ("group", "runs-on: {group: big}"),
+                           ("index-syntax", "runs-on: ${{ vars['LINUX_RUNNER'] || 'ubuntu-latest' }}"),
+                           ("folded", "runs-on: >-\n      self-hosted"),
+                           ("alias", "runs-on: *sh"),
+                           ("quoted-hosted", "runs-on: 'ubuntu-latest'"),
+                           ("duplicate-key", "runs-on: ubuntu-latest\n    runs-on: [self-hosted]"),
+                           ("none", "steps: []")):
+        unit(f"new-{label}-job-fails", False, fixture(extra=f"  new:\n    needs: preflight\n    {runs_on}\n"))
     unit("hosted-job-passes", True, fixture(extra="  new:\n    runs-on: ubuntu-latest\n    timeout-minutes: 30\n"))
+    unit("lever-string-on-another-job-fails", False,
+         fixture(extra=f"  new:\n    needs: preflight\n    runs-on: {LEVERS['macos'][0]}\n"))
     lever_job = "jobs:\n  x:\n    runs-on: ${{ fromJSON(vars.MACOS_RUNNER || '\"macos-15\"') }}\n"
-    for label, on, want in (("pull-request", "on:\n  pull_request:\n", False),
-                            ("queue", "on:\n  merge_group:\n    types: [checks_requested]\n", False),
-                            ("inline-list", "on: [push, pull_request]\n", False),
-                            ("schedule-only", "on:\n  schedule:\n    - cron: '0 0 * * *'\n  workflow_dispatch:\n", True)):
-        problems = other_workflow_problems(on + lever_job)
+    label_job = "jobs:\n  x:\n    runs-on: [proxenos-ci, linux]\n"
+    hosted_job = "jobs:\n  x:\n    runs-on: ubuntu-latest\n"
+    for label, on, job, want in (
+            ("pull-request-lever", "on:\n  pull_request:\n", lever_job, False),
+            ("queue-lever", "on:\n  merge_group:\n    types: [checks_requested]\n", lever_job, False),
+            ("inline-list-lever", "on: [push, pull_request]\n", lever_job, False),
+            ("pull-request-label-only", "on:\n  pull_request:\n", label_job, False),
+            ("issue-comment-label-only", "on:\n  issue_comment:\n    types: [created]\n", label_job, False),
+            ("workflow-run-label-only", "on:\n  workflow_run:\n    workflows: [CI]\n", label_job, False),
+            ("pr-review-label-only", "on:\n  pull_request_review:\n", label_job, False),
+            ("quoted-on-label-only", '"on":\n  pull_request:\n', label_job, False),
+            ("no-on", "name: x\n", hosted_job, False),
+            ("issue-comment-hosted", "on:\n  issue_comment:\n", hosted_job, True),
+            ("schedule-only-lever", "on:\n  schedule:\n    - cron: '0 0 * * *'\n  workflow_dispatch:\n", lever_job, True),
+            ("push-label-only", "on:\n  push:\n    tags: ['v*']\n", label_job, True)):
+        problems = other_workflow_problems(on + job)
         check(f"lever-unit-other-workflow-{label}-{'passes' if want else 'fails'}", (not problems) == want,
               "\n".join(problems) or "no problem found, want one")
 
 
-def pr_of(number, repo):
-    return {"number": number, "head": {"repo": None if repo is None else {"full_name": repo}}}
+def pr_of(number, repo, sha, state="open"):
+    return {"number": number, "state": state,
+            "head": {"sha": sha, "repo": None if repo is None else {"full_name": repo}}}
 
 
 def route_rows(all_jobs, root):
@@ -1468,6 +1522,11 @@ def route_rows(all_jobs, root):
         return git("rev-parse", "HEAD")
 
     s1, s2, f1, gone = branch("s1"), branch("s2"), branch("f1"), branch("gone")
+    many = [branch(f"m{n}") for n in range(11)]
+    git("checkout", "-q", "--detach", main)
+    (repo / "later").write_text("later\n")
+    git("add", "later"); git("commit", "-q", "-m", "later")
+    later_main = git("rev-parse", "HEAD")
 
     # The queue's group: each entry a two-parent merge onto the one before.
     def group(start, *heads):
@@ -1477,6 +1536,12 @@ def route_rows(all_jobs, root):
         return git("rev-parse", "HEAD")
 
     all_same = group(main, s1, s2)
+    one_entry = group(main, s1)
+    eleven = group(main, *many)
+    # A two-parent commit whose second parent main already holds: the merged
+    # pull request that brought it in is no queue entry.
+    git("checkout", "-q", "--detach", later_main)
+    on_main_merge = git("commit-tree", f"{later_main}^{{tree}}", "-p", later_main, "-p", main, "-m", "m")
     fork_ahead = group(main, f1, s1)
     fork_two_ahead = group(main, f1, s1, s2)
     gone_ahead = group(main, gone, s1)
@@ -1494,20 +1559,23 @@ def route_rows(all_jobs, root):
     (bin_dir / "gh").write_text(FAKE_GH)
     (bin_dir / "gh").chmod(0o755)
     fixture, calls, output = root / "gh-case.json", root / "gh-calls", root / "output"
-    same = {s1: [pr_of(1, REPO)], s2: [pr_of(2, REPO)], f1: [pr_of(3, "outsider/proxenos")],
-            gone: [pr_of(4, None)]}
+    same = {s1: [pr_of(1, REPO, s1)], s2: [pr_of(2, REPO, s2)], f1: [pr_of(3, "outsider/proxenos", f1)],
+            gone: [pr_of(4, None, gone)], **{m: [pr_of(10 + n, REPO, m)] for n, m in enumerate(many)}}
 
     def lookups(*heads):
         return [f"api repos/{REPO}/commits/{head}/pulls?per_page=100" for head in heads]
 
-    def row(name, want, event="merge_group", head_sha="", base_ref="refs/heads/main", head_repo="",
-            pulls=None, says=(), warns=None, gh_calls=None):
+    def route_env(event, head_sha, base_ref, head_repo, pulls):
         fixture.write_text(json.dumps({"pulls": same if pulls is None else pulls}))
         calls.write_text("")
         output.write_text("")
-        run_env = dict(env, PATH=str(bin_dir) + os.pathsep + env["PATH"], GH_CASE=str(fixture),
-                       GH_LOG=str(calls), GITHUB_OUTPUT=str(output), GH_TOKEN="fake", EVENT=event,
-                       REPO=REPO, HEAD_REPO=head_repo, HEAD_SHA=head_sha, BASE_REF=base_ref)
+        return dict(env, PATH=str(bin_dir) + os.pathsep + env["PATH"], GH_CASE=str(fixture),
+                    GH_LOG=str(calls), GITHUB_OUTPUT=str(output), GH_TOKEN="fake", EVENT=event,
+                    REPO=REPO, HEAD_REPO=head_repo, HEAD_SHA=head_sha, BASE_REF=base_ref, MAX_ENTRIES="10")
+
+    def row(name, want, event="merge_group", head_sha="", base_ref="refs/heads/main", head_repo="",
+            pulls=None, says=(), warns=None, gh_calls=None):
+        run_env = route_env(event, head_sha, base_ref, head_repo, pulls)
         result = subprocess.run(["bash", "-c", script], cwd=repo, env=run_env, capture_output=True, text=True)
         log = result.stdout + result.stderr
         problems = []
@@ -1542,9 +1610,36 @@ def route_rows(all_jobs, root):
         gh_calls=lookups(s2, s1, f1))
     row("queue-deleted-fork-ahead-hosted", False, head_sha=gone_ahead, says=("another repository",))
     row("queue-fork-sharing-the-head-commit-hosted", False, head_sha=all_same,
-        pulls=dict(same, **{s2: [pr_of(2, REPO), pr_of(5, "outsider/proxenos")]}))
+        pulls=dict(same, **{s2: [pr_of(2, REPO, s2), pr_of(5, "outsider/proxenos", s2)]}))
+    row("queue-one-entry-self-hosted", True, head_sha=one_entry, gh_calls=lookups(s1))
+    # An entry ahead that has merged since is main's: the walk stops at it.
+    git("update-ref", "refs/remotes/origin/advanced", git("rev-parse", f"{fork_ahead}^1"))
+    row("queue-fork-ahead-merged-since-self-hosted", True, head_sha=fork_ahead, base_ref="refs/heads/advanced",
+        gh_calls=lookups(s1))
+    row("queue-eleven-entries-hosted", False, head_sha=eleven, says=("more than 10 queue commits",), gh_calls=[])
+    row("queue-second-parent-on-main-hosted", False, head_sha=on_main_merge, base_ref="refs/heads/main",
+        pulls={main: [pr_of(9, REPO, main, state="closed")]}, says=("no open pull request has head",))
+    row("queue-open-pr-at-another-head-hosted", False, head_sha=one_entry,
+        pulls={s1: [pr_of(1, REPO, s2)]}, gh_calls=lookups(s1))
+    row("queue-closed-pr-at-the-head-hosted", False, head_sha=one_entry,
+        pulls={s1: [pr_of(1, REPO, s1, state="closed")]}, gh_calls=lookups(s1))
+
+    # Killed mid-walk (a hung lookup at the step's time bound): nothing written.
+    hang = dict(same, **{s1: "hang"})
+    run_env = route_env("merge_group", all_same, "refs/heads/main", "", hang)
+    proc = subprocess.Popen(["bash", "-c", script], cwd=repo, env=run_env, start_new_session=True,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    try:
+        proc.communicate(timeout=5)
+        killed = False
+    except subprocess.TimeoutExpired:
+        os.killpg(proc.pid, 9)
+        proc.communicate()
+        killed = True
+    check("route-killed-mid-walk-writes-nothing", killed and output.read_text() == "",
+          f"killed {killed}, output {output.read_text()!r}")
     for label, answer in (("no-pull-request", []), ("api-error", "error"), ("not-json", "<html>"),
-                          ("not-a-list", {"number": 2}), ("a-full-page", [pr_of(n, REPO) for n in range(100)]),
+                          ("not-a-list", {"number": 2}), ("a-full-page", [pr_of(n, REPO, s2) for n in range(100)]),
                           ("not-an-object", ["#2"])):
         row(f"queue-lookup-{label}-hosted", False, head_sha=all_same, pulls=dict(same, **{s2: answer}),
             gh_calls=lookups(s2))

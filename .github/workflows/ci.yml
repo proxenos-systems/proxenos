@@ -163,8 +163,9 @@ jobs:
           echo "no push-skip directive in $scanned commit(s) of $BASE..$HEAD_SHA${TITLE:+ or the PR title}"
       - id: route
         # Whether this run's code may reach a self-hosted runner. A fork's pull
-        # request, and a merge-queue group holding one anywhere in its tree, may
-        # not (go-public, REL-3's flip part): their jobs stay on hosted runners
+        # request, and a merge-queue group holding one anywhere in the part of
+        # its tree main does not already hold, may not (go-public, REL-3's flip
+        # part): their jobs stay on hosted runners
         # whatever a lever says. A push and a dispatch run main's reviewed code
         # and keep the levers as set.
         #
@@ -179,20 +180,32 @@ jobs:
         #
         # A group's tree holds every entry ahead of it, and
         # merge_group.base_sha is the entry just ahead, not main. So the walk
-        # runs head_sha's first-parent chain down to main: each commit on it is
+        # runs head_sha's first-parent chain down to main (an entry ahead that
+        # has merged since is main's, as on a push): each commit on it must be
         # the queue's two-parent merge of one entry, whose second parent is
-        # that entry's PR head. It reads only that immutable history, never the
-        # queue's current state (an entry ejected after the group was built is
-        # still in this tree) and never commit-message or ref-name text. Any
-        # error, any unknown and any other repository's PR route hosted, with a
-        # warning; the step never fails the job, and a missing output reads as
-        # hosted too.
+        # that entry's PR head. Its pull requests must all be from this
+        # repository, and one must be open with that exact head, which a
+        # commit main already holds is not (so a queue that stopped making
+        # merge commits fails closed). It reads only that immutable history,
+        # never the queue's current state (an entry ejected after the group was
+        # built is still in this tree) and never commit-message or ref-name
+        # text. Any error, any unknown, any other repository's PR and a walk
+        # past MAX_ENTRIES (the queue builds up to 3 entries at once) route
+        # hosted, with a warning.
+        #
+        # The output is written once, as the last act, and 'true' only after
+        # every check passed; continue-on-error and the 5-minute bound mean a
+        # crash or a hung lookup leaves no output, which every lever reads as
+        # hosted, and never fails the job.
+        timeout-minutes: 5
+        continue-on-error: true
         env:
           EVENT: ${{ github.event_name }}
           REPO: ${{ github.repository }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           HEAD_SHA: ${{ github.event.merge_group.head_sha }}
           BASE_REF: ${{ github.event.merge_group.base_ref }}
+          MAX_ENTRIES: "10"
         run: |
           set -uo pipefail
           route() { echo "self_hosted_ok=$1" >>"$GITHUB_OUTPUT"; echo "self_hosted_ok=$1: $2"; exit 0; }
@@ -213,6 +226,8 @@ jobs:
           entries="$(git rev-list --first-parent "$HEAD_SHA" --not "$main")" \
             || hosted "cannot walk $HEAD_SHA down to $main"
           [ -n "$entries" ] || hosted "$HEAD_SHA holds no commit ahead of $main"
+          [ "$(wc -l <<<"$entries")" -le "$MAX_ENTRIES" ] \
+            || hosted "$HEAD_SHA is more than $MAX_ENTRIES queue commits ahead of $main"
           count=0
           while read -r entry; do
             read -r -a parents <<<"$(git rev-list --parents -n1 "$entry")"
@@ -221,16 +236,17 @@ jobs:
             prs="$(gh api "repos/$REPO/commits/$head/pulls?per_page=100")" \
               || hosted "cannot list the pull requests of $head"
             # 100 is the page size: a full page cannot prove it saw them all.
-            verdict="$(jq -r --arg repo "$REPO" '
+            verdict="$(jq -r --arg repo "$REPO" --arg head "$head" '
               if type != "array" or length == 0 or length >= 100 then "unknown"
-              elif all(.[]; (try .head.repo.full_name catch null) == $repo)
+              elif any(.[]; (try .head.repo.full_name catch null) != $repo) then "cross"
+              elif any(.[]; (try (.state == "open" and .head.sha == $head) catch false))
                 then "same #" + ([.[].number | tostring] | join(" #"))
-              else "cross" end' <<<"$prs")" \
+              else "unknown" end' <<<"$prs")" \
               || hosted "unparseable pull requests for $head"
             case "$verdict" in
               same*) count=$((count + 1)); echo "queue commit $entry: ${verdict#same }, from $REPO" ;;
               cross) hosted "queue commit $entry merges a pull request from another repository (head $head)" ;;
-              *) hosted "the pull requests of $head (queue commit $entry) cannot be determined" ;;
+              *) hosted "no open pull request has head $head (queue commit $entry), or its pull requests cannot be determined" ;;
             esac
           done <<<"$entries"
           route true "every pull request in the group's $count queue commit(s) is from $REPO"

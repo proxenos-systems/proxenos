@@ -18,7 +18,8 @@
 # So this reads the PR once and refuses unless its head is exactly the
 # approved one, its head is a branch of this repository (never a fork's), and
 # it is OPEN, not a draft, based on main, MERGEABLE and CLEAN (every check
-# green) and not already in the queue; then it enqueues THAT read's full head. With `--watch` or `--resume`, a PR whose head reads as
+# green) and not already in the queue; then it enqueues THAT read's full
+# head. With `--watch` or `--resume`, a PR whose head reads as
 # the approved one and that is already in the queue is watched instead of
 # refused (its branch cannot be pushed while it is queued, GH006), and its
 # state is not checked — no OPEN, draft, base, mergeable or merge-state
@@ -156,7 +157,7 @@ fi
 # as that tree's own ci.yml says). A null reads as unknown and is refused too.
 # The merge button in the web UI does not pass through this check.
 [[ "$cross" == false ]] \
-  || refuse "#${pr}'s head is not a branch of this repository (isCrossRepository ${cross:-<null>}); a fork's pull request is never enqueued: re-push the reviewed change as a branch here"
+  || refuse "#${pr}'s head is not a branch of this repository (isCrossRepository ${cross:-<null>}); a fork's pull request is never enqueued or watched here: re-push the reviewed change as a branch here, and if it is already in the queue (the web UI's merge button), dequeue it"
 
 # The queue before the PR's own state: a queued PR is watched or refused on
 # that alone, whatever its merge state reads while it is queued.

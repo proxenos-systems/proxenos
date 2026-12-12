@@ -55,6 +55,9 @@ latest() {
 case "$*" in
   'pr view '[0-9]*' --json id,state,isDraft,baseRefName,mergeable,mergeStateStatus,headRefOid,isCrossRepository,title --jq '*)
     if [ -e "$FAKE/prfail" ]; then cat "$FAKE/prfail" >&2; exit 1; fi
+    # A gh-shaped object goes through the script's own --jq filter (the last
+    # argument) with real jq, as gh does, so the filter's field order is tested.
+    if [ -e "$FAKE/pr.json" ]; then jq -r "${@: -1}" "$FAKE/pr.json"; exit; fi
     # The stored row is unit-separated; a tab-separated filter (@tsv) gets
     # tabs, so a script reading tabs is tested on its own terms.
     case "$*" in
@@ -306,6 +309,17 @@ row cross-repo 1 0 "1 --head $SHA" "#1's head is not a branch of this repository
 scenario cross-repo-null
 pr cross-repo-null OPEN false main MERGEABLE CLEAN "$SHA" ''
 row cross-repo-null 1 0 "1 --head $SHA" '(isCrossRepository <null>)'
+
+# The read itself, through the script's filter: a fork titled "false" is still
+# refused, so the field that is checked is isCrossRepository.
+scenario cross-repo-json
+printf '{"id":"PR_kwDOtest","state":"OPEN","isDraft":false,"baseRefName":"main","mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","headRefOid":"%s","isCrossRepository":true,"title":"false"}\n' "$SHA" >"$tmp/cross-repo-json/pr.json"
+row cross-repo-json 1 0 "1 --head $SHA" '(isCrossRepository true)'
+scenario same-repo-json
+printf '{"id":"PR_kwDOtest","state":"OPEN","isDraft":false,"baseRefName":"main","mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","headRefOid":"%s","isCrossRepository":false,"title":"true"}\n' "$SHA" >"$tmp/same-repo-json/pr.json"
+put same-repo-json queue ''
+put same-repo-json want_oid "$SHA"
+row same-repo-json 0 1 "1 --head $SHA" 'position 2'
 
 scenario closed
 pr closed CLOSED false main UNKNOWN UNKNOWN
