@@ -6916,6 +6916,29 @@ only.)*
     as each commit's body quotes. CI at 69d76a04: run 48854009957 green, 19 checks passed and 7
     skipped.
 
+- **SRC-1 — owed t9/75, the census of pins cited in closed docs, is done (t9/75 Fixed)**
+  `evidence.mjs census` (#910) read every backticked test name in the closed docs at
+  `3ee931d6092be07a671947201777ae47d85cfddb` and found 426 citations of a test that changed after the
+  citation with no accepted `Re-verified:` trailer. Each has a disposition by group (rr-pins-census-dispo-1,
+  rr-910-review1-triage-2): `results/t9-75-census/`. Re-run at `9f12269152ee809a17cb9c8d7a8fcf4ba1b1923e`
+  (`results/t9-75-census-delta-9f122691/`), it found no new row and no row in a new group. Hand-checked
+  there from each item's last Fixed write, none of the 8 pins their items name only in a new-form Fixed line's
+  `pin` field changed in its span: 7 pins' files are unchanged, and t13/147's changed in doc comments only.
+  - **Deviations:** no cited test was re-checked. 177 rows are pending owed t9/131, and 117 rows
+    owed t9/132, both Blocking: No (rr-pins-census-dispo-1); 132 rows are recorded as known, not re-checked.
+    The counts are a floor (the record's escape table). Open beside it: t9/134 (the close-texts corpus
+    branch has no self-test pin), t9/135 (a new-form Fixed line's pin is outside the census) and t9/74 (diffs
+    after `9f122691`).
+  - **Proof:** #910's cited batch at `881d492c64977e0d58b9fa79a57baea0ba7b980e`, panoptest suites
+    `evidence-self-test` and `t975-group`, each verdict exit-code-only with its named row. The ids and verdicts
+    are committed in `results/t9-75-census-delta-9f122691/cited-runs-881d492c.tsv` (first recorded in #910's
+    pull-request description). Controls MET:
+    `20261209-044637Z-19561-000000`, `20261209-044705Z-44043-000000`. Splices VIOLATED (12):
+    `20261209-044706Z-44725-000000`, `20261209-044735Z-68890-000000`, `20261209-044803Z-93299-000000`,
+    `20261209-044832Z-18609-000000`, `20261209-044903Z-43033-000000`, `20261209-044933Z-66944-000000`,
+    `20261209-044934Z-67663-000000`, `20261209-044935Z-68306-000000`, `20261209-044936Z-68910-000000`,
+    `20261209-044937Z-69602-000000`, `20261209-045008Z-94090-000000`, `20261209-045038Z-19299-000000`.
+
 ## Appendix A — W1 operator checklist (the Apple portal)
 
 1. Confirm the Proxenos Systems PBC developer membership is Active; record
