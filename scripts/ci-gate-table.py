@@ -55,6 +55,26 @@ CONTEXTS = {"pull_request": "refs/pull/1/merge",
             "merge_group": "refs/heads/gh-readonly-queue/main/pr-1-0123456789abcdef",
             "push": "refs/heads/main"}
 
+# Every job a routing lever (vars.*_RUNNER) can send to a self-hosted runner,
+# with its runs-on and timeout-minutes exactly. Each lever reads preflight's
+# self_hosted_ok, so a fork's pull request stays hosted (a queue run whose
+# newest entry is a fork's fails in preflight; an older fork entry in its tree
+# is not checked), and a hosted runner gets the hosted timeout. None: a
+# constant timeout, which must name no variable.
+SELF_HOSTED_OK = "needs.preflight.outputs.self_hosted_ok == 'true'"
+PR_OR_QUEUE = "(github.event_name == 'pull_request' || github.event_name == 'merge_group')"
+APP_RUNS_ON = f"${{{{ {SELF_HOSTED_OK} && vars.LINUX_APP_RUNNER || 'ubuntu-22.04' }}}}"
+APP_TIMEOUT = f"${{{{ {SELF_HOSTED_OK} && vars.LINUX_APP_RUNNER != '' && 45 || 75 }}}}"
+LEVERS = {
+    "linux": (f"${{{{ {PR_OR_QUEUE} && {SELF_HOSTED_OK} && vars.LINUX_RUNNER || 'ubuntu-latest' }}}}",
+              f"${{{{ {PR_OR_QUEUE} && {SELF_HOSTED_OK} && vars.LINUX_RUNNER != '' && 45 || 75 }}}}"),
+    "macos": (f"${{{{ fromJSON({SELF_HOSTED_OK} && vars.MACOS_RUNNER || '\"macos-15\"') }}}}", None),
+    "windows": (f"${{{{ fromJSON({SELF_HOSTED_OK} && vars.WINDOWS_RUNNER || '\"windows-latest\"') }}}}", None),
+    "linux-app-check": (APP_RUNS_ON, APP_TIMEOUT),
+    "linux-app-build": (APP_RUNS_ON, APP_TIMEOUT),
+    "ios": (f"${{{{ fromJSON({SELF_HOSTED_OK} && vars.IOS_RUNNER || '\"macos-26\"') }}}}", None),
+}
+
 failures = 0
 
 
@@ -270,17 +290,16 @@ def structure(text, all_jobs):
     check("app-cache-step-has-id", all("        id: cache\n" in next(cache_steps(all_jobs[n]), "")
                                          for n in ("linux-app-check", "linux-app-build")))
 
-    # The guests serve pull requests only (2026-10-08): queue and push runs of
-    # `linux` are hosted, with the hosted budget, and restore the entry
+    # The guests serve pull requests and merge-queue runs (queue runs since
+    # 2026-12-09); push runs of `linux` are hosted, with the hosted budget. With
+    # the lever unset every run queued after the unset is hosted and restores the entry
     # linux-hosted-cache.yml writes on main. That entry matches only on the
     # same shared key, the same CARGO* environment (the workflow `env`, with
     # no job-level env beside it) and the same toolchain file.
     linux = all_jobs["linux"]
-    check("linux-guests-pr-only", job_key(linux, "runs-on")
-          == "${{ github.event_name == 'pull_request' && vars.LINUX_RUNNER || 'ubuntu-latest' }}",
+    check("linux-guests-pr-and-queue", job_key(linux, "runs-on") == LEVERS["linux"][0],
           f"runs-on: {job_key(linux, 'runs-on')}")
-    check("linux-timeout-guests-45-hosted-75", job_key(linux, "timeout-minutes")
-          == "${{ github.event_name == 'pull_request' && vars.LINUX_RUNNER != '' && 45 || 75 }}",
+    check("linux-timeout-guests-45-hosted-75", job_key(linux, "timeout-minutes") == LEVERS["linux"][1],
           f"timeout-minutes: {job_key(linux, 'timeout-minutes')}")
     refresh_text = WORKFLOW.with_name("linux-hosted-cache.yml").read_text()
     refresh = jobs(refresh_text).get("refresh-linux-cache", "")
@@ -313,7 +332,7 @@ def structure(text, all_jobs):
           f"ci.yml linux {linux_free!r} vs refresh {refresh_free!r}")
 
     # The refresh builds what the lane builds on hosted, or main's entry lacks
-    # what a queue run needs. Every cargo command in the lane's hosted steps
+    # what a hosted queue run (the failover) needs. Every cargo command in the lane's hosted steps
     # is either built by the refresh (nextest with its test filters dropped
     # against the refresh's with --no-run, which each must carry) or one of
     # RUN_ONLY, whose dependency builds the others already make or which
@@ -399,10 +418,25 @@ def structure(text, all_jobs):
           "concurrency:\n  group: linux-hosted-cache-${{ github.ref }}\n  cancel-in-progress: false\n"
           in refresh_text)
 
-    # Preflight's lookup needs actions: read, and job-level permissions
-    # replace the workflow's, so contents must be restated.
+    # Preflight's lookup needs actions: read and `route`'s queue tripwire
+    # pull-requests: read; job-level permissions replace the workflow's, so
+    # contents is restated. Nothing more: the token stays read-only.
     pre = all_jobs["preflight"]
-    check("preflight-permissions", "    permissions:\n      contents: read\n      actions: read" in pre, pre[:400])
+    perms = [line.split("#", 1)[0].strip() for line in job_permissions(pre).splitlines()]
+    check("preflight-permissions", perms == ["contents: read", "actions: read", "pull-requests: read"], repr(perms))
+    check("preflight-self-hosted-ok-output",
+          "      self_hosted_ok: ${{ steps.route.outputs.self_hosted_ok }}\n" in pre)
+    check("preflight-route-env", env_of(step(pre, "- id: route")) == {
+        "EVENT": "${{ github.event_name }}", "REPO": "${{ github.repository }}",
+        "HEAD_REPO": "${{ github.event.pull_request.head.repo.full_name }}",
+        "HEAD_REF": "${{ github.event.merge_group.head_ref }}",
+        "BASE_REF": "${{ github.event.merge_group.base_ref }}"},
+          repr(env_of(step(pre, "- id: route"))))
+    route_step = step(pre, "- id: route")
+    # A crash, a hung lookup or a tripped queue fails preflight (and the run)
+    # rather than quietly sending a queue run to hosted runners.
+    check("preflight-route-fails-loud", not re.search(r"^\s*continue-on-error\s*:", route_step, flags=re.M)
+          and "        timeout-minutes: 2\n" in route_step, route_step[:200])
     check("preflight-token", "    env:\n      GH_TOKEN: ${{ github.token }}\n" in pre)
     decide = step(pre, "- id: decide")
     check("preflight-decide-env", env_of(decide) == {"EVENT": "${{ github.event_name }}",
@@ -433,6 +467,21 @@ def structure(text, all_jobs):
     block = floor.search(script)
     check("linux-nofile-below-target-fails-fast", block is not None
           and block.start() < script.find("cargo nextest run --workspace --exclude proxenos-factor --exclude proxenos-piv-card --profile ci"), script)
+
+    # The Firecracker live tier (t13/139) is pinned whole, comments aside: its
+    # `if:`, its env (the require switch among it), no other key (no
+    # continue-on-error), and its script, whose one exit 0 is the no-guest
+    # arm, whose /dev/kvm arm then fails the step, and whose nextest line
+    # swallows nothing. Any edit to the step fails this row until FC_LIVE_STEP
+    # is updated on purpose in the same change. A comment line holding `${{`
+    # fails it too: GitHub expands an expression in `run:` text before the
+    # shell sees it, comment lines included, so it could add a command.
+    fc_found = found_step(all_jobs["linux"], "      - name: test (firecracker live tier, self-hosted only)\n")
+    fc_live = code(fc_found) if fc_found else "no 'test (firecracker live tier, self-hosted only)' step\n"
+    fc_hidden = [line for line in (fc_found or "").splitlines() if line.lstrip().startswith("#") and "${{" in line]
+    check("linux-fc-live-step-exact", fc_live == FC_LIVE_STEP and not fc_hidden,
+          "".join(difflib.unified_diff(FC_LIVE_STEP.splitlines(keepends=True), fc_live.splitlines(keepends=True),
+                                       "FC_LIVE_STEP", "ci.yml")) + "".join(f"comment with an expression: {line}\n" for line in fc_hidden))
 
 
 def verdict_rows(gate):
@@ -827,6 +876,33 @@ def directive_rows(all_jobs, root):
 EMBED = "      - name: Embed this commit's Firecracker guest (self-hosted only)\n"
 FETCH = "      - name: Fetch this commit's Firecracker guest image (self-hosted only)\n"
 GUEST_GUARD = "runner.environment == 'self-hosted' && needs.guest-image-firecracker.result == 'success'"
+FC_LIVE_STEP = """      - name: test (firecracker live tier, self-hosted only)
+        if: runner.environment == 'self-hosted'
+        env:
+          PROXENOS_LIVE_FIRECRACKER_TESTS: "1"
+          PROXENOS_REQUIRE_LIVE_SANDBOX: "1"
+          FC_GUEST_RESULT: ${{ needs.guest-image-firecracker.result }}
+        run: |
+          set -euo pipefail
+          if [ "$FC_GUEST_RESULT" != success ]; then
+            echo "::notice::no Firecracker guest from this commit (guest-image-firecracker: ${FC_GUEST_RESULT}); the live tier cannot run. The 'Require this commit's Firecracker guest image' step fails the lane."
+            exit 0
+          fi
+          if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
+            echo "::error::/dev/kvm is not read-write on this runner: the live micro-VM tier cannot run."
+            exit 1
+          fi
+          archive="${PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE:?the embed step did not run}"
+          [ -s "$archive" ] || { echo "::error::guest archive missing or empty: $archive"; exit 1; }
+          [ -x "${PROXENOS_FIRECRACKER_BINARY:?}" ] || { echo "::error::VMM not executable: $PROXENOS_FIRECRACKER_BINARY"; exit 1; }
+          dir="${RUNNER_TEMP}/fc-guest"
+          mkdir -p "$dir"
+          trap 'rm -rf "$dir"' EXIT
+          zstd -dc "$archive" | tar -C "$dir" -xf - vmlinux rootdisk.ext4
+          export PROXENOS_FIRECRACKER_GUEST_KERNEL="$dir/vmlinux"
+          export PROXENOS_FIRECRACKER_GUEST_ROOTDISK="$dir/rootdisk.ext4"
+          sha256sum "$PROXENOS_FIRECRACKER_BINARY" "$PROXENOS_FIRECRACKER_GUEST_KERNEL" "$PROXENOS_FIRECRACKER_GUEST_ROOTDISK"
+          cargo nextest run -p proxenos-sandbox --profile ci -E 'test(/^firecracker::live_/)'"""
 PREBUILT_SET = re.compile(r"PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE(=|: )")
 REQUIRE_SET = re.compile(r"PROXENOS_REQUIRE_FIRECRACKER_TIER(=|: )")
 UNPACK_DIR_SET = re.compile(r"PROXENOS_TEST_FC_GUEST_DIR(=|: )")
@@ -1267,16 +1343,390 @@ def tag_policy_rows(root):
     row("four-part version fails", "v1.2.3.4", main, False, "neither")
     row("other v-word fails", "vendor", main, False, "neither")
 
+# The GitHub-hosted image names the workflows use, exactly: adding one is a
+# reviewed edit here. No self-hosted runner may carry one as a label
+# (docs/build/ci-runners.md; read 2026-12-11: 7 repository runners, 0
+# organization runners, none of the `ubuntu-`, `windows-`, `macos-` form), and
+# CI's token cannot read the runner list, so that rule is the operator's.
+HOSTED_IMAGES = frozenset({"ubuntu-latest", "ubuntu-22.04", "windows-latest", "macos-15", "macos-26"})
+
+def runs_on_problem(name, block, allowed=None):
+    """An allow-list: exactly one one-line runs-on, a hosted image name or the job's own LEVERS string."""
+    keys = re.findall(r"^\s*runs-on\s*:", block, flags=re.M)
+    value = job_key(block, "runs-on")
+    if len(keys) != 1 or not value:
+        return f"{name}: {len(keys)} runs-on key(s), want exactly one one-line value"
+    if value == allowed or value in HOSTED_IMAGES:
+        return None
+    return f"{name}: runs-on {value!r} is neither a hosted image name nor its guarded lever"
+
+
+def lever_problems(text):
+    """ci.yml: every job's runs-on is a hosted image name or exactly its LEVERS string, and a job
+    outside LEVERS holds no expression or variable on its timeout-minutes key's own line."""
+    problems = []
+    found = jobs(text)
+    for name, block in found.items():
+        problem = runs_on_problem(name, block, LEVERS.get(name, (None,))[0])
+        if problem:
+            problems.append(problem)
+        timeout = job_key(block, "timeout-minutes") or ""
+        if name not in LEVERS and ("vars." in timeout or "${{" in timeout):
+            problems.append(f"{name}: timeout-minutes {timeout!r} holds an expression or a variable but the job is "
+                            "not in LEVERS")
+    for name, (runs_on, timeout) in LEVERS.items():
+        block = found.get(name)
+        if block is None:
+            problems.append(f"{name}: no such job")
+            continue
+        got = job_key(block, "timeout-minutes")
+        if timeout is None and (got is None or "vars." in got or "${{" in got):
+            problems.append(f"{name}: timeout-minutes {got!r}, want a constant")
+        if timeout is not None and got != timeout:
+            problems.append(f"{name}: timeout-minutes {got!r}, want {timeout!r}")
+        if "preflight" not in needs_of(block):
+            problems.append(f"{name}: needs {needs_of(block)} lacks preflight")
+    return problems
+
+
+# The schedule and dispatch jobs that run on owned hardware today, line for
+# line: the lint below passes each only in its own file. Adding one is a
+# reviewed edit here.
+RUNNER_EXCEPTIONS = {
+    "nightly-cache-refresh.yml": {
+        "if: vars.LINUX_APP_RUNNER != '' && vars.LINUX_POOL_MEMBERS != ''",
+        "if: vars.LINUX_RUNNER != '' && vars.LINUX_POOL_MEMBERS != ''",
+        "runs-on: ${{ fromJSON(format('[\"self-hosted\",\"{0}\"]', matrix.member)) }}",
+        "if: vars.WINDOWS_RUNNER != ''",
+        "runs-on: ${{ fromJSON(vars.WINDOWS_RUNNER || '\"windows-latest\"') }}",
+        "if: vars.MACOS_RUNNER != ''",
+        "runs-on: ${{ fromJSON(vars.MACOS_RUNNER || '\"macos-15\"') }}",
+        '[ "$RUNNER_ENV" = self-hosted ] || fail "runner is $RUNNER_ENV; only a self-hosted runner keeps a '
+        'target/ to wipe"',
+    },
+    "runner-selftest.yml": {"runs-on: [self-hosted, proxenos-ci, macos, arm64]"},
+    "runner-selftest-windows.yml": {"runs-on: [self-hosted, proxenos-ci, windows, x64]"},
+}
+# Each excepted file's trigger block, exactly: an allow-list by text, no YAML
+# parse. Its one top-level `on:` key and the lines under it, comment and blank
+# lines dropped, must equal the pin, so any added event, list or inline form
+# fails, an event GitHub adds later included. Changing a trigger here is a
+# reviewed edit, like the lines above.
+EXCEPTED_TRIGGERS = {
+    "nightly-cache-refresh.yml": 'on:\n  schedule:\n    - cron: "17 14 * * *"\n  workflow_dispatch:',
+    "runner-selftest.yml": 'on:\n  workflow_dispatch:\n    inputs:\n      avf:\n'
+                           '        description: "Also build, sign, and run the live AVF suites directly"\n'
+                           '        type: boolean\n        default: false',
+    "runner-selftest-windows.yml": "on:\n  workflow_dispatch:",
+}
+ON_KEY = re.compile(r"""^['"]?on['"]?\s*:""")
+
+
+def excepted_file_problems(name, text):
+    """An excepted file still holds each excepted line, and its triggers are exactly the pinned block."""
+    lines = [line.strip() for line in text.splitlines()]
+    problems = [f"{name}: excepted line no longer in the file: {line!r}"
+                for line in sorted(RUNNER_EXCEPTIONS[name]) if line not in lines]
+    kept = [line.rstrip() for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+    starts = [index for index, line in enumerate(kept) if ON_KEY.match(line)]
+    if len(starts) != 1:
+        return problems + [f"{name}: {len(starts)} top-level `on:` keys, want exactly 1"]
+    end = next((index for index in range(starts[0] + 1, len(kept)) if not kept[index][0].isspace()), len(kept))
+    block = "\n".join(kept[starts[0]:end])
+    if block != EXCEPTED_TRIGGERS[name]:
+        problems.append(f"{name}: triggers are not the pinned schedule/dispatch block:\n{block}")
+    return problems
+
+
+# A runner variable, by dot or bracket, and self-hosted as a runner label (in
+# a flow list, a block-list item, or quoted, single or double). Prose such as a
+# step's name, and a quoted `== 'self-hosted'` comparison, select no runner.
+RUNNER_VARIABLE = re.compile(r"""vars\s*(?:\.\s*\w*RUNNER\b|\[\s*['"]\w*RUNNER['"])""")
+SELF_HOSTED_LABEL = re.compile(r"""\[[^\]]*\bself-hosted\b|^-\s*['"]?self-hosted\b""")
+QUOTED_SELF_HOSTED = re.compile(r"""(['"])self-hosted\1""")
+
+
+def names_a_label(line):
+    if SELF_HOSTED_LABEL.search(line):
+        return True
+    return any(not line[:m.start()].rstrip().endswith(("==", "!=")) and
+               not line[m.end():].lstrip().startswith(("==", "!="))
+               for m in QUOTED_SELF_HOSTED.finditer(line))
+
+
+def runner_lint(name, text):
+    """A line lint, no YAML or trigger parsing: a mistake check, not a security boundary.
+
+    Every `runs-on:` holds, on its own line, a hosted image name, one of
+    ci.yml's pinned lever lines (in ci.yml only) or a RUNNER_EXCEPTIONS line;
+    any other line naming a runner variable or a self-hosted label fails
+    unless it is pinned or excepted. A fork's pull request can edit this
+    file, so it stops a maintainer's slip, never an attacker.
+    """
+    pinned = ({f"runs-on: {runs_on}" for runs_on, _ in LEVERS.values()}
+              | {f"timeout-minutes: {timeout}" for _, timeout in LEVERS.values() if timeout}
+              if name == WORKFLOW.name else set())
+    allowed = pinned | RUNNER_EXCEPTIONS.get(name, set())
+    problems = []
+    for number, line in enumerate(text.splitlines(), 1):
+        stripped = line.strip()
+        if stripped.startswith("#") or stripped in allowed:
+            continue
+        runs_on = re.match(r"(?:-\s*)?runs-on\s*:(.*)$", stripped)
+        if runs_on:
+            value = runs_on.group(1).strip()
+            if not value:
+                problems.append(f"{name}:{number}: runs-on with nothing after the colon")
+            elif value not in HOSTED_IMAGES:
+                problems.append(f"{name}:{number}: runs-on {value!r} is not a hosted image name, a pinned "
+                                "lever or an excepted line")
+        elif RUNNER_VARIABLE.search(stripped) or names_a_label(stripped):
+            problems.append(f"{name}:{number}: names a runner variable or self-hosted label outside a pinned "
+                            f"or excepted line: {stripped!r}")
+    return problems
+
+
+def workflow_files(directory):
+    """Every file GitHub runs as a workflow: .yml and .yaml alike."""
+    return sorted([*directory.glob("*.yml"), *directory.glob("*.yaml")])
+
+
+def lever_rows(text):
+    problems = lever_problems(text)
+    check("levers-all-guarded", not problems, "\n".join(problems))
+    excepted = [problem for name in sorted(RUNNER_EXCEPTIONS)
+                for problem in (excepted_file_problems(name, (WORKFLOW.parent / name).read_text())
+                                if (WORKFLOW.parent / name).exists() else [f"{name}: no such workflow"])]
+    check("runner-exceptions-current-and-trusted", not excepted, "\n".join(excepted))
+    lint = [problem for path in workflow_files(WORKFLOW.parent)
+            for problem in runner_lint(path.name, path.read_text())]
+    with tempfile.TemporaryDirectory() as temp:
+        for name in ("a.yml", "b.yaml", "c.txt"):
+            (Path(temp) / name).write_text("")
+        got = [path.name for path in workflow_files(Path(temp))]
+        check("lever-unit-workflow-files-include-yaml", got == ["a.yml", "b.yaml"], repr(got))
+    check("runner-lint-every-workflow", not lint, "\n".join(lint))
+
+    # The checkers on fixture text: the guarded table passes, each way of
+    # losing a guard fails.
+    def fixture(edit=None, extra=""):
+        blocks = {name: {"needs": "[preflight]", "runs-on": runs_on, "timeout-minutes": timeout or "60"}
+                  for name, (runs_on, timeout) in LEVERS.items()}
+        if edit:
+            edit(blocks)
+        body = "".join(f"  {name}:\n" + "".join(f"    {key}: {value}\n" for key, value in keys.items())
+                       for name, keys in blocks.items())
+        return "on:\n  pull_request:\njobs:\n  preflight:\n    runs-on: ubuntu-latest\n" + body + extra
+
+    def unit(name, want_pass, text_):
+        problems = lever_problems(text_)
+        check(f"lever-unit-{name}", (not problems) == want_pass,
+              "\n".join(problems) or "no problem found, want one")
+
+    def unguard(job, key):
+        return lambda blocks: blocks[job].update({key: blocks[job][key].replace(f"{SELF_HOSTED_OK} && ", "")})
+
+    unit("guarded-passes", True, fixture())
+    for job in LEVERS:
+        unit(f"{job}-unguarded-runs-on-fails", False, fixture(unguard(job, "runs-on")))
+    for job in ("linux", "linux-app-check", "linux-app-build"):
+        unit(f"{job}-unguarded-timeout-fails", False, fixture(unguard(job, "timeout-minutes")))
+    unit("negated-guard-fails", False, fixture(lambda b: b["macos"].update(
+        {"runs-on": b["macos"]["runs-on"].replace("== 'true'", "!= 'true'")})))
+    unit("no-preflight-need-fails", False, fixture(lambda b: b["windows"].update({"needs": "[guest]"})))
+    unit("constant-timeout-reading-a-lever-fails", False, fixture(lambda b: b["ios"].update(
+        {"timeout-minutes": "${{ vars.IOS_RUNNER && 30 || 45 }}"})))
+    # Every runs-on form that is not a hosted image name or the job's own
+    # guarded lever fails, however the YAML spells it.
+    for label, runs_on in (("lever", "runs-on: ${{ vars.NEW_RUNNER || 'ubuntu-latest' }}"),
+                           ("self-hosted-list", "runs-on: [self-hosted, linux]"),
+                           ("label-only-list", "runs-on: [proxenos-ci, linux]"),
+                           ("block-list", "runs-on:\n      - self-hosted\n      - linux"),
+                           ("matrix", "runs-on: ${{ matrix.r }}"),
+                           ("group", "runs-on: {group: big}"),
+                           ("index-syntax", "runs-on: ${{ vars['LINUX_RUNNER'] || 'ubuntu-latest' }}"),
+                           ("folded", "runs-on: >-\n      self-hosted"),
+                           ("alias", "runs-on: *sh"),
+                           ("quoted-hosted", "runs-on: 'ubuntu-latest'"),
+                           ("duplicate-key", "runs-on: ubuntu-latest\n    runs-on: [self-hosted]"),
+                           ("none", "steps: []")):
+        unit(f"new-{label}-job-fails", False, fixture(extra=f"  new:\n    needs: preflight\n    {runs_on}\n"))
+    unit("hosted-job-passes", True, fixture(extra="  new:\n    runs-on: ubuntu-latest\n    timeout-minutes: 30\n"))
+    unit("hosted-job-variable-timeout-fails", False, fixture(
+        extra="  new:\n    runs-on: ubuntu-latest\n    timeout-minutes: ${{ vars.NEW_TIMEOUT || 30 }}\n"))
+    unit("hosted-job-index-syntax-timeout-fails", False, fixture(
+        extra="  new:\n    runs-on: ubuntu-latest\n    timeout-minutes: ${{ vars['NEW_TIMEOUT'] || 30 }}\n"))
+    unit("hosted-job-matrix-timeout-fails", False, fixture(
+        extra="  new:\n    runs-on: ubuntu-latest\n    timeout-minutes: ${{ matrix.minutes }}\n"))
+    unit("lever-string-on-another-job-fails", False,
+         fixture(extra=f"  new:\n    needs: preflight\n    runs-on: {LEVERS['macos'][0]}\n"))
+    # The lint on fixture lines: every runs-on form that is not a hosted image
+    # name, a pinned lever or an excepted line fails, in any file.
+    def lint_row(label, name, body, want):
+        problems = runner_lint(name, body)
+        check(f"runner-lint-{label}-{'passes' if want else 'fails'}", (not problems) == want,
+              "\n".join(problems) or "no problem found, want one")
+
+    job = "jobs:\n  x:\n"
+    for label, lines in (("other-image", "    runs-on: self-hosted"),
+                         ("self-hosted-list", "    runs-on: [self-hosted, linux]"),
+                         ("label-only-list", "    runs-on: [proxenos-ci, linux]"),
+                         ("block-list", "    runs-on:\n      - self-hosted\n      - linux"),
+                         ("block-list-label-only", "    runs-on:\n      - proxenos-ci"),
+                         ("matrix", "    runs-on: ${{ matrix.r }}"),
+                         ("group", "    runs-on: {group: big}"),
+                         ("bracket-vars", "    runs-on: ${{ vars['LINUX_RUNNER'] || 'ubuntu-latest' }}"),
+                         ("folded", "    runs-on: >-\n      self-hosted"),
+                         ("quoted-hosted", "    runs-on: 'ubuntu-latest'"),
+                         ("trailing-comment", "    runs-on: ubuntu-latest # hosted"),
+                         ("empty", "    runs-on:"),
+                         ("list-item-runs-on", "    - runs-on: [self-hosted]"),
+                         ("variable-elsewhere", "    runs-on: ubuntu-latest\n    env:\n      R: ${{ vars.LINUX_RUNNER }}"),
+                         ("label-in-a-matrix", "    strategy:\n      matrix:\n        r: [self-hosted]"),
+                         ("label-in-a-string", "    with:\n      labels: '[\"self-hosted\"]'"),
+                         ("single-quoted-matrix-value", "    strategy:\n      matrix:\n        r: 'self-hosted'"),
+                         ("double-quoted-matrix-value", '    strategy:\n      matrix:\n        r: "self-hosted"'),
+                         ("single-quoted-flow-item", "    strategy:\n      matrix:\n        r: ['self-hosted']"),
+                         ("single-quoted-block-item", "    labels:\n      - 'self-hosted'"),
+                         ("block-list-label-elsewhere", "    labels:\n      - self-hosted"),
+                         ("lever-outside-ci", f"    runs-on: {LEVERS['macos'][0]}"),
+                         ("exception-in-another-file", "    runs-on: [self-hosted, proxenos-ci, macos, arm64]")):
+        lint_row(label, "other.yml", job + lines + "\n", False)
+    lint_row("yaml-extension", "other.yaml", job + "    runs-on: [self-hosted]\n", False)
+    lint_row("lever-in-ci", WORKFLOW.name, job + f"    runs-on: {LEVERS['macos'][0]}\n", True)
+    lint_row("exception-in-its-file", "runner-selftest.yml",
+             job + "    runs-on: [self-hosted, proxenos-ci, macos, arm64]\n", True)
+    for label, value in (("unlisted-hosted-name", "ubuntu-24.04"), ("hosted-shaped-label", "macos-15-arm64"),
+                         ("hosted-prefix-label", "ubuntu-proxenos")):
+        lint_row(label, "other.yml", job + f"    runs-on: {value}\n", False)
+    selftest = ("name: s\non:\n  # a comment line is dropped\n  workflow_dispatch:\n\njobs:\n  x:\n"
+                "    runs-on: [self-hosted, proxenos-ci, windows, x64]\n")
+
+    def excepted_row(label, body, want):
+        problems = excepted_file_problems("runner-selftest-windows.yml", body)
+        check(f"runner-exceptions-{label}-{'passes' if want else 'fails'}", (not problems) == want,
+              "\n".join(problems) or "no problem found, want one")
+
+    excepted_row("dispatch-only", selftest + "    steps:\n      - run: git push --dry-run  # a word, not an event\n"
+                 "        with:\n          status: \"success\",\n", True)
+    excepted_row("stale-line", selftest.replace("x64]", "x64, x]"), False)
+    for label, on in (("pull-request-key", "on:\n  workflow_dispatch:\n  pull_request:\n"),
+                      ("unlisted-event-key", "on:\n  workflow_dispatch:\n  project_card:\n"),
+                      ("quoted-key", "on:\n  workflow_dispatch:\n  'pull_request_target':\n"),
+                      ("inline-list", "on: [workflow_dispatch, push]\n"),
+                      ("inline-one", "on: merge_group\n"),
+                      ("inline-dispatch", "on: workflow_dispatch\n"),
+                      ("flow-mapping-key", "on:\n  workflow_dispatch:\n  push: {branches: [main]}\n"),
+                      ("block-list", "on:\n  - workflow_dispatch\n  - issue_comment\n"),
+                      ("dispatch-with-inputs", "on:\n  workflow_dispatch:\n    inputs: {}\n"),
+                      ("second-on-key", "on:\n  workflow_dispatch:\n'on':\n  push:\n"),
+                      ("no-on-key", "")):
+        excepted_row(label, selftest.replace("on:\n  # a comment line is dropped\n  workflow_dispatch:\n", on), False)
+    lint_row("hosted-and-prose", "other.yml", job + "    runs-on: macos-15\n    steps:\n"
+             "      - name: Reset (self-hosted only)\n        if: runner.environment == 'self-hosted'\n"
+             "      # runs-on: [self-hosted]\n"
+             "        if: 'self-hosted' != runner.environment && runner.environment == \"self-hosted\"\n", True)
+
+
+def route_rows(all_jobs, root):
+    """preflight's `route` step: a fork's pull request routes hosted; a queue run whose newest entry is a fork's fails."""
+    script = run_script(step(all_jobs["preflight"], "- id: route"))
+    root = root / "route"
+    bin_dir = root / "bin"
+    bin_dir.mkdir(parents=True)
+    calls, output, body = root / "gh-calls", root / "output", root / "gh-body"
+    gh = bin_dir / "gh"
+    gh.write_text(f'#!/bin/sh\necho "$*" >>{calls}\n[ -z "$GH_FAIL" ] || {{ echo "gh: HTTP 502" >&2; exit 1; }}\n'
+                  f'cat {body}\n')
+    gh.chmod(0o755)
+    sha = "0123456789abcdef0123456789abcdef01234567"
+    queue = f"refs/heads/gh-readonly-queue/main/pr-42-{sha}"
+    lookup = [f"api repos/{REPO}/pulls/42"]
+
+    def pull(repo):
+        return {"number": 42, "head": {"sha": sha, "repo": None if repo is None else {"full_name": repo}}}
+
+    # want: True or False (the output), or "fail" (a nonzero exit, nothing written).
+    def row(name, want, event, head_repo="", head_ref="", base_ref="refs/heads/main", answer=None, gh_fail=False,
+            says=(), warns=False, gh_calls=(), output_path=None):
+        calls.write_text("")
+        output.write_text("")
+        body.write_text(answer if isinstance(answer, str) else json.dumps(answer))
+        env = dict(os.environ, PATH=str(bin_dir) + os.pathsep + os.environ["PATH"],
+                   GITHUB_OUTPUT=str(output_path or output), EVENT=event, REPO=REPO, HEAD_REPO=head_repo,
+                   HEAD_REF=head_ref, BASE_REF=base_ref, GH_FAIL="1" if gh_fail else "")
+        result = subprocess.run(["bash", "-c", script], cwd=root, env=env, capture_output=True, text=True)
+        log = result.stdout + result.stderr
+        problems = []
+        if want == "fail":
+            if result.returncode == 0 or output.read_text():
+                problems.append(f"exit {result.returncode}, output {output.read_text()!r}, want a failure and no output")
+            if "::error::" not in log:
+                problems.append("no ::error:: line")
+        elif result.returncode != 0 or output.read_text() != f"self_hosted_ok={str(want).lower()}\n":
+            problems.append(f"exit {result.returncode}, output {output.read_text()!r}, want self_hosted_ok={want}")
+        problems += [f"log lacks {text!r}" for text in says if text not in log]
+        if ("::warning::" in log) != warns:
+            problems.append("a ::warning:: was " + ("expected" if warns else "not expected"))
+        if calls.read_text().splitlines() != list(gh_calls):
+            problems.append(f"gh calls {calls.read_text().splitlines()} != {list(gh_calls)}")
+        check(f"route-{name}", not problems, "\n".join(problems) + "\n" + log)
+
+    row("pull-request-same-repo-self-hosted", True, "pull_request", head_repo=REPO,
+        says=("the head is a branch of",))
+    row("pull-request-fork-hosted", False, "pull_request", head_repo="outsider/proxenos",
+        says=("outsider/proxenos is not",))
+    row("pull-request-same-name-other-owner-hosted", False, "pull_request", head_repo="outsider/" + REPO.split("/")[1])
+    row("pull-request-deleted-fork-hosted", False, "pull_request", says=("a deleted fork",))
+    for event in ("push", "workflow_dispatch"):
+        row(f"{event.replace('_', '-')}-keeps-the-levers", True, event, says=(f"{event}; the routing levers",))
+    row("unknown-event-hosted", False, "schedule", says=("no routing rule for schedule",), warns=True)
+
+    # The queue: its newest entry, from the queue branch's name, must be a
+    # branch here; anything else fails the run, never a hosted downgrade.
+    row("queue-same-repo-entry-self-hosted", True, "merge_group", head_ref=queue, answer=pull(REPO),
+        says=("newest entry #42",), gh_calls=lookup)
+    row("queue-fork-entry-fails", "fail", "merge_group", head_ref=queue, answer=pull("outsider/proxenos"),
+        says=("outsider/proxenos is not",), gh_calls=lookup)
+    row("queue-same-name-other-owner-entry-fails", "fail", "merge_group", head_ref=queue,
+        answer=pull("outsider/" + REPO.split("/")[1]), gh_calls=lookup)
+    row("queue-deleted-fork-entry-fails", "fail", "merge_group", head_ref=queue, answer=pull(None),
+        says=("a deleted fork",), gh_calls=lookup)
+    row("queue-lookup-error-fails", "fail", "merge_group", head_ref=queue, gh_fail=True,
+        says=("cannot look up pull request #42",), gh_calls=lookup)
+    for label, answer in (("not-json", "<html>"), ("not-an-object", [pull(REPO)]), ("no-head", {"number": 42}),
+                          ("head-not-an-object", {"number": 42, "head": "x"}), ("empty", "")):
+        row(f"queue-lookup-{label}-fails", "fail", "merge_group", head_ref=queue, answer=answer,
+            says=("cannot read pull request #42",), gh_calls=lookup)
+    for label, head_ref, base_ref in (
+            ("no-head-ref", "", "refs/heads/main"),
+            ("no-base-ref", queue, ""),
+            ("other-base", queue, "refs/heads/release"),
+            ("not-a-queue-branch", "refs/heads/feature/pr-42-" + sha, "refs/heads/main"),
+            ("short-sha", queue[:-1], "refs/heads/main"),
+            ("upper-hex", queue[:-1] + "A", "refs/heads/main"),
+            ("suffix", queue + "-x", "refs/heads/main"),
+            ("no-number", f"refs/heads/gh-readonly-queue/main/pr--{sha}", "refs/heads/main"),
+            ("zero-led-number", f"refs/heads/gh-readonly-queue/main/pr-042-{sha}", "refs/heads/main"),
+            ("nested-base", f"refs/heads/gh-readonly-queue/main/x/pr-42-{sha}", "refs/heads/main")):
+        row(f"queue-branch-{label}-fails", "fail", "merge_group", head_ref=head_ref, base_ref=base_ref,
+            answer=pull(REPO))
+    # A failed write of the answer fails the step: no silent hosted downgrade.
+    row("output-unwritable-fails", "fail", "push", output_path=root)
+
+
 def main():
     text = WORKFLOW.read_text()
     all_jobs = jobs(text)
     structure(text, all_jobs)
+    lever_rows(text)
     verdict_rows(all_jobs["ci-gate"])
     sbom_rows()
     release_rows()
     local_build_rows()
     with tempfile.TemporaryDirectory() as temp:
         preflight_rows(all_jobs, Path(temp))
+        route_rows(all_jobs, Path(temp))
         directive_rows(all_jobs, Path(temp))
         firecracker_embed_rows(text, all_jobs, Path(temp))
         tag_policy_rows(Path(temp))

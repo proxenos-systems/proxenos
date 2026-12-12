@@ -56,6 +56,7 @@ use proxenos_mesh_cert::{
     verify_cert, verify_envelope, verify_grant_record, verify_grant_set,
     verify_snapshot_root_signature, verify_voucher,
 };
+use proxenos_mesh_cert::{relay_entry_input_error, relay_set_input_errors};
 
 const NOW: u64 = 1_800_000_000;
 
@@ -3252,7 +3253,7 @@ fn ceiling_boundary_table() {
             NOW + 30 * DAY,
             Ok(()),
         ),
-        // Live fleet shapes: 30-day (main's default) and R4's 90-day.
+        // Live fleet shapes: 30-day (the default before 2026-10-11) and R4's 90-day.
         ("live 30 d at mint", NOW + 30 * DAY, NOW, Ok(())),
         (
             "live 30 d near lapse",
@@ -3472,4 +3473,576 @@ fn snapshot_root_signature_alone_table() {
         verify_snapshot_root_signature(&snapshot, &other.root_public_sec1()).map(|p| p.epoch),
         Err(CertError::SnapshotAuthorityMismatch)
     );
+}
+
+// =============================================================================
+// The relay-entry input rule (release-readiness rr-relay-host-profile-2,
+// rr-relay-host-length-2, rr-relay-host-hyphen-2, rr-relay-suggestion-2,
+// rr-relay-inputs-names-1, rr-relay-set-rule-2 and rr-relay-inputs-norm-1):
+// one rule for a relay's name, address and region at mint, through both
+// builders.
+// =============================================================================
+
+/// Every relay entry installed in a snapshot today (the fleet's `fsn1` and the
+/// beta test mesh's `usw1-1`, read from the installed bytes; `hel1` and the
+/// `eu-central` region from the repo's ceremony records), plus the other
+/// spellings the rule must keep accepting.
+const ACCEPTED_RELAYS: &[(&str, &str, &str)] = &[
+    ("fsn1", "https://fsn1.relay.proxenos.systems", "eu-fsn1"),
+    ("fsn1", "https://fsn1.relay.proxenos.systems", "eu-central"),
+    ("fsn1", "https://fsn1.relay.proxenos.systems", ""),
+    ("hel1", "https://hel1.relay.proxenos.systems", "eu-hel1"),
+    ("hel1", "https://hel1.relay.proxenos.systems", ""),
+    (
+        "usw1-1",
+        "https://usw1-1.relay.beta.proxenos.systems",
+        "us-west",
+    ),
+    // The serializer's own spelling of a bare host.
+    ("fsn1", "https://fsn1.relay.proxenos.systems/", "eu-fsn1"),
+    ("r", "https://r.example.com:8443", ""),
+    ("r", "https://r.example.com/relay", ""),
+    // A punycode host IS its canonical form; only its Unicode spelling refuses.
+    ("r", "https://fsn1.relay.xn--prxenos-bjg.systems", ""),
+    ("r", "https://127.0.0.1", ""),
+];
+
+const FSN1: &str = "https://fsn1.relay.proxenos.systems";
+
+/// `(case, the field refused, name, url, region, the canonical spelling the
+/// refusal must name)`.
+type RefusedRelay = (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    Option<&'static str>,
+);
+
+const REFUSED_RELAYS: &[RefusedRelay] = &[
+    // Addresses that mint accepted before this rule (measured).
+    (
+        "cyrillic o in host",
+        "url",
+        "fsn1",
+        "https://fsn1.relay.pr\u{43e}xenos.systems",
+        "",
+        Some("https://fsn1.relay.xn--prxenos-bjg.systems"),
+    ),
+    (
+        "zwsp in host",
+        "url",
+        "fsn1",
+        "https://fsn1.relay.prox\u{200b}enos.systems",
+        "",
+        Some(FSN1),
+    ),
+    (
+        "soft hyphen in host",
+        "url",
+        "fsn1",
+        "https://fsn1.relay.prox\u{ad}enos.systems",
+        "",
+        Some(FSN1),
+    ),
+    (
+        "tab in host",
+        "url",
+        "fsn1",
+        "https://fsn1.relay.prox\tenos.systems",
+        "",
+        Some(FSN1),
+    ),
+    (
+        "zwsp in path",
+        "url",
+        "fsn1",
+        "https://fsn1.relay.proxenos.systems/a\u{200b}b",
+        "",
+        Some("https://fsn1.relay.proxenos.systems/a%E2%80%8Bb"),
+    ),
+    (
+        "cyrillic in path",
+        "url",
+        "fsn1",
+        "https://fsn1.relay.proxenos.systems/\u{43e}",
+        "",
+        Some("https://fsn1.relay.proxenos.systems/%D0%BE"),
+    ),
+    (
+        "fullwidth letter",
+        "url",
+        "fsn1",
+        "https://\u{ff46}sn1.relay.proxenos.systems",
+        "",
+        Some(FSN1),
+    ),
+    (
+        "percent-encoded host",
+        "url",
+        "fsn1",
+        "https://fsn1.relay.prox%65nos.systems",
+        "",
+        Some(FSN1),
+    ),
+    (
+        "uppercase host",
+        "url",
+        "fsn1",
+        "https://FSN1.relay.proxenos.systems",
+        "",
+        Some(FSN1),
+    ),
+    (
+        "uppercase scheme",
+        "url",
+        "fsn1",
+        "HTTPS://fsn1.relay.proxenos.systems",
+        "",
+        Some(FSN1),
+    ),
+    (
+        "default port",
+        "url",
+        "fsn1",
+        "https://fsn1.relay.proxenos.systems:443",
+        "",
+        Some(FSN1),
+    ),
+    (
+        "hex ipv4",
+        "url",
+        "r",
+        "https://0x7f.0.0.1",
+        "",
+        Some("https://127.0.0.1"),
+    ),
+    (
+        "backslashes",
+        "url",
+        "fsn1",
+        "https:\\\\fsn1.relay.proxenos.systems",
+        "",
+        Some(FSN1),
+    ),
+    (
+        "leading space",
+        "url",
+        "fsn1",
+        " https://fsn1.relay.proxenos.systems",
+        "",
+        Some(FSN1),
+    ),
+    // Hosts that are not a DNS name or an IPv4 address: refused before the
+    // spelling, so no suggestion (the quote one was the copied fix that named
+    // another host).
+    ("ipv6 host", "url", "r", "https://[::1]", "", None),
+    (
+        "quote in host",
+        "url",
+        "r",
+        "https://ho\"st.example",
+        "",
+        None,
+    ),
+    (
+        "quote in host, uppercase scheme",
+        "url",
+        "r",
+        "HTTPS://ho\"st.example/",
+        "",
+        None,
+    ),
+    (
+        "underscore in host",
+        "url",
+        "r",
+        "https://r_1.example.com",
+        "",
+        None,
+    ),
+    (
+        "bang in host",
+        "url",
+        "r",
+        "https://r!1.example.com",
+        "",
+        None,
+    ),
+    // Addresses the rider already refused: still refused, no suggestion.
+    (
+        "rtl override in host",
+        "url",
+        "fsn1",
+        "https://fsn1.relay.\u{202e}smetsys.sonexorp",
+        "",
+        None,
+    ),
+    (
+        "nbsp in host",
+        "url",
+        "fsn1",
+        "https://fsn1.relay.prox\u{a0}enos.systems",
+        "",
+        None,
+    ),
+    (
+        "trailing dot",
+        "url",
+        "fsn1",
+        "https://fsn1.relay.proxenos.systems.",
+        "",
+        None,
+    ),
+    (
+        "http",
+        "url",
+        "fsn1",
+        "http://fsn1.relay.proxenos.systems",
+        "",
+        None,
+    ),
+    // Names.
+    ("cyrillic s in name", "name", "f\u{455}n1", FSN1, "", None),
+    ("zwsp in name", "name", "fsn1\u{200b}", FSN1, "", None),
+    ("uppercase name", "name", "FSN1", FSN1, "", None),
+    ("space in name", "name", "fsn 1", FSN1, "", None),
+    ("empty name", "name", "", FSN1, "", None),
+    ("leading hyphen", "name", "-fsn1", FSN1, "", None),
+    ("doubled hyphen", "name", "fsn--1", FSN1, "", None),
+    // Regions (empty is unspecified and accepted above).
+    (
+        "non-breaking hyphen in region",
+        "region",
+        "fsn1",
+        FSN1,
+        "eu\u{2011}fsn1",
+        None,
+    ),
+    ("uppercase region", "region", "fsn1", FSN1, "Eu-fsn1", None),
+    ("whitespace region", "region", "fsn1", FSN1, " ", None),
+    ("underscore region", "region", "fsn1", FSN1, "eu_fsn1", None),
+];
+
+fn relay(name: &str, url: &str, region: &str) -> RelayEntry {
+    RelayEntry {
+        name: name.to_string(),
+        url: url.to_string(),
+        roles: 0,
+        region: region.to_string(),
+    }
+}
+
+/// A refusal reports in printable ASCII, so no look-alike or invisible
+/// character reaches the screen that reports it; and for these rows, each of
+/// which holds such a character or differs in case or port, it does not repeat
+/// the refused field's own text either.
+fn assert_refusal_text_is_clean(case: &str, msg: &str, refused: &str) {
+    assert!(
+        msg.bytes().all(|b| (0x20..=0x7e).contains(&b)),
+        "{case}: refusal text is not printable ASCII: {msg:?}"
+    );
+    if !refused.trim().is_empty() {
+        assert!(
+            !msg.contains(refused),
+            "{case}: refusal echoes the input: {msg:?}"
+        );
+    }
+}
+
+#[test]
+fn the_relay_input_rule_accepts_every_installed_relay_through_both_builders() {
+    let root = MeshRoot::generate();
+    for &(name, url, region) in ACCEPTED_RELAYS {
+        assert_eq!(
+            relay_entry_input_error(name, url, region),
+            None,
+            "{name} {url} {region}"
+        );
+        let relays = [relay(name, url, region)];
+        let snapshot = root
+            .sign_snapshot_with_relays(1, &[], &[], &relays)
+            .unwrap();
+        external_snapshot_signing_bytes(1, &[], None, &relays, &root.root_public_sec1()).unwrap();
+        let set = AuthorizedSet::from_snapshot(
+            &snapshot,
+            &root.root_public_sec1(),
+            NOW,
+            VerifierPolicy::Production,
+        )
+        .unwrap();
+        let [kept] = set.relays() else {
+            panic!("{url}: expected the one entry back, got {:?}", set.relays())
+        };
+        // Signed and returned as the exact string the approver read.
+        assert_eq!(
+            (kept.name.as_str(), kept.url.as_str(), kept.region.as_str()),
+            (name, url, region)
+        );
+    }
+}
+
+#[test]
+fn the_relay_input_rule_refuses_at_both_builders_naming_the_fix_without_echoing_the_input() {
+    let root = MeshRoot::generate();
+    for &(case, field, name, url, region, suggestion) in REFUSED_RELAYS {
+        let msg = relay_entry_input_error(name, url, region)
+            .unwrap_or_else(|| panic!("{case}: the input rule accepted it"));
+        let refused = match field {
+            "name" => name,
+            "region" => region,
+            _ => url,
+        };
+        assert_refusal_text_is_clean(case, &msg, refused);
+        assert!(
+            msg.starts_with(field),
+            "{case}: refusal names the wrong field: {msg:?}"
+        );
+        match suggestion {
+            Some(fix) => {
+                assert!(
+                    msg.contains(&format!("{fix:?}")),
+                    "{case}: the fix is not named: {msg:?}"
+                );
+                // One correction ends the loop.
+                assert_eq!(
+                    relay_entry_input_error(name, fix, region),
+                    None,
+                    "{case}: {fix}"
+                );
+            }
+            None => assert!(
+                !msg.contains("use \""),
+                "{case}: unexpected suggestion: {msg:?}"
+            ),
+        }
+        let relays = [relay(name, url, region)];
+        for got in [
+            root.sign_snapshot_with_relays(1, &[], &[], &relays)
+                .map(|_| ()),
+            external_snapshot_signing_bytes(1, &[], None, &relays, &root.root_public_sec1())
+                .map(|_| ()),
+        ] {
+            let Err(CertError::InvalidRelayEntry(mint_msg)) = got else {
+                panic!("{case}: mint did not refuse with InvalidRelayEntry: {got:?}")
+            };
+            assert_eq!(mint_msg, format!("relay entry 1: {msg}"), "{case}");
+            assert_refusal_text_is_clean(case, &mint_msg, refused);
+        }
+    }
+}
+
+/// Mint names the refused entry by its own position, not the last one: the
+/// refused entry comes FIRST, ahead of an installed relay.
+#[test]
+fn mint_names_a_refused_entry_by_its_own_position() {
+    let root = MeshRoot::generate();
+    let relays = [
+        relay("fsn1", "https://fsn1.relay.pr\u{43e}xenos.systems", ""),
+        relay("hel1", "https://hel1.relay.proxenos.systems", "eu-hel1"),
+    ];
+    let want = "relay entry 1: url is not in its canonical spelling; \
+                use \"https://fsn1.relay.xn--prxenos-bjg.systems\"";
+    for got in [
+        root.sign_snapshot_with_relays(1, &[], &[], &relays)
+            .map(|_| ()),
+        external_snapshot_signing_bytes(1, &[], None, &relays, &root.root_public_sec1())
+            .map(|_| ()),
+    ] {
+        let Err(CertError::InvalidRelayEntry(msg)) = got else {
+            panic!("mint did not refuse with InvalidRelayEntry: {got:?}")
+        };
+        assert_eq!(msg, want);
+    }
+}
+
+const NOT_A_DNS_NAME_OR_IPV4: &str = "url: host is not a DNS name (lowercase letters, digits and \
+                                      hyphens in dot-separated labels, none starting or ending \
+                                      with a hyphen, at most 63 characters a label and 253 in \
+                                      all) or an IPv4 address";
+
+/// A host outside the profile is refused with the one host reason, by position,
+/// at both builders; a host inside it passes (an `xn--` label, an IPv4 address).
+#[test]
+fn the_host_profile_admits_only_a_dns_name_or_an_ipv4_address() {
+    let root = MeshRoot::generate();
+    for url in [
+        "https://[::1]",
+        "https://ho\"st.example",
+        "HTTPS://ho\"st.example/",
+        "https://r_1.example.com",
+        "https://r!1.example.com",
+        "https://r~1.example.com",
+    ] {
+        assert_eq!(
+            relay_entry_input_error("r", url, "").as_deref(),
+            Some(NOT_A_DNS_NAME_OR_IPV4),
+            "{url}"
+        );
+        let relays = [
+            relay("hel1", "https://hel1.relay.proxenos.systems", ""),
+            relay("r", url, ""),
+        ];
+        for got in [
+            root.sign_snapshot_with_relays(1, &[], &[], &relays)
+                .map(|_| ()),
+            external_snapshot_signing_bytes(1, &[], None, &relays, &root.root_public_sec1())
+                .map(|_| ()),
+        ] {
+            let Err(CertError::InvalidRelayEntry(msg)) = got else {
+                panic!("{url}: mint did not refuse with InvalidRelayEntry: {got:?}")
+            };
+            assert_eq!(
+                msg,
+                format!("relay entry 2: {NOT_A_DNS_NAME_OR_IPV4}"),
+                "{url}"
+            );
+        }
+    }
+    for url in [
+        "https://xn--prxenos-bjg.systems",
+        "https://127.0.0.1",
+        "https://r-1.example.com",
+    ] {
+        assert_eq!(relay_entry_input_error("r", url, ""), None, "{url}");
+    }
+}
+
+/// DNS's limits and hyphen placement, at their boundaries: a label of 63 bytes
+/// and a name of 253 pass, one more byte is refused, and so is a label that
+/// starts or ends with a hyphen; refused with the one host reason, by
+/// position, at both builders.
+#[test]
+fn the_host_profile_holds_dns_lengths_and_hyphen_placement() {
+    let root = MeshRoot::generate();
+    let label = |n: usize| "a".repeat(n);
+    // Four labels and three dots: 63 * 3 + 3 + the last label's length.
+    let name = |last: usize| format!("{}.{}.{}.{}", label(63), label(63), label(63), label(last));
+    assert_eq!(name(61).len(), 253);
+    let refused = [
+        format!("https://{}.example", label(64)),
+        format!("https://{}", name(62)),
+        "https://-a.example".to_string(),
+        "https://a-.example".to_string(),
+        "https://a.-.example".to_string(),
+        "https://r.example-".to_string(),
+    ];
+    for url in &refused {
+        assert_eq!(
+            relay_entry_input_error("r", url, "").as_deref(),
+            Some(NOT_A_DNS_NAME_OR_IPV4),
+            "{url}"
+        );
+        let relays = [
+            relay("hel1", "https://hel1.relay.proxenos.systems", ""),
+            relay("r", url, ""),
+        ];
+        for got in [
+            root.sign_snapshot_with_relays(1, &[], &[], &relays)
+                .map(|_| ()),
+            external_snapshot_signing_bytes(1, &[], None, &relays, &root.root_public_sec1())
+                .map(|_| ()),
+        ] {
+            let Err(CertError::InvalidRelayEntry(msg)) = got else {
+                panic!("{url}: mint did not refuse with InvalidRelayEntry: {got:?}")
+            };
+            assert_eq!(
+                msg,
+                format!("relay entry 2: {NOT_A_DNS_NAME_OR_IPV4}"),
+                "{url}"
+            );
+        }
+    }
+    for url in [
+        format!("https://{}.example", label(63)),
+        format!("https://{}", name(61)),
+        "https://a-b.example".to_string(),
+        "https://a--b.example".to_string(),
+    ] {
+        assert_eq!(relay_entry_input_error("r", &url, ""), None, "{url}");
+        let relays = [relay("r", &url, "")];
+        assert!(
+            root.sign_snapshot_with_relays(1, &[], &[], &relays).is_ok(),
+            "{url}"
+        );
+    }
+}
+
+/// The set rule: a duplicate is refused by its own position and the position
+/// it repeats, never its text; uniqueness counts only entries the input rule
+/// accepted; every refusal comes back, in entry order.
+#[test]
+fn the_set_rule_names_a_duplicate_by_its_position_and_the_one_it_repeats() {
+    /// `(the set's (name, url) entries, the refusals the rule returns)`.
+    type SetCase = (
+        &'static [(&'static str, &'static str)],
+        &'static [(usize, &'static str)],
+    );
+    let cases: &[SetCase] = &[
+        (
+            &[
+                ("west", "https://a.example.com"),
+                ("east", "https://b.example.com"),
+                ("west", "https://c.example.com"),
+            ],
+            &[(3, "name repeats relay entry 1")],
+        ),
+        (
+            &[
+                ("west", "https://a.example.com"),
+                ("east", "https://b.example.com"),
+                ("north", "https://a.example.com/"),
+            ],
+            &[(3, "url repeats relay entry 1 after parse")],
+        ),
+        (
+            &[
+                ("west", "https://a.example.com"),
+                ("west", "https://a.example.com"),
+            ],
+            &[
+                (2, "name repeats relay entry 1"),
+                (2, "url repeats relay entry 1 after parse"),
+            ],
+        ),
+        // A refused entry claims no name: the second `west` is the first one
+        // the rule accepted.
+        (
+            &[
+                ("west", "https://r_1.example.com"),
+                ("west", "https://a.example.com"),
+            ],
+            &[(1, NOT_A_DNS_NAME_OR_IPV4)],
+        ),
+        // Distinct after parse, though Foundation's decoded path keyed them
+        // equal on the phone before.
+        (
+            &[
+                ("one", "https://r.example.com/a"),
+                ("two", "https://r.example.com/%61"),
+            ],
+            &[],
+        ),
+    ];
+    let root = MeshRoot::generate();
+    for (entries, want) in cases {
+        let relays: Vec<RelayEntry> = entries.iter().map(|&(n, u)| relay(n, u, "")).collect();
+        let got = relay_set_input_errors(&relays);
+        let want: Vec<(usize, String)> = want.iter().map(|&(p, r)| (p, r.to_string())).collect();
+        assert_eq!(got, want, "{entries:?}");
+        let minted = root
+            .sign_snapshot_with_relays(1, &[], &[], &relays)
+            .map(|_| ());
+        match want.first() {
+            None => assert!(minted.is_ok(), "{entries:?}: {minted:?}"),
+            Some((position, reason)) => assert_eq!(
+                minted,
+                Err(CertError::InvalidRelayEntry(format!(
+                    "relay entry {position}: {reason}"
+                ))),
+                "{entries:?}"
+            ),
+        }
+    }
 }

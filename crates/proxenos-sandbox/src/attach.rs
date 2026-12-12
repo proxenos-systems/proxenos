@@ -79,8 +79,7 @@ pub enum AttachEvent {
 /// backend and outlives this handle either way.)
 #[derive(Debug)]
 pub struct AttachSession {
-    exec_id: i64,
-    outgoing: mpsc::Sender<SandboxControlFrame>,
+    input: AttachInput,
     events: mpsc::Receiver<AttachEvent>,
 }
 
@@ -93,10 +92,17 @@ impl AttachSession {
         events: mpsc::Receiver<AttachEvent>,
     ) -> Self {
         Self {
-            exec_id,
-            outgoing,
+            input: AttachInput { exec_id, outgoing },
             events,
         }
+    }
+
+    /// The session's input side as its own handle, so one loop can send
+    /// input while another waits on [`Self::next_event`] (t13/151: a relay
+    /// that did both in one loop stalled on a program that writes its
+    /// output before it reads a large input).
+    pub fn input(&self) -> AttachInput {
+        self.input.clone()
     }
 
     /// Next downstream event. `None` means the control channel died
@@ -106,6 +112,32 @@ impl AttachSession {
         self.events.recv().await
     }
 
+    /// Write terminal input to the child: [`AttachInput::send_stdin`].
+    pub async fn send_stdin(&self, chunk: Vec<u8>) -> Result<(), SandboxError> {
+        self.input.send_stdin(chunk).await
+    }
+
+    /// Propagate a client terminal resize: [`AttachInput::resize`].
+    pub async fn resize(&self, rows: u32, cols: u32) -> Result<(), SandboxError> {
+        self.input.resize(rows, cols).await
+    }
+
+    /// Hang the terminal up: [`AttachInput::close`].
+    pub async fn close(&self) {
+        self.input.close().await;
+    }
+}
+
+/// The input side of one [`AttachSession`]: the frames toward the guest
+/// for its exec id, on the sandbox's outgoing FIFO. Cloning is cheap and
+/// shares the same FIFO.
+#[derive(Debug, Clone)]
+pub struct AttachInput {
+    exec_id: i64,
+    outgoing: mpsc::Sender<SandboxControlFrame>,
+}
+
+impl AttachInput {
     /// Write terminal input to the child. Control characters are
     /// just bytes (`0x03` raises SIGINT via the guest line
     /// discipline — no signal plumbing on this path).

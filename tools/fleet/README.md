@@ -22,6 +22,11 @@ delete `tools/fleet/` and nothing else breaks.
    `ForwardAgent no`): a `Host` alias (e.g. `odin`) whose `HostName` is the
    box's DNS name. Off-network, the Mac's WireGuard→Unifi tunnel + Technitium
    DNS resolve and route that name unchanged.
+   On mac-dev, `ssh odin-dev` is the mesh door (`Host odin-dev` /
+   `HostName <uuid>.mesh`), not a LAN path: it rides the standing grant set's
+   ssh-admission record on odin-dev for dialer mac-dev, so if that record
+   lapses, the remote Linux gate from mac-dev stops. Its renewal is the grant
+   ceremony's (`docs/prds/gortyn/phase-1-grant-ceremony-runbook.md`).
 
 3. **Remote toolchain.** On the atomic-Fedora devbox, get the toolchain + build deps
    on the host shell **without rpm-ostree layering** — Homebrew-on-host (recommended;
@@ -117,6 +122,28 @@ tools/fleet/fleet-lock.sh --self-test    # prove the lock still engages
   tests self-skip without a base image. Set `FLEET_BASE_IMAGE` (passed through as
   `PROXENOS_PREBUILT_BASE_IMAGE`) to a **current** one on the devbox — stale → false
   results; rebuild (`assets/base-image/build.sh`, needs podman) when unsure.
+- **A Firecracker build embeds whatever guest image you name.**
+  `crates/proxenos-sandbox/build.rs` copies
+  `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE` into proxd as is. It reruns when
+  the path or the file changes, but nothing compares the image to the tree.
+  The image carries the guest `proxenos-agent-entrypoint`, so a stale image
+  runs the OLD guest against the new host. On 2026-12-11, #929's Firecracker
+  leg on odin failed on a read-only `/harness`. The cause was a 2026-09-09
+  image that predated the harness-image attach in 8dcdca268. With CI's image
+  for the same commit, the leg passed 31/31 (the record:
+  `docs/prds/release-readiness/owed/t13/151-attach-stalls-on-a-1-mib-echo-in-the-daemon-s-control-channel.md`).
+  - **The reliable way:** an image built from the exact commit you build
+    proxd at, or CI's `firecracker-guest-image` artifact for that commit (the
+    `guest-image-firecracker` job; `gh run download <run> -n
+    firecracker-guest-image`). CI keeps it for ONE day (`retention-days: 1`).
+    After that, rebuild it with `assets/firecracker-guest/build.sh` or re-run
+    CI for the commit. Put it on its own path: never overwrite an image
+    another run may be using. Then point the variable at it and rebuild proxd.
+  - **A quick catch, one way only:** an image whose mtime
+    (`ls -l --time-style=full-iso <image>`) is older than
+    `git log -1 --format=%ci -- crates/proxenos-agent-entrypoint assets/firecracker-guest`
+    at the commit you build is stale. A newer mtime proves nothing: a copy
+    can reset it, and a build can come from an older checkout.
 - **Where each gate class runs:** the full gate runs on the **host shell**
   (rootless, no sudo — cgroup-v2 + unprivileged userns are on by default on
   Fedora/Atomic), because rootless youki doesn't nest cleanly inside a default
@@ -387,14 +414,39 @@ tools/fleet/enqueue.sh 565 --head 1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b --res
   `merge_group` run (among the newest 100) changes, until the deadline
   `ENQUEUE_WATCH_MAX_SECS` (default 10800, 3 h); the last wait is cut short
   to the deadline, so the watch ends at it.
+- While that run has no conclusion, `--watch` also reads its jobs and prints
+  ONE line per run and job for every job that has waited with no runner for
+  `ENQUEUE_STALL_SECS` (default 300) or longer, unless every label it waits
+  for is a GitHub-hosted image name: `linux`, `windows`, `macos`, `ios`,
+  `linux-app-check` and `linux-app-build` alike, whichever runner lever routes
+  them. That test assumes no self-hosted label starts with `ubuntu-`,
+  `windows-` or `macos-`. A job is not named while a sibling in the same run
+  is in progress on a runner and asked for every label it asks for: it is
+  busy, not down (`macos` and `ios` share one runner and serialize). Four
+  limits, read from the code and [`ci-runners.md`](../../docs/build/ci-runners.md),
+  not measured: on a pool of several runners (the guest pool has four),
+  members that are down are not named while one of them serves a sibling of
+  the run, so the line names a pool with no runner serving the run; and only
+  siblings in the same run count, so a job waiting behind another run's job
+  on a one-runner pool (two queue entries building) is named. The wait counts
+  from the job's creation, so a sweep that reads the jobs after a sibling ends
+  and before the waiting job gets its runner names it once, with its whole
+  wait, on a runner that is up. A runner that dies mid-job keeps its job in
+  progress, and so the jobs behind it held, until GitHub gives up on that
+  runner (a timeout not measured here). The
+  line names the run, the job and the wait, never the labels; the job's
+  name is printed with every byte outside printable
+  ASCII as a space. It is a report only: unsetting the runner lever or
+  re-enqueueing stays a person's call, a failed jobs read prints nothing, and no
+  exit status depends on it.
 
 **Exit:** 0 enqueued (with `--watch` or `--resume`: merged) · 1 refused
 (nothing was enqueued; with `--resume`, also a PR neither queued nor
 merged), or (watching) the PR was CLOSED or OPEN and out of the queue on two
 sweeps in a row ("ejected?" — the PR's timeline says why) · 2 usage (a
 `--head` that is missing, has no value, or is not 40 hex digits, an unknown
-argument, a PR number that is not canonical digits, a poll or deadline that
-is not a positive integer, no `gh`), a failed read before the enqueue, or
+argument, a PR number that is not canonical digits, a poll, deadline or stall threshold
+that is not a positive integer, no `gh`), a failed read before the enqueue, or
 three failed reads in a row while watching · 3 the watch deadline passed with
 the PR still OPEN; the message names its last-seen queue state, and it may
 still merge; re-run with `--resume` · 4 the enqueue call failed and the

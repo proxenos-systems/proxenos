@@ -1,9 +1,9 @@
 # Self-hosted Linux CI runners on `frigg`
 
 The Linux CI design began by moving the gate onto `frigg` bare metal and now
-runs it in the `hlin` / `syn` guest pool on that host. This document keeps the
-original measurements and milestones as the decision record, then documents
-the current pool and its trust boundary. Follows `docs/plan-template.md`.
+runs it in the `eir` / `gna` / `hlin` / `syn` guest pool on that host. This
+document keeps the original measurements and milestones as the decision
+record, then documents the current pool and its trust boundary. Follows `docs/plan-template.md`.
 
 Companion changes live in the **infra** repo (net-new runner role);
 this doc is the single reference for both halves.
@@ -12,10 +12,10 @@ this doc is the single reference for both halves.
 
 ## Current guest-pool trust boundary
 
-`hlin` and `syn` are persistent Fedora VMs, each with one repo-scoped runner
-under the unprivileged `ghrunner` account. They are a private-repository speed
-tier, not public-PR isolation. Both normal Linux lanes route on the shared
-`linux-vm` capability; `guest-hlin` / `guest-syn` exist only so the trusted
+`eir`, `gna`, `hlin` and `syn` are persistent Fedora VMs, each with one
+repo-scoped runner under the unprivileged `ghrunner` account. They are a
+private-repository speed tier, not public-PR isolation. Both normal Linux lanes route on the shared
+`linux-vm` capability; the `guest-<name>` labels exist only so the trusted
 nightly refresh can address every cache independently.
 
 The infra repo's boundary is deliberately small and operationally one-way:
@@ -103,7 +103,9 @@ below; they remain here to preserve the decision sequence and its measurements.
 - **XFS project quota** as the hard disk bound, since `/var` is XFS with
   `prjquota` and enforcement is *already on*.
 - **SMT re-enabled** (8 → 16 threads).
-- **`vars.LINUX_RUNNER`** as a one-second failover lever back to hosted.
+- **`vars.LINUX_RUNNER`** as a one-second failover lever back to hosted, for jobs
+  queued after the unset (a job already waiting keeps its runner label; the
+  Risks table's frigg-offline row says how a waiting queue entry is cleared).
 
 | job | decision | reasoning |
 |---|---|---|
@@ -270,12 +272,17 @@ below). The FC step:
 
 - sets `PROXENOS_LIVE_FIRECRACKER_TESTS=1` and
   `PROXENOS_FIRECRACKER_{GUEST_KERNEL,GUEST_ROOTDISK}` **in that step only**,
-  over the two files of the guest this commit built (below);
+  over the two files of the guest this commit built (below), and sets
+  `PROXENOS_REQUIRE_LIVE_SANDBOX=1` (as the workspace test step does), so an
+  unset or missing VMM, kernel or rootdisk fails the tests instead of skipping them;
 - uses the VMM the Linux bundle ships as `PROXENOS_FIRECRACKER_BINARY`:
   `assets/firecracker-vmm/fetch.sh` fetches the same pinned, sha256-checked
   release (since 2026-10-01; the runner's env file supplied it before; since
-  2026-10-09 the embed step fetches it once for the whole job). A runner
-  without read-write `/dev/kvm` reports and skips;
+  2026-10-09 the embed step fetches it once for the whole job). On a runner
+  without read-write `/dev/kvm` the embed step's
+  `PROXENOS_REQUIRE_FIRECRACKER_TIER=1` should fail the workspace test step's
+  daemon tests first, and this step, whose `if:` has no `always()`, is then
+  skipped; its `/dev/kvm` arm fails it only where that gate did not fire;
 - needs no embed: the sandbox tier reads the kernel/rootdisk paths directly.
   The job-level `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE` reaches this step
   unused, with the same value as every other cargo step, so it costs no
@@ -381,10 +388,39 @@ Now, on the guests only:
   Otherwise the daemon unpacks its own copy and the fixture prints one line
   saying why (proved on Odin with the directory chmodded 0777: the line
   printed, proxd unpacked, the test passed). A run with a different guest
-  evicts the copy that running daemons link to, so two checkouts with
-  different guests must not share a base at once (CI runs one job per
-  guest). The fixture's own hash of the archive costs ~50 ms per test on Odin
-  (median of 59 spawns), one pass per test process.
+  evicts the copy that running daemons link to, so two runs with different
+  images must not share a `<base>` at once. On the CI guests `<base>` is in
+  the runner's tool cache, and each guest has one runner, which runs one job
+  at a time. The fixture's own hash of the guest archive costs ~50 ms per
+  test on Odin (median of 59 spawns), one pass per test process.
+- **The base image too.** Every Linux proxd unpacks the ~0.9 GB base image
+  into its own `${state_dir}/base-image/` unless the `.hash` there matches,
+  so the same fixture's `link_shared_base_image` (called with the guest's
+  through `link_shared_images`) does for it what the bullet above does for
+  the guest, through the same private-directory, lock and eviction code:
+  one unpack per image hash in `<base>/proxenos-test-base-image-u<uid>/<sha>/`,
+  and `${state_dir}/base-image` a single symlink to its `base-image`. proxd reads the
+  `.hash` through the link and skips its unpack; on a mismatch, while the
+  link's target exists, it removes the link, never the shared tree, and
+  unpacks its own copy. A dangling link (its unpack evicted by a run with
+  another image) makes proxd refuse to start. The tree is the rootfs every
+  native sandbox mounts read-only, but youki's mount-point creation, before
+  that read-only mount, adds empty directories and files to it. Those
+  leftovers persist across tests, and across runs until the image hash
+  changes, so a guest mount path must keep one kind (file or directory) in
+  every test. The fixture's hash pass over this archive, one per test
+  process, is unmeasured; the ~50 ms above is the guest archive's.
+  `<base>` is `PROXENOS_TEST_BASE_IMAGE_DIR`, which a step of its own sets
+  to `$RUNNER_TOOL_CACHE/proxenos-base-image-unpacked` on every self-hosted
+  run, with or without the guest embed, in ci.yml's `linux` job and in
+  nightly-cache-refresh.yml's `refresh-linux` job; elsewhere it is the temp
+  dir (owed/release-readiness/t13/144). The `linux` job's step also removes
+  this user's copy from `/tmp`, a leftover of a run without the variable.
+  Locally, Linux gates run at once on one machine from checkouts with
+  different images (several worktrees, say) must each set their own
+  `PROXENOS_TEST_BASE_IMAGE_DIR`, and their own `PROXENOS_TEST_FC_GUEST_DIR`
+  for the guest: in a shared `<base>` one gate's eviction removes the copy
+  the other gate's daemons link to.
 - **Why the copy is not in the guests' `/tmp`.** The first CI run of the
   embed (run 37910947678, `syn-1`) failed 11 daemon tests on both tries with
   `Disk quota exceeded`. The guests' `/tmp` is a 5.9 GB tmpfs mounted with
@@ -394,7 +430,9 @@ Now, on the guests only:
   which predate the embed, did the rest. The copy now lives on the runner's
   disk, so the embed adds nothing to `/tmp`, and the embed step removes this
   user's fixture copies from `/tmp` (any there is a leftover, like that
-  run's). Test state dirs stay in `/tmp`: the Firecracker backend refuses a
+  run's). The per-daemon base-image unpacks then still overran the
+  runner's `/tmp` quota at the guests' full concurrency until they were
+  shared too (the bullet above). Test state dirs stay in `/tmp`: the Firecracker backend refuses a
   state dir whose `fc/<sandbox id>/v.sock_52007` path passes 107 bytes,
   which leaves about 54 characters for the state dir, and `/tmp/.tmpXXXXXX`
   is 15. Leftover test directories in `/tmp` are this host's concern: a test
@@ -420,7 +458,8 @@ Now, on the guests only:
   `LiveDaemon`'s `Drop`. On the guests a 9p share-budget refusal, which
   is also `unavailable`, now fails rather than skipping. The G1/notice
   host-tools skip and the opt-in tests' env gates do not go through it.
-- **If the image job fails**, both new steps skip. Nothing embeds, the
+- **If the image job fails**, both guest steps skip (the base-image step
+  still runs). No Firecracker guest embeds, the
   daemon's Firecracker tests skip as on hosted, and the lane's last step still
   fails naming the image job.
 
@@ -456,11 +495,14 @@ both runner types with no label plumbing:
     timeout-minutes: 45
 ```
 
-**As built since 2026-10-08:** the lever routes pull requests only
-(`github.event_name == 'pull_request' && vars.LINUX_RUNNER || 'ubuntu-latest'`).
-Merge-queue and main-push runs are hosted, with a 75-minute budget, and restore
-main's entry from `linux-hosted-cache.yml`. The guests serve only pull requests,
-and the tree that lands gets no Firecracker live tier; every PR still runs it.
+**As built since 2026-12-09:** the lever routes pull requests and merge-queue
+runs (`(github.event_name == 'pull_request' || github.event_name == 'merge_group')
+&& vars.LINUX_RUNNER || 'ubuntu-latest'`), so the tree that lands gets the
+Firecracker live tier. Main-push runs are hosted, with a 75-minute budget, and
+restore main's entry from `linux-hosted-cache.yml`; so are queue runs whose
+`linux` job is queued after the lever is unset (a waiting one: the Risks
+table's frigg-offline row). From 2026-10-08 to 2026-12-09 the lever routed pull requests
+only, and the tree that landed got no Firecracker live tier.
 Why and how: [`ci-runners.md`](ci-runners.md).
 
 Four steps become hosted-only, each correct on its own merits:
@@ -596,32 +638,61 @@ thresholds, protecting different things:
 
 | condition | action |
 |---|---|
-| quota ≥ `ci_runner_disk_warn_pct` (80%) | `::warning::` in CI + journal + optional webhook |
-| quota ≥ `ci_runner_quota_halt_pct` (95%) | **stop** `gh-runner@*`, unset `vars.LINUX_RUNNER`, alert |
+| quota ≥ `ci_runner_disk_warn_pct` (80%) | a warning line to the journal (the webhook was dropped, open question 1; CI's own `::warning::` comes from `scripts/ci-cache-report.sh`, not the watchdog) |
+| quota ≥ `ci_runner_quota_halt_pct` (95%) | **stop** `gh-runner@*`, log a HALT line to the journal; the variables are the operator's to unset |
 | `/var` ≥ `ci_runner_var_halt_pct` (90%) | same — protects the LLM tenant regardless of who filled the disk |
 
-The halt path **unsets the `LINUX_RUNNER` repo variable via the GitHub API**, so
-subsequent runs route to `ubuntu-latest` immediately instead of queueing against
-a stopped runner. Refusing new jobs with a clear signal beats dying mid-build on
-ENOSPC — which is exactly the failure the hosted job's `sudo rm -rf` dance
+The halt path **does not unset the `LINUX_RUNNER` repo variable**: the shipped
+watchdog is tokenless (open question 2), so it stops the runners and logs a
+HALT line that says to set `vars.LINUX_RUNNER` / `vars.LINUX_APP_RUNNER` back
+on resume. Until the operator unsets the variables by hand, routed runs queue
+against the stopped runners, and the unset moves only jobs queued after it (a
+waiting queue entry: the Risks table's frigg-offline row). Refusing new jobs with a clear signal beats dying
+mid-build on ENOSPC — which is exactly the failure the hosted job's `sudo rm -rf` dance
 papers over.
 
-Alerting is host-side (`systemd-cat` to the journal always, plus an optional
-webhook), so it fires **even when CI is not running** — the failure mode a
+Alerting is host-side (`systemd-cat` to the journal; no webhook, open
+question 1), so it fires **even when CI is not running** — the failure mode a
 PR-only warning can never catch. The watchdog also appends
-`timestamp,var_used_pct,quota_used_gb,target_gb` to a rotated
+`timestamp,var_used_pct,quota_used_gb,quota_pct` to a rotated
 `metrics.csv` so growth is visible as a trend before it is an incident.
 
 ### The go-public transition (fleet-wide)
 
 The current repo-scoped, non-ephemeral runners are a private-repository
-optimization, not a public-PR execution substrate. The go-public work is
-split in two (PRD REL-3; the follow-ups doc's fleet item is canonical). At
-the visibility flip, no fork's pull request may reach a self-hosted runner:
-the runners may stay for same-repository branches, with every `pull_request`
-and `merge_group` job routing a fork's pull request to a GitHub-hosted runner
-and no fork run approved while a self-hosted label exists. Before outside
-contributions are accepted, cut over: atomically delete
+optimization, not a public-PR execution substrate. The go-public work is split
+in two (PRD REL-3; the follow-ups doc's fleet item is canonical). At the
+visibility flip, a fork's pull request's own runs are GitHub-hosted, and a
+fork's pull request is never enqueued: the runners may stay for
+same-repository branches and the merge queue, with every `pull_request` job
+routing a fork's pull request to a GitHub-hosted runner and no fork run
+approved while a self-hosted label exists. `ci.yml` does this routing: each
+lever reads `preflight`'s `self_hosted_ok`, which is `'false'` for a pull
+request whose head is not a branch of this repository (and for an event with
+no routing rule); a push, a dispatch and a same-repository pull request keep
+the levers as set ([ci-runners.md](ci-runners.md), "A lever routes this
+repository's own branches only"). The queue stays on owned hardware so the
+tree that lands gets the Firecracker live tier. A wanted outside change is
+re-pushed as a branch here after review, `tools/fleet/enqueue.sh` refuses a
+fork's pull request, and `preflight` fails a merge-queue run whose newest
+entry is a fork's pull request, or cannot be read, before any job reaches
+owned hardware, as long as the fork leaves the workflow files unedited; the
+stated residual is a pull request enqueued behind a fork's before that fork
+entry's run fails, a window of minutes, which runs on owned hardware with the
+fork's change in its tree. A fork's own run is hosted and may fail on a
+hardware-only check, accepted for now. That routing, the tripwire, and the
+line lint in `scripts/ci-gate-table.py` over every workflow's runners stop a
+mistake; none is a security boundary. A fork's pull-request run, and a queue
+run holding a fork's change, execute the fork's own copy of the workflow, so a
+fork that edits `preflight`, or adds a workflow, defeats the tripwire, and a
+fork can edit the lint too. The boundary is fork-run approval, never approving
+a fork's run while a self-hosted runner exists; and never enqueueing a fork's
+pull request and the cutover below, the only controls against a hostile fork
+in the queue; the cutover comes before outside contributions are accepted. The
+live proof is the operator's synthetic fork pull request from an outside
+account, after the flip; until then, the table's rows.
+Before outside contributions are accepted, cut over:
+atomically delete
 `LINUX_RUNNER`, `LINUX_APP_RUNNER`, `MACOS_RUNNER`, `IOS_RUNNER`, and
 `WINDOWS_RUNNER`, clear
 `LINUX_POOL_MEMBERS`, then disable the local services and remove every
@@ -667,7 +738,7 @@ the repo's canonical pre-1.0 blocker list.
 | Source checkout | The private `proxenos` tree at the built ref | GitHub → frigg disk | `<ci_runner_home>/<n>/_work/proxenos/proxenos` | Overwritten each run; deleted at runner teardown or cache wipe |
 | Podman image storage | Debian-trixie base-image layers built by `build.rs` | registry + local build → frigg disk | rootless podman store under `<ci_runner_home>` | `podman system prune` at 10 d; ended by quota pressure or teardown |
 | CI job logs | Build/test output; env var **names** may appear, values are not echoed | frigg → GitHub Actions log store | GitHub | GitHub's default 90-day workflow log retention |
-| Disk metrics | `timestamp,var_used_pct,quota_used_gb,target_gb` — host telemetry only, no repo content | watchdog → local file; optionally → webhook | `<ci_runner_home>/metrics.csv` | Rotated; 30 days |
+| Disk metrics | `timestamp,var_used_pct,quota_used_gb,quota_pct` — host telemetry only, no repo content | watchdog → local file (no webhook) | `<ci_runner_metrics_dir>/metrics.csv` (`/var/log/proxenos-ci`, outside the runner's home: As-built notes) | Rotated; 30 days |
 | Runner registration record | Runner name, labels, OS — visible in repo settings | frigg → GitHub | GitHub repo settings | Until the runner is deregistered |
 
 ### Custody table
@@ -752,15 +823,16 @@ the go-public posture change is recorded in
 | risk | how we'd notice | what bounds the damage |
 |---|---|---|
 | **Zen 1 makes the serialized test half slower** — structural, ~8m35s, partly `max-threads = 1` by design | the per-segment timing comparison at rollout step 5 | The kill criterion below. This is the leading candidate for abandoning the effort. |
-| **Warm-cache staleness yields a green-but-wrong run** | a hosted run disagreeing with a self-hosted one | `git clean -ffd`; never setting `CARGO_TARGET_DIR`; the "hosted wins" tiebreaker. Residual cargo-fingerprint bugs remain — real, not fully eliminable. |
+| **Warm-cache staleness yields a green-but-wrong run** | a hosted run disagreeing with a self-hosted one. Since 2026-12-09 a routine landing gets no hosted `linux` run (its PR and queue runs both go to the guests, and `preflight` skips the `main` push after a green queue run), so that comparison comes only from the failover or a `main` push `preflight` runs; the guests' nightly cold rebuild is the remaining cold build | `git clean -ffd`; never setting `CARGO_TARGET_DIR`; the "hosted wins" tiebreaker. Residual cargo-fingerprint bugs remain — real, not fully eliminable. Accepted on 2026-12-09 with the queue move: the landing gate now carries the warm-cache risk PR runs already carried, and the nightly cold rebuild bounds how long a stale fingerprint survives. |
 | **Shared-host contention starves inference** | inference latency; `metrics.csv` trend | `CPUQuota` / `MemoryHigh` / `Nice=5` on the unit for CPU and RAM; XFS quota for disk. |
-| **frigg offline ⇒ jobs queue up to 24 h.** `timeout-minutes` only starts once a job *begins*; no workflow setting shortens the queue wait | PRs sitting in "Queued" | The watchdog unsets `vars.LINUX_RUNNER` host-side within 5 min. Manual lever is instant. A hard panic mid-job still costs one 45-min timeout. |
-| **Disk fills and wedges both tenants** | warn at 80% of quota; halt at 95% quota / 90% `/var` | XFS project quota returns ENOSPC to the runner only; the halt path stops runners and fails over to hosted. |
+| **frigg offline ⇒ jobs queue up to 24 h.** `timeout-minutes` only starts once a job *begins*; no workflow setting shortens the queue wait | PRs and, since 2026-12-09, merge-queue entries sitting in "Queued" | The guests run no watchdog (homelab-iac's guest play replaces it with the sweep's high-water tier), and frigg's own watchdog is tokenless: nothing reroutes by itself. The operator's manual unset of `vars.LINUX_RUNNER`, and of `vars.LINUX_APP_RUNNER` when it points at the pool, is the failover. Runs queued after the unset go hosted at once. A job's runner is chosen when the job is queued, so a queue entry whose `linux` job is already waiting is dequeued and enqueued again with fresh merge words (cancelling its run also ejects it), or it waits out the queue's 120-min check timeout. A hard panic mid-job still costs one 45-min timeout. |
+| **Disk fills and wedges both tenants** | warn at 80% of quota; halt at 95% quota / 90% `/var` | On frigg bare metal: XFS project quota returns ENOSPC to the runner only; the halt path stops the runners and logs a HALT line saying to set `vars.LINUX_RUNNER` / `vars.LINUX_APP_RUNNER` back on resume. Nothing fails over by itself (the watchdog is tokenless): the operator's manual unset of `vars.LINUX_RUNNER`, and of `vars.LINUX_APP_RUNNER` when it points at the pool, sends the lanes' jobs queued after it hosted (a waiting queue entry: the row above). A guest runs no watchdog: its cache disk is its own, and a full one is a red job. |
 | **`ee` job timing is unmeasured** — new at byzantion/10.3, absent from every run timed here | first post-merge run | It stays hosted, so it cannot affect this work; it may shift the critical path independently. Measure after phase-10 merges. |
-| ~~The watchdog token is a long-lived secret on the box~~ — **stale: the shipped watchdog is tokenless** | n/a | Halting the runner units host-side IS the failover mechanism; the resume instruction is a journald log line naming the repo variable(s). No standing GitHub credential exists on frigg (registration tokens are minted on the workstation, in memory). |
+| ~~The watchdog token is a long-lived secret on the box~~ — **stale: the shipped watchdog is tokenless** | n/a | Halting the runner units host-side stops the bleeding but fails nothing over: routed runs queue until the operator unsets the lever(s) by hand, and the unset moves only jobs queued after it (the rows above); the resume instruction is a journald log line naming the repo variable(s). No standing GitHub credential exists on frigg (registration tokens are minted on the workstation, in memory). |
 
 **Rollback** is per-step and listed in the milestone table; every step reverts
-independently, and the whole effort reverts by unsetting one repo variable.
+independently, and the whole effort reverts by unsetting its repo variables
+(`LINUX_RUNNER`, and `LINUX_APP_RUNNER` when it points at the pool).
 
 ---
 
@@ -773,15 +845,15 @@ Each is independently revertible; none is entered until the previous is green.
 | 0 | ~~**Baseline frozen**~~ — **DONE** | **MET:** three hosted `linux` runs — **27m45s** (`29960188434`), **25m57s** (`29816482843`), **25m22s** (`29974999503`); `linux-app-build` 14m11s / 13m01s / 13m14s alongside | n/a |
 | 1 | ~~**Toolchain only**~~ — **DONE 2026-07-26** (validated ad-hoc over SSH as `core`; still to be codified into `install-tools.yml` and re-run as `ghrunner`) | **MET:** 151/151, 0 skipped, `native_linux::` tests ran 8–13s each. See "Milestone 1 — VALIDATED" above | `brew uninstall`; nothing else touched |
 | 1b | ~~**Codify** milestone 1 into the playbooks, re-run as the `ghrunner` user~~ — **DONE 2026-07-26** | **MET:** 151 run / 151 passed / 0 skipped as `ghrunner`, `native_linux::` 8–12s each, base image built for real by rootless podman | revert the playbook |
-| 1c | ~~**FC artifacts** — firecracker binary + guest image at stable paths~~ — **DONE 2026-07-26** | shared, root-owned: `/usr/local/bin/firecracker` + `/var/lib/proxenos-ci/guest/` | delete them; the tier self-skips again |
+| 1c | ~~**FC artifacts** — firecracker binary + guest image at stable paths~~ — **DONE 2026-07-26** | shared, root-owned: `/usr/local/bin/firecracker` + `/var/lib/proxenos-ci/guest/` | delete them; no CI step reads `/usr/local/bin/firecracker` or `/var/lib/proxenos-ci/guest/`, so deleting them changes no CI step (the FC step, above) |
 | 2 | ~~**Quota + timers**, no runner yet~~ — **DONE 2026-07-26** | **MET:** cap enforced (a 300 MiB write capped at 99 MiB with `/var` 165 G free and both tenants unaffected); both watchdog thresholds fire; the 5-min timer self-triggered | remove project id; `systemctl disable --now` the timers |
 | 3 | ~~**One runner**, label `frigg-ci`, `vars.LINUX_RUNNER` left **unset**~~ — **DONE 2026-07-26** | **MET:** `frigg-1` online/idle, labels `[self-hosted, Linux, X64, frigg-ci]`, repo variables still **0** | `systemctl disable --now gh-runner@1`; `config.sh remove` |
 | 4 | **`ci.yml` PR** merged, still hosted | CI green with the variable unset — proves every guard no-ops on hosted | revert the PR |
-| 5 | ~~**Flip** — set `vars.LINUX_RUNNER=frigg-ci`~~ — **DONE 2026-07-27** | **MET, decisively:** 11 samples (1 cold + 10 warm across five change sizes). Warm `linux` **472–625s** vs a 1585s same-tree hosted control; workflow wall clock **710–919s** vs a 1535–1698s baseline. Kill criterion (<~18m) cleared at every size, worst case 42% under. See "Measured result" below | unset the variable — instant, no deploy |
+| 5 | ~~**Flip** — set `vars.LINUX_RUNNER=frigg-ci`~~ — **DONE 2026-07-27** | **MET, decisively:** 11 samples (1 cold + 10 warm across five change sizes). Warm `linux` **472–625s** vs a 1585s same-tree hosted control; workflow wall clock **710–919s** vs a 1535–1698s baseline. Kill criterion (<~18m) cleared at every size, worst case 42% under. See "Measured result" below | unset the variable — instant for jobs queued after it (a waiting queue entry: the Risks table's frigg-offline row), no deploy |
 | 6 | ~~**SMT on** (runtime write)~~ — **DONE**, out of order (it is a cheap runtime toggle and everything after milestone 1 measured on 16 threads) | `nproc` = 16 | `echo off > /sys/devices/system/cpu/smt/control` |
 | 7 | **Second runner** | ~~only once single-runner queueing is observed to hurt~~ **re-scoped by Phase 2 (2026-08-07):** deferred to the planned 5900XT upgrade (16c/32t) — with both jobs on one box, a second instance on the Ryzen 1700 mostly re-divides the same CPU, while 5900XT gives each instance ~8 dedicated cores | `systemctl disable --now gh-runner@2` |
 | 8 | **Phase-2 `ci.yml` PR** merged, still hosted (`vars.LINUX_APP_RUNNER` unset) | CI green with the variable unset, **and** the downloaded `proxenos-appimage` artifact is a real type-2 AppImage (the upload-path change is what a green checkmark alone doesn't prove) | revert the PR |
-| 9 | **Phase-2 flip** — set `vars.LINUX_APP_RUNNER=frigg-ci` | after the milestone-8 hosted run and the off-CI pre-warm. *As-built (operator call, 2026-08-07): flipped immediately, NOT gated on the `future/0009` soak — added CI load is exactly the "normal load" the soak criterion counts, so coverage strengthens the arm. The iac slice/sweep changes follow separately; the wrapper degrades gracefully without the slice.* | unset the variable — instant, no deploy, independent of `LINUX_RUNNER` |
+| 9 | **Phase-2 flip** — set `vars.LINUX_APP_RUNNER=frigg-ci` | after the milestone-8 hosted run and the off-CI pre-warm. *As-built (operator call, 2026-08-07): flipped immediately, NOT gated on the `future/0009` soak — added CI load is exactly the "normal load" the soak criterion counts, so coverage strengthens the arm. The iac slice/sweep changes follow separately; the wrapper degrades gracefully without the slice.* | unset the variable — instant for jobs queued after it (a waiting queue entry: the Risks table's frigg-offline row), no deploy, independent of `LINUX_RUNNER` |
 
 ---
 
@@ -982,18 +1054,26 @@ upgrade; a dedicated cache HDD is a further operator-offered lever, deferred
 until measurements show the 110 GiB cap actually binds (single-runner
 projection: ~51–61 GB steady state).
 
-### Nightly cache refresh — both lanes
+### Nightly cache refresh — the Linux lanes
 
-`.github/workflows/nightly-cache-refresh.yml` wipes BOTH self-hosted build
-caches and rebuilds them cold on a schedule (`17 11 * * *` — 4:17am PDT /
-3:17am PST, the operator's quiet hours; an off-`:00` minute dodges GitHub's
-contended top-of-hour cron slot): `refresh-app` wipes the executing
-instance's `ci-app-cache/target-<instance>` (keeping the small bounded
+`.github/workflows/nightly-cache-refresh.yml` wipes BOTH self-hosted Linux
+build caches and rebuilds them cold on a schedule (`17 14 * * *` — 7:17am PDT /
+6:17am PST, the operator's quiet hours and out of the hours merges are most
+often queued, since a merge-queue job routed to the guests waits for the
+refresh and builds cold (`linux-app-check` and `linux-app-build` run on
+`merge_group` and reach the guests when `LINUX_APP_RUNNER` points there;
+the `linux` lane routes only `pull_request` runs there); an off-`:00` minute
+dodges GitHub's contended top-of-hour cron slot): `refresh-app` wipes the
+executing instance's `ci-app-cache/target-<instance>` (keeping the small bounded
 `/root` mount), and `refresh-linux` runs a deliberate `git clean -ffdx` on
 the `_work` checkout — the exact operation the CI lanes' checkout guard
 prevents, run while the job holds the instance's only slot so the tree is
 idle by construction — then rebuilds via `scripts/gate.sh` (the canonical
 runner, zero command drift) plus the mesh lanes (LOCKSTEP with ci.yml).
+The same workflow's `refresh-windows` and `refresh-macos` jobs wipe and
+re-warm the Windows and macOS runners' in-tree `target/`; their runner docs
+(`self-hosted-ci-runner-windows.md`, `self-hosted-ci-runner-macos.md`) cover
+them.
 
 Each lane's disk steady-state therefore becomes ONE day's growth rather than
 an unbounded plateau — the reason the cache-HDD lever likely never triggers.
@@ -1118,7 +1198,9 @@ leaned `-12`; the `--long=27`/`-T4`/release-split refinement is unconfirmed.
 2. **The watchdog's GitHub token.** **Option (b): the auto-flip is dropped.** A
    long-lived Variables-write credential sitting on the same machine as a live
    mesh identity is not worth a five-minute failover — stopping the runners
-   already stops the bleeding, and flipping the variable by hand is instant.
+   already stops the bleeding, and flipping the variable by hand is instant for
+   jobs queued after it (a waiting queue entry: the Risks table's frigg-offline
+   row).
    This removes the only long-lived secret the design would have had, which is
    also why the custody table above no longer has a PAT row at all.
 3. **Model and libvirt disk budget.** **Answered with numbers**, and the answer
@@ -1168,7 +1250,13 @@ Recorded because each cost real time or would have failed silently.
 - **The Firecracker artifact paths live in the runner's environment, not in
   `ci.yml`.** The toolchain env file exports
   `PROXENOS_FIRECRACKER_{BINARY,GUEST_KERNEL,GUEST_ROOTDISK}`, so the workflow
-  names no host-specific path and a runner without them reports and skips.
+  names no host-specific path. ci.yml's live tier no longer reads them: the
+  embed step exports the VMM's path and the live-tier step the kernel's and
+  rootdisk's. Once the guest image job has succeeded, an unset or missing VMM,
+  kernel or rootdisk fails that step. Without read-write `/dev/kvm` the embed
+  step's `PROXENOS_REQUIRE_FIRECRACKER_TIER=1` should fail the daemon tests
+  first, and the step, whose `if:` has no `always()`, is skipped (the FC step,
+  above).
 - **The artifacts had to leave the home directory.** `~core` is 0700, so a
   dedicated runner user could not read the firecracker binary or guest images
   staged there during milestone 1; and charging fixed assets to a churn quota is

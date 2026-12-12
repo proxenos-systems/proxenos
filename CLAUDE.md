@@ -29,18 +29,8 @@ Maintainer notes (stripped from agent context; visible on Read):
 ## Status (snapshot — `git log --oneline` is authoritative)
 
 **Open: none** — gortyn phases 1–8 CLOSED (`0.24.0`–`0.31.0`;
-`docs/prds/gortyn/`); phase-8 = Windows fleet-SSH parity, the key-holding Windows
-seat (verdict MET with stated deviations, `M8.5.jsonl`; mjolnir keeps LAN `:22`).
-Release readiness (PR #519) is next.
-Fleet re-rooted 2026-11-13/14 (release-readiness W3) to epoch 2 / grant seq 1 /
-5 members (the 2026-09-30 trim moved frigg and fulla to the iPad test mesh,
-`tools/fleet/test-mesh.md`, and retired the stale `mac` seat), proxd seats
-loopback-only behind the mesh (the Windows seats still answer on :22);
-enforcement `on` at mac-dev and odin-dev — STANDING — off elsewhere, so the
-next re-mint before the certs lapse 2027-02-11 is load-bearing, and the
-standing grants and K_U, carried onto the new root with their windows, lapse
-first, 2026-12-20 (the Windows seat's re-issue, with a live signature check, is
-owed t6/05): under `on` a lapse is a silent git outage in sandboxes.
+`docs/prds/gortyn/`); phase-8 = Windows fleet-SSH parity (verdict MET with
+stated deviations, `M8.5.jsonl`). Release readiness (PR #519) is next.
 
 Registered audit kinds total **63**; workspace version **0.31.0** (the
 gortyn/phase-8 close). Closed phases:
@@ -96,7 +86,10 @@ Rust pinned in `rust-toolchain.toml` (MSRV **1.91**); plus `protoc` and system
 
 ## Acceptance gate
 
-Every commit must leave the gate green:
+The gate runs on the tree that will be pushed: a local round's gate counts when
+the commit holds the tree it gated, and the full gate runs before a PR's first
+push and before claiming ready, docs-only PRs included
+(`docs/build/review-process.md`):
 
 ```
 scripts/gate.sh          # full gate: lockfiles, fmt, clippy, spike check, nextest, doctests, doc, app-desktop
@@ -382,10 +375,9 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
 - After implementation, run the acceptance gate locally before claiming ready.
 - A parallel batch follows [`docs/parallel-batch-protocol.md`](docs/parallel-batch-protocol.md):
   fan out to author, integrate into ONE branch; `main` still moves once.
-- **`main` merges through the merge queue** (ruleset 24759463): enqueue a
-  green head with `tools/fleet/enqueue.sh <pr> --head <sha>` (`gh pr merge`
-  cannot); a queued branch cannot be pushed; rollback = dequeue all + ruleset
-  `disabled` (followups §"Merge queue on `main`").
+- Merging to `main` (only through the merge queue, bar its documented
+  rollback), local commit drafts and compaction:
+  [`docs/build/agent-workflow.md`](docs/build/agent-workflow.md).
 - **A deferral found during a phase is an owed item**
   (`docs/prds/<track>/owed/<phase>/`), never `docs/future/`; the close triages each.
 - **A numbered normative item does not close without a per-item close-text
@@ -393,7 +385,7 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   discriminate*); a named test alone is not proof. A measured correction of a
   fact classifies EVERY prose-sweep hit (`docs/plan-template.md` §Evidence).
 - A discrimination proof is a panoptest run, cited by run id and counts: a hand
-  splice is a patch `git apply`'d, then `discriminate` (Linux-only pins: on odin);
+  splice is a patch `git apply`'d, then `discriminate` (Linux-only pins: on a native-Linux devbox);
   a generator's mutant runs via `mutants-one-workspace`. A prose "red" proves
   nothing: zero-selected must read as an instrument error (`testing` skill).
 - **Show the commit message for review before running `git commit`.**
@@ -410,21 +402,18 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   carrying the change adds the ruling's entry as a fragment under `docs/decisions/pending/`,
   folded into `rulings.md` at the bump (entries immutable; paraphrase only). The ledger
   is a record, not a spec: look up one id, never read it whole.
-- **Draft commit messages on a local model by default**: the `local-draft`
-  skill (the user's `/draft-commit`); a kept local draft adds a
-  `Draft-Provenance:` trailer; `Co-Authored-By` stays for the code
-  (`tools/offload/README.md`).
-- Run `/code-review` and other review workflows from an **Opus 5** session
-  unless the review is what the budget is for — workflow agents inherit the
-  session model (129 security-review agents ran on Fable in 30 days).
-- **Explore model by task:** locate/list searches spawn Explore with `model:
-  haiku`, effort `high` (pinned); re-read what you act on, and treat its
-  "doesn't exist" and "only these" as unverified. Behaviour, analysis and
-  absence questions stay on the default model.
-- **PR review is on demand**: a maintainer comments `/review [delta]
-  [effort] [model]`; the round before each push and the threads after it:
-  `docs/build/review-process.md`. Offer effort/model options calibrated
-  to the PR's risk and scope, with cost and time — never a fixed rule.
+- Run `/code-review` and other review workflows from a session on the tier
+  just below the top (costliest) unless the review is what the budget is for:
+  workflow agents inherit the session's model.
+- **Explore model by task:** when a locate/list search is broad enough to
+  delegate, spawn Explore with `model: haiku`, effort `high` (pinned); re-read
+  what you act on, and treat its "doesn't exist" and "only these" as unverified.
+  Behaviour, analysis and absence questions stay on the default model.
+- **PR review**: post `/review [delta] [effort]` where
+  `docs/build/review-process.md` sets one (PR open; each earned `delta`) without
+  waiting for the operator; the round before each push and the threads after
+  it are there too. A Fable review is the operator's call, and a third or
+  later `delta` on one PR needs the operator's go-ahead.
 - **Review question for every per-request resource** (connection, stream,
   task, permit, counter): where is it released on each exit path, and which
   test pins that release? (`RouterState`'s balance rule, generalized.)
@@ -432,10 +421,6 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
 - **A background loop a session starts names its end** (a deadline or a stop
   command) and is confirmed stopped at session close; the SessionStart hook
   `.claude/hooks/orphan-process-report.py` names survivors to the next session.
-- When compacting, preserve: the active kickoff path, the commit table state,
-  modified files, and the gate commands. `/flushcompact` queues `/flush-state`,
-  then `/compact`; the PreCompact hook (`.claude/hooks/compact-handoff.py`)
-  carries this list, plus every open question.
 
 ## Code conventions
 

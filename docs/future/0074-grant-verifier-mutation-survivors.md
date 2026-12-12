@@ -774,6 +774,14 @@ plumbing added to `proxenos-sandbox` itself — out of scope per the
 kickoff; the PTY relay's behavioral coverage lives in the daemon's live
 attach e2e.
 
+**Correction (2026-12-10, owed/release-readiness/t13/151):** the relay's
+success body is no longer unreachable from this crate. The unit pin
+`dispatch::sandbox::tests::attach_relay_reads_output_while_input_waits`
+builds an `AttachSession` through a real `LiveControlChannel`'s public
+`start_attach` and runs `run_attach_relay` to the program's exit. No
+mutation sweep has been re-run, so the classification above still names
+the survivor as it stood on 2026-08-17.
+
 ### The proof — the full before/after pair
 
 | | run id | generated | caught | missed | unviable | timeout |

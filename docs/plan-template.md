@@ -202,6 +202,19 @@ schema — grammar, registry and collect procedure in
 push by CI's `docs-tracker` job. *When* to collect is the session plan's second
 rule, below.
 
+**Only the record and the proofs it cites enter the repository; a raw capture
+that is sensitive, or a screenshot or recording, does not.** The record and
+its registry line, the cited runs' `verdicts.jsonl` and the splice patches are
+committed. A new capture of a sensitive operational surface (an app store or
+developer console, a live fleet host or certificate, a billing or account
+screen), and any new screenshot or screen recording, is archived privately and
+named in the record by its digest (`derivation.raw_archive`); CI's `evidence.mjs
+touched` refuses an added or changed screenshot or recording under
+`docs/prds/<track>/results/transcripts/` unless a ruling keeps it by name
+(`Capture-kept:`). The plan's Evidence line names each such capture and where
+it is archived. Tiers, pointer grammar and the hash helper:
+`tools/evidence/README.md` "Evidence tiers".
+
 **A measurement that corrects a stated fact closes with a sweep, not a list.**
 When a measurement or experiment corrects a mechanism, a timeout, a lifetime or
 a bound, the item's close text (or, outside a milestone, the correcting
@@ -277,7 +290,7 @@ The system attributes file (`$(prefix)/etc/gitattributes`) has no documented
 switch, so it is an accepted residual; git also honours an undocumented
 `GIT_ATTR_NOSYSTEM`, which a tool may set, and the file stays a named residual.
 
-**Evidence:** _item → clause, per record; or "none — the gate expresses every claim"; for a tool that shells out to a configurable program, its four answers above_
+**Evidence:** _item → clause, per record; or "none — the gate expresses every claim"; each raw capture kept out of the repository and where it is archived; for a tool that shells out to a configurable program, its four answers above_
 
 ### Deferrals — where a gap found during the work goes
 
@@ -384,7 +397,8 @@ whole class of defects:
       change is disclosed, or an explicit "no user-visible change."
 - [ ] The Evidence line is filled in: each record names the clause that earns
       it, or an explicit "none" — a record for a claim the gate already
-      expresses is transcription. Any item whose measurement may correct a
+      expresses is transcription. Each raw capture kept out of the repository
+      is named with where it is archived. Any item whose measurement may correct a
       stated fact commits to the classified sweep, not to a list of comments
       named in advance. A tool that shells out to git or another
       configurable program answers the four input questions, construction

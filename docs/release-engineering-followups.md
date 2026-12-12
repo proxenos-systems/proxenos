@@ -151,29 +151,37 @@ links here rather than carrying the detail inline.
   (`docs/decisions/0009-agpl-open-core-and-cla.md`) shipped the CLA,
   commercial-license, and security docs as *scaffolds* (drafts, `<PLACEHOLDER>`
   tokens, a wired-but-unarmed CLA bot). Before the repository goes **public** /
-  before a tagged release: (1) **CLA finalization + arming** — counsel finalizes
-  the HA-CAA CLA (remove the DRAFT banner; fill entity/jurisdiction/effective-date)
-  and **verifies the Harmony §2.3 outbound option is "any terms," not OSI/FSF-only**
-  (the make-or-break selection — without it the assignment cannot be dual-licensed),
-  then arm the CLA bot's required status check (`.github/cla-assistant.yml` →
-  `arm: true` + branch protection); no external PRs are accepted until armed.
-  **Its purpose, stated (rr-w1-3, 2026-11-05):** the assignment is intended to let one
-  entity, the PBC, ship the AGPL code under App Store terms.
-  **Signature-store plumbing (decided 2026-07-31)**: implement arming via the
-  `contributor-assistant/github-action` (CLA Assistant Lite — gates the PR until
-  the contributor click-signs via PR comment) and point its signature store at a
-  **private** repo, superseding the yml scaffold's "dedicated branch/file in
-  this repo" suggestion (update that comment when arming) — either
-  `proxenos-systems/corporate-records` (live as of 2026-07-31: the
-  company-records archive whose `ip/` holds the executed founder/entity
-  agreements; the action's API commits are GitHub-web-flow-signed, so that
-  repo's required-signatures ruleset stays green) or a dedicated
-  `cla-signatures` repo (smaller blast radius — the public repo's workflow
-  token needs `contents: write` on whichever store it targets). Pick at arming
-  time; the executed heavyweight instruments (entity CLAs, employee/contractor
-  IP assignments) are deposited in `corporate-records/ip/` either way, each
-  beside a note of the CLA text version signed (commit hash of
-  `CLA-individual.md` / `CLA-entity.md`).
+  before a tagged release: (1) **CLA texts final; armed at the flip** —
+  `CLA-individual.md` and `CLA-entity.md` are the Harmony Contributor Assignment
+  Agreements (HA-CAA-I and HA-CAA-E, v1.0) with Section 2.3 Option Five, their
+  placeholders filled. The hosted **CLA Assistant** GitHub App (cla-assistant.io,
+  operated by SAP) enforces it, armed at the flip; SAP's hosted service holds the
+  signer records (each signer's GitHub account, the fields its form asks for, the
+  signing time and the agreement version signed). The operator's steps, each an
+  outside-platform act with its own go: install the app on the public repository
+  only; put the individual agreement, byte-identical to the merged file, in a Gist
+  owned by a dedicated PBC-controlled GitHub account (a Gist belongs to a user
+  account),
+  with a `metadata` file whose form asks for agreement (required), full legal name
+  (required), email (prefilled from GitHub) and whether the signer signs for
+  themselves or for their employer (required), and link the repository to it at
+  cla-assistant.io; allow the bot accounts that open pull requests here
+  (`dependabot[bot]` today) in the app's dashboard, before the check is
+  required; require the `license/cla` check on `main` (it would join
+  `ci-gate`, which classic protection and the queue's ruleset both require; it
+  is required only after it is shown to report on merge-queue refs; if it does
+  not report there, it cannot be required, and how the CLA is enforced is then
+  the operator's decision before outside pull requests are accepted); export the
+  signer list
+  as CSV monthly, at each agreement-text change and before each tagged release,
+  into `corporate-records/ip/`, each export beside a note of the agreement version
+  signed (the commit hash of the CLA files and the Gist revision). An employer's
+  entity agreement is signed out of band (a signed copy emailed to
+  legal@proxenos.systems) and filed in `corporate-records/ip/`, noted with the
+  GitHub accounts it covers, before that person's PR merges, as are the other
+  executed instruments (employee/contractor
+  IP assignments). Arming does not open outside pull requests, which are not
+  accepted yet.
   (2) **Entity / IP assignment — RESOLVED at `0.16.1` (2026-07-09)**: the PBC is
   **formed** (**Proxenos Systems PBC**, a Delaware public benefit corporation) and
   the founder→PBC IP assignment is **executed** — not via the standalone
@@ -182,8 +190,9 @@ links here rather than carrying the detail inline.
   Stock Purchase Agreement, executed 2026-06-22**: the founder's entire right,
   title and interest in the Technology, all Derivatives, all Intellectual
   Property Rights and Embodiments, with Exhibit C (Excluded IP) = "None" (the
-  HA-CAA's "successors and assigns" keeps existing CLA signatures valid). Clean
-  title established, the `0.16.1` sweep flipped every
+  HA-CAA's Section 6.3 makes any assignment of the rights received through it
+  conditional on the assignee agreeing in writing to abide by it). Clean title
+  established, the `0.16.1` sweep flipped every
   `// Copyright … Dustin Douglas` header workspace-wide to **Proxenos Systems
   PBC**, updated `NOTICE` / copyright-holder references, and armed a CI holder
   check — the `license` job now enforces the holder line beside the SPDX tag.
@@ -465,10 +474,11 @@ links here rather than carrying the detail inline.
   `linux-app-build` (the last two since #550) run on every `main` push, so
   their caches stay warm. `fuzz` has no regular `main` refresh while
   `preflight` skips it, and keeps its PR-scoped writes. `linux` is skipped on
-  a queue-tested push too, and has run hosted on queue runs since #551, so
-  its `main` entry comes from `linux-hosted-cache.yml` instead
-  (`build/ci-runners.md`); queue runs restore it as an exact hit (`full
-  match: true` on 2026-10-10). Revisit the remaining hosted gate caches at
+  a queue-tested push too, and ran hosted on queue runs from #551
+  (2026-10-09) until 2026-12-09, when queue runs moved to the guest pool
+  with pull requests, so its `main` entry comes from `linux-hosted-cache.yml`
+  instead, kept warm for the failover (`build/ci-runners.md`); hosted queue
+  runs restored it as an exact hit (`full match: true` on 2026-10-10). Revisit the remaining hosted gate caches at
   go-public.
 - **Merge queue on `main` — ENABLED 2026-10-09 (the S3 drill record)**: the
   queue is ruleset `24759463` ("main — merge queue", `~DEFAULT_BRANCH`, no
@@ -508,10 +518,16 @@ links here rather than carrying the detail inline.
   cannot be pushed (GH006, below): dequeue it with `dequeuePullRequest`, then
   re-review and enqueue again with fresh words. **Hotfix or rollback**: dequeue
   every entry, then set the ruleset's `enforcement` to `disabled`; `ci-gate`
-  stays required. If the guests are the outage, unset `LINUX_RUNNER`: hosted
-  `linux` has been green since 2026-10-09 (`build/ci-runners.md`), so PR runs
-  move to hosted and no admin merge is needed. The queue-off fallback is
-  serial direct merges: a PR only
+  stays required. If the guests are the outage, unset `LINUX_RUNNER` (and
+  `LINUX_APP_RUNNER` when it points at the pool): PR and queue runs queued
+  after the unset go hosted and no admin merge is needed. Hosted `linux` was
+  green from 2026-10-09 (`build/ci-runners.md`) until queue runs left it on
+  2026-12-09; while `LINUX_RUNNER` is set, no routine run tests it (t13/145),
+  so a failover can meet a hosted-only red. A job's runner is
+  chosen when the job is queued: a queue entry whose `linux` job is already
+  waiting is dequeued and enqueued again with fresh merge words (cancelling
+  its run also ejects it), or it waits out the queue's 120-min check timeout.
+  The queue-off fallback is serial direct merges: a PR only
   when main is in its head and every check is green, `gh pr merge N --merge
   --match-head-commit <sha>`, taking main between merges (the gitignored
   2026-10-02 merge-in-order script; while the ruleset is active it stops with
@@ -592,8 +608,10 @@ links here rather than carrying the detail inline.
   `linux` wait under the queue (p90 and worst over about three days) against
   the 10-05–10-08 baseline (p90 20.4 min, worst 62.4); a nightly
   Firecracker live tier on `main`, if the gap R9 accepted ever bites (the
-  tree that lands runs no live tier since #551 landed hosted queue runs on
-  2026-10-09), or at go-public; pruning superseded `main` rust-cache keys per
+  tree that landed ran no live tier from #551's hosted queue runs on
+  2026-10-09 until queue runs moved to the guest pool on 2026-12-09; the gap
+  reopens only while `vars.LINUX_RUNNER` is unset, the failover), or at
+  go-public; pruning superseded `main` rust-cache keys per
   job in `cache-cleanup.yml`; cancelling a queue run its entry's rebuild
   superseded (GitHub leaves it running: F's held hlin-1 for 5½ min after E's
   ejection, time a PR's `linux` could need; a `merge_group` concurrency group
@@ -689,14 +707,29 @@ links here rather than carrying the detail inline.
   repo-scoped runners and warm writable state. The work is split in two (PRD
   REL-3, rr-rel3-split-1):
   - **At the flip (the source gate, REL-3's flip part):** the runners may stay
-    for same-repository branches while no fork's pull request can reach them.
-    Step 6's approval setting is on; every `pull_request` and `merge_group`
-    job routes a fork's pull request to a GitHub-hosted runner, as the
-    workflow files show; no `pull_request_target` job checks out the pull
-    request's code; and a fork's run is never approved while a self-hosted
-    label exists (a wanted outside change is re-pushed as an internal branch
-    after review). The proof: a synthetic fork pull request runs only hosted
-    jobs, or none until approved.
+    for same-repository branches and the merge queue, while a fork's pull
+    request's own runs are hosted and it is never enqueued. Step 6's approval
+    setting is on; every `pull_request` job routes a fork's pull request to a
+    GitHub-hosted runner, as the workflow files show (done in `ci.yml`: each
+    lever reads `preflight`'s `self_hosted_ok`, false for a fork's pull
+    request; [`ci-runners.md`](build/ci-runners.md)); a wanted outside change
+    is re-pushed as an internal branch after review, and
+    `tools/fleet/enqueue.sh` refuses a fork's pull request; `preflight` fails
+    a merge-queue run whose newest entry is a fork's pull request, or cannot
+    be read, before any job reaches owned hardware (the stated residual: a
+    pull request enqueued behind a fork's before that fork entry's run fails,
+    a window of minutes, runs on owned hardware with the fork's change in its
+    tree); no `pull_request_target` job checks out the pull request's code;
+    and a fork's run is never approved while a self-hosted label exists. That
+    routing and that tripwire are not themselves the control: a fork's run,
+    and a queue run holding a fork's change, execute the workflow files in
+    their own tree, so a fork that edits `preflight`, or adds a workflow,
+    defeats the tripwire; never enqueueing a fork's pull request, and the
+    self-hosted runner cutover below, are the only controls against a hostile
+    one. The proof, the operator's step from an outside account after the
+    flip: a synthetic fork pull request's own run is hosted only, or none
+    until approved; until then, the queue tripwire's proof is
+    `scripts/ci-gate-table.py`'s route rows.
   - **Before outside contributions are accepted (Gate RELEASE, REL-3's
     contributions part):** perform one fail-closed cutover (steps 1–6), or
     make every self-hosted runner a contribution's job can reach disposable
@@ -1400,7 +1433,7 @@ links here rather than carrying the detail inline.
      which is behind this same gate.
 
   When the swap happens it also discharges neighbours cheaply: the real bundle
-  id is already what the tree commits (`systems.proxenos.ProxenosRoot`), so the
+  id is already what the tree commits (`systems.proxenos.Root`), so the
   local uncommitted `defaultBaseURL` / bundle-id edits stop existing; and the
   new App Store Connect key retires `GGX4Z26KZB`, which is most of the "rotate
   the ASC API key at go-public" item above. One convenience the fix creates for
@@ -1500,6 +1533,26 @@ links here rather than carrying the detail inline.
        unrestricted.
      - The v1 floor is a deliberate decision, and the behaviour stays. The
        comment should state the trade-off accurately.
+- **Raw evidence captures: offload after go-public (decided 2026-12-07)**. Tier 3 of
+  `tools/evidence/README.md` "Evidence tiers" (screenshots, recordings, raw
+  dumps; about 86 MB of `docs/prds/*/results/transcripts/` on 2026-12-07) stays
+  in the tree and in history through the public flip; from 2026-12-07 new
+  screenshots, recordings and sensitive captures are archived privately and
+  pinned by digest (`derivation.raw_archive`). At the first track after
+  go-public:
+  1. **Public destination: content-addressed bundles plus a private archive.**
+     Sanitized captures go out as `.tar.zst` bundles (GitHub Releases or an
+     object store), each named in its record by the manifest digest
+     `archive-hash` prints and an `https://` `uri`; unscrubbed screenshots,
+     live fleet telemetry and store or account ceremonies stay private
+     (`visibility: "private"`). Not a sibling evidence repository: it would hold
+     the binaries in git for good and need its own license, CI and scrub lane.
+     Packing the bundle is the build left for then; hashing and verifying exist.
+  2. **Clearing the working tree of historical captures is a separate decision**
+     taken then. No file that `panoptest.toml`'s `gate.evidence` validators
+     (`m23-evidence` … `m46-evidence`) or `tools/gortyn-m*` read moves until those
+     validators are updated or retired by an operator ruling. History is never
+     rewritten (provenance timestamps, above).
 - **Linux bundles carry the Firecracker guest and VMM (recorded
   2026-10-01).** CI's `guest-image-firecracker` job builds the guest from the
   same commit, and every Linux proxd bundle embeds it; so does the release
@@ -1544,3 +1597,12 @@ links here rather than carrying the detail inline.
      way. Measured on Odin, the bundle grew 124.0 MB → 239.3 MB with the guest
      → 240.6 MB with the VMM. Fetching the guest on first use instead would
      be a design change.
+
+- **Cited proofs pending re-check** (`owed/release-readiness/t9/131`): a census
+  found at least 177 places where a closed doc cites a test as proof and the
+  test changed after the doc closed (or after its citation, where the doc's
+  close date could not be found), with no accepted `Re-verified:` trailer since
+  (9 carry one the census refused in form). Until t9/131 re-splices them, those
+  citations are pending: the doc names the test, but whether it still fails when
+  what it guards breaks is not known. The list, and how it was made:
+  `docs/prds/release-readiness/results/t9-75-census/`.

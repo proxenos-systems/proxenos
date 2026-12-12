@@ -2,7 +2,8 @@
 # spec 4.4 / 3.3) -- the Windows sibling of runner-bootstrap-assert-macos.sh.
 # Run at the START of every self-hosted windows job, AFTER the rustup step
 # (a rust-toolchain.toml pin bump must install itself before being
-# asserted).
+# asserted); the nightly refresh job (nightly-cache-refresh.yml
+# refresh-windows) runs it after its wipe, since it holds the disk floor.
 #
 # Design rules (the macOS script's, restated):
 #   - No silent skips: every check either passes or FAILS the run.
@@ -177,7 +178,7 @@ else { Fail 'computecore.dll missing -- HCS platform absent' }
 # --- Disk floors ------------------------------------------------------------
 $freeGb = [math]::Floor((Get-PSDrive C).Free / 1GB)
 if ($freeGb -ge $WorkMinGb) { Ok ("C: free " + $freeGb + " GB") }
-else { Fail ("C: free " + $freeGb + " GB below the " + $WorkMinGb + " GB floor -- no eviction timer exists yet; this floor is the only backstop") }
+else { Fail ("C: free " + $freeGb + " GB below the " + $WorkMinGb + " GB floor -- the nightly wipe (nightly-cache-refresh.yml refresh-windows) bounds target/ when its wipe step runs (not while a check refuses; a target.wipe-* left by a failed delete is retried each night, and fails that night's step while it still cannot be deleted, owed release-readiness/t13/143); NETWORK SERVICE's temp folder is not bounded (owed release-readiness/t9/38) and needs a hand cleanup; this floor is the backstop") }
 $tmpFreeGb = [math]::Floor((Get-PSDrive ([IO.Path]::GetTempPath().Substring(0,1))).Free / 1GB)
 if ($tmpFreeGb -ge $TmpMinGb) { Ok ("TEMP volume free " + $tmpFreeGb + " GB") }
 else { Fail ("TEMP volume free " + $tmpFreeGb + " GB below the " + $TmpMinGb + " GB floor") }
@@ -257,6 +258,8 @@ foreach ($entry in $cloudCredentialPaths) {
 # must also stay outside Hyper-V Administrators: that group is not an admin
 # token, but it may carry the raw HCS authority the separate privilege-floor
 # experiment exists to measure.
+# KEEP IN LOCKSTEP: nightly-cache-refresh.yml refresh-windows' wipe step copies
+# the SID and role tests below, since it runs before this script.
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $sid = $identity.User.Value
 $principal = [Security.Principal.WindowsPrincipal]$identity

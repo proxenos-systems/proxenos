@@ -1,0 +1,56 @@
+#!/usr/bin/env zsh
+# fc-selfskip: the mac-dev half of #920's ONE cited batch (G1-G10, C1, control) on the
+# ci-gate-table suite. Usage, from the worktree, inside macdev-lock-v2 --class shared:
+#   MODE=uncited|cited HEAD_SHA=<full sha> OUT=<results file> zsh <git-ignored>/freeze/local-batch.sh
+# Per splice: the tree is clean at HEAD_SHA; ci.yml's sha256 equals HEAD's blob; the patch
+# applies and `git diff` equals it byte for byte (no offset); the spliced sha256 is logged;
+# one `panoptest run ci-gate-table`; the patch is reversed (also on any exit, by trap) and
+# ci.yml's sha256 equals HEAD's blob again. Then the control, unspliced. The first
+# unexpected verdict or row stops the batch. Each run's meta.json head and dirty flag are
+# logged, and the runs are copied out of the store into <git-ignored>/runs/.
+set -u
+WT=~/workspace/proxenos-wt/fc-selfskip
+CI=.github/workflows/ci.yml
+MODE=${MODE:?uncited or cited}; HEAD_SHA=${HEAD_SHA:?}; OUT=${OUT:?}
+cd "$WT" || exit 2
+[ "$(git rev-parse HEAD)" = "$HEAD_SHA" ] || { echo "STOP: HEAD is $(git rev-parse HEAD), not $HEAD_SHA"; exit 2; }
+[ -z "$(git status --porcelain)" ] || { echo "STOP: worktree not clean"; git status --porcelain; exit 2; }
+blob=$(git show "HEAD:$CI" | shasum -a 256 | cut -c1-64)
+fsha() { shasum -a 256 "$CI" | cut -c1-64; }
+[ "$(fsha)" = "$blob" ] || { echo "STOP: $CI differs from HEAD's blob"; exit 2; }
+applied=""
+trap '[ -n "$applied" ] && git apply -R "$applied" && echo "trap: $applied reversed"' EXIT
+trap 'exit 130' INT TERM HUP
+meta() { python3 -I -c 'import json,sys;m=json.load(open(sys.argv[1]));g=(m.get("context") or {}).get("git") or {};print("meta.head=%s dirty=%s" % (g.get("head"), g.get("dirty")))' ".panoptest/runs/$1/meta.json"; }
+row() { # <label> <run file> <expected verdict> <expected FAIL rows> <spliced sha or ->
+  local id v np fails
+  id=$(/usr/bin/grep -o 'run [0-9Z-]*' "$2" | head -1 | cut -d' ' -f2)
+  v=$(head -1 "$2" | /usr/bin/grep -o 'MET\|VIOLATED\|INSTRUMENT[A-Z_]*' | head -1)
+  np=$(/usr/bin/grep -c '^PASS  ' ".panoptest/runs/$id/stdout.log")
+  fails=$(/usr/bin/grep '^FAIL  ' ".panoptest/runs/$id/stdout.log" | tr '\n' ';')
+  echo "$1 mode=$MODE head=$HEAD_SHA unspliced-ci=$blob spliced-ci=$5 run=$id $v PASS=$np FAIL=[$fails] $(meta "$id") last=[$(tail -1 ".panoptest/runs/$id/stdout.log")]" | tee -a "$OUT"
+  mkdir -p <git-ignored>/runs && rsync -a --exclude artifacts/ ".panoptest/runs/$id/" "<git-ignored>/runs/$id/"
+  [ "$v" = "$3" ] && [ "$fails" = "$4" ] || { echo "STOP: UNEXPECTED $1 (want $3 FAIL=[$4])" | tee -a "$OUT"; exit 3; }
+}
+echo "batch mode=$MODE head=$HEAD_SHA start=$(date)" | tee -a "$OUT"
+for P in G1-fc-env-dropped G2-kvm-exit0 G3-fc-live-if-never G4-fc-guest-arm-eq G5-fc-continue-on-error \
+         G6-fc-nextest-or-true G7-fc-second-exit0 G8-fc-bare-exit G9-fc-arms-swapped G10-fc-comment-expression \
+         C1-fc-comment-only; do
+  patch=<git-ignored>/splices/$P.patch
+  [ "$(fsha)" = "$blob" ] || { echo "STOP: $CI not unspliced before $P"; exit 3; }
+  git apply "$patch" || { echo "STOP: apply $P"; exit 3; }
+  applied=$patch
+  git diff -- "$CI" | cmp -s - "$patch" || { echo "STOP: $P does not land as made"; exit 3; }
+  sp=$(fsha)
+  panoptest run ci-gate-table > "<git-ignored>/run-$P-$MODE-final.txt" 2>&1
+  git apply -R "$patch" && applied=""
+  [ "$(fsha)" = "$blob" ] || { echo "STOP: $P not reversed"; exit 3; }
+  echo "$P reversed: ci.yml sha256 $(fsha)" >> "$OUT"
+  case $P in
+    C1*) row "$P" "<git-ignored>/run-$P-$MODE-final.txt" MET "" "$sp" ;;
+    *)   row "$P" "<git-ignored>/run-$P-$MODE-final.txt" VIOLATED "FAIL  linux-fc-live-step-exact;" "$sp" ;;
+  esac
+done
+panoptest run ci-gate-table > "<git-ignored>/run-control-$MODE-final.txt" 2>&1
+row control "<git-ignored>/run-control-$MODE-final.txt" MET "" -
+echo "batch end=$(date)" | tee -a "$OUT"

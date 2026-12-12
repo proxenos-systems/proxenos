@@ -1,9 +1,12 @@
 name: nightly-cache-refresh
 
-# Wipe BOTH self-hosted build caches and rebuild them from cold — the
+# Wipe the self-hosted build caches and rebuild them from cold — the
 # containerized app-build cache (refresh-app) and the linux lane's warm
-# in-tree target (refresh-linux). Design: docs/build/self-hosted-ci-runner.md
-# "Phase 2". Three purposes:
+# in-tree target (refresh-linux) on every guest, and the warm in-tree target
+# of the self-hosted Windows and macOS runners (refresh-windows,
+# refresh-macos). Design: docs/build/self-hosted-ci-runner.md "Phase 2".
+# Three purposes (1 and 3 cover all four jobs; 2 and the pool fan-out below
+# cover the guest jobs):
 #   1. Disk: each lane's steady-state becomes ONE day's growth instead of an
 #      unbounded plateau (the in-tree target had grown 25.5G -> 60G in eleven
 #      days; TTL-based sweeping structurally lags churn — a workspace-wide
@@ -18,8 +21,8 @@ name: nightly-cache-refresh
 #
 # A red nightly is a SIGNAL (cold path broke), never a merge blocker.
 #
-# EVERY POOL MEMBER, not whichever one wins the queue. Both jobs fan out over
-# vars.LINUX_POOL_MEMBERS, so each self-hosted runner is wiped and rebuilt on
+# EVERY POOL MEMBER, not whichever one wins the queue. Both guest jobs fan out
+# over vars.LINUX_POOL_MEMBERS, so each guest runner is wiped and rebuilt on
 # both lanes every night. Before this, a single unpinned job landed on one
 # member and the others could go days without a wipe — which quietly breaks
 # purpose 1 above, since "one day's growth" becomes "however many nights since
@@ -44,16 +47,27 @@ name: nightly-cache-refresh
 # wherever CI should run, and clear LINUX_POOL_MEMBERS to stop this workflow.
 # Clearing either lane variable alone still disables that lane's refresh, which
 # is the incident-revert posture the jobs below already had.
+#
+# refresh-windows and refresh-macos are not pool jobs: each runs on the one
+# runner its lane's variable (WINDOWS_RUNNER, MACOS_RUNNER) routes to, and
+# clearing that variable, the lane's own rollback, stops it.
+# LINUX_POOL_MEMBERS does not.
 
 on:
   schedule:
-    # 11:17 UTC = 4:17am PDT / 3:17am PST — the operator's quiet hours. An
-    # off-:00 minute dodges GitHub's contended top-of-hour cron slot, which
-    # routinely fires 10-30 min late. Deliberately NO added jitter: the
+    # 14:17 UTC = 7:17am PDT / 6:17am PST — the operator's quiet hours, and
+    # out of the hours merges are most often queued: a merge-queue job
+    # routed to the guests this workflow wipes and rebuilds cold (up to ~90
+    # min each) waits for one during the refresh and then builds cold. Such
+    # a job is linux-app-check or linux-app-build when LINUX_APP_RUNNER
+    # points at the guests (both run on merge_group); ci.yml's linux lane
+    # routes only pull_request runs there. An off-:00 minute dodges
+    # GitHub's contended top-of-hour cron slot, which routinely fires 10-30
+    # min late. Deliberately NO added jitter: the
     # collision domain is the runner's single job slot, and serialization is
     # structural — one job per instance, so this refresh queues behind
     # anything running and vice versa.
-    - cron: "17 11 * * *"
+    - cron: "17 14 * * *"
   workflow_dispatch:
 
 permissions:
@@ -170,6 +184,14 @@ jobs:
         # the seccomp-probe fixture target, node_modules. TTL-based sweeping
         # cannot bound this dir (see the header); a nightly reset can.
         run: git clean -ffdx && git reset --hard HEAD
+      - name: Share one base-image unpack across the daemon tests
+        # The gate's test daemons link one base-image unpack under this
+        # directory, on the runner's disk; unset, the fixture would put that
+        # ~0.9 GB copy in the guest's /tmp tmpfs, against the runner user's
+        # quota, and leave it there for the next PR run
+        # (owed/release-readiness/t13/144).
+        # KEEP IN LOCKSTEP with ci.yml's linux-job copy (the variable's path).
+        run: echo "PROXENOS_TEST_BASE_IMAGE_DIR=${RUNNER_TOOL_CACHE}/proxenos-base-image-unpacked" >>"$GITHUB_ENV"
       - name: Full gate (canonical runner, cold)
         # scripts/gate.sh is the repo's canonical gate (fmt, clippy, nextest,
         # doctests, doc) — reusing it here means zero command drift with the
@@ -194,6 +216,394 @@ jobs:
         run: |
           cargo clippy -p proxenos-daemon --no-default-features --all-targets -- -D warnings
           cargo nextest run -p proxenos-daemon --no-default-features --no-tests=fail -E 'test(mesh_refusal)'
+      - name: Report build-cache disk usage
+        if: always()
+        run: scripts/ci-cache-report.sh
+
+  refresh-windows:
+    # The windows lane's twin: wipe the self-hosted Windows runner's warm
+    # in-tree target/ and rebuild it with the lane's own commands. A
+    # persistent runner's target/ only grows (one reached 298.5 GB, and
+    # the lane's rustdoc step went from ~2 min to ~26 min); a nightly wipe
+    # bounds it to one day's growth. Keyed on the lane's own lever, so
+    # unsetting WINDOWS_RUNNER (the lane's rollback) also stops this job.
+    if: vars.WINDOWS_RUNNER != ''
+    # The fallback is ci.yml's and is never reached: the `if` above skips the
+    # job first. It is there so an unset variable never meets fromJSON('').
+    # Reached anyway, the wipe step refuses a hosted runner.
+    runs-on: ${{ fromJSON(vars.WINDOWS_RUNNER || '"windows-latest"') }}
+    # A cold Windows job measured 17m51s (clippy + nextest + rustdoc); ~3x.
+    timeout-minutes: 60
+    # The windows lane's autocrlf setting (see its comment in ci.yml): this
+    # job's checkout must write the same LF bytes the lane builds.
+    env:
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: "false"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          # Not -x: the wipe below removes target/ alone, after its checks.
+          clean: ${{ runner.environment == 'github-hosted' }}
+      - name: Reset tree, preserving ignored build caches (self-hosted)
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        run: git clean -ffd && git reset --hard HEAD
+      - name: eol=lf paths are checked out LF
+        # The windows lane's step, verbatim, so the warm builds the same bytes.
+        # KEEP IN LOCKSTEP with ci.yml's windows job.
+        # .gitattributes pins *.rs / *.sh / *.sql to LF because tests read them
+        # byte for byte. A checkout made before a rule existed keeps its CRLF
+        # files (checkout and reset rewrite only what changed), so a persistent
+        # runner's tree can disagree with the rules this commit carries; the
+        # job's autocrlf setting stops new CRLF, not the CRLF already written.
+        # The job heals it here: drop ONLY the CRLF paths from the index and
+        # reset, which rewrites those files under this commit's attributes.
+        # Every other file keeps its mtime, so cargo rebuilds only the crates
+        # that held one. Each rewrite is a warning annotation, so a heal after
+        # the first one is drift worth a look; CRLF that survives the rewrite
+        # fails the job.
+        shell: bash
+        run: |
+          set -euo pipefail
+          list="$RUNNER_TEMP/eol-lf-crlf-paths"
+          crlf_paths() {
+            local rec
+            : > "$list"
+            while IFS= read -r -d '' rec; do
+              if [[ "${rec%%$'\t'*}" =~ ^i/lf\ +w/crlf\ +attr/.*eol=lf ]]; then
+                printf '%s\0' "${rec#*$'\t'}" >> "$list"
+              fi
+            done < <(git ls-files -z --eol)
+            tr -cd '\0' < "$list" | wc -c | tr -d ' '
+          }
+          n="$(crlf_paths)"
+          if [ "$n" -gt 0 ]; then
+            echo "::warning::$n eol=lf file(s) were checked out CRLF; rewriting only those under this commit's attributes"
+            GIT_LITERAL_PATHSPECS=1 git rm --cached -q --pathspec-from-file="$list" --pathspec-file-nul
+            git reset -q --hard
+            n="$(crlf_paths)"
+          fi
+          if [ "$n" -gt 0 ]; then
+            tr '\0' '\n' < "$list" | head -n 20
+            echo "::error::$n eol=lf file(s) are still checked out CRLF after the rewrite (the first 20 above)"
+            exit 1
+          fi
+          echo "every eol=lf path is checked out LF"
+      - name: Rust toolchain (rust-toolchain.toml)
+        shell: bash
+        run: |
+          rustup --version
+          rustup show active-toolchain || rustup toolchain install
+          rustup show active-toolchain
+          rustc -vV
+      - name: Wipe target/ (checked, renamed aside, then deleted)
+        # Every check runs before the first delete. A failed check on target/,
+        # the identity or the workspace fails the job without deleting
+        # anything; an earlier aside that fails one is skipped instead
+        # (below). The rename means an interrupted delete never
+        # leaves a half-deleted target/ for cargo to reuse. Its aside, left by
+        # a failed or interrupted delete, is removed by the next night's run
+        # (owed t13/143): the lanes' Reset tree (git clean without -x) keeps
+        # the ignored paths in it (.gitignore's bare `debug` matches its
+        # debug/; git's documented behaviour, seen with git 2.54 on macOS, not
+        # measured on this runner), and each night's aside takes a new name.
+        # The glob below only lists: a listed name is deleted only if it is
+        # one this step makes and passes target/'s checks, and only by that
+        # exact path; one that fails them is never deleted: it is named in an
+        # error and skipped, target/ is still wiped, and the step fails each
+        # night until it passes the checks or is removed by hand. An earlier
+        # aside that passes them but cannot be deleted (a locked or denied
+        # file, maybe why it was left) is named in an error and does not stop
+        # target/'s wipe; the step then fails, so that night's warm is
+        # skipped, each night it still cannot be deleted (a lock may clear; a
+        # denied file is removed by hand). This night's aside that cannot be
+        # deleted is named in an error too, and the step fails; the next night
+        # retries it. This job holds the runner's one slot, so nothing else is
+        # using target/ or an aside (no process check needed).
+        shell: bash
+        env:
+          RUNNER_ENV: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error title=target wipe refused::$*"; exit 1; }
+          [ "$RUNNER_ENV" = self-hosted ] || fail "runner is $RUNNER_ENV; only a self-hosted runner keeps a target/ to wipe"
+          # Only as the lanes' identity: NETWORK SERVICE (S-1-5-20), not
+          # elevated. The bootstrap assertions check the same, with the same
+          # expressions (scripts/runner-bootstrap-assert-windows.ps1, its
+          # service identity section; KEEP IN LOCKSTEP), but run after this
+          # step since they hold the disk floor; an elevated delete below could
+          # reach past an inner junction. The SID test catches SYSTEM and any
+          # admin account; the role test is the backstop. Its first real run
+          # is the first nightly: until then, that -Command runs under the
+          # box's execution policy is assumed (refused, it fails closed,
+          # deleting nothing).
+          who="$(powershell.exe -NoProfile -NonInteractive -Command \
+            "\$i = [Security.Principal.WindowsIdentity]::GetCurrent(); \$a = ([Security.Principal.WindowsPrincipal]\$i).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator); Write-Output (\$i.Name + ' ' + \$i.User.Value + ' admin=' + \$a); if (\$i.User.Value -ne 'S-1-5-20' -or \$a) { exit 3 }" \
+            | tr -d '\r')" || fail "runner identity ${who:-unreadable}: the wipe runs only as NETWORK SERVICE (S-1-5-20), not elevated"
+          echo "runner identity: $who"
+          # The lanes check out to the default path; so must this job.
+          ws="$(cygpath -u "$GITHUB_WORKSPACE")"
+          want="$(cygpath -u "$RUNNER_WORKSPACE")/${GITHUB_REPOSITORY#*/}"
+          [ "$ws" = "$want" ] || fail "workspace is $ws, not the lanes' checkout $want"
+          # Where cargo builds here (CARGO_TARGET_DIR or a config target-dir
+          # would move it): it must be the target/ this step wipes.
+          td="$(cargo metadata --no-deps --format-version 1 \
+            | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p' | sed 's/\\\\/\\/g')"
+          [ -n "$td" ] || fail "cargo metadata reported no target_directory"
+          [ "$(cygpath -u "$td")" = "$ws/target" ] || fail "cargo builds in $td, not $ws/target"
+          cd "$ws"
+          # A real directory: not a link, not a reparse point (a junction or
+          # mount point, which bash's -L may not report), readable. -Command
+          # is not a script file, so the box's Restricted execution policy
+          # should not block it: assumed until the first nightly, as for the
+          # identity check above.
+          # It names what failed in $why and returns 1; the caller decides.
+          checked_dir() {
+            { [ -d "$1" ] && [ ! -L "$1" ]; } || { why="$ws/$1 is not a real directory"; return 1; }
+            local w
+            w="$(cygpath -w "$ws/$1")"
+            powershell.exe -NoProfile -NonInteractive -Command \
+              "if ((Get-Item -LiteralPath '$w' -Force -ErrorAction Stop).Attributes -band [IO.FileAttributes]::ReparsePoint) { exit 3 }" \
+              || { why="$w is a reparse point (a symlink, junction or mount point), or could not be read"; return 1; }
+          }
+          # Earlier nights' asides, listed in $ws only. nullglob is set for
+          # the listing alone.
+          shopt -s nullglob
+          listed=(target.wipe-*)
+          shopt -u nullglob
+          asides=()
+          bad=0
+          for a in ${listed[@]+"${listed[@]}"}; do
+            if [[ "$a" =~ ^target\.wipe-[0-9]+-[0-9]+$ ]]; then
+              # One that fails a check is never deleted: it is named, skipped,
+              # and fails the step at its end; target/ is still wiped.
+              if checked_dir "$a"; then
+                asides+=("$a")
+              else
+                echo "::error title=target wipe::skipped an earlier aside: $why; it fails this step each night until it passes the checks or is removed by hand"
+                bad=1
+              fi
+            else
+              # Printable ASCII only: a newline in a name would start a
+              # workflow command of its own.
+              echo "::warning title=target wipe::left $(printf '%s' "$ws/$a" | LC_ALL=C tr -c ' -~' '?') in place: not a name this step makes"
+            fi
+          done
+          have_target=0
+          if [ -e target ] || [ -L target ]; then
+            checked_dir target || fail "$why"
+            have_target=1
+          fi
+          aside="target.wipe-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          { [ ! -e "$aside" ] && [ ! -L "$aside" ]; } || fail "$ws/$aside already exists"
+          # Every check has run: only now is anything deleted, and only what
+          # passed. An earlier aside that cannot be deleted is named and does
+          # not stop target/'s wipe; the step fails at its end.
+          for a in ${asides[@]+"${asides[@]}"}; do
+            # By design, not measured on this runner: rm removes a link or
+            # junction inside the tree without descending into it.
+            if rm -rf -- "$ws/${a:?}"; then
+              echo "deleted an earlier aside, $ws/$a"
+            else
+              echo "::error title=target wipe::could not delete the earlier aside $ws/$a; it fails this step each night it still cannot be deleted (a lock may clear; a denied file is removed by hand)"
+              bad=1
+            fi
+          done
+          if [ "$have_target" = 0 ]; then
+            echo "no target/ in $ws: nothing to wipe"
+            [ "$bad" = 0 ] || exit 1
+            exit 0
+          fi
+          mv target "$aside"
+          echo "renamed $ws/target -> $ws/$aside"
+          if ! rm -rf -- "$ws/${aside:?}"; then
+            echo "::error title=target wipe::could not delete this night's aside $ws/$aside (target/ was renamed, not deleted); the next night retries it"
+            exit 1
+          fi
+          echo "deleted $ws/$aside"
+          [ "$bad" = 0 ] || exit 1
+      - name: Runner bootstrap assertions (self-hosted)
+        # The lane's posture check (never elevated, no credentials), run
+        # after the wipe and before the warm. It holds the 60 GB disk floor,
+        # so run first it would stop a runner under the floor from ever
+        # being wiped; the wipe step's own checks, its identity check
+        # included, guard what it deletes.
+        # shell: cmd for the reason ci.yml gives.
+        if: runner.environment == 'self-hosted'
+        shell: cmd
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\runner-bootstrap-assert-windows.ps1
+      # The windows lane's build commands, verbatim, so its next job finds
+      # every artifact fresh. Doctests are not warmed: they compile when they
+      # run (no --no-run), and nextest has already built their libraries.
+      - name: clippy (full workspace)
+        shell: bash
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: nextest (build only)
+        env:
+          PROXENOS_RUN_WINDOWS_IPC_TESTS: "1"
+        shell: bash
+        run: cargo nextest run --workspace --profile ci --color never --no-run
+      - name: rustdoc
+        shell: bash
+        run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace
+      - name: Cache report
+        # ci.yml's windows step, verbatim. KEEP IN LOCKSTEP with it. After a
+        # refused wipe this sizes the target/ that was left in place.
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: bash
+        env:
+          CI_CACHE_REPORT_TARGET_ONLY: "1"
+        run: scripts/ci-cache-report.sh
+
+  refresh-macos:
+    # The macos lane's twin, on the self-hosted macOS runner: same wipe, then
+    # the lane's build commands. That runner also takes the ios lane
+    # (IOS_RUNNER names the same box), but the ios lane builds only in its
+    # own workspaces' targets (ios/mesh-cert-ffi, macos/proxenos-factor-ffi),
+    # which stay; the shared root target/ is the macos lane's, so its lever
+    # gates this job.
+    if: vars.MACOS_RUNNER != ''
+    # Unreachable fallback, as in refresh-windows.
+    runs-on: ${{ fromJSON(vars.MACOS_RUNNER || '"macos-15"') }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          clean: ${{ runner.environment == 'github-hosted' }}
+      - name: Reset tree, preserving ignored build caches (self-hosted)
+        if: runner.environment == 'self-hosted'
+        run: git clean -ffd && git reset --hard HEAD
+      - name: Rust toolchain (rust-toolchain.toml)
+        shell: bash
+        run: |
+          rustup --version
+          rustup show active-toolchain || rustup toolchain install
+          rustup show active-toolchain
+          rustc -vV
+      - name: Provide empty prebuilt macOS guest image
+        # Verbatim from the macos lane: proxenos-sandbox's build.rs watches
+        # this variable, so a warm built without it would not be the
+        # lane's cache.
+        run: |
+          img="$RUNNER_TEMP/empty-macos-guest.tar.zst"
+          touch "$img"
+          echo "PROXENOS_PREBUILT_MACOS_GUEST_IMAGE=$img" >> "$GITHUB_ENV"
+      - name: Wipe target/ (checked, renamed aside, then deleted)
+        # refresh-windows' wipe, in macOS terms.
+        env:
+          RUNNER_ENV: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error title=target wipe refused::$*"; exit 1; }
+          [ "$RUNNER_ENV" = self-hosted ] || fail "runner is $RUNNER_ENV; only a self-hosted runner keeps a target/ to wipe"
+          # Never as root. The bootstrap assertions refuse a root runner (their
+          # sudo posture probe) but run after this step, since they hold the
+          # disk floor. Only root changes what rm can delete; a passwordless
+          # sudo grant does not elevate rm.
+          uid="$(id -u)" || fail "could not read the runner's uid"
+          [ -n "$uid" ] || fail "could not read the runner's uid"
+          [ "$uid" != 0 ] || fail "runner is root; the wipe runs only unprivileged"
+          ws="$GITHUB_WORKSPACE"
+          want="$RUNNER_WORKSPACE/${GITHUB_REPOSITORY#*/}"
+          [ "$ws" = "$want" ] || fail "workspace is $ws, not the lanes' checkout $want"
+          td="$(cargo metadata --no-deps --format-version 1 \
+            | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')"
+          [ -n "$td" ] || fail "cargo metadata reported no target_directory"
+          [ "$td" = "$ws/target" ] || fail "cargo builds in $td, not $ws/target"
+          cd "$ws"
+          # A real directory that is not itself a mount point (on its parent's
+          # filesystem), so mv is a rename, never a copy. Only the named
+          # directory is checked: rm -rf still descends into a filesystem
+          # mounted below it, as it already did on target/ before this step
+          # deleted earlier asides.
+          # It names what failed in $why and returns 1, as in refresh-windows.
+          checked_dir() {
+            { [ -d "$1" ] && [ ! -L "$1" ]; } || { why="$ws/$1 is not a real directory"; return 1; }
+            local tdev pdev
+            tdev="$(stat -f %d "$1")"
+            pdev="$(stat -f %d .)"
+            { [ -n "$tdev" ] && [ "$tdev" = "$pdev" ]; } || { why="$ws/$1 is a mount point, or could not be read"; return 1; }
+          }
+          # Earlier nights' asides, as in refresh-windows.
+          shopt -s nullglob
+          listed=(target.wipe-*)
+          shopt -u nullglob
+          asides=()
+          bad=0
+          for a in ${listed[@]+"${listed[@]}"}; do
+            if [[ "$a" =~ ^target\.wipe-[0-9]+-[0-9]+$ ]]; then
+              # One that fails a check is never deleted: it is named, skipped,
+              # and fails the step at its end; target/ is still wiped.
+              if checked_dir "$a"; then
+                asides+=("$a")
+              else
+                echo "::error title=target wipe::skipped an earlier aside: $why; it fails this step each night until it passes the checks or is removed by hand"
+                bad=1
+              fi
+            else
+              # Printable ASCII only: a newline in a name would start a
+              # workflow command of its own.
+              echo "::warning title=target wipe::left $(printf '%s' "$ws/$a" | LC_ALL=C tr -c ' -~' '?') in place: not a name this step makes"
+            fi
+          done
+          have_target=0
+          if [ -e target ] || [ -L target ]; then
+            checked_dir target || fail "$why"
+            have_target=1
+          fi
+          aside="target.wipe-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          { [ ! -e "$aside" ] && [ ! -L "$aside" ]; } || fail "$ws/$aside already exists"
+          # Every check has run: only now is anything deleted, as in
+          # refresh-windows.
+          for a in ${asides[@]+"${asides[@]}"}; do
+            if rm -rf -- "$ws/${a:?}"; then
+              echo "deleted an earlier aside, $ws/$a"
+            else
+              echo "::error title=target wipe::could not delete the earlier aside $ws/$a; it fails this step each night it still cannot be deleted (a lock may clear; a denied file is removed by hand)"
+              bad=1
+            fi
+          done
+          if [ "$have_target" = 0 ]; then
+            echo "no target/ in $ws: nothing to wipe"
+            [ "$bad" = 0 ] || exit 1
+            exit 0
+          fi
+          mv target "$aside"
+          echo "renamed $ws/target -> $ws/$aside"
+          if ! rm -rf -- "$ws/${aside:?}"; then
+            echo "::error title=target wipe::could not delete this night's aside $ws/$aside (target/ was renamed, not deleted); the next night retries it"
+            exit 1
+          fi
+          echo "deleted $ws/$aside"
+          [ "$bad" = 0 ] || exit 1
+      - name: Runner bootstrap assertions (self-hosted)
+        # After the wipe, as in refresh-windows: it holds the disk floor.
+        if: runner.environment == 'self-hosted'
+        run: scripts/runner-bootstrap-assert-macos.sh
+      # The macos lane's build commands, verbatim. Not warmed: rustfmt (no
+      # build), doctests (compiled when run), and the factor-FFI, approval
+      # helper and test-binary exec steps (their own targets, or no build).
+      - name: clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: test binaries (nextest, build only)
+        # The lane builds these through scripts/warm-macos-test-binaries.sh
+        # (`cargo nextest list --profile ci`), the same build.
+        run: cargo nextest run --workspace --profile ci --no-run
+      - name: doc
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --no-deps --workspace
+      - name: clippy (proxenos-app, desktop)
+        run: cargo clippy -p proxenos-app --features desktop --all-targets -- -D warnings
+      - name: test binaries (proxenos-app, desktop, build only)
+        run: cargo nextest run -p proxenos-app --features desktop --no-run
+      - name: doc (proxenos-app, desktop)
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --no-deps -p proxenos-app --features desktop
       - name: Report build-cache disk usage
         if: always()
         run: scripts/ci-cache-report.sh

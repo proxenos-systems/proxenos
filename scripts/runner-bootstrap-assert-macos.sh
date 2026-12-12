@@ -3,7 +3,9 @@
 # §4.4): fail LOUDLY if any capability the runner's labels advertise is
 # dishonest, and confirm the credential-absence posture a dedicated runner
 # box promises (§4.3/§3.6). Run at the start of every self-hosted macOS job
-# (guarded on runner.environment) and by hand during provisioning.
+# (guarded on runner.environment) and by hand during provisioning; the
+# nightly refresh job (nightly-cache-refresh.yml refresh-macos) runs it after
+# its wipe, since it holds the disk floor.
 #
 # Design rules:
 # - No silent skips (§3.3): every check either passes or FAILS the script.
@@ -150,7 +152,7 @@ free_gb() { df -g "$1" 2>/dev/null | awk 'NR==2 {print $4}'; }
 work_free="$(free_gb "$HOME")"
 [ "${work_free:-0}" -ge "$WORK_MIN_GB" ] \
     && ok "work volume ${work_free}G free (floor ${WORK_MIN_GB}G)" \
-    || fail "work volume has ${work_free:-?}G free, floor is ${WORK_MIN_GB}G — no eviction timer exists on this box yet; this floor is the only backstop"
+    || fail "work volume has ${work_free:-?}G free, floor is ${WORK_MIN_GB}G — the nightly wipe (nightly-cache-refresh.yml refresh-macos) bounds target/ when its wipe step runs (not while a check refuses; a target.wipe-* left by a failed delete is retried each night, and fails that night's step while it still cannot be deleted, owed release-readiness/t13/143); this floor is the backstop"
 tmp_free="$(free_gb "${TMPDIR:-/tmp}")"
 [ "${tmp_free:-0}" -ge "$TMP_MIN_GB" ] \
     && ok "tmp ${tmp_free}G free (floor ${TMP_MIN_GB}G)" \

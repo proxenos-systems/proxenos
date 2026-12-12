@@ -452,12 +452,45 @@ impl AgentConnectionSink for StubAgentSink {
 /// The env-gated live-lane fixture (Odin): a REAL `firecracker` binary + a
 /// REAL guest image (`vmlinux` + `rootdisk.ext4`), returned iff
 /// `PROXENOS_LIVE_FIRECRACKER_TESTS=1` AND the three artifact env vars point at
-/// existing files. `None` skips the test (the AVF-idiom gate). The artifact
+/// existing files. `None` skips the test (the AVF-idiom gate); past the opt-in,
+/// a give-up goes through [`defer_live_firecracker`]. The artifact
 /// env vars are TEST inputs only — the daemon reads the embedded, digest-pinned
 /// image (byzantion/8.2); the backend takes plain paths, so a live test sources
 /// them however it likes.
 async fn build_live_fixture() -> Option<Fixture> {
     build_live_fixture_with(None).await
+}
+
+/// A live-fixture give-up AFTER the opt-in (an unset or missing VMM, kernel
+/// or rootdisk): a failure under `PROXENOS_REQUIRE_LIVE_SANDBOX` (ci.yml's
+/// Firecracker live-tier step), else a `DEFERRED[live-sandbox]` skip line: the
+/// daemon suites' `defer_live_sandbox` shape, but with no test name. The
+/// opt-in itself never comes here: the workspace test step sets the switch
+/// without the opt-in, hosted runners included, and there these tests must
+/// still skip.
+#[track_caller]
+fn defer_live_firecracker(why: &str) {
+    assert!(
+        std::env::var_os("PROXENOS_REQUIRE_LIVE_SANDBOX").is_none(),
+        "PROXENOS_REQUIRE_LIVE_SANDBOX is set, but the Firecracker live fixture could not be \
+         built: {why}"
+    );
+    eprintln!("skipping firecracker live test: DEFERRED[live-sandbox]: {why}");
+}
+
+/// The existing file `name` points at, or `None` after
+/// [`defer_live_firecracker`] (which fails the test under the switch).
+#[track_caller]
+fn live_artifact(name: &str) -> Option<PathBuf> {
+    let Some(p) = std::env::var_os(name).map(PathBuf::from) else {
+        defer_live_firecracker(&format!("{name} is unset"));
+        return None;
+    };
+    if !p.exists() {
+        defer_live_firecracker(&format!("{name} = {} does not exist", p.display()));
+        return None;
+    }
+    Some(p)
 }
 
 /// [`build_live_fixture`] with an agent sink wired into the backend, for the
@@ -471,22 +504,9 @@ async fn build_live_fixture_with(agent: Option<Arc<StubAgentSink>>) -> Option<Fi
         );
         return None;
     }
-    let binary = PathBuf::from(std::env::var_os("PROXENOS_FIRECRACKER_BINARY")?);
-    let guest_kernel = PathBuf::from(std::env::var_os("PROXENOS_FIRECRACKER_GUEST_KERNEL")?);
-    let guest_rootdisk = PathBuf::from(std::env::var_os("PROXENOS_FIRECRACKER_GUEST_ROOTDISK")?);
-    for (name, p) in [
-        ("PROXENOS_FIRECRACKER_BINARY", &binary),
-        ("PROXENOS_FIRECRACKER_GUEST_KERNEL", &guest_kernel),
-        ("PROXENOS_FIRECRACKER_GUEST_ROOTDISK", &guest_rootdisk),
-    ] {
-        if !p.exists() {
-            eprintln!(
-                "skipping firecracker live test: {name} = {} does not exist",
-                p.display()
-            );
-            return None;
-        }
-    }
+    let binary = live_artifact("PROXENOS_FIRECRACKER_BINARY")?;
+    let guest_kernel = live_artifact("PROXENOS_FIRECRACKER_GUEST_KERNEL")?;
+    let guest_rootdisk = live_artifact("PROXENOS_FIRECRACKER_GUEST_ROOTDISK")?;
 
     let tmp = TempDir::new().unwrap();
     let state_dir = tmp.path().to_path_buf();
@@ -2711,9 +2731,12 @@ fn err(r: &ExecutionReport) -> String {
 
 /// The byzantion/9.4 live lane: a REAL Firecracker micro-VM with a writable
 /// host `Bind` served as a 9p share (byzantion/9.3), proving the round-trip
-/// both directions and the S8 mmap-exec property (execve out of a `cache=mmap`
-/// 9p mount). Skips unless PROXENOS_LIVE_FIRECRACKER_TESTS=1 + a guest image
-/// built from a tree carrying the 9.4 `proxenos.mount9p` entrypoint branch.
+/// both directions and the S8 mmap-exec property (an ELF and a shared object
+/// on the 9p share mapped executable). S8 does not tell `cache=mmap` from
+/// `cache=none`: both admit the private maps an exec makes
+/// (owed/release-readiness/t13/134). Skips unless
+/// PROXENOS_LIVE_FIRECRACKER_TESTS=1 + a guest image built from a tree carrying
+/// the 9.4 `proxenos.mount9p` entrypoint branch.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn live_fc_writable_bind_roundtrip() {
     let _ = tracing_subscriber::fmt()
@@ -2743,6 +2766,14 @@ async fn live_fc_writable_bind_roundtrip() {
         }],
         ..live_vm_spec()
     };
+    // Every pass is minted before create (one capability check per exec, as
+    // `exec_sh` makes), and the probe reports each step's failure as a value,
+    // so nothing between create and destroy may panic: a failing step still
+    // destroys the VM before the test asserts.
+    let write_pass = fx.mint_pass().await;
+    let read_pass = fx.mint_pass().await;
+    let s8_pass = fx.mint_pass().await;
+    let destroy_pass = fx.mint_pass().await;
     let sandbox = fx
         .backend
         .create(
@@ -2755,76 +2786,131 @@ async fn live_fc_writable_bind_roundtrip() {
         )
         .await
         .expect("create a real Firecracker sandbox with a writable 9p Bind");
-    wait_for_handshake(&fx, sandbox.id).await;
-    eprintln!("FC-LIVE-9P: booted with /workspace bound over 9p");
+    let probe: Result<(), String> = async {
+        try_wait_for_handshake(&fx, sandbox.id).await?;
+        eprintln!("FC-LIVE-9P: booted with /workspace bound over 9p");
 
-    // Round-trip A: the guest writes -> the host observes the file on the share.
-    let w = exec_sh(
-        &fx,
-        sandbox.id,
-        "echo guest-wrote-this > /workspace/from-guest.txt && sync",
-    )
-    .await;
-    assert_eq!(
-        w.exit_code,
-        Some(0),
-        "guest write failed; stderr={}",
-        err(&w)
-    );
-    let host_saw = std::fs::read_to_string(host_share.path().join("from-guest.txt"))
-        .expect("the host must see the guest-written file on the 9p share");
-    assert_eq!(
-        host_saw.trim(),
-        "guest-wrote-this",
-        "guest->host 9p content"
-    );
-    eprintln!("FC-LIVE-9P: guest->host write OK");
-
-    // Round-trip B: the host wrote from-host.txt at setup -> the guest reads it.
-    let r = exec_sh(&fx, sandbox.id, "cat /workspace/from-host.txt").await;
-    assert_eq!(
-        r.exit_code,
-        Some(0),
-        "guest read failed; stderr={}",
-        err(&r)
-    );
-    assert!(
-        out(&r).contains("host-wrote-this"),
-        "the guest must read the host-written file; out={} stderr={}",
-        out(&r),
-        err(&r)
-    );
-    eprintln!("FC-LIVE-9P: host->guest read OK");
-
-    // S8 (mmap-exec): copy a dynamic binary ONTO the cache=mmap share, then
-    // execve it out of the mount. `cache=none` would refuse the mmap the ELF
-    // loader needs; this proves `cache=mmap` admits execve/dlopen from the
-    // workspace — the property the phase-9 S8 probe cares about (a harness
-    // execve's tools out of /workspace: esbuild, `.node` addons). Node is a
-    // real dynamically-linked binary (it also dlopens libs from the rootfs),
-    // so `node --version` from the share exercises both. Network-free, so it
-    // runs on every live pass; no `cache=loose` fallback is needed.
-    let x = exec_sh(
-        &fx,
-        sandbox.id,
-        "cp \"$(command -v node)\" /workspace/node-fromshare && /workspace/node-fromshare --version",
-    )
-    .await;
-    assert_eq!(
-        x.exit_code,
-        Some(0),
-        "S8 mmap-exec: a binary on the cache=mmap 9p share must execve; stderr={}",
-        err(&x)
-    );
-    eprintln!(
-        "FC-LIVE-9P: S8 mmap-exec OK (node {} from the share)",
-        out(&x).trim()
-    );
-
-    fx.backend
-        .destroy(fx.mint_pass().await, sandbox.id, "test done".into())
+        // Round-trip A: the guest writes -> the host observes the file on the share.
+        let w = try_exec_with_wall(
+            &fx,
+            write_pass,
+            sandbox.id,
+            &[
+                "sh",
+                "-c",
+                "echo guest-wrote-this > /workspace/from-guest.txt && sync",
+            ],
+            vec![],
+            Duration::from_secs(15),
+        )
         .await
-        .unwrap();
+        .map_err(|e| format!("round-trip A (guest write): {e}"))?;
+        if w.exit_code != Some(0) {
+            return Err(format!(
+                "round-trip A: guest write failed (exit_code={:?}); stderr={}",
+                w.exit_code,
+                err(&w)
+            ));
+        }
+        let host_saw = std::fs::read_to_string(host_share.path().join("from-guest.txt"))
+            .map_err(|e| format!("round-trip A: the host must see the guest-written file: {e}"))?;
+        if host_saw.trim() != "guest-wrote-this" {
+            return Err(format!("round-trip A: guest->host 9p content {host_saw:?}"));
+        }
+        eprintln!("FC-LIVE-9P: guest->host write OK");
+
+        // Round-trip B: the host wrote from-host.txt at setup -> the guest reads it.
+        let r = try_exec_with_wall(
+            &fx,
+            read_pass,
+            sandbox.id,
+            &["sh", "-c", "cat /workspace/from-host.txt"],
+            vec![],
+            Duration::from_secs(15),
+        )
+        .await
+        .map_err(|e| format!("round-trip B (guest read): {e}"))?;
+        if r.exit_code != Some(0) || !out(&r).contains("host-wrote-this") {
+            return Err(format!(
+                "round-trip B: guest read failed (exit_code={:?}); out={} stderr={}",
+                r.exit_code,
+                out(&r),
+                err(&r)
+            ));
+        }
+        eprintln!("FC-LIVE-9P: host->guest read OK");
+
+        // S8 (mmap-exec): a harness execve's tools out of /workspace and its
+        // runtimes load shared objects from it (esbuild, `.node` addons), so an
+        // ELF on the share must be mapped executable by the kernel's ELF loader,
+        // and a shared object on it by `ld.so` (the `_dl_map_object` path a
+        // `dlopen` takes). Both files are copied from the guest's rootfs and are
+        // small, so the step writes little to the share: `cat` needs only
+        // libc, and libattr is a Pre-Depends of Essential coreutils. Exit 0 alone
+        // does not prove the preload half (`ld.so` only warns about a preload it
+        // cannot map, then runs the program), so the program prints its own maps
+        // and each file must have an executable mapping by its path on the share.
+        // Both maps are private, so S8 pins exec-mappability, not the cache mode.
+        let s8_started = std::time::Instant::now();
+        let x = try_exec_with_wall(
+            &fx,
+            s8_pass,
+            sandbox.id,
+            &[
+                "sh",
+                "-c",
+                concat!(
+                    "set -e; cp /usr/bin/cat /workspace/s8-cat; ",
+                    "cp /usr/lib/x86_64-linux-gnu/libattr.so.1 /workspace/s8-libattr.so.1; ",
+                    "LD_PRELOAD=/workspace/s8-libattr.so.1 /workspace/s8-cat /proc/self/maps",
+                ),
+            ],
+            vec![],
+            Duration::from_secs(15),
+        )
+        .await
+        .map_err(|e| format!("S8 mmap-exec: {e}"))?;
+        let s8_ms = s8_started.elapsed().as_millis();
+        let maps = out(&x);
+        if x.exit_code != Some(0) {
+            return Err(format!(
+                "S8 mmap-exec: the script did not exit 0 (exit_code={:?}, termination={:?}); \
+                 stdout={maps} stderr={}",
+                x.exit_code,
+                x.termination,
+                err(&x)
+            ));
+        }
+        for path in ["/workspace/s8-cat", "/workspace/s8-libattr.so.1"] {
+            // A maps line's fields: address, perms, offset, dev, inode, path.
+            let mapped_exec = maps.lines().any(|line| {
+                let fields: Vec<&str> = line.split_ascii_whitespace().collect();
+                fields.get(1).is_some_and(|perms| perms.contains('x'))
+                    && fields.get(5) == Some(&path)
+            });
+            if !mapped_exec {
+                return Err(format!(
+                    "S8 mmap-exec: no executable mapping of {path}; stdout={maps} stderr={}",
+                    err(&x)
+                ));
+            }
+        }
+        eprintln!(
+            "FC-LIVE-9P: S8 mmap-exec OK (cat + libattr.so.1 mapped from the share; {s8_ms} ms)"
+        );
+        Ok(())
+    }
+    .await;
+    if let Err(e) = &probe {
+        eprintln!("FC-LIVE-9P: failed, destroying before the assert: {e}");
+    }
+    fx.backend
+        .destroy(destroy_pass, sandbox.id, "test done".into())
+        .await
+        .expect("destroy the writable-bind sandbox");
+    if let Err(e) = probe {
+        panic!("{e}");
+    }
 }
 
 /// The byzantion/8.2 live lane: boot a REAL Firecracker micro-VM from the

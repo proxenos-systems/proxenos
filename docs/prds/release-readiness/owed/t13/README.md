@@ -137,11 +137,11 @@
 
 **[67](./67-entitlementd-never-deletes-ended-subscription-rows.md)** entitlementd never deletes ended subscription rows — Fixed · hardening · cost. Fixed: 2fda287b, b3b55b5e, 07fd82f7, #832 (2026-11-09) — entitlementd deletes a row 180 days after its paid period ends, on both rails, with `secure_delete` and the write-ahead log emptied after each delete; the sweep holds an `app_store` row Apple never reported as ended; `root delete <hash>` deletes one root's rows on request. Close text and proofs: the release-readiness PRD's T13q block (`results/T13q.jsonl`). True on a host once it runs a build that holds the change; production at the `future/0325` redeploy.
 
-**[68](./68-the-subscription-view-omits-the-period-and-renewal-terms.md)** the subscription view omits the period and the renewal terms — Owed · defect · medium · cost.
+**[68](./68-the-subscription-view-omits-the-period-and-renewal-terms.md)** the subscription view omits the period and the renewal terms — Fixed · defect · medium · cost. Fixed: #828 (2026-11-09) — the purchase screen shows the price with its period ("$9.99 / year"; the price alone for a product with no subscription period) and one auto-renew sentence under the consent sentence (it renews automatically unless cancelled at least 24 hours before the current period ends; manage or cancel it in the subscription settings of the Apple Account), and says "free" only for a free-trial offer, a paid introductory offer showing no line; the wording and scope are operator-ruled (rr-ios-subscription-period-1, -2), and the three user-facing "Apple ID" strings became "Apple Account" in the same PR; deviations: the candidate fix said "the App Store account settings" and the ruled sentence names the Apple Account's subscription settings, and a free trial in a unit StoreKit adds later now shows no intro line; pinned by seven `@Test`s in `PeriodTextTests` (the period words, the price with and without a period, the free-trial line, no line for a paid offer), each red under at least one of six hand splices: patches `git apply`'d to `PeriodText.swift` and run through `ios/tools/simulator-tests.sh`, control 202 of 202, each splice failing only its named tests (A 2, B 4, C 1, D 2, E 1, F 1 of 202), outputs saved outside the repository (in the builder's worktree, not retained); these are xcodebuild results, NOT panoptest runs, since no Swift suite exists: the operator accepted them for this PR and ruled the suite owed (rr-ios-subscription-period-2, owed/release-readiness/t9/34); residuals: the wiring is unpinned (no test shows that `SubscriptionView` calls `PeriodText`, maps `paymentMode` or shows the new sentence; one simulator screenshot with `Proxenos.storekit` shows the yearly product with a free trial), and whether a returning subscriber is eligible for the introductory offer is not checked (owed/release-readiness/t13/74).
 
 **[69](./69-no-18-plus-age-assurance.md)** no 18+ age assurance — Owed · deferred-feature · cost.
 
-**[70](./70-the-beta-docs-privacy-text-has-drifted.md)** the beta docs' privacy text has drifted — Owed · defect · medium · cost.
+**[70](./70-the-beta-docs-privacy-text-has-drifted.md)** the beta docs' privacy text has drifted — Fixed · defect · medium · cost. Fixed: 5933bb14 (2026-11-27) — the three drift points are corrected in text. The tester notice (paragraph and TestFlight row) and the PRD's TestFlight row say Apple passes crash reports and feedback on to us, that we use them only to fix bugs and that they are kept in App Store Connect; the notice and the PRD row say the name-or-email notes are deleted within 30 days of the beta's end; `compose.beta.yaml`'s log comment says its mint and bind lines name no root. Deviations: the notice's log row and the PRD's log row already said so at 8ad68be7; the runbook's A6b is a fourth place that said a root fingerprint is logged, beyond the three the item names, and is corrected; the TestFlight table rows are beyond the item's `:39-40`; the PRD's §Disclosure is unchanged. Sweep (`scripts/prose-grep.sh` on 8ad68be7's tree for `root hash`, `root fingerprint`, `per voucher mint`, `per mint`, `mesh's root`, `voucher mint and bind` and `hash per`, over `docs/`, `ee/`, `crates/`, `ios/`, `app/` and `changelog.d/`; 143 distinct lines): updated, `compose.beta.yaml:76` and `docs/beta/operator-runbook.md:187`; left as history, `future/0189` (resolved), byzantion/phase-10's findings, PRD and M10.5b record, and this item's own text; left as true or about another thing, the other lines. No pin: text only.
 
 **[71](./71-counsel-reviews-the-terms-and-privacy-text.md)** counsel reviews the terms and privacy text — Owed · hardening · cost.
 
@@ -149,7 +149,7 @@
 
 **[73](./73-production-subscription-rows-have-no-durable-copy.md)** production subscription rows have no durable copy — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t13/74: unfiled -->
+**[74](./74-the-intro-line-is-shown-without-an-eligibility-check.md)** the introductory line is shown without an eligibility check — Owed · defect · moderate · later-phase.
 
 **[75](./75-some-shipped-crates-publish-no-licence-text-of-their-own.md)** some shipped crates publish no licence text of their own — Owed · hardening · later-phase.
 
@@ -213,9 +213,9 @@
 
 **[105](./105-the-audit-log-does-not-itself-refuse-a-retired-kind.md)** the audit log does not itself refuse a retired kind — Fixed · hardening · cost. Fixed: a12f81f4 (2026-11-27) — `SqliteAuditLog::append` refuses an event whose kind is in the new `RETIRED_KINDS` list with the new `AuditError::RetiredKind`, before it takes the write lock or opens the transaction, so nothing is written and no sequence number is used; `query` and `verify_chain` are unchanged, so a stored row of a retired kind still reads and verifies. The source scan `retired_audit_kinds_are_never_constructed` stays as the early warning, its kinds now read from `RETIRED_KINDS`. The phase-1 `AuditError` listing, the invariant and the agent guide's checklist line state the refusal (rr-retired-kind-texts-1). Pinned by `append_refuses_a_retired_kind_and_leaves_the_chain_unchanged`, proved to discriminate at a12f81f4 (record T13z): splice S1 (`9bac9a3a025d4ac9`, the refusal's `if` removed) discriminate `20261127-231625Z-4604-000000` MET, 1 selected / 1 failed; control `20261127-231643Z-5427-000000` VIOLATED, 1 selected / 0 failed. Two of its siblings, `append_or_log_on_a_retired_kind_writes_nothing` and `a_stored_retired_kind_row_still_reads_and_verifies`, are not spliced. Not here: a test fake that implements `AuditLog` without the log behind it does not refuse. Deviations: two, each ruled in review: `append_or_log` gained its own text for a refused retired kind, and the scan's doc no longer calls it frozen.
 
-<!-- owed/release-readiness/t13/106: unfiled -->
+**[106](./106-the-beta-runbooks-part-a-names-the-pre-w2-shared-host.md)** The beta runbook's Part A, A10 included, still names the pre-W2 shared host — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t13/107: unfiled -->
+**[107](./107-two-beta-steps-of-the-us-move-are-not-shown.md)** two beta steps of the US move are not shown — Owed · deferred-feature · low · cost.
 
 **[108](./108-an-inbound-mesh-handshake-has-no-deadline.md)** an inbound mesh handshake has no deadline — Fixed · defect · medium · cost. Fixed: e79c4000 (2026-11-27), with bf1a799c (2026-11-27), 3d0b383f (2026-11-28) and 131a919f (2026-11-28) — each inbound handshake `IrohTransport::accept` drives has a deadline, `INBOUND_HANDSHAKE_DEADLINE` (30 s, a stated reason equal to proxenos-mesh's dial bounds, not a measurement): one not complete by it fails, is logged at debug and frees its slot, in the accept arm and the endpoint-closed drain. A compile-time check beside each of the five dial bounds holds it not above the deadline. Pinned by `a_handshake_that_never_completes_frees_its_slot_by_the_deadline`, proved to discriminate at 131a919f (record T13za): splice S1r (`cf3f982f73ab6e4c`, the deadline removed) `20261128-162531Z-53076-000000` MET, 1 selected / 1 failed; splice S2 (`a6960b6677cb5cd3`, the stalled dialers take no slot) `20261128-162525Z-52933-000000` MET, 1 selected / 1 failed; control `20261128-162544Z-53274-000000` VIOLATED, 1 selected / 0 failed. Not pinned: the abandoned connection's release on expiry, read from iroh 1.5.0's and noq 1.5.0's source. Deviations: the constant is public; an expired handshake logs its own message; the pin asserts more than `MAX_INFLIGHT_HANDSHAKES` started, not exactly one more. The full close text is T13za's (README).
 
@@ -243,13 +243,13 @@
 
 **[120](./120-the-address-check-writes-its-per-line-check-three-times.md)** The address check writes its per-line check three times — Fixed · deferred-refinement · cost. Fixed: PR #901, at e7df39a83283cf865ec9736724ad8f3dfd49414b (2026-12-06) — candidate 1 with candidate 2's row: one helper, `line_hits(line, denylist, private)`, returns `(kind, label)` for each hit and is the per-line check of every caller: the message mode, a diff's added lines and paths, a binary section's blobs, and the tree and `--local-tree` reads (their domain and denylist reads through `kind_hits`); each caller keeps its own keys and wording. The self-test row "one line through every mode" runs one table of 11 lines through the message, diff, binary-section and tree modes, and the tree again on a file read both as text and raw, merged, and requires the same hits, counted, in the same words. Deviation: the helper takes the denylist and a private-range switch, not the path candidate 1 named; the binary arm still reads a true binary's bytes for the denylist and the domain only, not the private ranges, as before (its own row). Proved to discriminate by the cited batch at that head, suite `private-address-self-test`: F8 (the message mode lets the marker excuse every kind) `20261207-063403Z-8554-000000` VIOLATED, 3 of 284 rows failed, two of them the shared row's; F9 (the tree adds the raw reading to the text one, unmerged) `20261207-063432Z-15244-000000` VIOLATED, 11 failed, seven of them the shared row's; control `20261207-063348Z-6116-000000` MET, 0 of 284 failed; every failing row as predicted.
 
-<!-- owed/release-readiness/t13/121: unfiled -->
+**[121](./121-the-appimage-build-takes-its-appimage-tooling-from-unpinned-upstream-downloads.md)** The AppImage build takes its AppImage tooling from unpinned upstream downloads — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t13/122: unfiled -->
+**[122](./122-the-daemon-test-rig-leaks-proxd-when-its-discovery-wait-fails.md)** The daemon test rig leaks proxd when its discovery wait fails — Fixed · defect · minor · cost. Fixed: PR #908 (2026-12-08) — shipped crates/proxenos-daemon/tests/integration/common/mod.rs::attach_spawned; deviation the kill-and-reap is bounded at 10 s, restart's wait for the old proxd stays unbounded, and Drop still sends SIGKILL with no wait (Bounds); pin crates/proxenos-daemon/tests/integration/rig_discovery.rs::a_timed_out_attach_kills_and_reaps_the_child; run 20261208-193252Z-63569-000000 MET 0/1; applies when always
 
-<!-- owed/release-readiness/t13/123: unfiled -->
+**[123](./123-daemon-e2e-files-that-spawn-proxd-with-their-own-wait-do-not-reap-it-on-failure.md)** Daemon e2e files that spawn proxd with their own wait do not reap it on failure — Owed · defect · minor · cost.
 
-<!-- owed/release-readiness/t13/124: unfiled -->
+**[124](./124-p7-25-s-close-text-names-an-enforcement-posture-claude-md-s-status-no-longer-carries.md)** P7-25's close text names an enforcement posture CLAUDE.md's Status no longer carries — Owed · defect · low · cost.
 
 <!-- owed/release-readiness/t13/125: unfiled -->
 
@@ -259,29 +259,89 @@
 
 <!-- owed/release-readiness/t13/128: unfiled -->
 
-<!-- owed/release-readiness/t13/129: unfiled -->
+**[129](./129-s8-of-the-writable-bind-live-test-fails-on-the-nested-frigg-guests.md)** S8 of the writable-bind live test fails on the nested frigg guests — Owed · defect · moderate · later-phase.
 
-<!-- owed/release-readiness/t13/130: unfiled -->
+**[130](./130-a-firecracker-live-test-that-fails-before-destroy-leaves-an-empty-per-vm-slice.md)** A Firecracker live test that fails before destroy leaves an empty per-VM slice — Owed · defect · minor · later-phase.
 
 <!-- owed/release-readiness/t13/131: unfiled -->
 
-<!-- owed/release-readiness/t13/132: unfiled -->
+**[132](./132-a-large-binary-written-to-the-9p-share-is-slow-under-nested-virtualization.md)** A large binary written to the 9p share is slow under nested virtualization — Owed · limitation · later-phase.
 
-<!-- owed/release-readiness/t13/133: unfiled -->
+**[133](./133-the-9p-share-s-serve-loop-reads-and-writes-its-socket-unbuffered.md)** The 9p share's serve loop reads and writes its socket unbuffered — Owed · defect · minor · later-phase.
 
-<!-- owed/release-readiness/t13/134: unfiled -->
+**[134](./134-the-docs-and-one-code-comment-say-cache-none-refuses-the-mmap-an-exec-needs.md)** The docs and one code comment say `cache=none` refuses the mmap an exec needs — Owed · defect · trivial · later-phase.
 
-<!-- owed/release-readiness/t13/135: unfiled -->
+**[135](./135-the-base-image-doc-says-the-9-4-s8-probe-ran-an-esbuild-that-was-descoped.md)** The base-image doc says the 9.4 S8 probe ran an esbuild that was descoped — Owed · defect · trivial · later-phase.
 
-<!-- owed/release-readiness/t13/136: unfiled -->
+**[136](./136-the-self-hosted-runner-doc-times-the-writable-bind-live-test-with-its-old-s8.md)** The self-hosted runner doc times the writable-bind live test with its old S8 — Owed · defect · trivial · later-phase.
 
-<!-- owed/release-readiness/t13/137: unfiled -->
+**[137](./137-the-rig-s-attach-error-for-an-exited-proxd-is-not-pinned-against-a-false-kill-cause.md)** The rig's attach error for an exited proxd is not pinned against a false kill cause — Owed · defect · trivial · cost.
 
-<!-- owed/release-readiness/t13/138: unfiled -->
+**[138](./138-t13-122-is-closed-fixed-with-a-discrimination-run-for-one-of-its-two-pins.md)** t13/122 is closed Fixed with a discrimination run for one of its two pins — Owed · defect · minor · cost.
 
-<!-- owed/release-readiness/t13/139: unfiled -->
+**[139](./139-the-firecracker-live-tests-self-skip-to-a-pass-with-no-require-switch-consulted.md)** The Firecracker live tests self-skip to a pass with no require switch consulted — Fixed · defect · minor · cost. Fixed: PR #920 (2026-12-09) — shipped crates/proxenos-sandbox/tests/integration/firecracker.rs::defer_live_firecracker; deviation the live-tier step's `/dev/kvm` arm fails the step by reading only, never by a run, and both opt-ins stay plain skips (Bounds); pin crates/proxenos-sandbox/tests/integration/firecracker.rs::live_boot_handshake_exec_and_mac_stack; run 20261210-022146Z-2445331-000000 MET 0/1; record T13zb; applies when PROXENOS_REQUIRE_LIVE_SANDBOX is set, as in ci.yml's Firecracker live-tier step
 
-<!-- owed/release-readiness/t13/140: unfiled -->
+**[140](./140-the-windows-lane-has-no-target-size-guard.md)** The windows lane has no target/ size guard — Fixed · hardening · cost. Fixed: PR #922 (2026-12-09) — shipped scripts/ci-cache-report.sh::size_kib; deviation on Windows only target/ and free space are sized, and the warning has not fired on a runner: #922's windows job 148835778250 at f164143b printed "target/: 16 GiB (warn above 100 GiB)", under the mark, and no du there exited non-zero after printing its total; pin scripts/test-ci-cache-report.sh::target-first; run 20261210-024759Z-94127-000000 VIOLATED; applies when the windows lane or refresh-windows runs, the only steps that set CI_CACHE_REPORT_TARGET_ONLY
+
+**[141](./141-a-warm-macos-lane-job-recompiled-proxenos-sandbox-and-its-dependents.md)** A warm macos-lane job recompiled proxenos-sandbox and its dependents — Owed · limitation · later-phase.
+
+**[142](./142-the-queue-watch-cannot-see-a-linux-job-waiting-with-no-runner.md)** The queue watch cannot see a `linux` job waiting with no runner — Fixed · hardening · later-phase. Fixed: PR #922 (2026-12-09) and PR #928 (2026-12-11) — shipped tools/fleet/enqueue.sh::self_hosted_stalls; deviation #928 (owed t13/150) reads every self-hosted job, not linux alone, names each once per run and job, and holds a job while a sibling of the run in progress on a runner asked for all its labels (four limits, in t13/150's close), the line never prints the labels (rr-cif-plan-1), hosted is decided by label prefix, which assumes no self-hosted label starts with one, the wait counts from the job's creation, which comes after its needs finish, and it has not run against a real pool outage; pin tools/fleet/test-enqueue.sh::watch-stall-fires; run 20261211-083423Z-40552-000000 VIOLATED; applies when enqueue.sh --watch runs (and under --resume, which sets the same watch, though no pin runs the stall path under --resume) and the PR's newest merge_group run has no conclusion
+
+**[143](./143-a-failed-nightly-target-delete-leaves-an-aside-that-nothing-removes.md)** A failed nightly target/ delete leaves an aside that nothing removes — Owed · limitation · cost.
+
+**[144](./144-the-daemon-e2e-tests-on-the-linux-guests-fail-unpacking-their-images-into-tmp.md)** The daemon e2e tests on the Linux guests fail unpacking their images into /tmp — Fixed · defect · moderate · cost. Fixed: PR #921 (2026-12-09) — shipped crates/proxenos-daemon/tests/integration/common/mod.rs::link_shared_base_image; deviation the shared copy keeps youki's mount points until the image hash changes, runs with different images must not share one directory, and the measure is the guest job's /tmp peak (0.82 GiB against 3.73 and 4.32 GiB before), the runs before the fix having passed; pin crates/proxenos-daemon/tests/integration/shared_base_image.rs::a_test_daemon_links_the_shared_base_image_and_keeps_it_across_a_restart; run 20261210-032057Z-2710770-000000 MET 0/1; record T13zc; applies when the embedded base image is non-empty, on Linux, for test daemons whose spawn calls the fixture
+
+**[145](./145-no-routine-run-tests-the-hosted-linux-lane-the-failover-relies-on.md)** No routine run tests the hosted `linux` lane the failover relies on — Owed · hardening · later-phase.
+
+**[146](./146-the-daily-hosted-linux-cache-refresh-outlived-its-routine-consumer.md)** The daily hosted `linux` cache refresh outlived its routine consumer — Owed · deferred-refinement · cost.
+
+**[147](./147-the-attach-relay-stalls-on-a-1-mib-full-duplex-echo.md)** The attach relay stalls on a 1 MiB full-duplex echo — Fixed · defect · moderate · cost. Fixed: PR #925 (2026-12-09) — shipped crates/proxenos-test-client/src/attach_relay.rs::relay; deviation `--raw` is not stall-free: in the final live run it stalled 1 of 3 at 1 MiB and plain mode 3 of 3, a daemon-side stall that owed/release-readiness/t13/151 holds (traced for plain, inferred for `--raw`); pin crates/proxenos-test-client/src/attach_relay.rs::p1_a_1_mib_echo_completes; run 20261210-040117Z-19657-000000 MET 0/2; applies when always
+
+**[148](./148-a-throwaway-proxd-s-native-linux-sandbox-exits-at-create-on-odin.md)** A throwaway proxd's native_linux sandbox exits at create on odin — Owed · limitation · cost.
+
+**[149](./149-the-resource-sampler-runs-only-on-the-linux-guest-jobs-not-on-macos-and-windows.md)** The resource sampler runs only on the Linux guest jobs, not on the macOS and Windows runners — Owed · deferred-feature · cost.
+
+**[150](./150-the-queue-watch-does-not-report-a-job-other-than-linux-waiting-on-its-self-hosted-runner.md)** The queue watch does not report a job other than linux waiting on its self-hosted runner — Fixed · hardening · later-phase. Fixed: PR #928 (2026-12-11) — shipped tools/fleet/enqueue.sh::self_hosted_stalls; deviation the line never prints the labels, hosted is decided by label prefix, which assumes no self-hosted label starts with one, a job is not named while a sibling of its run in progress on a runner asked for every label it asks for, and that hold has four limits read from the code and docs/build/ci-runners.md, not measured: on a pool of several runners, members that are down are not named while one of them serves a sibling of the run, only siblings in the same run count, so a job waiting behind another run's job on a one-runner pool is named, the wait counts from the job's creation, so a sweep between a sibling's end and the waiting job's runner names it once with its whole wait, and a runner that dies mid-job keeps its job in progress and the jobs behind it held until GitHub gives up on that runner, and it has not run against a real pool outage; pin tools/fleet/test-enqueue.sh::watch-stall-windows-job; run 20261211-083346Z-15710-000000 VIOLATED; applies when enqueue.sh --watch runs and the PR's newest merge_group run has no conclusion
+
+**[151](./151-attach-stalls-on-a-1-mib-echo-in-the-daemon-s-control-channel.md)** Attach stalls on a 1 MiB echo in the daemon's control channel — Fixed · defect · moderate · cost. Fixed: PR #929 (2026-12-11) — shipped crates/proxenos-sandbox/src/backend/control_channel.rs::owner_task; deviation the daemon's attach relay is split too (crates/proxenos-kernel/src/dispatch/sandbox.rs run_attach_relay), the HCS leg is not runnable since the test client's attach is Unix-only, each counted live leg's isolation check lists proxd's inherited working directory, and t13/155's second part (a connected client that stops reading) stays owed; pin crates/proxenos-sandbox/tests/integration/attach_channel.rs::owner_reads_the_guest_while_a_send_to_it_waits; run 20261211-191727Z-32084-000000 MET 0/1; record T13zd; applies when always
+
+**[152](./152-a-round-s-proxenos-audit-gate-misses-the-audit-tests-reads-beyond-the-three-docs.md)** A round's proxenos-audit gate misses the audit tests' reads beyond the three docs — Owed · limitation · cost.
+
+**[153](./153-odin-s-panoptest-runs-record-no-commit-or-tree-state.md)** Odin's panoptest runs record no commit or tree state — Owed · limitation · cost.
+
+**[154](./154-a-credentialenv-frame-dropped-unsent-is-not-zeroized.md)** A `CredentialEnv` frame dropped unsent is not zeroized — Owed · hardening · cost.
+
+**[155](./155-one-attach-client-that-stops-reading-backs-up-its-sandbox-s-control-plane.md)** One attach client that stops reading backs up its sandbox's control plane — Owed · limitation · cost.
+
+**[156](./156-a-join-s-install-record-rename-was-denied-on-the-windows-ci-runner.md)** A join's install-record rename was denied on the Windows CI runner — Owed · defect · moderate · cost.
+
+**[157](./157-the-monthly-evidence-log-batches-read-cited-runs-from-github-which-will-keep-them-only-14-days.md)** the monthly evidence-log batches read cited runs from GitHub, which will keep them only 14 days — Owed · defect · medium · cost.
+
+**[158](./158-the-test-client-s-credential-enroll-rotate-and-revoke-ask-for-a-manage-capability-their-own-session-cannot-supply.md)** the test client's credential enroll, rotate and revoke ask for a manage capability their own session cannot supply — Owed · defect · minor · cost.
+
+<!-- owed/release-readiness/t13/159: unfiled -->
+
+<!-- owed/release-readiness/t13/160: unfiled -->
+
+<!-- owed/release-readiness/t13/161: unfiled -->
+
+<!-- owed/release-readiness/t13/162: unfiled -->
+
+<!-- owed/release-readiness/t13/163: unfiled -->
+
+<!-- owed/release-readiness/t13/164: unfiled -->
+
+<!-- owed/release-readiness/t13/165: unfiled -->
+
+<!-- owed/release-readiness/t13/166: unfiled -->
+
+<!-- owed/release-readiness/t13/167: unfiled -->
+
+<!-- owed/release-readiness/t13/168: unfiled -->
+
+<!-- owed/release-readiness/t13/169: unfiled -->
+
+<!-- owed/release-readiness/t13/170: unfiled -->
 
 <!-- tracker:index:end -->
 

@@ -37,6 +37,7 @@ use p256::ecdsa::signature::Signer;
 use p256::ecdsa::{Signature, SigningKey};
 use proptest::prelude::*;
 use prost::Message;
+use proxenos_mesh_cert::relay_entry_input_error;
 use proxenos_mesh_cert::{
     AuthorizedSet, CERT_DOMAIN_LABEL_V3, CONNECT_TOKEN_MAX_LEN, CapabilityEnvelope,
     CapabilityEnvelopePayload, CapabilityKey, CertError, CertPayload, ConnectTokenError,
@@ -365,7 +366,12 @@ proptest! {
 
     #[test]
     fn relay_sets_roundtrip_in_order_under_the_v3_encoding(
-        entries in prop::collection::vec(("[a-z0-9]{0,8}", "[ -~]{0,12}"), 0..5),
+        // Names, addresses and regions inside the relay input rule (the
+        // grant-id grammar; the canonical spelling), which mint enforces.
+        entries in prop::collection::vec(
+            ("[a-z0-9]{1,8}", "([a-z0-9]{1,6}(-[a-z0-9]{1,6}){0,2})?"),
+            0..5,
+        ),
     ) {
         let root = MeshRoot::generate();
         let relays: Vec<RelayEntry> = entries
@@ -407,6 +413,55 @@ proptest! {
             prop_assert_eq!(&got.region, &want.region);
             prop_assert_eq!(got.roles, RELAY_ROLE_RELAY);
         }
+    }
+
+    /// Verify keeps the meaning an entry was signed with, whatever the input
+    /// rule: entries signed before it (names and regions from all of
+    /// printable ASCII; addresses that pass only the form rules, with case,
+    /// a port and a path) roundtrip in order, byte for byte.
+    #[test]
+    fn already_signed_relay_sets_verify_in_order_outside_the_input_rule(
+        entries in prop::collection::vec(
+            (
+                "[ -~]{0,8}",
+                "[a-zA-Z0-9]{1,8}",
+                prop::sample::select(vec!["", ":443", ":8443"]),
+                prop::sample::select(vec!["", "/", "/a"]),
+                "[ -~]{0,12}",
+            ),
+            0..5,
+        ),
+    ) {
+        let root = RawRoot::generate();
+        let relays: Vec<RelayEntry> = entries
+            .iter()
+            .enumerate()
+            .map(|(i, (name, host, port, path, region))| RelayEntry {
+                name: format!("r{i}-{name}"),
+                url: format!("https://R{i}-{host}.relay.example.com{port}{path}"),
+                roles: RELAY_ROLE_RELAY,
+                region: region.clone(),
+            })
+            .collect();
+        let snapshot = root.sign_snapshot_payload(&SnapshotPayload {
+            format_version: SNAPSHOT_FORMAT_VERSION,
+            epoch: EPOCH,
+            authority_key_sec1: root.public_sec1(),
+            certs: vec![],
+            revocation: None,
+            relays: relays.clone(),
+        });
+
+        let payload = SnapshotPayload::decode(snapshot.payload.as_slice()).unwrap();
+        prop_assert_eq!(payload.encode_to_vec(), snapshot.payload.clone());
+        let set = AuthorizedSet::from_snapshot(
+            &snapshot,
+            &root.public_sec1(),
+            NOW,
+            VerifierPolicy::AllowDevSoftware,
+        )
+        .unwrap();
+        prop_assert_eq!(set.relays(), relays.as_slice());
     }
 
     #[test]
@@ -1034,5 +1089,129 @@ proptest! {
             VerifierPolicy::AllowDevSoftware,
         );
         prop_assert_eq!(full.err(), alone.err());
+    }
+}
+
+// =============================================================================
+// The relay-entry input rule (release-readiness rr-relay-host-profile-2,
+// rr-relay-host-length-2, rr-relay-host-hyphen-2, rr-relay-suggestion-2,
+// rr-relay-inputs-names-1 and rr-relay-inputs-norm-1). Addresses are drawn
+// from a mixed alphabet of what a composer could send: ASCII host characters,
+// the look-alike and invisible scalars measured to pass mint before the rule,
+// percent escapes, fullwidth letters, case, ports and paths.
+// =============================================================================
+
+fn relay_url_strategy() -> impl Strategy<Value = String> {
+    let piece = prop::sample::select(vec![
+        "a",
+        "b",
+        "z",
+        "0",
+        "9",
+        "-",
+        ".",
+        "A",
+        "Z",
+        "x",
+        "\u{43e}",
+        "\u{200b}",
+        "\u{ad}",
+        "%41",
+        "%2e",
+        "\u{ff46}",
+        "\t",
+        " ",
+        "xn--prxenos-bjg",
+        "xn--",
+        "\u{455}",
+        "_",
+        "\"",
+        "!",
+        "[::1]",
+        // 32 bytes: a few in a row cross DNS's 63-byte label and 253-byte
+        // name limits.
+        "abcdefghijklmnopqrstuvwxyz012345",
+        ".abcdefghijklmnopqrstuvwxyz01234",
+    ]);
+    let host = prop::collection::vec(piece, 1..16).prop_map(|parts| parts.concat());
+    let scheme = prop::sample::select(vec!["https://", "HTTPS://", "https:\\\\", " https://"]);
+    let port = prop::sample::select(vec!["", ":443", ":8443", ":0443"]);
+    let path = prop::sample::select(vec![
+        "",
+        "/",
+        "/a",
+        "/\u{200b}",
+        "/%E2%80%8B",
+        "/\u{43e}",
+        "//",
+    ]);
+    (scheme, host, port, path)
+        .prop_map(|(scheme, host, port, path)| format!("{scheme}{host}{port}{path}"))
+}
+
+proptest! {
+    #![proptest_config(cfg())]
+
+    /// An accepted address is ASCII, its host a DNS name (within DNS's
+    /// lengths, no label starting or ending with a hyphen) or an IPv4 address,
+    /// and it is the parser's own spelling (less a bare trailing `/`); a
+    /// refusal is printable ASCII, so it shows no invisible or non-ASCII
+    /// character of the input, and a fix it names is accepted (one
+    /// correction ends the loop).
+    #[test]
+    fn a_relay_address_passes_only_in_its_canonical_spelling(url in relay_url_strategy()) {
+        match relay_entry_input_error("r", &url, "") {
+            None => {
+                prop_assert!(url.is_ascii());
+                let parsed = url::Url::parse(&url).unwrap();
+                let serialized = parsed.as_str();
+                let dns_or_ipv4 = match parsed.host() {
+                    Some(url::Host::Ipv4(_)) => true,
+                    Some(url::Host::Domain(d)) => d.len() <= 253 && d.split('.').all(|l| {
+                        !l.is_empty()
+                            && l.len() <= 63
+                            && !l.starts_with('-')
+                            && !l.ends_with('-')
+                            && l.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                    }),
+                    _ => false,
+                };
+                prop_assert!(dns_or_ipv4, "accepted host of {url:?}");
+                prop_assert!(
+                    serialized == url || (parsed.path() == "/" && serialized == format!("{url}/")),
+                    "accepted {url:?}, serialized {serialized:?}"
+                );
+            }
+            Some(msg) => {
+                prop_assert!(msg.bytes().all(|b| (0x20..=0x7e).contains(&b)), "{msg:?}");
+                if let Some(fix) = msg
+                    .split_once("use \"")
+                    .and_then(|(_, rest)| rest.strip_suffix('"'))
+                {
+                    prop_assert_eq!(relay_entry_input_error("r", fix, ""), None, "fix {} for {:?}", fix, url);
+                }
+            }
+        }
+    }
+
+    /// A name or region the rule accepts is in the grant-id grammar: lowercase
+    /// ASCII alphanumerics in single-hyphen groups, at most 128 bytes.
+    #[test]
+    fn a_relay_name_or_region_passes_only_in_the_grant_id_grammar(
+        value in "[a-zA-Z0-9\\- _.\u{43e}\u{455}\u{200b}\u{2011}]{0,140}",
+    ) {
+        let in_grammar = !value.is_empty()
+            && value.len() <= 128
+            && value.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            && !value.starts_with('-')
+            && !value.ends_with('-')
+            && !value.contains("--");
+        let url = "https://r.example.com";
+        prop_assert_eq!(relay_entry_input_error(&value, url, "").is_none(), in_grammar);
+        // An empty region is "unspecified" and accepted; otherwise the same rule.
+        prop_assert_eq!(
+            relay_entry_input_error("r", url, &value).is_none(),
+            value.is_empty() || in_grammar
+        );
     }
 }

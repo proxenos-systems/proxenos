@@ -747,93 +747,109 @@ pub(crate) async fn handle_sandbox_attach(
     Ok(true)
 }
 
-/// One step of the post-switch relay select. Pulled into a value so
-/// the `select!` arms only *construct* (no conflicting `conn` /
-/// `session` borrows in the bodies); the match below acts.
-enum AttachRelayStep {
-    Shutdown,
-    Event(Option<proxenos_sandbox::AttachEvent>),
-    Inbound(Result<Option<proto::AttachClientFrame>, IpcError>),
-}
-
 /// The post-switch duplex relay: session events → `AttachServerFrame`s
 /// (output, then the final exit), client frames → the attach session
 /// (stdin bytes, resizes). Ends when the child exits (exit frame sent,
 /// connection closes after return), the client disconnects (PTY hangup
 /// via `close()` — in-guest SIGHUP; no reattach in v1.0), the sandbox
-/// dies (event stream ends), or the daemon shuts down.
+/// dies (event stream ends, once the downstream loop is not waiting to
+/// send to a client that does not read: owed/release-readiness/t13/155),
+/// or the daemon shuts down.
 ///
-/// The ONE-select shape is deliberate here and is not a candidate for the
-/// ssh door's duplex split (`dispatch/ssh.rs`, gortyn/2.2): a PTY's output
-/// is bounded by the terminal reading it and its stdin by the operator
-/// typing, so there is no independent far-end pump for a stalled write to
-/// starve — the ssh relay's independently pollable halves are the
-/// exception, not the rule.
+/// Each direction is its own loop over the connection's split halves, in
+/// this one task, with shutdown first and the first loop to end ending
+/// the other — the ssh door's `run_ssh_relay` shape (`dispatch/ssh.rs`).
+/// Input that meets a dead control channel does not end the relay: the
+/// upstream loop stops reading and waits, and the downstream loop ends it
+/// once it has sent the output and the exit already queued (or the stream
+/// ends). Ending there would drop the downstream loop mid-send.
+/// Every hang-up (the client gone, a failed send to it, shutdown) is queued
+/// only once both loops have ended and the session is released (t13/155:
+/// queued with the session held, a hang-up that met a full outgoing FIFO
+/// waited on a guest whose output nobody read).
+/// One loop doing both stalled (t13/151): with a large input already sent,
+/// a program that writes its output before it reads its input fills the
+/// attach's event channel while the relay waits to queue more input on
+/// the sandbox's full outgoing FIFO; the owner's reader then waits on that
+/// full channel, the guest's output backs up, and the program never
+/// reaches the input that would free the FIFO.
 pub(crate) async fn run_attach_relay(
     conn: &mut Connection,
     mut session: proxenos_sandbox::AttachSession,
     shutdown: &CancellationToken,
 ) {
-    loop {
-        let step = tokio::select! {
-            biased;
-            _ = shutdown.cancelled() => AttachRelayStep::Shutdown,
-            event = session.next_event() => AttachRelayStep::Event(event),
-            inbound = conn.recv::<proto::AttachClientFrame>() => AttachRelayStep::Inbound(inbound),
+    let input = session.input();
+    let hang_up = {
+        let (mut client_tx, mut client_rx) = conn.split();
+        let downstream = async {
+            loop {
+                match session.next_event().await {
+                    Some(proxenos_sandbox::AttachEvent::Output(chunk)) => {
+                        let frame = proto::AttachServerFrame {
+                            body: Some(proto::attach_server_frame::Body::OutputChunk(chunk)),
+                        };
+                        if client_tx.send(&frame).await.is_err() {
+                            return true;
+                        }
+                    }
+                    Some(proxenos_sandbox::AttachEvent::Exit { exit_code, signal }) => {
+                        let frame = proto::AttachServerFrame {
+                            body: Some(proto::attach_server_frame::Body::Exit(proto::AttachExit {
+                                exit_code,
+                                signal,
+                            })),
+                        };
+                        let _ = client_tx.send(&frame).await;
+                        return false;
+                    }
+                    // The control channel died (sandbox teardown): nothing
+                    // more can arrive; the connection closing on return is
+                    // the client's signal.
+                    None => return false,
+                }
+            }
         };
-        match step {
-            AttachRelayStep::Shutdown => {
-                session.close().await;
-                return;
-            }
-            AttachRelayStep::Event(Some(proxenos_sandbox::AttachEvent::Output(chunk))) => {
-                let frame = proto::AttachServerFrame {
-                    body: Some(proto::attach_server_frame::Body::OutputChunk(chunk)),
-                };
-                if conn.send(&frame).await.is_err() {
-                    session.close().await;
-                    return;
+        let upstream = async {
+            loop {
+                match client_rx.recv::<proto::AttachClientFrame>().await {
+                    Ok(Some(frame)) => {
+                        let forwarded = match frame.body {
+                            Some(proto::attach_client_frame::Body::StdinChunk(chunk)) => {
+                                input.send_stdin(chunk).await
+                            }
+                            Some(proto::attach_client_frame::Body::Resize(r)) => {
+                                input.resize(r.rows, r.cols).await
+                            }
+                            None => Ok(()),
+                        };
+                        // A dead control channel: stop reading the client and
+                        // leave the end to downstream, which still owes it the
+                        // queued output and the exit (or sees the stream end).
+                        if forwarded.is_err() {
+                            std::future::pending::<()>().await;
+                        }
+                    }
+                    // Client gone (clean EOF or error): hang the PTY up.
+                    Ok(None) | Err(_) => return true,
                 }
             }
-            AttachRelayStep::Event(Some(proxenos_sandbox::AttachEvent::Exit {
-                exit_code,
-                signal,
-            })) => {
-                let frame = proto::AttachServerFrame {
-                    body: Some(proto::attach_server_frame::Body::Exit(proto::AttachExit {
-                        exit_code,
-                        signal,
-                    })),
-                };
-                let _ = conn.send(&frame).await;
-                return;
-            }
-            // The control channel died (sandbox teardown): nothing
-            // more can arrive; the connection closing on return is
-            // the client's signal.
-            AttachRelayStep::Event(None) => return,
-            AttachRelayStep::Inbound(Ok(Some(frame))) => {
-                let forwarded = match frame.body {
-                    Some(proto::attach_client_frame::Body::StdinChunk(chunk)) => {
-                        session.send_stdin(chunk).await
-                    }
-                    Some(proto::attach_client_frame::Body::Resize(r)) => {
-                        session.resize(r.rows, r.cols).await
-                    }
-                    None => Ok(()),
-                };
-                // A dead control channel: the exit/None event will end
-                // the relay, but don't keep accepting input meanwhile.
-                if forwarded.is_err() {
-                    return;
-                }
-            }
-            // Client gone (clean EOF or error): hang the PTY up.
-            AttachRelayStep::Inbound(Ok(None) | Err(_)) => {
-                session.close().await;
-                return;
-            }
+        };
+        tokio::pin!(downstream, upstream);
+        tokio::select! {
+            biased;
+            _ = shutdown.cancelled() => true,
+            hang_up = &mut downstream => hang_up,
+            hang_up = &mut upstream => hang_up,
         }
+    };
+    // The session, and with it the attach's event receiver, goes before the
+    // hang-up is queued (t13/155): the hang-up can wait on a full outgoing
+    // FIFO, and a receiver nobody reads would hold the owner's reader on a
+    // full event channel, so the guest's output, and the FIFO with it,
+    // would never drain. Dropped, the reader's sends to it fail at once.
+    drop(session);
+    if hang_up {
+        input.close().await;
     }
 }
 
@@ -1019,5 +1035,554 @@ mod tests {
         let id = Uuid::new_v4();
         assert_eq!(parse_sandbox_id(&id.to_string()), Some(SandboxId(id)));
         assert_eq!(parse_sandbox_id("nope"), None);
+    }
+
+    /// t13/151 (P2): the attach relay reads the sandbox's output while
+    /// the client's input waits for room on the outgoing FIFO. The full
+    /// daemon path — `run_attach_relay` over a real `LiveControlChannel`,
+    /// the client's sends and reads on separate halves, a guest whose
+    /// program writes all its output before it reads any input — must
+    /// deliver all output and the exit. A relay that does both directions
+    /// in one loop waits in `send_stdin` on the FIFO the unread input has
+    /// filled, the owner task then waits on the attach's full event
+    /// channel, and the program never gets to its input. (A guest that
+    /// echoes each input chunk at once does not stall a one-loop relay once
+    /// the owner task is split: one guest read frees the FIFO slot the
+    /// relay waits on before the event channel can fill.)
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn attach_relay_reads_output_while_input_waits() {
+        use proxenos_audit::AuditLog;
+        use proxenos_proto::sandbox_control::sandbox_control_frame::Body as ScfBody;
+        use proxenos_proto::sandbox_control::{ExitFrame, PtyOutput, SandboxControlFrame};
+        use proxenos_sandbox::backend::control_channel::LiveControlChannel;
+        use std::time::Duration;
+
+        const INPUT_BYTES: usize = 4 * 1024 * 1024;
+        const OUTPUT_BYTES: usize = 4 * 1024 * 1024;
+        const CHUNK_BYTES: usize = 4 * 1024;
+        const EXEC_ID: i64 = 21;
+
+        // The audit rows have no seeded identity behind them; the attach's
+        // audit appends log their refusal and the relay is unaffected.
+        let tmp = tempfile::TempDir::new().unwrap();
+        let store = proxenos_store::Store::open(tmp.path()).await.unwrap();
+        let audit: Arc<dyn AuditLog> = Arc::new(
+            proxenos_audit::SqliteAuditLog::open(store.pool().clone())
+                .await
+                .unwrap(),
+        );
+        let sandbox_id = SandboxId(Uuid::new_v4());
+
+        let (daemon_side, guest_side) = tokio::net::UnixStream::pair().unwrap();
+        let channel = LiveControlChannel::spawn(
+            sandbox_id,
+            Connection::from_uds_server(daemon_side).unwrap(),
+            None,
+            None,
+        );
+        let mut guest = Connection::from_uds_server(guest_side).unwrap();
+        let session = channel
+            .start_attach(
+                sandbox_id,
+                EXEC_ID,
+                &proxenos_sandbox::AttachCommand {
+                    argv: vec!["/bin/cat".into()],
+                    env: vec![],
+                    cwd: None,
+                    rows: 24,
+                    cols: 80,
+                    term: String::new(),
+                },
+                audit,
+                "cap".into(),
+            )
+            .await
+            .expect("start_attach");
+
+        // The program writes all its output BEFORE it reads any input (a
+        // banner, a file), while the client has already sent more input
+        // than the FIFO and the sockets hold.
+        let guest_task = tokio::spawn(async move {
+            let _ = guest.recv::<SandboxControlFrame>().await; // ExecRequest
+            for _ in 0..OUTPUT_BYTES / CHUNK_BYTES {
+                let out = SandboxControlFrame {
+                    body: Some(ScfBody::PtyOutput(PtyOutput {
+                        exec_id: EXEC_ID,
+                        chunk: vec![b'o'; CHUNK_BYTES],
+                    })),
+                };
+                if guest.send(&out).await.is_err() {
+                    return;
+                }
+            }
+            let mut seen = 0;
+            while seen < INPUT_BYTES {
+                let Ok(Some(frame)) = guest.recv::<SandboxControlFrame>().await else {
+                    return;
+                };
+                if let Some(ScfBody::PtyInput(input)) = frame.body {
+                    seen += input.chunk.len();
+                }
+            }
+            let exit = SandboxControlFrame {
+                body: Some(ScfBody::ExitFrame(ExitFrame {
+                    exec_id: EXEC_ID,
+                    exit_code: 0,
+                    signal: 0,
+                })),
+            };
+            let _ = guest.send(&exit).await;
+            let _ = guest.recv::<SandboxControlFrame>().await;
+        });
+
+        let (relay_side, client_side) = tokio::net::UnixStream::pair().unwrap();
+        let shutdown = CancellationToken::new();
+        let relay_task = tokio::spawn({
+            let shutdown = shutdown.clone();
+            async move {
+                let mut conn = Connection::from_uds_server(relay_side).unwrap();
+                run_attach_relay(&mut conn, session, &shutdown).await;
+            }
+        });
+
+        let mut client = Connection::from_uds_server(client_side).unwrap();
+        let outcome = tokio::time::timeout(Duration::from_secs(20), async {
+            let (mut tx, mut rx) = client.split();
+            let send_all = async {
+                for _ in 0..INPUT_BYTES / CHUNK_BYTES {
+                    let frame = proto::AttachClientFrame {
+                        body: Some(proto::attach_client_frame::Body::StdinChunk(vec![
+                            b'z';
+                            CHUNK_BYTES
+                        ])),
+                    };
+                    if tx.send(&frame).await.is_err() {
+                        return;
+                    }
+                }
+            };
+            let read_all = async {
+                let mut output = 0usize;
+                loop {
+                    match rx.recv::<proto::AttachServerFrame>().await {
+                        Ok(Some(frame)) => match frame.body {
+                            Some(proto::attach_server_frame::Body::OutputChunk(chunk)) => {
+                                output += chunk.len();
+                            }
+                            Some(proto::attach_server_frame::Body::Exit(exit)) => {
+                                return (output, Some((exit.exit_code, exit.signal)));
+                            }
+                            _ => {}
+                        },
+                        _ => return (output, None),
+                    }
+                }
+            };
+            tokio::join!(send_all, read_all).1
+        })
+        .await;
+        shutdown.cancel();
+        relay_task.abort();
+        guest_task.abort();
+        let (output, exit) = outcome.expect(
+            "the attach stalled: the relay stopped reading output while it waited to queue input",
+        );
+        assert_eq!(output, OUTPUT_BYTES, "every output byte reaches the client");
+        assert_eq!(exit, Some((0, 0)), "the exit follows the output");
+    }
+
+    #[cfg(unix)]
+    const RIG_EXEC_ID: i64 = 31;
+    #[cfg(unix)]
+    const HANG_UP_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
+
+    /// One attach relay over a real `LiveControlChannel`, for the relay's
+    /// ends (#929's review). `guest` is the sandbox end, raw so a test can
+    /// write a frame that does not decode; `client` is the attach client.
+    #[cfg(unix)]
+    struct Rig {
+        _tmp: tempfile::TempDir,
+        _store: proxenos_store::Store,
+        channel: proxenos_sandbox::backend::control_channel::LiveControlChannel,
+        guest: tokio::net::UnixStream,
+        client: Connection,
+        shutdown: CancellationToken,
+        relay: tokio::task::JoinHandle<()>,
+    }
+
+    #[cfg(unix)]
+    fn cat_command() -> proxenos_sandbox::AttachCommand {
+        proxenos_sandbox::AttachCommand {
+            argv: vec!["/bin/cat".into()],
+            env: vec![],
+            cwd: None,
+            rows: 24,
+            cols: 80,
+            term: String::new(),
+        }
+    }
+
+    #[cfg(unix)]
+    impl Rig {
+        async fn start() -> Rig {
+            use proxenos_sandbox::backend::control_channel::LiveControlChannel;
+
+            let tmp = tempfile::TempDir::new().unwrap();
+            let store = proxenos_store::Store::open(tmp.path()).await.unwrap();
+            let audit: Arc<dyn proxenos_audit::AuditLog> = Arc::new(
+                proxenos_audit::SqliteAuditLog::open(store.pool().clone())
+                    .await
+                    .unwrap(),
+            );
+            let sandbox_id = SandboxId(Uuid::new_v4());
+            let (daemon_side, guest) = tokio::net::UnixStream::pair().unwrap();
+            let channel = LiveControlChannel::spawn(
+                sandbox_id,
+                Connection::from_uds_server(daemon_side).unwrap(),
+                None,
+                None,
+            );
+            let session = channel
+                .start_attach(
+                    sandbox_id,
+                    RIG_EXEC_ID,
+                    &cat_command(),
+                    audit.clone(),
+                    "cap".into(),
+                )
+                .await
+                .expect("start_attach");
+            let (relay_side, client_side) = tokio::net::UnixStream::pair().unwrap();
+            let shutdown = CancellationToken::new();
+            let relay = tokio::spawn({
+                let shutdown = shutdown.clone();
+                async move {
+                    let mut conn = Connection::from_uds_server(relay_side).unwrap();
+                    run_attach_relay(&mut conn, session, &shutdown).await;
+                }
+            });
+            Rig {
+                _tmp: tmp,
+                _store: store,
+                channel,
+                guest,
+                client: Connection::from_uds_server(client_side).unwrap(),
+                shutdown,
+                relay,
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    fn pty_output(len: usize) -> proxenos_proto::sandbox_control::SandboxControlFrame {
+        use proxenos_proto::sandbox_control::sandbox_control_frame::Body as ScfBody;
+        use proxenos_proto::sandbox_control::{PtyOutput, SandboxControlFrame};
+        SandboxControlFrame {
+            body: Some(ScfBody::PtyOutput(PtyOutput {
+                exec_id: RIG_EXEC_ID,
+                chunk: vec![b'o'; len],
+            })),
+        }
+    }
+
+    /// Whether the guest is told to hang the rig's PTY up: its frames are
+    /// read until a `PtyClose` or the end of the connection.
+    #[cfg(unix)]
+    async fn guest_sees_hang_up(guest: &mut Connection) -> bool {
+        use proxenos_proto::sandbox_control::SandboxControlFrame;
+        use proxenos_proto::sandbox_control::sandbox_control_frame::Body as ScfBody;
+        while let Ok(Some(frame)) = guest.recv::<SandboxControlFrame>().await {
+            if let Some(ScfBody::PtyClose(close)) = frame.body {
+                return close.exec_id == RIG_EXEC_ID;
+            }
+        }
+        false
+    }
+
+    /// #929 review (F5): a client that goes (EOF) hangs the PTY up: the
+    /// relay's `PtyClose` reaches the guest.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn attach_relay_hangs_up_when_the_client_goes() {
+        let rig = Rig::start().await;
+        let mut guest = Connection::from_uds_server(rig.guest).unwrap();
+        drop(rig.client);
+        let hung_up = tokio::time::timeout(HANG_UP_DEADLINE, guest_sees_hang_up(&mut guest)).await;
+        assert!(
+            matches!(hung_up, Ok(true)),
+            "a client that goes must hang the PTY up, got {hung_up:?}"
+        );
+    }
+
+    /// #929 review (F5): a failed send to the client hangs the PTY up. The
+    /// client reads nothing while the guest's output queues, so the relay is
+    /// mid-send to it when it goes; the select polls the downstream loop
+    /// before the upstream one, so the failed send, not the client's EOF,
+    /// ends the relay.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn attach_relay_hangs_up_when_an_output_send_fails() {
+        use proxenos_proto::sandbox_control::SandboxControlFrame;
+        use std::time::Duration;
+
+        // More than the client socket holds, less than the attach's event
+        // channel (64): the guest's sends never wait.
+        const CHUNK_BYTES: usize = 16 * 1024;
+        const CHUNKS: usize = 32;
+
+        let rig = Rig::start().await;
+        let mut guest = Connection::from_uds_server(rig.guest).unwrap();
+        let _ = guest.recv::<SandboxControlFrame>().await; // ExecRequest
+        for _ in 0..CHUNKS {
+            guest.send(&pty_output(CHUNK_BYTES)).await.unwrap();
+        }
+        // Time for the relay to take the output and park sending it.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        drop(rig.client);
+        let hung_up = tokio::time::timeout(HANG_UP_DEADLINE, guest_sees_hang_up(&mut guest)).await;
+        assert!(
+            matches!(hung_up, Ok(true)),
+            "a failed send to the client must hang the PTY up, got {hung_up:?}"
+        );
+    }
+
+    /// #929 review (F5): daemon shutdown hangs the PTY up while the client
+    /// is still connected.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn attach_relay_hangs_up_on_shutdown() {
+        let rig = Rig::start().await;
+        let mut guest = Connection::from_uds_server(rig.guest).unwrap();
+        rig.shutdown.cancel();
+        let hung_up = tokio::time::timeout(HANG_UP_DEADLINE, guest_sees_hang_up(&mut guest)).await;
+        assert!(
+            matches!(hung_up, Ok(true)),
+            "shutdown must hang the PTY up, got {hung_up:?}"
+        );
+        drop(rig.client);
+    }
+
+    /// #929 review (F5): the relay ends when the control channel dies (the
+    /// event stream ends without an exit), while the client is still
+    /// connected and silent.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn attach_relay_ends_when_the_control_channel_dies() {
+        let rig = Rig::start().await;
+        drop(rig.guest);
+        let ended = tokio::time::timeout(HANG_UP_DEADLINE, rig.relay).await;
+        assert!(
+            matches!(ended, Ok(Ok(()))),
+            "the relay must end when the control channel dies, got {ended:?}"
+        );
+        drop(rig.client);
+    }
+
+    /// #929 review (F2): input that meets a dead control channel does not
+    /// cost the client the output and the exit already queued. The guest
+    /// sends its output and its exit, then a frame that does not decode, so
+    /// the owner ends with them queued on the attach while the relay is still
+    /// sending them to a client that has not read yet. The client then types:
+    /// its forward fails, and it must still receive every output byte and
+    /// the exit.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn attach_relay_delivers_queued_output_after_input_meets_a_dead_channel() {
+        use prost::Message as _;
+        use proxenos_proto::sandbox_control::sandbox_control_frame::Body as ScfBody;
+        use proxenos_proto::sandbox_control::{ExitFrame, SandboxControlFrame};
+        use std::time::Duration;
+        use tokio::io::AsyncWriteExt;
+
+        // More than the client socket holds, less than the attach's event
+        // channel (64), so the owner reads it all before the bad frame.
+        const CHUNK_BYTES: usize = 16 * 1024;
+        const CHUNKS: usize = 32;
+
+        let mut rig = Rig::start().await;
+        let mut wire = Vec::new();
+        let mut push = |frame: &SandboxControlFrame| {
+            let body = frame.encode_to_vec();
+            wire.extend_from_slice(&(body.len() as u32).to_be_bytes());
+            wire.extend_from_slice(&body);
+        };
+        for _ in 0..CHUNKS {
+            push(&pty_output(CHUNK_BYTES));
+        }
+        push(&SandboxControlFrame {
+            body: Some(ScfBody::ExitFrame(ExitFrame {
+                exec_id: RIG_EXEC_ID,
+                exit_code: 0,
+                signal: 0,
+            })),
+        });
+        // A length prefix and a body that is not a `SandboxControlFrame`;
+        // the guest end stays open, so the owner ends on its reader alone.
+        wire.extend_from_slice(&[0, 0, 0, 2, 0x0A, 0x05]);
+        rig.guest.write_all(&wire).await.unwrap();
+
+        // The owner has ended once its FIFO's receiver is dropped: a
+        // forward then fails, which is all this pin needs.
+        let dead = tokio::time::timeout(HANG_UP_DEADLINE, async {
+            while !rig.channel.outgoing.is_closed() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await;
+        assert!(
+            dead.is_ok(),
+            "the owner never ended: the test means nothing"
+        );
+
+        let (mut tx, mut rx) = rig.client.split();
+        tx.send(&proto::AttachClientFrame {
+            body: Some(proto::attach_client_frame::Body::StdinChunk(b"z".to_vec())),
+        })
+        .await
+        .unwrap();
+        // Time for the relay to read the input and find the channel dead.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+
+        let outcome = tokio::time::timeout(Duration::from_secs(10), async {
+            let mut output = 0usize;
+            loop {
+                match rx.recv::<proto::AttachServerFrame>().await {
+                    Ok(Some(frame)) => match frame.body {
+                        Some(proto::attach_server_frame::Body::OutputChunk(chunk)) => {
+                            output += chunk.len();
+                        }
+                        Some(proto::attach_server_frame::Body::Exit(exit)) => {
+                            return (output, Some((exit.exit_code, exit.signal)));
+                        }
+                        _ => {}
+                    },
+                    _ => return (output, None),
+                }
+            }
+        })
+        .await
+        .expect("the relay neither finished nor ended");
+        assert_eq!(
+            outcome,
+            (CHUNK_BYTES * CHUNKS, Some((0, 0))),
+            "the queued output and the exit must reach the client"
+        );
+    }
+
+    /// t13/155 part 1: brings the rig to a full outgoing FIFO with the guest
+    /// blocked sending output. The guest writes more output than the owner
+    /// can take while the attach's events go unread, and reads nothing until
+    /// those writes complete; the client types and never reads, so its input
+    /// fills the FIFO behind a guest socket nobody reads. It waits until the
+    /// FIFO has no room while the guest is still in its send loop (a flag it
+    /// sets once its sends are done: after them it reads the FIFO, so a full
+    /// FIFO then says nothing of a blocked guest), and fails if that never
+    /// happens. Returns the guest's task, which then reports whether it
+    /// sees the hang-up, the client's typing task, which holds the client
+    /// until it is aborted, the control channel, kept alive, and the flag,
+    /// for the pin to check again just before its trigger.
+    #[cfg(unix)]
+    async fn fill_fifo_with_the_guest_blocked(
+        rig: Rig,
+    ) -> (
+        tokio::task::JoinHandle<bool>,
+        tokio::task::JoinHandle<()>,
+        CancellationToken,
+        tokio::task::JoinHandle<()>,
+        proxenos_sandbox::backend::control_channel::LiveControlChannel,
+        std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) {
+        use std::time::Duration;
+
+        // 4 MiB: far more than the attach's event channel (64), the client
+        // socket and the daemon's end of the guest socket hold together.
+        const CHUNK_BYTES: usize = 16 * 1024;
+        const GUEST_CHUNKS: usize = 256;
+
+        let sent = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let guest_sent = sent.clone();
+        let guest = tokio::spawn(async move {
+            let mut guest = Connection::from_uds_server(rig.guest).unwrap();
+            for _ in 0..GUEST_CHUNKS {
+                if guest.send(&pty_output(CHUNK_BYTES)).await.is_err() {
+                    return false;
+                }
+            }
+            guest_sent.store(true, std::sync::atomic::Ordering::Relaxed);
+            guest_sees_hang_up(&mut guest).await
+        });
+        let mut client = rig.client;
+        let typing = tokio::spawn(async move {
+            let chunk = proto::AttachClientFrame {
+                body: Some(proto::attach_client_frame::Body::StdinChunk(vec![
+                    b'z';
+                    CHUNK_BYTES
+                ])),
+            };
+            while client.send(&chunk).await.is_ok() {}
+        });
+        let channel = rig.channel;
+        let filled = tokio::time::timeout(HANG_UP_DEADLINE, async {
+            while channel.outgoing.capacity() != 0
+                || sent.load(std::sync::atomic::Ordering::Relaxed)
+                || guest.is_finished()
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await;
+        assert!(
+            filled.is_ok(),
+            "the FIFO never filled: the test means nothing"
+        );
+        (guest, typing, rig.shutdown, rig.relay, channel, sent)
+    }
+
+    /// t13/155 part 1: a client that goes while the outgoing FIFO is full and
+    /// the guest is blocked sending output still hangs the PTY up. The relay
+    /// releases the attach session before it queues the `PtyClose`, so the
+    /// owner's reader drains the guest's output and the guest reads the FIFO
+    /// free.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn attach_relay_hangs_up_a_full_fifo_when_the_client_goes() {
+        let rig = Rig::start().await;
+        let (guest, typing, _shutdown, relay, _channel, sent) =
+            fill_fifo_with_the_guest_blocked(rig).await;
+        assert!(
+            !sent.load(std::sync::atomic::Ordering::Relaxed),
+            "the guest finished sending before the client went: the test means nothing"
+        );
+        typing.abort();
+        let _ = typing.await;
+        let hung_up = tokio::time::timeout(HANG_UP_DEADLINE, guest).await;
+        relay.abort();
+        assert!(
+            matches!(hung_up, Ok(Ok(true))),
+            "a client that goes with the FIFO full must still hang the PTY up, got {hung_up:?}"
+        );
+    }
+
+    /// t13/155 part 1: the same under daemon shutdown, the client still
+    /// connected.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn attach_relay_hangs_up_a_full_fifo_on_shutdown() {
+        let rig = Rig::start().await;
+        let (guest, typing, shutdown, relay, _channel, sent) =
+            fill_fifo_with_the_guest_blocked(rig).await;
+        assert!(
+            !sent.load(std::sync::atomic::Ordering::Relaxed),
+            "the guest finished sending before shutdown: the test means nothing"
+        );
+        shutdown.cancel();
+        let hung_up = tokio::time::timeout(HANG_UP_DEADLINE, guest).await;
+        typing.abort();
+        relay.abort();
+        assert!(
+            matches!(hung_up, Ok(Ok(true))),
+            "shutdown with the FIFO full must still hang the PTY up, got {hung_up:?}"
+        );
     }
 }

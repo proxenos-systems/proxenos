@@ -55,10 +55,16 @@ mod pools_e2e;
 mod recipes_cli_e2e;
 #[cfg(unix)]
 mod recipes_e2e;
+// The shared rig's own pins: a failed attach leaves no live child.
+#[cfg(unix)]
+mod rig_discovery;
 #[cfg(unix)]
 mod routing_e2e;
 #[cfg(unix)]
 mod sandbox_e2e;
+// Only a Linux proxd embeds, and unpacks, a base image.
+#[cfg(target_os = "linux")]
+mod shared_base_image;
 // Writes a `[mesh]` table, which a mesh-less proxd refuses.
 #[cfg(all(unix, feature = "mesh"))]
 mod serve_ssh_agent_e2e;

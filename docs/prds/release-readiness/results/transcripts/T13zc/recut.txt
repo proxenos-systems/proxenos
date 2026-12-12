@@ -1,0 +1,21 @@
+re-cut C2-1 at e703326ce90763112af309ec3bac64c810b49c4f, 2026-12-09 19:10:21 PST
+old patch (copy kept at <git-ignored>/history-f5fb25d1/splices/): 5796a261902cc647e42caeedfa8b8a79bd7363d47dd65e917c6f23b4e1176176
+porcelain before: []
+unspliced worktree: c98051a095df02cbc8b3627822a043cff60895b2b1a79c1e0b6e80826d5bf3f2
+unspliced HEAD blob: c98051a095df02cbc8b3627822a043cff60895b2b1a79c1e0b6e80826d5bf3f2
+apply: 0
+spliced: bcc53f33fc98a89a46090971e08e1d32322a78ff5f5f2d40b16d40a65f5f453b
+reverse: 0
+restored: c98051a095df02cbc8b3627822a043cff60895b2b1a79c1e0b6e80826d5bf3f2
+restored ok
+diff old vs new patch:
+2c2
+< index d79fb2f5d..38ccadb95 100644
+---
+> index 7531f89c1..3c2b9dd12 100644
+new patch: 92e8861e96a7b5f440f0739128b8103a54b48553b421e63be49cde5f829fb0ca
+new patch lands as made (cmp 0)
+spliced via new patch: bcc53f33fc98a89a46090971e08e1d32322a78ff5f5f2d40b16d40a65f5f453b
+restored again: c98051a095df02cbc8b3627822a043cff60895b2b1a79c1e0b6e80826d5bf3f2
+porcelain final: []
+pin blob at HEAD: 523f9e05031d26b26ba765fcac74d1ee1c0c9064b64681c8cb64282ac5f8ca5f

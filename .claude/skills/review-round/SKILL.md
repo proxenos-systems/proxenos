@@ -1,6 +1,6 @@
 ---
 name: review-round
-description: The local review round before EVERY push, except the kinds in docs/build/review-process.md "Pushes that skip the local round" — a medium --fix fixer pass, its diff read hunk by hunk, the gate, then a fresh read-only pre-check with the severity floor and one rule-level lens; then the PR's thread lifecycle (threads.sh reply, close-round).
+description: The local review round before EVERY push, except the kinds in docs/build/review-process.md "Pushes that skip the local round" — a fresh subagent fixer, its tool calls checked and its diff read hunk by hunk, the gate, then a fresh read-only pre-check with the severity floor and one rule-level lens; then the PR's thread lifecycle (threads.sh reply, close-round).
 argument-hint: [lens]
 disable-model-invocation: true
 ---
@@ -21,31 +21,30 @@ MB=$(git merge-base origin/main HEAD)
 if [ -n "$UP" ] && git merge-base --is-ancestor "$UP" HEAD && git merge-base --is-ancestor "$MB" "$UP"
 then BASE=$UP; else BASE=$MB; fi
 git diff --stat "$BASE"...HEAD    # the round's files
+git diff --name-only "$BASE"...HEAD    # their full paths (--stat shortens long ones)
 ```
 A fix round starts at what this branch last pushed (`origin/<branch>`, not
 `@{upstream}`: a worktree branch made from `origin/main` tracks main). Before
 the first push, or after main was merged or rebased in since the last push,
 it is the whole PR against `origin/main`: a range from the last push would
-carry main's own changes into the review, and `--fix` would edit other PRs'
+carry main's own changes into the review, and the fixer would edit other PRs'
 code. `BASE` is always an ancestor of `HEAD`, so step 4's two-dot diff
 against it holds only this branch's changes. An empty `--stat` (nothing
 committed since the last push) means there is nothing to review: no round,
 not a void one. Note the round number (1 or 2).
 
-**1. Fixer.** Invoke the `code-review` skill with `medium --fix <BASE>...HEAD`
-(the sha spelled out; it reads a target as a range only when both ends are
-plain refs). With no target it picks the range itself —
-`@{upstream}...HEAD`, else `main...HEAD` (a stale local `main` drags in other
-people's commits, and `--fix` edits them) or `HEAD~1` (the last commit only)
-— read from the recipe text of the local CLI (2.1.296; the review job pins
-2.1.293). Its report must name the files of
-step 0's `--stat`; an empty or different file list is a void round, not a
-clean one. Never `high` (its recipe targets at least 5 findings) or `low` (it
-targets min(files, 4)): `--fix` applies whatever survives, so either writes
-padded findings into the commit. `medium` is the precision recipe with a
-verify vote. On top of the skill's own skip rule (it skips a fix that would
-change intended behaviour, reach well outside the diff, or that it judges
-false):
+**1. Fixer.** Spawn a NEW subagent (the Agent tool, never a fork; model opus)
+with `fixer-brief.md` from this directory, its four slots filled and nothing
+else changed: the worktree's absolute path (a subagent starts in the session's
+directory, which may be another worktree), step 0's `BASE` and `HEAD` as full
+shas, and the round's lens pasted whole (`$ARGUMENTS`, or one you write now as
+step 4 describes; step 4 uses the same lens). Name the filled brief's sha256 in
+step 5's report.
+While it runs, make no tracked edit and run no lock line. The
+brief's LIMITS keep the fixer to edits of tracked files outside `.claude/`:
+no git write, no build, test, gate or lock, no network, no file written but
+those edits, and none of the repository's code run. On top of the brief (it
+fixes only what it is confident is a real defect):
 - a super-minor (wording, line width, comment polish that changes no
   behaviour) is dropped — not fixed, not tracked;
 - no whole-file reflow, ever: only changed lines; never touch `>` or header
@@ -54,11 +53,27 @@ false):
   a **ruling line** for the operator — `MAJOR <path:line>: <finding> — skipped
   because <reason>` — never an edit you improvise.
 
-**2. Read the fixer's diff.** `git diff` (the fixer's edits), hunk by hunk,
+**2. Check the fixer, then read its diff.** First its transcript's tool
+calls (in Claude Code, the Agent result's output file, a JSONL transcript:
+read its tool_use entries, e.g. with jq, never the whole file), against the
+brief's LIMITS: a call outside them (above all a file
+written outside the tracked edits, or the repository's code run) is a stop to
+the arbiter before anything else. Every Edit or Write path in the transcript
+must lie under the brief's worktree slot. The transcript must also hold the
+brief's range diff read whole (that command after the brief's `cd` prefix,
+unpiped, no path limit, its output not cut), or read per path (`-- <path>`)
+across every file of step 0's `--name-only` list, a cut per-path read
+continued in line ranges (`| sed -n 'A,Bp'`) until the file is covered; and a
+REPORT block; without both, the round is void, not clean. The REPORT's hash
+must equal `git diff --no-ext-diff --no-textconv | shasum -a 256` in the
+worktree; a mismatch voids the round too.
+Then `git diff` (the fixer's edits), hunk by hunk,
 and every file in `git status --porcelain` marked `??` that the fixer created
 (`git diff` never shows a new file). Revert, with Edit, every hunk that is
 polish-only or reaches past the finding it answers; delete a new file you do
 not keep. Keep a one-line note per hunk and file: kept / reverted and why.
+The fixer cannot edit under `.claude/`: only now fix by hand a `.claude/` hunk
+the round's findings call for, and name it in step 5's report.
 Then `git add <path>…` for the files whose hunks you kept, by name, new files
 included (`-u` would sweep in an unrelated tracked edit, `-A` scratch files
 too); the kept hunks stay staged until step 5.
@@ -69,22 +84,34 @@ panoptest suites (`start_run` with `root` = this worktree) and
 `node tools/tracker/tracker.mjs lint` when docs or CLAUDE.md changed;
 `python3 .codex/hooks/test_pre_tool_use.py` when a skill is added or renamed
 (each needs its `.agents/skills/` link, and `agents/openai.yaml` when it sets
-`disable-model-invocation`; ci.yml's `agent-hooks` lane runs it). A red
-gate is fixed, the fix staged (`git add <path>…`, by name) and the gate
-re-run before step 4: the pre-check and the commit read the index, not the
-working tree.
+`disable-model-invocation`; ci.yml's `agent-hooks` lane runs it). A docs
+round that touches `CLAUDE.md`, `docs/architecture/invariants.md` or
+`docs/versioning.md` also runs `cargo nextest run -p proxenos-audit`, whose
+docs-currency tests read those files. A red gate is fixed, the fix staged
+(`git add <path>…`, by name) and the gate re-run before step 4: the
+pre-check and the commit read the index, not the working tree.
 
 **4. Pre-check.** Launch a FRESH subagent (Agent tool, `subagent_type: "Plan"`,
 which has no Edit or Write tool, and the prompt forbids edits; `model:
 "opus"`) with `precheck-prompt.md` from this
-directory, its placeholders filled: `git diff --cached <BASE>` as the diff
-command (the round's commits plus the kept fixer hunks, sha spelled out) and
-exactly ONE lens. The lens is `$ARGUMENTS` when given; otherwise
-write one yourself for this change (the rule most at risk: an operator rule,
+directory, its three placeholders filled: the worktree's absolute path, `git
+diff --cached --no-ext-diff --no-textconv <BASE>` as the diff command (the
+round's commits plus the kept fixer hunks, sha spelled out) and exactly ONE
+lens, step 1's. The lens is `$ARGUMENTS` when given; otherwise
+you write one at step 1 for this change (the rule most at risk: an operator rule,
 a CLAUDE.md invariant or a memory rule) and name it in the report.
-- The answer is exactly `CLEAN` → the round is clean.
+Check the pre-check's tool calls in its transcript as step 2 checks the
+fixer's, against the prompt's probe rule (rr-precheck-probes-1): its reads of
+the change ran in the worktree it was given, and its probes outside it.
+- The answer is exactly `CLEAN` (then only its `probe:` lines) → the round
+  is clean.
 - An empty, cut-off or malformed answer (no `CLEAN`, no finding blocks) →
   the round is VOID, not clean: run the pre-check again, never push on it.
+- An answer holding any non-blank line other than the word `CLEAN` or the
+  finding blocks, then `probe:` lines → VOID too (the prompt's answer line):
+  run the pre-check again. Every finding block in a void answer still counts:
+  a MAJOR stops the loop, and a minor at or above the floor is fixed. A second
+  void answer in a row stops the loop, as a MAJOR does.
 - A MAJOR → STOP. The loop ends; the finding goes to the operator.
 - Minors at or above the floor → fix them, then commit the round's kept hunks
   and these fixes (message shown to the operator first; lane step 1 first) so
@@ -95,8 +122,9 @@ a CLAUDE.md invariant or a memory rule) and name it in the report.
   operator's go-ahead (a MAJOR already stops the loop and goes to them).
   Never for minors or polish; the report names the reason.
 
-**5. Report**, in a few lines: the range, the fixer's findings (applied / kept /
-reverted / skipped), the gate result, the pre-check verdict and its lens, the
+**5. Report**, in a few lines: the range, the filled brief's sha256, the
+fixer's findings (applied / kept / reverted / skipped), each hand-fixed
+`.claude/` hunk, the gate result, the pre-check verdict and its lens, the
 uncited runs of lane step 1 (run id and red row), and any ruling lines. Then
 commit the kept hunks (message shown to the operator first; minors grouped in
 one commit; lane step 1 first), then lane steps 3 and 4 under the session's own
@@ -113,17 +141,15 @@ there, and never holds a push.
 
 - At PR open, the default is `/review medium` — `high` by default for a T1 PR
   (`docs/build/review-process.md`, "Risk tiers"): it pads, so it runs only where a
-  person triages its findings and nothing applies them. **Ask the operator before posting
-  any `/review`.**
+  person triages its findings and nothing applies them. Post the `/review` request
+  without waiting for the operator (operator, 2026-12-07 and 2026-12-09).
 - Before fixing a `/review` finding, classify it. A **patch** (a wrong cite,
   count or anchor, a missing case of a settled rule) is fixed as usual. A
   **design** finding is one whose right fix adds a check, a dependency, a
   platform behaviour or a normative claim: write no text for it yet; send a
   proposal (the change, and what it assumes) to whoever settles it (the
   operator, or the coordinator that relayed it), then write the settled
-  form. A fix that designs in passing is unreviewed surface: the gortyn
-  phase-7 PRD's round-2 fix added a live-session check from an assumed
-  logind reading, and the delta found three MAJORs in it (2026-10-12).
+  form. A fix that designs in passing is unreviewed surface.
 - Every fix commit's body ends with the claims the fix ADDS (not the
   findings it answers), one line each, marked `cited <path:line or
   measurement>` or `assumed`. An `assumed` claim never stands as normative

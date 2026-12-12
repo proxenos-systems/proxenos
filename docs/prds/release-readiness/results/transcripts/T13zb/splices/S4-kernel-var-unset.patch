@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-sandbox/tests/integration/firecracker.rs b/crates/proxenos-sandbox/tests/integration/firecracker.rs
+index ac6b348cb..823c6a936 100644
+--- a/crates/proxenos-sandbox/tests/integration/firecracker.rs
++++ b/crates/proxenos-sandbox/tests/integration/firecracker.rs
+@@ -505,7 +505,7 @@ async fn build_live_fixture_with(agent: Option<Arc<StubAgentSink>>) -> Option<Fi
+         return None;
+     }
+     let binary = live_artifact("PROXENOS_FIRECRACKER_BINARY")?;
+-    let guest_kernel = live_artifact("PROXENOS_FIRECRACKER_GUEST_KERNEL")?;
++    let guest_kernel = live_artifact("PROXENOS_FIRECRACKER_GUEST_KERNEL_SPLICED_UNSET")?;
+     let guest_rootdisk = live_artifact("PROXENOS_FIRECRACKER_GUEST_ROOTDISK")?;
+ 
+     let tmp = TempDir::new().unwrap();

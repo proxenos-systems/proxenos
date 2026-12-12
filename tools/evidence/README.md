@@ -14,6 +14,9 @@ node tools/evidence/evidence.mjs validate            # CI: docs-tracker; the pre
 node tools/evidence/evidence.mjs resolve M4.2 SR-1   # print the close text a criterion points at
 node tools/evidence/evidence.mjs touched <base> [<head> | --from-merge]   # CI: docs-tracker, --from-merge, on PRs and queue entries
 node tools/evidence/evidence.mjs verdicts --record T9v [--root <abs worktree>] [--from <dir>]... [--out <file>]
+node tools/evidence/evidence.mjs census [<head>]           # once, before the public release: owed/release-readiness/t9/75
+node tools/evidence/evidence.mjs archive-hash <dir> [--manifest]   # a raw capture's digest, for derivation.raw_archive
+node tools/evidence/evidence.mjs archive-verify <dir> --record T13x --label screens
 node tools/evidence/evidence.mjs --self-test         # hermetic; a throwaway git repo
 ```
 
@@ -36,6 +39,37 @@ authority, and the record pins the tree it was true on.
 The cost, paid deliberately: a line number is only stable because the record
 pins a rev. **The rev is load-bearing and is never dropped**, and nothing here
 ever reads the PRD from the working tree — always `git show <rev>:<file>`.
+
+## Evidence tiers
+
+A record's evidence comes in three tiers, and only the first two live in the
+repository:
+
+1. **The record**: `results/<name>.jsonl` and the scope's `evidence-registry.json`.
+   `validate` and `touched` check them in CI.
+2. **The proofs it cites**: `results/transcripts/<name>/evidence/verdicts.jsonl`
+   and the splice patches a close text names. They are small text, and a reader
+   needs them to re-run or check a cited splice.
+3. **Raw captures**: screenshots, screen recordings, raw audit and telemetry
+   dumps, long logs. They are most of the bytes (about 86 MB of
+   `docs/prds/*/results/transcripts/`, 2026-12-07), no tool re-reads them after
+   the close (the closed gortyn validators under `tools/gortyn-m*` excepted,
+   some of them in `panoptest.toml`'s `gate.evidence` and some, such as
+   `gortyn-m54` and `gortyn-m65`, in no suite), and they are the largest
+   surface to scrub before
+   the repository is public.
+
+From 2026-12-07 a new capture that shows a sensitive operational surface (an
+app store or developer console, a live fleet host or certificate, a billing or
+account screen), and any new screenshot or screen recording, stays out of the
+repository. Archive it privately, and name it in the record by its digest in
+`derivation.raw_archive` (below). Text captures that are not sensitive may
+still be committed as before. CI enforces the screenshot and recording half
+(`touched`, below); a sensitive text capture can only be told apart by reading it, so that half
+is the author's judgement and the review's question. The captures already committed stay where they
+are: history is kept whole through the public flip
+(`docs/release-engineering-followups.md`, provenance timestamps), and the
+gortyn validators read theirs.
 
 ## Record grammar
 
@@ -95,6 +129,42 @@ Each criterion is exactly `{id, expected, close_text_line, pass, status}`:
 present (`--scrape-splices`), are the panoptest run ids backticked in the
 block, and are re-scraped by `validate`.
 
+`derivation.raw_archive`, when present, names the raw captures (tier 3, above)
+the record kept outside the repository. It is a non-empty array of objects,
+each exactly:
+
+- `label`: the capture's name within the record (`screens`), unique in it.
+- `sha256`: 64 lowercase hex digits, the digest of the capture's **manifest**,
+  never of a tarball: `archive-hash <dir>` prints it. The manifest is one
+  `<sha256 of the file>  <path>` line per file, `/`-separated, sorted by bytes;
+  only plain files are allowed, named in printable ASCII other than `\`, and
+  no name part may start with `-` (the one-liner's `shasum` would read it as
+  an option), and the metadata the OS writes beside a capture (`.DS_Store`,
+  `Thumbs.db`, `ehthumbs.db`, `desktop.ini` and `.directory`, and the
+  `.fseventsd`, `.Spotlight-V100`, `.Trashes` and `$RECYCLE.BIN` directories,
+  each at any depth and in any case, and an AppleDouble `._*` file from a
+  copy onto SMB or exFAT) is refused, so the digest cannot change under a
+  capture nobody edited: remove it and hash again. Files are read in chunks, so a recording
+  past 2 GiB hashes too. A
+  tarball's own hash depends on the tar and zstd versions and on mtimes, so the
+  same capture would hash differently on two hosts. The manifest's digest does
+  not, and it is the same for a public bundle and a private archive.
+  `archive-hash <dir> --manifest` prints the manifest itself, and
+  `(cd <dir> && find . -type f | sed 's|^\./||' | LC_ALL=C sort | while IFS= read -r f; do shasum -a 256 "$f"; done) | shasum -a 256`
+  reproduces the digest without this tool (checked on two gortyn capture
+  directories, 2026-12-07).
+- `visibility`: `public` or `private`.
+- `uri`: required for `public`, an `https://` link; optional for `private`,
+  and then a name, never a link: `<store>:<path>`
+  (`corporate-records:evidence/T13x`).
+- `note`: optional prose.
+
+`build` copies `derivation` byte for byte, so the field needs no flag.
+`validate` checks the pointer's shape only: CI cannot reach a private archive.
+`archive-verify <dir> --record <name> --label <label>` checks a capture's bytes
+against it wherever the capture is (exit 0 match, 1 mismatch, 2 when the label
+or the capture cannot be read).
+
 ## The registry
 
 `validate` cannot take a record's word for where its own close texts are, so
@@ -137,7 +207,8 @@ record cannot edit about itself:
   `require_registered` covers both prefixes.
 
 A new results directory joins by carrying a registry and being added to
-`SCOPES` in `evidence.mjs`. `docs/prds/release-readiness/results/` joined
+`SCOPES` in `tools/evidence/scopes.mjs`, which `evidence.mjs` and the
+tracker's close-line check both read. `docs/prds/release-readiness/results/` joined
 that way (T9, 2026-10-12): a later collector there opens its own
 `*Close texts (<date>, release-readiness/<item> — ` block in that PRD's
 §Close texts, before the appendices, and registers that opener as its
@@ -206,7 +277,12 @@ defect `build` and `validate` share cannot pass both) · a splice-id list that
 disagrees with the block · a record name another scope also registers · for a record outside `PRE_VERDICTS` whose block cites run ids: a missing
 `verdicts.jsonl`, a line that is not JSON or not exactly `{id, show}` / `{id, meta}`, a `run_id`
 that is not the line's id, a `verdict.kind` outside `met` / `violated` / `instrument_error`, a
-duplicate id, a cited id with no line, or a line for an id the block does not cite.
+duplicate id, a cited id with no line, or a line for an id the block does not cite. A
+`derivation.raw_archive` that is not a non-empty array of objects with exactly the keys above · an
+empty or non-string value · a duplicate label · a `sha256` that is not 64 lowercase hex · a
+`visibility` outside the two · a `public` entry without an `https://` `uri` · a `private` `uri` that
+is not `<store>:<path>` · a home directory (`HOME_SHAPED`) in any value · a `label` or `uri` that is
+an absolute, `~`, `file:` or UNC path.
 
 A shallow clone is exit 2 — an instrument gap, never a pass. The CI job that
 runs this checks out with `fetch-depth: 0`.
@@ -317,6 +393,27 @@ diff from `merge-base(<base>, <head>)` and:
   refusal removed, a bound moved) is neither a splice nor `mechanical:`: it
   takes `operator ruling <date> — superseded by <milestone>`, because changing
   a closed claim is the operator's call;
+- **fails** (exit 1) when the diff adds, overwrites or changes the type of, on
+  net, a screenshot or recording (`.png`, `.jpg`, `.jpeg`, `.heic`, `.heif`,
+  `.avif`, `.gif`, `.webp`, `.bmp`, `.tif`, `.tiff`, `.mov`, `.mp4`, `.m4v`,
+  `.webm`, `.mkv`, `.avi`, any case; a PDF is not on the list, being as often a
+  document as a capture) under `docs/prds/<track>/results/transcripts/`
+  ("Evidence tiers"), unless the newest commit that adds or changes it keeps it
+  by name: a `Capture-kept: <path> — <ruling id>` line at column 0 naming the
+  path exactly, whose id is also that commit's `Ruling:` trailer (read as git
+  parses it: any case, a folded value), so CI's `ruling trailers` step checks
+  its ledger row, and is never one of the rulings that set this policy
+  (`rr-evidence-tiers-1`, `rr-evidence-tiers-review1-picks-1`). A bare
+  `Ruling:` line keeps nothing; a path with a line terminator cannot be named
+  on one line, so it cannot be kept. A capture added and removed again in the
+  range is not flagged; an earlier kept commit does not cover bytes a later one
+  wrote; a committed one moved to a new path is an add; a merge whose result
+  differs at the path from every parent wrote it itself, counts as a writer
+  only when its bytes are the head's, is the newest when it comes first in
+  topological order, and fails, since a merge's write is never kept (taking
+  one side's bytes as they are is no write of its own). Deleting a committed
+  capture is not flagged. The captures committed before the rule are flagged
+  only when a change writes them;
 - prints, as advice, the records whose close texts backtick a path the diff
   touches: the rows of the PR template's "Evidence touched" block.
 
@@ -356,6 +453,62 @@ direction. Measured 2026-10-17 against
 `gortyn/phase-8` each touch 17 of them (M4.x, M6.x) with no trailer; every one
 inspected is a real edit.
 
+## `census`: pins cited in closed docs, once
+
+`touched` guards a later PR, and only for the pins a registered record names
+(`owed/release-readiness/t9/74`). `census [<head>]` is the one-time look
+back that `owed/release-readiness/t9/75` asks for before the repository goes
+public; it is not wired into CI. At `<head>` (default `HEAD`) it reads:
+
+- **the closed docs**: every `.md` under `docs/prds/gortyn/` (bar its
+  `owed/`), `docs/prds/v1.0/` and `docs/foundation/`; byzantion's
+  `phase-1` to `phase-10` files and `vllm-backend.md`;
+  `docs/prds/repo-correctness-hardening.md`; the release-readiness PRD from its
+  `## Close texts` line to the next `## `; and every owed or future item
+  whose `Status` is `Fixed` or `Resolved` (`CENSUS_*` in `evidence.mjs`);
+- in each, every backticked `lower_snake` name, as `touched` takes them;
+- **the citing commit**: the oldest commit in the doc's history (renames
+  followed) that added a line holding the name as a word;
+- the name's test fns there (`touched`'s `pinAt`), each compared with
+  `<head>` by `touched`'s span reading: a hunk in the span, a changed
+  attribute or doc block, the file deleted or renamed;
+- for a change, a cover: a `Re-verified:` line naming the pin (under any
+  record) in a form `touched` accepts, on a commit after the citation, with
+  no change to the pin after it. A line naming the pin in a refused form is
+  listed beside it.
+
+Beside each changed pin it also gives `since_last`: the change, if any,
+since the NEWEST commit that wrote the name into the doc (`last_cited_at`);
+a pin unchanged since then was edited before a later citation of it. A test
+fn gone from a file that stays is named, never read as unchanged (`touched`'s
+span reading sees no change when the fn is absent at both ends): its change
+reads `its test fn is gone at <head>`, and `since_last` reads `gone` when it
+was already gone at the later citation.
+
+It prints one JSON line per (doc, name) to stdout and a count per class to
+stderr: `unchanged`, `changed_covered`, `changed_uncovered`,
+`test_after_citation` (no such test at the citing commit, one at `<head>`),
+`not_a_test`, and `no_citing_commit`. `changed_uncovered` is the list each
+hit is triaged from (re-verified or recorded).
+
+Blind spots, besides `touched`'s own (a suite, a macro, prose, a cfg or
+Cargo edit outside the span, `future/0314`):
+
+- a doc whose text was copied in from another file dates its citations at
+  the copy, so a change between the first citation and the copy is missed;
+- a trailer that names a same-named pin of another claim covers this one;
+- a cover is read at the pin's path at the citation, so when that file is
+  renamed or deleted before the trailer, a later change to the test at its
+  new path still reads covered;
+- a name added as a word before it was a citation dates the citation
+  earlier: that widens the comparison, and a `Re-verified:` trailer
+  between the word and the citation then counts as cover, so a row can
+  read covered that is not;
+- a test fn is looked for only in `*.rs` files, so a cited node, Python or
+  Swift test reads `not_a_test`;
+- work merged after `<head>`: `touched`, and `t9/74` for the docs outside
+  the registry.
+
 ## Collecting a new record
 
 Order is the plan template's: push → every lane green → collect → commit →
@@ -367,4 +520,6 @@ the docs-only form> --base
 stub.json [--scrape-splices] > results/M….jsonl`; `verdicts --record …
 --root <the worktree the runs ran in> [--from <worktree>/.claude/runs]`;
 `validate`; commit the record, the registry line and `verdicts.jsonl`
-together.
+together. A raw capture that stays out of the repository ("Evidence tiers") is
+hashed with `archive-hash` before it is archived, and its entry goes into the
+stub's `derivation.raw_archive`.

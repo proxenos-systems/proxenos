@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# shared-base-image: the mac-dev side of the odin splice batch (C2-1 + one control).
+# Adapted from fc-selfskip's fc-odin-run.sh (the form the orchestrator named, ow 1592/1608).
+# Usage: MODE=uncited|cited [HEAD_SHA=<full sha, cited>] DEADLINE_MIN=<n> sbi-odin-run.sh
+# Stages the worktree as tools/fleet/remote-gate does (rsync honouring .gitignore, no
+# .git, no <git-ignored>/, no target/), uploads the splice, its spec line and sbi-remote.sh, and
+# runs ONE locked child on odin. Afterwards it copies the new runs' meta (minus
+# artifacts/) back into <git-ignored>/runs/. No guest image or VMM: the pin needs neither.
+set -euo pipefail
+WT=~/workspace/proxenos-wt/shared-base-image
+SP=$WT/<git-ignored>/splices
+OD=$WT/<git-ignored>/odin
+F=crates/proxenos-daemon/tests/integration/common/mod.rs
+SPLICES="C2-1:c2-1-no-shared-base-image.patch"
+MODE=${MODE:?uncited or cited}; DEADLINE_MIN=${DEADLINE_MIN:?}
+cd "$WT"
+case "$MODE" in
+  uncited) [ -z "$(git diff --name-only)" ] || { echo "unstaged changes: stage them first"; exit 2; }
+           echo "tree: HEAD $(git rev-parse HEAD) + staged diff sha256 $(git diff --cached | shasum -a 256 | cut -c1-64)";;
+  cited)   [ "$(git rev-parse HEAD)" = "${HEAD_SHA:?}" ] || { echo "HEAD moved"; exit 2; }
+           [ -z "$(git status --porcelain)" ] || { echo "worktree dirty"; exit 2; };;
+  *) exit 2;;
+esac
+unspliced=$(shasum -a 256 "$F" | cut -c1-64)
+if [ "$MODE" = cited ]; then
+  [ "$(git show "HEAD:$F" | shasum -a 256 | cut -c1-64)" = "$unspliced" ] || { echo "HEAD's $F is not the unspliced file"; exit 2; }
+fi
+: > "$OD/odin.specs"
+for s in $SPLICES; do
+  p="${s%%:*}"; pf="$SP/${s#*:}"
+  git apply "$pf"; git diff -- "$F" | cmp -s - "$pf" || { git apply -R "$pf"; echo "splice $p does not land as made"; exit 2; }
+  spliced=$(shasum -a 256 "$F" | cut -c1-64); git apply -R "$pf"
+  [ "$(shasum -a 256 "$F" | cut -c1-64)" = "$unspliced" ] || { echo "restore $p"; exit 2; }
+  echo "$p ${pf##*/} $F $unspliced $spliced" >> "$OD/odin.specs"
+done
+cat "$OD/odin.specs"
+# shellcheck disable=SC1091
+source ~/workspace/proxenos/tools/fleet/fleet.env
+: "${FLEET_LINUX_HOST:?}"; : "${FLEET_TOOLCHAIN_ENV:=}"
+DIR=fleet/proxenos-sbi
+STAGE="$DIR.upload.$(date +%s)-$$"
+rsync_bin=/opt/homebrew/bin/rsync; [ -x "$rsync_bin" ] || rsync_bin=rsync
+echo "stage: $STAGE  start: $(date)"
+echo "HEAD: $(git rev-parse HEAD)"
+echo "status --porcelain (empty = clean; uncited: the staged files):"; git status --porcelain
+ssh "$FLEET_LINUX_HOST" "mkdir -p $STAGE"
+"$rsync_bin" -az --delete --checksum --filter=':- .gitignore' \
+  --exclude '.git' --exclude '<git-ignored>/' --exclude 'target/' --exclude 'third_party/*/target/' --exclude 'app/src-tauri/gen' \
+  "$WT/" "$FLEET_LINUX_HOST:$STAGE/"
+while read -r _ pf _ _ _; do scp -q "$SP/$pf" "$FLEET_LINUX_HOST:$STAGE.$pf"; done < "$OD/odin.specs"
+scp -q "$OD/odin.specs" "$FLEET_LINUX_HOST:$STAGE.specs"
+scp -q "$OD/sbi-remote.sh" "$FLEET_LINUX_HOST:$STAGE.remote.sh"
+toolchain=""; [ -n "$FLEET_TOOLCHAIN_ENV" ] && toolchain="[ -f \"$FLEET_TOOLCHAIN_ENV\" ] && . \"$FLEET_TOOLCHAIN_ENV\";"
+ssh "$FLEET_LINUX_HOST" "cd $STAGE && $toolchain exec timeout -s TERM ${DEADLINE_MIN}m tools/fleet/fleet-lock.sh --wait 1800 --eta $DEADLINE_MIN --name sbi-splices -- bash -l \"\$HOME/$STAGE.remote.sh\" \"\$HOME/$STAGE\" \"\$HOME/$DIR\"" 2>&1 \
+  | tee "$OD/odin-$MODE-$(date +%Y%m%d-%H%M).log"
+mkdir -p "$WT/<git-ignored>/runs"
+ids=$(ssh "$FLEET_LINUX_HOST" "ls -tr $DIR/.panoptest/runs | tail -2")
+for id in $ids; do "$rsync_bin" -a --exclude artifacts/ "$FLEET_LINUX_HOST:$DIR/.panoptest/runs/$id/" "$WT/<git-ignored>/runs/$id/"; done
+echo "copied: $ids"; echo "end: $(date)"

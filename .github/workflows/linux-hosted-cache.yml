@@ -2,15 +2,16 @@ name: linux-hosted-cache
 
 # Keep main's hosted rust-cache for ci.yml's `linux` lane warm.
 #
-# `linux` runs on the self-hosted guests for pull requests only; merge-queue
-# and main-push runs are hosted (ci.yml's job header says why). Queue runs
-# restore main's cache entries and save none, and a main push that
+# `linux` runs on the self-hosted guests for pull requests and merge-queue
+# runs while vars.LINUX_RUNNER is set; main-push runs are hosted (ci.yml's job
+# header says why). With the lever unset (the failover) queue runs whose job
+# is queued after the unset are hosted too: they restore main's cache entries and save none, and a main push that
 # fast-forwards a green queue run skips the lane. ci.yml still writes this
 # entry, but only from a main push that runs the lane, which happens when
 # preflight cannot skip it (the queue off, or a merge tree that differs from
 # what was tested).
-# Under the queue that is rare, so without this workflow hosted queue runs
-# would build cold. This job builds what that lane builds, on main, and saves
+# Under the queue that is rare, so without this workflow a failover's hosted
+# queue runs would build cold. This job builds what that lane builds, on main, and saves
 # under the same key (`shared-key: linux`, the same workspaces, the same
 # workflow `env`, the same toolchain file). scripts/ci-gate-table.py pins the
 # key, the commands and the triggers.
@@ -26,8 +27,8 @@ name: linux-hosted-cache
 # builds nothing. rust-cache prunes the workspace's own artifacts before
 # saving, so a build without the tests warms what matters.
 #
-# A red run is a SIGNAL (a queue run will build colder), never a merge
-# blocker. Every build step still runs after an earlier one fails, and the
+# A red run is a SIGNAL (a hosted `linux` run will build colder), never a
+# merge blocker. Every build step still runs after an earlier one fails, and the
 # entry is saved anyway (`cache-on-failure`), so a failure costs that step's
 # artifacts, not the whole entry. The price: the saved entry is exact for
 # its key, so later runs restore it and build nothing until the key changes.
@@ -122,7 +123,7 @@ jobs:
         if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
         run: >-
           cargo test --manifest-path spikes/iroh-mesh/Cargo.toml
-          --lib --test compose_mint --test coord_publish_hosted --no-run
+          --lib --bin mesh-root --test compose_mint --test coord_publish_hosted --no-run
       - name: build the tests (nextest --no-run)
         if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
         run: cargo nextest run --workspace --exclude proxenos-factor --exclude proxenos-piv-card --profile ci --no-run

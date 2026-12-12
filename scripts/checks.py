@@ -354,11 +354,41 @@ class Trial:
         self.tmp = tempfile.mkdtemp(prefix="checks-")
         self.dir = os.path.join(self.tmp, "trial")
         self.base_tip = None
+        self.base_read = None  # how build read the base: "fetched", or how it was read without a fetch
         self.merged = False
 
     def git(self, *args, inp=None):
         """A git call in the throwaway repository, isolated from the committer's config (TRIAL_GIT_ENV)."""
         return run(["git", "--literal-pathspecs", "-C", self.dir] + list(args), inp=inp, isolate=True)
+
+    def merge_base(self, head):
+        """The merge base of head and the base tip once the merge is made (check-change-text's --range-base: an owed
+        or future id whose file the branch deletes reads FOUND), else None."""
+        if not self.merged:
+            return None
+        rc, out, _ = self.git("merge-base", head, self.base_tip)
+        return out.decode().strip() if rc == 0 else None
+
+    def no_fail(self):
+        """Why a NOT FOUND owed or future id read at this merge is JUDGE, never FAIL: the base was not fetched, so an
+        id filed on main since reads NOT FOUND (rr-900-review1-triage-1, rr-tf-delta2-triage-1). None when the base
+        was fetched, or when build made no merge: row_factcheck then reads the ids at the head and says so."""
+        if not self.merged or self.base_read == "fetched":
+            return None
+        if self.base_read == "a commit, not fetched":
+            return ("--base %s: the base is a commit, not fetched, so an id filed on main after it reads NOT FOUND (run "
+                    "with a branch base)" % self.base)
+        return ("--local-base: the base is this clone's origin/%s, not fetched, so an id filed on main since the last "
+                "fetch reads NOT FOUND (fetch, then run staged without --local-base)" % self.base)
+
+    def merge_tree(self):
+        """The tree of the trial merge, with the staged patch when one was applied, once made, else None:
+        check-change-text's --ids-head, so owed and future ids are read where the other rows judge
+        (rr-text-forms-r1-triage-1, rr-text-forms-staged-merge-1). write-tree writes into the throwaway clone only."""
+        if not self.merged:
+            return None
+        rc, out, _ = self.git("write-tree")
+        return out.decode().strip() if rc == 0 else None
 
     def masked(self, rep, b, n):
         """git's own last n output lines; in public mode the local paths git names in its errors (`cannot mkdir
@@ -428,6 +458,7 @@ class Trial:
                 return False
             self.base_tip = self.git("rev-parse", "refs/remotes/base")[1].decode().strip()
             fetched = "fetched"
+        self.base_read = fetched
         rep.header.append("base %s at %s (%s; %s)" % (self.base, self.base_tip, self.base_why, fetched))
         rc, _, err = self.git("checkout", "-q", "--detach", head)
         if rc != 0:
@@ -652,7 +683,10 @@ def row_address_diff(rep, tree, diff_bytes, label, raw):
     return True
 
 
-def row_factcheck(rep, tree, raw, repo, head, text_path, patch_path=None):
+def row_factcheck(rep, tree, raw, repo, head, text_path, patch_path=None, range_base=None, ids=None, no_fail=None):
+    """A NOT FOUND id of a checked class FAILS only when ids names the merge's tree and the base was fetched (no_fail,
+    Trial.no_fail, gives no reason): read anywhere else, it reads JUDGE with the reason, never FAIL
+    (rr-text-forms-picks-1, rr-900-review1-triage-1, rr-tf-delta1-triage-1, rr-tf-delta2-triage-1)."""
     title = "change text: quoted strings, hashes, paths and ids exist where the text says"
     script = tool(tree, "scripts/check-change-text.py")
     if not script:
@@ -661,6 +695,10 @@ def row_factcheck(rep, tree, raw, repo, head, text_path, patch_path=None):
     cmd = ["python3", "-I", script, "--repo", repo, "--head", head, "--text", text_path, "--out", out_path]
     if patch_path:
         cmd += ["--diff", patch_path]
+    if range_base:
+        cmd += ["--range-base", range_base]
+    if ids:
+        cmd += ["--ids-repo", ids[0], "--ids-head", ids[1]]
     rc, out, err = run(cmd)
     if rc == 2 or not os.path.isfile(out_path):
         return rep.row("r3", title, "FAIL", ["check-change-text exit %d" % rc] + tail(out + err, 6))
@@ -677,10 +715,37 @@ def row_factcheck(rep, tree, raw, repo, head, text_path, patch_path=None):
             if l.startswith("## "):
                 break
             if l.strip() and l.strip() != "(none)":
-                listed.append(re.sub(r"^\S+?: ", "", l, count=1))
+                # the text's own path, cut as a literal: a path holding a space is cut whole
+                listed.append(l[len(text_path) + 2:] if l.startswith(text_path + ": ") else l)
+    failing = [l for l in listed if r3_class(l) in R3_FAIL_CLASSES]
+    if failing and (no_fail or not ids):
+        why = no_fail or "the ids were read at the head, not at the merge, so an id the branch deleted reads NOT FOUND"
+        return rep.row("r3", title + " (a NOT FOUND id of a checked class, read where a FAIL is not safe: the reader)",
+                       "JUDGE", lines + ["not a FAIL: " + why] + listed)
+    if failing:
+        return rep.row("r3", title + " (a NOT FOUND id of a checked class: fix the reference or drop it)", "FAIL",
+                       lines + listed)
     if rc == 1 or listed:
         return rep.row("r3", title + " (a NOT FOUND may be a form: the reader)", "JUDGE", lines + listed)
     return rep.row("r3", title, "PASS", lines)
+
+
+# The NOT FOUND classes that FAIL row r3: the residual count over the stored reports (text-forms commit 1) found no
+# false hit in them. Every other class stays JUDGE until its pattern is fixed: a path, a path:line, a hash, a ruling
+# id, a git ref (a pruned branch, or a clone with no origin/main, reads NOT FOUND); a quoted or backticked string
+# stays JUDGE whatever a count says, and so does UNCHECKED.
+R3_FAIL_CLASSES = frozenset({"owed", "future"})
+
+
+def r3_class(line):
+    """The class of one NOT FOUND / UNCHECKED line of check-change-text's list (its text path already cut)."""
+    m = re.match(r"(NOT FOUND|UNCHECKED) (literal \((?:backtick|quote)\)|\w+) (\S+)", line)
+    if not m or m.group(1) != "NOT FOUND":
+        return "unchecked"
+    kind, shown = m.group(2), m.group(3)
+    if kind == "path" and re.search(r":\d+(?:-\d+)?$", shown):
+        return "path:line"
+    return "literal" if kind.startswith("literal") else kind
 
 
 def scan(rep, scanner_tree, raw, args, a, repo):
@@ -1119,7 +1184,9 @@ def stage_staged(a):
             rep.row("r3", "change text: quoted strings, hashes, paths and ids exist where the text says", "SKIPPED",
                     ["no commit yet (an unborn HEAD): no commit to resolve the change text against"])
         else:
-            row_factcheck(rep, tree, raw, repo, "HEAD", msg_path, patch_path)
+            mt = trial.merge_tree() if ok else None
+            row_factcheck(rep, tree, raw, repo, "HEAD", msg_path, patch_path, trial.merge_base(head) if ok else None,
+                          (trial.dir, mt) if mt else None, trial.no_fail())
         scan_args = ["--repo", repo, "--tree", tree, "--staged", "--message", msg_path]
         if ie:
             scan_args += ["--index-file", ie["GIT_INDEX_FILE"]]
@@ -1613,8 +1680,13 @@ def stage_post(a):
     raw = tempfile.mkdtemp(prefix="checks-raw-")
     text = open(a.file, "rb").read()
     kind = "reply on %s" % a.reply if a.reply else ("comment" if a.comment else "body")
-    rep.header.append("PR #%s; %s; file %s sha256 %s; head %s" % (a.pr, kind, os.path.basename(a.file),
-                                                                 sha256_bytes(text), a.head))
+    # --head resolved once, in this repository, as range does: a symbolic rev read inside the trial would name the
+    # merge there, and every row below judges this one sha
+    rc, out, _ = git(repo, "rev-parse", "--verify", "--quiet", a.head + "^{commit}")
+    head = out.decode().strip() if rc == 0 else a.head  # unresolved: the trial's build says why (row rM)
+    rep.header.append("PR #%s; %s; file %s sha256 %s; head %s%s" % (a.pr, kind, os.path.basename(a.file),
+                                                                   sha256_bytes(text), head,
+                                                                   "" if head == a.head else " (named %s)" % a.head))
     row_overrides(rep, a)
     base, why = resolve_base(repo, a)
     trial = Trial(repo, remote_url(repo, a.remote_url), base, why, a.keep)
@@ -1628,9 +1700,11 @@ def stage_post(a):
             lead = [l for l in REPLY_LEADS if text.decode(errors="replace").lstrip().startswith(l)]
             rep.row("rR", "a reply file carries no lead (the post tool supplies the lead)",
                     "FAIL" if lead else "PASS", ["the file opens with %s" % lead[0]] if lead else [])
-        ok = trial.build(rep, a.head)
+        ok = trial.build(rep, head)
         tree = trial.dir if ok else repo
-        row_factcheck(rep, tree, raw, repo, a.head, os.path.abspath(a.file))
+        mt = trial.merge_tree() if ok else None
+        row_factcheck(rep, tree, raw, repo, head, os.path.abspath(a.file), None, trial.merge_base(head) if ok else None,
+                      (trial.dir, mt) if mt else None, trial.no_fail())
         lint = tool(tree, "scripts/check-private-addresses.py")
         if not lint:
             rep.row("r14", "address check on the text", "SKIPPED", ["no address script in the merge"])
@@ -1650,7 +1724,7 @@ def stage_post(a):
             rep.row("r4", "disclosure scan of the text, by class rule", "FAIL" if stops else "JUDGE" if judges
                     else "PASS", stops + judges + ["info: " + i for i in info])
         row_deskid(rep, [(os.path.basename(a.file), text.decode(errors="replace"))])
-        row_run_heads(rep, repo, text.decode(errors="replace"), a, a.head)
+        row_run_heads(rep, repo, text.decode(errors="replace"), a, head)
         row_accepted(rep, text, a.accepted_copy, a)
         pr, perr = gh_json(["pr", "view", str(a.pr), "--repo", GH_REPO, "--json", "headRefName,headRefOid"])
         if pr is None:
@@ -1659,22 +1733,22 @@ def stage_post(a):
             rc2, o2, _ = run(["git", "ls-remote", remote_url(repo, a.remote_url), "refs/heads/" +
                               pr.get("headRefName", "")])
             remote = o2.decode().split("\t")[0].strip() if rc2 == 0 else ""
-            good = pr.get("headRefOid") == a.head and remote == a.head
+            good = pr.get("headRefOid") == head and remote == head
             rep.row("r18h", "the PR's head is the named head", "PASS" if good else "FAIL",
-                    ["gh headRefOid %s; ls-remote %s; named %s" % (pr.get("headRefOid"), remote or "?", a.head)])
+                    ["gh headRefOid %s; ls-remote %s; named %s" % (pr.get("headRefOid"), remote or "?", head)])
         if not a.post:
             rep.row("r18p", "post and read-back", "N/A", ["check-only run: nothing posted"])
-            return finish(rep, out_dir, a.head, raw)
+            return finish(rep, out_dir, head, raw)
         if rep.verdict() in ("FAIL", "INCOMPLETE"):
             rep.row("r18p", "post and read-back", "N/A", ["an earlier row failed: nothing posted"])
-            return finish(rep, out_dir, a.head, raw)
+            return finish(rep, out_dir, head, raw)
         if a.reply:
             post_reply(rep, a, repo, trial, text)
         elif a.comment:
             post_comment(rep, a, text)
         else:
             post_body(rep, a, text)
-        return finish(rep, out_dir, a.head, raw)
+        return finish(rep, out_dir, head, raw)
     finally:
         trial.close()
         shutil.rmtree(raw, ignore_errors=True)
@@ -1838,7 +1912,8 @@ if (cmd === "lint") {
 FIXTURE_TOOLS = ["scripts/checks.py", "scripts/checks.sh", "scripts/check-change-text.py", "scripts/check-commit.sh",
                  "scripts/check-disclosure.py", "scripts/gitpath.py", "scripts/disclosure-classes.tsv",
                  "scripts/check-private-addresses.py",
-                 "scripts/private-address-allowlist.tsv", ".githooks/commit-msg", "tools/evidence/evidence.mjs"]
+                 "scripts/private-address-allowlist.tsv", ".githooks/commit-msg", "tools/evidence/evidence.mjs",
+                 "tools/evidence/scopes.mjs"]
 # Fixture literals are assembled at run time, so this file holds none its own scan classes match.
 F_HOME = "/" + "Users/someone/x"
 F_RR = "rr" + "-"
@@ -2093,7 +2168,93 @@ def plants(t):
     for rid in ("rM", "r2", "r3", "r4", "r5", "r14"):
         t.expect("staged control", body, rid, ("PASS", "N/A"))
     t.check("staged control: exit 0 or 1, never 3", rc in (0, 1), str(rc))
+    # r3 by class: a NOT FOUND owed or future id FAILS; a NOT FOUND path alone stays JUDGE
+    for what, cite, want in (("an owed id with no item", "owed t1/77", "FAIL"),
+                             ("a future id with no file", "future/9999", "FAIL"),
+                             ("a path the tree lacks, alone", "`docs/no-such-page-planted.md`", "JUDGE")):
+        cited = os.path.join(t.tmp, "msg-r3-class.txt")
+        open(cited, "w").write("docs: a note\n\nIt rests on %s.\n\n%s" % (cite, co))
+        rc, body, _ = t.stage(["staged", "--msg", cited, "--lint", "never"] + R)
+        t.expect("staged plant: r3 by class: %s is %s" % (what, want), body, "r3", (want,))
     t.check("staged: the base is named, and where it came from", "base main at " in body and "no PR found" in body)
+    # r3: the text's path is cut as a literal, so a message path holding a space still FAILS a missing owed id
+    spaced_dir = os.path.join(t.tmp, "msg dir")
+    os.makedirs(spaced_dir, exist_ok=True)
+    cited = os.path.join(spaced_dir, "msg-r3-spaced.txt")
+    open(cited, "w").write("docs: a note\n\nIt rests on owed t1/77.\n\n%s" % co)
+    rc, body, _ = t.stage(["staged", "--msg", cited, "--lint", "never"] + R)
+    t.expect("staged plant: r3 by class: an owed id with no item, from a message path holding a space, is FAIL", body,
+             "r3", ("FAIL",))
+    # r3: an owed or future id whose file the branch's own commits delete is FOUND (rr-text-forms-r1-triage-1)
+    t.write(W, "docs/prds/rr/owed/t1/66-gone.md", "# owed\n")
+    t.write(W, "docs/future/9966-gone.md", "# future\n")
+    t.g(W, "add", "-A")
+    t.g(W, "commit", "-q", "-m", "docs: files two\n\n" + co)
+    t.g(W, "rm", "-q", "docs/prds/rr/owed/t1/66-gone.md", "docs/future/9966-gone.md")
+    t.g(W, "commit", "-q", "-m", "docs: retires two\n\n" + co)
+    t.write(W, "docs/note.md", "A note, again.\n")
+    t.g(W, "add", "-A")
+    cited = os.path.join(t.tmp, "msg-r3-gone.txt")
+    open(cited, "w").write("docs: a note\n\nIt retires owed t1/66 and future/9966.\n\n%s" % co)
+    rc, body, _ = t.stage(["staged", "--msg", cited, "--lint", "never"] + R)
+    t.expect("staged plant: r3: an owed and a future id the branch's commits delete are FOUND", body, "r3", ("PASS",))
+    reset()
+    if not t.real:
+        # r3 in staged: owed and future ids are read at the trial merge with the patch applied
+        # (rr-text-forms-staged-merge-1); the control cites an id filed nowhere
+        rmain = t.g(t.remote, "rev-parse", "main")
+        t.write(t.remote, "docs/future/9977-filed-on-main.md", "# future\n")
+        t.write(t.remote, "docs/prds/rr/owed/t1/78-filed-on-main.md", "# owed\n")
+        t.g(t.remote, "add", "-A")
+        t.g(t.remote, "commit", "-q", "-m", "main files two after the fork\n\n" + co)
+        t.write(W, "docs/prds/rr/owed/t1/79-staged.md", "# owed\n")
+        t.g(W, "add", "-A")
+        for what, cite, want in (("an owed and a future id filed on main after the fork, and an owed id the staged "
+                                  "patch adds, are FOUND", "owed t1/78, future/9977 and owed t1/79", "PASS"),
+                                 ("control: an owed id filed nowhere is FAIL", "owed t1/89", "FAIL")):
+            cited = os.path.join(t.tmp, "msg-r3-merge.txt")
+            open(cited, "w").write("docs: a note\n\nIt rests on %s.\n\n%s" % (cite, co))
+            rc, body, _ = t.stage(["staged", "--msg", cited, "--lint", "never"] + R)
+            t.expect("staged plant: r3: " + what, body, "r3", (want,))
+        # --local-base reads the clone's origin/main, not fetched: an owed id filed on main since then reads NOT
+        # FOUND, so it is JUDGE with the reason, never FAIL (rr-900-review1-triage-1)
+        cited = os.path.join(t.tmp, "msg-r3-local.txt")
+        open(cited, "w").write("docs: a note\n\nIt rests on owed t1/78.\n\n%s" % co)
+        rc, body, _ = t.stage(["staged", "--msg", cited, "--lint", "never", "--local-base"] + R)
+        t.expect("staged plant: r3 --local-base: an owed id filed on main after the last fetch is JUDGE", body, "r3",
+                 ("JUDGE",))
+        t.check("staged plant: r3 --local-base: the JUDGE says why it is not a FAIL", "not a FAIL: --local-base" in body)
+        # --base <sha> merges a commit, not a fetched base: an owed id filed on main after it reads NOT FOUND, so it
+        # is JUDGE with the reason, never FAIL (rr-tf-delta2-triage-1)
+        rc, body, _ = t.stage(["staged", "--msg", cited, "--lint", "never", "--base", rmain] + R)
+        t.expect("staged plant: r3 --base <sha>: an owed id filed on main after that commit is JUDGE", body, "r3",
+                 ("JUDGE",))
+        t.check("staged plant: r3 --base <sha>: the JUDGE says why it is not a FAIL", "not a FAIL: --base " in body)
+        t.g(t.remote, "reset", "-q", "--hard", rmain)
+        reset()
+        # with no merge (the staged patch does not apply on it), the ids are read at the head: a NOT FOUND owed id,
+        # here one the branch's commits delete, is JUDGE with the reason, never FAIL (rr-900-review1-triage-1)
+        t.write(W, "docs/prds/rr/owed/t1/65-gone.md", "# owed\n")
+        t.g(W, "add", "-A")
+        t.g(W, "commit", "-q", "-m", "docs: files one\n\n" + co)
+        t.g(W, "rm", "-q", "docs/prds/rr/owed/t1/65-gone.md")
+        t.g(W, "commit", "-q", "-m", "docs: retires one\n\n" + co)
+        t.write(t.remote, "docs/clash.md", "Main's line.\n")
+        t.g(t.remote, "add", "-A")
+        t.g(t.remote, "commit", "-q", "-m", "main adds a file the patch adds too\n\n" + co)
+        t.write(W, "docs/clash.md", "The branch's line.\n")
+        t.g(W, "add", "-A")
+        cited = os.path.join(t.tmp, "msg-r3-nomerge.txt")
+        open(cited, "w").write("docs: a note\n\nIt retires owed t1/65.\n\n%s" % co)
+        rc, body, _ = t.stage(["staged", "--msg", cited, "--lint", "never"] + R)
+        t.expect("staged plant: no merge: the patch does not apply on it", body, "rM", ("FAIL",))
+        t.expect("staged plant: r3 with no merge: an owed id the branch deleted is JUDGE", body, "r3", ("JUDGE",))
+        t.check("staged plant: r3 with no merge: the JUDGE says why it is not a FAIL",
+                "not a FAIL: the ids were read at the head" in body)
+        t.g(t.remote, "reset", "-q", "--hard", rmain)
+        reset()
+    t.write(W, "docs/note.md", "A note.\n")
+    t.g(W, "add", "-A")
     t.write(W, "docs/note.md", "Ran in %s today.\n" % F_HOME)
     t.g(W, "add", "-A")
     rc, body, out = t.stage(["staged", "--msg", msg, "--lint", "never"] + R)
@@ -2996,6 +3157,50 @@ def plants(t):
     t.check("post --comment --post: one posting call", t.gh_calls() == ["POST comment"])
     t.expect("post --comment --post: read back by its id", body, "r18p", ("PASS",))
     t.check("post --comment --post: prints the id for close-round", "comment id 777" in body)
+    if not t.real:
+        # r3 in post: owed and future ids are read at the trial merge, and one the branch's commits delete is FOUND
+        # (rr-text-forms-r1-triage-1); the control cites an id filed nowhere
+        wref = t.g(W, "rev-parse", "--abbrev-ref", "HEAD")
+        t.g(W, "checkout", "-q", "-b", "ids", rhead)
+        t.write(W, "docs/prds/rr/owed/t1/67-gone.md", "# owed\n")
+        t.g(W, "add", "-A")
+        t.g(W, "commit", "-q", "-m", "docs: files one\n\n" + co)
+        t.g(W, "rm", "-q", "docs/prds/rr/owed/t1/67-gone.md")
+        t.g(W, "commit", "-q", "-m", "docs: retires one\n\n" + co)
+        fhead = t.g(W, "rev-parse", "HEAD")
+        t.write(t.remote, "docs/future/9988-filed-on-main.md", "# future\n")
+        t.write(t.remote, "docs/prds/rr/owed/t1/88-filed-on-main.md", "# owed\n")
+        t.g(t.remote, "add", "-A")
+        t.g(t.remote, "commit", "-q", "-m", "main files two after the fork\n\n" + co)
+        for what, cite, want in (("an owed and a future id filed on main after the fork, and an owed id the branch's "
+                                  "commits delete, are FOUND", "owed t1/88, future/9988 and owed t1/67", "PASS"),
+                                 ("control: an owed id filed nowhere is FAIL", "owed t1/89", "FAIL")):
+            idsf = os.path.join(t.tmp, "ids-body.md")
+            open(idsf, "w").write("It rests on %s.\n" % cite)
+            rc, body, out = t.stage(["post", "--pr", "1", "--file", idsf, "--accepted-sha256", sha256_file(idsf),
+                                     "--head", fhead] + R, dict(env, FAKE_HEAD=fhead))
+            t.expect("post plant: r3: " + what, body, "r3", (want,))
+        # --head given as a symbolic rev is read in this repository: inside the trial `HEAD` is the merge, whose
+        # merge base would be the base tip, an object only the trial holds (rr-900-review1-triage-1)
+        idsf = os.path.join(t.tmp, "ids-body.md")
+        open(idsf, "w").write("It rests on owed t1/67.\n")
+        rc, body, out = t.stage(["post", "--pr", "1", "--file", idsf, "--accepted-sha256", sha256_file(idsf),
+                                 "--head", "HEAD"] + R, dict(env, FAKE_HEAD=fhead))
+        t.expect("post plant: r3 --head HEAD: read at this repository's HEAD, the deleted id FOUND", body, "r3",
+                 ("PASS",))
+        t.check("post plant: --head HEAD: r18h and the header name the resolved head",
+                ("named %s" % fhead) in body and ("head %s (named HEAD)" % fhead) in body, body[:400])
+        # --base <sha> merges a commit, not a fetched base: an owed id filed on main after it reads NOT FOUND, so it
+        # is JUDGE with the reason, never FAIL (rr-tf-delta2-triage-1)
+        open(idsf, "w").write("It rests on owed t1/88.\n")
+        rc, body, out = t.stage(["post", "--pr", "1", "--file", idsf, "--accepted-sha256", sha256_file(idsf),
+                                 "--head", fhead, "--base", rhead] + R, dict(env, FAKE_HEAD=fhead))
+        t.expect("post plant: r3 --base <sha>: an owed id filed on main after that commit is JUDGE", body, "r3",
+                 ("JUDGE",))
+        t.check("post plant: r3 --base <sha>: the JUDGE says why it is not a FAIL", "not a FAIL: --base " in body)
+        t.g(t.remote, "reset", "-q", "--hard", rhead)
+        t.g(W, "checkout", "-q", "-f", wref)
+        t.g(W, "fetch", "-q", "origin")
 
 
 def real_plants(t):

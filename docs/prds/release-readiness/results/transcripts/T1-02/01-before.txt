@@ -1,0 +1,21 @@
+remote pid=20860 host=Mjolnir
+=== BEFORE (pre-gate read) @ 2026-10-30T02:58:28.259Z  task.State=Running
+  pid=2136 ppid=1792 name=wininit.exe created=20:02:35Z exe=
+      cmd=
+  pid=2264 ppid=2136 name=services.exe created=20:02:37Z exe=
+      cmd=
+  pid=3980 ppid=2264 name=svchost.exe created=20:02:37Z exe=C:\WINDOWS\system32\svchost.exe
+      cmd=C:\WINDOWS\system32\svchost.exe -k netsvcs -p -s Schedule
+  pid=17732 ppid=3980 name=conhost.exe created=22:15:45Z exe=C:\WINDOWS\system32\conhost.exe
+      cmd="conhost.exe" --headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\Users\dustin\proxenos-seat\run-seat.ps1"
+  pid=28776 ppid=17732 name=powershell.exe created=22:15:45Z exe=C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe
+      cmd=powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Users\dustin\proxenos-seat\run-seat.ps1
+  pid=25228 ppid=28776 name=cmd.exe created=22:15:45Z exe=C:\WINDOWS\system32\cmd.exe
+      cmd="C:\WINDOWS\system32\cmd.exe" /c ""C:\Users\dustin\proxenos-seat\bin\proxd.exe" --state-dir "C:\Users\dustin\proxenos-seat\state" >> "C:\Users\dustin\proxenos-seat\proxd.log" 2>&1"
+  pid=22104 ppid=25228 name=proxd.exe created=22:15:45Z exe=C:\Users\dustin\proxenos-seat\bin\proxd.exe
+      cmd="C:\Users\dustin\proxenos-seat\bin\proxd.exe"  --state-dir "C:\Users\dustin\proxenos-seat\state" 
+  bound  udp :::61095 pid=22104
+  bound  udp :::5353 pid=22104
+  bound  udp 0.0.0.0:61093 pid=22104
+  bound  udp 0.0.0.0:5353 pid=22104
+  task action: conhost.exe --headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\Users\dustin\proxenos-seat\run-seat.ps1"

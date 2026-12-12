@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# fc-selfskip: runs on odin INSIDE the box's fleet-lock (the locked child).
+# Args: <stage dir> <stable dir> <aux dir>. Promotes the stage into the stable tree as
+# remote-gate does (rsync, then touch every source file, skipping target/), fetches the
+# pinned VMM and unpacks the uploaded CI guest into <aux>, then runs ONE control
+# (unspliced) and one discriminate per splice, each splice reversed and re-hashed after.
+# Spec line: <id> <patch file> <touched file> <unspliced sha256> <spliced sha256>
+stage="$1"; stable="$2"; aux="$3"
+specs="$stage.specs"
+applied=""
+cleanup() {
+  if [ -n "$applied" ]; then (cd "$stable" && git apply -R "$applied") && echo "trap: $applied reversed"; fi
+  rm -rf -- "$stage" "$stage".*.patch "$stage.remote.sh" "$specs" "$stage.guest.tar.zst" "$aux"
+  echo "cleanup: stage, uploads and $aux removed; $stable kept (its target/ and .panoptest/runs)"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM HUP
+set -uo pipefail
+
+[ -r /dev/kvm ] && [ -w /dev/kvm ] || { echo "STOP: /dev/kvm not read-write for $(id -un)"; exit 3; }
+avail=$(df -Pk "$HOME/fleet" | awk 'NR==2{print $4}'); [ "$avail" -ge $((20*1024*1024)) ] || { echo "STOP: ${avail} KiB free under ~/fleet, under the 20 GiB floor"; exit 3; }
+mkdir -p "$stable" "$aux"
+rsync -a --delete --checksum --exclude .git --exclude target/ --exclude 'third_party/*/target/' \
+  --exclude app/src-tauri/gen/ --exclude .panoptest/ "$stage/" "$stable/"
+cp "$specs" "$stable/.splice-specs"
+for p in "$stage".*.patch; do b="${p##*/}"; cp "$p" "$stable/.${b#*.upload.*.}"; done
+cd "$stable" || exit 3
+find . -name target -type d -prune -o -type f -print0 | xargs -0 touch
+echo "date: $(date)"
+echo "panoptest: $(panoptest --version)"
+panoptest list --root "$PWD" | grep -w discriminate >/dev/null || { echo "STOP: no discriminate suite"; exit 3; }
+
+# The live fixture's inputs: the Linux bundle's pinned VMM and the CI-built guest.
+assets/firecracker-vmm/fetch.sh "$aux/fc-vmm" || { echo "STOP: VMM fetch failed"; exit 3; }
+zstd -dc "$stage.guest.tar.zst" | tar -C "$aux" -xf - vmlinux rootdisk.ext4 || { echo "STOP: guest unpack failed"; exit 3; }
+export PROXENOS_REQUIRE_LIVE_SANDBOX=1 PROXENOS_LIVE_FIRECRACKER_TESTS=1
+export PROXENOS_FIRECRACKER_BINARY="$aux/fc-vmm/firecracker"
+export PROXENOS_FIRECRACKER_GUEST_KERNEL="$aux/vmlinux"
+export PROXENOS_FIRECRACKER_GUEST_ROOTDISK="$aux/rootdisk.ext4"
+unset PROXENOS_LIVE_INTERNET_TESTS
+sha256sum "$PROXENOS_FIRECRACKER_BINARY" "$PROXENOS_FIRECRACKER_GUEST_KERNEL" "$PROXENOS_FIRECRACKER_GUEST_ROOTDISK"
+for v in PROXENOS_REQUIRE_LIVE_SANDBOX PROXENOS_LIVE_FIRECRACKER_TESTS PROXENOS_FIRECRACKER_BINARY \
+  PROXENOS_FIRECRACKER_GUEST_KERNEL PROXENOS_FIRECRACKER_GUEST_ROOTDISK; do echo "$v=${!v}"; done
+echo "PROXENOS_LIVE_INTERNET_TESTS unset"
+
+fsha() { sha256sum "$1" | cut -d' ' -f1; }
+newest() { ls -t .panoptest/runs | head -1; }
+F='filter=test(/(^|::)live_boot_handshake_exec_and_mac_stack$/)'
+report() { # <label> <run id>
+  echo "-- $1: $2"
+  panoptest show "$2" --root "$PWD" 2>&1 | head -8
+  echo "   REQUIRE-switch failures: $(panoptest output "$2" --root "$PWD" --stream stderr 2>&1 | grep -c 'PROXENOS_REQUIRE_LIVE_SANDBOX is set')"
+  panoptest output "$2" --root "$PWD" --stream stderr --grep 'panicked at|PROXENOS_REQUIRE_LIVE_SANDBOX|DEFERRED|skipping|PASS|FAIL' --head 14 2>&1
+}
+
+file="$(head -1 .splice-specs | cut -d' ' -f3)"; unspliced="$(head -1 .splice-specs | cut -d' ' -f4)"
+[ "$(fsha "$file")" = "$unspliced" ] || { echo "STOP: $file unspliced hash mismatch"; exit 3; }
+echo "== CONTROL (unspliced)"
+panoptest run discriminate --root "$PWD" --param "$F" </dev/null; echo "control exit: $?"
+report control "$(newest)"
+while read -r id patch file unspliced spliced; do
+  [ -z "$id" ] && continue
+  echo "===== $id"
+  [ "$(fsha "$file")" = "$unspliced" ] || { echo "STOP: $file unspliced hash mismatch"; exit 3; }
+  git apply ".$patch" || { echo "STOP: git apply $patch failed"; exit 3; }
+  applied=".$patch"
+  [ "$(fsha "$file")" = "$spliced" ] || { echo "STOP: $file spliced hash mismatch"; exit 3; }
+  panoptest run discriminate --root "$PWD" --param "$F" </dev/null; echo "splice exit: $?"
+  report "splice $id" "$(newest)"
+  git apply -R ".$patch" && applied=""
+  [ "$(fsha "$file")" = "$unspliced" ] && echo "restored: unspliced hash" || { echo "STOP: RESTORE HASH MISMATCH"; exit 3; }
+done < .splice-specs
+echo "== leftovers (this user's firecracker processes; units)"
+pgrep -a -u "$USER" firecracker || echo "no firecracker process"
+systemctl --user list-units --no-legend 'proxenos-*' 2>/dev/null || true
+echo "run ids, oldest first:"; ls -tr .panoptest/runs | tail -5
+echo "date: $(date)"

@@ -1,0 +1,23 @@
+--- a/tools/reroot/rehearse-loopback.sh
++++ b/tools/reroot/rehearse-loopback.sh
+@@ -328,11 +328,7 @@
+ mv "$W/seat2/mesh/snapshot.bin" "$W/seat2/mesh/snapshot.bin.rig-bootstrap"
+ # A's voucher, as the switch moved it into the kit: resolved once for 8a and
+ # 8b, and exactly one non-empty file, so neither step plants a wrong or empty one.
+-A_VOUCHERS2=("$KIT2"/displaced-switch-*/voucher)
+-{ [ "${#A_VOUCHERS2[@]}" -eq 1 ] && [ -s "${A_VOUCHERS2[0]}" ]; } \
+-  || die "8: expected exactly one non-empty displaced voucher in $KIT2, found: ${A_VOUCHERS2[*]}"
+-A_VOUCHER2=${A_VOUCHERS2[0]}
+-cp "$A_VOUCHER2" "$W/seat2/mesh/voucher.b64" # the forgotten clear
++cp "$KIT2"/displaced-switch-*/voucher "$W/seat2/mesh/voucher.b64" # the forgotten clear
+ cp "$W/seat2/config.toml" "$RUN/seat2-config.reachable"
+ sed "s|http://127.0.0.1:$ENT_PORT|http://127.0.0.1:9|" "$RUN/seat2-config.reachable" > "$W/seat2/config.toml"
+ from=$(mark)
+@@ -347,6 +343,7 @@
+ ok "8a: no admission in slot A or slot B after the restart"
+ stop_seat 2
+ cp "$RUN/seat2-config.reachable" "$W/seat2/config.toml"
++A_VOUCHER2=$(find "$KIT2" -path '*/displaced-switch-*/voucher' | head -n 1)
+ cp "$A_VOUCHER2" "$W/seat2/mesh/voucher.b64" # forgotten again
+ from=$(mark)
+ log_from=$(seat_mark 2)

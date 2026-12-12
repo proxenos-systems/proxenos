@@ -82,8 +82,9 @@ cutover is a **fleet re-root**:
   2026-12-20, so it rides).
 
 **Dating.** The gortyn/6.5 ceremony on 2026-10-06 is epoch 28 → 29 and already
-carries the certs re-mint at the current 30-day member-cert validity
-(`ios/ProxenosRoot/ProxenosRoot/CeremonyEngine.swift:17`). The gortyn/phase-8
+carries the certs re-mint at the 30-day member-cert validity of the app
+build that signed it (`ios/ProxenosRoot/ProxenosRoot/CeremonyEngine.swift:17`,
+90 days since R4's `55c113b2`, 2026-10-11). The gortyn/phase-8
 decision-11 signing on 2026-10-15 (epoch 30, grant seq 12) re-minted the certs
 again, and the shared gortyn/7.5 + gortyn/8.5 ceremony on 2026-10-22 (epoch
 31, grant seq 13) re-minted them once more, so the next cert deadline is
@@ -115,7 +116,8 @@ gortyn/7.1 the allowance row says "by any factor enrolled there"
 (`ios/ProxenosRoot/ProxenosRoot/GrantDiff.swift:541-560`). So a W3 build
 from a beta branch that has merged `main` carries it. Signing 2 re-issues
 those allowances under the new root if they are still needed, and the
-re-root may overwrite the YubiKeys' PIV contents (operator, 2026-10-25).
+re-root may overwrite the YubiKeys' slot 9c keys and nothing else on them
+(operator, 2026-10-25 and 2026-10-26; the re-root runbook §7).
 W3 must come before tester
 onboarding and any new house Touch ID enrollment. W2 may upload and install
 an **operator-only beta TestFlight build on a scratch root** to measure H2;
@@ -240,6 +242,11 @@ outside user reaches runs a build that holds it.
   tester gets a build: the root app's keychain service string is renamed.
   The method is the operator's, posed in the item (rr-root-keychain-name-1;
   listed by rr-owed-dist-lines-1117-1).
+- **DIST-16** `owed/release-readiness/t13/107` is settled, before any
+  outside tester gets a build: each of the two beta steps of the US move
+  that are not shown (the relays' voucher-issuer pin and the app's default
+  managed-relay set) is shown, built or dropped. It does not gate internal
+  testing.
 - **DIST-17** `owed/release-readiness/t13/109` is Fixed, before the first
   distribution outside the PBC: a peer that keeps opening handshakes cannot
   keep an endpoint's handshake slots full. It does not gate internal testing.
@@ -265,13 +272,29 @@ numbered SRC-n. Done when:
   *(2026-11-09: "release" here means the repository going public. An
   external TestFlight build is not gated by the re-number or the scrub;
   rr-owed-filing-5.)*
-- **REL-3, its flip part** (rr-rel3-split-1). No fork's pull request can
-  reach a self-hosted runner:
+- **REL-3, its flip part** (rr-rel3-split-1; amended by
+  rr-931-delta1-triage-1). A fork's pull request's own runs are
+  GitHub-hosted, and a fork's pull request is never enqueued:
   - fork-PR workflow approval is set to "Require approval for all outside
     collaborators";
-  - every pull-request and merge-queue job routes a fork's pull request to
-    a GitHub-hosted runner, and only a same-repository branch to a
-    self-hosted one, as the workflow files show;
+  - every pull-request job routes a fork's pull request to a GitHub-hosted
+    runner, and only a same-repository branch to a self-hosted one, as the
+    workflow files show;
+  - merge-queue jobs run on owned hardware, and a fork's pull request is
+    never enqueued: a wanted outside change is re-pushed as an internal
+    branch after review, and `tools/fleet/enqueue.sh` refuses a fork's pull
+    request. `preflight` fails a merge-queue run whose newest entry is a
+    fork's pull request, or cannot be read, before any job reaches owned
+    hardware. That tripwire catches a fork's pull request enqueued by
+    mistake only while the fork leaves the workflow files unedited: a queue
+    run executes the workflow files in its own tree, so a fork that edits
+    `preflight`, or adds a workflow, defeats it. Against a hostile fork,
+    never enqueueing its pull request and the self-hosted runner cutover
+    (REL-3's contributions part) are the only controls. The stated residual:
+    a pull request enqueued behind a fork's before that fork entry's own run
+    fails, a window of minutes (its `ci-gate` waits for the jobs that do not
+    need `preflight`), runs on owned hardware with the fork's change in its
+    tree;
   - no `pull_request_target` job checks out the pull request's code;
   - a written rule: a fork's workflow run is never approved while a
     self-hosted label exists, and a wanted outside change is re-pushed as
@@ -280,15 +303,18 @@ numbered SRC-n. Done when:
     issues are welcome. The operator approves its wording. It is policy,
     not a control: the approval setting and the never-approve rule are the
     control;
-  - the proof: a synthetic fork pull request runs only hosted jobs, or none
-    until approved.
+  - the proof: a synthetic fork pull request's own run is hosted only, or
+    none until approved; until the flip, the queue tripwire's proof is
+    `scripts/ci-gate-table.py`'s route rows.
 
   GitHub blocks `pull_request_target` by default in public repositories
   from 2026-12-02 unless an Actions event policy allows it (its changelog,
   2026-11-02). No workflow here uses that trigger, so the block adds no
   control to this line and removes no step.
-- **REL-4, whole.** The CLA is armed; the `deny.toml` mask set is
-  re-dispositioned.
+- **REL-4, whole.** The CLA is armed at the flip, and that clause is
+  evidenced as the flip's own step, right after the repository goes public,
+  while the rest of REL-4 is checked before the flip; the `deny.toml` mask
+  set is re-dispositioned.
 - **REL-10, whole.** An accepted-risk line exists for the personal email in
   history (`.mailmap:1` plus ~495 commits). History is never rewritten
   here: evidence records pin heads that must stay ancestors.
@@ -364,7 +390,7 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 
 | Id | Track | Owner document | Gate | Size | Closes or carries |
 |---|---|---|---|---|---|
-| T1+T2 | Apple-team cutover + the beta ring | this PRD, §The beta ring and the cutover | BETA | ~9 sessions + 4 OP windows | 0041 (§1), 0057, 0061, 0067, 0071, 0093, 0130, 0157, 0197; ASC key rotation; `release.yml`'s first real run |
+| T1+T2 | Apple-team cutover + the beta ring | this PRD, §The beta ring and the cutover | BETA | ~9 sessions + 4 OP windows | 0041 (§1), 0057, 0061, 0067, 0071, 0093, 0130, 0157, 0197; ASC key rotation; `release.yml`'s first real run; `owed/release-readiness/t1/01` (W3's validation does not exercise record (a) under the new uuids, filed 2026-10-26); `owed/release-readiness/t1/02` (Fixed: mjolnir's seat runner survives the task stop, so the re-root stop ends it before proxd, filed 2026-10-29, measured 2026-10-29 PDT / 2026-10-30 UTC) |
 | T3 | ux-phone (Proxenos Root) | this PRD (pass 1); [the UX PRD](ux.md) (pass 2) | BETA (pass 1) | M + M | 0131's membership-line `not_after`; duplicated copy; pass 2: 0062, 0173 (0068's phone half moved to a later branding pass, ruled 2026-10-12); its owed items file under T14, `owed/release-readiness/t14/` |
 | T4 | ux-desktop (the Tauri app) | [the UX PRD](ux.md) (opened 2026-10-12) | RELEASE | M × 3 | 0065, 0141, 0142, 0213 (the key-centred view); one tier vocabulary; 0068 moved to a later branding pass (ruled 2026-10-12) |
 | T5 | factor-xplat → gortyn/phase-7 | its PRD (S0) | RELEASE | ~8 sessions | 0063's role 3; ADR 0034's amendment |
@@ -388,6 +414,10 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
   add `systems.proxenos.ProxenosRoot.beta`. The production id was never
   registered on the personal team; the subscription rehearsals ran under a
   throwaway `TestingPleaseIgnore`-style id.
+  *Superseded 2026-10-26 by the operator: the App ID is
+  product-name-neutral, so production is `systems.proxenos.Root` and beta
+  `systems.proxenos.Root.beta`. Neither id had been registered when this
+  changed (W1 had not run).*
 - **The free relay tier gates the public release.**
 - **YubiKeys:** the operator has several 5-series keys. PIN entry should be
   an OS prompt that is consistent and can raise a notification (§T5).
@@ -423,6 +453,12 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
   after that recovers forward, rebuilding and re-pairing on the new root,
   rather than restoring. Keep the rollback kits and anything else cheap to
   retain; never delete the old app to work around any other failure.
+  **Restated 2026-10-29 (operator):** rollback only inside the W3 sitting
+  and before the relay swap; after the swap, recovery goes forward on the
+  new root, and the old app is deleted at W3's close (the re-root runbook
+  §12–§13). This replaces the bullet's 'keep … anything else cheap to
+  retain' for the old app and the kits (§Data inventory); 'never delete the
+  old app to work around any other failure' still holds before W3's close.
 
 ### Rulings taken 2026-10-18
 
@@ -442,6 +478,11 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
   through its built-in ACME TLS-ALPN-01 (`crates/proxenos-agora/src/
   config.rs:84`), so two units cannot share fsn1's `:443`. Default: a small
   separate relay box; the alternative is a second IP on fsn1 (R3 asks).
+  As built in W2 (2026-11-10), both run on dedicated hosts in Hetzner's US
+  West location instead: `proxenos-entitlement-beta-1` (compose project
+  `entitlementd-beta`, a memory-only journal) and `proxenos-relay-beta-1`
+  (`docs/beta/operator-runbook.md`, "As run in W2"; `future/0325`: the
+  operator's 2026-11-04 ruling expects each ring on new hosts).
 - **The production entitlement hostname is comp-only** through the beta. Its
   production App Store rail switches on at RELEASE (T12).
 - **Desktop builds to testers:** the local build scripts (a `release.yml`
@@ -518,14 +559,16 @@ Other tracks carry their own inventories in their PRDs.
 |---|---|---|---|---|
 | Beta subscription rows | root-pub hash, `originalTransactionId`, environment Sandbox, status, rebind bookkeeping | Proxenos Root (beta) → beta entitlementd; Apple → the notification route | the `entitlement-beta-data` SQLite volume | 180 days after the paid period ends (the retention sweep; a row still marked active whose newest Apple-signed event is dated before its period end is held until the operator deletes it); the volume is destroyed ≤ 30 days after the beta ends |
 | Beta comp rows | a tester's root hash, `--until` | the operator's on-box `comp` CLI | same volume | 180 days after `--until` (≤ 90 days), or `comp remove` |
-| Tester ↔ root-hash mapping | a name or email beside a hash | tester → operator | the operator's notes, never the repository | Ends with the beta |
-| Beta box access and notification logs | client IP (via the proxy), routes, JWS lifecycle events | Caddy and the container log | the entitlement host | Docker log rotation set in `compose.beta.yaml` (`max-size` / `max-file`; R3 sets and states the values) |
-| Beta relay (agora-beta) | slots in RAM; `events.jsonl` with endpoint ids and root hashes | seats → the beta relay | RAM; the events file | RAM: process lifetime. Events file: the same rotation as production — H14 until R3 reads fsn1's setting |
+| Tester ↔ root-hash mapping | a name or email beside a hash | tester → operator | the operator's notes, never the repository | Deleted within 30 days of the beta's end (`docs/beta/operator-runbook.md` A10) |
+| Beta box notification and mint logs | a `voucher minted` line per mint that names no root and no caller; each App Store notification's type, subtype and outcome, with no transaction id or row id; a `subscription bound` line per subscribe bind with its outcome only (a re-bind logs a count instead, and a refused one a count or the artifact's two signing times); retention-sweep counts; and startup lines naming the service's own bind address, issuer public key, bundle id and product ids. No root hash and no client IP: per-root identifiers left every line at `info` and above in T8.1 (`future/0189`, resolved). Measured on the beta host on 2026-11-12 for the mint, notification (TEST) and startup lines; the bind lines are from source, since no purchase has run on the beta. The service uses a client IP only for rate limiting; the beta Caddy block keeps no access log | the container log | the beta entitlement host | ≤ ~7 days: a weekly container recreate deletes it (`docs/beta/operator-runbook.md` A6b; operator ruling 2026-10-11). The `compose.beta.yaml` caps, `max-size: 10m` × `max-file: 3`, are production's and never fill at beta traffic |
+| Entitlement host proxy errors | client IP and route of a request that fails at Caddy (e.g. a 502 during the weekly recreate); Caddy logs errors without any `log` directive | Caddy → journald | the beta entitlement host's journal (a dedicated host since W2), `Storage=volatile` (RAM) | ≤ ~8 days (`MaxRetentionSec=7day`, `MaxFileSec=1day`) or the next reboot (operator ruling rr-w2-plan-6, 2026-11-10; it replaces the 2026-10-11 "named, not changed" for the shared host) |
+| Beta relay (agora-beta) | slots in RAM; no events file (`events_jsonl` unset) | seats → the beta relay | RAM | Process lifetime. No events file, by the operator's 2026-11-08 relay-logging decision (DIST-3, `owed/release-readiness/t13/65`); the 2026-10-11 logrotate bound no longer applies |
+| Beta relay journal | at `info`, the relay's own startup, snapshot and sweep lines (they name the relay's own endpoint id and bind addresses), and connection-failure error lines from its network library (iroh-relay). No client IP, no seat's endpoint id, no root hash: access events trace at `debug` and the journal prints only allow-listed fields (`future/0188`, resolved by T8.1), and measured on the beta relay 2026-11-12. An error line's message text is not filtered, so one could carry a client address or id. | agora's tracing → journald | the beta relay host's journal, `Storage=volatile` (RAM) | ≤ ~8 days (`MaxRetentionSec=7day`, `MaxFileSec=1day`) or the next reboot (operator ruling 2026-10-11) |
 | Relay QUIC address discovery (agora on UDP 7842, the beta relay and fsn1, from the redeploy) | a prober's source IP and UDP port as the relay sees them, and the QUIC/TLS connection state; no endpoint id and no certificate (the prober presents none), though the relay could join the UDP port to a seat's relay connection by IP and timing | any prober → the relay, which returns that address to the prober | relay RAM only; not the journal, not `events.jsonl` | the connection's life: a seat keeps one connection per address family open while that relay is in its map; it ends when the seat stops, when the relay restarts, or after 35 s without traffic |
-| TestFlight | tester identities, crash logs, feedback screenshots | device → Apple | Apple | Apple's policy; the app adds no analytics |
+| TestFlight | tester identities, crash logs, feedback screenshots | device → Apple; Apple passes the crash logs and feedback on to us, and we use them only to fix bugs | Apple; the crash logs and feedback passed to us are kept in App Store Connect | Apple's policy; the app adds no analytics |
 | New sandbox fixtures | JWS for the refund and expired lifecycles | App Store Server API → the repository | `ee/crates/proxenos-entitlementd/tests/fixtures/appstore/` | Permanent; sandbox ids only, never a key |
 | Production DB archive | the throwaway rehearsal rows and the house comp row; the stopped container's log (rr-w2-plan-25) and three old compose files (copied at W2's step-7 cleanup; no ruling decided it), kept owner-only on the operator's Mac | box → the operator's archive | the operator's archive | Until RELEASE, then deleted |
-| Re-root identity map and rollback kits | verified old/new seat ids and public keys; old config, certs and snapshots; any existing local secrets stay local | coordinator and operator → each seat's local kit | operator notes and access-restricted per-seat files, never the repository | Keep through W4 and any rollback; then delete superseded kits and identity notes, retaining the redacted ceremony record |
+| Re-root identity map and rollback kits | verified old/new seat ids and public keys; old config, certs and snapshots; any existing local secrets stay local | coordinator and operator → each seat's local kit | operator notes and access-restricted per-seat files, never the repository | Keep the kits until W3's close (rollback ends at §10), then delete them with the old app; keep the identity map and notes through W4, then delete them, retaining the redacted ceremony record |
 
 The entitlement database is not backed up today on either ring, and the host provider's backups and snapshots stay off; `ee/crates/proxenos-entitlementd/README.md` (Retention and deletion) says how a lost host is recovered (production before the first paid release: `owed/release-readiness/t13/73`).
 
@@ -535,11 +578,12 @@ The entitlement database is not backed up today on either ring, and the host pro
 |---|---|---|---|
 | Beta issuer key: generation and use | `/srv/proxenos-beta/issuer.key` on the entitlement host; generated there, never leaves, no backup | plaintext file, 0600, uid 10001 | root on that host (the same reach as the production issuer while co-hosted) |
 | Beta issuer public key | the host, then `/etc/proxenos-agora-beta/` on the beta relay | public | anyone |
+| agora-beta transport key | generated by `mesh-root compose-request --new agora-beta` in the operator's artifacts directory at the ceremony naming the beta relay → `/etc/proxenos-agora-beta/transport.key` (0600, user `proxenos`); the artifacts copy is shredded after placement | plaintext file | root on the beta relay host |
 | PBC App Store Connect API key (beta) | downloaded once → the operator's Mac `~/.proxenos/secrets/` (0600) and `/srv/proxenos-beta/asc.p8` (0600) | plaintext file | the operator; root on the host. **The key id never appears in a committed filename** (the byzantion/10.6a transcript leaked one) |
 | PBC Developer ID | CSR in the operator's login keychain → `.p12` (password) → each Mac seat's login keychain (the transport file is deleted after import) → a GitHub secret | keychain / encrypted `.p12` | the operator's sessions; CI's ephemeral keychain |
 | iOS signing certificates | Xcode-managed on the operator's Mac | keychain | the operator |
 | New house root; beta roots | the Secure Enclave, team-prefixed keychain group | hardware-held, non-extractable | that device, with user presence |
-| Old house root | the Secure Enclave, the personal team's group | hardware-held | only a personal-team-signed install (H3); retired at W4 |
+| Old house root | the Secure Enclave, the personal team's group | hardware-held | only a personal-team-signed install (H3); the app deleted at W3's close, the root's retirement confirmed at W4 |
 | ASC key `GGX4Z26KZB` | revoked at W2; both of its homes deleted | none | nobody |
 | Minisign updater key | unchanged (`tauri.conf.json:43`); not Apple-bound | secret | **not rotated** — shipped builds pin it |
 
@@ -553,7 +597,7 @@ first epoch of the re-root is an unusual shape.
 | What exactly does the approver see? | The re-root's first epoch and its grant re-issue render as **all-new** rows on a fresh baseline: no removals, no tombstones. 0130 changes `not_after` in the member certs the phone signs; the membership line does not show it today (`ContentView.swift:330-333`, 0131's open item — T3 pass 1 adds it, and W3's phone build carries T3 pass 1, §W3). Grant cards already show their window (`GrantDiff.swift:507-512`). |
 | Can a compromised composer change what is signed without changing what the approver sees? | No more than today: the rendered rows are computed from the signed bytes (`GrantDiff`, `MembershipDiff`, unchanged). |
 | Diff or inventory? | **Inventory**, for the re-root's first epoch only. Acceptable because N is small (≤ 6 members, ~10 grants) and every member's confirmation words are checked at that member's seat before signing; the runbook says so. Every later epoch is a diff again. |
-| Where does naming come from? | Petnames held on the phone, re-entered on the new root. The beta app shows "Root Beta" and a ring banner (not a SIGNING_FILE), so testers do not confuse the apps. A ceremony signed by a beta root does not verify on production seats. |
+| Where does naming come from? | Petnames held on the phone, re-entered on the new root. The beta app shows "Root Beta" and a ring banner (not a SIGNING_FILE), so testers do not confuse the apps. A ceremony signed by a beta root does not verify on production seats. *Superseded 2026-11-04 by the operator: the beta shows "LLM Root Beta" (production "LLM Root"), with its purple icon, TestFlight's dot and the ring banner.* |
 
 ### Disclosure
 
@@ -661,28 +705,52 @@ pinned its issuer.
 
 - **Bundle ids:** `systems.proxenos.ProxenosRoot` (production) and
   `systems.proxenos.ProxenosRoot.beta`; test targets follow.
+  *Superseded 2026-10-26 (the ruling above): `systems.proxenos.Root` and
+  `systems.proxenos.Root.beta`; the test targets are
+  `systems.proxenos.RootTests` and `systems.proxenos.RootUITests`.*
 - **App IDs never move between teams,** and Xcode's automatic signing
   registers an App ID on whichever team a device build uses. So **W1
   registers both App IDs on the PBC team before any R1 device build**, and
   R1 itself sets `DEVELOPMENT_TEAM` to the PBC team on the configurations it
-  touches. Until then the committed project named the personal team
-  (`ABCDE12345`; it now names the PBC team, rr-scrub-partb-q5-1) with the
-  production id and automatic signing, which
-  registers an explicit App ID only when a capability needs one (In-App
-  Purchase, App Groups, push, keychain sharing); otherwise it signs with the
-  team's wildcard profile. The house app's builds so far are wildcard-signed:
+  touches. Before R1 (`ef0b104e`) the committed project named the personal
+  team (`ABCDE12345`) with automatic signing, which registers an explicit
+  App ID only when a capability needs one (In-App Purchase, App Groups, push,
+  keychain sharing); otherwise it signs with the team's wildcard profile. R1
+  replaced the team with the `__PBC_TEAM_ID__` placeholder. The house app's
+  builds so far are wildcard-signed:
   on 2026-10-11 thor's only provisioning profile was the personal team's
   `XC Wildcard` (`ABCDE12345.*`). So add no such capability, and create
   nothing for either id on the personal team, before the project moves to
-  the PBC team. A wildcard-signed rebuild of the current house app stays
-  allowed (the old-app fallback may need one, and sets `DEVELOPMENT_TEAM`
-  back to the personal team locally: keychain access groups are
-  team-prefixed); W1 step 2 is the check.
+  the PBC team. **Do not rebuild the house app before it is deleted at W3's
+  close:** the certs-only fallback re-mint runs on the installed app
+  (§Risks), and any tree that carries R1 (`ef0b104e`), head included, builds
+  with the `__PBC_TEAM_ID__` placeholder team, which would not install over
+  the personal-team app (`ios/README.md`, "Never install a build from this
+  layout…"); head's production id is `systems.proxenos.Root`, and a device
+  build pointed at the personal team would create it there (H1), so never
+  point one there. The installed build's provisioning profile and signing
+  certificate run to at least 2027-07-04 (read 2026-10-26 from mac-dev's
+  surviving device builds of the house app; the M10.5.1 install's own
+  product (2026-08-05, `docs/prds/byzantion/results/M10.5.1.jsonl`) is gone,
+  and its profile is inferred to be the one in the 07-04 and 08-18 builds;
+  assumes the certificate is not revoked). If the house app stops launching
+  before W3's relay swap, STOP and the operator re-rules.
+  *(Rewritten 2026-10-26: until the App ID rename this bullet allowed a
+  wildcard-signed rebuild of the house app.)*
+  *(Reading note, 2026-11-08: the `__PBC_TEAM_ID__` placeholder above is
+  replaced by the PBC team id on beta-2, so head now builds on the PBC team,
+  not the placeholder. That is still not the house app's team, so a head
+  build still would not install over it; the instruction not to rebuild the
+  house app and its reasons stand, and only the placeholder detail is
+  stale.)*
 - **Coexistence through the re-root** holds only if the installed house app's
   bundle id differs from the new production id. W1 reads the installed app's
-  id (Xcode ▸ Devices) and records it. If it is
-  `systems.proxenos.ProxenosRoot`, the old app is deleted before the new one
-  installs, and that is treated as one-way (H3).
+  id (Xcode ▸ Devices) and records it. The house app's builds carry
+  `systems.proxenos.ProxenosRoot`, which differs from the production id
+  `systems.proxenos.Root` (2026-10-26), so the old and new apps install side
+  by side. Only if W1 finds an installed app already on
+  `systems.proxenos.Root` is the old app deleted before the new one installs,
+  and that is treated as one-way (H3).
 - **Product ids are unique per account and never reusable.** The licensing
   S1 ruling set the relay subscription at $9.99 a year and retired the
   monthly plan, so only the yearly ids are claimed: production
@@ -698,6 +766,8 @@ pinned its issuer.
   "Root Beta" and an `AppIconBeta` set. Shared schemes `ProxenosRoot` and
   `ProxenosRoot Beta` are committed; none are shared today, so a fresh clone
   cannot reproduce an archive.
+  *Superseded 2026-11-04 by the operator: the display name is "LLM Root" in
+  Debug and Release and "LLM Root Beta" in Beta.*
 - **The origin and the product ids are injected at compile time:** one
   `#if PROXENOS_RING_BETA … #else … #endif` block around the single
   `static let defaultBaseURL` (`EntitlementClient.swift:31`), and the same
@@ -723,12 +793,15 @@ pinned its issuer.
   read · M9 a beta product id in the `#else` arm. This is the P23 rule: an
   edit to the check is proven to still fail on an injected violation, exit
   codes both directions in the commit body.
-- **A cheap Linux CI lane** runs ONLY checks 4 and 5 and the harness, on
-  fixture trees. Check 3 diffs the SIGNING_FILES against
-  `git merge-base HEAD main` (`:200-211`); on a shallow checkout, or on a
-  branch carrying 0130, it would read FAIL forever. Sub-PRs into
-  `release-readiness/beta` run the script with that branch as its base
-  (the base ref is the script's first argument, default `main`, `:34`).
+- **A cheap Linux CI lane** was planned to run only checks 4 and 5 and the
+  harness, on fixture trees, because check 3 diffs the SIGNING_FILES against
+  `git merge-base HEAD main` and would read FAIL forever on a shallow
+  checkout or on a branch carrying 0130. As built (2026-10-29,
+  owed/release-readiness/t9/23), CI's `agent-hooks` job runs the whole script
+  on the real tree, against the event's own base with full history. The one
+  expected FAIL passes through the script's `APPROVED_CHANGES`. Sub-PRs into
+  `release-readiness/beta-2` run the script with that branch as its base
+  (the base ref is the script's first argument, default `main`).
   The beta → main merge carries ONE enumerated expected-FAIL list: 0130's
   constant. T3's reviewed copy is not on it: T3 lands on `main` first and
   reaches the beta branch through its merge of `main` (§W3), so it sits in
@@ -747,7 +820,8 @@ checklist. In order: confirm the PBC membership is Active and record its
 Team ID (`T_PBC`) · ⚠ the Paid Applications agreement plus tax and banking
 (the clock starts here; it gates the purchase evidence, not the re-root) ·
 ⚠ register BOTH App IDs on the PBC team, with In-App Purchase, before any
-device build · ⚠ the app records "Proxenos Root" and "Proxenos Root Beta" ·
+device build · ⚠ the app records "Proxenos Root" and "Proxenos Root Beta"
+(*superseded 2026-11-04 by the operator: "LLM Root" and "LLM Root Beta"*) ·
 ⚠ the subscription groups and the yearly products · the App Store Connect
 API key `entitlementd-beta` (key id never in a committed filename) · the PBC
 Developer ID `.p12` and a `notarytool` profile · the internal tester group ·
@@ -861,20 +935,30 @@ resolved `[grants].set_path`, including an override outside `state/mesh`;
 restore that set with the old root artifacts before restarting on rollback.
 The kit also keeps the seat's cached relay voucher
 (`<state_dir>/mesh/voucher.b64`), and the root switch CLEARS it. A proxd
-without R4b's guard (`future/0215`) seeds its relay auth from that file
-unchecked at boot, and agora seats a relay connection in the slot of the
-voucher's root. Measured on loopback (R4's rehearsal, step 8): with the
+without R4b's guard (`future/0215`) presents that file unchecked at boot,
+and agora seats a relay connection in the slot of the voucher's root, so,
+with the entitlement service unreachable, such a seat was admitted in the
+old root's slot. R4b withholds another root's voucher and removes it.
+Measured on loopback after R4b (R4's rehearsal, step 8, re-run 2026-11-06,
+`owed/release-readiness/t1/03`, `results/transcripts/T1-03/`): with the
 entitlement service unreachable, a seat restarted on the new root with the
-old voucher was admitted in the old root's slot (8a); with the new root
-comp'd and the service reachable, the boot refresh minted the new voucher
-before the relay connected, and the seat was admitted in the new root's slot
-(8b). Not measured: what such a seat can reach while another seat has
-already opened the new root's slot, and the gated rebind after the old
-voucher expires. The clear stays for older binaries and rollback.
+old voucher was denied `missing voucher` and admitted in neither slot (8a);
+with the new root comp'd and the service reachable, it withheld the old
+voucher again and was admitted in the new root's slot (8b). Before R4b
+(`future/0215`; not re-measured on this branch): in R4's rehearsal, with
+the entitlement service unreachable, a seat restarted on the new root with
+the old voucher was admitted in the old root's slot (8a); with the new root
+comp'd and the service reachable, the boot refresh minted the new-root
+voucher before the relay connected and the seat was admitted in the new
+root's slot (8b), an outcome that raced the refresh, not a rule; and in
+R4b's own repro, once a seat was admitted on the old voucher, a new-root
+voucher installed directly (`RelayAuthClient::set`) did not move it within
+20 s. Whether a slower refresh leaves a seat in the old root's slot was not
+measured. The clear stays for older binaries and rollback.
 Keep existing local secrets on that seat. Verify console
 access and offline copies on Thor, Odin and Mjolnir before moving any seat.
 OP installs the PBC production app, built from a pushed, CI-green
-`release-readiness/beta` head the record pins, taken after that branch
+`release-readiness/beta-2` head the record pins, taken after that branch
 merges `main` with T3 pass 1 in, so the phone signs 0130's 90-day certs and
 the membership line shows their `not_after` (the operator's ruling,
 2026-10-09; W3 waits for that merge); beside the old app if the ids differ.
@@ -887,16 +971,20 @@ re-issued standing grants (K_U, and gortyn/phase-8's records (a) and (b),
 first signed 2026-10-15), and gortyn/7.5's YubiKey allowances if they are
 still needed (§The re-root). Verify **both signed artifacts offline before installing either
 on an enforced seat**; the grant subjects and targets use the new ids.
-Seat-by-seat at the console, mac-dev first: stop with the service
-manager's verb (`tools/selfhost/selfhost stop` on the selfhost seats;
-on mjolnir the task stop and then a kill of any surviving runner or
-`proxd.exe`, the `stop-m74.ps1` shape — a leftover holds the state lock
-and the old root in memory; never a bare kill of a selfhost seat — the
-`KeepAlive` agent would relaunch mid-swap, boot with the OLD cached
-voucher, and `selfhost start` would answer "already running"), confirm
-nothing holds the state dir → install the new root,
+Seat-by-seat at the console, mac-dev first: stop with the service manager's
+verb (`tools/selfhost/selfhost stop` on the selfhost seats; on mjolnir the
+task stop, then a kill of the seat's runner (the `powershell.exe` running
+its `run-seat.ps1`, which the task stop does not end; measured,
+`owed/release-readiness/t1/02`), then of the seat's own `proxd.exe` (under
+its `bin\`; never a host-wide kill by name, the re-root runbook §3) — a
+leftover holds the state lock and the old root in memory; never a bare
+kill of a selfhost
+seat — the `KeepAlive` agent would relaunch mid-swap, boot with the OLD
+cached voucher, and `selfhost start` would answer "already running"),
+confirm nothing holds the state dir → install the new root,
 snapshot, cert and grant set → clear the cached voucher → update mapped
-file/config references → start with the same verb → reissue mapped
+file/config references → start with the same verb (on mjolnir, then
+confirm one runner with one proxd) → reissue mapped
 capabilities and update recipes through the supported
 owner-session RPCs (these require the running daemon). Validate the local
 install and voucher admission before moving to the next seat; fsn1 creates
@@ -914,16 +1002,17 @@ mint for it (a `/v1/voucher` request carrying the old root's SEC1 key
 answers 404 `unknown_root` or 403 `subscription_inactive`, never 200).
 Record a conservative last-possible-mint cutoff that includes
 requests already in flight, the actual voucher horizon and the live relay
-grace/sweep settings. Keep the old app and rollback kits through W4. A later
-rollback restores old-root comp before moving seats back and invalidates
-the retirement clock; repeat validation and establish a new cutoff. R5 may
-merge after W3. **Fallback:** if W3 cannot start by D − 8, for any reason
-(for example W1 or W2 cutover readiness not done, where W2 needs R1–R4, or
-T3 pass 1 not merged into the beta branch), a same-root certs-only
-re-mint with the old app, and W3 moves to the next cycle. A W3 that fails
-mid-way rolls back (§Risks) and then takes the same re-mint, unless the old
-app was deleted (H3), in which case the re-mint cannot be relied on and
-recovery goes forward on the new root (the team-cutover rollback ruling).
+grace/sweep settings. Rollback is allowed only inside the sitting and before
+the relay swap; after the swap, a failure is fixed forward on the new root
+(operator, 2026-10-29). Delete the old personal-team app and each seat's
+kit at W3's close, after the mint cutoff. R5 may merge after W3.
+**Fallback:** if W3 cannot start by D − 8, for any reason (for example W1 or
+W2 cutover readiness not done, where W2 needs R1–R4, or T3 pass 1 not merged
+into the beta branch), a same-root certs-only re-mint with the old app, and
+W3 moves to the next cycle. A W3 that fails before the relay swap rolls back
+(§Risks) and then takes the same re-mint, unless the old app was deleted
+(H3), in which case the re-mint cannot be relied on and recovery goes
+forward on the new root (the team-cutover rollback ruling).
 
 **W4 — cleanup (~30 min, after the recorded retirement horizon).** An
 active comp row can mint another seven-day voucher on every request;
@@ -932,9 +1021,9 @@ retirement. W3 stops minting. W4 waits past the last possible voucher expiry
 **plus the live relay's connection grace and a completed sweep**, and
 confirms no old-root admission/connection survives. The current defaults
 are seven days of voucher validity and one day of relay grace; these are
-inputs to verify, not a fixed appointment. Only then ⚠ delete the old
-personal-team app and retire superseded kits. The personal Developer ID
-stays unrevoked until RELEASE.
+inputs to verify, not a fixed appointment. Only then retire the identity
+map and notes (the old app and the kits went at W3's close). The personal
+Developer ID stays unrevoked until RELEASE.
 
 ### Sessions for T1 + T2
 
@@ -953,7 +1042,9 @@ Each session ≤ 4 commits; kickoffs in `.claude/kickoff-rr-<id>.md`.
 | **R6 evidence** | assemble producer records, collect remaining proofs and write close texts (coordinate the results registry with the first collector) | Gate audit after W3; retirement close after W4 |
 
 R2 owns `PrivacyInfo.xcprivacy` (UserDefaults reason `CA92.1`),
-brand-color AppIcon/AppIconBeta placeholders until operator art arrives,
+brand-color AppIcon/AppIconBeta placeholders until operator art arrives
+(*2026-11-04: the operator's art is the symbolon mark, blue and purple,
+drawn by `ios/tools/make-app-icons.py`*),
 archive/export and build-number scripting, and 0061: bind only the newest
 unfinished transaction per originalTransactionId and finish the rest.
 H6 gates a build reaching testers, not merging this implementation.
@@ -1249,12 +1340,12 @@ Batches; each one builder session unless marked:
   (`crates/proxenos-agora/src/lib.rs:312-336`); the ASC variables are in
   `compose.yaml`; the iroh-mesh spike has a scoped `cargo check` step in
   `ci.yml`; the Linux unit is already `--user`; `future/0037` is Resolved.
-- **Operator-only:** the GitHub variables, runners and rulesets; CLA
-  finalization and arming; private vulnerability reporting (the
-  SECURITY.md contact was filled 2026-10-28); domains; OpenTimestamps on
-  release tags; the Software Heritage request; the home re-number; the
-  production relay configs (untracked today — consider tracking
-  templates).
+- **Operator-only:** the GitHub variables, runners and rulesets; arming the
+  CLA (the CLA Assistant app, its Gist and its status check); private
+  vulnerability reporting (the SECURITY.md contact was filled 2026-10-28);
+  domains; OpenTimestamps on release tags; the Software Heritage request;
+  the home re-number; the production relay configs (untracked today —
+  consider tracking templates).
 
 ## T10 — Android (not gating)
 
@@ -1327,6 +1418,10 @@ and numbers. Gate: per item, on each item's Blocking line.
 - **New bundle ids (`systems.proxenos.root[.beta]`).** Proposed by the
   planning design against the risk that the personal team had registered the
   production id; ruled out because it never did.
+  *Superseded 2026-10-26 by the operator, on other grounds: the App ID is
+  product-name-neutral, so new ids were adopted after all, spelled exactly
+  `systems.proxenos.Root` and `systems.proxenos.Root.beta` as committed
+  (§Rulings taken 2026-10-05, its dated note).*
 - **The re-root dress rehearsal as a second proxd on odin-dev.** Lost: it
   would hijack the live seat (§W2 step 4). The iPad test mesh exists for this.
 - **FIDO2 for the YubiKey factor.** Lost: a verify-path change and a new
@@ -1363,14 +1458,15 @@ and numbers. Gate: per item, on each item's Blocking line.
 - **The re-root fails mid-way.** Noticed at a seat's voucher or slot check.
   Bound: per-seat rollback kits; agora keeps the old root's configured slot
   until the last step; the old app stays installed if the bundle ids differ.
-  Stop each seat with the service manager's verb (as in the forward
+  Rollback is allowed only inside the sitting and before the relay swap;
+  after the swap the failure is fixed forward on the new root (operator,
+  2026-10-29). Stop each seat with the service manager's verb (as in the forward
   step; a relaunch mid-restore boots a mixed root/voucher state), restore
   mapped file/config references as well as root artifacts, the
   old signed grant set at its recorded path and the kit's cached voucher
   (or clear the new one), then start with the same verb;
   restore affected capability/recipe references through owner-session RPCs
-  after startup, then verify the old-root paths. If retirement has started,
-  restore old-root comp first and reset its clock. Both new-root signings
+  after startup, then verify the old-root paths. Both new-root signings
   are verified before any enforced seat moves.
 - **H6 or Paid Apps delays distribution.** R2 code and local archives may
   integrate; W2's local rehearsal, comp-backed relay proof and Mac/production
@@ -1387,9 +1483,11 @@ and numbers. Gate: per item, on each item's Blocking line.
   and a move to TestFlight is a planned root switch.
 - **H5 is false** (the sandbox cannot refund). Bound: BETA-3's recorded
   variant; the real-money arm at T12.
-- **The integration branch reads permanently red on check 3.** Bound: the CI
-  lane runs only checks 4 and 5 on fixtures; sub-PRs pass their base
-  explicitly; one enumerated expected-FAIL list at the merge to main.
+- **The integration branch reads permanently red on check 3.** Bound, as
+  built (2026-10-29, owed/release-readiness/t9/23): the real-tree CI run
+  compares each change against its own base, sub-PRs pass their base
+  explicitly, and the one enumerated expected FAIL at the merge to main is
+  the script's `APPROVED_CHANGES` entry.
 - **A Team-ID change invalidates the Touch ID enrollment.** The gortyn/6.0
   spike measured one domain-state hash across ad-hoc and Developer ID
   signings of the bare helper, but the DMG ↔ selfhost direction read
@@ -1406,10 +1504,10 @@ The scheduling and host assignments are reversible. The coordinator costs
 one session but removes races over integration heads and handoffs; splitting
 T9a adds a PR but keeps tooling work off the beta's critical path. W2's
 scratch-root TestFlight exception exposes signing problems earlier without
-moving the house root. Re-rooting has operational rollback only while the
-old app, valid artifacts and kits remain; deleting that app, revoking keys
-and registering Apple identifiers are one-way doors. W4 deliberately pays
-the extra retention time for that recovery option. The UUID map is temporary
+moving the house root. Re-rooting has operational rollback only inside the
+W3 sitting and before the relay swap, while the old app, valid artifacts and
+kits remain (operator, 2026-10-29); deleting that app, revoking keys and
+registering Apple identifiers are one-way doors. The UUID map is temporary
 procedure, not a permanent compatibility promise.
 
 ## Hypotheses
@@ -1418,7 +1516,7 @@ None of these can be settled from the tree. Each names where it is measured.
 
 | Id | Hypothesis | Measured at |
 |---|---|---|
-| H1 | The personal team holds an App ID for `systems.proxenos.ProxenosRoot`. | Ruled false by the operator (never registered by hand); but Xcode's automatic signing registers an App ID implicitly on a device build, so W1 checks the personal team's Identifiers page. If the id is there, STOP: the production id is lost to the PBC team and the bundle-id ruling is re-taken (the planning design's `systems.proxenos.root[.beta]` is the fallback) |
+| H1 | The personal team holds an App ID for `systems.proxenos.Root` (or `.beta`). | Neither id was registered by hand; but Xcode's automatic signing registers an App ID implicitly on a device build, so W1 checks the personal team's Identifiers page. If either id is there, STOP: that id is lost to the PBC team and the operator re-rules it. *(Rewritten 2026-10-26 for the new ids: this row named `systems.proxenos.ProxenosRoot`, which listed there is now harmless, Appendix A step 2.)* |
 | H2 | Development-signed and TestFlight-signed builds of one team and bundle id share keychain items. | W2 step 3 (W2b if deferred), beta app id; the production id gets the same check on a spare device before any TestFlight install over the house phone |
 | H3 | Keychain items survive deleting the app. | W1 (only if the installed app's id equals the new production id) |
 | H4 | TestFlight's renewal cadence differs from the ~5-minute sandbox-tester cadence. | W2 step 5 (0061) |
@@ -1426,11 +1524,11 @@ None of these can be settled from the tree. Each names where it is measured.
 | H6 | The operator's export-compliance answers need no documentation. | Before a build reaches testers |
 | H7 | Upload validation refuses an app with no icon or no privacy manifest. | the first upload (R2 ships both regardless) |
 | H8 | An internal TestFlight needs no privacy labels and no DSA declaration. | W1 |
-| H9 | agora starts with a zero-member boot snapshot (the code only warns). | R3 |
+| H9 | agora starts with a zero-member boot snapshot (the code only warns). | R3: answered from the tree — the snapshot installs, WARNs and serves (`crates/proxenos-agora/src/lib.rs`, `run_hosted`) |
 | H11 | Creating a Developer ID certificate requires the Account Holder role. | W1 |
 | H12 | Apple accepts a `.beta` suffix for a standalone app record. | W1 |
 | H13 | The desktop updater gets a 404 from the private repository's releases. | the first tester install |
-| H14 | fsn1's events-file rotation matches production's. | R3 |
+| H14 | fsn1's events-file rotation matches production's. | Unread at R3 (the builder may not reach fsn1); the beta relay keeps no events file (`events_jsonl` unset since W2), so nothing of the beta's depends on it |
 
 H6 is the outcome of the operator's answers to App Store Connect's
 export-compliance questions (rr-h6-1); it gates a build reaching testers, not
@@ -1475,9 +1573,11 @@ neither is an artificial predecessor of W2. W3's cert deadline still applies.
 
 **Branch model.** Every track lands by its own READY PR to `main` (no
 stacked PRs), except three integration branches that take sub-PRs as MERGE
-commits: `release-readiness/beta` (R1–R6), `gortyn/phase-7` and
-`gortyn/phase-8`. The **dedicated coordinator** creates them from fetched
-`origin/main`, remote-ref first, and is their sole integration writer.
+commits: `release-readiness/beta-2` (R1–R6; it replaced
+`release-readiness/beta` on 2026-10-25 under the signed-commits ruleset,
+owed t9/22), `gortyn/phase-7` and `gortyn/phase-8`. The **dedicated
+coordinator** creates them from fetched `origin/main`, remote-ref first,
+and is their sole integration writer.
 Builders use separate worktrees/branches and READY sub-PRs. An empty base
 branch cannot open a PR: immediately after the first sub-PR produces a
 diff, the coordinator opens the integration PR DRAFT and obtains every
@@ -1507,7 +1607,7 @@ queued head. Sub-PR merges into integration are coordinated separately.
 | F1 disruptive repro | A bounded diagnostic script and reserved attended Wi-Fi window | Pause competing remote/evidence activity; the closing fix proof runs only on its CI-accepted head |
 | W2 | W1 and green R1–R4 | Separate cutover/distribution results above |
 | W3 | W2 cutover PASS; T3 on beta | Kits, signings and all seat checks |
-| W4 / general beta onboarding | Recorded retirement horizon / all BETA criteria, respectively | W4 verifies retirement before deleting recovery materials; neither a date nor W2's upload alone opens BETA |
+| W4 / general beta onboarding | Recorded retirement horizon / all BETA criteria, respectively | W4 verifies retirement before deleting the identity map and notes; neither a date nor W2's upload alone opens BETA |
 
 R4b may start with R4 in wave 1; its READY PR lands on main independently.
 W2b uploads the build, waits for H6's answer and for Paid Apps, then completes
@@ -1733,6 +1833,21 @@ with a per-item line here: what shipped, the deviation, and the pinning test
   with the refusal spliced back), and by the label pins (each old variant
   spliced back fails 2–9 sandbox tests; the old wire text fails the dispatch
   table), on odin.
+
+- **DIST-2 (docs-lane-j, 2026-11-27):** every beta relay runs in a US region
+  and the beta entitlement host runs in the US. W2 (2026-11-10 and 11) built
+  the beta ring on two new hosts in Hetzner's US West location, one for the
+  entitlement service and one for the relay (`docs/beta/operator-runbook.md`,
+  "As run in W2: two dedicated US hosts"), and on 2026-11-27 the operator read
+  in the cloud console that the beta entitlement host and the one beta relay
+  run in a US region (rr-dist2-us-hosts-1). Deviation: two of
+  `owed/release-readiness/t13/64`'s beta bullets, the relays' voucher-issuer
+  pin and the app's default managed-relay set, are not shown (its 2026-11-27
+  note; `owed/release-readiness/t13/107`); that item stays Owed. No pin: a
+  fact about hosts.
+
+- **DIST-7 (docs-lane-j, 2026-11-27):** `owed/release-readiness/t13/70` is
+  Fixed (its header holds the close text and the sweep). No pin: text only.
 
 *Close texts (2026-10-12, release-readiness/T9 — the referenced form: each
 item below is indexed by a record in `results/`, built with `tools/evidence`
@@ -5286,6 +5401,304 @@ mac-dev, suite `discriminate-ee`, on the review re-run's fix.)*
   - **Merged is not deployed:** a host deletes nothing until it runs this build; its
     `retention_sweep` line at start shows it. Production: the future/0325 redeploy.
 
+*Close texts (2026-11-17, release-readiness/T13r — the referenced form, as T13q's block above:
+the item below is indexed by `results/T13r.jsonl`, registered in
+`results/evidence-registry.json` with its own `id_pattern`. Branch `feat/relay-inputs-one-rule`
+from `release-readiness/beta-2` ba9707bd, beta-2 9fafe50d merged in (fca28490), PR #862. The
+item's fate is recorded in its own header. panoptest 0.6.0-dev on mac-dev, suites
+`discriminate`, `discriminate-package` (proxenos-app, desktop), `discriminate-spike` and
+`discriminate-ios`.)*
+
+- **owed/release-readiness/t9/49 — a relay entry's address, name and region pass one input rule at every door before a person sees them**
+  - **What shipped** (0e2417a3, f0c473f5, 257218d8, 64c0c14c, 16fdae4b, 0dd2eb22, 92b76ea0,
+    5ee19801; the review round's c45fa904, 1f237c5d, 84cb419e, d8a93fc2, ad57763d; the second
+    cross-model round's c93375a5, a2637c29, 99a309cc; the third's b57e4828, 73ac0788; the fourth's
+    0e505f42; the certified review's 5179f63b, 44c4669f; the delta review's 461e1606):
+    `proxenos_mesh_cert::relay_set_input_errors`, one set rule every door calls. Each entry
+    passes the input rule, `relay_entry_input_error`: the address must already be in the URL
+    parser's canonical spelling (or that less a bare final `/`), so it is ASCII and its host is
+    the form `canonical_endpoint_host` derives; that host must be a DNS name (lowercase letters,
+    digits and hyphens in dot-separated labels, `xn--` labels included, no label starting or
+    ending with a hyphen, at most 63 bytes a label and 253 in all) or a dotted-quad IPv4 address
+    (rr-relay-host-profile-1, rr-relay-host-length-1, rr-relay-host-hyphen-1); the name, and a present region, must match the grant-id
+    grammar. Across the set, names are unique and addresses are unique after parse
+    (rr-relay-set-rule-1). A refusal names the entry by its position and the field; a duplicate
+    names the position it repeats; a spelling refusal names the canonical spelling as the fix,
+    shown exactly (rr-relay-suggestion-1); no refusal shows an invisible or non-ASCII character
+    from the entry. Doors: mint (`validate_and_stamp_relays`, both builders), the phone's
+    request decode (`CeremonyRequest.swift`, through the shim export
+    `pxm_relay_set_input_error`, which refuses out-params that overlap; its own URL key and
+    duplicate checks deleted; the operator
+    approved the behaviour and the shown sentence, rr-relayinputs2-c6-approve-1,
+    rr-relayinputs2-string-1, rr-relay-set-rule-1), the desktop app's composer (`ceremony.rs`,
+    its private copies of the rider and of the uniqueness checks deleted; every byte the name,
+    address and region fields hold (a browser text field drops line breaks, and shows what it
+    keeps; read from the HTML standard, not run) reaches the rule unchanged, apart from a
+    doubled `https://` prefix the address field drops (rr-relayinputs2-prefill-1), only an
+    empty region reading as absent; its preview shows no rows for a set the rule refuses,
+    keeping the last clean table's slot, and Compose sends only the draft its shown preview
+    judged, never while a preview check is in flight, its fields held still while it saves) and
+    the spike's
+    `mesh-root compose-request`. Verification (`parse_relay_entries`) is unchanged: an
+    already-signed entry keeps its meaning, now also as a property over entries signed outside
+    the rule (1f237c5d). A grants-side table pins that the accepted host equals
+    `canonical_endpoint_host`'s. The app's address field now starts with `https://`
+    (rr-relayinputs2-prefill-1). The rider's amendment and the phone-mirror invariant land as
+    approved (rr-relay-inputs-norm-1), reworded in the review round for the set rule, the host
+    profile and the refusal's wording.
+  - **The pins, proved to discriminate, final batch at 92b76ea0** (predictions frozen 2026-11-17
+    12:03 PST before any run, `discriminate`/`-package`/`-spike` rows read row by row, the iOS
+    rows by checker v5 once per target file with every flag, TOTAL DIFF=0 skipped-checks=0 both
+    times; rr-verifier re-ran the 29 nextest arms, all equal): S1
+    `20261117-200541Z-76123-000000` MET, 1 / 1; S2 `20261117-200607Z-82097-000000` MET, 1 / 1;
+    S3 `20261117-200621Z-83461-000000` MET, 1 / 1; S4 `20261117-200637Z-84718-000000` MET, 1 /
+    1; S5 `20261117-200657Z-86048-000000` MET, 1 / 1; S6 `20261117-200717Z-87299-000000` MET, 1
+    / 1; S7 `20261117-200733Z-88368-000000` MET, 1 / 1; S8 `20261117-200752Z-89912-000000` MET,
+    1 / 1; S9 `20261117-200810Z-91127-000000` MET, 1 / 1; S10 `20261117-200827Z-92374-000000`
+    MET, 1 / 1; S11 `20261117-200847Z-94440-000000` MET, 1 / 1; S12
+    `20261117-200908Z-96677-000000` MET, 2 / 2; S13 `20261117-200931Z-4218-000000` MET, 1 / 1;
+    S14 `20261117-200936Z-4515-000000` MET, 1 / 1; S15 `20261117-200942Z-4993-000000` MET, 2 /
+    2; S16 `20261117-200948Z-6964-000000` MET, 1 / 1; S17 `20261117-200954Z-9302-000000` MET, 1
+    / 1; S18 `20261117-200955Z-10207-000000` MET, 1 / 1; S19 `20261117-200957Z-10780-000000`
+    MET, 1 / 1; control `20261117-200958Z-11617-000000` VIOLATED, 1 / 1 passed; control
+    `20261117-201021Z-21244-000000` VIOLATED, 1 / 1 passed; control
+    `20261117-201022Z-21600-000000` VIOLATED, 1 / 1 passed; control
+    `20261117-201023Z-21964-000000` VIOLATED, 1 / 1 passed; control
+    `20261117-201024Z-22329-000000` VIOLATED, 1 / 1 passed; control
+    `20261117-201027Z-23291-000000` VIOLATED, 2 / 2 passed; control
+    `20261117-201034Z-25918-000000` VIOLATED, 1 / 1 passed; control
+    `20261117-201035Z-26262-000000` VIOLATED, 1 / 1 passed; control
+    `20261117-201036Z-26610-000000` VIOLATED, 1 / 1 passed; control
+    `20261117-201037Z-27119-000000` VIOLATED, 1 / 1 passed. Phone (`discriminate-ios`): P1
+    `20261117-201038Z-27457-000000` MET, 1 / 1 failed, 6 issues; P2
+    `20261117-201136Z-45291-000000` MET, 1 / 1 failed, 5 issues; P3
+    `20261117-201218Z-57267-000000` MET, 1 / 1 failed, 1 issue; P4
+    `20261117-201300Z-69450-000000` MET, 1 / 1 failed, 6 issues; P5
+    `20261117-201342Z-81859-000000` VIOLATED, 1 / 1 passed; P6 `20261117-201418Z-88119-000000`
+    MET, 1 / 1 failed, 6 issues; P7 `20261117-201500Z-99841-000000` MET, 1 / 1 failed, 6 issues;
+    control `20261117-201541Z-12860-000000` VIOLATED, 1 / 1 passed; control
+    `20261117-201623Z-25536-000000` VIOLATED, 1 / 1 passed; control
+    `20261117-201703Z-36666-000000` VIOLATED, 1 / 1 passed. P5 (the shown position as the entry
+    count) was the declared survivor (rr-relayinputs2-batch-1).
+  - **P5 closed, at 5ee19801** (a test per door with the refused entry FIRST; predictions frozen
+    12:31 PST; the 26 kept patches re-checked to apply there with equal edit lines): L1
+    `20261117-204203Z-50430-000000` MET, 1 / 1; L2 `20261117-204256Z-71433-000000` MET, 1 / 1;
+    L3 `20261117-204326Z-86207-000000` MET, 1 / 1; control `20261117-204332Z-88299-000000`
+    VIOLATED, 1 / 1 passed; control `20261117-204356Z-96725-000000` VIOLATED, 1 / 1 passed;
+    control `20261117-204404Z-2625-000000` VIOLATED, 1 / 1 passed. Phone: P5
+    `20261117-204406Z-4046-000000` MET, 1 / 1 failed, 1 issue; control
+    `20261117-204501Z-23968-000000` VIOLATED, 1 / 1 passed; checker v5 TOTAL rows=2 ok=2 DIFF=0
+    skipped-checks=0.
+  - **The review round, proved to discriminate** (the PR's certified review and its cross-model
+    round; triage rr-862-triage-1; each batch's predictions and patch sums frozen before its
+    commit, the runs at that commit, read by checker v6.3; nextest rows in the shared class, the
+    phone's in the quiet class). Batch A at c45fa904 (the spike: m15 and m34 report a pre-rule
+    entry as an identity failure, `--relay` names its position): A1
+    `20261118-000850Z-97956-000000` MET, 1 / 1; A2 `20261118-000931Z-10222-000000` MET, 1 / 1;
+    A3 `20261118-000936Z-11186-000000` MET, 1 / 1; A4 `20261118-000940Z-12657-000000` MET, 1 /
+    1; A5 `20261118-000944Z-14431-000000` MET, 1 / 1; A6 `20261118-000948Z-16574-000000` MET, 1
+    / 1; A7 `20261118-000950Z-17379-000000` VIOLATED, 1 / 1 passed; control
+    `20261118-000951Z-18267-000000` VIOLATED, 1 / 1 passed; control
+    `20261118-000953Z-19116-000000` VIOLATED, 1 / 1 passed; control
+    `20261118-000954Z-19631-000000` VIOLATED, 1 / 1 passed. A7 (the flag loop counts from 0) is
+    the declared survivor: `parse_compose_args` reaches the position only through a process
+    exit. A1 and A2 failed one line above their frozen first_issue (`src/m15.rs:404` and
+    `src/m34.rs:598` for `:405` and `:599`): the prediction named the unspliced line, recorded
+    as a prediction error (the arbiter re-applied both patches); the six m15/m34 rows'
+    path-qualified filters are a form the checker does not read, its stated limit. Batch B at
+    1f237c5d (verify keeps entries signed outside the rule, as a property): B1
+    `20261118-001829Z-54505-000000` MET, 1 / 1; B2 `20261118-002158Z-72898-000000` MET, 1 / 1;
+    B3 `20261118-002212Z-74238-000000` MET, 1 / 1; control `20261118-002223Z-75059-000000`
+    VIOLATED, 1 / 1 passed. B1's record line was rebuilt from its run folder (the runner had
+    stopped on proptest's seed file, which is kept); the checker asks a panicking row for
+    first_issue where the frozen rows named fail_text (`format_freeze_proptest.rs:464`, the
+    assertion; the panic is at `:364`, the macro), an instrument field mismatch, both lines
+    recorded. Batch C at 84cb419e (the set rule, the host profile, the suggestion shown exactly,
+    the app and the spike): C1 `20261118-004337Z-28791-000000` MET, 1 / 1; C2
+    `20261118-004404Z-38987-000000` MET, 1 / 1; C3 `20261118-004423Z-40283-000000` MET, 1 / 1;
+    C4 `20261118-004439Z-41550-000000` MET, 1 / 1; C5 `20261118-004455Z-43005-000000` MET, 1 /
+    1; C6 `20261118-004516Z-45455-000000` MET, 1 / 1; C7 `20261118-004537Z-51691-000000` MET, 1
+    / 1; C8 `20261118-004554Z-58014-000000` MET, 1 / 1; C9 `20261118-004612Z-61274-000000`
+    VIOLATED, 1 / 1 passed; C10 `20261118-004627Z-62142-000000` MET, 1 / 1; C11
+    `20261118-004812Z-68778-000000` MET, 1 / 1; control `20261118-004819Z-69494-000000`
+    VIOLATED, 1 / 1 passed; control `20261118-004833Z-71287-000000` VIOLATED, 1 / 1 passed;
+    control `20261118-004834Z-71629-000000` VIOLATED, 1 / 1 passed; control
+    `20261118-004835Z-71869-000000` VIOLATED, 1 / 1 passed; control
+    `20261118-004835Z-72113-000000` VIOLATED, 1 / 1 passed; control
+    `20261118-004839Z-73547-000000` VIOLATED, 1 / 1 passed; checker 17 of 17 OK. C9 (the
+    suggestion formatted with `{:?}`) is an equivalent splice: after the host check the
+    canonical spelling is printable ASCII with no quote and no backslash, so Debug prints
+    exactly what Display does inside plain quotes. Batch D at d8a93fc2 (the phone: the decode,
+    the Swift wrapper, the shim): D1 `20261118-005606Z-74267-000000` MET, 1 / 1 failed, 3
+    issues; D2 `20261118-005654Z-3444-000000` MET, 1 / 1 failed, 1 issue; D3
+    `20261118-005728Z-22854-000000` MET, 1 / 1 failed, 1 issue; control
+    `20261118-005945Z-67975-000000` VIOLATED, 1 / 1 passed; control
+    `20261118-010020Z-70290-000000` VIOLATED, 1 / 1 passed; control
+    `20261118-010053Z-76228-000000` VIOLATED, 1 / 1 passed; D4 `20261118-005803Z-43067-000000`
+    MET, 1 / 1 failed, 2 issues; D6 `20261118-005910Z-65802-000000` MET, 1 / 1 failed, 6 issues;
+    D5 `20261118-005837Z-62985-000000` MET, 1 / 1 failed, 3 issues; checker per target file with
+    every flag, DIFF 0, skipped-checks 0. Where the pins now run: the spike door's
+    (`mesh-root`'s own test module, S16 to S19, L3, A5 to A7, C11) in the gate's and CI's spike
+    pins step, which gained `--bin mesh-root` (f7576a8d, rr-862-spike-pins-1, owed t9/60);
+    before it, no gate ran them.
+  - **The second cross-model round, proved to discriminate** (triage
+    rr-862-codex-delta2-triage-1; each batch's predictions and patch sums frozen before its
+    commit, the runs at that commit, read by checker v6.3). Batch G at c93375a5 (the app keeps
+    typed bytes; a refused set previews no rows; `discriminate-package`): G1
+    `20261118-022740Z-60755-000000` MET, 1 / 1; G2 `20261118-022756Z-63742-000000` MET, 1 / 1;
+    G3 `20261118-022801Z-64698-000000` MET, 1 / 1; control `20261118-022805Z-65766-000000`
+    VIOLATED, 1 / 1 passed; control `20261118-022808Z-66554-000000` VIOLATED, 1 / 1 passed;
+    checker 5 of 5 OK. Batch H at a2637c29 (the shim refuses overlapping out-params; the phone
+    test calls the export with one slot as position and length, `discriminate-ios`): H1
+    `20261118-022809Z-67178-000000` MET, 1 / 1 failed, 3 issues; H2
+    `20261118-022857Z-72802-000000` MET, 1 / 1 failed, 3 issues; control
+    `20261118-022934Z-79667-000000` VIOLATED, 1 / 1 passed; checker with every flag, DIFF 0,
+    skipped-checks 0. Beside it, the shim's own test under the same two splices, then a plain
+    cargo run (the control passes, H1 and H2 each fail at `src/lib.rs:2532`, as frozen), since
+    superseded by panoptest runs through `discriminate-shim` (the certified review's bullet
+    below). One run of the new phone test on the unspliced tree
+    (`20261118-021621Z-61763-000000`, passed) came before the freeze. Batch I at 99a309cc (the
+    host's DNS lengths and hyphen placement, `discriminate`): I1
+    `20261118-023714Z-65325-000000` MET, 1 / 1; I2 `20261118-023742Z-68582-000000` MET, 1 / 1;
+    I3 `20261118-023756Z-72284-000000` MET, 1 / 1; I4 `20261118-023811Z-73196-000000` MET, 1 /
+    1; I5 `20261118-023827Z-73898-000000` MET, 1 / 1; I6 `20261118-023842Z-74573-000000` MET, 1
+    / 1; control `20261118-023859Z-75320-000000` VIOLATED, 1 / 1 passed; checker 7 of 7 OK;
+    phone control (the updated host reason in `theSetRuleIsMints`), one plain
+    `discriminate-ios` run (rr-862-batches-ghi-1: the batch runner stopped before running it,
+    `KeyError` on a control with no splice on its test, kept as `batch-console-ios.log`)
+    `20261118-024109Z-85927-000000` VIOLATED, 1 / 1 passed, 0 issues.
+  - **The third cross-model round, proved to discriminate** (triage
+    rr-862-codex-delta3-triage-1). J1 at b57e4828 (Compose sends only the draft its shown
+    preview judged, `composeReady` in `relayModel.ts`). Its proof is the panoptest run in the
+    certified review's bullet below (M-J1). At b57e4828 a frozen vitest check stood in, before
+    any suite could select a vitest pin (control 28 / 28 passed; J1 2 / 28 failed, at
+    `tests/relayModel.test.ts:268` and `:279`, as frozen; raw outputs kept with the batch): a
+    pre-suite check, not a panoptest proof. The pane's wiring to the predicate (the hidden slot, the
+    "checking the changes" title, the send) is read, not tested: the app has no component
+    harness. 73ac0788 changes text only (the shim's contract), so it has no splice.
+  - **The fourth cross-model round, proved to discriminate** (triage
+    rr-862-codex-delta4-triage-1). Its three findings had one cause, the compose dialog not
+    knowing a check was in flight: undoing an edit during a pending check re-enabled Compose
+    (this PR's own gap, from b57e4828); the earlier reply's members, epoch and fingerprint stayed
+    visible during a newer check; and a failed reply's error stayed up during the retry, under the
+    wrong title (both since #65). K1 at 0e505f42: Compose is off while any preview request is in
+    flight (`composeReady`'s `inFlight`), only the latest request's reply is shown, and every value
+    drawn from an earlier reply is hidden during a newer check, its slot kept. Its proof is the
+    panoptest run in the certified review's bullet below (M-K1); at 0e505f42 a frozen vitest
+    check stood in (control 29 / 29 passed; K1 1 / 29 failed, at `tests/relayModel.test.ts:285`,
+    as frozen): a pre-suite check, not a panoptest proof. The pane's wiring (the
+    two sequence states, which lines take the hidden class, the title, the click guard) is read,
+    not tested, as for J1. The fifth round is the last outside round (rr-862-stop-rule-1); after
+    it, only findings that can change what is composed or signed are fixed, and the certified
+    review runs once the outside rounds end (rr-862-review-timing-1).
+  - **The fifth cross-model round, the last** (read-only Codex over 0e505f42 and 77512f01,
+    last-message 55679cf5, kept outside the tree; triage
+    rr-862-codex-delta5-triage-1): BLOCK, with three findings Codex itself labelled display-only,
+    the arbiter's read holding each label. The reviewer reported no path that sends relay rows
+    other than the snapshot the shown preview checked, and said it did not exercise native focus
+    and tooltip rendering, live reply timing, or emitted files. Under rr-862-stop-rule-1 none is fixed: each is a stated
+    limit under "Not closed" and in owed t9/69, left to the certified review.
+  - **The certified review, proved to discriminate** (`/review delta high opus` over
+    bb63a24..0de31f6, coverage certified; triage rr-862-certified-review-triage-1). It found no
+    code bug that changes what is composed or signed. 5179f63b: the compose dialog's fields and
+    LAN-only box are disabled while a save runs, so an edit during a save can no longer put its
+    "Wrote …" line beside rows it does not hold (since #65; closing and reopening mid-save still
+    can: owed t9/69); and a refused set keeps the preview's slot (`previewSlot`: the last clean
+    table, hidden, shares one grid cell with the refusal sentence, so nothing below moves; from
+    c93375a5). 44c4669f registers two panoptest suites, `discriminate-vitest` (the frontend's
+    tests) and `discriminate-shim` (the shim crate's own tests), each proved to fire on its own
+    table first (`discriminate-vitest-table` `20261118-052607Z-99159-000000` MET, 20 rows;
+    `discriminate-shim-table` `20261118-052608Z-99642-000000` MET, 11 rows), both run in CI's
+    agent-hooks job. Through them, at 44c4669f, each splice re-cut there and frozen before any run,
+    the arbiter re-applying each: M-J1 `20261118-053027Z-4517-000000` MET, 2 / 6 failed; M-K1
+    `20261118-053027Z-4579-000000` MET, 1 / 6 failed; M-P1 (the refused slot collapsing)
+    `20261118-053028Z-4638-000000` MET, 1 / 3 failed; control `20261118-053029Z-4698-000000`
+    VIOLATED, 6 / 6 passed; control `20261118-053029Z-4765-000000` VIOLATED, 3 / 3 passed; M-H1
+    `20261118-053030Z-4812-000000` MET, 1 / 1 failed; M-H2 `20261118-053031Z-4890-000000` MET,
+    1 / 1 failed; control `20261118-053032Z-4938-000000` VIOLATED, 1 / 1 passed; every count,
+    failing test and line as frozen. The suites use panoptest's generic parser, as
+    `discriminate-doc` does: panoptest records each verdict and run id, and the counts are each
+    run's own `selected N, failed M` line, kept in its run folder. The pane's wiring (the
+    disabled fields, the slot's render) is read, not tested. The delta review (`/review delta
+    medium opus` over 0de31f6..bb5922c, the PR's last review round; triage
+    rr-862-delta-review-triage-1) found the frontend suite could run a fetched test runner and
+    could read MET on a failing lifecycle hook. 461e1606 fixed both: it runs only the
+    lockfile-pinned local vitest (`bunx --no-install`), and refuses a test file whose own text
+    declares a hook (a hook in an imported module, or in a setup file the runner's config names,
+    is not seen; the app's config names none). The runs above were shown unaffected (each used the
+    pinned vitest 5.0.2 from the app's tree, fetched nothing, and failed at its frozen line in a
+    file with no hook) and stand. The tables were re-run at 461e1606
+    (`discriminate-vitest-table` `20261118-061729Z-7141-000000` MET, 23 rows;
+    `discriminate-shim-table` `20261118-061733Z-7977-000000` MET, 11 rows), and the three
+    frontend arms through the fixed suite there, frozen first, the same patches: M-J1
+    `20261118-061910Z-10818-000000` MET, 2 / 6 failed; M-K1 `20261118-061911Z-10905-000000` MET,
+    1 / 6 failed; M-P1 `20261118-061911Z-10963-000000` MET, 1 / 3 failed; control
+    `20261118-061912Z-11009-000000` VIOLATED, 6 / 6 passed; control
+    `20261118-061913Z-11083-000000` VIOLATED, 3 / 3 passed; every count, failing test and line as
+    frozen.
+  - **Measured, not assumed** the parser's behaviour on the spike's look-alike and invisible
+    characters (a table through the mint path before any code); the two installed snapshots
+    readable without ssh, each carrying one relay that passes (rr-relay-inputs-stepr-1); the
+    beta ring's snapshot was not read, its runbook compose line standing in.
+  - **Not closed** ASCII look-alikes (`fsnl` for `fsn1`, `rn` for `m`) pass: no character rule
+    closes them, and the approval screen's reader remains the control. A list of allowed relay
+    domains was not adopted. The spike composer, an operator-run reference tool, names the
+    position of a malformed `--relay` value but not of a missing one, and it exits on a
+    non-UTF-8 argument; both refuse before anything is written (a stated limit). Its `--relay`
+    value splits at the first `|`, as its usage text says. On the phone, a relay row missing a
+    key, or with a wrongly typed one, is refused by Swift's decoder without its position (owed
+    t9/65). The shim's out-param overlap refusal compares addresses only: a native caller that
+    reaches one object at two addresses (mapped twice) is not detected, a stated limit of the
+    export's contract (73ac0788); the phone passes three independent locals. An idle compose
+    dialog's preview is not refreshed, so its installed epoch can lag the daemon's; Compose re-reads
+    a fresh baseline, and the phone's diff is the gate (since #65). Three display-only limits from
+    the fifth round, left to the certified review, each present at `release-readiness/beta-2`
+    (9fafe50d) from #65 (the third's title condition was rewritten by b57e4828 and 0e505f42,
+    which kept the behaviour): a dialog closed and reopened
+    while a save is still running can show that earlier save's "Wrote …" line or error, though the
+    file holds the rows that save checked; a field still being typed in can differ from the shown
+    diff, because a field updates the draft on `change` (the click still sends exactly the snapshot
+    it checked); and before the first preview reply, the disabled button's title says to fix
+    validation errors while the dialog says "Loading the baseline…". Owed t9/69 holds these three
+    and the idle dialog's epoch lag.
+  - **The sweep** (`scripts/prose-grep.sh` for `relay_url_canonical`, `canonical-form`,
+    `canonical form`, `mint rules`, `what mint enforces`, `as mint enforces`, `mirrors mint`,
+    `mint-time validation` over `crates/ docs/ app/ ios/ spikes/`): the relay error docs in
+    mesh-cert (`InvalidRelayEntry`) and the shim (`PXM_ERR_INVALID_RELAY_ENTRY`, both the Rust
+    and C header) listed the old rules: corrected. `RelayEntry::url`'s doc was corrected with
+    the rule. The closed byzantion/phase-3, phase-5 and phase-6 texts that say the phone or the
+    app mirrors mint are history; phase-5's rider carries the amendment. `canonical form` hits
+    elsewhere concern other formats. The review round's sweep (the terms above, plus
+    `relay_entry_input_error`, `pxm_relay_entry_input_error`, `relayEntryInputError`,
+    `normalizedURL`, `NORMALIZED URLs`, `never echoes`, `never repeats`, `duplicate name`,
+    `duplicate URL`): corrected are `sign_snapshot_with_relays`'s and `RelayEntry`'s docs
+    (84cb419e), the shim's marshaling comment at its snapshot export (d8a93fc2), the phone
+    suite's and the spike's `check_relays` doc comments (no refusal shows an invisible or
+    non-ASCII character, rather than "never echoes"), this item's own "What shipped" (the
+    function, the wording), t9/49's Fixed line, and the phone-mirror invariant's "NORMALIZED
+    URLs" (P2, reworded). The byzantion/phase-6 as-built that keeps `relay_url_canonical`
+    "textually in lockstep" and cites the invariants' "NORMALIZED URLs" gains an amendment note
+    after it; its other "mirrors mint" lines, and phase-5's `Relay.normalizedURL()` and
+    "decode-is-validation mirrors mint" lines, are history under the amendment notes: the
+    rider's, the phase-6 as-built's, and the phase-5 as-built's added by the certified review's
+    docs (the one that retires `Relay.normalizedURL()`).
+    rr-relayinputs2-string-1's ledger paraphrase ("never repeats the entry's text") stands
+    unedited, superseded by rr-relay-suggestion-1's row. `relay_entry_input_error` remains the
+    per-entry rule the set rule applies, so its other hits (the grants parity table, `grant.rs`,
+    `relay_url_canonical`'s doc, the tests) are accurate. The phone test
+    `refusalNeverEchoesTheEntry` keeps its name: each of its rows holds a look-alike or
+    invisible character, which no refusal shows. `duplicate name` elsewhere concerns other
+    lists; the T13r evidence transcripts are records. The second round's sweep (`dot-separated
+    labels`, `LDH`, `whitespace-only`, `trims`, `trimmed`, `normaliz`, `out_position`,
+    `out-params`): corrected are `relay_entry_input_error`'s doc (99a309cc), the shim's export
+    doc and header (a2637c29), the app's `normalize` doc and the `region` field's doc and
+    binding (c93375a5), this item's "What shipped", the rider's amendment (P1) and the
+    phone-mirror invariant (P2); rr-relay-host-profile-1's ledger paraphrase stands unedited,
+    its limits added by rr-relay-host-length-1's and rr-relay-host-hyphen-1's rows. The third
+    round's sweep (`typed byte`, `as typed`, `out-params`): the one overclaim, this item's
+    "every typed byte reaches the rule as typed", now names the address field's doubled-prefix
+    drop; c93375a5's commit message, which says the same, is history.
+
 *Close texts (2026-11-17, release-readiness/T9c — the referenced form, as T13q's block above:
 the item below is indexed by `results/T9c.jsonl`, registered in
 `results/evidence-registry.json`, and its cited runs' verdicts are
@@ -6222,23 +6635,344 @@ the counts' comment. Neither of the last two changes what the test asserts.)*
     (62 run: 62 passed, 2 skipped) and its doctests (1 passed); and on f5947105's staged merge;
     `fast` and `win` also PASSED before 6a944601 and 131a919f.
 
+*Close texts (2026-12-09, release-readiness/T13zb — the referenced form, as T13za's block above:
+the item below is indexed by `results/T13zb.jsonl`, registered in
+`results/evidence-registry.json`, and its cited runs' verdicts are
+`results/transcripts/T13zb/evidence/verdicts.jsonl`. Branch `fix/fc-live-require-switch` from
+main e487c2cf. One batch at eba288d0, on a clean tree dirty only by the splice: S1-S4 and their
+control on odin (Linux, x86_64), G1-G10, C1 and their control on mac-dev (macOS 27.2.1, arm64);
+the predictions, the patches, the scripts and the batch logs are in `results/transcripts/T13zb/`.
+The commits after eba288d0 up to this record's rev change docs only.)*
+
+- **owed/release-readiness/t13/139 — The Firecracker live tests self-skip to a pass with no
+  require switch consulted**
+  - **What shipped** (fb5df270): in `crates/proxenos-sandbox/tests/integration/firecracker.rs`,
+    the live fixture's give-ups after the opt-in (an unset or missing VMM, kernel or rootdisk)
+    go through `live_artifact` to `defer_live_firecracker`. Under
+    `PROXENOS_REQUIRE_LIVE_SANDBOX` the test fails, naming what is missing; without it, a
+    `skipping firecracker live test: DEFERRED[live-sandbox]` line. ci.yml's Firecracker
+    live-tier step sets the switch, and its `/dev/kvm` arm fails the step (`::error::`,
+    `exit 1`) where it had exited 0 with a `::notice::`. The opt-in
+    `PROXENOS_LIVE_FIRECRACKER_TESTS` and the egress arms' `PROXENOS_LIVE_INTERNET_TESTS` stay
+    plain `skipping` lines (rr-fc-selfskip-plan-1), so the workspace test step, which sets the
+    switch without the opt-in on every Linux runner, still skips these tests.
+  - **What shipped** (322196aa, 2a6574b5, d22482d9): `scripts/ci-gate-table.py`'s row
+    `linux-fc-live-step-exact` pins the live-tier step whole: its text, comment lines left out,
+    must equal `FC_LIVE_STEP`, and no comment line may hold `${{`, since GitHub expands an
+    expression in `run:` text before the shell runs. It replaced four piecemeal rows after the
+    review rounds (rr-920-delta2-triage-1). 8e493219, 5ae001c0 and eba288d0 change only
+    comments and docs.
+  - **The pin, both ways** (panoptest `discriminate`, filter
+    `test(/(^|::)live_boot_handshake_exec_and_mac_stack$/)`, on odin with
+    `PROXENOS_REQUIRE_LIVE_SANDBOX=1`, `PROXENOS_LIVE_FIRECRACKER_TESTS=1` and the three artifact
+    paths set, the predictions frozen first). Splice S1 (`e1cb92f3e9405951`, the VMM's path
+    replaced by a missing file) `20261210-022146Z-2445331-000000` MET, 1 run / 0 passed / 1
+    failed, the pin failing at `firecracker.rs:508:18`, "PROXENOS_REQUIRE_LIVE_SANDBOX is set,
+    but the Firecracker live fixture could not be built: PROXENOS_FIRECRACKER_BINARY =
+    /nonexistent/fc-splice/firecracker does not exist"; S2 (`885952f45f44b6a3`, the kernel's)
+    `20261210-022150Z-2445896-000000` MET, 1 / 0 / 1, at `:509:24`; S3 (`80da8357351bf0e9`, the
+    rootdisk's) `20261210-022152Z-2446457-000000` MET, 1 / 0 / 1, at `:510:26`; S4
+    (`d794565af97efcab`, the kernel's variable unset) `20261210-022154Z-2447017-000000` MET,
+    1 / 0 / 1, at `:508:24`, "… PROXENOS_FIRECRACKER_GUEST_KERNEL_SPLICED_UNSET is unset"
+    (`S1-failure-excerpt.txt` … `S4-failure-excerpt.txt`); control
+    `20261210-022105Z-2416630-000000` VIOLATED, 1 run / 1 passed / 0 failed. Odin's run records
+    hold no git head: the driver logged HEAD eba288d0 and a clean tree before its sync, and on
+    odin the spliced file's sha256 was checked before each splice (`e39f3e6f…`, the head's),
+    after the apply (the predicted spliced sha256) and after the reverse. That ties the spliced
+    file, not the whole tree.
+  - **The gate-table row, both ways** (panoptest `ci-gate-table`, on mac-dev; each run records
+    head eba288d0, dirty by its splice, the control clean): G1-G10 each VIOLATED, with exactly
+    `linux-fc-live-step-exact` failing and 592 rows passing: G1 (`2b15a7afec008635`, the
+    switch's env line dropped) `20261210-021602Z-97818-000000`, G2 (`f7af5fe9ff9c1120`, the
+    `/dev/kvm` arm exits 0) `20261210-021621Z-7039-000000`, G3 (`6e311b4d9a8d3f31`, the step's
+    `if:` never true) `20261210-021639Z-16063-000000`, G4 (`72b1d7d36550df89`, the no-guest
+    arm's condition inverted) `20261210-021657Z-24360-000000`, G5 (`bdbdf939a954341e`,
+    `continue-on-error: true`) `20261210-021715Z-32208-000000`, G6 (`69c287e588216be2`,
+    `|| true` on the nextest line) `20261210-021736Z-46898-000000`, G7 (`c83aa691edcfa879`, a
+    second `exit 0`) `20261210-021801Z-60389-000000`, G8 (`bdfe586ff20faec2`, a bare `exit`)
+    `20261210-021830Z-79792-000000`, G9 (`a25468672a0ce988`, the two arms swapped)
+    `20261210-021858Z-98729-000000`, G10 (`2798b4dbecda9b6e`, an expression in a script comment)
+    `20261210-021923Z-17913-000000`; C1 (`a0812799ef9f0f16`, a comment-only edit)
+    `20261210-021942Z-26462-000000` MET, 593 passing; control `20261210-022001Z-41396-000000`
+    MET, 593 passing.
+  - **Not pinned by a run:** the `/dev/kvm` arm's `exit 1` (rr-fc-selfskip-plan-1), read only.
+    The embed step's `PROXENOS_REQUIRE_FIRECRACKER_TIER=1` should fail the daemon tests first,
+    and the live-tier step, whose `if:` holds no `always()`, is then skipped; the arm's text is
+    pinned by the row.
+  - **Deviations:** the `/dev/kvm` arm is proved by reading only; both opt-ins stay plain skips;
+    the skip line carries no test name (declined in review, rr-920-review1-triage-1). A batch at
+    d22482d9 had the same verdicts and counts; it was made again at eba288d0, whose comment edit
+    is in the file the G splices edit (rr-920-final-docs-1), and nothing in it is cited.
+  - **Gates:** `scripts/gate.sh fast` PASSED before each commit, and `scripts/gate.sh win`
+    before eba288d0 and in the pre-push hook of the first two pushes (8e493219, 5ae001c0). CI
+    at eba288d0: run 48453052828 green, the Firecracker live tier 14 of 14 on a self-hosted
+    runner.
+
+*Close texts (2026-12-09, release-readiness/T13zc — the referenced form, as T13za's block above:
+the item below is indexed by `results/T13zc.jsonl`, registered in
+`results/evidence-registry.json`, and its cited runs' verdicts are
+`results/transcripts/T13zc/evidence/verdicts.jsonl`. Branch `test/shared-base-image` from
+main 31b1910e. One batch at e703326c on odin (Linux, x86_64), on a clean tree dirty only by the
+splice: C2-1 and its control; the predictions, the patch, the scripts and the batch log are in
+`results/transcripts/T13zc/`. The commits after e703326c up to this record's rev change docs
+only.)*
+
+- **owed/release-readiness/t13/144 — The daemon e2e tests on the Linux guests fail unpacking
+  their images into /tmp**
+  - **What shipped** (6d3632ff, 57a393e4, f5fb25d1, e703326c): in
+    `crates/proxenos-daemon/tests/integration/common/mod.rs`, `link_shared_images` runs at every
+    spawn and restart of the rig's test daemons, and in the e2e suites that call it before they
+    start their own proxd; the isolated `proxd` runs of `join_e2e`, `startup_lock_e2e` and
+    `identity_e2e` do not call it. It unpacks the embedded base image once per hash into
+    `<base>/proxenos-test-base-image-u<uid>/<hash>/base-image`, under a lock, and links it as the
+    daemon's `${state_dir}/base-image`, as the rig already did for the Firecracker guest image.
+    proxd reads `.hash` through the link and skips its own unpack. `<base>` is
+    `PROXENOS_TEST_BASE_IMAGE_DIR`, which the `linux` job and the nightly `refresh-linux` job set
+    to the runner's tool cache on the self-hosted guests; elsewhere it is the temp dir. Other
+    hashes' copies are evicted under the lock, and a cancelled eviction's leftover is swept on
+    every call that reaches the lock. A state dir that already holds proxd's own `base-image`
+    directory keeps it; one stderr line says so only when that copy's `.hash` is missing or
+    stale. The state dirs stay on `/tmp`. Read in code, not run: on Linux proxd's startup unpacks
+    the embedded base image into its own state dir whatever its `--backend` (the
+    `target_os = "linux"` block of `main.rs`), before the mesh supervisor logs `mesh_started`, so
+    the `join_e2e` daemon that waits for that line, started with `--backend memory`, unpacks its
+    own copy; each `startup_lock_e2e` run is refused before the state dir is prepared, and
+    `proxd identity` runs instead of the daemon. On macOS and Windows the pin is compiled out. On
+    macOS no base image is embedded and the link returns at once; on Windows the shared fixture
+    (`mod common`, `cfg(unix)`) is not compiled.
+  - **What shipped** (5b4bce1b, b27c210d, c468a4f7, 36ac369c, e703326c):
+    `scripts/ci-resource-sampler.sh`, an informational sampler on the guest Linux jobs (`linux`,
+    `linux-app-check`, `linux-app-build`). Every 5 s it logs pressure, memory, swap, `/tmp` and
+    workspace use and the runner user's `/tmp` quota, read from the kernel since c468a4f7. Every
+    step is continue-on-error. The `linux` job's interim `NEXTEST_TEST_THREADS: 8` cap (#919) came
+    out in 5b4bce1b, ahead of the shared unpack (rr-sbi-cap-order-1), so the runs before the fix are
+    at the guests' full concurrency.
+  - **The pin, both ways** (panoptest `discriminate`, filter
+    `test(/(^|::)a_test_daemon_links_the_shared_base_image_and_keeps_it_across_a_restart$/)`, on
+    odin, with `PROXENOS_TEST_BASE_IMAGE_DIR` unset so that `<base>` is the temp dir, the
+    predictions frozen first). The pin asserts after the first spawn and again after a restart
+    that `${state_dir}/base-image` is a symlink to a shared copy outside the state dir, whose
+    `.hash` is the embedded archive's. Splice C2-1 (`92e8861e96a7b5f4`, `link_shared_images`
+    no longer links the base image) `20261210-032057Z-2710770-000000` MET, 1 run / 0 passed /
+    1 failed (4421 skipped), the pin's first `ensure!` failing after the first spawn:
+    "/tmp/.tmpZd8nHR/.tmpPD6i7x/base-image is not a symlink: the fixture fell back (its stderr
+    line says why) or proxd unpacked its own base image" (`C2-1-failure-excerpt.txt`); control
+    `20261210-032016Z-2682041-000000` VIOLATED, 1 run / 1 passed / 0 failed. Odin's run records
+    hold no git head: the driver logged HEAD e703326c and a clean tree before its sync, and on
+    odin the spliced file's sha256 was checked before the splice (`c98051a0…`, the head's),
+    after the apply (`bcc53f33…`, the predicted one) and after the reverse. That ties the
+    spliced file, not the whole tree.
+  - **The guest run, kept green** (CI run 48463496810 at e703326c, the `linux` job 148871764502 on
+    the guest syn-1, with no test-thread cap): nextest 4321 run, 4321 passed, 49 skipped, no unpack
+    failure; the Firecracker live tier 14 of 14. The sampler's `/tmp` peak, the whole mount, sampled
+    every 5 s: before the fix 3,907,132 KiB (3.73 GiB; run 48431772604 at b27c210d, t=110 s) and
+    4,526,292 KiB (4.32 GiB; run 48438130494 at 7d49a35b, t=116 s), both on the guest hlin-1, with
+    the quota columns `na` (the reader came in c468a4f7); after it 864,680 KiB (0.82 GiB, t=121 s,
+    no sample over 1 GiB). After it the runner user's own quota use peaked at 868,220 KiB of a limit
+    of 4,893,068 KiB (4.67 GiB), 17.7%; the before runs predate the quota reader, so their limit was
+    not read: their peaks, whole mount and on another guest, are 79.9% and 92.5% of that limit if it
+    was the same. The sampler's own cost: 1.49 s and 1.42 s of CPU and logs of 11,146 and 11,210
+    bytes before; 2.44 s and 9,714 bytes after, where each sample also starts the quota reader (owed
+    t13/149).
+  - **Not pinned by a run:** the lock, the eviction and its sweep, and the early return for
+    proxd's own copy are test-fixture code, read only. Of the CI steps that set `<base>`, only
+    the `linux` job's ran in CI; the nightly `refresh-linux` step runs from main, after the merge.
+    The sampler is informational and fails no job.
+  - **Deviations:** the shared copy is not read-only. youki's mount points for the native tier's
+    guest paths stay in it across tests and runs until the image hash changes, so a guest mount path
+    keeps one kind in every test; a check of every path the native tier mounts found none used as
+    both a file and a directory (rr-921-delta-triage-1). The eviction needs two runs with different
+    images never to share a `<base>` at once, so parallel local Linux gates from checkouts with
+    different images each set their own `<base>` (the runner guide, rr-921-parallel-note-1). The two
+    runs before the fix passed: the before measure is their `/tmp` peak, not a red. Read in code,
+    not run: `join_e2e`'s daemon (the `mesh` feature, a default) unpacks its own base-image copy
+    under the temp dir; the after-fix peak includes it, and it stays unlinked by choice
+    (rr-921-recordcheck-1). The base image's hash cost at startup is unmeasured. macOS and Windows
+    have no sampler (owed t13/149).
+  - **Gates:** `scripts/gate.sh fast` and `scripts/gate.sh win` PASSED before each code commit,
+    as each commit's body quotes. CI at e703326c: run 48463496810 green, 18 checks passed and 7
+    skipped.
+
+*Close texts (2026-12-11, release-readiness/T13zd — the referenced form, as T13za's block above:
+the item below is indexed by `results/T13zd.jsonl`, registered in
+`results/evidence-registry.json`, and its cited runs' verdicts are
+`results/transcripts/T13zd/evidence/verdicts.jsonl`. Branch `fix/control-channel-duplex-stall`
+(PR #929) from main 41fe01b7, its final head the merge 69d76a04 of main acf2c1ac. One batch at
+69d76a04 on mac-dev (macOS, arm64), the predictions frozen first (rr-929-freeze-1), on a clean
+tree dirty only by the splice: 14 splices and one control. The predictions, the patches, the
+runner and the batch log, the live-leg driver and the mac-dev leg's summary are in
+`results/transcripts/T13zd/`. The commits after 69d76a04 up to this record's rev change docs
+only.)*
+
+- **owed/release-readiness/t13/151 — Attach stalls on a 1 MiB echo in the daemon's control
+  channel**
+  - **What shipped** (f32df4a8): in `crates/proxenos-sandbox/src/backend/control_channel.rs`,
+    `owner_task` splits the guest connection and runs one loop per direction in one task, the
+    first to end ending both: the writer keeps the two notice slots and the FIFO, their order and
+    their exits; the reader keeps the routing; the cleanup is unchanged. A blocked send to the
+    guest no longer stops the read of its output. A `CredentialEnv` frame's send and its zeroize
+    are one function, `send_then_scrub`, so a test pins the scrub.
+  - **What shipped** (0f52ec68, a58ad296): in `crates/proxenos-kernel/src/dispatch/sandbox.rs`,
+    `run_attach_relay` splits the client connection into a downstream loop (events to the
+    client) and an upstream loop (client frames to the session), shutdown first, the first to end
+    ending both. `AttachInput` (`crates/proxenos-sandbox/src/attach.rs`) is the session's input
+    side as its own handle. Since a58ad296, input that meets a dead control channel stops the
+    upstream loop, and the downstream loop still sends the queued output and the exit.
+  - **What shipped** (d4e43e51, t13/155 part 1, rr-929-t155p1-1): the relay ends both loops and
+    drops the attach session before it queues its hang-up, so with the FIFO full a client that
+    goes, a failed send to it, or shutdown no longer keeps the sandbox's control plane stalled.
+    The pins' fixes since (b6adaa7d, fe2db37e, 95c7af9f, e74811f7) and the docs the split made
+    stale (48987557, b6adaa7d, 513ab6eb) are in those commits' bodies.
+  - **The pins, both ways** (panoptest `discriminate`, at 69d76a04, one pin selected per run;
+    each splice MET, 1 run / 0 passed / 1 failed, at the frozen line with the frozen message):
+    `owner_reads_the_guest_while_a_send_to_it_waits`, P1 (the one-loop owner restored)
+    `20261211-191727Z-32084-000000`, attach_channel.rs:512 "the attach stalled: the owner stopped
+    routing the guest's output while it waited to send the guest input: Elapsed(())";
+    `attach_relay_reads_output_while_input_waits`, P2 (the one-loop relay restored, the owner
+    split kept) `20261211-191812Z-33584-000000`, dispatch/sandbox.rs:1177 "the attach stalled:
+    the relay stopped reading output while it waited to queue input: Elapsed(())";
+    `owner_ends_on_a_receive_error_while_a_send_waits`, P3 (`join!` for `select!`)
+    `20261211-191902Z-34929-000000`, attach_channel.rs:569;
+    `owner_ends_when_its_writer_ends_first`, P5 (the writer's end skips the cleanup)
+    `20261211-191949Z-36516-000000`, attach_channel.rs:610;
+    `credential_env_is_zeroized_after_its_send`, P4 (no zeroize)
+    `20261211-192035Z-38158-000000`, control_channel.rs:813, S1 (`clear()`)
+    `20261211-192056Z-39170-000000`, :842, and S2 (`mem::take`) `20261211-192117Z-40278-000000`,
+    :829; `attach_relay_delivers_queued_output_after_input_meets_a_dead_channel`, F2 (the
+    upstream loop returns) `20261211-192139Z-41348-000000`, dispatch/sandbox.rs:1466, left
+    `(0, None)`; the relay's other ends, each splice removing the one hang-up or return its pin
+    observes: F5a `attach_relay_hangs_up_when_the_client_goes` `20261211-192201Z-42447-000000`
+    (:1312), F5b `attach_relay_hangs_up_when_an_output_send_fails`
+    `20261211-192216Z-42956-000000` (:1344), F5c `attach_relay_hangs_up_on_shutdown`
+    `20261211-192230Z-43540-000000` (:1359), F5d `attach_relay_ends_when_the_control_channel_dies`
+    `20261211-192244Z-44179-000000` (:1375); and t13/155 part 1's two pins under one splice that
+    keeps the session across the hang-up, `attach_relay_hangs_up_a_full_fifo_when_the_client_goes`
+    `20261211-192257Z-44693-000000` (:1561) and `attach_relay_hangs_up_a_full_fifo_on_shutdown`
+    `20261211-192311Z-45637-000000` (:1583). Control, all 12 pins unspliced,
+    `20261211-192324Z-46151-000000` VIOLATED, 12 run / 12 passed / 0 failed. Every run's
+    `meta.json` holds head 69d76a04; the 14 splice runs read dirty (the splice), the control
+    clean. Five splices were re-cut at 69d76a04 with their original mutations (the prediction's
+    section 1).
+  - **C2, corrected by measurement:** the plan inferred that its echo-twice guest stalls a
+    one-loop relay once the owner is split. It does not: with that guest, the one-loop relay
+    spliced in passed (`20261211-061719Z-77820-000000` VIOLATED, 1 passed; control
+    `20261211-061745Z-95873-000000`). A program that writes its output before it reads its
+    input does stall it (`20261211-061907Z-55097-000000` MET, 1 failed; unspliced
+    `20261211-061902Z-53261-000000` VIOLATED, 1 passed), so P2 models that program
+    (rr-stall-build-p2-1). These four runs were at f32df4a8's tree with P2's test edited in,
+    before 0f52ec68, uncited at the time; the cited P2 run is the one above.
+  - **The live legs** (rr-929-freeze-1, the prediction's section 5: plain and `--raw` at 16 KiB,
+    64 KiB, 256 KiB, 1 MiB and 4 MiB, 3 runs each, a fresh sandbox per run, `head -c N` in the
+    guest echoing N bytes sent at once, killed at 60 s, then a probe: a 4 MiB `--raw` attach
+    and, 5 s in, a second attach into the same sandbox that must answer in 20 s; binaries
+    unpatched, built at 69d76a04; a throwaway daemon apart from the installed one, under a quiet
+    hold, after a 20 GiB disk floor). Each leg: 30 of 30 matrix runs rc 0, every `--raw` run's
+    output equal to its input, the probe answered, `daemon.log control-channel lines: 0`.
+    - AVF, mac-dev (driver v6 `9e106549…`, rr-929-driver-v6-freeze-1), 19:26:41-19:30:10Z:
+      proxd `caa0953e…`, test client `d6e153b1…`; summary.txt `54e62223…`,
+      a1-check.txt `713867f3…`, both in `results/transcripts/T13zd/`.
+    - Firecracker, odin (relayed by the orchestrator; driver v6), 19:39:10-19:40:50Z,
+      Firecracker v1.16.2, the guest image from CI run 48854009957 at 69d76a04 (sha256
+      `75ee9d14…`, checked by the arbiter): proxd `6a9253d2…`, test client `adf07427…`;
+      summary.txt `14244f45…`, a1-check.txt `8525fbd1…` (rr-929-fc-v6-read-1).
+    - The Linux container tier, odin (relayed; driver v5 `11d89777…`; `config.toml` holds only
+      `[sandbox] allow_container = true`, the prediction's term), 19:22:22-19:22:53Z: proxd
+      `44408696…`, test client `adf07427…`; summary.txt `4ea69456…`, a1-check.txt `dabe7c0b…`
+      (rr-929-container-read-1). Its summary.txt ends with the embedded Firecracker guest image's
+      line, which the orchestrator's wrapper appended to every tier: it describes the build, not
+      this leg, which boots no Firecracker guest.
+    - HCS, mjolnir: not runnable, not counted: the test client's `sandbox attach` is
+      `#[cfg(unix)]` (`crates/proxenos-test-client/src/cli.rs:444`) (rr-929-legs-1).
+  - **Runs not counted:** AVF on driver v5, 19:24:06Z, an instrument error, no item ran: a
+    relative results dir made every launch's host paths relative, and the item list was built in
+    zsh, whose `:r` modifier garbled the 15 `--raw` items (rr-929-batch-1). Firecracker on driver
+    v5, odin (relayed), 19:22:09Z: 31 of 31 launches failed. The first launch's setup command
+    stopped on `mkdir: cannot create directory '/harness/.pi': Read-only file system`, and the
+    other 30 were refused because that sandbox held the harness image. Odin's guest image
+    predated the harness-image attach (8dcdca268), so its entrypoint never mounted the image;
+    the counted re-run used CI's image for 69d76a04 (rr-929-fc-guest-image-1). Both odin tiers
+    on driver v4: instrument errors, no item ran (rr-929-odin-v4-ie-1).
+  - **Not pinned by a run:** the shared code path across the VM tiers is read, not run per tier
+    (the tiers share `LiveControlChannel`; the transports differ). t13/155's second part, a
+    connected client that stops reading, stays owed.
+  - **The sweep** (run at 48987557's tree, its classes carried through the local rounds' fixes,
+    not re-run at 69d76a04; `scripts/prose-grep.sh` over `crates/` and `docs/` for `owner task`,
+    `owner_task`, `run_attach_relay`, `attach relay`, `one-select`, `outbound drain`,
+    `head-of-line`, and `select!` in the two files): every hit is true as written, corrected in
+    this PR (the module, N5 and relay docs, control_host.rs, the test client's relay doc, the
+    kernel tests' docs, future/0074 and future/0001 by dated notes, invariants.md's scrub
+    paragraph (rr-stall-build-inv-1), the credentials README), filed (t13/155, t13/154), or on
+    another subject (the vsock port split, the mesh and IPC admissions).
+  - **Deviations:** the A1 check's "paths under the real HOME outside the run dir (expect none)"
+    lists proxd's working directory on every counted leg, inherited from the launching shell: a
+    directory reference, not written state (rr-929-avf-v6-read-1). Quoted from each a1-check.txt,
+    home paths shortened:
+    - AVF: `proxd   53777 dustin  cwd      DIR               1,13      1568           434843221 <worktree>`
+    - Firecracker: `proxd   3663755 dustin cwd       DIR               0,64       476 58218867 <home>/fleet/st929-final`
+    - The container leg: `proxd   3547921 dustin cwd       DIR               0,64       294 58218867 <home>/fleet/st929-final`
+      and its descriptor on the daemon's early lock, which driver v5 left beside a state dir in
+      odin's real HOME (v6 moves the state dir inside a fresh temporary directory):
+      `proxd   3547921 dustin   9w      REG               0,64         0 58312063 <home>/.s.EJwcNg.proxd-lock`
+      (rr-929-container-read-1).
+    - The odin legs ran beside the seat's installed daemon (rr-929-odin-beside-1, the operator's
+      pick). The throwaway's Firecracker slice lock was in its own runtime dir, so its startup
+      slice sweep was not serialized with the seat's placement: a known, unmeasured risk. The seat
+      was active before and after each odin leg.
+    - P2 models an output-before-input program, not the plan's echo-twice guest
+      (rr-stall-build-p2-1); t13/155 part 1 is fixed in this PR (rr-929-t155p1-1).
+  - **Gates:** `scripts/gate.sh fast` and `scripts/gate.sh win` PASSED before each code commit,
+    as each commit's body quotes. CI at 69d76a04: run 48854009957 green, 19 checks passed and 7
+    skipped.
+
+- **SRC-1 — owed t9/75, the census of pins cited in closed docs, is done (t9/75 Fixed)**
+  `evidence.mjs census` (#910) read every backticked test name in the closed docs at
+  `3ee931d6092be07a671947201777ae47d85cfddb` and found 426 citations of a test that changed after the
+  citation with no accepted `Re-verified:` trailer. Each has a disposition by group (rr-pins-census-dispo-1,
+  rr-910-review1-triage-2): `results/t9-75-census/`. Re-run at `9f12269152ee809a17cb9c8d7a8fcf4ba1b1923e`
+  (`results/t9-75-census-delta-9f122691/`), it found no new row and no row in a new group. Hand-checked
+  there from each item's last Fixed write, none of the 8 pins their items name only in a new-form Fixed line's
+  `pin` field changed in its span: 7 pins' files are unchanged, and t13/147's changed in doc comments only.
+  - **Deviations:** no cited test was re-checked. 177 rows are pending owed t9/131, and 117 rows
+    owed t9/132, both Blocking: No (rr-pins-census-dispo-1); 132 rows are recorded as known, not re-checked.
+    The counts are a floor (the record's escape table). Open beside it: t9/134 (the close-texts corpus
+    branch has no self-test pin), t9/135 (a new-form Fixed line's pin is outside the census) and t9/74 (diffs
+    after `9f122691`).
+  - **Proof:** #910's cited batch at `881d492c64977e0d58b9fa79a57baea0ba7b980e`, panoptest suites
+    `evidence-self-test` and `t975-group`, each verdict exit-code-only with its named row. The ids and verdicts
+    are committed in `results/t9-75-census-delta-9f122691/cited-runs-881d492c.tsv` (first recorded in #910's
+    pull-request description). Controls MET:
+    `20261209-044637Z-19561-000000`, `20261209-044705Z-44043-000000`. Splices VIOLATED (12):
+    `20261209-044706Z-44725-000000`, `20261209-044735Z-68890-000000`, `20261209-044803Z-93299-000000`,
+    `20261209-044832Z-18609-000000`, `20261209-044903Z-43033-000000`, `20261209-044933Z-66944-000000`,
+    `20261209-044934Z-67663-000000`, `20261209-044935Z-68306-000000`, `20261209-044936Z-68910-000000`,
+    `20261209-044937Z-69602-000000`, `20261209-045008Z-94090-000000`, `20261209-045038Z-19299-000000`.
+
 ## Appendix A — W1 operator checklist (the Apple portal)
 
 1. Confirm the Proxenos Systems PBC developer membership is Active; record
    `T_PBC` in the R1, R3 and R4 kickoffs.
 2. Xcode ▸ Devices: read the installed house app's bundle id; record it.
    Then the PERSONAL team's Certificates, Identifiers & Profiles ▸
-   Identifiers: if `systems.proxenos.ProxenosRoot` (or the `.beta` id) is
+   Identifiers: if `systems.proxenos.Root` (or the `.beta` id) is
    listed, STOP before step 4 — an App ID never moves between teams, so the
-   bundle-id ruling must be re-taken (H1).
+   bundle-id ruling must be re-taken (H1). The old house id
+   `systems.proxenos.ProxenosRoot` being listed there is harmless: the
+   production id no longer uses it (2026-10-26).
 3. ⚠ Paid Applications agreement, tax and banking (Account Holder).
-4. ⚠ Identifiers: register `systems.proxenos.ProxenosRoot` and
-   `systems.proxenos.ProxenosRoot.beta` as explicit App IDs on the PBC team,
+4. ⚠ Identifiers: register `systems.proxenos.Root` and
+   `systems.proxenos.Root.beta` as explicit App IDs on the PBC team,
    with In-App Purchase. **Before any R1 device build.**
 5. ⚠ App Store Connect: app records "Proxenos Root" and "Proxenos Root
    Beta"; a subscription group in each; the products
    `systems.proxenos.relay.yearly` and `systems.proxenos.beta.relay.yearly`
    with the 14-day introductory offer. Never register a monthly id.
+   *Superseded 2026-11-04 by the operator: the app records are "LLM Root"
+   and "LLM Root Beta", the names each build shows on the home screen.*
+   *Added 2026-11-04 (App Review 3.1.2): both records carry the Privacy
+   Policy URL (`https://www.proxenos.systems/privacy/`) and the Terms:
+   either a custom EULA at `https://www.proxenos.systems/terms/` or
+   Apple's standard EULA with that link in the App Description, the
+   operator's pick at the console. A missing link is a 3.1.2 rejection.*
 6. App Store Connect ▸ Users and Access ▸ Keys: an API key
    `entitlementd-beta` (App Manager). Download the `.p8` once to
    `~/.proxenos/secrets/` (0600). Do not put its key id in any filename that

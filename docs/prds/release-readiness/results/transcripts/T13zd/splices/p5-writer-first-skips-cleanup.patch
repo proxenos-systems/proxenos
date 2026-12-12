@@ -1,0 +1,11 @@
+--- a/crates/proxenos-sandbox/src/backend/control_channel.rs
++++ b/crates/proxenos-sandbox/src/backend/control_channel.rs
+@@ -614,7 +614,7 @@
+         // `recv` is cancel-safe; a dropped send leaves at most a partial
+         // frame on a connection that is being dropped anyway.
+         tokio::select! {
+-            () = writer => {}
++            () = writer => return,
+             () = reader => {}
+         }
+     }

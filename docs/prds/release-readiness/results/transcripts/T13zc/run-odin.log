@@ -1,0 +1,45 @@
+C2-1 c2-1-no-shared-base-image.patch crates/proxenos-daemon/tests/integration/common/mod.rs c98051a095df02cbc8b3627822a043cff60895b2b1a79c1e0b6e80826d5bf3f2 bcc53f33fc98a89a46090971e08e1d32322a78ff5f5f2d40b16d40a65f5f453b
+stage: fleet/proxenos-sbi.upload.1796872810-73696  start: Wed Dec  9 19:20:10 PST 2026
+HEAD: e703326ce90763112af309ec3bac64c810b49c4f
+status --porcelain (empty = clean; uncited: the staged files):
+date: Wed Dec  9 07:20:16 PM PST 2026
+panoptest: panoptest 0.6.0-dev
+== CONTROL (unspliced)
+suite discriminate: VIOLATED (strong evidence, 40.7s, tool exit 0)
+tests: 1 run, 1 passed, 0 failed, 0 skipped
+run 20261210-032016Z-2682041-000000
+full output: .panoptest/runs/20261210-032016Z-2682041-000000/
+control exit: 2
+-- control: 20261210-032016Z-2682041-000000
+suite discriminate: VIOLATED (strong evidence, 40.7s, tool exit 0)
+tests: 1 run, 1 passed, 0 failed, 0 skipped
+run 20261210-032016Z-2682041-000000
+full output: .panoptest/runs/20261210-032016Z-2682041-000000/
+        PASS [   0.309s] (1/1) proxenos-daemon::integration shared_base_image::a_test_daemon_links_the_shared_base_image_and_keeps_it_across_a_restart
+===== C2-1
+suite discriminate: MET (strong evidence, 6.1s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261210-032057Z-2710770-000000
+full output: .panoptest/runs/20261210-032057Z-2710770-000000/
+splice exit: 0
+-- splice C2-1: 20261210-032057Z-2710770-000000
+suite discriminate: MET (strong evidence, 6.1s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261210-032057Z-2710770-000000
+full output: .panoptest/runs/20261210-032057Z-2710770-000000/
+        FAIL [   1.630s] (1/1) proxenos-daemon::integration shared_base_image::a_test_daemon_links_the_shared_base_image_and_keeps_it_across_a_restart
+    test shared_base_image::a_test_daemon_links_the_shared_base_image_and_keeps_it_across_a_restart ... FAILED
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 85 filtered out; finished in 1.63s
+    Error: /tmp/.tmpZd8nHR/.tmpPD6i7x/base-image is not a symlink: the fixture fell back (its stderr line says why) or proxd unpacked its own base image
+        FAIL [   1.630s] (1/1) proxenos-daemon::integration shared_base_image::a_test_daemon_links_the_shared_base_image_and_keeps_it_across_a_restart
+restored: unspliced hash
+== leftovers (this user's proxd processes)
+no proxd process
+run ids, oldest first:
+20261210-032016Z-2682041-000000
+20261210-032057Z-2710770-000000
+date: Wed Dec  9 07:21:03 PM PST 2026
+cleanup: stage and uploads removed; ~/fleet/proxenos-sbi kept (its target/ and .panoptest/runs)
+copied: 20261210-032016Z-2682041-000000
+20261210-032057Z-2710770-000000
+end: Wed Dec  9 19:21:04 PST 2026

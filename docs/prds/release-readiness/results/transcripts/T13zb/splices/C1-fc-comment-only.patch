@@ -1,0 +1,13 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index 2576c4d13..894442238 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -569,7 +569,7 @@ jobs:
+           fi
+           echo "no-mesh opt-out holds: refusal arm clippy-clean + tested; graph iroh-free."
+       - name: test (firecracker live tier, self-hosted only)
+-        # A COVERAGE GAIN, not a speedup. Hosted runners expose no /dev/kvm, so
++        # A coverage gain, not a speedup. Hosted runners expose no /dev/kvm, so
+         # byzantion/8.x's micro-VM tier is structurally unrunnable there and has
+         # only ever been exercised on a devbox. Bare metal with /dev/kvm makes it
+         # a first-class CI lane: measured 5 tests in 11.3s on frigg.

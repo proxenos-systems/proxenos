@@ -1,0 +1,2 @@
+    thread 'firecracker::live_boot_handshake_exec_and_mac_stack' (2445873) panicked at crates/proxenos-sandbox/tests/integration/firecracker.rs:508:18:
+    PROXENOS_REQUIRE_LIVE_SANDBOX is set, but the Firecracker live fixture could not be built: PROXENOS_FIRECRACKER_BINARY = /nonexistent/fc-splice/firecracker does not exist

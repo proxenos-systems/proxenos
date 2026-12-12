@@ -21,9 +21,8 @@ enum MeshCertFFIError: Error, Equatable {
     case unifiedKeySlots
     case badCertBytes
     case shimInternal
-    /// A relay entry failed the crate's mint-time validation (canonical
-    /// https URL, unique non-empty names, URL uniqueness after parse) —
-    /// byzantion/5.2. The on-phone request decode pre-validates the same
+    /// A relay entry failed the crate's mint-time validation (the relay set
+    /// rule) — byzantion/5.2. The on-phone request decode pre-validates the same
     /// rules, so reaching this from an imported request is a shim/app bug.
     case invalidRelayEntry
     /// `device_uuid` failed the canonical-UUID grammar at the mint site
@@ -316,6 +315,53 @@ enum MeshCertFFI {
         let data = Data(bytes: ptr, count: Int(len))
         pxm_buf_free(ptr, len)
         return data
+    }
+
+    /// Mint's relay set rule: nil if the set passes, else the first refused
+    /// entry's 1-based position and mint's reason, which never carries an
+    /// entry's text.
+    static func relaySetInputError(_ relays: [FFIRelay]) throws -> (position: Int, reason: String)? {
+        let names = FlatColumn(relays.map(\.name))
+        let urls = FlatColumn(relays.map(\.url))
+        let regions = FlatColumn(relays.map(\.region))
+        var outPosition: size_t = 0
+        var outPtr: UnsafeMutablePointer<UInt8>?
+        var outLen: size_t = 0
+        let code = names.flat.withUnsafeBufferPointer { nb in
+            urls.flat.withUnsafeBufferPointer { ub in
+                regions.flat.withUnsafeBufferPointer { rb in
+                    let namePtrs: [UnsafePointer<UInt8>?] = names.offsets.map { offset in
+                        nb.baseAddress.map { $0 + offset }
+                    }
+                    let urlPtrs: [UnsafePointer<UInt8>?] = urls.offsets.map { offset in
+                        ub.baseAddress.map { $0 + offset }
+                    }
+                    let regionPtrs: [UnsafePointer<UInt8>?] = regions.offsets.map { offset in
+                        rb.baseAddress.map { $0 + offset }
+                    }
+                    return namePtrs.withUnsafeBufferPointer { np in
+                        names.lens.withUnsafeBufferPointer { nl in
+                            urlPtrs.withUnsafeBufferPointer { upp in
+                                urls.lens.withUnsafeBufferPointer { ul in
+                                    regionPtrs.withUnsafeBufferPointer { rp in
+                                        regions.lens.withUnsafeBufferPointer { rl in
+                                            pxm_relay_set_input_error(
+                                                np.baseAddress, nl.baseAddress,
+                                                upp.baseAddress, ul.baseAddress,
+                                                rp.baseAddress, rl.baseAddress,
+                                                size_t(relays.count),
+                                                &outPosition, &outPtr, &outLen)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let reason = try takeBuffer(code, outPtr, outLen)
+        return reason.isEmpty ? nil : (Int(outPosition), String(decoding: reason, as: UTF8.self))
     }
 
     // MARK: - The grant surface (gortyn/1.1 Chunk E)

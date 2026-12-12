@@ -13,7 +13,9 @@
 > only the first: "the installed grant set is over halfway to its staleness
 > ceiling; re-run the ceremony before it starts denying". With this fleet's
 > 30-day seat certificates against a 90-day local staleness ceiling, the
-> second trigger is ALWAYS satisfied, so every seat logs the warning on
+> second trigger is ALWAYS satisfied (with 90-day certificates, from a phone
+> build carrying `future/0130`'s 2026-10-11 change, it fires from day 45
+> instead), so every seat logs the warning on
 > every boot — observed at `age_secs 1` on the G3 rig, where the set was
 > seconds old. Remedy: say which trigger fired, and carry a discriminator
 > on `grant.set_aging` so a reader of the chain need not compare

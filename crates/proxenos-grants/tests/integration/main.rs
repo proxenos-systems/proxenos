@@ -16,6 +16,7 @@ mod fixtures;
 mod key_coverage_proptest;
 mod order_proptest;
 mod pairing_provenance_tripwire;
+mod relay_host_parity_table;
 mod render_fixture;
 mod self_seat_proptest;
 mod self_seat_table;
