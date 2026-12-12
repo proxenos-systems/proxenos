@@ -485,8 +485,19 @@ links here rather than carrying the detail inline.
   (2026-10-09) until 2026-12-09, when queue runs moved to the guest pool
   with pull requests, so its `main` entry comes from `linux-hosted-cache.yml`
   instead, kept warm for the failover (`build/ci-runners.md`); hosted queue
-  runs restored it as an exact hit (`full match: true` on 2026-10-10). Revisit the remaining hosted gate caches at
-  go-public.
+  runs restored it as an exact hit (`full match: true` on 2026-10-10).
+  **Go-public (PRD REL-1): revisited 2026-12-12, no change.** The revisit asked
+  whether `main` keeps warm hosted caches for the lanes a public repository
+  runs hosted. At the flip a fork's pull request runs every lane hosted (the
+  fleet item below) and restores `main`'s entries; a cache it saves is scoped
+  to its own merge ref, which neither `main` nor another pull request restores
+  ([GitHub's cache-access rules](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching#restrictions-for-accessing-a-cache)).
+  So a fork adds no write path into `main`'s caches, and a lane with no warm
+  hosted `main` entry (`fuzz`, and the lanes `main` runs on owned hardware)
+  costs a fork's run time, not coverage. Anyone who can open a pull request
+  can read `main`'s caches (the same page), so they hold only what a public
+  tree builds: `ci.yml` caches rust-cache's cargo registry and target dirs, a
+  `cargo-about` binary and the Firecracker guest kernel.
 - **Merge queue on `main` — ENABLED 2026-10-09 (the S3 drill record)**: the
   queue is ruleset `24759463` ("main — merge queue", `~DEFAULT_BRANCH`, no
   bypass actors): MERGE, build 3, merge 1 (min 1, no wait), ALLGREEN, check
@@ -676,10 +687,15 @@ links here rather than carrying the detail inline.
   `avf: true` remains a manual capability verdict, not a public-PR lane. The
   open work is a recurring `macos-avf` tier using `scripts/gate.sh avf`, or an
   explicit decision to retain the local pre-push/phase-close gate. At
-  go-public, no fork's pull request may reach fulla (the fleet item's flip
-  part, below); before outside contributions are accepted, any fulla workflow
-  must follow the fleet cutover below: reviewed main-ref code only, never
-  `pull_request` or `merge_group`.
+  go-public, a fork's pull request's own runs are hosted and it is never
+  enqueued, so no fork's job reaches fulla except through the residual the
+  fleet item's flip part states (below); before outside contributions are
+  accepted, any fulla workflow must follow the fleet cutover below: reviewed
+  main-ref code only, never `pull_request` or `merge_group`. **Go-public
+  (PRD REL-1, the source gate):** this item's public-repository part is the
+  fleet item's flip part, which covers fulla as it covers every self-hosted
+  runner; the recurring `macos-avf` lane, or the decision to keep the local
+  gate, is Gate RELEASE's.
 - **Spike compile gate (`spikes/iroh-mesh/`) — add a `spike-build` CI job**: the mesh
   spike is a deliberately-quarantined SEPARATE workspace (its own `[workspace]` root,
   outside `cargo build/clippy/test --workspace` — which since the 2026-08-07
@@ -790,8 +806,9 @@ links here rather than carrying the detail inline.
      denies the management plane, RFC1918/home/corporate LANs, cloud metadata
      endpoints, and other sensitive services; allow only the egress required
      for GitHub and declared dependency sources.
-  6. Set fork-PR workflow approval to **"Require approval for all outside
-     collaborators"** (Settings → Actions → General), so no workflow runs on an
+  6. Set fork-PR workflow approval to
+     **"Require approval for all external contributors"** (Settings → Actions →
+     General; REST value `all_external_contributors`), so no workflow runs on an
      outside contributor's PR until a maintainer approves it (rr-w1-3,
      2026-11-05).
 

@@ -284,8 +284,9 @@ numbered SRC-n. Done when:
 - **REL-3, its flip part** (rr-rel3-split-1; amended by
   rr-931-delta1-triage-1). A fork's pull request's own runs are
   GitHub-hosted, and a fork's pull request is never enqueued:
-  - fork-PR workflow approval is set to "Require approval for all outside
-    collaborators";
+  - fork-PR workflow approval is set to
+    "Require approval for all external contributors" (REST value
+    `all_external_contributors`);
   - every pull-request job routes a fork's pull request to a GitHub-hosted
     runner, and only a same-repository branch to a self-hosted one, as the
     workflow files show;
