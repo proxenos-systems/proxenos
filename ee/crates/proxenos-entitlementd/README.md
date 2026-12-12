@@ -605,14 +605,14 @@ Retention and deletion). Production is down for the few minutes of steps 2–5:
 vouchers refuse, seats retry, and every seat keeps its cached seven-day
 voucher meanwhile.
 
-The operator runs this on the host (`49.13.74.86`). Every compose command
+The operator runs this on the host (`proxenos-entitlement-1`). Every compose command
 names production's project and file, as Runbook 4 asks: `<P>` and `<F>` are
 the two values step 1 prints, and `<V>` is the data volume.
 
 1. **Find the project, the file and the volume.**
 
    ```
-   ! ssh root@49.13.74.86 'docker inspect --format "{{index .Config.Labels \"com.docker.compose.project\"}} {{index .Config.Labels \"com.docker.compose.project.config_files\"}} {{range .Mounts}}{{if eq .Destination \"/var/lib/proxenos\"}}{{.Name}}{{end}}{{end}}" $(docker ps -q --filter label=com.docker.compose.service=entitlementd)'
+   ! ssh root@<entitlement host> 'docker inspect --format "{{index .Config.Labels \"com.docker.compose.project\"}} {{index .Config.Labels \"com.docker.compose.project.config_files\"}} {{range .Mounts}}{{if eq .Destination \"/var/lib/proxenos\"}}{{.Name}}{{end}}{{end}}" $(docker ps -q --filter label=com.docker.compose.service=entitlementd)'
    ```
 
    It prints `<P> <F> <V>`.
@@ -622,8 +622,8 @@ the two values step 1 prints, and `<V>` is the data volume.
    service's uid before restoring them.
 
    ```
-   ! ssh root@49.13.74.86 'D=/root/prod-db-$(date -u +%F) && install -d -m 0700 $D && docker compose -p <P> -f <F> stop entitlementd && docker cp -a $(docker compose -p <P> -f <F> ps -aq entitlementd):/var/lib/proxenos/. $D/ && ls -ln $D && sha256sum $D/*'
-   ! scp -rp root@49.13.74.86:/root/prod-db-<date> ~/<your archive>/ && shasum -a 256 ~/<your archive>/prod-db-<date>/*
+   ! ssh root@<entitlement host> 'D=/root/prod-db-$(date -u +%F) && install -d -m 0700 $D && docker compose -p <P> -f <F> stop entitlementd && docker cp -a $(docker compose -p <P> -f <F> ps -aq entitlementd):/var/lib/proxenos/. $D/ && ls -ln $D && sha256sum $D/*'
+   ! scp -rp root@<entitlement host>:/root/prod-db-<date> ~/<your archive>/ && shasum -a 256 ~/<your archive>/prod-db-<date>/*
    ```
 
    The two lists of hashes must match. That copy on your Mac is the archive.
@@ -634,9 +634,9 @@ the two values step 1 prints, and `<V>` is the data volume.
    mount line. Keep everything else, the issuer mount above all.
 
    ```
-   ! ssh root@49.13.74.86 'cp -a <F> <F>.pre-comp-only'
-   ! ssh -t root@49.13.74.86 'editor <F>'
-   ! ssh root@49.13.74.86 'diff <F>.pre-comp-only <F>; grep -vE "^\s*#" <F> | grep -cE "APPSTORE_|ASC_|asc\.p8"'
+   ! ssh root@<entitlement host> 'cp -a <F> <F>.pre-comp-only'
+   ! ssh -t root@<entitlement host> 'editor <F>'
+   ! ssh root@<entitlement host> 'diff <F>.pre-comp-only <F>; grep -vE "^\s*#" <F> | grep -cE "APPSTORE_|ASC_|asc\.p8"'
    ```
 
    The diff shows only those lines; the count is `0`.
@@ -645,7 +645,7 @@ the two values step 1 prints, and `<V>` is the data volume.
    the old rows now on the host, besides the volume itself.
 
    ```
-   ! ssh root@49.13.74.86 'docker compose -p <P> -f <F> run --rm --no-deps --entrypoint sh entitlementd -c "rm -f /var/lib/proxenos/entitlement.db /var/lib/proxenos/entitlement.db-wal /var/lib/proxenos/entitlement.db-shm && ls -la /var/lib/proxenos"'
+   ! ssh root@<entitlement host> 'docker compose -p <P> -f <F> run --rm --no-deps --entrypoint sh entitlementd -c "rm -f /var/lib/proxenos/entitlement.db /var/lib/proxenos/entitlement.db-wal /var/lib/proxenos/entitlement.db-shm && ls -la /var/lib/proxenos"'
    ```
 
 5. **Start empty, comp the house root, check.** The house root's hash is the
@@ -653,7 +653,7 @@ the two values step 1 prints, and `<V>` is the data volume.
 
    ```
    ! shasum -a 256 ~/.proxenos/selfhost/state/mesh/root-pub.sec1
-   ! ssh root@49.13.74.86 'docker compose -p <P> -f <F> up -d && sleep 5 && curl -fsS http://127.0.0.1:8650/healthz && echo && docker compose -p <P> -f <F> exec entitlementd proxenos-entitlementd comp add <house hash> --until never && docker compose -p <P> -f <F> exec entitlementd proxenos-entitlementd comp list && docker compose -p <P> -f <F> logs --no-color --since 2m | grep -E "serving|app store rail"'
+   ! ssh root@<entitlement host> 'docker compose -p <P> -f <F> up -d && sleep 5 && curl -fsS http://127.0.0.1:8650/healthz && echo && docker compose -p <P> -f <F> exec entitlementd proxenos-entitlementd comp add <house hash> --until never && docker compose -p <P> -f <F> exec entitlementd proxenos-entitlementd comp list && docker compose -p <P> -f <F> logs --no-color --since 2m | grep -E "serving|app store rail"'
    ! curl -s -o /dev/null -w '%{http_code}\n' https://entitlement.proxenos.systems/v1/voucher -H 'content-type: application/json' -d "{\"root_pub_sec1\":\"$(xxd -p -c 65 ~/.proxenos/selfhost/state/mesh/root-pub.sec1)\"}"
    ! curl -s -o /dev/null -w '%{http_code}\n' -X POST https://entitlement.proxenos.systems/v1/subscribe/nonce
    ```
@@ -676,7 +676,7 @@ the two values step 1 prints, and `<V>` is the data volume.
    must be 10001's, or it cannot write its database.
 
    ```
-   ! ssh root@49.13.74.86 'docker compose -p <P> -f <F> stop entitlementd && docker compose -p <P> -f <F> run --rm --no-deps --entrypoint sh entitlementd -c "rm -f /var/lib/proxenos/entitlement.db /var/lib/proxenos/entitlement.db-wal /var/lib/proxenos/entitlement.db-shm" && chown -R 10001:10001 /root/prod-db-<date> && docker cp -a /root/prod-db-<date>/. $(docker compose -p <P> -f <F> ps -aq entitlementd):/var/lib/proxenos/ && cp -a <F>.pre-comp-only <F> && docker compose -p <P> -f <F> up -d && docker compose -p <P> -f <F> exec entitlementd proxenos-entitlementd comp list'
+   ! ssh root@<entitlement host> 'docker compose -p <P> -f <F> stop entitlementd && docker compose -p <P> -f <F> run --rm --no-deps --entrypoint sh entitlementd -c "rm -f /var/lib/proxenos/entitlement.db /var/lib/proxenos/entitlement.db-wal /var/lib/proxenos/entitlement.db-shm" && chown -R 10001:10001 /root/prod-db-<date> && docker cp -a /root/prod-db-<date>/. $(docker compose -p <P> -f <F> ps -aq entitlementd):/var/lib/proxenos/ && cp -a <F>.pre-comp-only <F> && docker compose -p <P> -f <F> up -d && docker compose -p <P> -f <F> exec entitlementd proxenos-entitlementd comp list'
    ```
 
    Expect the old rows back in `comp list`.
@@ -691,7 +691,7 @@ the two values step 1 prints, and `<V>` is the data volume.
    archive hashes matched in step 2:
 
    ```
-   ! ssh root@49.13.74.86 'find /root/prod-db-<date> -type f -exec shred -u {} + && rmdir /root/prod-db-<date>'
+   ! ssh root@<entitlement host> 'find /root/prod-db-<date> -type f -exec shred -u {} + && rmdir /root/prod-db-<date>'
    ```
 
    After it, the old rows' only home is your archive, as the PRD's data
@@ -703,7 +703,7 @@ the two values step 1 prints, and `<V>` is the data volume.
    the release brings its own.
 
    ```
-   ! ssh root@49.13.74.86 'shred -u /srv/proxenos/asc.p8 && ls /srv/proxenos/'
+   ! ssh root@<entitlement host> 'shred -u /srv/proxenos/asc.p8 && ls /srv/proxenos/'
    ! shred -u ~/.proxenos/secrets/AuthKey_GGX4Z26KZB.p8
    ```
 

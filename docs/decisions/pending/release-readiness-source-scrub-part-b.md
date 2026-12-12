@@ -18,6 +18,7 @@
 | rr-scrub-restore-hook-1 | 2026-12-06 | Arbiter: the twelve evidence files holding a denylisted address stay as the scrub left them, because the commit hook refuses to re-add their lines; no exception-file change, and the answered file stays. [§](#rr-scrub-restore-hook-1--evidence-the-commit-hook-refuses-to-re-add-stays-scrubbed) |
 | rr-scrub-review1-triage-1 | 2026-12-06 | Arbiter, with the operator on five asked items: the PR review's findings in docs and the address check are fixed, the edited evidence is restored, and the relay's encoded form in a spike record stays. [§](#rr-scrub-review1-triage-1--the-pr-reviews-findings-docs-and-script-fixed-evidence-restored) |
 | rr-scrub-delta1-triage-1 | 2026-12-06 | Arbiter: the review delta's eight text findings go in one docs commit: a disclosure note beside the evidence that stays scrubbed, pointers from two close texts to the evidence that holds the value, and the allow-list header, the runner docs and two fragment entries made exact. [§](#rr-scrub-delta1-triage-1--the-review-deltas-findings-one-docs-commit) |
+| rr-901-scrub-table-1 | 2026-12-12 | Arbiter: after main is merged in, the scrub replaces the values main brought: the production entitlement host's and relay's addresses become the runbook's placeholders, two seats lose the private domain, and the infra repo's name becomes "the infra repo"; each replacement is in place and changes no meaning, so owed t13/106 stays owed. [§](#rr-901-scrub-table-1--the-values-main-brought-in-are-replaced-in-place-meaning-unchanged) |
 
 ### rr-classa-keep-pinned-1 — pinned records keep their public infrastructure addresses under a tracked exception
 
@@ -197,4 +198,14 @@
 - **Question:** The review delta found eight text gaps: the evidence that stays scrubbed is not marked as edited; a close-text note points at a transcript without the value; a close text drops readings its record keeps; an ADR's evidence folder falls outside the scope's own wording; the allow-list header says a count only falls; two runner docs say an address is held without saying where; and a fragment entry reads as if no ratchet grew.
 - **Decision:** All eight, in one docs commit, with no further delta. Each directory whose files stay scrubbed gets a one-line note naming them. The phase-6 note points at the record that holds the value, and the phase-8 close text points at the record's lines with both readings. The scope's wording includes an ADR's evidence folder. The header says a count grows only by a hand edit in a reviewed diff. The runner docs name the DHCP reservation. The triage entry names the exception file and the two allow-list rows.
 - **Why:** Each is a claim in a doc that a reader checks against the tree; text fixes are cheap and change no instrument.
+- **Supersedes:** none
+
+### rr-901-scrub-table-1 — the values main brought in are replaced in place, meaning unchanged
+
+- **Date:** 2026-12-12
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** Main's text since the branch's last merge holds the production entitlement host's address, the production relay's address, the seats' private domain and the infra repo's name, in the beta operator runbook, the entitlement service's README and the Linux runner doc. What replaces each, and does the scrub correct the beta runbook's Part A, whose commands name the production host (owed t13/106)?
+- **Decision:** The entitlement host's address becomes `<entitlement host>` in commands and `<entitlement host address>` on the DNS lines, and prose names the host. The relay's address becomes `<fsn1>`, the placeholder the runbook already uses, not the relay's public name. The seats are named bare. The infra repo is "the infra repo". No line is added, removed or re-wrapped. Part A keeps naming the production host, and t13/106 stays owed.
+- **Why:** The scrub replaces values and changes no meaning: correcting Part A is t13/106's fix, not the scrub's. A command naming the relay's public name would state that ssh reaches the host by that name, which was not checked. Owed items cite the runbook by line number.
 - **Supersedes:** none
