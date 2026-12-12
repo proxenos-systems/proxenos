@@ -10,6 +10,7 @@
 | rr-931-review1-triage-2 | 2026-12-12 | Operator, via the arbiter: the merge queue stays on owned hardware and only a fork's pull request runs hosted, so the route step decides pull requests alone and the queue walk goes; the first review's lint fixes land with it. [§](#rr-931-review1-triage-2--the-queue-stays-on-owned-hardware) |
 | rr-931-delta1-triage-1 | 2026-12-12 | Operator, via the arbiter: a fork's pull request is never enqueued, and preflight fails a merge-queue run whose newest entry is a fork's pull request or cannot be read; the PRD's REL-3 flip part is amended to say so, with the residual stated. [§](#rr-931-delta1-triage-1--a-forks-pull-request-is-never-enqueued) |
 | rr-931-prd-amend-1 | 2026-12-12 | Arbiter: the REL-3 flip-part amendment is accepted with its headline narrowed to what the residual allows: a fork's pull request's own runs are GitHub-hosted, and a fork's pull request is never enqueued. [§](#rr-931-prd-amend-1--the-amended-headline-claims-no-more-than-the-residual-allows) |
+| rr-931-delta2-triage-1 | 2026-12-12 | Arbiter: the second follow-up review's four findings are text: the queue residual is a window of minutes, not seconds; the tripwire holds only while a fork leaves the workflow files unedited, so never enqueueing a fork's pull request, with the self-hosted runner cutover, is the only control against a hostile one; only the newest entry is checked; and rr-rel3-split-1's flip-part text stands amended. [§](#rr-931-delta2-triage-1--the-tripwire-claims-only-what-it-checks) |
 
 ### rr-go-public-b2-2 — fork routing is a flip requirement
 
@@ -110,3 +111,13 @@
 - **Decision:** No. The headline reads that a fork's pull request's own runs are GitHub-hosted, and that a fork's pull request is never enqueued; the rest of the amendment stands as drafted. The docs that restate the flip part use the same words.
 - **Why:** A headline that its own residual contradicts would make a REL-3 close false on the queue path.
 - **Supersedes:** none
+
+### rr-931-delta2-triage-1 — the tripwire claims only what it checks
+
+- **Date:** 2026-12-12
+- **Decided by:** arbiter; the PRD wording is the operator's pick
+- **Status:** in force
+- **Question:** The second follow-up review of #931 found four places where the text claimed more than the queue tripwire does. Fix the code or the words?
+- **Decision:** The words, in one text-only commit. The residual is a window of minutes, from a fork entry's enqueue until its run's `ci-gate` fails (it waits for the jobs that do not need `preflight`), and a later entry's run in that window is not cancelled. The tripwire catches a fork's pull request enqueued by mistake only while the fork leaves the workflow files unedited: a queue run executes the workflow files in its own tree, so a fork that edits `preflight`, or adds a workflow, defeats it, and never enqueueing a fork's pull request, with the self-hosted runner cutover, is the only control against a hostile fork. The not-a-boundary text covers the queue run. The table's comment says only the newest entry is checked. Moving the step ahead of the checkout is a code change and is not taken here.
+- **Why:** A tripwire against mistakes is worth having only if nobody reads it as a guard against a fork that means harm.
+- **Supersedes:** none. It records that rr-rel3-split-1's flip-part text, kept as written above, is amended in the PRD by rr-931-delta1-triage-1 and rr-931-prd-amend-1, for the merge queue.

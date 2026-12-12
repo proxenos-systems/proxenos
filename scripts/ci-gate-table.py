@@ -57,9 +57,10 @@ CONTEXTS = {"pull_request": "refs/pull/1/merge",
 
 # Every job a routing lever (vars.*_RUNNER) can send to a self-hosted runner,
 # with its runs-on and timeout-minutes exactly. Each lever reads preflight's
-# self_hosted_ok, so a fork's pull request stays hosted (a queue run holding
-# one fails in preflight), and a hosted runner gets the hosted timeout. None: a constant
-# timeout, which must name no variable.
+# self_hosted_ok, so a fork's pull request stays hosted (a queue run whose
+# newest entry is a fork's fails in preflight; an older fork entry in its tree
+# is not checked), and a hosted runner gets the hosted timeout. None: a
+# constant timeout, which must name no variable.
 SELF_HOSTED_OK = "needs.preflight.outputs.self_hosted_ok == 'true'"
 PR_OR_QUEUE = "(github.event_name == 'pull_request' || github.event_name == 'merge_group')"
 APP_RUNS_ON = f"${{{{ {SELF_HOSTED_OK} && vars.LINUX_APP_RUNNER || 'ubuntu-22.04' }}}}"

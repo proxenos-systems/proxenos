@@ -178,11 +178,15 @@ jobs:
         # FAILS the run when its head is another repository's, or when the name
         # or the lookup cannot be read, before any job reaches owned hardware.
         # Each entry is the newest in its own group's run, so a fork's entry
-        # fails its own run; an entry queued behind it within the seconds
-        # before that run fails still runs (PRD REL-3, its flip part).
+        # fails its own run; an entry queued behind it before that run fails,
+        # a window of minutes (ci-gate waits for the jobs that skip preflight),
+        # runs to completion with the fork's change in its tree (PRD REL-3,
+        # its flip part).
         #
         # This is routing and a tripwire against mistakes, not a security
-        # boundary: a fork's PR run executes the fork's own copy of this file.
+        # boundary: a fork's PR run executes the fork's own copy of this file,
+        # and so does its queue run, so a fork that edits this step, or adds a
+        # workflow, defeats the tripwire.
         # The boundary is fork-run approval, never approving a fork's run while
         # a self-hosted runner exists, never enqueueing a fork's pull request,
         # and the cutover before outside contributions

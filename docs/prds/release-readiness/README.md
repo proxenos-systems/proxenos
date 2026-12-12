@@ -294,9 +294,16 @@ numbered SRC-n. Done when:
     branch after review, and `tools/fleet/enqueue.sh` refuses a fork's pull
     request. `preflight` fails a merge-queue run whose newest entry is a
     fork's pull request, or cannot be read, before any job reaches owned
-    hardware. The stated residual: a pull request enqueued within seconds
-    behind a fork's, before that fork entry's own run fails, still runs on
-    owned hardware with the fork's change in its tree;
+    hardware. That tripwire catches a fork's pull request enqueued by
+    mistake only while the fork leaves the workflow files unedited: a queue
+    run executes the workflow files in its own tree, so a fork that edits
+    `preflight`, or adds a workflow, defeats it. Against a hostile fork,
+    never enqueueing its pull request and the self-hosted runner cutover
+    (REL-3's contributions part) are the only controls. The stated residual:
+    a pull request enqueued behind a fork's before that fork entry's own run
+    fails, a window of minutes (its `ci-gate` waits for the jobs that do not
+    need `preflight`), runs to completion on owned hardware with the fork's
+    change in its tree;
   - no `pull_request_target` job checks out the pull request's code;
   - a written rule: a fork's workflow run is never approved while a
     self-hosted label exists, and a wanted outside change is re-pushed as
