@@ -704,8 +704,8 @@ links here rather than carrying the detail inline.
   accepted**: the private-repository speed lanes currently use persistent
   repo-scoped runners and warm writable state. The work is split in two (PRD
   REL-3, rr-rel3-split-1):
-  - **At the flip (the source gate, REL-3's flip part):** the runners may
-    stay for same-repository branches and the merge queue, while a fork's pull
+  - **At the flip (the source gate, REL-3's flip part):** the runners may stay
+    for same-repository branches and the merge queue, while a fork's pull
     request's own runs are hosted and it is never enqueued. Step 6's approval
     setting is on; every `pull_request` job routes a fork's pull request to a
     GitHub-hosted runner, as the workflow files show (done in `ci.yml`: each
@@ -716,7 +716,7 @@ links here rather than carrying the detail inline.
     a merge-queue run whose newest entry is a fork's pull request, or cannot
     be read, before any job reaches owned hardware (the stated residual: a
     pull request enqueued behind a fork's before that fork entry's run fails,
-    a window of minutes, runs to completion with the fork's change in its
+    a window of minutes, runs on owned hardware with the fork's change in its
     tree); no `pull_request_target` job checks out the pull request's code;
     and a fork's run is never approved while a self-hosted label exists. That
     routing and that tripwire are not themselves the control: a fork's run,

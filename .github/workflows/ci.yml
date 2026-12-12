@@ -179,9 +179,9 @@ jobs:
         # or the lookup cannot be read, before any job reaches owned hardware.
         # Each entry is the newest in its own group's run, so a fork's entry
         # fails its own run; an entry queued behind it before that run fails,
-        # a window of minutes (ci-gate waits for the jobs that skip preflight),
-        # runs to completion with the fork's change in its tree (PRD REL-3,
-        # its flip part).
+        # a window of minutes (ci-gate waits for the jobs that do not need
+        # preflight), runs on owned hardware with the fork's change in its tree
+        # (PRD REL-3, its flip part).
         #
         # This is routing and a tripwire against mistakes, not a security
         # boundary: a fork's PR run executes the fork's own copy of this file,

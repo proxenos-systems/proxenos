@@ -302,8 +302,8 @@ numbered SRC-n. Done when:
     (REL-3's contributions part) are the only controls. The stated residual:
     a pull request enqueued behind a fork's before that fork entry's own run
     fails, a window of minutes (its `ci-gate` waits for the jobs that do not
-    need `preflight`), runs to completion on owned hardware with the fork's
-    change in its tree;
+    need `preflight`), runs on owned hardware with the fork's change in its
+    tree;
   - no `pull_request_target` job checks out the pull request's code;
   - a written rule: a fork's workflow run is never approved while a
     self-hosted label exists, and a wanted outside change is re-pushed as

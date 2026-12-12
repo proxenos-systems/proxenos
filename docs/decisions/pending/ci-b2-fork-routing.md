@@ -11,6 +11,7 @@
 | rr-931-delta1-triage-1 | 2026-12-12 | Operator, via the arbiter: a fork's pull request is never enqueued, and preflight fails a merge-queue run whose newest entry is a fork's pull request or cannot be read; the PRD's REL-3 flip part is amended to say so, with the residual stated. [§](#rr-931-delta1-triage-1--a-forks-pull-request-is-never-enqueued) |
 | rr-931-prd-amend-1 | 2026-12-12 | Arbiter: the REL-3 flip-part amendment is accepted with its headline narrowed to what the residual allows: a fork's pull request's own runs are GitHub-hosted, and a fork's pull request is never enqueued. [§](#rr-931-prd-amend-1--the-amended-headline-claims-no-more-than-the-residual-allows) |
 | rr-931-delta2-triage-1 | 2026-12-12 | Arbiter: the second follow-up review's four findings are text: the queue residual is a window of minutes, not seconds; the tripwire holds only while a fork leaves the workflow files unedited, so never enqueueing a fork's pull request, with the self-hosted runner cutover, is the only control against a hostile one; only the newest entry is checked; and rr-rel3-split-1's flip-part text stands amended. [§](#rr-931-delta2-triage-1--the-tripwire-claims-only-what-it-checks) |
+| rr-931-textround-triage-1 | 2026-12-12 | Arbiter: the local round on the text commit found no correctness finding; its minor and three of its nits are fixed in words, so every mirror names both controls against a hostile fork in the queue, and the residual's claim that a later entry's run goes to completion narrows, on the operator's pick, to its reaching owned hardware. [§](#rr-931-textround-triage-1--every-mirror-names-both-controls) |
 
 ### rr-go-public-b2-2 — fork routing is a flip requirement
 
@@ -120,4 +121,14 @@
 - **Question:** The second follow-up review of #931 found four places where the text claimed more than the queue tripwire does. Fix the code or the words?
 - **Decision:** The words, in one text-only commit. The residual is a window of minutes, from a fork entry's enqueue until its run's `ci-gate` fails (it waits for the jobs that do not need `preflight`), and a later entry's run in that window is not cancelled. The tripwire catches a fork's pull request enqueued by mistake only while the fork leaves the workflow files unedited: a queue run executes the workflow files in its own tree, so a fork that edits `preflight`, or adds a workflow, defeats it, and never enqueueing a fork's pull request, with the self-hosted runner cutover, is the only control against a hostile fork. The not-a-boundary text covers the queue run. The table's comment says only the newest entry is checked. Moving the step ahead of the checkout is a code change and is not taken here.
 - **Why:** A tripwire against mistakes is worth having only if nobody reads it as a guard against a fork that means harm.
-- **Supersedes:** none. It records that rr-rel3-split-1's flip-part text, kept as written above, is amended in the PRD by rr-931-delta1-triage-1 and rr-931-prd-amend-1, for the merge queue.
+- **Supersedes:** none. It records that rr-rel3-split-1's flip-part text, kept as written in its own entry, is amended in the PRD by rr-931-delta1-triage-1 and rr-931-prd-amend-1, for the merge queue.
+
+### rr-931-textround-triage-1 — every mirror names both controls
+
+- **Date:** 2026-12-12
+- **Decided by:** arbiter; the narrowed residual is the operator's pick
+- **Status:** in force
+- **Question:** The local review round on #931's text commit found two runner docs naming never enqueueing a fork's pull request as the only control against a hostile fork in the queue, while the PRD names it and the self-hosted runner cutover; a comment that read backwards; two residuals without "on owned hardware"; a fragment note pointing "above" at an entry in another file; and a residual claim, that a later entry's run goes to completion, which nothing shown supports. Which are fixed?
+- **Decision:** The first four, in the arbiter's words, in one text-only commit with no further round. The last was the operator's, as the PRD sentence is their pick; they took the arbiter's recommended narrower form in every place, the PRD included: the later entry's run reaches owned hardware with the fork's change in its tree. The local rounds on #931 end here.
+- **Why:** The round found no false statement about the code; the fixes make every copy say what the PRD says.
+- **Supersedes:** none

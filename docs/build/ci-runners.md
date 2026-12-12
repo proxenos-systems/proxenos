@@ -61,10 +61,10 @@ fork leaves the workflow files unedited: a queue run executes the workflow
 files in its own tree, so a fork that edits `preflight`, or adds a workflow,
 defeats it. The stated residual: a pull request enqueued behind a fork's
 before that fork entry's run fails, a window of minutes (its `ci-gate` waits
-for the jobs that do not need `preflight`), runs to completion on owned
-hardware with the fork's change in its tree. A fork's own pull-request run is
-hosted, and may fail on a check that needs owned hardware: accepted for now,
-by the operator's decision.
+for the jobs that do not need `preflight`), runs on owned hardware with the
+fork's change in its tree. A fork's own pull-request run is hosted, and may
+fail on a check that needs owned hardware: accepted for now, by the
+operator's decision.
 
 `scripts/ci-gate-table.py` pins each lever to its job, and lints every
 workflow file line by line: a `runs-on:` must carry, on its own line, a
@@ -81,12 +81,12 @@ They stop a maintainer's mistake. A fork's pull-request run, and a queue run
 holding a fork's change, execute the fork's own workflow file, and a fork can
 edit the table too. The boundary at the flip is the repository's settings and
 its people: fork-run approval, never approving a fork's run while a
-self-hosted runner exists; never enqueueing a fork's pull request, the only
-control against a hostile fork in the queue; and the planned cutover below,
-before outside contributions are accepted. Nothing has exercised the fork
-path live: no fork can open a pull request before the flip, so the table's
-rows are its proof until the operator's synthetic fork pull request from an
-outside account after the flip.
+self-hosted runner exists; and never enqueueing a fork's pull request and the
+planned cutover below, the only controls against a hostile fork in the queue;
+the cutover comes before outside contributions are accepted. Nothing has
+exercised the fork path live: no fork can open a pull request before the
+flip, so the table's rows are its proof until the operator's synthetic fork
+pull request from an outside account after the flip.
 
 **Visibility boundary.** This table describes the current private-repository
 routing. Before outside contributions are accepted (REL-3's contributions

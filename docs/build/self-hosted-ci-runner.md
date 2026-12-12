@@ -678,7 +678,7 @@ fork's pull request, and `preflight` fails a merge-queue run whose newest
 entry is a fork's pull request, or cannot be read, before any job reaches
 owned hardware, as long as the fork leaves the workflow files unedited; the
 stated residual is a pull request enqueued behind a fork's before that fork
-entry's run fails, a window of minutes, which runs to completion with the
+entry's run fails, a window of minutes, which runs on owned hardware with the
 fork's change in its tree. A fork's own run is hosted and may fail on a
 hardware-only check, accepted for now. That routing, the tripwire, and the
 line lint in `scripts/ci-gate-table.py` over every workflow's runners stop a
@@ -686,11 +686,11 @@ mistake; none is a security boundary. A fork's pull-request run, and a queue
 run holding a fork's change, execute the fork's own copy of the workflow, so a
 fork that edits `preflight`, or adds a workflow, defeats the tripwire, and a
 fork can edit the lint too. The boundary is fork-run approval, never approving
-a fork's run while a self-hosted runner exists; never enqueueing a fork's pull
-request, the only control against a hostile fork in the queue; and the cutover
-below, before outside contributions are accepted. The live proof is the
-operator's synthetic fork pull request from an outside account, after the
-flip; until then, the table's rows.
+a fork's run while a self-hosted runner exists; and never enqueueing a fork's
+pull request and the cutover below, the only controls against a hostile fork
+in the queue; the cutover comes before outside contributions are accepted. The
+live proof is the operator's synthetic fork pull request from an outside
+account, after the flip; until then, the table's rows.
 Before outside contributions are accepted, cut over:
 atomically delete
 `LINUX_RUNNER`, `LINUX_APP_RUNNER`, `MACOS_RUNNER`, `IOS_RUNNER`, and
