@@ -196,10 +196,13 @@ revoked record and an added one whose signed bytes differ only in id,
 reissued" (`pairReissues` in `ios/ProxenosRoot/ProxenosRoot/GrantDiff.swift`).
 A record whose binding or any other field changed, or one that shares its
 pairing key with a third record, does not pair: it shows as a revocation and
-an addition. Write the expected diff in the phone's terms (REVOKED, Reissued,
-Added, Changed, the unchanged count); still hand the approver an old → new
-table whose only deltas are the id and the window, and diff the renewed
-bindings against the PREVIOUS set's signed bindings at §5.
+an addition. Write the expected diff in the phone's terms: the section
+headers "Revoked by this ceremony (N)", "Reissued by this ceremony (N)",
+"Added by this ceremony (N)" and "Changed by this ceremony (N)"
+(`GrantDiff.swift`), and the line "N grants unchanged". Still hand the
+approver an old → new table whose only deltas are the id and the window,
+and diff the renewed bindings against the PREVIOUS set's signed bindings
+at §5.
 
 **A member drop.** `--existing` lists the members who STAY; the leaving uuid
 is simply absent, and the new snapshot tombstones it (ADR 0030). Before
@@ -217,10 +220,12 @@ coordinator the drop can travel through.
 
 EXPECT at import, in screen order — Membership (every continuing member
 unchanged; with no member or relay change, the line "Membership and
-relay ceiling unchanged — a re-mint refreshing validity windows.", which is
-the screen's relay statement: there is no separate Relays screen, and a
-relay change shows as its own "Relay authorized", "Relay de-authorized" or
-"Relay changed" row) → **Grant plane**: `Grant set: seq
+relay ceiling unchanged — a re-mint refreshing validity windows."; there is
+no separate Relays screen: a relay change shows as its own
+"Relay authorized", "Relay de-authorized" or "Relay changed" row, and a
+request whose relay list is empty adds the banner
+"LAN-only — no relays authorized by this ceremony" (`ApprovalRows.swift`))
+→ **Grant plane**: `Grant set: seq
 (last) → $SEQ`, the cadence row, the fleet-scope row, then the sections —
 REVOKED first and always expanded (first ceremony: none), REISSUED (§3's
 paired renewals), ADDED (every
