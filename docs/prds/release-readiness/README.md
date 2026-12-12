@@ -281,13 +281,29 @@ numbered SRC-n. Done when:
   *(2026-11-09: "release" here means the repository going public. An
   external TestFlight build is not gated by the re-number or the scrub;
   rr-owed-filing-5.)*
-- **REL-3, its flip part** (rr-rel3-split-1). No fork's pull request can
-  reach a self-hosted runner:
+- **REL-3, its flip part** (rr-rel3-split-1; amended by
+  rr-931-delta1-triage-1). A fork's pull request's own runs are
+  GitHub-hosted, and a fork's pull request is never enqueued:
   - fork-PR workflow approval is set to "Require approval for all outside
     collaborators";
-  - every pull-request and merge-queue job routes a fork's pull request to
-    a GitHub-hosted runner, and only a same-repository branch to a
-    self-hosted one, as the workflow files show;
+  - every pull-request job routes a fork's pull request to a GitHub-hosted
+    runner, and only a same-repository branch to a self-hosted one, as the
+    workflow files show;
+  - merge-queue jobs run on owned hardware, and a fork's pull request is
+    never enqueued: a wanted outside change is re-pushed as an internal
+    branch after review, and `tools/fleet/enqueue.sh` refuses a fork's pull
+    request. `preflight` fails a merge-queue run whose newest entry is a
+    fork's pull request, or cannot be read, before any job reaches owned
+    hardware. That tripwire catches a fork's pull request enqueued by
+    mistake only while the fork leaves the workflow files unedited: a queue
+    run executes the workflow files in its own tree, so a fork that edits
+    `preflight`, or adds a workflow, defeats it. Against a hostile fork,
+    never enqueueing its pull request and the self-hosted runner cutover
+    (REL-3's contributions part) are the only controls. The stated residual:
+    a pull request enqueued behind a fork's before that fork entry's own run
+    fails, a window of minutes (its `ci-gate` waits for the jobs that do not
+    need `preflight`), runs on owned hardware with the fork's change in its
+    tree;
   - no `pull_request_target` job checks out the pull request's code;
   - a written rule: a fork's workflow run is never approved while a
     self-hosted label exists, and a wanted outside change is re-pushed as
@@ -296,15 +312,18 @@ numbered SRC-n. Done when:
     issues are welcome. The operator approves its wording. It is policy,
     not a control: the approval setting and the never-approve rule are the
     control;
-  - the proof: a synthetic fork pull request runs only hosted jobs, or none
-    until approved.
+  - the proof: a synthetic fork pull request's own run is hosted only, or
+    none until approved; until the flip, the queue tripwire's proof is
+    `scripts/ci-gate-table.py`'s route rows.
 
   GitHub blocks `pull_request_target` by default in public repositories
   from 2026-12-02 unless an Actions event policy allows it (its changelog,
   2026-11-02). No workflow here uses that trigger, so the block adds no
   control to this line and removes no step.
-- **REL-4, whole.** Patent and trademark are filed; the CLA is armed; the
-  `deny.toml` mask set is re-dispositioned.
+- **REL-4, whole.** Patent and trademark are filed; the CLA is armed at the
+  flip, and that clause is evidenced as the flip's own step, right after the
+  repository goes public, while the rest of REL-4 is checked before the flip;
+  the `deny.toml` mask set is re-dispositioned.
 - **REL-10, whole.** An accepted-risk line exists for the personal email in
   history (`.mailmap:1` plus ~495 commits). History is never rewritten
   here: evidence records pin heads that must stay ancestors.
@@ -1330,12 +1349,12 @@ Batches; each one builder session unless marked:
   (`crates/proxenos-agora/src/lib.rs:312-336`); the ASC variables are in
   `compose.yaml`; the iroh-mesh spike has a scoped `cargo check` step in
   `ci.yml`; the Linux unit is already `--user`; `future/0037` is Resolved.
-- **Operator-only:** the GitHub variables, runners and rulesets; CLA
-  finalization and arming; private vulnerability reporting (the
-  SECURITY.md contact was filled 2026-10-28); trademark and domains; the
-  patent filed-status line; OpenTimestamps on release tags; the Software
-  Heritage request; the home re-number; the production relay configs
-  (untracked today — consider tracking templates).
+- **Operator-only:** the GitHub variables, runners and rulesets; arming the
+  CLA (the CLA Assistant app, its Gist and its status check); private
+  vulnerability reporting (the SECURITY.md contact was filled 2026-10-28);
+  trademark and domains; the patent filed-status line; OpenTimestamps on
+  release tags; the Software Heritage request; the home re-number; the
+  production relay configs (untracked today — consider tracking templates).
 
 ## T10 — Android (not gating)
 
@@ -6913,6 +6932,29 @@ only.)*
   - **Gates:** `scripts/gate.sh fast` and `scripts/gate.sh win` PASSED before each code commit,
     as each commit's body quotes. CI at 69d76a04: run 48854009957 green, 19 checks passed and 7
     skipped.
+
+- **SRC-1 — owed t9/75, the census of pins cited in closed docs, is done (t9/75 Fixed)**
+  `evidence.mjs census` (#910) read every backticked test name in the closed docs at
+  `3ee931d6092be07a671947201777ae47d85cfddb` and found 426 citations of a test that changed after the
+  citation with no accepted `Re-verified:` trailer. Each has a disposition by group (rr-pins-census-dispo-1,
+  rr-910-review1-triage-2): `results/t9-75-census/`. Re-run at `9f12269152ee809a17cb9c8d7a8fcf4ba1b1923e`
+  (`results/t9-75-census-delta-9f122691/`), it found no new row and no row in a new group. Hand-checked
+  there from each item's last Fixed write, none of the 8 pins their items name only in a new-form Fixed line's
+  `pin` field changed in its span: 7 pins' files are unchanged, and t13/147's changed in doc comments only.
+  - **Deviations:** no cited test was re-checked. 177 rows are pending owed t9/131, and 117 rows
+    owed t9/132, both Blocking: No (rr-pins-census-dispo-1); 132 rows are recorded as known, not re-checked.
+    The counts are a floor (the record's escape table). Open beside it: t9/134 (the close-texts corpus
+    branch has no self-test pin), t9/135 (a new-form Fixed line's pin is outside the census) and t9/74 (diffs
+    after `9f122691`).
+  - **Proof:** #910's cited batch at `881d492c64977e0d58b9fa79a57baea0ba7b980e`, panoptest suites
+    `evidence-self-test` and `t975-group`, each verdict exit-code-only with its named row. The ids and verdicts
+    are committed in `results/t9-75-census-delta-9f122691/cited-runs-881d492c.tsv` (first recorded in #910's
+    pull-request description). Controls MET:
+    `20261209-044637Z-19561-000000`, `20261209-044705Z-44043-000000`. Splices VIOLATED (12):
+    `20261209-044706Z-44725-000000`, `20261209-044735Z-68890-000000`, `20261209-044803Z-93299-000000`,
+    `20261209-044832Z-18609-000000`, `20261209-044903Z-43033-000000`, `20261209-044933Z-66944-000000`,
+    `20261209-044934Z-67663-000000`, `20261209-044935Z-68306-000000`, `20261209-044936Z-68910-000000`,
+    `20261209-044937Z-69602-000000`, `20261209-045008Z-94090-000000`, `20261209-045038Z-19299-000000`.
 
 ## Appendix A — W1 operator checklist (the Apple portal)
 

@@ -151,29 +151,37 @@ links here rather than carrying the detail inline.
   (`docs/decisions/0009-agpl-open-core-and-cla.md`) shipped the CLA,
   commercial-license, and security docs as *scaffolds* (drafts, `<PLACEHOLDER>`
   tokens, a wired-but-unarmed CLA bot). Before the repository goes **public** /
-  before a tagged release: (1) **CLA finalization + arming** — counsel finalizes
-  the HA-CAA CLA (remove the DRAFT banner; fill entity/jurisdiction/effective-date)
-  and **verifies the Harmony §2.3 outbound option is "any terms," not OSI/FSF-only**
-  (the make-or-break selection — without it the assignment cannot be dual-licensed),
-  then arm the CLA bot's required status check (`.github/cla-assistant.yml` →
-  `arm: true` + branch protection); no external PRs are accepted until armed.
-  **Its purpose, stated (rr-w1-3, 2026-11-05):** the assignment is intended to let one
-  entity, the PBC, ship the AGPL code under App Store terms.
-  **Signature-store plumbing (decided 2026-07-31)**: implement arming via the
-  `contributor-assistant/github-action` (CLA Assistant Lite — gates the PR until
-  the contributor click-signs via PR comment) and point its signature store at a
-  **private** repo, superseding the yml scaffold's "dedicated branch/file in
-  this repo" suggestion (update that comment when arming) — either
-  `proxenos-systems/corporate-records` (live as of 2026-07-31: the
-  company-records archive whose `ip/` holds the executed founder/entity
-  agreements; the action's API commits are GitHub-web-flow-signed, so that
-  repo's required-signatures ruleset stays green) or a dedicated
-  `cla-signatures` repo (smaller blast radius — the public repo's workflow
-  token needs `contents: write` on whichever store it targets). Pick at arming
-  time; the executed heavyweight instruments (entity CLAs, employee/contractor
-  IP assignments) are deposited in `corporate-records/ip/` either way, each
-  beside a note of the CLA text version signed (commit hash of
-  `CLA-individual.md` / `CLA-entity.md`).
+  before a tagged release: (1) **CLA texts final; armed at the flip** —
+  `CLA-individual.md` and `CLA-entity.md` are the Harmony Contributor Assignment
+  Agreements (HA-CAA-I and HA-CAA-E, v1.0) with Section 2.3 Option Five, their
+  placeholders filled. The hosted **CLA Assistant** GitHub App (cla-assistant.io,
+  operated by SAP) enforces it, armed at the flip; SAP's hosted service holds the
+  signer records (each signer's GitHub account, the fields its form asks for, the
+  signing time and the agreement version signed). The operator's steps, each an
+  outside-platform act with its own go: install the app on the public repository
+  only; put the individual agreement, byte-identical to the merged file, in a Gist
+  owned by a dedicated PBC-controlled GitHub account (a Gist belongs to a user
+  account),
+  with a `metadata` file whose form asks for agreement (required), full legal name
+  (required), email (prefilled from GitHub) and whether the signer signs for
+  themselves or for their employer (required), and link the repository to it at
+  cla-assistant.io; allow the bot accounts that open pull requests here
+  (`dependabot[bot]` today) in the app's dashboard, before the check is
+  required; require the `license/cla` check on `main` (it would join
+  `ci-gate`, which classic protection and the queue's ruleset both require; it
+  is required only after it is shown to report on merge-queue refs; if it does
+  not report there, it cannot be required, and how the CLA is enforced is then
+  the operator's decision before outside pull requests are accepted); export the
+  signer list
+  as CSV monthly, at each agreement-text change and before each tagged release,
+  into `corporate-records/ip/`, each export beside a note of the agreement version
+  signed (the commit hash of the CLA files and the Gist revision). An employer's
+  entity agreement is signed out of band (a signed copy emailed to
+  legal@proxenos.systems) and filed in `corporate-records/ip/`, noted with the
+  GitHub accounts it covers, before that person's PR merges, as are the other
+  executed instruments (employee/contractor
+  IP assignments). Arming does not open outside pull requests, which are not
+  accepted yet.
   (2) **Entity / IP assignment — RESOLVED at `0.16.1` (2026-07-09)**: the PBC is
   **formed** (**Proxenos Systems PBC**, a Delaware public benefit corporation) and
   the founder→PBC IP assignment is **executed** — not via the standalone
@@ -182,8 +190,9 @@ links here rather than carrying the detail inline.
   Stock Purchase Agreement, executed 2026-06-22**: the founder's entire right,
   title and interest in the Technology, all Derivatives, all Intellectual
   Property Rights and Embodiments, with Exhibit C (Excluded IP) = "None" (the
-  HA-CAA's "successors and assigns" keeps existing CLA signatures valid). Clean
-  title established, the `0.16.1` sweep flipped every
+  HA-CAA's Section 6.3 makes any assignment of the rights received through it
+  conditional on the assignee agreeing in writing to abide by it). Clean title
+  established, the `0.16.1` sweep flipped every
   `// Copyright … Dustin Douglas` header workspace-wide to **Proxenos Systems
   PBC**, updated `NOTICE` / copyright-holder references, and armed a CI holder
   check — the `license` job now enforces the holder line beside the SPDX tag.
@@ -705,14 +714,29 @@ links here rather than carrying the detail inline.
   repo-scoped runners and warm writable state. The work is split in two (PRD
   REL-3, rr-rel3-split-1):
   - **At the flip (the source gate, REL-3's flip part):** the runners may stay
-    for same-repository branches while no fork's pull request can reach them.
-    Step 6's approval setting is on; every `pull_request` and `merge_group`
-    job routes a fork's pull request to a GitHub-hosted runner, as the
-    workflow files show; no `pull_request_target` job checks out the pull
-    request's code; and a fork's run is never approved while a self-hosted
-    label exists (a wanted outside change is re-pushed as an internal branch
-    after review). The proof: a synthetic fork pull request runs only hosted
-    jobs, or none until approved.
+    for same-repository branches and the merge queue, while a fork's pull
+    request's own runs are hosted and it is never enqueued. Step 6's approval
+    setting is on; every `pull_request` job routes a fork's pull request to a
+    GitHub-hosted runner, as the workflow files show (done in `ci.yml`: each
+    lever reads `preflight`'s `self_hosted_ok`, false for a fork's pull
+    request; [`ci-runners.md`](build/ci-runners.md)); a wanted outside change
+    is re-pushed as an internal branch after review, and
+    `tools/fleet/enqueue.sh` refuses a fork's pull request; `preflight` fails
+    a merge-queue run whose newest entry is a fork's pull request, or cannot
+    be read, before any job reaches owned hardware (the stated residual: a
+    pull request enqueued behind a fork's before that fork entry's run fails,
+    a window of minutes, runs on owned hardware with the fork's change in its
+    tree); no `pull_request_target` job checks out the pull request's code;
+    and a fork's run is never approved while a self-hosted label exists. That
+    routing and that tripwire are not themselves the control: a fork's run,
+    and a queue run holding a fork's change, execute the workflow files in
+    their own tree, so a fork that edits `preflight`, or adds a workflow,
+    defeats the tripwire; never enqueueing a fork's pull request, and the
+    self-hosted runner cutover below, are the only controls against a hostile
+    one. The proof, the operator's step from an outside account after the
+    flip: a synthetic fork pull request's own run is hosted only, or none
+    until approved; until then, the queue tripwire's proof is
+    `scripts/ci-gate-table.py`'s route rows.
   - **Before outside contributions are accepted (Gate RELEASE, REL-3's
     contributions part):** perform one fail-closed cutover (steps 1–6), or
     make every self-hosted runner a contribution's job can reach disposable

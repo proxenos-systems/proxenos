@@ -12,7 +12,7 @@
 
 **[04](./04-an-unconfirmed-hcs-stop-is-reported-as-stopped.md)** An unconfirmed HCS stop is reported as stopped — Owed · defect · minor · fix-optimization.
 
-**[05](./05-the-windows-seats-carried-signing-record-is-re-issued-before-it-lapses.md)** the Windows seat's carried signing record is re-issued before it lapses, with one served signature — Owed · deferred-refinement · later-phase.
+**[05](./05-the-windows-seats-carried-signing-record-is-re-issued-before-it-lapses.md)** the Windows seat's carried signing record is re-issued before it lapses, with one served signature — Fixed · deferred-refinement · later-phase. Fixed: the standing-grant ceremony (2026-12-11) — Shipped: record (a) re-issued as `ssh-signing-mjolnir-github-1-r2` with the rest of the standing set (grant seq 2, signed 2026-12-11; carried byte-identical into seq 3 the same day; ends 2027-03-11), and one served signature under it in gortyn/8.5 L3 arm (1)'s shape: a mac-dev sandbox authenticated to GitHub with mjolnir's phase-8 key through the agent forward. Deviation: three, each recorded in rr-934-review1-triage-1. K_U was dropped by ruling, not renewed; the hosted-fallback record was widened in a second signing (seq 3) the same sitting; the signature was served at seq 2 and not repeated at seq 3 (ruled; the record's bytes did not change). Proof: mjolnir's `grant.allowed` naming the re-issued id (`advisory: false`, requester mac-dev) beside the served `agent.request`, joined to mac-dev's row on `correlation_id`; the offline verify of both signed sets. A ceremony leaves no test: the evidence is the private observed record of 2026-12-11, cited, not copied.
 
 <!-- owed/release-readiness/t6/06: unfiled -->
 
