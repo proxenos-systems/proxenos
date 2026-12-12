@@ -488,16 +488,23 @@ links here rather than carrying the detail inline.
   runs restored it as an exact hit (`full match: true` on 2026-10-10).
   **Go-public (PRD REL-1): revisited 2026-12-12, no change.** The revisit asked
   whether `main` keeps warm hosted caches for the lanes a public repository
-  runs hosted. At the flip a fork's pull request runs every lane hosted (the
-  fleet item below) and restores `main`'s entries; a cache it saves is scoped
-  to its own merge ref, which neither `main` nor another pull request restores
-  ([GitHub's cache-access rules](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching#restrictions-for-accessing-a-cache)).
+  runs hosted. At the flip a fork's pull request runs every lane it runs
+  hosted (the fleet item below) and restores `main`'s entries; a cache it saves
+  is scoped to its own merge ref, which neither `main` nor another pull request
+  restores ([GitHub's cache-access rules](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching#restrictions-for-accessing-a-cache)).
   So a fork adds no write path into `main`'s caches, and a lane with no warm
   hosted `main` entry (`fuzz`, and the lanes `main` runs on owned hardware)
   costs a fork's run time, not coverage. Anyone who can open a pull request
   can read `main`'s caches (the same page), so they hold only what a public
-  tree builds: `ci.yml` caches rust-cache's cargo registry and target dirs, a
-  `cargo-about` binary and the Firecracker guest kernel.
+  tree builds. `main`'s entries are rust-cache's `~/.cargo/bin`, cargo
+  registry, git dependencies and target dirs; setup-bun's Bun binary; a
+  `cargo-about` binary; and the Firecracker and Windows guest kernels.
+  `ci.yml` writes them on pushes to `main` (its bundle jobs, the Windows guest
+  kernel's among them, only on a dispatch on `main`); `linux-hosted-cache.yml`
+  writes the `linux` lane's rust-cache entry, and `fuzz-explore.yml` its own,
+  `cargo-fuzz` included, on its schedule. `branch-bundles.yml` only restores,
+  `release.yml`'s entries are scoped to its tag, and no other workflow saves a
+  cache.
 - **Merge queue on `main` — ENABLED 2026-10-09 (the S3 drill record)**: the
   queue is ruleset `24759463` ("main — merge queue", `~DEFAULT_BRANCH`, no
   bypass actors): MERGE, build 3, merge 1 (min 1, no wait), ALLGREEN, check

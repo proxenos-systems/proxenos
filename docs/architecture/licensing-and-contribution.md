@@ -180,7 +180,7 @@ The iOS and Android apps ship AGPL-3.0-only, same as core.
 
 For the app repo, the HA-CAA is a distribution prerequisite, not merely
 relicense optionality. No outside contribution merges into an app repo without
-an executed HA-CAA, gated by the required CLA check on each pull request, armed
+an executed HA-CAA, gated by the CLA check on each pull request, armed
 when the repository goes public.
 
 Auditability is delivered by engineering, not license text: reproducible builds

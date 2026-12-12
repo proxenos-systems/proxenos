@@ -4316,7 +4316,7 @@ See also `LICENSE`, `NOTICE`, `CONTRIBUTING.md`, `CLA-individual.md` /
   prerequisite, not relicense optionality** (decided 2026-07-03; full statement in
   `licensing-and-contribution.md` "Mobile app licensing", mirrored in
   `CONTRIBUTING.md`). Enforcement: no outside contribution merges into an app repo
-  without an executed HA-CAA, gated by the required CLA check on each pull request,
+  without an executed HA-CAA, gated by the CLA check on each pull request,
   armed when the repository goes public. Scope line (deliberate, one-way):
   attested-build gating (App Attest / Play Integrity, key attestation) may be
   required for the **managed mesh tier only**; the sovereign tier pairs any client

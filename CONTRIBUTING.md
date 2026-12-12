@@ -3,7 +3,7 @@
 Thanks for your interest in Proxenos. This repository is the **AGPL-3.0-only open
 core**; please read the licensing and contribution model in
 [`docs/architecture/licensing-and-contribution.md`](docs/architecture/licensing-and-contribution.md)
-before opening a PR.
+before contributing.
 
 ## Pull requests and issues
 
@@ -21,7 +21,9 @@ Contributor Assignment Agreement:
 
 You sign at cla-assistant.io from your first pull request: the CLA Assistant
 app, a hosted service operated by SAP, records your GitHub account, the fields
-its form asks for, and the time you signed.
+its form asks for, and the time you signed. When you contribute for your
+employer, your employer's agreement ([`CLA-entity.md`](CLA-entity.md)) is signed
+and sent as that file describes, and is filed before your pull request merges.
 
 The CLA is enforced automatically — a bot gates each pull request until your
 signature is on file. A `Signed-off-by` (DCO) line is also expected on each
