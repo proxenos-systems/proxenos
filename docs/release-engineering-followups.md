@@ -714,14 +714,29 @@ links here rather than carrying the detail inline.
   repo-scoped runners and warm writable state. The work is split in two (PRD
   REL-3, rr-rel3-split-1):
   - **At the flip (the source gate, REL-3's flip part):** the runners may stay
-    for same-repository branches while no fork's pull request can reach them.
-    Step 6's approval setting is on; every `pull_request` and `merge_group`
-    job routes a fork's pull request to a GitHub-hosted runner, as the
-    workflow files show; no `pull_request_target` job checks out the pull
-    request's code; and a fork's run is never approved while a self-hosted
-    label exists (a wanted outside change is re-pushed as an internal branch
-    after review). The proof: a synthetic fork pull request runs only hosted
-    jobs, or none until approved.
+    for same-repository branches and the merge queue, while a fork's pull
+    request's own runs are hosted and it is never enqueued. Step 6's approval
+    setting is on; every `pull_request` job routes a fork's pull request to a
+    GitHub-hosted runner, as the workflow files show (done in `ci.yml`: each
+    lever reads `preflight`'s `self_hosted_ok`, false for a fork's pull
+    request; [`ci-runners.md`](build/ci-runners.md)); a wanted outside change
+    is re-pushed as an internal branch after review, and
+    `tools/fleet/enqueue.sh` refuses a fork's pull request; `preflight` fails
+    a merge-queue run whose newest entry is a fork's pull request, or cannot
+    be read, before any job reaches owned hardware (the stated residual: a
+    pull request enqueued behind a fork's before that fork entry's run fails,
+    a window of minutes, runs on owned hardware with the fork's change in its
+    tree); no `pull_request_target` job checks out the pull request's code;
+    and a fork's run is never approved while a self-hosted label exists. That
+    routing and that tripwire are not themselves the control: a fork's run,
+    and a queue run holding a fork's change, execute the workflow files in
+    their own tree, so a fork that edits `preflight`, or adds a workflow,
+    defeats the tripwire; never enqueueing a fork's pull request, and the
+    self-hosted runner cutover below, are the only controls against a hostile
+    one. The proof, the operator's step from an outside account after the
+    flip: a synthetic fork pull request's own run is hosted only, or none
+    until approved; until then, the queue tripwire's proof is
+    `scripts/ci-gate-table.py`'s route rows.
   - **Before outside contributions are accepted (Gate RELEASE, REL-3's
     contributions part):** perform one fail-closed cutover (steps 1–6), or
     make every self-hosted runner a contribution's job can reach disposable
