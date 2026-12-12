@@ -45,5 +45,6 @@ its own owed item; a row the batch
 cannot re-splice is recorded with the reason. A Linux-only or Windows-only test is re-spliced on the
 fleet's Linux or Windows host, under the fleet lock. The results go beside the census record, on a commit whose `Re-verified:`
 trailers name each run.
-The batch also takes one pin outside the census, `tools/fleet/test-enqueue.sh::watch-stall-fires` (t13/142's), changed
-after its item's close with no trailer (`results/t9-75-census-delta-9f122691/`; owed t9/135).
+The census record's `status-line` rule dates an owed or future item's close by the first commit that writes its `Fixed`
+or `Resolved` Status line (`results/t9-75-census/census-summary.md`, line 144), so a row whose item was closed again
+later, citing a fresh run, may already be re-proved.
