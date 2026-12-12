@@ -46,4 +46,4 @@ cannot re-splice is recorded with the reason. A Linux-only or Windows-only test 
 fleet's Linux or Windows host, under the fleet lock. The results go beside the census record, on a commit whose `Re-verified:`
 trailers name each run.
 The batch also takes one pin outside the census, `tools/fleet/test-enqueue.sh::watch-stall-fires` (t13/142's), changed
-after its item's close with no trailer (`results/t9-75-census-delta-9f122691/`; owed t9/NN).
+after its item's close with no trailer (`results/t9-75-census-delta-9f122691/`; owed t9/135).

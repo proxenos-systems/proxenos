@@ -11,7 +11,7 @@
 > (`results/t9-75-census-delta-9f122691/`: no new row, no row in a new group); deviation: no cited test is
 > re-checked: 177 rows and t13/142's `watch-stall-fires` are pending t9/131, 117 rows t9/132 (both Blocking: No,
 > rr-pins-census-dispo-1), 132 recorded as known; the count is a floor (the record's escape table); t9/134
-> (the close-texts branch has no self-test pin), t9/NN (a new-form Fixed line's pin is outside the census) and
+> (the close-texts branch has no self-test pin), t9/135 (a new-form Fixed line's pin is outside the census) and
 > t9/74 (diffs after `9f122691`) stay open; pins: panoptest suites `evidence-self-test` and `t975-group`, #910's
 > cited batch at `881d492c`: 2 controls MET, 12 splices VIOLATED (run ids in the PRD's SRC-1 close text; the
 > ids and verdicts are recorded in #910's pull-request description, not in a committed file)

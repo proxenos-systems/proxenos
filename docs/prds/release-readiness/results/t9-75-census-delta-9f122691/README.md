@@ -60,7 +60,7 @@ unchanged-since-a-later-citation) whose test was edited after H: such a row read
 
 The census reads backticked `lower_snake` names. An owed item filed from 2026-12-06 names its pin in its Fixed
 line's `pin <path>::<test>` field without backticks (`tools/tracker/README.md`, "The close line"), so a pin its
-item backticks nowhere else is outside the census: owed `release-readiness/t9/NN`. At H2, every `> **Fixed:**`
+item backticks nowhere else is outside the census: owed `release-readiness/t9/135`. At H2, every `> **Fixed:**`
 header under `docs/`, continuation lines joined: 8 carry a `pin` field, none of the 8 pins is backticked in its
 item, and the other 47 carry no `pin` field. Each was checked by hand from its item's close (the first commit
 that writes its `Fixed` Status, the census record's `status-line` rule) to H2, reading the pin's file history

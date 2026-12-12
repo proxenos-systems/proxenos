@@ -6925,7 +6925,7 @@ only.)*
   - **Deviations:** no cited test was re-checked. 177 rows and that pin are pending owed t9/131, and 117 rows
     owed t9/132, both Blocking: No (rr-pins-census-dispo-1); 132 rows are recorded as known, not re-checked.
     The counts are a floor (the record's escape table). Open beside it: t9/134 (the close-texts corpus
-    branch has no self-test pin), t9/NN (a new-form Fixed line's pin is outside the census) and t9/74 (diffs
+    branch has no self-test pin), t9/135 (a new-form Fixed line's pin is outside the census) and t9/74 (diffs
     after `9f122691`).
   - **Proof:** #910's cited batch at `881d492c64977e0d58b9fa79a57baea0ba7b980e`, panoptest suites
     `evidence-self-test` and `t975-group`, each verdict exit-code-only with its named row. The ids and verdicts
