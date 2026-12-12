@@ -729,6 +729,6 @@ core in a proprietary product, or running a closed modified service) can obtain 
 commercial license — see [`COMMERCIAL-LICENSE.md`](./COMMERCIAL-LICENSE.md).
 
 **Contributing** requires signing the project CLA — see
-[`CONTRIBUTING.md`](./CONTRIBUTING.md) (the CLA text is being finalized; external
-contributions open once it is, with the enforcement bot armed). Third-party components
-retain their own licenses — see [`NOTICE`](./NOTICE).
+[`CONTRIBUTING.md`](./CONTRIBUTING.md) (outside pull requests are not accepted
+yet). Third-party components retain their own licenses — see
+[`NOTICE`](./NOTICE).
