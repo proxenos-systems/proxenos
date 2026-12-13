@@ -282,8 +282,9 @@ numbered SRC-n. Done when:
   external TestFlight build is not gated by the re-number or the scrub;
   rr-owed-filing-5.)*
 - **REL-3, its flip part** (rr-rel3-split-1; amended by
-  rr-931-delta1-triage-1). A fork's pull request's own runs are
-  GitHub-hosted, and a fork's pull request is never enqueued:
+  rr-931-delta1-triage-1 and rr-go-public-stop1-1). A fork's pull
+  request's own runs are GitHub-hosted, and a fork's pull request is
+  never enqueued:
   - fork-PR workflow approval is set to
     "Require approval for all external contributors" (REST value
     `all_external_contributors`);

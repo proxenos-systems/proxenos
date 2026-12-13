@@ -25,12 +25,12 @@ its form asks for, and the time you signed. When you contribute for your
 employer, your employer's agreement ([`CLA-entity.md`](CLA-entity.md)) is signed
 and sent as that file describes, and is filed before your pull request merges.
 
-The CLA is enforced automatically — a bot gates each pull request until your
-signature is on file. A `Signed-off-by` (DCO) line is also expected on each
+The CLA is checked automatically — a bot checks each pull request for your
+signature. A `Signed-off-by` (DCO) line is also expected on each
 commit, but **a DCO alone is not sufficient**: the signed CLA is required.
 
-> Outside pull requests are not accepted yet. When they open, each contributor
-> signs the agreement once, from their first pull request.
+> When outside pull requests open, each contributor signs the agreement once,
+> from their first pull request.
 
 The **mobile apps** (iOS/Android) take contributions on the same terms: no
 outside contribution merges into an app repo without a signed Contributor
