@@ -21,6 +21,7 @@
 | rr-901-scrub-table-1 | 2026-12-12 | Arbiter: after main is merged in, the scrub replaces the values main brought: the production entitlement host's and relay's addresses become the runbook's placeholders, two seats lose the private domain, and the infra repo's name becomes "the infra repo"; each replacement is in place and changes no meaning, so owed t13/106 stays owed. [§](#rr-901-scrub-table-1--the-values-main-brought-in-are-replaced-in-place-meaning-unchanged) |
 | rr-901-round1-precheck-1 | 2026-12-12 | Arbiter: owed t13/86 does not close on (A) and (B) alone once main adds class (D): the operator's later pick (rr-759-r14-3) replaces the rehearsal's name-shaped App Store ids at head in live prose, over the earlier keep (rr-scrub-r2-q6-2); the App Store Connect key id stays public, so the scrub leaves it as it is, and the personal signing team id, which the scrub already replaced, stays replaced. [§](#rr-901-round1-precheck-1--class-d-closes-in-live-prose-the-key-id-stays) |
 | rr-901-classd-picks-1 | 2026-12-12 | Operator: the five closed byzantion evidence files, the seven Apple-signed test fixtures and the test literals that must equal them keep the rehearsal's ids as captured; owed t13/86's close lists them by path and count. [§](#rr-901-classd-picks-1--evidence-fixtures-and-test-literals-keep-the-ids) |
+| rr-901-round2-precheck-1 | 2026-12-12 | Spent. Arbiter: the round-2 pre-check's ledger finding is fixed in one docs commit, which also adds owed t13/86's counts after main's merge beside the scrub head's: rr-scrub-r2-q6-2 reads partly superseded by rr-901-round1-precheck-1, whose Supersedes names it in part (the ids in live prose); no third local round. |
 
 ### rr-classa-keep-pinned-1 — pinned records keep their public infrastructure addresses under a tracked exception
 
@@ -146,7 +147,7 @@
 
 - **Date:** 2026-12-06
 - **Decided by:** the operator
-- **Status:** in force
+- **Status:** partly superseded by rr-901-round1-precheck-1
 - **Question:** The App Store ids of the sandbox rehearsal carry the operator's name, in one record, its transcripts and the entitlement daemon's tests and docs. Are they replaced with the plan's placeholder?
 - **Decision:** No. They stay, and are accepted as public, beside the seat names.
 - **Why:** They name the rehearsal's sandbox products; production already uses the company's ids.
@@ -220,7 +221,7 @@
 - **Question:** Main added class (D) to owed t13/86 and widened its close to cover it, after the branch had set the item Fixed for (A) and (B); git merged both sides cleanly. Which ruling holds for the rehearsal's name-shaped App Store ids, the 2026-12-06 keep or the 2026-12-08 pick, and does the scrub replace the App Store Connect key id, or restore the personal signing team id it already replaced?
 - **Decision:** The later operator pick (rr-759-r14-3) holds for these ids: each is replaced at head in live prose, with the whole name-shaped family in scope, and the follow-ups as-built is corrected to say so. The key id stays public under the same pick, so the scrub leaves it as it is (no placeholder for it was ever committed); the personal signing team id, which the scrub already replaced, stays replaced. The close is a one-time search, not a standing lint, checked against a planted literal.
 - **Why:** The later pick supersedes the earlier keep for these ids, and a Fixed item whose close misses a class it names would let the public flip go ahead with the values in the tree.
-- **Supersedes:** none
+- **Supersedes:** rr-scrub-r2-q6-2 (in part: the ids in live prose)
 
 ### rr-901-classd-picks-1 — evidence, fixtures and test literals keep the ids
 
