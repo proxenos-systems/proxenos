@@ -173,23 +173,15 @@ added ON TOP of the existing `UserId` / `SessionId` tuple + the
 ## Mobile app licensing (decision)
 
 > Decided 2026-07-03. This is the canonical statement; the iOS/Android app plan
-> (forthcoming) references it, and the CAA corollary is mirrored in
+> (forthcoming) references it, and the app-repo CAA rule is mirrored in
 > [`CONTRIBUTING.md`](../../CONTRIBUTING.md).
 
-The iOS and Android apps ship AGPL-3.0-only, same as core. Source-available is
-rejected: it forfeits F-Droid, reads as a tell on precisely the most
-trust-sensitive component, and buys nothing the platforms don't already provide —
-App Store terms are incompatible with (A)GPL obligations (VLC precedent), so a
-third party cannot lawfully distribute this code through Apple's store regardless.
-The dual-license reservation for managed hosting is enforced by copyright plus
-platform terms, not by a restrictive license.
+The iOS and Android apps ship AGPL-3.0-only, same as core.
 
-Corollary, load-bearing: HA-CAA is a distribution prerequisite for the app repo,
-not merely relicense optionality. Our own App Store build is clean only while
-Proxenos Systems PBC holds complete copyright in the app; a single unassigned
-outside patch makes the store binary an infringement of the contributor's rights —
-the exact VLC failure. No outside contribution merges without an executed HA-CAA;
-enforce in CI alongside SPDX checks.
+For the app repo, the HA-CAA is a distribution prerequisite, not merely
+relicense optionality. No outside contribution merges into an app repo without
+an executed HA-CAA, gated by the CLA check on each pull request, armed
+when the repository goes public.
 
 Auditability is delivered by engineering, not license text: reproducible builds
 and published build attestation mapping each store binary to its tagged source are
@@ -198,11 +190,8 @@ first-class deliverables of the app plan.
 Managed-tier build gate: the coordinator may require first-party signed/attested
 builds (App Attest / Play Integrity, key attestation) for the managed mesh tier
 only. The sovereign tier pairs any client by design; a user knowingly running a
-fork against their own relay is out of scope. This scope line is deliberate —
-narrowing it later would be the tivoization drift this product exists to oppose.
-
-Anti-clone weight in the stores rests on the PROXENOS mark (unchanged: file before
-private beta) and copyright standing, not the license.
+fork against their own relay is out of scope. This scope line is deliberate and
+one-way.
 
 ## Per-file headers and the dependency gate
 

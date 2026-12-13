@@ -282,10 +282,12 @@ numbered SRC-n. Done when:
   external TestFlight build is not gated by the re-number or the scrub;
   rr-owed-filing-5.)*
 - **REL-3, its flip part** (rr-rel3-split-1; amended by
-  rr-931-delta1-triage-1). A fork's pull request's own runs are
-  GitHub-hosted, and a fork's pull request is never enqueued:
-  - fork-PR workflow approval is set to "Require approval for all outside
-    collaborators";
+  rr-931-delta1-triage-1 and rr-go-public-stop1-1). A fork's pull
+  request's own runs are GitHub-hosted, and a fork's pull request is
+  never enqueued:
+  - fork-PR workflow approval is set to
+    "Require approval for all external contributors" (REST value
+    `all_external_contributors`);
   - every pull-request job routes a fork's pull request to a GitHub-hosted
     runner, and only a same-repository branch to a self-hosted one, as the
     workflow files show;
@@ -7023,7 +7025,8 @@ durable step; the restart window that remains is an accepted risk for the
 release, owed/release-readiness/t13/48: after an agora restart a revoked device
 can be admitted again until a member in both its old and the current epoch
 reconnects — measured 3.42 ms for that member's fetch and publish, a window
-derived at ≤ ~105 s per online such member and unbounded with none) · 0073 (a CLI-launched sandbox loses egress when its
+derived at ≤ ~105 s per online such member and unbounded with none; items 2–4
+and 6 stay open, not release-gating) · 0073 (a CLI-launched sandbox loses egress when its
 launcher exits — accepted risk 2026-10-18; the CLI now ends an orphan
 from any owner session, T13) · 0102 (coordinator carriage of grant sets) ·
 0112 (noncanonical host names — Resolved 2026-10-29, T13g) · 0118 (a stop failure retires a live sandbox —

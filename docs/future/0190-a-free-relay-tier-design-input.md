@@ -1062,9 +1062,12 @@ S2's proposed fix.
   - So an endpoint of mesh A that learns an endpoint id of mesh B can push
     datagrams at B. B drops them, but B's downlink and the box still carry
     them.
-  - It is also a liveness probe. An admitted client can send B a QUIC
-    Initial, and B's handshake completes before rejection. A former member
-    knows B's endpoint ids.
+  - It is also a liveness probe, narrowed by `owed/release-readiness/t8/11`
+    (PR #880, 2026-11-26): B leaves a dial the relay attributes to a
+    non-member unanswered before the handshake, but B's QUIC layer still
+    answers a malformed or wrong-version packet statelessly, so the silence
+    does not hide B from a prober on its relay (`invariants.md`, the mesh
+    admission rule). A former member knows B's endpoint ids.
   - Steady-connection estimate: the sender's rate times its connection cap;
     reconnects add fresh credit (§3). The box cap bounds total spend.
   - It already exists on hosted paid relays; a free box makes it cheaper to

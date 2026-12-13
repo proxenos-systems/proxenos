@@ -3,36 +3,38 @@
 Thanks for your interest in Proxenos. This repository is the **AGPL-3.0-only open
 core**; please read the licensing and contribution model in
 [`docs/architecture/licensing-and-contribution.md`](docs/architecture/licensing-and-contribution.md)
-before opening a PR.
+before contributing.
+
+## Pull requests and issues
+
+Outside pull requests are not accepted yet. Issues are welcome: open one to
+report a bug or suggest a change. To report a security problem, use GitHub's
+private vulnerability reporting.
 
 ## Contributor License Agreement (required)
 
-**Every contribution requires a signed CLA.** Proxenos is dual-licensed
-(AGPL-3.0-only to the public; a commercial license for organizations that cannot
-meet AGPL), and that model only works if the project controls the copyright in
-all contributions. We therefore require contributors to sign the project's
+**Every contribution requires a signed CLA.** Contributors sign the project's
 Contributor Assignment Agreement:
 
 - Individuals: [`CLA-individual.md`](CLA-individual.md)
 - Organizations: [`CLA-entity.md`](CLA-entity.md)
 
-The CLA is enforced automatically — a bot gates each pull request until your
-signature is on file. A `Signed-off-by` (DCO) line is also expected on each
-commit, but **a DCO alone is not sufficient**: the CLA is what permits the
-dual-license.
+You sign at cla-assistant.io from your first pull request: the CLA Assistant
+app, a hosted service operated by SAP, records your GitHub account, the fields
+its form asks for, and the time you signed. When you contribute for your
+employer, your employer's agreement ([`CLA-entity.md`](CLA-entity.md)) is signed
+and sent as that file describes, and is filed before your pull request merges.
 
-> The CLAs in this repository are currently **drafts pending legal
-> finalization** (see the banner in each file). External contributions are not
-> accepted until the CLA is finalized and the enforcement bot is armed.
+The CLA is checked automatically — a bot checks each pull request for your
+signature. A `Signed-off-by` (DCO) line is also expected on each
+commit, but **a DCO alone is not sufficient**: the signed CLA is required.
 
-For the **mobile apps** (iOS/Android, AGPL-3.0-only like core) the CAA is not
-merely relicense optionality but a **distribution prerequisite**: App Store
-terms are incompatible with (A)GPL obligations (the VLC precedent), so our own
-store build is lawful only while Proxenos Systems PBC holds complete copyright
-in the app. A single unassigned outside patch would make the store binary an
-infringement of that contributor's rights. No outside contribution merges into
-an app repo without an executed HA-CAA — enforced in CI alongside the SPDX
-checks.
+> When outside pull requests open, each contributor signs the agreement once,
+> from their first pull request.
+
+The **mobile apps** (iOS/Android) take contributions on the same terms: no
+outside contribution merges into an app repo without a signed Contributor
+Assignment Agreement.
 
 ## License headers
 

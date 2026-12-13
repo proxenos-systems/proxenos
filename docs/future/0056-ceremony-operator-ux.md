@@ -2,18 +2,20 @@
 
 > **Status:** Open
 > **Kind:** deferred-refinement
-> **Blocking:** **Gate RELEASE** of the release-readiness PRD
-> (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Was recorded as
-> not blocking — the trust model is sound and every failure mode below is caught
-> eventually — with ONE exception (item 5, a skipped boot-file refresh silently
-> re-admitting a revoked device at the next agora restart). What is deferred is
-> moving those catches EARLIER and making the silent-wrong cases loud. Fix =
-> split `--member` (must exist, refuse to mint) from `--new-member` (may mint)
-> in `mesh-root compose-request`; add a `--baseline <snapshot.bin>` that prints
-> the added / re-keyed / dropped table before the request leaves the
-> workstation; give proxd a `mesh identity` read so a seat can emit its own
-> ceremony inputs; decide whether a seat may mint its own capability key; and
-> close the durable leg of distribution so a revocation cannot be half-applied.
+> **Blocking:** None since 2026-11-04: its **Gate RELEASE** part (the
+> release-readiness PRD, docs/prds/release-readiness/README.md, hoisted
+> 2026-10-06) was items 1 and 5, resolved by T13l (PR #808), and items 2–4 and 6
+> stay open, not release-gating. Before T13l it was recorded as not blocking —
+> the trust model is sound and every failure mode below is caught eventually —
+> with ONE exception (item 5, a skipped boot-file refresh silently re-admitting
+> a revoked device at the next agora restart). T13l made that case loud: a
+> revoking publish exits 4 and names the durable step. The restart window that
+> remains is `owed/release-readiness/t13/48`, an accepted risk for the release.
+> What is deferred is moving those catches EARLIER and making the silent-wrong
+> cases loud. Fix = add a `--baseline <snapshot.bin>` that prints the added /
+> re-keyed / dropped table before the request leaves the workstation; give proxd
+> a `mesh identity` read so a seat can emit its own ceremony inputs; and decide
+> whether a seat may mint its own capability key.
 
 **Dated note (2026-11-04):** items 1 and 5 resolved by T13l (PR #808); items 2–4 and 6
 stay open, not release-gating. The close text is in the release-readiness PRD's
