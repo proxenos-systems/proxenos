@@ -25,7 +25,8 @@ open is LLM Root's):
 - LLM Root is the open part: `ios/mesh-cert-ffi/build-ios.sh` (:19-33) generates the crate texts, but
   LLM Root's acknowledgments page does not exist on `main`, and neither does its archive check:
   neither a Settings bundle nor a licence file is under `ios/` (2026-12-12, after the beta branch
-  merged with #759).
+  merged with #759). That script's comment (:21, :31-33) still places the Settings page and the
+  archive check on the beta branch; it is stale and is fixed with this item's own fix.
 - The bundle SBOM (`cargo-sbom`, SPDX 2.3) records each crate's licence id, not its text.
 - The repository's `NOTICE` was not copied into either artifact; it now ships in the proxd bundle, the
   AppImage and the DMG (corrected 2026-11-17 by the owed triage).

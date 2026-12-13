@@ -576,7 +576,7 @@ Other tracks carry their own inventories in their PRDs.
 | Beta subscription rows | root-pub hash, `originalTransactionId`, environment Sandbox, status, rebind bookkeeping | Proxenos Root (beta) → beta entitlementd; Apple → the notification route | the `entitlement-beta-data` SQLite volume | 180 days after the paid period ends (the retention sweep; a row still marked active whose newest Apple-signed event is dated before its period end is held until the operator deletes it); the volume is destroyed ≤ 30 days after the beta ends |
 | Beta comp rows | a tester's root hash, `--until` | the operator's on-box `comp` CLI | same volume | 180 days after `--until` (≤ 90 days), or `comp remove` |
 | Tester ↔ root-hash mapping | a name or email beside a hash | tester → operator | the operator's notes, never the repository | Deleted within 30 days of the beta's end (`docs/beta/operator-runbook.md` A10) |
-| Beta box notification and mint logs | a `voucher minted` line per mint that names no root and no caller; each App Store notification's type, subtype and outcome, with no transaction id or row id; a `subscription bound` line per subscribe bind with its outcome only (a re-bind logs a count instead, and a refused one a count or the artifact's two signing times); retention-sweep counts; and startup lines naming the service's own bind address, issuer public key, bundle id and product ids. No root hash and no client IP: per-root identifiers left every line at `info` and above in T8.1 (`future/0189`, resolved). Measured on the beta host on 2026-11-12 for the mint, notification (TEST) and startup lines; the bind lines are from source, since no purchase has run on the beta. The service uses a client IP only for rate limiting; the beta Caddy block keeps no access log | the container log | the beta entitlement host | ≤ ~7 days: a weekly container recreate deletes it (`docs/beta/operator-runbook.md` A6b; operator ruling 2026-10-11). The `compose.beta.yaml` caps, `max-size: 10m` × `max-file: 3`, are production's and never fill at beta traffic |
+| Beta box notification and mint logs | a `voucher minted` line per mint that names no root and no caller; each App Store notification's type, subtype and outcome, with no transaction id or row id; a `subscription bound` line per subscribe bind with its outcome only (a re-bind logs a count instead, and a refused one a count or the artifact's two signing times); retention-sweep counts; and startup lines naming the service's own bind address, issuer public key, bundle id and product ids. No root hash and no client IP: per-root identifiers left every line at `info` and above in T8.1 (`future/0189`, resolved). Measured on the beta host on 2026-11-12 for the mint, notification (TEST) and startup lines; one bind line was read at W2b on 2026-11-18 (`subscription bound`, `outcome="updated"`; rr-w2b-0061-verdicts-1); the re-bind and refused forms are from source. The service uses a client IP only for rate limiting; the beta Caddy block keeps no access log | the container log | the beta entitlement host | ≤ ~7 days: a weekly container recreate deletes it (`docs/beta/operator-runbook.md` A6b; operator ruling 2026-10-11). The `compose.beta.yaml` caps, `max-size: 10m` × `max-file: 3`, are production's and never fill at beta traffic |
 | Entitlement host proxy errors | client IP and route of a request that fails at Caddy (e.g. a 502 during the weekly recreate); Caddy logs errors without any `log` directive | Caddy → journald | the beta entitlement host's journal (a dedicated host since W2), `Storage=volatile` (RAM) | ≤ ~8 days (`MaxRetentionSec=7day`, `MaxFileSec=1day`) or the next reboot (operator ruling rr-w2-plan-6, 2026-11-10; it replaces the 2026-10-11 "named, not changed" for the shared host) |
 | Beta relay (agora-beta) | slots in RAM; no events file (`events_jsonl` unset) | seats → the beta relay | RAM | Process lifetime. No events file, by the operator's 2026-11-08 relay-logging decision (DIST-3, `owed/release-readiness/t13/65`); the 2026-10-11 logrotate bound no longer applies |
 | Beta relay journal | at `info`, the relay's own startup, snapshot and sweep lines (they name the relay's own endpoint id and bind addresses), and connection-failure error lines from its network library (iroh-relay). No client IP, no seat's endpoint id, no root hash: access events trace at `debug` and the journal prints only allow-listed fields (`future/0188`, resolved by T8.1), and measured on the beta relay 2026-11-12. An error line's message text is not filtered, so one could carry a client address or id. | agora's tracing → journald | the beta relay host's journal, `Storage=volatile` (RAM) | ≤ ~8 days (`MaxRetentionSec=7day`, `MaxFileSec=1day`) or the next reboot (operator ruling 2026-10-11) |
@@ -1554,8 +1554,8 @@ measured at W2b if their distribution steps were deferred.
 4623 (`0b80ceda`), read in its private record (rr-beta-records-plan-1):*
 - **H2 held.** The TestFlight build, installed over the development-signed beta
   app, showed the same root and epoch, and signed the purchase's subscription
-  bind with that root. Deviation from W2 step 3: the root was the iPad test
-  mesh's live root, not a scratch root. One app holds one root and the TestFlight
+  bind with that root, as the row it made shows. Deviation from W2 step 3: the
+  root was the iPad test mesh's live root, not a scratch root. One app holds one root and the TestFlight
   build sees the development build's, so a scratch root would have displaced
   it. The house root was not involved.
 - **H4 held.** With the app closed, three TestFlight renewals arrived about a
@@ -1896,8 +1896,8 @@ rr-beta-records-plan-1.*
 - **BETA-1 (beta-records, 2026-12-12):** the operator, as the acceptance
   tester, installed LLM Root Beta 1.0 build 4623 (`0b80ceda`, the beta bundle
   id, the beta ring) from TestFlight on 2026-11-15 at W2b. The build was
-  uploaded for internal testing only (rr-beta-records-plan-1). Deviation: one
-  tester; broader onboarding waits for the rest of the gate. No pin: a fact
+  uploaded for internal testing only (rr-beta-records-plan-1). Deviation: at
+  W2b, not W2; one tester; broader onboarding waits for the rest of the gate. No pin: a fact
   about an install.
 - **BETA-2 (status, 2026-12-12):** shown at W2b (2026-11-15;
   rr-beta-records-plan-1): a purchase in the TestFlight build made an active
@@ -1920,7 +1920,9 @@ rr-beta-records-plan-1.*
   root. W3 (2026-11-13 and 14) moved the three running house seats, the macOS,
   Linux and Windows seats, to it, each validated before the next, and the
   production relay swapped its boot root last (rr-beta-records-plan-1). W4
-  (2026-11-23) retired the old root (rr-w4-verdict-1). The probe on the one Mac
+  (2026-11-23) retired the old root (rr-w4-verdict-1, within its stated
+  limits: no old-root voucher request was sent, and the deployed entitlement
+  image's source was not re-read). The probe on the one Mac
   seat with a Touch ID enrollment read `ready` after its switch, so nothing was
   re-enrolled. Deviation: only `ready` was ever read; the probe is
   not shown to tell it from `key_invalidated`. No pin: a fact about seats.
@@ -1931,32 +1933,34 @@ rr-beta-records-plan-1.*
   `owed/release-readiness/t1` has its fate (01 Accepted, 02–07 Fixed). Remains:
   the t1 dir's `Closed` at the cut's version (`tools/tracker/README.md`, close
   rule 4).
-- **BETA-7 (status, 2026-12-12):** `docs/beta/README.md` states each point
-  §Disclosure lists. Remains: its own footer holds it back from a tester until
-  `docs/beta/operator-runbook.md` Part D passes on the live beta hosts, and no
-  whole run of Part D is recorded.
+- **BETA-7 (beta-records, 2026-12-12):** `docs/beta/README.md` exists and
+  states each point §Disclosure lists. Deviation: its own footer holds it back
+  from a tester until `docs/beta/operator-runbook.md` Part D passes on the live
+  beta hosts, and no whole run of Part D is recorded. No pin: text.
 - **DIST-1 (status, 2026-12-12):** shown: the proxd bundles, the AppImage and
   the DMG gather the Rust crates' and npm packages' licence texts and `NOTICE`,
   and refuse to build without them (#836). Remains: LLM Root, which has no
   acknowledgments page on `main` (no Settings bundle and no licence file under
   `ios/`) and no archive check; `owed/release-readiness/t13/59` stays Owed.
-- **DIST-3 (status, 2026-12-12):** shown: the beta relay's journal is
-  memory-only for about eight days, with no events file, measured on
-  2026-11-12 (§Data inventory, the beta relay journal row; H14). Remains: the
-  production relay's drop-in and events file, and the purge of its old logs;
-  `owed/release-readiness/t13/65` stays Owed.
+- **DIST-3 (status, 2026-12-12):** shown: the beta relay's journal is set
+  memory-only for about eight days and the relay writes no events file
+  (§Data inventory, the beta relay journal row; H14); its `info` lines were
+  measured on 2026-11-12 to hold no client IP, seat endpoint id or root hash.
+  Remains: the production relay's drop-in and events file, and the purge of
+  its old logs; `owed/release-readiness/t13/65` stays Owed.
 - **DIST-4 (status, 2026-12-12):** shown: `owed/release-readiness/t13/66` is
   Fixed (#832), and `main` holds it. Recorded: the beta relay's agora was built
   from `bcd2b08d`, which holds the fix. Remains: what each relay host runs, read
-  on the host.
+  on the host, and that each outside proxd bundle comes from a commit that
+  holds it.
 - **DIST-5 (status, 2026-12-12):** shown: `owed/release-readiness/t13/67` is
   Fixed (#832), and `main` holds it. Recorded: the beta entitlement service's
   compose came from `e3380660`, which holds the fix commits. Remains: the
   running image's source commit, read on the host.
-- **DIST-6 (beta-records, 2026-12-12):** `owed/release-readiness/t13/68` is
-  Fixed (#828; its header holds the close text). Build 4623's commit
-  (`0b80ceda`) and `main` both hold it, and no LLM Root build has gone outside
-  the PBC. No pin: the item's own.
+- **DIST-6 (status, 2026-12-12):** shown: `owed/release-readiness/t13/68` is
+  Fixed (#828); build 4623's commit (`0b80ceda`) and `main` hold it; 4623 was
+  uploaded for internal testing only (rr-beta-records-plan-1). Recorded: no
+  later LLM Root upload. Remains: none for a build cut from `main`.
 - **DIST-13 (status, 2026-12-12):** shown: the approval-screen fixes are on
   `main` (#859, through #759), and build 4623 predates them. Remains: an LLM
   Root build that holds them, and the operator's VoiceOver check on it on a
@@ -1965,7 +1969,8 @@ rr-beta-records-plan-1.*
   beta. The beta ring has its own issuer keypair, entitlement service, relay
   and app build (`systems.proxenos.Root.beta`; its `Beta` configuration sets
   the one entitlement origin, held by `ios/tools/assert-bounded-egress.sh`
-  check 4), built at W2 (`docs/beta/operator-runbook.md`). On 2026-11-15 at
+  check 4, and check 4's both-directions harness,
+  `ios/tools/test-assert-bounded-egress.sh`, runs in CI), built at W2 (`docs/beta/operator-runbook.md`). On 2026-11-15 at
   W2b, production refused a beta-issued voucher at its issuer check
   (`unknown_issuer`) (rr-beta-records-plan-1). The two pieces the item asked to
   land first came with byzantion/10's P15 fix (#168): a malformed issuer pin
