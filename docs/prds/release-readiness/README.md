@@ -623,9 +623,8 @@ first epoch of the re-root is an unusual shape.
   above); TestFlight sends crash data and feedback to Apple, the desktop app
   reports nothing; the desktop app does not update itself while the
   repository is private; the AppImage is not signed and comes from the
-  operator directly; member certs need a ceremony every 90 days (30 if
-  0130 is not taken); losing the phone means re-pairing; no Windows testers;
-  the ring may be reset.
+  operator directly; member certs need a ceremony every 90 days; losing the
+  phone means re-pairing; no Windows testers; the ring may be reset.
 - CHANGELOG fragments (`changelog.d/`): the production phone app moves to the
   company team; proxd and the approval helper are signed by the company
   Developer ID (one keychain prompt per Mac seat); 0130's validity change.
@@ -1926,11 +1925,12 @@ rr-beta-records-plan-1.*
   re-enrolled. Deviation: only `ready` was ever read; the probe is
   not shown to tell it from `key_invalidated`. No pin: a fact about seats.
 - **BETA-6 (status, 2026-12-12):** of Appendix B's seven Gate-BETA futures,
-  0057, 0061, 0071, 0093 and 0197 are Resolved. 0130 and 0157 are Open, with
-  no operator-accepted line in their files. Every item of
+  0057, 0061, 0071, 0093 and 0197 are Resolved. 0130 and 0157 are Open, each
+  with an operator-accepted line in its file naming why the beta ships with it
+  open (rr-0130-shipopen-2, rr-0157-shipopen-1). Every item of
   `owed/release-readiness/t1` has its fate (01 Accepted, 02–07 Fixed). Remains:
-  0130 and 0157, and the t1 dir's `Closed` at the cut's version
-  (`tools/tracker/README.md`, close rule 4).
+  the t1 dir's `Closed` at the cut's version (`tools/tracker/README.md`, close
+  rule 4).
 - **BETA-7 (status, 2026-12-12):** `docs/beta/README.md` states each point
   §Disclosure lists. Remains: its own footer holds it back from a tester until
   `docs/beta/operator-runbook.md` Part D passes on the live beta hosts, and no

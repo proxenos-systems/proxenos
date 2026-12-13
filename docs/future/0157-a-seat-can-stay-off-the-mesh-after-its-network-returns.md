@@ -181,3 +181,18 @@ wedge and 1.5.0 not to; or a run across a real drop with `iroh=debug`. Neither w
 condition is unchanged, read with 1.5.0 for 1.4.1: the coordinator dial is bounded, and either a
 stalled drop reproduces under debug logging and the cause is fixed (here or upstream), or a run of
 drops on a build that ships 1.5.0 recovers every time.
+
+## Ships open for Gate BETA (2026-12-12)
+
+The line under which the beta ships with this item open, as the operator accepted it
+(rr-0157-shipopen-1):
+
+future/0157 ships open for Gate BETA (operator, 2026-12-12). Shipped: the coordinator dial is
+bounded (F1, #590), and the workspace carries iroh 1.5.0 (#876), whose relay fixes close three ways
+outbound relay traffic could stop. Not shown: that a seat whose network drops and returns always
+recovers; no stalled drop has been traced and no run of drops is recorded on a 1.5.0 build. The
+beta's residual: a seat can stay off the mesh after its network returns, until proxd restarts.
+
+The tester notice says so (`docs/beta/README.md`, "Joining, and keeping your mesh alive"). The
+item still closes by the condition above: a run of real network drops on a build that ships 1.5.0,
+recovering every time, or a stalled drop traced and its cause fixed.

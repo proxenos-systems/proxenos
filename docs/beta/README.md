@@ -56,10 +56,11 @@ anyone.
   yet: its ceremony composer only handles changes that touch no grants, and
   the tool that composes a new mesh doesn't ship in any download. So
   onboarding is a session with the operator.
-- **Your machines' certificates last 90 days** (30 days if the 90-day change
-  hasn't shipped yet when you join). Before they lapse, you sign a renewal
-  ceremony on your phone. If they lapse, your machines stop reaching each
-  other until you do.
+- **Your machines' certificates last 90 days.** Before they lapse, you sign a
+  renewal ceremony on your phone. If they lapse, your machines stop reaching
+  each other until you do.
+- **A machine can stay off the mesh after its network comes back.** If one
+  does, restart the Proxenos daemon on that machine; that brings it back.
 - **Losing your phone means re-pairing.** The root key lives in the phone's
   Secure Enclave and can't be backed up or restored. A new phone means a new
   root and setting up each machine again.

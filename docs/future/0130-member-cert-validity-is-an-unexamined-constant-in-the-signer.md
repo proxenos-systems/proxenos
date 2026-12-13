@@ -132,3 +132,19 @@ The item stays **Open** for the rest of its list. Refresh below half-life,
 the refresh line on the approval and the number itself remain with the
 live-factor-channel ADR. The 90-day stopgap is R4 (`55c113b2`, on
 `release-readiness/beta`).
+
+## Ships open for Gate BETA (2026-12-12)
+
+The line under which the beta ships with this item open, as the operator accepted it
+(rr-0130-shipopen-2, correcting rr-0130-shipopen-1 after `future/0120`'s fix):
+
+future/0130 ships open for Gate BETA (operator, 2026-11-15; corrected 2026-12-12). Shipped: 90-day
+member certs (R4), a seat-side ceiling that refuses any longer cert (T8.3), and the cert expiry date
+on every approval (T3). Open until the live-factor-channel ADR: a shorter lifetime chosen at the
+ceremony, refresh below half-life, an approval line naming the seats a ceremony renews, and the
+number itself. The beta's residual: renewal stays a manual, attended ceremony on the phone, and
+every cert in a mesh lapses at the same moment. At that moment every seat refuses the lapsed members
+and closes their connections within a tick (`future/0120`, #891), so the mesh's seats stop reaching
+each other over it, agent forwarding included (under enforcement `on`, a silent git outage in
+sandboxes), and no seat warns before the lapse (`owed/release-readiness/t13/110`). The tester notice
+states the 90 days and the lapse.
