@@ -81,7 +81,8 @@ find the page. The fix needs a plan and its own PR; neither is given here.
   with this item, whichever is worked first. The byzantion/phase-10 close text that records the
   filing of future/0061 (`docs/prds/byzantion/phase-10-billing-and-subscription.md:1405-1407`) is a
   closed record of its own observation and is not edited; this item measured build 4623 only.
-  (2026-12-12) future/0061's body carries the correction; its title is unchanged.
+  (2026-12-12) future/0061's body carries the correction; its title is unchanged; the title's
+  correction stays owed, with this item's fix or future/0061's.
 
 ## Severity
 

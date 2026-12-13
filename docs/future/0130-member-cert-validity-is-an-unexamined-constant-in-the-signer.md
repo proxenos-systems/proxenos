@@ -21,7 +21,7 @@
 > gortyn/4 fleet-ops window (2026-09-21,
 > `docs/prds/gortyn/results/M4-fleet-ops.md` finding 1), whose early run moved
 > the cert deadline by seven days while every grant it minted runs ninety.
-> (Since `future/0120`'s fix the lapse alone partitions it: the 2026-11-29
+> (Since `future/0120`'s fix the lapse alone partitions the fleet: the 2026-11-29
 > correction below.)
 > **Trigger:** the live-factor-channel ADR (use-driven refresh), which decides
 > the number; or, before it, use-driven refresh slipping past mid-October

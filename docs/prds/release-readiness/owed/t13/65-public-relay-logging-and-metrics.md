@@ -38,6 +38,6 @@ survive it.
 
 The beta relay has the logging part: its journal is set memory-only for about eight days and the
 relay writes no events file (the PRD's §Data inventory, the beta relay journal row; H14), and its
-`info` lines were measured on 2026-11-12 at W2 to hold no client IP, no seat's endpoint id and no
-root hash. The production relay's part remains: its drop-in, `events_jsonl` unset, and the purge
+`info` lines were measured on 2026-11-12 to hold no client IP, no seat's endpoint id and no root
+hash. The production relay's part remains: its drop-in, `events_jsonl` unset, and the purge
 of its old logs. The item stays Owed.

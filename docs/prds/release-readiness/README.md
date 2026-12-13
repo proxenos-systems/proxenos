@@ -1555,9 +1555,9 @@ measured at W2b if their distribution steps were deferred.
 - **H2 held.** The TestFlight build, installed over the development-signed beta
   app, showed the same root and epoch, and signed the purchase's subscription
   bind with that root, as the row it made shows. Deviation from W2 step 3: the
-  root was the iPad test mesh's live root, not a scratch root. One app holds one root and the TestFlight
-  build sees the development build's, so a scratch root would have displaced
-  it. The house root was not involved.
+  root was the iPad test mesh's live root, not a scratch root. One app holds
+  one root and the TestFlight build sees the development build's, so a scratch
+  root would have displaced it. The house root was not involved.
 - **H4 held.** With the app closed, three TestFlight renewals arrived about a
   day apart, each within about five minutes of its derived due time, and the
   row stayed current from the renewal notifications alone, with no bind
@@ -1897,8 +1897,8 @@ rr-beta-records-plan-1.*
   tester, installed LLM Root Beta 1.0 build 4623 (`0b80ceda`, the beta bundle
   id, the beta ring) from TestFlight on 2026-11-15 at W2b. The build was
   uploaded for internal testing only (rr-beta-records-plan-1). Deviation: at
-  W2b, not W2; one tester; broader onboarding waits for the rest of the gate. No pin: a fact
-  about an install.
+  W2b, not W2; one tester; broader onboarding waits for the rest of the gate.
+  No pin: a fact about an install.
 - **BETA-2 (status, 2026-12-12):** shown at W2b (2026-11-15;
   rr-beta-records-plan-1): a purchase in the TestFlight build made an active
   row on the beta ring; with the comp row removed, the beta issuer minted a
@@ -1951,8 +1951,8 @@ rr-beta-records-plan-1.*
 - **DIST-4 (status, 2026-12-12):** shown: `owed/release-readiness/t13/66` is
   Fixed (#832), and `main` holds it. Recorded: the beta relay's agora was built
   from `bcd2b08d`, which holds the fix. Remains: what each relay host runs, read
-  on the host, and that each outside proxd bundle comes from a commit that
-  holds it.
+  on the host, and that each outside artifact that carries proxd (the proxd
+  bundles, the DMG and the AppImage) comes from a commit that holds it.
 - **DIST-5 (status, 2026-12-12):** shown: `owed/release-readiness/t13/67` is
   Fixed (#832), and `main` holds it. Recorded: the beta entitlement service's
   compose came from `e3380660`, which holds the fix commits. Remains: the
@@ -1960,7 +1960,8 @@ rr-beta-records-plan-1.*
 - **DIST-6 (status, 2026-12-12):** shown: `owed/release-readiness/t13/68` is
   Fixed (#828); build 4623's commit (`0b80ceda`) and `main` hold it; 4623 was
   uploaded for internal testing only (rr-beta-records-plan-1). Recorded: no
-  later LLM Root upload. Remains: none for a build cut from `main`.
+  later LLM Root upload. Remains: that the first outside LLM Root build comes
+  from a commit that holds #828 (any build from `main` does).
 - **DIST-13 (status, 2026-12-12):** shown: the approval-screen fixes are on
   `main` (#859, through #759), and build 4623 predates them. Remains: an LLM
   Root build that holds them, and the operator's VoiceOver check on it on a
@@ -1970,9 +1971,10 @@ rr-beta-records-plan-1.*
   and app build (`systems.proxenos.Root.beta`; its `Beta` configuration sets
   the one entitlement origin, held by `ios/tools/assert-bounded-egress.sh`
   check 4, and check 4's both-directions harness,
-  `ios/tools/test-assert-bounded-egress.sh`, runs in CI), built at W2 (`docs/beta/operator-runbook.md`). On 2026-11-15 at
-  W2b, production refused a beta-issued voucher at its issuer check
-  (`unknown_issuer`) (rr-beta-records-plan-1). The two pieces the item asked to
+  `ios/tools/test-assert-bounded-egress.sh`, runs in CI), built at W2
+  (`docs/beta/operator-runbook.md`). On 2026-11-15 at W2b, production refused a
+  beta-issued voucher at its issuer check (`unknown_issuer`)
+  (rr-beta-records-plan-1). The two pieces the item asked to
   land first came with byzantion/10's P15 fix (#168): a malformed issuer pin
   fails the relay at startup (`load_issuer_pins`), and a voucher verifies only
   where its issuer is pinned. Deviation: the pre-release ring is not built
