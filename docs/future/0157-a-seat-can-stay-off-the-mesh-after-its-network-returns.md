@@ -193,6 +193,11 @@ outbound relay traffic could stop. Not shown: that a seat whose network drops an
 recovers; no stalled drop has been traced and no run of drops is recorded on a 1.5.0 build. The
 beta's residual: a seat can stay off the mesh after its network returns, until proxd restarts.
 
+*Note (2026-12-13):* "Shipped" in that line means merged to `main`; the relay fixes are as the
+2026-11-24 section above reads them from the 1.4.1 to 1.5.0 diff, with no test run; and the one
+recorded beta DMG (2026-11-15, the PRD's BETA-4) predates #876, so a tester has them only from a
+DMG built after it.
+
 The tester notice says so (`docs/beta/README.md`, "Joining, and keeping your mesh alive"). The
 item still closes by the condition above: a run of real network drops on a build that ships 1.5.0,
 recovering every time, or a stalled drop traced and its cause fixed.

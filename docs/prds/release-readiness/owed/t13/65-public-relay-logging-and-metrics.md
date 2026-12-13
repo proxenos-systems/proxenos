@@ -32,12 +32,13 @@ survive it.
 ## Bounds
 
 - Building the metrics is not needed to fix this item; the constraints above are.
-- A candidate to fold into the planned rebuild of fsn1 on iroh 1.4.1.
+- A candidate to fold into the planned rebuild of fsn1 on the workspace's iroh (1.5.0 since #876).
 
 ## Progress (2026-12-12)
 
-The beta relay has the logging part: its journal is set memory-only for about eight days and the
-relay writes no events file (the PRD's §Data inventory, the beta relay journal row; H14), and its
-`info` lines were measured on 2026-11-12 to hold no client IP, no seat's endpoint id and no root
-hash. The production relay's part remains: its drop-in, `events_jsonl` unset, and the purge
-of its old logs. The item stays Owed.
+The beta relay has the logging part, as recorded: read-only reads on 2026-11-12 measured its `info`
+lines to hold no client IP, no seat's endpoint id and no root hash (rr-w2-docs-3), and its journal
+is configured memory-only for about eight days with the events file unset (the PRD's §Data
+inventory, the beta relay journal row; H14). No host read of that setting is recorded (the beta
+runbook's Part D). The production relay's part remains: its drop-in, `events_jsonl` unset, and the
+purge of its old logs. The item stays Owed.

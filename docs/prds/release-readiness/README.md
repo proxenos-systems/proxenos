@@ -623,8 +623,10 @@ first epoch of the re-root is an unusual shape.
   above); TestFlight sends crash data and feedback to Apple, the desktop app
   reports nothing; the desktop app does not update itself while the
   repository is private; the AppImage is not signed and comes from the
-  operator directly; member certs need a ceremony every 90 days; losing the
-  phone means re-pairing; no Windows testers; the ring may be reset.
+  operator directly; member certs need a ceremony every 90 days; a machine can
+  stay off the mesh after its network returns, until proxd restarts
+  (`future/0157`); losing the phone means re-pairing; no Windows testers; the
+  ring may be reset.
 - CHANGELOG fragments (`changelog.d/`): the production phone app moves to the
   company team; proxd and the approval helper are signed by the company
   Developer ID (one keychain prompt per Mac seat); 0130's validity change.
@@ -1924,8 +1926,10 @@ rr-beta-records-plan-1.*
   limits: no old-root voucher request was sent, and the deployed entitlement
   image's source was not re-read). The probe on the one Mac
   seat with a Touch ID enrollment read `ready` after its switch, so nothing was
-  re-enrolled. Deviation: only `ready` was ever read; the probe is
-  not shown to tell it from `key_invalidated`. No pin: a fact about seats.
+  re-enrolled. Deviation: at W3 only `ready` was read, so W3 did not show the
+  probe telling it from `key_invalidated` (at gortyn/phase-6's M6.1 a helper's
+  probe answered `failed key_invalidated` at readiness: P6-3's amendment). No
+  pin: a fact about seats.
 - **BETA-6 (status, 2026-12-12):** of Appendix B's seven Gate-BETA futures,
   0057, 0061, 0071, 0093 and 0197 are Resolved. 0130 and 0157 are Open, each
   with an operator-accepted line in its file naming why the beta ships with it
@@ -1934,20 +1938,29 @@ rr-beta-records-plan-1.*
   the t1 dir's `Closed` at the cut's version (`tools/tracker/README.md`, close
   rule 4).
 - **BETA-7 (beta-records, 2026-12-12):** `docs/beta/README.md` exists and
-  states each point §Disclosure lists. Deviation: its own footer holds it back
-  from a tester until `docs/beta/operator-runbook.md` Part D passes on the live
-  beta hosts, and no whole run of Part D is recorded. No pin: text.
+  states each point §Disclosure lists. Deviation: its subscription row gives
+  that row's retention by its outer bound (the beta's end) and does not name
+  the row's rebind bookkeeping (§Data inventory, the beta subscription rows);
+  and its own footer holds it back from a tester until
+  `docs/beta/operator-runbook.md` Part D passes on the live beta hosts, and no
+  whole run of Part D is recorded. No pin: text.
 - **DIST-1 (status, 2026-12-12):** shown: the proxd bundles, the AppImage and
-  the DMG gather the Rust crates' and npm packages' licence texts and `NOTICE`,
-  and refuse to build without them (#836). Remains: LLM Root, which has no
-  acknowledgments page on `main` (no Settings bundle and no licence file under
-  `ios/`) and no archive check; `owed/release-readiness/t13/59` stays Owed.
-- **DIST-3 (status, 2026-12-12):** shown: the beta relay's journal is set
-  memory-only for about eight days and the relay writes no events file
-  (§Data inventory, the beta relay journal row; H14); its `info` lines were
-  measured on 2026-11-12 to hold no client IP, seat endpoint id or root hash.
-  Remains: the production relay's drop-in and events file, and the purge of
-  its old logs; `owed/release-readiness/t13/65` stays Owed.
+  the DMG gather the Rust crates' and npm packages' licence texts and `NOTICE`
+  (#836). A bundle or an AppImage refuses to build without them unless the
+  build opts out (`PROXENOS_ALLOW_NO_LICENCES=1`, for a build that stays inside
+  the PBC); a notarized DMG refuses without them, and an ad-hoc DMG only warns.
+  Remains: that each outside artifact was built without the opt-out (a bundle
+  or an AppImage) or notarized (a DMG); LLM Root, which has no acknowledgments
+  page on `main` (no Settings bundle and no licence file under `ios/`) and no
+  archive check; `owed/release-readiness/t13/59` stays Owed.
+- **DIST-3 (status, 2026-12-12):** recorded: read-only reads of the beta relay
+  on 2026-11-12 measured its `info` lines to hold no client IP, seat endpoint
+  id or root hash (rr-w2-docs-3). Its journal is configured memory-only for
+  about eight days and its config leaves the events file unset (§Data inventory,
+  the beta relay journal row; H14); no host read of that setting is recorded
+  (`docs/beta/operator-runbook.md` Part D). Remains: that host read; the
+  production relay's drop-in and events file, and the purge of its old logs;
+  `owed/release-readiness/t13/65` stays Owed.
 - **DIST-4 (status, 2026-12-12):** shown: `owed/release-readiness/t13/66` is
   Fixed (#832), and `main` holds it. Recorded: the beta relay's agora was built
   from `bcd2b08d`, which holds the fix. Remains: what each relay host runs, read
