@@ -1,9 +1,12 @@
 # PRD: release-readiness — from gortyn/phase-6 to the internal TestFlight beta and the public release
 
-> **Status:** IN PROGRESS (2026-10-18). A plan plus the record of what has
+> **Status:** IN PROGRESS (2026-12-12). A plan plus the record of what has
 > merged: R1–R4 (into `release-readiness/beta`), R4b, F2, F3 and T3 pass 1 are
 > merged; F1 has only its dial bound (#590; 0157 stays open); T4, T7a–T7d,
-> T9a/b and T8 S0a/S0b/B1 are on `main`; W1–W4 have not run.
+> T9a/b and T8 S0a/S0b/B1 are on `main`. W1–W4 ran between 2026-11-05 and
+> 2026-11-23 (W2b on 2026-11-15 and 11-18), and the beta branch merged into
+> `main` with #759 (2026-12-09). Gate BETA's state: §Close texts, the
+> 2026-12-12 block; what merged since: `git log`.
 > Originally PLANNED (2026-10-06). Written by the release-readiness S0 session
 > (Opus 5.5) from the plan approved on 2026-10-05. That plan was made in a
 > Fable 5.1 session from six Sonnet inventories (the open `future/` items, the
@@ -1548,6 +1551,28 @@ export-compliance questions (rr-h6-1); it gates a build reaching testers, not
 R2's merge. The exemption key stays out of the project. H2/H4/H5 are
 measured at W2b if their distribution steps were deferred.
 
+*As run at W2b (2026-11-15; H4 at its second sitting, 2026-11-18), on build
+4623 (`0b80ceda`), read in its private record (rr-beta-records-plan-1):*
+- **H2 held.** The TestFlight build, installed over the development-signed beta
+  app, showed the same root and epoch, and signed the purchase's subscription
+  bind with that root. Deviation from W2 step 3: the root was the iPad test
+  mesh's live root, not a scratch root. One app holds one root and the TestFlight
+  build sees the development build's, so a scratch root would have displaced
+  it. The house root was not involved.
+- **H4 held.** With the app closed, three TestFlight renewals arrived about a
+  day apart, each within about five minutes of its derived due time, and the
+  row stayed current from the renewal notifications alone, with no bind
+  (rr-w2b-0061-verdicts-1).
+- **H5 was not measured:** BETA-3 has not run. The app has no refund path (its
+  subscription page offers Restore only), so the refund arm needs a refund from
+  Apple's side.
+- **H6 held for build 4623:** the operator's export-compliance answers needed
+  no documentation (rr-h6-1).
+- The service's container log is deleted at each weekly recreate (§Data
+  inventory), and the purchase's own bind line was lost that way before it
+  was read. A sitting that measures from that log reads it before the next
+  recreate.
+
 (H10 — a second proxd on one seat — is withdrawn: the tree shows it would
 hijack the live seat.)
 
@@ -1861,6 +1886,107 @@ with a per-item line here: what shipped, the deviation, and the pinning test
 
 - **DIST-7 (docs-lane-j, 2026-11-27):** `owed/release-readiness/t13/70` is
   Fixed (its header holds the close text and the sweep). No pin: text only.
+
+*Gate BETA and outside distribution, 2026-12-12 (beta-records). Each item has a
+close text when every leg was read at its source. Otherwise it has a dated
+status line naming what is shown (read at its source) or recorded (known only
+from a session's relayed report), and what remains. An item with nothing met
+has no line. Facts from the W2b and W3 private records cite
+rr-beta-records-plan-1.*
+
+- **BETA-1 (beta-records, 2026-12-12):** the operator, as the acceptance
+  tester, installed LLM Root Beta 1.0 build 4623 (`0b80ceda`, the beta bundle
+  id, the beta ring) from TestFlight on 2026-11-15 at W2b. The build was
+  uploaded for internal testing only (rr-beta-records-plan-1). Deviation: one
+  tester; broader onboarding waits for the rest of the gate. No pin: a fact
+  about an install.
+- **BETA-2 (status, 2026-12-12):** shown at W2b (2026-11-15;
+  rr-beta-records-plan-1): a purchase in the TestFlight build made an active
+  row on the beta ring; with the comp row removed, the beta issuer minted a
+  voucher from that row alone; the beta relay accepted the voucher; and
+  production refused the same voucher at its issuer check (`unknown_issuer`).
+  The purchase ran in Apple's sandbox environment with a regular Apple
+  Account, not a Sandbox tester account. Remains: a member's admission at the
+  beta relay (the relay answered `endpoint not in mesh membership`: the voucher
+  accepted, no member admitted, since no tool presents a voucher without a
+  seat), and the purchase's own bind line, lost to the weekly container
+  recreate (rr-w2b-0061-verdicts-1).
+- **BETA-4 (status, 2026-12-12):** recorded: a DMG built at `23c65fc9` on
+  2026-11-15, signed under the company Developer ID, notarized and stapled.
+  Remains: the DMG's build inputs have changed since (`git diff --stat
+  23c65fc9..` over `app/` and the two build scripts: 10 files at 2026-12-12),
+  so a DMG rebuilt and notarized at the cut; and the AppImage, of which no
+  build is recorded.
+- **BETA-5 (beta-records, 2026-12-12):** the house fleet runs under the new
+  root. W3 (2026-11-13 and 14) moved the three running house seats, the macOS,
+  Linux and Windows seats, to it, each validated before the next, and the
+  production relay swapped its boot root last (rr-beta-records-plan-1). W4
+  (2026-11-23) retired the old root (rr-w4-verdict-1). The probe on the one Mac
+  seat with a Touch ID enrollment read `ready` after its switch, so nothing was
+  re-enrolled. Deviation: only `ready` was ever read; the probe is
+  not shown to tell it from `key_invalidated`. No pin: a fact about seats.
+- **BETA-6 (status, 2026-12-12):** of Appendix B's seven Gate-BETA futures,
+  0057, 0061, 0071, 0093 and 0197 are Resolved. 0130 and 0157 are Open, with
+  no operator-accepted line in their files. Every item of
+  `owed/release-readiness/t1` has its fate (01 Accepted, 02–07 Fixed). Remains:
+  0130 and 0157, and the t1 dir's `Closed` at the cut's version
+  (`tools/tracker/README.md`, close rule 4).
+- **BETA-7 (status, 2026-12-12):** `docs/beta/README.md` states each point
+  §Disclosure lists. Remains: its own footer holds it back from a tester until
+  `docs/beta/operator-runbook.md` Part D passes on the live beta hosts, and no
+  whole run of Part D is recorded.
+- **DIST-1 (status, 2026-12-12):** shown: the proxd bundles, the AppImage and
+  the DMG gather the Rust crates' and npm packages' licence texts and `NOTICE`,
+  and refuse to build without them (#836). Remains: LLM Root, which has no
+  acknowledgments page on `main` (no Settings bundle and no licence file under
+  `ios/`) and no archive check; `owed/release-readiness/t13/59` stays Owed.
+- **DIST-3 (status, 2026-12-12):** shown: the beta relay's journal is
+  memory-only for about eight days, with no events file, measured on
+  2026-11-12 (§Data inventory, the beta relay journal row; H14). Remains: the
+  production relay's drop-in and events file, and the purge of its old logs;
+  `owed/release-readiness/t13/65` stays Owed.
+- **DIST-4 (status, 2026-12-12):** shown: `owed/release-readiness/t13/66` is
+  Fixed (#832), and `main` holds it. Recorded: the beta relay's agora was built
+  from `bcd2b08d`, which holds the fix. Remains: what each relay host runs, read
+  on the host.
+- **DIST-5 (status, 2026-12-12):** shown: `owed/release-readiness/t13/67` is
+  Fixed (#832), and `main` holds it. Recorded: the beta entitlement service's
+  compose came from `e3380660`, which holds the fix commits. Remains: the
+  running image's source commit, read on the host.
+- **DIST-6 (beta-records, 2026-12-12):** `owed/release-readiness/t13/68` is
+  Fixed (#828; its header holds the close text). Build 4623's commit
+  (`0b80ceda`) and `main` both hold it, and no LLM Root build has gone outside
+  the PBC. No pin: the item's own.
+- **DIST-13 (status, 2026-12-12):** shown: the approval-screen fixes are on
+  `main` (#859, through #759), and build 4623 predates them. Remains: an LLM
+  Root build that holds them, and the operator's VoiceOver check on it on a
+  real phone (rr-voiceover-check-3).
+- **0057 (beta-records, 2026-12-12):** the ring decision is executed for the
+  beta. The beta ring has its own issuer keypair, entitlement service, relay
+  and app build (`systems.proxenos.Root.beta`; its `Beta` configuration sets
+  the one entitlement origin, held by `ios/tools/assert-bounded-egress.sh`
+  check 4), built at W2 (`docs/beta/operator-runbook.md`). On 2026-11-15 at
+  W2b, production refused a beta-issued voucher at its issuer check
+  (`unknown_issuer`) (rr-beta-records-plan-1). The two pieces the item asked to
+  land first came with byzantion/10's P15 fix (#168): a malformed issuer pin
+  fails the relay at startup (`load_issuer_pins`), and a voucher verifies only
+  where its issuer is pinned. Deviation: the pre-release ring is not built
+  (`future/0219`). The tests are on `main` and run in CI:
+  `a_rings_voucher_verifies_only_where_its_issuer_is_pinned`
+  (`crates/proxenos-agora/src/access.rs`) and
+  `a_malformed_pin_bails_naming_the_path_and_the_length`
+  (`crates/proxenos-agora/src/lib.rs`). No discrimination run is cited for
+  them, so they are named tests, not a proof.
+- **0061 (beta-records, 2026-12-12):** R2's fix (#609) holds on a TestFlight
+  build. At W2b's second sitting (2026-11-18), on build 4623, with three
+  renewals queued while the app was closed, a relaunch and one visit of the
+  Relay subscription page gave one biometric prompt (Touch ID on the device
+  used) and one bind, an existing row updated with the same root; the old
+  defect gives three of each (rr-w2b-0061-verdicts-1). Deviations: on that
+  build the page visit, not the launch, delivers the queued renewals
+  (`owed/release-readiness/t14/01`), and a second relaunch was needed after the
+  first process's delivery failed offline. No pin: CI pins the ordering only
+  (#609); this is a device read.
 
 *Close texts (2026-10-12, release-readiness/T9 — the referenced form: each
 item below is indexed by a record in `results/`, built with `tools/evidence`
