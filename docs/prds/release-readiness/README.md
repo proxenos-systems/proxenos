@@ -343,7 +343,9 @@ numbered SRC-n. Done when:
   whose worst effect is outside denial of service and address disclosure
   has the operator's pick (fixed before the flip, or accepted and named in
   the security posture statement), and a delta at the flip's declared head
-  adds none unpicked.
+  adds none unpicked. The statement is
+  [`docs/security-posture.md`](../../security-posture.md); its last section
+  is the procedure that runs the delta at a given head.
 - **SRC-3** Private vulnerability reporting is live and tested at the flip:
   reporting is enabled; a test report from an account outside the
   maintainers arrives and is closed; a test message to the security address

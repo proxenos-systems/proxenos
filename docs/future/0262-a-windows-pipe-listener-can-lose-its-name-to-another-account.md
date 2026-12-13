@@ -3,7 +3,9 @@
 > **Status:** Open
 > **Kind:** defect
 > **Severity:** minor
-> **Blocking:** Not blocking. When `proxenos_ipc`'s named-pipe listener
+> **Blocking:** **The first signed Windows binary** (rr-sweep-picks-1): fixed
+> before it ships; accepted at the source gate (PRD SRC-2) and named in
+> `docs/security-posture.md`. When `proxenos_ipc`'s named-pipe listener
 > cannot stand up a pipe instance (resource exhaustion), it drops the
 > instance in hand. With no other connection open, that frees the pipe's
 > name until the listener's refill, and the refill creates without

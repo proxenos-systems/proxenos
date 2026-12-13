@@ -3,7 +3,9 @@
 > **Kind:** hardening
 > **Severity:** medium
 > **Owed-because:** later-phase
-> **Blocking:** Gate RELEASE (T9; REL-9, beside t9/05): On a released Windows seat with a standard
+> **Blocking:** Gate RELEASE (T9; REL-9, beside t9/05); and **the first signed
+> Windows binary** (rr-sweep-picks-1): fixed before it ships; accepted at the source gate
+> (PRD SRC-2) and named in `docs/security-posture.md`: On a released Windows seat with a standard
 > user, an administrator who runs `install-service` from a folder that user can modify gives the
 > user a path to SYSTEM at the next service start. The item's own Gate section already says this;
 > the header line only restates it (rr-owed-gates-1117-1).

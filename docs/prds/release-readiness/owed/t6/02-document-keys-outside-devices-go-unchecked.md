@@ -2,7 +2,9 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** cost
-> **Blocking:** Gate RELEASE (REL-9; T6): A Windows user who installs the release runs a
+> **Blocking:** Gate RELEASE (REL-9; T6); and **the first signed
+> Windows binary** (rr-sweep-picks-1): fixed before it ships; accepted at the source gate
+> (PRD SRC-2) and named in `docs/security-posture.md`: A Windows user who installs the release runs a
 > LocalSystem helper that takes its VM document from any process running as that user, and keys
 > outside `Devices` go to HCS unchecked. If HCS opens what they name on the helper's authority
 > (assumed in the item, unmeasured), that is a path from the user to files only SYSTEM may reach.
