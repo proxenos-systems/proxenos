@@ -19,6 +19,8 @@
 | rr-scrub-review1-triage-1 | 2026-12-06 | Arbiter, with the operator on five asked items: the PR review's findings in docs and the address check are fixed, the edited evidence is restored, and the relay's encoded form in a spike record stays. [§](#rr-scrub-review1-triage-1--the-pr-reviews-findings-docs-and-script-fixed-evidence-restored) |
 | rr-scrub-delta1-triage-1 | 2026-12-06 | Arbiter: the review delta's eight text findings go in one docs commit: a disclosure note beside the evidence that stays scrubbed, pointers from two close texts to the evidence that holds the value, and the allow-list header, the runner docs and two fragment entries made exact. [§](#rr-scrub-delta1-triage-1--the-review-deltas-findings-one-docs-commit) |
 | rr-901-scrub-table-1 | 2026-12-12 | Arbiter: after main is merged in, the scrub replaces the values main brought: the production entitlement host's and relay's addresses become the runbook's placeholders, two seats lose the private domain, and the infra repo's name becomes "the infra repo"; each replacement is in place and changes no meaning, so owed t13/106 stays owed. [§](#rr-901-scrub-table-1--the-values-main-brought-in-are-replaced-in-place-meaning-unchanged) |
+| rr-901-round1-precheck-1 | 2026-12-12 | Arbiter: owed t13/86 does not close on (A) and (B) alone once main adds class (D): the operator's later pick (rr-759-r14-3) replaces the rehearsal's name-shaped App Store ids at head in live prose, over the earlier keep (rr-scrub-r2-q6-2); the App Store Connect key id stays public, so the scrub leaves it as it is, and the personal signing team id, which the scrub already replaced, stays replaced. [§](#rr-901-round1-precheck-1--class-d-closes-in-live-prose-the-key-id-stays) |
+| rr-901-classd-picks-1 | 2026-12-12 | Operator: the five closed byzantion evidence files, the seven Apple-signed test fixtures and the test literals that must equal them keep the rehearsal's ids as captured; owed t13/86's close lists them by path and count. [§](#rr-901-classd-picks-1--evidence-fixtures-and-test-literals-keep-the-ids) |
 
 ### rr-classa-keep-pinned-1 — pinned records keep their public infrastructure addresses under a tracked exception
 
@@ -208,4 +210,24 @@
 - **Question:** Main's text since the branch's last merge holds the production entitlement host's address, the production relay's address, the seats' private domain and the infra repo's name, in the beta operator runbook, the entitlement service's README and the Linux runner doc. What replaces each, and does the scrub correct the beta runbook's Part A, whose commands name the production host (owed t13/106)?
 - **Decision:** In the beta operator runbook the entitlement host's address becomes `<production entitlement host>` in commands and `<production entitlement host address>` on the DNS lines, so each command still shows which host it acts on; in the entitlement service's README, production's own procedure, it becomes `<entitlement host>`; prose names the host. The relay's address becomes `<fsn1>`, the placeholder the runbook already uses, not the relay's public name. The seats are named bare. The infra repo is "the infra repo". No line is added, removed or re-wrapped. Part A keeps naming the production host, and t13/106 stays owed.
 - **Why:** The scrub replaces values and changes no meaning: correcting Part A is t13/106's fix, not the scrub's, and a neutral placeholder beside the runbook's beta one would hide which host Part A acts on. A command naming the relay's public name would state that ssh reaches the host by that name, which was not checked. Owed items cite the runbook by line number.
+- **Supersedes:** none
+
+### rr-901-round1-precheck-1 — class (D) closes in live prose; the key id stays
+
+- **Date:** 2026-12-12
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** Main added class (D) to owed t13/86 and widened its close to cover it, after the branch had set the item Fixed for (A) and (B); git merged both sides cleanly. Which ruling holds for the rehearsal's name-shaped App Store ids, the 2026-12-06 keep or the 2026-12-08 pick, and does the scrub replace the App Store Connect key id, or restore the personal signing team id it already replaced?
+- **Decision:** The later operator pick (rr-759-r14-3) holds for these ids: each is replaced at head in live prose, with the whole name-shaped family in scope, and the follow-ups as-built is corrected to say so. The key id stays public under the same pick, so the scrub leaves it as it is (no placeholder for it was ever committed); the personal signing team id, which the scrub already replaced, stays replaced. The close is a one-time search, not a standing lint, checked against a planted literal.
+- **Why:** The later pick supersedes the earlier keep for these ids, and a Fixed item whose close misses a class it names would let the public flip go ahead with the values in the tree.
+- **Supersedes:** none
+
+### rr-901-classd-picks-1 — evidence, fixtures and test literals keep the ids
+
+- **Date:** 2026-12-12
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The pick says every file, but the ids are also in five closed byzantion evidence files, inside the seven Apple-signed test fixtures' payloads (an edit breaks Apple's signature) and in the test literals that must equal them. Do those keep them?
+- **Decision:** Yes, all three keep them as captured. Owed t13/86's close lists each by path and count, with one clause of reason; the exception file is unchanged (it knows classes A and B only).
+- **Why:** The evidence stays as captured under the scrub's scope; the fixtures are the byzantion/10.5b hard gate's committed conformance evidence and cannot be re-signed.
 - **Supersedes:** none

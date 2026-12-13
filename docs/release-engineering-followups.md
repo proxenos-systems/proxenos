@@ -1028,10 +1028,15 @@ links here rather than carrying the detail inline.
   for an address token keep theirs, rr-scrub-trial1-1), the private
   infrastructure repository's name, and the personal signing team id and
   identity. What stays true, and is accepted as public: the seat and host
-  names, the hardware, the relays' public host names, and the App Store ids
-  of the sandbox rehearsal, which carry the operator's name
-  (rr-scrub-r2-q6-2). History is not rewritten (REL-10), so every removed
-  value stays in the commits before it.
+  names, the hardware, the relays' public host names, and the App Store
+  Connect key id (rr-759-r14-3). The sandbox rehearsal's App Store ids,
+  which carry the operator's name, were kept at first
+  (rr-scrub-r2-q6-2); the later pick rr-759-r14-3 replaced them at head in
+  live prose with placeholders. Owed t13/86 lists the files that keep them
+  as captured: the Apple-signed test fixtures, the test literals that must
+  equal them, and five closed byzantion records (rr-901-classd-picks-1).
+  History is not rewritten (REL-10), so every removed value stays in the
+  commits before it.
   Closed records whose bytes a validator or a held digest pins keep their
   values. `scripts/private-value-exceptions.tsv` lists them with an exact
   count and the file's sha256 each: class A (a denylisted public address,
@@ -1415,7 +1420,7 @@ links here rather than carrying the detail inline.
   `/v1/subscribe`, then present the archived artifact and watch the service
   answer 403 `subscription_not_live`. **That rehearsal is the gate on the first
   real purchase, and it is deliberately deferred to the developer-account swap**
-  (throwaway `dustin.douglas.TestingPleaseIgnore` → the Proxenos Systems
+  (throwaway `<rehearsal-bundle-id>` → the Proxenos Systems
   account and the real identifiers). Running it now against the throwaway
   account would prove a ring that is about to be discarded — `future/0057`'s
   point exactly, since a ring is `{issuer keypair, entitlementd, relay set, app

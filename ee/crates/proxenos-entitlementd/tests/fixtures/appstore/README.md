@@ -22,10 +22,12 @@ artifact's own `signedDate`, never at wall clock.
 - Deployment: `https://entitlement.proxenos.systems`, image
   `proxenos-entitlementd:m1051-728de4a` (the 10.5.1 pin; never instrumented —
   capture is post-hoc via the App Store Server API from a local build).
-- Identity: bundle id `dustin.douglas.TestingPleaseIgnore`, products
-  `dustin.douglas.relay.{monthly,yearly}`, environment Sandbox (Runbook 3
-  step 0 — the namespaced throwaway identity; production ids differ on
-  purpose).
+- Identity: bundle id `<rehearsal-bundle-id>`, products
+  `<rehearsal-product-ids>` (monthly and yearly), environment Sandbox
+  (Runbook 3 step 0 — the namespaced throwaway identity; production ids
+  differ on purpose). The signed payloads still carry the rehearsal's real
+  ids as captured: Apple's signature pins them, so they stay (owed
+  release-readiness t13/86 lists them).
 - Captured with (Runbook 3 step 9; sandbox history is kept only 30 days):
 
   ```

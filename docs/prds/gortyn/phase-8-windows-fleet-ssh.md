@@ -1516,7 +1516,7 @@ fleet and the close; PR #733 into `gortyn/phase-8`; evidence
     `--expect-loopback` exited 0 twice, mjolnir `wildcard` with external
     `open` and `expect=open`, thor and odin `closed`/`loopback`. Its first
     three runs exited 1 on thor's DNS record (a stale address;
-    [`M8.5-real-fleet.md`](results/M8.5-real-fleet.md):141-143 has both
+    [`M8.5-real-fleet.md`](results/M8.5-real-fleet.md):144-146 has both
     readings), which the operator corrected; run 1 also read saga's
     on-node leg as `error`
     and run 2 odin's, once each, both read right in runs 3–5 and untraced

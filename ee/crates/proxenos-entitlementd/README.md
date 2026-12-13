@@ -341,7 +341,7 @@ its next refresh. Doing step 1 late rejects every seat immediately.
 
 > **STATUS: EXECUTED IN FULL (2026-08-05/06).** Steps 0–5 ran on the personal
 > Apple Developer membership (team `ABCDE12345`, throwaway App ID
-> `dustin.douglas.TestingPleaseIgnore`); steps 6–9 ran at the byzantion/10.5b
+> `<rehearsal-bundle-id>`); steps 6–9 ran at the byzantion/10.5b
 > device leg once 10.6a's public HTTPS deployment existed. The hard gate is
 > DISCHARGED: a real sandbox purchase reached an active row and a minted
 > voucher, a cancellation stopped the mint (403 `subscription_inactive`), and
@@ -359,7 +359,7 @@ shipped app), and reclaiming a deleted pre-release App ID on a different team is
 not reliably guaranteed. So the sandbox rehearsal runs under a disposable
 identity **outside the `systems.proxenos.` prefix entirely**:
 
-- bundle id **`dustin.douglas.TestingPleaseIgnore`**, and
+- bundle id **`<rehearsal-bundle-id>`**, and
 - a throwaway App Store Connect **app name** (the name is globally unique and is
   reserved at record creation — naming the sandbox record "Proxenos Root" would
   stake that name to the personal team, which is the very claim the throwaway
@@ -378,7 +378,7 @@ Two riders worth knowing:
   and Root needs IAP plus keychain sharing.
 - **The sandbox product ids are NAMESPACED, not identical to production.**
   *(AS-BUILT, 2026-07-27 — this rider previously asked for identical ids.)* The
-  rehearsal registered `dustin.douglas.relay.monthly` / `.yearly`. Production
+  rehearsal registered `<rehearsal-monthly-product-id>` / `.yearly`. Production
   is `systems.proxenos.relay.yearly` only (§3), and the beta ring
   `systems.proxenos.beta.relay.yearly`. *(Since release-readiness T8.1,
   2026-10-16, a product id must also be in the compiled-in redemption table,
@@ -455,7 +455,7 @@ Add the **14-day introductory offer** to the group. The price is the licensing
 ruling's; App Store Connect is the source of truth for it, and this table
 follows. The monthly plan is retired: never register a `…relay.monthly` id,
 because a product id can never be reused once claimed. (The 2026-08 rehearsal
-registered two products, `dustin.douglas.relay.monthly` and `.yearly`, at the
+registered two products, `<rehearsal-monthly-product-id>` and `.yearly`, at the
 old prices.)
 
 **Billing Grace Period: OFF.** Turning it on requires grace modelling first
@@ -487,7 +487,7 @@ anything.
 ```
 proxenos-entitlementd appstore \
   --key-id <kid> --issuer-id <uuid> --key-file /srv/proxenos/asc.p8 \
-  --bundle-id dustin.douglas.TestingPleaseIgnore --environment sandbox \
+  --bundle-id <rehearsal-bundle-id> --environment sandbox \
   test-notification
 # then, a few seconds later, with the token it printed:
 proxenos-entitlementd appstore … test-notification --token <token>
@@ -515,7 +515,7 @@ Server API from a LOCAL build — the deployed service is never instrumented:
 ```
 proxenos-entitlementd appstore \
   --key-id <kid> --issuer-id <uuid> --key-file ~/.proxenos/secrets/AuthKey_<kid>.p8 \
-  --bundle-id dustin.douglas.TestingPleaseIgnore --environment sandbox \
+  --bundle-id <rehearsal-bundle-id> --environment sandbox \
   notification-history --from 2026-08-05T00:00:00Z \
   --dump-dir ee/crates/proxenos-entitlementd/tests/fixtures/appstore
 # the app-side transaction + renewal artifacts, same directory:

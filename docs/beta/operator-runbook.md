@@ -26,8 +26,8 @@ W2 (2026-11-10 and 11) built the beta ring on two new Debian 13 hosts in
 Hetzner's US West location, not on the existing entitlement host and not on
 fsn1: `proxenos-entitlement-beta-1` for Part A and `proxenos-relay-beta-1`
 for Part B (B0a). Read Part A with these differences:
-- **Which host.** Part A's commands name the existing entitlement host's
-  address; W2 ran each of them on `proxenos-entitlement-beta-1`, and B4's
+- **Which host.** Part A's commands name the existing entitlement host by
+  the `<production entitlement host>` placeholder, not its address; W2 ran each of them on `proxenos-entitlement-beta-1`, and B4's
   issuer-key copy reads from that host too (`<beta entitlement host>`).
 - **What a dedicated entitlement host does not have.** There is no
   production beside the beta, so the lines that guard production do not
