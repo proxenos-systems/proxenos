@@ -1,0 +1,20 @@
+crates/proxenos-routing/src/codec.rs:172:5: replace filter_stage_to_proto -> proto::FilterStageProto with Default::default()
+crates/proxenos-routing/src/codec.rs:240:5: replace near_miss_to_proto -> proto::NearMissProto with Default::default()
+crates/proxenos-routing/src/engine.rs:315:59: replace + with * in evaluate_pool
+crates/proxenos-routing/src/engine.rs:335:9: delete match arm CapabilityClass::Small in class_rank
+crates/proxenos-routing/src/engine.rs:336:9: delete match arm CapabilityClass::Mid in class_rank
+crates/proxenos-routing/src/scorer.rs:296:9: delete match arm Residency::NotServed in residency_score
+crates/proxenos-routing/src/scorer.rs:344:74: replace / with * in network_distance_score
+crates/proxenos-routing/src/scorer.rs:346:47: replace + with - in network_distance_score
+crates/proxenos-routing/src/scorer.rs:346:47: replace + with * in network_distance_score
+crates/proxenos-routing/src/scorer.rs:364:37: replace || with && in cost_score
+crates/proxenos-routing/src/scorer.rs:381:20: replace match guard max_tput > 0.0 with true in throughput_score
+crates/proxenos-routing/src/scorer.rs:381:29: replace > with >= in throughput_score
+crates/proxenos-routing/src/scorer.rs:426:28: replace > with >= in SizeMetric::choose
+crates/proxenos-routing/src/scorer.rs:434:28: replace > with >= in SizeMetric::choose
+crates/proxenos-routing/src/scorer.rs:452:24: replace match guard max > 0.0 with true in SizeMetric::bonus
+crates/proxenos-routing/src/scorer.rs:452:28: replace > with >= in SizeMetric::bonus
+crates/proxenos-routing/src/store.rs:153:5: replace now_ts -> Result<String, RoutingError> with Ok(String::new())
+crates/proxenos-routing/src/store.rs:153:5: replace now_ts -> Result<String, RoutingError> with Ok("xyzzy".into())
+crates/proxenos-routing/src/types.rs:66:9: delete match arm "prefer_cheapest" in policy_preset_from_str
+crates/proxenos-routing/src/types.rs:67:9: delete match arm "prefer_largest_model" in policy_preset_from_str
