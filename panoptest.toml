@@ -18,6 +18,16 @@ schema = 1
 # start of each root run — a few hundred small JSON parses per invocation.
 runs = 100
 
+# A cap on each run's own directory (logs + artifacts), not on cargo-mutants'
+# build copies under $TMPDIR: past it the runner kills the tool and records
+# `instrument_error (artifact_budget_exceeded)`. The mutants-* suites carry
+# 2G: a mutant that makes a printing loop infinite grows its log until the
+# per-mutant timeout (upstream measured 20 GB in one run dir); the largest
+# retained proxenos mutants run measured 32 MB (2026-12-14, on the Mac;
+# odin's run stores held none).
+[limits]
+artifact_budget = "10G"
+
 # --- preparation ------------------------------------------------------------
 
 # Metrics: every run from a tree with this table is tallied in
@@ -418,6 +428,7 @@ params = ["package"]
 parser = "mutants"
 expect = "all-caught"
 timeout = "6h"
+artifact_budget = "2G"
 description = "package-scoped mutation sweep (tests the mutated package only — cargo-mutants' default scope)"
 
 [suite.mutants-file]
@@ -426,6 +437,7 @@ params = ["file"]
 parser = "mutants"
 expect = "all-caught"
 timeout = "45m"
+artifact_budget = "2G"
 description = "file-scoped mutation sweep; {file} is a glob, slash-containing globs match the whole path"
 
 [suite.mutants-file-features]
@@ -434,6 +446,7 @@ params = ["file", "features"]
 parser = "mutants"
 expect = "all-caught"
 timeout = "45m"
+artifact_budget = "2G"
 description = "file-scoped sweep with crate features passed through — for feature-gated crates (proxenos-mesh keeps ALL code behind `mesh`, default empty, so the plain file sweep's baseline runs zero tests and instrument-errors with baseline_failed)"
 
 [suite.mutants-diff]
@@ -442,6 +455,7 @@ params = ["diff"]
 parser = "mutants"
 expect = "all-caught"
 timeout = "45m"
+artifact_budget = "2G"
 description = "sweep only the mutants inside a diff file (applied AFTER other filters)"
 
 [suite.mutants-binary]
@@ -450,6 +464,7 @@ params = ["package", "binary"]
 parser = "mutants"
 expect = "all-caught"
 timeout = "45m"
+artifact_budget = "2G"
 description = "per-test-binary diagnostic: which mutants THIS binary kills. The single `--` is load-bearing (a second one would target test-binary args, and `-E` before it is cargo-mutants' own --exclude-re); a filterset selecting nothing fails the baseline rather than reporting survivors"
 
 [suite.mutants-file-workspace]
@@ -458,6 +473,7 @@ params = ["file"]
 parser = "mutants"
 expect = "all-caught"
 timeout = "6h"
+artifact_budget = "2G"
 description = "cross-crate probe: the same file sweep with the WHOLE workspace as the test scope, to tell a true gap from a pin that lives in another crate"
 
 [suite.mutants-crate-parallel]
@@ -466,6 +482,7 @@ params = ["package", "jobs"]
 parser = "mutants"
 expect = "all-caught"
 timeout = "6h"
+artifact_budget = "2G"
 description = "package sweep with N parallel scratch trees; NEVER on the sandbox/daemon/hcs/endpoint crates, whose tests are serialized by the serial-sandboxes nextest group for a reason"
 
 [suite.mutants-binary-parallel]
@@ -474,6 +491,7 @@ params = ["package", "jobs", "filter"]
 parser = "mutants"
 expect = "all-caught"
 timeout = "6h"
+artifact_budget = "2G"
 description = "per-binary attribution sweep. {filter} is a full nextest filterset — kind(lib) for a lib binary, binary(integration) for an integration one. The single `--` is load-bearing."
 
 [suite.mutants-one-workspace]
@@ -482,6 +500,7 @@ params = ["file", "mutant", "jobs"]
 parser = "mutants"
 expect = "all-caught"
 timeout = "2h"
+artifact_budget = "2G"
 description = "cross-crate probe for ONE mutant: does some other crate's suite kill it? {mutant} is a regex, not a name: pass ^<name>$ with the name escaped (scripts/mutants-attribution.py prints that form) — a bare name can match no mutant, or many"
 
 [suite.mutants-ssh-agent-broker]
@@ -492,6 +511,7 @@ cmd = ["cargo", "mutants", "-p", "proxenos-ssh-agent-broker", "--test-tool=nexte
 parser = "mutants"
 expect = "all-caught"
 timeout = "4h"
+artifact_budget = "2G"
 description = "every mutant of the ssh-agent protocol core (framing, allow-list, to-be-signed grammars, session-bind) is caught by its table/proptest twin"
 
 # --- fuzz lane (gortyn/3.1 P3-8) --------------------------------------------
