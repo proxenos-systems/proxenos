@@ -35,9 +35,9 @@ artifact_budget = "10G"
 # `get_metrics`; the `testing` skill). On odin and mjolnir, whose trees have
 # no .git, it goes to the tree's own .panoptest/metrics instead (the skill
 # says what that ledger can and cannot show).
-# Needs panoptest 0.6.0-dev or later on every machine that reads this file
-# (the Mac, odin, mjolnir — tools/fleet/README.md): 0.5.0 refuses this
-# table, and with it every suite here.
+# Needs panoptest 2ee99d61 or later on every machine that reads this file
+# (the Mac, odin, mjolnir — tools/fleet/README.md): an older build refuses a
+# `declared` suite and 0.5.0 this table, and with either, every suite here.
 [metrics]
 enabled = true
 

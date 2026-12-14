@@ -255,10 +255,12 @@ test reads as a same-scope catch, and a re-run with the same jobs can be
 load-killed again. A closure whose sweep the attribution check flags is no
 fix until its re-run alone reports it caught. After upgrading panoptest,
 check `skipped_lines` reads 0. `PANOPTEST_METRICS=off` records nothing for
-one run. Every machine that reads this registry needs
-panoptest 0.6.0-dev or later — the Mac, odin and mjolnir run it
-(`tools/fleet/README.md`); 0.5.0 refuses the `[metrics]` table and, with it,
-every suite. CI never runs panoptest.
+one run. Every machine that reads this registry needs panoptest
+`2ee99d61` or later — the Mac, odin and mjolnir run it
+(`tools/fleet/README.md`); an older build refuses a `declared` suite and
+0.5.0 the `[metrics]` table, and with either, every suite. A panoptest MCP
+server started before an upgrade still runs the old binary: restart it
+(`/mcp`) in every live session. CI never runs panoptest.
 
 **Worktree footgun:** panoptest walks upward for `panoptest.toml` with no
 `.git` boundary, and this repo keeps worktrees *inside* itself
@@ -280,10 +282,13 @@ touches one of their pins needs a `Re-verified:` trailer (`evidence.mjs
 touched`), and a splice re-verification cites a run id. It may run a newer
 panoptest than the record names (0.5.0 cannot load this registry since its
 `[metrics]` table) and names the build it ran by commit, since every
-unreleased build reports `0.6.0-dev`. The fleet's, `804cc6b`
-(`tools/fleet/README.md`), reads every run as 0.5.0 did except a missing
-cargo subcommand, now `tool_missing` (panoptest's CHANGELOG); check a later
-build the same way before it re-verifies.
+unreleased build reports `0.6.0-dev`. The fleet's, `2ee99d61`
+(`tools/fleet/README.md`), reads every run as `804cc6b` did, and `804cc6b`
+as 0.5.0 did except a missing cargo subcommand, now `tool_missing`;
+`2ee99d61` adds the `declared` parser, `expect = "fail"` with it, and a
+stderr warning when metrics fall back to `.panoptest/metrics/` beside a
+`.git` (panoptest's CHANGELOG); check a later build the same way before it
+re-verifies.
 
 - **A pin tests the decision, not a process-wide effect** (rule (A) of
   rr-process-4). A pin that would need one (an rlimit, the process's
