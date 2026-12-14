@@ -289,7 +289,7 @@ For Phase 3 v1, the documented credential kinds (`api_key`,
 `generic`) are ASCII or base64 in normal use, so this limitation is
 not user-impacting in v1. The
 `binary_round_trip_handles_non_utf8_bytes` smoke test in
-`crates/proxenos-credentials/tests/keyring_smoke.rs` now probes
+`crates/proxenos-credentials/tests/integration/keyring_smoke.rs` now probes
 binary-safety with a single `0xFF` byte at the start and skips its
 full-range assertion (with an `eprintln!` notice) when the backend
 isn't binary-safe.

@@ -1,0 +1,2 @@
+crates/proxenos-grants/src/approval.rs:296:9: replace <impl core::fmt::Debug for SshSignApproval<'_>>::fmt -> core::fmt::Result with Ok(Default::default())
+crates/proxenos-grants/src/approval.rs:357:9: replace <impl core::fmt::Debug for ApprovalRequest>::fmt -> core::fmt::Result with Ok(Default::default())

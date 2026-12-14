@@ -1,0 +1,5 @@
+crates/proxenos-capabilities/src/address.rs:80:9: replace || with && in classify_v6
+crates/proxenos-capabilities/src/address.rs:100:53: replace | with ^ in embedded_v4
+crates/proxenos-capabilities/src/egress_group.rs:104:9: replace EgressGroup::label -> &'static str with "xyzzy"
+crates/proxenos-capabilities/src/egress_group.rs:118:9: replace EgressGroup::why -> &'static str with "xyzzy"
+crates/proxenos-capabilities/src/grant.rs:125:13: replace << with >>

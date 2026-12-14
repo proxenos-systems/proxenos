@@ -8,7 +8,7 @@
 //! Secret Service). To run them explicitly:
 //!
 //! ```text
-//! cargo test -p proxenos-credentials --test keyring_smoke -- --ignored
+//! cargo test -p proxenos-credentials --test integration keyring_smoke -- --ignored
 //! ```
 //!
 //! The tests use service name `"proxenos-test"` (`TEST_SERVICE`) so
