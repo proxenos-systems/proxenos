@@ -319,7 +319,7 @@
 
 **[158](./158-the-test-client-s-credential-enroll-rotate-and-revoke-ask-for-a-manage-capability-their-own-session-cannot-supply.md)** the test client's credential enroll, rotate and revoke ask for a manage capability their own session cannot supply — Owed · defect · minor · cost.
 
-<!-- owed/release-readiness/t13/159: unfiled -->
+**[159](./159-four-store-paths-verify-chain-s-fast-window-and-the-audit-gloss-guards-survive-mutation.md)** four store paths, verify_chain's fast window and the audit gloss guards survive mutation — Owed · hardening · cost.
 
 **[160](./160-identity-capabilities-and-routing-mutants-survive-the-whole-workspace.md)** identity, capabilities and routing mutants survive the whole workspace — Owed · hardening · cost.
 

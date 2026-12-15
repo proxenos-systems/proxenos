@@ -1,0 +1,33 @@
+crates/proxenos-store/src/lib.rs:159:25: replace match guard meta.file_type().is_symlink() with true in lock_exclusive
+crates/proxenos-store/src/lib.rs:159:25: replace match guard meta.file_type().is_symlink() with false in lock_exclusive
+crates/proxenos-store/src/lib.rs:164:23: replace match guard e.kind() != std::io::ErrorKind::NotFound with true in lock_exclusive
+crates/proxenos-store/src/lib.rs:164:23: replace match guard e.kind() != std::io::ErrorKind::NotFound with false in lock_exclusive
+crates/proxenos-store/src/lib.rs:164:32: replace != with == in lock_exclusive
+crates/proxenos-store/src/lib.rs:175:23: replace match guard e.raw_os_error() == Some(32) with true in lock_exclusive
+crates/proxenos-store/src/lib.rs:175:23: replace match guard e.raw_os_error() == Some(32) with false in lock_exclusive
+crates/proxenos-store/src/lib.rs:175:40: replace == with != in lock_exclusive
+crates/proxenos-store/src/lib.rs:258:19: replace match guard e.kind() == std::io::ErrorKind::NotFound with true in early_lock_path
+crates/proxenos-store/src/lib.rs:295:9: replace Preparation::log with ()
+crates/proxenos-store/src/lib.rs:327:5: replace default_state_dir -> Result<PathBuf, StoreError> with Ok(Default::default())
+crates/proxenos-store/src/lib.rs:388:5: replace is_unique_violation -> bool with true
+crates/proxenos-store/src/lib.rs:521:9: replace Store::close with ()
+crates/proxenos-store/src/lib.rs:569:23: replace match guard e.kind() == std::io::ErrorKind::NotFound with true in windows_custody::prepare_state_dir
+crates/proxenos-store/src/lib.rs:569:23: replace match guard e.kind() == std::io::ErrorKind::NotFound with false in windows_custody::prepare_state_dir
+crates/proxenos-store/src/lib.rs:569:32: replace == with != in windows_custody::prepare_state_dir
+crates/proxenos-store/src/lib.rs:570:69: delete ! in windows_custody::prepare_state_dir
+crates/proxenos-store/src/lib.rs:576:31: replace match guard e.kind() == std::io::ErrorKind::AlreadyExists with true in windows_custody::prepare_state_dir
+crates/proxenos-store/src/lib.rs:576:31: replace match guard e.kind() == std::io::ErrorKind::AlreadyExists with false in windows_custody::prepare_state_dir
+crates/proxenos-store/src/lib.rs:576:40: replace == with != in windows_custody::prepare_state_dir
+crates/proxenos-store/src/lib.rs:587:16: delete ! in windows_custody::prepare_state_dir
+crates/proxenos-store/src/lib.rs:610:16: delete ! in windows_custody::prepare_state_dir
+crates/proxenos-store/src/lib.rs:651:9: replace windows_custody::locked_or -> StoreError with Default::default()
+crates/proxenos-store/src/lib.rs:653:25: replace match guard meta.file_type().is_symlink() with true in windows_custody::locked_or
+crates/proxenos-store/src/lib.rs:653:25: replace match guard meta.file_type().is_symlink() with false in windows_custody::locked_or
+crates/proxenos-store/src/lib.rs:658:23: replace match guard e.kind() != std::io::ErrorKind::NotFound with true in windows_custody::locked_or
+crates/proxenos-store/src/lib.rs:658:23: replace match guard e.kind() != std::io::ErrorKind::NotFound with false in windows_custody::locked_or
+crates/proxenos-store/src/lib.rs:658:32: replace != with == in windows_custody::locked_or
+crates/proxenos-store/src/lib.rs:662:23: replace match guard e.raw_os_error() == Some(32) with true in windows_custody::locked_or
+crates/proxenos-store/src/lib.rs:662:23: replace match guard e.raw_os_error() == Some(32) with false in windows_custody::locked_or
+crates/proxenos-store/src/lib.rs:662:40: replace == with != in windows_custody::locked_or
+crates/proxenos-store/src/lib.rs:668:9: replace windows_custody::is_empty -> Result<bool, StoreError> with Ok(true)
+crates/proxenos-store/src/lib.rs:668:9: replace windows_custody::is_empty -> Result<bool, StoreError> with Ok(false)
