@@ -321,7 +321,7 @@
 
 **[159](./159-four-store-paths-verify-chain-s-fast-window-and-the-audit-gloss-guards-survive-mutation.md)** four store paths, verify_chain's fast window and the audit gloss guards survive mutation — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t13/160: unfiled -->
+**[160](./160-identity-capabilities-and-routing-mutants-survive-the-whole-workspace.md)** identity, capabilities and routing mutants survive the whole workspace — Owed · hardening · cost.
 
 <!-- owed/release-readiness/t13/161: unfiled -->
 
@@ -342,6 +342,26 @@
 <!-- owed/release-readiness/t13/169: unfiled -->
 
 <!-- owed/release-readiness/t13/170: unfiled -->
+
+<!-- owed/release-readiness/t13/171: unfiled -->
+
+<!-- owed/release-readiness/t13/172: unfiled -->
+
+<!-- owed/release-readiness/t13/173: unfiled -->
+
+<!-- owed/release-readiness/t13/174: unfiled -->
+
+<!-- owed/release-readiness/t13/175: unfiled -->
+
+<!-- owed/release-readiness/t13/176: unfiled -->
+
+<!-- owed/release-readiness/t13/177: unfiled -->
+
+<!-- owed/release-readiness/t13/178: unfiled -->
+
+<!-- owed/release-readiness/t13/179: unfiled -->
+
+<!-- owed/release-readiness/t13/180: unfiled -->
 
 <!-- tracker:index:end -->
 

@@ -91,11 +91,11 @@ proxenos-doctor clean-test                  # wipe smoke-test cruft
 ```
 
 The `#[ignore]`-gated keyring smoke tests in
-`tests/keyring_smoke.rs` use `"proxenos-test"` so test entries are
+`tests/integration/keyring_smoke.rs` use `"proxenos-test"` so test entries are
 segregated from production entries. Run them via:
 
 ```bash
-cargo test -p proxenos-credentials --test keyring_smoke -- --ignored
+cargo test -p proxenos-credentials --test integration keyring_smoke -- --ignored
 ```
 
 ## Lifecycle methods (Broker trait)
