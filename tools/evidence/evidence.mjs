@@ -1381,7 +1381,7 @@ function panoptestShow(root) {
 
 function main(argv) {
   const [cmd, ...rest] = argv;
-  if (cmd === "--self-test") return selfTest();
+  if (cmd === "--self-test") return countedSelfTest(selfTest, process.env.PANOPTEST_COUNTS_FILE);
   if (cmd === "validate" && rest.length === 0) {
     const problems = validate();
     if (problems.length) { for (const p of problems) console.error(`FAIL: ${p}`); process.exit(1); }
@@ -1467,6 +1467,24 @@ function main(argv) {
   process.exit(2);
 }
 
+// panoptest's evidence-self-test (expect pass) and its discriminate-evidence
+// twin (expect fail) read the self-test's counts with the `declared` parser.
+// The self-test stops at its first miss, so each check that passes adds one
+// to selfTestRan. When panoptest names a counts file, a clean run writes
+// {"run": the checks passed, "failed": 0}; a miss, or any other exception
+// from a case, {"run": the checks passed + 1, "failed": 1}, and exits 1. A
+// FixtureError (the fixture's own git command or file failed) or an
+// InstrumentError writes nothing, which panoptest reads as instrument_error.
+// A FixtureError still exits 1, not 2: the pre-push hook reads 2 as a host
+// gap and lets the push through.
+class FixtureError extends Error {}
+let selfTestRan = 0;
+function countedSelfTest(body, countsFile) {
+  const write = (failed) => { if (countsFile) writeFileSync(countsFile, `${JSON.stringify({ run: selfTestRan + failed, failed })}\n`); };
+  try { body(); } catch (e) { if (!(e instanceof InstrumentError || e instanceof FixtureError)) write(1); throw e; }
+  write(0);
+}
+
 // Hermetic: a throwaway git repo holding a synthetic PRD, a registry and two
 // built records that validate — then one mutation per check, each of which
 // must be refused. The instrument proves it discriminates before it is trusted.
@@ -1475,7 +1493,7 @@ function selfTest() {
   const env = { ...GIT_ENV, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" };
   const g = (...args) => {
     const r = spawnSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8", env });
-    if (r.status !== 0) throw new Error(`self-test: git ${args.join(" ")}: ${r.stderr}`);
+    if (r.status !== 0) throw new FixtureError(`self-test: git ${args.join(" ")}: ${r.stderr}`);
     return r.stdout.trim();
   };
   const w = (p, s) => { mkdirSync(dirname(join(root, p)), { recursive: true }); writeFileSync(join(root, p), s); };
@@ -1547,18 +1565,18 @@ function selfTest() {
     // lane lets through.
     let p;
     try { p = validate(opts); } catch (e) { throw new Error(`self-test: ${label} threw instead of failing a check: ${e.message}`); }
-    if (!p.some((m) => m.includes(needle))) throw new Error(`self-test: ${label} was not refused (problems: ${JSON.stringify(p)})`);
+    if (!p.some((m) => m.includes(needle))) throw new Error(`self-test: ${label} was not refused (problems: ${JSON.stringify(p)})`); selfTestRan += 1;
     refused += 1;
   };
   const expectThrow = (label, needle, fn) => {
-    try { fn(); } catch (e) { if (e.message.includes(needle)) { refused += 1; return; } throw new Error(`self-test: ${label} failed otherwise: ${e.message}`); }
+    try { fn(); } catch (e) { if (e.message.includes(needle)) { refused += 1; selfTestRan += 1; return; } throw new Error(`self-test: ${label} failed otherwise: ${e.message}`); }
     throw new Error(`self-test: ${label} was not refused`);
   };
   try {
     g("init", "-q", "-b", "main");
     // The fixture must be the repository every later command writes to.
     const gitDir = g("rev-parse", "--absolute-git-dir");
-    if (realpathSync(gitDir) !== realpathSync(join(root, ".git"))) throw new Error(`self-test: git resolves ${gitDir}, not the fixture — an inherited GIT_DIR?`);
+    if (realpathSync(gitDir) !== realpathSync(join(root, ".git"))) throw new Error(`self-test: git resolves ${gitDir}, not the fixture — an inherited GIT_DIR?`); selfTestRan += 1;
     w("prd.md", prd());
     w("prd2.md", prd2);
     w(`${SCOPE}/${REGISTRY}`, JSON.stringify(reg));
@@ -1631,17 +1649,17 @@ function selfTest() {
     w(`copied-runs/${r2}/meta.json`, run(r2, "violated"));
     for (const name of ["T1.1", "T1.2", "T2.1"]) {
       const got = collectVerdicts({ ...opts, record: name, show, from: [join(root, "nowhere"), copied], home });
-      if (got.missing.length) throw new Error(`self-test: ${name}'s verdicts missed ${got.missing.join(", ")}`);
+      if (got.missing.length) throw new Error(`self-test: ${name}'s verdicts missed ${got.missing.join(", ")}`); selfTestRan += 1;
       verdictFiles[got.path] = got.lines.join("");
     }
     const hole = collectVerdicts({ ...opts, record: "T1.2", show, from: [], home });
-    if (JSON.stringify(hole.missing) !== JSON.stringify([r2]) || hole.lines.length !== 0) throw new Error(`self-test: a run found nowhere was not reported missing: ${JSON.stringify(hole)}`);
+    if (JSON.stringify(hole.missing) !== JSON.stringify([r2]) || hole.lines.length !== 0) throw new Error(`self-test: a run found nowhere was not reported missing: ${JSON.stringify(hole)}`); selfTestRan += 1;
     expectThrow("a store answering for another run", "names run", () => collectVerdicts({ ...opts, record: "T1.1", show: () => run(r2, "met"), home }));
     base();
     g("add", "-A"); g("commit", "-qm", "the records; the PRD moved");
 
     const p0 = validate(opts);
-    if (p0.length) throw new Error(`self-test: the clean fixture failed: ${JSON.stringify(p0)}`);
+    if (p0.length) throw new Error(`self-test: the clean fixture failed: ${JSON.stringify(p0)}`); selfTestRan += 1;
     // Checked AFTER the clean fixture validates: a collector that drops a
     // line must red the check itself, not only this comparison.
     const line = (id, source, kind) => `{"id":"${id}","${source}":{"context":{"config_root":"<worktree>","git":{"common_dir":"~/repo/.git","worktree_root":"<worktree>"}},"duration_secs":13.0,"run_id":"${id}","target":{"argv":["cargo","panoptest:<worktree>/.panoptest/runs/${id}/x.toml"]},"verdict":{"kind":"${kind}"}}}\n`;
@@ -1651,16 +1669,16 @@ function selfTest() {
       [verdictsFile(SCOPE, "T2.1")]: line(r3, "show", "instrument_error") +
         `{"id":"${r4}","show":{"context":{"config_root":"<worktree>","root_source":"flag"},"duration_secs":0.1058095,"finished":"2026-11-04T05:20:44.927011Z","run_dir":".panoptest/runs/${r4}","run_id":"${r4}","schema":1,"started":"2026-11-04T05:20:44.808781Z","state":"finished","target":{"argv":["sh","-c","test -n \\"$PROBE_SECRET\\""],"cwd":".","env_names":["PROBE_SECRET"],"kind":"suite","name":"envprobe"},"tool_exit":0,"verdict":{"counts":{},"evidence":"weak","kind":"met"}}}\n`,
     };
-    if (JSON.stringify(verdictFiles) !== JSON.stringify(wantVerdicts)) throw new Error(`self-test: collected ${JSON.stringify(verdictFiles)}, expected ${JSON.stringify(wantVerdicts)}`);
+    if (JSON.stringify(verdictFiles) !== JSON.stringify(wantVerdicts)) throw new Error(`self-test: collected ${JSON.stringify(verdictFiles)}, expected ${JSON.stringify(wantVerdicts)}`); selfTestRan += 1;
     const sample = JSON.parse(verdictFiles[verdictsFile(SCOPE, "T2.1")].split("\n")[1]).show.target;
-    if (JSON.stringify(sample.env_names) !== '["PROBE_SECRET"]' || JSON.stringify(sample).includes("probe-value")) throw new Error(`self-test: the real sample's environment is ${JSON.stringify(sample)}`);
+    if (JSON.stringify(sample.env_names) !== '["PROBE_SECRET"]' || JSON.stringify(sample).includes("probe-value")) throw new Error(`self-test: the real sample's environment is ${JSON.stringify(sample)}`); selfTestRan += 1;
     // Synthetic paths, so the case does not depend on where the temp dir is.
     // Shortened only as a value's whole leading path: the root's `-wt2`
     // sibling is not rewritten into `<worktree>-wt2` (the home, which a
     // separator follows there, shortens it), nor is the root before `:`.
     const siblings = `{"context":{"config_root":"/srv/h/wt"},"run_id":"${r1}","target":{"argv":["/srv/h/wt-wt2/y","/srv/h/wt","--root=/srv/h/wt:/x"]},"verdict":{"kind":"met"}}`;
     const sib = collectVerdicts({ ...opts, record: "T1.1", show: () => siblings, home: "/srv/h" }).lines[0];
-    if (!sib.includes('"argv":["~/wt-wt2/y","<worktree>","--root=~/wt:/x"]')) throw new Error(`self-test: a sibling path was rewritten: ${sib}`);
+    if (!sib.includes('"argv":["~/wt-wt2/y","<worktree>","--root=~/wt:/x"]')) throw new Error(`self-test: a sibling path was rewritten: ${sib}`); selfTestRan += 1;
     // Any other occurrence of the root or the home is refused, never guessed
     // at: the root before `:`, a sibling of the root or of the home, outside
     // any home-shaped directory.
@@ -1672,7 +1690,7 @@ function selfTest() {
     // so it is shortened; only that string is re-encoded.
     const hidden = `{"context":{"config_root":"/srv/r/wt"},"run_id":"${r1}","target":{"argv":["\\/srv\\/r\\/wt\\/x"]},"verdict":{"kind":"met"}}`;
     const unhid = collectVerdicts({ ...opts, record: "T1.1", show: () => hidden, home: "/srv/h" }).lines[0];
-    if (!unhid.includes('"argv":["<worktree>/x"]')) throw new Error(`self-test: an escaped root was not shortened: ${unhid}`);
+    if (!unhid.includes('"argv":["<worktree>/x"]')) throw new Error(`self-test: an escaped root was not shortened: ${unhid}`); selfTestRan += 1;
     // Another host's home directory, which neither shortening knows.
     for (const other of ["/home/box/fleet/x", "/var/home/box/fleet/x", "/Users/someone/x", "C:\\Users\\someone\\x", "/mnt/c/Users/someone/x", "/System/Volumes/Data/Users/someone/x", "--root=/home/box/x"]) {
       const boxed = run(r1, "met").replace('"argv": ["cargo", ', `"argv": ["cargo", ${JSON.stringify(other)}, `);
@@ -1683,7 +1701,7 @@ function selfTest() {
     // other is refused, as it is for any home not named.
     const twoHost = `{"context":{"config_root":"/srv/r/wt","git":{"common_dir":"/Users/someone/repo/.git"}},"run_id":"${r1}","target":{"argv":["panoptest:/home/box/fleet/x"]},"verdict":{"kind":"met"}}`;
     const both = collectVerdicts({ ...opts, record: "T1.1", show: () => twoHost, home: ["/home/box", "/Users/someone"] }).lines[0];
-    if (!both.includes('"common_dir":"~/repo/.git"') || !both.includes('"argv":["panoptest:~/fleet/x"]')) throw new Error(`self-test: a two-host line was not shortened: ${both}`);
+    if (!both.includes('"common_dir":"~/repo/.git"') || !both.includes('"argv":["panoptest:~/fleet/x"]')) throw new Error(`self-test: a two-host line was not shortened: ${both}`); selfTestRan += 1;
     // A named home inside a longer path (odin's physical `/var/home/<x>`) is
     // not shortened into `/var~`: it is left whole and refused.
     const physical = twoHost.replace('"config_root":"/srv/r/wt"', '"config_root":"/srv/r/wt","cwd":"/var/home/box/fleet/x"');
@@ -1706,14 +1724,14 @@ function selfTest() {
     // under a home that is not home-shaped (`/root`) is still shortened.
     const local = `{"context":{"config_root":"/srv/r/wt"},"run_id":"${r1}","target":{"cwd":"/srv/localhome/x"},"verdict":{"kind":"met"}}`;
     const localLine = collectVerdicts({ ...opts, record: "T1.1", show: () => local, home: ["/home/box"], localHome: "/srv/localhome" }).lines[0];
-    if (!localLine.includes('"cwd":"~/x"')) throw new Error(`self-test: the local home was dropped when another was named: ${localLine}`);
+    if (!localLine.includes('"cwd":"~/x"')) throw new Error(`self-test: the local home was dropped when another was named: ${localLine}`); selfTestRan += 1;
     // A path in an object key is checked like any value.
     const keyed = local.replace('"cwd":"/srv/localhome/x"', '"files":{"/srv/localhomefs/z":1}');
     expectThrow("a local-home sibling in an object key", "still holds the local path", () => collectVerdicts({ ...opts, record: "T1.1", show: () => keyed, home: ["/home/box"], localHome: "/srv/localhome" }));
     // A home nested inside the root is shortened by the home, the longer path.
     const nested = `{"context":{"config_root":"/srv"},"run_id":"${r1}","target":{"cwd":"/srv/h/x"},"verdict":{"kind":"met"}}`;
     const nestedLine = collectVerdicts({ ...opts, record: "T1.1", show: () => nested, home: "/srv/h" }).lines[0];
-    if (!nestedLine.includes('"cwd":"~/x"')) throw new Error(`self-test: a home nested in the root was not shortened as the home: ${nestedLine}`);
+    if (!nestedLine.includes('"cwd":"~/x"')) throw new Error(`self-test: a home nested in the root was not shortened as the home: ${nestedLine}`); selfTestRan += 1;
     // And checked: a sibling of that local home is refused, though it is not
     // home-shaped.
     const localSib = local.replace("/srv/localhome/x", "/srv/localhomefs/z");
@@ -1723,7 +1741,7 @@ function selfTest() {
     // decoded, so it is shortened too.
     const escaped = run(r1, "met").replace(JSON.stringify(`${home}/repo/.git`), JSON.stringify(`${home}/repo/.git`).replace(/\//g, "\\/"));
     const unesc = collectVerdicts({ ...opts, record: "T1.1", show: () => escaped, home }).lines[0];
-    if (!unesc.includes('"common_dir":"~/repo/.git"')) throw new Error(`self-test: an escaped home was not shortened: ${unesc}`);
+    if (!unesc.includes('"common_dir":"~/repo/.git"')) throw new Error(`self-test: an escaped home was not shortened: ${unesc}`); selfTestRan += 1;
     // A Unix home that itself holds a `\` is not Windows-shaped: a value that
     // continues it with another `\` names a sibling, and is refused.
     const unixBs = `{"context":{"config_root":"/srv/r/wt"},"run_id":"${r1}","target":{"cwd":"/srv/a\\\\b\\\\c/y"},"verdict":{"kind":"met"}}`;
@@ -1731,26 +1749,26 @@ function selfTest() {
     // A Windows home followed by `\` is a whole leading path.
     const win = `{"context":{"config_root":"/srv/r/wt"},"run_id":"${r1}","target":{"cwd":"C:\\\\Users\\\\someone\\\\x"},"verdict":{"kind":"met"}}`;
     const winLine = collectVerdicts({ ...opts, record: "T1.1", show: () => win, home: "C:\\Users\\someone" }).lines[0];
-    if (!winLine.includes('"cwd":"~\\\\x"')) throw new Error(`self-test: a Windows home was not shortened: ${winLine}`);
+    if (!winLine.includes('"cwd":"~\\\\x"')) throw new Error(`self-test: a Windows home was not shortened: ${winLine}`); selfTestRan += 1;
     // The same Windows home behind the verbatim prefix `\\?\` is inside a
     // longer path, and is refused (the shape #805 measured).
     const verbatim = win.replace('"cwd":"C:', '"cwd":"\\\\\\\\?\\\\C:');
     expectThrow("a Windows home behind the verbatim prefix", "still holds the local path", () => collectVerdicts({ ...opts, record: "T1.1", show: () => verbatim, home: "C:\\Users\\someone" }));
     const t11 = load("T1.1"), t12 = load("T1.2"), t21 = load("T2.1");
-    if (t21.criteria_source.file !== "prd2.md" || t21.criteria.map((c) => `${c.id}@${c.close_text_line}`).join(" ") !== "U-1@5 U-2@6 U-4@7 U-5@8") throw new Error(`self-test: the second PRD's record built ${JSON.stringify(t21)}`);
+    if (t21.criteria_source.file !== "prd2.md" || t21.criteria.map((c) => `${c.id}@${c.close_text_line}`).join(" ") !== "U-1@5 U-2@6 U-4@7 U-5@8") throw new Error(`self-test: the second PRD's record built ${JSON.stringify(t21)}`); selfTestRan += 1;
     const shape = [t11.criteria.map((c) => `${c.id}@${c.close_text_line}`).join(" "), t12.criteria.map((c) => `${c.id}@${c.close_text_line}`).join(" "), t11.criteria[1].expected, t12.criteria[1].expected].join(" | ");
     const wantShape = "T-1@11 T-2@13 | T-3a@19 SR-1@20 | a headline that is long enough to be hard-wrapped onto a second line | added by the review";
-    if (shape !== wantShape) throw new Error(`self-test: built ${JSON.stringify(shape)}, expected ${JSON.stringify(wantShape)}`);
+    if (shape !== wantShape) throw new Error(`self-test: built ${JSON.stringify(shape)}, expected ${JSON.stringify(wantShape)}`); selfTestRan += 1;
     // One criterion per status, each derived from its headline alone.
     const statuses = [t11.criteria[0], ...t21.criteria].map((c) => `${c.id}:${c.status}`).join(" ");
-    if (statuses !== "T-1:evaluated U-1:evaluated U-2:evaluated U-4:partly_met U-5:descoped") throw new Error(`self-test: statuses built ${statuses}`);
-    if (Object.keys(t11).join(",") !== "hypothesis,run_id,ci_run,host,pin,criteria_source,derivation,criteria,criteria_count,verdict,notes") throw new Error(`self-test: key order is ${Object.keys(t11)}`);
-    if (build({ ...opts, record: "T1.1", rev, base: built["T1.1"], scrapeSplices: true }) !== built["T1.1"]) throw new Error("self-test: re-emitting a record from itself is not byte-identical");
+    if (statuses !== "T-1:evaluated U-1:evaluated U-2:evaluated U-4:partly_met U-5:descoped") throw new Error(`self-test: statuses built ${statuses}`); selfTestRan += 1;
+    if (Object.keys(t11).join(",") !== "hypothesis,run_id,ci_run,host,pin,criteria_source,derivation,criteria,criteria_count,verdict,notes") throw new Error(`self-test: key order is ${Object.keys(t11)}`); selfTestRan += 1;
+    if (build({ ...opts, record: "T1.1", rev, base: built["T1.1"], scrapeSplices: true }) !== built["T1.1"]) throw new Error("self-test: re-emitting a record from itself is not byte-identical"); selfTestRan += 1;
     const kept = '"derivation":{"gates_local":"g \\u2014 \\"q\\"","elapsed_secs":75.0,"tests":"t","splices":{"instrument":"i","run_ids_in_close_texts":["20260101-000000Z-1-000001"],"count_in_close_texts":1}},';
-    if (!built["T1.1"].includes(kept) || !built["T1.1"].includes('"notes":"n, with  two spaces"}')) throw new Error(`self-test: an author-sourced field did not survive byte for byte: ${built["T1.1"]}`);
+    if (!built["T1.1"].includes(kept) || !built["T1.1"].includes('"notes":"n, with  two spaces"}')) throw new Error(`self-test: an author-sourced field did not survive byte for byte: ${built["T1.1"]}`); selfTestRan += 1;
     const t1 = resolveCriterion({ ...opts, record: "T1.1", id: "T-1" }), t2 = resolveCriterion({ ...opts, record: "T1.1", id: "T-2" });
-    if (!t1.includes("goes on after the id")) throw new Error("self-test: a body was truncated at the Z of its run id");
-    if (t2.includes("light review")) throw new Error("self-test: the last item absorbed the prose after it");
+    if (!t1.includes("goes on after the id")) throw new Error("self-test: a body was truncated at the Z of its run id"); selfTestRan += 1;
+    if (t2.includes("light review")) throw new Error("self-test: the last item absorbed the prose after it"); selfTestRan += 1;
 
     const mutate = (name, fn) => { base(); const rec = load(name); fn(rec); save(name, rec); };
     mutate("T1.1", (r) => { r.criteria.pop(); r.criteria_count = 1; }); expectFail("a dropped item", "missing item T-2");
@@ -1793,33 +1811,33 @@ function selfTest() {
     base(); w(v21, wantVerdicts[v21].split("\n").filter(Boolean).reverse().join("\n") + "\n"); expectFail("verdicts out of the close texts' order", "not in the close texts' order");
     // Reordered AND one line malformed: both are reported in one run.
     base(); w(v21, [line(r4, "show", "met").replace('"kind":"met"', '"kind":"passed"'), line(r3, "show", "instrument_error")].join(""));
-    { const p = validate(opts); if (!p.some((m) => m.includes('verdict.kind is "passed"')) || !p.some((m) => m.includes("not in the close texts' order"))) throw new Error(`self-test: a reordered file with a bad line reported ${JSON.stringify(p)}`); refused += 1; }
+    { const p = validate(opts); if (!p.some((m) => m.includes('verdict.kind is "passed"')) || !p.some((m) => m.includes("not in the close texts' order"))) throw new Error(`self-test: a reordered file with a bad line reported ${JSON.stringify(p)}`); refused += 1; selfTestRan += 1; }
     // A verdicts file beside an open record's own is checked line by line too.
     base(); w(join(dirname(v11), "verdicts-salvaged.jsonl"), line(r2, "show", "met") + line(r2, "show", "met")); expectFail("an open record's malformed extra verdicts file", "verdicts-salvaged.jsonl: duplicate line for");
     // A record registered before the file existed is skipped, and only that one.
     base(); rmSync(join(root, v11));
     const elsewhere = validate({ ...opts, preVerdicts: new Set(["other/T1.1"]) });
-    if (!elsewhere.some((m) => m.startsWith("T1.1: ") && m.includes("is missing"))) throw new Error(`self-test: another scope's T1.1 excused this one: ${JSON.stringify(elsewhere)}`);
+    if (!elsewhere.some((m) => m.startsWith("T1.1: ") && m.includes("is missing"))) throw new Error(`self-test: another scope's T1.1 excused this one: ${JSON.stringify(elsewhere)}`); selfTestRan += 1;
     refused += 1;
     const grandfathered = validate({ ...opts, preVerdicts: new Set([`${SCOPE}/T1.1`]) });
-    if (grandfathered.length) throw new Error(`self-test: a record that predates the verdicts file was checked: ${JSON.stringify(grandfathered)}`);
+    if (grandfathered.length) throw new Error(`self-test: a record that predates the verdicts file was checked: ${JSON.stringify(grandfathered)}`); selfTestRan += 1;
     rmSync(join(root, verdictsFile(SCOPE, "T1.2")));
     const others = validate({ ...opts, preVerdicts: new Set([`${SCOPE}/T1.1`]) });
-    if (!others.some((m) => m.startsWith("T1.2: ") && m.includes("is missing"))) throw new Error(`self-test: the grandfather set excused a record outside it: ${JSON.stringify(others)}`);
+    if (!others.some((m) => m.startsWith("T1.2: ") && m.includes("is missing"))) throw new Error(`self-test: the grandfather set excused a record outside it: ${JSON.stringify(others)}`); selfTestRan += 1;
     refused += 1;
     // A closed record's verdicts files are checked line by line, never against
     // its close texts: an uncited id passes, a malformed line does not.
     const closed = { ...opts, preVerdicts: new Set([`${SCOPE}/T1.1`]) };
     base(); w(v11, wantVerdicts[v11] + line(r3, "show", "met"));
     const extra = validate(closed);
-    if (extra.length) throw new Error(`self-test: a closed record's uncited verdict was refused: ${JSON.stringify(extra)}`);
+    if (extra.length) throw new Error(`self-test: a closed record's uncited verdict was refused: ${JSON.stringify(extra)}`); selfTestRan += 1;
     w(join(dirname(v11), "verdicts-salvaged.jsonl"), line(r2, "show", "met") + line(r2, "show", "met"));
-    if (!validate(closed).some((m) => m.startsWith("T1.1: ") && m.includes("duplicate line for"))) throw new Error("self-test: a closed record's malformed salvage was not refused");
+    if (!validate(closed).some((m) => m.startsWith("T1.1: ") && m.includes("duplicate line for"))) throw new Error("self-test: a closed record's malformed salvage was not refused"); selfTestRan += 1;
     refused += 1;
     // A name two scopes register is refused by validate, as by scopeOf: a real
     // second scope whose registry also names T1.1.
     base(); w(`results2/${REGISTRY}`, JSON.stringify({ ...reg, records: { "T1.1": reg.records["T1.1"] } }));
-    if (!validate({ ...opts, scopes: [SCOPE, "results2"] }).some((m) => m === "T1.1: registered in results and results2 — rename the new record")) throw new Error("self-test: validate passed a name two scopes register");
+    if (!validate({ ...opts, scopes: [SCOPE, "results2"] }).some((m) => m === "T1.1: registered in results and results2 — rename the new record")) throw new Error("self-test: validate passed a name two scopes register"); selfTestRan += 1;
     refused += 1;
     expectThrow("a record registered in two scopes", "is registered in results and results2", () => collectVerdicts({ ...opts, scopes: [SCOPE, "results2"], record: "T1.1", show, home }));
     rmSync(join(root, "results2"), { recursive: true });
@@ -1832,8 +1850,8 @@ function selfTest() {
     const capA = capture("capture-a", names), capB = capture("capture-b", [...names].reverse());
     const ma = archiveManifest(capA);
     const wantManifest = ["Z.txt", "a b.txt", "a/c.png", "b.txt"].map((f) => `${createHash("sha256").update(`bytes of ${f}\n`).digest("hex")}  ${f}\n`).join("");
-    if (ma.manifest !== wantManifest || ma.sha256 !== createHash("sha256").update(wantManifest).digest("hex") || ma.files !== 4) throw new Error(`self-test: the manifest is ${JSON.stringify(ma)}`);
-    if (archiveManifest(capB).sha256 !== ma.sha256) throw new Error("self-test: one capture written in another order hashed differently");
+    if (ma.manifest !== wantManifest || ma.sha256 !== createHash("sha256").update(wantManifest).digest("hex") || ma.files !== 4) throw new Error(`self-test: the manifest is ${JSON.stringify(ma)}`); selfTestRan += 1;
+    if (archiveManifest(capB).sha256 !== ma.sha256) throw new Error("self-test: one capture written in another order hashed differently"); selfTestRan += 1;
     symlinkSync(join(capA, "b.txt"), join(capA, "link.txt"));
     expectThrow("a symlink in a capture", "is not a plain file or directory", () => archiveManifest(capA));
     rmSync(join(capA, "link.txt"));
@@ -1855,7 +1873,7 @@ function selfTest() {
     const big = Buffer.alloc(2 * ARCHIVE_CHUNK + 7, 0x61);
     big[ARCHIVE_CHUNK] = 0x62;
     w("capture-big/big.bin", big);
-    if (archiveManifest(join(root, "capture-big")).manifest !== `${createHash("sha256").update(big).digest("hex")}  big.bin\n`) throw new Error("self-test: a file past one chunk hashed otherwise than its bytes");
+    if (archiveManifest(join(root, "capture-big")).manifest !== `${createHash("sha256").update(big).digest("hex")}  big.bin\n`) throw new Error("self-test: a file past one chunk hashed otherwise than its bytes"); selfTestRan += 1;
     w("capture-a/a/-x.png", "x");
     expectThrow("a name starting with `-` in a capture", "a name starting with `-`", () => archiveManifest(capA));
     rmSync(join(capA, "a/-x.png"));
@@ -1865,10 +1883,10 @@ function selfTest() {
     const publicPointer = { label: "bundle", sha256: ma.sha256, visibility: "public", uri: "https://example.com/evidence/T1.1.tar.zst" };
     const withArchive = (list) => mutate("T1.1", (r) => { r.derivation.raw_archive = list; });
     withArchive([pointer(), publicPointer]);
-    { const p = validate(opts); if (p.length) throw new Error(`self-test: a record with a private and a public raw archive failed: ${JSON.stringify(p)}`); }
-    { const r = verifyArchive({ ...opts, dir: capA, record: "T1.1", label: "screens" }); if (!r.ok) throw new Error(`self-test: archive-verify refused its own capture: ${JSON.stringify(r)}`); }
+    { const p = validate(opts); if (p.length) throw new Error(`self-test: a record with a private and a public raw archive failed: ${JSON.stringify(p)}`); selfTestRan += 1; }
+    { const r = verifyArchive({ ...opts, dir: capA, record: "T1.1", label: "screens" }); if (!r.ok) throw new Error(`self-test: archive-verify refused its own capture: ${JSON.stringify(r)}`); selfTestRan += 1; }
     w("capture-a/b.txt", "bytes of b.txt, changed\n");
-    if (verifyArchive({ ...opts, dir: capA, record: "T1.1", label: "screens" }).ok) throw new Error("self-test: archive-verify passed a changed byte");
+    if (verifyArchive({ ...opts, dir: capA, record: "T1.1", label: "screens" }).ok) throw new Error("self-test: archive-verify passed a changed byte"); selfTestRan += 1;
     refused += 1;
     expectThrow("an unknown archive label", 'no derivation.raw_archive entry labelled "nope"', () => verifyArchive({ ...opts, dir: capA, record: "T1.1", label: "nope" }));
     withArchive([]); expectFail("an empty raw_archive", "raw_archive is not a non-empty array");
@@ -1944,7 +1962,7 @@ function selfTest() {
     const marker = (h, d, rangeH = h) => `run 1 on the code head (accepted ${h}; ${rangeH}..${d} docs-only), then prose`;
     const expectPass = (label) => {
       const p = validate(opts);
-      if (p.length) throw new Error(`self-test: ${label} was refused: ${JSON.stringify(p)}`);
+      if (p.length) throw new Error(`self-test: ${label} was refused: ${JSON.stringify(p)}`); selfTestRan += 1;
     };
     marked(dA, marker(h0, dA)); expectPass("(a) a docs-only range under the marker");
     marked(dB, marker(dA, dB)); expectFail("(b) a crates/ path in H..D", `the net diff changes "crates/x/src/lib.rs"`);
@@ -2023,7 +2041,7 @@ function selfTest() {
     try {
       expectThrow("(ii) a lost three-digit line beside its two-digit prefix", "the scrape lost 1 of 2", () => build({ ...third, record: "T3.1", rev: commit3("V-\\d{2}", "- **V-10 — the prefix, a real item.** Shipped.\n- **V-104 — a three-digit item.** Shipped.\n"), base: stub("T3.1") }));
     } catch (e) { pinFailures.push(e.message); }
-    if (pinFailures.length) throw new Error(`self-test: ${pinFailures.join("; ")}`);
+    if (pinFailures.length) throw new Error(`self-test: ${pinFailures.join("; ")}`); selfTestRan += 1;
     g("rm", "-rq", "--", "results3", "prd3.md"); g("commit", "-qm", "the third PRD and its scope removed");
     expectThrow("a block that moved", "the close-text block moved", at(prd().replace("*Close texts (2026-01-01", "*Close texts (2026-01-02")));
     expectThrow("a stub without a verdict", "lacks verdict", () => build({ ...opts, record: "T1.1", rev, base: stub("T1.1").replace('"verdict": "MET", ', "") }));
@@ -2036,7 +2054,7 @@ function selfTest() {
     const alias = join(root, "entry through a symlink");
     symlinkSync(dirname(entry), alias, process.platform === "win32" ? "junction" : "dir");
     const cli = spawnSync(process.execPath, [join(alias, basename(entry)), "--not-a-command"], { encoding: "utf8", env: GIT_ENV });
-    if (cli.status !== 2 || cli.stderr.trim() !== USAGE) throw new Error(`self-test: the symlinked CLI did not run (status ${cli.status}, stderr ${JSON.stringify(cli.stderr)})`);
+    if (cli.status !== 2 || cli.stderr.trim() !== USAGE) throw new Error(`self-test: the symlinked CLI did not run (status ${cli.status}, stderr ${JSON.stringify(cli.stderr)})`); selfTestRan += 1;
 
     // `show`'s exit code is the stored verdict: every arm is collected, the
     // store's miss falls through to `--from`, and nothing else is a miss.
@@ -2049,7 +2067,7 @@ function selfTest() {
       [3, "", "", undefined, "gap"], [null, "", "", new Error("spawnSync panoptest ENOENT"), "gap"]];
     for (const [status, stdout, stderr, error, want] of table) {
       const got = outcome(status, stdout, stderr, error);
-      if (got !== want) throw new Error(`self-test: show exit ${status} (${JSON.stringify(stdout)}, ${JSON.stringify(stderr)}) read as ${JSON.stringify(got)}, not ${JSON.stringify(want)}`);
+      if (got !== want) throw new Error(`self-test: show exit ${status} (${JSON.stringify(stdout)}, ${JSON.stringify(stderr)}) read as ${JSON.stringify(got)}, not ${JSON.stringify(want)}`); selfTestRan += 1;
       refused += 1;
     }
 
@@ -2065,7 +2083,7 @@ function selfTest() {
     writeFileSync(join(holed, "d", "a b.png"), "x");
     for (const args of [["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-qm", "x"]]) {
       const r = spawnSync("git", ["-C", holed, ...args], { encoding: "utf8", env });
-      if (r.status !== 0) throw new Error(`self-test: git ${args.join(" ")} in the holed repository: ${r.stderr}`);
+      if (r.status !== 0) throw new FixtureError(`self-test: git ${args.join(" ")} in the holed repository: ${r.stderr}`);
     }
     const sub = git(holed, ["rev-parse", "HEAD:d"]).stdout.trim();
     rmSync(join(holed, ".git", "objects", sub.slice(0, 2), sub.slice(2)));
@@ -2080,7 +2098,7 @@ function selfTest() {
       [0, `100644 blob ${oid}\ta b.png\0`, "", new Error("spawnSync git ENOBUFS"), "gap"]];
     for (const [status, stdout, stderr, error, want, file = "a b.png"] of blobTable) {
       const got = blob(status, stdout, stderr, error, file);
-      if (got !== want) throw new Error(`self-test: ls-tree exit ${status} (${JSON.stringify(stdout)}, ${JSON.stringify(stderr)}) read as ${JSON.stringify(got)}, not ${JSON.stringify(want)}`);
+      if (got !== want) throw new Error(`self-test: ls-tree exit ${status} (${JSON.stringify(stdout)}, ${JSON.stringify(stderr)}) read as ${JSON.stringify(got)}, not ${JSON.stringify(want)}`); selfTestRan += 1;
       if (want === "gap") refused += 1;
     }
 
@@ -2088,11 +2106,32 @@ function selfTest() {
     const taken = join(root, "taken.jsonl");
     w("taken.jsonl", "kept\n");
     const over = spawnSync(process.execPath, [entry, "verdicts", "--record", "T1.1", "--out", taken], { encoding: "utf8", env: GIT_ENV });
-    if (over.status !== 2 || !over.stderr.includes("already exists") || readFileSync(taken, "utf8") !== "kept\n") throw new Error(`self-test: --out over an existing file was not refused (status ${over.status}, stderr ${JSON.stringify(over.stderr)})`);
+    if (over.status !== 2 || !over.stderr.includes("already exists") || readFileSync(taken, "utf8") !== "kept\n") throw new Error(`self-test: --out over an existing file was not refused (status ${over.status}, stderr ${JSON.stringify(over.stderr)})`); selfTestRan += 1;
     refused += 1;
 
     const touchedCases = selfTestTouched(env);
     const censusCases = selfTestCensus(env);
+    // countedSelfTest on stub bodies: what each ending writes and throws.
+    const countsAt = join(root, "counts.json");
+    const miss = new Error("self-test: a stub miss");
+    const fault = new InstrumentError("a stub instrument fault");
+    const broken = new FixtureError("a stub fixture fault");
+    for (const [label, body, file, wantThrown, wantCounts] of [
+      ["a clean run", () => { selfTestRan += 2; }, countsAt, null, '{"run":2,"failed":0}\n'],
+      ["a miss", () => { selfTestRan += 2; throw miss; }, countsAt, miss, '{"run":3,"failed":1}\n'],
+      ["an instrument fault", () => { selfTestRan += 2; throw fault; }, countsAt, fault, null],
+      ["a fixture fault", () => { selfTestRan += 2; throw broken; }, countsAt, broken, null],
+      ["no counts file named", () => { selfTestRan += 2; }, undefined, null, null],
+    ]) {
+      const saved = selfTestRan;
+      rmSync(countsAt, { force: true });
+      selfTestRan = 0;
+      let thrown = null;
+      try { countedSelfTest(body, file); } catch (e) { thrown = e; } finally { selfTestRan = saved; }
+      const counts = existsSync(countsAt) ? readFileSync(countsAt, "utf8") : null;
+      if (thrown !== wantThrown || counts !== wantCounts) throw new Error(`self-test: the counts of ${label}: threw ${thrown?.message}, wrote ${JSON.stringify(counts)}`);
+      selfTestRan += 1;
+    }
     console.log(`self-test: three records (two PRDs) build and validate at a rev the working tree has moved past, a fourth from a third PRD builds and validates with a three-digit item, ${refused} mutations are refused, the symlinked CLI runs, touched decides ${touchedCases} cases, and census decides ${censusCases} cases`);
   } finally { rmSync(root, { recursive: true, force: true }); }
 }
@@ -2104,7 +2143,7 @@ function selfTestTouched(env) {
   const root = mkdtempSync(join(tmpdir(), "evidence-touched-"));
   const g = (...args) => {
     const r = spawnSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8", env });
-    if (r.status !== 0) throw new Error(`self-test: git ${args.join(" ")}: ${r.stderr}`);
+    if (r.status !== 0) throw new FixtureError(`self-test: git ${args.join(" ")}: ${r.stderr}`);
     return r.stdout.trim();
   };
   const w = (p, s) => { mkdirSync(dirname(join(root, p)), { recursive: true }); writeFileSync(join(root, p), s); };
@@ -2181,7 +2220,7 @@ ${extra}`;
       // `linesHas`: a fragment the report's capture lines must hold, so a row
       // names WHICH failure it saw, not only that one happened.
       for (const [k, v] of Object.entries(want)) if (k === "linesHas" ? !got.lines.includes(v) : got[k] !== v) throw new Error(`self-test: touched, ${label}: ${k} is ${JSON.stringify(k === "linesHas" ? got.lines : got[k])}, expected ${k === "linesHas" ? "it to hold " : ""}${JSON.stringify(v)} (${JSON.stringify(got)})`);
-      cases += 1;
+      cases += 1; selfTestRan += 1;
     };
     expect("an unrelated file", () => w("src/other.rs", "fn y() {}\n"), "other", { failed: "", covered: "", advisory: "" });
     expect("the cited pin edited", () => w("src/door.rs", rust("    assert!(true);")), "weaken", { failed: "the_pinned_case", advisory: "src/door.rs", pass: "false" });
@@ -2310,7 +2349,7 @@ ${extra}`;
       g("checkout", "-q", "main");
       let refused = false;
       try { prHead(root); } catch (e) { if (!(e instanceof InstrumentError)) throw e; refused = true; }
-      if (!refused) throw new Error("self-test: touched, --from-merge on a one-parent HEAD: no instrument error");
+      if (!refused) throw new Error("self-test: touched, --from-merge on a one-parent HEAD: no instrument error"); selfTestRan += 1;
       cases += 1;
     }
     // A screenshot or recording added under a results transcripts folder.
@@ -2406,13 +2445,13 @@ function selfTestCensus(env) {
   const root = mkdtempSync(join(tmpdir(), "evidence-census-"));
   const g = (...args) => {
     const r = spawnSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8", env });
-    if (r.status !== 0) throw new Error(`self-test: git ${args.join(" ")}: ${r.stderr}`);
+    if (r.status !== 0) throw new FixtureError(`self-test: git ${args.join(" ")}: ${r.stderr}`);
     return r.stdout.trim();
   };
   const w = (p, s) => { mkdirSync(dirname(join(root, p)), { recursive: true }); writeFileSync(join(root, p), s); };
   const edit = (p, from, to) => {
     const before = readFileSync(join(root, p), "utf8");
-    if (!before.includes(from)) throw new Error(`self-test: census fixture: ${p} lacks ${JSON.stringify(from)}`);
+    if (!before.includes(from)) throw new FixtureError(`self-test: census fixture: ${p} lacks ${JSON.stringify(from)}`);
     w(p, before.replace(from, to));
   };
   const test = (name, body = "    assert!(true);") => `#[test]\nfn ${name}() {\n${body}\n}\n`;
@@ -2446,10 +2485,10 @@ function selfTestCensus(env) {
     commit("after the trailers");
     // The closed docs outside a track's phase files are named one by one; an open phase or a design note is not read.
     const prds = censusCorpus(root, "HEAD").filter((d) => d.file.startsWith("docs/prds/")).map((d) => d.file).sort();
-    if (JSON.stringify(prds) !== JSON.stringify(["docs/prds/byzantion/phase-10-x.md", "docs/prds/byzantion/vllm-backend.md", "docs/prds/repo-correctness-hardening.md"])) throw new Error(`self-test: census corpus took ${JSON.stringify(prds)} of the prds docs`);
+    if (JSON.stringify(prds) !== JSON.stringify(["docs/prds/byzantion/phase-10-x.md", "docs/prds/byzantion/vllm-backend.md", "docs/prds/repo-correctness-hardening.md"])) throw new Error(`self-test: census corpus took ${JSON.stringify(prds)} of the prds docs`); selfTestRan += 1;
     cases += 1;
     const docs = censusCorpus(root, "HEAD").filter((d) => d.file.startsWith("docs/future/")).map((d) => d.file);
-    if (JSON.stringify(docs) !== JSON.stringify(["docs/future/0001-closed.md"])) throw new Error(`self-test: census corpus took ${JSON.stringify(docs)} of the items, not the Fixed one alone`);
+    if (JSON.stringify(docs) !== JSON.stringify(["docs/future/0001-closed.md"])) throw new Error(`self-test: census corpus took ${JSON.stringify(docs)} of the items, not the Fixed one alone`); selfTestRan += 1;
     cases += 1;
     const got = census({ repo: root, docs: [{ file: "docs/closed.md" }, { file: "docs/later.md" }, { file: "docs/future/0001-closed.md" }] });
     const want = {
@@ -2469,14 +2508,14 @@ function selfTestCensus(env) {
     };
     const seen = Object.fromEntries(got.rows.map((r) => [`${r.doc} ${r.name}`, r.class]));
     for (const [k, v] of Object.entries(want)) {
-      if (seen[k] !== v) throw new Error(`self-test: census reads ${k} as ${JSON.stringify(seen[k])}, not ${v}`);
+      if (seen[k] !== v) throw new Error(`self-test: census reads ${k} as ${JSON.stringify(seen[k])}, not ${v}`); selfTestRan += 1;
       cases += 1;
     }
-    if (Object.keys(seen).length !== Object.keys(want).length) throw new Error(`self-test: census read ${JSON.stringify(Object.keys(seen))}`);
+    if (Object.keys(seen).length !== Object.keys(want).length) throw new Error(`self-test: census read ${JSON.stringify(Object.keys(seen))}`); selfTestRan += 1;
     // The column beside the class: changed since the doc's last citation.
     const since = (doc, name) => got.rows.find((r) => r.doc === doc && r.name === name).pins.map((p) => p.since_last !== null);
     for (const [doc, name, want] of [["docs/closed.md", "edited_case", false], ["docs/closed.md", "late_case", true], ["docs/closed.md", "attr_case", true]]) {
-      if (JSON.stringify(since(doc, name)) !== JSON.stringify([want])) throw new Error(`self-test: census reads ${doc} ${name} as changed since its last citation ${JSON.stringify(since(doc, name))}, not [${want}]`);
+      if (JSON.stringify(since(doc, name)) !== JSON.stringify([want])) throw new Error(`self-test: census reads ${doc} ${name} as changed since its last citation ${JSON.stringify(since(doc, name))}, not [${want}]`); selfTestRan += 1;
       cases += 1;
     }
     // A test removed from a file that stays: named gone at the head, and
@@ -2484,11 +2523,11 @@ function selfTestCensus(env) {
     for (const [name, sinceWant] of [["removed_case", "gone"], ["removed_late_case", null]]) {
       const p = got.rows.find((r) => r.doc === "docs/closed.md" && r.name === name).pins;
       const ok = p.length === 1 && /^its test fn is gone at [0-9a-f]{12}$/.test(p[0].why) && (sinceWant === null ? p[0].since_last !== null && p[0].since_last !== "gone" : p[0].since_last === sinceWant);
-      if (!ok) throw new Error(`self-test: census reads ${name} as ${JSON.stringify(p)}, not gone at the head with since_last ${sinceWant ?? "a change"}`);
+      if (!ok) throw new Error(`self-test: census reads ${name} as ${JSON.stringify(p)}, not gone at the head with since_last ${sinceWant ?? "a change"}`); selfTestRan += 1;
       cases += 1;
     }
     const refusedRow = got.rows.find((r) => r.name === "refused_case");
-    if (!refusedRow.pins[0].refused?.some((l) => l.includes("CI run green"))) throw new Error(`self-test: census did not list refused_case's refused trailer: ${JSON.stringify(refusedRow)}`);
+    if (!refusedRow.pins[0].refused?.some((l) => l.includes("CI run green"))) throw new Error(`self-test: census did not list refused_case's refused trailer: ${JSON.stringify(refusedRow)}`); selfTestRan += 1;
     cases += 1;
   } finally { rmSync(root, { recursive: true, force: true }); }
   return cases;

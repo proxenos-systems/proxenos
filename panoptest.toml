@@ -249,13 +249,23 @@ expect = "pass"
 timeout = "2m"
 description = "phase-owed corpus lint: owed numbers, fates, close rules"
 
-# CI runs the same command (docs-tracker); registered here for splice proofs.
+# CI runs the same command (docs-tracker); a splice proof runs the
+# discriminate-evidence twin below.
 [suite.evidence-self-test]
 cmd = ["node", "tools/evidence/evidence.mjs", "--self-test"]
-parser = "generic"
+parser = "declared"
 expect = "pass"
 timeout = "2m"
 description = "tools/evidence self-test: records, verdicts, touched, census"
+
+# The self-test stops at its first miss: the counts are the checks that
+# passed, plus the miss (countedSelfTest's comment).
+[suite.discriminate-evidence]
+cmd = ["node", "tools/evidence/evidence.mjs", "--self-test"]
+parser = "declared"
+expect = "fail"
+timeout = "2m"
+description = "discriminate for an evidence-self-test pin"
 
 # CI does not run it: group.mjs presents a one-time record for the
 # dispositions and is not a gate on later changes; registered here for splice

@@ -354,13 +354,16 @@ re-verifies.
   that breaks the crate's build (a `missing_docs` field, say) proves nothing:
   it reads as that instrument line.
 - **A pin in a self-judging table** (`probe-record-table`,
-  `git-guard-self-test`) takes the table's `discriminate-<name>` twin
-  (`discriminate-probe-record`, `discriminate-git-guard`): the same command
-  under the `declared` parser with `expect = "fail"`. MET means a test
-  failed (the splice was caught), VIOLATED that every test ran and passed,
-  and a run that never reached its tests (an import error) reads
-  `instrument_error`. Cite the twin's run id; its verdict carries the counts,
-  and the failing test's name is in stdout.
+  `git-guard-self-test`, `evidence-self-test`) takes the table's
+  `discriminate-<name>` twin (`discriminate-probe-record`,
+  `discriminate-git-guard`, `discriminate-evidence`): the same command under
+  the `declared` parser with `expect = "fail"`. MET means a test failed (the
+  splice was caught), VIOLATED that every test ran and passed, and a run
+  that never reached its tests (an import error, a fixture that failed to
+  build) reads `instrument_error`. Cite the twin's run id; its verdict
+  carries the counts, and the failing test's name is in stdout (stderr for
+  the evidence self-test, which stops at its first miss, so its counts are
+  the checks that passed plus that one).
 - **One control per batch:** the union of the batch's filters on the unspliced
   head, read VIOLATED with every selected test passed.
 - **`--root` is an absolute path.** Since 0.5.0, panoptest builds nextest's
