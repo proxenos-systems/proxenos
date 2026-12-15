@@ -1145,6 +1145,40 @@ def run_tests():
     import tempfile
     root = tempfile.mkdtemp(prefix="git-guard-")
     failures = 0
+    cases = 0
+    me = os.path.abspath(__file__)
+
+    # One case: judge() says whether it passed and may print its own detail
+    # after the PASS/FAIL line through the returned callable. An exception
+    # in a case is that case's failure, never the end of the run: a run that
+    # ends early writes no counts, and panoptest would read the remaining
+    # cases as unmeasured.
+    def case(name, judge):
+        nonlocal failures, cases
+        cases += 1
+        detail = None
+        try:
+            ok, detail = judge()
+        except Exception as e:
+            raised = "     raised {}: {}".format(type(e).__name__, e)
+            ok, detail = False, lambda: print(raised)
+        print("{} {}".format("PASS" if ok else "FAIL", name))
+        if not ok:
+            failures += 1
+            if detail:
+                detail()
+
+    def child_counts(mode):
+        # This file's own --test in a child, its counts in a temp file; the
+        # marker keeps the child from running these rows again.
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "counts.json")
+            env = {k: v for k, v in os.environ.items() if k != "PANOPTEST_COUNTS_FILE"}
+            env.update(PANOPTEST_COUNTS_FILE=path, GIT_GUARD_COUNTS_CHILD=mode)
+            r = subprocess.run([sys.executable, me, "--test"], capture_output=True, text=True, env=env)
+            with open(path) as f:
+                return r.returncode, json.load(f)
+
     try:
         dirty = os.path.join(root, "dirty")
         clean = os.path.join(root, "clean")
@@ -1152,31 +1186,29 @@ def run_tests():
         _make_repo(clean, dirty=False)
         repos = {"DIRTY": dirty, "CLEAN": clean}
         for name, cmd, repo, expect_deny, must in _fixtures(dirty, clean):
-            hook_input = {"tool_name": "Bash", "cwd": repos[repo],
-                          "tool_input": {"command": cmd}}
-            reason = check(hook_input)
-            ok = (reason is not None) == expect_deny
-            if ok and reason is not None:
-                envelope = json.loads(json.dumps({"hookSpecificOutput": {
-                    "hookEventName": "PreToolUse", "permissionDecision": "deny",
-                    "permissionDecisionReason": reason}}))
-                ok = (envelope["hookSpecificOutput"]["permissionDecision"] == "deny"
-                      and ("! git" in reason or "! <the command>" in reason))
-                if ok and must:
-                    ok = must in reason
-            print("{} {}".format("PASS" if ok else "FAIL", name))
-            if not ok:
-                failures += 1
-                print("     denied={} expected deny={}".format(reason is not None, expect_deny))
-                if reason:
-                    print("     reason: {}".format(reason))
+            def judge(cmd=cmd, repo=repo, expect_deny=expect_deny, must=must):
+                hook_input = {"tool_name": "Bash", "cwd": repos[repo],
+                              "tool_input": {"command": cmd}}
+                reason = check(hook_input)
+                ok = (reason is not None) == expect_deny
+                if ok and reason is not None:
+                    envelope = json.loads(json.dumps({"hookSpecificOutput": {
+                        "hookEventName": "PreToolUse", "permissionDecision": "deny",
+                        "permissionDecisionReason": reason}}))
+                    ok = (envelope["hookSpecificOutput"]["permissionDecision"] == "deny"
+                          and ("! git" in reason or "! <the command>" in reason))
+                    if ok and must:
+                        ok = must in reason
+
+                def detail():
+                    print("     denied={} expected deny={}".format(reason is not None, expect_deny))
+                    if reason:
+                        print("     reason: {}".format(reason))
+                return ok, detail
+            case(name, judge)
         # Tree intact: the checks themselves never mutate.
-        edited = open(os.path.join(dirty, "a.txt")).read()
-        if "edited again" not in edited:
-            print("FAIL fixture repo mutated by the checks")
-            failures += 1
-        else:
-            print("PASS fixture repos untouched by the checks")
+        case("fixture repos untouched by the checks",
+             lambda: ("edited again" in open(os.path.join(dirty, "a.txt")).read(), None))
         # Non-Bash / malformed input never denies.
         for name, hook_input in [
             ("missing tool_name (silent)", {"tool_input": {"command": "git reset --hard"}, "cwd": dirty}),
@@ -1184,29 +1216,26 @@ def run_tests():
             ("cwd not a repo (silent)", {"tool_name": "Bash", "cwd": root, "tool_input": {"command": "git reset --hard"}}),
             ("cwd missing key (silent, no crash)", {"tool_name": "Bash", "tool_input": {"command": "git status"}}),
         ]:
-            r = check(hook_input)
-            print("{} {}".format("PASS" if r is None else "FAIL", name))
-            failures += r is not None
+            case(name, lambda hook_input=hook_input: (check(hook_input) is None, None))
         # --global dedup: a project that ships this file makes the user-scope
         # entry exit before reading stdin; one that does not lets it run.
-        me = os.path.abspath(__file__)
         ships = os.path.join(root, "ships", ".claude", "hooks")
         os.makedirs(ships)
         shutil.copy(me, os.path.join(ships, HOOK_BASENAME))
         shutil.copy(os.path.join(os.path.dirname(me), "shellsplit.py"), ships)
         payload = json.dumps({"tool_name": "Bash", "cwd": dirty,
                               "tool_input": {"command": "git reset --hard"}})
+
+        def hook_run(args, project, expect_out):
+            env = dict(os.environ, CLAUDE_PROJECT_DIR=project)
+            r = subprocess.run([sys.executable, me] + args, input=payload,
+                               capture_output=True, text=True, env=env)
+            return r.returncode == 0 and ('"deny"' in r.stdout) == expect_out, None
         for name, project, expect_out in [
             ("--global with project copy present (silent: dedup)", os.path.join(root, "ships"), False),
             ("--global with no project copy (deny)", os.path.join(root, "bare"), True),
         ]:
-            env = dict(os.environ, CLAUDE_PROJECT_DIR=project)
-            r = subprocess.run([sys.executable, me, "--global"], input=payload,
-                               capture_output=True, text=True, env=env)
-            got = '"deny"' in r.stdout
-            ok = r.returncode == 0 and got == expect_out
-            print("{} {}".format("PASS" if ok else "FAIL", name))
-            failures += not ok
+            case(name, lambda project=project, expect_out=expect_out: hook_run(["--global"], project, expect_out))
         # The release-path rules fire in both scopes (rr-release-env-1 Q2):
         # the user-scope copy in another repo refuses `gh release create` too.
         payload = json.dumps({"tool_name": "Bash", "cwd": clean,
@@ -1231,16 +1260,27 @@ def run_tests():
             ("release rule, --global over a VERSION-1 project copy (deny: #819 h1)", ["--global"], True, "v1"),
             ("release rule, --global over a current project copy (silent: dedup)", ["--global"], False, "ships"),
         ]:
-            env = dict(os.environ, CLAUDE_PROJECT_DIR=os.path.join(root, project))
-            r = subprocess.run([sys.executable, me] + args, input=payload,
-                               capture_output=True, text=True, env=env)
-            got = '"deny"' in r.stdout
-            ok = r.returncode == 0 and got == expect_out
-            print("{} {}".format("PASS" if ok else "FAIL", name))
-            failures += not ok
+            case(name, lambda args=args, expect_out=expect_out, project=project:
+                 hook_run(args, os.path.join(root, project), expect_out))
+        # The counts file panoptest's declared parser reads. Last, so a clean
+        # child counts exactly the cases above; a child told to raise adds one
+        # case that raises, which must count as failed.
+        mode = os.environ.get("GIT_GUARD_COUNTS_CHILD")
+        if mode == "raise":
+            case("an injected case that raises (counts as failed)", lambda: 1 / 0)
+        elif not mode:
+            above = cases
+            case("a clean run writes its counts and exits 0",
+                 lambda: (child_counts("clean") == (0, {"run": above, "failed": 0}), None))
+            case("a raising case counts as failed and exits 1",
+                 lambda: (child_counts("raise") == (1, {"run": above + 1, "failed": 1}), None))
     finally:
         shutil.rmtree(root, ignore_errors=True)
     print("{} failure(s)".format(failures))
+    counts = os.environ.get("PANOPTEST_COUNTS_FILE")
+    if counts:
+        with open(counts, "w") as f:
+            json.dump({"run": cases, "failed": failures}, f)
     return 1 if failures else 0
 
 

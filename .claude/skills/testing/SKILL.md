@@ -353,8 +353,9 @@ re-verifies.
   and for a MET the failing doctest's name from stdout. A splice
   that breaks the crate's build (a `missing_docs` field, say) proves nothing:
   it reads as that instrument line.
-- **A pin in a self-judging table** (`probe-record-table`) takes the table's
-  `discriminate-<name>` twin (`discriminate-probe-record`): the same command
+- **A pin in a self-judging table** (`probe-record-table`,
+  `git-guard-self-test`) takes the table's `discriminate-<name>` twin
+  (`discriminate-probe-record`, `discriminate-git-guard`): the same command
   under the `declared` parser with `expect = "fail"`. MET means a test
   failed (the splice was caught), VIOLATED that every test ran and passed,
   and a run that never reached its tests (an import error) reads

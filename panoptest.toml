@@ -286,13 +286,21 @@ timeout = "2m"
 description = "check-private-addresses.py fixture rows"
 
 # No -I: the hook imports shellsplit.py from its own directory. CI runs the
-# same command (agent-hooks); registered here for splice proofs.
+# same command (agent-hooks); a splice proof runs the discriminate-git-guard
+# twin below. run_tests writes the counts (its comments).
 [suite.git-guard-self-test]
 cmd = ["python3", ".claude/hooks/git-destructive-guard.py", "--test"]
-parser = "generic"
+parser = "declared"
 expect = "pass"
 timeout = "2m"
 description = "git-destructive-guard hook: work-loss and release-path denials"
+
+[suite.discriminate-git-guard]
+cmd = ["python3", ".claude/hooks/git-destructive-guard.py", "--test"]
+parser = "declared"
+expect = "fail"
+timeout = "2m"
+description = "discriminate for a git-guard-self-test pin"
 
 # CI runs the same command (agent-hooks); registered here for splice proofs.
 [suite.primary-guard-self-test]
