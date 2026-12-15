@@ -353,6 +353,13 @@ re-verifies.
   and for a MET the failing doctest's name from stdout. A splice
   that breaks the crate's build (a `missing_docs` field, say) proves nothing:
   it reads as that instrument line.
+- **A pin in a self-judging table** (`probe-record-table`) takes the table's
+  `discriminate-<name>` twin (`discriminate-probe-record`): the same command
+  under the `declared` parser with `expect = "fail"`. MET means a test
+  failed (the splice was caught), VIOLATED that every test ran and passed,
+  and a run that never reached its tests (an import error) reads
+  `instrument_error`. Cite the twin's run id; its verdict carries the counts,
+  and the failing test's name is in stdout.
 - **One control per batch:** the union of the batch's filters on the unspliced
   head, read VIOLATED with every selected test passed.
 - **`--root` is an absolute path.** Since 0.5.0, panoptest builds nextest's

@@ -197,14 +197,23 @@ expect = "pass"
 timeout = "2m"
 description = "ci-change-filter.sh + each lane's filter step"
 
-# CI's agent-hooks job runs the same command; registered here for splice
-# proofs.
+# CI's agent-hooks job runs the same command; a splice proof runs the
+# discriminate-probe-record twin below.
 [suite.probe-record-table]
 cmd = ["python3", "-I", "tools/review/test_probe_record.py"]
-parser = "generic"
+parser = "declared"
 expect = "pass"
 timeout = "2m"
 description = "probe-permissions.py's redacted record line for a failed probe"
+
+# The splice proof for a probe-record-table pin: the same run, MET when a
+# test failed (the counts format: the file's header).
+[suite.discriminate-probe-record]
+cmd = ["python3", "-I", "tools/review/test_probe_record.py"]
+parser = "declared"
+expect = "fail"
+timeout = "2m"
+description = "discriminate for a probe-record-table pin"
 
 # CI runs it unfiltered in agent-hooks.
 [suite.report-step-table]
