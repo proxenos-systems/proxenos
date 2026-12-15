@@ -3,14 +3,17 @@
 # Copyright 2026 Proxenos Systems PBC
 #
 # The table over scripts/discriminate-ios.sh's OWN logic and the
-# `--select` mode of ios/tools/simulator-tests.sh it runs: how the process
-# ends for each simulator outcome, which is all panoptest's generic parser
-# sees. An instrument fault (a refused test id, work dir or CARGO_TARGET_DIR, a failed
-# FFI or app build, no result bundle, a summary that does not parse, zero
-# selected, a skip, an expected failure, counts that do not add up, an
-# xcodebuild exit status that disagrees with them) must end by SIGKILL,
-# which panoptest records as `instrument_error`; a caught splice exits 0
-# (MET) and a control exits 1 (VIOLATED), each with its counts line. Every
+# `--select` mode of ios/tools/simulator-tests.sh it runs: for each simulator
+# outcome, the exit code, the last line and the counts file the wrapper
+# writes into PANOPTEST_COUNTS_FILE, which panoptest's `declared` parser
+# judges (`expect = "fail"`). An instrument fault (a refused test id, work
+# dir or CARGO_TARGET_DIR, a failed FFI or app build, no result bundle, a
+# summary that does not parse, a skip, an expected failure, counts that do
+# not add up, an xcodebuild exit status that disagrees with them) exits 3
+# with no counts file (`instrument_error (unparseable_output)`); zero
+# selected writes `{"run": 0, "failed": 0}` and exits 3 (`zero_selected`);
+# a caught splice exits 1 (MET) and a control exits 0 (VIOLATED), each with
+# its summary line and the counts it states. Every
 # row that created a simulator device asserts it was deleted by the end,
 # including the row where simulator-tests.sh's own delete fails and the
 # wrapper deletes it before its verdict.
@@ -20,10 +23,9 @@
 # passes than the sources' @Test count exit 1. They pin that `--select`
 # left CI's verdict as it was, the `-only-testing:` argument included.
 #
-# A shell's `$?` reads 137 both for a SIGKILL death and for a plain `exit 137`,
-# and panoptest reads the second as VIOLATED; so each row runs the script
-# under python3's subprocess, which reports a signal death as a negative
-# returncode, and asserts "killed by signal 9" or "exited N".
+# Each row runs the script under python3's subprocess, which reports a
+# signal death as a negative returncode ("killed by signal N"), so no row
+# can mistake a death for an exit code; every row asserts "exited N".
 #
 # Nothing real is touched: the rows run in a scratch copy of the tree (the
 # two real scripts, a stub build-ios.sh, a one-line project.pbxproj and one
@@ -41,8 +43,10 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 
 # Without python3 or jq every row would FAIL and the suite would read
-# VIOLATED, a verdict on scripts it never ran: end the way an instrument
-# fault must. Checked before the tempdir, since a SIGKILL skips the EXIT trap.
+# VIOLATED, a verdict on scripts it never ran. This table's own suite is
+# generic, so it SIGKILLs, which panoptest records as `instrument_error
+# (tool_error)`. Checked before the tempdir, since a SIGKILL skips the EXIT
+# trap.
 for tool in python3 jq; do
   if ! command -v "$tool" >/dev/null; then
     echo "INSTRUMENT: $tool not on PATH (the rows and the scripts under test need it)"
@@ -148,6 +152,9 @@ EOF
 printf '#!/bin/sh\necho "xcode-select $*" >>"$FAKE_LOG"\necho /Applications/Xcode.app/Contents/Developer\n' >"$T/bin/xcode-select"
 chmod +x "$T/bin/xcrun" "$T/bin/xcodebuild" "$T/bin/xcode-select" "$R/ios/mesh-cert-ffi/build-ios.sh"
 export PATH="$T/bin:$PATH" FAKE_LOG="$T/log" FAKE_STATE="$T/state"
+COUNTS="$T/counts.json"
+# A whole-run row must not inherit one from a caller (panoptest sets it).
+unset PANOPTEST_COUNTS_FILE
 unset CARGO_TARGET_DIR GITHUB_ACTIONS
 
 summary() { # result total passed failed skipped xfail
@@ -182,13 +189,32 @@ device_state() {
 # row <name> <want ending> <want last line (a shell pattern)> <want device>
 #     <want -only-testing arg, empty when xcodebuild test must not run> <wrapper args...>
 # The FAKE_* variables a row sets are exported by the caller (`VAR=… row …`).
+#
+# Each row also checks the counts file the wrapper wrote into
+# PANOPTEST_COUNTS_FILE: none on an instrument exit (3), `{"run": 0,
+# "failed": 0}` on zero selected, and on a verdict exactly the N and M of its
+# `discriminate-ios: selected N, failed M` line.
 row() {
   local name="$1" want_status="$2" want_last="$3" want_dev="$4" want_only="$5" out status last dev only
+  local want_counts got_counts
   shift 5
   rows=$((rows + 1))
-  out="$(ending "$R/scripts/discriminate-ios.sh" "$@")"
+  rm -f "$COUNTS"
+  out="$(PANOPTEST_COUNTS_FILE="$COUNTS" ending "$R/scripts/discriminate-ios.sh" "$@")"
   LAST_OUT="$out"
   check "$name" "$out" "$want_status" "$want_last" "$want_dev" "$want_only"
+  last="$(printf '%s\n' "$out" | tail -2 | head -1)"
+  case "$want_status:$last" in
+    "exited 3:INSTRUMENT: "*"selected zero tests"*) want_counts='{"run": 0, "failed": 0}' ;;
+    "exited 3:"*) want_counts="" ;;
+    *) want_counts="$(printf '%s\n' "$last" | sed -nE 's/^discriminate-ios: selected ([0-9]+), failed ([0-9]+)$/{"run": \1, "failed": \2}/p')"
+      [ -n "$want_counts" ] || want_counts="(a verdict row with no summary line)" ;;
+  esac
+  if [ -e "$COUNTS" ]; then got_counts="$(cat "$COUNTS")"; else got_counts=""; fi
+  if [ "$got_counts" != "$want_counts" ]; then
+    echo "FAIL $name: counts '$got_counts' (want '$want_counts')"
+    fails=$((fails + 1))
+  fi
 }
 
 check() {
@@ -225,25 +251,25 @@ refusal() {
 # --- refusals before anything runs ------------------------------------------
 
 reset_fakes
-refusal "an empty test id: SIGKILL before any build" "killed by signal 9" \
+refusal "an empty test id: exit 3 before any build" "exited 3" \
   "INSTRUMENT: test id is empty; an iOS proof names its test" none "" "" "$W"
 reset_fakes
-refusal "a test id starting with '-': SIGKILL before any build" "killed by signal 9" \
+refusal "a test id starting with '-': exit 3 before any build" "exited 3" \
   "INSTRUMENT: test id '-quiet' starts with '-'; xcodebuild reads it as an option" none "" -quiet "$W"
 reset_fakes
-refusal "a test id holding whitespace: SIGKILL before any build" "killed by signal 9" \
+refusal "a test id holding whitespace: exit 3 before any build" "exited 3" \
   "INSTRUMENT: test id 'ProxenosRootTests/A/a() ProxenosRootTests/B/b()' holds whitespace; an iOS proof names ONE test" none "" \
   "ProxenosRootTests/A/a() ProxenosRootTests/B/b()" "$W"
 reset_fakes
-refusal "the bare target (it selects every test): SIGKILL before any build" "killed by signal 9" \
+refusal "the bare target (it selects every test): exit 3 before any build" "exited 3" \
   "INSTRUMENT: test id 'ProxenosRootTests/' is not under ProxenosRootTests/ (the bare target selects every test)" none "" \
   "ProxenosRootTests/" "$W"
 reset_fakes
-refusal "another target: SIGKILL before any build" "killed by signal 9" \
+refusal "another target: exit 3 before any build" "exited 3" \
   "INSTRUMENT: test id 'OtherTests/S/a()' is not under ProxenosRootTests/ (the bare target selects every test)" none "" \
   "OtherTests/S/a()" "$W"
 reset_fakes
-refusal "a third argument: SIGKILL before any build" "killed by signal 9" \
+refusal "a third argument: exit 3 before any build" "exited 3" \
   "INSTRUMENT: usage: scripts/discriminate-ios.sh <test-id> \\[WORK_DIR\\] (3 arguments given)" none "" "$TEST_ID" "$W" extra
 reset_fakes
 # CARGO_TARGET_DIR is simulator-tests.sh's guard (both callers get it): the
@@ -257,7 +283,7 @@ prebuild_refusal() { # <row name> <want FAIL line>
     echo "FAIL $1: want '$2' and no probe or build; calls: $(tr '\n' ';' <"$FAKE_LOG")"; fails=$((fails + 1))
   fi
 }
-CARGO_TARGET_DIR="$T/elsewhere" row "a CARGO_TARGET_DIR other than the FFI's own: SIGKILL, no device made" "killed by signal 9" \
+CARGO_TARGET_DIR="$T/elsewhere" row "a CARGO_TARGET_DIR other than the FFI's own: exit 3, no device made" "exited 3" \
   "INSTRUMENT: simulator-tests.sh --select exited 1 (the FAIL line above names the step: *" none "" "$TEST_ID" "$W"
 prebuild_refusal "a foreign CARGO_TARGET_DIR" \
   "FAIL: CARGO_TARGET_DIR is '$T/elsewhere': unset it or set it to $R/ios/mesh-cert-ffi/target (build-ios.sh links from that literal path)"
@@ -265,43 +291,43 @@ prebuild_refusal "a foreign CARGO_TARGET_DIR" \
 # --- faults after the run starts --------------------------------------------
 
 reset_fakes
-FAKE_FFI_RC=1 row "the FFI build failed: SIGKILL, no device made" "killed by signal 9" \
+FAKE_FFI_RC=1 row "the FFI build failed: exit 3, no device made" "exited 3" \
   "INSTRUMENT: simulator-tests.sh --select exited 1 (the FAIL line above names the step: *" none "" "$TEST_ID" "$W"
 reset_fakes
-FAKE_BUILD_RC=65 row "the app build failed: SIGKILL, the device deleted" "killed by signal 9" \
+FAKE_BUILD_RC=65 row "the app build failed: exit 3, the device deleted" "exited 3" \
   "INSTRUMENT: simulator-tests.sh --select exited 1 (the FAIL line above names the step: *" deleted "" "$TEST_ID" "$W"
 reset_fakes
-FAKE_NO_BUNDLE=1 FAKE_TEST_RC=70 row "no result bundle: SIGKILL, the device deleted" "killed by signal 9" \
+FAKE_NO_BUNDLE=1 FAKE_TEST_RC=70 row "no result bundle: exit 3, the device deleted" "exited 3" \
   "INSTRUMENT: simulator-tests.sh --select exited 1 (the FAIL line above names the step: *" deleted "$TEST_ID" "$TEST_ID" "$W"
 reset_fakes
-FAKE_SUMMARY='not json' row "a summary that is not JSON: SIGKILL" "killed by signal 9" \
+FAKE_SUMMARY='not json' row "a summary that is not JSON: exit 3" "exited 3" \
   "INSTRUMENT: simulator-tests.sh --select exited 1 (the FAIL line above names the step: *" deleted "$TEST_ID" "$TEST_ID" "$W"
 reset_fakes
 FAKE_SUMMARY='{"result":"Passed","totalTestCount":1,"passedTests":1,"failedTests":0,"skippedTests":0}' \
-  row "a summary lacking a count: SIGKILL" "killed by signal 9" \
+  row "a summary lacking a count: exit 3" "exited 3" \
   "INSTRUMENT: simulator-tests.sh --select exited 1 (the FAIL line above names the step: *" deleted "$TEST_ID" "$TEST_ID" "$W"
 reset_fakes
-FAKE_SUMMARY="$(summary unknown 0 0 0 0 0)" row "zero selected (xcodebuild exits 0, totalTestCount 0): SIGKILL" "killed by signal 9" \
+FAKE_SUMMARY="$(summary unknown 0 0 0 0 0)" row "zero selected (xcodebuild exits 0, totalTestCount 0): exit 3" "exited 3" \
   "INSTRUMENT: test id '$TEST_ID' selected zero tests (result unknown; a function needs its type name and its '()')" \
   deleted "$TEST_ID" "$TEST_ID" "$W"
 rows=$((rows + 1))
 if [ "$(grep -c '^list devices$' "$FAKE_LOG")" = 1 ]; then echo "PASS a fault after the run lists the simulators once, not again in its INSTRUMENT path"
 else echo "FAIL the simulators were listed $(grep -c '^list devices$' "$FAKE_LOG") times on one fault (want 1)"; fails=$((fails + 1)); fi
 reset_fakes
-FAKE_SUMMARY="$(summary Skipped 1 0 0 1 0)" row "the selected test skipped: SIGKILL, never VIOLATED" "killed by signal 9" \
+FAKE_SUMMARY="$(summary Skipped 1 0 0 1 0)" row "the selected test skipped: exit 3, never VIOLATED" "exited 3" \
   "INSTRUMENT: 1 selected test(s) skipped: a test that never ran proves nothing" deleted "$TEST_ID" "$TEST_ID" "$W"
 reset_fakes
-FAKE_SUMMARY="$(summary Passed 1 0 0 0 1)" row "an expected failure: SIGKILL" "killed by signal 9" \
+FAKE_SUMMARY="$(summary Passed 1 0 0 0 1)" row "an expected failure: exit 3" "exited 3" \
   "INSTRUMENT: 1 expected failure(s) (withKnownIssue): neither a pass nor a failure" deleted "$TEST_ID" "$TEST_ID" "$W"
 reset_fakes
-FAKE_SUMMARY="$(summary "Expected Failure" 1 0 0 0 1)" row "a two-word result (Expected Failure): the expected-failure SIGKILL, not a misread" "killed by signal 9" \
+FAKE_SUMMARY="$(summary "Expected Failure" 1 0 0 0 1)" row "a two-word result (Expected Failure): the expected-failure exit 3, not a misread" "exited 3" \
   "INSTRUMENT: 1 expected failure(s) (withKnownIssue): neither a pass nor a failure" deleted "$TEST_ID" "$TEST_ID" "$W"
 reset_fakes
-FAKE_TEST_RC=65 FAKE_SUMMARY="$(summary "" 1 0 1 0 0)" row "an EMPTY result: SIGKILL (a summary that cannot say how its run ended), never MET" "killed by signal 9" \
+FAKE_TEST_RC=65 FAKE_SUMMARY="$(summary "" 1 0 1 0 0)" row "an EMPTY result: exit 3 (a summary that cannot say how its run ended), never MET" "exited 3" \
   "INSTRUMENT: the result summary's result is empty: a bundle that cannot say how its run ended proves nothing" deleted "$TEST_ID" "$TEST_ID" "$W"
 reset_fakes
 FAKE_TEST_RC=65 FAKE_SUMMARY='{"result":{"status":"Expected Failure"},"totalTestCount":1,"passedTests":0,"failedTests":1,"skippedTests":0,"expectedFailures":0}' \
-  row "a result that is not a string (an object): SIGKILL, an unreadable summary, never split into tokens" "killed by signal 9" \
+  row "a result that is not a string (an object): exit 3, an unreadable summary, never split into tokens" "exited 3" \
   "INSTRUMENT: simulator-tests.sh --select exited 1 (the FAIL line above names the step: *" deleted "$TEST_ID" "$TEST_ID" "$W"
 # The step that failed must be the summary read, not any other exit 1.
 rows=$((rows + 1))
@@ -311,26 +337,26 @@ else
   echo "FAIL a non-string result: no 'FAIL: unreadable result summary in …' line"; fails=$((fails + 1))
 fi
 reset_fakes
-FAKE_SUMMARY="$(summary Passed 2 1 0 0 0)" row "counts that do not add up: SIGKILL" "killed by signal 9" \
+FAKE_SUMMARY="$(summary Passed 2 1 0 0 0)" row "counts that do not add up: exit 3" "exited 3" \
   "INSTRUMENT: the bundle counts 2 tests but 1 passed and 0 failed" deleted "$TEST_ID" "$TEST_ID" "$W"
 reset_fakes
-FAKE_TEST_RC=65 FAKE_SUMMARY="$(summary Passed 1 1 0 0 0)" row "xcodebuild failed but no counted test did: SIGKILL" "killed by signal 9" \
+FAKE_TEST_RC=65 FAKE_SUMMARY="$(summary Passed 1 1 0 0 0)" row "xcodebuild failed but no counted test did: exit 3" "exited 3" \
   "INSTRUMENT: xcodebuild exited 65 although no counted test failed" deleted "$TEST_ID" "$TEST_ID" "$W"
 reset_fakes
-FAKE_TEST_RC=0 FAKE_SUMMARY="$(summary Failed 1 0 1 0 0)" row "xcodebuild succeeded but a counted test failed: SIGKILL" "killed by signal 9" \
+FAKE_TEST_RC=0 FAKE_SUMMARY="$(summary Failed 1 0 1 0 0)" row "xcodebuild succeeded but a counted test failed: exit 3" "exited 3" \
   "INSTRUMENT: xcodebuild exited 0 although 1 test(s) failed" deleted "$TEST_ID" "$TEST_ID" "$W"
 reset_fakes
 mkdir -p "$W" && touch "$W/stale"
-FAKE_SUMMARY="$(summary Failed 1 0 1 0 0)" FAKE_TEST_RC=65 refusal "a work dir that is not empty: SIGKILL, nothing built" "killed by signal 9" \
+FAKE_SUMMARY="$(summary Failed 1 0 1 0 0)" FAKE_TEST_RC=65 refusal "a work dir that is not empty: exit 3, nothing built" "exited 3" \
   "$(exists_msg "$W")" \
   none "" "$TEST_ID" "$W"
 reset_fakes
 mkdir -p "$W"
-FAKE_SUMMARY="$(summary Failed 1 0 1 0 0)" FAKE_TEST_RC=65 refusal "an existing EMPTY work dir (a second run handed the same fresh path): SIGKILL, nothing built" "killed by signal 9" \
+FAKE_SUMMARY="$(summary Failed 1 0 1 0 0)" FAKE_TEST_RC=65 refusal "an existing EMPTY work dir (a second run handed the same fresh path): exit 3, nothing built" "exited 3" \
   "$(exists_msg "$W")" none "" "$TEST_ID" "$W"
 reset_fakes
 mkdir -p "$W" && chmod 000 "$W"
-FAKE_SUMMARY="$(summary Failed 1 0 1 0 0)" FAKE_TEST_RC=65 refusal "an existing UNREADABLE work dir: SIGKILL with 'already exists', not a phantom simulator" "killed by signal 9" \
+FAKE_SUMMARY="$(summary Failed 1 0 1 0 0)" FAKE_TEST_RC=65 refusal "an existing UNREADABLE work dir: exit 3 with 'already exists', not a phantom simulator" "exited 3" \
   "$(exists_msg "$W")" none "" "$TEST_ID" "$W"
 chmod 700 "$W"
 # A work dir that cannot be made is not "already exists": the claim's own
@@ -338,12 +364,12 @@ chmod 700 "$W"
 # root too, unlike a mode-555 directory.
 reset_fakes
 : >"$T/notadir-$n"
-refusal "a work dir that cannot be made (its parent a regular file): SIGKILL naming the mkdir error, not a collision" "killed by signal 9" \
+refusal "a work dir that cannot be made (its parent a regular file): exit 3 naming the mkdir error, not a collision" "exited 3" \
   "INSTRUMENT: the work dir $T/notadir-$n/work cannot be made: *ot a directory*" none "" "$TEST_ID" "$T/notadir-$n/work"
 # Another run's device: its udid in the reused work dir, and still live.
 reset_fakes
 mkdir -p "$W" && echo FAKE-OTHER >"$W/device.udid" && echo FAKE-OTHER >"$FAKE_STATE/live"
-FAKE_SUMMARY="$(summary Failed 1 0 1 0 0)" FAKE_TEST_RC=65 refusal "a reused work dir naming ANOTHER run's live device: SIGKILL, that device untouched" "killed by signal 9" \
+FAKE_SUMMARY="$(summary Failed 1 0 1 0 0)" FAKE_TEST_RC=65 refusal "a reused work dir naming ANOTHER run's live device: exit 3, that device untouched" "exited 3" \
   "$(exists_msg "$W")" \
   none "" "$TEST_ID" "$W"
 if [ "$(cat "$FAKE_STATE/live" 2>/dev/null)" != FAKE-OTHER ] || grep -q '^delete' "$FAKE_LOG"; then
@@ -354,28 +380,28 @@ fi
 # --- verdicts ---------------------------------------------------------------
 
 reset_fakes
-FAKE_TEST_RC=0 FAKE_SUMMARY="$(summary Passed 1 1 0 0 0)" row "the control: selected 1, failed 0 exits 1 (VIOLATED)" "exited 1" \
+FAKE_TEST_RC=0 FAKE_SUMMARY="$(summary Passed 1 1 0 0 0)" row "the control: selected 1, failed 0 exits 0 with its counts (VIOLATED)" "exited 0" \
   "discriminate-ios: selected 1, failed 0" deleted "$TEST_ID" "$TEST_ID" "$W"
 reset_fakes
-FAKE_TEST_RC=65 FAKE_SUMMARY="$(summary Failed 1 0 1 0 0)" row "a caught splice: selected 1, failed 1 exits 0 (MET)" "exited 0" \
+FAKE_TEST_RC=65 FAKE_SUMMARY="$(summary Failed 1 0 1 0 0)" row "a caught splice: selected 1, failed 1 exits 1 with its counts (MET)" "exited 1" \
   "discriminate-ios: selected 1, failed 1" deleted "$TEST_ID" "$TEST_ID" "$W"
 reset_fakes
-FAKE_TEST_RC=65 FAKE_SUMMARY="$(summary Failed 3 2 1 0 0)" row "a suite id selecting three, one failing: exits 0 (MET)" "exited 0" \
+FAKE_TEST_RC=65 FAKE_SUMMARY="$(summary Failed 3 2 1 0 0)" row "a suite id selecting three, one failing: exits 1 (MET)" "exited 1" \
   "discriminate-ios: selected 3, failed 1" deleted "ProxenosRootTests/SubscribeBindTests" "ProxenosRootTests/SubscribeBindTests" "$W"
 reset_fakes
 FAKE_DELETE_FAILS_FIRST=1 FAKE_TEST_RC=65 FAKE_SUMMARY="$(summary Failed 1 0 1 0 0)" \
-  row "simulator-tests.sh's own delete failed: the wrapper deletes the device, then MET" "exited 0" \
+  row "simulator-tests.sh's own delete failed: the wrapper deletes the device, then MET" "exited 1" \
   "discriminate-ios: selected 1, failed 1" deleted "$TEST_ID" "$TEST_ID" "$W"
 [ "$(grep -c '^delete FAKE-UDID$' "$FAKE_LOG")" = 2 ] \
   || { echo "FAIL the wrapper's delete: want 2 deletes of FAKE-UDID, log: $(tr '\n' ' ' <"$FAKE_LOG")"; fails=$((fails + 1)); }
 reset_fakes
 FAKE_DELETE_FAILS_FIRST=1 FAKE_SUMMARY="$(summary unknown 0 0 0 0 0)" \
-  row "an instrument fault after a failed delete: the device deleted BEFORE the SIGKILL" "killed by signal 9" \
+  row "an instrument fault after a failed delete: the device deleted BEFORE the instrument exit" "exited 3" \
   "INSTRUMENT: test id '$TEST_ID' selected zero tests (result unknown; a function needs its type name and its '()')" \
   deleted "$TEST_ID" "$TEST_ID" "$W"
 reset_fakes
 FAKE_DELETE_FAILS_FIRST=1 FAKE_LIST_FAILS=1 FAKE_TEST_RC=65 FAKE_SUMMARY="$(summary Failed 1 0 1 0 0)" \
-  row "the script's delete AND the simulator list fail: a WARN naming the udid, no blind delete, then MET" "exited 0" \
+  row "the script's delete AND the simulator list fail: a WARN naming the udid, no blind delete, then MET" "exited 1" \
   "discriminate-ios: selected 1, failed 1" leaked "$TEST_ID" "$TEST_ID" "$W"
 rows=$((rows + 1))
 if printf '%s\n' "$LAST_OUT" | grep -qx 'WARN: could not list simulators: if FAKE-UDID survived, delete it by hand (xcrun simctl delete FAKE-UDID)' \
@@ -383,12 +409,12 @@ if printf '%s\n' "$LAST_OUT" | grep -qx 'WARN: could not list simulators: if FAK
 else echo "FAIL a failed list: want the WARN and one delete; deletes $(grep -c '^delete' "$FAKE_LOG")"; fails=$((fails + 1)); fi
 reset_fakes
 CARGO_TARGET_DIR="$R/ios/mesh-cert-ffi/target/" FAKE_TEST_RC=65 FAKE_SUMMARY="$(summary Failed 1 0 1 0 0)" \
-  row "CARGO_TARGET_DIR spelled with a trailing slash is the FFI's own target (MET)" "exited 0" \
+  row "CARGO_TARGET_DIR spelled with a trailing slash is the FFI's own target (MET)" "exited 1" \
   "discriminate-ios: selected 1, failed 1" deleted "$TEST_ID" "$TEST_ID" "$W"
 reset_fakes
 ln -s "$R" "$T/repo-link"
 CARGO_TARGET_DIR="$T/repo-link/ios/mesh-cert-ffi/target" FAKE_TEST_RC=65 FAKE_SUMMARY="$(summary Failed 1 0 1 0 0)" \
-  row "CARGO_TARGET_DIR spelled through a symlinked checkout is the FFI's own target (MET)" "exited 0" \
+  row "CARGO_TARGET_DIR spelled through a symlinked checkout is the FFI's own target (MET)" "exited 1" \
   "discriminate-ios: selected 1, failed 1" deleted "$TEST_ID" "$TEST_ID" "$W"
 # A RELATIVE value is resolved from ios/mesh-cert-ffi, as cargo does after
 # build-ios.sh's cd, not from the caller's directory (the wrapper's is the
@@ -396,11 +422,11 @@ CARGO_TARGET_DIR="$T/repo-link/ios/mesh-cert-ffi/target" FAKE_TEST_RC=65 FAKE_SU
 # would build into ios/mesh-cert-ffi/ios/mesh-cert-ffi/target.
 reset_fakes
 CARGO_TARGET_DIR=target FAKE_TEST_RC=65 FAKE_SUMMARY="$(summary Failed 1 0 1 0 0)" \
-  row "a RELATIVE CARGO_TARGET_DIR 'target' is the FFI's own target, as cargo resolves it (MET)" "exited 0" \
+  row "a RELATIVE CARGO_TARGET_DIR 'target' is the FFI's own target, as cargo resolves it (MET)" "exited 1" \
   "discriminate-ios: selected 1, failed 1" deleted "$TEST_ID" "$TEST_ID" "$W"
 reset_fakes
-CARGO_TARGET_DIR=ios/mesh-cert-ffi/target row "a RELATIVE CARGO_TARGET_DIR 'ios/mesh-cert-ffi/target' (cargo would nest it): SIGKILL, no device made" \
-  "killed by signal 9" "INSTRUMENT: simulator-tests.sh --select exited 1 (the FAIL line above names the step: *" none "" "$TEST_ID" "$W"
+CARGO_TARGET_DIR=ios/mesh-cert-ffi/target row "a RELATIVE CARGO_TARGET_DIR 'ios/mesh-cert-ffi/target' (cargo would nest it): exit 3, no device made" \
+  "exited 3" "INSTRUMENT: simulator-tests.sh --select exited 1 (the FAIL line above names the step: *" none "" "$TEST_ID" "$W"
 prebuild_refusal "a relative CARGO_TARGET_DIR that cargo would nest" \
   "FAIL: CARGO_TARGET_DIR is 'ios/mesh-cert-ffi/target': unset it or set it to $R/ios/mesh-cert-ffi/target (build-ios.sh links from that literal path)"
 # A `..` after a symlink is resolved through the link, as cargo and the OS
@@ -408,23 +434,23 @@ prebuild_refusal "a relative CARGO_TARGET_DIR that cargo would nest" \
 # elsewhere's parent's target, not the FFI's.
 reset_fakes
 mkdir -p "$T/elsewhere/x" && ln -sfn "$T/elsewhere/x" "$R/ios/mesh-cert-ffi/link"
-CARGO_TARGET_DIR=link/../target row "CARGO_TARGET_DIR through a symlink and then '..': SIGKILL, no device made" \
-  "killed by signal 9" "INSTRUMENT: simulator-tests.sh --select exited 1 (the FAIL line above names the step: *" none "" "$TEST_ID" "$W"
+CARGO_TARGET_DIR=link/../target row "CARGO_TARGET_DIR through a symlink and then '..': exit 3, no device made" \
+  "exited 3" "INSTRUMENT: simulator-tests.sh --select exited 1 (the FAIL line above names the step: *" none "" "$TEST_ID" "$W"
 prebuild_refusal "a symlink-then-'..' CARGO_TARGET_DIR" \
   "FAIL: CARGO_TARGET_DIR is 'link/../target': unset it or set it to $R/ios/mesh-cert-ffi/target (build-ios.sh links from that literal path)"
 rm -f "$R/ios/mesh-cert-ffi/link"
 reset_fakes
-CARGO_TARGET_DIR="" row "CARGO_TARGET_DIR set but empty: SIGKILL, no device made" "killed by signal 9" \
+CARGO_TARGET_DIR="" row "CARGO_TARGET_DIR set but empty: exit 3, no device made" "exited 3" \
   "INSTRUMENT: simulator-tests.sh --select exited 1 (the FAIL line above names the step: *" none "" "$TEST_ID" "$W"
 prebuild_refusal "an empty CARGO_TARGET_DIR" \
   "FAIL: CARGO_TARGET_DIR is set but empty: unset it or set it to $R/ios/mesh-cert-ffi/target"
 reset_fakes
 CARGO_TARGET_DIR="$R/ios/mesh-cert-ffi/target" FAKE_TEST_RC=65 FAKE_SUMMARY="$(summary Failed 1 0 1 0 0)" \
-  row "CARGO_TARGET_DIR set to the FFI's own target is accepted (MET)" "exited 0" \
+  row "CARGO_TARGET_DIR set to the FFI's own target is accepted (MET)" "exited 1" \
   "discriminate-ios: selected 1, failed 1" deleted "$TEST_ID" "$TEST_ID" "$W"
 reset_fakes
 FAKE_TEST_RC=65 FAKE_SUMMARY="$(summary Failed 1 0 1 0 0)" \
-  row "no work dir given: one under the tree's target/discriminate-ios (MET)" "exited 0" \
+  row "no work dir given: one under the tree's target/discriminate-ios (MET)" "exited 1" \
   "discriminate-ios: selected 1, failed 1" deleted "$TEST_ID" "$TEST_ID"
 work="$(sed -n 's/^test .*-resultBundlePath \([^ ]*\)\/result\.xcresult.*/\1/p' "$FAKE_LOG")"
 case "$work" in

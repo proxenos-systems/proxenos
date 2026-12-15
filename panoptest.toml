@@ -381,8 +381,8 @@ description = "iroh cross-version interop matrix (16 cells, 4 controls)"
 [suite.discriminate-doc]
 cmd = ["scripts/discriminate-doc.sh", "{package}", "{filter}"]
 params = ["package", "filter"]
-parser = "generic"
-expect = "pass"
+parser = "declared"
+expect = "fail"
 timeout = "30m"
 description = "discriminate for a doctest (compile_fail) pin"
 
@@ -398,13 +398,13 @@ description = "table over discriminate-doc.sh (fake cargo)"
 [suite.discriminate-vitest]
 cmd = ["scripts/discriminate-vitest.sh", "{file}", "{filter}"]
 params = ["file", "filter"]
-parser = "generic"
-expect = "pass"
+parser = "declared"
+expect = "fail"
 timeout = "10m"
 description = "discriminate for a desktop-app vitest pin (app/tests/)"
 
-# CI runs it in agent-hooks. Without python3 or bun on PATH the table prints
-# an INSTRUMENT line and SIGKILLs.
+# CI runs it in agent-hooks. Without bun on PATH the table prints an
+# INSTRUMENT line and SIGKILLs (this table's own suite is generic).
 [suite.discriminate-vitest-table]
 cmd = ["scripts/discriminate-vitest-table.sh"]
 parser = "generic"
@@ -418,8 +418,8 @@ description = "table over discriminate-vitest.sh (fake bunx)"
 [suite.discriminate-shim]
 cmd = ["scripts/discriminate-shim.sh", "{filter}"]
 params = ["filter"]
-parser = "generic"
-expect = "pass"
+parser = "declared"
+expect = "fail"
 timeout = "20m"
 description = "discriminate for an ios/mesh-cert-ffi shim pin"
 
@@ -465,8 +465,8 @@ description = "Proxenos Root unit tests on a fresh iOS simulator"
 [suite.discriminate-ios]
 cmd = ["scripts/discriminate-ios.sh", "{test}"]
 params = ["test"]
-parser = "generic"
-expect = "pass"
+parser = "declared"
+expect = "fail"
 timeout = "15m"
 description = "discriminate for one Proxenos Root Swift test"
 
@@ -594,8 +594,9 @@ description = "whole-crate mutation sweep of the ssh-agent protocol core"
 # archive that is corrupt, empty or has nowhere to extract to, the seed count
 # not reported) print one `INSTRUMENT: …` line and exit 3, which
 # panoptest 0.4.2 records as an ordinary VIOLATED — never instrument_error
-# (docs/future/0108; the doctest suite takes the self-kill instead, and this
-# lane's divergence from it is owed/release-readiness/t13/45). In the
+# (docs/future/0108; the discriminate suites' declared parser reads theirs
+# as instrument_error, and this lane's divergence is
+# owed/release-readiness/t13/45). In the
 # `fuzz-replay` gate the failing MEMBER's name is what tells them apart:
 # `fuzz-preflight` fails first, before any target runs.
 

@@ -16,7 +16,7 @@
 #              (3) or 0, timeout(1) is missing, or the cell or control count is
 #              not exactly 16 / 4. An
 #              `INSTRUMENT:` line names the fault, and panoptest records
-#              instrument_error (the discriminate-doc convention).
+#              instrument_error.
 #
 # Matrix: relay {old,new} x acceptor {old,new} x dialer {old,new} x mode
 # {relay-only,direct}; per relay, one control per dialer: a dial to an

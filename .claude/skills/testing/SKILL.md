@@ -334,21 +334,23 @@ re-verifies.
   The doctest runner splits a filter on whitespace and selects any word's
   match (`line 232` selects every doctest), and libtest takes a leading `-`
   for an option, so an empty, multi-word or `-` package or filter is refused
-  as an instrument fault before cargo runs. Its parser is generic
-  (exit code only), so `scripts/discriminate-doc.sh` checks selection
-  itself, summing every `test result:` line (edition 2024 runs merged and
-  standalone doctests as two libtest passes): MET means at least one
-  selected doctest FAILED; VIOLATED means `selected N, failed 0`. Zero
-  selected, a broken build, unparsable counts or a cargo exit status that
-  disagrees with them prints `INSTRUMENT:` and then SIGKILLs itself, which
-  panoptest records as `instrument_error` with reason `tool_error`: the
-  `INSTRUMENT:` line names the fault, and the metrics count it with real tool
-  faults. Unix only (a shell script and a POSIX signal): run doctest proofs,
+  as an instrument fault before cargo runs. `scripts/discriminate-doc.sh`
+  sums every `test result:` line (edition 2024 runs merged and standalone
+  doctests as two libtest passes) and hands the counts to panoptest's
+  `declared` parser (`expect = "fail"`), so the verdict carries them: MET
+  means at least one selected doctest FAILED; VIOLATED means `selected N,
+  failed 0`; zero selected reads `instrument_error (zero_selected)`. A
+  broken build, unparsable counts, a selected doctest libtest ignored (it
+  never ran) or a cargo exit status that disagrees with the counts prints
+  `INSTRUMENT:` and exits 3 with no counts written, which panoptest reads as
+  `instrument_error (unparseable_output)`: the `INSTRUMENT:` line names the
+  fault. `discriminate-shim`, `discriminate-vitest` and `discriminate-ios`
+  follow the same contract. Unix only (a shell script): run doctest proofs,
   and the table, on the Mac or a Linux box.
   `scripts/discriminate-doc-table.sh` (the `discriminate-doc-table` suite)
-  pins every ending. Cite the
-  `discriminate-doc: selected N, failed M` line for every run, the control
-  included, and for a MET the failing doctest's name from stdout. A splice
+  pins every ending and the counts file. Cite the run id (its verdict
+  carries `selected` and `failed`) for every run, the control included,
+  and for a MET the failing doctest's name from stdout. A splice
   that breaks the crate's build (a `missing_docs` field, say) proves nothing:
   it reads as that instrument line.
 - **One control per batch:** the union of the batch's filters on the unspliced

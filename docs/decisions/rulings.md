@@ -2289,7 +2289,7 @@ Field meanings:
 
 - **Date:** 2026-11-03
 - **Decided by:** arbiter
-- **Status:** in force
+- **Status:** partly superseded by rr-pii-c3-declared-1
 - **Question:** The discriminate-doc panoptest suite marked an instrument fault with an exit code of 3 and an INSTRUMENT line, which panoptest's generic parser recorded as VIOLATED, the same verdict as a real control. Fix it in the repo by restructuring the command, add an exit-code option to panoptest, or switch parsers?
 - **Decision:** The in-repo restructure. The suite's inline shell moves to scripts/discriminate-doc.sh. On a fault it prints the INSTRUMENT line, then kills itself with SIGKILL, so panoptest's weak-parse arm with no exit code records an instrument error. Conditions:
   - The consequences are stated in the suite description, the testing skill and the PR's residuals: the reason recorded is a tool error rather than zero-selected, and the fix is Unix-only.
