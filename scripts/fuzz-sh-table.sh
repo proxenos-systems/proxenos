@@ -122,6 +122,7 @@ corpus
 
 SEED_LINE='INFO: seed corpus: files: 3 min: 5b max: 5b total: 15b rss: 40Mb'
 CRASH_TRANSCRIPT=$'==1== ERROR: libFuzzer: deadly signal\nSUMMARY: libFuzzer: deadly signal\nMS: 0 ; base unit: 0000000000000000000000000000000000000000\nartifact_prefix=\'fuzz/artifacts/framing/\'; Test unit written to fuzz/artifacts/framing/crash-da39a3ee5e6b4b0d3255bfef95601890afd80709'
+SLOW_TRANSCRIPT=$'Slowest unit: 12 s:\nartifact_prefix=\'fuzz/artifacts/tbs/\'; Test unit written to fuzz/artifacts/tbs/slow-unit-da39a3ee5e6b4b0d3255bfef95601890afd80709'
 BUILD_ERROR=$'error[E0425]: cannot find value `nope` in this scope\nError: failed to build fuzz script'
 
 fails=0
@@ -328,6 +329,10 @@ FAKE_TRANSCRIPT="$CRASH_TRANSCRIPT" FAKE_EXIT=1 WANT_COUNTS='{"run": 1, "failed"
   row explore-crash-is-the-crash 1 '^explore: tbs — exited 1' 'INSTRUMENT' -- explore tbs 60
 FAKE_TRANSCRIPT="$BUILD_ERROR" FAKE_EXIT=101 \
   row explore-build-error-is-instrument 3 '^INSTRUMENT: cargo fuzz run exited 101 for tbs with no libFuzzer artifact' '' -- explore tbs 60
+# A slow input's slow-unit- file is no finding: a run killed after it
+# (137, the OOM killer) measured nothing.
+FAKE_TRANSCRIPT="$SLOW_TRANSCRIPT" FAKE_EXIT=137 \
+  row explore-slow-unit-then-killed-is-instrument 3 '^INSTRUMENT: cargo fuzz run exited 137 for tbs with no libFuzzer artifact' '' -- explore tbs 60
 FAKE_TRANSCRIPT='INFO: A corpus is not provided, starting from an empty corpus' \
   row replay-no-corpus-is-instrument 3 '^INSTRUMENT: libFuzzer ran framing without the corpus' '' -- replay framing
 FAKE_TRANSCRIPT='INFO: seed corpus: files: 2 min: 5b max: 5b total: 10b rss: 40Mb' \

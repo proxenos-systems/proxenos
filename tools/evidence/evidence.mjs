@@ -1473,11 +1473,18 @@ function main(argv) {
 // to selfTestRan. When panoptest names a counts file, a clean run writes
 // {"run": the checks passed, "failed": 0}; a miss, or any other exception
 // from a case, {"run": the checks passed + 1, "failed": 1}, and exits 1. A
-// FixtureError (the fixture's own git command or file failed) or an
-// InstrumentError writes nothing, which panoptest reads as instrument_error.
+// FixtureError or an InstrumentError writes nothing, which panoptest reads as
+// instrument_error. The fixture faults are exactly three: a fixture git
+// command (`g`), a fixture file write (`w`) and the temp dir; any other
+// fault inside a check (a symlink, a removal, a read) counts as its miss.
 // A FixtureError still exits 1, not 2: the pre-push hook reads 2 as a host
 // gap and lets the push through.
 class FixtureError extends Error {}
+// A temp dir that cannot be made is the fixture's fault, not a miss: under
+// the discriminate-evidence twin a counted failure would read MET.
+const fixtureTempDir = (prefix) => {
+  try { return mkdtempSync(join(tmpdir(), prefix)); } catch (e) { throw new FixtureError(`self-test: cannot make a temp dir: ${e.message}`); }
+};
 let selfTestRan = 0;
 function countedSelfTest(body, countsFile) {
   const write = (failed) => { if (countsFile) writeFileSync(countsFile, `${JSON.stringify({ run: selfTestRan + failed, failed })}\n`); };
@@ -1489,14 +1496,16 @@ function countedSelfTest(body, countsFile) {
 // built records that validate — then one mutation per check, each of which
 // must be refused. The instrument proves it discriminates before it is trusted.
 function selfTest() {
-  const root = mkdtempSync(join(tmpdir(), "evidence-"));
+  const root = fixtureTempDir("evidence-");
   const env = { ...GIT_ENV, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" };
   const g = (...args) => {
     const r = spawnSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8", env });
     if (r.status !== 0) throw new FixtureError(`self-test: git ${args.join(" ")}: ${r.stderr}`);
     return r.stdout.trim();
   };
-  const w = (p, s) => { mkdirSync(dirname(join(root, p)), { recursive: true }); writeFileSync(join(root, p), s); };
+  const w = (p, s) => {
+    try { mkdirSync(dirname(join(root, p)), { recursive: true }); writeFileSync(join(root, p), s); } catch (e) { throw new FixtureError(`self-test: cannot write ${p}: ${e.message}`); }
+  };
   const SCOPE = "results";
   const reg = {
     file: "prd.md",
@@ -2140,13 +2149,15 @@ function selfTest() {
 // two test fns (one of them twice-defined: a test and a same-named helper) and
 // a path; each case is a branch off the base, and its verdict is checked.
 function selfTestTouched(env) {
-  const root = mkdtempSync(join(tmpdir(), "evidence-touched-"));
+  const root = fixtureTempDir("evidence-touched-");
   const g = (...args) => {
     const r = spawnSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8", env });
     if (r.status !== 0) throw new FixtureError(`self-test: git ${args.join(" ")}: ${r.stderr}`);
     return r.stdout.trim();
   };
-  const w = (p, s) => { mkdirSync(dirname(join(root, p)), { recursive: true }); writeFileSync(join(root, p), s); };
+  const w = (p, s) => {
+    try { mkdirSync(dirname(join(root, p)), { recursive: true }); writeFileSync(join(root, p), s); } catch (e) { throw new FixtureError(`self-test: cannot write ${p}: ${e.message}`); }
+  };
   const rust = (body = "    assert!(guarded());", extra = "") => `fn guarded() -> bool { true }
 
 #[test]
@@ -2442,13 +2453,15 @@ ${extra}`;
 // carries trailers, a last commit edits more and adds a second closed doc;
 // every (doc, name) pair's class is checked, and the corpus filter too.
 function selfTestCensus(env) {
-  const root = mkdtempSync(join(tmpdir(), "evidence-census-"));
+  const root = fixtureTempDir("evidence-census-");
   const g = (...args) => {
     const r = spawnSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8", env });
     if (r.status !== 0) throw new FixtureError(`self-test: git ${args.join(" ")}: ${r.stderr}`);
     return r.stdout.trim();
   };
-  const w = (p, s) => { mkdirSync(dirname(join(root, p)), { recursive: true }); writeFileSync(join(root, p), s); };
+  const w = (p, s) => {
+    try { mkdirSync(dirname(join(root, p)), { recursive: true }); writeFileSync(join(root, p), s); } catch (e) { throw new FixtureError(`self-test: cannot write ${p}: ${e.message}`); }
+  };
   const edit = (p, from, to) => {
     const before = readFileSync(join(root, p), "utf8");
     if (!before.includes(from)) throw new FixtureError(`self-test: census fixture: ${p} lacks ${JSON.stringify(from)}`);

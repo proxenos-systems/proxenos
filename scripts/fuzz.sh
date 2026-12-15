@@ -31,7 +31,8 @@
 # run that exited nonzero with no libFuzzer artifact: a build error, a
 # killed cargo) · anything else is libFuzzer's own finding (a crash,
 # timeout, OOM or leak), passed through with its `Test unit written to`
-# artifact path in the output. The exit status is judged BEFORE the
+# artifact path in the output (a crash-, timeout-, oom- or leak- file; a
+# slow-unit- file is libFuzzer's report of a slow input, not a finding). The exit status is judged BEFORE the
 # seed-count line is looked for: libFuzzer prints that line only after its
 # empty-input probe, so a crash on the probe never reads as a seed-count
 # fault. 3 rather than 4 deliberately: 4 is panoptest's own instrument_error
@@ -93,11 +94,13 @@ counts() {
     || instrument "could not write the counts to $PANOPTEST_COUNTS_FILE" "check the path panoptest set"
 }
 
-# A nonzero `cargo fuzz run`: a finding only when libFuzzer wrote its
-# artifact (a crash, timeout, OOM and leak all print `Test unit written
-# to`); without one the run broke around libFuzzer and measured nothing.
+# A nonzero `cargo fuzz run`: a finding only when libFuzzer wrote a
+# finding's artifact (a crash-, timeout-, oom- or leak- file, each printed
+# as `Test unit written to`); without one the run broke around libFuzzer and
+# measured nothing. A slow-unit- file prints the same phrase for an input
+# that only ran slowly, so it is not a finding.
 finding_or_instrument() { # <mode> <target> <status> <log> <runs>
-  if grep -q 'Test unit written to' "$4"; then
+  if grep -Eq 'Test unit written to (.*/)?(crash|timeout|oom|leak)-' "$4"; then
     rm -f "$4"
     counts "$5" 1
     echo "$1: $2 — exited $3 (the artifact path is in the output above)"

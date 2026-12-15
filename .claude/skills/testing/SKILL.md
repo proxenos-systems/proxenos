@@ -338,8 +338,8 @@ re-verifies.
   sums every `test result:` line (edition 2024 runs merged and standalone
   doctests as two libtest passes) and hands the counts to panoptest's
   `declared` parser (`expect = "fail"`), so the verdict carries them: MET
-  means at least one selected doctest FAILED; VIOLATED means `selected N,
-  failed 0`; zero selected reads `instrument_error (zero_selected)`. A
+  means at least one selected doctest FAILED; VIOLATED means `N run,
+  0 failed`; zero selected reads `instrument_error (zero_selected)`. A
   broken build, unparsable counts, a selected doctest libtest ignored (it
   never ran) or a cargo exit status that disagrees with the counts prints
   `INSTRUMENT:` and exits 3 with no counts written, which panoptest reads as
@@ -349,7 +349,7 @@ re-verifies.
   and the table, on the Mac or a Linux box.
   `scripts/discriminate-doc-table.sh` (the `discriminate-doc-table` suite)
   pins every ending and the counts file. Cite the run id (its verdict
-  carries `selected` and `failed`) for every run, the control included,
+  carries `run` and `failed`) for every run, the control included,
   and for a MET the failing doctest's name from stdout. A splice
   that breaks the crate's build (a `missing_docs` field, say) proves nothing:
   it reads as that instrument line.
@@ -359,11 +359,16 @@ re-verifies.
   `discriminate-git-guard`, `discriminate-evidence`): the same command under
   the `declared` parser with `expect = "fail"`. MET means a test failed (the
   splice was caught), VIOLATED that every test ran and passed, and a run
-  that never reached its tests (an import error, a fixture that failed to
-  build) reads `instrument_error`. Cite the twin's run id; its verdict
-  carries the counts, and the failing test's name is in stdout (stderr for
-  the evidence self-test, which stops at its first miss, so its counts are
-  the checks that passed plus that one).
+  that never reached its tests (an import error; in the evidence self-test,
+  a fixture git command, file write or temp dir that failed) reads
+  `instrument_error`. An exception inside a git-guard case counts as that
+  case's failure, an environment fault included: a `discriminate-git-guard`
+  MET whose failing rows print `raised <type>:` (`raised OSError:`, say)
+  instead of a verdict mismatch is an instrument fault, not a catch. Cite
+  the twin's run id; its verdict carries the counts. The failing test's
+  name is in stdout for the git guard and in stderr for `unittest`
+  (probe-record) and the evidence self-test, which stops at its first miss,
+  so its counts are the checks that passed plus that one.
 - **One control per batch:** the union of the batch's filters on the unspliced
   head, read VIOLATED with every selected test passed.
 - **`--root` is an absolute path.** Since 0.5.0, panoptest builds nextest's
