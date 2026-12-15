@@ -761,9 +761,12 @@ class CountsFile(unittest.TestCase):
 if __name__ == "__main__":
     outcome = unittest.main(verbosity=1, exit=False).result
     failed = len(outcome.failures) + len(outcome.errors) + len(outcome.unexpectedSuccesses)
-    # A class or module fixture that raised (setUpClass, setUpModule) is an
-    # error with no TestCase and no testsRun entry: its tests never ran, so it
-    # writes no counts and panoptest reads instrument_error.
+    # A class or module fixture that raised (setUpClass, tearDownClass, the
+    # module's) is an error with no TestCase: a fixture fault, not a test's
+    # failure, so the run writes no counts and panoptest reads
+    # instrument_error. Not covered: a SkipTest raised in setUpClass lands in
+    # outcome.skipped, which testsRun never counted, so `run` would undercount
+    # (no class here skips).
     fixture_fault = any(not isinstance(test, unittest.TestCase) for test, _ in outcome.errors)
     counts = os.environ.get("PANOPTEST_COUNTS_FILE")
     if counts and not fixture_fault:

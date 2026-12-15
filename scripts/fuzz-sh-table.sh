@@ -84,8 +84,11 @@ case "${1:-} ${2:-}" in
   *) echo "fake cargo: unexpected call: $*" >&2; exit 99 ;;
 esac
 EOF
-# `mktemp -d`, fuzz.sh's extraction dir alone: records the path, so a row can
-# check it is gone on any exit path, or fails on request.
+# mktemp, in two roles. `mktemp -d` (fuzz.sh's extraction dir) records the
+# path, so a row can check it is gone on any exit path, or fails on request.
+# A file mktemp passes through, unless FAKE_MKTEMP_FILE_FAILS_AT names its
+# ordinal in the run (counted per row): a new file mktemp in fuzz.sh shifts
+# the ordinals the no-metadata-file and no-log-file rows name.
 cat >"$T/bin/mktemp" <<'EOF'
 #!/usr/bin/env bash
 if [ "${1:-}" != -d ]; then

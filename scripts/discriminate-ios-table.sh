@@ -514,9 +514,21 @@ armed_is() { # <row name> <want work dir>
 armed_is "whole run, an absolute work dir: armed as given" "$W"
 reset_fakes
 # A clean bundle whose verdict file cannot be written (a directory in its
-# place) exits 1 under set -e before its counts: never {2,0} beside exit 1.
+# place): exit 1, its own FAIL line, and the counts removed, never {2,0}
+# beside exit 1.
 FAKE_BLOCK_VERDICT=1 FAKE_SUMMARY="$(summary Passed 2 2 0 0 0)" wrow "whole run, clean but the verdict cannot be written: exits 1, no counts" "exited 1" \
-  "*verdict*" ""
+  "FAIL: could not write */verdict" ""
+reset_fakes
+# A clean bundle whose counts cannot be written: exit 1 and no verdict file,
+# which would say the run finished clean.
+mkdir "$T/counts-dir-$n"
+out="$(PANOPTEST_COUNTS_FILE="$T/counts-dir-$n" FAKE_SUMMARY="$(summary Passed 2 2 0 0 0)" ending "$R/ios/tools/simulator-tests.sh" "$W")"
+rows=$((rows + 1))
+check "whole run, clean but the counts cannot be written: exits 1, no verdict file" "$out" "exited 1" \
+  "FAIL: could not write the counts to *" deleted "ProxenosRootTests"
+if [ -e "$W/verdict" ]; then
+  echo "FAIL whole run, clean but the counts cannot be written: a verdict file beside exit 1"; fails=$((fails + 1))
+fi
 reset_fakes
 # From the scratch dir, so the relative work dir is made there, never in the
 # checkout.
