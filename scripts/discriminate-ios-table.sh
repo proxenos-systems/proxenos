@@ -21,7 +21,10 @@
 # The WHOLE-RUN rows run simulator-tests.sh without `--select`, as CI does,
 # under the same fakes: a clean run exits 0, and a skip, a failure, or fewer
 # passes than the sources' @Test count exit 1. They pin that `--select`
-# left CI's verdict as it was, the `-only-testing:` argument included.
+# left CI's verdict as it was, the `-only-testing:` argument included. They
+# also pin the counts file the `ios-simulator` suite's declared parser
+# reads: `{"run": N, "failed": M}` from a complete bundle only (a clean run
+# or a failure xcodebuild agrees with), none from any other problem.
 #
 # Each row runs the script under python3's subprocess, which reports a
 # signal death as a negative returncode ("killed by signal N"), so no row
@@ -153,7 +156,8 @@ printf '#!/bin/sh\necho "xcode-select $*" >>"$FAKE_LOG"\necho /Applications/Xcod
 chmod +x "$T/bin/xcrun" "$T/bin/xcodebuild" "$T/bin/xcode-select" "$R/ios/mesh-cert-ffi/build-ios.sh"
 export PATH="$T/bin:$PATH" FAKE_LOG="$T/log" FAKE_STATE="$T/state"
 COUNTS="$T/counts.json"
-# A whole-run row must not inherit one from a caller (panoptest sets it).
+# No row inherits one from a caller (panoptest sets it): a row that wants
+# counts names the file itself.
 unset PANOPTEST_COUNTS_FILE
 unset CARGO_TARGET_DIR GITHUB_ACTIONS
 
@@ -461,33 +465,40 @@ esac
 rows=$((rows + 1))
 
 # --- simulator-tests.sh WITHOUT --select: CI's whole-run verdict, unchanged ---
+# Its exit codes are CI's; the counts file is panoptest's ios-simulator
+# suite's, written only from a complete bundle.
 
-# wrow <name> <want ending> <want last line (a pattern)>
+# wrow <name> <want ending> <want last line (a pattern)> <want counts file, empty for none>
 wrow() {
   rows=$((rows + 1))
-  local out
-  out="$(ending "$R/ios/tools/simulator-tests.sh" "$W")"
+  local out got_counts
+  rm -f "$COUNTS"
+  out="$(PANOPTEST_COUNTS_FILE="$COUNTS" ending "$R/ios/tools/simulator-tests.sh" "$W")"
   check "$1" "$out" "$2" "$3" deleted "ProxenosRootTests"
   if [ -e "$W/counts" ] || [ -e "$W/device.udid" ]; then
     echo "FAIL $1: the whole run wrote --select's files"; fails=$((fails + 1))
   fi
+  if [ -e "$COUNTS" ]; then got_counts="$(cat "$COUNTS")"; else got_counts=""; fi
+  if [ "$got_counts" != "$4" ]; then
+    echo "FAIL $1: counts '$got_counts' (want '$4')"; fails=$((fails + 1))
+  fi
 }
 reset_fakes
-FAKE_SUMMARY="$(summary "Expected Failure" 2 1 0 0 1)" wrow "whole run, a two-word result (Expected Failure): exits 1, every count read in place" "exited 1" \
-  "FAIL: result is Expected_Failure; 1 expected failures; 1 of 2 passed, but the sources declare 2 @Test functions; result bundle: *"
+FAKE_SUMMARY="$(summary "Expected Failure" 2 1 0 0 1)" wrow "whole run, a two-word result (Expected Failure): exits 1, every count read in place, no counts" "exited 1" \
+  "FAIL: result is Expected_Failure; 1 expected failures; 1 of 2 passed, but the sources declare 2 @Test functions; result bundle: *" ""
 reset_fakes
-FAKE_SUMMARY="$(summary "Expected\\tFailure" 2 1 0 0 1)" wrow "whole run, a result holding a TAB: exits 1, every count read in place" "exited 1" \
-  "FAIL: result is Expected_Failure; 1 expected failures; 1 of 2 passed, but the sources declare 2 @Test functions; result bundle: *"
+FAKE_SUMMARY="$(summary "Expected\\tFailure" 2 1 0 0 1)" wrow "whole run, a result holding a TAB: exits 1, every count read in place, no counts" "exited 1" \
+  "FAIL: result is Expected_Failure; 1 expected failures; 1 of 2 passed, but the sources declare 2 @Test functions; result bundle: *" ""
 reset_fakes
-FAKE_SUMMARY="$(summary "" 2 2 0 0 0)" wrow "whole run, an EMPTY result: exits 1 on the result alone, every count read in place" "exited 1" \
-  "FAIL: result is -; result bundle: *"
+FAKE_SUMMARY="$(summary "" 2 2 0 0 0)" wrow "whole run, an EMPTY result: exits 1 on the result alone, every count read in place, no counts" "exited 1" \
+  "FAIL: result is -; result bundle: *" ""
 reset_fakes
 FAKE_SUMMARY='{"result":{"status":"Expected Failure"},"totalTestCount":2,"passedTests":1,"failedTests":0,"skippedTests":0,"expectedFailures":1}' \
-  wrow "whole run, a result that is not a string (an object): exits 1, an unreadable summary" "exited 1" \
-  "FAIL: unreadable result summary in *"
+  wrow "whole run, a result that is not a string (an object): exits 1, an unreadable summary, no counts" "exited 1" \
+  "FAIL: unreadable result summary in *" ""
 reset_fakes
-FAKE_SUMMARY="$(summary Passed 2 2 0 0 0)" wrow "whole run, clean: exits 0, -only-testing the whole target" "exited 0" \
-  "simulator-tests: all 2 passed, 0 failed, 0 skipped"
+FAKE_SUMMARY="$(summary Passed 2 2 0 0 0)" wrow "whole run, clean: exits 0, -only-testing the whole target, counts {2,0}" "exited 0" \
+  "simulator-tests: all 2 passed, 0 failed, 0 skipped" '{"run": 2, "failed": 0}'
 [ "$(cat "$W/verdict" 2>/dev/null)" = "passed 2" ] \
   || { echo "FAIL whole run, clean: no 'passed 2' verdict file"; fails=$((fails + 1)); }
 armed_is() { # <row name> <want work dir>
@@ -507,14 +518,28 @@ check "whole run, a RELATIVE work dir: exits 0" "$out" "exited 0" "simulator-tes
   deleted "ProxenosRootTests"
 armed_is "whole run, a RELATIVE work dir: the output dirs armed ABSOLUTE (the test process runs elsewhere)" "$T/rel-work-$n"
 reset_fakes
-FAKE_SUMMARY="$(summary Passed 2 1 0 1 0)" wrow "whole run, a skip: exits 1" "exited 1" \
-  "FAIL: 1 skipped — every environment-gated test must be armed here: *"
+FAKE_SUMMARY="$(summary Passed 2 1 0 1 0)" wrow "whole run, a skip: exits 1, no counts" "exited 1" \
+  "FAIL: 1 skipped — every environment-gated test must be armed here: *" ""
 reset_fakes
-FAKE_SUMMARY="$(summary Passed 1 1 0 0 0)" wrow "whole run, fewer than the sources declare: exits 1" "exited 1" \
-  "FAIL: 1 of 1 passed, but the sources declare 2 @Test functions; result bundle: *"
+FAKE_SUMMARY="$(summary Passed 1 1 0 0 0)" wrow "whole run, fewer than the sources declare: exits 1, no counts" "exited 1" \
+  "FAIL: 1 of 1 passed, but the sources declare 2 @Test functions; result bundle: *" ""
 reset_fakes
-FAKE_TEST_RC=65 FAKE_SUMMARY="$(summary Failed 2 1 1 0 0)" wrow "whole run, a failure: exits 1" "exited 1" \
-  "FAIL: xcodebuild exited 65; result is Failed; 1 failed; *"
+FAKE_TEST_RC=65 FAKE_SUMMARY="$(summary Failed 2 1 1 0 0)" wrow "whole run, a failure: exits 1, counts {2,1}" "exited 1" \
+  "FAIL: xcodebuild exited 65; result is Failed; 1 failed; *" '{"run": 2, "failed": 1}'
+reset_fakes
+FAKE_SUMMARY="$(summary Failed 2 1 1 0 0)" wrow "whole run, a failure xcodebuild exited 0 on: exits 1, no counts" "exited 1" \
+  "FAIL: result is Failed; 1 failed; *" ""
+reset_fakes
+FAKE_TEST_RC=65 FAKE_SUMMARY="$(summary Passed 2 2 0 0 0)" wrow "whole run, xcodebuild exited 65 on a clean bundle: exits 1, no counts" "exited 1" \
+  "FAIL: xcodebuild exited 65; result bundle: *" ""
+reset_fakes
+FAKE_TEST_RC=65 FAKE_SUMMARY="$(summary Failed 3 2 1 0 0)" wrow "whole run, a failure in more tests than the sources declare: exits 1, no counts" "exited 1" \
+  "FAIL: xcodebuild exited 65; result is Failed; 1 failed; 2 of 3 passed, but the sources declare 2 @Test functions; result bundle: *" ""
+reset_fakes
+out="$(FAKE_SUMMARY="$(summary Passed 2 2 0 0 0)" ending "$R/ios/tools/simulator-tests.sh" "$W")"
+rows=$((rows + 1))
+check "whole run, clean, PANOPTEST_COUNTS_FILE unset (CI): exits 0" "$out" "exited 0" \
+  "simulator-tests: all 2 passed, 0 failed, 0 skipped" deleted "ProxenosRootTests"
 
 # simulator-tests.sh's OWN emptiness check (a previous run's verdict, result
 # bundle or fixture must never pass for this run's), reached directly: the

@@ -61,6 +61,10 @@
 #   DEVELOPER_DIR             defaulted to /Applications/Xcode.app when
 #                             xcode-select points at the Command Line Tools
 #   PROXENOS_IOS_DEVICE       simulator device type (default "iPhone 17")
+#   PANOPTEST_COUNTS_FILE     set by panoptest: a whole run writes
+#                             {"run": N, "failed": M} there when the bundle
+#                             is complete (the check before the verdict);
+#                             --select never writes it
 
 set -euo pipefail
 
@@ -256,6 +260,19 @@ if [ "$skipped" -ne 0 ]; then
 fi
 [ "$total" -eq "$expected" ] && [ "$passed" -eq "$expected" ] \
     || problems+=("$passed of $total passed, but the sources declare $expected @Test functions")
+
+# panoptest's ios-simulator suite (parser `declared`) gets counts only from a
+# bundle that measured every @Test the sources declare, with nothing skipped
+# or expected-failing and xcodebuild agreeing with the failed count. Then the
+# exit below agrees with them: 0 with no failure, 1 with one. Any other
+# problem writes none, which panoptest reads as instrument_error.
+if [ -n "${PANOPTEST_COUNTS_FILE:-}" ] && [ "$skipped" -eq 0 ] && [ "$xfail" -eq 0 ] \
+    && [ "$total" -eq "$expected" ] && [ "$total" -eq $((passed + failed)) ] \
+    && { { [ "$failed" -eq 0 ] && [ "$rc" -eq 0 ] && [ "$outcome" = "Passed" ]; } \
+        || { [ "$failed" -gt 0 ] && [ "$rc" -ne 0 ] && [ "$outcome" = "Failed" ]; }; }; then
+    printf '{"run": %d, "failed": %d}\n' "$total" "$failed" >"$PANOPTEST_COUNTS_FILE" \
+        || fail "could not write the counts to $PANOPTEST_COUNTS_FILE"
+fi
 
 if [ "${#problems[@]}" -ne 0 ]; then
     fail "$(printf '%s; ' "${problems[@]}")result bundle: $result"

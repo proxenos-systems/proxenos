@@ -3423,8 +3423,9 @@ jobs:
         # in a scratch tree: an instrument fault exits 3 with no counts file
         # (panoptest's instrument_error), a verdict writes the counts its
         # summary line states, every device made is deleted, and the whole run
-        # still refuses a skip or a short count. Hermetic: bash, jq, python3
-        # and a temp dir, no Xcode; the ios lane runs neither script.
+        # still refuses a skip or a short count and writes the ios-simulator
+        # suite's counts only from a complete bundle. Hermetic: bash, jq,
+        # python3 and a temp dir, no Xcode; the ios lane runs neither script.
         run: scripts/discriminate-ios-table.sh
       - name: discriminate-shim table (scripts/discriminate-shim-table.sh)
         # The phone shim crate's discriminate suite's endings, against a fake

@@ -370,10 +370,10 @@ expect = "fail"
 timeout = "30m"
 description = "discriminate for an #[ignore]d pin (--run-ignored only)"
 
-# Cite the run id and its SUMMARY line.
+# Cite the run id and its counts (16 cells + 4 controls; the script header).
 [suite.iroh-interop-matrix]
 cmd = ["tools/iroh-interop/run.sh"]
-parser = "generic"
+parser = "declared"
 expect = "pass"
 timeout = "30m"
 description = "iroh cross-version interop matrix (16 cells, 4 controls)"
@@ -442,19 +442,19 @@ description = "mutation harness for assert-bounded-egress.sh checks 3-6"
 
 # {work} must be a FRESH directory (absent or empty). A relative path resolves
 # from the tree root, so pass one under the ignored target/ (e.g. target/ios-
-# simulator/<stamp>), never outside the tree. Every `fail` in the script exits
-# 1, so a box or build fault (no runtime, a refused CARGO_TARGET_DIR, the FFI
-# or app build broke, no result bundle) reads VIOLATED, not instrument_error:
-# read the FAIL line in stderr.log before calling a red a test failure. A
-# panoptest timeout SIGKILLs the process group, so the device survives,
-# booted, named proxenos-tests-local-<stamp>-<pid>: its udid is the run's
-# `device:` line, and `xcrun simctl delete <udid>` removes it. macOS only
-# (Xcode and the simulator). Cite the run id and its `simulator-tests: all N
-# passed` line.
+# simulator/<stamp>), never outside the tree. A box or build fault (no
+# runtime, a refused CARGO_TARGET_DIR, the FFI or app build broke, no result
+# bundle) exits 1 with no counts, which the declared parser reads as
+# instrument_error. Counts come only from a complete bundle (the script's
+# Env note), so a VIOLATED is a test failure; the FAIL line in stderr.log
+# names either. A panoptest timeout SIGKILLs the process group, so the
+# device survives, booted, named proxenos-tests-local-<stamp>-<pid>: its udid
+# is the run's `device:` line, and `xcrun simctl delete <udid>` removes it.
+# macOS only (Xcode and the simulator). Cite the run id and its counts.
 [suite.ios-simulator]
 cmd = ["ios/tools/simulator-tests.sh", "{work}"]
 params = ["work"]
-parser = "generic"
+parser = "declared"
 expect = "pass"
 timeout = "15m"
 description = "Proxenos Root unit tests on a fresh iOS simulator"
