@@ -360,12 +360,18 @@ re-verifies.
   the `declared` parser with `expect = "fail"`. MET means a test failed (the
   splice was caught), VIOLATED that every test ran and passed, and a run
   that never reached its tests (an import error; in the evidence self-test,
-  a fixture git command, file write or temp dir that failed) reads
-  `instrument_error`. An exception inside a git-guard case counts as that
-  case's failure, an environment fault included: a `discriminate-git-guard`
-  MET whose failing rows print `raised <type>:` (`raised OSError:`, say)
-  instead of a verdict mismatch is an instrument fault, not a catch. Cite
-  the twin's run id; its verdict carries the counts. The failing test's
+  a fixture git command or file write that failed, the holed repository's
+  set-up, git resolving another repository than the fixture, the census
+  `edit` missing its text, or the temp dir) reads `instrument_error`. An
+  exception inside a case counts as that case's failure, so a twin's MET is
+  a catch only when the failing case is a failed check or an exception from
+  the code under test. When it is an environment error (an `OSError` or one
+  of its subclasses, `PermissionError` say, or an errno code such as
+  `EACCES`, `ENOENT`, `EPERM` or `ENOSPC`), it is an instrument fault, not
+  a catch: the git guard prints it as `raised <type>:`, probe-record as a
+  unittest `ERROR:` entry whose traceback's last line names the type, and
+  the evidence self-test as an `ERROR:` line that begins with the code.
+  Cite the twin's run id; its verdict carries the counts. The failing test's
   name is in stdout for the git guard and in stderr for `unittest`
   (probe-record) and the evidence self-test, which stops at its first miss,
   so its counts are the checks that passed plus that one.
@@ -496,7 +502,9 @@ Rules that keep the evidence honest:
   reporting `seed corpus: files: N` on a run that exited 0, or a nonzero run
   with no libFuzzer artifact, such as a build error). The fuzz suites'
   `declared` parser records that as `instrument_error`. A nonzero run with
-  libFuzzer's `Test unit written to` line is a finding: the script passes its
+  libFuzzer's `Test unit written to` line for a `crash-`, `timeout-`, `oom-`
+  or `leak-` file is a finding (a `slow-unit-` file, a slow input, is not:
+  killed after one, the run reads INSTRUMENT): the script passes its
   exit status through with counts `failed: 1`, and panoptest records
   VIOLATED, the `fuzz/artifacts/<target>/…` path in its output. Descend to
   the child run for the output, as with sweeps.

@@ -1474,9 +1474,12 @@ function main(argv) {
 // {"run": the checks passed, "failed": 0}; a miss, or any other exception
 // from a case, {"run": the checks passed + 1, "failed": 1}, and exits 1. A
 // FixtureError or an InstrumentError writes nothing, which panoptest reads as
-// instrument_error. The fixture faults are exactly three: a fixture git
-// command (`g`), a fixture file write (`w`) and the temp dir; any other
-// fault inside a check (a symlink, a removal, a read) counts as its miss.
+// instrument_error. The fixture faults are exactly these: a fixture git
+// command (`g`, and the holed repository's set-up), git resolving another
+// repository than the fixture (an inherited GIT_DIR), a fixture file write
+// (`w`, and the census fixture's `edit` missing the text it replaces) and
+// the temp dir; any other fault inside a check (a symlink, a removal, a
+// read) counts as its miss.
 // A FixtureError still exits 1, not 2: the pre-push hook reads 2 as a host
 // gap and lets the push through.
 class FixtureError extends Error {}
@@ -1585,7 +1588,7 @@ function selfTest() {
     g("init", "-q", "-b", "main");
     // The fixture must be the repository every later command writes to.
     const gitDir = g("rev-parse", "--absolute-git-dir");
-    if (realpathSync(gitDir) !== realpathSync(join(root, ".git"))) throw new Error(`self-test: git resolves ${gitDir}, not the fixture — an inherited GIT_DIR?`); selfTestRan += 1;
+    if (realpathSync(gitDir) !== realpathSync(join(root, ".git"))) throw new FixtureError(`self-test: git resolves ${gitDir}, not the fixture — an inherited GIT_DIR?`); selfTestRan += 1;
     w("prd.md", prd());
     w("prd2.md", prd2);
     w(`${SCOPE}/${REGISTRY}`, JSON.stringify(reg));
