@@ -27,17 +27,21 @@
 # Exit codes: 0 the run passed · 2 usage · 3 INSTRUMENT (the instrument could
 # not measure — the nightly or the pinned cargo-fuzz missing, the lock
 # missing or stale, an empty corpus, a seed archive that is corrupt, empty or
-# has nowhere to extract to, libFuzzer not reporting the seed count)
-# · anything else is libFuzzer's own (a crash or timeout, its artifact path
-# in the output; a build error, cargo's). The exit status is judged BEFORE
-# the seed-count line is looked for: libFuzzer prints that line only after
-# its empty-input probe, so a crash on the probe or a build error never
-# reads as a seed-count fault. 3 rather than 4 deliberately: 4 is
-# panoptest's own instrument_error code and a child exiting 4 would read
-# like it to a human, while panoptest 0.4.2's generic parser records ANY
-# nonzero exit as an ordinary Violated (docs/future/0108) — the INSTRUMENT:
-# line and the failing member's name in the gate record are what tell an
-# instrument fault from a real crash.
+# has nowhere to extract to, libFuzzer not reporting the seed count, or a
+# run that exited nonzero with no libFuzzer artifact: a build error, a
+# killed cargo) · anything else is libFuzzer's own finding (a crash,
+# timeout, OOM or leak), passed through with its `Test unit written to`
+# artifact path in the output. The exit status is judged BEFORE the
+# seed-count line is looked for: libFuzzer prints that line only after its
+# empty-input probe, so a crash on the probe never reads as a seed-count
+# fault. 3 rather than 4 deliberately: 4 is panoptest's own instrument_error
+# code, and a child exiting 4 would read like it to a human.
+#
+# The fuzz suites use panoptest's `declared` parser. When panoptest sets
+# PANOPTEST_COUNTS_FILE, a run that measured writes {"run": N, "failed": M}
+# there: preflight {2, 0} (both packages); replay {seeds, 0} clean or
+# {seeds, 1} on a finding; explore {1, 0} or {1, 1}. Usage and INSTRUMENT
+# exits write none, which panoptest reads as instrument_error.
 #
 # The seed count is computed with libFuzzer's own rules (FuzzerIO.cpp
 # GetSizedFilesFromDir + ListFilesInDirRecursive): files AND symlinks,
@@ -80,6 +84,27 @@ instrument() {
   # One line, one prefix: what could not be measured, and the fix.
   echo "INSTRUMENT: $1 — $2"
   exit 3
+}
+
+# Only when panoptest asked for them (the header).
+counts() {
+  [ -n "${PANOPTEST_COUNTS_FILE:-}" ] || return 0
+  printf '{"run": %d, "failed": %d}\n' "$1" "$2" >"$PANOPTEST_COUNTS_FILE" \
+    || instrument "could not write the counts to $PANOPTEST_COUNTS_FILE" "check the path panoptest set"
+}
+
+# A nonzero `cargo fuzz run`: a finding only when libFuzzer wrote its
+# artifact (a crash, timeout, OOM and leak all print `Test unit written
+# to`); without one the run broke around libFuzzer and measured nothing.
+finding_or_instrument() { # <mode> <target> <status> <log> <runs>
+  if grep -q 'Test unit written to' "$4"; then
+    rm -f "$4"
+    counts "$5" 1
+    echo "$1: $2 — exited $3 (the artifact path is in the output above)"
+    exit "$3"
+  fi
+  rm -f "$4"
+  instrument "cargo fuzz run exited $3 for $2 with no libFuzzer artifact" "a build error or a killed run: read the output above"
 }
 
 check_target() {
@@ -201,11 +226,7 @@ replay() {
   # as panoptest's instrument_error(timeout) with no artifact written.
   cargo "+$NIGHTLY" fuzz run --fuzz-dir "$FUZZ_DIR" "$target" ${corpora[@]+"${corpora[@]}"} -- -runs=0 -timeout=30 2>&1 | tee "$log"
   local status=${PIPESTATUS[0]}
-  if [ "$status" -ne 0 ]; then
-    rm -f "$log"
-    echo "replay: $target — exited $status (a crash's artifact path, or the build error, is in the output above)"
-    exit "$status"
-  fi
+  [ "$status" -eq 0 ] || finding_or_instrument replay "$target" "$status" "$log" "$n"
   if grep -q 'A corpus is not provided' "$log"; then
     rm -f "$log"
     instrument "libFuzzer ran $target without the corpus" "pass the corpus dir (cargo-fuzz defaults to $dir)"
@@ -215,6 +236,7 @@ replay() {
     instrument "libFuzzer did not report 'seed corpus: files: $n' for $target" "the seeds were not all read; check $dir${SEED_ARCHIVE_DIR:+, its seed archive} and the output above"
   fi
   rm -f "$log"
+  counts "$n" 0
   echo "replay: $target — $n seed(s) replayed clean"
   exit 0
 }
@@ -227,13 +249,21 @@ explore() {
   extract_seed_archive "$FUZZ_DIR" "$target"
   local corpora=()
   [ -z "$SEED_ARCHIVE_DIR" ] || corpora=("$FUZZ_DIR/corpus/$target" "$SEED_ARCHIVE_DIR")
+  local log
+  log="$(mktemp)"
   # -timeout=60: a hang becomes a timeout artifact rather than the suite cap.
-  cargo "+$NIGHTLY" fuzz run --fuzz-dir "$FUZZ_DIR" "$target" ${corpora[@]+"${corpora[@]}"} -- -max_total_time="$seconds" -timeout=60
+  cargo "+$NIGHTLY" fuzz run --fuzz-dir "$FUZZ_DIR" "$target" ${corpora[@]+"${corpora[@]}"} -- -max_total_time="$seconds" -timeout=60 2>&1 | tee "$log"
+  local status=${PIPESTATUS[0]}
+  [ "$status" -eq 0 ] || finding_or_instrument explore "$target" "$status" "$log" 1
+  rm -f "$log"
+  counts 1 0
+  echo "explore: $target — ${seconds}s, no finding"
+  exit 0
 }
 
 cmd="${1:-}"
 case "$cmd" in
-  preflight) [ $# -eq 1 ] || usage; preflight "$BROKER_FUZZ"; preflight "$MESH_CERT_FUZZ" ;;
+  preflight) [ $# -eq 1 ] || usage; preflight "$BROKER_FUZZ"; preflight "$MESH_CERT_FUZZ"; counts 2 0 ;;
   replay)    [ $# -eq 2 ] || usage; check_target "$2"; replay "$2" ;;
   explore)
     [ $# -eq 3 ] || usage

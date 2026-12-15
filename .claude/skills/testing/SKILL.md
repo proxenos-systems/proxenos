@@ -474,16 +474,16 @@ panoptest run fuzz-explore --param target=tbs --param time=600
 Rules that keep the evidence honest:
 
 - **An `INSTRUMENT:` line is not a red.** The script prints one
-  `INSTRUMENT: <what> — <fix>` line and exits 3 when it cannot measure (the
-  nightly not installed, `cargo-fuzz` missing or not the pinned version, the
-  lock missing or stale, an empty corpus, libFuzzer not reporting
-  `seed corpus: files: N` on a run that exited 0 — a nonzero exit is judged
-  first and passed through as libFuzzer's own). panoptest
-  0.4.2's generic parser records that as VIOLATED — never `instrument_error`
-  (`docs/future/0108`) — so read the **member name** in the gate record:
-  a VIOLATED `fuzz-preflight` is a missing instrument; a VIOLATED
-  `fuzz-replay-<target>` with a `fuzz/artifacts/<target>/…` path in its output
-  is a real finding. Descend to the child run for the output, as with sweeps.
+  `INSTRUMENT: <what> — <fix>` line and exits 3 with no counts when it cannot
+  measure (the nightly not installed, `cargo-fuzz` missing or not the pinned
+  version, the lock missing or stale, an empty corpus, libFuzzer not
+  reporting `seed corpus: files: N` on a run that exited 0, or a nonzero run
+  with no libFuzzer artifact, such as a build error). The fuzz suites'
+  `declared` parser records that as `instrument_error`. A nonzero run with
+  libFuzzer's `Test unit written to` line is a finding: the script passes its
+  exit status through with counts `failed: 1`, and panoptest records
+  VIOLATED, the `fuzz/artifacts/<target>/…` path in its output. Descend to
+  the child run for the output, as with sweeps.
 - **The seed corpus is committed** (`fuzz/corpus/<target>/`, extracted from
   `tests/vectors/`; `fuzz_seeds_table` pins it). Explore runs WRITE new
   inputs into it — run them after staging and drop what they wrote, or

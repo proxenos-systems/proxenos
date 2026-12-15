@@ -588,17 +588,14 @@ description = "whole-crate mutation sweep of the ssh-agent protocol core"
 
 # --- fuzz lane (gortyn/3.1 P3-8) --------------------------------------------
 # The ssh-agent protocol core's cargo-fuzz targets, driven through
-# scripts/fuzz.sh (the ONE home of the pinned nightly date). Generic parser:
-# exit 0 Met, nonzero Violated. The script's own instrument faults (nightly
-# or cargo-fuzz missing, the fuzz lock missing/stale, an empty corpus, a seed
-# archive that is corrupt, empty or has nowhere to extract to, the seed count
-# not reported) print one `INSTRUMENT: …` line and exit 3, which
-# panoptest 0.4.2 records as an ordinary VIOLATED — never instrument_error
-# (docs/future/0108; the discriminate suites' declared parser reads theirs
-# as instrument_error, and this lane's divergence is
-# owed/release-readiness/t13/45). In the
-# `fuzz-replay` gate the failing MEMBER's name is what tells them apart:
-# `fuzz-preflight` fails first, before any target runs.
+# scripts/fuzz.sh (the ONE home of the pinned nightly date). Declared
+# parser: a run that measured writes its counts (the script header), so a
+# libFuzzer finding reads VIOLATED with its artifact path in the output. The
+# script's own instrument faults (nightly or cargo-fuzz missing, the fuzz
+# lock missing/stale, an empty corpus, a seed archive that is corrupt, empty
+# or has nowhere to extract to, the seed count not reported, a nonzero run
+# with no libFuzzer artifact) print one `INSTRUMENT: …` line and exit 3 with
+# no counts, which panoptest records as instrument_error.
 
 [suite.fuzz-sh-table]
 cmd = ["scripts/fuzz-sh-table.sh"]
@@ -609,28 +606,28 @@ description = "table over scripts/fuzz.sh (fake cargo)"
 
 [suite.fuzz-preflight]
 cmd = ["scripts/fuzz.sh", "preflight"]
-parser = "generic"
+parser = "declared"
 expect = "pass"
 timeout = "5m"
 description = "fuzz lane instrument check: toolchain, cargo-fuzz pin, locks"
 
 [suite.fuzz-replay-framing]
 cmd = ["scripts/fuzz.sh", "replay", "framing"]
-parser = "generic"
+parser = "declared"
 expect = "pass"
 timeout = "20m"
 description = "replay every committed framing seed once"
 
 [suite.fuzz-replay-tbs]
 cmd = ["scripts/fuzz.sh", "replay", "tbs"]
-parser = "generic"
+parser = "declared"
 expect = "pass"
 timeout = "20m"
 description = "replay every committed tbs seed once"
 
 [suite.fuzz-replay-session-bind]
 cmd = ["scripts/fuzz.sh", "replay", "session_bind"]
-parser = "generic"
+parser = "declared"
 expect = "pass"
 timeout = "20m"
 description = "replay every committed session_bind seed once"
@@ -638,7 +635,7 @@ description = "replay every committed session_bind seed once"
 [suite.fuzz-explore]
 cmd = ["scripts/fuzz.sh", "explore", "{target}", "{time}"]
 params = ["target", "time"]
-parser = "generic"
+parser = "declared"
 expect = "pass"
 timeout = "30m"
 description = "libFuzzer explore of {target} for {time} seconds (1..1500)"
@@ -785,9 +782,10 @@ description = "workspace tests + ssh-agent core whole-crate sweep"
 
 [gate.fuzz-replay]
 # One command, one parent record (the mutants-ssh-agent-broker precedent):
-# the script's own table first, then preflight, then the three replays. The
-# failing member's NAME is the evidence — a VIOLATED `fuzz-sh-table` is the
-# instrument's logic, a VIOLATED `fuzz-preflight` a missing instrument, a
-# VIOLATED `fuzz-replay-<target>` with an artifact path in its output a crash.
+# the script's own table first, then preflight, then the three replays. A
+# VIOLATED `fuzz-sh-table` is the instrument's logic; an instrument_error
+# `fuzz-preflight` or `fuzz-replay-<target>` a missing or broken instrument;
+# a VIOLATED `fuzz-replay-<target>`, with its artifact path in the output, a
+# finding.
 suites = ["fuzz-sh-table", "fuzz-preflight", "fuzz-replay-framing", "fuzz-replay-tbs", "fuzz-replay-session-bind"]
 description = "ssh-agent core seeds replay clean through all 3 fuzz targets"
