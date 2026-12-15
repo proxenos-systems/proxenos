@@ -30,9 +30,12 @@ by process id at about 17:58. The one read in full is the `approval_tests.rs` pu
 
 ## Candidate fix
 
-Each wait loop also exits when the test process that started it is gone. A bare `kill -0 "$PPID"`
-is not enough: the dead test's pid can be reused. The loop instead compares the shell's current parent
-(`ps -o ppid= -p $$`) with the one it started under, or it is bounded by a deadline well past the
-slowest test. Both loops (`:830` and `:841`) and every file that writes the puppet take it. A table
-row kills a test process mid-wait and checks that the puppet exits within a few seconds, proved to
-discriminate (a panoptest run cited by run id and counts).
+Each wait loop also exits when the test process that spawned it is gone, armed the way the real
+helpers arm their parent watch (`approval/runner.rs`'s `PARENT_PID_ENV`): from
+`$PROXENOS_APPROVAL_PARENT_PID`, which the runner sets on every spawn, compared numerically with the
+shell's current parent (`ps -o ppid= -p $$`), never from the shell's own first read of `$PPID`. A
+bare `kill -0` is defeated by pid reuse, and a first read taken after the parent already died records
+the reaper. A deadline well past the slowest test is the fallback. Both loops (`:830` and `:841`) and
+every file that writes the puppet take it. A table row kills a test process mid-wait and checks that
+the puppet exits within a few seconds, proved to discriminate (a panoptest run cited by run id and
+counts).
