@@ -8,11 +8,22 @@
 # evaluate() and probe_runs(); the fake environment is passed in the redaction context, never
 # through this process's environment, and no token-shaped literal is written
 # here (each is built from parts at run time).
+#
+# panoptest's probe-record-table suite (expect pass) and its
+# discriminate-probe-record twin (expect fail) read this file's counts with
+# the `declared` parser: when PANOPTEST_COUNTS_FILE is set, the run writes
+# {"run": N, "failed": M} there (N the tests that ran, skips left out; M the
+# failures, errors and unexpected successes) and exits 0 iff M is 0. A
+# failure before any test runs (an import error) writes nothing, which
+# panoptest reads as instrument_error.
 import contextlib
 import importlib.util
 import io
+import json
 import os
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -714,5 +725,51 @@ class RecordLine(unittest.TestCase):
         self.assertTrue(lines[3].endswith(f' error_text="{marker} read"'), lines[3])
 
 
+class CountsFile(unittest.TestCase):
+    """The counts file the declared parser reads, written by a child run of
+    this file that selects one test by name (a name that does not resolve is
+    a loader error, which counts as failed)."""
+
+    def child(self, test, counts):
+        env = {k: v for k, v in os.environ.items() if k != "PANOPTEST_COUNTS_FILE"}
+        if counts:
+            env["PANOPTEST_COUNTS_FILE"] = counts
+        return subprocess.run([sys.executable, "-I", os.path.abspath(__file__), test], env=env,
+                              capture_output=True, text=True, check=False).returncode
+
+    def test_a_passing_run_writes_its_counts_and_exits_0(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "counts.json")
+            rc = self.child("RecordLine.test_only_failed_probes_are_printed", path)
+            self.assertEqual(rc, 0)
+            with open(path, encoding="utf-8") as f:
+                self.assertEqual(json.load(f), {"run": 1, "failed": 0})
+
+    def test_a_failing_run_writes_its_counts_and_exits_1(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "counts.json")
+            rc = self.child("RecordLine.test_no_such_case", path)
+            self.assertEqual(rc, 1)
+            with open(path, encoding="utf-8") as f:
+                self.assertEqual(json.load(f), {"run": 1, "failed": 1})
+
+    def test_without_the_variable_the_exit_still_follows_the_result(self):
+        self.assertEqual(self.child("RecordLine.test_only_failed_probes_are_printed", ""), 0)
+        self.assertEqual(self.child("RecordLine.test_no_such_case", ""), 1)
+
+
 if __name__ == "__main__":
-    unittest.main(verbosity=1)
+    outcome = unittest.main(verbosity=1, exit=False).result
+    failed = len(outcome.failures) + len(outcome.errors) + len(outcome.unexpectedSuccesses)
+    # A class or module fixture that raised (setUpClass, tearDownClass, the
+    # module's) is an error with no TestCase: a fixture fault, not a test's
+    # failure, so the run writes no counts and panoptest reads
+    # instrument_error. Not covered: a SkipTest raised in setUpClass lands in
+    # outcome.skipped, which testsRun never counted, so `run` would undercount
+    # (no class here skips).
+    fixture_fault = any(not isinstance(test, unittest.TestCase) for test, _ in outcome.errors)
+    counts = os.environ.get("PANOPTEST_COUNTS_FILE")
+    if counts and not fixture_fault:
+        with open(counts, "w", encoding="utf-8") as f:
+            json.dump({"run": outcome.testsRun - len(outcome.skipped), "failed": failed}, f)
+    sys.exit(0 if failed == 0 else 1)

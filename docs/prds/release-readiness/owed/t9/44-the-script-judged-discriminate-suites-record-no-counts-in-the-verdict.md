@@ -1,9 +1,23 @@
 # owed/release-readiness/t9/44 — the script-judged discriminate suites record no counts in the verdict
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** hardening
 > **Owed-because:** cost
 > **Blocking:** none
 > **Filed:** 2026-11-16 — rr-phone-compose-s2 (phone-side compose S2, PR 1), on the arbiter's filing call rr-panoptest-counts-1; number assigned by proxenos-cf
+> **Fixed:** PR #942 (2026-12-15) — shipped: `scripts/discriminate-{doc,shim,vitest,ios}.sh` write
+> `{"run": N, "failed": M}` to panoptest's `declared` parser (`expect = "fail"`), and
+> `discriminate-doc.sh` and `discriminate-shim.sh` refuse a selected ignored test as an instrument
+> fault (e4a33136); deviation: an instrument fault now exits 3 with no counts instead of killing
+> itself, a direct call exits as a test runner does (0 no failure, 1 a failure), and the vitest and
+> ios table suites keep their own self-kill when their interpreter is missing; pins, one cited batch
+> at b78287ca with its predictions frozen first: discriminate-doc `20261215-103022Z-24849-000000` MET
+> 1 run, 1 failed (a splice that makes `CapabilityCheckPass`'s fields public) and its control
+> `20261215-103036Z-25793-000000` VIOLATED 1 run, 0 failed; discriminate-ios
+> `20261215-103117Z-28820-000000` MET 1 run, 1 failed and its control `20261215-103152Z-31078-000000`
+> VIOLATED 1 run, 0 failed, each verdict's counts equal to the script's `selected N, failed M` line;
+> an ignored doctest `20261215-103036Z-26010-000000` instrument_error (unparseable output, no counts);
+> the tables `discriminate-doc-table` `20261215-102822Z-45893-000000` and `discriminate-ios-table`
+> `20261215-102825Z-47123-000000` MET
 
 ## The gap
 

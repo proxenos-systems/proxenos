@@ -3,20 +3,21 @@
 # Copyright 2026 Proxenos Systems PBC
 #
 # The iroh cross-version interop matrix (README.md beside this file; first
-# run for record T13n). panoptest suite `iroh-interop-matrix` (generic
-# parser, expect = pass):
+# run for record T13n). panoptest suite `iroh-interop-matrix` (parser
+# `declared`, expect = pass): a measured run writes {"run": 20, "failed": M}
+# to PANOPTEST_COUNTS_FILE when it is set, the 16 cells and 4 negative
+# controls, M counting each cell that failed and each control that connected.
 #
 #   exit 0     every one of the 16 cells passed AND all 4 negative controls
 #              failed (MET);
 #   exit 1     the matrix ran in full, and a cell failed or a control passed
 #              (VIOLATED);
-#   SIGKILL    the instrument did not measure: a build failed, a role never
+#   exit 3     the instrument did not measure: a build failed, a role never
 #              came up, a process reported versions other than its cell's,
 #              a control's dial exited with anything but CONNECT_TIMED_OUT
 #              (3) or 0, timeout(1) is missing, or the cell or control count is
-#              not exactly 16 / 4. An
-#              `INSTRUMENT:` line names the fault, and panoptest records
-#              instrument_error (the discriminate-doc convention).
+#              not exactly 16 / 4. An `INSTRUMENT:` line names the fault, no
+#              counts are written, and panoptest records instrument_error.
 #
 # Matrix: relay {old,new} x acceptor {old,new} x dialer {old,new} x mode
 # {relay-only,direct}; per relay, one control per dialer: a dial to an
@@ -38,7 +39,8 @@ sha256() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 25
 pids=()
 cleanup() { for p in ${pids[@]+"${pids[@]}"}; do kill "$p" 2>/dev/null; done; wait 2>/dev/null; }
 trap cleanup EXIT
-instrument() { echo "INSTRUMENT: $*"; cleanup; kill -9 $$; }
+# The EXIT trap runs cleanup.
+instrument() { echo "INSTRUMENT: $*"; exit 3; }
 command -v timeout >/dev/null || instrument "no timeout(1) on PATH"
 # The dialer's exit status when no connection establishes in its 20 s bound
 # (CONNECT_TIMED_OUT in src/main.rs): the one status a negative control
@@ -127,5 +129,9 @@ done
 [ "$cells" = 16 ] || instrument "ran $cells cells, want 16"
 [ "$controls" = 4 ] || instrument "ran $controls controls, want 4"
 echo "SUMMARY cells=$cells passed=$passed controls=$controls controls_failed=$controls_failed"
+if [ -n "${PANOPTEST_COUNTS_FILE:-}" ]; then
+  printf '{"run": %d, "failed": %d}\n' $((cells + controls)) $((cells - passed + controls - controls_failed)) \
+    >"$PANOPTEST_COUNTS_FILE" || instrument "could not write the counts to $PANOPTEST_COUNTS_FILE"
+fi
 for b in ${bad[@]+"${bad[@]}"}; do echo "BAD $b"; done
 [ "$passed" = 16 ] && [ "$controls_failed" = 4 ]

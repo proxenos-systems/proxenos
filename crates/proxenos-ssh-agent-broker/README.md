@@ -195,9 +195,10 @@ A finding lands in `fuzz/artifacts/<target>/` (gitignored): reproduce it with
 `cargo +<nightly> fuzz run --fuzz-dir crates/proxenos-ssh-agent-broker/fuzz
 <target> <artifact>`, minimize it into `corpus/` beside a twin table case.
 Explore runs write new inputs into `corpus/` — run them after staging and drop
-what they wrote. Under panoptest 0.4.2 an instrument fault (the nightly not
-installed, a stale lock, an empty corpus) reads VIOLATED on the named member,
-never `instrument_error` (`docs/future/0108`).
+what they wrote. Under panoptest an instrument fault (the nightly not
+installed, a stale lock, an empty corpus, a build error) reads
+`instrument_error`, and a finding reads VIOLATED: the fuzz suites' `declared`
+parser reads the counts `scripts/fuzz.sh` writes (its header).
 
 CI runs the same script: the `fuzz` job in `.github/workflows/ci.yml` replays
 the three seed corpora (plus stable rustfmt and nightly clippy on the fuzz

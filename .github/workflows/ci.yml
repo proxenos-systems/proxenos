@@ -3412,24 +3412,28 @@ jobs:
         run: scripts/test-package-bundle-helpers.sh
       - name: discriminate-doc table (scripts/discriminate-doc-table.sh)
         # The doctest discriminate suite's endings, against a fake cargo: an
-        # instrument fault dies by SIGKILL (panoptest's instrument_error); the
-        # script's exit-code fallback, for a refused self-kill, is not pinned.
-        # Hermetic: bash, python3 and a temp dir, no toolchain.
+        # instrument fault exits 3 with no counts file (panoptest's declared
+        # parser reads instrument_error), zero selected writes {0,0}, and a
+        # control or a caught splice writes its counts and exits 0 or 1.
+        # Hermetic: bash and a temp dir, no toolchain.
         run: scripts/discriminate-doc-table.sh
       - name: discriminate-ios table (scripts/discriminate-ios-table.sh)
         # The Swift discriminate suite's endings, and simulator-tests.sh's
         # --select mode and whole-run verdict, against fake xcrun/xcodebuild
-        # in a scratch tree: an instrument fault dies by SIGKILL (panoptest's
-        # instrument_error), every device made is deleted, and the whole run
-        # still refuses a skip or a short count. Hermetic: bash, jq, python3
-        # and a temp dir, no Xcode; the ios lane runs neither script.
+        # in a scratch tree: an instrument fault exits 3 with no counts file
+        # (panoptest's instrument_error), a verdict writes the counts its
+        # summary line states, every device made is deleted, and the whole run
+        # still refuses a skip or a short count and writes the ios-simulator
+        # suite's counts only from a complete bundle. Hermetic: bash, jq,
+        # python3 and a temp dir, no Xcode; the ios lane runs neither script.
         run: scripts/discriminate-ios-table.sh
       - name: discriminate-shim table (scripts/discriminate-shim-table.sh)
         # The phone shim crate's discriminate suite's endings, against a fake
-        # cargo: an instrument fault (zero selected, a broken build, counts
-        # that do not parse or disagree with cargo's exit) dies by SIGKILL
-        # (panoptest's instrument_error), a control exits 1, a caught splice
-        # 0. Hermetic: bash, python3 and a temp dir, no toolchain.
+        # cargo: an instrument fault (a broken build, counts that do not
+        # parse or disagree with cargo's exit, a selected ignored test) exits
+        # 3 with no counts file (panoptest's instrument_error), zero selected
+        # writes {0,0}, a control writes its counts and exits 0, a caught
+        # splice 1. Hermetic: bash and a temp dir, no toolchain.
         run: scripts/discriminate-shim-table.sh
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
@@ -3438,9 +3442,10 @@ jobs:
         # The frontend discriminate suite's endings, against a fake bunx in a
         # scratch tree (no app/node_modules needed): zero selected, a report
         # that is missing or does not parse, a todo or pending test, and an
-        # exit status that disagrees with the counts each die by SIGKILL; a
-        # control exits 1, a caught splice 0. Needs bun (the script reads its
-        # report with `bun -e`) and python3; no frontend is installed.
+        # exit status that disagrees with the counts each exit 3 with no
+        # counts file; zero selected writes {0,0}; a control writes its
+        # counts and exits 0, a caught splice 1. Needs bun (the script reads
+        # its report with `bun -e`); no frontend is installed.
         run: scripts/discriminate-vitest-table.sh
       - name: selfhost layout table (tools/selfhost/test-selfhost-layout.sh)
         # Where selfhost stages a Linux bundle's VMM and approval helper

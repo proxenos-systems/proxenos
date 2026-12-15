@@ -26,7 +26,8 @@ unchanged.
   immediate connect error exits 4 and is an instrument fault). Its exit
   contract is in its header.
 
-Run it as panoptest's `iroh-interop-matrix` suite (cite the run id):
+Run it as panoptest's `iroh-interop-matrix` suite (cite the run id and its
+counts):
 
     panoptest run iroh-interop-matrix --root "$PWD"
 
