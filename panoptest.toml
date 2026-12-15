@@ -420,8 +420,8 @@ expect = "pass"
 timeout = "2m"
 description = "table over discriminate-doc.sh (fake cargo)"
 
-# Cite the `discriminate-vitest: selected N, failed M` line for every run, and
-# for a MET the `failed:` names.
+# Cite the run id for every run (its verdict carries `run` and `failed`), and
+# for a MET the `failed:` names from stdout.
 [suite.discriminate-vitest]
 cmd = ["scripts/discriminate-vitest.sh", "{file}", "{filter}"]
 params = ["file", "filter"]
@@ -440,8 +440,8 @@ timeout = "2m"
 description = "table over discriminate-vitest.sh (fake bunx)"
 
 # {filter} is ONE token, matched by libtest as a substring of the test path
-# (format and refusals: the script header). Cite the `discriminate-shim:
-# selected N, failed M` line for every run.
+# (format and refusals: the script header). Cite the run id for every
+# run (its verdict carries `run` and `failed`).
 [suite.discriminate-shim]
 cmd = ["scripts/discriminate-shim.sh", "{filter}"]
 params = ["filter"]
@@ -488,7 +488,7 @@ description = "Proxenos Root unit tests on a fresh iOS simulator"
 
 # {test} is ONE -only-testing: identifier under ProxenosRootTests/ (spelling:
 # the script header); the bare target selects every test and is refused. Cite
-# the `discriminate-ios: selected N, failed M` line for every run.
+# the run id for every run (its verdict carries `run` and `failed`).
 [suite.discriminate-ios]
 cmd = ["scripts/discriminate-ios.sh", "{test}"]
 params = ["test"]

@@ -370,7 +370,10 @@ re-verifies.
   `EACCES`, `ENOENT`, `EPERM` or `ENOSPC`), it is an instrument fault, not
   a catch: the git guard prints it as `raised <type>:`, probe-record as a
   unittest `ERROR:` entry whose traceback's last line names the type, and
-  the evidence self-test as an `ERROR:` line that begins with the code.
+  the evidence self-test as an `ERROR:` line that begins with the code. A
+  splice that makes the evidence code under test throw `InstrumentError`
+  reads `instrument_error` under `discriminate-evidence`, never MET (the
+  self-test exits 2 and writes no counts): such a pin needs another proof.
   Cite the twin's run id; its verdict carries the counts. The failing test's
   name is in stdout for the git guard and in stderr for `unittest`
   (probe-record) and the evidence self-test, which stops at its first miss,

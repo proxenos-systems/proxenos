@@ -265,7 +265,9 @@ fi
 # bundle that measured every @Test the sources declare, with nothing skipped
 # or expected-failing and xcodebuild agreeing with the failed count. Then the
 # exit below agrees with them: 0 with no failure, 1 with one. Any other
-# problem writes none, which panoptest reads as instrument_error.
+# problem writes none, which panoptest reads as instrument_error. A clean run
+# writes its verdict file first, so nothing fallible follows its counts.
+[ "${#problems[@]}" -ne 0 ] || echo "passed $passed" >"$WORK/verdict"
 if [ -n "${PANOPTEST_COUNTS_FILE:-}" ] && [ "$skipped" -eq 0 ] && [ "$xfail" -eq 0 ] \
     && [ "$total" -eq "$expected" ] && [ "$total" -eq $((passed + failed)) ] \
     && { { [ "$failed" -eq 0 ] && [ "$rc" -eq 0 ] && [ "$outcome" = "Passed" ]; } \
@@ -277,5 +279,4 @@ fi
 if [ "${#problems[@]}" -ne 0 ]; then
     fail "$(printf '%s; ' "${problems[@]}")result bundle: $result"
 fi
-echo "passed $passed" >"$WORK/verdict"
 echo "simulator-tests: all $passed passed, 0 failed, 0 skipped"

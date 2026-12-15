@@ -145,6 +145,14 @@ extract_seed_archive() {
     || instrument "could not extract $zip" "restore it (git checkout -- $zip); python3 on PATH"
 }
 
+# A file mktemp made, checked by the file itself, not mktemp's status: an
+# empty name would send the run's output nowhere and a crash would then read
+# as an instrument fault with no artifact (the script runs without -e).
+tempfile_made() {
+  [ -n "$1" ] && [ -f "$1" ] \
+    || instrument "could not make a temp file" "check TMPDIR and its free space"
+}
+
 # libFuzzer's count of a corpus directory (see the header).
 seed_count() {
   python3 - "$1" <<'PY'
@@ -187,6 +195,7 @@ preflight() {
     || instrument "$FUZZ_DIR/Cargo.lock is missing" "cargo +$NIGHTLY generate-lockfile --manifest-path $FUZZ_DIR/Cargo.toml (commit it)"
   local meta
   meta="$(mktemp)"
+  tempfile_made "$meta"
   cargo "+$NIGHTLY" metadata --manifest-path "$FUZZ_DIR/Cargo.toml" --locked --format-version 1 >"$meta" 2>/dev/null \
     || { rm -f "$meta"; instrument "$FUZZ_DIR/Cargo.lock is stale (cargo metadata --locked refused it)" "regenerate it under $NIGHTLY and commit it"; }
   # The manifest's license comment on libfuzzer-sys must quote the SPDX
@@ -224,6 +233,7 @@ replay() {
   fi
   local log
   log="$(mktemp)"
+  tempfile_made "$log"
   # -runs=0: each seed once, then exit. -timeout=30: libFuzzer's default
   # per-unit timeout is 1200 s, which would hit the suite cap first and read
   # as panoptest's instrument_error(timeout) with no artifact written.
@@ -254,6 +264,7 @@ explore() {
   [ -z "$SEED_ARCHIVE_DIR" ] || corpora=("$FUZZ_DIR/corpus/$target" "$SEED_ARCHIVE_DIR")
   local log
   log="$(mktemp)"
+  tempfile_made "$log"
   # -timeout=60: a hang becomes a timeout artifact rather than the suite cap.
   cargo "+$NIGHTLY" fuzz run --fuzz-dir "$FUZZ_DIR" "$target" ${corpora[@]+"${corpora[@]}"} -- -max_total_time="$seconds" -timeout=60 2>&1 | tee "$log"
   local status=${PIPESTATUS[0]}

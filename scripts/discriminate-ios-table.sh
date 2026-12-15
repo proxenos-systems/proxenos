@@ -148,6 +148,9 @@ env = p["TestConfigurations"][0]["TestTargets"][0]["EnvironmentVariables"]
 print("armed", env["PROXENOS_SNAPSHOT_DIR"], env["PROXENOS_FIXTURE_OUT_DIR"])' \
       "$(arg_after -xctestrun "$@")" >>"$FAKE_LOG"
     [ "${FAKE_NO_BUNDLE:-}" = 1 ] || mkdir -p "$(arg_after -resultBundlePath "$@")"
+    # A directory where the verdict file goes, made mid-run (the work dir
+    # must be empty at the start): the script's verdict write then fails.
+    [ "${FAKE_BLOCK_VERDICT:-}" != 1 ] || mkdir "$(dirname "$(arg_after -resultBundlePath "$@")")/verdict"
     exit "${FAKE_TEST_RC:-0}" ;;
   *) exit 1 ;;
 esac
@@ -509,6 +512,11 @@ armed_is() { # <row name> <want work dir>
   rows=$((rows + 1))
 }
 armed_is "whole run, an absolute work dir: armed as given" "$W"
+reset_fakes
+# A clean bundle whose verdict file cannot be written (a directory in its
+# place) exits 1 under set -e before its counts: never {2,0} beside exit 1.
+FAKE_BLOCK_VERDICT=1 FAKE_SUMMARY="$(summary Passed 2 2 0 0 0)" wrow "whole run, clean but the verdict cannot be written: exits 1, no counts" "exited 1" \
+  "*verdict*" ""
 reset_fakes
 # From the scratch dir, so the relative work dir is made there, never in the
 # checkout.

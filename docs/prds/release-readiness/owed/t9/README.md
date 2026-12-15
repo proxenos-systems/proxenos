@@ -274,7 +274,7 @@
 
 **[135](./135-the-census-reads-only-backticked-names-so-a-new-form-fixed-line-s-pin-is-outside-it.md)** The census reads only backticked names, so a new-form Fixed line's pin is outside it — Owed · limitation · cost.
 
-<!-- owed/release-readiness/t9/136: unfiled -->
+**[136](./136-a-regressed-evidence-self-test-that-throws-instrumenterror-exits-2-which-the-pre-push-hook-passes-as-a-host-gap.md)** A regressed evidence self-test that throws InstrumentError exits 2, which the pre-push hook passes as a host gap — Owed · limitation · cost.
 
 <!-- owed/release-readiness/t9/137: unfiled -->
 

@@ -88,7 +88,16 @@ EOF
 # check it is gone on any exit path, or fails on request.
 cat >"$T/bin/mktemp" <<'EOF'
 #!/usr/bin/env bash
-[ "${1:-}" = -d ] || exec "$FAKE_REAL_MKTEMP" "$@"
+if [ "${1:-}" != -d ]; then
+  # FAKE_MKTEMP_FILE_FAILS_AT=N: the Nth file (not dir) mktemp of the run
+  # fails and prints nothing, counted in FAKE_MKTEMP_FILE_CALLS.
+  if [ -n "${FAKE_MKTEMP_FILE_FAILS_AT:-}" ]; then
+    n=$(( $(cat "$FAKE_MKTEMP_FILE_CALLS" 2>/dev/null || echo 0) + 1 ))
+    echo "$n" >"$FAKE_MKTEMP_FILE_CALLS"
+    [ "$n" -ne "$FAKE_MKTEMP_FILE_FAILS_AT" ] || exit 1
+  fi
+  exec "$FAKE_REAL_MKTEMP" "$@"
+fi
 [ -z "${FAKE_MKTEMP_D_FAILS:-}" ] || exit 1
 [ -z "${FAKE_MKTEMP_D_PRINTS_NOTHING:-}" ] || exit 0
 dir="$("$FAKE_REAL_MKTEMP" -d)" || exit 1
@@ -329,6 +338,18 @@ FAKE_TRANSCRIPT="$CRASH_TRANSCRIPT" FAKE_EXIT=1 WANT_COUNTS='{"run": 1, "failed"
   row explore-crash-is-the-crash 1 '^explore: tbs — exited 1' 'INSTRUMENT' -- explore tbs 60
 FAKE_TRANSCRIPT="$BUILD_ERROR" FAKE_EXIT=101 \
   row explore-build-error-is-instrument 3 '^INSTRUMENT: cargo fuzz run exited 101 for tbs with no libFuzzer artifact' '' -- explore tbs 60
+# A temp file mktemp could not make is an instrument fault before the run,
+# never a crash misread as one with no artifact (fuzz.sh runs without -e): the
+# preflight's metadata file, then each run's log (the 2nd file mktemp). Through
+# the fake, not TMPDIR: BSD mktemp falls back to /tmp when TMPDIR is missing.
+FAKE_MKTEMP_FILE_FAILS_AT=1 FAKE_MKTEMP_FILE_CALLS="$T/mktemp-calls-preflight" \
+  row preflight-no-metadata-file-is-instrument 3 '^INSTRUMENT: could not make a temp file' '' -- preflight
+FAKE_MKTEMP_FILE_FAILS_AT=2 FAKE_MKTEMP_FILE_CALLS="$T/mktemp-calls-replay" \
+FAKE_TRANSCRIPT="$CRASH_TRANSCRIPT" FAKE_EXIT=1 \
+  row replay-no-log-file-is-instrument-before-the-run 3 '^INSTRUMENT: could not make a temp file' 'crash-da39a3ee' -- replay framing
+FAKE_MKTEMP_FILE_FAILS_AT=2 FAKE_MKTEMP_FILE_CALLS="$T/mktemp-calls-explore" \
+FAKE_TRANSCRIPT="$CRASH_TRANSCRIPT" FAKE_EXIT=1 \
+  row explore-no-log-file-is-instrument-before-the-run 3 '^INSTRUMENT: could not make a temp file' 'crash-da39a3ee' -- explore tbs 60
 # A slow input's slow-unit- file is no finding: a run killed after it
 # (137, the OOM killer) measured nothing.
 FAKE_TRANSCRIPT="$SLOW_TRANSCRIPT" FAKE_EXIT=137 \

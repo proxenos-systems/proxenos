@@ -761,8 +761,12 @@ class CountsFile(unittest.TestCase):
 if __name__ == "__main__":
     outcome = unittest.main(verbosity=1, exit=False).result
     failed = len(outcome.failures) + len(outcome.errors) + len(outcome.unexpectedSuccesses)
+    # A class or module fixture that raised (setUpClass, setUpModule) is an
+    # error with no TestCase and no testsRun entry: its tests never ran, so it
+    # writes no counts and panoptest reads instrument_error.
+    fixture_fault = any(not isinstance(test, unittest.TestCase) for test, _ in outcome.errors)
     counts = os.environ.get("PANOPTEST_COUNTS_FILE")
-    if counts:
+    if counts and not fixture_fault:
         with open(counts, "w", encoding="utf-8") as f:
             json.dump({"run": outcome.testsRun - len(outcome.skipped), "failed": failed}, f)
     sys.exit(0 if failed == 0 else 1)
