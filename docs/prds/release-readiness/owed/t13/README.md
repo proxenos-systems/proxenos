@@ -323,7 +323,7 @@
 
 **[160](./160-identity-capabilities-and-routing-mutants-survive-the-whole-workspace.md)** identity, capabilities and routing mutants survive the whole workspace — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t13/161: unfiled -->
+**[161](./161-the-daemon-tests-puppet-approval-helpers-outlive-a-killed-test-run.md)** the daemon tests' puppet approval helpers outlive a killed test run — Owed · defect · minor · cost.
 
 <!-- owed/release-readiness/t13/162: unfiled -->
 
