@@ -3,7 +3,7 @@
 > **Status:** Owed
 > **Kind:** limitation
 > **Owed-because:** cost
-> **Filed:** 2026-12-14 — PR #942's /review round 1, finding 2; ruling rr-pii-pr-review1-triage-1; number assigned by the wave's orchestrator
+> **Filed:** 2026-12-14 — PR #942's /review round 1, finding 2; number assigned by the orchestrator
 
 ## The gap
 
