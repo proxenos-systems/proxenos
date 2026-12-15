@@ -1,9 +1,18 @@
 # owed/release-readiness/t9/34 — a Swift test has no discriminate suite, so its pin cannot cite a run id
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** hardening
 > **Owed-because:** cost
 > **Gate:** none ruled
 > **Filed:** 2026-11-09 — PR #828, by the operator ruling rr-ios-subscription-period-2 (arbiter tab, 14:02-14:03 PST); number assigned by proxenos-cf
+> **Fixed:** PR #851 (2026-11-14) and PR #942 (2026-12-15) — shipped: #851 the `discriminate-ios`
+> suite (`scripts/discriminate-ios.sh`, one `-only-testing:` identifier through `simulator-tests.sh`)
+> and its table `discriminate-ios-table`; #942 its verdict's counts through panoptest's `declared`
+> parser (e4a33136); deviation: an instrument fault exits 3 with no counts, which panoptest reads as
+> `instrument_error`, instead of the candidate fix's self-kill; pins, one cited batch at b78287ca with
+> its predictions frozen first: `ProxenosRootTests/PeriodTextTests/aPaidOfferGetsNoLineSoItIsNeverCalledFree()`
+> under a splice that drops `PeriodText.introLine`'s free-trial guard, `20261215-103117Z-28820-000000`
+> MET 1 run, 1 failed, and its control `20261215-103152Z-31078-000000` VIOLATED 1 run, 0 failed; the
+> whole run `ios-simulator` `20261215-103226Z-32951-000000` MET 248 run, 0 failed
 
 ## The gap
 

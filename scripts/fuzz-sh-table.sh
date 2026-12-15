@@ -10,8 +10,10 @@
 # row also checks the counts file the fuzz suites' declared parser reads:
 # its exact JSON on a run that measured, none on a usage or INSTRUMENT exit.
 #
-# No toolchain is touched: a fake `cargo`, `rustup` and `mktemp -d` on PATH answer the
-# script's calls from FAKE_* variables, and FUZZ_ROOT points the script at a
+# No toolchain is touched: a fake `cargo`, `rustup` and `mktemp` on PATH answer the
+# script's calls from FAKE_* variables (a file mktemp passes through to the
+# real one unless FAKE_MKTEMP_FILE_FAILS_AT names its ordinal; the fake's own
+# comment below), and FUZZ_ROOT points the script at a
 # scratch tree holding both stub packages (manifest, lock, corpus); the fake
 # cargo checks each call names the package its target belongs to. One line per row,
 # PASS/FAIL; exit 1 if any row failed. Registered as panoptest's

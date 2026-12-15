@@ -277,8 +277,12 @@ fi
 if [ "${#problems[@]}" -ne 0 ]; then
     fail "$(printf '%s; ' "${problems[@]}")result bundle: $result"
 fi
-# The verdict is the last write, so it means the run finished clean; if it
-# fails, the counts go too: never {N,0} beside exit 1.
+# The verdict is the last FILE this script writes. After it come only the
+# success line on stdout and the EXIT trap (the simulator's deletion, whose
+# warning goes to stderr), so a caller that closes stdout or stderr early can
+# still see exit 1 with both files on disk. If the verdict write fails, the
+# counts are removed, best effort (a failed removal is not reported), and the
+# run fails.
 echo "passed $passed" >"$WORK/verdict" \
     || { [ -z "${PANOPTEST_COUNTS_FILE:-}" ] || rm -f "$PANOPTEST_COUNTS_FILE"; fail "could not write $WORK/verdict"; }
 echo "simulator-tests: all $passed passed, 0 failed, 0 skipped"

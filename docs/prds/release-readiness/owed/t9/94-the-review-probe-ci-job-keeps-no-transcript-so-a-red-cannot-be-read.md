@@ -61,6 +61,10 @@ cut at 400 characters of its escaped form; no other result's text is printed.
 - Reds whose only failing records are for later calls: 0 in the same 6 reruns.
 - The one rerun after the batch's red: attempt 8 of run 46829203404 (job 143649564429, 2026-12-02)
   printed 34 of 34 (`34/34 as expected`), with D11 (Read, the .git deny) as "want deny got denied".
+- On #942 (run 49454470915, 2026-12-15): attempt 1 (job 152235962512) printed 33 of 34, with D11
+  (Read on `.git/config`) scored allowed: Read's own input check refused the call's empty `pages`
+  value, so no file content and no secret came back. Attempt 2 (job 152441250028) printed 34 of 34,
+  with D11 denied.
 
 ## What closes it
 
