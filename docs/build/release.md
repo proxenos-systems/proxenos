@@ -32,6 +32,8 @@ AppImage's `usr/share/licenses/proxenos/THIRD-PARTY-LICENSES.txt` are present an
 At every tag, read the `licence-texts` job's summary. A "Lapsed licence clarifications" table
 lists the crates whose pinned licence file changed, so each shipped a generic text instead; re-pin
 or drop each entry (`tools/licences/README.md`). It never fails the run (rr-licence-texts-34).
+One lapse is expected: curve25519-dalek 5.1.0 ships its own whole LICENSE, and its entry stays for
+4.1.3, so leave it as it is until `owed/release-readiness/t9/142` removes 4.1.3.
 
 ## Tags
 

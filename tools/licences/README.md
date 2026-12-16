@@ -28,7 +28,8 @@ pcsc-sys, prctl, protobuf-support, ts-rs and ts-rs-macros. ring 0.17.14's `third
 and `src/polyfill/once_cell/LICENSE-MIT` do not ship: a clarification would drop the notices
 cargo-about extracts from ring's source headers, so ring has none (its own `LICENSE-BoringSSL`
 ships). curve25519-dalek 4.1.3 ships its LICENSE without the Go Authors section at its end: its
-clarification pins the part that 5.0.0-rc.0's LICENSE also holds. A gap someone reports is fixed
+clarification pins the part before it. 5.1.0, which also ships, does not match that pin and ships
+its whole LICENSE unaided, so its lapse is expected (`about.toml`). A gap someone reports is fixed
 when reported.
 
 **What fails the build.** A crate whose licence cargo-about cannot determine, or that has none on

@@ -96,6 +96,13 @@ deny = [
     { crate = "primeorder@0.13", wrappers = ["p256", "p384", "p521"], reason = "RUSTSEC-2026-0387 route guard (t9/30)" },
     { crate = "elliptic-curve@0.13", wrappers = ["p256", "p384", "p521", "ecdsa", "primeorder"], reason = "RUSTSEC-2026-0387 route guard (t9/30)" },
     { crate = "crypto-bigint@0.5", wrappers = ["elliptic-curve"], reason = "RUSTSEC-2026-0387 route guard (t9/30)" },
+    # The RUSTSEC-2026-0620 version guard (operator, 2026-12-15). Its ignore is
+    # keyed by ID and accepts 4.1.3, whose affected code only nightly compiles;
+    # it would also hide 5.0.0, where stable can. 5.1.0 is the fixed release.
+    # Keep the name/version form: the `crate = "name@req"` form of this range
+    # refused 5.0.0-rc.0 and let 5.0.0 pass (cargo-deny 0.19.8).
+    # It goes with the ignore (owed/release-readiness/t9/142).
+    { name = "curve25519-dalek", version = ">=5.0.0-pre.0, <5.1.0", reason = "RUSTSEC-2026-0620 version guard (t9/142)" },
 ]
 
 [sources]
@@ -145,4 +152,7 @@ ignore = [
     { id = "RUSTSEC-2024-0370", reason = "Accepted risk (operator, 2026-10-12; T9). proc-macro-error unmaintained (proc-macro); via glib-macros / gtk3-macros 0.18 <- wry (Linux desktop). Revisit: wry leaving gtk-rs 0.18 (future/0244). Full row: docs/release-engineering-followups.md, advisory table." },
     { id = "RUSTSEC-2023-0071", reason = "Accepted risk (operator, 2026-10-12; T9). rsa 0.9.10 Marvin (private-key timing); via ssh-key <- proxenos-ssh-agent-broker, which only verifies and holds no RSA private key; no patched release exists. Revisit: the first patched rsa / ssh-key 0.7 (future/0244). Full row: docs/release-engineering-followups.md, advisory table." },
     { id = "RUSTSEC-2026-0387", reason = "Accepted risk (operator, 2026-11-04). crypto-bigint 0.5.5 timing; via ssh-key 0.6.7's p256/p384/p521 0.13 <- proxenos-ssh-agent-broker, which only parses and verifies host keys (public data); every secret-key path is on the 0.14 curves. Revisit: ssh-key 0.7 stable (owed/release-readiness/t9/30). Full row: docs/release-engineering-followups.md, advisory table." },
+    { id = "RUSTSEC-2026-0620", reason = "Accepted risk (operator, 2026-12-15). curve25519-dalek 4.1.3 AVX-512 miscomputation; via ed25519-dalek 2.2.0 <- proxenos-mesh-cert and proxenos-ssh-agent-broker; that code is compiled only by a nightly rustc, and Proxenos ships on pinned stable. Revisit: the move to ed25519-dalek 3 (owed/release-readiness/t9/142). Full row: docs/release-engineering-followups.md, advisory table." },
+    { id = "RUSTSEC-2026-0459", reason = "Accepted risk (operator, 2026-12-15). Bundled SQLite in libsqlite3-sys 0.30.1; via sqlx 0.8.6; needs a database and -wal pair written by a less trusted party, and proxd opens only its own state.db. Revisit: an MSRV of 1.94 and sqlx 0.9.1 or later (owed/release-readiness/t9/143). Full row: docs/release-engineering-followups.md, advisory table." },
+    { id = "RUSTSEC-2026-0543", reason = "Accepted risk (operator, 2026-12-15). chrono unmaintained, no vulnerability; via libcontainer =0.6.0 and procfs (Linux), netwatch and wmi (Windows). Revisit: those four leaving chrono. Full row: docs/release-engineering-followups.md, advisory table." },
 ]

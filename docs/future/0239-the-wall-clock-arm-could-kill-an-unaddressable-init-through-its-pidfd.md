@@ -36,7 +36,7 @@ The supervisor holds positive identity that `destroy()` lacks:
   have been recycled. In the supervisor's context the Unprovable refusal is
   therefore a false refusal.
 - **(b) The call is already reachable.** The workspace pins `rustix = "1"`
-  with `process` (root `Cargo.toml`), resolved to rustix 1.1.4. That version
+  with `process` (root `Cargo.toml`), resolved to rustix 1.1.6. That version
   exports `pidfd_send_signal<Fd: AsFd>(pidfd, sig)` (`src/process/pidfd.rs`,
   under `#[cfg(target_os = "linux")]`), and the crate already imports
   `rustix::process::{Pid, PidfdFlags, pidfd_open}`. No new dependency is

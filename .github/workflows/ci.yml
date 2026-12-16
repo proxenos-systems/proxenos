@@ -2967,8 +2967,8 @@ jobs:
         # outbound (allow-list in deny.toml), and every dependency must
         # resolve from crates.io ([sources] in deny.toml — no git deps).
         # `bans` enforces deny.toml's [bans].deny entries: the RUSTSEC-2026-0387
-        # route guard (owed/release-readiness/t9/30); `multiple-versions`
-        # stays a warning.
+        # route guard (owed/release-readiness/t9/30) and the RUSTSEC-2026-0620
+        # version guard (t9/142); `multiple-versions` stays a warning.
         # The version is pinned: an unpinned install builds and runs the
         # newest cargo-deny release on every PR, however young (the package-
         # age rule; advisories.yml's install-action pin resolves the same).
@@ -3031,7 +3031,8 @@ jobs:
       - name: test
         run: cargo test --manifest-path ee/Cargo.toml
       - name: cargo-deny license + sources + bans gate (ee/)
-        # `bans`: ee/deny.toml's RUSTSEC-2026-0387 guard (t9/30).
+        # `bans`: ee/deny.toml's RUSTSEC-2026-0387 guard (t9/30) and
+        # RUSTSEC-2026-0620 version guard (t9/142).
         run: |
           cargo install cargo-deny --locked --version 0.20.2
           cargo deny --manifest-path ee/Cargo.toml check licenses sources bans
