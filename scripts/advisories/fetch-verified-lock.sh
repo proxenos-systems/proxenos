@@ -28,9 +28,8 @@
 # artifact of the same name in one run. Advisories was re-enabled on
 # 2026-11-04 by the operator's ruling, after a drill that passed the happy
 # path (run 41914402338: this script rc 0 against the verify job's hash). A
-# happy path tests neither fact. The
-# adversarial drill that does runs after the artifact-action bump
-# (owed/release-readiness/t9/31).
+# happy path tests neither fact. The adversarial drill that does runs after
+# the artifact-action bump (owed/release-readiness/t9/31).
 set -euo pipefail
 
 run="${1:?usage: fetch-verified-lock.sh <run-id> [owner/repo]}"

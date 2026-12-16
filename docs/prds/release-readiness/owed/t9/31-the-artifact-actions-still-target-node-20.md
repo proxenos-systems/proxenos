@@ -8,6 +8,21 @@
 > go-public gate (rr-owed-gates-1117-1).
 > **Filed:** 2026-11-04 — rr-advisories-lane builder (the advisories drill), by the operator ruling of 2026-11-04 (advlane-3 Q9: the advisories-lane plan, its question 9)
 
+## Shipped so far (2026-12-15)
+
+Steps 1 to 4 of the candidate fix, but for the drill:
+
+- Every upload step is pinned at upload-artifact v7.0.2 and every download step at
+  download-artifact v8.0.2 (33 and 29 uses), both released on 2026-10-07 and both
+  declaring `using: node24`. No v4 pin is left, so a refusal of `node20` actions no longer
+  breaks these steps. The sections below describe the repo as it was when this was filed.
+- All seven registered self-hosted runners report version 2.338.2.
+- `scripts/advisories/fetch-verified-lock.sh` names the new pin; its two platform facts stay
+  ASSUMED.
+
+Still owed: one run of each lane that uses an artifact (step 5), and the adversarial drill
+against the new pins.
+
 ## The gap
 
 Every `actions/upload-artifact` and `actions/download-artifact` use in the repo is pinned to a v4
