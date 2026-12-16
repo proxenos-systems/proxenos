@@ -2,11 +2,34 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** later-phase
-> **Blocking:** Gate RELEASE (REL-5): If GitHub starts refusing `node20`-declared actions, every
-> artifact step fails at once, `release.yml` included (17 of them), so a tag builds nothing, and
-> nothing is staged for the bump. The item's own trigger names the next release cut and the
-> go-public gate (rr-owed-gates-1117-1).
+> **Blocking:** Gate RELEASE (REL-5): the pins are node24 since PR #945; what still holds it is
+> step 5's one run of each artifact lane and the adversarial drill, which measures the fetch
+> script's two ASSUMED facts at the shipped version. The item's own trigger names the next release
+> cut and the go-public gate (rr-owed-gates-1117-1).
 > **Filed:** 2026-11-04 — rr-advisories-lane builder (the advisories drill), by the operator ruling of 2026-11-04 (advlane-3 Q9: the advisories-lane plan, its question 9)
+
+## Shipped so far (2026-12-15)
+
+Steps 1 to 3 of the candidate fix, and step 4's edit of the script's v4 statements; step 4's
+re-check is the drill, still owed:
+
+- Every upload step is pinned at upload-artifact v7.0.2 and every download step at
+  download-artifact v8.0.2 (33 and 29 uses), both released on 2026-10-07 and both
+  declaring `using: node24`. No v4 pin is left, so a refusal of `node20` actions no longer
+  breaks these steps. The sections below describe the repo as it was when this was filed.
+- The repo runners API (the same call as in Bounds, read 2026-12-15) lists seven self-hosted
+  runners, all online at 2.338.2: the five of 2026-11-04, plus eir-1 and gna-1, which that list
+  did not have.
+- Step 3's reading of the skipped majors: download v5 changed the output path of a single
+  download by artifact id; download v8 makes a digest mismatch an error by default, so a
+  corrupted download now fails its job; and download v8 unzips only an artifact served as a zip.
+  Every download step passes only `name` and `path`, and no upload sets `archive: false`, so
+  every download is still by name from its own run, into the same path, extracted as before.
+- `scripts/advisories/fetch-verified-lock.sh` names the new pin; its two platform facts stay
+  ASSUMED.
+
+Still owed: one run of each lane that uses an artifact (step 5), and the adversarial drill
+against the new pins.
 
 ## The gap
 
