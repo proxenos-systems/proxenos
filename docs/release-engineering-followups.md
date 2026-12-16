@@ -196,9 +196,11 @@ links here rather than carrying the detail inline.
   `// Copyright … Dustin Douglas` header workspace-wide to **Proxenos Systems
   PBC**, updated `NOTICE` / copyright-holder references, and armed a CI holder
   check — the `license` job now enforces the holder line beside the SPDX tag.
-  (3) **Commercial-license finalization** — counsel/sales finalize
-  `COMMERCIAL-LICENSE.md` terms (the contact was filled with
-  dustin@proxenos.systems at `0.16.1`); nothing sells until the
+  (3) **Commercial-license terms** — the `ee/` grant is v1.1 since 2026-12-15:
+  view and study only; any other use needs a written agreement. Legal review of
+  `COMMERCIAL-LICENSE.md` and `ee/COMMERCIAL-LICENSE.md` follows the source
+  release (the contact was filled with dustin@proxenos.systems at
+  `0.16.1`); nothing sells until the
   CLA is in force. (4) **SECURITY.md activation** — the contact was filled with
   security@proxenos.systems on 2026-10-28 (the address the company
   website's security.txt publishes); enable GitHub private vulnerability

@@ -37,7 +37,6 @@ the first crate lands. The AGPL core is unaffected — it remains
 
 **Contact:** dustin@proxenos.systems
 
-<!-- COUNSEL/SALES: pre-public stub. Finalize terms, contact, and any
-     pricing/packaging before the repository is public. No commercial license is
-     sold until the CLA is finalized and in force (you can only license what you
+<!-- The ee/ grant is v1.1 (2026-12-15): view and study only. No commercial
+     license is sold until the CLA is in force (you can only license what you
      own). -->
