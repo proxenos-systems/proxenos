@@ -6,7 +6,7 @@
 //! asserted at the mock, failover, chain exhaustion, and the flavor/unresolved
 //! error paths, plus the `route.decided` requestor-context.
 
-use crate::common::Harness;
+use crate::common::{Harness, raw_value_nested};
 use prost::Message;
 use proxenos_audit::AuditQuery;
 use proxenos_endpoint::{Attribution, EndpointState, serve_connections};
@@ -866,28 +866,22 @@ async fn an_over_cap_body_is_a_flavor_shaped_413() {
 /// body is the advisory's own generator at 150 layers, 265,081 bytes, far
 /// under the 64 MiB cap. A sandbox, a loopback client or (through serve.rs,
 /// the same parse) an admitted fleet peer can send one. This test covers the
-/// local dispatch only.
+/// local dispatch; `serve_core.rs`'s
+/// `a_raw_value_nesting_peer_body_is_malformed_not_a_stack_overflow` covers
+/// the peer's.
 ///
 /// `multi_thread` puts the handler on a tokio worker, as in proxd, which
 /// builds its runtime with the default worker stack.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_raw_value_nesting_body_is_a_400_not_a_stack_overflow() {
-    fn nested(layers: usize) -> String {
-        let mut inner = "1".to_string();
-        for _ in 0..layers {
-            let text = format!("{}{inner}{}", "[".repeat(120), "]".repeat(120))
-                .replace('\\', "\\u005c")
-                .replace('"', "\\u0022");
-            inner = format!(r#"{{"$serde_json::private::RawValue":"{text}"}}"#);
-        }
-        inner
-    }
-
     let h = Harness::new().await;
     let (base, shutdown, handle) = serve(h.state(PolicyPreset::PreferLocal)).await;
     let client = reqwest::Client::new();
 
-    let body = format!(r#"{{"model":"test-alias","junk":{}}}"#, nested(150));
+    let body = format!(
+        r#"{{"model":"test-alias","junk":{}}}"#,
+        raw_value_nested(150)
+    );
     let resp = client
         .post(format!("{base}/v1/messages"))
         .header(reqwest::header::CONTENT_TYPE, "application/json")
@@ -899,6 +893,7 @@ async fn a_raw_value_nesting_body_is_a_400_not_a_stack_overflow() {
     let err: serde_json::Value = resp.json().await.expect("a JSON error body");
     assert_eq!(err["type"], "error");
     assert_eq!(err["error"]["type"], "invalid_request_error");
+    assert_eq!(err["error"]["message"], "request body is not valid JSON");
 
     // The process lived through it: the same listener still answers.
     let again = client
