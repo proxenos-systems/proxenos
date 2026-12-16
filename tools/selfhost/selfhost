@@ -1313,7 +1313,9 @@ smoke() {
     # test-only one. On an empty state dir only the backend doctor's probe would
     # reach the keychain, and PROXENOS_SKIP_BACKEND_DOCTOR skips it; startup's
     # reconcile walks credential rows, and there are none. With a throwaway HTTP
-    # port it touches no keychain and no :8645.
+    # port it touches no keychain and no :8645. docs/architecture/invariants.md
+    # calls that variable a test/dev hatch, never a shipped posture: it is set
+    # for this throwaway daemon only, never for the seat's own.
     PROXENOS_SKIP_BACKEND_DOCTOR=1 XDG_RUNTIME_DIR="$tmp" TMPDIR="$tmp" "$bin" --state-dir "$tmp" \
         --http-listen "127.0.0.1:$SMOKE_PORT" --log-level warn \
         >"$tmp/smoke.log" 2>&1 &

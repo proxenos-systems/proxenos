@@ -343,16 +343,18 @@ install_unhealthy install-unhealthy-source-build source "$SKIPPED" "this checkou
   "a new commit, or the tree turning clean or dirty" "$tmp/install-unhealthy-source-build/home/checkout/proxenos-test-client"
 
 # The smoke boots a candidate as an installed seat runs it: the default
-# credential backend, never the test-only memory one (a build without it
-# refuses), with the backend doctor skipped so an empty state dir reaches no
-# keychain, and the IPC socket pinned to the throwaway dir. The real smoke()
-# runs against a stub proxd that records what it was given; wait_http_200 is
-# the one function replaced, to wait for that record instead of a port.
+# credential backend, never the test-only memory one (a later change takes it
+# out of builds that do not ask for it), with the backend doctor skipped so an
+# empty state dir reaches no keychain, and the IPC socket pinned to the
+# throwaway dir. The real smoke() runs against a stub proxd that records what
+# it was given; wait_http_200 is the one function replaced, to wait for that
+# record instead of a port.
 mkdir -p "$tmp/smoke-rec"
 cat >"$tmp/stub-proxd" <<'EOF'
 #!/bin/sh
 printf '%s\n' "$@" >"$SMOKE_REC/args"
 printf '%s\n' "${XDG_RUNTIME_DIR-unset}" >"$SMOKE_REC/runtime"
+printf '%s\n' "${TMPDIR-unset}" >"$SMOKE_REC/tmpdir"
 printf '%s\n' "${PROXENOS_SKIP_BACKEND_DOCTOR-unset}" >"$SMOKE_REC/skip"
 exec sleep 30
 EOF
@@ -372,6 +374,11 @@ SMOKE_REC="$tmp/smoke-rec" drive smoke-default-backend '
   state="$(grep -Fx -A1 -- --state-dir "$SMOKE_REC/args" | tail -n 1)"
   [ -n "$state" ] && [ "$(cat "$SMOKE_REC/runtime")" = "$state" ] \
     || { echo "XDG_RUNTIME_DIR is not the smoke'"'"'s throwaway state dir"; exit 1; }
+  [ "$(cat "$SMOKE_REC/tmpdir")" = "$state" ] \
+    || { echo "TMPDIR is not the smoke'"'"'s throwaway state dir"; exit 1; }
+  listen="$(grep -Fx -A1 -- --http-listen "$SMOKE_REC/args" | tail -n 1)"
+  [ "$listen" = "127.0.0.1:$SMOKE_PORT" ] \
+    || { echo "the smoke listens on $listen, not 127.0.0.1:$SMOKE_PORT"; exit 1; }
   echo RESULT=default-backend'
 expect smoke-default-backend 'RESULT=default-backend'
 
