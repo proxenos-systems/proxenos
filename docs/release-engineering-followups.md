@@ -329,9 +329,10 @@ links here rather than carrying the detail inline.
   environment, so `gh pr view --jq '$ENV.GH_TOKEN'` prints it — which is why
   its scope is the ceiling, not its secrecy. No `Skill` tool: a project
   skill's `allowed-tools` would pre-approve tools for the whole session. A
-  fork's PR gets no review: the pinned action skips an `issue_comment` on one
-  before any checkout (`allow_fork_prs` left unset); what status comment such
-  a run leaves is untested. A maintainer carries a fork's change onto a
+  fork's PR gets no review: the parse job refuses it with a reply, before the
+  review job checks anything out or is given the token, and the pinned action
+  would skip it too (`allow_fork_prs` left unset). No fork's PR has tested
+  this yet. A maintainer carries a fork's change onto a
   branch here. A `/review` still runs on a same-repository PR's head with
   secrets present, which is sound only while nothing in the job can EXECUTE
   a file the PR supplies, WRITE a file, or READ outside the workspace. The
@@ -344,8 +345,8 @@ links here rather than carrying the detail inline.
   no rule overrides it; never unscope Read/Grep/Glob — unscoped, they read
   `/proc/self/environ`, the OAuth token included; and never let the PR's
   instruction files reach the session. These rules stay with forks skipped:
-  a same-repository branch is no more trusted than a fork's, and the skip is
-  one action input. The action restores only its ROOT
+  a same-repository branch is no more trusted than a fork's, and the refusal is
+  one check in the parse job and one action input. The action restores only its ROOT
   config paths (`.claude`, `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` since
   v1.0.298, `.mcp.json` and a few more), but Claude Code also loads nested
   `CLAUDE.md`, `CLAUDE.local.md` and `.claude/` as memory, a nested
@@ -366,9 +367,9 @@ links here rather than carrying the detail inline.
   gitlink there fails the step. The root `CLAUDE.md`, `CLAUDE.local.md` and `.claude/` the session
   loads are the action's: after the step, it deletes each of its paths and
   checks it out from the default branch (agent mode's base on an
-  `issue_comment`) whether or not it exists (restore-config.ts, run.ts and
-  modes/agent at the pin), and the probe's P5 is a tripwire on a person's
-  read of that code: it fails when any of the three files differs at the
+  `issue_comment`) whether or not it exists (restore-config.ts, config-branch.ts,
+  run.ts and modes/agent at the pin), and the probe's P5 is a tripwire on a person's
+  read of that code: it fails when any of the four files differs at the
   pin, by sha256, and proves nothing about what the restore does. The step runs before the action,
   whose `.claude-pr/` snapshot of its root paths would otherwise hold the
   PR's `CLAUDE.md` as a nested file. The review still reads the PR's versions

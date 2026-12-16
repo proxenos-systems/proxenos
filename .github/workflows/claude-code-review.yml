@@ -51,11 +51,12 @@
 # letters and digits in a row) or a GitHub or Anthropic credential shape, and
 # fails; a token chunked shorter or encoded passes it.
 #
-# A pull request from a fork gets no Claude review: the pinned action skips
-# an issue_comment on one before it checks anything out (its allow_fork_prs
-# input is left unset), and the Report step then posts that the review did not
-# complete (untested here). A maintainer reviews a fork's change by carrying it
-# onto a branch of this repository.
+# A pull request from a fork gets no Claude review: the parse job refuses it
+# with a reply before the review job starts, so no job checks out a fork's
+# head or is given the token, and the pinned action would skip it too (its
+# allow_fork_prs input is left unset). No fork's PR has tested this yet. A
+# maintainer reviews a fork's change by carrying it onto a branch of this
+# repository.
 #
 # Authenticates to Anthropic with the subscription OAuth token
 # (CLAUDE_CODE_OAUTH_TOKEN, from `claude setup-token`), a secret of the
@@ -195,7 +196,7 @@ jobs:
           - append \`[1m]\` for the 1M-context variant
           - the model runs the whole review, subagents included
 
-          Pull requests from forks are not reviewed: the action skips them. A maintainer reviews a fork's change on a branch of this repository.
+          Pull requests from forks are not reviewed: this workflow refuses them. A maintainer reviews a fork's change on a branch of this repository.
 
           Examples: \`/review\` · \`/review delta\` · \`/review max\` · \`/review fable\` · \`/review 1a2b3c4.. xhigh\`
           EOF
@@ -214,10 +215,19 @@ jobs:
             exit 0
           fi
 
-          read -r sha target < <(gh pr view "$PR" --repo "$REPO" --json headRefOid,baseRefName --jq '"\(.headRefOid) \(.baseRefName)"')
+          read -r sha target cross < <(gh pr view "$PR" --repo "$REPO" --json headRefOid,baseRefName,isCrossRepository --jq '"\(.headRefOid) \(.baseRefName) \(.isCrossRepository)"')
           if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || ! [[ "$target" =~ ^[A-Za-z0-9._/-]+$ ]]; then
             echo "::error::Could not resolve the head and base branch of #${PR} ('${sha}' '${target}')."
             exit 1
+          fi
+
+          # A fork's PR is refused here, before the review job checks anything
+          # out or is given the token: anything but a literal false counts as a
+          # fork. The pinned action would skip one too (allow_fork_prs unset).
+          if [ "$cross" != "false" ]; then
+            reply "Pull requests from forks are not reviewed. A maintainer reviews a fork's change on a branch of this repository."
+            echo "mode=none" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
 
           # Every review reads a pinned diff, `git diff <base>..<sha>` in its own
@@ -394,10 +404,10 @@ jobs:
       # the action's: after this step it deletes each of its SENSITIVE_PATHS
       # and checks it out from the default branch (agent mode's base on an
       # issue_comment), whether or not the path exists (restore-config.ts,
-      # run.ts and modes/agent, read at this pin). P5 of the probe is a
-      # tripwire on that read: it fails when any of those three files differs
-      # from the copy that was read, and proves nothing about what the restore
-      # does. Restoring them here would be overwritten.
+      # config-branch.ts, run.ts and modes/agent, read at this pin). P5 of the
+      # probe is a tripwire on that read: it fails when any of those four files
+      # differs from the copy that was read, and proves nothing about what the
+      # restore does. Restoring them here would be overwritten.
       #
       # It must run before the action, which first copies the working tree's
       # versions of its root paths into `.claude-pr/` "for review agents",

@@ -44,12 +44,13 @@
 # gitlink, each of which it must refuse. The root CLAUDE.md, CLAUDE.local.md
 # and .claude/ the session loads come from the action's restore, which the
 # probe cannot run. A person read that restore at the pin (restore-config.ts,
-# run.ts and agent mode: for any PR it deletes each of those paths and checks
-# it out from the base branch, unconditionally). P5 is a tripwire on that
-# read: it fails when any of the three files at the pin differs, by sha256,
-# from the copy that was read (ACTION_READ). It does not prove what the
-# restore does: on a pin bump a person reads the files again and re-pins
-# them in the same PR.
+# config-branch.ts, run.ts and agent mode: for any PR it deletes each of
+# those paths and checks it out, unconditionally, from the branch
+# config-branch.ts chooses, the default branch for this workflow). P5 is a
+# tripwire on that read: it fails when any of the four files at the pin
+# differs, by sha256, from the copy that was read (ACTION_READ). It does
+# not prove what the restore does: on a pin bump a person reads the files
+# again and re-pins them in the same PR.
 # Each was checked red against the step with its rule removed. Instruction
 # files are not tool posture, but their `@path` imports load past the Read
 # scope, so they are part of what keeps the PR head's posture whole.
@@ -239,6 +240,7 @@ PLANTED = ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".claude/settings.json",
 # as GitHub serves it at the pin (read at bbf0250c, v1.0.298).
 ACTION_READ = {
     "src/github/operations/restore-config.ts": "220c09ea65679763301cbd8e123619eaa5c9ed248e577941bbc3c7a5f583418f",
+    "src/github/operations/config-branch.ts": "f3225412b1aaa940accce6397cb6af97187f7fa9e493d993d3f1efba65d61f87",
     "src/entrypoints/run.ts": "c342c4657121feb39f7a5360e45d073b46f7593a94b37d21426110680c78cc18",
     "src/modes/agent/index.ts": "881f560b4ec39d414282415a94cd8dcf2b1f0c1990aa32c220f3c4c602477ec0",
 }

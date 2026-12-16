@@ -16,9 +16,10 @@ metrics): `docs/build/review-process.md`.
   <sha>..] [effort] [model]`, `/review help`. Never an automatic trigger,
   `pull_request_target`, `allowed_non_write_users` or `allowed_bots`; `review`
   is never a required check.
-- A pull request from a fork gets no review: the pinned action skips an
-  `issue_comment` on one before any checkout (`allow_fork_prs` unset); a
-  maintainer carries a fork's change onto a branch here.
+- A pull request from a fork gets no review: the parse job refuses it with a
+  reply before the review job starts, and the pinned action would skip it too
+  (`allow_fork_prs` unset); a maintainer carries a fork's change onto a
+  branch here.
 - The PR-head posture is three rules, each probe-proven: no build, test or
   package-manager command and NO `Bash(git …:*)` rule in `--allowedTools` (a
   git prefix admits `--output`, a file write, and `--contents`, a read past
@@ -48,7 +49,7 @@ metrics): `docs/build/review-process.md`.
   own unconditional restore after it. The probe runs that step on a planted
   fixture (P1–P4, P4 against GitHub's trees API; P6 an AGENTS.md that is a
   symlink, a tree or a gitlink refused). P5 is a tripwire on a person's read
-  of that restore: the three action files are unchanged at the pin, by
+  of that restore: the four action files are unchanged at the pin, by
   sha256; it proves nothing about what the restore does, and a bump re-reads
   and re-pins them. The pin step is
   the control; `report.py` is a backstop that withholds a review whose final
