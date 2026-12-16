@@ -53,7 +53,7 @@
 - **Decided by:** arbiter
 - **Status:** in force
 - **Question:** The iroh 1.7.0 bump's lock moves turned up two not in its plan: the iroh-mesh spike's lock also needs newer rustls-webpki and webpki-roots, which tokio-rustls-acme 0.11.0 requires, and the context-delta spike's lock no longer resolves at iroh 1.5.0, because its harness takes proxenos-ipc by path and so inherits the workspace's 1.7.0 floor. Are both accepted?
-- **Decision:** Yes. The spike's two crates move to the versions the workspace lock already holds, so no release enters the repository that main lacks; the context-delta lock moves to iroh 1.7.0 and gains only the crates the operator approved.
+- **Decision:** Yes. The spike's two crates move to the versions the workspace lock already holds, so no release enters the repository that main lacks; the context-delta lock moves to iroh 1.7.0 and gains only the crates the operator approved. url and form_urlencoded move in five locks, because tokio-rustls-acme 0.11.0 requires url 2.5.9 or later.
 - **Why:** Both moves are forced by the bump, and neither adds a crate beyond the approved list.
 - **Supersedes:** none
 
