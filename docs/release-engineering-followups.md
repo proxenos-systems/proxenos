@@ -1522,8 +1522,10 @@ links here rather than carrying the detail inline.
   3. **Give the operator CLI a product name.** The binary operators use is
      `proxenos-test-client`. Before a public build, ship it under a
      product name, and keep the old name as an alias for one minor.
-  4. **Correct the `PartiallyEnforced` comment in `fc_shares.rs`.**
-     `crates/proxenos-sandbox/src/backend/fc_shares.rs:404-407` says the
+  4. **Correct the `PartiallyEnforced` comment in `fc_shares.rs` — RESOLVED
+     (2026-12-15).** The comment now names each dropped right and which way
+     it cuts. The original item, for the record:
+     `crates/proxenos-sandbox/src/backend/fc_shares.rs:404-407` said the
      rights best-effort drops on an older kernel "make the domain MORE
      restrictive, never less".
      - That is true for `REFER`, because a v1 domain always denies
