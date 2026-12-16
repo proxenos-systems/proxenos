@@ -1222,8 +1222,9 @@ links here rather than carrying the detail inline.
   its id: the guard grows the closure from the new lock's own lists, so a
   forged list or a swapped key would otherwise pass (found by the PR's
   adversarial read, operator ruling 2026-10-21). A
-  person's `bun.lock` change gets the setting only
-  (`owed/release-readiness/t9/15`).
+  person's `bun.lock` change gets the same check on every PR: CI's `app`
+  job runs `scripts/check-bun-lock-age.sh` before the install, with the
+  same exemption, recomputed (`owed/release-readiness/t9/15`, fixed).
   Cargo: CI's `license` job runs `scripts/check-cargo-lock-age.sh` on every
   PR. Any crates.io package the PR adds to a checked-in `Cargo.lock` must be
   at least 3 days old by crates.io's `created_at`, or be listed as an
@@ -1548,8 +1549,10 @@ links here rather than carrying the detail inline.
   3. **Give the operator CLI a product name.** The binary operators use is
      `proxenos-test-client`. Before a public build, ship it under a
      product name, and keep the old name as an alias for one minor.
-  4. **Correct the `PartiallyEnforced` comment in `fc_shares.rs`.**
-     `crates/proxenos-sandbox/src/backend/fc_shares.rs:404-407` says the
+  4. **Correct the `PartiallyEnforced` comment in `fc_shares.rs` — RESOLVED
+     (2026-12-15).** The comment now names each dropped right and which way
+     it cuts. The original item, for the record:
+     `crates/proxenos-sandbox/src/backend/fc_shares.rs:404-407` said the
      rights best-effort drops on an older kernel "make the domain MORE
      restrictive, never less".
      - That is true for `REFER`, because a v1 domain always denies

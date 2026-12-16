@@ -1348,6 +1348,17 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         with:
           save-if: ${{ github.event_name != 'merge_group' }} # see linux's rust-cache step
+      - name: bun.lock package age (packages a PR adds are at least 3 days old)
+        # The package-age rule (operator ruling 2026-10-21) for a person's
+        # app/bun.lock change: bunfig's minimumReleaseAge only steers a
+        # resolve. Exempt: exactly the targets of `bun audit fix --dry-run`
+        # over the base lock (scripts/check-bun-lock-age.sh). Before the
+        # install, so no dependency code has run. PRs only, as the Cargo twin.
+        if: github.event_name == 'pull_request'
+        working-directory: .
+        run: |
+          git fetch --no-tags --depth=2 origin "$GITHUB_SHA"
+          scripts/check-bun-lock-age.sh HEAD^1
       - name: Install frontend dependencies
         run: bun install --frozen-lockfile
       - name: ts-rs codegen drift check

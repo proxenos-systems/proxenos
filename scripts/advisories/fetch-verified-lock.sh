@@ -14,23 +14,23 @@
 #   - the job named frontend-autofix-verify concluded `success`;
 #   - that job's OWN log (fetched by its job id) holds exactly one
 #     `VERIFIED-SHA256 <hex>` line;
-#   - the `bun-autofix-verified` artifact hashes to it. Its name is unique
-#     in the run (the second ASSUMED fact below; the pinned v7.0.2's README
-#     says so) as long as the verify upload does not set `overwrite: true`,
-#     which would delete and replace a same-name artifact; it does not. So if
-#     the fix job claimed the name first, the verify job's upload failed and
-#     the first check refuses.
+#   - the run lists exactly one artifact named `bun-autofix-verified`, and
+#     it hashes to that line. The hash is what holds: an artifact name is
+#     not unique in a run (measured, below), and a second one may be the fix
+#     job's npm code at work, or come from a re-run of the verify job, so a
+#     run that lists any count but one is refused before the download.
 # Exit 0 only after the copy; any other outcome changes nothing.
 #
-# Two platform facts this rests on are ASSUMED: a job cannot write another
-# job's log (each log line is attributed to its job; `gh run view --log`
-# prints that job's name first, seen on run 39583578755), and
-# actions/upload-artifact (v4 and later; pinned at v7.0.2) refuses a second
-# artifact of the same name in one run. Advisories was re-enabled on
-# 2026-11-04 by the operator's ruling, after a drill that passed the happy
-# path (run 41914402338: this script rc 0 against the verify job's hash). A
-# happy path tests neither fact. The adversarial drill that does runs after
-# the artifact-action bump (owed/release-readiness/t9/31).
+# Measured by owed/release-readiness/t9/31's adversarial drill (2026-12-15,
+# upload-artifact v7.0.2): lines the fix job printed (as plain text, in the
+# form gh prints, as notice and warning commands and in a log group) did not
+# reach the verify job's log (run 49737496123; this script copied the
+# genuine lock); and the verify job's upload of a name the fix job had
+# already used succeeded, leaving two artifacts of that name (run
+# 49737500030; the script then refused on the hash, and now refuses on the
+# count). The drill measures what a step can print or upload, not a direct
+# call to GitHub's log or artifact service with the job's own runtime token.
+# A later artifact-action pin re-opens both facts.
 set -euo pipefail
 
 run="${1:?usage: fetch-verified-lock.sh <run-id> [owner/repo]}"
@@ -47,6 +47,12 @@ shas="$(gh run view "$run" --repo "$repo" --job "$job" --log \
   | sed -n 's/.*VERIFIED-SHA256 \([0-9a-f]\{64\}\)[[:space:]]*$/\1/p' | sort -u)"
 [ -n "$shas" ] && [ "$(printf '%s\n' "$shas" | wc -l | tr -d ' ')" = 1 ] \
   || fail "the verify job's log does not hold exactly one VERIFIED-SHA256 line"
+
+count="$(gh api --paginate "repos/$repo/actions/runs/$run/artifacts?per_page=100" \
+  --jq '.artifacts[] | select(.name == "bun-autofix-verified") | .id' | wc -l | tr -d ' ')" \
+  || fail "could not list run $run's artifacts (no network?)"
+[ "$count" = 1 ] \
+  || fail "run $run lists $count artifacts named bun-autofix-verified, not exactly one (a second may be the fix job's, or a re-run of the verify job's; take a fresh run)"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
