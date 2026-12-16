@@ -62,6 +62,17 @@ enum ApprovalShortCopy {
         change.old.url == change.new.url ? "Relay region changed" : "Relay address changed"
     }
 
+    static let viewUnchanged = "View unchanged"
+    static let unchangedMembers = "Unchanged members"
+
+    /// The typed local name in full: its field is one line and hides the
+    /// end of a long one. Shown as given, because signing records it as
+    /// given; nil for a blank one, which records no name.
+    static func localName(_ typed: String) -> String? {
+        typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? nil : "Local name: \(typed)"
+    }
+
     static func nameInUse(_ bearer: MembershipDiff.PriorBearer) -> String {
         "Name “\(bearer.petname)” is already used by "
             + (bearer.isTombstone ? "retired" : "current")

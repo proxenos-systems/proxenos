@@ -100,6 +100,9 @@ private let longWordsUUID: String = (0..<400)
         < (DeviceIdentity.confirmationWords($1) ?? "").count }!
 
 private let longName = "superconductivity-laboratory"
+/// The longest name a request may propose, 64 bytes, with no space to
+/// break at.
+private let longestName = longName + "-" + longName + "-annex2"
 private let seat = fixtureUUID("seat")
 private let fsn1 = CeremonyRequest.Relay(
     name: "fsn1", url: "https://fsn1.relay.proxenos.systems", region: "eu-fsn1")
@@ -354,6 +357,22 @@ private func cases() -> [(String, CeremonyModel, (CeremonyModel) -> Bool)] {
                         petname: longName, uuid: longWordsUUID, isTombstone: false))
             ])),
          { $0.diff?.newMembers.first?.petnameCollision != nil }),
+        ("new member, a long local name typed",
+         {
+             let m = model(
+                new: [.init(endpointIDHex: endpoint(3), capabilityPubkeyHex: key(3))],
+                diff: emptyDiff(
+                    newMembers: [
+                        .init(
+                            index: 0, proposedPetname: nil, endpointIDHex: endpoint(3),
+                            capabilityPubkeyHex: key(3), continuityOfUUID: nil,
+                            petnameCollision: nil)
+                    ],
+                    unchanged: [seatMember, wordsMember]))
+             m.editedPetnames = [longestName]
+             return m
+         }(),
+         { $0.editedPetnames == [longestName] }),
         ("removed member",
          model(
             members: [seatMember, wordsMember],
@@ -463,6 +482,11 @@ struct ApprovalScreenGlyphs {
                     let at = "\(name), \(Int(width)) pt, \(size)"
                     expectWhole(
                         counted(ApprovalRows(model: model), size, phoneWidth: width), at)
+                    if model.diff?.unchanged.isEmpty == false {
+                        expectWhole(
+                            counted(UnchangedMembersRows(model: model), size, phoneWidth: width),
+                            "\(at), unchanged members")
+                    }
                     // The same rule for the full text: every change's detail.
                     for index in ApprovalChange.list(model.diff, model.grantDiff).indices {
                         expectWhole(
@@ -773,7 +797,75 @@ struct ApprovalFormLayout {
         for (name, model, _) in cases() {
             try await expectWhole(
                 ReviewView(model: model, close: {}), .accessibility1, 320, "\(name), 320 pt")
+            if model.diff?.unchanged.isEmpty == false {
+                try await expectWhole(
+                    UnchangedMembersView(model: model), .accessibility1, 320,
+                    "\(name), 320 pt, unchanged members")
+            }
         }
+    }
+}
+
+struct ApprovalUnchangedAndReadback {
+    /// The list holds every unchanged member's name and identity line, and
+    /// nothing else. Texts are found by length, as above.
+    @MainActor
+    @Test func theListDrawsEveryUnchangedMember() throws {
+        let model = model(
+            members: [seatMember, wordsMember],
+            diff: emptyDiff(unchanged: [seatMember, wordsMember]))
+        model.baseline?.petnames = [seat: "studio"]
+        let once = [
+            "studio", MemberRow.identityDetail(seat),
+            // No local name: the end of the member id stands in for it.
+            "…\(longWordsUUID.suffix(12))", MemberRow.identityDetail(longWordsUUID),
+        ].map(\.count)
+        let drawn = drawnLengths(of: UnchangedMembersRows(model: model))
+        let passes = drawn.count / once.count
+        #expect(passes > 0, "drew \(drawn)")
+        #expect(
+            drawn == Array(repeating: once, count: passes).flatMap { $0 }.sorted(),
+            "drew \(drawn), expected \(once.sorted()) per pass")
+    }
+
+    /// The review offers the list exactly when something is unchanged: the
+    /// count and the link, beyond a twin with nothing unchanged.
+    @MainActor
+    @Test func theReviewLinksTheListWhenSomethingIsUnchanged() {
+        func texts(_ unchanged: [CeremonyRequest.Member]) -> [Int] {
+            drawnLengths(
+                model(
+                    members: [seatMember, wordsMember],
+                    diff: emptyDiff(removed: [wordsMember], unchanged: unchanged)))
+        }
+        let (with, without) = (texts([seatMember]), texts([]))
+        let beyond = lengthsLess(with, without)
+        let once = ["1 unchanged", ApprovalShortCopy.viewUnchanged].map(\.count)
+        let passes = beyond.count / once.count
+        #expect(passes > 0, "no count and no link")
+        #expect(beyond == Array(repeating: once, count: passes).flatMap { $0 }.sorted())
+        #expect(lengthsLess(without, with).isEmpty)
+    }
+
+    /// The typed name stands under its field in full, exactly as signing
+    /// records it, and a blank one, which records no name, shows no line.
+    @MainActor
+    @Test func theReviewReadsTheTypedNameBack() throws {
+        #expect(longestName.utf8.count == 64)
+        #expect(ApprovalShortCopy.localName("lab-2") == "Local name: lab-2")
+        #expect(ApprovalShortCopy.localName(" lab-2 ") == "Local name:  lab-2 ")
+        #expect(ApprovalShortCopy.localName("") == nil)
+        #expect(ApprovalShortCopy.localName(" \n") == nil)
+
+        let (_, typed, _) = try #require(
+            cases().first { $0.0 == "new member, a long local name typed" })
+        let with = drawnLengths(typed)
+        typed.editedPetnames = [" "]
+        let without = drawnLengths(typed)
+        let beyond = lengthsLess(with, without)
+        #expect(!beyond.isEmpty, "the name is not drawn")
+        #expect(beyond.allSatisfy { $0 == "Local name: ".count + 64 }, "drew beyond it \(beyond)")
+        #expect(lengthsLess(without, with).isEmpty)
     }
 }
 

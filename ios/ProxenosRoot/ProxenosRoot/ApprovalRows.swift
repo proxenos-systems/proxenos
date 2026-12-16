@@ -122,6 +122,11 @@ struct ApprovalRows: View {
                 Text(verbatim: "\(diff.unchanged.count.formatted()) unchanged")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+                NavigationLink {
+                    UnchangedMembersView(model: model)
+                } label: {
+                    Text(verbatim: ApprovalShortCopy.viewUnchanged)
+                }
             }
             // Relay-ceiling rows (byzantion/5.2) — rendered DISTINCTLY from
             // member rows: the first relay ceremony must read as "relay
@@ -298,6 +303,11 @@ struct ApprovalRows: View {
                 .font(.body.monospaced())
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
+                if let name = ApprovalShortCopy.localName(model.editedPetnames[row.index]) {
+                    Text(verbatim: name)
+                        .font(.footnote.monospaced())
+                        .foregroundStyle(.secondary)
+                }
             }
             if let collision = row.petnameCollision {
                 Label {
