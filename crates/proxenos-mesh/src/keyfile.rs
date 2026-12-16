@@ -144,20 +144,37 @@ pub enum KeyfileError {
         #[cfg(windows)]
         principal: String,
     },
-    /// Unix: the key file is owned by a user other than the process's
-    /// effective user, so that user can rewrite or re-grant it — refused
-    /// wholesale, as a mode beyond the owner is. Fix the owner (chown it to
-    /// the user the service runs as) or re-provision.
-    #[cfg(unix)]
-    #[error(
-        "mesh key at {path} is owned by uid {owner}, not this process's user (uid {euid}); refusing"
+    /// The key file is owned by someone who can rewrite or re-grant it —
+    /// refused wholesale, as a mode beyond the owner is. Unix: a user other
+    /// than the process's effective user; fix the owner (chown it to the
+    /// user the service runs as) or re-provision. Windows (owed
+    /// release-readiness/t9/111): an owner outside the trusted files' set
+    /// (the daemon's account, SYSTEM, Administrators); fix it with
+    /// `icacls <path> /setowner <daemon-account>` or re-provision.
+    #[cfg(any(unix, windows))]
+    #[cfg_attr(
+        unix,
+        error(
+            "mesh key at {path} is owned by uid {owner}, not this process's user (uid {euid}); refusing"
+        )
+    )]
+    #[cfg_attr(
+        windows,
+        error(
+            "mesh key at {path} is owned by {owner}, not this process's account, SYSTEM or Administrators; refusing"
+        )
     )]
     ForeignOwner {
         /// The offending path.
         path: String,
-        /// The file's owner.
+        /// The file's owner: a uid on unix; `NAME (SID)` on Windows (the
+        /// SID always present, as in `InsecurePermissions`).
+        #[cfg(unix)]
         owner: u32,
+        #[cfg(windows)]
+        owner: String,
         /// The process's effective user.
+        #[cfg(unix)]
         euid: u32,
     },
     /// macOS (owed release-readiness/t9/110): the key file carries an
@@ -341,6 +358,16 @@ fn check_permissions(path: &Path, meta: &std::fs::Metadata) -> Result<(), Keyfil
         // ACLs live on the file's security descriptor, not in `Metadata` —
         // the callers' stat result is only their existence probe here.
         let _ = meta;
+        // The owner first, as the trusted files' rule judges it: an owner can
+        // rewrite the DACL, and the DACL check below tolerates the owner.
+        if let Some(owner) =
+            proxenos_ipc::file_owner_refused(path).map_err(|e| KeyfileError::io(path, e))?
+        {
+            return Err(KeyfileError::ForeignOwner {
+                path: path.display().to_string(),
+                owner,
+            });
+        }
         if let Some(principal) =
             proxenos_ipc::acl_grants_beyond_owner(path).map_err(|e| KeyfileError::io(path, e))?
         {
@@ -787,6 +814,72 @@ mod tests {
             text.contains("S-1-1-0"),
             "the refusal names the offending principal: {text}"
         );
+    }
+
+    /// Set a file's owner by SID. icacls enables the restore privilege it
+    /// needs itself, which only an elevated token holds; only its exit
+    /// status is read.
+    #[cfg(windows)]
+    fn set_owner(path: &Path, sid: &str) {
+        let out = std::process::Command::new("icacls")
+            .arg(path)
+            .args(["/setowner", &format!("*{sid}")])
+            .output()
+            .expect("INSTRUMENT: icacls runs");
+        assert!(
+            out.status.success(),
+            "INSTRUMENT: icacls /setowner (needs an elevated token): {out:?}"
+        );
+    }
+
+    /// Owed release-readiness/t9/111, one way: a key file owned outside the
+    /// trusted files' set is refused by every loader, the refusal naming the
+    /// owner by SID, whether the owner is another account (`NETWORK
+    /// SERVICE`) or a group (`BUILTIN\Users`). The DACL still grants only
+    /// this account and SYSTEM, so only the owner rule can refuse it.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "needs an elevated token on a Windows host (owed release-readiness/t9/111)"]
+    fn a_key_file_owned_outside_the_trusted_set_is_refused() {
+        for owner in ["S-1-5-20", "S-1-5-32-545"] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("transport.key");
+            load_or_create_transport_key(&path).unwrap();
+            set_owner(&path, owner);
+            for err in [
+                load_or_create_transport_key(&path).err(),
+                load_transport_key(&path).err(),
+                load_capability_key(&path).err(),
+                load_or_create_capability_key(&path).err(),
+            ] {
+                let err = err.expect("refused");
+                assert!(
+                    matches!(err, KeyfileError::ForeignOwner { .. }),
+                    "{owner}: {err:?}"
+                );
+                let text = err.to_string();
+                assert!(text.contains(owner), "the refusal names the owner: {text}");
+            }
+        }
+    }
+
+    /// Owed release-readiness/t9/111, the other way: an owner inside the set
+    /// that is not this account loads. `BUILTIN\Administrators` is the one
+    /// the test can read through (an elevated token's default owner, as an
+    /// elevated proxd's key files have); the DACL is reset to the new
+    /// owner's, as such a file's is, since the grant check tolerates only
+    /// the file's owner, SYSTEM and Administrators.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "needs an elevated token on a Windows host (owed release-readiness/t9/111)"]
+    fn a_key_file_owned_by_administrators_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("transport.key");
+        let made = load_or_create_transport_key(&path).unwrap().endpoint_id();
+        set_owner(&path, "S-1-5-32-544");
+        proxenos_ipc::set_owner_only_acl(&path).unwrap();
+        let loaded = load_transport_key(&path).unwrap();
+        assert_eq!(loaded.endpoint_id(), made);
     }
 
     /// Add one macOS extended entry with `chmod +a`; only its exit status

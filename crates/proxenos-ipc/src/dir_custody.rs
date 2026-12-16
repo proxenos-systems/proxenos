@@ -200,8 +200,7 @@ pub fn state_custody(
 ) -> Result<(), CustodyViolation> {
     let owner_admitted = match object {
         StateObject::Directory => security.owner_sid == daemon_sid,
-        StateObject::File => [daemon_sid, LOCAL_SYSTEM_SID, BUILTIN_ADMINISTRATORS_SID]
-            .contains(&security.owner_sid.as_str()),
+        StateObject::File => file_owner_admitted(&security.owner_sid, daemon_sid),
     };
     if !owner_admitted {
         return Err(CustodyViolation::Owner(security.owner_sid.clone()));
@@ -239,6 +238,17 @@ pub fn state_custody(
         }
     }
     Ok(())
+}
+
+/// The owners a trusted FILE may have: the daemon's account, `LocalSystem`
+/// or `BUILTIN\Administrators` (the creating token's default owner when
+/// proxd runs elevated, which proxd cannot choose; see
+/// [`StateObject::File`]). An owner holds `WRITE_DAC` whatever the DACL
+/// says, so any other owner could re-grant the file. The state files' rule
+/// and the mesh key files' (owed release-readiness/t9/111) are this one set.
+/// Exact string comparison, as [`state_custody`].
+pub fn file_owner_admitted(owner_sid: &str, daemon_sid: &str) -> bool {
+    [daemon_sid, LOCAL_SYSTEM_SID, BUILTIN_ADMINISTRATORS_SID].contains(&owner_sid)
 }
 
 /// Whether an EXISTING state directory that fails [`state_custody`] may be
@@ -559,6 +569,41 @@ mod tests {
         ObjectSecurity {
             protected: false,
             ..security(owner, dacl)
+        }
+    }
+
+    /// The trusted files' owner set (owed release-readiness/t9/111), which
+    /// the mesh key files share through `file_acl::file_owner_refused`:
+    /// the daemon's account, `LocalSystem` and `BUILTIN\Administrators`
+    /// own a file; another account, a group and a capability SID do not. The
+    /// Win32 owner read that feeds it is Windows-only and not observed here.
+    #[test]
+    fn file_owner_admitted_is_exactly_the_account_system_and_administrators_table() {
+        let cases: &[(&str, &str, bool)] = &[
+            ("the daemon's account", OWN, true),
+            ("LocalSystem", LOCAL_SYSTEM_SID, true),
+            ("BUILTIN\\Administrators", BUILTIN_ADMINISTRATORS_SID, true),
+            ("another account", OTHER, false),
+            ("a group (Authenticated Users)", AUTHENTICATED_USERS, false),
+            ("BUILTIN\\Users", "S-1-5-32-545", false),
+            ("a capability SID", APP_CAPABILITY, false),
+            ("the empty string", "", false),
+            (
+                "the account's SID with a suffix",
+                "S-1-5-21-720390108-2935705586-3133287330-10000",
+                false,
+            ),
+        ];
+        for (case, owner, admitted) in cases {
+            assert_eq!(file_owner_admitted(owner, OWN), *admitted, "{case}");
+            // The state files' rule is the same set: a file granting only the
+            // daemon's account passes exactly when its owner is admitted.
+            let file = security(owner, Some(vec![allow_flagged(OWN, 0)]));
+            assert_eq!(
+                state_custody(&file, OWN, StateObject::File).is_ok(),
+                *admitted,
+                "{case}: the state files' rule agrees"
+            );
         }
     }
 

@@ -83,9 +83,9 @@ pub use dir_custody::{
     BOOT_READ_ATTEMPTS, BOOT_READ_RETRY_PAUSE, BUILTIN_ADMINISTRATORS_SID, CONTAINER_INHERIT_ACE,
     CustodyRefusal, CustodyViolation, DaclEntry, ERROR_SHARING_VIOLATION, FileStamp,
     OBJECT_INHERIT_ACE, ObjectSecurity, RefusalLatch, StateObject, TrustedObject,
-    absent_file_custody, custody_refusal, file_stamp, is_sharing_violation, owner_only_dir_sddl,
-    read_trusted_file_and_dir_at_boot, retry_boot_read, state_custody, state_dir_adoptable,
-    trusted_file_custody,
+    absent_file_custody, custody_refusal, file_owner_admitted, file_stamp, is_sharing_violation,
+    owner_only_dir_sddl, read_trusted_file_and_dir_at_boot, retry_boot_read, state_custody,
+    state_dir_adoptable, trusted_file_custody,
 };
 // gortyn/phase-8 Astra review A8-01/A8-02: one name on every platform, so a
 // call site carries no `cfg`; the Windows reads check custody on the handle
@@ -99,7 +99,8 @@ pub use file_acl::{
 };
 #[cfg(windows)]
 pub use file_acl::{
-    acl_grants_beyond_owner, create_custody_file, create_owner_only_file, set_owner_only_acl,
+    acl_grants_beyond_owner, create_custody_file, create_owner_only_file, file_owner_refused,
+    set_owner_only_acl,
 };
 #[cfg(any(unix, windows))]
 pub use listener::Listener;

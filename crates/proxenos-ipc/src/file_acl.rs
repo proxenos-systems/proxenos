@@ -322,6 +322,46 @@ fn file_owner_sid_string(path: &Path) -> io::Result<String> {
     sid_string(owner)
 }
 
+/// Is `path` owned by an account the trusted files' owner rule refuses
+/// ([`crate::file_owner_admitted`], for this process's account)?
+/// `Ok(Some(owner))` names it, rendered `NAME (SID)`; `Ok(None)` means
+/// the owner is admitted. The mesh key files' owner check (owed
+/// release-readiness/t9/111): [`acl_grants_beyond_owner`] tolerates a grant
+/// to the file's owner, and an owner can rewrite the DACL whatever it says,
+/// so an owner from outside the set would pass that check and re-grant the
+/// file.
+pub fn file_owner_refused(path: &Path) -> io::Result<Option<String>> {
+    let daemon_sid = crate::current_process_user_sid()?;
+    let wide = wide_path(path);
+    let mut owner: PSID = std::ptr::null_mut();
+    let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+    // SAFETY: as file_owner_sid_string: `wide` is NUL-terminated and alive
+    // for the call; the out-params are writable locals; on failure nothing is
+    // allocated, on success `owner` points INTO `sd`, which the guard owns
+    // through the rendering below.
+    let rc = unsafe {
+        GetNamedSecurityInfoW(
+            wide.as_ptr(),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            &mut owner,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut sd,
+        )
+    };
+    if rc != ERROR_SUCCESS {
+        return Err(io::Error::from_raw_os_error(rc as i32));
+    }
+    let _sd = LocalFreeGuard(sd);
+    if crate::file_owner_admitted(&sid_string(owner)?, &daemon_sid) {
+        Ok(None)
+    } else {
+        Ok(Some(render_sid(owner)))
+    }
+}
+
 /// Does `path`'s DACL grant access to any principal beyond {file owner,
 /// SYSTEM, Administrators}? `Ok(Some(principal))` names the first offending
 /// principal (rendered `NAME (SID)`); `Ok(None)` means the custody posture
