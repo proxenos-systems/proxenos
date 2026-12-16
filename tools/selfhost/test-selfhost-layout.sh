@@ -368,7 +368,7 @@ SMOKE_REC="$tmp/smoke-rec" drive smoke-default-backend '
     return 1
   }
   smoke "$FIX/stub-proxd" || { echo "smoke returned non-zero"; exit 1; }
-  grep -Fxq -- --backend "$SMOKE_REC/args" && { echo "the smoke passed --backend"; exit 1; }
+  grep -Eq -- "^--backend(=|\$)" "$SMOKE_REC/args" && { echo "the smoke passed --backend"; exit 1; }
   grep -Fxq -- memory "$SMOKE_REC/args" && { echo "the smoke asked for the memory backend"; exit 1; }
   [ "$(cat "$SMOKE_REC/skip")" = 1 ] || { echo "PROXENOS_SKIP_BACKEND_DOCTOR is $(cat "$SMOKE_REC/skip"), not 1"; exit 1; }
   state="$(grep -Fx -A1 -- --state-dir "$SMOKE_REC/args" | tail -n 1)"
@@ -381,6 +381,25 @@ SMOKE_REC="$tmp/smoke-rec" drive smoke-default-backend '
     || { echo "the smoke listens on $listen, not 127.0.0.1:$SMOKE_PORT"; exit 1; }
   echo RESULT=default-backend'
 expect smoke-default-backend 'RESULT=default-backend'
+
+# A smoke port something already answers on is refused before the candidate
+# boots: its failed HTTP bind only warns, so the occupant would answer for it.
+# The occupant here serves a 200 at /v1/models, so a smoke that boots anyway
+# reads it and passes; the row also checks the stub proxd never started.
+mkdir -p "$tmp/smoke-busy-rec" "$tmp/smoke-busy-www/v1"
+printf '{}\n' >"$tmp/smoke-busy-www/v1/models"
+SMOKE_REC="$tmp/smoke-busy-rec" drive smoke-refuses-a-busy-port '
+  SMOKE_PORT=18646
+  python3 -I -m http.server --bind 127.0.0.1 --directory "$FIX/smoke-busy-www" "$SMOKE_PORT" \
+    >/dev/null 2>&1 &
+  srv=$!
+  trap '"'"'kill "$srv" 2>/dev/null'"'"' EXIT
+  wait_http_200 "http://127.0.0.1:$SMOKE_PORT/v1/models" 5 \
+    || { echo "the occupant never answered on $SMOKE_PORT"; exit 1; }
+  smoke "$FIX/stub-proxd" && { echo "the smoke passed on a port something already answers on"; exit 1; }
+  [ -e "$SMOKE_REC/args" ] && { echo "the smoke booted the candidate on a busy port"; exit 1; }
+  echo RESULT=refused'
+expect smoke-refuses-a-busy-port 'RESULT=refused'
 
 if [ "$fails" -ne 0 ]; then echo "test-selfhost-layout: $fails row(s) FAILED"; exit 1; fi
 echo 'test-selfhost-layout: every row PASSED'

@@ -259,7 +259,8 @@ or the other. `cargo-nextest` is unaffected: its test daemons isolate
 no keychain). The dogfood `smoke` isolates the same socket and uses a throwaway
 port, so it can never hijack the running daemon's socket (`Listener::bind`
 removes-and-rebinds on `AddrInUse`). It runs the default credential backend
-with the backend doctor skipped, so it makes no keychain call either.
+with the backend doctor skipped, and its throwaway state dir holds no
+credential, so it makes no keychain call either.
 Full enumeration: `tools/selfhost/README.md` → "Test isolation".
 
 **Sandbox-capable mode (0.10.6).** By default the dogfood `build()` uses the
