@@ -1,4 +1,4 @@
-# T8-09: both relays redeployed with QUIC address discovery, and the first direct legs (owed t8/09)
+# T8-09: both relays redeployed with QUIC address discovery, and the first two re-measure legs, both direct (owed t8/09)
 
 Owed release-readiness t8/09 is an owed defect with no numbered criteria, so this is a
 transcript-only record, with no entry in `evidence-registry.json`. It holds the results of the
@@ -8,9 +8,9 @@ two steps that item names:
 
 Every time below is UTC on 2026-12-16 (the evening of 2026-12-15 in PST) unless a date is given.
 Every step on a relay box was the operator's own command, run first-hand in the orchestrator's
-session. Every M3 count was counted from the Mac seat's log, then re-counted from that log by the
-arbiter, with equal results. No address, host name or node id is written here, and neither are
-the per-source limit's numbers.
+session. Every M3 count was counted from the Mac seat's log. The arbiter re-counted the two legs'
+counts from that log, with equal results; the revert's 2-minute counts were not re-counted. No
+address, host name or node id is written here, and neither are the per-source limit's numbers.
 
 ## The builds measured
 
@@ -136,8 +136,8 @@ Those stay owed as t8/10. There is no IPv6 rule, because QAD binds only the IPv4
 ### Method
 
 - **The Mac seat's log level** gained `mesh=debug` for the window, so that it writes
-  `path_report` lines. The edit took effect at a proxd restart run by the operator. It was
-  reverted afterwards (below).
+  `path_report` lines. The edit took effect at a proxd restart. It was reverted afterwards
+  (below).
 - **Counting.** Every count is an exact-string `grep -c` over the log's byte range for the leg,
   with colour codes stripped first. No field parser was used.
 - **The ratio** is a pair's `direct` samples ÷ all its samples after the settle, as byzantion/1.4
@@ -146,9 +146,10 @@ Those stay owed as t8/10. There is no IPv6 rule, because QAD binds only the IPv4
   - `mixed` and `unknown` count as not direct;
   - the four kind counts (`direct`, `relay`, `mixed`, `unknown`) must add up to the peer's
     `path_report` total. They did in both legs.
-- **The settle.** Each leg is 10 minutes after a 1-minute settle. This deviates from the
-  runbook, and the arbiter accepted the deviation: the settle is cut at the log's byte offset after
-  the settle minute, not from the pair's first `Up`.
+- **The settle.** Each leg is 10 minutes after a 1-minute settle. The settle is cut at the log's
+  byte offset after the settle minute, not from the pair's first `Up`. The run's runbook prescribed
+  this cut. It deviates from the plan and from byzantion/1.4's first-`Up` rule, and the arbiter
+  accepted the deviation.
 - **The Linux seat** logged at `info`, so its own network reports and path reports were not
   taken.
 
@@ -158,8 +159,9 @@ Those stay owed as t8/10. There is no IPv6 rule, because QAD binds only the IPv4
 - **Network reports:** 26 `net_report generated`; 26 `udp_v4: true`; 26 `global_v4: Some`.
 - **The path to the Linux seat:** 60 samples. Direct 60, relay 0, mixed 0, unknown 0 (the sum,
   60, equals the total).
-- **Direct share:** 60 of 60 = 1.00, at ≥ 30 samples, recorded with no class and no pass or
-  fail: the records do not show the Linux seat's network during L0.
+- **Direct share:** 60 of 60 = 1.00, at ≥ 30 samples. The run's results file graded L0 PASS
+  against 0.95. This record withdraws that grade, because the records do not show the Linux seat's
+  network during L0.
 - The host did not sleep.
 - There were 120 `path_report` lines across the seat's two supervised peers. The second peer
   was also direct in 60 of 60 samples.
@@ -177,9 +179,10 @@ The operator reported the Mac seat on the hotspot at 21:42 PST on 2026-12-15.
 - **The Mac seat held a hotspot address during L1.** The hotspot's subnet prefix appears on 186
   lines of L1's byte range and on 0 lines of L0's. The arbiter counted it, and the prefix is not
   written here.
-- **Supporting only:** 36 of L1's `path_report` lines for the Linux seat start `rtt_ms=3` or
-  `rtt_ms=4`, against 0 in L0. The path's round trip changed between the legs. This is consistent
-  with a different network but does not prove one.
+- **Supporting only:** 36 of L1's `path_report` lines for the Linux seat hold an `rtt_ms` value
+  beginning 3 or 4, against 0 in L0. These are exact-prefix counts, so they are prefix-ambiguous:
+  `rtt_ms=35` also matches `rtt_ms=3`. The path's round trip changed between the legs. This is
+  consistent with a different network but does not prove one.
 
 ### The revert
 
@@ -223,6 +226,10 @@ relay, and that byzantion/phase-1 M1.4's CGNAT-to-home-NAT 0.0 is a NAT result. 
 - `stayed relayed`, `stay relayed`, `deliberately NOT enabled`;
 - `finding 11`, `CGNAT`, `0.0 direct`, `iroh-relay 1.4.1`, `relay-only`.
 
+`scripts/prose-grep.sh` runs rg, whose defaults skip hidden and binary files. The hits in
+`.github/workflows/ci.yml`, in `.claude/rules/mesh.md` and in the fuzz corpus zip came from
+`git grep -i -F` with the same phrases at the same commit.
+
 Everything under a `results/transcripts/` folder is out of class: raw captures (JSON, JSONL,
 logs, interop matrices) are data, not prose, and the rest are other items' records of their own
 runs.
@@ -242,6 +249,7 @@ runs.
 - `spikes/iroh-mesh/results/M1.4.jsonl`.
 
 **Kept, still true:**
+- owed t8/09 `:1` (its title) and `:10`: true of the 2026-11-16 measurement.
 - owed t8/11 `:60-62`: a conditional that is now met. The item is Fixed.
 - owed t8/10 `:9-14`: a code read pinned to its version. The interim limit it names is now in
   place.
@@ -252,11 +260,14 @@ runs.
   - `docs/decisions/0012-zero-knowledge-boundary.md:125-129` and `:150-153`;
   - `docs/architecture/invariants.md:4685`, `:5199` and `:5420`;
   - `docs/prds/release-readiness/t8-free-relay-tier.md:230`;
-  - `crates/proxenos-agora/src/relay.rs:12-20`.
+  - `crates/proxenos-agora/src/relay.rs:12-20`;
+  - `.claude/rules/mesh.md:90-91`.
 - The rest of the QAD code, its tests and its notes: the rest of
   `crates/proxenos-agora/src/relay.rs`, its `logging.rs` and `cert.rs:633`, its
   `Cargo.toml:97-100` and `tests/coord/nonmember_candidates.rs:5`; the root `Cargo.toml:394`;
   `changelog.d/relay-quic-address-discovery.md` and `relay-candidates-before-admission.md`.
+- `.github/workflows/ci.yml:2947`, `:2949` and `:2962`: the guard that keeps iroh-relay's
+  `test-utils` out of every shipped binary's graph, beside the QAD round-trip test.
 - `docs/prds/release-readiness/t8-free-relay-tier.md:34` (off-LAN as the free tier's goal) and
   `:1107`; owed t8/10 `:1`, `:6` and `:20-22`; owed t8/11 `:6`.
 - The spike relay's own files, true of that relay: `relay-config.toml.tmpl:46-49` and
@@ -290,7 +301,8 @@ runs.
   `docs/prds/byzantion/vllm-backend-design-notes.md:261`,
   `docs/decisions/0023-evidence/console-s2.log`, and the fixtures under
   `crates/proxenos-backends/tests/integration/fixtures/` and
-  `ee/crates/proxenos-entitlementd/tests/fixtures/appstore/`.
+  `ee/crates/proxenos-entitlementd/tests/fixtures/appstore/`, and the binary
+  `crates/proxenos-mesh-cert/fuzz/corpus/verify_voucher_seed_corpus.zip`.
 - Machine records outside `transcripts/`: `docs/prds/gortyn/results/M2.4.jsonl`,
   `docs/prds/release-readiness/results/T13n.jsonl`, and `spikes/iroh-mesh/results/M1.1.jsonl`
   and `M5.5.jsonl`.
