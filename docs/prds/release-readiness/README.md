@@ -7243,8 +7243,8 @@ Windows run.)*
   - **Deviations:** a path holding a single quote still breaks the quoted fix, and when the key's
     temp file is already gone at clean-up an inherited-entry refusal comes back as an I/O error
     carrying its text; both declined in the local round (rr-batch-d-fix1-1).
-- **owed/release-readiness/t9/111 — PARTLY MET: the Windows key-file owner set is one rule,
-  pinned on every platform; the Win32 read has not run on a Windows seat**
+- **owed/release-readiness/t9/111 — the Windows key-file owner set is one rule, pinned on
+  every platform: PARTLY MET, the Win32 read has not run on a Windows seat**
   - **What shipped** (PR #948): `file_owner_admitted`
     (`crates/proxenos-ipc/src/dir_custody.rs`), the daemon's account, SYSTEM or Administrators,
     shared by the state files' rule and, on Windows, by the mesh key loaders before the DACL
