@@ -28,8 +28,9 @@ metrics): `docs/build/review-process.md`.
   The session stays in default mode: `--permission-mode default` is the last
   `claude_args` flag, because the pin's agent mode asks for auto mode, where a
   command no allow rule covers can run. Not probed (the probe runs the CLI,
-  not the action): the first review after a pin bump reads the mode in its
-  init event.
+  not the action): `report.py` withholds a review unless every init message
+  in its record says `default`, and there is one, so a wrong mode is caught
+  after the session ran, not before.
 - `tools/review/probe-permissions.py` asserts the posture against the CLI the
   pin bundles (the CLI's own command vetting is half of it and moves with the
   pin); ci.yml's `review-probe` lane runs it on every PR touching the review
@@ -63,12 +64,9 @@ metrics): `docs/build/review-process.md`.
   second view and its runs collapsed in a third), so a glob that then reads
   as a shape (`` `sk-ant-oat*`-prefixed ``) is withheld: accepted
   (operator, 2026-10-28) until a GFM-renderer follow-up.
-- The OAuth token is the `review` environment's secret (deployment branch
-  main only; an `issue_comment` run's ref is the default branch). The
-  repository's same-named secret is a second, probe-only token for ci.yml's
-  `review-probe` lane, which stays out of any environment: the merge queue's
-  ref matches no pull-request rule, and an approval per entry would stall it.
-  An environment without the secret quietly hands the review job the probe's.
+- The OAuth token is the repository secret `CLAUDE_CODE_OAUTH_TOKEN`, which the
+  review job and ci.yml's `review-probe` lane share: a workflow run from any
+  branch here can read it, never one for a fork's pull request.
 - Every review reads a pinned diff, `git diff <base>..<sha>` (whole PR: the
   merge base), never the live PR diff: a step before the session writes it
   to `./.review-diffs/` (one file per changed path, parts ≤ 20 KB so one Read

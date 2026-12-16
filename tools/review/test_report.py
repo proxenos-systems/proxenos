@@ -76,7 +76,13 @@
 #     hand → `**s*k***-ant-` passes; no `_` view → `sk-_ant_-` passes; only
 #     the `_` view → a `*`-split `github_pat_` passes; no `_`-collapsed view →
 #     `_ghp_\\_…` passes), so a glob that reads as
-#     a shape is withheld (pinned as the accepted false withhold).
+#     a shape is withheld (pinned as the accepted false withhold);
+#   - permission mode: a session whose init messages do not all say exactly
+#     `default`, or that has none, posts only a withheld status, no review,
+#     and exits 1 (drop the check → an `auto` session is posted; check only
+#     the first init → `default` then `auto` passes; allow an empty list →
+#     a record without an init passes), while an empty record stays a "did
+#     not complete".
 import contextlib
 import io
 import json
@@ -131,6 +137,9 @@ def msg(tool_name, inp, body, tid="t1", is_error=False):
                                                   "content": [{"type": "text", "text": body}]}]}},
     ]
 
+
+# A session record's init message, as the CLI writes it in default mode.
+INIT = {"type": "system", "subtype": "init", "model": "claude-opus-5-5", "permissionMode": "default"}
 
 HEADERS = "diff --git a/one.rs b/one.rs\nindex 1..2\n--- a/one.rs\n+++ b/one.rs\n@@ -1 +1 @@\n-x\n+y\ndiff --git a/two.rs b/two.rs\n"
 
@@ -546,7 +555,7 @@ class Anchors(unittest.TestCase):
                                 {"file": "m.txt", "line": 4, "summary": "s", "failure_scenario": "f"}])
             exec_file = os.path.join(tmp, "exec.json")
             with open(exec_file, "w") as f:
-                json.dump([{"type": "result", "result": f"x\n```json\n{block}\n```"}], f)
+                json.dump([INIT, {"type": "result", "result": f"x\n```json\n{block}\n```"}], f)
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
                 report.main(["--exec-file", exec_file, "--diff", path, "--kind", "full", "--sha", "a" * 40,
@@ -678,11 +687,13 @@ class Guarded(unittest.TestCase):
         self.assertIn("**Claude review did not complete** for `ccccccc`", calls[0][-1])
 
 
-def run_files(tmp, result):
+def run_files(tmp, result, modes=("default",)):
     """The files the workflow hands main(), for a session whose final message
-    is `result`; returns main()'s arguments without --post."""
+    is `result` and whose init messages name `modes` (None: no mode named);
+    returns main()'s arguments without --post."""
     exec_file = os.path.join(tmp, "exec.json")
-    messages = [{"type": "system", "subtype": "init", "model": "claude-opus-5-5"}]
+    messages = [dict({"type": "system", "subtype": "init", "model": "claude-opus-5-5"},
+                     **({} if mode is None else {"permissionMode": mode})) for mode in modes]
     messages += msg("Bash", {"command": "git diff a..b"}, DIFF)
     messages.append({"type": "result", "result": result, "permission_denials": []})
     json.dump(messages, open(exec_file, "w"))
@@ -720,6 +731,58 @@ class Main(unittest.TestCase):
             open(expected, "a").write("unread.rs\n")
             self.assertEqual(report.main(args, run=run), 1)
             self.assertIn("- `unread.rs`", open(status).read())
+
+
+class PermissionMode(unittest.TestCase):
+    """A session that did not run in default mode posts only a withheld
+    status and fails: every init message must say exactly `default`, and
+    there must be one."""
+
+    def withheld(self, modes):
+        with tempfile.TemporaryDirectory() as tmp:
+            args = run_files(tmp, CLEAN_RESULT, modes)
+            calls = []
+            def run(args, stdin=None):
+                calls.append(args[:4])
+                return 0, "", ""
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = report.main(args + ["--post"], run=run)
+            return rc, calls, open(args[-1]).read()
+
+    def test_default_passes(self):
+        rc, calls, out = self.withheld(("default",))
+        self.assertEqual(rc, 0)
+        self.assertNotIn("withheld", out)
+        self.assertEqual(calls[0], ["api", "-X", "POST", "repos/o/r/pulls/7/reviews"])
+
+    def test_any_other_mode_or_none_is_withheld(self):
+        for modes, shown in ((("auto",), "`auto`"), (("bypassPermissions",), "`bypassPermissions`"),
+                             (("acceptEdits",), "`acceptEdits`"), ((None,), "shows: none"),
+                             (("default", "auto"), "`default`, `auto`"), ((), "no init message")):
+            rc, calls, out = self.withheld(modes)
+            self.assertEqual(rc, 1, modes)
+            # No review, no inline comment: only the status comment.
+            self.assertEqual(calls, [["pr", "comment", "7", "--repo"]], modes)
+            self.assertIn("**Claude review withheld**", out, modes)
+            self.assertIn(shown, out, modes)
+            for absent in ("claude-review reviewed=", "<details>", "docs/new.md:9"):
+                self.assertNotIn(absent, out, modes)
+
+    def test_an_empty_record_still_did_not_complete(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, "s.md")
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = report.main(["--exec-file", os.path.join(tmp, "missing.json"), "--kind", "full",
+                                  "--sha", "b" * 40, "--conclusion", "failure", "--status-out", out])
+            self.assertEqual(rc, 1)
+            self.assertIn("**Claude review did not complete**", open(out).read())
+            self.assertNotIn("withheld", open(out).read())
+
+    def test_init_modes_reads_every_init_in_order(self):
+        self.assertEqual(report.init_modes([{"type": "system", "subtype": "init", "permissionMode": "default"},
+                                            {"type": "system", "subtype": "init"},
+                                            {"type": "system", "subtype": "other", "permissionMode": "auto"},
+                                            "not a dict"]), ["default", None])
 
 
 class Credentials(unittest.TestCase):
@@ -1177,7 +1240,7 @@ class WriteDiffs(unittest.TestCase):
                 f.write(b"".join(n + b"\n" for n in names))
             exec_file = os.path.join(self.tmp.name, "exec.json")
             with open(exec_file, "w") as f:
-                json.dump(msg("Bash", {"command": "git diff a..b"}, f"diff --git a/{header} b/{header}\n+x\n"), f)
+                json.dump([INIT] + msg("Bash", {"command": "git diff a..b"}, f"diff --git a/{header} b/{header}\n+x\n"), f)
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
                 report.main(["--exec-file", exec_file, "--expected", expected, "--kind", "full", "--pr", "5",

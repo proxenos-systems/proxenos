@@ -231,8 +231,8 @@ links here rather than carrying the detail inline.
   (`/review help` prints usage); nothing runs on a push. It runs Claude
   Code's built-in `/code-review` skill on the PR head the request resolved
   to, authenticated by the `CLAUDE_CODE_OAUTH_TOKEN` subscription token (a
-  secret of the `review` environment, which only main deploys to; the
-  repository secret of that name is a separate token for the probe lane), and
+  repository secret, which a workflow run from any branch here can read,
+  never one for a fork's pull request; the probe lane uses the same one), and
   leaves inline findings plus ONE status comment per request naming the
   commit, model and effort — that comment, not a check colour, is the record
   that a head was reviewed. Every review reads a pinned diff, `git diff
@@ -307,7 +307,9 @@ links here rather than carrying the detail inline.
   the flip, once:** the first `/review` after the v1.0.298 bump is read for
   `permissionMode` in its init event (in the run log only while the
   repository is private); anything but `default` stops further reviews until
-  it is fixed. **A flip
+  it is fixed. After that `report.py` holds the line: it withholds a review
+  unless every init message in its record says `default`, which catches a
+  wrong mode after the session ran, not before. **A flip
   step, not automatic:** every review run since July (the automatic era, and
   `/review` while private) wrote its full transcript — files read, command
   output — into its Actions log, and making the repository public is expected
@@ -364,7 +366,7 @@ links here rather than carrying the detail inline.
   list holds), from a
   fetch of its tip into a throwaway repository (the checkout's `.git/` is
   never written), and only as a regular file: a symlink, a tree or a
-  gitlink there fails the step. The root `CLAUDE.md`, `CLAUDE.local.md` and `.claude/` the session
+  gitlink there fails the step. The root `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` and `.claude/` the session
   loads are the action's: after the step, it deletes each of its paths and
   checks it out from the default branch (agent mode's base on an
   `issue_comment`) whether or not it exists (restore-config.ts, config-branch.ts,

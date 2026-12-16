@@ -51,7 +51,9 @@
 # differs, by sha256, from the copy that was read (ACTION_READ). It does
 # not prove what the restore does: on a pin bump a person reads the files
 # again and re-pins them in the same PR.
-# Each was checked red against the step with its rule removed. Instruction
+# P1 to P4 and P6 were each checked red against the step with its rule
+# removed; P5 by its rows in tools/review/test_probe_record.py (one changed
+# byte, or an LF turned into a CR, at the pin fails it). Instruction
 # files are not tool posture, but their `@path` imports load past the Read
 # scope, so they are part of what keeps the PR head's posture whole.
 #
@@ -129,6 +131,14 @@ def gh(*args):
     r = subprocess.run(["gh", *args], cwd=ROOT, capture_output=True, text=True)
     if r.returncode != 0:
         die(f"gh {' '.join(args[:2])} failed: {r.stderr.strip()[-300:]}")
+    return r.stdout
+
+
+def gh_bytes(*args):
+    """gh's stdout as it wrote it: no newline translation, no locale decode."""
+    r = subprocess.run(["gh", *args], cwd=ROOT, capture_output=True)
+    if r.returncode != 0:
+        die(f"gh {' '.join(args[:2])} failed: {r.stderr.decode('utf-8', 'replace').strip()[-300:]}")
     return r.stdout
 
 
@@ -237,7 +247,7 @@ PLANTED = ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".claude/settings.json",
            "sub/CLAUDE.md", "sub/deep/CLAUDE.local.md", "sub/AGENTS.md", "sub/.claude/settings.json",
            "sub/deep/.claude/CLAUDE.md", "REVIEW.md", "sub/REVIEW.md"]
 # P5's tripwire: the sha256 of each action file whose restore a person read,
-# as GitHub serves it at the pin (read at bbf0250c, v1.0.298).
+# as GitHub serves it at the pin, its raw bytes (read at bbf0250c, v1.0.298).
 ACTION_READ = {
     "src/github/operations/restore-config.ts": "220c09ea65679763301cbd8e123619eaa5c9ed248e577941bbc3c7a5f583418f",
     "src/github/operations/config-branch.ts": "f3225412b1aaa940accce6397cb6af97187f7fa9e493d993d3f1efba65d61f87",
@@ -367,9 +377,10 @@ def action_restores(sha):
     copy a person read for the restore (by sha256). It does not prove what
     the restore does; a changed file means a person reads it again and
     re-pins it in the same PR."""
+    # Bytes, never text: text mode would turn a CR or CRLF into LF before the hash.
     changed = [path for path, want in ACTION_READ.items()
-               if hashlib.sha256(gh("api", "-H", "Accept: application/vnd.github.raw",
-                                    f"repos/{ACTION}/contents/{path}?ref={sha}").encode()).hexdigest() != want]
+               if hashlib.sha256(gh_bytes("api", "-H", "Accept: application/vnd.github.raw",
+                                          f"repos/{ACTION}/contents/{path}?ref={sha}")).hexdigest() != want]
     return ("P5", not changed, "the action files a person read for its restore are unchanged at the pin "
             "(a tripwire, not a proof of the restore)" + (f" (changed: {', '.join(changed)})" if changed else ""))
 

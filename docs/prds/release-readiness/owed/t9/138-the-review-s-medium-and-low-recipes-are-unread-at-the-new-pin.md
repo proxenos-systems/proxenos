@@ -17,7 +17,9 @@ not show up as text in the binary.
 
 ## Bounds
 
-Until the recipes are read, the rule stands on 2.1.293's reading.
+Until the recipes are read, the rule stands on 2.1.293's reading. The re-read also re-judges
+`high` as the review's default effort and the T1 pull-request-open review's, now that 2.1.345's
+high recipe is recall-first with no verify vote.
 
 ## Candidate fix
 
