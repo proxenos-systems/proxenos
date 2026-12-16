@@ -47,14 +47,14 @@ use proxenos_mesh_cert::{
     SUPPORTED_GRANT_PROFILES, SUPPORTED_GRANT_SET_PROFILES, SignedSnapshot, SubscribeBindError,
     TRANSPORT_KEY_ED25519_IROH, VOUCHER_DOMAIN_LABEL, VOUCHER_FORMAT_VERSION,
     VOUCHER_FORWARD_SKEW_SECS, VOUCHER_MAX_VALIDITY_SECS, VOUCHER_TIER_BASIC, VOUCHER_TIER_PREMIUM,
-    VerifierPolicy, VoucherError, VoucherIssuerKey, assemble_cert_from_signing_bytes,
-    assemble_grant_record, assemble_grant_set, assemble_snapshot_from_signing_bytes,
-    confirmation_words, decode_connect_token, encode_connect_token, external_cert_signing_bytes,
-    external_snapshot_signing_bytes, grant_record_signing_bytes, grant_set_signing_bytes,
-    issuer_key_id_of, key_binding_confirmation_words, mint_envelope, mint_voucher,
-    relay_registration_signing_bytes, subscribe_bind_signing_bytes, verify_basic_voucher,
-    verify_cert, verify_envelope, verify_grant_record, verify_grant_set,
-    verify_snapshot_root_signature, verify_voucher,
+    VOUCHER_TOKEN_MAX_LEN, VerifierPolicy, VoucherError, VoucherIssuerKey,
+    assemble_cert_from_signing_bytes, assemble_grant_record, assemble_grant_set,
+    assemble_snapshot_from_signing_bytes, confirmation_words, decode_connect_token,
+    encode_connect_token, external_cert_signing_bytes, external_snapshot_signing_bytes,
+    grant_record_signing_bytes, grant_set_signing_bytes, issuer_key_id_of,
+    key_binding_confirmation_words, mint_envelope, mint_voucher, relay_registration_signing_bytes,
+    subscribe_bind_signing_bytes, verify_basic_voucher, verify_cert, verify_envelope,
+    verify_grant_record, verify_grant_set, verify_snapshot_root_signature, verify_voucher,
 };
 use proxenos_mesh_cert::{relay_entry_input_error, relay_set_input_errors};
 
@@ -1437,6 +1437,7 @@ fn voucher_domain_label_and_constants_are_pinned() {
     assert_eq!(VOUCHER_TIER_BASIC, 2);
     assert_eq!(VOUCHER_MAX_VALIDITY_SECS, 2_592_000);
     assert_eq!(VOUCHER_FORWARD_SKEW_SECS, 300);
+    assert_eq!(VOUCHER_TOKEN_MAX_LEN, 4096);
 }
 
 /// Deterministically rebuild a voucher vector of `tier`: minted by the shared

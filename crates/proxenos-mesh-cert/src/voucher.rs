@@ -49,6 +49,26 @@ use sha2::{Digest, Sha256};
 /// [`crate::FORMAT_VERSION`] discipline).
 pub const VOUCHER_FORMAT_VERSION: u32 = 1;
 
+/// The maximum voucher-token length, in base64url characters, checked by
+/// [`decode_token`] before any decode (`owed/release-readiness/t8/06`). A token
+/// over it is [`VoucherError::Malformed`], so the reason vocabulary is unchanged.
+/// Today's widest voucher is 171 bytes, 228 characters
+/// (`voucher_token_cap_derivation` in this module's tests). The cap equals the
+/// free path's [`crate::CONNECT_TOKEN_MAX_LEN`], whose token carries a whole
+/// voucher and a cert, so a voucher that rides a free relay's connect token also
+/// passes a paid relay. It is its own constant all the same: a change to one is a
+/// decision about that one.
+///
+/// Room to grow. A longer voucher up to the cap, about 18 times today's widest,
+/// decodes on every relay and installed seat already deployed, so growth inside
+/// it needs no redeploy first. Only a token past the cap would: that change
+/// ships a higher cap to the relays and to the installed seats (a seat decodes
+/// its cached voucher, `proxenos-mesh`'s `decode_voucher_payload`) before any
+/// issuer mints one. A new `format_version` is a separate matter: every deployed
+/// relay refuses it by name ([`verify_voucher`]) whatever its length, so it
+/// ships its verifiers first, cap or no cap.
+pub const VOUCHER_TOKEN_MAX_LEN: usize = 4096;
+
 /// The domain-separation label for voucher-format v1: the signed bytes are
 /// **`VOUCHER_DOMAIN_LABEL || payload_bytes`**, never the bare payload (the
 /// [`crate::CERT_DOMAIN_LABEL`] pattern). The trailing NUL is part of the
@@ -657,8 +677,12 @@ pub fn encode_token(voucher: &RelayVoucher) -> String {
 /// Decode a base64url-no-pad token back into a [`RelayVoucher`]. Kept SEPARATE
 /// from [`verify_voucher`]: the seat (10.5) decodes for display without
 /// verifying (it pins no issuer key). Does NOT verify — [`verify_voucher`] is
-/// the one validator.
+/// the one validator. A token over [`VOUCHER_TOKEN_MAX_LEN`] is refused before
+/// the base64 step, so no caller decodes one.
 pub fn decode_token(token: &str) -> Result<RelayVoucher, VoucherError> {
+    if token.len() > VOUCHER_TOKEN_MAX_LEN {
+        return Err(VoucherError::Malformed);
+    }
     let bytes = URL_SAFE_NO_PAD
         .decode(token)
         .map_err(|_| VoucherError::Malformed)?;
@@ -1432,5 +1456,63 @@ mod tests {
         for (err, expected) in table {
             assert_eq!(err.reason(), *expected);
         }
+    }
+
+    /// A voucher token whose encoding is exactly `bytes` long: a small voucher
+    /// plus one unknown length-delimited field (tag 15), which prost skips, so
+    /// the token decodes at any length unless something refuses it first.
+    fn voucher_token_of_encoded_len(bytes: usize) -> String {
+        let mut buf = RelayVoucher {
+            payload: vec![0x01; 8],
+            signature: vec![0x02; 64],
+        }
+        .encode_to_vec();
+        buf.push((15 << 3) | 2);
+        let fixed = buf.len();
+        let mut filler = bytes - fixed;
+        while fixed + prost::encoding::encoded_len_varint(filler as u64) + filler > bytes {
+            filler -= 1;
+        }
+        prost::encoding::encode_varint(filler as u64, &mut buf);
+        buf.resize(buf.len() + filler, 0x00);
+        assert_eq!(buf.len(), bytes, "the padded voucher's encoded length");
+        URL_SAFE_NO_PAD.encode(buf)
+    }
+
+    /// The cap's headroom: the widest voucher a pinned issuer signs (every
+    /// field at its widest encoding) is 171 bytes, 228 characters.
+    #[test]
+    fn voucher_token_cap_derivation() {
+        let widest = RelayVoucher {
+            payload: RelayVoucherPayload {
+                format_version: VOUCHER_FORMAT_VERSION,
+                root_pub_sec1: vec![0x04; 65],
+                tier: VOUCHER_TIER_BASIC,
+                issued_at_unix: u64::MAX - 1,
+                expires_at_unix: u64::MAX,
+                issuer_key_id: vec![0xAA; 8],
+            }
+            .encode_to_vec(),
+            signature: vec![0xBB; 64],
+        };
+        assert_eq!(widest.encode_to_vec().len(), 171, "the widest voucher");
+        let token = encode_token(&widest);
+        assert_eq!(token.len(), 228, "its token, in base64url characters");
+        assert_eq!(decode_token(&token), Ok(widest));
+        assert!(token.len() <= VOUCHER_TOKEN_MAX_LEN);
+    }
+
+    /// The cap is checked before the decode. 3072 bytes encode to exactly the
+    /// cap and decode; 3073 bytes encode to 4098 characters (4097 is not a
+    /// valid unpadded base64 length, so it would be refused with no cap), a
+    /// token that decodes without the cap and is refused with it.
+    #[test]
+    fn a_voucher_token_at_the_cap_decodes_and_one_past_it_is_refused() {
+        let at = voucher_token_of_encoded_len(3072);
+        assert_eq!(at.len(), VOUCHER_TOKEN_MAX_LEN);
+        assert!(decode_token(&at).is_ok(), "a token at the cap decodes");
+        let over = voucher_token_of_encoded_len(3073);
+        assert_eq!(over.len(), VOUCHER_TOKEN_MAX_LEN + 2);
+        assert_eq!(decode_token(&over), Err(VoucherError::Malformed));
     }
 }
