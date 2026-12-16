@@ -856,6 +856,63 @@ async fn an_over_cap_body_is_a_flavor_shaped_413() {
     stop(shutdown, handle).await;
 }
 
+/// A body built to nest past serde_json's depth limit must come back as a
+/// flavor-shaped 400, with the daemon still serving. `dispatch_inner` parses
+/// every body into a `serde_json::Value` before anything else reads it, and
+/// axum turns on serde_json's `raw_value` feature. Up to serde_json 1.0.156, a
+/// `"$serde_json::private::RawValue"` key let a body bypass the 128-level
+/// depth limit (RUSTSEC-2026-0650), so the parse overflowed the worker's
+/// stack and aborted the whole process. No unwind or catch can stop that. The
+/// body is the advisory's own generator at 150 layers, 265,081 bytes, far
+/// under the 64 MiB cap. A sandbox, a loopback client or (through serve.rs,
+/// the same parse) an admitted fleet peer can send one. This test covers the
+/// local dispatch only.
+///
+/// `multi_thread` puts the handler on a tokio worker, as in proxd, which
+/// builds its runtime with the default worker stack.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_raw_value_nesting_body_is_a_400_not_a_stack_overflow() {
+    fn nested(layers: usize) -> String {
+        let mut inner = "1".to_string();
+        for _ in 0..layers {
+            let text = format!("{}{inner}{}", "[".repeat(120), "]".repeat(120))
+                .replace('\\', "\\u005c")
+                .replace('"', "\\u0022");
+            inner = format!(r#"{{"$serde_json::private::RawValue":"{text}"}}"#);
+        }
+        inner
+    }
+
+    let h = Harness::new().await;
+    let (base, shutdown, handle) = serve(h.state(PolicyPreset::PreferLocal)).await;
+    let client = reqwest::Client::new();
+
+    let body = format!(r#"{{"model":"test-alias","junk":{}}}"#, nested(150));
+    let resp = client
+        .post(format!("{base}/v1/messages"))
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 400);
+    let err: serde_json::Value = resp.json().await.expect("a JSON error body");
+    assert_eq!(err["type"], "error");
+    assert_eq!(err["error"]["type"], "invalid_request_error");
+
+    // The process lived through it: the same listener still answers.
+    let again = client
+        .post(format!("{base}/v1/messages"))
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body("not json")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(again.status().as_u16(), 400);
+
+    stop(shutdown, handle).await;
+}
+
 // Streaming (`stream: true`) became live in 7.3 — covered in `streaming.rs`.
 
 /// Decode every `route.decided` payload in the harness audit log.
