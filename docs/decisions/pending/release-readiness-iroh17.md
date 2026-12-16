@@ -1,0 +1,35 @@
+| Id | Date | Decision |
+|---|---|---|
+| rr-iroh17-refused-1 | 2026-12-15 | Arbiter: with iroh 1.7.0, one dial refused over its source's share can count twice in the per-source cap's refused counter; the four tests that counted exactly one take one or two, the counter's doc says why, and the bump's commit is re-made with that change before it is pushed. [§](#rr-iroh17-refused-1--a-refused-post-quantum-dial-can-count-twice) |
+| rr-iroh17-locks-1 | 2026-12-15 | Arbiter: the iroh 1.7.0 bump also moves rustls-webpki and webpki-roots in the iroh-mesh spike's lock, to the versions the workspace lock holds, and moves the context-delta spike's lock to iroh 1.7.0, since its harness takes proxenos-ipc by path. [§](#rr-iroh17-locks-1--two-more-locks-move-with-the-iroh-170-bump) |
+| rr-iroh17-plan-1 | 2026-12-15 | Operator and arbiter: the mesh moves to iroh 1.7.0 and its default post-quantum key exchange on ring, adding RustCrypto's ml-kem and seven other crates transitively; the relay's TLS takes iroh-relay's provider; relay protocol v3 stays off as an owed item; the 1.7 rollout is its own later step, relay first. [§](#rr-iroh17-plan-1--iroh-170-with-post-quantum-key-exchange-by-default) |
+
+### rr-iroh17-refused-1 — a refused post-quantum dial can count twice
+
+- **Date:** 2026-12-15
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** After the iroh 1.7.0 bump was committed, four tests of the per-source connection cap failed: each counted exactly one refusal for one refused dial and read two, sometimes one. The post-quantum ClientHello spans two QUIC Initial datagrams, and once the first is refused the second starts a new attempt that is refused and counted again. The refusal still holds and nothing is handshaked. Is the product code changed, or the tests, and where does the change land?
+- **Decision:** The product code stays. The four counts take one or two per refused dial, everything else in those tests stays exact, the counter's doc says one dial can count twice, and the cap's doc names the one real edge: a place freed between the two datagrams lets the second take it as a half hello until the handshake deadline. A splice that drops the count must turn all four red. The bump's commit, not yet pushed, is re-made with the change so that no commit in history is red.
+- **Why:** Only tests read the counter; the cap decides on live connections, which a refusal never changes, so it cannot trip early.
+- **Supersedes:** none
+
+### rr-iroh17-locks-1 — two more locks move with the iroh 1.7.0 bump
+
+- **Date:** 2026-12-15
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** The iroh 1.7.0 bump's lock moves turned up two not in its plan: the iroh-mesh spike's lock also needs newer rustls-webpki and webpki-roots, which tokio-rustls-acme 0.11.0 requires, and the context-delta spike's lock no longer resolves at iroh 1.5.0, because its harness takes proxenos-ipc by path and so inherits the workspace's 1.7.0 floor. Are both accepted?
+- **Decision:** Yes. The spike's two crates move to the versions the workspace lock already holds, so no release enters the repository that main lacks; the context-delta lock moves to iroh 1.7.0 and gains only the crates the operator approved.
+- **Why:** Both moves are forced by the bump, and neither adds a crate beyond the approved list.
+- **Supersedes:** none
+
+### rr-iroh17-plan-1 — iroh 1.7.0 with post-quantum key exchange by default
+
+- **Date:** 2026-12-15
+- **Decided by:** operator (the new crates) and arbiter (the plan)
+- **Status:** in force
+- **Question:** Moving the mesh from iroh 1.5.0 to 1.7.0 turns on its default post-quantum key exchange (X25519MLKEM768 on ring), which adds RustCrypto's ml-kem and seven other crates to the lock, all transitive. Is the bump built that way, with the relay's own TLS following, and how is it rolled out?
+- **Decision:** The operator approved the new crates, with ml-kem at 0.3.7. The relay's TLS takes iroh-relay's default provider so the relay leg negotiates the hybrid too; relay protocol v3 stays off and becomes an owed item; the interop matrix is re-pinned rather than replaced; the MSRV is checked by a build on Rust 1.91. The 1.7 rollout is its own step after the relay redeploy already owed: the beta relay, then the production relay, then the seats one at a time.
+- **Why:** Upstream's source shows 1.5 and 1.7 interoperate in both directions, on relay protocol v2 with an X25519 fallback, so the mixed period is safe; direct connections, the operator's standing priority, already have their fix on main and should not wait for this bump.
+- **Supersedes:** none

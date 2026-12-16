@@ -83,12 +83,15 @@ fn server_config(section: &RelaySection, gate: Arc<MeshAccessControl>) -> relay:
     relay_config.access = gate;
     let mut quic = None;
     if let Some(tls) = &section.tls {
-        let server_config = rustls::ServerConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .expect("protocols supported by ring")
-        .with_no_client_auth();
+        // iroh-relay's provider, not bare ring: it offers X25519MLKEM768
+        // first, so the seat-to-relay leg (HTTPS and QAD) takes the same
+        // post-quantum key exchange as seat-to-seat QUIC, and X25519 with an
+        // older client.
+        let server_config =
+            rustls::ServerConfig::builder_with_provider(iroh_relay::tls::default_provider())
+                .with_safe_default_protocol_versions()
+                .expect("protocols supported by ring")
+                .with_no_client_auth();
         let acme = relay::AcmeConfig::letsencrypt(tls.prod_acme)
             .domains(vec![tls.domain.clone()])
             .contact(vec![format!("mailto:{}", tls.contact)])

@@ -497,6 +497,12 @@ impl EndpointHooks for AdmissionHook {
 /// then fails keeps its source charged until `accept` is polled again or the
 /// transport is dropped. Every agora accept loop polls until its shutdown
 /// and then drops its transport. Seats bind with [`SourceCap::off`].
+///
+/// A dial's first flight can span two datagrams (iroh 1.7's post-quantum
+/// ClientHello does), and each datagram that finds no attempt starts one. If
+/// a place frees between the two, the second can be taken on its own: a half
+/// hello that holds its source's place until [`INBOUND_HANDSHAKE_DEADLINE`]
+/// ends it.
 #[derive(Clone, Debug, Default)]
 pub struct SourceCap {
     inner: Arc<SourceCapInner>,
@@ -573,7 +579,10 @@ impl SourceCap {
             .len()
     }
 
-    /// Attempts refused over their share, since bind.
+    /// Attempts refused over their share, since bind. One dial can count
+    /// twice: when its first flight spans two datagrams (iroh 1.7's
+    /// post-quantum ClientHello), refusing the first forgets its connection
+    /// id, so the second starts a new attempt, refused in turn.
     pub fn refused(&self) -> u64 {
         self.inner.refused.load(Ordering::Relaxed)
     }
@@ -2613,7 +2622,13 @@ mod tests {
             second.is_err(),
             "a second live connection from one address was admitted"
         );
-        assert_eq!(cap.refused(), 1, "the second attempt is the cap's refusal");
+        // 1 or 2: iroh 1.7's post-quantum ClientHello spans two Initial datagrams, and once
+        // the first is refused noq starts a new attempt from the second.
+        assert!(
+            (1..=2).contains(&cap.refused()),
+            "the second attempt is the cap's refusal: {}",
+            cap.refused()
+        );
         assert_eq!(
             rig.asked(),
             1,
@@ -2979,10 +2994,12 @@ mod tests {
             rig.dial().await.is_err(),
             "a fourth was admitted: the close freed the source's whole count"
         );
-        assert_eq!(
-            cap.refused(),
-            before + 1,
-            "the fourth dial's failure is the cap's refusal"
+        // 1 or 2: iroh 1.7's post-quantum ClientHello spans two Initial datagrams, and once
+        // the first is refused noq starts a new attempt from the second.
+        assert!(
+            (1..=2).contains(&(cap.refused() - before)),
+            "the fourth dial's failure is the cap's refusal: {}",
+            cap.refused() - before
         );
     }
 

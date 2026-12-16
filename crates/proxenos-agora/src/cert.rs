@@ -92,7 +92,7 @@ impl Validity {
     }
 
     /// The ACME client's renewal point: `not_after` minus a third of the
-    /// lifetime (tokio-rustls-acme 0.10.0 `src/state.rs`, `process_cert`).
+    /// lifetime (tokio-rustls-acme 0.11.0 `src/state.rs`, `process_cert`).
     fn renew_at(self) -> u64 {
         self.not_after - (self.not_after - self.not_before) / 3
     }
