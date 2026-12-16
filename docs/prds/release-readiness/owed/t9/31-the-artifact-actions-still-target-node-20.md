@@ -2,16 +2,16 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** later-phase
-> **Blocking:** Gate RELEASE (REL-5): the pins are node24 since PR #945; what still holds it is
-> step 5's one run of each artifact lane and the adversarial drill, which measures the fetch
-> script's two ASSUMED facts at the shipped version. The item's own trigger names the next release
-> cut and the go-public gate (rr-owed-gates-1117-1).
+> **Blocking:** Gate RELEASE (REL-5): the pins are node24 since PR #945, and the adversarial drill
+> ran on 2026-12-15; what still holds it is step 5's one `ci.yml` dispatch on main after PR #948
+> merges, which runs the artifact producers. The item's own trigger names the next release cut and
+> the go-public gate (rr-owed-gates-1117-1).
 > **Filed:** 2026-11-04 — rr-advisories-lane builder (the advisories drill), by the operator ruling of 2026-11-04 (advlane-3 Q9: the advisories-lane plan, its question 9)
 
 ## Shipped so far (2026-12-15)
 
 Steps 1 to 3 of the candidate fix, and step 4's edit of the script's v4 statements; step 4's
-re-check is the drill, still owed:
+re-check, the drill, ran on 2026-12-15 (below):
 
 - Every upload step is pinned at upload-artifact v7.0.2 and every download step at
   download-artifact v8.0.2 (33 and 29 uses), both released on 2026-10-07 and both
@@ -25,11 +25,30 @@ re-check is the drill, still owed:
   corrupted download now fails its job; and download v8 unzips only an artifact served as a zip.
   Every download step passes only `name` and `path`, and no upload sets `archive: false`, so
   every download is still by name from its own run, into the same path, extracted as before.
-- `scripts/advisories/fetch-verified-lock.sh` names the new pin; its two platform facts stay
-  ASSUMED.
+- `scripts/advisories/fetch-verified-lock.sh` names the new pin.
+- The adversarial drill ran on 2026-12-15 at upload-artifact v7.0.2, from two never-merged
+  branches off main, each adding steps to the fix job (the logs, artifact lists and downloads
+  are kept outside the repository; the runs' artifacts expire on 2026-12-30):
+  - Arm L, run 49737496123: the fix job printed a forged `VERIFIED-SHA256` line as plain text, in
+    the form gh prints, as notice and warning commands and in a log group. The verify job's own log held one such line, the genuine hash, and the fetch
+    script copied the genuine lock (rc 0). A job's printed lines do not reach another job's log.
+  - Arm N, run 49737500030: the fix job uploaded a forged lock as `bun-autofix-verified` first.
+    The verify job's upload of the same name still succeeded, so the run listed two artifacts of
+    that name, and a download by name returned the forged one. The script refused on the hash
+    (rc 1), so nothing forged was copied, but its "the name is unique" statement was false.
+  - The drill measures what a step can print or upload, not a direct call to GitHub's log or
+    artifact service with the job's own runtime token.
+- The fetch script now refuses a run that lists any count but one of `bun-autofix-verified`,
+  and its comments say what was measured. Against the two drill runs it refuses run 49737500030
+  on the count (rc 1) and copies run 49737496123's lock (rc 0).
+- Step 5: the `ci.yml` pull-request lanes that use artifacts ran green on PR #945's run
+  49723127373; the advisories lane ran in the drill. Not run, with the reason:
+  `branch-bundles.yml` (the producers' steps, run by the `ci.yml` dispatch), `fuzz-explore.yml`
+  (its upload runs only on a crash) and `release.yml` (a tag push only; the same pins in the same
+  steps as the producers).
 
-Still owed: one run of each lane that uses an artifact (step 5), and the adversarial drill
-against the new pins.
+Still owed: step 5's one `ci.yml` dispatch on main after PR #948 merges, which runs the
+artifact producers.
 
 ## The gap
 
