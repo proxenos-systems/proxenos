@@ -1126,6 +1126,227 @@ fn binding_level_refusals() {
     }
 }
 
+/// A valid, distinct fingerprint per `index` (below 676).
+fn fingerprint(index: usize) -> String {
+    let letter = |n: usize| char::from(b'A' + u8::try_from(n).unwrap());
+    format!(
+        "SHA256:{}{}{}",
+        letter(index / 26),
+        letter(index % 26),
+        "A".repeat(41)
+    )
+}
+
+/// `count` distinct ascending members.
+fn members(prefix: &str, count: usize) -> Vec<String> {
+    (0..count).map(|i| format!("{prefix}{i:02}")).collect()
+}
+
+/// `checkSet`'s ceiling (`maxSetLen`, 64) and the provider scopes' own check
+/// of it. No iOS test reaches either.
+#[test]
+fn a_set_over_64_members_refuses() {
+    let models = |count| mutated_scope(|scope| scope["models"] = json!(members("m", count)));
+    let scopes = |count| {
+        mutated_binding(|b| {
+            b["provider_scopes"] = members("p", count)
+                .iter()
+                .map(|provider| {
+                    json!({
+                        "provider": provider, "any_endpoint_host": true, "endpoint_host": "",
+                        "any_model": true, "models": [],
+                    })
+                })
+                .collect();
+        })
+    };
+    for at_the_ceiling in [models(64), scopes(64)] {
+        decode_value(&request_with(at_the_ceiling)).expect("64 members decode");
+    }
+    assert_eq!(
+        grant_refusal(models(65)),
+        RequestError::BindingSetTooLarge(s("egress-mac"), s("models"))
+    );
+    assert_eq!(
+        grant_refusal(scopes(65)),
+        RequestError::BindingSetTooLarge(s("egress-mac"), s("provider_scopes"))
+    );
+}
+
+/// The rows one grant may put on the screen (`maxTotalRows`, 256), each set
+/// within its own ceiling. No iOS test reaches it.
+#[test]
+fn a_grant_over_256_rows_refuses() {
+    // Four scopes; 252 or 253 models between them.
+    let egress = |last: usize| {
+        mutated_binding(|b| {
+            b["any_request_class"] = json!(true);
+            b["request_classes"] = json!([]);
+            b["provider_scopes"] = [63, 63, 63, last]
+                .iter()
+                .enumerate()
+                .map(|(i, count)| {
+                    json!({
+                        "provider": format!("p{i}"), "any_endpoint_host": true,
+                        "endpoint_host": "", "any_model": false,
+                        "models": members("m", *count),
+                    })
+                })
+                .collect();
+        })
+    };
+    decode_value(&request_with(egress(63))).expect("256 rows decode");
+    assert_eq!(
+        grant_refusal(egress(64)),
+        RequestError::TooManyBindingRows(s("egress-mac"))
+    );
+    // 64 keys, 2 kinds, 64 users, 64 namespaces; 62 or 63 hosts.
+    let signing = |hosts: usize| {
+        let mut record = signing_record("sign-mac");
+        let b = &mut record["binding"];
+        b["key_fingerprints"] = (0..64).map(fingerprint).collect();
+        b["kinds"] = json!(["sshsig", "userauth"]);
+        b["any_user"] = json!(false);
+        b["users"] = json!(members("u", 64));
+        b["any_destination"] = json!(false);
+        b["dest_hostkey_fingerprints"] = (0..hosts).map(fingerprint).collect();
+        b["sshsig_namespaces"] = json!(members("n", 64));
+        Some(replace(vec![record], json!(0), json!({})))
+    };
+    // 256 rows pass this ceiling and meet mint's byte ceiling instead.
+    assert_eq!(
+        grant_refusal(signing(62)),
+        RequestError::MintRefusesGrant(s("sign-mac"), s("malformed grant"))
+    );
+    assert_eq!(
+        grant_refusal(signing(63)),
+        RequestError::TooManyBindingRows(s("sign-mac"))
+    );
+}
+
+/// The refusal reasons no iOS test states, each text copied from
+/// `CeremonyRequest.swift` at f69999aa.
+#[test]
+fn binding_reasons_no_ios_test_states() {
+    let set = |models: Value| mutated_scope(|scope| scope["models"] = models);
+    let provider = |name: &str| mutated_scope(|scope| scope["provider"] = json!(name));
+    let host = |name: &str| mutated_scope(|scope| scope["endpoint_host"] = json!(name));
+    let malformed = |reason: &str| RequestError::MalformedBinding(s("egress-mac"), s(reason));
+    let cases = [
+        (
+            set(json!(["", "zeta"])),
+            malformed("models member … is empty or over 128 bytes"),
+        ),
+        (
+            set(json!(["a".repeat(129)])),
+            malformed("models member aaaaaaaaaaaaaaaaaaaaaaaa… is empty or over 128 bytes"),
+        ),
+        (
+            set(json!(["a\u{200b}b"])),
+            malformed("models member carries a scalar the frozen rule refuses"),
+        ),
+        (
+            provider(""),
+            malformed("provider  is empty, oversized, or unrenderable"),
+        ),
+        (
+            provider(&"p".repeat(129)),
+            malformed("provider pppppppppppppppppppppppp is empty, oversized, or unrenderable"),
+        ),
+        (
+            provider("a\u{200b}b"),
+            malformed("provider a\u{200b}b is empty, oversized, or unrenderable"),
+        ),
+        (
+            host(&"h".repeat(129)),
+            malformed("endpoint_host is oversized or unrenderable"),
+        ),
+        (
+            host("a\u{200b}b"),
+            malformed("endpoint_host is oversized or unrenderable"),
+        ),
+    ];
+    for (grants, expected) in cases {
+        assert_eq!(grant_refusal(grants.clone()), expected, "case: {grants:?}");
+    }
+    for at_the_ceiling in [
+        set(json!(["a".repeat(128)])),
+        provider(&"p".repeat(128)),
+        host(&"h".repeat(128)),
+    ] {
+        decode_value(&request_with(at_the_ceiling)).expect("128 bytes decode");
+    }
+
+    let mut dialer = admission_record("adm-mac");
+    dialer["binding"]["dialer_device_uuids"] = json!(["odin"]);
+    assert_eq!(
+        grant_refusal(Some(replace(vec![dialer], json!(0), json!({})))),
+        RequestError::MalformedBinding(
+            s("adm-mac"),
+            s("dialer_device_uuids member odin is not a canonical device UUID"),
+        )
+    );
+}
+
+/// `checkEndpointHost`'s second refusal, once per character it names.
+#[test]
+fn a_host_with_more_than_a_host_in_it_refuses() {
+    for host in [
+        "https://api.groq.com",
+        "@api.groq.com",
+        "[::1",
+        "::1]",
+        "api groq.com",
+    ] {
+        assert_eq!(
+            grant_refusal(mutated_scope(|scope| scope["endpoint_host"] = json!(host))),
+            RequestError::BadEndpointHost(
+                s("egress-mac"),
+                format!(
+                    "{host} carries a scheme/userinfo/bracket/whitespace byte — the seat derives \
+                     the bare host only"
+                ),
+            ),
+            "host: {host}"
+        );
+    }
+}
+
+/// Each userauth dimension refuses alone on a grant that signs no userauth.
+#[test]
+fn userauth_dimensions_need_the_userauth_kind() {
+    let sshsig_only = |field: &str, value: Value| {
+        let mut record = signing_record("sign-mac");
+        let b = &mut record["binding"];
+        b["kinds"] = json!(["sshsig"]);
+        b["sshsig_namespaces"] = json!(["git"]);
+        b["any_user"] = json!(false);
+        b["any_destination"] = json!(false);
+        b[field] = value;
+        Some(replace(vec![record], json!(0), json!({})))
+    };
+    decode_value(&request_with(sshsig_only("users", json!([])))).expect("none set decodes");
+    for (field, value) in [
+        ("any_user", json!(true)),
+        ("users", json!(["git"])),
+        ("any_destination", json!(true)),
+        ("dest_hostkey_fingerprints", json!([GOOD_FP])),
+        ("allow_unbound_destination", json!(true)),
+    ] {
+        assert_eq!(
+            grant_refusal(sshsig_only(field, value)),
+            RequestError::MalformedBinding(
+                s("sign-mac"),
+                s(
+                    "userauth-scoped dimensions on a grant whose kinds do not cover userauth \
+                   would render as constraints that constrain nothing",
+                ),
+            ),
+            "field: {field}"
+        );
+    }
+}
+
 #[test]
 fn op_none_and_an_empty_replace_differ() {
     let digest = |grants| canonical_digest(&decode_value(&request_with(Some(grants))).unwrap());

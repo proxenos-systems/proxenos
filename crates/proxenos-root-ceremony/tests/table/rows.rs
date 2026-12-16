@@ -4,21 +4,23 @@
 //! The approval rows: `GrantRenderingTests` (duties, vocabulary, free-form
 //! values, set-level rows, the Approve title, durations), the Approve-title
 //! rows of `GrantReissueTests`, `NewMemberCopyTests`, `ApprovalCopyTests`'
-//! baseline health and validity copy, and the strings
-//! `MembershipRowSnapshots` draws. The screen's order is pinned by
-//! `the_screen_reads_in_order`, which no iOS test pins as a whole.
+//! baseline health and validity copy, and most of the strings
+//! `MembershipRowSnapshots` draws (the rest are in `screen.rs`). The screen's
+//! order is pinned by `the_screen_reads_in_order`, which no iOS test pins as
+//! a whole.
 
 use std::collections::BTreeMap;
 
 use proxenos_root_ceremony::{
     Baseline, BaselineHealth, BlockKind, CardSection, Emphasis, ExistingMember,
     GrantBaselineRecord, GrantCard, GrantDiff, GrantPlaneBaseline, Grants, GrantsReplace, Member,
-    MembershipDiff, NO_CAPABILITY_KEY, NewMember, ReaddKeyChange, Relay, Row, SCOPE_ROW,
-    ScreenEmphasis, ScreenEntry, ScreenInput, ScreenRow, StoredBinding, StoredProviderScope,
-    StoredRelay, UNTOUCHED_ROW, approval_screen, approve_title, cadence_row, capability_line,
-    date_text, decode_request, duration_text, endpoint_change_line, endpoint_line, endpoint_readd,
-    escaped_twin, fingerprint_chunks, identity_detail, member_cert_validity_line,
-    new_machine_heading, readd_line, reissued_header, revoked_header, seq_row, window_text,
+    MembershipDiff, NO_CAPABILITY_KEY, NewMember, REBUILT_BANNER, ReaddKeyChange, Relay, Row,
+    SCOPE_ROW, ScreenEmphasis, ScreenEntry, ScreenInput, ScreenRow, StoredBinding,
+    StoredProviderScope, StoredRelay, UNTOUCHED_ROW, added_header, approval_screen, approve_title,
+    cadence_row, capability_line, changed_header, date_text, decode_request, duration_text,
+    endpoint_change_line, endpoint_line, endpoint_readd, escaped_twin, fingerprint_chunks,
+    identity_detail, member_cert_validity_line, new_machine_heading, readd_line, reissued_header,
+    revoked_header, seq_row, window_text,
 };
 
 use crate::decode::fixture_uuid;
@@ -641,6 +643,13 @@ fn the_set_level_rows_and_headers_render_the_contract() {
     assert_eq!(UNTOUCHED_ROW, "Grant plane: not touched by this ceremony");
     assert_eq!(revoked_header(3), "Revoked by this ceremony (3)");
     assert_eq!(reissued_header(2), "Reissued by this ceremony (2)");
+    assert_eq!(added_header(4), "Added by this ceremony (4)");
+    assert_eq!(changed_header(1), "Changed by this ceremony (1)");
+    assert_eq!(
+        REBUILT_BANNER,
+        "This phone's grant inventory was rebuilt — removals cannot be shown. Every requested \
+         grant reads as an addition; compare against the fleet's installed set before approving."
+    );
 }
 
 #[test]
@@ -1258,7 +1267,7 @@ fn the_grant_plane_reads_in_order() {
             _ => None,
         })
         .collect();
-    assert_eq!(texts[3], proxenos_root_ceremony::REBUILT_BANNER);
+    assert_eq!(texts[3], REBUILT_BANNER);
     assert_eq!(
         texts[4],
         "I understand this ceremony revokes EVERY standing grant (the rebuilt inventory cannot \

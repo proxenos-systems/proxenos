@@ -18,3 +18,5 @@ mod messages;
 mod render;
 #[path = "table/rows.rs"]
 mod rows;
+#[path = "table/screen.rs"]
+mod screen;

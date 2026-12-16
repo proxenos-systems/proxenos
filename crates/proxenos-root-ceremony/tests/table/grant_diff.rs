@@ -51,7 +51,7 @@ fn template(
     }
 }
 
-fn admission() -> GrantBaselineRecord {
+pub(crate) fn admission() -> GrantBaselineRecord {
     template(
         "ssh-admission",
         StoredBinding::SshAdmission {
@@ -112,7 +112,7 @@ impl SigningDims {
     }
 }
 
-fn signing() -> GrantBaselineRecord {
+pub(crate) fn signing() -> GrantBaselineRecord {
     template(
         "ssh-signing",
         SigningDims::default().binding(),
@@ -149,7 +149,7 @@ fn egress_binding(
     }
 }
 
-fn egress() -> GrantBaselineRecord {
+pub(crate) fn egress() -> GrantBaselineRecord {
     template(
         "inference-egress",
         egress_binding(
@@ -168,7 +168,11 @@ fn egress() -> GrantBaselineRecord {
     )
 }
 
-fn renewed(record: &GrantBaselineRecord, id: &str, uses: Option<u32>) -> GrantBaselineRecord {
+pub(crate) fn renewed(
+    record: &GrantBaselineRecord,
+    id: &str,
+    uses: Option<u32>,
+) -> GrantBaselineRecord {
     let mut next = record.clone();
     next.grant_id = id.into();
     next.not_before_unix += 30 * DAY;
@@ -177,7 +181,7 @@ fn renewed(record: &GrantBaselineRecord, id: &str, uses: Option<u32>) -> GrantBa
     next
 }
 
-fn named(record: &GrantBaselineRecord, id: &str) -> GrantBaselineRecord {
+pub(crate) fn named(record: &GrantBaselineRecord, id: &str) -> GrantBaselineRecord {
     let mut next = record.clone();
     next.grant_id = id.into();
     next
