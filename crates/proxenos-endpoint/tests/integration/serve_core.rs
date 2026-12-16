@@ -433,15 +433,19 @@ async fn a_raw_value_nesting_peer_body_is_malformed_not_a_stack_overflow() {
     let target = resolve_serve_target(&state, &p).await.unwrap();
 
     let body = format!(r#"{{"model":"m-json","junk":{}}}"#, raw_value_nested(150));
-    let got = serve_target(
-        &state,
-        &target,
-        ApiFlavor::OpenAiCompatible,
-        false,
-        &HeaderMap::new(),
-        &axum::body::Bytes::from(body),
-    )
-    .await;
+    let got = tokio::spawn(async move {
+        serve_target(
+            &state,
+            &target,
+            ApiFlavor::OpenAiCompatible,
+            false,
+            &HeaderMap::new(),
+            &axum::body::Bytes::from(body),
+        )
+        .await
+    })
+    .await
+    .unwrap();
     assert!(
         matches!(got, Err(ServeError::MalformedBody)),
         "the nested body must be refused as malformed, got {:?}",
