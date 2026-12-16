@@ -8,5 +8,9 @@
 mod baseline;
 #[path = "table/decode.rs"]
 mod decode;
+#[path = "table/diff.rs"]
+mod diff;
+#[path = "table/grant_diff.rs"]
+mod grant_diff;
 #[path = "table/messages.rs"]
 mod messages;

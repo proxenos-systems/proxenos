@@ -173,6 +173,9 @@ proptest = "1"
 # android-s1 (operator-approved 2026-12-16): grapheme clusters, so the root
 # ceremony crate counts text the way Swift's `Character` does.
 unicode-segmentation = "1"
+# android-s1 (operator-approved 2026-12-16): NFC/NFKC, so the root ceremony
+# crate compares and folds text as Swift's `String` does.
+unicode-normalization = "0.1"
 # Structured fuzz/proptest inputs (one generator set, two engines). This direct
 # edge is `arbitrary`'s only path into the lock; `zip` 9 no longer brings it.
 arbitrary = { version = "1.4", features = ["derive"] }

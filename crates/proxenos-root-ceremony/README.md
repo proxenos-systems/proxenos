@@ -17,6 +17,7 @@ entry points and the staged signing plan are session S4's.
 | The version-5 request decode | `decode_request`, `CeremonyRequest`, `RequestError`, `petname_error`, `grant_id_error` | `CeremonyRequest.swift` |
 | The replay ledger's key | `canonical_digest` | `CeremonyRequest.canonicalDigest` |
 | The phone's record and its anchor, as JSON | `Baseline`, `BaselineAnchor` (`regression`, `advanced`), `baseline_to_json` / `baseline_from_json`, `anchor_to_json` / `anchor_from_json` | `Baseline.swift` |
+| Both diffs | `MembershipDiff::compute`, `GrantDiff::compute` (reissue pairing by `reissue_key`) | `MembershipDiff.swift`, `GrantDiff.swift` |
 | The engine's pure part | `preflight`, `recovery_baseline`, `CeremonyError` (every text, the sign-only ones included) | `CeremonyEngine.swift` |
 
 Rules with a Rust implementation are called, never copied: the relay set rule,
@@ -58,6 +59,17 @@ test in `tests/table/decode.rs`:
 A malformed file refuses with Foundation's own sentence ("The data couldn’t be
 read because it is missing." or "… isn’t in the correct format."); the path
 where it failed is carried beside the text, not in it.
+
+## The diffs, against iOS
+
+Two Swift behaviours are carried on purpose. Swift's `String ==` folds
+canonically equivalent spellings, so the petname-collision check compares NFC
+forms (`a_canonically_equivalent_petname_collides`); the grant field rows
+compare bytes, as Swift does there. Where Swift searches a dictionary for the
+first match (one petname borne by two identities), its order is the
+dictionary's hash order, which varies between launches; this crate names the
+lowest uuid. A reissue key is a record's signing bytes from the signing
+crates, as iOS builds it through the shim.
 
 ## The baseline's JSON, against iOS
 
