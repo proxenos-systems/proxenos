@@ -1,8 +1,30 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-iroh17-normative-1 | 2026-12-15 | Operator, approving the arbiter-reviewed wording by name: the iroh floor in invariants.md's iroh bullet and in the mesh rules' headline becomes 1.7.0, with what 1.7.0 adds and the two pins that hold it, the relay page list is stamped iroh-relay 1.7.0, and the spin test's 1.7.0 result is added from its cited run. [§](#rr-iroh17-normative-1--the-iroh-170-floor-in-the-normative-texts) |
+| rr-iroh17-pin-1 | 2026-12-15 | Operator and arbiter: the post-quantum key exchange is pinned by reading the agreed group from real handshakes, on the mesh endpoint and on agora's relay TLS; noq becomes a test-only dependency for the type the read needs, moving with iroh's version. [§](#rr-iroh17-pin-1--how-the-post-quantum-key-exchange-is-pinned) |
 | rr-iroh17-refused-1 | 2026-12-15 | Arbiter: with iroh 1.7.0, one dial refused over its source's share can count twice in the per-source cap's refused counter; the four tests that counted exactly one take one or two, the counter's doc says why, and the bump's commit is re-made with that change before it is pushed. [§](#rr-iroh17-refused-1--a-refused-post-quantum-dial-can-count-twice) |
 | rr-iroh17-locks-1 | 2026-12-15 | Arbiter: the iroh 1.7.0 bump also moves rustls-webpki and webpki-roots in the iroh-mesh spike's lock, to the versions the workspace lock holds, and moves the context-delta spike's lock to iroh 1.7.0, since its harness takes proxenos-ipc by path. [§](#rr-iroh17-locks-1--two-more-locks-move-with-the-iroh-170-bump) |
 | rr-iroh17-plan-1 | 2026-12-15 | Operator and arbiter: the mesh moves to iroh 1.7.0 and its default post-quantum key exchange on ring, adding RustCrypto's ml-kem and seven other crates transitively; the relay's TLS takes iroh-relay's provider; relay protocol v3 stays off as an owed item; the 1.7 rollout is its own later step, relay first. [§](#rr-iroh17-plan-1--iroh-170-with-post-quantum-key-exchange-by-default) |
+
+### rr-iroh17-normative-1 — the iroh 1.7.0 floor in the normative texts
+
+- **Date:** 2026-12-15
+- **Decided by:** operator, approving by name the wording the arbiter reviewed (the builder's draft)
+- **Status:** in force
+- **Question:** The iroh 1.7.0 move makes invariants.md's iroh bullet and the mesh rules' headline untrue: both state a 1.5.0 floor, the bullet quotes a 1.5.0 caret and dates the relay's public page list to iroh-relay 1.5.0. What do they say now?
+- **Decision:** Both texts take a 1.7.0 floor and name 1.7.0's default post-quantum key exchange; the bullet names the two pins that hold it, places upstream's path-open guard in 1.4.0 through 1.7.0, quotes a 1.7.0 caret, and stamps the unchanged page list iroh-relay 1.7.0. The spin test's result on 1.7.0 joins its list once the cited run exists.
+- **Why:** A re-read of iroh 1.7.0 found the page list and the guard unchanged, and an uncited run of the spin test passed on 1.7.0 before the wording went to the operator, so the text they approved already held.
+- **Supersedes:** none
+
+### rr-iroh17-pin-1 — how the post-quantum key exchange is pinned
+
+- **Date:** 2026-12-15
+- **Decided by:** operator (the test-only noq dependency) and arbiter (the pins' design)
+- **Status:** in force
+- **Question:** iroh 1.7.0 does not make the agreed key exchange group public. How does a test show that two 1.7 endpoints, and a seat and agora's relay, agree on X25519MLKEM768?
+- **Decision:** The mesh pin downcasts the connection's handshake data to noq's rustls type and reads the agreed group on both ends, failing by name if the downcast or the group is missing; noq is a dev-dependency only, with default features off and rustls on, at a version that moves with iroh's. The relay pin builds agora's relay TLS on one named provider function and reads the group a 1.7 seat's provider agrees with it. Each pin is proved by a splice that removes the hybrid, run uncited first.
+- **Why:** Reading the agreed group, not the offered list, is what shows the exchange took place.
+- **Supersedes:** none
 
 ### rr-iroh17-refused-1 — a refused post-quantum dial can count twice
 

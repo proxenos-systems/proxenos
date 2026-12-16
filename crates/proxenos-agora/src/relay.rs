@@ -73,6 +73,15 @@ pub(crate) fn log_relay_up(
     );
 }
 
+/// The crypto provider the relay's TLS (HTTPS, and QAD, which inherits it) is
+/// built on: iroh-relay's, not bare ring. It offers X25519MLKEM768 first, so
+/// the seat-to-relay leg takes the same post-quantum key exchange as
+/// seat-to-seat QUIC, and X25519 with an older client. The test that pins
+/// that key exchange builds its relay on this same function.
+pub(crate) fn relay_tls_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    iroh_relay::tls::default_provider()
+}
+
 /// The relay server's configuration, built without touching the network:
 /// the relay listener behind `gate`, plus the QAD listener exactly when
 /// `[relay.tls]` is set. QAD inherits the relay's TLS config (iroh-relay
@@ -83,15 +92,10 @@ fn server_config(section: &RelaySection, gate: Arc<MeshAccessControl>) -> relay:
     relay_config.access = gate;
     let mut quic = None;
     if let Some(tls) = &section.tls {
-        // iroh-relay's provider, not bare ring: it offers X25519MLKEM768
-        // first, so the seat-to-relay leg (HTTPS and QAD) takes the same
-        // post-quantum key exchange as seat-to-seat QUIC, and X25519 with an
-        // older client.
-        let server_config =
-            rustls::ServerConfig::builder_with_provider(iroh_relay::tls::default_provider())
-                .with_safe_default_protocol_versions()
-                .expect("protocols supported by ring")
-                .with_no_client_auth();
+        let server_config = rustls::ServerConfig::builder_with_provider(relay_tls_provider())
+            .with_safe_default_protocol_versions()
+            .expect("protocols supported by ring")
+            .with_no_client_auth();
         let acme = relay::AcmeConfig::letsencrypt(tls.prod_acme)
             .domains(vec![tls.domain.clone()])
             .contact(vec![format!("mailto:{}", tls.contact)])
