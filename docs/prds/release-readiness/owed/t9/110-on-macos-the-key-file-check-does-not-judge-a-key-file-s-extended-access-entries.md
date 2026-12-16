@@ -21,7 +21,7 @@
 > MET, 2 run / 1 failed (`a_key_that_would_inherit_an_allow_entry_is_never_written`); S6v2
 > (`92c43ab12085bc17`), no check on the state directory: `20261216-190556Z-46308-000000` MET, 1 run
 > / 1 failed; S7v4 (`93cd1f7fce776864`), no check at load: `20261216-190625Z-50595-000000` MET, 2
-> run / 1 failed (`a_key_file_with_an_extended_allow_entry_is_refused`); S15v3 (`7ee19b4ea5d2e888`),
+> run / 1 failed (`a_key_file_with_an_extended_allow_entry_is_refused`); S15v3 (`7ee19b4ea5d2e881`),
 > the path unquoted: `20261216-190848Z-90327-000000` MET, 2 run / 2 failed, and
 > `20261216-190900Z-94547-000000` MET, 1 run / 1 failed; S16v3 (`aa43b077ab6e1b3b`), a directory's
 > fix not recursive: `20261216-190945Z-13449-000000` MET, 2 run / 1 failed, and

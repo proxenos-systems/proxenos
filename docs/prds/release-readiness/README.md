@@ -7180,8 +7180,8 @@ nothing under tools/iroh-interop, and docs. future/0121 stays Open for its Part 
 the items below are indexed by `results/T9e.jsonl`, registered in
 `results/evidence-registry.json`, and their cited runs' verdicts are
 `results/transcripts/T9e/evidence/verdicts.jsonl`. PR #948's branch, its cited head 5e9ed2a5, the merge of main f69999aa into e0219265. One batch at
-5e9ed2a5 on the lane's Mac (macOS 27.2.1, arm64; panoptest 0.6.0-dev) under the mac-dev lock,
-the predictions frozen first (rr-948-freeze-1), on a clean tree dirty only by the splice: fifteen
+5e9ed2a5 on the lane's Mac (panoptest 0.6.0-dev), the predictions frozen first (rr-948-freeze-1),
+on a clean tree dirty only by the splice: fifteen
 splices in seventeen runs and two controls. The predictions, the patches, the runner and the batch
 log are in `results/transcripts/T9e/`, their local paths shortened (the unshortened runner and
 predictions are kept outside the repository). After 5e9ed2a5, up to this record's rev, the branch has
@@ -7230,7 +7230,7 @@ Windows run.)*
     `a_state_dir_with_an_extended_allow_entry_is_refused`. S7v4, no check at load
     (`93cd1f7fce776864`): `20261216-190625Z-50595-000000` MET, 2 run / 1 failed,
     `a_key_file_with_an_extended_allow_entry_is_refused`. S15v3, the path unquoted
-    (`7ee19b4ea5d2e888`): key files `20261216-190848Z-90327-000000` MET, 2 run / 2 failed; state
+    (`7ee19b4ea5d2e881`): key files `20261216-190848Z-90327-000000` MET, 2 run / 2 failed; state
     directory `20261216-190900Z-94547-000000` MET, 1 run / 1 failed. S16v3, a directory's fix not recursive
     (`aa43b077ab6e1b3b`): key files `20261216-190945Z-13449-000000` MET, 2 run / 1 failed (the inherit
     test); state directory `20261216-190955Z-19819-000000` MET, 1 run / 1 failed. S18v2, the refusal names
@@ -7242,14 +7242,16 @@ Windows run.)*
     the list, both of which refuse and which no call here can make.
   - **Deviations:** a path holding a single quote still breaks the quoted fix, and when the key's
     temp file is already gone at clean-up an inherited-entry refusal comes back as an I/O error
-    carrying its text; both declined in the local round (rr-batch-d-fix1-1).
+    carrying its text; the first declined in local round 1's triage (rr-batch-d-fix1-1), the
+    second in round 2's (a76c6b59).
 - **owed/release-readiness/t9/111 — the Windows key-file owner set is one rule, pinned on
   every platform: PARTLY MET, the Win32 read has not run on a Windows seat**
   - **What shipped** (PR #948): `file_owner_admitted`
     (`crates/proxenos-ipc/src/dir_custody.rs`), the daemon's account, SYSTEM or Administrators,
     shared by the state files' rule and, on Windows, by the mesh key loaders before the DACL
-    check (ca5bf005, rr-windows-owner-1); the refusal prints both `icacls` commands that fix it
-    (a76c6b59, e0219265).
+    check (ca5bf005, rr-windows-owner-1); the refusal says the next load also refuses the file if
+    its permissions let another account in, and prints one command, `icacls "<path>" /setowner
+    *<this process's SID>`, from an elevated prompt (a76c6b59, e0219265).
   - **The pins, each splice at 5e9ed2a5** (`discriminate`): S12v2, any owner admitted
     (`27ae0f3388c0487c`): `20261216-190632Z-52217-000000` MET, 3 run / 2 failed,
     `file_owner_admitted_is_exactly_the_account_system_and_administrators_table` and
