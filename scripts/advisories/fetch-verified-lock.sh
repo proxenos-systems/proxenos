@@ -17,20 +17,20 @@
 #   - the run lists exactly one artifact named `bun-autofix-verified`, and
 #     it hashes to that line. The hash is what holds: an artifact name is
 #     not unique in a run (measured, below), and a second one may be the fix
-#     job's npm code at work, so a run that lists any count but one is
-#     refused before the download.
+#     job's npm code at work, or come from a re-run of the verify job, so a
+#     run that lists any count but one is refused before the download.
 # Exit 0 only after the copy; any other outcome changes nothing.
 #
 # Measured by owed/release-readiness/t9/31's adversarial drill (2026-12-15,
 # upload-artifact v7.0.2): lines the fix job printed (as plain text, in the
 # form gh prints, as notice and warning commands and in a log group) did not
-# reach the verify job's log (run 49737496123; this script
-# copied the genuine lock); and the verify job's upload of a name the fix
-# job had already used succeeded, leaving two artifacts of that name (run
-# 49737500030; this script refused on the hash). The drill measures what a
-# step can print or upload, not a direct call to GitHub's log or artifact
-# service with the job's own runtime token. A later artifact-action pin
-# re-opens both facts.
+# reach the verify job's log (run 49737496123; this script copied the
+# genuine lock); and the verify job's upload of a name the fix job had
+# already used succeeded, leaving two artifacts of that name (run
+# 49737500030; the script then refused on the hash, and now refuses on the
+# count). The drill measures what a step can print or upload, not a direct
+# call to GitHub's log or artifact service with the job's own runtime token.
+# A later artifact-action pin re-opens both facts.
 set -euo pipefail
 
 run="${1:?usage: fetch-verified-lock.sh <run-id> [owner/repo]}"
@@ -52,7 +52,7 @@ count="$(gh api --paginate "repos/$repo/actions/runs/$run/artifacts?per_page=100
   --jq '.artifacts[] | select(.name == "bun-autofix-verified") | .id' | wc -l | tr -d ' ')" \
   || fail "could not list run $run's artifacts (no network?)"
 [ "$count" = 1 ] \
-  || fail "run $run lists $count artifacts named bun-autofix-verified, not exactly one (a second may be the fix job's; take a fresh run)"
+  || fail "run $run lists $count artifacts named bun-autofix-verified, not exactly one (a second may be the fix job's, or a re-run of the verify job's; take a fresh run)"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT

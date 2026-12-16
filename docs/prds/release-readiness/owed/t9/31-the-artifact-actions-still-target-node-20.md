@@ -3,9 +3,9 @@
 > **Kind:** hardening
 > **Owed-because:** later-phase
 > **Blocking:** Gate RELEASE (REL-5): the pins are node24 since PR #945, and the adversarial drill
-> ran on 2026-12-15; what still holds it is step 5's one `ci.yml` dispatch on main after PR #948
-> merges, which runs the artifact producers. The item's own trigger names the next release cut and
-> the go-public gate (rr-owed-gates-1117-1).
+> ran on 2026-12-15; what still holds it is step 5's one `ci.yml` dispatch on main, which runs the
+> artifact producers. The item's own trigger names the next release cut and the go-public gate
+> (rr-owed-gates-1117-1).
 > **Filed:** 2026-11-04 — rr-advisories-lane builder (the advisories drill), by the operator ruling of 2026-11-04 (advlane-3 Q9: the advisories-lane plan, its question 9)
 
 ## Shipped so far (2026-12-15)
@@ -30,8 +30,9 @@ re-check, the drill, ran on 2026-12-15 (below):
   branches off main, each adding steps to the fix job (the logs, artifact lists and downloads
   are kept outside the repository; the runs' artifacts expire on 2026-12-30):
   - Arm L, run 49737496123: the fix job printed a forged `VERIFIED-SHA256` line as plain text, in
-    the form gh prints, as notice and warning commands and in a log group. The verify job's own log held one such line, the genuine hash, and the fetch
-    script copied the genuine lock (rc 0). A job's printed lines do not reach another job's log.
+    the form gh prints, as notice and warning commands and in a log group. The verify job's own log
+    held one such line, the genuine hash, and the fetch script copied the genuine lock (rc 0). A
+    job's printed lines do not reach another job's log.
   - Arm N, run 49737500030: the fix job uploaded a forged lock as `bun-autofix-verified` first.
     The verify job's upload of the same name still succeeded, so the run listed two artifacts of
     that name, and a download by name returned the forged one. The script refused on the hash
@@ -44,11 +45,10 @@ re-check, the drill, ran on 2026-12-15 (below):
 - Step 5: the `ci.yml` pull-request lanes that use artifacts ran green on PR #945's run
   49723127373; the advisories lane ran in the drill. Not run, with the reason:
   `branch-bundles.yml` (the producers' steps, run by the `ci.yml` dispatch), `fuzz-explore.yml`
-  (its upload runs only on a crash) and `release.yml` (a tag push only; the same pins in the same
-  steps as the producers).
+  (its upload step runs on every run but uploads only when libFuzzer wrote a crash or hang file)
+  and `release.yml` (a tag push only; the same pins in the same steps as the producers).
 
-Still owed: step 5's one `ci.yml` dispatch on main after PR #948 merges, which runs the
-artifact producers.
+Still owed: step 5's one `ci.yml` dispatch on main, which runs the artifact producers.
 
 ## The gap
 
