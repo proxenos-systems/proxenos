@@ -14,18 +14,21 @@
 #   - the job named frontend-autofix-verify concluded `success`;
 #   - that job's OWN log (fetched by its job id) holds exactly one
 #     `VERIFIED-SHA256 <hex>` line;
-#   - the `bun-autofix-verified` artifact hashes to it. A v4 artifact name is
-#     unique in a run, so if the fix job claimed the name first, the verify
-#     job's upload failed and the first check refuses.
+#   - the `bun-autofix-verified` artifact hashes to it. An artifact name is
+#     unique in a run (upload-artifact v4 and later; the pinned v7.0.2's
+#     README: names must be unique, artifacts are immutable), so if the fix
+#     job claimed the name first, the verify job's upload failed and the
+#     first check refuses.
 # Exit 0 only after the copy; any other outcome changes nothing.
 #
 # Two platform facts this rests on are ASSUMED: a job cannot write another
 # job's log (each log line is attributed to its job; `gh run view --log`
 # prints that job's name first, seen on run 39583578755), and
-# actions/upload-artifact@v4 refuses a second artifact of the same name in
-# one run. Advisories was re-enabled on 2026-11-04 by the operator's ruling,
-# after a drill that passed the happy path (run 41914402338: this script rc 0
-# against the verify job's hash). A happy path tests neither fact. The
+# actions/upload-artifact (v4 and later; pinned at v7.0.2) refuses a second
+# artifact of the same name in one run. Advisories was re-enabled on
+# 2026-11-04 by the operator's ruling, after a drill that passed the happy
+# path (run 41914402338: this script rc 0 against the verify job's hash). A
+# happy path tests neither fact. The
 # adversarial drill that does runs after the artifact-action bump
 # (owed/release-readiness/t9/31).
 set -euo pipefail
