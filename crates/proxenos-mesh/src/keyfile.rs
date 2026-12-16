@@ -15,6 +15,10 @@
 //!   one owned by any user but the process's effective user (root included:
 //!   a root process's own files pass, and a non-root process reads a
 //!   root-owned key only through a grant beyond its mode);
+//! - on macOS it also refuses a key file carrying an extended ALLOW entry,
+//!   its own or inherited, and the create path refuses a new file that
+//!   inherited one from its directory before the first secret byte (owed
+//!   release-readiness/t9/110; the read is `proxenos_ipc`'s);
 //! - `Zeroizing` in memory; never logged (the `EndpointId` is what's logged).
 //!
 //! **Custody equivalence (byzantion/7.3, `future/0036` half b — stated
@@ -156,6 +160,36 @@ pub enum KeyfileError {
         /// The process's effective user.
         euid: u32,
     },
+    /// macOS (owed release-readiness/t9/110): the key file carries an
+    /// extended access entry that ALLOWS access, its own or inherited. Such
+    /// an entry grants access in addition to the mode (acl(3)), so a 0600
+    /// file can still let another user in; refused like a mode beyond the
+    /// owner. Deny entries pass. Fix: remove the file's entries.
+    #[cfg(target_os = "macos")]
+    #[error(
+        "mesh key at {path} carries an extended access entry allowing access its mode does \
+         not show; refusing. Remove the file's entries: chmod -N {path}"
+    )]
+    ExtendedAllowEntry {
+        /// The offending path.
+        path: String,
+    },
+    /// macOS (owed release-readiness/t9/110): a new key file, opened
+    /// owner-only, came with an extended allow entry inherited from its
+    /// directory; it is removed before any secret byte is written. Fix:
+    /// remove the directory's entries.
+    #[cfg(target_os = "macos")]
+    #[error(
+        "a new mesh key at {path} inherited an extended access entry allowing access from \
+         {dir}; refusing, and nothing was written. Remove the directory's entries: \
+         chmod -N {dir}"
+    )]
+    InheritedAllowEntry {
+        /// The key's path.
+        path: String,
+        /// The directory it inherits from.
+        dir: String,
+    },
     /// The key file is not 64 hex chars encoding 32 bytes (a write cut
     /// short included): never read, never replaced.
     #[error(
@@ -291,6 +325,16 @@ fn check_permissions(path: &Path, meta: &std::fs::Metadata) -> Result<(), Keyfil
     {
         use std::os::unix::fs::MetadataExt;
         check_unix(path, meta.mode(), meta.uid(), rustix::process::geteuid())?;
+    }
+    // After the mode and owner, which do not show an extended entry.
+    #[cfg(target_os = "macos")]
+    {
+        let file = std::fs::File::open(path).map_err(|e| KeyfileError::io(path, e))?;
+        if proxenos_ipc::has_extended_allow_entry(&file).map_err(|e| KeyfileError::io(path, e))? {
+            return Err(KeyfileError::ExtendedAllowEntry {
+                path: path.display().to_string(),
+            });
+        }
     }
     #[cfg(windows)]
     {
@@ -521,6 +565,35 @@ fn write_new_owner_only(
     #[cfg(windows)]
     let mut file =
         proxenos_ipc::create_owner_only_file(path).map_err(|e| KeyfileError::io(path, e))?;
+    // The mode is 0600 from the open, but on macOS the new file also takes a
+    // copy of each inheritable entry of its directory, allow entries
+    // included (measured: module docs of `proxenos_ipc`'s `macos_acl`). So
+    // it is judged here, before the first secret byte, and removed if it
+    // fails.
+    #[cfg(target_os = "macos")]
+    {
+        let refusal = match proxenos_ipc::has_extended_allow_entry(&file) {
+            Ok(false) => None,
+            Ok(true) => Some(KeyfileError::InheritedAllowEntry {
+                path: path.display().to_string(),
+                dir: path
+                    .parent()
+                    .unwrap_or_else(|| Path::new("."))
+                    .display()
+                    .to_string(),
+            }),
+            Err(e) => Some(KeyfileError::io(path, e)),
+        };
+        if let Some(refusal) = refusal {
+            drop(file);
+            let removed = std::fs::remove_file(path);
+            if removed.is_err() {
+                let cause = std::io::Error::other(refusal.to_string());
+                return Err(KeyfileError::io(path, left_behind(cause, path, removed)));
+            }
+            return Err(refusal);
+        }
+    }
     // Closed before any cleanup: with the share-nothing Windows handle open,
     // even our own by-name remove_file would fail.
     let written = write(&mut file, bytes);
@@ -714,6 +787,85 @@ mod tests {
             text.contains("S-1-1-0"),
             "the refusal names the offending principal: {text}"
         );
+    }
+
+    /// Add one macOS extended entry with `chmod +a`; only its exit status
+    /// is read.
+    #[cfg(target_os = "macos")]
+    fn add_acl_entry(path: &Path, entry: &str) {
+        let status = std::process::Command::new("/bin/chmod")
+            .arg("+a")
+            .arg(entry)
+            .arg(path)
+            .status()
+            .expect("run /bin/chmod");
+        assert!(status.success(), "chmod +a {entry:?} {}", path.display());
+    }
+
+    // owed release-readiness/t9/110: an allow entry on a 0600 key file the
+    // process owns is refused by every loader, and the refusal names the fix.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_key_file_with_an_extended_allow_entry_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("transport.key");
+        load_or_create_transport_key(&path).unwrap();
+        add_acl_entry(&path, "nobody allow read");
+        for err in [
+            load_or_create_transport_key(&path).err(),
+            load_transport_key(&path).err(),
+            load_capability_key(&path).err(),
+            load_or_create_capability_key(&path).err(),
+        ] {
+            let err = err.expect("refused");
+            assert!(
+                matches!(err, KeyfileError::ExtendedAllowEntry { .. }),
+                "{err:?}"
+            );
+            let text = err.to_string();
+            assert!(
+                text.contains(&format!("chmod -N {}", path.display())),
+                "the refusal names the fix: {text}"
+            );
+        }
+    }
+
+    // Deny entries only narrow access (macOS puts one on home folders): a
+    // key carrying only those loads.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_key_file_with_only_deny_entries_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("transport.key");
+        let made = load_or_create_transport_key(&path).unwrap().endpoint_id();
+        add_acl_entry(&path, "everyone deny delete");
+        add_acl_entry(&path, "nobody deny read");
+        assert_eq!(load_transport_key(&path).unwrap().endpoint_id(), made);
+    }
+
+    // A key created in a directory with an inheritable allow entry would
+    // carry a copy of it: refused before a secret byte is written, nothing
+    // left at the key's name or the temp's, and the fix is the directory's.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_key_that_would_inherit_an_allow_entry_is_never_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let mesh = dir.path().join("mesh");
+        std::fs::create_dir(&mesh).unwrap();
+        add_acl_entry(&mesh, "nobody allow read,file_inherit");
+        let path = mesh.join("transport.key");
+        let err = load_or_create_transport_key(&path).unwrap_err();
+        assert!(
+            matches!(err, KeyfileError::InheritedAllowEntry { .. }),
+            "{err:?}"
+        );
+        let text = err.to_string();
+        assert!(
+            text.contains(&format!("chmod -N {}", mesh.display())),
+            "the refusal names the directory's fix: {text}"
+        );
+        let left: Vec<_> = std::fs::read_dir(&mesh).unwrap().collect();
+        assert!(left.is_empty(), "nothing left behind: {left:?}");
     }
 
     /// The load-bearing Windows creation test (no unix twin): the created

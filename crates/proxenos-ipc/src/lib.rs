@@ -46,6 +46,11 @@ mod peer;
 // (that crate is `unsafe`-free; the Win32 FFI lives here).
 #[cfg(windows)]
 mod file_acl;
+// macOS-only (owed release-readiness/t9/110): whether a file or directory
+// carries an extended allow entry, the read behind the owner-only checks of
+// the mesh key files and the state directory (both crates are `unsafe`-free).
+#[cfg(target_os = "macos")]
+mod macos_acl;
 // gortyn/8.1 (P8-7a): who may serve an upstream agent pipe — the
 // platform-neutral comparison; the owner read is `pipe_security`'s.
 mod pipe_server;
@@ -115,6 +120,8 @@ pub use listener::{
     agent_door_pipe_name, agent_door_socket_path, is_local_pipe_path, local_pipe_name,
     local_pipe_name_opened_as_written, pipe_name_opens_as_written, runtime_dir_listeners,
 };
+#[cfg(target_os = "macos")]
+pub use macos_acl::has_extended_allow_entry;
 #[cfg(unix)]
 pub use peer::read_peer_info;
 #[cfg(any(unix, windows))]
