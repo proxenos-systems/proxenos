@@ -48,6 +48,28 @@ run under load):** the factor check's helper call has a 2 s budget
 asks for the PIN. That is fail-closed: nothing unlocks. **Product fact:** a factor check on a
 heavily loaded machine can ask for the PIN again.
 
+## Seen again at a far lower load (2026-12-15)
+
+A full gate run on mac-dev, at the tip of PR #943 (a Markdown-only change), failed three more
+proxd tests in `grants::signing::ask::tests`
+(`crates/proxenos-daemon/src/grants/signing/ask_tests.rs`):
+
+- `a_sandbox_holding_32_asks_yields_the_next_sheet_to_another_sandbox` (:989) got
+  `ApprovalTimeout` where `Sign` was expected, after 6.5 s;
+- `a_stale_set_never_withholds_a_row_that_records_a_spend_or_an_approval` (:2729) timed out
+  after 15 s waiting for an approval helper's request, the wait helper's panic at :729 again;
+- `a_deadline_during_a_successful_spend_is_a_counted_timeout` (:2244) was killed at 360 s.
+
+The load average at the end of the run read 11.67, 14.72 and 15.85, against 82 to 88 for the five
+tests above. nextest stopped at the first failures, with 1256 of 4138 tests run. One re-run of the
+full gate on the same tree, with no other heavy run beside it, passed; its one-minute load read
+11.91 at the start and 11.81 at the end, so the load average alone does not tell the two runs apart.
+
+The cause is not established. A reading of the code, not proved by a run: the third test waits on
+`entered` with no time limit, and an ask whose own 3 s deadline passes before the spend starts
+never reaches it, so a stall there shows as a hang. These three are owed the same answer as the
+five.
+
 ## What is owed
 
 For each of the five tests: whether its deadline measures the product's behaviour or only the
