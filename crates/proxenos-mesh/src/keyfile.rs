@@ -52,8 +52,9 @@
 //! write UTF-16 — use `Set-Content -Encoding ascii -NoNewline`), and a file
 //! copied in by a DIFFERENT account is owned by that account, so any grant
 //! back to the daemon's user reads as "beyond the file owner" and is refused
-//! — transfer ownership too (the `chown` analogue:
-//! `icacls <path> /setowner <daemon-account>`).
+//! — transfer ownership too (the `chown` analogue, from an elevated prompt:
+//! `icacls "<path>" /setowner *<daemon-account-sid>`; the refusal prints it
+//! filled in).
 //!
 //! Since byzantion/3.1 the same custody discipline covers the seat's
 //! **capability signing key** (`<state_dir>/mesh/capability.key` — the
@@ -151,8 +152,9 @@ pub enum KeyfileError {
     /// than the process's effective user; fix the owner (chown it to the
     /// user the service runs as) or re-provision. Windows (owed
     /// release-readiness/t9/111): an owner outside the trusted files' set
-    /// (the daemon's account, SYSTEM, Administrators); fix it with
-    /// `icacls <path> /setowner <daemon-account>` or re-provision.
+    /// (the daemon's account, SYSTEM, Administrators); fix it, from an
+    /// elevated prompt, with `icacls "<path>" /setowner *<daemon-account-sid>`
+    /// (the message prints it filled in) or re-provision.
     #[cfg(any(unix, windows))]
     #[cfg_attr(
         unix,
@@ -163,7 +165,7 @@ pub enum KeyfileError {
     #[cfg_attr(
         windows,
         error(
-            "mesh key at {path} is owned by {owner}, not this process's account, SYSTEM or Administrators; refusing"
+            "mesh key at {path} is owned by {owner}, not this process's account, SYSTEM or Administrators; refusing. Make this process's account its owner, from an elevated prompt: icacls \"{path}\" /setowner *{account}"
         )
     )]
     ForeignOwner {
@@ -175,6 +177,9 @@ pub enum KeyfileError {
         owner: u32,
         #[cfg(windows)]
         owner: String,
+        /// This process's account SID, the owner the printed fix sets.
+        #[cfg(windows)]
+        account: String,
         /// The process's effective user.
         #[cfg(unix)]
         euid: u32,
@@ -369,6 +374,8 @@ fn check_permissions(path: &Path, meta: &std::fs::Metadata) -> Result<(), Keyfil
             return Err(KeyfileError::ForeignOwner {
                 path: path.display().to_string(),
                 owner,
+                account: proxenos_ipc::current_process_user_sid()
+                    .map_err(|e| KeyfileError::io(path, e))?,
             });
         }
         if let Some(principal) =
@@ -606,8 +613,11 @@ fn write_new_owner_only(
             Ok(false) => None,
             Ok(true) => Some(KeyfileError::InheritedAllowEntry {
                 path: path.display().to_string(),
+                // A bare file name's parent is the empty path, which the
+                // pasted fix could not name: the current directory then.
                 dir: path
                     .parent()
+                    .filter(|dir| !dir.as_os_str().is_empty())
                     .unwrap_or_else(|| Path::new("."))
                     .display()
                     .to_string(),
@@ -862,8 +872,33 @@ mod tests {
                 );
                 let text = err.to_string();
                 assert!(text.contains(owner), "the refusal names the owner: {text}");
+                let account = proxenos_ipc::current_process_user_sid().unwrap();
+                assert!(
+                    text.contains(&format!("/setowner *{account}")),
+                    "the fix names this process's account: {text}"
+                );
             }
         }
+    }
+
+    /// The Windows owner refusal names a fix that works when pasted: the
+    /// path quoted (a state directory can hold a space), the account by SID.
+    /// Plain, not ignored, so CI's Windows lane runs it.
+    #[cfg(windows)]
+    #[test]
+    fn the_foreign_owner_refusal_prints_a_pasteable_fix() {
+        let err = KeyfileError::ForeignOwner {
+            path: r"D:\proxenos state\mesh\transport.key".to_string(),
+            owner: "NT AUTHORITY\\NETWORK SERVICE (S-1-5-20)".to_string(),
+            account: "S-1-5-21-1-2-3-1001".to_string(),
+        };
+        let text = err.to_string();
+        assert!(
+            text.ends_with(
+                r#"icacls "D:\proxenos state\mesh\transport.key" /setowner *S-1-5-21-1-2-3-1001"#
+            ),
+            "{text}"
+        );
     }
 
     /// Owed release-readiness/t9/111, the other way: an owner inside the set
