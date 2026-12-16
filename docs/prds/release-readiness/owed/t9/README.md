@@ -280,7 +280,7 @@
 
 **[138](./138-the-review-s-medium-and-low-recipes-are-unread-at-the-new-pin.md)** the review's medium and low recipes are unread at the new pin — Owed · limitation · later-phase.
 
-<!-- owed/release-readiness/t9/139: unfiled -->
+**[139](./139-a-seat-that-redials-as-its-place-frees-can-wait-out-a-half-hello.md)** A seat that redials as its place frees can wait out a half hello — Owed · defect · low · later-phase.
 
 <!-- owed/release-readiness/t9/140: unfiled -->
 

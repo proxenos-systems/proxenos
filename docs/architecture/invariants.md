@@ -4717,7 +4717,8 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   (`crates/proxenos-agora/tests/coord/path_open_spin.rs`: raw iroh endpoints,
   three held connections, a short-lived dial every 0.5 s, the relay shut down).
   It FAILS on registry 1.2.0 (220 % of one core ~145 s into the outage) and
-  PASSES on 1.4.1 (record T13n) and on 1.5.0 (record T13t). It stays
+  PASSES on 1.4.1 (record T13n), on 1.5.0 (record T13t) and on 1.7.0
+  (record T13ze). It stays
   `#[ignore]`d by decision (~3.5–5 min of wall clock) and is RUN BY HAND at
   every iroh version move through panoptest's `discriminate-ignored` suite: a
   version without the fix (registry 1.2.0) must fail it and the new one pass it.

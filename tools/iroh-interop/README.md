@@ -42,4 +42,4 @@ manifest's `=` pins. Regenerate each `Cargo.lock.pinned` from that side's
 proxenos lock, and check the `version` line each build prints.
 
 First run: record T13n (iroh 1.2.0 → 1.4.1, 2026-11-05). Second: iroh
-1.4.1 → 1.5.0, record T13t.
+1.4.1 → 1.5.0, record T13t. Third: iroh 1.5.0 → 1.7.0, record T13ze.

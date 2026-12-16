@@ -14,6 +14,8 @@ hostile relay cannot pass that signature on to another relay. A 1.7.0 seat
 already offers v3. A relay offers it only when its configuration names its own
 relay URLs, and agora's names none, so after the move to iroh 1.7.0 every seat
 and relay still agree on v2, a fleet running 1.5.0 and 1.7.0 at once included.
+The interop matrix connects the two versions in every combination (record
+T13ze).
 
 ## Bounds
 
