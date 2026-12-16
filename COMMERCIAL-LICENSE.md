@@ -24,16 +24,15 @@ This commercial license is named **`LicenseRef-Proxenos-Commercial`**. It is the
 SPDX identifier carried by the in-repo commercial tier — the multi-user /
 enterprise `ee/` directory (see
 [ADR 0010](docs/decisions/0010-coordinator-open-closed.md)). The directory
-exists as scaffolding since byzantion/2.1, and its license TERMS live in
+has held its first crate since byzantion/10.3, and its license TERMS live in
 [`ee/COMMERCIAL-LICENSE.md`](ee/COMMERCIAL-LICENSE.md) (this file is the
-prospectus — why and whom to contact; that file is the grant). Every authored
-file under `ee/` will begin with
+prospectus — why and whom to contact; that file is the grant). Every Rust
+source file under `ee/` begins with
 `// SPDX-License-Identifier: LicenseRef-Proxenos-Commercial` (not the AGPL header
 the rest of the workspace carries), `ee/` is outside the default workspace
 build, the CI license job enforces the header boundary in both directions, and
-the `deny.toml` license gate will accept this `LicenseRef` for `ee/` paths when
-the first crate lands. The AGPL core is unaffected — it remains
-`AGPL-3.0-only`.
+the `deny.toml` license gates accept this `LicenseRef`. The AGPL core is
+unaffected — it remains `AGPL-3.0-only`.
 
 **Contact:** dustin@proxenos.systems
 

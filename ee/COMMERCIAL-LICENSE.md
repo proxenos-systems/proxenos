@@ -23,8 +23,8 @@ fork of it on GitHub. This is the only right this license grants.
 
 **Any other use needs a written commercial agreement with the copyright
 holder.** That includes running the Commercial Software for any purpose,
-modifying it, distributing it in source or binary form, and offering it to
-others as a service.
+modifying it, distributing it in source or binary form other than through such
+a fork, and offering it to others as a service.
 
 ## Conditions
 

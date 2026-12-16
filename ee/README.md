@@ -53,8 +53,9 @@ root (0.x from birth — no lockstep bump at root phase closes).
   itself is circular, so the mechanism waits for the second `ee/` crate
   (`future/0039`, Open).
 - Contributions to `ee/` are not accepted at this time
-  ([`COMMERCIAL-LICENSE.md`](COMMERCIAL-LICENSE.md), Conditions); the rest of the
-  repository will take them under the Harmony HA-CAA once outside pull requests
-  open ([`CONTRIBUTING.md`](../CONTRIBUTING.md); coverage is the invariant).
+  ([`COMMERCIAL-LICENSE.md`](COMMERCIAL-LICENSE.md), Conditions); every
+  contribution to the rest of the repository is covered by the Harmony HA-CAA,
+  and outside pull requests are not open yet
+  ([`CONTRIBUTING.md`](../CONTRIBUTING.md); coverage is the invariant).
 
 [ADR 0010]: ../docs/decisions/0010-coordinator-open-closed.md

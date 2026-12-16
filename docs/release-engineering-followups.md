@@ -199,8 +199,8 @@ links here rather than carrying the detail inline.
   (3) **Commercial-license terms** — the `ee/` grant is v1.1 since 2026-12-15:
   view and study only; any other use needs a written agreement. Legal review of
   `COMMERCIAL-LICENSE.md` and `ee/COMMERCIAL-LICENSE.md` follows the source
-  release (the contact was filled with dustin@proxenos.systems at
-  `0.16.1`); nothing sells until the
+  release (rr-legal-review-timing-1) (the contact was filled with
+  dustin@proxenos.systems at `0.16.1`); nothing sells until the
   CLA is in force. (4) **SECURITY.md activation** — the contact was filled with
   security@proxenos.systems on 2026-10-28 (the address the company
   website's security.txt publishes); enable GitHub private vulnerability
@@ -832,8 +832,9 @@ links here rather than carrying the detail inline.
   [`self-hosted-ci-runner.md`](build/self-hosted-ci-runner.md).
 - **A separate GitHub identity for agent sessions (before the first tagged
   release or before outside pull requests open, whichever comes first;
-  rr-go-public-set-2, 2026-12-15, replacing rr-w1-3's go-public deadline of
-  2026-11-05)**. Agent sessions push as the operator's GitHub login, so no
+  rr-go-public-set-2, 2026-12-15, replacing the go-public deadline of rr-w1-3
+  and rr-w1-4, both 2026-11-05)**. Agent sessions push as the operator's
+  GitHub login, so no
   ruleset bypass, environment reviewer or tag rule can tell an agent's action
   from the operator's. Today a `v*` tag, a `desktop-release` approval and a
   Release publish are guarded from agents only by

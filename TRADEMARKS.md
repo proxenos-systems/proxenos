@@ -23,7 +23,9 @@ or a website is ours, or that we endorse it, is not.
 ## Uses that need no permission
 
 - **Redistributing an unmodified release**, as source or as a binary we built,
-  under its own name and logos.
+  under its own name and logos. Leave out the `ee/` directory, which its license
+  does not let you redistribute; a release without it still counts as unmodified
+  here.
 - **Names that work as part of the software:** file names, paths, crate names
   and commands such as `proxd` and `proxenos-*`. That is not use as a
   trademark.
