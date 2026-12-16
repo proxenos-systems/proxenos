@@ -158,8 +158,8 @@ Those stay owed as t8/10. There is no IPv6 rule, because QAD binds only the IPv4
 - **Network reports:** 26 `net_report generated`; 26 `udp_v4: true`; 26 `global_v4: Some`.
 - **The path to the Linux seat:** 60 samples. Direct 60, relay 0, mixed 0, unknown 0 (the sum,
   60, equals the total).
-- **Direct share:** 60 of 60 = 1.00, against the gating target of ≥ 0.95 for the LAN↔LAN
-  same-NAT class (`phase-1-mesh-transport.md:933`): pass, at ≥ 30 samples.
+- **Direct share:** 60 of 60 = 1.00, at ≥ 30 samples, recorded with no class and no pass or
+  fail: the records do not show the Linux seat's network during L0.
 - The host did not sleep.
 - There were 120 `path_report` lines across the seat's two supervised peers. The second peer
   was also direct in 60 of 60 samples.
@@ -174,7 +174,7 @@ The operator reported the Mac seat on the hotspot at 21:42 PST on 2026-12-15.
   checks).
 - **Direct share:** 60 of 60 = 1.00, recorded, with no target.
 - The host did not sleep. The second supervised peer was also direct in 60 of 60 samples.
-- **The proof that the leg ran on the hotspot.** The hotspot's subnet prefix appears on 186
+- **The Mac seat held a hotspot address during L1.** The hotspot's subnet prefix appears on 186
   lines of L1's byte range and on 0 lines of L0's. The arbiter counted it, and the prefix is not
   written here.
 - **Supporting only:** 36 of L1's `path_report` lines for the Linux seat start `rtt_ms=3` or
@@ -192,8 +192,13 @@ so `mesh=debug` is gone. After the operator's restart, the 2 minutes that follow
 
 - **Which address the direct path used.** `path_report` carries no address, so the log shows that
   the path was direct, not which address it used.
-- **Coverage.** One seat pair was gated (with the second peer's counts beside it), on two
+- **Coverage.** One seat pair was measured (with the second peer's counts beside it), on two
   networks, in one sitting.
+- **L0's class.** The records do not show the Linux seat's network during L0, so L0 is not graded
+  against byzantion's same-NAT target (`phase-1-mesh-transport.md:933`).
+- **That L1's direct path crossed the hotspot.** The Mac seat held a hotspot address during L1,
+  but `path_report` carries no address and the records do not show the seat's other interfaces
+  down, so L1's direct path is not shown to cross the hotspot.
 - **The CGNAT-to-NAT class.** The M3 plan placed L1 under byzantion's hard-pair row
   (`phase-1-mesh-transport.md:936`). These records do not show the hotspot network's NAT type, so
   L1 is not counted as a CGNAT-to-NAT measurement. That class is not measured here.
@@ -218,8 +223,9 @@ relay, and that byzantion/phase-1 M1.4's CGNAT-to-home-NAT 0.0 is a NAT result. 
 - `stayed relayed`, `stay relayed`, `deliberately NOT enabled`;
 - `finding 11`, `CGNAT`, `0.0 direct`, `iroh-relay 1.4.1`, `relay-only`.
 
-Raw captures under `results/transcripts/` (JSON, JSONL, logs, interop matrices) are data, not
-prose, and are out of class.
+Everything under a `results/transcripts/` folder is out of class: raw captures (JSON, JSONL,
+logs, interop matrices) are data, not prose, and the rest are other items' records of their own
+runs.
 
 **Fixed in this change:**
 - owed t8/09: the stale cause, version and firewall lines, plus a sentence on M1.4 and gortyn/2.4's
@@ -230,7 +236,9 @@ prose, and are out of class.
 
 **Not edited, because they are closed records.** Owed t8/09 carries the correction for each.
 - `docs/prds/byzantion/phase-1-mesh-transport.md:1145-1147` and `:1169-1171`.
-- `docs/prds/gortyn/results/M2.4-real-fleet.md:134-137` and `:339-341`.
+- `docs/prds/gortyn/results/M2.4-real-fleet.md:130`, `:134-137`, `:339-341` and `:434`.
+- `docs/prds/gortyn/phase-2-ssh-stream-bridge.md:284-287`: G1's close text, "no hole punch through
+  the carrier's CGNAT", on the same eight sessions as finding 11.
 - `spikes/iroh-mesh/results/M1.4.jsonl`.
 
 **Kept, still true:**
@@ -245,11 +253,44 @@ prose, and are out of class.
   - `docs/architecture/invariants.md:4685`, `:5199` and `:5420`;
   - `docs/prds/release-readiness/t8-free-relay-tier.md:230`;
   - `crates/proxenos-agora/src/relay.rs:12-20`.
+- The rest of the QAD code, its tests and its notes: the rest of
+  `crates/proxenos-agora/src/relay.rs`, its `logging.rs` and `cert.rs:633`, its
+  `Cargo.toml:97-100` and `tests/coord/nonmember_candidates.rs:5`; the root `Cargo.toml:394`;
+  `changelog.d/relay-quic-address-discovery.md` and `relay-candidates-before-admission.md`.
+- `docs/prds/release-readiness/t8-free-relay-tier.md:34` (off-LAN as the free tier's goal) and
+  `:1107`; owed t8/10 `:1`, `:6` and `:20-22`; owed t8/11 `:6`.
+- The spike relay's own files, true of that relay: `relay-config.toml.tmpl:46-49` and
+  `hetzner-cloud-init.sh:12`, under `spikes/iroh-mesh/scripts/`.
+- `relay-only` as a path mode, a test rig or a box shape, not a claim that off-LAN legs take the
+  relay: `spikes/iroh-mesh/` (sources, `Cargo.toml`, README and results), `spikes/context-delta/`,
+  `docs/spikes/context-delta-transport.md`, `tools/iroh-interop/`,
+  `crates/proxenos-agora/tests/coord/`, owed t8/11 `:84`, owed t13/20 `:22`, ADR 0012 `:142`,
+  ADR 0019 `:120`, ADR 0028 `:422`, `docs/future/0046` `:21`, `0190` `:1209` and `0219` `:60`,
+  `t8-free-relay-tier.md:185` and `:1302`, byzantion/phase-1 `:1033`, `:1062` and `:1142`,
+  byzantion/phase-5, byzantion/phase-10-billing `:651`, gortyn `M5-fleet-ops.md:203`,
+  `docs/prds/release-readiness/README.md:5398`, and owed t9's index line `:203` (a file name).
 - Rulings fragments, merged as-builts and records true of their own version.
-- The generated owed index line.
+- The generated owed index lines, t8/09's and t8/10's.
 - Plans, ADR quotes and closed-phase prose that treat CGNAT as a cost tail or a hard pair as an
   expectation, not a measured claim.
+- The CGNAT gating policy left open: `docs/future/0046` (§3 and its other CGNAT lines) and its
+  index line, ADR 0028 `:80` and `:90`, byzantion/phase-10-billing `:65`.
+- CGNAT as a scenario or a leg's name, not a NAT result: the bootstrapping member's slot case
+  (`crates/proxenos-agora/src/slots.rs:72`, byzantion/phase-10-audit-findings,
+  phase-10-billing `:560`, `:568` and `:1652`); the test tooling's CGNAT leg
+  (`tools/gortyn-m23/g3-flip.md`, `tools/gortyn-m24/`, `spikes/iroh-mesh/src/` and
+  `spikes/iroh-mesh/Cargo.toml:133`); `docs/versioning.md:153` and
+  `docs/prds/gortyn/phase-2-ssh-competitive-one-pager.md:156-157` (sessions through the bridge,
+  one leg behind CGNAT).
 
 **Out of class:**
-- `Cargo.toml:205` (an unrelated feature).
+- `Cargo.toml:205` and `crates/proxenos-prover/README.md:35` (an unrelated feature).
 - CGNAT as an address range, in the private-address refusals and their checker.
+- `7842` or `QAD` inside a hash, a timestamp or encoded test data: `Cargo.lock:2511`,
+  `docs/prds/byzantion/vllm-backend-design-notes.md:261`,
+  `docs/decisions/0023-evidence/console-s2.log`, and the fixtures under
+  `crates/proxenos-backends/tests/integration/fixtures/` and
+  `ee/crates/proxenos-entitlementd/tests/fixtures/appstore/`.
+- Machine records outside `transcripts/`: `docs/prds/gortyn/results/M2.4.jsonl`,
+  `docs/prds/release-readiness/results/T13n.jsonl`, and `spikes/iroh-mesh/results/M1.1.jsonl`
+  and `M5.5.jsonl`.

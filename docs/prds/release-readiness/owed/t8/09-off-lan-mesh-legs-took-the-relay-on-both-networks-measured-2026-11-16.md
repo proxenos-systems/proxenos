@@ -22,7 +22,7 @@ e74c5c74), so no seat learned a public address from the relay.
 
 A live read on 2026-11-20 and 21 found what that code read predicted:
 - neither relay listened on UDP 7842;
-- on a phone hotspot, every discovery probe timed out.
+- on a phone hotspot, all 8 of the Mac seat's `QADv4` probes timed out.
 
 Since then, M2 and two of M3's legs show discovery answering and the measured legs direct
 (docs/prds/release-readiness/results/transcripts/T8-09/README.md).
@@ -36,11 +36,12 @@ The relay side landed at 99d9d753: agora serves QUIC address discovery on UDP 78
 M3 is the live re-measure.
 
 > As of the T8-09 record (2026-12-16): M2 is done on both relays. M3's legs L0 (home LAN) and L1
-> (a phone hotspot) are done, both on 2026-12-16 (UTC). On each leg:
+> (a phone hotspot) were run, both on 2026-12-16 (UTC). On each leg:
 > - 26 of 26 of the Mac seat's network reports read `udp_v4: true`;
 > - its path to a Linux seat was direct in 60 of 60 samples.
 >
-> L2, a leg from another home or office Wi-Fi, is still owed. It is the leg that closes this item.
+> L1's direct path is not shown to cross the hotspot: path reports carry no address. L2, a leg
+> from another home or office Wi-Fi, is still owed. It is the leg that closes this item.
 > The relays and the Mac seat ran iroh 1.5.0; the Linux seat's build was not read. Nothing here is
 > claimed for 1.7.0 (#946). Record: `docs/prds/release-readiness/results/transcripts/T8-09/README.md`.
 
