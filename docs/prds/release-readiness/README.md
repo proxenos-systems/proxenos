@@ -1325,9 +1325,10 @@ Batches; each one builder session unless marked:
   memory-backend gate. `selfhost` smoke-tests the release proxd with
   `--backend memory` (`tools/selfhost/selfhost:1187-1190`, called from
   install and update), so the smoke step is redesigned FIRST or every seat
-  update aborts. Separately (S, any wave): the `fc_shares.rs:404-407`
-  comment; the operator CLI's product name with `proxenos-test-client` kept
-  as an alias for one minor.
+  update aborts. (The smoke's redesign landed in #952. The gate is still owed,
+  and merges only after each bundle seat has taken that `selfhost`.) Separately
+  (S, any wave): the `fc_shares.rs:404-407` comment; the operator CLI's product
+  name with `proxenos-test-client` kept as an alias for one minor.
 - **Advisory re-disposition** (M): `deny.toml` masks 21 advisories, not the
   7 the follow-ups doc lists (10 gtk-rs entries, RUSTSEC-2024-0370,
   RUSTSEC-2026-0194/0195 re-masked through `wayland-scanner`,
