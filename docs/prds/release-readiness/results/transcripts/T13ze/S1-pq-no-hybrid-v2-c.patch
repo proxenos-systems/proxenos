@@ -1,0 +1,14 @@
+--- a/crates/proxenos-ipc/src/transport.rs
++++ b/crates/proxenos-ipc/src/transport.rs
+@@ -996,6 +996,11 @@
+         door_request_cap: Option<usize>,
+     ) -> Result<Endpoint, MeshError> {
+         let mut builder = Endpoint::builder(iroh::endpoint::presets::Minimal)
++            .crypto_provider({
++                let mut p = (*iroh::tls::default_provider()).clone();
++                p.kx_groups.remove(0);
++                std::sync::Arc::new(p)
++            })
+             .secret_key(secret)
+             .alpns(alpns)
+             .relay_mode(relay)

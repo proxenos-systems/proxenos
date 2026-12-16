@@ -1,0 +1,15 @@
+--- a/tools/iroh-interop/src/main.rs
++++ b/tools/iroh-interop/src/main.rs
+@@ -50,6 +50,12 @@
+
+ async fn endpoint(url: &RelayUrl, relay_only: bool) -> Result<Endpoint> {
+     let mut b = Endpoint::builder(iroh::endpoint::presets::Minimal)
++        .crypto_provider({
++            let mut p = (*iroh::tls::default_provider()).clone();
++            p.kx_groups
++                .retain(|g| g.name() != noq::rustls::NamedGroup::X25519MLKEM768);
++            std::sync::Arc::new(p)
++        })
+         .secret_key(SecretKey::generate())
+         .alpns(vec![ALPN.to_vec()])
+         .relay_mode(RelayMode::Custom(RelayMap::from_iter([url.clone()])));

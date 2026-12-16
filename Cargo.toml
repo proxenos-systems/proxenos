@@ -388,22 +388,27 @@ ts-rs = { version = "12", features = ["serde-compat"] }
 # them 1.5.0's bound on the relay handshake (#4621); and 1.5.0 takes noq
 # 1.5.0, whose noq-udp carries upstream's fix for a busy spin in the macOS
 # receive path (read in its diff, not reproduced here).
+# Floor 1.7.0 (2026-12-15): its default `tls-ring-ml-kem` feature makes the
+# QUIC and relay TLS key exchange offer X25519MLKEM768 first, keeping X25519
+# for older peers, on ring (ml-kem is RustCrypto's, via noq-proto); 1.6.0
+# adds relay protocol v3 (not enabled here) and the QAD server hardening.
 # A caret, not an exact pin: Cargo.lock holds the resolved version, and the
 # floor keeps a resolution off every release without the fix. An iroh move
 # is a transport change: diff the lock by edges, run
 # `relay_outage_does_not_spin` (crates/proxenos-agora/tests/coord/
 # path_open_spin.rs, #[ignore]d; panoptest `discriminate-ignored`) and check
 # a mixed-version fleet interoperates.
-iroh = "1.5.0"
+iroh = "1.7.0"
 # byzantion/2.1 (ADR 0010 / fork 1): the embedded relay half of proxenos-agora —
 # the spike's relay-server graduated into the workspace. Server-side only (the
 # `server` feature is enabled at the consumer); optional/feature-gated exactly
 # like iroh, so the default `--workspace` gate never compiles it while the full
 # transitive tree sits in the lock for cargo-deny (vetted green at 2.1 start
 # under [graph].targets; pulls a second reqwest major — warn-only under [bans]).
-# Floor 1.5.0 with iroh's (above): the relay-server fixes and the handshake
-# bound agora embeds.
-iroh-relay = "1.5.0"
+# Floor 1.7.0 with iroh's (above): the relay-server fixes and the handshake
+# bound agora embeds, and the post-quantum default provider agora's relay TLS
+# uses.
+iroh-relay = "1.7.0"
 # byzantion/2.1 (the ratified mDNS rider): LAN address lookup. iroh 1.0
 # externalized mDNS — the 0.x in-tree `discovery-local-network` feature does
 # not exist; the mechanism is this adapter crate over the swarm-discovery

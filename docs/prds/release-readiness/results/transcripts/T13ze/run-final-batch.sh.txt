@@ -1,0 +1,36 @@
+#!/bin/bash
+# iroh17 final cited batch at 1cc2d330, frozen predictions 0d221cbd. Run as the mac-dev lock's own CMD.
+set -u
+cd "$1" || exit 9
+export CARGO_TARGET_DIR="$1/target"
+HEADWANT=1cc2d330cbc24c924ef028b54a33d60b7a1c0bf3
+SC=<scratch>
+SP=<frozen>
+HOLD=$SC/HOLD
+echo "LOCK-ACQUIRED $(date) worktree $PWD HEAD $(git rev-parse HEAD) staged $(git diff --cached | shasum -a 256 | cut -c1-64) CARGO_TARGET_DIR $CARGO_TARGET_DIR dirty=$(git status --porcelain | grep -v '^??' | wc -l | tr -d ' ')"
+[ "$(git rev-parse HEAD)" = $HEADWANT ] || { echo WRONG-HEAD; exit 7; }
+[ "$(git status --porcelain | grep -v '^??' | wc -l | tr -d ' ')" = 0 ] || { echo DIRTY; exit 7; }
+FILES="crates/proxenos-ipc/src/transport.rs crates/proxenos-agora/src/relay.rs tools/iroh-interop/src/main.rs Cargo.toml Cargo.lock crates/proxenos-ipc/Cargo.toml"
+PRE=$(shasum -a 256 $FILES)
+want() { r=$(ls -1 .panoptest/runs | tail -1); v=$(/opt/homebrew/bin/python3.14 -I -c 'import json,sys; m=json.load(open(sys.argv[1])); c=m["verdict"].get("counts",{}).get("tests",{}); print(m["verdict"]["kind"], c.get("run"), c.get("passed"), c.get("failed"))' .panoptest/runs/$r/meta.json); echo "RUN $r => $v (want $1 $2)"; [ "$v" = "$1 $2" ] || { echo "MISS: stopping the batch; tree left as is"; exit 6; }; }
+hold() { while [ -e $HOLD ]; do echo "HOLD $(date)"; sleep 30; done; }
+clean() { [ "$(shasum -a 256 $FILES)" = "$PRE" ] || { echo RESTORE_MISMATCH; shasum -a 256 $FILES; exit 8; }; }
+F1='test(/(^|::)mesh_handshake_negotiates_post_quantum_hybrid$/)'
+F2='test(/(^|::)the_relay_tls_agrees_on_the_post_quantum_hybrid$/)'
+FS='test(/(^|::)relay_outage_does_not_spin$/)'
+ipc() { panoptest run discriminate-package --root "$PWD" --param package=proxenos-ipc --param features=mesh --param filter="$F1" 2>&1 | tail -4; }
+agora() { panoptest run discriminate-package --root "$PWD" --param package=proxenos-agora --param features=mesh --param filter="$F2" 2>&1 | tail -4; }
+matrix() { panoptest run iroh-interop-matrix --root "$PWD" 2>&1 | tail -8; }
+spin() { panoptest run discriminate-ignored --root "$PWD" --param package=proxenos-agora --param filter="$FS" 2>&1 | tail -8; }
+ap() { echo "== APPLY $1"; git apply -v "$1" 2>&1 | grep -v '^Checking'; shift; for f in "$@"; do echo "spliced $f $(shasum -a 256 $f | cut -c1-64)"; done; }
+rv() { git apply -R "$1" || { echo RESTORE-FAILED; exit 8; }; clean; echo "restored $(date)"; }
+hold; echo "== 1 C1 $(date)"; ipc; want violated "1 1 0"
+hold; ap $SP/S1-pq-no-hybrid-v2-c.patch crates/proxenos-ipc/src/transport.rs; echo "== 2 S1 $(date)"; ipc; want met "1 0 1"; rv $SP/S1-pq-no-hybrid-v2-c.patch
+hold; echo "== 3 C2 $(date)"; agora; want violated "1 1 0"
+hold; ap $SP/S2-relay-bare-ring.patch crates/proxenos-agora/src/relay.rs; echo "== 4 S2 $(date)"; agora; want met "1 0 1"; rv $SP/S2-relay-bare-ring.patch
+hold; echo "== 5 CM $(date)"; matrix; want met "20 20 0"
+hold; ap $SP/S4-interop-x25519-only.patch tools/iroh-interop/src/main.rs; echo "== 6 S4 $(date)"; matrix; want violated "20 16 4"; rv $SP/S4-interop-x25519-only.patch
+hold; ap $SP/S5-interop-no-acceptor-kx.patch tools/iroh-interop/src/main.rs; echo "== 7 S5 $(date)"; matrix; want instrument_error "None None None"; rv $SP/S5-interop-no-acceptor-kx.patch
+hold; ap $SP/spin-1.2.0.patch Cargo.toml Cargo.lock crates/proxenos-ipc/Cargo.toml; echo "== 8 SPIN-S $(date)"; spin; want met "1 0 1"; rv $SP/spin-1.2.0.patch
+hold; echo "== 9 SPIN-C $(date)"; spin; want violated "1 1 0"
+echo "post dirty=$(git status --porcelain | grep -v '^??' | wc -l | tr -d ' ') DONE $(date)"

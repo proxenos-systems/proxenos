@@ -1259,7 +1259,13 @@ async fn the_wired_door_carries_the_relay_boxs_cap() {
         refused.is_err(),
         "a second live connection from one address reached the door"
     );
-    assert_eq!(cap.refused(), 1);
+    // 1 or 2: iroh 1.7's post-quantum ClientHello spans two Initial datagrams, and once the
+    // first is refused noq starts a new attempt from the second.
+    assert!(
+        (1..=2).contains(&cap.refused()),
+        "refused {}",
+        cap.refused()
+    );
     drop(held);
     shutdown.cancel();
     let _ = running.task.await;
@@ -1329,10 +1335,13 @@ async fn the_door_and_the_coordinator_count_a_source_separately() {
         refused.is_err(),
         "a second live door connection from one address reached the door"
     );
-    assert_eq!(
-        (caps.door.refused(), caps.coordinator.refused()),
-        (1, 0),
-        "the refusal was not the door's count alone"
+    // The door's 1 or 2: iroh 1.7's post-quantum ClientHello spans two Initial datagrams, and once the
+    // first is refused noq starts a new attempt from the second.
+    assert!(
+        (1..=2).contains(&caps.door.refused()) && caps.coordinator.refused() == 0,
+        "the refusal was not the door's count alone: door {}, coordinator {}",
+        caps.door.refused(),
+        caps.coordinator.refused()
     );
     drop((held_coord, held_door));
     shutdown.cancel();

@@ -219,6 +219,13 @@ criteria):
   > was refused under the same policy in the same run
   > (`results/M1.5.jsonl`). byzantion/phase-1 CLOSES at `0.13.0`; close text
   > in the PRD M1.5 section.
+  > **H7 as built (2026-12-15), informational as before:** from iroh 1.7.0 the
+  > mesh's QUIC and the relay's TLS offer the post-quantum hybrid X25519MLKEM768
+  > first (iroh's default `tls-ring-ml-kem`: ring, with RustCrypto's ml-kem
+  > through noq-proto) and keep X25519 for an older peer. Pinned by
+  > `mesh_handshake_negotiates_post_quantum_hybrid` and
+  > `the_relay_tls_agrees_on_the_post_quantum_hybrid`; the interop matrix checks
+  > the group agreed in each of its 16 cells.
 - **If a no-go had emerged** (e.g. `after_handshake` could not reject before app data), this
   ADR would be withdrawn, 0011/0012 would stand, and the `MeshTransport` seam would host a
   WireGuard/Noise implementation instead. H1 removed that branch.

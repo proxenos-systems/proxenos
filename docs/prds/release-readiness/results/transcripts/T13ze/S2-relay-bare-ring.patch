@@ -1,0 +1,11 @@
+--- a/crates/proxenos-agora/src/relay.rs
++++ b/crates/proxenos-agora/src/relay.rs
+@@ -79,7 +79,7 @@
+ /// seat-to-seat QUIC, and X25519 with an older client. The test that pins
+ /// that key exchange builds its relay on this same function.
+ pub(crate) fn relay_tls_provider() -> Arc<rustls::crypto::CryptoProvider> {
+-    iroh_relay::tls::default_provider()
++    Arc::new(rustls::crypto::ring::default_provider())
+ }
+ 
+ /// The relay server's configuration, built without touching the network:
