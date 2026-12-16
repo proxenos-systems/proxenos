@@ -16,11 +16,21 @@ metrics): `docs/build/review-process.md`.
   <sha>..] [effort] [model]`, `/review help`. Never an automatic trigger,
   `pull_request_target`, `allowed_non_write_users` or `allowed_bots`; `review`
   is never a required check.
-- The fork-head posture is three rules, each probe-proven: no build, test or
+- A pull request from a fork gets no review: the parse job refuses it with a
+  reply before the review job starts, and the pinned action would skip it too
+  (`allow_fork_prs` unset); a maintainer carries a fork's change onto a
+  branch here.
+- The PR-head posture is three rules, each probe-proven: no build, test or
   package-manager command and NO `Bash(git …:*)` rule in `--allowedTools` (a
   git prefix admits `--output`, a file write, and `--contents`, a read past
   every deny); Read/Grep/Glob stay scoped to `./**`; hooks off, the subprocess
   env scrub on (bubblewrap is installed by the workflow, not continue-on-error).
+  The session stays in default mode: `--permission-mode default` is the last
+  `claude_args` flag, because the pin's agent mode asks for auto mode, where a
+  command no allow rule covers can run. Not probed (the probe runs the CLI,
+  not the action): `report.py` withholds a review unless every init message
+  in its record says `default`, and there is one, so a wrong mode is caught
+  after the session ran, not before.
 - `tools/review/probe-permissions.py` asserts the posture against the CLI the
   pin bundles (the CLI's own command vetting is half of it and moves with the
   pin); ci.yml's `review-probe` lane runs it on every PR touching the review
@@ -31,15 +41,18 @@ metrics): `docs/build/review-process.md`.
   only root config paths, and an instruction file's `@path` imports load at
   startup past the Read scope (`.git/config`, `/proc/self/environ`), so a
   step before the session deletes every `CLAUDE.md`, `CLAUDE.local.md`,
-  `AGENTS.md` and `.claude` the PR supplies at any depth (outside `.git/`,
+  `AGENTS.md`, `REVIEW.md` (the built-in `/code-review` follows it) and
+  `.claude` the PR supplies at any depth (outside `.git/`,
   links never followed) and puts back the default branch's root `AGENTS.md`
   (a regular file only; fetched into a throwaway repo, the checkout's `.git/`
   untouched), before the action's `.claude-pr/` snapshot; the root
-  `CLAUDE.md`, `CLAUDE.local.md` and `.claude/` are the action's own
-  unconditional restore after it. The probe runs that step on a planted
+  `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` and `.claude/` are the action's
+  own unconditional restore after it. The probe runs that step on a planted
   fixture (P1–P4, P4 against GitHub's trees API; P6 an AGENTS.md that is a
-  symlink, a tree or a gitlink refused) and reads the action's restore at the pin (P5), so a pin bump
-  that changes it fails. The pin step is
+  symlink, a tree or a gitlink refused). P5 is a tripwire on a person's read
+  of that restore: the four action files are unchanged at the pin, by
+  sha256; it proves nothing about what the restore does, and a bump re-reads
+  and re-pins them. The pin step is
   the control; `report.py` is a backstop that withholds a review whose final
   message holds the OAuth token (`REVIEW_OAUTH_TOKEN`, report.py only) or the
   job token as any 24 of its letters and digits in a row, or a
@@ -51,6 +64,10 @@ metrics): `docs/build/review-process.md`.
   second view and its runs collapsed in a third), so a glob that then reads
   as a shape (`` `sk-ant-oat*`-prefixed ``) is withheld: accepted
   (operator, 2026-10-28) until a GFM-renderer follow-up.
+- The OAuth token is the repository secret `CLAUDE_CODE_OAUTH_TOKEN`, which the
+  review job and ci.yml's `review-probe` lane share: a workflow run from any
+  branch here can read it. The workflow's header says what keeps it from a
+  fork's change.
 - Every review reads a pinned diff, `git diff <base>..<sha>` (whole PR: the
   merge base), never the live PR diff: a step before the session writes it
   to `./.review-diffs/` (one file per changed path, parts ≤ 20 KB so one Read

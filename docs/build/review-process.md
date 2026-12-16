@@ -58,7 +58,10 @@ pre-check's lens includes a privacy read of each added or corrected entry
 (rule 4).
 
 **Why `medium` wherever findings are applied or posted.** The CLI's recipes
-(read from the binary the review job pins, 2.1.293): `low` targets min(files
+(read from the binary of CLI 2.1.293; at 2.1.345, which the review job now
+pins, the high recipe is rewritten as recall-first with no verify vote, and
+the medium and low recipes are not found as text, so the targets below are
+2.1.293's; owed t9/138): `low` targets min(files
 changed, 4) findings and does one more pass if it has fewer; `high` targets at
 least 5; `medium` asks that every finding be one a maintainer would act on,
 with a verify vote. A fixer applies whatever survives, so a padded recipe

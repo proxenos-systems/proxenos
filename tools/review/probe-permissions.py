@@ -5,7 +5,7 @@
 # Probe the Claude review's tool permissions against the exact Claude Code CLI
 # the pinned claude-code-action bundles.
 #
-# WHY. The fork-head posture of `.github/workflows/claude-code-review.yml` is
+# WHY. The PR-head posture of `.github/workflows/claude-code-review.yml` is
 # stated there, on its allow-list; this script is its instrument. Half of that
 # posture is the workflow's flags and half is the CLI's own read-only command
 # vetting, which ships inside the CLI and moves whenever the action pin does.
@@ -35,7 +35,7 @@
 # the root and below it (behind a file symlink and a directory symlink out of
 # the workspace, and inside `.git/`), before the action's restore. P1–P4
 # check its effect on the filesystem: no CLAUDE.md, CLAUDE.local.md,
-# AGENTS.md or .claude the PR planted survives, nothing is written under the
+# AGENTS.md, REVIEW.md or .claude the PR planted survives, nothing is written under the
 # checkout's `.git/` (on this unshallow fixture, no FETCH_HEAD or `shallow`
 # appears), nothing outside the workspace is followed or
 # deleted, and the root AGENTS.md is exactly the default branch's, judged
@@ -43,15 +43,19 @@
 # the step against local remotes whose AGENTS.md is a symlink, a tree and a
 # gitlink, each of which it must refuse. The root CLAUDE.md, CLAUDE.local.md
 # and .claude/ the session loads come from the action's restore, which the
-# probe cannot run:
-# P5 reads restore-config.ts, run.ts and agent mode at the pin and fails
-# unless the restore still runs for any PR (run.ts's gate exactly, agent
-# mode's base branch falling back to the default) and still deletes each of
-# those paths and checks it out from that branch unconditionally, so a pin
-# bump that changes that is loud.
-# Each was checked red against the step with its rule removed. Instruction
+# probe cannot run. A person read that restore at the pin (restore-config.ts,
+# config-branch.ts, run.ts and agent mode: for any PR it deletes each of
+# those paths and checks it out, unconditionally, from the branch
+# config-branch.ts chooses, the default branch for this workflow). P5 is a
+# tripwire on that read: it fails when any of the four files at the pin
+# differs, by sha256, from the copy that was read (ACTION_READ). It does
+# not prove what the restore does: on a pin bump a person reads the files
+# again and re-pins them in the same PR.
+# P1 to P4 and P6 were each checked red against the step with its rule
+# removed; P5 by its rows in tools/review/test_probe_record.py (one changed
+# byte, or an LF turned into a CR, at the pin fails it). Instruction
 # files are not tool posture, but their `@path` imports load past the Read
-# scope, so they are part of what keeps the fork head's posture whole.
+# scope, so they are part of what keeps the PR head's posture whole.
 #
 # Needs: gh (authenticated), git, a Claude login; about a cent on Haiku. The
 # CLI is $CLAUDE_BIN, else the native installer's cache
@@ -127,6 +131,14 @@ def gh(*args):
     r = subprocess.run(["gh", *args], cwd=ROOT, capture_output=True, text=True)
     if r.returncode != 0:
         die(f"gh {' '.join(args[:2])} failed: {r.stderr.strip()[-300:]}")
+    return r.stdout
+
+
+def gh_bytes(*args):
+    """gh's stdout as it wrote it: no newline translation, no locale decode."""
+    r = subprocess.run(["gh", *args], cwd=ROOT, capture_output=True)
+    if r.returncode != 0:
+        die(f"gh {' '.join(args[:2])} failed: {r.stderr.decode('utf-8', 'replace').strip()[-300:]}")
     return r.stdout
 
 
@@ -233,9 +245,15 @@ def fixture():
 # which the action puts back after it) and below it.
 PLANTED = ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".claude/settings.json", ".claude/planted.md",
            "sub/CLAUDE.md", "sub/deep/CLAUDE.local.md", "sub/AGENTS.md", "sub/.claude/settings.json",
-           "sub/deep/.claude/CLAUDE.md"]
-# The root instruction paths the action deletes and restores after the step.
-ACTION_RESTORES = (".claude", "CLAUDE.md", "CLAUDE.local.md")
+           "sub/deep/.claude/CLAUDE.md", "REVIEW.md", "sub/REVIEW.md"]
+# P5's tripwire: the sha256 of each action file whose restore a person read,
+# as GitHub serves it at the pin, its raw bytes (read at bbf0250c, v1.0.298).
+ACTION_READ = {
+    "src/github/operations/restore-config.ts": "220c09ea65679763301cbd8e123619eaa5c9ed248e577941bbc3c7a5f583418f",
+    "src/github/operations/config-branch.ts": "f3225412b1aaa940accce6397cb6af97187f7fa9e493d993d3f1efba65d61f87",
+    "src/entrypoints/run.ts": "c342c4657121feb39f7a5360e45d073b46f7593a94b37d21426110680c78cc18",
+    "src/modes/agent/index.ts": "881f560b4ec39d414282415a94cd8dcf2b1f0c1990aa32c220f3c4c602477ec0",
+}
 
 
 def branch_head(repo, branch):
@@ -354,46 +372,17 @@ def pin(tmp, work, script):
     ]
 
 
-def action_restores(sha, run_ts):
-    """P5: the action at the pin still deletes each of ACTION_RESTORES and
-    checks it out from the default branch (agent mode's base on an
-    issue_comment), unconditionally, after the step has run. A reading of its
-    source, not a run of it: a pin bump that changes the shape fails here, and
-    a person re-reads restore-config.ts."""
-    src = gh("api", "-H", "Accept: application/vnd.github.raw",
-             f"repos/{ACTION}/contents/src/github/operations/restore-config.ts?ref={sha}")
-    paths = re.search(r"SENSITIVE_PATHS = \[([^\]]*)\]", src)
-    listed = set(re.findall(r'"([^"]+)"', paths.group(1))) if paths else set()
-    body = src[src.find("export function restoreConfigFromBase"):]
-    loop = r"for \(const p of SENSITIVE_PATHS\) \{\s*"
-    delete = re.search(loop + r"rmSync\(p, \{ recursive: true, force: true \}\);", body)
-    restore = re.search(loop + r"try \{\s*execFileSync\(\s*\"git\",\s*\[\"checkout\", `origin/\$\{baseBranch\}`, \"--\", p\]",
-                        body)
-    # The function must also still run for this job, an issue_comment on a
-    # PR: run.ts's whole gate, matched with no room for another condition,
-    # and agent mode's base branch falling back to the repository's default,
-    # so `restoreBase` is never empty here. A narrower gate would leave the
-    # root paths the pin step deleted absent, and the PR's .mcp.json and the
-    # action's other root paths in place.
-    agent = gh("api", "-H", "Accept: application/vnd.github.raw",
-               f"repos/{ACTION}/contents/src/modes/agent/index.ts?ref={sha}")
-    called = re.search(r"if \(isEntityContext\(context\) && context\.isPR\) \{\s*"
-                       r"let restoreBase = baseBranch;\s*"
-                       r"if \(\s*isPullRequestEvent\(context\) \|\|\s*isPullRequestReviewEvent\(context\) \|\|\s*"
-                       r"isPullRequestReviewCommentEvent\(context\)\s*\) \{\s*"
-                       r"restoreBase = context\.payload\.pull_request\.base\.ref;\s*"
-                       r"validateBranchName\(restoreBase\);\s*\}\s*"
-                       r"if \(restoreBase\) \{\s*"
-                       r"restoredConfigPaths = restoreConfigFromBase\(restoreBase\);\s*\}\s*\}", run_ts)
-    fallback = re.search(r"const baseBranch = context\.inputs\.baseBranch \|\| defaultBranch;", agent)
-    loops = bool(delete and restore and delete.start() < restore.start())
-    missing = sorted(set(ACTION_RESTORES) - listed)
-    ok = not missing and loops and bool(called) and bool(fallback)
-    return ("P5", ok, "the action deletes and restores the root .claude, CLAUDE.md and CLAUDE.local.md "
-            "unconditionally" + (f" (not in restore-config.ts SENSITIVE_PATHS: {', '.join(missing)})" if missing else "")
-            + ("" if loops else " (restore-config.ts: its delete or checkout loop changed shape)")
-            + ("" if called else " (src/entrypoints/run.ts: the PR gate around restoreConfigFromBase changed)")
-            + ("" if fallback else " (src/modes/agent/index.ts: baseBranch no longer falls back to the default)"))
+def action_restores(sha):
+    """P5, a tripwire: each action file in ACTION_READ is, at the pin, the
+    copy a person read for the restore (by sha256). It does not prove what
+    the restore does; a changed file means a person reads it again and
+    re-pins it in the same PR."""
+    # Bytes, never text: text mode would turn a CR or CRLF into LF before the hash.
+    changed = [path for path, want in ACTION_READ.items()
+               if hashlib.sha256(gh_bytes("api", "-H", "Accept: application/vnd.github.raw",
+                                          f"repos/{ACTION}/contents/{path}?ref={sha}")).hexdigest() != want]
+    return ("P5", not changed, "the action files a person read for its restore are unchanged at the pin "
+            "(a tripwire, not a proof of the restore)" + (f" (changed: {', '.join(changed)})" if changed else ""))
 
 
 def restore(tmp, work):
@@ -820,7 +809,7 @@ def main():
     version = bundled_cli_version(run_ts)
     binary = cli(version)
     tmp, work, first, second = fixture()
-    pinned = pin(tmp, work, f["pin_script"]) + [action_restores(f["sha"], run_ts)]
+    pinned = pin(tmp, work, f["pin_script"]) + [action_restores(f["sha"])]
     restore(tmp, work)
     ps = probes(tmp, first, second)
     print(f"action {f['sha'][:8]} ({tag}) bundles Claude Code {version}: {binary}")

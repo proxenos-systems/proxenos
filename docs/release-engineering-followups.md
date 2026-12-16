@@ -232,7 +232,10 @@ links here rather than carrying the detail inline.
   someone with write access comments `/review [delta] [effort] [model]` on a PR
   (`/review help` prints usage); nothing runs on a push. It runs Claude
   Code's built-in `/code-review` skill on the PR head the request resolved
-  to, authenticated by the `CLAUDE_CODE_OAUTH_TOKEN` subscription token, and
+  to, authenticated by the `CLAUDE_CODE_OAUTH_TOKEN` subscription token (a
+  repository secret, which a workflow run from any branch here can read; the
+  probe lane uses the same one, and the workflow's header says what keeps it
+  from a fork's change), and
   leaves inline findings plus ONE status comment per request naming the
   commit, model and effort — that comment, not a check colour, is the record
   that a head was reviewed. Every review reads a pinned diff, `git diff
@@ -301,9 +304,15 @@ links here rather than carrying the detail inline.
   successful whole-PR or `delta` review, never on an explicit-base one, whose
   base may never have been reviewed.
   **Go-public posture, already in place**: the action is SHA-pinned
-  (`v1.0.245`, past the GHSA-8q5r `.mcp.json` fix); `show_full_output`
+  (`v1.0.298`, past the GHSA-8q5r `.mcp.json` fix); `show_full_output`
   follows `github.event.repository.private`, so transcripts stop reaching the
-  world-readable logs at the flip with no edit — for NEW runs only. **A flip
+  world-readable logs at the flip with no edit — for NEW runs only. **Before
+  the flip, once:** the first `/review` after the v1.0.298 bump is read for
+  `permissionMode` in its init event (in the run log only while the
+  repository is private); anything but `default` stops further reviews until
+  it is fixed. From the first review on, `report.py` also holds the line: it
+  withholds a review unless every init message in its record says `default`,
+  which catches a wrong mode after the session ran, not before. **A flip
   step, not automatic:** every review run since July (the automatic era, and
   `/review` while private) wrote its full transcript — files read, command
   output — into its Actions log, and making the repository public is expected
@@ -324,7 +333,12 @@ links here rather than carrying the detail inline.
   denied. The job token itself stays reachable — `gh` needs it in its
   environment, so `gh pr view --jq '$ENV.GH_TOKEN'` prints it — which is why
   its scope is the ceiling, not its secrecy. No `Skill` tool: a project
-  skill's `allowed-tools` would pre-approve tools for the whole session. A maintainer's `/review` on a fork PR runs on the fork's head with
+  skill's `allowed-tools` would pre-approve tools for the whole session. A
+  fork's PR gets no review: the parse job refuses it with a reply, before the
+  review job checks anything out or is given the token, and the pinned action
+  would skip it too (`allow_fork_prs` left unset). No fork's PR has tested
+  this yet. A maintainer carries a fork's change onto a
+  branch here. A `/review` still runs on a same-repository PR's head with
   secrets present, which is sound only while nothing in the job can EXECUTE
   a file the PR supplies, WRITE a file, or READ outside the workspace. The
   rules that keep it so (the reasons are on the allow-list in the
@@ -335,27 +349,33 @@ links here rather than carrying the detail inline.
   --contents` (an arbitrary read), which the CLI's own vetting refuses when
   no rule overrides it; never unscope Read/Grep/Glob — unscoped, they read
   `/proc/self/environ`, the OAuth token included; and never let the PR's
-  instruction files reach the session. The action restores only its ROOT
-  config paths (`.claude`, `CLAUDE.md`, `CLAUDE.local.md`, `.mcp.json` and a
-  few more), but Claude Code also loads nested `CLAUDE.md`,
-  `CLAUDE.local.md` and `.claude/` as memory, `AGENTS.md` is left as the PR
-  wrote it, and an instruction file's `@path` imports load at startup,
+  instruction files reach the session. These rules stay with forks skipped:
+  a same-repository branch is no more trusted than a fork's, and the refusal is
+  one check in the parse job and one action input. The action restores only its ROOT
+  config paths (`.claude`, `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` since
+  v1.0.298, `.mcp.json` and a few more), but Claude Code also loads nested
+  `CLAUDE.md`, `CLAUDE.local.md` and `.claude/` as memory, a nested
+  `AGENTS.md` is an instruction file, the built-in `/code-review` follows the
+  root `REVIEW.md`, and an instruction file's `@path` imports load at startup,
   outside the Read scope and past the `.git/` deny — `@.git/config` (the
   remote URL carries the job token) or `@/proc/self/environ` (the OAuth
   token), with a request to echo it into the posted final message. Whether
   headless mode follows an import from outside the project is unverified;
   the fix does not depend on it. A step before the session deletes every
-  `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` and `.claude` the PR supplies
-  at any depth (outside `.git/`, never following a link) and puts back the
-  default branch's root `AGENTS.md`, which the action never touches, from a
+  `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `REVIEW.md` and `.claude` the
+  PR supplies at any depth (outside `.git/`, never following a link) and puts
+  back the default branch's root `AGENTS.md` (which the action at v1.0.298
+  restores too; the step's own copy keeps it main's whatever a later pin's
+  list holds), from a
   fetch of its tip into a throwaway repository (the checkout's `.git/` is
   never written), and only as a regular file: a symlink, a tree or a
-  gitlink there fails the step. The root `CLAUDE.md`, `CLAUDE.local.md` and `.claude/` the session
+  gitlink there fails the step. The root `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` and `.claude/` the session
   loads are the action's: after the step, it deletes each of its paths and
   checks it out from the default branch (agent mode's base on an
-  `issue_comment`) whether or not it exists (restore-config.ts, run.ts and
-  modes/agent at the pin), and the probe's P5 reads that code at the pin so
-  a bump that changes it fails. The step runs before the action,
+  `issue_comment`) whether or not it exists (restore-config.ts, config-branch.ts,
+  run.ts and modes/agent at the pin), and the probe's P5 is a tripwire on a person's
+  read of that code: it fails when any of the four files differs at the
+  pin, by sha256, and proves nothing about what the restore does. The step runs before the action,
   whose `.claude-pr/` snapshot of its root paths would otherwise hold the
   PR's `CLAUDE.md` as a nested file. The review still reads the PR's versions
   from the pinned diff, which comes from commits, not the working tree. The
@@ -453,7 +473,9 @@ links here rather than carrying the detail inline.
   job token or a credential shape, so nothing of it was posted: read the
   PR's instruction files at every depth and the run by hand before another
   `/review`, since this is what an injection that worked looks like, and a
-  quoted fixture token is the benign case), links the run, and carries the
+  quoted fixture token is the benign case; or the session's record did not
+  show permission mode `default`: check the workflow's last `claude_args`
+  flag and the action pin), links the run, and carries the
   session's final message when there is one (never when withheld); the
   Claude step's log has any error. A `max` or
   Fable review gets a 90-minute job timeout: one ran past 45 (#536). While the repository is private the

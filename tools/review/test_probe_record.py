@@ -17,6 +17,7 @@
 # failure before any test runs (an import error) writes nothing, which
 # panoptest reads as instrument_error.
 import contextlib
+import hashlib
 import importlib.util
 import io
 import json
@@ -26,6 +27,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location("probe", os.path.join(HERE, "probe-permissions.py"))
@@ -723,6 +725,43 @@ class RecordLine(unittest.TestCase):
             self.assertNotIn(marker, line)
             self.assertNotIn("error_text=", line)
         self.assertTrue(lines[3].endswith(f' error_text="{marker} read"'), lines[3])
+
+
+class P5Tripwire(unittest.TestCase):
+    """P5 hashes the action files as gh wrote them: a fake gh serves each
+    path's bytes through a real child process, so whatever mode the probe
+    asks subprocess for is the mode the bytes are read in."""
+
+    def p5(self, served, read):
+        real = subprocess.run
+        def fake(cmd, **kw):
+            self.assertEqual(cmd[0], "gh")
+            path = cmd[-1].split("/contents/", 1)[1].split("?", 1)[0]
+            child = [sys.executable, "-I", "-c", "import sys; sys.stdout.buffer.write(bytes.fromhex(sys.argv[1]))",
+                     served[path].hex()]
+            return real(child, **kw)
+        pins = {path: hashlib.sha256(data).hexdigest() for path, data in read.items()}
+        with mock.patch.object(probe, "ACTION_READ", pins), mock.patch.object(probe.subprocess, "run", fake):
+            return probe.action_restores("f" * 40)
+
+    READ = {"src/a.ts": b"one\ntwo\n", "src/b.ts": b"three\n"}
+
+    def test_equal_bytes_pass(self):
+        pid, ok, why = self.p5(dict(self.READ), self.READ)
+        self.assertEqual((pid, ok), ("P5", True))
+        self.assertNotIn("(changed:", why)
+
+    def test_one_changed_byte_fails_and_names_the_file(self):
+        _, ok, why = self.p5({**self.READ, "src/b.ts": b"thref\n"}, self.READ)
+        self.assertFalse(ok)
+        self.assertIn("(changed: src/b.ts)", why)
+
+    def test_a_newline_change_fails(self):
+        # Text mode reads each of these back as the LF copy that was read.
+        for served in (b"one\rtwo\r", b"one\r\ntwo\r\n"):
+            _, ok, why = self.p5({**self.READ, "src/a.ts": served}, self.READ)
+            self.assertFalse(ok, served)
+            self.assertIn("(changed: src/a.ts)", why, served)
 
 
 class CountsFile(unittest.TestCase):
