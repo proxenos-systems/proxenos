@@ -101,14 +101,17 @@ A failing lane is the outage this item exists to avoid, not its trigger.
   - All five are online and report runner version 2.338.2, so the floor is met today. frigg-1
     and fulla are CI runners; the 2026-09-30 trim moved their hosts' mesh seats, not these runner
     registrations.
-- **The lane is on, with two facts still ASSUMED.**
+- **The lane is on; its two platform facts were ASSUMED until the drill of 2026-12-15.**
   - The advisories lane was re-enabled on 2026-11-04, by the operator's ruling of that day. That
     followed a drill that passed the happy path: run 41914402338, whose verify job logged one
     `VERIFIED-SHA256` line, and `scripts/advisories/fetch-verified-lock.sh` returned rc 0 against
     it.
-  - That drill does not test the two platform facts the script marks ASSUMED: "a job cannot write
-    another job's log", and "a v4 artifact name is unique in a run". A happy path tests neither.
-  - Both stay ASSUMED while the lane runs.
+  - That drill does not test the two platform facts the script then marked ASSUMED: "a job cannot
+    write another job's log", and "a v4 artifact name is unique in a run". A happy path tests
+    neither.
+  - The drill measured both ("Shipped so far"): a job's printed lines did not reach another job's
+    log, and an artifact name is not unique in a run. The script no longer relies on the name: it
+    refuses any count but one, and checks the hash.
 - **The test that measures those two facts is an adversarial drill.** It is a never-merged branch
   whose workflow forges a `VERIFIED-SHA256` line in the fix job and uploads a second
   `bun-autofix-verified`.
@@ -130,7 +133,8 @@ One repo-wide pin-bump PR, with its own kickoff:
    below measures them. Then update every v4 statement in
    `scripts/advisories/fetch-verified-lock.sh`, both in the trust list ("A v4 artifact name is
    unique in a run") and in the ASSUMED-facts paragraph (`actions/upload-artifact@v4`). Do not
-   rename the version without re-checking it.
+   rename the version without re-checking it. Done 2026-12-15: the uniqueness statement was false
+   and is gone ("Shipped so far").
 5. Run every artifact-using lane once (`release.yml` by a dry run or a reasoned skip).
 
 Then run the adversarial drill against the bumped version.

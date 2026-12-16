@@ -9,5 +9,5 @@
 - **Status:** in force
 - **Question:** A CI check that refuses a `bun.lock` release younger than 3 days would also refuse an advisory's fixed release on the day it comes out. What is exempt, and who says so?
 - **Decision:** Exactly the name and version pairs that `bun audit fix --dry-run` names over the base lock, recomputed by the check on every pull request that changes the lock. The exceptions file first proposed is not built. A fix bun does not pick itself, such as a major bump, waits out the 3 days.
-- **Why:** The exemption then comes from the advisory data and the base lock, so no change to the lock alone can exempt a release. A pull request that edits the check itself is for its reviewers to catch.
+- **Why:** The exemption then comes from the advisory data and the base lock, so no change to the lock alone can exempt a release.
 - **Supersedes:** none

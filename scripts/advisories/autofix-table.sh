@@ -213,6 +213,7 @@ done
 case "${args[0]} ${args[1]}" in
   "run view") if [ "$log" = 1 ]; then [ "$job" = 77 ] || exit 98; cat "$FAKE_LOG"; else jq -r "$jqf" "$FAKE_JOBS"; fi ;;
   "api --paginate") [ "${args[2]}" = "repos/o/r/actions/runs/123/artifacts?per_page=100" ] || exit 96
+    [ -z "$FAKE_API_FAIL" ] || exit 1
     jq -r "$jqf" "$FAKE_ARTS" ;;
   "run download") case " ${args[*]} " in *" --name bun-autofix-verified "*) ;; *) exit 97 ;; esac
     [ -f "$FAKE_LOCK" ] || exit 0; cp "$FAKE_LOCK" "$dir/bun.lock" ;;
@@ -228,7 +229,7 @@ arts() { # arts <n>: the run lists n artifacts named bun-autofix-verified (and t
 jobs_json() { arts 1 && jq -n --arg c "$1" '{jobs: [{name: "frontend-autofix", conclusion: "success", databaseId: 76}, {name: "frontend-autofix-verify", conclusion: $c, databaseId: 77}]}' >"$T/jobs.json"; }
 fetch() { # fetch <log text>: run the script in the scratch repo; the copy lands in $T/repo/app/bun.lock
   printf '%s\n' "$1" >"$T/flog.txt"; echo '{"base":1}' >"$T/repo/app/bun.lock"
-  (cd "$T/repo" && env PATH="$T/fbin:$PATH" FAKE_JOBS="$T/jobs.json" FAKE_LOG="$T/flog.txt" FAKE_LOCK="$T/fetched.lock" FAKE_ARTS="$T/arts.json" bash "$FETCH" 123 o/r)
+  (cd "$T/repo" && env PATH="$T/fbin:$PATH" FAKE_JOBS="$T/jobs.json" FAKE_LOG="$T/flog.txt" FAKE_LOCK="$T/fetched.lock" FAKE_ARTS="$T/arts.json" FAKE_API_FAIL="${FAKE_API_FAIL:-}" bash "$FETCH" 123 o/r)
 }
 copied() { cmp -s "$T/repo/app/bun.lock" "$T/fetched.lock"; }
 untouched() { [ "$(cat "$T/repo/app/bun.lock")" = '{"base":1}' ]; }
@@ -261,6 +262,9 @@ f_no_artifact() { jobs_json success && arts 0 && ! fetch "x VERIFIED-SHA256 $FSH
 row "fetch: a run id that is not a number -> nothing copied" f_bad_run
 row "fetch: two artifacts named bun-autofix-verified (the t9/31 drill's shape), even with the hash matching -> nothing copied" f_two_artifacts
 row "fetch: no artifact of that name -> nothing copied" f_no_artifact
+f_list_fails() { jobs_json success && ! FAKE_API_FAIL=1 fetch "x VERIFIED-SHA256 $FSHA" >"$T/g.out" 2>&1 && untouched &&
+  grep -q "could not list run 123's artifacts" "$T/g.out"; }
+row "fetch: the artifact listing fails -> nothing copied" f_list_fails
 
 # ---- check-bun-lock-age.sh: a person's bun.lock change, in a scratch repo ----
 # The PR gate (ci.yml's app job) over bun-lock-age.ts: the age exemption is
