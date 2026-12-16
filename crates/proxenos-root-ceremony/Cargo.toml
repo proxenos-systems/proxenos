@@ -1,0 +1,31 @@
+[package]
+name = "proxenos-root-ceremony"
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The root phone's ceremony logic, pure: request decode, baseline, preflight, diffs and approval rows"
+
+[dependencies]
+# The relay set rule, the device-uuid and grant-id grammars, the frozen
+# grant-v1 scalar rule and the grant record builder: called, never copied.
+proxenos-mesh-cert.workspace = true
+# The binding types, codecs and class ceilings: the decode builds every record
+# through `encode_binding` so it refuses whatever mint would.
+proxenos-grants.workspace = true
+# serde_json reads every byte of a request; `json.rs` only shapes its events
+# into a tree that keeps duplicate keys visible.
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+# Swift's `String.prefix(n)` counts Characters (grapheme clusters); the
+# refusal texts quote prefixes, so the crate counts the same way.
+unicode-segmentation.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

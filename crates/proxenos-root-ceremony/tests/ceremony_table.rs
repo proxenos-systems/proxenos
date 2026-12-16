@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+//! The crate's table tests, one binary (the macOS gate's cost is per test
+//! binary). Each module ports the iOS tests named in its header.
+
+#[path = "table/decode.rs"]
+mod decode;
+#[path = "table/messages.rs"]
+mod messages;

@@ -867,7 +867,7 @@ fn duplicated_ids<'a>(records: impl IntoIterator<Item = &'a GrantRecord>) -> BTr
 /// normalization behavior across the Rust and Swift implementations. A relay
 /// entry's name and region are held to the same grammar at mint
 /// ([`crate::relay_entry_input_error`]), for the same reason.
-pub(crate) fn is_canonical_grant_id(value: &str) -> bool {
+pub fn is_canonical_grant_id(value: &str) -> bool {
     let bytes = value.as_bytes();
     let is_alphanumeric = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();
 

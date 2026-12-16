@@ -1,0 +1,65 @@
+# proxenos-root-ceremony
+
+The root phone's ceremony logic, pure. From a ceremony request's bytes and the
+phone's own baseline it computes what the iOS root app computes before any
+signature. The Android root app uses it from its first build
+([`docs/prds/android/README.md`](../../docs/prds/android/README.md), session S1);
+the iOS app keeps its Swift (`ios/ProxenosRoot/`) until a later decision moves it.
+
+No I/O, no clock, no randomness, no `unsafe`, no FFI: the caller passes the
+request bytes, the baseline, the time and the allocated ids. Signing, the JNI
+entry points and the staged signing plan are session S4's.
+
+## What it holds
+
+| Area | Public items | Ported from |
+|---|---|---|
+| The version-5 request decode | `decode_request`, `CeremonyRequest`, `RequestError`, `petname_error`, `grant_id_error` | `CeremonyRequest.swift` |
+| The replay ledger's key | `canonical_digest` | `CeremonyRequest.canonicalDigest` |
+
+Rules with a Rust implementation are called, never copied: the relay set rule,
+the device-uuid and grant-id grammars and the frozen grant-v1 scalar rule
+(`proxenos-mesh-cert`); the binding types, codecs and class ceilings
+(`proxenos-grants`). Every decoded grant record is also built through
+`encode_binding` and `grant_record_signing_bytes`, so the screen never shows a
+record the signer would refuse.
+
+## The decode, against iOS
+
+The refusal ORDER and TEXT are iOS's: the first refusal is the one the approver
+reads. `tests/table/messages.rs` holds every refusal's text as Swift 6.4.2 printed
+it. iOS parses JSON with Foundation's `JSONDecoder`; this crate with serde_json.
+Measured on 2026-12-16 with Swift 6.4.2 (macOS 27.2 Foundation); each row is a
+test in `tests/table/decode.rs`:
+
+| Input | iOS | This crate |
+|---|---|---|
+| A key named twice in one object | the first value wins | refused, `RepeatedKey` (the operator's ruling; owed `release-readiness/t10/02` asks iOS to refuse too) |
+| `5.0` or `5e0` for an integer, `1e3`, `-0` | read as 5, 1000, 0 | the same |
+| A float literal holding an integer above 2^53 | read exactly | refused as malformed (serde_json has rounded it) |
+| An integer above `u64::MAX`, a fraction, a negative for an unsigned field | refused | refused |
+| A string where a number belongs, a number where a string belongs | refused | refused |
+| `null` for an optional field | absent | absent |
+| `null` for `version`, `ceremony_id`, `installed_epoch`, `existing`, `new`, `relays` | that field's named refusal | the same |
+| `"grants": null` | refused, "missing" | the same |
+| An unknown key outside the grant block | ignored | ignored |
+| An unknown key inside the grant block | refused by name | the same |
+| Two refused keys in one grant-block object | the first in hash order, which differed in each of four launches | the first in document order |
+| A trailing comma | accepted | refused as malformed |
+| A leading UTF-8 byte-order mark | skipped | skipped |
+| A UTF-16 file (either byte order) | read | refused as malformed |
+| A UTF-32 file | refused | refused |
+| A lone surrogate escape, text after the value | refused | refused |
+| An encoded binding over `GRANT_MAX_BINDING_BYTES` (4096) | accepted at import, refused at sign (read from the source, not measured) | refused at import, `MintRefusesGrant` (owed `release-readiness/t10/03` asks iOS to refuse at import) |
+| `/`, `@`, `[`, `]` or whitespace with a combining mark in an endpoint host | compared as Characters (read from the source, not measured) | compared as scalars, so refused |
+
+A malformed file refuses with Foundation's own sentence ("The data couldn’t be
+read because it is missing." or "… isn’t in the correct format."); the path
+where it failed is carried beside the text, not in it.
+
+## Tests
+
+`tests/ceremony_table.rs` (one binary) ports the iOS tests named in each
+module's header; `tests/ceremony_proptest.rs` decodes generated valid requests,
+grants `replace` included. The app composer's own property test is
+`app/src-tauri/src/ceremony_proptest.rs`.
