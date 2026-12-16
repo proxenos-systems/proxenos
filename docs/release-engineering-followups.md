@@ -1300,8 +1300,8 @@ links here rather than carrying the detail inline.
   the sole visibility surface — a manual CLI invocation with no startup log and
   no periodic assertion behind it. Finally, the App-Manager-role App Store
   Connect API key used through phase-10 development was **revoked on
-  2026-11-12**. The DSA trader declaration (recorded outstanding at 10.5b) still
-  rides the go-public gate.
+  2026-11-12**. The DSA trader declaration (recorded outstanding at 10.5b) is
+  due at the App Store release (release-readiness T12), not at go-public.
 
 - **A refund BEFORE the first bind still creates an `active` subscription —
   FIXED IN CODE 2026-08-07; the LIVE arm is still a go-live gate.** Found by

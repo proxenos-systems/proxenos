@@ -37,10 +37,11 @@ or a website is ours, or that we endorse it, is not.
 
 ## Forks and modified builds
 
-The code's license lets you fork and change it. Apart from the packages the next
-section allows, a build you change and give to others is yours, not ours: give
-it your own name and your own logo, do not call it Proxenos or use the logos for
-it, and say, if you like, that it is "based on the Proxenos source code".
+The AGPL-3.0-only license lets you fork and change the code outside `ee/`.
+Apart from the packages the next section allows, a build you change and give to
+others is yours, not ours: give it your own name and your own logo, do not call
+it Proxenos or use the logos for it, and say, if you like, that it is "based on
+the Proxenos source code".
 
 ## Packagers
 

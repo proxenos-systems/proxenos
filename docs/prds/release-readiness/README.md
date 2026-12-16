@@ -338,9 +338,9 @@ numbered SRC-n. Done when:
   (with SRC-7); the self-hosted Apple-Silicon AVF lane's go-public line;
   the self-hosted CI fleet (REL-3's flip part); the separate GitHub
   identity for agent sessions; the homelab exposure (REL-2); the App Store
-  Connect API key's rotation at go-public; `preflight`'s hosted-cache
-  revisit at go-public; and the pre-public hygiene item's action pinning
-  (its sub-item 1).
+  Connect API key's rotation at go-public (closed: the key was revoked on
+  2026-11-12); `preflight`'s hosted-cache revisit at go-public; and the
+  pre-public hygiene item's action pinning (its sub-item 1).
 - **SRC-1** `owed/release-readiness/t9/75` is done: the census of pins
   cited in closed docs.
 - **SRC-2** The security sweep is done: every still-open security item
