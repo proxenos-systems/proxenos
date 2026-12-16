@@ -4,7 +4,9 @@ This policy covers the Proxenos name and logos that Proxenos Systems PBC ("we")
 uses for its software, wherever we hold rights in them, registered or not. The
 code in this repository is licensed under AGPL-3.0-only, and the `ee/` directory
 under its own license; neither license gives you any right to use the name or
-the logos. This policy says how you may use them.
+the logos. This policy says how you may use them. This policy covers the name
+and logos only; what you may copy, change or distribute is set by the code's
+licenses.
 
 ## The marks
 
@@ -25,19 +27,20 @@ or a website is ours, or that we endorse it, is not.
 - **Names that work as part of the software:** file names, paths, crate names
   and commands such as `proxd` and `proxenos-*`. That is not use as a
   trademark.
-- **Describing how your work relates to ours**, with the name (not the logos)
-  after a word that says how: "works with Proxenos", "compatible with
-  Proxenos", "for Proxenos", "based on the Proxenos source code".
+- **Describing how your work relates to ours**, in your description of it (not
+  in its name), with the name (not the logos) after a word that says how: "works
+  with Proxenos", "compatible with Proxenos", "for Proxenos", "based on the
+  Proxenos source code".
 - **Writing and speaking about Proxenos:** articles, books, talks and tutorials
   may use the name, titles included, as long as they do not suggest that we
   published or endorse them.
 
 ## Forks and modified builds
 
-The code's license lets you fork and change it. A build you change and give to
-others is yours, not ours: give it your own name and your own logo, do not call
-it Proxenos or use the logos for it, and say, if you like, that it is "based on
-the Proxenos source code".
+The code's license lets you fork and change it. Apart from the packages the next
+section allows, a build you change and give to others is yours, not ours: give
+it your own name and your own logo, do not call it Proxenos or use the logos for
+it, and say, if you like, that it is "based on the Proxenos source code".
 
 ## Packagers
 

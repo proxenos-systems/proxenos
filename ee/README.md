@@ -54,6 +54,7 @@ root (0.x from birth — no lockstep bump at root phase closes).
   (`future/0039`, Open).
 - Contributions to `ee/` are not accepted at this time
   ([`COMMERCIAL-LICENSE.md`](COMMERCIAL-LICENSE.md), Conditions); the rest of the
-  repository takes them under the Harmony HA-CAA (coverage is the invariant).
+  repository will take them under the Harmony HA-CAA once outside pull requests
+  open ([`CONTRIBUTING.md`](../CONTRIBUTING.md); coverage is the invariant).
 
 [ADR 0010]: ../docs/decisions/0010-coordinator-open-closed.md

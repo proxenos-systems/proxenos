@@ -1358,7 +1358,7 @@ links here rather than carrying the detail inline.
   presentation rather than `signedDate`. **Fail-closed promotes the ASC API key
   to an availability dependency**, not merely an integrity one: an expired or
   badly-rotated key silently becomes "no new customer can subscribe", which
-  couples this to the key-rotation item above and argues for a startup
+  couples this to every rotation of that key and argues for a startup
   assertion plus alerting on that call's error rate. And **the lookup must
   follow the artifact's own `environment`** — the App Store Server API has
   separate sandbox and production hosts, so a fixed host makes every sandbox

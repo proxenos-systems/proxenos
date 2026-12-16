@@ -728,7 +728,7 @@ multi-user / enterprise layer is a source-available, commercially-licensed
 core in a proprietary product, or running a closed modified service) can obtain a
 commercial license — see [`COMMERCIAL-LICENSE.md`](./COMMERCIAL-LICENSE.md).
 
-**Trademarks.** The Proxenos name and logos are not covered by the code's license. See
+**Trademarks.** The Proxenos name and logos are not covered by the code's licenses. See
 [`TRADEMARKS.md`](./TRADEMARKS.md).
 
 **Contributing** requires signing the project CLA — see

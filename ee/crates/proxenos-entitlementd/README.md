@@ -710,3 +710,5 @@ the two values step 1 prints, and `<V>` is the data volume.
    The PRD's custody table expects that key to have no homes afterwards.
    Move `<F>.pre-comp-only` into your archive too and delete it from the
    host; its ASC values name a revoked key.
+
+   The key was revoked on 2026-11-12.
