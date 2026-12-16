@@ -49,6 +49,27 @@ use sha2::{Digest, Sha256};
 /// [`crate::FORMAT_VERSION`] discipline).
 pub const VOUCHER_FORMAT_VERSION: u32 = 1;
 
+/// The maximum voucher-token length, in base64url characters, checked by
+/// [`decode_token`] before any decode (`owed/release-readiness/t8/06`). A token
+/// over it is [`VoucherError::Malformed`], so the reason vocabulary is unchanged.
+/// Today's widest voucher is 171 bytes, 228 characters
+/// (`voucher_token_cap_derivation` in `tests/format_freeze_table.rs`). The
+/// cap equals the free path's [`crate::CONNECT_TOKEN_MAX_LEN`], whose token
+/// carries a whole
+/// voucher and a cert, so a voucher that rides a free relay's connect token also
+/// passes a paid relay. It is its own constant all the same: a change to one is a
+/// decision about that one.
+///
+/// Room to grow. A longer voucher up to the cap, about 18 times today's widest,
+/// decodes on every relay and installed seat already deployed, so growth inside
+/// it needs no redeploy first. Only a token past the cap would: that change
+/// ships a higher cap to the relays and to the installed seats (a seat decodes
+/// its cached voucher, `proxenos-mesh`'s `decode_voucher_payload`) before any
+/// issuer mints one. A new `format_version` is a separate matter: every deployed
+/// relay refuses it by name ([`verify_voucher`]) whatever its length, so it
+/// ships its verifiers first, cap or no cap.
+pub const VOUCHER_TOKEN_MAX_LEN: usize = 4096;
+
 /// The domain-separation label for voucher-format v1: the signed bytes are
 /// **`VOUCHER_DOMAIN_LABEL || payload_bytes`**, never the bare payload (the
 /// [`crate::CERT_DOMAIN_LABEL`] pattern). The trailing NUL is part of the
@@ -657,8 +678,12 @@ pub fn encode_token(voucher: &RelayVoucher) -> String {
 /// Decode a base64url-no-pad token back into a [`RelayVoucher`]. Kept SEPARATE
 /// from [`verify_voucher`]: the seat (10.5) decodes for display without
 /// verifying (it pins no issuer key). Does NOT verify — [`verify_voucher`] is
-/// the one validator.
+/// the one validator. A token over [`VOUCHER_TOKEN_MAX_LEN`] is refused before
+/// the base64 step, so no caller decodes one.
 pub fn decode_token(token: &str) -> Result<RelayVoucher, VoucherError> {
+    if token.len() > VOUCHER_TOKEN_MAX_LEN {
+        return Err(VoucherError::Malformed);
+    }
     let bytes = URL_SAFE_NO_PAD
         .decode(token)
         .map_err(|_| VoucherError::Malformed)?;

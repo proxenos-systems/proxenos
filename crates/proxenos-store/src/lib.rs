@@ -77,6 +77,23 @@ pub enum StoreError {
         /// The daemon's account SID.
         account: String,
     },
+    /// macOS (owed release-readiness/t9/110): the state directory carries an
+    /// extended access entry that ALLOWS access, its own or inherited. Such
+    /// an entry grants access in addition to the `0700` mode (acl(3)), and
+    /// files created in the directory may inherit it, so startup refuses.
+    /// Deny entries pass (macOS puts one on home folders).
+    #[cfg(target_os = "macos")]
+    #[error(
+        "state directory {} carries an extended access entry allowing access its mode does \
+         not show; refusing to start on a store another user could reach. Remove the \
+         entries of the directory and of everything in it: chmod -R -N '{}'",
+        path.display(),
+        path.display()
+    )]
+    ExtendedAllowEntry {
+        /// The state directory.
+        path: PathBuf,
+    },
 }
 
 /// Exclusive lock on a state directory.
@@ -309,6 +326,14 @@ fn prepare_state_dir_unguarded(state_dir: &Path) -> Result<Preparation, StoreErr
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(state_dir, std::fs::Permissions::from_mode(0o700))?;
+    }
+    // The mode does not show an extended entry; judged before anything is
+    // created in the directory, which would inherit an inheritable one.
+    #[cfg(target_os = "macos")]
+    if proxenos_ipc::has_extended_allow_entry(&std::fs::File::open(state_dir)?)? {
+        return Err(StoreError::ExtendedAllowEntry {
+            path: state_dir.to_path_buf(),
+        });
     }
     // Before the lock file, the database or anything else is created in it.
     #[cfg(windows)]
@@ -883,6 +908,60 @@ mod tests {
             Err(other) => panic!("expected AlreadyLocked, got error: {other:?}"),
             Ok(_) => panic!("expected AlreadyLocked, got Ok"),
         }
+    }
+
+    /// Add one macOS extended entry with `chmod +a`; only its exit status
+    /// is read.
+    #[cfg(target_os = "macos")]
+    fn add_acl_entry(path: &Path, entry: &str) {
+        let status = std::process::Command::new("/bin/chmod")
+            .arg("+a")
+            .arg(entry)
+            .arg(path)
+            .status()
+            .expect("run /bin/chmod");
+        assert!(status.success(), "chmod +a {entry:?} {}", path.display());
+    }
+
+    // owed release-readiness/t9/110: a state directory whose mode is 0700
+    // but which carries an allow entry is refused before anything is
+    // created in it, and the refusal names the fix.
+    // The fix is quoted: the default macOS state directory sits under
+    // "Application Support", so a pasted unquoted path splits and fails.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_state_dir_with_an_extended_allow_entry_is_refused() {
+        for name in ["state", "state dir"] {
+            let tmp = tempfile::TempDir::new().unwrap();
+            let state_dir = tmp.path().join(name);
+            std::fs::create_dir(&state_dir).unwrap();
+            add_acl_entry(&state_dir, "nobody allow list,file_inherit");
+            let held = EarlyLock::acquire(&state_dir).unwrap();
+            let err = prepare_state_dir(&held).unwrap_err();
+            assert!(
+                matches!(err, StoreError::ExtendedAllowEntry { .. }),
+                "{name}: {err:?}"
+            );
+            let text = err.to_string();
+            assert!(
+                text.contains(&format!("chmod -R -N '{}'", state_dir.display())),
+                "{name}: the refusal names the fix: {text}"
+            );
+            assert_eq!(std::fs::read_dir(&state_dir).unwrap().count(), 0);
+        }
+    }
+
+    // A deny-only entry passes: macOS puts `everyone deny delete` on home
+    // folders, and deny entries only narrow access.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_state_dir_with_only_a_deny_entry_is_prepared() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let state_dir = tmp.path().join("state");
+        std::fs::create_dir(&state_dir).unwrap();
+        add_acl_entry(&state_dir, "everyone deny delete");
+        let held = EarlyLock::acquire(&state_dir).unwrap();
+        prepare_state_dir(&held).unwrap().log(&state_dir);
     }
 
     /// The early lock refuses a second taker BEFORE anything is created: over

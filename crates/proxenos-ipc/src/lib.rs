@@ -46,6 +46,11 @@ mod peer;
 // (that crate is `unsafe`-free; the Win32 FFI lives here).
 #[cfg(windows)]
 mod file_acl;
+// macOS-only (owed release-readiness/t9/110): whether a file or directory
+// carries an extended allow entry, the read behind the owner-only checks of
+// the mesh key files and the state directory (both crates are `unsafe`-free).
+#[cfg(target_os = "macos")]
+mod macos_acl;
 // gortyn/8.1 (P8-7a): who may serve an upstream agent pipe — the
 // platform-neutral comparison; the owner read is `pipe_security`'s.
 mod pipe_server;
@@ -78,9 +83,9 @@ pub use dir_custody::{
     BOOT_READ_ATTEMPTS, BOOT_READ_RETRY_PAUSE, BUILTIN_ADMINISTRATORS_SID, CONTAINER_INHERIT_ACE,
     CustodyRefusal, CustodyViolation, DaclEntry, ERROR_SHARING_VIOLATION, FileStamp,
     OBJECT_INHERIT_ACE, ObjectSecurity, RefusalLatch, StateObject, TrustedObject,
-    absent_file_custody, custody_refusal, file_stamp, is_sharing_violation, owner_only_dir_sddl,
-    read_trusted_file_and_dir_at_boot, retry_boot_read, state_custody, state_dir_adoptable,
-    trusted_file_custody,
+    absent_file_custody, custody_refusal, file_owner_admitted, file_stamp, is_sharing_violation,
+    owner_only_dir_sddl, read_trusted_file_and_dir_at_boot, retry_boot_read, state_custody,
+    state_dir_adoptable, trusted_file_custody,
 };
 // gortyn/phase-8 Astra review A8-01/A8-02: one name on every platform, so a
 // call site carries no `cfg`; the Windows reads check custody on the handle
@@ -94,7 +99,8 @@ pub use file_acl::{
 };
 #[cfg(windows)]
 pub use file_acl::{
-    acl_grants_beyond_owner, create_custody_file, create_owner_only_file, set_owner_only_acl,
+    acl_grants_beyond_owner, create_custody_file, create_owner_only_file, file_owner_refused,
+    set_owner_only_acl,
 };
 #[cfg(any(unix, windows))]
 pub use listener::Listener;
@@ -115,6 +121,8 @@ pub use listener::{
     agent_door_pipe_name, agent_door_socket_path, is_local_pipe_path, local_pipe_name,
     local_pipe_name_opened_as_written, pipe_name_opens_as_written, runtime_dir_listeners,
 };
+#[cfg(target_os = "macos")]
+pub use macos_acl::has_extended_allow_entry;
 #[cfg(unix)]
 pub use peer::read_peer_info;
 #[cfg(any(unix, windows))]

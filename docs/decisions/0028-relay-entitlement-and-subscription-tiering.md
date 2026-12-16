@@ -599,6 +599,11 @@ invariants at the build.
      `chain_depth` other than 1. A deeper chain is a format event.
    - **The token's length is capped before decode.** The cap is the operator's
      number.
+   - **The paid voucher is capped the same way.** `decode_token` refuses a
+     voucher token longer than `VOUCHER_TOKEN_MAX_LEN` (4096 characters,
+     about 18 times today's widest) before decoding it, on paid relays and
+     installed seats alike. A longer voucher within the cap needs no
+     redeploy; one past it waits until relays and seats carry a higher cap.
    - **Nothing held per mesh.** A free box holds no snapshot, no slot and no
      warming window, and never coordinates for a free mesh.
    - **Framing is closed against strangers.** A stranger can't hold a

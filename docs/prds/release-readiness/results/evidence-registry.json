@@ -169,6 +169,10 @@
     "T13ze": {
       "id_pattern": "future/\\d{4}",
       "anchor": "*Close texts (2026-12-16, release-readiness/T13ze — "
+    },
+    "T9e": {
+      "id_pattern": "owed/release-readiness/t(?:8/06|9/11[01])",
+      "anchor": "*Close texts (2026-12-16, release-readiness/T9e — "
     }
   }
 }

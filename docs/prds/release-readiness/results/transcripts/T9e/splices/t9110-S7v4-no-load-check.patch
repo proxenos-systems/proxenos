@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-mesh/src/keyfile.rs b/crates/proxenos-mesh/src/keyfile.rs
+index 72b7c2fc9..718d0dcc5 100644
+--- a/crates/proxenos-mesh/src/keyfile.rs
++++ b/crates/proxenos-mesh/src/keyfile.rs
+@@ -357,7 +357,7 @@ fn check_permissions(path: &Path, meta: &std::fs::Metadata) -> Result<(), Keyfil
+     #[cfg(target_os = "macos")]
+     {
+         let file = std::fs::File::open(path).map_err(|e| KeyfileError::io(path, e))?;
+-        if proxenos_ipc::has_extended_allow_entry(&file).map_err(|e| KeyfileError::io(path, e))? {
++        if false && proxenos_ipc::has_extended_allow_entry(&file).map_err(|e| KeyfileError::io(path, e))? {
+             return Err(KeyfileError::ExtendedAllowEntry {
+                 path: path.display().to_string(),
+             });

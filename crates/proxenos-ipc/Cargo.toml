@@ -85,6 +85,8 @@ windows-sys = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+# file_owner_proptest.rs: the trusted files' owner set (owed t9/111).
+proptest.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["full"] }
 tracing-subscriber.workspace = true

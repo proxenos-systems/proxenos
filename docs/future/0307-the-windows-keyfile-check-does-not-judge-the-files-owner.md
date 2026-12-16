@@ -4,12 +4,11 @@
 > **Kind:** hardening
 > **Blocking:** **The first signed Windows binary** (rr-sweep-picks-1): fixed
 > before it ships; accepted at the source gate (PRD SRC-2) and named in
-> `docs/security-posture.md`. On Windows, the mesh keyfiles (`transport.key`,
-> `capability.key`) are refused only when their DACL grants anyone beyond the
-> file's owner, SYSTEM and Administrators. Who the owner is goes unchecked.
-> The gortyn/phase-8 Astra round brought the mesh trust files under the
-> state-dir file rule (A8-02), which does judge the owner, but left the
-> keyfiles on their older check.
+> `docs/security-posture.md`. Option 2 below is in the code since PR #948
+> (rr-windows-owner-1): the keyfile loaders refuse a keyfile owned by anyone
+> but the daemon's account, SYSTEM or Administrators, before the DACL check,
+> and the DACL tolerance stays. It has not run on a Windows seat; this item
+> resolves when `owed/release-readiness/t9/111` closes.
 > **Trigger:** keyfile custody work, a Windows seat whose proxd runs
 > elevated, or a keyfile found owned by another account.
 > **Related:** the gortyn/phase-8 code security review record (§The Astra
