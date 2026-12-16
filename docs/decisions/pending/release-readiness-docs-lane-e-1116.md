@@ -573,7 +573,7 @@
 
 - **Date:** 2026-11-13
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-phone-compose-plan-1
 - **Question:** Renewals and relay edits are still composed on the desktop and imported into the root app. Where does doing them on the phone belong?
 - **Decision:** In the next slice of phone-side compose, once adding the relay has shipped. It has no size until that track plans it.
 - **Why:** The operator picked the arbiter's recommendation; the design session had made none. It keeps the hold's path short and commits to the work on which removing the importer (rr-join-importer-1) depends.
