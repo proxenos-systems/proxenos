@@ -501,9 +501,14 @@ private struct LengthRecording: TextRenderer {
 /// it breaks, is the question here.
 @MainActor
 private func drawnLengths(_ model: CeremonyModel) -> [Int] {
+    drawnLengths(of: ApprovalRows(model: model))
+}
+
+@MainActor
+private func drawnLengths(of rows: some View) -> [Int] {
     let record = DrawnLengths()
     let renderer = ImageRenderer(
-        content: VStack(alignment: .leading) { ApprovalRows(model: model) }
+        content: VStack(alignment: .leading) { rows }
             .textRenderer(LengthRecording(record: record))
             .environment(\.dynamicTypeSize, .large)
             .environment(\.colorScheme, .light)
@@ -621,6 +626,27 @@ struct ApprovalScreenReadd {
                     ).flatMap { $0 }.sorted(),
                 "\(change): drawn beyond the twin \(beyond)")
         }
+    }
+}
+
+struct ApprovalScreenIconGuide {
+    /// The guide draws an entry for every glyph and marker on the two lists
+    /// the review's rows use: its meaning and its example (and a marker's
+    /// own character), each once per drawing pass. Texts are found by
+    /// length, as above, so the lists' texts are compared as a whole.
+    @MainActor
+    @Test func theGuideDrawsEveryGlyphAndMarker() {
+        let glyphs = ApprovalGlyph.allCases.flatMap { [$0.meaning, "e.g. \($0.example)"] }
+        let markers = ApprovalMarker.allCases.flatMap {
+            [$0.character, $0.meaning, "e.g. \($0.example)"]
+        }
+        let once = (glyphs + markers).map(\.count)
+        let drawn = drawnLengths(of: IconGuideRows())
+        let passes = drawn.count / once.count
+        #expect(passes > 0, "the guide drew \(drawn.count) texts, the lists hold \(once.count)")
+        #expect(
+            drawn == Array(repeating: once, count: passes).flatMap { $0 }.sorted(),
+            "drawn \(drawn), the lists hold \(once.sorted())")
     }
 }
 

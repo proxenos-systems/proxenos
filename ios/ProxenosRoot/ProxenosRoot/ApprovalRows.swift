@@ -26,6 +26,7 @@ struct ApprovalRows: View {
     var body: some View {
         Group {
             diffRows
+            iconGuideLink
             signButton
         }
         .typesettingLanguage(Locale.Language(identifier: Self.typesettingLanguageIdentifier))
@@ -389,6 +390,15 @@ struct ApprovalRows: View {
                 .font(.footnote.monospaced())
                 .foregroundStyle(.secondary)
             }
+        }
+    }
+
+    /// Above the sign button, so signing stays the last control.
+    private var iconGuideLink: some View {
+        NavigationLink {
+            IconGuideView()
+        } label: {
+            Text(verbatim: "Icon guide")
         }
     }
 

@@ -45,6 +45,49 @@ enum ApprovalGlyph: CaseIterable {
     }
 
     var image: Image { Image(systemName: symbolName) }
+
+    /// What the glyph says, in the icon guide's words.
+    var meaning: String {
+        switch self {
+        case .signingBlocked: return "Signing blocked"
+        case .grantsRevoked: return "Grants revoked"
+        case .added: return "Machine or grant added"
+        case .grantChanged: return "Grant changed"
+        case .reenrolled: return "Re-enrolled with a new identity"
+        case .grantReissued: return "Grant reissued"
+        case .noCapabilityKey: return "No capability key"
+        case .relay: return "Relay"
+        case .lanOnly: return "LAN only"
+        case .checkThisChange: return "Check this change"
+        case .nameAlreadyUsed: return "Local name already used"
+        case .sign: return "Sign the whole request"
+        case .recordsIntact: return "Records intact"
+        case .recordsLost: return "Records lost or unreadable"
+        case .restoreCheck: return "Restored from a backup?"
+        }
+    }
+
+    /// Where the approver meets the glyph: the text beside it on the
+    /// review, with sample names, or the place it stands.
+    var example: String {
+        switch self {
+        case .signingBlocked: return "a refusal banner"
+        case .grantsRevoked: return GrantDiff.revokedHeader(1)
+        case .added: return "Add machine"
+        case .grantChanged: return GrantDiff.changedHeader(1)
+        case .reenrolled: return "Re-enroll workstation · same keys, new identity"
+        case .grantReissued: return GrantDiff.reissuedHeader(1)
+        case .noCapabilityKey: return "a relay's coordinator"
+        case .relay: return "relay-1 · Relay authorized"
+        case .lanOnly: return "LAN-only — no relays authorized by this ceremony"
+        case .checkThisChange: return "Same endpoint as workstation, removed here · key dropped"
+        case .nameAlreadyUsed: return "Name “workstation” is already used"
+        case .sign: return GrantDiff.approveTitle(epoch: 5, diff: nil)
+        case .recordsIntact: return "Baseline intact"
+        case .recordsLost: return "Baseline lost"
+        case .restoreCheck: return "the banner above the baseline"
+        }
+    }
 }
 
 /// The text markers in a row's leading column. They are drawn as text in
@@ -62,6 +105,26 @@ enum ApprovalMarker: CaseIterable {
         case .removed: return "−"
         case .changed: return "~"
         case .reissued: return "↻"
+        }
+    }
+
+    /// What the marker says, in the icon guide's words.
+    var meaning: String {
+        switch self {
+        case .added: return "Added"
+        case .removed: return "Removed"
+        case .changed: return "Changed"
+        case .reissued: return "Grant reissued"
+        }
+    }
+
+    /// The text beside the marker on the review, with a sample name.
+    var example: String {
+        switch self {
+        case .added: return "workstation · Capability key added"
+        case .removed: return "workstation · Remove member"
+        case .changed: return "workstation · Endpoint changed"
+        case .reissued: return GrantDiff.reissuedHeader(1)
         }
     }
 }
