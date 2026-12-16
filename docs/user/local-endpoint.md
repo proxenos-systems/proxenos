@@ -108,6 +108,15 @@ setting that would allow it.
 A model whose only seat is offline still appears in the list. Asking for it
 returns a `503` that names the seat; retry once it is back.
 
+A model whose backend is known but down also returns a `503`, with
+`Retry-After: 60`: its backend on this seat is not answering its check
+(restarting, stopped, or refusing its credential), or a seat you can reach
+reports its backend down. The error says which, so a client that retries a
+`5xx` rides out a restart. That holds for an exact model name, for your alias
+to one, and for `proxenos/default`; a size-floor alias such as `proxenos/mid`
+returns `404` instead while its backend is down. A model that was removed,
+disabled here, or never registered returns `404`.
+
 ## What it refuses, and what to do instead
 
 **A request with an `Origin` header gets a `403`.** Browsers send this header,

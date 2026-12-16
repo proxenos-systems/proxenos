@@ -14,7 +14,9 @@ section. A FAIL also needs a `Re-verified: <record> <pin> — splice <run id> at
 
 - `<record>` — re-run green at the head · re-collected · not affected, because …
 
-## Checklist
+## For outside contributors
+
+<!-- Maintainers: delete this section. -->
 
 - [ ] I have signed the project **CLA** (see [CONTRIBUTING.md](../CONTRIBUTING.md)); the CLA bot will confirm.
 - [ ] Commits are `Signed-off-by` (DCO).
