@@ -250,6 +250,61 @@ row "fetch: two jobs named frontend-autofix-verify -> nothing copied" f_two_veri
 row "fetch: the artifact holds no bun.lock -> nothing copied" f_no_lock_in_artifact
 row "fetch: a run id that is not a number -> nothing copied" f_bad_run
 
+# ---- check-bun-lock-age.sh: a person's bun.lock change, in a scratch repo ----
+# The PR gate (ci.yml's app job) over bun-lock-age.ts: the age exemption is
+# exactly the targets of `bun audit fix --dry-run` over the BASE lock. A
+# fake bun answers that one command from FAKE_PLAN (and records the lock it
+# was run over); anything else runs the real bun.
+PRGATE="$PWD/scripts/check-bun-lock-age.sh"
+cat >"$T/fbin/bun" <<'EOF'
+#!/usr/bin/env bash
+if [ "$1 $2 $3 $4" = "audit fix --dry-run --json" ]; then
+  cp bun.lock "$FAKE_SEEN"
+  [ -z "${FAKE_PLAN_WRITES:-}" ] || echo '{}' >bun.lock
+  cat "$FAKE_PLAN"
+  exit 1
+fi
+exec "$REAL_BUN" "$@"
+EOF
+chmod +x "$T/fbin/bun"
+REAL_BUN="$(command -v "$BUN")"
+b_repo() { # a scratch repo whose base commit holds app/ with base.lock
+  B="$T/b$RANDOM$RANDOM"
+  mkdir -p "$B/app" && cp "$T/base.lock" "$B/app/bun.lock" && echo '{"name":"app"}' >"$B/app/package.json" &&
+    printf '[install]\nminimumReleaseAge = 259200\n' >"$B/app/bunfig.toml" &&
+    (cd "$B" && git init -q && git config user.email t@t && git config user.name t && git config commit.gpgsign false &&
+      git add -A && git commit -qm base)
+}
+plan() { jq -n '{dryRun: true, fixes: [$ARGS.positional[] | split("@") | {name: .[0], to: .[1]}]}' --args "$@" >"$T/plan.json"; }
+prgate() { # prgate: run the gate in $B against its base commit
+  (cd "$B" && env PATH="$T/fbin:$PATH" REAL_BUN="$REAL_BUN" FAKE_PLAN="$T/plan.json" FAKE_SEEN="$T/seen.lock" \
+    NOW_EPOCH="$NOW" NPM_REGISTRY="file://$T/npm" bash "$PRGATE" HEAD)
+}
+b_unchanged() { b_repo && rm -f "$T/seen.lock" && prgate >"$T/g.out" 2>&1 &&
+  grep -qx "OK    app/bun.lock unchanged since HEAD" "$T/g.out" && [ ! -e "$T/seen.lock" ]; }
+b_old() { b_repo && plan && lock "$B/app/bun.lock" 5.9.3 3.4.13 && prgate >"$T/g.out" 2>&1 &&
+  grep -qx "OK    devalue: devalue@5.9.3 — matches the registry; published 10 d ago" "$T/g.out"; }
+b_young() { b_repo && plan && lock "$B/app/bun.lock" 5.9.4 3.4.13 &&
+  refuses "FAIL  devalue: devalue@5.9.4 — published 24 h ago, under the 72 h minimum" prgate; }
+b_target() { b_repo && plan dompurify@3.4.16 && lock "$B/app/bun.lock" 5.9.0 3.4.16 && prgate >"$T/g.out" 2>&1 &&
+  grep -q "OK    dompurify: dompurify@3.4.16 — matches the registry; the lowest safe release of a package this fix clears, age-exempt" "$T/g.out"; }
+b_not_target() { b_repo && plan dompurify@3.4.14 && lock "$B/app/bun.lock" 5.9.0 3.4.16 &&
+  refuses "FAIL  dompurify: dompurify@3.4.16 — published 1 h ago" prgate; }
+b_over_base() { b_repo && plan && lock "$B/app/bun.lock" 5.9.3 3.4.13 && prgate >"$T/g.out" 2>&1 &&
+  cmp -s "$T/seen.lock" "$T/base.lock"; }
+b_no_plan() { b_repo && echo '{}' >"$T/plan.json" && lock "$B/app/bun.lock" 5.9.3 3.4.13 &&
+  refuses "FAIL  bun audit fix --dry-run gave no plan over HEAD's lock" prgate; }
+b_plan_writes() { b_repo && plan && lock "$B/app/bun.lock" 5.9.3 3.4.13 &&
+  FAKE_PLAN_WRITES=1 refuses "FAIL  bun audit fix --dry-run wrote to its copy" prgate; }
+row "pr gate: app/bun.lock unchanged -> pass, no plan read" b_unchanged
+row "pr gate: a 10-day-old release added -> pass" b_old
+row "pr gate: a 1-day-old release added -> refused" b_young
+row "pr gate: a 1-hour-old release that is exactly the base dry-run's target -> exempt" b_target
+row "pr gate: a fresher release than the dry-run's target -> refused" b_not_target
+row "pr gate: the dry-run runs over the BASE lock, not the PR's" b_over_base
+row "pr gate: the dry-run gives no plan -> refused" b_no_plan
+row "pr gate: the dry-run writes to its copy -> refused" b_plan_writes
+
 # ---- bun's lifecycle-script behaviour, which the lane relies on -----------
 # The fix job runs no package code because every install passes
 # --ignore-scripts. Pinned against the bun in use (a .bun-version bump re-runs

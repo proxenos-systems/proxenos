@@ -1192,8 +1192,9 @@ links here rather than carrying the detail inline.
   its id: the guard grows the closure from the new lock's own lists, so a
   forged list or a swapped key would otherwise pass (found by the PR's
   adversarial read, operator ruling 2026-10-21). A
-  person's `bun.lock` change gets the setting only
-  (`owed/release-readiness/t9/15`).
+  person's `bun.lock` change gets the same check on every PR: CI's `app`
+  job runs `scripts/check-bun-lock-age.sh` before the install, with the
+  same exemption, recomputed.
   Cargo: CI's `license` job runs `scripts/check-cargo-lock-age.sh` on every
   PR. Any crates.io package the PR adds to a checked-in `Cargo.lock` must be
   at least 3 days old by crates.io's `created_at`, or be listed as an
