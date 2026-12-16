@@ -502,7 +502,9 @@ impl EndpointHooks for AdmissionHook {
 /// ClientHello does), and each datagram that finds no attempt starts one. If
 /// a place frees between the two, the second can be taken on its own: a half
 /// hello that holds its source's place until [`INBOUND_HANDSHAKE_DEADLINE`]
-/// ends it.
+/// ends it. A seat that redials while its previous connection's close is
+/// still freeing the place can meet this: its dials are then refused until
+/// the deadline ends the half hello.
 #[derive(Clone, Debug, Default)]
 pub struct SourceCap {
     inner: Arc<SourceCapInner>,
@@ -3051,8 +3053,13 @@ mod tests {
         rig.until_held(2).await;
         conn.close(0u32.into(), b"done");
         client.close().await;
+        // Bounded by the handshake deadline, not a count: the close frees its place on
+        // another task, and if that lands between a dial's two Initial datagrams the
+        // second holds the place as a half hello until the deadline ends it.
         let mut third = None;
-        for _ in 0..200 {
+        let stop =
+            tokio::time::Instant::now() + INBOUND_HANDSHAKE_DEADLINE + Duration::from_secs(10);
+        while tokio::time::Instant::now() < stop {
             if let Ok(c) = rig.dial().await {
                 third = Some(c);
                 break;
