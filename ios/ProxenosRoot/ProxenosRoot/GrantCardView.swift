@@ -10,12 +10,12 @@ import SwiftUI
 /// record's screenshots; ContentView builds the `GrantCard`.
 struct GrantCardView: View {
     let card: GrantCard
-    let marker: String
+    let marker: ApprovalMarker
     let color: Color
 
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(marker)
+            Text(verbatim: marker.character)
                 .font(.body.monospaced().bold())
                 .foregroundStyle(color)
             VStack(alignment: .leading, spacing: 2) {
@@ -35,7 +35,7 @@ struct ReissuedCardView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            GrantCardView(card: card, marker: "↻", color: .blue)
+            GrantCardView(card: card, marker: .reissued, color: .blue)
             ForEach(fieldChanges, id: \.field) { fieldChange in
                 Text(verbatim: "\(fieldChange.field): \(fieldChange.old) → \(fieldChange.new)")
                     .font(.footnote.monospaced())
@@ -84,7 +84,7 @@ struct GrantCardRowView: View {
             Label {
                 Text(row.value).font(.footnote.bold())
             } icon: {
-                Image(systemName: "exclamationmark.triangle.fill")
+                ApprovalGlyph.checkThisChange.image
                     .foregroundStyle(.orange)
             }
         case .fingerprint:

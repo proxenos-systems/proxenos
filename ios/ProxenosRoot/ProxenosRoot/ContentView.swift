@@ -192,7 +192,7 @@ struct ContentView: View {
         // this surface mirrors the loss path's field + explicit toggle.
         if model.restoreReconciliationNeeded {
             StatusRow(
-                symbol: RestoreBadge.symbol, tint: .red, title: RestoreBadge.title,
+                glyph: RestoreBadge.glyph, tint: .red, title: RestoreBadge.title,
                 line: RestoreBadge.line,
                 showDetails: {
                     details = BaselineDetails(title: RestoreBadge.title, text: RestoreBadge.details)

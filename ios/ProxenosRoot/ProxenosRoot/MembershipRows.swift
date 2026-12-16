@@ -8,14 +8,14 @@ import SwiftUI
 /// identity detail, or an endpoint change). Plain values in, so a test can
 /// render it without the screen's model.
 struct MemberRow: View {
-    let marker: String
+    let marker: ApprovalMarker
     let name: String
     let detail: String
     let color: Color
 
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(marker)
+            Text(verbatim: marker.character)
                 .font(.body.monospaced().bold())
                 .foregroundStyle(color)
             VStack(alignment: .leading) {
@@ -58,20 +58,23 @@ struct NewMemberSummary: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(verbatim: "+")
+            Text(verbatim: ApprovalMarker.added.character)
                 .font(.body.monospaced().bold())
                 .foregroundStyle(reenrollmentOf == nil ? Color.green : Color.blue)
             VStack(alignment: .leading) {
                 if let prior = reenrollmentOf {
-                    Label(
-                        "Re-enrollment of \(prior) — same keys, "
-                            + "fresh identity" as String,
-                        systemImage: "arrow.triangle.2.circlepath")
+                    Label {
+                        Text(verbatim: "Re-enrollment of \(prior) — same keys, fresh identity")
+                    } icon: {
+                        ApprovalGlyph.reenrolled.image
+                    }
                     .font(.callout)
                 } else {
-                    Label(
-                        heading,
-                        systemImage: "plus.circle.fill")
+                    Label {
+                        Text(verbatim: heading)
+                    } icon: {
+                        ApprovalGlyph.added.image
+                    }
                     .font(.callout.bold())
                 }
                 if let enrollsAs {
@@ -98,7 +101,7 @@ struct NewMemberSummary: View {
                     Label {
                         Text(NewMemberCopy.capabilityLine(nil))
                     } icon: {
-                        Image(systemName: "key.slash")
+                        ApprovalGlyph.noCapabilityKey.image
                     }
                     .font(.footnote)
                     .foregroundStyle(.primary)
@@ -107,7 +110,7 @@ struct NewMemberSummary: View {
                     Label {
                         Text(verbatim: NewMemberCopy.readdLine(readd.name, readd.change))
                     } icon: {
-                        Image(systemName: "exclamationmark.triangle.fill")
+                        ApprovalGlyph.checkThisChange.image
                             .foregroundStyle(.orange)
                     }
                     .font(.footnote.bold())
@@ -127,7 +130,7 @@ struct RelayRow: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
-            Image(systemName: "antenna.radiowaves.left.and.right")
+            ApprovalGlyph.relay.image
                 .foregroundStyle(color)
             VStack(alignment: .leading) {
                 Text(title)

@@ -47,7 +47,7 @@ struct ApprovalRows: View {
             Label {
                 Text(refusal).font(.callout.bold())
             } icon: {
-                Image(systemName: "xmark.octagon.fill").foregroundStyle(.red)
+                ApprovalGlyph.signingBlocked.image.foregroundStyle(.red)
             }
         }
         if let diff = model.diff {
@@ -72,13 +72,13 @@ struct ApprovalRows: View {
             }
             ForEach(diff.removed) { member in
                 MemberRow(
-                    marker: "−", name: displayName(member.name),
+                    marker: .removed, name: displayName(member.name),
                     detail: MemberRow.identityDetail(member.name), color: .red)
             }
             ForEach(diff.keyChanged, id: \.uuid) { change in
                 VStack(alignment: .leading, spacing: 2) {
                     MemberRow(
-                        marker: "~", name: displayName(change.uuid),
+                        marker: .changed, name: displayName(change.uuid),
                         detail: NewMemberCopy.endpointChangeLine(
                             old: change.oldEndpointIDHex, new: change.newEndpointIDHex),
                         color: .orange)
@@ -124,7 +124,7 @@ struct ApprovalRows: View {
                     Text(verbatim: "LAN-only — no relays authorized by this ceremony")
                         .font(.callout.bold())
                 } icon: {
-                    Image(systemName: "antenna.radiowaves.left.and.right.slash")
+                    ApprovalGlyph.lanOnly.image
                         .foregroundStyle(.orange)
                 }
             }
@@ -157,7 +157,7 @@ struct ApprovalRows: View {
                 Label {
                     Text(GrantDiff.rebuiltBanner).font(.callout.bold())
                 } icon: {
-                    Image(systemName: "exclamationmark.triangle.fill")
+                    ApprovalGlyph.checkThisChange.image
                         .foregroundStyle(.orange)
                 }
             }
@@ -179,10 +179,10 @@ struct ApprovalRows: View {
             if !change.revoked.isEmpty {
                 GrantSectionHeader(
                     text: GrantDiff.revokedHeader(change.revoked.count),
-                    symbol: "xmark.octagon.fill", tint: .red)
+                    glyph: .grantsRevoked, tint: .red)
                 ForEach(change.revoked) { record in
                     grantCard(
-                        record, marker: "−", color: .red,
+                        record, marker: .removed, color: .red,
                         newUsers: [], previouslyRevokedAtSeq: nil)
                 }
             }
@@ -191,7 +191,7 @@ struct ApprovalRows: View {
                 // then the old → new id, window and budget.
                 GrantSectionHeader(
                     text: GrantDiff.reissuedHeader(change.reissued.count),
-                    symbol: "arrow.triangle.2.circlepath", tint: .blue)
+                    glyph: .grantReissued, tint: .blue)
                 ForEach(change.reissued) { row in
                     ReissuedCardView(
                         card: card(
@@ -202,11 +202,10 @@ struct ApprovalRows: View {
             }
             if !change.added.isEmpty {
                 GrantSectionHeader(
-                    text: GrantDiff.addedHeader(change.added.count), symbol: "plus.circle.fill",
-                    tint: .green)
+                    text: GrantDiff.addedHeader(change.added.count), glyph: .added, tint: .green)
                 ForEach(change.added) { row in
                     grantCard(
-                        row.record, marker: "+", color: .green,
+                        row.record, marker: .added, color: .green,
                         newUsers: change.newUserIdentifiers,
                         previouslyRevokedAtSeq: row.previouslyRevokedAtSeq)
                 }
@@ -214,11 +213,11 @@ struct ApprovalRows: View {
             if !change.changed.isEmpty {
                 GrantSectionHeader(
                     text: GrantDiff.changedHeader(change.changed.count),
-                    symbol: "pencil.circle.fill", tint: .orange)
+                    glyph: .grantChanged, tint: .orange)
                 ForEach(change.changed) { row in
                     VStack(alignment: .leading, spacing: 4) {
                         grantCard(
-                            row.new, marker: "~", color: .orange,
+                            row.new, marker: .changed, color: .orange,
                             newUsers: change.newUserIdentifiers,
                             previouslyRevokedAtSeq: nil)
                         ForEach(row.fieldChanges, id: \.field) { fieldChange in
@@ -247,7 +246,7 @@ struct ApprovalRows: View {
     /// emphasis — the dynamic-pointer row deliberately unlike any list
     /// row, the `ANY …` badges amber.
     private func grantCard(
-        _ record: GrantBaselineRecord, marker: String, color: Color,
+        _ record: GrantBaselineRecord, marker: ApprovalMarker, color: Color,
         newUsers: Set<String>, previouslyRevokedAtSeq: UInt64?
     ) -> some View {
         GrantCardView(
@@ -337,7 +336,7 @@ struct ApprovalRows: View {
                             + "edit above otherwise.")
                     .font(.footnote)
                 } icon: {
-                    Image(systemName: "person.crop.circle.badge.questionmark")
+                    ApprovalGlyph.nameAlreadyUsed.image
                         .foregroundStyle(.orange)
                 }
             }
@@ -373,7 +372,7 @@ struct ApprovalRows: View {
     /// distinct from membership change and from endpoint-key change.
     private func capabilityRow(_ change: MembershipDiff.CapabilityKeyChange) -> some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(verbatim: change.isAddition ? "+" : "~")
+            Text(verbatim: (change.isAddition ? ApprovalMarker.added : .changed).character)
                 .font(.body.monospaced().bold())
                 .foregroundStyle(change.isAddition ? Color.blue : Color.orange)
             VStack(alignment: .leading) {
@@ -401,9 +400,11 @@ struct ApprovalRows: View {
             } label: {
                 // The counts ride the button (the revocation
                 // triple-loudness's second leg).
-                Label(
-                    GrantDiff.approveTitle(epoch: epoch, diff: model.grantDiff),
-                    systemImage: "signature")
+                Label {
+                    Text(verbatim: GrantDiff.approveTitle(epoch: epoch, diff: model.grantDiff))
+                } icon: {
+                    ApprovalGlyph.sign.image
+                }
             }
             .disabled(
                 model.busy || !model.rootExists || !model.lossPathSatisfied

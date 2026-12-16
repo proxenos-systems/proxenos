@@ -67,12 +67,12 @@ struct GrantCardSnapshots {
 
         let finite = signingAllowance(id: "github-push-mac-dev", useCount: 4)
         try write(
-            GrantCardView(card: card(finite), marker: "+", color: .green),
+            GrantCardView(card: card(finite), marker: .added, color: .green),
             "m6.3-allowance-finite", to: dir)
         try write(
             GrantCardView(
                 card: card(signingAllowance(id: "github-push-mac-dev", useCount: nil)),
-                marker: "+", color: .green),
+                marker: .added, color: .green),
             "m6.3-allowance-unlimited", to: dir)
 
         let egress = GrantBaselineRecord(
@@ -88,7 +88,7 @@ struct GrantCardSnapshots {
                 anyRequestClass: false, requestClasses: ["small"]),
             notBeforeUnix: t0, expiresAtUnix: t0 + 30 * day, useCount: 500, humanInLoop: true)
         try write(
-            GrantCardView(card: card(egress), marker: "+", color: .green),
+            GrantCardView(card: card(egress), marker: .added, color: .green),
             "m6.3-egress-marked-keeps-deny", to: dir)
 
         // A REISSUED pair, through the real diff: the finite allowance

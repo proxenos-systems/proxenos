@@ -73,14 +73,14 @@ private func membershipRows() -> [(String, AnyView)] {
             "removed",
             AnyView(
                 MemberRow(
-                    marker: "−", name: "odin",
+                    marker: .removed, name: "odin",
                     detail: MemberRow.identityDetail(fixtureUUID("dev-a")), color: .red))
         ),
         (
             "endpoint-change",
             AnyView(
                 MemberRow(
-                    marker: "~", name: "odin",
+                    marker: .changed, name: "odin",
                     detail: NewMemberCopy.endpointChangeLine(
                         old: endpoint, new: "fedcba9876543210" + String(repeating: "44", count: 24)),
                     color: .orange))
@@ -167,7 +167,7 @@ struct MembershipRowLayout {
         }
         // An empty name, so the detail is the widest line of both rows.
         func row(_ detail: String) -> some View {
-            MemberRow(marker: "−", name: "", detail: detail, color: .red)
+            MemberRow(marker: .removed, name: "", detail: detail, color: .red)
         }
         func text(_ detail: String) -> some View {
             Text(verbatim: detail).font(.footnote.monospaced())
@@ -472,7 +472,7 @@ struct MembershipRowMarkdown {
                 capabilityPubkeyHex: key)
         }
         func row(_ name: String, detail: String = "…") -> some View {
-            MemberRow(marker: "−", name: name, detail: detail, color: .red)
+            MemberRow(marker: .removed, name: name, detail: detail, color: .red)
         }
         func literalExtra(_ font: Font) throws -> CGFloat {
             try width(Text(verbatim: name).font(font)) - width(Text(verbatim: "odin").font(font))
