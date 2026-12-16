@@ -7,9 +7,11 @@ before contributing.
 
 ## Pull requests and issues
 
-Outside pull requests are not accepted yet. Issues are welcome: open one to
-report a bug or suggest a change. To report a security problem, use GitHub's
-private vulnerability reporting.
+Outside pull requests are not accepted yet. Contributions to the `ee/`
+directory are not accepted at this time
+([`ee/COMMERCIAL-LICENSE.md`](ee/COMMERCIAL-LICENSE.md)). Issues are welcome:
+open one to report a bug or suggest a change. To report a security problem, use
+GitHub's private vulnerability reporting.
 
 ## Contributor License Agreement (required)
 

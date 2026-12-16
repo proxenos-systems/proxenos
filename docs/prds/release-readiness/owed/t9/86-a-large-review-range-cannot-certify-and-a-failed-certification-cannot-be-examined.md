@@ -18,8 +18,9 @@
 - **Nothing warns of that size before the run.** The range is written out and the session starts
   whatever its size.
 - **A "not certified" run cannot be examined afterwards.** The execution file is the only record
-  certification reads (`tools/review/report.py:949`; the workflow passes it at
-  `.github/workflows/claude-code-review.yml:577` and `:610`), and it is not kept as an artifact.
+  certification reads (`load_messages` in `tools/review/report.py`; the workflow's Report step
+  gets it as `EXEC_FILE`, the Claude step's `execution_file` output), and it is not kept as an
+  artifact.
   The run log is a lossy view of that file.
 
 Two control runs on the same action pin (`6fed3ca145920b639991cb756090506e1bcaf515`) and CLI
