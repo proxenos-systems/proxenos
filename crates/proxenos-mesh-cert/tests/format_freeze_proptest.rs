@@ -990,21 +990,29 @@ proptest! {
 /// unless something refuses it first.
 fn padded_voucher_token(bytes: usize) -> String {
     use base64::Engine as _;
-    let mut buf = RelayVoucher {
-        payload: vec![0x01; 8],
-        signature: vec![0x02; 64],
+    // A filler whose length crosses a varint boundary (127 to 128) can leave
+    // the encoding one byte short; a payload one byte longer then lands it.
+    for payload_len in [8, 9] {
+        let mut buf = RelayVoucher {
+            payload: vec![0x01; payload_len],
+            signature: vec![0x02; 64],
+        }
+        .encode_to_vec();
+        buf.push((15 << 3) | 2);
+        let fixed = buf.len();
+        let mut filler = bytes - fixed;
+        while fixed + prost::encoding::encoded_len_varint(filler as u64) + filler > bytes {
+            filler -= 1;
+        }
+        if fixed + prost::encoding::encoded_len_varint(filler as u64) + filler != bytes {
+            continue;
+        }
+        prost::encoding::encode_varint(filler as u64, &mut buf);
+        buf.resize(buf.len() + filler, 0x00);
+        assert_eq!(buf.len(), bytes);
+        return base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(buf);
     }
-    .encode_to_vec();
-    buf.push((15 << 3) | 2);
-    let fixed = buf.len();
-    let mut filler = bytes - fixed;
-    while fixed + prost::encoding::encoded_len_varint(filler as u64) + filler > bytes {
-        filler -= 1;
-    }
-    prost::encoding::encode_varint(filler as u64, &mut buf);
-    buf.resize(buf.len() + filler, 0x00);
-    assert_eq!(buf.len(), bytes);
-    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(buf)
+    unreachable!("no payload length gives an encoding of {bytes} bytes")
 }
 
 // =============================================================================
