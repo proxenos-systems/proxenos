@@ -76,7 +76,7 @@
 
 **[36](./36-ci-installs-bun-with-no-integrity-check.md)** release and CI builds install bun with no integrity check — Owed · defect · medium · cost.
 
-**[37](./37-timing-tests-fail-under-host-load.md)** five timing-bound tests fail when the host is heavily loaded — Owed · defect · low · cost.
+**[37](./37-timing-tests-fail-under-host-load.md)** eight timing-bound tests fail on a busy host, three of them with no cause established — Owed · defect · low · cost.
 
 **[38](./38-windows-ci-runner-temp-dirs-grow-without-bound.md)** the Windows CI runner's temp folder grows without bound — Owed · defect · medium · cost.
 
@@ -276,9 +276,9 @@
 
 **[136](./136-a-regressed-evidence-self-test-that-throws-instrumenterror-exits-2-which-the-pre-push-hook-passes-as-a-host-gap.md)** A regressed evidence self-test that throws InstrumentError exits 2, which the pre-push hook passes as a host gap — Owed · limitation · cost.
 
-<!-- owed/release-readiness/t9/137: unfiled -->
+**[137](./137-the-review-session-s-posture-is-claude-args-flags-not-a-managed-policy.md)** the review session's posture is claude_args flags, not a managed policy — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t9/138: unfiled -->
+**[138](./138-the-review-s-medium-and-low-recipes-are-unread-at-the-new-pin.md)** the review's medium and low recipes are unread at the new pin — Owed · limitation · later-phase.
 
 <!-- owed/release-readiness/t9/139: unfiled -->
 

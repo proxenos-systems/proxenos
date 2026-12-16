@@ -1,6 +1,6 @@
 # owed/release-readiness/t13/37 — the local-endpoint user guide omits the backend-down 503 and its `Retry-After`
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** deferred-refinement
 > **Owed-because:** later-phase
 > **Blocking:** before public launch: A user writing a client from `docs/user/local-endpoint.md`
@@ -8,6 +8,11 @@
 > class alias still answers 404; the guide is what an outside reader gets once the repository is
 > public (rr-owed-gates-1117-1).
 > **Filed:** 2026-10-30 — rr-endpoint-503 (future/0194), #786's delta review (run 41121580010, the close text's uncovered prose-sweep hit); filed per the operator's ruling of 2026-10-30 (minors as docs only, no code); number reserved by proxenos-cf
+> **Fixed:** 31aabce8, 8291d4df, #947 (2026-12-15) — `docs/user/local-endpoint.md` gains, beside
+> the offline-seat `503`, the backend-down `503`: a model on a local engine that is known but down,
+> on this seat or a reachable one, with `Retry-After: 60`, for an exact name, an alias to one and an
+> alias with no size floor; and the list of requests that get a `404` instead. Docs only, as filed;
+> no pin, no run.
 
 ## The gap
 

@@ -37,7 +37,7 @@ possible gap in the review's posture on Linux, with main's configuration include
   git config.
 - The runner's absolute paths, the session's id, and whatever any call returned: on a failed deny
   probe, that is exactly what the deny was meant to protect. The CLI session runs with the job's
-  environment (`GIT_ENV`, `tools/review/probe-permissions.py:76`, passed at `:509`), which on CI
+  environment (`GIT_ENV` in `tools/review/probe-permissions.py`, passed to the session's `Popen`), which on CI
   holds `GH_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN`, so a call that leaked it could carry the job's
   own tokens.
 

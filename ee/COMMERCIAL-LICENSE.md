@@ -1,10 +1,4 @@
-# The Proxenos Commercial License (v1.0)
-
-> **Status note (byzantion/2.1):** this text governs the `ee/` directory
-> from its creation. It follows the established source-available
-> enterprise-tier pattern and is subject to the ADR-0009 go-public legal
-> review; a revision from that review supersedes this version for all
-> subsequent use.
+# The Proxenos Commercial License (v1.1)
 
 Copyright 2026 Proxenos Systems PBC. All rights reserved.
 
@@ -18,51 +12,38 @@ repository (the **"Commercial Software"**), including any file carrying the
 Commercial Software is **not** covered by the AGPL-3.0-only license that
 governs the remainder of the repository.
 
+It applies to every version of `ee/` in this repository's history, in place
+of any earlier license text found there.
+
 ## Grant
 
-Subject to the conditions below, you are granted a limited, non-exclusive,
-non-transferable, non-sublicensable license to:
+You may **view and study** the source code of the Commercial Software, and
+make the copies needed to do that, including a clone of this repository or a
+fork of it on GitHub. This is the only right this license grants.
 
-1. **View and study** the source code of the Commercial Software;
-2. **Copy and modify** it solely (a) for development of, and testing
-   against, the Proxenos project, or (b) as needed to evaluate the
-   Commercial Software for up to thirty (30) days; and
-3. **Use it in production only with, and for the duration of, a valid
-   Proxenos commercial subscription or other written commercial agreement
-   with the copyright holder**, and only within the scope (seats, fleets,
-   entitlements) that subscription or agreement defines.
+**Any other use needs a written commercial agreement with the copyright
+holder.** That includes running the Commercial Software for any purpose,
+modifying it, distributing it in source or binary form other than through such
+a fork, and offering it to others as a service.
 
 ## Conditions
 
-1. You may **not** redistribute the Commercial Software, in source or
-   binary form, as part of any product or service, except as expressly
-   permitted by a written commercial agreement.
-2. You may **not** remove, alter, or circumvent any license-key,
-   entitlement, or usage-verification functionality, nor enable any third
-   party to do so.
-3. You may **not** use the Commercial Software to provide a hosted or
-   managed service to third parties without a written commercial agreement
-   that expressly permits it.
-4. All copies you make must retain this license text and all copyright and
+1. All copies you make must retain this license text and all copyright and
    SPDX notices.
-5. Contributions to the Commercial Software are accepted only under the
-   project's Contributor License Agreement (the same CLA that covers the
-   rest of the repository).
+2. Contributions to the Commercial Software are not accepted at this time.
 
 ## Reservations
 
 All rights not expressly granted are reserved. This license grants no
-rights to any trademark, service mark, or logo of the copyright holder. For
-the avoidance of doubt: nothing in this license restricts your rights under
-the AGPL-3.0-only license to the software OUTSIDE the `ee/` directory.
+rights to any patent, trademark, service mark, or logo of the copyright
+holder. For the avoidance of doubt: nothing in this license restricts your
+rights under the AGPL-3.0-only license to the software OUTSIDE the `ee/`
+directory.
 
 ## Termination
 
-This license terminates automatically if you breach any of its conditions,
-or, for production use, when the commercial subscription or agreement it
-depends on expires or terminates. Upon termination you must cease all use
-of the Commercial Software other than the evaluation and development rights
-in the Grant above.
+This license terminates automatically if you breach any of its conditions.
+Upon termination you must delete your copies of the Commercial Software.
 
 ## Disclaimer
 

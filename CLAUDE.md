@@ -427,6 +427,11 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
 - **No premature abstraction.** No traits before a second implementer; no
   generic parameters before a second call site; no helper functions before a
   second user. Three similar lines beats a one-off macro.
+- **No new or widened hand-written parser or reader** of a structured format
+  (YAML, TOML, JSON, shell, logs, workflow or config text), in any repo or step,
+  without the operator's approval, asked first with a well-maintained
+  off-the-shelf option named. A hand lint over config text is fixed by its
+  words, never hardened.
 - Comments explain *why*, not *what*. Names carry the *what*.
 - Flag new deps before adding. Already-registered `[workspace.dependencies]`
   entries are fine to wire in via `workspace = true`.
