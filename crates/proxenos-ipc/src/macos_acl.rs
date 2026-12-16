@@ -8,7 +8,8 @@
 //! `proxenos-mesh`, the state directory in `proxenos-store`) ask this one
 //! question and refuse on yes.
 //!
-//! The rule: ANY allow entry refuses, a deny entry passes. A deny entry only
+//! The rule: ANY entry that is not a deny entry refuses (an allow entry, or
+//! a tag this code does not know), a deny entry passes. A deny entry only
 //! narrows access, and macOS puts one (`everyone deny delete`) on home
 //! folders. No entry's qualifier is read, so there is no user lookup; an
 //! allow entry naming the owner itself (redundant, rare) is refused too,
@@ -32,7 +33,7 @@ type AclEntry = *mut c_void;
 const ACL_TYPE_EXTENDED: c_int = 0x0000_0100;
 const ACL_FIRST_ENTRY: c_int = 0;
 const ACL_NEXT_ENTRY: c_int = -1;
-const ACL_EXTENDED_ALLOW: c_int = 1;
+const ACL_EXTENDED_DENY: c_int = 2;
 
 // libSystem, linked into every macOS binary; acl(3).
 unsafe extern "C" {
@@ -54,8 +55,10 @@ impl Drop for Owned {
 }
 
 /// Whether the open `file` (a file or a directory) carries an extended
-/// ALLOW entry, its own or inherited. `Ok(false)` when it carries none, or
-/// deny entries only. The read is on the handle, so the answer is about
+/// entry other than a deny entry (an ALLOW entry, or a tag this code does
+/// not know), its own or inherited. `Ok(false)` when it carries none, or
+/// deny entries only. A walk that fails for any reason but the end of the
+/// list is an error, never "no entry". The read is on the handle, so the answer is about
 /// the object the caller opened, not whatever its name points at later.
 pub fn has_extended_allow_entry(file: &File) -> io::Result<bool> {
     // SAFETY: the descriptor is open for the call (`file` is borrowed);
@@ -64,7 +67,7 @@ pub fn has_extended_allow_entry(file: &File) -> io::Result<bool> {
     if acl.is_null() {
         let err = io::Error::last_os_error();
         // ENOENT on a handle means "no extended ACL", not a missing file:
-        // the file is open.
+        // the file is open. On exFAT too (measured 2026-12-15, a scratch image).
         return match err.raw_os_error() {
             Some(libc::ENOENT) => Ok(false),
             _ => Err(err),
@@ -77,8 +80,15 @@ pub fn has_extended_allow_entry(file: &File) -> io::Result<bool> {
         // SAFETY: `acl.0` is a live copy (freed only by the guard's drop);
         // `entry` is a valid out-pointer for the call.
         if unsafe { acl_get_entry(acl.0, which, &mut entry) } != 0 {
-            // -1 past the last entry (EINVAL): every entry has been read.
-            return Ok(false);
+            let err = io::Error::last_os_error();
+            // -1 with EINVAL past the last entry: every entry has been read.
+            // With a valid copy in hand that is the only EINVAL; any other
+            // errno is an error, never "no entry". No call here can make
+            // acl_get_entry fail otherwise, so this arm is not pinned.
+            return match err.raw_os_error() {
+                Some(libc::EINVAL) => Ok(false),
+                _ => Err(err),
+            };
         }
         which = ACL_NEXT_ENTRY;
         let mut tag: c_int = 0;
@@ -87,7 +97,10 @@ pub fn has_extended_allow_entry(file: &File) -> io::Result<bool> {
         if unsafe { acl_get_tag_type(entry, &mut tag) } != 0 {
             return Err(io::Error::last_os_error());
         }
-        if tag == ACL_EXTENDED_ALLOW {
+        // Only a deny entry passes: an allow entry refuses, and so does an
+        // undefined or unknown tag (fail closed). No call here can make an
+        // entry whose tag is neither, so that arm is not pinned.
+        if tag != ACL_EXTENDED_DENY {
             return Ok(true);
         }
     }

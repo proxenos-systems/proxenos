@@ -86,7 +86,7 @@ pub enum StoreError {
     #[error(
         "state directory {} carries an extended access entry allowing access its mode does \
          not show; refusing to start on a store another user could reach. Remove the \
-         directory's entries: chmod -N {}",
+         entries of the directory and of everything in it: chmod -R -N '{}'",
         path.display(),
         path.display()
     )]
@@ -926,25 +926,29 @@ mod tests {
     // owed release-readiness/t9/110: a state directory whose mode is 0700
     // but which carries an allow entry is refused before anything is
     // created in it, and the refusal names the fix.
+    // The fix is quoted: the default macOS state directory sits under
+    // "Application Support", so a pasted unquoted path splits and fails.
     #[cfg(target_os = "macos")]
     #[test]
     fn a_state_dir_with_an_extended_allow_entry_is_refused() {
-        let tmp = tempfile::TempDir::new().unwrap();
-        let state_dir = tmp.path().join("state");
-        std::fs::create_dir(&state_dir).unwrap();
-        add_acl_entry(&state_dir, "nobody allow list,file_inherit");
-        let held = EarlyLock::acquire(&state_dir).unwrap();
-        let err = prepare_state_dir(&held).unwrap_err();
-        assert!(
-            matches!(err, StoreError::ExtendedAllowEntry { .. }),
-            "{err:?}"
-        );
-        let text = err.to_string();
-        assert!(
-            text.contains(&format!("chmod -N {}", state_dir.display())),
-            "the refusal names the fix: {text}"
-        );
-        assert_eq!(std::fs::read_dir(&state_dir).unwrap().count(), 0);
+        for name in ["state", "state dir"] {
+            let tmp = tempfile::TempDir::new().unwrap();
+            let state_dir = tmp.path().join(name);
+            std::fs::create_dir(&state_dir).unwrap();
+            add_acl_entry(&state_dir, "nobody allow list,file_inherit");
+            let held = EarlyLock::acquire(&state_dir).unwrap();
+            let err = prepare_state_dir(&held).unwrap_err();
+            assert!(
+                matches!(err, StoreError::ExtendedAllowEntry { .. }),
+                "{name}: {err:?}"
+            );
+            let text = err.to_string();
+            assert!(
+                text.contains(&format!("chmod -R -N '{}'", state_dir.display())),
+                "{name}: the refusal names the fix: {text}"
+            );
+            assert_eq!(std::fs::read_dir(&state_dir).unwrap().count(), 0);
+        }
     }
 
     // A deny-only entry passes: macOS puts `everyone deny delete` on home
