@@ -1577,7 +1577,7 @@ Field meanings:
 
 - **Date:** 2026-11-05
 - **Decided by:** operator
-- **Status:** partly superseded by rr-release-env-1
+- **Status:** partly superseded by rr-release-env-1; rr-go-public-set-2
 - **Question:** Anyone able to push a `v*` tag can point it at any commit, whose own workflow file then runs, and agents act as the operator's GitHub login, so a tag rule's bypass for the operator also covers every agent. No tag ruleset and no `v*` tag existed yet. Which guards are added?
 - **Decision:** Operator: all three.
   1. The release runbook's deployment-approval step checks that the tagged commit is on main; the runbook wording is the operator's to approve.

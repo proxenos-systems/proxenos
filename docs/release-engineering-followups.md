@@ -830,7 +830,9 @@ links here rather than carrying the detail inline.
   routing proof with a synthetic fork PR and merge-queue entry. See
   the fleet design in
   [`self-hosted-ci-runner.md`](build/self-hosted-ci-runner.md).
-- **A separate GitHub identity for agent sessions (before go-public; rr-w1-3,
+- **A separate GitHub identity for agent sessions (before the first tagged
+  release or before outside pull requests open, whichever comes first;
+  rr-go-public-set-2, 2026-12-15, replacing rr-w1-3's go-public deadline of
   2026-11-05)**. Agent sessions push as the operator's GitHub login, so no
   ruleset bypass, environment reviewer or tag rule can tell an agent's action
   from the operator's. Today a `v*` tag, a `desktop-release` approval and a
@@ -838,7 +840,10 @@ links here rather than carrying the detail inline.
   `.claude/hooks/git-destructive-guard.py`, which stops mistakes, not attacks
   (`docs/build/release.md`). The fix: move agent sessions to their own account
   or GitHub App, with no ruleset bypass and no environment-reviewer role. The
-  hook's release rules then become a backstop.
+  hook's release rules then become a backstop. **Accepted risk (2026-12-15):**
+  the repository goes public with this gap open. Until the separate identity
+  lands, the hook above stays the only guard against an agent doing any of
+  those three.
 - **The Rust toolchain is PINNED (1.98.0) — bump it deliberately, and read the
   beta canary before you do.** `rust-toolchain.toml` carried
   `channel = "stable"` until 2026-08-20, which *floats*: a probe step added to
