@@ -342,5 +342,38 @@ install_unhealthy install-unhealthy-no-updater no "$SKIPPED" "$AGAIN_BUNDLE" "$O
 install_unhealthy install-unhealthy-source-build source "$SKIPPED" "this checkout, still at ffff0006" \
   "a new commit, or the tree turning clean or dirty" "$tmp/install-unhealthy-source-build/home/checkout/proxenos-test-client"
 
+# The smoke boots a candidate as an installed seat runs it: the default
+# credential backend, never the test-only memory one (a build without it
+# refuses), with the backend doctor skipped so an empty state dir reaches no
+# keychain, and the IPC socket pinned to the throwaway dir. The real smoke()
+# runs against a stub proxd that records what it was given; wait_http_200 is
+# the one function replaced, to wait for that record instead of a port.
+mkdir -p "$tmp/smoke-rec"
+cat >"$tmp/stub-proxd" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$@" >"$SMOKE_REC/args"
+printf '%s\n' "${XDG_RUNTIME_DIR-unset}" >"$SMOKE_REC/runtime"
+printf '%s\n' "${PROXENOS_SKIP_BACKEND_DOCTOR-unset}" >"$SMOKE_REC/skip"
+exec sleep 30
+EOF
+chmod +x "$tmp/stub-proxd"
+SMOKE_REC="$tmp/smoke-rec" drive smoke-default-backend '
+  wait_http_200() {
+    local i
+    for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+      [ -s "$SMOKE_REC/skip" ] && return 0; sleep 0.25
+    done
+    return 1
+  }
+  smoke "$FIX/stub-proxd" || { echo "smoke returned non-zero"; exit 1; }
+  grep -Fxq -- --backend "$SMOKE_REC/args" && { echo "the smoke passed --backend"; exit 1; }
+  grep -Fxq -- memory "$SMOKE_REC/args" && { echo "the smoke asked for the memory backend"; exit 1; }
+  [ "$(cat "$SMOKE_REC/skip")" = 1 ] || { echo "PROXENOS_SKIP_BACKEND_DOCTOR is $(cat "$SMOKE_REC/skip"), not 1"; exit 1; }
+  state="$(grep -Fx -A1 -- --state-dir "$SMOKE_REC/args" | tail -n 1)"
+  [ -n "$state" ] && [ "$(cat "$SMOKE_REC/runtime")" = "$state" ] \
+    || { echo "XDG_RUNTIME_DIR is not the smoke'"'"'s throwaway state dir"; exit 1; }
+  echo RESULT=default-backend'
+expect smoke-default-backend 'RESULT=default-backend'
+
 if [ "$fails" -ne 0 ]; then echo "test-selfhost-layout: $fails row(s) FAILED"; exit 1; fi
 echo 'test-selfhost-layout: every row PASSED'
