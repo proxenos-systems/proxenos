@@ -21,6 +21,7 @@ enum ApprovalGlyph: CaseIterable {
     case lanOnly
     case checkThisChange
     case nameAlreadyUsed
+    case details
     case sign
     case recordsIntact
     case recordsLost
@@ -37,6 +38,7 @@ enum ApprovalGlyph: CaseIterable {
         case .lanOnly: return "antenna.radiowaves.left.and.right.slash"
         case .checkThisChange: return "exclamationmark.triangle.fill"
         case .nameAlreadyUsed: return "person.crop.circle.badge.questionmark"
+        case .details: return "info.circle"
         case .sign: return "signature"
         case .recordsIntact: return "checkmark.shield.fill"
         case .recordsLost: return "xmark.shield.fill"
@@ -60,6 +62,7 @@ enum ApprovalGlyph: CaseIterable {
         case .lanOnly: return "LAN only"
         case .checkThisChange: return "Check this change"
         case .nameAlreadyUsed: return "Local name already used"
+        case .details: return "Details"
         case .sign: return "Sign the whole request"
         case .recordsIntact: return "Records intact"
         case .recordsLost: return "Records lost or unreadable"
@@ -73,15 +76,17 @@ enum ApprovalGlyph: CaseIterable {
         switch self {
         case .signingBlocked: return "a refusal banner"
         case .grantsRevoked: return GrantDiff.revokedHeader(1)
-        case .added: return "Add machine"
+        case .added: return ApprovalShortCopy.addMachine
         case .grantChanged: return GrantDiff.changedHeader(1)
-        case .reenrolled: return "Re-enroll workstation · same keys, new identity"
+        case .reenrolled: return ApprovalShortCopy.reenroll("workstation")
         case .grantReissued: return GrantDiff.reissuedHeader(1)
         case .noCapabilityKey: return "a relay's coordinator"
-        case .relay: return "relay-1 · Relay authorized"
+        case .relay:
+            return ApprovalShortCopy.action("relay-1", ApprovalShortCopy.relayAuthorized)
         case .lanOnly: return "LAN-only — no relays authorized by this ceremony"
-        case .checkThisChange: return "Same endpoint as workstation, removed here · key dropped"
+        case .checkThisChange: return ApprovalShortCopy.readdLine("workstation", .dropped)
         case .nameAlreadyUsed: return "Name “workstation” is already used"
+        case .details: return "the button beside a change"
         case .sign: return GrantDiff.approveTitle(epoch: 5, diff: nil)
         case .recordsIntact: return "Baseline intact"
         case .recordsLost: return "Baseline lost"
@@ -121,9 +126,13 @@ enum ApprovalMarker: CaseIterable {
     /// The text beside the marker on the review, with a sample name.
     var example: String {
         switch self {
-        case .added: return "workstation · Capability key added"
-        case .removed: return "workstation · Remove member"
-        case .changed: return "workstation · Endpoint changed"
+        case .added:
+            return ApprovalShortCopy.action(
+                "workstation", ApprovalShortCopy.capabilityKey(isAddition: true))
+        case .removed:
+            return ApprovalShortCopy.action("workstation", ApprovalShortCopy.removeMember)
+        case .changed:
+            return ApprovalShortCopy.action("workstation", ApprovalShortCopy.endpointChanged)
         case .reissued: return GrantDiff.reissuedHeader(1)
         }
     }

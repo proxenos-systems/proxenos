@@ -23,6 +23,7 @@ struct GrantCardView: View {
                     GrantCardRowView(row: row)
                 }
             }
+            .ownHeight()
         }
     }
 }
@@ -41,6 +42,88 @@ struct ReissuedCardView: View {
                     .font(.footnote.monospaced())
                     .foregroundStyle(.blue)
             }
+        }
+    }
+}
+
+/// One grant change as its card, the same on the review and in its detail:
+/// the marker and colour of its section, and for a pair or an edit the
+/// `old → new` rows under it. Named from this phone's baseline.
+struct GrantChangeCard: View {
+    let model: CeremonyModel
+    let change: ApprovalChange
+    let set: GrantDiff.SetChange
+
+    var body: some View {
+        switch change {
+        case .grantRevoked(let record):
+            GrantCardView(card: card(record, newUsers: []), marker: .removed, color: .red)
+        case .grantReissued(let row):
+            // One card per pair (decision 11): the new record in full,
+            // then the old → new id, window and budget.
+            ReissuedCardView(
+                card: card(row.new, previouslyRevokedAtSeq: row.previouslyRevokedAtSeq),
+                fieldChanges: row.fieldChanges)
+        case .grantAdded(let row):
+            GrantCardView(
+                card: card(row.record, previouslyRevokedAtSeq: row.previouslyRevokedAtSeq),
+                marker: .added, color: .green)
+        case .grantChanged(let row):
+            VStack(alignment: .leading, spacing: 4) {
+                GrantCardView(card: card(row.new), marker: .changed, color: .orange)
+                ForEach(row.fieldChanges, id: \.field) { fieldChange in
+                    Text(
+                        verbatim: "\(fieldChange.field): \(fieldChange.old) → "
+                            + "\(fieldChange.new)")
+                    .font(.footnote.monospaced())
+                    .foregroundStyle(.orange)
+                }
+            }
+        case .newMember, .removedMember, .endpoint, .capabilityKey, .relayAdded, .relayRemoved,
+            .relayMoved:
+            EmptyView()
+        }
+    }
+
+    private func card(
+        _ record: GrantBaselineRecord, newUsers: Set<String>? = nil,
+        previouslyRevokedAtSeq: UInt64? = nil
+    ) -> GrantCard {
+        let effective = model.baseline ?? model.recoveredBaseline
+        return GrantCard(
+            record: record,
+            naming: GrantNaming(petnames: effective?.petnames ?? [:]),
+            isNewUser: (newUsers ?? set.newUserIdentifiers).contains(record.subjectUser),
+            previouslyRevokedAtSeq: previouslyRevokedAtSeq)
+    }
+}
+
+/// The section header a grant change stands under on the review, repeated
+/// in its detail so the detail says in words what happens to the grant.
+struct GrantChangeHeader: View {
+    let change: ApprovalChange
+    let set: GrantDiff.SetChange
+
+    var body: some View {
+        switch change {
+        case .grantRevoked:
+            GrantSectionHeader(
+                text: GrantDiff.revokedHeader(set.revoked.count),
+                glyph: .grantsRevoked, tint: .red)
+        case .grantReissued:
+            GrantSectionHeader(
+                text: GrantDiff.reissuedHeader(set.reissued.count),
+                glyph: .grantReissued, tint: .blue)
+        case .grantAdded:
+            GrantSectionHeader(
+                text: GrantDiff.addedHeader(set.added.count), glyph: .added, tint: .green)
+        case .grantChanged:
+            GrantSectionHeader(
+                text: GrantDiff.changedHeader(set.changed.count),
+                glyph: .grantChanged, tint: .orange)
+        case .newMember, .removedMember, .endpoint, .capabilityKey, .relayAdded, .relayRemoved,
+            .relayMoved:
+            EmptyView()
         }
     }
 }

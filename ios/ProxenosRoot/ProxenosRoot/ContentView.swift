@@ -33,7 +33,7 @@ struct ContentView: View {
     @State private var model = CeremonyModel()
     @State private var showImporter = false
     @State private var showRootQR = false
-    @State private var details: BaselineDetails?
+    @State private var showReview = false
     /// The error the sheet is showing: a swipe-dismissal clears only that
     /// one, never a newer error that arrived during it.
     @State private var shownErrorID: UUID?
@@ -91,8 +91,11 @@ struct ContentView: View {
                     .disabled(model.busy)
 
                     if model.request != nil {
-                        baselineStatus
-                        ApprovalRows(model: model)
+                        Button {
+                            showReview = true
+                        } label: {
+                            Text(verbatim: ApprovalShortCopy.reopen)
+                        }
                     }
                 }
 
@@ -148,6 +151,15 @@ struct ContentView: View {
                 allowedContentTypes: [.json]
             ) { result in
                 model.importRequest(result)
+                showReview = model.request != nil
+            }
+            .navigationDestination(isPresented: $showReview) {
+                ReviewView(model: model, close: { showReview = false })
+            }
+            // Signing completes the ceremony and clears the request: the
+            // review closes with it, onto the signed epoch's export.
+            .onChange(of: model.request == nil) { _, cleared in
+                if cleared { showReview = false }
             }
             .sheet(isPresented: $showRootQR) {
                 if let hex = model.rootPublicKeyHex,
@@ -157,21 +169,55 @@ struct ContentView: View {
                         .ringBanner()
                 }
             }
-            .sheet(item: $details) { details in
-                BaselineDetailsSheet(details: details)
-                    .ringBanner()
+        }
+        // On the stack, not the first screen: a refusal to sign is shown
+        // over the review.
+        .sheet(
+            item: Binding(
+                get: { model.lastError },
+                set: { if $0 == nil, let id = shownErrorID { model.dismissError(id: id) } })
+        ) { error in
+            // The presented error itself, not the model's current one:
+            // the sheet keeps its text while it slides away.
+            ErrorSheet(error: error) { model.dismissError(id: error.id) }
+                .ringBanner()
+                .onAppear { shownErrorID = error.id }
+        }
+    }
+}
+
+/// The review of an imported request, on its own screen: where it came
+/// from, this phone's records, every change, and signing last. Closing it
+/// signs nothing and keeps the request loaded.
+struct ReviewView: View {
+    @Bindable var model: CeremonyModel
+    let close: () -> Void
+    @State private var details: BaselineDetails?
+    @State private var openChange: Int?
+
+    var body: some View {
+        Form {
+            Section {
+                ReviewHeader(pendingEpoch: model.pendingEpoch)
+                baselineStatus
+                ApprovalRows(
+                    model: model,
+                    openDetails: {
+                        openChange = ApprovalChange.list(model.diff, model.grantDiff)
+                            .firstIndex(of: $0)
+                    },
+                    close: close)
             }
-            .sheet(
-                item: Binding(
-                    get: { model.lastError },
-                    set: { if $0 == nil, let id = shownErrorID { model.dismissError(id: id) } })
-            ) { error in
-                // The presented error itself, not the model's current one:
-                // the sheet keeps its text while it slides away.
-                ErrorSheet(error: error) { model.dismissError(id: error.id) }
-                    .ringBanner()
-                    .onAppear { shownErrorID = error.id }
-            }
+        }
+        .labelStyle(.reviewRow)
+        .navigationTitle(Text(verbatim: "Review this request"))
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(item: $openChange) { index in
+            ChangeDetailView(model: model, index: index)
+        }
+        .sheet(item: $details) { details in
+            BaselineDetailsSheet(details: details)
+                .ringBanner()
         }
     }
 

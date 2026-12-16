@@ -26,6 +26,8 @@ private final class GlyphTally: @unchecked Sendable {
     /// Texts whose layout was cut (a line limit, a fixed height): the
     /// text system drew an ellipsis and dropped characters.
     var truncated = 0
+    /// The characters each of those drew, to tell which line it was.
+    var cut: [Int] = []
 }
 
 private struct GlyphCounting: TextRenderer {
@@ -43,7 +45,10 @@ private struct GlyphCounting: TextRenderer {
         }
         tally.draws += 1
         tally.added += glyphs - Set(indices).count
-        if layout.isTruncated { tally.truncated += 1 }
+        if layout.isTruncated {
+            tally.truncated += 1
+            tally.cut.append(Set(indices).count)
+        }
     }
 }
 
@@ -56,12 +61,12 @@ private let sizes: [DynamicTypeSize] = [.large, .accessibility1, .accessibility5
 
 @MainActor
 private func counted(
-    _ model: CeremonyModel, _ size: DynamicTypeSize, phoneWidth: CGFloat
+    _ rows: some View, _ size: DynamicTypeSize, phoneWidth: CGFloat
 ) -> GlyphTally {
     let columnWidth = phoneWidth - 64
     let tally = GlyphTally()
     let renderer = ImageRenderer(
-        content: VStack(alignment: .leading) { ApprovalRows(model: model) }
+        content: VStack(alignment: .leading) { rows }
             .textRenderer(GlyphCounting(tally: tally))
             .environment(\.dynamicTypeSize, size)
             .environment(\.colorScheme, .light)
@@ -436,31 +441,45 @@ private func cases() -> [(String, CeremonyModel, (CeremonyModel) -> Bool)] {
     ]
 }
 
+@MainActor
+private func detailRows(_ model: CeremonyModel, _ index: Int) -> ChangeDetailRows {
+    ChangeDetailRows(model: model, index: .constant(index), back: {})
+}
+
 struct ApprovalScreenGlyphs {
     /// THE RULE: on every row type, at 320 and 393 pt and at the default
     /// and the largest text sizes, no glyph is ADDED to the text (no drawn
     /// glyph without a character of its own), and no text is CUT (no layout
     /// truncated: a cut draws an ellipsis and drops characters). Every case
     /// also shows the sign button, the validity line and the grant plane's
-    /// own rows.
+    /// own rows. The detail of each change in each case is held to the same
+    /// rule: the explanations and the whole values are there.
     @MainActor
     @Test func noRowShowsAGlyphItsValueDoesNotHold() throws {
         for (name, model, shows) in cases() {
             #expect(shows(model), "\(name): the fixture does not show its row")
             for width in phoneWidths {
                 for size in sizes {
-                    let drawn = counted(model, size, phoneWidth: width)
                     let at = "\(name), \(Int(width)) pt, \(size)"
-                    #expect(drawn.draws > 0, "\(at): nothing was drawn")
-                    #expect(
-                        drawn.added == 0,
-                        "\(at): \(drawn.added) glyph(s) added over \(drawn.draws) texts")
-                    #expect(
-                        drawn.truncated == 0,
-                        "\(at): \(drawn.truncated) of \(drawn.draws) texts cut")
+                    expectWhole(
+                        counted(ApprovalRows(model: model), size, phoneWidth: width), at)
+                    // The same rule for the full text: every change's detail.
+                    for index in ApprovalChange.list(model.diff, model.grantDiff).indices {
+                        expectWhole(
+                            counted(detailRows(model, index), size, phoneWidth: width),
+                            "\(at), detail \(index + 1)")
+                    }
                 }
             }
         }
+    }
+
+    private func expectWhole(_ drawn: GlyphTally, _ at: String) {
+        #expect(drawn.draws > 0, "\(at): nothing was drawn")
+        #expect(
+            drawn.added == 0, "\(at): \(drawn.added) glyph(s) added over \(drawn.draws) texts")
+        #expect(
+            drawn.truncated == 0, "\(at): \(drawn.truncated) of \(drawn.draws) texts cut")
     }
 
     /// The premise the rule rests on: the OS reports no hyphenation rules
@@ -478,7 +497,14 @@ struct ApprovalScreenGlyphs {
 
 /// The character count of every Text drawn, in drawing order.
 private final class DrawnLengths: @unchecked Sendable {
-    var lengths: [Int] = []
+    var texts: [DrawnText] = []
+}
+
+/// What identifies a drawn Text: its characters, and its width on one line,
+/// which also tells apart two texts of one length.
+private struct DrawnText: Hashable {
+    let length: Int
+    let width: CGFloat
 }
 
 private struct LengthRecording: TextRenderer {
@@ -486,13 +512,15 @@ private struct LengthRecording: TextRenderer {
 
     func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
         var indices = Set<Text.Layout.CharacterIndex>()
+        var width: CGFloat = 0
         for line in layout {
             for run in line {
                 indices.formUnion(run.characterIndices)
             }
+            width += line.typographicBounds.width
             ctx.draw(line)
         }
-        record.lengths.append(indices.count)
+        record.texts.append(.init(length: indices.count, width: (width * 10).rounded() / 10))
     }
 }
 
@@ -506,6 +534,11 @@ private func drawnLengths(_ model: CeremonyModel) -> [Int] {
 
 @MainActor
 private func drawnLengths(of rows: some View) -> [Int] {
+    drawnTexts(of: rows).map(\.length).sorted()
+}
+
+@MainActor
+private func drawnTexts(of rows: some View) -> [DrawnText] {
     let record = DrawnLengths()
     let renderer = ImageRenderer(
         content: VStack(alignment: .leading) { rows }
@@ -516,7 +549,7 @@ private func drawnLengths(of rows: some View) -> [Int] {
             .fixedSize(horizontal: false, vertical: true))
     renderer.scale = 1
     _ = renderer.uiImage
-    return record.lengths.sorted()
+    return record.texts
 }
 
 /// `a` less `b`, as multisets of lengths, sorted.
@@ -569,15 +602,13 @@ struct ApprovalScreenReadd {
     /// line of that kind and the re-add heading in each drawing pass, and
     /// the twin draws only the plain heading in their place. The warning
     /// names the re-added member: every member's petname has its own
-    /// length, so another member's name is caught. The copy itself is
-    /// pinned in NewMemberCopyTests; this pins that the screen hands the
-    /// classifier's result, its member and its change, to the row.
+    /// length, so another member's name is caught. This pins that the
+    /// screen hands the classifier's result, its member and its change, to
+    /// the row; the full sentence is pinned in the detail, below.
     @MainActor
     @Test func theScreenDrawsTheReaddWarning() throws {
         let changes: [ReaddKeyChange] = [.dropped, .replaced, .added]
-        let readdHeading = NewMemberCopy.newMachineHeading(isReadd: true).count
-        let plainHeading = NewMemberCopy.newMachineHeading(isReadd: false).count
-        try #require(readdHeading != plainHeading)
+        let plainHeading = ApprovalShortCopy.addMachine.count
 
         // Each change: the removed member's key and the new entry's.
         let keys: [(String?, String?)] = [(key(2), nil), (key(2), key(7)), (nil, key(7))]
@@ -593,13 +624,14 @@ struct ApprovalScreenReadd {
             // member from every kind's line naming the re-added one.
             let petnames = try #require(readd.baseline?.petnames)
             let name = try #require(petnames[longWordsUUID])
-            let lineLengths = changes.map { NewMemberCopy.readdLine(name, $0).count }
+            let readdHeading = ApprovalShortCopy.readdMachine(name).count
+            let lineLengths = changes.map { ApprovalShortCopy.readdLine(name, $0).count }
             try #require(Set(lineLengths).count == 3, "warning lengths \(lineLengths)")
             try #require(
                 Set(petnames.values.map(\.count)).count == petnames.count,
                 "petname lengths \(petnames.values.map(\.count))")
             for other in petnames.values where other != name {
-                let otherLengths = changes.map { NewMemberCopy.readdLine(other, $0).count }
+                let otherLengths = changes.map { ApprovalShortCopy.readdLine(other, $0).count }
                 try #require(
                     Set(otherLengths).isDisjoint(with: lineLengths),
                     "\(other)'s warning lengths \(otherLengths) meet \(lineLengths)")
@@ -626,6 +658,242 @@ struct ApprovalScreenReadd {
                     ).flatMap { $0 }.sorted(),
                 "\(change): drawn beyond the twin \(beyond)")
         }
+    }
+}
+
+/// One of every change, in the order the review shows them.
+@MainActor
+private func everyChange() throws -> (CeremonyModel, [ApprovalChange]) {
+    let standing = [
+        egressRecord("egr-revoked", host: "a.example"),
+        egressRecord("egr-changed", host: "a.example"), admissionRecord("adm-old"),
+    ].map { GrantBaselineRecord($0) }
+    let added = MembershipDiff.NewRow(
+        index: 0, proposedPetname: longName, endpointIDHex: endpoint(2),
+        capabilityPubkeyHex: nil, continuityOfUUID: nil,
+        petnameCollision: .init(petname: longName, uuid: seat, isTombstone: false))
+    let moved = MembershipDiff.KeyChange(
+        uuid: seat, oldEndpointIDHex: endpoint(1), newEndpointIDHex: endpoint(6))
+    let rekeyed = MembershipDiff.CapabilityKeyChange(
+        uuid: seat, oldCapabilityPubkeyHex: key(1), newCapabilityPubkeyHex: key(8))
+    let rezoned = MembershipDiff.RelayChange(
+        name: "fsn1", old: fsn1, new: .init(name: "fsn1", url: fsn1.url, region: "eu-hel1"))
+    let model = model(
+        members: [seatMember, wordsMember],
+        existing: [.init(uuid: seat, endpointIDHex: endpoint(6), capabilityPubkeyHex: key(8))],
+        new: [.init(endpointIDHex: endpoint(2))],
+        grants: .replace(
+            .init(
+                installedSeq: 3, refreshIntervalSecs: 604_800,
+                records: [
+                    egressRecord("egr-changed", host: "a.example", expiresAt: t0 + 172_800),
+                    admissionRecord("adm-new"), egressRecord("egr-added", host: "b.example"),
+                ])),
+        baselineGrants: GrantPlaneBaseline(lastSignedSeq: 3, records: standing),
+        diff: emptyDiff(
+            newMembers: [added], removed: [wordsMember], keyChanged: [moved],
+            capabilityKeyChanged: [rekeyed], relaysAdded: [beta], relaysRemoved: [beta],
+            relayChanged: [rezoned]))
+    model.allocatedNewUUIDs = [longWordsUUID]
+    let grants = try #require(model.grantDiff?.change)
+    return (
+        model,
+        [
+            .newMember(added), .removedMember(wordsMember), .endpoint(moved),
+            .capabilityKey(rekeyed), .relayAdded(beta), .relayRemoved(beta),
+            .relayMoved(rezoned),
+            .grantRevoked(try #require(grants.revoked.first)),
+            .grantReissued(try #require(grants.reissued.first)),
+            .grantAdded(try #require(grants.added.first)),
+            .grantChanged(try #require(grants.changed.first)),
+        ]
+    )
+}
+
+struct ApprovalFormLayout {
+    /// The same rule in the screens themselves. A row's stacks divide a
+    /// fixed height between their lines, and can cut one while room is left
+    /// under another (seen in a window: a relay's address, a removed
+    /// member's confirmation words). The renderer above leaves the height
+    /// open and cannot see that, so this hosts the review and every detail
+    /// in a window tall enough to draw all their rows, at the widths of
+    /// current phones.
+    @MainActor
+    @Test func noFormRowCutsItsText() async throws {
+        let scene = try #require(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true }
+        func settle(_ tally: GlyphTally) async throws {
+            var last = -1
+            for _ in 0..<100 where tally.draws == 0 || tally.draws != last {
+                last = tally.draws
+                try await Task.sleep(for: .milliseconds(40))
+            }
+        }
+        func expectWhole(
+            _ screen: some View, _ size: DynamicTypeSize, _ width: CGFloat, _ at: String
+        ) async throws {
+            let tally = GlyphTally()
+            window.overrideUserInterfaceStyle = .light
+            window.frame = CGRect(x: 0, y: 0, width: width, height: 12_000)
+            window.rootViewController = UIHostingController(
+                rootView: NavigationStack { screen }
+                    .textRenderer(GlyphCounting(tally: tally))
+                    .environment(\.dynamicTypeSize, size))
+            window.isHidden = false
+            try await settle(tally)
+            // A row may draw before its height is final. Judge only what is
+            // drawn once the layout rests: a change of appearance draws
+            // every text again, in place.
+            (tally.draws, tally.truncated, tally.cut) = (0, 0, [])
+            window.overrideUserInterfaceStyle = .dark
+            try await settle(tally)
+            #expect(tally.draws > 0, "\(at): nothing was drawn")
+            #expect(
+                tally.truncated == 0,
+                "\(at): of \(tally.draws) texts, cut to these lengths: \(tally.cut)")
+        }
+        let every = try everyChange().0
+        every.baseline?.petnames = [seat: "studio", longWordsUUID: "laptop"]
+        for size in [DynamicTypeSize.large, .accessibility1] {
+            for width in [320, 375, 393, 402] as [CGFloat] {
+                let at = "\(Int(width)) pt, \(size)"
+                try await expectWhole(
+                    ReviewView(model: every, close: {}), size, width, "every change, \(at)")
+                for index in ApprovalChange.list(every.diff, every.grantDiff).indices {
+                    try await expectWhole(
+                        ChangeDetailView(model: every, index: index), size, width,
+                        "every change, \(at), detail \(index + 1)")
+                }
+            }
+        }
+        // The rows no request holds together with those, where they are
+        // tightest.
+        for (name, model, _) in cases() {
+            try await expectWhole(
+                ReviewView(model: model, close: {}), .accessibility1, 320, "\(name), 320 pt")
+        }
+    }
+}
+
+struct ApprovalChangeDetail {
+    /// Previous and Next step through every change, none missing, and the
+    /// warning sits on exactly the relay, removal and key changes.
+    @MainActor
+    @Test func theDetailStepsThroughEveryChange() throws {
+        let (model, expected) = try everyChange()
+        let changes = ApprovalChange.list(model.diff, model.grantDiff)
+        #expect(changes == expected)
+        #expect(
+            changes.map(\.checkWithSender)
+                == [false, true, true, true, true, true, true, false, false, false, false])
+    }
+
+    /// The text a short line leaves out is whole in the detail, with every
+    /// value uncut.
+    @MainActor
+    @Test func theDetailHoldsTheFullTextAndValues() throws {
+        let (model, changes) = try everyChange()
+        let details = changes.map { ChangeDetail($0, model: model) }
+        let added = try #require(details[0])
+        #expect(added.action == "Re-add machine · endpoint matches \(longName)")
+        #expect(
+            added.explanations == [
+                NewMemberCopy.newMachineHeading(isReadd: true),
+                NewMemberCopy.readdLine(longName, .dropped),
+                NewMemberCopy.noCapabilityKey,
+                "Proposed name “\(longName)” is already borne by current member "
+                    + MemberRow.identityDetail(seat)
+                    + " — legitimate if intended (e.g. odin-old beside odin); "
+                    + "edit the name in the review otherwise.",
+            ])
+        #expect(added.facts.first?.value.hasPrefix(longWordsUUID + " · ") == true)
+        #expect(added.facts.contains(.init(label: "Endpoint", value: endpoint(2))))
+        let removed = try #require(details[1])
+        #expect(removed.facts.contains(.init(label: "Endpoint", value: endpoint(2))))
+        #expect(removed.facts.contains(.init(label: "Capability key", value: key(2))))
+        #expect(removed.explanations == [ChangeDetail.removedExplanation])
+        let moved = try #require(details[2])
+        #expect(moved.before.first == .init(label: "Endpoint", value: endpoint(1)))
+        #expect(moved.after.first == .init(label: "Endpoint", value: endpoint(6)))
+        let rekeyed = try #require(details[3])
+        #expect(rekeyed.before.first == .init(label: "Capability key", value: key(1)))
+        #expect(rekeyed.after.first == .init(label: "Capability key", value: key(8)))
+        for relay in details[4...6] {
+            #expect(relay?.explanations == [ChangeDetail.relayExplanation])
+        }
+        // A region that moved alone is never called an address change.
+        let rezoned = try #require(details[6])
+        #expect(rezoned.action == "fsn1 · Relay region changed")
+        #expect(rezoned.before.last == .init(label: "Region", value: "eu-fsn1"))
+        #expect(rezoned.after.last == .init(label: "Region", value: "eu-hel1"))
+        #expect(details[7...].allSatisfy { $0 == nil }, "a grant's detail is its card")
+    }
+
+    /// The detail draws every text it holds, and the sender warning where
+    /// the change carries one. Texts are found by length, as above.
+    @MainActor
+    @Test func theDetailDrawsEveryTextItHolds() throws {
+        let (model, changes) = try everyChange()
+        for (index, change) in changes.enumerated() {
+            guard let detail = ChangeDetail(change, model: model) else { continue }
+            let texts = [change.section, detail.action]
+                + (detail.facts + detail.before + detail.after).flatMap { [$0.label, $0.value] }
+                + (detail.before.isEmpty ? [] : ["Before", "After"])
+                + detail.explanations
+                + (change.checkWithSender ? [ApprovalShortCopy.checkWithSender] : [])
+            let missing = lengthsLess(texts.map(\.count), drawnLengths(of: detailRows(model, index)))
+            #expect(missing.isEmpty, "\(detail.action): not drawn, by length: \(missing)")
+        }
+    }
+
+    /// A region that moves alone is never called an address change; an
+    /// address that moves is, with the regions under it when they moved
+    /// too. A region on one side only is a move, and "" is no region.
+    @Test func aRelayMoveNamesWhatMoved() {
+        let (a, b) = ("https://a.example", "https://b.example")
+        let cases: [(old: (String, String?), new: (String, String?), verb: String, line: String)] = [
+            ((a, "r1"), (a, "r2"), "Relay region changed", "\(a)  (r1) → \(a)  (r2)"),
+            ((a, nil), (a, "r2"), "Relay region changed", "\(a) → \(a)  (r2)"),
+            ((a, ""), (a, "r2"), "Relay region changed", "\(a) → \(a)  (r2)"),
+            ((a, "r1"), (a, nil), "Relay region changed", "\(a)  (r1) → \(a)"),
+            ((a, "r1"), (a, ""), "Relay region changed", "\(a)  (r1) → \(a)"),
+            ((a, "r1"), (b, "r1"), "Relay address changed", "\(a) → \(b)"),
+            ((a, nil), (b, ""), "Relay address changed", "\(a) → \(b)"),
+            ((a, "r1"), (b, "r2"), "Relay address changed", "\(a)  (r1) → \(b)  (r2)"),
+            ((a, nil), (b, "r2"), "Relay address changed", "\(a) → \(b)  (r2)"),
+        ]
+        for (old, new, verb, line) in cases {
+            let change = MembershipDiff.RelayChange(
+                name: "relay", old: .init(name: "relay", url: old.0, region: old.1),
+                new: .init(name: "relay", url: new.0, region: new.1))
+            #expect(ApprovalShortCopy.relayMoved(change) == verb, "\(old) to \(new)")
+            #expect(ApprovalRows.movedLine(change) == line, "\(old) to \(new)")
+        }
+    }
+
+    /// The review itself shows the sender warning once beside each change
+    /// that carries one, and nowhere else. The warning is found by its
+    /// length and width: other lines of the review are exactly as long.
+    @MainActor
+    @Test func theReviewWarnsBesideTheChangesARenewalWouldNotCarry() throws {
+        // Drawn alone: the warning's one text, once per drawing pass.
+        let alone = drawnTexts(of: CheckWithSender())
+        let warning = try #require(alone.first)
+        try #require(Set(alone).count == 1, "\(alone)")
+        try #require(warning.length == ApprovalShortCopy.checkWithSender.count)
+        var warnings = 0
+        for (name, model, _) in cases() {
+            let warned = ApprovalChange.list(model.diff, model.grantDiff)
+                .filter(\.checkWithSender).count
+            warnings += warned
+            #expect(
+                drawnTexts(of: ApprovalRows(model: model)).filter { $0 == warning }.count
+                    == alone.count * warned,
+                "\(name): \(warned) warning(s) expected")
+        }
+        #expect(warnings > 0, "no case carries a warning")
     }
 }
 

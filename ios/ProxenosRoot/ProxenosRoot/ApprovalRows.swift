@@ -10,6 +10,11 @@ import SwiftUI
 /// them with a fixture request.
 struct ApprovalRows: View {
     @Bindable var model: CeremonyModel
+    /// Opens a change's detail. The screen owns the navigation: a
+    /// destination set inside a Form's rows is not reliable.
+    var openDetails: (ApprovalChange) -> Void = { _ in }
+    /// Leaves the review. The request stays loaded; nothing is signed.
+    var close: () -> Void = {}
 
     /// The typesetting language of every row: "zxx", "no linguistic
     /// content". When a line wraps, the text system hyphenates by the
@@ -26,17 +31,34 @@ struct ApprovalRows: View {
     var body: some View {
         Group {
             diffRows
-            iconGuideLink
+            IconGuideLink()
+            closeButton
             signButton
         }
+        .labelStyle(.reviewRow)
         .typesettingLanguage(Locale.Language(identifier: Self.typesettingLanguageIdentifier))
     }
 
-    /// The operator's local display name for an identity: the petname
-    /// map's entry, else the trailing uuid fragment. Naming comes from
-    /// THIS side, never the wire.
-    private func displayName(_ uuid: String) -> String {
-        model.baseline?.petnames?[uuid] ?? "…\(uuid.suffix(12))"
+    /// A change's row with its Details control, and the warning when a
+    /// renewal would not carry the change.
+    private func detailed(
+        _ change: ApprovalChange, @ViewBuilder row: () -> some View
+    ) -> some View {
+        HStack(alignment: .top) {
+            VStack(alignment: .leading, spacing: 4) {
+                row()
+                if change.checkWithSender { CheckWithSender() }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .ownHeight()
+            Button {
+                openDetails(change)
+            } label: {
+                ApprovalGlyph.details.image
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel(Text(verbatim: ApprovalGlyph.details.meaning))
+        }
     }
 
     @ViewBuilder
@@ -62,24 +84,28 @@ struct ApprovalRows: View {
             }
             .font(.footnote)
             if !diff.hasChanges {
-                Text(
-                    verbatim: "Membership and relay ceiling unchanged — a re-mint refreshing "
-                        + "validity windows.")
+                Text(verbatim: ApprovalShortCopy.nothingChanged)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
             ForEach(diff.newMembers) { row in
-                newMemberRow(row, removed: diff.removed)
+                detailed(.newMember(row)) { newMemberRow(row, removed: diff.removed) }
             }
             ForEach(diff.removed) { member in
-                MemberRow(
-                    marker: .removed, name: displayName(member.name),
-                    detail: MemberRow.identityDetail(member.name), color: .red)
+                detailed(.removedMember(member)) {
+                    MemberRow(
+                        marker: .removed,
+                        title: ApprovalShortCopy.action(
+                            model.displayName(member.name), ApprovalShortCopy.removeMember),
+                        detail: MemberRow.identityDetail(member.name), color: .red)
+                }
             }
             ForEach(diff.keyChanged, id: \.uuid) { change in
-                VStack(alignment: .leading, spacing: 2) {
+                detailed(.endpoint(change)) {
                     MemberRow(
-                        marker: .changed, name: displayName(change.uuid),
+                        marker: .changed,
+                        title: ApprovalShortCopy.action(
+                            model.displayName(change.uuid), ApprovalShortCopy.endpointChanged),
                         detail: NewMemberCopy.endpointChangeLine(
                             old: change.oldEndpointIDHex, new: change.newEndpointIDHex),
                         color: .orange)
@@ -87,7 +113,7 @@ struct ApprovalRows: View {
                 }
             }
             ForEach(diff.capabilityKeyChanged, id: \.uuid) { change in
-                VStack(alignment: .leading, spacing: 2) {
+                detailed(.capabilityKey(change)) {
                     capabilityRow(change)
                     keyBindingWordsRows(uuid: change.uuid)
                 }
@@ -102,20 +128,28 @@ struct ApprovalRows: View {
             // authorized", never as member churn. The ceiling binds whose
             // infrastructure may observe connection metadata.
             ForEach(diff.relaysAdded) { relay in
-                RelayRow(
-                    title: "Relay authorized — \(relay.name)",
-                    detail: relay.url + (relay.region.map { "  (\($0))" } ?? ""),
-                    color: .green)
+                detailed(.relayAdded(relay)) {
+                    RelayRow(
+                        title: ApprovalShortCopy.action(
+                            relay.name, ApprovalShortCopy.relayAuthorized),
+                        detail: Self.addressAndRegion(relay), color: .green)
+                }
             }
             ForEach(diff.relaysRemoved) { relay in
-                RelayRow(
-                    title: "Relay de-authorized — \(relay.name)", detail: relay.url, color: .red)
+                detailed(.relayRemoved(relay)) {
+                    RelayRow(
+                        title: ApprovalShortCopy.action(
+                            relay.name, ApprovalShortCopy.relayRemoved),
+                        detail: relay.url, color: .red)
+                }
             }
             ForEach(diff.relayChanged, id: \.name) { change in
-                RelayRow(
-                    title: "Relay changed — \(change.name)",
-                    detail: "\(change.old.url) → \(change.new.url)",
-                    color: .orange)
+                detailed(.relayMoved(change)) {
+                    RelayRow(
+                        title: ApprovalShortCopy.action(
+                            change.name, ApprovalShortCopy.relayMoved(change)),
+                        detail: Self.movedLine(change), color: .orange)
+                }
             }
             if model.request?.relays.isEmpty == true {
                 // The explicit LAN-only banner: an EMPTY requested ceiling
@@ -177,60 +211,10 @@ struct ApprovalRows: View {
                     .font(.footnote.bold())
                 }
             }
-            if !change.revoked.isEmpty {
-                GrantSectionHeader(
-                    text: GrantDiff.revokedHeader(change.revoked.count),
-                    glyph: .grantsRevoked, tint: .red)
-                ForEach(change.revoked) { record in
-                    grantCard(
-                        record, marker: .removed, color: .red,
-                        newUsers: [], previouslyRevokedAtSeq: nil)
-                }
-            }
-            if !change.reissued.isEmpty {
-                // One card per pair (decision 11): the new record in full,
-                // then the old → new id, window and budget.
-                GrantSectionHeader(
-                    text: GrantDiff.reissuedHeader(change.reissued.count),
-                    glyph: .grantReissued, tint: .blue)
-                ForEach(change.reissued) { row in
-                    ReissuedCardView(
-                        card: card(
-                            row.new, newUsers: change.newUserIdentifiers,
-                            previouslyRevokedAtSeq: row.previouslyRevokedAtSeq),
-                        fieldChanges: row.fieldChanges)
-                }
-            }
-            if !change.added.isEmpty {
-                GrantSectionHeader(
-                    text: GrantDiff.addedHeader(change.added.count), glyph: .added, tint: .green)
-                ForEach(change.added) { row in
-                    grantCard(
-                        row.record, marker: .added, color: .green,
-                        newUsers: change.newUserIdentifiers,
-                        previouslyRevokedAtSeq: row.previouslyRevokedAtSeq)
-                }
-            }
-            if !change.changed.isEmpty {
-                GrantSectionHeader(
-                    text: GrantDiff.changedHeader(change.changed.count),
-                    glyph: .grantChanged, tint: .orange)
-                ForEach(change.changed) { row in
-                    VStack(alignment: .leading, spacing: 4) {
-                        grantCard(
-                            row.new, marker: .changed, color: .orange,
-                            newUsers: change.newUserIdentifiers,
-                            previouslyRevokedAtSeq: nil)
-                        ForEach(row.fieldChanges, id: \.field) { fieldChange in
-                            Text(
-                                verbatim: "\(fieldChange.field): \(fieldChange.old) → "
-                                    + "\(fieldChange.new)")
-                            .font(.footnote.monospaced())
-                            .foregroundStyle(.orange)
-                        }
-                    }
-                }
-            }
+            grantSection(change.revoked.map(ApprovalChange.grantRevoked), in: change)
+            grantSection(change.reissued.map(ApprovalChange.grantReissued), in: change)
+            grantSection(change.added.map(ApprovalChange.grantAdded), in: change)
+            grantSection(change.changed.map(ApprovalChange.grantChanged), in: change)
             if !change.unchanged.isEmpty {
                 Text(verbatim: "\(change.unchanged.count.formatted()) grants unchanged")
                     .font(.footnote)
@@ -243,29 +227,32 @@ struct ApprovalRows: View {
         }
     }
 
-    /// One grant card: the canonical rows from the view-model, styled by
-    /// emphasis — the dynamic-pointer row deliberately unlike any list
-    /// row, the `ANY …` badges amber.
-    private func grantCard(
-        _ record: GrantBaselineRecord, marker: ApprovalMarker, color: Color,
-        newUsers: Set<String>, previouslyRevokedAtSeq: UInt64?
+    /// One section of the grant plane: its header and counts, then a card
+    /// for each change. Empty when the set has none of that kind.
+    @ViewBuilder
+    private func grantSection(
+        _ changes: [ApprovalChange], in set: GrantDiff.SetChange
     ) -> some View {
-        GrantCardView(
-            card: card(
-                record, newUsers: newUsers, previouslyRevokedAtSeq: previouslyRevokedAtSeq),
-            marker: marker, color: color)
+        if let first = changes.first {
+            GrantChangeHeader(change: first, set: set)
+            ForEach(Array(changes.enumerated()), id: \.offset) { _, change in
+                detailed(change) { GrantChangeCard(model: model, change: change, set: set) }
+            }
+        }
     }
 
-    /// A record's canonical rows, named from this phone's baseline.
-    private func card(
-        _ record: GrantBaselineRecord, newUsers: Set<String>, previouslyRevokedAtSeq: UInt64?
-    ) -> GrantCard {
-        let effective = model.baseline ?? model.recoveredBaseline
-        return GrantCard(
-            record: record,
-            naming: GrantNaming(petnames: effective?.petnames ?? [:]),
-            isNewUser: newUsers.contains(record.subjectUser),
-            previouslyRevokedAtSeq: previouslyRevokedAtSeq)
+    /// "" is no region, as in the diff.
+    private static func addressAndRegion(_ relay: CeremonyRequest.Relay) -> String {
+        let region = relay.region ?? ""
+        return region.isEmpty ? relay.url : "\(relay.url)  (\(region))"
+    }
+
+    /// The old and new address; with each side's region when that moved
+    /// too, so a region-only change does not read as no change.
+    static func movedLine(_ change: MembershipDiff.RelayChange) -> String {
+        (change.old.region ?? "") == (change.new.region ?? "")
+            ? "\(change.old.url) → \(change.new.url)"
+            : "\(addressAndRegion(change.old)) → \(addressAndRegion(change.new))"
     }
 
     /// The 8-word key-binding words on a key-change row (Chunk E): the
@@ -273,12 +260,7 @@ struct ApprovalRows: View {
     /// rendering against what this ceremony signs.
     @ViewBuilder
     private func keyBindingWordsRows(uuid: String) -> some View {
-        let old = (model.baseline?.members.first { $0.name == uuid }).flatMap {
-            pairWords(endpointHex: $0.endpointIDHex, capabilityHex: $0.capabilityPubkeyHex)
-        }
-        let new = (model.request?.existing.first { $0.uuid == uuid }).flatMap {
-            pairWords(endpointHex: $0.endpointIDHex, capabilityHex: $0.capabilityPubkeyHex)
-        }
+        let (old, new) = model.keyBindingWords(uuid)
         if let old {
             Text(verbatim: "was: \(old)")
                 .font(.caption.monospaced())
@@ -288,15 +270,6 @@ struct ApprovalRows: View {
             Text(verbatim: "now: \(new)")
                 .font(.caption.monospaced())
         }
-    }
-
-    private func pairWords(endpointHex: String, capabilityHex: String?) -> String? {
-        guard let capabilityHex,
-            let endpoint = Data(hexString: endpointHex),
-            let capability = Data(hexString: capabilityHex)
-        else { return nil }
-        return DeviceIdentity.keyBindingWords(
-            endpointID: endpoint, capabilityPubkey: capability)
     }
 
     /// One enrolling member (gortyn/1.1): the identity THIS phone
@@ -310,13 +283,13 @@ struct ApprovalRows: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             NewMemberSummary(
-                reenrollmentOf: row.continuityOfUUID.map(displayName),
+                reenrollmentOf: row.continuityOfUUID.map(model.displayName),
                 enrollsAs: row.index < model.allocatedNewUUIDs.count
                     ? MemberRow.identityDetail(model.allocatedNewUUIDs[row.index]) : nil,
                 endpointIDHex: row.endpointIDHex,
                 capabilityPubkeyHex: row.capabilityPubkeyHex,
                 readd: Self.endpointReadd(row, removed: removed)
-                    .map { (displayName($0.member.name), $0.change) })
+                    .map { (model.displayName($0.member.name), $0.change) })
             if row.index < model.editedPetnames.count {
                 TextField(
                     "Petname (your local name — optional)" as String,
@@ -328,14 +301,8 @@ struct ApprovalRows: View {
             }
             if let collision = row.petnameCollision {
                 Label {
-                    Text(
-                        verbatim: "Proposed name “\(collision.petname)” is already borne by "
-                            + (collision.isTombstone
-                                ? "RETIRED member " : "current member ")
-                            + MemberRow.identityDetail(collision.uuid)
-                            + " — legitimate if intended (e.g. odin-old beside odin); "
-                            + "edit above otherwise.")
-                    .font(.footnote)
+                    Text(verbatim: ApprovalShortCopy.nameInUse(collision))
+                        .font(.footnote)
                 } icon: {
                     ApprovalGlyph.nameAlreadyUsed.image
                         .foregroundStyle(.orange)
@@ -372,33 +339,27 @@ struct ApprovalRows: View {
     /// re-key diff must read unmistakably as "key added" per member,
     /// distinct from membership change and from endpoint-key change.
     private func capabilityRow(_ change: MembershipDiff.CapabilityKeyChange) -> some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(verbatim: (change.isAddition ? ApprovalMarker.added : .changed).character)
-                .font(.body.monospaced().bold())
-                .foregroundStyle(change.isAddition ? Color.blue : Color.orange)
-            VStack(alignment: .leading) {
-                Text(
-                    verbatim: change.isAddition
-                        ? "\(displayName(change.uuid)) — capability key added"
-                        : "\(displayName(change.uuid)) — capability key changed")
-                Text(
-                    verbatim: change.isAddition
-                        ? "\(change.newCapabilityPubkeyHex.prefix(16))…"
-                        : "\((change.oldCapabilityPubkeyHex ?? "").prefix(8))… → "
-                            + "\(change.newCapabilityPubkeyHex.prefix(8))…"
-                )
-                .font(.footnote.monospaced())
-                .foregroundStyle(.secondary)
-            }
-        }
+        MemberRow(
+            marker: change.isAddition ? .added : .changed,
+            title: ApprovalShortCopy.action(
+                model.displayName(change.uuid),
+                ApprovalShortCopy.capabilityKey(isAddition: change.isAddition)),
+            detail: change.isAddition
+                ? "\(change.newCapabilityPubkeyHex.prefix(16))…"
+                : "\((change.oldCapabilityPubkeyHex ?? "").prefix(8))… → "
+                    + "\(change.newCapabilityPubkeyHex.prefix(8))…",
+            color: change.isAddition ? .blue : .orange)
     }
 
-    /// Above the sign button, so signing stays the last control.
-    private var iconGuideLink: some View {
-        NavigationLink {
-            IconGuideView()
-        } label: {
-            Text(verbatim: "Icon guide")
+    /// The way out, above the sign button. Prominent when the request
+    /// carries a change a renewal would not.
+    @ViewBuilder
+    private var closeButton: some View {
+        let button = Button(action: close) { Text(verbatim: ApprovalShortCopy.close) }
+        if ApprovalChange.list(model.diff, model.grantDiff).contains(where: \.checkWithSender) {
+            button.buttonStyle(.borderedProminent)
+        } else {
+            button
         }
     }
 
@@ -421,6 +382,56 @@ struct ApprovalRows: View {
                     || !model.reconciliationSatisfied
                     || !model.revokeAllSatisfied
                     || !model.preflightRefusals.isEmpty)
+            Text(verbatim: ApprovalShortCopy.oneApproval)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
         }
+    }
+}
+
+/// The review's first line: where the request came from, and the epoch it
+/// takes the mesh from and to.
+struct ReviewHeader: View {
+    let pendingEpoch: UInt64?
+
+    var body: some View {
+        Text(verbatim: ApprovalShortCopy.header(pendingEpoch: pendingEpoch))
+            .font(.callout.bold())
+            .typesettingLanguage(
+                Locale.Language(identifier: ApprovalRows.typesettingLanguageIdentifier))
+    }
+}
+
+/// What the review and a change's detail both read from the screen's model.
+extension CeremonyModel {
+    /// The operator's local display name for an identity: the petname
+    /// map's entry, else the trailing uuid fragment. Naming comes from
+    /// THIS side, never the wire.
+    func displayName(_ uuid: String) -> String {
+        baseline?.petnames?[uuid] ?? "…\(uuid.suffix(12))"
+    }
+
+    /// A member's key-binding words as this phone recorded them and as the
+    /// request carries them; nil on a side with no capability key.
+    func keyBindingWords(_ uuid: String) -> (old: String?, new: String?) {
+        (
+            (baseline?.members.first { $0.name == uuid }).flatMap {
+                Self.pairWords(
+                    endpointHex: $0.endpointIDHex, capabilityHex: $0.capabilityPubkeyHex)
+            },
+            (request?.existing.first { $0.uuid == uuid }).flatMap {
+                Self.pairWords(
+                    endpointHex: $0.endpointIDHex, capabilityHex: $0.capabilityPubkeyHex)
+            }
+        )
+    }
+
+    static func pairWords(endpointHex: String, capabilityHex: String?) -> String? {
+        guard let capabilityHex,
+            let endpoint = Data(hexString: endpointHex),
+            let capability = Data(hexString: capabilityHex)
+        else { return nil }
+        return DeviceIdentity.keyBindingWords(
+            endpointID: endpoint, capabilityPubkey: capability)
     }
 }

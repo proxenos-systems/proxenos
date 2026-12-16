@@ -3,13 +3,37 @@
 
 import SwiftUI
 
+extension View {
+    /// For a stack of lines beside a glyph: it takes the height its lines
+    /// need. Given a fixed height, as in a Form's row, a stack may cut one
+    /// line and leave room under another, and these lines are what a
+    /// person approves.
+    func ownHeight() -> some View { fixedSize(horizontal: false, vertical: true) }
+}
+
+/// The review's labels: the icon beside its text at every text size. The
+/// system's style in a Form wraps large text around the icon.
+struct ReviewRowLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            configuration.icon
+            configuration.title.ownHeight()
+        }
+    }
+}
+
+extension LabelStyle where Self == ReviewRowLabelStyle {
+    static var reviewRow: ReviewRowLabelStyle { .init() }
+}
+
 /// A membership row the approval screen shows for an existing member: a
-/// marker, the member's name, and one detail line (a removed member's
-/// identity detail, or an endpoint change). Plain values in, so a test can
-/// render it without the screen's model.
+/// marker, the action line (the member's name and what happens to it), and
+/// one detail line (a removed member's identity detail, an endpoint change,
+/// a capability key). Plain values in, so a test can render it without the
+/// screen's model.
 struct MemberRow: View {
     let marker: ApprovalMarker
-    let name: String
+    let title: String
     let detail: String
     let color: Color
 
@@ -19,11 +43,12 @@ struct MemberRow: View {
                 .font(.body.monospaced().bold())
                 .foregroundStyle(color)
             VStack(alignment: .leading) {
-                Text(name)
+                Text(title)
                 Text(detail)
                     .font(.footnote.monospaced())
                     .foregroundStyle(.secondary)
             }
+            .ownHeight()
         }
     }
 
@@ -52,9 +77,17 @@ struct NewMemberSummary: View {
     /// different capability key, and how the key changes.
     var readd: (name: String, change: ReaddKeyChange)? = nil
 
-    /// The heading when the keys match no member: a re-added machine when
-    /// this entry re-adds a removed member's endpoint, else a new one.
-    var heading: String { NewMemberCopy.newMachineHeading(isReadd: readd != nil) }
+    /// A re-enrollment when the keys are a removed member's, a re-added
+    /// machine when only the endpoint is, else a new machine. The full
+    /// sentence for each is in the change's detail.
+    static func heading(reenrollmentOf prior: String?, readdOf removed: String?) -> String {
+        if let prior { return ApprovalShortCopy.reenroll(prior) }
+        return removed.map(ApprovalShortCopy.readdMachine) ?? ApprovalShortCopy.addMachine
+    }
+
+    var heading: String {
+        Self.heading(reenrollmentOf: reenrollmentOf, readdOf: readd?.name)
+    }
 
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
@@ -62,21 +95,12 @@ struct NewMemberSummary: View {
                 .font(.body.monospaced().bold())
                 .foregroundStyle(reenrollmentOf == nil ? Color.green : Color.blue)
             VStack(alignment: .leading) {
-                if let prior = reenrollmentOf {
-                    Label {
-                        Text(verbatim: "Re-enrollment of \(prior) — same keys, fresh identity")
-                    } icon: {
-                        ApprovalGlyph.reenrolled.image
-                    }
-                    .font(.callout)
-                } else {
-                    Label {
-                        Text(verbatim: heading)
-                    } icon: {
-                        ApprovalGlyph.added.image
-                    }
-                    .font(.callout.bold())
+                Label {
+                    Text(verbatim: heading)
+                } icon: {
+                    (reenrollmentOf == nil ? ApprovalGlyph.added : .reenrolled).image
                 }
+                .font(reenrollmentOf == nil ? .callout.bold() : .callout)
                 if let enrollsAs {
                     Text(verbatim: "Will enroll as \(enrollsAs)")
                         .font(.footnote.monospaced())
@@ -99,7 +123,7 @@ struct NewMemberSummary: View {
                     // relay's coordinator is keyless by design, so a caution
                     // colour would show on every add-the-relay ceremony.
                     Label {
-                        Text(NewMemberCopy.capabilityLine(nil))
+                        Text(verbatim: ApprovalShortCopy.noCapabilityKey)
                     } icon: {
                         ApprovalGlyph.noCapabilityKey.image
                     }
@@ -108,7 +132,7 @@ struct NewMemberSummary: View {
                 }
                 if let readd {
                     Label {
-                        Text(verbatim: NewMemberCopy.readdLine(readd.name, readd.change))
+                        Text(verbatim: ApprovalShortCopy.readdLine(readd.name, readd.change))
                     } icon: {
                         ApprovalGlyph.checkThisChange.image
                             .foregroundStyle(.orange)
@@ -116,6 +140,7 @@ struct NewMemberSummary: View {
                     .font(.footnote.bold())
                 }
             }
+            .ownHeight()
         }
     }
 }
@@ -138,6 +163,7 @@ struct RelayRow: View {
                     .font(.footnote.monospaced())
                     .foregroundStyle(.secondary)
             }
+            .ownHeight()
         }
     }
 }

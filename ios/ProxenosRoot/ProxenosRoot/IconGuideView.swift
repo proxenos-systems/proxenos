@@ -54,7 +54,19 @@ private struct IconGuideRow<Icon: View>: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
+            .ownHeight()
         }
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// The way to the guide, on the review and in a change's detail.
+struct IconGuideLink: View {
+    var body: some View {
+        NavigationLink {
+            IconGuideView()
+        } label: {
+            Text(verbatim: "Icon guide")
+        }
     }
 }
