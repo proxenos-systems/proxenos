@@ -14,11 +14,12 @@
 #   - the job named frontend-autofix-verify concluded `success`;
 #   - that job's OWN log (fetched by its job id) holds exactly one
 #     `VERIFIED-SHA256 <hex>` line;
-#   - the `bun-autofix-verified` artifact hashes to it. An artifact name is
-#     unique in a run (upload-artifact v4 and later; the pinned v7.0.2's
-#     README: names must be unique, artifacts are immutable), so if the fix
-#     job claimed the name first, the verify job's upload failed and the
-#     first check refuses.
+#   - the `bun-autofix-verified` artifact hashes to it. Its name is unique
+#     in the run (the second ASSUMED fact below; the pinned v7.0.2's README
+#     says so) as long as the verify upload does not set `overwrite: true`,
+#     which would delete and replace a same-name artifact; it does not. So if
+#     the fix job claimed the name first, the verify job's upload failed and
+#     the first check refuses.
 # Exit 0 only after the copy; any other outcome changes nothing.
 #
 # Two platform facts this rests on are ASSUMED: a job cannot write another
