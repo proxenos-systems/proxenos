@@ -196,8 +196,10 @@ links here rather than carrying the detail inline.
   `// Copyright … Dustin Douglas` header workspace-wide to **Proxenos Systems
   PBC**, updated `NOTICE` / copyright-holder references, and armed a CI holder
   check — the `license` job now enforces the holder line beside the SPDX tag.
-  (3) **Commercial-license finalization** — counsel/sales finalize
-  `COMMERCIAL-LICENSE.md` terms (the contact was filled with
+  (3) **Commercial-license terms** — the `ee/` grant is v1.1 since 2026-12-15:
+  view and study only; any other use needs a written agreement. Legal review of
+  `COMMERCIAL-LICENSE.md` and `ee/COMMERCIAL-LICENSE.md` follows the source
+  release (rr-legal-review-timing-1) (the contact was filled with
   dustin@proxenos.systems at `0.16.1`); nothing sells until the
   CLA is in force. (4) **SECURITY.md activation** — the contact was filled with
   security@proxenos.systems on 2026-10-28 (the address the company
@@ -828,15 +830,21 @@ links here rather than carrying the detail inline.
   routing proof with a synthetic fork PR and merge-queue entry. See
   the fleet design in
   [`self-hosted-ci-runner.md`](build/self-hosted-ci-runner.md).
-- **A separate GitHub identity for agent sessions (before go-public; rr-w1-3,
-  2026-11-05)**. Agent sessions push as the operator's GitHub login, so no
+- **A separate GitHub identity for agent sessions (before the first tagged
+  release or before outside pull requests open, whichever comes first;
+  rr-go-public-set-2, 2026-12-15, replacing the go-public deadline of rr-w1-3
+  and rr-w1-4, both 2026-11-05)**. Agent sessions push as the operator's
+  GitHub login, so no
   ruleset bypass, environment reviewer or tag rule can tell an agent's action
   from the operator's. Today a `v*` tag, a `desktop-release` approval and a
   Release publish are guarded from agents only by
   `.claude/hooks/git-destructive-guard.py`, which stops mistakes, not attacks
   (`docs/build/release.md`). The fix: move agent sessions to their own account
   or GitHub App, with no ruleset bypass and no environment-reviewer role. The
-  hook's release rules then become a backstop.
+  hook's release rules then become a backstop. **Accepted risk (2026-12-15):**
+  the repository goes public with this gap open. Until the separate identity
+  lands, the hook above stays the only guard against an agent doing any of
+  those three.
 - **The Rust toolchain is PINNED (1.98.0) — bump it deliberately, and read the
   beta canary before you do.** `rust-toolchain.toml` carried
   `channel = "stable"` until 2026-08-20, which *floats*: a probe step added to
@@ -1291,13 +1299,10 @@ links here rather than carrying the detail inline.
   grant is open-ended (`CompUntil::Never`), the one comp row that opts out of
   the time-boxing ADR 0028 cites when justifying the rail, and `comp list` is
   the sole visibility surface — a manual CLI invocation with no startup log and
-  no periodic assertion behind it. Finally, **rotate the ASC API key at
-  go-public**: the App-Manager-role App Store Connect API key used through
-  phase-10 development has its key ID embedded in a pushed evidence-transcript
-  FILENAME (the 10.6a deploy log); the key file itself never left its two 0600
-  homes, so the remediation is rotation at the ADR-0009 go-public gate — mint a
-  fresh key, update the box env, revoke the old one — not history rewrite. The
-  DSA trader declaration (recorded outstanding at 10.5b) rides the same gate.
+  no periodic assertion behind it. Finally, the App-Manager-role App Store
+  Connect API key used through phase-10 development was **revoked on
+  2026-11-12**. The DSA trader declaration (recorded outstanding at 10.5b) is
+  due at the App Store release (release-readiness T12), not at go-public.
 
 - **A refund BEFORE the first bind still creates an `active` subscription —
   FIXED IN CODE 2026-08-07; the LIVE arm is still a go-live gate.** Found by
@@ -1354,7 +1359,7 @@ links here rather than carrying the detail inline.
   presentation rather than `signedDate`. **Fail-closed promotes the ASC API key
   to an availability dependency**, not merely an integrity one: an expired or
   badly-rotated key silently becomes "no new customer can subscribe", which
-  couples this to the key-rotation item above and argues for a startup
+  couples this to every rotation of that key and argues for a startup
   assertion plus alerting on that call's error rate. And **the lookup must
   follow the artifact's own `environment`** — the App Store Server API has
   separate sandbox and production hosts, so a fixed host makes every sandbox
@@ -1434,9 +1439,8 @@ links here rather than carrying the detail inline.
 
   When the swap happens it also discharges neighbours cheaply: the real bundle
   id is already what the tree commits (`systems.proxenos.Root`), so the
-  local uncommitted `defaultBaseURL` / bundle-id edits stop existing; and the
-  new App Store Connect key retires `GGX4Z26KZB`, which is most of the "rotate
-  the ASC API key at go-public" item above. One convenience the fix creates for
+  local uncommitted `defaultBaseURL` / bundle-id edits stop existing.
+  One convenience the fix creates for
   the rehearsal, worth recording: an unreachable service now leaves the
   transaction unfinished by design, which IS the "purchased but never bound"
   precondition — buy with the box stopped, refund, start the box, relaunch.
