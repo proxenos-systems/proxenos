@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-mesh/src/keyfile.rs b/crates/proxenos-mesh/src/keyfile.rs
+index 72b7c2fc9..38753c977 100644
+--- a/crates/proxenos-mesh/src/keyfile.rs
++++ b/crates/proxenos-mesh/src/keyfile.rs
+@@ -623,7 +623,7 @@ fn write_new_owner_only(
+             // Named by the key's path, not the temp's (`key` is `path` or
+             // its sibling, so the directory is the same).
+             Ok(true) => Some(KeyfileError::InheritedAllowEntry {
+-                path: key.display().to_string(),
++                path: path.display().to_string(),
+                 // A bare file name's parent is the empty path, which the
+                 // pasted fix could not name: the current directory then.
+                 dir: key

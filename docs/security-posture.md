@@ -21,16 +21,16 @@ signed Windows binary ships.
 | `future/0262` | Another local account can take the IPC or agent-door pipe name, receive the owner's agent requests, or become owner of an empty store | Accepted at the source gate (PRD SRC-2); fixed before the first signed Windows binary. | rr-sweep-picks-1 |
 | `future/0301` | Any non-SYSTEM principal that reaches an empty store first becomes its owner | Accepted at the source gate (PRD SRC-2); fixed before the first signed Windows binary. | rr-sweep-picks-1 |
 | `future/0306` | Another account can read the seat's relay voucher, a bearer credential, when the cached file carries that account's read entry | Accepted at the source gate (PRD SRC-2); fixed before the first signed Windows binary. | rr-sweep-picks-1 |
-| `future/0307` | An account that owns a mesh keyfile can grant itself read of the seat's keys (needs an elevated proxd) | Accepted at the source gate (PRD SRC-2); fixed before the first signed Windows binary. | rr-sweep-picks-1 |
+| `future/0307` | An account that owns a mesh keyfile can grant itself read of the seat's keys (needs an elevated proxd); the owner check that refuses such a keyfile is in the code since PR #948 and has not run on a Windows seat | Accepted at the source gate (PRD SRC-2); fixed before the first signed Windows binary. | rr-sweep-picks-1 |
 | `future/0284` | A local impostor on a Windows target's loopback ssh port, while sshd does not hold it, receives admitted ssh streams and spends a counted use; a harness that loosens its own host-key check reaches it | Accepted at the source gate (PRD SRC-2); fixed before the first signed Windows binary. | rr-sweep-picks-1 |
 | `owed/release-readiness/t6/02` | A process running as the daemon's user may reach files only SYSTEM may open, through the LocalSystem helper (unmeasured) | Accepted at the source gate (PRD SRC-2); fixed before the first signed Windows binary. | rr-sweep-picks-1 |
 | `owed/release-readiness/t6/03` | A guest may write host folders its user cannot, through a helper share (unmeasured) | Accepted at the source gate (PRD SRC-2); fixed before the first signed Windows binary. | rr-sweep-picks-1 |
 | `owed/release-readiness/t9/20` | A standard user can get a path to SYSTEM when the helper is installed from a folder that user can modify | Accepted at the source gate (PRD SRC-2); fixed before the first signed Windows binary. | rr-sweep-picks-1 |
-| `owed/release-readiness/t9/111` | The Windows key-file check does not judge the file's owner, so an elevated or SYSTEM daemon can load a key file another account owns; an unelevated one refuses it (read from the code, unmeasured). The same gap as `future/0307` above | Accepted at the source gate (PRD SRC-2); fixed before the first signed Windows binary. | rr-src2-list2-picks-1 |
+| `owed/release-readiness/t9/111` | Before PR #948, an elevated or SYSTEM daemon could load a key file another account owns; an unelevated one refuses it (read from the code, unmeasured). The owner check that refuses it is in the code since PR #948 and has not run on a Windows seat. The same gap as `future/0307` above | Accepted at the source gate (PRD SRC-2); fixed before the first signed Windows binary. | rr-src2-list2-picks-1 |
 
 ## Accepted and named
 
-### Someone outside the trust given to them crosses a boundary (9)
+### Someone outside the trust given to them crosses a boundary (8)
 
 Each needs a configuration the product warns about or does not support, or a precondition that
 the row states.
@@ -45,7 +45,6 @@ the row states.
 | `future/0127` | Another local uid can stand in for the agent door under an unsafe runtime-dir ancestor | It needs an unsupported placement whose precondition is documented. | rr-sweep-picks-1 |
 | `owed/release-readiness/t7/15` | A same-user process, or a sandbox under a WARNed state-dir bind, that connects in the boot window keeps a VM's monitor API | It needs a connect in a window of milliseconds at VM create, by a process already running as the user or a sandbox under a bind the product warns about; a running VM cannot be reached anew. | rr-sweep-picks-1 |
 | `future/0049` | Host-side tools can follow a link a guest planted on a share after a later rename | The residual is stated in ADR 0027; the share server itself follows no link out of its root. | rr-sweep-picks-1 |
-| `owed/release-readiness/t9/110` | On macOS a mesh key file whose mode and owner pass can still grant another local user read through an extended access entry (unmeasured) | Unmeasured; the run that confirms it comes first, before the first public production release. | rr-src2-list2-picks-1 |
 
 ### Reach through the mesh or a relay (13)
 
