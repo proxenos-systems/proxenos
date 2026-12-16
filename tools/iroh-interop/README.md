@@ -14,7 +14,8 @@ unchanged.
 - `v12/`, `v14/`: the same source built against each side's pins.
   `Cargo.lock.pinned` holds the exact iroh family of the proxenos lock on
   that side: main `5a16fd1f` for 1.5.0, the release-readiness/iroh17 branch
-  for 1.7.0 (seeded from its lock, so no release enters that the lock lacks).
+  for 1.7.0 (seeded from its lock; every crates.io package in it is at a
+  version that lock or the pinned locks it replaced already held).
   The files are `Cargo.toml.pinned` and `Cargo.lock.pinned`, not `Cargo.toml`
   and `Cargo.lock`, so the lockfile check, the advisories lane and GitHub's
   dependency graph do not read the outgoing version's graph as a shipped

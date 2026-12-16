@@ -32,7 +32,7 @@ survive it.
 ## Bounds
 
 - Building the metrics is not needed to fix this item; the constraints above are.
-- A candidate to fold into the planned rebuild of fsn1 on the workspace's iroh (1.5.0 since #876).
+- A candidate to fold into the planned rebuild of fsn1 on the workspace's iroh (1.7.0 since the iroh 1.7.0 move; 1.5.0 from #876).
 
 ## Progress (2026-12-12)
 
