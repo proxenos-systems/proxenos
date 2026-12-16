@@ -16,6 +16,8 @@ entry points and the staged signing plan are session S4's.
 |---|---|---|
 | The version-5 request decode | `decode_request`, `CeremonyRequest`, `RequestError`, `petname_error`, `grant_id_error` | `CeremonyRequest.swift` |
 | The replay ledger's key | `canonical_digest` | `CeremonyRequest.canonicalDigest` |
+| The phone's record and its anchor, as JSON | `Baseline`, `BaselineAnchor` (`regression`, `advanced`), `baseline_to_json` / `baseline_from_json`, `anchor_to_json` / `anchor_from_json` | `Baseline.swift` |
+| The engine's pure part | `preflight`, `recovery_baseline`, `CeremonyError` (every text, the sign-only ones included) | `CeremonyEngine.swift` |
 
 Rules with a Rust implementation are called, never copied: the relay set rule,
 the device-uuid and grant-id grammars and the frozen grant-v1 scalar rule
@@ -56,6 +58,19 @@ test in `tests/table/decode.rs`:
 A malformed file refuses with Foundation's own sentence ("The data couldn’t be
 read because it is missing." or "… isn’t in the correct format."); the path
 where it failed is carried beside the text, not in it.
+
+## The baseline's JSON, against iOS
+
+Compatible, not byte-identical. Swift's `JSONEncoder` (no `.sortedKeys`)
+leaves key order unspecified and writes `/` as `\/`; this crate writes keys
+sorted and `/` plain. Both use the same key names (Swift's synthesized
+`Codable`: `lastSignedEpoch`, `grantID`, the binding as
+`{"sshAdmission": {...}}`), write every optional field absent when nil (never
+`null`), and read a stored `capability_pubkey` of `""` as no key. Each side
+reads the other's output to an equal value: `tests/vectors/*-swift.json` are
+Swift's own output, read here by `baseline_json_reads_swift_encoder_output`,
+and a scratch build of the app's `Baseline.swift` read this crate's output
+for the same three values to equal values on 2026-12-16.
 
 ## Tests
 

@@ -4,6 +4,8 @@
 //! The crate's table tests, one binary (the macOS gate's cost is per test
 //! binary). Each module ports the iOS tests named in its header.
 
+#[path = "table/baseline.rs"]
+mod baseline;
 #[path = "table/decode.rs"]
 mod decode;
 #[path = "table/messages.rs"]

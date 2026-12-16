@@ -4,12 +4,13 @@
 //! Every refusal's text, against the iOS app's own output.
 //!
 //! The expected strings were printed by Swift 6.4.2 from
-//! `CeremonyRequestError.errorDescription` (`CeremonyRequest.swift` at
+//! `CeremonyRequestError.errorDescription` and `CeremonyError.errorDescription`
+//! (`CeremonyRequest.swift` and `CeremonyEngine.swift` at
 //! origin/main f69999aa) with the arguments shown, on 2026-12-16, and pasted
 //! here unedited: the approver reads these words, so a transcription slip
 //! in the port fails this table.
 
-use proxenos_root_ceremony::{MalformedKind, RequestError};
+use proxenos_root_ceremony::{CeremonyError, MalformedKind, RequestError};
 
 fn s(text: &str) -> String {
     text.to_owned()
@@ -238,6 +239,105 @@ fn the_crate_own_refusals_read_as_written() {
             RequestError::MintRefusesGrant(s("g"), s("malformed grant binding")),
             "Grant “g” is refused by the signing rules (malformed grant binding) — this \
              phone shows only what it can sign.",
+        ),
+    ];
+    for (error, expected) in rows {
+        assert_eq!(error.to_string(), expected, "{error:?}");
+    }
+}
+
+#[test]
+fn every_signing_refusal_reads_as_ios_writes_it() {
+    let rows = [
+        (
+            CeremonyError::BaselineMissing,
+            r#"This phone has no record of what it last signed. Confirm the last-signed epoch manually — the app never guesses."#,
+        ),
+        (
+            CeremonyError::AlreadySigned { epoch: 0 },
+            r#"This exact request was already signed in a prior ceremony — the exact epoch was lost when this phone's records were rebuilt in recovery — and replaying it is refused. Compose a fresh request for a new ceremony."#,
+        ),
+        (
+            CeremonyError::AlreadySigned { epoch: 7 },
+            r#"This exact request was already signed as epoch 7 — replaying it is refused. Compose a fresh request for a new ceremony."#,
+        ),
+        (
+            CeremonyError::ExistingMembersWithoutBaseline,
+            r#"The request carries existing members but this phone has no baseline to validate them against. There is no trust-the-composer recovery: restore this phone's records, or run an identity reset (every member new — new identities, every grant re-issued)."#,
+        ),
+        (
+            CeremonyError::EpochBehindFleet {
+                signing: 5,
+                installed: 9,
+            },
+            r#"This phone would sign epoch 5 but the fleet already runs installed epoch 9 — this phone's records are BEHIND the fleet. That means a restored or rolled-back baseline, and signing is refused rather than skipped ahead (a stale record also means stale tombstones). Resolve the records: restore a backup taken at the current epoch, or run an identity reset."#,
+        ),
+        (
+            CeremonyError::ExistingNotInBaseline(s("U")),
+            r#"Existing member U is not in this phone's baseline — an existing entry must name a CURRENT member. A machine that left the fleet re-enrolls as new (a fresh identity), never by re-presenting an old one."#,
+        ),
+        (
+            CeremonyError::IdentityTombstoned(s("U")),
+            r#"Identity U is RETIRED (tombstoned) — presenting it again is exactly the identity-reuse this design exists to refuse. A returning machine enrolls as new."#,
+        ),
+        (
+            CeremonyError::CapabilityKeyRemoved(s("M")),
+            r#"Refused: this request would remove M's capability key. This phone's record has a key for it, and the request has none."#,
+        ),
+        (
+            CeremonyError::AllocationMismatch {
+                expected: 2,
+                got: 1,
+            },
+            r#"Internal mismatch: 2 new member(s) but 1 allocation(s)/petname(s) supplied."#,
+        ),
+        (
+            CeremonyError::AllocatedNotCanonical(s("U")),
+            r#"An allocated identity (U) is not canonical — allocator bug; refusing."#,
+        ),
+        (
+            CeremonyError::RestoreUnreconciled,
+            r#"Signing refused: this phone was likely restored from a backup (or its passcode was removed), so its records may be stale. Enter the fleet's installed epoch and grant-set sequence, read from a seat you trust (its Fleet and Grants panes). The app never guesses."#,
+        ),
+        (
+            CeremonyError::GrantSeqConfirmationMissing,
+            r#"This phone has no record of the last grant-set sequence it signed. Read that sequence from independent records (0 only if no set has ever been signed) and enter it with the last-signed epoch — the app never guesses or resets a signer-owned counter."#,
+        ),
+        (
+            CeremonyError::GrantSeqBehindFleet {
+                signing: 3,
+                installed: 4,
+            },
+            r#"This phone would sign grant set seq 3 but the fleet already runs installed grant seq 4 — this phone's grant records are BEHIND the fleet. That means a restored or rolled-back baseline, and signing is refused rather than skipped ahead (a stale record also means a stale grant inventory, so the diff would mislead). Resolve the records: restore a backup taken at the current seq, or run an identity reset."#,
+        ),
+        (
+            CeremonyError::GrantSeatNotInCeremony {
+                grant_id: s("G"),
+                uuid: s("U"),
+            },
+            r#"Grant G names seat U, which is not part of this ceremony's membership — a grant can only bind a seat this ceremony signs as an existing member."#,
+        ),
+        (
+            CeremonyError::GrantSeatTombstoned {
+                grant_id: s("G"),
+                uuid: s("U"),
+            },
+            r#"Grant G names seat U, which is RETIRED (tombstoned) — a retired identity cannot hold a grant. A returning machine enrolls as new and gets its grants under its fresh identity."#,
+        ),
+        (
+            CeremonyError::GrantSeatLeavingFleet {
+                grant_id: s("G"),
+                uuid: s("U"),
+            },
+            r#"Grant G names seat U, which this ceremony REMOVES from the fleet — a grant cannot bind a seat that is leaving. Drop the grant, or keep the seat."#,
+        ),
+        (
+            CeremonyError::RevokeAllUnacknowledged { revoking: 3 },
+            r#"This request revokes EVERY standing grant (3 currently authorized) — an empty record list is fleet-wide revocation by omission. Confirm the revoke-everything acknowledgment to proceed; nothing was signed."#,
+        ),
+        (
+            CeremonyError::RevokeAllUnacknowledgedUnknownInventory,
+            r#"This request revokes EVERY standing grant, but this phone's rebuilt record cannot show how many are currently authorized — an empty record list is still fleet-wide revocation by omission. Confirm the revoke-everything acknowledgment to proceed; nothing was signed."#,
         ),
     ];
     for (error, expected) in rows {

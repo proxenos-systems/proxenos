@@ -17,14 +17,22 @@
 //! grammars and the frozen scalar rule come from `proxenos-mesh-cert`; the
 //! binding types, codecs and class ceilings from `proxenos-grants`.
 
+mod baseline;
 mod digest;
+mod engine;
 mod grants;
 mod json;
 mod request;
 mod request_error;
 mod text;
 
+pub use baseline::{
+    Baseline, BaselineAnchor, GrantBaselineRecord, GrantPlaneBaseline, Member, StoredBinding,
+    StoredProviderScope, StoredRelay, Tombstone, anchor_from_json, anchor_to_json,
+    baseline_from_json, baseline_to_json,
+};
 pub use digest::canonical_digest;
+pub use engine::{CeremonyError, DEFAULT_VALIDITY_SECONDS, preflight, recovery_baseline};
 pub use grants::grant_id_error;
 pub use json::MalformedKind;
 pub use request::{
