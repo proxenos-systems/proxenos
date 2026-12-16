@@ -5,8 +5,8 @@
 > [`research-2026-11.md`](research-2026-11.md); the design session S0 (Fable 5.2) filled its
 > open blocks on 2026-11-09 from the operator's rulings rr-android-build-1, rr-android-s0-1,
 > rr-android-s0-2 and rr-android-s0-5.
-> No app code exists yet. The research note stays as written: where it and this file differ,
-> this file holds the decision.
+> No app code exists yet; session S1's shared crate does ([S1, as built](#s1-as-built)). The
+> research note stays as written: where it and this file differ, this file holds the decision.
 > **Track name:** open. Generation codenames are the operator's (`docs/naming.md`); this
 > directory is named for the platform until one is chosen.
 > **Origin:** the release-readiness PRD's T10 entry
@@ -331,3 +331,67 @@ and amended by the session before it.
 | S9 | The relay subscription on Android | Before the public Play release, once the Play organization account exists | Permanent mechanism (the purchase rail) with its own Warrant |
 | S10 | The website's Android rows on /privacy/ and /terms/ | After S6 | Nothing Android goes on the pages before code exists |
 | S11 | Play release preparation: the listing, the Data safety form, the legal review's outcome | After S8 to S10 | Hands-on steps at the Play console |
+
+### S1, as built
+
+The shared ceremony crate's pure part is `crates/proxenos-root-ceremony` (2026-12-16; ruling
+rr-android-s1-plan-1). It holds the decoder, the baseline and its anchor, preflight, recovery,
+both diffs and the approval rows. No shipped code calls it yet (the app composer's property
+test does), and the iOS app is unchanged. Its public items and every measured difference from
+iOS are in its
+[README](../../../crates/proxenos-root-ceremony/README.md). The W3 ceremony its PR waited for
+ran on 2026-11-13 and 14.
+
+### Handoff from S1 to S3
+
+**Restate S3's base first.** The session plan bases S3 on `release-readiness/beta-2`. That
+branch merged into `main` on 2026-12-09 (#759) and is gone from origin, so the Swift app and
+the crate are both on `main`.
+
+**Refusals no iOS test reaches** (read from the test sources at `f69999aa`). Each is a
+candidate for a Swift-emitted vector:
+
+- `bindingSetTooLarge` and `tooManyBindingRows`: no iOS test names either.
+- `malformedBinding`, for these reasons: a set member that is empty or over the length
+  ceiling, or that carries a refused scalar; a binding's device uuid that is not canonical; an
+  empty, oversized or unrenderable provider or endpoint host; and userauth dimensions on a
+  grant whose kinds do not cover userauth.
+- `badEndpointHost`, for a scheme, userinfo, bracket or whitespace character.
+- `badGrantID`, for an empty id, one over 128 bytes, a hyphen at either end, or a doubled
+  hyphen.
+- The number, `null`, syntax and encoding cases in the crate README's decode table, which also
+  says which were measured and which were read from source.
+
+`unreadable` (no read access to the file) is raised by the iOS view, not the decoder. The crate
+does no I/O and has no such refusal; the Android app supplies it.
+
+**Screen text no iOS test states** (every string in `ApprovalRows.swift` and
+`MembershipRows.swift`, and the `GrantDiff.swift` strings they show, searched for in the test
+sources at `f69999aa`):
+
+- Members: "Membership and relay ceiling unchanged — a re-mint refreshing validity windows.",
+  "N unchanged", the "Re-enrollment of …" heading, the petname field's placeholder, the
+  petname-collision line, the row titles "… — capability key added" and "… — capability key
+  changed" with their key fragments, and the "was:" and "now:" prefixes of the key-binding
+  words.
+- Relays: "Relay de-authorized — …" and the banner "LAN-only — no relays authorized by this
+  ceremony".
+- Grants: the rebuilt-inventory banner, the revoke-everything text, the "Added by this
+  ceremony" and "Changed by this ceremony" headers, the "field: old → new" lines, and "N
+  grants unchanged".
+
+`MembershipRowSnapshots` types "Relay authorized — …", "Relay changed — …" and "Will enroll as
+…" itself instead of reading them from the app, so it would not catch a change to them either.
+`ApprovalScreenGlyphs` checks only that no glyph is added and no text is cut. The render fixture
+holds none of these strings.
+
+**Where the two apps differ on purpose,** each with an owed item that changes iOS:
+
+- A key named twice in one object: the crate refuses the file, iOS takes the first value
+  ([`owed/release-readiness/t10/02`](../release-readiness/owed/t10/02-the-ios-root-app-takes-the-first-of-a-repeated-json-key.md)).
+- A binding over mint's 4096-byte ceiling: the crate refuses it at import, iOS shows the card
+  and fails at signing
+  ([`owed/release-readiness/t10/03`](../release-readiness/owed/t10/03-the-ios-root-app-shows-a-grant-whose-binding-mint-will-refuse.md)).
+
+S3 also decides whether iOS prints its two unchanged counts as plain digits, as the crate does;
+iOS groups them by locale, so they differ from 1,000.
