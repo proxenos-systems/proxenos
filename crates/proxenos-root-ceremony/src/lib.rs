@@ -25,6 +25,7 @@ mod grants;
 mod json;
 mod request;
 mod request_error;
+mod rows;
 mod text;
 
 pub use baseline::{
@@ -45,3 +46,13 @@ pub use request::{
     Relay, SUPPORTED_VERSION, decode_request, petname_error,
 };
 pub use request_error::RequestError;
+pub use rows::{
+    BaselineHealth, BlockKind, CardSection, Emphasis, GrantCard, NO_CAPABILITY_KEY, REBUILT_BANNER,
+    RESTORE_BADGE_DETAILS, RESTORE_BADGE_LINE, RESTORE_BADGE_TITLE, ReaddKeyChange, Row, SCOPE_ROW,
+    ScreenEmphasis, ScreenEntry, ScreenInput, ScreenRow, UNTOUCHED_ROW, added_header,
+    approval_screen, approve_title, cadence_row, capability_line, changed_header, confusable_peer,
+    date_text, duration_text, endpoint_change_line, endpoint_line, endpoint_readd, escaped_twin,
+    fingerprint_chunks, identity_detail, long_lived_threshold_seconds, member_cert_validity_line,
+    new_machine_heading, readd_line, reissued_header, revoke_all_toggle, revoked_header, seat_line,
+    seq_row, window_text,
+};

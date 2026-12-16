@@ -18,6 +18,7 @@ entry points and the staged signing plan are session S4's.
 | The replay ledger's key | `canonical_digest` | `CeremonyRequest.canonicalDigest` |
 | The phone's record and its anchor, as JSON | `Baseline`, `BaselineAnchor` (`regression`, `advanced`), `baseline_to_json` / `baseline_from_json`, `anchor_to_json` / `anchor_from_json` | `Baseline.swift` |
 | Both diffs | `MembershipDiff::compute`, `GrantDiff::compute` (reissue pairing by `reissue_key`) | `MembershipDiff.swift`, `GrantDiff.swift` |
+| The approval rows | `GrantCard` (the render fixture's rows), the set-level rows and `approve_title`, the membership and new-member copy, `BaselineHealth`, `approval_screen` (every entry in the iOS screen's order) | `GrantDiff.swift`, `ApprovalRows.swift`, `MembershipRows.swift`, `NewMemberCopy.swift`, `ApprovalCopy.swift` |
 | The engine's pure part | `preflight`, `recovery_baseline`, `CeremonyError` (every text, the sign-only ones included) | `CeremonyEngine.swift` |
 
 Rules with a Rust implementation are called, never copied: the relay set rule,
@@ -70,6 +71,20 @@ first match (one petname borne by two identities), its order is the
 dictionary's hash order, which varies between launches; this crate names the
 lowest uuid. A reissue key is a record's signing bytes from the signing
 crates, as iOS builds it through the shim.
+
+## The rows, against iOS
+
+The strings are ported, never re-typeset. The render fixture
+(`crates/proxenos-grants/tests/vectors/grant-approval-render-v1.json`) is judged
+here too: its 5 set-level rows and 6 cards reproduce exactly. A grant card's
+rows carry the fixture's emphasis set; the screen around them is
+`ScreenEntry`s whose emphasis the view maps to style. iOS shows a `plain`,
+`monospace` or `fingerprint` card row as `label: value`, sets every row in a
+language with no hyphenation (`zxx`), and lays a fingerprint out by
+`fingerprint_chunks`: those are the view's. Counts print as plain digits
+(iOS groups them by locale, so the two differ from 1,000). Dates are proleptic
+Gregorian UTC; Foundation prints nothing past 5828963-12-20 00:00 UTC
+(measured), and neither does this crate.
 
 ## The baseline's JSON, against iOS
 

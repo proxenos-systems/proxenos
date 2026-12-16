@@ -14,3 +14,7 @@ mod diff;
 mod grant_diff;
 #[path = "table/messages.rs"]
 mod messages;
+#[path = "table/render.rs"]
+mod render;
+#[path = "table/rows.rs"]
+mod rows;
