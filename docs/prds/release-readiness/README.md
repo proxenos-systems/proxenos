@@ -2038,7 +2038,15 @@ items above keep their own shape.)*
   a680f2a5, outside any record, with local cargo-deny 0.19.8 and advisory-db
   2295466c: the root check reads `advisories ok` with no
   `advisory-not-detected` warning, and with the ignore list emptied it fails
-  on exactly the five accepted IDs, 0387 included.) Record: `results/T9.jsonl`.
+  on exactly the five accepted IDs, 0387 included.) (Reading note, 2026-12-16:
+  #954 added three ruled root masks, RUSTSEC-2026-0620, -0459 and -0543, and
+  gave `ee/` its first two, -0620 and -0459, outside this record: ruling
+  rr-advisories-dispositions-1, owed/release-readiness/t9/142 and t9/143.
+  Re-measured on #954 at 6951bb67, outside any record, with cargo-deny 0.19.8
+  and 0.20.2 and advisory-db 6ec1da01: the root and `ee/` checks read
+  `advisories ok` with no `advisory-not-detected` warning, and with the ignore
+  lists emptied the root check fails on exactly the eight accepted IDs and the
+  `ee/` check on exactly the two.) Record: `results/T9.jsonl`.
   The clause covers the root and `ee/` lockfiles only; the other seven tracked
   lockfiles, including `ios/mesh-cert-ffi` (which ships in the iOS app),
   get no cargo-deny run and are `future/0240`. REL-4 itself stays open:

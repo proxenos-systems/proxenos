@@ -100,7 +100,8 @@ deny = [
     # keyed by ID and accepts 4.1.3, whose affected code only nightly compiles;
     # it would also hide 5.0.0, where stable can. 5.1.0 is the fixed release.
     # Keep the name/version form: the `crate = "name@req"` form of this range
-    # refused 5.0.0-rc.0 and let 5.0.0 pass (cargo-deny 0.19.8).
+    # refused 5.0.0-rc.0 and let 5.0.0 pass (cargo-deny 0.19.8). The form below
+    # was probed on 0.19.8 and 0.20.2, the version CI runs.
     # It goes with the ignore (owed/release-readiness/t9/142).
     { name = "curve25519-dalek", version = ">=5.0.0-pre.0, <5.1.0", reason = "RUSTSEC-2026-0620 version guard (t9/142)" },
 ]
@@ -134,7 +135,7 @@ unknown-git = "deny"
 yanked = "deny"
 ignore = [
     # Every entry below is an ACCEPTED risk, ruled one by one by the
-    # operator on 2026-10-12 (release-readiness T9). The facts live ONCE, in
+    # operator; each reason carries its ruling's date. The facts live ONCE, in
     # the per-entry table of docs/release-engineering-followups.md (the
     # advisory-posture item): route, the binaries it lands in, the exposure
     # with the command behind it, the fix path. Each reason here keeps the
