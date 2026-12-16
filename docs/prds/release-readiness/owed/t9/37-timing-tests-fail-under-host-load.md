@@ -72,10 +72,11 @@ five.
 
 ## What is owed
 
-For each of the five tests: whether its deadline measures the product's behaviour or only the
-rig's patience, and a fix for each that is the rig's (a deadline that holds under load, or a wait
-on an event instead of a clock), proved not to weaken what the test pins. Whether the product's own
-2 s factor budget should change under load is a separate question for the operator.
+For each of the five tests, and of the three seen on 2026-12-15: whether its deadline measures the
+product's behaviour or only the rig's patience, and a fix for each that is the rig's (a deadline
+that holds under load, or a wait on an event instead of a clock), proved not to weaken what the test
+pins. Whether the product's own 2 s factor budget should change under load is a separate question
+for the operator.
 
 ## Related
 
