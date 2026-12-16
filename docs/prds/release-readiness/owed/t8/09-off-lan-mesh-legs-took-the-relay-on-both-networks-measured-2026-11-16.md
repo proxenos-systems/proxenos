@@ -24,7 +24,8 @@ A live read on 2026-11-20 and 21 found what that code read predicted:
 - neither relay listened on UDP 7842;
 - on a phone hotspot, all 8 of the Mac seat's `QADv4` probes timed out.
 
-Since then, M2 and two of M3's legs show discovery answering and the measured legs direct
+Since then, M2 and two of M3's legs show discovery answering and the measured seat pair direct;
+L1's direct path is not shown to cross the hotspot
 (docs/prds/release-readiness/results/transcripts/T8-09/README.md).
 
 The relay side landed at 99d9d753: agora serves QUIC address discovery on UDP 7842 whenever
@@ -49,8 +50,10 @@ Byzantion/phase-1 M1.4's live run (docs/prds/byzantion/phase-1-mesh-transport.md
 recorded the pair kinds apart: its CGNAT-to-public pair held 1.0 direct, and both CGNAT-to-NAT
 pairs read 0.0 direct. The 2026-11-16 links were not compared with those pair kinds.
 
-That run (2026-07-04) went through the spike relay, which did not serve QUIC address discovery
-(spikes/iroh-mesh/scripts/relay-config.toml.tmpl:46-49; agora replaced it on 2026-07-05,
-f3464789). Gortyn/2.4's finding 11 (eight cellular sessions relayed,
-docs/prds/gortyn/results/M2.4-real-fleet.md:339-341, run 2026-08-31) came before 99d9d753, while agora's relay served none. So
-neither figure can tell NAT behaviour from the missing discovery.
+That run (2026-07-04) went through the spike relay. That relay's config template says its binary
+does not support QUIC address discovery (spikes/iroh-mesh/scripts/relay-config.toml.tmpl:46-49);
+the deployed relay's config was not read. Agora replaced it on 2026-07-05 (f3464789).
+Gortyn/2.4's finding 11 (eight cellular sessions relayed,
+docs/prds/gortyn/results/M2.4-real-fleet.md:339-341, run 2026-08-31), and G1's close text that
+rests on it (docs/prds/gortyn/phase-2-ssh-stream-bridge.md:284-287), came before 99d9d753, while
+agora's relay served none. So none of these can tell NAT behaviour from the missing discovery.

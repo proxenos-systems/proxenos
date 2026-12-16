@@ -159,9 +159,9 @@ Those stay owed as t8/10. There is no IPv6 rule, because QAD binds only the IPv4
 - **Network reports:** 26 `net_report generated`; 26 `udp_v4: true`; 26 `global_v4: Some`.
 - **The path to the Linux seat:** 60 samples. Direct 60, relay 0, mixed 0, unknown 0 (the sum,
   60, equals the total).
-- **Direct share:** 60 of 60 = 1.00, at ≥ 30 samples. The run's results file graded L0 PASS
-  against 0.95. This record withdraws that grade, because the records do not show the Linux seat's
-  network during L0.
+- **Direct share:** 60 of 60 = 1.00, at ≥ 30 samples. The run's results file, a session file that
+  is not in the repository, graded L0 PASS against 0.95. This record withdraws that grade, because
+  the records do not show the Linux seat's network during L0.
 - The host did not sleep.
 - There were 120 `path_report` lines across the seat's two supervised peers. The second peer
   was also direct in 60 of 60 samples.
@@ -216,8 +216,9 @@ so `mesh=debug` is gone. After the operator's restart, the 2 minutes that follow
 
 This result corrects facts other text may state: that QAD is off, that off-LAN legs take the
 relay, and that byzantion/phase-1 M1.4's CGNAT-to-home-NAT 0.0 is a NAT result. M1.4 ran on
-2026-07-04 through the spike relay, which did not serve QAD
-(`spikes/iroh-mesh/scripts/relay-config.toml.tmpl:46-49`). So every hit was classified.
+2026-07-04 through the spike relay. That relay's config template says its binary does not support
+QAD (`spikes/iroh-mesh/scripts/relay-config.toml.tmpl:46-49`); the deployed relay's config was not
+read. So every hit was classified.
 
 **Commands**, run at `f69999aa7b20ad1ee581dc97d2867a0eebda13b8`. Each was
 `scripts/prose-grep.sh '<phrase>' --count`, wrap-blind and case-blind, with these phrases:
@@ -241,7 +242,8 @@ runs.
 - `docs/future/0046-hosted-relay-tiering-and-free-tier-gate.md:99`: it no longer credits the
   README with a hard-NAT reading.
 
-**Not edited, because they are closed records.** Owed t8/09 carries the correction for each.
+**Not edited, because they are closed records.** Owed t8/09 corrects what these lines rest on:
+M1.4's CGNAT-to-NAT 0.0, gortyn/2.4's finding 11, and G1's close text.
 - `docs/prds/byzantion/phase-1-mesh-transport.md:1145-1147` and `:1169-1171`.
 - `docs/prds/gortyn/results/M2.4-real-fleet.md:130`, `:134-137`, `:339-341` and `:434`.
 - `docs/prds/gortyn/phase-2-ssh-stream-bridge.md:284-287`: G1's close text, "no hole punch through
