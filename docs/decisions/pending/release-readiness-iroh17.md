@@ -1,10 +1,21 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-iroh17-c3-1 | 2026-12-15 | Arbiter: the interop matrix's re-pin to 1.5.0 and 1.7.0 also checks, on both ends of every cell, the key exchange group the handshake agreed, read by one code path that builds on both versions, with no cargo feature and the lock reader untouched. [§](#rr-iroh17-c3-1--the-interop-matrix-checks-the-agreed-group) |
 | rr-iroh17-normative-1 | 2026-12-15 | Operator, approving the arbiter-reviewed wording by name: the iroh floor in invariants.md's iroh bullet and in the mesh rules' headline becomes 1.7.0, with what 1.7.0 adds and the two pins that hold it, the relay page list is stamped iroh-relay 1.7.0, and the spin test's 1.7.0 result is added from its cited run. [§](#rr-iroh17-normative-1--the-iroh-170-floor-in-the-normative-texts) |
 | rr-iroh17-pin-1 | 2026-12-15 | Operator and arbiter: the post-quantum key exchange is pinned by reading the agreed group from real handshakes, on the mesh endpoint and on agora's relay TLS; noq becomes a test-only dependency for the type the read needs, moving with iroh's version. [§](#rr-iroh17-pin-1--how-the-post-quantum-key-exchange-is-pinned) |
 | rr-iroh17-refused-1 | 2026-12-15 | Arbiter: with iroh 1.7.0, one dial refused over its source's share can count twice in the per-source cap's refused counter; the four tests that counted exactly one take one or two, the counter's doc says why, and the bump's commit is re-made with that change before it is pushed. [§](#rr-iroh17-refused-1--a-refused-post-quantum-dial-can-count-twice) |
 | rr-iroh17-locks-1 | 2026-12-15 | Arbiter: the iroh 1.7.0 bump also moves rustls-webpki and webpki-roots in the iroh-mesh spike's lock, to the versions the workspace lock holds, and moves the context-delta spike's lock to iroh 1.7.0, since its harness takes proxenos-ipc by path. [§](#rr-iroh17-locks-1--two-more-locks-move-with-the-iroh-170-bump) |
 | rr-iroh17-plan-1 | 2026-12-15 | Operator and arbiter: the mesh moves to iroh 1.7.0 and its default post-quantum key exchange on ring, adding RustCrypto's ml-kem and seven other crates transitively; the relay's TLS takes iroh-relay's provider; relay protocol v3 stays off as an owed item; the 1.7 rollout is its own later step, relay first. [§](#rr-iroh17-plan-1--iroh-170-with-post-quantum-key-exchange-by-default) |
+
+### rr-iroh17-c3-1 — the interop matrix checks the agreed group
+
+- **Date:** 2026-12-15
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** The interop matrix is re-pinned to iroh 1.5.0 and 1.7.0. Should it also check the key exchange group each cell agrees, and how, given that the matrix's build script already reads its lock by hand and must not grow?
+- **Decision:** Yes, on both ends of all 16 cells: the post-quantum hybrid when both ends run 1.7.0, X25519 otherwise, each group compared as a whole token. One code path reads the group on both versions, which both expose; no cargo feature, no optional dependency and no change to the build script. A wrong group fails its cell once; a connected cell with no group read is an instrument fault; a failed dial stays a failed cell. Two splices prove it, one that really agrees X25519 and one that drops the acceptor's group line.
+- **Why:** Both iroh versions already give the handshake data and noq's type carries the agreed group, so the simpler shape loses nothing.
+- **Supersedes:** none
 
 ### rr-iroh17-normative-1 — the iroh 1.7.0 floor in the normative texts
 
