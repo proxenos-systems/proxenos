@@ -401,5 +401,32 @@ SMOKE_REC="$tmp/smoke-busy-rec" drive smoke-refuses-a-busy-port '
   echo RESULT=refused'
 expect smoke-refuses-a-busy-port 'RESULT=refused'
 
+# A listener that accepts and never answers is refused too: only a refused
+# connection reads as a free port. The listener binds before it says ready,
+# and the kernel completes the connection from its backlog, so the probe's
+# request waits out its 3 s and reads no answer.
+mkdir -p "$tmp/smoke-silent-rec"
+cat >"$tmp/silent-listener.py" <<'EOF'
+import socket, sys, time
+s = socket.socket()
+s.bind(("127.0.0.1", int(sys.argv[1])))
+s.listen(8)
+open(sys.argv[2], "w").close()
+time.sleep(60)
+EOF
+SMOKE_REC="$tmp/smoke-silent-rec" drive smoke-refuses-a-silent-listener '
+  SMOKE_PORT=18647
+  python3 -I "$FIX/silent-listener.py" "$SMOKE_PORT" "$FIX/silent-ready" >/dev/null 2>&1 &
+  srv=$!
+  trap '"'"'kill "$srv" 2>/dev/null'"'"' EXIT
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    [ -e "$FIX/silent-ready" ] && break; sleep 0.25
+  done
+  [ -e "$FIX/silent-ready" ] || { echo "the listener never bound $SMOKE_PORT"; exit 1; }
+  smoke "$FIX/stub-proxd" && { echo "the smoke passed on a port a silent listener holds"; exit 1; }
+  [ -e "$SMOKE_REC/args" ] && { echo "the smoke booted the candidate beside a silent listener"; exit 1; }
+  echo RESULT=refused'
+expect smoke-refuses-a-silent-listener 'RESULT=refused'
+
 if [ "$fails" -ne 0 ]; then echo "test-selfhost-layout: $fails row(s) FAILED"; exit 1; fi
 echo 'test-selfhost-layout: every row PASSED'

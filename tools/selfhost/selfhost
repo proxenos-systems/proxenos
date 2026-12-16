@@ -1301,12 +1301,15 @@ stamp() {
 # 200. No collision with the running daemon, no keychain touch, no inference
 # cost.
 smoke() {
-    local bin="$1" tmp pid rc=1
-    # A smoke port something already answers on is refused before anything
+    local bin="$1" tmp pid rc=1 probe=0
+    # A smoke port anything already listens on is refused before anything
     # boots, the seat's own daemon included: the candidate's failed HTTP bind
-    # only warns, so the occupant would answer the wait below for it.
-    if [ "$(http_code "http://127.0.0.1:$SMOKE_PORT/")" != "000" ]; then
-        warn "something already answers on 127.0.0.1:$SMOKE_PORT; set SELFHOST_SMOKE_PORT to a free port"
+    # only warns, so the occupant could answer the wait below for it. Only a
+    # refused connection (curl's exit 7) reads as free: a listener that
+    # answers, or one that accepts and never answers, refuses.
+    curl -s -o /dev/null --max-time 3 "http://127.0.0.1:$SMOKE_PORT/" 2>/dev/null || probe=$?
+    if [ "$probe" -ne 7 ]; then
+        warn "something already listens on 127.0.0.1:$SMOKE_PORT; set SELFHOST_SMOKE_PORT to a free port"
         return 1
     fi
     tmp="$(mktemp -d)"
