@@ -7,8 +7,8 @@
 # scripts/advisories/bun-lock-age.ts against the lock at <base-rev>: a new
 # name@version published at least 3 days ago (operator ruling 2026-10-21),
 # and each changed entry's dependency lists and integrity equal to the npm
-# registry's. The Cargo twin is check-cargo-lock-age.sh; this closes owed
-# release-readiness/t9/15.
+# registry's. The Cargo twin is check-cargo-lock-age.sh; this is the fix
+# for owed release-readiness/t9/15.
 #
 # Why: app/bunfig.toml's minimumReleaseAge steers a resolve and rejects no
 # lockfile, so a resolve that skips it or a hand edit can add a fresh
@@ -23,8 +23,9 @@
 # 2026-12-15).
 #
 # The dry-run runs on a copy of the base's app/package.json, bun.lock and
-# bunfig.toml, and must give a plan and write and install nothing: both
-# checked, as in the verify job. No dependency code runs.
+# bunfig.toml, and must give a plan, leave the copy's bun.lock as it was,
+# and create no node_modules: each checked, as in the verify job. No
+# dependency code runs.
 #
 # Environment (tests override): BUN, and bun-lock-age.ts's MIN_AGE_SECONDS,
 # NPM_REGISTRY and NOW_EPOCH. Prints one line per changed entry; exit 1 if

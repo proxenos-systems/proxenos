@@ -5,7 +5,8 @@
 # The table over the advisories lane's frontend-autofix scripts:
 # bun-lock-guard.ts against synthetic lockfiles, audit-delta.sh against
 # synthetic audits, bun-lock-age.ts against a file:// fake registry, and
-# fetch-verified-lock.sh against a fake gh, plus bun's own lifecycle-script
+# fetch-verified-lock.sh against a fake gh, check-bun-lock-age.sh against a
+# fake `bun audit fix` in scratch git repos, plus bun's own lifecycle-script
 # behaviour against a loopback fake registry.
 # Each row discriminates a failure the lane must not have: a wide lockfile
 # change (the #339/#706 shape: a peer bump dragging @tauri-apps/*) or a key
@@ -14,7 +15,7 @@
 # entry passing the registry + age check.
 #
 # No network beyond loopback: synthetic locks and audits, a file:// and a
-# 127.0.0.1 fake registry. Needs bash, jq, openssl, tar and bun (BUN=... overrides; the lane runs it under the .bun-version
+# 127.0.0.1 fake registry. Needs bash, git, jq, openssl, tar and bun (BUN=... overrides; the lane runs it under the .bun-version
 # pin in the verify job). One line per row, PASS/FAIL; exit 1 if any row
 # failed.
 set -uo pipefail
@@ -261,6 +262,7 @@ cat >"$T/fbin/bun" <<'EOF'
 if [ "$1 $2 $3 $4" = "audit fix --dry-run --json" ]; then
   cp bun.lock "$FAKE_SEEN"
   [ -z "${FAKE_PLAN_WRITES:-}" ] || echo '{}' >bun.lock
+  [ -z "${FAKE_PLAN_INSTALLS:-}" ] || mkdir node_modules
   cat "$FAKE_PLAN"
   exit 1
 fi
@@ -277,7 +279,7 @@ b_repo() { # a scratch repo whose base commit holds app/ with base.lock
 }
 plan() { jq -n '{dryRun: true, fixes: [$ARGS.positional[] | split("@") | {name: .[0], to: .[1]}]}' --args "$@" >"$T/plan.json"; }
 prgate() { # prgate: run the gate in $B against its base commit
-  (cd "$B" && env PATH="$T/fbin:$PATH" REAL_BUN="$REAL_BUN" FAKE_PLAN="$T/plan.json" FAKE_SEEN="$T/seen.lock" \
+  (cd "$B" && env PATH="$T/fbin:$PATH" BUN="$T/fbin/bun" REAL_BUN="$REAL_BUN" FAKE_PLAN="$T/plan.json" FAKE_SEEN="$T/seen.lock" \
     NOW_EPOCH="$NOW" NPM_REGISTRY="file://$T/npm" bash "$PRGATE" HEAD)
 }
 b_unchanged() { b_repo && rm -f "$T/seen.lock" && prgate >"$T/g.out" 2>&1 &&
@@ -290,12 +292,21 @@ b_target() { b_repo && plan dompurify@3.4.16 && lock "$B/app/bun.lock" 5.9.0 3.4
   grep -q "OK    dompurify: dompurify@3.4.16 — matches the registry; the lowest safe release of a package this fix clears, age-exempt" "$T/g.out"; }
 b_not_target() { b_repo && plan dompurify@3.4.14 && lock "$B/app/bun.lock" 5.9.0 3.4.16 &&
   refuses "FAIL  dompurify: dompurify@3.4.16 — published 1 h ago" prgate; }
-b_over_base() { b_repo && plan && lock "$B/app/bun.lock" 5.9.3 3.4.13 && prgate >"$T/g.out" 2>&1 &&
+b_over_base() { b_repo && rm -f "$T/seen.lock" && plan && lock "$B/app/bun.lock" 5.9.3 3.4.13 && prgate >"$T/g.out" 2>&1 &&
   cmp -s "$T/seen.lock" "$T/base.lock"; }
 b_no_plan() { b_repo && echo '{}' >"$T/plan.json" && lock "$B/app/bun.lock" 5.9.3 3.4.13 &&
   refuses "FAIL  bun audit fix --dry-run gave no plan over HEAD's lock" prgate; }
 b_plan_writes() { b_repo && plan && lock "$B/app/bun.lock" 5.9.3 3.4.13 &&
   FAKE_PLAN_WRITES=1 refuses "FAIL  bun audit fix --dry-run wrote to its copy" prgate; }
+b_base_lacks() { # b_base_lacks <file>: the base commit has no app/<file>; the change adds a lock
+  b_repo && (cd "$B" && git rm -q "app/$1" && git commit -qm "no $1") && plan &&
+    lock "$B/app/bun.lock" 5.9.3 3.4.13 && (cd "$B" && git add app/bun.lock) &&
+    refuses "FAIL  app/$1 is not at HEAD: no plan to read" prgate; }
+b_no_base_lock() { b_base_lacks bun.lock; }
+b_no_base_manifest() { b_base_lacks package.json; }
+b_no_base_bunfig() { b_base_lacks bunfig.toml; }
+b_plan_installs() { b_repo && plan && lock "$B/app/bun.lock" 5.9.3 3.4.13 &&
+  FAKE_PLAN_INSTALLS=1 refuses "FAIL  bun audit fix --dry-run wrote to its copy" prgate; }
 row "pr gate: app/bun.lock unchanged -> pass, no plan read" b_unchanged
 row "pr gate: a 10-day-old release added -> pass" b_old
 row "pr gate: a 1-day-old release added -> refused" b_young
@@ -304,6 +315,10 @@ row "pr gate: a fresher release than the dry-run's target -> refused" b_not_targ
 row "pr gate: the dry-run runs over the BASE lock, not the PR's" b_over_base
 row "pr gate: the dry-run gives no plan -> refused" b_no_plan
 row "pr gate: the dry-run writes to its copy -> refused" b_plan_writes
+row "pr gate: the dry-run creates node_modules in its copy -> refused" b_plan_installs
+row "pr gate: the base has no app/bun.lock -> refused, no plan to read" b_no_base_lock
+row "pr gate: the base has no app/package.json -> refused, no plan to read" b_no_base_manifest
+row "pr gate: the base has no app/bunfig.toml -> refused, no plan to read" b_no_base_bunfig
 
 # ---- bun's lifecycle-script behaviour, which the lane relies on -----------
 # The fix job runs no package code because every install passes
