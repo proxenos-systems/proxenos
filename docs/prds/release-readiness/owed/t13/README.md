@@ -75,7 +75,7 @@
 
 **[36](./36-a-departed-peers-fleet-slice-is-never-deleted.md)** a departed peer's fleet slice is never deleted: its models answer the peer-unreachable 503 until this seat restarts — Owed · defect · low · later-phase.
 
-**[37](./37-the-user-guide-omits-the-backend-down-503.md)** the local-endpoint user guide omits the backend-down 503 and its `Retry-After` — Fixed · deferred-refinement · later-phase. Fixed: 31aabce8 (2026-12-15) — `docs/user/local-endpoint.md` gains one paragraph beside the offline-seat `503`: a model on a local engine that is known but down, on this seat or a reachable one, answers `503` with `Retry-After: 60` and names which, for an exact name, an alias to one and `proxenos/default`; a size-floor alias answers `404` while its backend is down, as does a model removed, disabled here or never registered. Docs only, as filed; no pin, no run.
+**[37](./37-the-user-guide-omits-the-backend-down-503.md)** the local-endpoint user guide omits the backend-down 503 and its `Retry-After` — Fixed · deferred-refinement · later-phase. Fixed: 31aabce8, 8291d4df, #947 (2026-12-15) — `docs/user/local-endpoint.md` gains, beside the offline-seat `503`, the backend-down `503`: a model on a local engine that is known but down, on this seat or a reachable one, with `Retry-After: 60`, for an exact name, an alias to one and an alias with no size floor; and the list of requests that get a `404` instead. Docs only, as filed; no pin, no run.
 
 **[38](./38-the-source-scan-blanking-helper-misses-raw-c-strings.md)** The source-scan blanking helper misses raw C strings — Owed · defect · low · cost.
 

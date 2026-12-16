@@ -1,4 +1,4 @@
-# owed/release-readiness/t9/37 — five timing-bound tests fail when the host is heavily loaded
+# owed/release-readiness/t9/37 — eight timing-bound tests fail on a busy host, three of them with no cause established
 
 > **Status:** Owed
 > **Kind:** defect
@@ -8,14 +8,15 @@
 > does not block Gate BETA. The arbiter reads the three factor failures (a reading of the code,
 > not proved by a run under load) as the helper call outrunning the product's own 2 s timeout
 > under heavy load, which then asks for the PIN (fail-closed; nothing unlocks); the other two
-> failures are load-only on the evidence so far. Not yet put to the operator: rr-heavy-lock-2 puts
-> this line to them together with owed t8/08's.
+> failures are load-only on the evidence so far. Three more tests failed on 2026-12-15 at a load
+> where a re-run passed; their cause is not established. Not yet put to the operator:
+> rr-heavy-lock-2 puts this line to them together with owed t8/08's.
 > **Filed:** 2026-11-16 — rr-docs-lane-f, from the relay-door builder's gate runs of 2026-11-15
 > and the arbiter's rulings rr-heavy-lock-1 and rr-heavy-lock-2; number assigned by proxenos-cf
 
 *Severity low is the filer's proposal; the severity is the operator's call, pending.*
 
-Anchors: origin/main `79b62f7e`.
+Anchors: origin/main `79b62f7e`; for the three tests of 2026-12-15, `2dd5edf9` (PR #943's head).
 
 ## The gap
 

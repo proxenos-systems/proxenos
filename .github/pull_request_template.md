@@ -18,7 +18,7 @@ section. A FAIL also needs a `Re-verified: <record> <pin> — splice <run id> at
 
 <!-- Maintainers: delete this section. -->
 
-- [ ] I have signed the project **CLA** (see [CONTRIBUTING.md](../CONTRIBUTING.md)); the CLA bot will confirm.
+- [ ] I have signed the project **CLA** (see [CONTRIBUTING.md](https://github.com/proxenos-systems/proxenos/blob/main/CONTRIBUTING.md)); the CLA bot will confirm.
 - [ ] Commits are `Signed-off-by` (DCO).
 - [ ] New `.rs` files under `crates/` carry the `// SPDX-License-Identifier: AGPL-3.0-only` header.
 - [ ] Acceptance gate green: `scripts/gate.sh` (`GATE: PASSED`; its core checks are fmt, clippy, `cargo nextest run --workspace`, `cargo test --doc --workspace` and `cargo doc`).

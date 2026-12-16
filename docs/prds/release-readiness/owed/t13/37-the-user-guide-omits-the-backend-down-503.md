@@ -8,11 +8,11 @@
 > class alias still answers 404; the guide is what an outside reader gets once the repository is
 > public (rr-owed-gates-1117-1).
 > **Filed:** 2026-10-30 — rr-endpoint-503 (future/0194), #786's delta review (run 41121580010, the close text's uncovered prose-sweep hit); filed per the operator's ruling of 2026-10-30 (minors as docs only, no code); number reserved by proxenos-cf
-> **Fixed:** 31aabce8 (2026-12-15) — `docs/user/local-endpoint.md` gains one paragraph beside the
-> offline-seat `503`: a model on a local engine that is known but down, on this seat or a
-> reachable one, answers `503` with `Retry-After: 60` and names which, for an exact name, an alias
-> to one and `proxenos/default`; a size-floor alias answers `404` while its backend is down, as
-> does a model removed, disabled here or never registered. Docs only, as filed; no pin, no run.
+> **Fixed:** 31aabce8, 8291d4df, #947 (2026-12-15) — `docs/user/local-endpoint.md` gains, beside
+> the offline-seat `503`, the backend-down `503`: a model on a local engine that is known but down,
+> on this seat or a reachable one, with `Retry-After: 60`, for an exact name, an alias to one and an
+> alias with no size floor; and the list of requests that get a `404` instead. Docs only, as filed;
+> no pin, no run.
 
 ## The gap
 

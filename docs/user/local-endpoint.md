@@ -111,13 +111,22 @@ returns a `503` that names the seat; retry once it is back.
 A model on a local engine that is known but down also returns a `503`, with
 `Retry-After: 60`: the engine on this seat is not answering its check
 (restarting, stopped, or refusing its credential), or a seat you can reach
-reports its engine down. The error says which. A client that retries a `5xx`
-rides out a restart. That holds for an exact model name, for your alias to
-one, and for an alias with no size floor, such as `proxenos/default`. A
-size-floor alias such as `proxenos/mid` returns `404` instead while its engine
-is down, and so does an alias to a hosted provider's model while that provider
-is down or refuses its key. A model that was removed, disabled here, or never
-registered returns `404`.
+reports its engine down. The error says which. That holds for an exact model
+name, for your alias to one, and for an alias with no size floor, such as
+`proxenos/default`. A client that retries a `503` gets through most restarts,
+but the answer stays `503` until the engine is back, or until you fix its
+credential or remove it.
+
+These return a `404` instead:
+
+- a size-floor alias such as `proxenos/mid`, while its engine is down;
+- an alias to a hosted provider's model, while that provider is down or
+  refuses its key;
+- a model on LM Studio or oMLX, while that engine answers with an empty model
+  list;
+- a model on another seat, if its engine was already down when this seat
+  started or first reached that seat, until the engine is back;
+- a model that was removed, disabled here, or never registered.
 
 ## What it refuses, and what to do instead
 
