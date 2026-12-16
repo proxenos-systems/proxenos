@@ -11,6 +11,6 @@
 - **Decision:**
   - The record is transcript-only, `docs/prds/release-readiness/results/transcripts/T8-09/README.md`, with no `evidence-registry.json` entry: t8/09 is an owed defect with no numbered criteria.
   - The records do not show the hotspot network's NAT type, so that leg is not counted as a CGNAT-to-NAT measurement.
-  - The README's sentence on the two CGNAT-to-home-NAT pairs keeps its facts and says the relay then served no QUIC address discovery, so those runs do not separate NAT behaviour from its absence.
+  - The README's sentence on the two CGNAT-to-home-NAT pairs keeps its facts and says the relay then served no QUIC address discovery, so those runs do not separate NAT behaviour from the missing discovery.
 - **Why:** The transcript-only form follows the earlier records of owed items. A class the records do not show is not claimed. The README read the relayed pairs as NAT behaviour, but the relay of that run served no address discovery.
 - **Supersedes:** none

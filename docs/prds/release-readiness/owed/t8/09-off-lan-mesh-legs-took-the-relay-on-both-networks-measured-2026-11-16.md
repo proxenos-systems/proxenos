@@ -12,7 +12,7 @@ hotspot where plain STUN worked) carried a member's mesh link to another member 
 managed relay. On the hotspot, the seat's network report showed no public IPv4 address. No raw record
 of the measurement is in the repository; it stands on session notes.
 
-The cause was found by a code read. Each seat builds a relay's config with
+A code read found the likely cause. Each seat builds a relay's config with
 `iroh::RelayConfig::from(url)` (crates/proxenos-mesh/src/endpoint.rs:301 and
 crates/proxenos-ipc/src/transport.rs:1176). That conversion asks the relay for QUIC address
 discovery on port 7842. It still does so in iroh-relay 1.7.0, the version Cargo.lock pins
@@ -20,7 +20,7 @@ discovery on port 7842. It still does so in iroh-relay 1.7.0, the version Cargo.
 Agora's embedded relay did not serve it (crates/proxenos-agora/src/relay.rs:12 and :56-57 at
 e74c5c74), so no seat learned a public address from the relay.
 
-A live read on 2026-11-20 and 21 confirmed the cause:
+A live read on 2026-11-20 and 21 found what that code read predicted:
 - neither relay listened on UDP 7842;
 - on a phone hotspot, every discovery probe timed out.
 
@@ -41,8 +41,8 @@ M3 is the live re-measure.
 > - its path to a Linux seat was direct in 60 of 60 samples.
 >
 > L2, a leg from another home or office Wi-Fi, is still owed. It is the leg that closes this item.
-> The figures were taken on iroh 1.5.0 builds, before the move to 1.7.0 (#946), and are not claimed
-> for 1.7.0. Record: `docs/prds/release-readiness/results/transcripts/T8-09/README.md`.
+> The relays and the Mac seat ran iroh 1.5.0; the Linux seat's build was not read. Nothing here is
+> claimed for 1.7.0 (#946). Record: `docs/prds/release-readiness/results/transcripts/T8-09/README.md`.
 
 Byzantion/phase-1 M1.4's live run (docs/prds/byzantion/phase-1-mesh-transport.md:1134-1147)
 recorded the pair kinds apart: its CGNAT-to-public pair held 1.0 direct, and both CGNAT-to-NAT

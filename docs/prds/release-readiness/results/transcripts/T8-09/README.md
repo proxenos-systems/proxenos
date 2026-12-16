@@ -22,8 +22,9 @@ the per-source limit's numbers.
 - **The Mac seat** ran `6e826670bcf52fa424905d86f3a062a1d01b5fa4` (#905's merge), which pins iroh
   1.5.0 (`git show 6e826670:Cargo.lock`).
 - **The Linux seat** it was measured against: its build was not read.
-- **Not claimed for iroh 1.7.0.** Every figure here was taken on iroh 1.5.0 builds, before the
-  workspace moved to iroh 1.7.0 (#946).
+- **Not claimed for iroh 1.7.0.** The relays and the Mac seat ran iroh 1.5.0. The Linux seat's
+  build was not read, so its iroh version is not known. Nothing here is claimed for iroh 1.7.0,
+  which the workspace pins since #946.
 
 ## Before the redeploy
 
@@ -70,7 +71,8 @@ The binary live before the swap had sha256
 **Probe.** A throwaway endpoint whose relay map named the beta relay:
 - 4 `QADv4` probe reports;
 - a network report with `udp_v4: true` and `global_v4: Some(<redacted>)`;
-- `QADv6` found no AAAA record, as expected for an IPv4-only bind.
+- `QADv6` found no AAAA record. That this follows from the IPv4-only bind is an inference, not
+  a measurement.
 
 Both drop counters read 0.
 
@@ -112,8 +114,9 @@ Before the restart, the relay's boot snapshot was checked equal to the epoch-4 s
 - The two reports before it, at 04:37:42Z and 04:38:06Z, fell during the restart. They timed out
   and read `udp_v4: false`.
 
-It was the seat's first `udp_v4: true` since at least 2026-12-14T02:12Z. After the probe, both
-drop counters read 0 packets.
+The counted window before the redeploy (2026-12-14T02:12:19Z to 2026-12-16T01:46:57Z) held no
+`udp_v4: true`; the seat's reports between that window's end and 04:37:42Z were not counted
+here. After the probe, both drop counters read 0 packets.
 
 ### The per-source limit, by kind
 
@@ -137,10 +140,12 @@ Those stay owed as t8/10. There is no IPv6 rule, because QAD binds only the IPv4
   reverted afterwards (below).
 - **Counting.** Every count is an exact-string `grep -c` over the log's byte range for the leg,
   with colour codes stripped first. No field parser was used.
-- **The ratio** is byzantion/1.4's (`docs/prds/byzantion/phase-1-mesh-transport.md:923-930`):
-  - `direct` samples ÷ all samples;
+- **The ratio** is a pair's `direct` samples ÷ all its samples after the settle, as byzantion/1.4
+  defines it (`docs/prds/byzantion/phase-1-mesh-transport.md:923-930`). This record adds its own
+  counting rule:
   - `mixed` and `unknown` count as not direct;
-  - the four kind counts must add up to the peer's total.
+  - the four kind counts (`direct`, `relay`, `mixed`, `unknown`) must add up to the peer's
+    `path_report` total. They did in both legs.
 - **The settle.** Each leg is 10 minutes after a 1-minute settle. This deviates from the
   runbook, and the arbiter accepted the deviation: the settle is cut at the log's byte offset after
   the settle minute, not from the pair's first `Up`.
@@ -198,3 +203,53 @@ so `mesh=debug` is gone. After the operator's restart, the 2 minutes that follow
   - L4, a seat to the production relay's coordinator, was not taken.
 - **IPv6.** QAD is IPv4 only on both relays.
 - **The Linux seat's side.** Its build was not read, and its own reports were not taken.
+
+## The prose sweep
+
+This result corrects facts other text may state: that QAD is off, that off-LAN legs take the
+relay, and that byzantion/phase-1 M1.4's CGNAT-to-home-NAT 0.0 is a NAT result. M1.4 ran on
+2026-07-04 through the spike relay, which did not serve QAD
+(`spikes/iroh-mesh/scripts/relay-config.toml.tmpl:46-49`). So every hit was classified.
+
+**Commands**, run at `f69999aa7b20ad1ee581dc97d2867a0eebda13b8`. Each was
+`scripts/prose-grep.sh '<phrase>' --count`, wrap-blind and case-blind, with these phrases:
+- `address discovery`, `QAD`, `7842`, `udp_v4`;
+- `not confirmed on a live box`, `took the relay`, `off-LAN`;
+- `stayed relayed`, `stay relayed`, `deliberately NOT enabled`;
+- `finding 11`, `CGNAT`, `0.0 direct`, `iroh-relay 1.4.1`, `relay-only`.
+
+Raw captures under `results/transcripts/` (JSON, JSONL, logs, interop matrices) are data, not
+prose, and are out of class.
+
+**Fixed in this change:**
+- owed t8/09: the stale cause, version and firewall lines, plus a sentence on M1.4 and gortyn/2.4's
+  finding 11.
+- `README.md:567-572`: the CGNAT-to-home-NAT sentence.
+- `docs/future/0046-hosted-relay-tiering-and-free-tier-gate.md:99`: it no longer credits the
+  README with a hard-NAT reading.
+
+**Not edited, because they are closed records.** Owed t8/09 carries the correction for each.
+- `docs/prds/byzantion/phase-1-mesh-transport.md:1145-1147` and `:1169-1171`.
+- `docs/prds/gortyn/results/M2.4-real-fleet.md:134-137` and `:339-341`.
+- `spikes/iroh-mesh/results/M1.4.jsonl`.
+
+**Kept, still true:**
+- owed t8/11 `:60-62`: a conditional that is now met. The item is Fixed.
+- owed t8/10 `:9-14`: a code read pinned to its version. The interim limit it names is now in
+  place.
+- `crates/proxenos-agora/README.md:223-227` and `:272-274`, and
+  `docs/prds/release-readiness/README.md:583`: operator steps and a data-inventory row, true after
+  the redeploy.
+- Feature descriptions, not deploy state:
+  - `docs/decisions/0012-zero-knowledge-boundary.md:125-129` and `:150-153`;
+  - `docs/architecture/invariants.md:4685`, `:5199` and `:5420`;
+  - `docs/prds/release-readiness/t8-free-relay-tier.md:230`;
+  - `crates/proxenos-agora/src/relay.rs:12-20`.
+- Rulings fragments, merged as-builts and records true of their own version.
+- The generated owed index line.
+- Plans, ADR quotes and closed-phase prose that treat CGNAT as a cost tail or a hard pair as an
+  expectation, not a measured claim.
+
+**Out of class:**
+- `Cargo.toml:205` (an unrelated feature).
+- CGNAT as an address range, in the private-address refusals and their checker.
