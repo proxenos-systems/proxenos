@@ -24,6 +24,8 @@
 #      that holds the review's OAuth token or anything shaped like a GitHub or
 #      Anthropic credential is WITHHELD — nothing of it is posted, inline or
 #      in the status comment, which says so, and the exit is 1 (section 3b);
+#      so is a session whose init messages do not all name permission mode
+#      `default`, or that has none (section 6);
 #   2. certifies coverage BY PROVENANCE — every file `git diff --name-only
 #      <base>..<sha>` lists (computed by the workflow, never by the session)
 #      was read through one of two channels:
@@ -277,6 +279,13 @@ def session_record(messages):
             result = str(m.get("result") or "")
             denials = m.get("permission_denials") or []
     return result, model, denials
+
+
+def init_modes(messages):
+    """The permission mode each init message names, in order (None where one
+    names none)."""
+    return [m.get("permissionMode") for m in messages
+            if isinstance(m, dict) and m.get("type") == "system" and m.get("subtype") == "init"]
 
 
 # ---------------------------------------------------------------------------
@@ -859,7 +868,7 @@ def post_findings(findings, repo, pr, sha, run_id, what, run=gh):
 # 6. The status comment
 
 def render_status(*, ok, concluded, has_record, what, total, unseen, sha, kind, fallback, posted, unanchorable,
-                  prose, findings, conclusion, uncreditable=frozenset(), withheld=False):
+                  prose, findings, conclusion, uncreditable=frozenset(), withheld=False, wrong_mode=False, modes=()):
     out = []
     if withheld:
         out += [f"**Claude review withheld** for {what}", "",
@@ -869,6 +878,14 @@ def render_status(*, ok, concluded, has_record, what, total, unseen, sha, kind, 
                 "`/review`, read the PR's instruction files by hand (`CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` "
                 "and `.claude/`, at any depth) and the run. A review that only quoted a credential-shaped string "
                 "from the diff is withheld too."]
+    elif wrong_mode:
+        # The modes are the session record's own text: sanitized like the rest of it.
+        seen = ", ".join("none" if m is None else f"`{sanitize(str(m))}`" for m in modes) or "no init message"
+        out += [f"**Claude review withheld** for {what}", "",
+                f"The session did not run in permission mode `default` (its record shows: {seen}), so none of it "
+                "was posted: no findings, no summary, no coverage certificate. In another mode a command no allow "
+                "rule covers can run. The mode is read after the session ran, so this catches it, it does not "
+                "prevent it: before another `/review`, check the workflow's last `claude_args` flag and the action pin."]
     elif ok:
         out += [f"**Claude review** of {what}", "",
                 f"Coverage certified: the session read the diff of all {total} changed file(s)."]
@@ -950,6 +967,12 @@ def main(argv=None, run=None):
     result, used, _denials = session_record(messages)
     has_record = bool(messages)
     concluded = a.conclusion == "success"
+    # The action's agent mode asks for auto mode, and only the workflow's last
+    # claude_args flag keeps the session in default. Every init message must
+    # say exactly `default`, and there must be one; an empty or unreadable
+    # record is never withheld for its mode.
+    modes = init_modes(messages)
+    wrong_mode = has_record and not (modes and all(m == "default" for m in modes))
 
     # "\n" only: core.quotePath=false leaves U+2028, U+0085 and the like
     # unquoted in a path, and splitlines() would cut it in two. It writes a
@@ -991,9 +1014,9 @@ def main(argv=None, run=None):
     # The job token too: it is the one in .git/config, and an injection can
     # ask for it without its `ghs_` prefix, which the shape check needs.
     withheld = holds_credential(result, token, os.environ.get("GH_TOKEN", ""))
-    ok = concluded and not unseen and not withheld
+    ok = concluded and not unseen and not withheld and not wrong_mode
 
-    findings, prose = ([], "") if withheld else extract_findings(result)
+    findings, prose = ([], "") if withheld or wrong_mode else extract_findings(result)
     try:
         # newline="": a lone CR inside an added line stays in its line, as
         # parse_hunks counts lines (universal newlines would add one).
@@ -1025,7 +1048,7 @@ def main(argv=None, run=None):
     status = render_status(ok=ok, concluded=concluded, has_record=has_record, what=what, total=total, unseen=unseen,
                            sha=a.sha, kind=a.kind, fallback=a.fallback == "1", posted=posted,
                            unanchorable=unanchorable, prose=prose, findings=findings, conclusion=a.conclusion,
-                           uncreditable=uncreditable, withheld=withheld)
+                           uncreditable=uncreditable, withheld=withheld, wrong_mode=wrong_mode, modes=modes)
     if a.status_out:
         with open(a.status_out, "w", encoding="utf-8") as f:
             f.write(status)
@@ -1038,6 +1061,9 @@ def main(argv=None, run=None):
         print(status)
     if withheld:
         print("::error::Review withheld: its final message holds the OAuth token or a credential-shaped string.")
+        return 1
+    if wrong_mode:
+        print("::error::Review withheld: the session's permission mode was not `default`.")
         return 1
     if not ok:
         print(f"::error::Review not certified (conclusion='{a.conclusion}'; changed files {total}, unread: {len(unseen)}).")

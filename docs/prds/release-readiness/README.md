@@ -338,9 +338,9 @@ numbered SRC-n. Done when:
   (with SRC-7); the self-hosted Apple-Silicon AVF lane's go-public line;
   the self-hosted CI fleet (REL-3's flip part); the separate GitHub
   identity for agent sessions; the homelab exposure (REL-2); the App Store
-  Connect API key's rotation at go-public; `preflight`'s hosted-cache
-  revisit at go-public; and the pre-public hygiene item's action pinning
-  (its sub-item 1).
+  Connect API key's rotation at go-public (closed: the key was revoked on
+  2026-11-12); `preflight`'s hosted-cache revisit at go-public; and the
+  pre-public hygiene item's action pinning (its sub-item 1).
 - **SRC-1** `owed/release-readiness/t9/75` is done: the census of pins
   cited in closed docs.
 - **SRC-2** The security sweep is done: every still-open security item
@@ -7105,6 +7105,76 @@ only.)*
     `20261209-044832Z-18609-000000`, `20261209-044903Z-43033-000000`, `20261209-044933Z-66944-000000`,
     `20261209-044934Z-67663-000000`, `20261209-044935Z-68306-000000`, `20261209-044936Z-68910-000000`,
     `20261209-044937Z-69602-000000`, `20261209-045008Z-94090-000000`, `20261209-045038Z-19299-000000`.
+
+*Close texts (2026-12-16, release-readiness/T13ze — the referenced form, as T13t's block above:
+the item below is indexed by `results/T13ze.jsonl`, registered in
+`results/evidence-registry.json`, and its cited runs' verdicts are
+`results/transcripts/T13ze/evidence/verdicts.jsonl`. Branch `release-readiness/iroh17`
+(PR #946) from main 5a16fd1f, its final head 1cc2d330 (tree equal to 39fde7af's). One batch
+at 1cc2d330 on the lane's Mac (macOS 27.2.1, arm64; panoptest 0.6.0-dev) under the mac-dev
+lock, the predictions frozen first (rr-946-freeze-1), on a clean tree dirty only by the splice:
+five splices and four controls. The predictions, the patches, the runner, the batch log and the
+matrix control's output are in `results/transcripts/T13ze/`. After 1cc2d330, up to this record's
+rev, the branch has a merge of main 3e6b2637, which changes no Rust, Cargo or lock file and
+nothing under tools/iroh-interop, and docs. future/0121 stays Open for its Part B.)*
+
+- **future/0121 — Part A holds on registry iroh 1.7.0, the floor is 1.7.0, and the mesh and
+  the relay agree on the post-quantum hybrid**
+  - **What shipped** (PR #946): iroh, iroh-base, iroh-dns and iroh-relay, and noq, noq-proto
+    and noq-udp, 1.5.0 to 1.7.0 in the root lock and `spikes/iroh-mesh`'s, and the root
+    manifest's `iroh` and `iroh-relay` floors at `1.7.0` (9e03d991). 1.7.0's default
+    `tls-ring-ml-kem` feature offers X25519MLKEM768 first and keeps X25519 for an older peer,
+    on the mesh's QUIC and on the relay's TLS (agora's `relay_tls_provider`). The two pins and
+    the matrix's group check (70f548af, 78ff9687). The docs, the changelog fragment and owed
+    t8/19, relay protocol v3 (60168b4f). The local rounds' fixes (e920a05b, 39fde7af). The
+    three T9d pins' `Re-verified` trailers (1cc2d330). Normative text: `invariants.md`, the
+    iroh bullet, and `.claude/rules/mesh.md` (rr-iroh17-normative-1).
+  - **The spin pin, both ways** (`relay_outage_does_not_spin`, panoptest
+    `discriminate-ignored`): splice `transcripts/T13ze/spin-1.2.0.patch` (registry iroh
+    1.2.0, T13n's and T13t's failing version) `20261216-051419Z-37991-000000` MET, 1 run / 1 failed at
+    path_open_spin.rs:99, "spin: 104% of one core in [relay-down 29] with nothing to do"; control
+    at registry 1.7.0 `20261216-051717Z-47520-000000` VIOLATED, 1 run / 1 passed.
+  - **The post-quantum pins, both ways** (panoptest `discriminate-package`, features `mesh`):
+    `mesh_handshake_negotiates_post_quantum_hybrid` (proxenos-ipc): control
+    `20261216-050902Z-18746-000000` VIOLATED, 1 run / 1 passed; splice S1 (the hybrid removed
+    from the endpoint's provider) `20261216-050911Z-19542-000000` MET, 1 run / 1 failed at
+    transport.rs:1912, the dialer's group X25519. `the_relay_tls_agrees_on_the_post_quantum_hybrid`
+    (proxenos-agora): control `20261216-050915Z-19914-000000` VIOLATED, 1 run / 1 passed;
+    splice S2 (the relay on rustls's bare ring provider) `20261216-050921Z-20458-000000` MET,
+    1 run / 1 failed at cert.rs:669, the group Some(X25519).
+  - **The interop matrix, 1.5.0 by 1.7.0, with its group check** (panoptest
+    `iroh-interop-matrix`, a pass suite): control `20261216-050925Z-20775-000000` MET, 20 run /
+    20 passed, "cells=16 passed=16 controls=4 controls_failed=4": the four 1.7.0-by-1.7.0 cells
+    agree on X25519MLKEM768 on both ends, and the twelve with a 1.5.0 end on X25519. Splice S4
+    (the tool's provider without the hybrid) `20261216-051148Z-29680-000000` VIOLATED, 20 run /
+    16 passed / 4 failed, the four 1.7.0-by-1.7.0 cells reading X25519. Splice S5 (the acceptor
+    logs no KX line) `20261216-051410Z-37391-000000` an instrument error (unparseable_output):
+    the check refuses a cell it cannot read.
+  - **T9d's three pins** (`a_source_over_its_share_is_refused_before_any_handshake`,
+    `closing_one_of_a_sources_two_connections_keeps_the_other_counted`,
+    `the_wired_door_carries_the_relay_boxs_cap`): T9d's close text stands as written. On 1.7.0
+    a seat's ClientHello spans two Initial datagrams, and one dial refused over its source's
+    share counts once or twice in `SourceCap::refused()`, so the three assert 1..=2 where T9d
+    proved exact counts, and the second bounds its retry by the 30 s handshake deadline plus 10 s.
+    Re-verified at 39fde7af, each splice dropping the count (the trailers of 1cc2d330): ipc
+    `20261216-044721Z-18747-000000` MET, 2 run / 2 failed; agora
+    `20261216-044724Z-19783-000000` MET, 2 run / 2 failed; controls
+    `20261216-044706Z-16373-000000` and `20261216-044712Z-16948-000000` VIOLATED, 2 run /
+    2 passed. The half hello a refused dial can leave is owed t9/139.
+  - **Not pinned by a run:** read in upstream source only, iroh 1.7.0's relay actor demoting the
+    home relay when a network report finds no preferred relay, and a full per-relay send queue
+    dropping datagrams; and the `rustls-platform-verifier` edge iroh-relay 1.7.0's `server`
+    feature brings, which changes no default root store (`CaTlsConfig::default()` stays the
+    embedded webpki roots; PR #946's review, rr-946-review-1).
+  - **Deviations:** the context-delta spike's lock moves to 1.7.0, which the plan kept at 1.5.0;
+    the refusal counts were not foreseen by the plan; S1's patch is v2's with its hunk header
+    moved two lines, so it applies with no offset at 1cc2d330. The batch log's and the runner's
+    local paths are shortened; the unshortened copies are kept in an evidence archive outside the
+    repository.
+  - **Gates:** `scripts/gate.sh` (full) and `scripts/gate.sh win` PASSED at 39fde7af, each
+    log opening with its date, worktree, HEAD, staged diff and target dir; the pre-push hook's
+    `GATE: PASSED (win)` at 1cc2d330. CI at 1cc2d330: run 49722157258 green, 19 checks passed
+    and 7 skipped.
 
 ## Appendix A — W1 operator checklist (the Apple portal)
 

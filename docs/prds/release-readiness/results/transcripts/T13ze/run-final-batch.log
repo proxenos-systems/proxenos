@@ -1,0 +1,81 @@
+LOCK-ACQUIRED Tue Dec 15 21:09:02 PST 2026 worktree <worktree> HEAD 1cc2d330cbc24c924ef028b54a33d60b7a1c0bf3 staged e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 CARGO_TARGET_DIR <worktree>/target dirty=0
+== 1 C1 Tue Dec 15 21:09:02 PST 2026
+suite discriminate-package: VIOLATED (strong evidence, 8.5s, tool exit 0)
+tests: 1 run, 1 passed, 0 failed, 0 skipped
+run 20261216-050902Z-18746-000000
+full output: .panoptest/runs/20261216-050902Z-18746-000000/
+RUN 20261216-050902Z-18746-000000 => violated 1 1 0 (want violated 1 1 0)
+== APPLY <frozen>/S1-pq-no-hybrid-v2-c.patch
+Applied patch crates/proxenos-ipc/src/transport.rs cleanly.
+spliced crates/proxenos-ipc/src/transport.rs d29fa7cf6d04272e380e0304e013c080947447199e89260e11455998474d761d
+== 2 S1 Tue Dec 15 21:09:11 PST 2026
+suite discriminate-package: MET (strong evidence, 4.2s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261216-050911Z-19542-000000
+full output: .panoptest/runs/20261216-050911Z-19542-000000/
+RUN 20261216-050911Z-19542-000000 => met 1 0 1 (want met 1 0 1)
+restored Tue Dec 15 21:09:15 PST 2026
+== 3 C2 Tue Dec 15 21:09:15 PST 2026
+suite discriminate-package: VIOLATED (strong evidence, 6.0s, tool exit 0)
+tests: 1 run, 1 passed, 0 failed, 0 skipped
+run 20261216-050915Z-19914-000000
+full output: .panoptest/runs/20261216-050915Z-19914-000000/
+RUN 20261216-050915Z-19914-000000 => violated 1 1 0 (want violated 1 1 0)
+== APPLY <frozen>/S2-relay-bare-ring.patch
+Applied patch crates/proxenos-agora/src/relay.rs cleanly.
+spliced crates/proxenos-agora/src/relay.rs 4a08e558e4948ec4c8840771c858322fa4e6b8f2da38b995374400808315515c
+== 4 S2 Tue Dec 15 21:09:21 PST 2026
+suite discriminate-package: MET (strong evidence, 3.1s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261216-050921Z-20458-000000
+full output: .panoptest/runs/20261216-050921Z-20458-000000/
+RUN 20261216-050921Z-20458-000000 => met 1 0 1 (want met 1 0 1)
+restored Tue Dec 15 21:09:25 PST 2026
+== 5 CM Tue Dec 15 21:09:25 PST 2026
+suite iroh-interop-matrix: MET (strong evidence, 2m22s, tool exit 0)
+tests: 20 run, 20 passed, 0 failed, 0 skipped
+run 20261216-050925Z-20775-000000
+full output: .panoptest/runs/20261216-050925Z-20775-000000/
+RUN 20261216-050925Z-20775-000000 => met 20 20 0 (want met 20 20 0)
+== APPLY <frozen>/S4-interop-x25519-only.patch
+Applied patch tools/iroh-interop/src/main.rs cleanly.
+spliced tools/iroh-interop/src/main.rs 9f737f6872941ccdf6e24804756a91074348030e2359bea4a5646a1f37152760
+== 6 S4 Tue Dec 15 21:11:48 PST 2026
+suite iroh-interop-matrix: VIOLATED (strong evidence, 2m22s, tool exit 1)
+tests: 20 run, 16 passed, 4 failed, 0 skipped
+run 20261216-051148Z-29680-000000
+full output: .panoptest/runs/20261216-051148Z-29680-000000/
+RUN 20261216-051148Z-29680-000000 => violated 20 16 4 (want violated 20 16 4)
+restored Tue Dec 15 21:14:10 PST 2026
+== APPLY <frozen>/S5-interop-no-acceptor-kx.patch
+Applied patch tools/iroh-interop/src/main.rs cleanly.
+spliced tools/iroh-interop/src/main.rs 18183732c3ce0c5a6a5942c1e866a6c841d8ff0a0d179159559508dcf1e4a866
+== 7 S5 Tue Dec 15 21:14:10 PST 2026
+suite iroh-interop-matrix: INSTRUMENT ERROR (unparseable_output) (strong evidence, 8.5s, tool exit 3) — the run measured nothing
+no structural counts
+run 20261216-051410Z-37391-000000
+full output: .panoptest/runs/20261216-051410Z-37391-000000/
+RUN 20261216-051410Z-37391-000000 => instrument_error None None None (want instrument_error None None None)
+restored Tue Dec 15 21:14:19 PST 2026
+== APPLY <frozen>/spin-1.2.0.patch
+Applied patch Cargo.lock cleanly.
+Applied patch Cargo.toml cleanly.
+Applied patch crates/proxenos-ipc/Cargo.toml cleanly.
+spliced Cargo.toml 77817bc312c360d9aa47085b90ebb2fcf9db47a13f255d7cc828f0025c422ed2
+spliced Cargo.lock cb0d179c7880b15f55a7b0faf881363bb7d4fb7abc0b36e2de25a74382871782
+spliced crates/proxenos-ipc/Cargo.toml fb53c3d0ce32cc774711061c81a8b7d86cb7e34a191586cae95083f1d37daf47
+== 8 SPIN-S Tue Dec 15 21:14:19 PST 2026
+suite discriminate-ignored: MET (strong evidence, 2m58s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261216-051419Z-37991-000000
+full output: .panoptest/runs/20261216-051419Z-37991-000000/
+RUN 20261216-051419Z-37991-000000 => met 1 0 1 (want met 1 0 1)
+restored Tue Dec 15 21:17:17 PST 2026
+== 9 SPIN-C Tue Dec 15 21:17:17 PST 2026
+suite discriminate-ignored: VIOLATED (strong evidence, 4m39s, tool exit 0)
+tests: 1 run, 1 passed, 0 failed, 0 skipped
+run 20261216-051717Z-47520-000000
+full output: .panoptest/runs/20261216-051717Z-47520-000000/
+RUN 20261216-051717Z-47520-000000 => violated 1 1 0 (want violated 1 1 0)
+post dirty=0 DONE Tue Dec 15 21:21:57 PST 2026
+exit=0

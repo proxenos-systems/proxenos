@@ -4684,17 +4684,21 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   protocol only (iroh-relay's `/relay` upgrade). Outside it, a relay's QUIC address
   discovery listener (UDP 7842, served whenever `[relay.tls]` is set) tells any
   prober the address the relay sees it at, and it relays nothing; and its HTTP(S)
-  listener serves iroh-relay's fixed pages to anyone (at iroh-relay 1.5.0: `/`,
+  listener serves iroh-relay's fixed pages to anyone (at iroh-relay 1.7.0: `/`,
   `/index.html`, `/ping`, `/robots.txt`, `/healthz`, and `/generate_204` on the
   plain-HTTP port). With `[relay.tls]` set, those pages come after a TLS
   handshake any prober completes, and agora's Let's Encrypt setup also answers
   ACME's TLS-ALPN-01 challenge on that listener.
-- **`iroh` resolves from crates.io at a floor of `1.5.0`.** 1.4.0 is the first
+- **`iroh` resolves from crates.io at a floor of `1.7.0`.** 1.4.0 is the first
   release carrying the path-open fix (future/0121 part A); 1.4.1 adds the
   rustls-webpki update (#4624); 1.4.2 and 1.5.0 add relay-actor and relay-server
-  fixes, among them 1.5.0's bound on the relay handshake (#4621); and 1.5.0
-  moves noq to 1.5.0, whose noq-udp carries upstream's fix for a busy spin in
-  the macOS receive path (read in its diff, not reproduced here). Before 1.4.0,
+  fixes, among them 1.5.0's bound on the relay handshake (#4621); 1.5.0 moves
+  noq to 1.5.0, whose noq-udp carries upstream's fix for a busy spin in the
+  macOS receive path (read in its diff, not reproduced here); and 1.7.0's
+  default `tls-ring-ml-kem` feature makes the mesh's QUIC and the relay's TLS
+  offer the post-quantum hybrid X25519MLKEM768 first, keeping X25519 for an
+  older peer (pinned by `mesh_handshake_negotiates_post_quantum_hybrid` and
+  `the_relay_tls_agrees_on_the_post_quantum_hybrid`). Before 1.4.0,
   upstream's `RemoteStateActor` pushed a blocked path-open onto
   `pending_open_paths` with no dedup. The 333 ms retry drains the queue through
   every connection to that remote, and each still-blocked connection pushed the
@@ -4703,17 +4707,18 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   never awaits (every new dial to that remote timed out), a PATHS_BLOCKED
   datagram flood at a healthy peer, and tens of GB of queue (mac-dev: 135 GB on
   2026-09-18, 22 GB on 2026-09-28; upstream n0-computer/iroh #4390 / #4509).
-  n0-computer/iroh #4551 (in 1.4.0, 1.4.1 and 1.5.0, not 1.3.0) guards that
+  n0-computer/iroh #4551 (in 1.4.0 through 1.7.0, not 1.3.0) guards that
   single `push_back` with `if !pending_open_paths.contains(..)`, the dedup the
   workspace vendored under `third_party/iroh` from 0.27.2 until 2026-11-05. The
-  requirement is a caret (`iroh = "1.5.0"`), not an exact pin. No patch has to
+  requirement is a caret (`iroh = "1.7.0"`), not an exact pin. No patch has to
   stay in use, `Cargo.lock` holds the resolved version, and the floor keeps
   every resolution off a release without the fix. The discriminating test is
   `relay_outage_does_not_spin`
   (`crates/proxenos-agora/tests/coord/path_open_spin.rs`: raw iroh endpoints,
   three held connections, a short-lived dial every 0.5 s, the relay shut down).
   It FAILS on registry 1.2.0 (220 % of one core ~145 s into the outage) and
-  PASSES on 1.4.1 (record T13n) and on 1.5.0 (record T13t). It stays
+  PASSES on 1.4.1 (record T13n), on 1.5.0 (record T13t) and on 1.7.0
+  (record T13ze). It stays
   `#[ignore]`d by decision (~3.5–5 min of wall clock) and is RUN BY HAND at
   every iroh version move through panoptest's `discriminate-ignored` suite: a
   version without the fix (registry 1.2.0) must fail it and the new one pass it.

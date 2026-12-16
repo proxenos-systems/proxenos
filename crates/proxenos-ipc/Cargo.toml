@@ -92,6 +92,11 @@ tokio = { workspace = true, features = ["full"] }
 tracing-subscriber.workspace = true
 # The `mesh` admit/reject loopback test generates throwaway iroh secret keys.
 rand_core = { workspace = true }
+# The post-quantum pin downcasts `Connection::handshake_data()` to noq's
+# rustls `HandshakeData`, which iroh does not re-export. Test-only, and
+# taken the way iroh takes it; the version moves with iroh's, since a second
+# noq in the lock would make the downcast fail (it fails the pin by name).
+noq = { version = "1.7.0", default-features = false, features = ["rustls"] }
 
 # R39: the Windows seam tests assert the peer SID and the host pipe's DACL
 # against the CURRENT account, and `proxenos_hcs::current_user_sid()` is the

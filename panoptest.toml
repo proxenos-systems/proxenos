@@ -147,6 +147,13 @@ expect = "pass"
 timeout = "2m"
 description = "yield.sh's per-run review table from status comments"
 
+[suite.autofix-table]
+cmd = ["scripts/advisories/autofix-table.sh"]
+parser = "generic"
+expect = "pass"
+timeout = "5m"
+description = "advisories lockfile scripts and the bun.lock PR age gate, each against fakes"
+
 [suite.selfhost-latest-table]
 cmd = ["tools/selfhost/test-selfhost-latest.sh"]
 parser = "generic"

@@ -1,0 +1,19 @@
+== 20261216-050911Z-19542-000000
+      left: X25519
+     right: X25519MLKEM768
+    thread 'transport::tests::mesh_handshake_negotiates_post_quantum_hybrid' (278888406) panicked at crates/proxenos-ipc/src/transport.rs:1912:9:
+== 20261216-050921Z-20458-000000
+      left: Some(X25519)
+     right: Some(X25519MLKEM768)
+    thread 'cert::tests::the_relay_tls_agrees_on_the_post_quantum_hybrid' (278895292) panicked at crates/proxenos-agora/src/cert.rs:669:9:
+== 20261216-051148Z-29680-000000
+BAD r12 a14 d14 direct: want kx=X25519MLKEM768 on both ends; got 'RESULT iroh=1.7.0 noq=1.7.0 iroh-relay=1.7.0 mode=direct connect_ms=4 streams=2/2 datagrams=20/20 selected=ip want=ip ok=true kx=X25519' / 'KX iroh=1.7.0 noq=1.7.0 iroh-relay=1.7.0 kx=X25519'
+BAD r12 a14 d14 relay-only: want kx=X25519MLKEM768 on both ends; got 'RESULT iroh=1.7.0 noq=1.7.0 iroh-relay=1.7.0 mode=relay-only connect_ms=5 streams=2/2 datagrams=20/20 selected=relay want=relay ok=true kx=X25519' / 'KX iroh=1.7.0 noq=1.7.0 iroh-relay=1.7.0 kx=X25519'
+BAD r14 a14 d14 direct: want kx=X25519MLKEM768 on both ends; got 'RESULT iroh=1.7.0 noq=1.7.0 iroh-relay=1.7.0 mode=direct connect_ms=4 streams=2/2 datagrams=20/20 selected=ip want=ip ok=true kx=X25519' / 'KX iroh=1.7.0 noq=1.7.0 iroh-relay=1.7.0 kx=X25519'
+BAD r14 a14 d14 relay-only: want kx=X25519MLKEM768 on both ends; got 'RESULT iroh=1.7.0 noq=1.7.0 iroh-relay=1.7.0 mode=relay-only connect_ms=6 streams=2/2 datagrams=20/20 selected=relay want=relay ok=true kx=X25519' / 'KX iroh=1.7.0 noq=1.7.0 iroh-relay=1.7.0 kx=X25519'
+SUMMARY cells=16 passed=12 controls=4 controls_failed=4
+== 20261216-051410Z-37391-000000
+INSTRUMENT: acceptor v12 logged no KX line on relay v12 (relay-only)
+== 20261216-051419Z-37991-000000
+    spin: 104% of one core in [relay-down 29] with nothing to do
+    thread 'path_open_spin::relay_outage_does_not_spin' (279001801) panicked at crates/proxenos-agora/tests/coord/path_open_spin.rs:99:9:

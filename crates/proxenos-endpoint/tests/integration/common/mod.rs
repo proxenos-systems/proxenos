@@ -565,3 +565,19 @@ pub async fn spawn_hold_open_backend() -> (String, Arc<AtomicBool>, JoinHandle<(
     });
     (format!("http://{addr}/v1"), observed, task)
 }
+
+/// RUSTSEC-2026-0650's own body generator: `layers` levels, each a
+/// `"$serde_json::private::RawValue"` key whose string holds 120 more array
+/// levels. Up to serde_json 1.0.156 that key let a parse skip the 128-level
+/// depth limit, so the nesting overflowed the parsing thread's stack. At 150
+/// layers it is 265,081 bytes.
+pub fn raw_value_nested(layers: usize) -> String {
+    let mut inner = "1".to_string();
+    for _ in 0..layers {
+        let text = format!("{}{inner}{}", "[".repeat(120), "]".repeat(120))
+            .replace('\\', "\\u005c")
+            .replace('"', "\\u0022");
+        inner = format!(r#"{{"$serde_json::private::RawValue":"{text}"}}"#);
+    }
+    inner
+}

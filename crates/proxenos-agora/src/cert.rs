@@ -92,7 +92,7 @@ impl Validity {
     }
 
     /// The ACME client's renewal point: `not_after` minus a third of the
-    /// lifetime (tokio-rustls-acme 0.10.0 `src/state.rs`, `process_cert`).
+    /// lifetime (tokio-rustls-acme 0.11.0 `src/state.rs`, `process_cert`).
     fn renew_at(self) -> u64 {
         self.not_after - (self.not_after - self.not_before) / 3
     }
@@ -545,34 +545,27 @@ mod tests {
         assert_eq!(target(&section(false), Some(https)), None);
     }
 
-    /// The read against a relay spawned in-process with a certificate of a
-    /// chosen lifetime returns exactly that certificate's dates, and the
-    /// connection ends cleanly: iroh-relay counts no errored connection (the
-    /// counter it increments with its "failed to handle connection" error
-    /// line, which the journal admits).
-    ///
-    /// The test-only seam: the relay serves the certificate through
-    /// iroh-relay's `CertConfig::Manual`, since ACME cannot run offline; the
-    /// production `CertConfig::LetsEncrypt` acceptor is not exercised here.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn the_read_returns_the_served_certificates_dates() {
+    /// The rig's relay: spawned in-process, HTTPS on loopback, serving one
+    /// self-signed certificate for `relay.example.org` dated 2026-01-01 to
+    /// 2026-03-01 through iroh-relay's `CertConfig::Manual`, on
+    /// [`crate::relay::relay_tls_provider`], the provider agora's relay takes.
+    async fn spawn_relay() -> relay::Server {
         let mut params =
             rcgen::CertificateParams::new(vec!["relay.example.org".to_string()]).expect("params");
         params.not_before = rcgen::date_time_ymd(2026, 1, 1);
         params.not_after = rcgen::date_time_ymd(2026, 3, 1);
         let key = rcgen::KeyPair::generate().expect("key");
         let cert = params.self_signed(&key).expect("self-signed");
-        let server_tls = rustls::ServerConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .expect("protocols")
-        .with_no_client_auth()
-        .with_single_cert(
-            vec![cert.der().clone()],
-            rustls::pki_types::PrivatePkcs8KeyDer::from(key.serialize_der()).into(),
-        )
-        .expect("server cert");
+        let server_tls =
+            rustls::ServerConfig::builder_with_provider(crate::relay::relay_tls_provider())
+                .with_safe_default_protocol_versions()
+                .expect("protocols")
+                .with_no_client_auth()
+                .with_single_cert(
+                    vec![cert.der().clone()],
+                    rustls::pki_types::PrivatePkcs8KeyDer::from(key.serialize_der()).into(),
+                )
+                .expect("server cert");
 
         let gate = Arc::new(MeshAccessControl::new(
             Arc::new(RwLock::new(AuthorizedSet::default())),
@@ -589,7 +582,21 @@ mod tests {
         ));
         let mut config = relay::ServerConfig::default();
         config.relay = Some(relay_config);
-        let server = relay::Server::spawn(config).await.expect("relay spawns");
+        relay::Server::spawn(config).await.expect("relay spawns")
+    }
+
+    /// The read against a relay spawned in-process with a certificate of a
+    /// chosen lifetime returns exactly that certificate's dates, and the
+    /// connection ends cleanly: iroh-relay counts no errored connection (the
+    /// counter it increments with its "failed to handle connection" error
+    /// line, which the journal admits).
+    ///
+    /// The test-only seam: the relay serves the certificate through
+    /// iroh-relay's `CertConfig::Manual`, since ACME cannot run offline; the
+    /// production `CertConfig::LetsEncrypt` acceptor is not exercised here.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_read_returns_the_served_certificates_dates() {
+        let server = spawn_relay().await;
         let https = server.https_addr().expect("HTTPS listener bound");
 
         let got = tokio::task::spawn_blocking(move || read(https, "relay.example.org"))
@@ -612,6 +619,54 @@ mod tests {
         // count read after it is final.
         server.shutdown().await.expect("relay stops");
         assert_eq!(metrics.http_connections_errored.get(), 0);
+    }
+
+    /// The relay's HTTPS listener, on the provider agora builds it with,
+    /// agrees on the post-quantum hybrid X25519MLKEM768 with a client that
+    /// offers it first, as an iroh 1.7 seat's relay client does (iroh-relay's
+    /// default provider). A relay on a provider without the hybrid agrees on
+    /// X25519 and fails this.
+    ///
+    /// Unobserved: the production `CertConfig::LetsEncrypt` line in
+    /// `server_config` (ACME cannot run offline), which this rig replaces
+    /// with `CertConfig::Manual` on the same `relay_tls_provider`; and the
+    /// QAD listener, which iroh-relay builds from the relay's TLS config and
+    /// this test does not dial.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_relay_tls_agrees_on_the_post_quantum_hybrid() {
+        let server = spawn_relay().await;
+        let https = server.https_addr().expect("HTTPS listener bound");
+
+        let group = tokio::task::spawn_blocking(move || {
+            let provider = iroh_relay::tls::default_provider();
+            let verifier = Arc::new(RecordLeaf {
+                provider: provider.clone(),
+                leaf: Mutex::new(None),
+            });
+            let config = rustls::ClientConfig::builder_with_provider(provider)
+                .with_safe_default_protocol_versions()
+                .expect("protocols")
+                .dangerous()
+                .with_custom_certificate_verifier(verifier)
+                .with_no_client_auth();
+            let name = ServerName::try_from("relay.example.org").expect("name");
+            let mut conn = rustls::ClientConnection::new(Arc::new(config), name).expect("client");
+            let mut sock =
+                TcpStream::connect_timeout(&https, Duration::from_secs(10)).expect("connect");
+            sock.set_read_timeout(Some(Duration::from_secs(10)))
+                .expect("read timeout");
+            sock.set_write_timeout(Some(Duration::from_secs(10)))
+                .expect("write timeout");
+            while conn.is_handshaking() {
+                conn.complete_io(&mut sock).expect("handshake");
+            }
+            conn.negotiated_key_exchange_group().map(|g| g.name())
+        })
+        .await
+        .expect("the client's task");
+        server.shutdown().await.expect("relay stops");
+
+        assert_eq!(group, Some(rustls::NamedGroup::X25519MLKEM768));
     }
 
     /// A listener that keeps a handshake going a byte at a time never trips

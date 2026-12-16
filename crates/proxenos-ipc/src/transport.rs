@@ -497,6 +497,14 @@ impl EndpointHooks for AdmissionHook {
 /// then fails keeps its source charged until `accept` is polled again or the
 /// transport is dropped. Every agora accept loop polls until its shutdown
 /// and then drops its transport. Seats bind with [`SourceCap::off`].
+///
+/// A dial's first flight can span two datagrams (iroh 1.7's post-quantum
+/// ClientHello does), and each datagram that finds no attempt starts one. If
+/// a place frees between the two, the second can be taken on its own: a half
+/// hello that holds its source's place until [`INBOUND_HANDSHAKE_DEADLINE`]
+/// ends it. A seat that redials while its previous connection's close is
+/// still freeing the place can meet this: its dials are then refused until
+/// the deadline ends the half hello.
 #[derive(Clone, Debug, Default)]
 pub struct SourceCap {
     inner: Arc<SourceCapInner>,
@@ -573,7 +581,10 @@ impl SourceCap {
             .len()
     }
 
-    /// Attempts refused over their share, since bind.
+    /// Attempts refused over their share, since bind. One dial can count
+    /// twice: when its first flight spans two datagrams (iroh 1.7's
+    /// post-quantum ClientHello), refusing the first forgets its connection
+    /// id, so the second starts a new attempt, refused in turn.
     pub fn refused(&self) -> u64 {
         self.inner.refused.load(Ordering::Relaxed)
     }
@@ -704,12 +715,14 @@ fn early_admission(addr: &IncomingAddr, hook: &AdmissionHook) -> Early {
 /// arrives, so the windows bound the stream data a peer may send unread (the
 /// defaults: 100 + 100 streams of about 1.25 MB each, an unbounded
 /// connection window), not a request's size. They do not reach the queue of
-/// waiting attempts: at noq-proto 1.5.0's defaults (config/mod.rs 254-256)
+/// waiting attempts: at noq-proto 1.7.0's defaults (config/mod.rs 254-256)
 /// 65,536 attempts per endpoint, each holding its first datagram, and a
 /// buffer for the datagrams after it of 10 MiB per attempt and 100 MiB per
 /// endpoint. Attempts wait there from the bind to the first accept, and while
 /// `MAX_INFLIGHT_HANDSHAKES` (64) handshakes are in flight, as accept is then
-/// not polled. iroh 1.5.0 exposes no setting for it. Unmeasured.
+/// not polled. iroh 1.7.0 builds the endpoint's server config itself, at
+/// those defaults; its `ServerConfigBuilder::set_max_incoming` reaches only
+/// `Incoming::accept_with`, after an attempt has left the queue. Unmeasured.
 fn door_transport_config(request_cap: usize) -> iroh::endpoint::QuicTransportConfig {
     let window = iroh::endpoint::VarInt::from_u64((request_cap as u64).saturating_add(1))
         .unwrap_or(iroh::endpoint::VarInt::MAX);
@@ -911,7 +924,7 @@ impl IrohTransport {
     /// door's peers are strangers; the
     /// limits bound the stream data one of them may send unread, not the
     /// endpoint's queue of waiting attempts (noq's defaults, not settable at
-    /// iroh 1.5.0; see `door_transport_config`).
+    /// iroh 1.7.0; see `door_transport_config`).
     pub async fn bind_door(
         secret: SecretKey,
         alpn: Vec<u8>,
@@ -1825,6 +1838,76 @@ mod tests {
         assert_eq!(admitted, id_b);
     }
 
+    /// The key exchange group rustls agreed for one end of a connection, read
+    /// from its handshake record. Every way of not reading one fails the test
+    /// by name: none of them is "no group".
+    fn negotiated_group(conn: &iroh::endpoint::Connection, end: &str) -> noq::rustls::NamedGroup {
+        let data = conn
+            .handshake_data()
+            .unwrap_or_else(|| panic!("{end}: an established connection has no handshake data"));
+        let data = data
+            .downcast::<noq::crypto::rustls::HandshakeData>()
+            .unwrap_or_else(|_| {
+                panic!("{end}: handshake data is not noq's rustls HandshakeData (a second noq in the lock?)")
+            });
+        data.negotiated_key_exchange_group
+            .unwrap_or_else(|| panic!("{end}: a completed handshake names no key exchange group"))
+    }
+
+    /// Two members bound by proxd's one endpoint constructor agree on the
+    /// post-quantum hybrid X25519MLKEM768 (iroh 1.7's default provider),
+    /// read on BOTH ends of a real loopback handshake. An endpoint built on a
+    /// provider without the hybrid agrees on X25519 and fails this.
+    #[tokio::test]
+    async fn mesh_handshake_negotiates_post_quantum_hybrid() {
+        let (sk_a, sk_b) = (random_secret(), random_secret());
+        let (id_a, id_b) = (*sk_a.public().as_bytes(), *sk_b.public().as_bytes());
+        let root = MeshRoot::generate();
+        let certs = vec![
+            root.mint(member_payload(id_a, "00000000-0000-4000-8000-0000000000ea"))
+                .unwrap(),
+            root.mint(member_payload(id_b, "00000000-0000-4000-8000-0000000000eb"))
+                .unwrap(),
+        ];
+        let snapshot = root.sign_snapshot(1, &certs, &[]).expect("sign snapshot");
+        let set = AuthorizedSet::from_snapshot(
+            &snapshot,
+            &root.root_public_sec1(),
+            now(),
+            VerifierPolicy::AllowDevSoftware,
+        )
+        .unwrap();
+        let authorized = Arc::new(RwLock::new(set));
+        let a = IrohTransport::bind_local(
+            sk_a,
+            vec![ALPN.to_vec()],
+            AdmissionHook::new(authorized.clone()),
+        )
+        .await
+        .unwrap();
+        let b =
+            IrohTransport::bind_local(sk_b, vec![ALPN.to_vec()], AdmissionHook::new(authorized))
+                .await
+                .unwrap();
+
+        let mut addr = EndpointAddr::new(iroh::PublicKey::from_bytes(&a.local_id()).unwrap());
+        for hint in a.bound_sockets() {
+            addr = addr.with_ip_addr(hint);
+        }
+        let (a_end, b_end) = (a.endpoint(), b.endpoint());
+        let d = Duration::from_secs(10);
+        let (dialed, accepted) = tokio::join!(
+            tokio::time::timeout(d, b_end.connect(addr, ALPN)),
+            tokio::time::timeout(d, async { a_end.accept().await.unwrap().await }),
+        );
+        let dialed = dialed.expect("dial timed out").expect("dial");
+        let accepted = accepted.expect("accept timed out").expect("accept");
+
+        let hybrid = noq::rustls::NamedGroup::X25519MLKEM768;
+        assert_eq!(negotiated_group(&dialed, "dialer"), hybrid, "dialer");
+        assert_eq!(negotiated_group(&accepted, "acceptor"), hybrid, "acceptor");
+    }
+
     #[tokio::test]
     async fn close_cause_is_structured_and_loopback_path_is_direct() {
         // byzantion/1.3: the supervisor's presence machine records
@@ -2613,7 +2696,13 @@ mod tests {
             second.is_err(),
             "a second live connection from one address was admitted"
         );
-        assert_eq!(cap.refused(), 1, "the second attempt is the cap's refusal");
+        // 1 or 2: iroh 1.7's post-quantum ClientHello spans two Initial datagrams, and once
+        // the first is refused noq starts a new attempt from the second.
+        assert!(
+            (1..=2).contains(&cap.refused()),
+            "the second attempt is the cap's refusal: {}",
+            cap.refused()
+        );
         assert_eq!(
             rig.asked(),
             1,
@@ -2964,8 +3053,13 @@ mod tests {
         rig.until_held(2).await;
         conn.close(0u32.into(), b"done");
         client.close().await;
+        // Bounded by the handshake deadline, not a count: the close frees its place on
+        // another task, and if that lands between a dial's two Initial datagrams the
+        // second holds the place as a half hello until the deadline ends it.
         let mut third = None;
-        for _ in 0..200 {
+        let stop =
+            tokio::time::Instant::now() + INBOUND_HANDSHAKE_DEADLINE + Duration::from_secs(10);
+        while tokio::time::Instant::now() < stop {
             if let Ok(c) = rig.dial().await {
                 third = Some(c);
                 break;
@@ -2979,10 +3073,12 @@ mod tests {
             rig.dial().await.is_err(),
             "a fourth was admitted: the close freed the source's whole count"
         );
-        assert_eq!(
-            cap.refused(),
-            before + 1,
-            "the fourth dial's failure is the cap's refusal"
+        // 1 or 2: iroh 1.7's post-quantum ClientHello spans two Initial datagrams, and once
+        // the first is refused noq starts a new attempt from the second.
+        assert!(
+            (1..=2).contains(&(cap.refused() - before)),
+            "the fourth dial's failure is the cap's refusal: {}",
+            cap.refused() - before
         );
     }
 

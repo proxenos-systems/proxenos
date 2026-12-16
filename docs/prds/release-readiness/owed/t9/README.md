@@ -32,7 +32,7 @@
 
 **[14](./14-no-age-gate-on-in-sandbox-harness-installs.md)** no minimum package age on installs a harness makes inside its sandbox — Owed · design-input · later-phase.
 
-**[15](./15-no-ci-age-check-on-human-bun-lock-edits.md)** no CI age check on a bun.lock change a person makes — Owed · hardening · later-phase.
+**[15](./15-no-ci-age-check-on-human-bun-lock-edits.md)** no CI age check on a bun.lock change a person makes — Fixed · hardening · later-phase. Fixed: PR #950 (2026-12-16) — shipped: `scripts/check-bun-lock-age.sh`, run by CI's `app` job on every PR before the install (705c3ba6, 5d222b8b): `bun-lock-age.ts` over a person's `app/bun.lock` change against the base lock (new releases at least 3 days old; each changed entry's dependency lists and integrity equal to the registry's), exempting exactly the targets of `bun audit fix --dry-run --json` over the BASE lock, with the verify job's guards (a plan was given; the copy was not written and gained no `node_modules`); deviation: no exceptions file (the operator's pick, rr-bun-lock-age-1), so a fix bun does not pick itself still waits 3 days; pins, `autofix-table`'s pr-gate rows, one cited batch at a3c895aa, each run printing all 61 rows; panoptest grades these verdicts weak (exit code only), so each run's PASS and FAIL counts are the evidence: splice S8 (`d958a8fa89f7d6ea`), no targets: `20261216-082725Z-51787-000000` VIOLATED, 60 PASS, 1 FAIL (b_target); S9 (`0f8f5fdd23fcae15`), the dry run over the PR's lock: `20261216-082729Z-53028-000000` VIOLATED, 59 PASS, 2 FAIL (b_over_base; b_plan_writes, because the splice puts the copy back and so undoes that row's write); S10 (`8b4faff28abd05f8`), no plan guard: `20261216-082732Z-54304-000000` VIOLATED, 60 PASS, 1 FAIL (b_no_plan); S11 (`3f1b12860557ab34`), no write guard: `20261216-082736Z-55569-000000` VIOLATED, 59 PASS, 2 FAIL (b_plan_writes, b_plan_installs); S1 (`220479a2df415b4a`), no node_modules check: `20261216-082739Z-56975-000000` VIOLATED, 60 PASS, 1 FAIL (b_plan_installs); S2 (`0359cedbee930825`), a missing base file not refused: `20261216-082743Z-58271-000000` VIOLATED, 58 PASS, 3 FAIL (the three b_no_base_* rows); control `20261216-082747Z-59528-000000` MET, 61 PASS, 0 FAIL
 
 **[16](./16-cargo-age-exceptions-are-self-service.md)** a Cargo age exception is not checked against advisory-db — Owed · hardening · later-phase.
 
@@ -76,7 +76,7 @@
 
 **[36](./36-ci-installs-bun-with-no-integrity-check.md)** release and CI builds install bun with no integrity check — Owed · defect · medium · cost.
 
-**[37](./37-timing-tests-fail-under-host-load.md)** five timing-bound tests fail when the host is heavily loaded — Owed · defect · low · cost.
+**[37](./37-timing-tests-fail-under-host-load.md)** eight timing-bound tests fail on a busy host, three of them with no cause established — Owed · defect · low · cost.
 
 **[38](./38-windows-ci-runner-temp-dirs-grow-without-bound.md)** the Windows CI runner's temp folder grows without bound — Owed · defect · medium · cost.
 
@@ -276,21 +276,21 @@
 
 **[136](./136-a-regressed-evidence-self-test-that-throws-instrumenterror-exits-2-which-the-pre-push-hook-passes-as-a-host-gap.md)** A regressed evidence self-test that throws InstrumentError exits 2, which the pre-push hook passes as a host gap — Owed · limitation · cost.
 
-<!-- owed/release-readiness/t9/137: unfiled -->
+**[137](./137-the-review-session-s-posture-is-claude-args-flags-not-a-managed-policy.md)** the review session's posture is claude_args flags, not a managed policy — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t9/138: unfiled -->
+**[138](./138-the-review-s-medium-and-low-recipes-are-unread-at-the-new-pin.md)** the review's medium and low recipes are unread at the new pin — Owed · limitation · later-phase.
 
-<!-- owed/release-readiness/t9/139: unfiled -->
+**[139](./139-a-seat-that-redials-as-its-place-frees-can-wait-out-a-half-hello.md)** A seat that redials as its place frees can wait out a half hello — Owed · defect · low · later-phase.
 
 <!-- owed/release-readiness/t9/140: unfiled -->
 
-<!-- owed/release-readiness/t9/141: unfiled -->
+**[141](./141-the-release-jobs-take-each-other-s-files-by-artifact-name-and-a-name-can-be-uploaded-twice.md)** The release jobs take each other's files by artifact name, and a name can be uploaded twice — Owed · hardening · medium · later-phase.
 
 <!-- owed/release-readiness/t9/142: unfiled -->
 
 <!-- owed/release-readiness/t9/143: unfiled -->
 
-<!-- owed/release-readiness/t9/144: unfiled -->
+**[144](./144-daemon-tests-on-a-mac-sometimes-time-out-waiting-for-proxd-to-start.md)** Daemon tests on a Mac sometimes time out waiting for proxd to start — Owed · defect · low · later-phase.
 
 <!-- owed/release-readiness/t9/145: unfiled -->
 
@@ -303,5 +303,25 @@
 <!-- owed/release-readiness/t9/149: unfiled -->
 
 <!-- owed/release-readiness/t9/150: unfiled -->
+
+<!-- owed/release-readiness/t9/151: unfiled -->
+
+<!-- owed/release-readiness/t9/152: unfiled -->
+
+<!-- owed/release-readiness/t9/153: unfiled -->
+
+<!-- owed/release-readiness/t9/154: unfiled -->
+
+<!-- owed/release-readiness/t9/155: unfiled -->
+
+<!-- owed/release-readiness/t9/156: unfiled -->
+
+<!-- owed/release-readiness/t9/157: unfiled -->
+
+<!-- owed/release-readiness/t9/158: unfiled -->
+
+<!-- owed/release-readiness/t9/159: unfiled -->
+
+<!-- owed/release-readiness/t9/160: unfiled -->
 
 <!-- tracker:index:end -->

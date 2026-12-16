@@ -1566,7 +1566,7 @@ Field meanings:
 
 - **Date:** 2026-11-05
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-go-public-set-2
 - **Question:** An agent acting as the operator's GitHub login can also approve a waiting release build, since GitHub sees one reviewer. Should the planned hook refuse that call too?
 - **Decision:** Operator: yes, in the same PR. The release-env PR's hook commit also refuses, from agents, the call that approves a waiting deployment (the REST `pending_deployments` POST, through `gh api` or any other form visible in the command), with self-test rows. It stops mistakes, not a deliberate bypass; a separate agent identity remains the go-public fix.
 - **Why:** Not recorded beyond the question: the approval click is the release's real guard, and an agent holding the operator's login could make it.
@@ -1577,7 +1577,7 @@ Field meanings:
 
 - **Date:** 2026-11-05
 - **Decided by:** operator
-- **Status:** partly superseded by rr-release-env-1
+- **Status:** partly superseded by rr-release-env-1; rr-go-public-set-2
 - **Question:** Anyone able to push a `v*` tag can point it at any commit, whose own workflow file then runs, and agents act as the operator's GitHub login, so a tag rule's bypass for the operator also covers every agent. No tag ruleset and no `v*` tag existed yet. Which guards are added?
 - **Decision:** Operator: all three.
   1. The release runbook's deployment-approval step checks that the tagged commit is on main; the runbook wording is the operator's to approve.

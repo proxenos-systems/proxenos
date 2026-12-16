@@ -190,7 +190,7 @@ jobs:
         run: |
           mkdir -p "$OUT_DIR"
           assets/macos-guest/build.sh
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-guest-image
           path: ${{ runner.temp }}/guest/proxenos-macos-guest.tar.zst
@@ -253,7 +253,7 @@ jobs:
         run: |
           mkdir -p "$OUT_DIR"
           assets/firecracker-guest/build.sh
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: firecracker-guest-image
           path: ${{ runner.temp }}/guest/proxenos-firecracker-guest.tar.zst
@@ -284,12 +284,12 @@ jobs:
           bun-version-file: .bun-version
       - name: Install protoc + z3
         run: brew install protobuf z3
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: macos-guest-image
           path: ${{ runner.temp }}/guest
       - name: Fetch this commit's licence texts (made by licence-texts, which holds no secret)
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: licence-texts
           path: ${{ runner.temp }}/licence-texts
@@ -351,7 +351,7 @@ jobs:
           diff <(names "${RUNNER_TEMP}/licence-texts/app-js-packages.json") \
             <(names target/licences/app-js-packages.json)
       - name: Upload the DMG as a build artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Proxenos-dmg
           path: target/dmg/Proxenos.dmg
@@ -379,7 +379,7 @@ jobs:
               --app-version "$VERSION" "$RUNNER_TEMP/Proxenos.app.tar.gz" )
           rm -f "$RUNNER_TEMP/updater.key"
       - name: Upload the macOS updater artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Proxenos-macos-updater
           path: |
@@ -419,7 +419,7 @@ jobs:
           mkdir -p "${RUNNER_TEMP}/bundle-sbom"
           cargo sbom --output-format spdx_json_2_3 >"${RUNNER_TEMP}/bundle-sbom/cargo-sbom.spdx.json"
           jq -e '.spdxVersion == "SPDX-2.3"' "${RUNNER_TEMP}/bundle-sbom/cargo-sbom.spdx.json"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bundle-sbom
           path: ${{ runner.temp }}/bundle-sbom/cargo-sbom.spdx.json
@@ -497,7 +497,7 @@ jobs:
               --js-packages target/licences/app-js-packages.json --out "$out/${artifact}.txt"
           done
           cp target/licences/app-js-packages.json "$out/app-js-packages.json"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: licence-texts
           path: |
@@ -562,7 +562,7 @@ jobs:
       - name: Allow unprivileged user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Fetch the real Firecracker guest image
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: firecracker-guest-image
           path: ${{ runner.temp }}/guest
@@ -586,7 +586,7 @@ jobs:
           assets/firecracker-vmm/fetch.sh "${RUNNER_TEMP}/fc-vmm"
           echo "PROXENOS_FIRECRACKER_VMM_DIR=${RUNNER_TEMP}/fc-vmm" >> "$GITHUB_ENV"
       - name: Fetch this commit's licence texts (made by licence-texts, which holds no secret)
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: licence-texts
           path: ${{ runner.temp }}/licence-texts
@@ -625,7 +625,7 @@ jobs:
           diff <(names "${RUNNER_TEMP}/licence-texts/app-js-packages.json") \
             <(names target/licences/app-js-packages.json)
       - name: Fetch this commit's SBOM (made by bundle-sbom, which holds no id-token)
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: bundle-sbom
           path: ${{ runner.temp }}/bundle-sbom
@@ -677,7 +677,7 @@ jobs:
         with:
           subject-path: ${{ env.PROXD_BUNDLE }}
       - name: Upload the proxd bundle
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: proxd-bundle-linux
           path: |
@@ -685,7 +685,7 @@ jobs:
             ${{ env.PROXD_BUNDLE }}.sha256
           if-no-files-found: error
       - name: Upload the AppImage + updater artifacts
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Proxenos-appimage
           path: |
@@ -713,19 +713,19 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: Proxenos-dmg
           path: dist/dmg
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: proxd-bundle-linux
           path: dist/proxd
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: Proxenos-macos-updater
           path: dist/macos
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: Proxenos-appimage
           path: dist/linux

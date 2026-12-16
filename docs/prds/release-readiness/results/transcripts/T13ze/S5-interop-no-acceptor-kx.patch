@@ -1,0 +1,10 @@
+--- a/tools/iroh-interop/src/main.rs
++++ b/tools/iroh-interop/src/main.rs
+@@ -178,7 +178,6 @@
+             while let Some(incoming) = ep.accept().await {
+                 tokio::spawn(async move {
+                     if let Ok(conn) = incoming.await {
+-                        eprintln!("KX {} kx={}", versions(), kx(&conn));
+                         echo(conn).await;
+                     }
+                 });

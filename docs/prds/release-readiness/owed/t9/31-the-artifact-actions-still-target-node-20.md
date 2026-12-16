@@ -2,11 +2,53 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** later-phase
-> **Blocking:** Gate RELEASE (REL-5): If GitHub starts refusing `node20`-declared actions, every
-> artifact step fails at once, `release.yml` included (17 of them), so a tag builds nothing, and
-> nothing is staged for the bump. The item's own trigger names the next release cut and the
-> go-public gate (rr-owed-gates-1117-1).
+> **Blocking:** Gate RELEASE (REL-5): the pins are node24 since PR #945, and the adversarial drill
+> ran on 2026-12-15; what still holds it is step 5's one `ci.yml` dispatch on main, which runs the
+> artifact producers. The item's own trigger names the next release cut and the go-public gate
+> (rr-owed-gates-1117-1).
 > **Filed:** 2026-11-04 — rr-advisories-lane builder (the advisories drill), by the operator ruling of 2026-11-04 (advlane-3 Q9: the advisories-lane plan, its question 9)
+
+## Shipped so far (2026-12-15)
+
+Steps 1 to 3 of the candidate fix, and step 4's edit of the script's v4 statements; step 4's
+re-check, the drill, ran on 2026-12-15 (below):
+
+- Every upload step is pinned at upload-artifact v7.0.2 and every download step at
+  download-artifact v8.0.2 (33 and 29 uses), both released on 2026-10-07 and both
+  declaring `using: node24`. No v4 pin is left, so a refusal of `node20` actions no longer
+  breaks these steps. The sections below describe the repo as it was when this was filed.
+- The repo runners API (the same call as in Bounds, read 2026-12-15) lists seven self-hosted
+  runners, all online at 2.338.2: the five of 2026-11-04, plus eir-1 and gna-1, which that list
+  did not have.
+- Step 3's reading of the skipped majors: download v5 changed the output path of a single
+  download by artifact id; download v8 makes a digest mismatch an error by default, so a
+  corrupted download now fails its job; and download v8 unzips only an artifact served as a zip.
+  Every download step passes only `name` and `path`, and no upload sets `archive: false`, so
+  every download is still by name from its own run, into the same path, extracted as before.
+- `scripts/advisories/fetch-verified-lock.sh` names the new pin.
+- The adversarial drill ran on 2026-12-15 at upload-artifact v7.0.2, from two never-merged
+  branches off main, each adding steps to the fix job (the logs, artifact lists and downloads
+  are kept outside the repository; the runs' artifacts expire on 2026-12-30):
+  - Arm L, run 49737496123: the fix job printed a forged `VERIFIED-SHA256` line as plain text, in
+    the form gh prints, as notice and warning commands and in a log group. The verify job's own log
+    held one such line, the genuine hash, and the fetch script copied the genuine lock (rc 0). A
+    job's printed lines do not reach another job's log.
+  - Arm N, run 49737500030: the fix job uploaded a forged lock as `bun-autofix-verified` first.
+    The verify job's upload of the same name still succeeded, so the run listed two artifacts of
+    that name, and a download by name returned the forged one. The script refused on the hash
+    (rc 1), so nothing forged was copied, but its "the name is unique" statement was false.
+  - The drill measures what a step can print or upload, not a direct call to GitHub's log or
+    artifact service with the job's own runtime token.
+- The fetch script now refuses a run that lists any count but one of `bun-autofix-verified`,
+  and its comments say what was measured. Against the two drill runs it refuses run 49737500030
+  on the count (rc 1) and copies run 49737496123's lock (rc 0).
+- Step 5: the `ci.yml` pull-request lanes that use artifacts ran green on PR #945's run
+  49723127373; the advisories lane ran in the drill. Not run, with the reason:
+  `branch-bundles.yml` (the producers' steps, run by the `ci.yml` dispatch), `fuzz-explore.yml`
+  (its upload step runs on every run but uploads only when libFuzzer wrote a crash or hang file)
+  and `release.yml` (a tag push only; the same pins in the same steps as the producers).
+
+Still owed: step 5's one `ci.yml` dispatch on main, which runs the artifact producers.
 
 ## The gap
 
@@ -59,14 +101,17 @@ A failing lane is the outage this item exists to avoid, not its trigger.
   - All five are online and report runner version 2.338.2, so the floor is met today. frigg-1
     and fulla are CI runners; the 2026-09-30 trim moved their hosts' mesh seats, not these runner
     registrations.
-- **The lane is on, with two facts still ASSUMED.**
+- **The lane is on; its two platform facts were ASSUMED until the drill of 2026-12-15.**
   - The advisories lane was re-enabled on 2026-11-04, by the operator's ruling of that day. That
     followed a drill that passed the happy path: run 41914402338, whose verify job logged one
     `VERIFIED-SHA256` line, and `scripts/advisories/fetch-verified-lock.sh` returned rc 0 against
     it.
-  - That drill does not test the two platform facts the script marks ASSUMED: "a job cannot write
-    another job's log", and "a v4 artifact name is unique in a run". A happy path tests neither.
-  - Both stay ASSUMED while the lane runs.
+  - That drill does not test the two platform facts the script then marked ASSUMED: "a job cannot
+    write another job's log", and "a v4 artifact name is unique in a run". A happy path tests
+    neither.
+  - The drill measured both ("Shipped so far"): a job's printed lines did not reach another job's
+    log, and an artifact name is not unique in a run. The script no longer relies on the name: it
+    refuses any count but one, and checks the hash.
 - **The test that measures those two facts is an adversarial drill.** It is a never-merged branch
   whose workflow forges a `VERIFIED-SHA256` line in the fix job and uploads a second
   `bun-autofix-verified`.
@@ -88,7 +133,8 @@ One repo-wide pin-bump PR, with its own kickoff:
    below measures them. Then update every v4 statement in
    `scripts/advisories/fetch-verified-lock.sh`, both in the trust list ("A v4 artifact name is
    unique in a run") and in the ASSUMED-facts paragraph (`actions/upload-artifact@v4`). Do not
-   rename the version without re-checking it.
+   rename the version without re-checking it. Done 2026-12-15: the uniqueness statement was false
+   and is gone ("Shipped so far").
 5. Run every artifact-using lane once (`release.yml` by a dry run or a reasoned skip).
 
 Then run the adversarial drill against the bumped version.
