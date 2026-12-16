@@ -489,7 +489,7 @@ jobs:
       # re-reviews, and it ships inside the CLI this pin bundles.
       #
       # --allowedTools REPLACES the toolset, so it is the full set, and every
-      # entry is load-bearing for the fork-head posture:
+      # entry is load-bearing for the PR-head posture:
       # - Read/Grep/Glob are scoped to the workspace. Unscoped, they read any
       #   path — on Linux that includes /proc/self/environ, this process's
       #   environment, OAuth token and all. Scoped, a path outside is refused,

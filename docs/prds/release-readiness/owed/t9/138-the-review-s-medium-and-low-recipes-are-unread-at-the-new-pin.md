@@ -1,0 +1,26 @@
+# owed/release-readiness/t9/138 — the review's medium and low recipes are unread at the new pin
+
+> **Status:** Owed
+> **Kind:** limitation
+> **Owed-because:** later-phase
+> **Blocking:** None
+> **Filed:** 2026-12-15 — the review-port lane (the action bump to v1.0.298), on the arbiter's pick
+
+## The gap
+
+`docs/build/review-process.md` runs every review whose findings are applied or posted at
+`medium`, because CLI 2.1.293's medium recipe asks that every finding be one a maintainer would
+act on, with a verify vote. The action at v1.0.298 bundles CLI 2.1.345. Its binary holds a
+rewritten high recipe (recall-first, no verify vote) and no medium or low recipe text, so their
+targets at this pin are unread, not known to have moved. A prompt put together at run time would
+not show up as text in the binary.
+
+## Bounds
+
+Until the recipes are read, the rule stands on 2.1.293's reading.
+
+## Candidate fix
+
+Read the medium and low recipes from a real 2.1.345 session's loaded skill text (a
+`/code-review medium` and a `/code-review low` run's transcript), then confirm or re-word the
+rule's basis in review-process.md.

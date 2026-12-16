@@ -5,7 +5,7 @@
 # Probe the Claude review's tool permissions against the exact Claude Code CLI
 # the pinned claude-code-action bundles.
 #
-# WHY. The fork-head posture of `.github/workflows/claude-code-review.yml` is
+# WHY. The PR-head posture of `.github/workflows/claude-code-review.yml` is
 # stated there, on its allow-list; this script is its instrument. Half of that
 # posture is the workflow's flags and half is the CLI's own read-only command
 # vetting, which ships inside the CLI and moves whenever the action pin does.
@@ -52,7 +52,7 @@
 # them in the same PR.
 # Each was checked red against the step with its rule removed. Instruction
 # files are not tool posture, but their `@path` imports load past the Read
-# scope, so they are part of what keeps the fork head's posture whole.
+# scope, so they are part of what keeps the PR head's posture whole.
 #
 # Needs: gh (authenticated), git, a Claude login; about a cent on Haiku. The
 # CLI is $CLAUDE_BIN, else the native installer's cache

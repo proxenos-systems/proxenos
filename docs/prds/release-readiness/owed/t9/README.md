@@ -276,9 +276,9 @@
 
 **[136](./136-a-regressed-evidence-self-test-that-throws-instrumenterror-exits-2-which-the-pre-push-hook-passes-as-a-host-gap.md)** A regressed evidence self-test that throws InstrumentError exits 2, which the pre-push hook passes as a host gap — Owed · limitation · cost.
 
-<!-- owed/release-readiness/t9/137: unfiled -->
+**[137](./137-the-review-session-s-posture-is-claude-args-flags-not-a-managed-policy.md)** the review session's posture is claude_args flags, not a managed policy — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t9/138: unfiled -->
+**[138](./138-the-review-s-medium-and-low-recipes-are-unread-at-the-new-pin.md)** the review's medium and low recipes are unread at the new pin — Owed · limitation · later-phase.
 
 <!-- owed/release-readiness/t9/139: unfiled -->
 

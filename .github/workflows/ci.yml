@@ -3658,7 +3658,7 @@ jobs:
 
   review-probe:
     # The on-demand Claude PR review's tool posture
-    # (.github/workflows/claude-code-review.yml, the fork-head rules on its
+    # (.github/workflows/claude-code-review.yml, the PR-head rules on its
     # allow-list) is half its own flags and half the Claude Code CLI's own
     # command vetting, which moves with the action pin.
     # tools/review/probe-permissions.py asserts both against the exact CLI the
