@@ -572,41 +572,6 @@ mod tests {
         }
     }
 
-    /// The trusted files' owner set (owed release-readiness/t9/111), which
-    /// the mesh key files share through `file_acl::file_owner_refused`:
-    /// the daemon's account, `LocalSystem` and `BUILTIN\Administrators`
-    /// own a file; another account, a group and a capability SID do not. The
-    /// Win32 owner read that feeds it is Windows-only and not observed here.
-    #[test]
-    fn file_owner_admitted_is_exactly_the_account_system_and_administrators_table() {
-        let cases: &[(&str, &str, bool)] = &[
-            ("the daemon's account", OWN, true),
-            ("LocalSystem", LOCAL_SYSTEM_SID, true),
-            ("BUILTIN\\Administrators", BUILTIN_ADMINISTRATORS_SID, true),
-            ("another account", OTHER, false),
-            ("a group (Authenticated Users)", AUTHENTICATED_USERS, false),
-            ("BUILTIN\\Users", "S-1-5-32-545", false),
-            ("a capability SID", APP_CAPABILITY, false),
-            ("the empty string", "", false),
-            (
-                "the account's SID with a suffix",
-                "S-1-5-21-720390108-2935705586-3133287330-10000",
-                false,
-            ),
-        ];
-        for (case, owner, admitted) in cases {
-            assert_eq!(file_owner_admitted(owner, OWN), *admitted, "{case}");
-            // The state files' rule is the same set: a file granting only the
-            // daemon's account passes exactly when its owner is admitted.
-            let file = security(owner, Some(vec![allow_flagged(OWN, 0)]));
-            assert_eq!(
-                state_custody(&file, OWN, StateObject::File).is_ok(),
-                *admitted,
-                "{case}: the state files' rule agrees"
-            );
-        }
-    }
-
     /// The rule, both objects: exactly the daemon's account and `LocalSystem`
     /// are granted; `BUILTIN\Administrators`, a capability SID and every other
     /// principal refuse, by SID; the directory's owner must be the daemon's

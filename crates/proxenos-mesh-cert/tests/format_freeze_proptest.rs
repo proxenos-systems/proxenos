@@ -966,7 +966,8 @@ proptest! {
     /// decodes at any length (a voucher padded with an unknown field, which
     /// prost skips) decodes iff it is within `VOUCHER_TOKEN_MAX_LEN`. Lengths
     /// run from well under the cap to well over it; the table twin is
-    /// `voucher`'s `a_voucher_token_at_the_cap_decodes_and_one_past_it_is_refused`.
+    /// `format_freeze_table.rs`'s
+    /// `a_voucher_token_at_the_cap_decodes_and_one_past_it_is_refused`.
     #[test]
     fn a_voucher_token_decodes_iff_it_is_within_the_cap(bytes in 100usize..6000) {
         let token = padded_voucher_token(bytes);

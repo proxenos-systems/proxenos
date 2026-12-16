@@ -6,8 +6,7 @@
 //! admitted exactly when it is the daemon's account, `LocalSystem` or
 //! `BUILTIN\Administrators`, and the state files' rule
 //! (`state_custody` on a `StateObject::File`) agrees with it for every
-//! owner. The table twin is `dir_custody`'s
-//! `file_owner_admitted_is_exactly_the_account_system_and_administrators_table`.
+//! owner. The table twin is `file_owner_table.rs`.
 //! The Win32 owner read that feeds the rule on Windows is not observed here.
 //!
 //! The case count is set in code (`PROPTEST_CASES` still takes precedence).
@@ -43,7 +42,11 @@ proptest! {
     fn an_owner_is_admitted_exactly_when_it_is_the_account_system_or_administrators(
         owner in sid(),
         daemon in sid(),
+        same in any::<bool>(),
     ) {
+        // Half the cases make the owner the daemon's own account, which two
+        // independent draws almost never do outside the two well-known SIDs.
+        let owner = if same { daemon.clone() } else { owner };
         let expected = owner == daemon
             || owner == LOCAL_SYSTEM_SID
             || owner == BUILTIN_ADMINISTRATORS_SID;
@@ -51,7 +54,12 @@ proptest! {
     }
 
     #[test]
-    fn the_state_files_rule_agrees_with_the_owner_set(owner in sid(), daemon in sid()) {
+    fn the_state_files_rule_agrees_with_the_owner_set(
+        owner in sid(),
+        daemon in sid(),
+        same in any::<bool>(),
+    ) {
+        let owner = if same { daemon.clone() } else { owner };
         let file = ObjectSecurity {
             owner_sid: owner.clone(),
             protected: false,

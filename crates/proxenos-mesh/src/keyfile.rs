@@ -54,7 +54,8 @@
 //! back to the daemon's user reads as "beyond the file owner" and is refused
 //! — transfer ownership too (the `chown` analogue, from an elevated prompt:
 //! `icacls "<path>" /setowner *<daemon-account-sid>`; the refusal prints it
-//! filled in).
+//! filled in, and says the next load also refuses a DACL that still grants
+//! another account).
 //!
 //! Since byzantion/3.1 the same custody discipline covers the seat's
 //! **capability signing key** (`<state_dir>/mesh/capability.key` — the
@@ -154,7 +155,8 @@ pub enum KeyfileError {
     /// release-readiness/t9/111): an owner outside the trusted files' set
     /// (the daemon's account, SYSTEM, Administrators); fix it, from an
     /// elevated prompt, with `icacls "<path>" /setowner *<daemon-account-sid>`
-    /// (the message prints it filled in) or re-provision.
+    /// (the message prints it filled in, and says the next load also refuses
+    /// a DACL that still lets another account in) or re-provision.
     #[cfg(any(unix, windows))]
     #[cfg_attr(
         unix,
@@ -165,7 +167,7 @@ pub enum KeyfileError {
     #[cfg_attr(
         windows,
         error(
-            "mesh key at {path} is owned by {owner}, not this process's account, SYSTEM or Administrators; refusing. Make this process's account its owner, from an elevated prompt: icacls \"{path}\" /setowner *{account}"
+            "mesh key at {path} is owned by {owner}, not this process's account, SYSTEM or Administrators; refusing. Fixing the owner may not be enough: the next load also refuses the file if its permissions let another account in, and names that account. Make this process's account its owner, from an elevated prompt: icacls \"{path}\" /setowner *{account}"
         )
     )]
     ForeignOwner {
@@ -504,7 +506,7 @@ fn create_seed_file_seams(
     // handle with the protected owner-only DACL), then hard-linked to `path`,
     // which never replaces a file and is the same file, DACL included.
     let tmp = path.with_extension("key.tmp");
-    write_new_owner_only(&tmp, hex.as_bytes(), write)?;
+    write_new_owner_only(&tmp, path, hex.as_bytes(), write)?;
     let linked = link(&tmp, path);
     let removed = std::fs::remove_file(&tmp);
     // Only a file system with no hard links answers these (macOS exFAT
@@ -532,14 +534,16 @@ fn create_seed_file_seams(
         // No hard link here: create the key at its name directly,
         // create-new, so still never a replace. A write cut short leaves a
         // file the load path refuses as malformed.
-        Err(e) if no_hard_links(&e) => match write_new_owner_only(path, hex.as_bytes(), write) {
-            Err(KeyfileError::Io { source, .. })
-                if source.kind() == std::io::ErrorKind::AlreadyExists =>
-            {
-                Ok(false)
+        Err(e) if no_hard_links(&e) => {
+            match write_new_owner_only(path, path, hex.as_bytes(), write) {
+                Err(KeyfileError::Io { source, .. })
+                    if source.kind() == std::io::ErrorKind::AlreadyExists =>
+                {
+                    Ok(false)
+                }
+                other => other.map(|()| true),
             }
-            other => other.map(|()| true),
-        },
+        }
         // Any other link error is returned, never hidden behind a write in
         // place: the temp is removed and nothing is at the key's name.
         Err(e) => Err(KeyfileError::io(path, e)),
@@ -586,12 +590,17 @@ fn left_behind(err: std::io::Error, left: &Path, removal: std::io::Result<()>) -
 
 /// Create `path` (it must not exist) owner-only from creation, write `bytes`
 /// and sync. On a failed write the file this call created is removed, and a
-/// removal that fails too is named on the error ([`left_behind`]).
+/// removal that fails too is named on the error ([`left_behind`]). `key` is
+/// the key's own path, which a refusal names (`path` may be its temp).
 fn write_new_owner_only(
     path: &Path,
+    key: &Path,
     bytes: &[u8],
     write: WriteAll<'_>,
 ) -> Result<(), KeyfileError> {
+    // Only the macOS ACL refusal names it.
+    #[cfg(not(target_os = "macos"))]
+    let _ = key;
     #[cfg(unix)]
     let mut file = {
         let mut opts = std::fs::OpenOptions::new();
@@ -611,11 +620,13 @@ fn write_new_owner_only(
     {
         let refusal = match proxenos_ipc::has_extended_allow_entry(&file) {
             Ok(false) => None,
+            // Named by the key's path, not the temp's (`key` is `path` or
+            // its sibling, so the directory is the same).
             Ok(true) => Some(KeyfileError::InheritedAllowEntry {
-                path: path.display().to_string(),
+                path: key.display().to_string(),
                 // A bare file name's parent is the empty path, which the
                 // pasted fix could not name: the current directory then.
-                dir: path
+                dir: key
                     .parent()
                     .filter(|dir| !dir.as_os_str().is_empty())
                     .unwrap_or_else(|| Path::new("."))
@@ -848,8 +859,9 @@ mod tests {
     /// Owed release-readiness/t9/111, one way: a key file owned outside the
     /// trusted files' set is refused by every loader, the refusal naming the
     /// owner by SID, whether the owner is another account (`NETWORK
-    /// SERVICE`) or a group (`BUILTIN\Users`). The DACL still grants only
-    /// this account and SYSTEM, so only the owner rule can refuse it.
+    /// SERVICE`) or a group (`BUILTIN\Users`). The DACL grants the creating
+    /// token's owner (`BUILTIN\Administrators`, the test running elevated)
+    /// and SYSTEM, so only the owner rule can refuse it.
     #[cfg(windows)]
     #[test]
     #[ignore = "needs an elevated token on a Windows host (owed release-readiness/t9/111)"]
@@ -895,9 +907,15 @@ mod tests {
         let text = err.to_string();
         assert!(
             text.ends_with(
-                r#"icacls "D:\proxenos state\mesh\transport.key" /setowner *S-1-5-21-1-2-3-1001"#
+                r#": icacls "D:\proxenos state\mesh\transport.key" /setowner *S-1-5-21-1-2-3-1001"#
             ),
-            "{text}"
+            "the command ends the message: {text}"
+        );
+        assert!(
+            text.contains(
+                "Fixing the owner may not be enough: the next load also refuses the file if its permissions let another account in, and names that account."
+            ),
+            "the second refusal is named: {text}"
         );
     }
 
@@ -1000,6 +1018,10 @@ mod tests {
             assert!(
                 text.contains(&format!("chmod -R -N '{}'", mesh.display())),
                 "{name}: the refusal names the directory's fix: {text}"
+            );
+            assert!(
+                text.contains(&path.display().to_string()) && !text.contains("transport.key.tmp"),
+                "{name}: the refusal names the key, not its temp: {text}"
             );
             let left: Vec<_> = std::fs::read_dir(&mesh).unwrap().collect();
             assert!(left.is_empty(), "{name}: nothing left behind: {left:?}");
