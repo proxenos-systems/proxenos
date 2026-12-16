@@ -231,8 +231,9 @@ links here rather than carrying the detail inline.
   (`/review help` prints usage); nothing runs on a push. It runs Claude
   Code's built-in `/code-review` skill on the PR head the request resolved
   to, authenticated by the `CLAUDE_CODE_OAUTH_TOKEN` subscription token (a
-  repository secret, which a workflow run from any branch here can read,
-  never one for a fork's pull request; the probe lane uses the same one), and
+  repository secret, which a workflow run from any branch here can read; the
+  probe lane uses the same one, and the workflow's header says what keeps it
+  from a fork's change), and
   leaves inline findings plus ONE status comment per request naming the
   commit, model and effort — that comment, not a check colour, is the record
   that a head was reviewed. Every review reads a pinned diff, `git diff
@@ -307,9 +308,9 @@ links here rather than carrying the detail inline.
   the flip, once:** the first `/review` after the v1.0.298 bump is read for
   `permissionMode` in its init event (in the run log only while the
   repository is private); anything but `default` stops further reviews until
-  it is fixed. After that `report.py` holds the line: it withholds a review
-  unless every init message in its record says `default`, which catches a
-  wrong mode after the session ran, not before. **A flip
+  it is fixed. From the first review on, `report.py` also holds the line: it
+  withholds a review unless every init message in its record says `default`,
+  which catches a wrong mode after the session ran, not before. **A flip
   step, not automatic:** every review run since July (the automatic era, and
   `/review` while private) wrote its full transcript — files read, command
   output — into its Actions log, and making the repository public is expected
@@ -470,7 +471,9 @@ links here rather than carrying the detail inline.
   job token or a credential shape, so nothing of it was posted: read the
   PR's instruction files at every depth and the run by hand before another
   `/review`, since this is what an injection that worked looks like, and a
-  quoted fixture token is the benign case), links the run, and carries the
+  quoted fixture token is the benign case; or the session's record did not
+  show permission mode `default`: check the workflow's last `claude_args`
+  flag and the action pin), links the run, and carries the
   session's final message when there is one (never when withheld); the
   Claude step's log has any error. A `max` or
   Fable review gets a 90-minute job timeout: one ran past 45 (#536). While the repository is private the

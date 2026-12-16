@@ -66,7 +66,8 @@ metrics): `docs/build/review-process.md`.
   (operator, 2026-10-28) until a GFM-renderer follow-up.
 - The OAuth token is the repository secret `CLAUDE_CODE_OAUTH_TOKEN`, which the
   review job and ci.yml's `review-probe` lane share: a workflow run from any
-  branch here can read it, never one for a fork's pull request.
+  branch here can read it. The workflow's header says what keeps it from a
+  fork's change.
 - Every review reads a pinned diff, `git diff <base>..<sha>` (whole PR: the
   merge base), never the live PR diff: a step before the session writes it
   to `./.review-diffs/` (one file per changed path, parts ≤ 20 KB so one Read

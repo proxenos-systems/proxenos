@@ -60,9 +60,11 @@
 #
 # Authenticates to Anthropic with the subscription OAuth token
 # (CLAUDE_CODE_OAUTH_TOKEN, from `claude setup-token`), a repository secret:
-# a workflow run from any branch here can read it, never one for a fork's
-# pull request, and ci.yml's review-probe lane uses the same one. Comments
-# post as github-actions[bot] through the job's own token.
+# a workflow run from any branch here can read it, and ci.yml's review-probe
+# lane uses the same one. GitHub withholds it from a fork's own
+# `pull_request` runs. Elsewhere two rules keep it from a fork's change: the
+# parse job refuses the review, and a fork's pull request is never enqueued.
+# Comments post as github-actions[bot] through the job's own token.
 name: Claude Code Review
 
 on:
@@ -594,7 +596,9 @@ jobs:
       # nothing" failure mode, a background agent outliving the session. A
       # final message holding the OAuth token or anything shaped like a GitHub
       # or Anthropic credential is posted as a "withheld" status only, no
-      # findings, and the step fails: the backstop behind the pin step.
+      # findings, and the step fails: the backstop behind the pin step. A
+      # session whose init messages do not all say `default` is withheld the
+      # same way.
       - name: Report
         if: always()
         env:

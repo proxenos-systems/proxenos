@@ -970,7 +970,7 @@ def main(argv=None, run=None):
     # The action's agent mode asks for auto mode, and only the workflow's last
     # claude_args flag keeps the session in default. Every init message must
     # say exactly `default`, and there must be one; an empty or unreadable
-    # record stays a "did not complete".
+    # record is never withheld for its mode.
     modes = init_modes(messages)
     wrong_mode = has_record and not (modes and all(m == "default" for m in modes))
 
