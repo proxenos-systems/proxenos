@@ -38,7 +38,9 @@ use proxenos_ipc::{
     ConnSide, IrohTransport, KeylessAnswer, MembershipView, MeshConn, MeshId, MeshTransport,
     SourceCap,
 };
-use proxenos_mesh::coord_server::{self, CoordInstallSink, CoordSlotResolver, ResolvedSlot};
+use proxenos_mesh::coord_server::{
+    self, CarrierPolicy, CoordInstallSink, CoordSlotResolver, ResolvedSlot,
+};
 use proxenos_mesh::{MeshStartError, TransportKey};
 use proxenos_mesh_cert::AuthorizedSet;
 use tokio::task::JoinSet;
@@ -128,6 +130,7 @@ pub async fn serve(
                         sink,
                         conn,
                         shutdown.child_token(),
+                        CarrierPolicy::Agora,
                     ));
                 }
                 // accept() only errs when the endpoint closed.

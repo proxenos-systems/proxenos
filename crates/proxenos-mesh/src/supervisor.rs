@@ -46,7 +46,10 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
-use crate::coord_server::{self, CoordInstallSink, CoordServerState, InstallDisposition};
+use crate::carrier::{CarrierGate, Served};
+use crate::coord_server::{
+    self, CarrierPolicy, CoordInstallSink, CoordServerState, InstallDisposition,
+};
 use crate::inference::{self, InferenceHandler};
 use crate::keepalive;
 use crate::keyfile::{load_capability_key, load_or_create_transport_key};
@@ -946,7 +949,7 @@ struct SupervisedConn {
 /// to it, and that session is the coordinator client's
 /// (`crate::coordinator`), which never enters the registry. So no registered
 /// connection is exempt.
-fn membership_close(set: &AuthorizedSet, peer: &MeshId, now: u64) -> Option<Input> {
+pub(crate) fn membership_close(set: &AuthorizedSet, peer: &MeshId, now: u64) -> Option<Input> {
     if !set.contains_at(peer, now) {
         Some(Input::Revoked)
     } else if set.is_keyless(peer) {
@@ -1315,21 +1318,21 @@ pub(crate) struct SupervisorCore {
     /// The serving-side stoa dispatch seam (byzantion/3.2). `Some` iff the
     /// stoa ALPN is bound — fail-closed by construction (`start` offers the
     /// ALPN iff a handler is configured).
-    stoa_handler: Option<Arc<dyn StoaHandler>>,
+    stoa_handler: Option<Served<dyn StoaHandler>>,
     /// The serving-side inference dispatch seam (byzantion/4.3). `Some` iff
     /// the inference ALPN is bound — the same fail-closed construction.
-    inference_handler: Option<Arc<dyn InferenceHandler>>,
+    inference_handler: Option<Served<dyn InferenceHandler>>,
     /// The serving-side ssh admission seam (gortyn/1.1). `Some` iff the ssh
     /// ALPN is bound — the same fail-closed construction. Read by `register`
     /// AND by the grant clause of `sweep()`, which is what keeps admission and
     /// retention on one injected object rather than two that can disagree.
-    ssh_handler: Option<Arc<dyn crate::ssh::SshHandler>>,
+    ssh_handler: Option<Served<dyn crate::ssh::SshHandler>>,
     /// The serving-side agent seam (gortyn/4.1). `Some` iff the agent ALPN
     /// is bound — the same fail-closed construction. Read by `register` AND
     /// by the agent clause of `sweep()`, which is what keeps the open
     /// verdict and key retention on one injected object rather than two that
     /// can disagree (the `SshHandler` two-methods-one-trait reasoning).
-    ssh_agent_handler: Option<Arc<dyn crate::ssh_agent::SshAgentHandler>>,
+    ssh_agent_handler: Option<Served<dyn crate::ssh_agent::SshAgentHandler>>,
     /// The per-PEER agent stream bound, one entry per peer with at least one
     /// registered agent connection (gortyn/4.1).
     ///
@@ -2682,7 +2685,7 @@ impl SupervisorCore {
                     .iter()
                     .flat_map(|(peer, conns)| {
                         conns.iter().filter_map(|c| {
-                            agent_coverage_close(&**h, *peer, c, &set, now, local).map(|input| {
+                            agent_coverage_close(h, *peer, c, &set, now, local).map(|input| {
                                 (
                                     ConnKey {
                                         peer: *peer,
@@ -3086,11 +3089,11 @@ impl SupervisorCore {
         // stream; nothing is served on it).
         enum Serving {
             Nothing,
-            Stoa(Arc<dyn StoaHandler>),
-            Inference(Arc<dyn InferenceHandler>),
+            Stoa(Served<dyn StoaHandler>),
+            Inference(Served<dyn InferenceHandler>),
             Coord(Arc<CoordServerState>),
-            Ssh(Arc<dyn crate::ssh::SshHandler>),
-            SshAgent(Arc<dyn crate::ssh_agent::SshAgentHandler>),
+            Ssh(Served<dyn crate::ssh::SshHandler>),
+            SshAgent(Served<dyn crate::ssh_agent::SshAgentHandler>),
         }
         let serving = match kind {
             ConnKind::Presence => Serving::Nothing,
@@ -3267,6 +3270,9 @@ impl SupervisorCore {
             self.terminate(key, why, None);
             return false;
         }
+        // Every serving task below asks the installed set again, per request
+        // and per send, through this one gate (`crate::carrier`).
+        let gate = CarrierGate::new(peer, self.authorized.clone());
         match serving {
             Serving::Nothing if kind == ConnKind::Presence => {
                 self.emit_presence(peer, "connected");
@@ -3275,9 +3281,14 @@ impl SupervisorCore {
                     key,
                     self.keepalive.interval,
                     self.tx.clone(),
+                    gate.clone(),
                 ));
-                self.tasks
-                    .spawn(keepalive::attendant(conn.clone(), key, self.tx.clone()));
+                self.tasks.spawn(keepalive::attendant(
+                    conn.clone(),
+                    key,
+                    self.tx.clone(),
+                    gate,
+                ));
                 self.tasks
                     .spawn(keepalive::watcher(conn, key, self.tx.clone()));
             }
@@ -3296,15 +3307,14 @@ impl SupervisorCore {
                 self.tasks
                     .spawn(keepalive::watcher(conn.clone(), key, self.tx.clone()));
                 self.tasks
-                    .spawn(stoa::serve_conn(conn, handler, self.authorized.clone()));
+                    .spawn(stoa::serve_conn(conn, handler.behind(gate)));
             }
             Serving::Inference(handler) => {
                 self.tasks
                     .spawn(keepalive::watcher(conn.clone(), key, self.tx.clone()));
                 self.tasks.spawn(inference::serve_inference_conn(
                     conn,
-                    handler,
-                    self.authorized.clone(),
+                    handler.behind(gate),
                     inference::IDLE_CONNECTION_LINGER,
                 ));
             }
@@ -3324,6 +3334,7 @@ impl SupervisorCore {
                     }),
                     conn,
                     CancellationToken::new(),
+                    CarrierPolicy::Seat,
                 ));
             }
             Serving::SshAgent(handler) => {
@@ -3346,8 +3357,7 @@ impl SupervisorCore {
                     .spawn(keepalive::watcher(conn.clone(), key, self.tx.clone()));
                 self.tasks.spawn(crate::ssh_agent::serve_ssh_agent_conn(
                     conn,
-                    handler,
-                    self.authorized.clone(),
+                    handler.behind(gate),
                     key,
                     slots,
                     self.tx.clone(),
@@ -3364,8 +3374,7 @@ impl SupervisorCore {
                     .spawn(keepalive::watcher(conn.clone(), key, self.tx.clone()));
                 self.tasks.spawn(crate::ssh::serve_ssh_conn(
                     conn,
-                    handler,
-                    self.authorized.clone(),
+                    handler.behind(gate),
                     key,
                     self.tx.clone(),
                 ));
@@ -4009,7 +4018,7 @@ impl SupervisorCore {
                 Some(Input::RelayDeauthorized)
             } else {
                 self.ssh_agent_handler
-                    .as_deref()
+                    .as_ref()
                     .and_then(|h| agent_coverage_close(h, key.peer, c, &set, now, self.local_id))
             }
         };
@@ -4890,7 +4899,7 @@ fn relay_deauthorized(c: &SupervisedConn, ceiling: &RelayCeiling) -> bool {
 /// The label is all it changes: whether the connection closes is the
 /// handler's answer alone. See `sweep()`.
 fn agent_coverage_close(
-    h: &dyn crate::ssh_agent::SshAgentHandler,
+    h: &Served<dyn crate::ssh_agent::SshAgentHandler>,
     peer: MeshId,
     c: &SupervisedConn,
     set: &AuthorizedSet,
@@ -5303,10 +5312,10 @@ impl MeshSupervisor {
             stripped_hint_warned: HashSet::new(),
             rejection_throttle,
             events: cfg.events,
-            stoa_handler: cfg.stoa_handler,
-            inference_handler: cfg.inference_handler,
-            ssh_handler: cfg.ssh_handler,
-            ssh_agent_handler: cfg.ssh_agent_handler,
+            stoa_handler: cfg.stoa_handler.map(Served::new),
+            inference_handler: cfg.inference_handler.map(Served::new),
+            ssh_handler: cfg.ssh_handler.map(Served::new),
+            ssh_agent_handler: cfg.ssh_agent_handler.map(Served::new),
             agent_slots: HashMap::new(),
             agent_dial_flights: AgentDialFlights::default(),
             coord,
@@ -5764,6 +5773,11 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A handler as `start` hands it to the core.
+    fn serve<H: ?Sized>(handler: Arc<H>) -> Option<Served<H>> {
+        Some(Served::new(handler))
     }
 
     fn member_payload(id: [u8; 32], device: &str) -> CertPayload {
@@ -11279,9 +11293,9 @@ mod tests {
         // future/0140): the agent arm's refusal cannot then be "this core
         // refuses everything", and an arm mis-gated on another service's
         // handler registers instead of refusing.
-        core.stoa_handler = Some(StubHandler::new());
-        core.inference_handler = Some(Arc::new(StubInference));
-        core.ssh_handler = Some(Arc::new(StubSsh {
+        core.stoa_handler = serve(StubHandler::new());
+        core.inference_handler = serve(Arc::new(StubInference));
+        core.ssh_handler = serve(Arc::new(StubSsh {
             admit: false,
             retain: true,
         }));
@@ -11322,7 +11336,7 @@ mod tests {
         );
 
         // Serving ON: the inbound leg registers, with an empty record set.
-        core.ssh_agent_handler = Some(StubAgent::retaining(&[]));
+        core.ssh_agent_handler = serve(StubAgent::retaining(&[]));
         let serving = StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN);
         core.register(Arc::new(serving.clone()), Direction::TheyDialed);
         assert!(
@@ -11441,10 +11455,10 @@ mod tests {
             core.try_install(&snap1, SnapshotSource::File, now_unix())
                 .installed()
         );
-        core.ssh_agent_handler = Some(StubAgent::retaining(&[]));
-        core.stoa_handler = Some(StubHandler::new());
-        core.inference_handler = Some(Arc::new(StubInference));
-        core.ssh_handler = Some(Arc::new(StubSsh {
+        core.ssh_agent_handler = serve(StubAgent::retaining(&[]));
+        core.stoa_handler = serve(StubHandler::new());
+        core.inference_handler = serve(Arc::new(StubInference));
+        core.ssh_handler = serve(Arc::new(StubSsh {
             admit: false,
             retain: true,
         }));
@@ -11674,7 +11688,7 @@ mod tests {
             core.try_install(&snap1, SnapshotSource::File, now_unix())
                 .installed()
         );
-        core.ssh_agent_handler = Some(StubAgent::retaining(&[]));
+        core.ssh_agent_handler = serve(StubAgent::retaining(&[]));
 
         let old = StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN);
         core.register(Arc::new(old.clone()), Direction::TheyDialed);
@@ -11744,7 +11758,7 @@ mod tests {
             core.try_install(&snap1, SnapshotSource::File, now_unix())
                 .installed()
         );
-        core.ssh_agent_handler = Some(StubAgent::retaining(&[]));
+        core.ssh_agent_handler = serve(StubAgent::retaining(&[]));
         let mut seen = Vec::new();
         for _ in 0..crate::ssh_agent::AGENT_PEER_CONNECTION_LIMIT {
             core.register(
@@ -12029,7 +12043,7 @@ mod tests {
             requests: requests.clone(),
             ended: ended.clone(),
         });
-        core.ssh_agent_handler = Some(agent.clone());
+        core.ssh_agent_handler = serve(agent.clone());
 
         let (incoming_tx, incoming_rx) = mpsc::unbounded_channel();
         let conn = Arc::new(ClosingConn {
@@ -12266,13 +12280,13 @@ mod tests {
                 .installed()
         );
         let agent = StubAgent::retaining(&[KEY]);
-        core.ssh_agent_handler = Some(agent.clone());
-        core.ssh_handler = Some(Arc::new(StubSsh {
+        core.ssh_agent_handler = serve(agent.clone());
+        core.ssh_handler = serve(Arc::new(StubSsh {
             admit: false,
             retain: true,
         }));
-        core.stoa_handler = Some(StubHandler::new());
-        core.inference_handler = Some(Arc::new(StubInference));
+        core.stoa_handler = serve(StubHandler::new());
+        core.inference_handler = serve(Arc::new(StubInference));
         core.coord = Some(Arc::new(CoordServerState::new(
             root.root_public_sec1(),
             core.authorized.clone(),
@@ -12748,7 +12762,7 @@ mod tests {
                 .installed()
         );
         let agent = StubAgent::retaining(&[KEY_D, KEY_E]);
-        core.ssh_agent_handler = Some(agent.clone());
+        core.ssh_agent_handler = serve(agent.clone());
 
         let mut conns = Vec::new();
         for (peer, served) in [(id_d, KEY_D), (id_e, KEY_E)] {
@@ -12883,7 +12897,7 @@ mod tests {
             core.try_install(&snap1, SnapshotSource::File, now_unix())
                 .installed()
         );
-        core.ssh_agent_handler = Some(StubAgent::retaining(&[KEY]));
+        core.ssh_agent_handler = serve(StubAgent::retaining(&[KEY]));
         core.register(
             Arc::new(StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN)),
             Direction::TheyDialed,
@@ -12974,10 +12988,11 @@ mod tests {
             ),
         ];
         for (row, set, now, expected) in rows {
-            let handler = Losing {
+            let handler = Arc::new(Losing {
                 judged_at: AtomicU64::new(0),
-            };
-            let got = agent_coverage_close(&handler, id_d, conn, set, now, id_self);
+            });
+            let served = Served::new(handler.clone() as Arc<dyn crate::ssh_agent::SshAgentHandler>);
+            let got = agent_coverage_close(&served, id_d, conn, set, now, id_self);
             assert_eq!(got, Some(expected), "{row}");
             assert_eq!(
                 handler.judged_at.load(SeqCst),
@@ -13076,9 +13091,9 @@ mod tests {
         let ssh = Arc::new(PeerSsh {
             losing: std::sync::Mutex::new(HashSet::new()),
         });
-        core.ssh_handler = Some(ssh.clone());
+        core.ssh_handler = serve(ssh.clone());
         let agent = StubAgent::retaining(&[KEY_D, KEY_E, KEY_F]);
-        core.ssh_agent_handler = Some(agent.clone());
+        core.ssh_agent_handler = serve(agent.clone());
 
         // A served agent connection for `peer`, registered through the
         // production path; returns its stub and key.
@@ -13347,8 +13362,8 @@ mod tests {
             asked: std::sync::Mutex::new(Vec::new()),
             retain: std::sync::atomic::AtomicBool::new(true),
         });
-        core.ssh_handler = Some(ssh.clone());
-        core.ssh_agent_handler = Some(agent.clone());
+        core.ssh_handler = serve(ssh.clone());
+        core.ssh_agent_handler = serve(agent.clone());
 
         // D: a served ssh connection holding an admission and a served agent
         // connection holding a recorded key, through the production events.
@@ -13523,7 +13538,7 @@ mod tests {
             asked: std::sync::Mutex::new(Vec::new()),
             retain: std::sync::atomic::AtomicBool::new(true),
         });
-        core.ssh_agent_handler = Some(agent.clone());
+        core.ssh_agent_handler = serve(agent.clone());
 
         // D: a served agent connection holding a recorded key, through the
         // production event. The stub retains through the setup (the key's
@@ -13702,7 +13717,7 @@ mod tests {
             core.try_install(&snap1, SnapshotSource::File, now_unix())
                 .installed()
         );
-        core.ssh_agent_handler = Some(StubAgent::retaining(&[KEY]));
+        core.ssh_agent_handler = serve(StubAgent::retaining(&[KEY]));
 
         // Aim a key record at a PRESENCE entry, and at the seat's own
         // OUTBOUND agent entry. Both are the shapes the guard forbids.
@@ -13791,7 +13806,7 @@ mod tests {
         );
         // Retains NOTHING: if the clause judged peer-wide rather than
         // per-record, this connection would die.
-        core.ssh_agent_handler = Some(StubAgent::retaining(&[]));
+        core.ssh_agent_handler = serve(StubAgent::retaining(&[]));
         let conn = StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN);
         core.register(Arc::new(conn.clone()), Direction::TheyDialed);
         core.sweep(now_unix());
@@ -13844,8 +13859,8 @@ mod tests {
             core.try_install(&snap1, SnapshotSource::File, now_unix())
                 .installed()
         );
-        core.ssh_agent_handler = Some(StubAgent::retaining(&[]));
-        core.ssh_handler = Some(Arc::new(StubSsh {
+        core.ssh_agent_handler = serve(StubAgent::retaining(&[]));
+        core.ssh_handler = serve(Arc::new(StubSsh {
             admit: false,
             retain: true,
         }));
@@ -13924,7 +13939,7 @@ mod tests {
                 .installed()
         );
         let agent = StubAgent::retaining(&[KEY]);
-        core.ssh_agent_handler = Some(agent.clone());
+        core.ssh_agent_handler = serve(agent.clone());
         let conn = StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN);
         core.register(Arc::new(conn.clone()), Direction::TheyDialed);
         let key = ConnKey {
@@ -14001,7 +14016,7 @@ mod tests {
                 .installed()
         );
         let agent = StubAgent::retaining(&[KEY_D, KEY_E]);
-        core.ssh_agent_handler = Some(agent.clone());
+        core.ssh_agent_handler = serve(agent.clone());
         let mut keys = Vec::new();
         let mut conns = Vec::new();
         for peer in [id_d, id_e] {
@@ -14077,7 +14092,7 @@ mod tests {
                 core.try_install(&snap1, SnapshotSource::File, now_unix())
                     .installed()
             );
-            core.ssh_agent_handler = Some(StubAgent::retaining(&[KEY]));
+            core.ssh_agent_handler = serve(StubAgent::retaining(&[KEY]));
             // The ceiling row's connection rides a relay; the other rows'
             // do not, so the ceiling clause cannot be what closes them
             // (the install already activated a ceiling with no relays).
@@ -14179,7 +14194,7 @@ mod tests {
                 .installed()
         );
         let agent = StubAgent::retaining(&[KEY]);
-        core.ssh_agent_handler = Some(agent.clone());
+        core.ssh_agent_handler = serve(agent.clone());
         let conn = StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN);
         core.register(Arc::new(conn.clone()), Direction::TheyDialed);
         let key = ConnKey {
@@ -14239,7 +14254,7 @@ mod tests {
                 .installed()
         );
         let agent = StubAgent::retaining(&[KEEP, LOSE]);
-        core.ssh_agent_handler = Some(agent.clone());
+        core.ssh_agent_handler = serve(agent.clone());
 
         let keeper = StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN);
         core.register(Arc::new(keeper.clone()), Direction::TheyDialed);
@@ -14395,7 +14410,7 @@ mod tests {
         assert!(!core.registry.contains_key(&id_d));
 
         // Serving ON: registered as Ssh, with no admissions yet.
-        core.ssh_handler = Some(Arc::new(StubSsh {
+        core.ssh_handler = serve(Arc::new(StubSsh {
             admit: true,
             retain: true,
         }));
@@ -14501,7 +14516,7 @@ mod tests {
         );
         // Coverage is present while the admission events are recorded. The
         // test then revokes it before the explicit tick under test.
-        core.ssh_handler = Some(Arc::new(StubSsh {
+        core.ssh_handler = serve(Arc::new(StubSsh {
             admit: true,
             retain: true,
         }));
@@ -14568,7 +14583,7 @@ mod tests {
             vec!["ssh".to_string()]
         );
 
-        core.ssh_handler = Some(Arc::new(StubSsh {
+        core.ssh_handler = serve(Arc::new(StubSsh {
             admit: true,
             retain: false,
         }));
@@ -14659,7 +14674,7 @@ mod tests {
         );
         // A handler that retains NOTHING: every recorded admission the grant
         // clause judges is coverage-lost.
-        core.ssh_handler = Some(Arc::new(StubSsh {
+        core.ssh_handler = serve(Arc::new(StubSsh {
             admit: true,
             retain: false,
         }));
@@ -15251,11 +15266,11 @@ mod tests {
                     .installed()
             );
             // An inbound ssh connection registers only on a serving seat.
-            core.ssh_handler = Some(Arc::new(StubSsh {
+            core.ssh_handler = serve(Arc::new(StubSsh {
                 admit: false,
                 retain: true,
             }));
-            core.ssh_agent_handler = Some(StubAgent::retaining(&[]));
+            core.ssh_agent_handler = serve(StubAgent::retaining(&[]));
 
             let cached = SeededConn::new(id_d, vec![]);
             let inbound_ssh = SeededConn::new(id_d, vec![]);
@@ -15980,7 +15995,7 @@ mod tests {
             core.try_install(&snap1, SnapshotSource::File, now_unix())
                 .installed()
         );
-        core.ssh_handler = Some(Arc::new(StubSsh {
+        core.ssh_handler = serve(Arc::new(StubSsh {
             admit: true,
             retain: false,
         }));
@@ -16037,7 +16052,7 @@ mod tests {
         );
         // Coverage is present when the stream is admitted. It flips to gone
         // immediately before the install wake under test.
-        core.ssh_handler = Some(Arc::new(StubSsh {
+        core.ssh_handler = serve(Arc::new(StubSsh {
             admit: true,
             retain: true,
         }));
@@ -16072,7 +16087,7 @@ mod tests {
              what is under test"
         );
 
-        core.ssh_handler = Some(Arc::new(StubSsh {
+        core.ssh_handler = serve(Arc::new(StubSsh {
             admit: true,
             retain: false,
         }));
@@ -16130,7 +16145,7 @@ mod tests {
             core.try_install(&snap1, SnapshotSource::File, now_unix())
                 .installed()
         );
-        core.ssh_handler = Some(Arc::new(StubSsh {
+        core.ssh_handler = serve(Arc::new(StubSsh {
             admit: true,
             retain: false,
         }));
@@ -18343,8 +18358,7 @@ mod tests {
                 let accepted: Arc<dyn MeshConn> = Arc::from(accepted.unwrap());
                 tokio::spawn(serve_inference_conn(
                     accepted.clone(),
-                    handler.clone(),
-                    set.clone(),
+                    Served::new(handler.clone()).behind(CarrierGate::new(id_a, set.clone())),
                     linger,
                 ));
                 (dialed.unwrap(), accepted)
@@ -18929,13 +18943,13 @@ mod tests {
                 core.try_install(&snap, SnapshotSource::File, now_unix())
                     .installed()
             );
-            core.stoa_handler = Some(StubHandler::new());
-            core.inference_handler = Some(Arc::new(StubInference));
-            core.ssh_handler = Some(Arc::new(StubSsh {
+            core.stoa_handler = serve(StubHandler::new());
+            core.inference_handler = serve(Arc::new(StubInference));
+            core.ssh_handler = serve(Arc::new(StubSsh {
                 admit: true,
                 retain: true,
             }));
-            core.ssh_agent_handler = Some(StubAgent::retaining(&[]));
+            core.ssh_agent_handler = serve(StubAgent::retaining(&[]));
             core.coord = Some(Arc::new(CoordServerState::new(
                 root.root_public_sec1(),
                 authorized,
@@ -19494,6 +19508,1140 @@ mod tests {
                     "the keyless carrier's connection reached the registry"
                 );
             }
+        }
+    }
+
+    /// Coordinator-roles part 1, pin 14: the carrier check at each request and
+    /// each independent send (`crate::carrier`), through the serving tasks the
+    /// supervisor itself starts. A connection registers while its peer is keyed
+    /// (epoch 2), the next set lands by the installed set's own write lock
+    /// (epoch 3), and no sweep runs, so nothing but the check can refuse. The
+    /// handlers refuse nothing on their own account: each records the call and
+    /// answers.
+    mod carrier_check {
+        use super::registration_order::{SELF_UUID, TARGET_UUID, serving_core};
+        use super::*;
+        use crate::coord::{
+            CoordRequest, DirectoryPublish, DirectoryQuery, FetchRequest, NodeAddr, Notify,
+            PublishRequest, coord_request,
+        };
+        use crate::inference::{
+            InfChunk, InfEnd, InfFrame, InfHeader, InferenceOutcome, inf_frame,
+        };
+        use crate::keepalive::{FRAME_LEN, Frame, decode, encode};
+        use crate::ssh::{SshAdmission, SshHandler, SshOpen, SshOpenFrame, SshStreamClosed};
+        use crate::ssh_agent::{
+            AgentFrame, AgentKeySink, AgentOpen, AgentOpenFrame, AgentOpenVerdict, AgentOutcome,
+            AgentPeerSlots, AgentRequest, AgentSession, AgentStreamEnd, AttestedPrincipalProto,
+            SshAgentHandler, agent_frame,
+        };
+        use crate::stoa::{StoaRefused, StoaRequest, StoaResponse, stoa_response};
+        use proxenos_mesh_cert::{
+            CapabilityEnvelope, CapabilityEnvelopePayload, CapabilityKey, mint_envelope,
+            verify_envelope,
+        };
+        use std::pin::Pin;
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        use std::task::{Context, Poll};
+        use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
+        use tokio::io::{DuplexStream, ReadBuf};
+
+        const SPARE_UUID: &str = "00000000-0000-4000-8000-0000000000a4";
+        const ISSUER_UUID: &str = "00000000-0000-4000-8000-0000000000a5";
+        /// What every handler here answers.
+        const COUNTED: &str = "counted";
+
+        /// What the set at epoch 3 does.
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        enum Next {
+            /// The carrier stays a member and loses its key.
+            KeyDropped,
+            /// The carrier leaves the set.
+            Removed,
+            /// The carrier's certificate is past its expiry.
+            Lapsed,
+            /// The control: another member loses its key. The carrier is
+            /// admitted with the same timing, and its handler sees epoch 3.
+            SpareDropped,
+        }
+        const EVERY: [Next; 4] = [
+            Next::KeyDropped,
+            Next::Removed,
+            Next::Lapsed,
+            Next::SpareDropped,
+        ];
+
+        /// One end of an in-memory stream that counts what the serving side
+        /// has read, so a test knows when it holds a whole request.
+        struct Tapped {
+            inner: DuplexStream,
+            read: Arc<AtomicUsize>,
+        }
+
+        impl AsyncRead for Tapped {
+            fn poll_read(
+                mut self: Pin<&mut Self>,
+                cx: &mut Context<'_>,
+                buf: &mut ReadBuf<'_>,
+            ) -> Poll<std::io::Result<()>> {
+                let before = buf.filled().len();
+                let polled = Pin::new(&mut self.inner).poll_read(cx, buf);
+                self.read.fetch_add(buf.filled().len() - before, SeqCst);
+                polled
+            }
+        }
+
+        impl AsyncWrite for Tapped {
+            fn poll_write(
+                mut self: Pin<&mut Self>,
+                cx: &mut Context<'_>,
+                buf: &[u8],
+            ) -> Poll<std::io::Result<usize>> {
+                Pin::new(&mut self.inner).poll_write(cx, buf)
+            }
+            fn poll_flush(
+                mut self: Pin<&mut Self>,
+                cx: &mut Context<'_>,
+            ) -> Poll<std::io::Result<()>> {
+                Pin::new(&mut self.inner).poll_flush(cx)
+            }
+            fn poll_shutdown(
+                mut self: Pin<&mut Self>,
+                cx: &mut Context<'_>,
+            ) -> Poll<std::io::Result<()>> {
+                Pin::new(&mut self.inner).poll_shutdown(cx)
+            }
+        }
+
+        impl MeshStream for Tapped {
+            fn reset(&mut self) {}
+        }
+
+        /// A connection whose peer is the test: it accepts the streams the test
+        /// opens, hands the test the ones the seat opens, and records closes.
+        struct PeerConn {
+            peer: MeshId,
+            alpn: Vec<u8>,
+            incoming: tokio::sync::Mutex<mpsc::UnboundedReceiver<Tapped>>,
+            opened: mpsc::UnboundedSender<DuplexStream>,
+            /// One permit per stream the seat may open; an open waits for one.
+            may_open: tokio::sync::Semaphore,
+            opening: AtomicUsize,
+            closes: std::sync::Mutex<CloseRecord>,
+        }
+
+        #[async_trait::async_trait]
+        impl MeshConn for PeerConn {
+            fn peer_id(&self) -> MeshId {
+                self.peer
+            }
+            fn alpn(&self) -> Vec<u8> {
+                self.alpn.clone()
+            }
+            fn path(&self) -> PathMetrics {
+                PathMetrics::default()
+            }
+            fn rx_datagrams(&self) -> u64 {
+                0
+            }
+            async fn open_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
+                self.opening.fetch_add(1, SeqCst);
+                self.may_open.acquire().await.unwrap().forget();
+                let (ours, theirs) = tokio::io::duplex(1 << 16);
+                let _ = self.opened.send(theirs);
+                Ok(Box::new(PlainMeshStream::new(ours)))
+            }
+            async fn accept_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
+                match self.incoming.lock().await.recv().await {
+                    Some(stream) => Ok(Box::new(stream)),
+                    None => Err(MeshError::Stream("the test is over".into())),
+                }
+            }
+            fn close(&self, code: u32, reason: &[u8]) {
+                self.closes.lock().unwrap().push((code, reason.to_vec()));
+            }
+            async fn closed(&self) -> CloseCause {
+                std::future::pending().await
+            }
+        }
+
+        /// What the handlers saw: the epoch they were handed, and whether the
+        /// envelope of the request verified against that set.
+        #[derive(Default)]
+        struct Seen {
+            epochs: Vec<u64>,
+            envelopes: Vec<bool>,
+            requests: Vec<Vec<u8>>,
+            ended: Vec<(AgentStreamEnd, u64)>,
+        }
+
+        /// Every handler a seat has, answering [`COUNTED`] to whatever reaches
+        /// it. `hold` names the request that waits for a permit first.
+        #[derive(Clone)]
+        struct Counting {
+            local: MeshId,
+            peer: MeshId,
+            seen: Arc<std::sync::Mutex<Seen>>,
+            hold: Arc<tokio::sync::Semaphore>,
+        }
+
+        impl Counting {
+            fn record(&self, peer: MeshId, set: &AuthorizedSet, by: Option<CapabilityEnvelope>) {
+                assert_eq!(peer, self.peer, "the handler is told the connection's peer");
+                let mut seen = self.seen.lock().unwrap();
+                seen.epochs.push(set.epoch());
+                if let Some(by) = by {
+                    let ok = verify_envelope(&by, &self.local, set, now_unix()).is_ok();
+                    seen.envelopes.push(ok);
+                }
+            }
+            async fn held(&self) {
+                self.hold.acquire().await.unwrap().forget();
+            }
+        }
+
+        #[async_trait::async_trait]
+        impl StoaHandler for Counting {
+            async fn handle(
+                &self,
+                peer: MeshId,
+                set: AuthorizedSet,
+                request: StoaRequest,
+            ) -> StoaResponse {
+                self.record(peer, &set, request.envelope);
+                self.held().await;
+                StoaResponse {
+                    body: Some(stoa_response::Body::Refused(StoaRefused {
+                        reason: COUNTED.into(),
+                    })),
+                }
+            }
+        }
+
+        #[async_trait::async_trait]
+        impl InferenceHandler for Counting {
+            async fn serve(
+                &self,
+                peer: MeshId,
+                set: AuthorizedSet,
+                header: InfHeader,
+                _body: Vec<u8>,
+            ) -> InferenceOutcome {
+                self.record(peer, &set, header.envelope);
+                InferenceOutcome::Refused {
+                    reason: COUNTED.into(),
+                }
+            }
+        }
+
+        #[async_trait::async_trait]
+        impl SshHandler for Counting {
+            async fn admit(
+                &self,
+                peer: MeshId,
+                set: AuthorizedSet,
+                _open: SshOpen,
+            ) -> SshAdmission {
+                self.record(peer, &set, None);
+                SshAdmission::Refused {
+                    reason: COUNTED.into(),
+                }
+            }
+            fn retains(&self, _: MeshId, _: &AuthorizedSet, _: &str, _: u64) -> bool {
+                true
+            }
+            fn stream_closed(&self, _: MeshId, _: SshStreamClosed) {}
+        }
+
+        /// An agent handler that refuses every open it is asked about.
+        struct RefusingAgent(Counting);
+
+        #[async_trait::async_trait]
+        impl SshAgentHandler for RefusingAgent {
+            async fn open(
+                &self,
+                peer: MeshId,
+                set: AuthorizedSet,
+                _open: AgentOpen,
+            ) -> AgentOpenVerdict {
+                self.0.record(peer, &set, None);
+                AgentOpenVerdict::Refused {
+                    reason: COUNTED.into(),
+                }
+            }
+            fn retains_key(&self, _: MeshId, _: &AuthorizedSet, _: &str, _: u64) -> bool {
+                true
+            }
+        }
+
+        /// An agent handler that accepts, and whose sessions wait for a permit
+        /// before each reply.
+        struct AcceptingAgent(Counting);
+
+        #[async_trait::async_trait]
+        impl SshAgentHandler for AcceptingAgent {
+            async fn open(
+                &self,
+                _peer: MeshId,
+                _set: AuthorizedSet,
+                _open: AgentOpen,
+            ) -> AgentOpenVerdict {
+                AgentOpenVerdict::Accepted(Box::new(self.0.clone()))
+            }
+            fn retains_key(&self, _: MeshId, _: &AuthorizedSet, _: &str, _: u64) -> bool {
+                true
+            }
+        }
+
+        #[async_trait::async_trait]
+        impl AgentSession for Counting {
+            async fn request(
+                &mut self,
+                peer: MeshId,
+                set: AuthorizedSet,
+                message: zeroize::Zeroizing<Vec<u8>>,
+                _keys: &dyn AgentKeySink,
+            ) -> AgentOutcome {
+                self.record(peer, &set, None);
+                self.seen.lock().unwrap().requests.push(message.to_vec());
+                self.held().await;
+                AgentOutcome::Reply(COUNTED.as_bytes().to_vec().into())
+            }
+            async fn ended(self: Box<Self>, end: AgentStreamEnd, requests: u64) {
+                self.seen.lock().unwrap().ended.push((end, requests));
+            }
+        }
+
+        /// Wait for `what`, polling: the timers here only bound a failure.
+        async fn until(what: &str, mut ready: impl FnMut() -> bool) {
+            tokio::time::timeout(PATIENCE, async {
+                while !ready() {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+            })
+            .await
+            .unwrap_or_else(|_| panic!("never happened: {what}"));
+        }
+
+        fn frame<M: Message>(message: &M) -> Vec<u8> {
+            let body = message.encode_to_vec();
+            let mut out = u32::try_from(body.len()).unwrap().to_be_bytes().to_vec();
+            out.extend_from_slice(&body);
+            out
+        }
+
+        /// The peer's end of a stream it opened.
+        struct PeerStream {
+            io: DuplexStream,
+            read: Arc<AtomicUsize>,
+            sent: usize,
+        }
+
+        impl PeerStream {
+            /// Write `bytes` and wait until the serving task has read them all.
+            async fn deliver(&mut self, bytes: &[u8]) {
+                self.io.write_all(bytes).await.unwrap();
+                self.sent += bytes.len();
+                let (read, sent) = (self.read.clone(), self.sent);
+                until("the serving task reads what was sent", || {
+                    read.load(SeqCst) == sent
+                })
+                .await;
+            }
+            async fn next<M: Message + Default>(&mut self) -> M {
+                tokio::time::timeout(PATIENCE, crate::coord::read_frame(&mut self.io))
+                    .await
+                    .expect("an answer")
+                    .unwrap()
+            }
+            async fn ping_frame(&mut self) -> Frame {
+                let mut buf = [0u8; FRAME_LEN];
+                tokio::time::timeout(PATIENCE, self.io.read_exact(&mut buf))
+                    .await
+                    .expect("a presence frame")
+                    .unwrap();
+                decode(&buf).unwrap()
+            }
+            /// Everything else the seat sends, up to the stream's end.
+            async fn rest(mut self) -> Vec<u8> {
+                let mut bytes = Vec::new();
+                tokio::time::timeout(PATIENCE, self.io.read_to_end(&mut bytes))
+                    .await
+                    .expect("the seat ends the stream")
+                    .unwrap();
+                bytes
+            }
+        }
+
+        /// The next set's install, stopped at its write lock: nothing can read
+        /// the set until `publish`.
+        struct HeldInstall {
+            go: std::sync::mpsc::Sender<()>,
+            thread: std::thread::JoinHandle<()>,
+        }
+
+        impl HeldInstall {
+            fn publish(self) {
+                self.go.send(()).unwrap();
+                self.thread.join().unwrap();
+            }
+        }
+
+        struct Rig {
+            core: SupervisorCore,
+            root: MeshRoot,
+            issuer: CapabilityKey,
+            /// This seat, the carrier, a spare member and the envelopes'
+            /// issuer, in that order.
+            ids: [MeshId; 4],
+            handlers: Counting,
+            conn: Arc<PeerConn>,
+            streams: mpsc::UnboundedSender<Tapped>,
+            opened: mpsc::UnboundedReceiver<DuplexStream>,
+            events: Option<mpsc::Receiver<Event>>,
+            /// `Publish` requests that reached the supervisor's loop.
+            publishes: Arc<AtomicUsize>,
+        }
+
+        impl Rig {
+            /// Everything configured and the epoch-2 set installed; nothing is
+            /// registered yet.
+            async fn new(alpn: &[u8]) -> Self {
+                let (mut core, root, id_self, id_peer) = serving_core().await;
+                let ids = [
+                    id_self,
+                    id_peer,
+                    *random_secret().public().as_bytes(),
+                    *random_secret().public().as_bytes(),
+                ];
+                let handlers = Counting {
+                    local: id_self,
+                    peer: id_peer,
+                    seen: Arc::default(),
+                    hold: Arc::new(tokio::sync::Semaphore::new(1000)),
+                };
+                core.stoa_handler = serve(Arc::new(handlers.clone()));
+                core.inference_handler = serve(Arc::new(handlers.clone()));
+                core.ssh_handler = serve(Arc::new(handlers.clone()));
+                core.ssh_agent_handler = serve(Arc::new(RefusingAgent(handlers.clone())));
+                // `det_core` drops its receiver; the presence tasks end on
+                // their first report without one.
+                let (tx, events) = mpsc::channel(1);
+                core.tx = tx;
+                let (streams, incoming) = mpsc::unbounded_channel();
+                let (opened_tx, opened) = mpsc::unbounded_channel();
+                let conn = Arc::new(PeerConn {
+                    peer: id_peer,
+                    alpn: alpn.to_vec(),
+                    incoming: tokio::sync::Mutex::new(incoming),
+                    opened: opened_tx,
+                    may_open: tokio::sync::Semaphore::new(0),
+                    opening: AtomicUsize::new(0),
+                    closes: std::sync::Mutex::default(),
+                });
+                let mut rig = Self {
+                    core,
+                    root,
+                    issuer: CapabilityKey::from_seed(&[9u8; 32]),
+                    ids,
+                    handlers,
+                    conn,
+                    streams,
+                    opened,
+                    events: Some(events),
+                    publishes: Arc::default(),
+                };
+                let first = rig.snapshot(2, None);
+                assert!(
+                    rig.core
+                        .try_install(&first, SnapshotSource::File, now_unix())
+                        .installed()
+                );
+                rig
+            }
+
+            /// The encoded snapshot at `epoch`, with every member keyed but
+            /// for what `next` does.
+            fn snapshot(&self, epoch: u64, next: Option<Next>) -> Vec<u8> {
+                let [local, peer, spare, issuer] = self.ids;
+                let certs: Vec<_> = [
+                    (local, SELF_UUID),
+                    (peer, TARGET_UUID),
+                    (spare, SPARE_UUID),
+                    (issuer, ISSUER_UUID),
+                ]
+                .into_iter()
+                .filter(|(id, _)| !(*id == peer && next == Some(Next::Removed)))
+                .map(|(id, device)| {
+                    let mut cert = member_payload(id, device);
+                    if id == issuer {
+                        cert.capability_pubkey = self.issuer.public_bytes().to_vec();
+                    }
+                    if (id == peer && next == Some(Next::KeyDropped))
+                        || (id == spare && next == Some(Next::SpareDropped))
+                    {
+                        cert.capability_pubkey = vec![];
+                    }
+                    if id == peer && next == Some(Next::Lapsed) {
+                        cert.not_after_unix = now_unix() - 60;
+                    }
+                    self.root.mint(cert).unwrap()
+                })
+                .collect();
+                self.root
+                    .sign_snapshot(epoch, &certs, &[])
+                    .unwrap()
+                    .encode_to_vec()
+            }
+
+            /// Stop the install of `next` at its write lock. The test writes the
+            /// handle the supervisor alone writes elsewhere, because what is
+            /// under test is the order against that write. A lapse needs no
+            /// install in life; here it is a set verified while the
+            /// certificate was still good.
+            fn hold_install(&self, epoch: u64, next: Next) -> HeldInstall {
+                let verified_at = match next {
+                    Next::Lapsed => now_unix() - 3600,
+                    _ => now_unix(),
+                };
+                let set = AuthorizedSet::from_snapshot(
+                    &SignedSnapshot::decode(self.snapshot(epoch, Some(next)).as_slice()).unwrap(),
+                    &self.root.root_public_sec1(),
+                    verified_at,
+                    VerifierPolicy::AllowDevSoftware,
+                )
+                .unwrap();
+                let authorized = self.core.authorized.clone();
+                let (locked_tx, locked) = std::sync::mpsc::channel();
+                let (go, gone) = std::sync::mpsc::channel();
+                let thread = std::thread::spawn(move || {
+                    let mut installed = authorized.write().unwrap();
+                    locked_tx.send(()).unwrap();
+                    gone.recv().unwrap();
+                    *installed = set;
+                });
+                locked.recv().unwrap();
+                HeldInstall { go, thread }
+            }
+
+            /// Register the connection, and drain the supervisor's channel
+            /// unless the test took it.
+            fn register(&mut self) {
+                if let Some(mut events) = self.events.take() {
+                    let publishes = self.publishes.clone();
+                    tokio::spawn(async move {
+                        while let Some(event) = events.recv().await {
+                            if let Event::InboundPublish { .. } = event {
+                                publishes.fetch_add(1, SeqCst);
+                            }
+                        }
+                    });
+                }
+                assert!(self.core.register(self.conn.clone(), Direction::TheyDialed));
+            }
+
+            fn open(&self) -> PeerStream {
+                let (io, theirs) = tokio::io::duplex(1 << 20);
+                let read = Arc::new(AtomicUsize::new(0));
+                let stream = Tapped {
+                    inner: theirs,
+                    read: read.clone(),
+                };
+                assert!(self.streams.send(stream).is_ok(), "the rig's connection");
+                PeerStream { io, read, sent: 0 }
+            }
+
+            /// One whole request on a stream of its own, and the answer.
+            async fn ask(&self, request: &[u8]) -> Vec<u8> {
+                let mut stream = self.open();
+                stream.deliver(request).await;
+                stream.rest().await
+            }
+
+            /// One request held across an install: the serving task is inside
+            /// its read of the last byte when the install takes the lock, and
+            /// holds the whole request when the set is published.
+            async fn ask_across(&self, request: &[u8], epoch: u64, next: Next) -> Vec<u8> {
+                let (last, head) = request.split_last().unwrap();
+                let mut stream = self.open();
+                stream.deliver(head).await;
+                let install = self.hold_install(epoch, next);
+                stream.deliver(&[*last]).await;
+                install.publish();
+                stream.rest().await
+            }
+
+            /// Handler calls, and publishes that reached the loop.
+            fn ran(&self) -> usize {
+                self.handlers.seen.lock().unwrap().epochs.len() + self.publishes.load(SeqCst)
+            }
+
+            fn closes(&self) -> CloseRecord {
+                self.conn.closes.lock().unwrap().clone()
+            }
+
+            /// An envelope the issuer, still keyed in every set here, minted
+            /// for this seat: never the reason a carrier is refused.
+            fn envelope(&self) -> CapabilityEnvelope {
+                let now = now_unix();
+                mint_envelope(
+                    &self.issuer,
+                    CapabilityEnvelopePayload {
+                        format_version: 0, // stamped by mint
+                        grant_payload: vec![1],
+                        issuer_device_uuid: ISSUER_UUID.into(),
+                        audience_device_uuid: SELF_UUID.into(),
+                        issued_at_unix: now,
+                        expires_at_unix: now + 60,
+                        on_behalf_of_session: "00000000-0000-0000-0000-000000000000".into(),
+                    },
+                )
+                .unwrap()
+            }
+
+            fn stoa_request(&self) -> Vec<u8> {
+                frame(&StoaRequest {
+                    envelope: Some(self.envelope()),
+                    op: None,
+                })
+            }
+
+            fn inference_request(&self) -> Vec<u8> {
+                inference_frames([
+                    inf_frame::Body::Header(InfHeader {
+                        envelope: Some(self.envelope()),
+                        ..Default::default()
+                    }),
+                    inf_frame::Body::Chunk(InfChunk {
+                        data: b"{}".to_vec(),
+                    }),
+                    inf_frame::Body::End(InfEnd {}),
+                ])
+            }
+        }
+
+        fn inference_frames<const N: usize>(bodies: [inf_frame::Body; N]) -> Vec<u8> {
+            bodies
+                .into_iter()
+                .flat_map(|body| frame(&InfFrame { body: Some(body) }))
+                .collect()
+        }
+
+        fn coord(body: coord_request::Body) -> Vec<u8> {
+            frame(&CoordRequest { body: Some(body) })
+        }
+
+        fn ssh_open() -> Vec<u8> {
+            frame(&SshOpenFrame {
+                target_service: "ssh".into(),
+            })
+        }
+
+        fn agent_open() -> Vec<u8> {
+            frame(&AgentOpenFrame {
+                correlation_id: "3f2504e0-4f89-41d3-9a0c-0305e82c3301".into(),
+                principal: Some(AttestedPrincipalProto {
+                    sandbox_id: "00000000-0000-4000-8000-0000000005b0".into(),
+                    recipe_content_hash: "0123456789abcdef".repeat(4),
+                }),
+            })
+        }
+
+        fn agent_request(message: &[u8]) -> Vec<u8> {
+            frame(&AgentFrame {
+                body: Some(agent_frame::Body::Request(AgentRequest {
+                    message: message.to_vec(),
+                })),
+            })
+        }
+
+        /// Whether `answer` holds `word`; an empty word asks for any answer.
+        fn says(answer: &[u8], word: &str) -> bool {
+            match word.len() {
+                0 => !answer.is_empty(),
+                n => answer.windows(n).any(|w| w == word.as_bytes()),
+            }
+        }
+
+        /// One row of the incoming table: the same request, held across each
+        /// install. A carrier the new set refuses gets no byte and runs
+        /// nothing; the control gets `word` after `runs` calls, judged against
+        /// the new set. The connection is left to the sweep.
+        async fn held_row(
+            alpn: &[u8],
+            request: impl Fn(&Rig) -> Vec<u8>,
+            prepare: impl Fn(&mut Rig),
+            word: &str,
+            runs: usize,
+        ) {
+            let mut got = vec![];
+            for next in EVERY {
+                let mut rig = Rig::new(alpn).await;
+                prepare(&mut rig);
+                rig.register();
+                let request = request(&rig);
+                let answer = rig.ask_across(&request, 3, next).await;
+                assert!(rig.closes().is_empty(), "{next:?}: closing is the sweep's");
+                {
+                    let seen = rig.handlers.seen.lock().unwrap();
+                    assert!(seen.epochs.iter().all(|e| *e == 3), "{next:?}: a stale set");
+                    assert!(seen.envelopes.iter().all(|ok| *ok), "{next:?}");
+                }
+                got.push((next, rig.ran(), answer.len().min(1), says(&answer, word)));
+            }
+            assert_eq!(
+                got,
+                [
+                    (Next::KeyDropped, 0, 0, false),
+                    (Next::Removed, 0, 0, false),
+                    (Next::Lapsed, 0, 0, false),
+                    (Next::SpareDropped, runs, 1, true),
+                ],
+                "(the install, calls that ran, whether anything was answered, the expected answer)"
+            );
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+        async fn a_held_stoa_request_is_judged_by_the_set_just_installed() {
+            held_row(STOA_ALPN, Rig::stoa_request, |_| {}, COUNTED, 1).await;
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+        async fn a_held_inference_request_is_judged_by_the_set_just_installed() {
+            held_row(INFERENCE_ALPN, Rig::inference_request, |_| {}, COUNTED, 1).await;
+        }
+
+        /// The three malformed shapes: no header first, a second header, and a
+        /// body over the cap.
+        #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+        async fn a_held_malformed_inference_request_is_not_answered() {
+            let header = || inf_frame::Body::Header(InfHeader::default());
+            let no_header = inference_frames([inf_frame::Body::End(InfEnd {})]);
+            let two_headers = inference_frames([header(), header()]);
+            let mut over_cap = inference_frames([header()]);
+            let chunk = inference_frames([inf_frame::Body::Chunk(InfChunk {
+                data: vec![0; 2 * 1024 * 1024],
+            })]);
+            let chunks = proxenos_types::MAX_REQUEST_BODY_BYTES / (2 * 1024 * 1024) + 1;
+            over_cap.extend(chunk.repeat(chunks));
+            for request in [no_header, two_headers, over_cap] {
+                held_row(INFERENCE_ALPN, |_| request.clone(), |_| {}, "malformed", 0).await;
+            }
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+        async fn a_held_ssh_stream_is_judged_by_the_set_just_installed() {
+            held_row(SSH_ALPN, |_| ssh_open(), |_| {}, COUNTED, 1).await;
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+        async fn a_held_agent_open_is_judged_by_the_set_just_installed() {
+            held_row(crate::SSH_AGENT_ALPN, |_| agent_open(), |_| {}, COUNTED, 1).await;
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+        async fn a_held_malformed_agent_open_is_not_answered() {
+            let malformed = frame(&AgentOpenFrame {
+                correlation_id: "not a uuid".into(),
+                principal: None,
+            });
+            held_row(
+                crate::SSH_AGENT_ALPN,
+                |_| malformed.clone(),
+                |_| {},
+                "malformed",
+                0,
+            )
+            .await;
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+        async fn a_held_agent_open_over_the_stream_limit_is_not_answered() {
+            held_row(
+                crate::SSH_AGENT_ALPN,
+                |_| agent_open(),
+                |rig| {
+                    let full = Arc::new(AgentPeerSlots::new(0));
+                    rig.core.agent_slots.insert(rig.ids[1], full);
+                },
+                "peer_stream_limit",
+                0,
+            )
+            .await;
+        }
+
+        /// The four requests a seat's coordinator serves. The set is swapped
+        /// without the epoch watch firing, so the loop's own membership check
+        /// cannot stand in for the one under test.
+        #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+        async fn a_held_coord_request_is_judged_by_the_set_just_installed() {
+            let fetch = |rig: &Rig| {
+                coord(coord_request::Body::Fetch(FetchRequest {
+                    authority_key_sec1: rig.root.root_public_sec1(),
+                    installed_epoch: 2,
+                }))
+            };
+            held_row(COORD_ALPN, fetch, |_| {}, "", 0).await;
+            let query = |_: &Rig| coord(coord_request::Body::DirQuery(DirectoryQuery {}));
+            let listed = |rig: &mut Rig| {
+                let state = rig.core.coord.clone().unwrap();
+                let entry = NodeAddr {
+                    endpoint_id: rig.ids[0].to_vec(),
+                    services: vec!["listed".into()],
+                    ..Default::default()
+                };
+                state.directory_publish(rig.ids[0], entry).unwrap();
+            };
+            held_row(COORD_ALPN, query, listed, "listed", 0).await;
+            let publish_entry = |rig: &Rig| {
+                coord(coord_request::Body::DirPublish(DirectoryPublish {
+                    entry: Some(NodeAddr {
+                        endpoint_id: rig.ids[1].to_vec(),
+                        ..Default::default()
+                    }),
+                }))
+            };
+            held_row(COORD_ALPN, publish_entry, |_| {}, "", 0).await;
+            let publish = |_: &Rig| {
+                coord(coord_request::Body::Publish(PublishRequest {
+                    snapshot: vec![1],
+                }))
+            };
+            held_row(COORD_ALPN, publish, |_| {}, "", 1).await;
+        }
+
+        /// A Notify is withheld when the set changes after the loop's own
+        /// membership check, while the seat is still opening the stream.
+        #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+        async fn a_notify_is_judged_after_its_stream_opens() {
+            for next in EVERY {
+                let mut rig = Rig::new(COORD_ALPN).await;
+                rig.register();
+                // One request answered: the loop is past its entry check.
+                let query = coord(coord_request::Body::DirQuery(DirectoryQuery {}));
+                rig.ask(&query).await;
+                let same = rig.snapshot(3, None);
+                assert!(
+                    rig.core
+                        .try_install(&same, SnapshotSource::File, now_unix())
+                        .installed()
+                );
+                until("the Notify's stream is being opened", || {
+                    rig.conn.opening.load(SeqCst) == 1
+                })
+                .await;
+
+                rig.hold_install(4, next).publish();
+                rig.conn.may_open.add_permits(1);
+
+                let io = rig.opened.recv().await.unwrap();
+                let pushed = PeerStream {
+                    io,
+                    read: Arc::default(),
+                    sent: 0,
+                }
+                .rest()
+                .await;
+                if next == Next::SpareDropped {
+                    let notify = Notify::decode(&pushed[4..]).unwrap();
+                    assert_eq!(notify.epoch, 3, "the control");
+                } else {
+                    assert_eq!(pushed, b"", "{next:?}: a Notify was sent");
+                }
+                // A withheld Notify ends nothing: admitted again, the peer is
+                // answered on the same connection.
+                rig.hold_install(5, Next::SpareDropped).publish();
+                assert_ne!(rig.ask(&query).await, b"", "{next:?}: not served again");
+                assert!(rig.closes().is_empty(), "{next:?}: closing is the sweep's");
+            }
+        }
+
+        /// The Pong side. The refused Ping is dropped, its stream stays open,
+        /// and once the peer is admitted again its next Ping is answered
+        /// there.
+        #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+        async fn a_held_ping_gets_no_pong_and_its_stream_is_served_after_a_renewal() {
+            for next in EVERY {
+                let mut rig = Rig::new(PRESENCE_ALPN).await;
+                rig.register();
+                let mut pings = rig.open();
+                pings.deliver(&encode(Frame::Ping(1))).await;
+                assert_eq!(pings.ping_frame().await, Frame::Pong(1));
+
+                let second = encode(Frame::Ping(2));
+                pings.deliver(&second[..FRAME_LEN - 1]).await;
+                let install = rig.hold_install(3, next);
+                pings.deliver(&second[FRAME_LEN - 1..]).await;
+                install.publish();
+
+                // The task reads on only once it is done with Ping 2, so that
+                // one is judged before the renewal.
+                let third = encode(Frame::Ping(3));
+                pings.deliver(&third[..FRAME_LEN - 1]).await;
+                rig.hold_install(4, Next::SpareDropped).publish();
+                pings.deliver(&third[FRAME_LEN - 1..]).await;
+
+                let mut pongs = vec![pings.ping_frame().await];
+                if next == Next::SpareDropped {
+                    pongs.push(pings.ping_frame().await);
+                    assert_eq!(pongs, [Frame::Pong(2), Frame::Pong(3)], "the control");
+                } else {
+                    assert_eq!(pongs, [Frame::Pong(3)], "{next:?}");
+                }
+                assert!(rig.closes().is_empty(), "{next:?}: closing is the sweep's");
+            }
+        }
+
+        /// The Ping side. A refused Ping is not sent and is not counted as
+        /// missed, the tick still reports the path, and the next Ping goes out
+        /// once the peer is admitted again.
+        #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+        async fn a_refused_ping_is_neither_sent_nor_counted_and_the_task_ticks_on() {
+            async fn event(events: &mut mpsc::Receiver<Event>) -> &'static str {
+                match tokio::time::timeout(PATIENCE, events.recv())
+                    .await
+                    .expect("the pinger ticks")
+                    .expect("the pinger lives")
+                {
+                    Event::PathReportTick { .. } => "tick",
+                    Event::MissedPing { .. } => "missed",
+                    Event::Pong { .. } => "pong",
+                    _ => "another",
+                }
+            }
+            for next in EVERY {
+                let mut rig = Rig::new(PRESENCE_ALPN).await;
+                rig.core.keepalive.interval = Duration::from_millis(1);
+                rig.conn.may_open.add_permits(1);
+                let mut events = rig.events.take().unwrap();
+                rig.register();
+                let mut pings = PeerStream {
+                    io: rig.opened.recv().await.unwrap(),
+                    read: Arc::default(),
+                    sent: 0,
+                };
+                assert_eq!(pings.ping_frame().await, Frame::Ping(1));
+
+                // The channel holds one event and tick 1's report is in it, so
+                // the second tick waits there with its Ping still to judge.
+                rig.hold_install(3, next).publish();
+                for expected in ["tick", "tick", "missed", "tick"] {
+                    assert_eq!(event(&mut events).await, expected, "{next:?}");
+                }
+                // The third tick's report is out: the second Ping is settled.
+                let sent =
+                    tokio::time::timeout(Duration::from_millis(20), pings.ping_frame()).await;
+                if next == Next::SpareDropped {
+                    assert_eq!(sent.expect("the control"), Frame::Ping(2));
+                    continue;
+                }
+                assert!(sent.is_err(), "{next:?}: sent {sent:?}");
+
+                // Answer the one Ping that did go out. Nothing is owed after
+                // that, so no tick may report a miss.
+                pings.io.write_all(&encode(Frame::Pong(1))).await.unwrap();
+                while event(&mut events).await != "pong" {}
+                for _ in 0..3 {
+                    assert_eq!(event(&mut events).await, "tick", "{next:?}");
+                }
+
+                rig.hold_install(4, Next::SpareDropped).publish();
+                tokio::spawn(async move { while events.recv().await.is_some() {} });
+                assert_eq!(pings.ping_frame().await, Frame::Ping(2), "{next:?}");
+                assert!(rig.closes().is_empty(), "{next:?}: closing is the sweep's");
+            }
+        }
+
+        /// An accepted agent stream outlives the set it opened under, so each
+        /// later message is judged again, after it has waited its turn. The
+        /// request already running finishes: that is the admission made
+        /// before.
+        #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+        async fn an_agent_message_waiting_its_turn_is_judged_by_the_set_just_installed() {
+            for next in EVERY {
+                let mut rig = Rig::new(crate::SSH_AGENT_ALPN).await;
+                rig.handlers.hold = Arc::new(tokio::sync::Semaphore::new(0));
+                rig.core.ssh_agent_handler = serve(Arc::new(AcceptingAgent(rig.handlers.clone())));
+                rig.register();
+                let slots = rig.core.agent_slots[&rig.ids[1]].clone();
+                let seen = rig.handlers.seen.clone();
+                let (mut first, mut second) = (rig.open(), rig.open());
+                for stream in [&mut first, &mut second] {
+                    stream.deliver(&agent_open()).await;
+                    let _: crate::ssh_agent::AgentDecision = stream.next().await;
+                }
+                first.deliver(&agent_request(b"first")).await;
+                until("the first request runs", || {
+                    seen.lock().unwrap().requests.len() == 1
+                })
+                .await;
+                second.deliver(&agent_request(b"second")).await;
+
+                rig.hold_install(3, next).publish();
+                rig.handlers.hold.add_permits(1000);
+
+                let reply: AgentFrame = first.next().await;
+                assert!(says(&frame(&reply), COUNTED), "{next:?}: admitted before");
+                if next == Next::SpareDropped {
+                    let reply: AgentFrame = second.next().await;
+                    assert!(says(&frame(&reply), COUNTED), "the control");
+                    assert_eq!(seen.lock().unwrap().epochs, [2, 3], "the control");
+                    continue;
+                }
+                assert_eq!(second.rest().await, b"", "{next:?}: answered");
+                until("the refused stream's close row", || {
+                    !seen.lock().unwrap().ended.is_empty()
+                })
+                .await;
+                // The stream that was served is judged again at its next
+                // message.
+                first.deliver(&agent_request(b"third")).await;
+                assert_eq!(first.rest().await, b"", "{next:?}: answered");
+                until("both streams release their slots", || slots.held() == 0).await;
+                let seen = seen.lock().unwrap();
+                assert_eq!(seen.requests, [b"first".to_vec()], "{next:?}");
+                assert_eq!(
+                    seen.ended,
+                    [
+                        (AgentStreamEnd::MeshClosed, 1),
+                        (AgentStreamEnd::MeshClosed, 2)
+                    ],
+                    "{next:?}"
+                );
+                assert!(rig.closes().is_empty(), "{next:?}: closing is the sweep's");
+            }
+        }
+
+        /// A refusal ends that request and not the loop: a certificate that
+        /// lapses and is renewed before the next sweep keeps its connection,
+        /// and the connection is still served.
+        #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+        async fn a_lapse_and_a_renewal_leave_the_connection_served() {
+            type Ask = fn(&Rig) -> Vec<u8>;
+            let query: Ask = |_| coord(coord_request::Body::DirQuery(DirectoryQuery {}));
+            let rows: [(&[u8], Ask); 5] = [
+                (STOA_ALPN, Rig::stoa_request),
+                (INFERENCE_ALPN, Rig::inference_request),
+                (COORD_ALPN, query),
+                (SSH_ALPN, |_| ssh_open()),
+                (crate::SSH_AGENT_ALPN, |_| agent_open()),
+            ];
+            let mut got = vec![];
+            for (alpn, ask) in rows {
+                let mut rig = Rig::new(alpn).await;
+                rig.register();
+                let mut answered = vec![];
+                for (epoch, next) in [(3, Next::SpareDropped), (4, Next::Lapsed)] {
+                    rig.hold_install(epoch, next).publish();
+                    answered.push(!rig.ask(&ask(&rig)).await.is_empty());
+                }
+                rig.hold_install(5, Next::SpareDropped).publish();
+                // A loop that has ended never reads the request.
+                let mut stream = rig.open();
+                let _ = stream.io.write_all(&ask(&rig)).await;
+                let renewed = tokio::time::timeout(Duration::from_secs(2), async {
+                    let mut bytes = vec![];
+                    let _ = stream.io.read_to_end(&mut bytes).await;
+                    !bytes.is_empty()
+                })
+                .await;
+                answered.push(renewed.unwrap_or(false));
+                got.push((String::from_utf8_lossy(alpn).into_owned(), answered));
+                assert!(rig.closes().is_empty(), "closing is the sweep's");
+            }
+            let expected = rows.map(|(alpn, _)| {
+                let alpn = String::from_utf8_lossy(alpn).into_owned();
+                (alpn, vec![true, false, true])
+            });
+            assert_eq!(got, expected, "(current, lapsed, renewed)");
+        }
+
+        /// The peer chooses how many requests it sends, so it must not choose
+        /// how many lines the log gets: one for a run of refusals on its
+        /// connection, and one more after it has been admitted again. Every
+        /// WARN counts here, whoever writes it. On one thread, so the
+        /// subscriber sees the serving task's events.
+        #[tokio::test]
+        async fn a_refused_peer_drives_one_warn_per_run_on_each_protocol() {
+            type Ask = fn(&Rig) -> Vec<u8>;
+            let query: Ask = |_| coord(coord_request::Body::DirQuery(DirectoryQuery {}));
+            // The lines a member's one request leaves between the two runs:
+            // only an agent stream over the limit has one, its typed refusal's.
+            let rows: [(&str, &[u8], Ask, usize); 6] = [
+                ("stoa", STOA_ALPN, Rig::stoa_request, 0),
+                ("inference", INFERENCE_ALPN, Rig::inference_request, 0),
+                ("coord", COORD_ALPN, query, 0),
+                ("ssh", SSH_ALPN, |_| ssh_open(), 0),
+                ("agent", crate::SSH_AGENT_ALPN, |_| agent_open(), 0),
+                (
+                    "agent over the limit",
+                    crate::SSH_AGENT_ALPN,
+                    |_| agent_open(),
+                    1,
+                ),
+            ];
+            for (at, alpn, ask, admitted) in rows {
+                let mut rig = Rig::new(alpn).await;
+                if at == "agent over the limit" {
+                    let full = Arc::new(AgentPeerSlots::new(0));
+                    rig.core.agent_slots.insert(rig.ids[1], full);
+                }
+                rig.register();
+                let logged = crate::carrier::testing::Warns::default();
+                let _guard = tracing::subscriber::set_default(logged.clone());
+                let mut lines = vec![];
+                for (epoch, next, asks) in [
+                    (3, Next::Lapsed, 3),
+                    (4, Next::SpareDropped, 1),
+                    (5, Next::KeyDropped, 2),
+                ] {
+                    rig.hold_install(epoch, next).publish();
+                    for _ in 0..asks {
+                        let answered = !rig.ask(&ask(&rig)).await.is_empty();
+                        assert_eq!(answered, next == Next::SpareDropped, "{at}: {next:?}");
+                    }
+                    lines.push(logged.logged().len());
+                }
+                assert_eq!(
+                    lines,
+                    [1, 1 + admitted, 2 + admitted],
+                    "{at}: {:?}",
+                    logged.logged()
+                );
+            }
+        }
+
+        /// What an earlier admission may still do: the request already running
+        /// when a real install drops its carrier's key finishes and answers.
+        /// The next one does not start, and the sweep closes the connection.
+        #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+        async fn work_admitted_before_the_install_may_finish() {
+            let mut rig = Rig::new(STOA_ALPN).await;
+            rig.handlers.hold = Arc::new(tokio::sync::Semaphore::new(0));
+            rig.core.stoa_handler = serve(Arc::new(rig.handlers.clone()));
+            rig.register();
+            let seen = rig.handlers.seen.clone();
+            let mut running = rig.open();
+            running.deliver(&rig.stoa_request()).await;
+            until("the request runs", || {
+                seen.lock().unwrap().epochs.len() == 1
+            })
+            .await;
+
+            let dropped = rig.snapshot(3, Some(Next::KeyDropped));
+            assert!(
+                rig.core
+                    .try_install(&dropped, SnapshotSource::File, now_unix())
+                    .installed()
+            );
+            rig.handlers.hold.add_permits(1000);
+
+            assert!(says(&running.rest().await, COUNTED), "the earlier request");
+            assert_eq!(rig.ask(&rig.stoa_request()).await, b"", "the next one");
+            assert_eq!(seen.lock().unwrap().epochs, [2]);
+            assert!(rig.closes().is_empty(), "closing is the sweep's");
+            rig.core.sweep(now_unix());
+            assert_eq!(rig.closes(), [(CLOSE_REVOKED, b"revoked".to_vec())]);
         }
     }
 }

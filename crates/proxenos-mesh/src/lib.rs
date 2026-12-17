@@ -116,6 +116,8 @@
 //! what was OBSERVED, never inferred.
 
 #[cfg(feature = "mesh")]
+mod carrier;
+#[cfg(feature = "mesh")]
 pub mod coord;
 #[cfg(feature = "mesh")]
 pub mod coord_server;

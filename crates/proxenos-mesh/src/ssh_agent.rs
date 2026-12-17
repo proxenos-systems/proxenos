@@ -112,8 +112,8 @@
 //! retention policy off presence/stoa/coord/inference/ssh connections is that
 //! their record sets stay EMPTY.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
 use prost::Message;
@@ -125,6 +125,7 @@ use tokio_util::sync::CancellationToken;
 use zeroize::{Zeroize as _, Zeroizing};
 
 use crate::MeshCallError;
+use crate::carrier::{Admission, CarrierGate, Gated, GatedSession, SendAdmission};
 #[cfg(test)]
 use crate::supervisor::path_kind_str;
 use crate::supervisor::{ConnKey, Event, hex};
@@ -771,7 +772,9 @@ pub enum AgentStreamEnd {
     /// A reset, a dead carrying connection, or any other stream I/O fault.
     Io,
     /// The carrying connection closed under the seat's OWN hand — the sweep,
-    /// shutdown — or the supervisor is gone.
+    /// shutdown — or the supervisor is gone. Also a request the carrier check
+    /// refused: the installed set no longer admits the peer, and the sweep's
+    /// close follows.
     MeshClosed,
     /// The handler's own `End` / `RefusedThenEnd`. It already knows why, so
     /// the mesh layer does not guess.
@@ -1053,8 +1056,7 @@ impl Drop for AgentStreamSlot {
 ///   it cannot hold a slot.
 pub(crate) async fn serve_ssh_agent_conn(
     conn: Arc<dyn MeshConn>,
-    handler: Arc<dyn SshAgentHandler>,
-    authorized: Arc<RwLock<AuthorizedSet>>,
+    handler: Gated<dyn SshAgentHandler>,
     key: ConnKey,
     slots: Arc<AgentPeerSlots>,
     tx: mpsc::Sender<Event>,
@@ -1088,26 +1090,22 @@ pub(crate) async fn serve_ssh_agent_conn(
                 match slots.try_acquire() {
                     Some(slot) => {
                         let handler = handler.clone();
-                        let authorized = authorized.clone();
                         let tx = tx.clone();
                         let closing = closing.clone();
                         streams.spawn(async move {
                             serve_one_agent_stream(
-                                AgentWire::new(stream), peer, key, handler, authorized, tx, slot,
-                                closing,
+                                AgentWire::new(stream), peer, key, handler, tx, slot, closing,
                             )
                             .await;
                         });
                     }
                     None => {
-                        tracing::warn!(
-                            target: "mesh",
-                            peer = %hex(&peer),
-                            cap = slots.cap(),
-                            "agent stream over the per-peer bound; refusing peer_stream_limit"
-                        );
+                        let (cap, gate) = (slots.cap(), handler.gate().clone());
                         streams.spawn(async move {
-                            refuse_open(AgentWire::new(stream), peer, "peer_stream_limit").await;
+                            refuse_open(
+                                AgentWire::new(stream), peer, "peer_stream_limit", cap, gate,
+                            )
+                            .await;
                         });
                     }
                 }
@@ -1130,8 +1128,11 @@ pub(crate) async fn serve_ssh_agent_conn(
 /// stream silently; an open that decodes but fails the grammar is refused
 /// `malformed`; only a well-formed open earns `reason`. This seat writes
 /// no row for a stream refused here — the handler never sees it — so the
-/// mesh log line at the call site is its only record on this side.
-async fn refuse_open(mut wire: AgentWire, peer: MeshId, reason: &str) {
+/// mesh WARN below is its only record on this side. The answer takes its own
+/// admission, as an accepted stream's open does, and the WARN follows it: a
+/// peer the seat no longer admits leaves the gate's one line and not one per
+/// stream, and a stream that never sends an open leaves a debug line.
+async fn refuse_open(mut wire: AgentWire, peer: MeshId, reason: &str, cap: u32, gate: CarrierGate) {
     let open: AgentOpenFrame = match tokio::time::timeout(
         FIRST_FRAME_TIMEOUT,
         wire.read_frame(AGENT_OPEN_MAX_LEN),
@@ -1156,6 +1157,15 @@ async fn refuse_open(mut wire: AgentWire, peer: MeshId, reason: &str) {
     } else {
         "malformed"
     };
+    let Some(SendAdmission { .. }) = gate.admit_send("agent stream-limit answer") else {
+        return;
+    };
+    tracing::warn!(
+        target: "mesh",
+        peer = %hex(&peer),
+        cap,
+        "agent stream over the per-peer bound; refusing {reason}"
+    );
     refuse_decided(&mut wire, peer, reason).await;
 }
 
@@ -1205,8 +1215,7 @@ async fn serve_one_agent_stream(
     mut wire: AgentWire,
     peer: MeshId,
     key: ConnKey,
-    handler: Arc<dyn SshAgentHandler>,
-    authorized: Arc<RwLock<AuthorizedSet>>,
+    handler: Gated<dyn SshAgentHandler>,
     tx: mpsc::Sender<Event>,
     slot: AgentStreamSlot,
     closing: CancellationToken,
@@ -1248,22 +1257,22 @@ async fn serve_one_agent_stream(
             return;
         }
     };
+    // Admitted PER STREAM for the open, and again PER REQUEST below: authority
+    // is never cached across either boundary. Before the grammar's answer too,
+    // because `malformed` is an answer. A refused carrier's stream ends with
+    // none (`crate::carrier`).
+    let Some(by) = handler.gate().admit("agent open") else {
+        return;
+    };
     let Some(open) = decode_open(open) else {
         refuse_decided(&mut wire, peer, "malformed").await;
         return;
     };
-
-    // Snapshotted PER STREAM for the open, and again PER REQUEST below:
-    // authority is never cached across either boundary.
-    let set = authorized
-        .read()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone();
-    match handler.open(peer, set, open).await {
-        AgentOpenVerdict::Refused { reason } => {
+    match handler.open(by, open).await {
+        Err(reason) => {
             refuse_decided(&mut wire, peer, &reason).await;
         }
-        AgentOpenVerdict::Accepted(session) => {
+        Ok(session) => {
             let accepted = AgentDecision {
                 body: Some(agent_decision::Body::Accepted(AgentAccepted {})),
             };
@@ -1280,8 +1289,17 @@ async fn serve_one_agent_stream(
                 );
                 return;
             }
-            let end =
-                serve_accepted(wire, peer, key, &authorized, &tx, session, slot, &closing).await;
+            let end = serve_accepted(
+                wire,
+                peer,
+                key,
+                handler.gate(),
+                &tx,
+                session,
+                slot,
+                &closing,
+            )
+            .await;
             tracing::debug!(
                 target: "mesh",
                 peer = %hex(&peer),
@@ -1338,9 +1356,9 @@ async fn serve_accepted(
     mut wire: AgentWire,
     peer: MeshId,
     key: ConnKey,
-    authorized: &Arc<RwLock<AuthorizedSet>>,
+    gate: &CarrierGate,
     tx: &mpsc::Sender<Event>,
-    session: Box<dyn AgentSession>,
+    session: GatedSession,
     slot: AgentStreamSlot,
     closing: &CancellationToken,
 ) -> AgentStreamEnd {
@@ -1348,7 +1366,7 @@ async fn serve_accepted(
         &mut wire,
         peer,
         key,
-        authorized,
+        gate,
         tx,
         session,
         slot.gates(),
@@ -1379,12 +1397,12 @@ async fn serve_requests(
     wire: &mut AgentWire,
     peer: MeshId,
     key: ConnKey,
-    authorized: &Arc<RwLock<AuthorizedSet>>,
+    gate: &CarrierGate,
     tx: &mpsc::Sender<Event>,
-    mut session: Box<dyn AgentSession>,
+    mut session: GatedSession,
     gates: &Arc<AgentPeerSlots>,
     closing: &CancellationToken,
-) -> (AgentStreamEnd, u64, Box<dyn AgentSession>) {
+) -> (AgentStreamEnd, u64, GatedSession) {
     let mut requests: u64 = 0;
     let mut ticker = progress_ticker();
 
@@ -1457,18 +1475,18 @@ async fn serve_requests(
                     // identities coverage and the verdict all see. Taken AFTER
                     // the turn, so a request that waited judges the set that
                     // is current when it runs rather than the one it queued
-                    // under.
-                    let set = authorized
-                        .read()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .clone();
+                    // under. A carrier that set refuses gets no answer, and
+                    // its stream ends as the sweep is about to end it.
+                    let Some(by) = gate.admit("agent request") else {
+                        return (AgentStreamEnd::MeshClosed, requests, session);
+                    };
                     match serve_one_request(
                         wire,
                         &mut session,
                         peer,
                         key,
                         tx,
-                        set,
+                        by,
                         Zeroizing::new(std::mem::take(&mut req.message)),
                         &mut ticker,
                         closing,
@@ -1506,11 +1524,11 @@ async fn serve_requests(
 #[allow(clippy::too_many_arguments)]
 async fn serve_one_request(
     wire: &mut AgentWire,
-    session: &mut Box<dyn AgentSession>,
+    session: &mut GatedSession,
     peer: MeshId,
     key: ConnKey,
     tx: &mpsc::Sender<Event>,
-    set: AuthorizedSet,
+    by: Admission,
     message: Zeroizing<Vec<u8>>,
     ticker: &mut tokio::time::Interval,
     closing: &CancellationToken,
@@ -1526,17 +1544,11 @@ async fn serve_one_request(
     // session's upstream connection closes with the stream, and a use spent
     // at the verdict stands, as does its `grant.allowed` row (the local
     // door's documented contract, inherited unchanged).
-    let outcome = match while_pending(
-        wire,
-        ticker,
-        closing,
-        session.request(peer, set, message, &sink),
-    )
-    .await
-    {
-        Waited::Done(outcome) => outcome,
-        Waited::End(end) => return Pending::End(end),
-    };
+    let outcome =
+        match while_pending(wire, ticker, closing, session.request(by, message, &sink)).await {
+            Waited::Done(outcome) => outcome,
+            Waited::End(end) => return Pending::End(end),
+        };
 
     match outcome {
         AgentOutcome::Reply(mut message) => {
@@ -2257,8 +2269,61 @@ impl AgentClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::carrier::{Served, testing};
     use proxenos_ipc::PlainMeshStream;
-    use std::sync::Mutex;
+    use std::sync::{Mutex, RwLock};
+
+    // The serving entry points as these tests call them: a handler and a set,
+    // which the supervisor joins as `Served::behind` does here.
+
+    async fn serve_ssh_agent_conn(
+        conn: Arc<dyn MeshConn>,
+        handler: Arc<dyn SshAgentHandler>,
+        authorized: Arc<RwLock<AuthorizedSet>>,
+        key: ConnKey,
+        slots: Arc<AgentPeerSlots>,
+        tx: mpsc::Sender<Event>,
+        closing: CancellationToken,
+    ) {
+        let handler = Served::new(handler).behind(testing::gate(key.peer, authorized));
+        super::serve_ssh_agent_conn(conn, handler, key, slots, tx, closing).await;
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn serve_one_agent_stream(
+        wire: AgentWire,
+        peer: MeshId,
+        key: ConnKey,
+        handler: Arc<dyn SshAgentHandler>,
+        authorized: Arc<RwLock<AuthorizedSet>>,
+        tx: mpsc::Sender<Event>,
+        slot: AgentStreamSlot,
+        closing: CancellationToken,
+    ) {
+        let handler = Served::new(handler).behind(testing::gate(peer, authorized));
+        super::serve_one_agent_stream(wire, peer, key, handler, tx, slot, closing).await;
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn serve_accepted(
+        wire: AgentWire,
+        peer: MeshId,
+        key: ConnKey,
+        authorized: &Arc<RwLock<AuthorizedSet>>,
+        tx: &mpsc::Sender<Event>,
+        session: Box<dyn AgentSession>,
+        slot: AgentStreamSlot,
+        closing: &CancellationToken,
+    ) -> AgentStreamEnd {
+        let gate = testing::gate(peer, authorized.clone());
+        let session = testing::session(session);
+        super::serve_accepted(wire, peer, key, &gate, tx, session, slot, closing).await
+    }
+
+    async fn refuse_open(wire: AgentWire, peer: MeshId, reason: &str) {
+        let gate = testing::gate(peer, Arc::new(RwLock::new(AuthorizedSet::default())));
+        super::refuse_open(wire, peer, reason, 0, gate).await;
+    }
 
     const CORRELATION: &str = "3f2504e0-4f89-41d3-9a0c-0305e82c3301";
     const SANDBOX: &str = "00000000-0000-4000-8000-0000000005b0";
@@ -4596,7 +4661,7 @@ mod tests {
             reply_len: 3,
         };
         let gates = Arc::new(AgentPeerSlots::new(AGENT_PEER_STREAM_LIMIT));
-        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let authorized = Arc::new(RwLock::new(testing::keyed_set([3u8; 32])));
         let (mut a, task_a, _events_a) =
             turn_stream(&gates, &session, 1, &authorized, 1 << 16).await;
         let (mut b, task_b, _events_b) =
@@ -4617,10 +4682,10 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(100)).await;
         assert_eq!(session.seen.lock().unwrap().len(), 1, "B is queued");
 
-        *authorized.write().unwrap() = two_member_set(
-            *random_secret().public().as_bytes(),
-            *random_secret().public().as_bytes(),
-        );
+        // The carrier is a member of both sets, so only the count tells them
+        // apart.
+        *authorized.write().unwrap() =
+            two_member_set([3u8; 32], *random_secret().public().as_bytes());
         session.release.notify_waiters();
         assert!(
             until(|| session.seen.lock().unwrap().len() == 2).await,
@@ -4628,7 +4693,7 @@ mod tests {
         );
         assert_eq!(
             session.seen.lock().unwrap().clone(),
-            vec![(b"A".to_vec(), 0), (b"B".to_vec(), 2)],
+            vec![(b"A".to_vec(), 1), (b"B".to_vec(), 2)],
             "B's request must be handed the set installed while it was QUEUED: the \
              snapshot is taken after the turn, never before it"
         );

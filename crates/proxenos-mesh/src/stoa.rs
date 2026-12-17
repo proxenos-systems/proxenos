@@ -37,7 +37,7 @@
 //! the registration answers yes (the `outbound` module).
 
 use std::net::SocketAddr;
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::Arc;
 use std::time::Duration;
 
 use prost::Message;
@@ -45,6 +45,7 @@ use proxenos_ipc::{IrohTransport, MeshConn, MeshId, MeshTransport};
 use proxenos_mesh_cert::{AuthorizedSet, CapabilityEnvelope};
 use tokio::sync::{mpsc, oneshot};
 
+use crate::carrier::Gated;
 use crate::coord::{read_frame, write_frame};
 use crate::supervisor::{Event, hex};
 use crate::{MeshCallError, STOA_ALPN, outbound};
@@ -204,11 +205,7 @@ pub trait StoaHandler: Send + Sync {
 /// Serve sequential request streams on one accepted stoa connection until it
 /// closes (peer close, transport loss, or the epoch sweep's teardown — the
 /// registry watcher reports closure; this loop just exits).
-pub(crate) async fn serve_conn(
-    conn: Arc<dyn MeshConn>,
-    handler: Arc<dyn StoaHandler>,
-    authorized: Arc<RwLock<AuthorizedSet>>,
-) {
+pub(crate) async fn serve_conn(conn: Arc<dyn MeshConn>, handler: Gated<dyn StoaHandler>) {
     let peer = conn.peer_id();
     loop {
         let mut stream = match conn.accept_stream().await {
@@ -223,11 +220,11 @@ pub(crate) async fn serve_conn(
                 return;
             }
         };
-        let set = authorized
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        let response = handler.handle(peer, set, request).await;
+        // A refused carrier's stream is dropped unanswered (`crate::carrier`).
+        let Some(by) = handler.gate().admit("stoa request") else {
+            continue;
+        };
+        let response = handler.handle(by, request).await;
         if let Err(e) = write_frame(&mut stream, &response).await {
             tracing::debug!(target: "mesh", peer = %hex(&peer), error = %e, "stoa response write error");
             return;

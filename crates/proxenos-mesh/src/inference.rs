@@ -75,7 +75,7 @@
 //! measurement does not touch.
 
 use std::net::SocketAddr;
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::Arc;
 use std::time::Duration;
 
 use prost::Message;
@@ -85,6 +85,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::MeshCallError;
+use crate::carrier::{CarrierGate, Gated, SendAdmission};
 use crate::coord::{read_frame, write_frame};
 use crate::outbound::{self, RequestConn};
 use crate::supervisor::{Event, hex};
@@ -323,8 +324,7 @@ pub trait InferenceHandler: Send + Sync {
 /// [`IDLE_CONNECTION_LINGER`]), which this loop closes itself.
 pub(crate) async fn serve_inference_conn(
     conn: Arc<dyn MeshConn>,
-    handler: Arc<dyn InferenceHandler>,
-    authorized: Arc<RwLock<AuthorizedSet>>,
+    handler: Gated<dyn InferenceHandler>,
     idle_linger: Duration,
 ) {
     let peer = conn.peer_id();
@@ -347,7 +347,7 @@ pub(crate) async fn serve_inference_conn(
         // Per-stream errors drop THAT stream and keep accepting: a broken
         // stream is not a broken connection (conn death surfaces at the
         // accept above).
-        serve_one_stream(stream, peer, &handler, &authorized).await;
+        serve_one_stream(stream, peer, &handler).await;
     }
 }
 
@@ -370,8 +370,7 @@ pub(crate) async fn serve_inference_conn(
 async fn serve_one_stream(
     stream: Box<dyn MeshStream>,
     peer: MeshId,
-    handler: &Arc<dyn InferenceHandler>,
-    authorized: &Arc<RwLock<AuthorizedSet>>,
+    handler: &Gated<dyn InferenceHandler>,
 ) {
     let (mut rd, mut wr) = tokio::io::split(stream);
     let first: InfFrame = match read_frame(&mut rd).await {
@@ -382,7 +381,7 @@ async fn serve_one_stream(
         }
     };
     let Some(inf_frame::Body::Header(header)) = first.body else {
-        let _ = write_frame(&mut wr, &refused_frame("malformed")).await;
+        refuse_malformed(&mut wr, handler.gate()).await;
         return;
     };
 
@@ -401,14 +400,14 @@ async fn serve_one_stream(
         match frame.body {
             Some(inf_frame::Body::Chunk(c)) => {
                 if body.len().saturating_add(c.data.len()) > MAX_REQUEST_BODY_BYTES {
-                    let _ = write_frame(&mut wr, &refused_frame("malformed")).await;
+                    refuse_malformed(&mut wr, handler.gate()).await;
                     return;
                 }
                 body.extend_from_slice(&c.data);
             }
             Some(inf_frame::Body::End(_)) => break,
             _ => {
-                let _ = write_frame(&mut wr, &refused_frame("malformed")).await;
+                refuse_malformed(&mut wr, handler.gate()).await;
                 return;
             }
         }
@@ -427,11 +426,13 @@ async fn serve_one_stream(
     // ensure_loaded, backend first-byte) and is its evidence that this seat
     // is still working. The QUIC idle timeout is not the reason: the
     // transport keepalive outlives it on a reachable peer (the module docs).
-    let set = authorized
-        .read()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone();
-    let handler_fut = handler.serve(peer, set, header, body);
+    //
+    // A refused carrier's stream is dropped unanswered (`crate::carrier`);
+    // the heartbeats and the response belong to this one admission.
+    let Some(by) = handler.gate().admit("inference request") else {
+        return;
+    };
+    let handler_fut = handler.serve(by, header, body);
     tokio::pin!(handler_fut);
     let mut ticker = tokio::time::interval(PROGRESS_INTERVAL);
     let outcome = loop {
@@ -519,6 +520,15 @@ async fn serve_one_stream(
     // its half — see the doc comment for why the return must wait.
     let _ = wr.shutdown().await;
     let _ = (&mut reset_probe).await;
+}
+
+/// Answer a stream this layer refuses before any handler sees it. The answer is
+/// an application response, so it takes its own admission.
+async fn refuse_malformed(wr: &mut tokio::io::WriteHalf<Box<dyn MeshStream>>, gate: &CarrierGate) {
+    let Some(SendAdmission { .. }) = gate.admit_send("inference malformed answer") else {
+        return;
+    };
+    let _ = write_frame(wr, &refused_frame("malformed")).await;
 }
 
 fn refused_frame(reason: &str) -> InfFrame {

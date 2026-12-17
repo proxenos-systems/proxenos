@@ -39,6 +39,7 @@
 //! over the LIVE endpoint ids.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
@@ -51,8 +52,9 @@ use proxenos_kernel::{EnforcePosture, GrantPlane};
 use proxenos_mesh::coord::{read_frame, write_frame};
 use proxenos_mesh::ssh::{SshDecision, SshOpenFrame, ssh_decision};
 use proxenos_mesh::{
-    AuthorizedSet, CLOSE_REVOKED, GrantSweepClient, KeepaliveConfig, MeshConfig, MeshSupervisor,
-    PRESENCE_ALPN, SSH_ALPN, StaticPeer, VerifierPolicy, load_or_create_transport_key,
+    AuthorizedSet, CLOSE_REVOKED, GrantSweepClient, KeepaliveConfig, MeshConfig, MeshStatusClient,
+    MeshSupervisor, PRESENCE_ALPN, SSH_ALPN, StaticPeer, VerifierPolicy,
+    load_or_create_transport_key,
 };
 use proxenos_mesh_cert::{
     CertPayload, GRANT_SET_PROFILE_V1, GRANT_SSH_ADMISSION_PROFILE_V1, GrantRecordPayload, MeshRoot,
@@ -72,9 +74,9 @@ const SPIKE_HOST_KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAISpikeKey";
 /// multiplier discipline; re-run, don't debug, if it fires under load).
 const PATIENCE: Duration = Duration::from_secs(15);
 
-/// The audit sink (the `RecordingAudit` shape, unread): the live leg's
-/// assertions are all transport-observable, and the verdict rows themselves
-/// are pinned by the handler's own unit tests.
+/// The audit sink (the `RecordingAudit` shape). The live leg reads only how
+/// many rows there are: its assertions are transport-observable, and the
+/// verdict rows themselves are pinned by the handler's own unit tests.
 #[derive(Default)]
 struct SinkAudit(Mutex<Vec<AuditEvent>>);
 
@@ -113,9 +115,15 @@ fn random_secret() -> iroh::SecretKey {
 /// wall-clock cert windows (the daemon-fixture rule: no pinned NOW — the
 /// plane and handler judge against the real clock).
 fn snapshot_bytes(root: &MeshRoot, seat_ep: [u8; 32], dialer_ep: [u8; 32]) -> Vec<u8> {
-    let certs: Vec<_> = [(seat_ep, SEAT), (dialer_ep, DIALER)]
+    snapshot_of(root, &[(seat_ep, SEAT, true), (dialer_ep, DIALER, true)])
+}
+
+/// A snapshot of `members`: the endpoint, the device, and whether its
+/// capability slot holds a key.
+fn snapshot_of(root: &MeshRoot, members: &[([u8; 32], &str, bool)]) -> Vec<u8> {
+    let certs: Vec<_> = members
         .iter()
-        .map(|(ep, dev)| {
+        .map(|(ep, dev, keyed)| {
             root.mint(CertPayload {
                 format_version: 0,
                 endpoint_id: ep.to_vec(),
@@ -124,11 +132,12 @@ fn snapshot_bytes(root: &MeshRoot, seat_ep: [u8; 32], dialer_ep: [u8; 32]) -> Ve
                 allowed_routes: vec![],
                 chain_depth: 1,
                 not_after_unix: now_unix() + 86_400,
-                // Keyed: the keyless rule (coordinator-roles part 1) refuses a member
-                // with an empty slot on every protocol but coordination.
-                capability_pubkey: proxenos_mesh_cert::CapabilityKey::generate()
-                    .public_bytes()
-                    .to_vec(),
+                // The keyless rule (coordinator-roles part 1) refuses a member with an
+                // empty slot on every protocol but coordination.
+                capability_pubkey: keyed
+                    .then(|| proxenos_mesh_cert::CapabilityKey::generate().public_bytes())
+                    .map(|key| key.to_vec())
+                    .unwrap_or_default(),
                 transport_key_kind: 0,
                 not_before_unix: now_unix().saturating_sub(86_400),
                 key_provenance: 0,
@@ -199,6 +208,11 @@ struct LiveLeg {
     root_pub: Vec<u8>,
     plane: Arc<GrantPlane>,
     audit: Arc<SinkAudit>,
+    /// The seat's installed membership, as the supervisor publishes it.
+    authorized: Arc<RwLock<AuthorizedSet>>,
+    /// Connections the stand-in sshd accepted.
+    sshd_accepts: Arc<AtomicUsize>,
+    status: MeshStatusClient,
     sweep: GrantSweepClient,
     dialer: Arc<IrohTransport>,
     hints: Vec<std::net::SocketAddr>,
@@ -208,7 +222,13 @@ struct LiveLeg {
 }
 
 impl LiveLeg {
+    /// G3 runs posture ON: an `audit` seat never grant-sweeps (the retention
+    /// advisory collapse), so it would measure nothing.
     async fn start(poll_interval: Duration) -> Self {
+        Self::start_at(poll_interval, EnforcePosture::On).await
+    }
+
+    async fn start_at(poll_interval: Duration, posture: EnforcePosture) -> Self {
         let dir = tempfile::tempdir().unwrap();
         crate::custody_dir(dir.path());
         let key_path = dir.path().join("mesh/transport.key");
@@ -235,9 +255,7 @@ impl LiveLeg {
             seat_ep,
             Some(proxenos_types::UserId(USER.parse().expect("fixture uuid"))),
             proxenos_grants::DEFAULT_MAX_SET_STALENESS_SECS,
-            // G3 runs posture ON: an `audit` seat never grant-sweeps (the
-            // retention advisory collapse), so it would measure nothing.
-            EnforcePosture::On,
+            posture,
         ));
         let audit = Arc::new(SinkAudit::default());
         let (flow_audit, _flow_audit_task) = start_flow_audit(audit.clone());
@@ -249,8 +267,11 @@ impl LiveLeg {
             .await
             .expect("bind the stand-in sshd");
         let sshd_port = sshd.local_addr().expect("sshd addr").port();
+        let sshd_accepts = Arc::new(AtomicUsize::new(0));
+        let accepts = sshd_accepts.clone();
         tokio::spawn(async move {
             while let Ok((mut sock, _)) = sshd.accept().await {
+                accepts.fetch_add(1, SeqCst);
                 tokio::spawn(async move {
                     let (mut r, mut w) = sock.split();
                     let _ = tokio::io::copy(&mut r, &mut w).await;
@@ -309,6 +330,7 @@ impl LiveLeg {
         // already name itself, which the grant-set install below needs.
         assert_eq!(plane.seat_device_uuid().as_deref(), Some(SEAT));
         let sweep = sup.grant_sweep_client();
+        let status = sup.mesh_status_client();
         let hints = sup.bound_sockets();
         let token = CancellationToken::new();
         let run = tokio::spawn(sup.run(token.clone()));
@@ -338,6 +360,9 @@ impl LiveLeg {
             root_pub,
             plane,
             audit,
+            authorized,
+            sshd_accepts,
+            status,
             sweep,
             dialer,
             hints,
@@ -404,7 +429,7 @@ impl LiveLeg {
                     host_keys: vec![SPIKE_HOST_KEY.to_string()],
                 }
             )),
-            "the covering seq-1 grant admits the dialer and serves the pin material"
+            "the dialer is admitted and served the pin material"
         );
         // The stream is RAW from here: a byte to the stand-in sshd and back
         // proves a live byte path in BOTH directions — what the parked rig
@@ -482,6 +507,103 @@ async fn g3_an_installed_revocation_tears_down_a_live_spliced_stream_without_a_t
         }),
     );
     leg.stop().await;
+}
+
+/// Coordinator-roles part 1, pin 14, at each ssh posture with the production
+/// handler: a dialer that loses its key, or its membership, opens one more
+/// stream on the connection it still holds, before any sweep. The handler is
+/// never asked: it writes a row for every admission it judges, and no row
+/// appears. `audit` is why the check stands outside it. With no grant at all
+/// that posture still admits the first stream, and it would admit the second
+/// the same way. The splice that was admitted before stays up; closing the
+/// connection is the sweep's.
+async fn a_lost_carriers_next_ssh_stream_reaches_no_handler(posture: EnforcePosture) {
+    for keyed in [Some(false), None] {
+        let lost = if keyed.is_some() { "key" } else { "membership" };
+        let leg = LiveLeg::start_at(Duration::from_secs(3600), posture).await;
+        if posture != EnforcePosture::Audit {
+            leg.install(1, true, false).await;
+        }
+        let (conn, mut live) = leg.splice_admitted_stream().await;
+        // That admission queued a sweep before its echo came back, so an
+        // answer on the same queue means the sweep has run.
+        leg.status.status().await.expect("the seat's status");
+        let rows = leg.audit.0.lock().unwrap().len();
+
+        let dialer_ep = leg.dialer.local_id();
+        let members: Vec<_> = std::iter::once((leg.seat_ep, SEAT, true))
+            .chain(keyed.map(|keyed| (dialer_ep, DIALER, keyed)))
+            .collect();
+        let next = AuthorizedSet::from_snapshot(
+            &proxenos_mesh_cert::SignedSnapshot::decode(
+                snapshot_of(&leg.root, &members).as_slice(),
+            )
+            .unwrap(),
+            &leg.root_pub,
+            now_unix(),
+            VerifierPolicy::AllowDevSoftware,
+        )
+        .expect("the next set");
+        *leg.authorized.write().unwrap() = next;
+
+        let mut refused = conn.open_stream().await.expect("the connection stands");
+        write_frame(
+            &mut refused,
+            &SshOpenFrame {
+                target_service: "ssh".into(),
+            },
+        )
+        .await
+        .expect("write open frame");
+        let mut answer = Vec::new();
+        let ended = tokio::time::timeout(
+            PATIENCE,
+            tokio::io::AsyncReadExt::read_to_end(&mut refused, &mut answer),
+        )
+        .await
+        .expect("the seat ends the stream");
+        assert_eq!(
+            leg.audit.0.lock().unwrap().len(),
+            rows,
+            "no {lost}: the handler judged the stream"
+        );
+        assert_eq!(answer, b"", "no {lost}: the stream was answered");
+        assert!(ended.is_ok(), "no {lost}: the connection fell: {ended:?}");
+        assert_eq!(
+            leg.sshd_accepts.load(SeqCst),
+            1,
+            "no {lost}: a second splice"
+        );
+
+        tokio::io::AsyncWriteExt::write_all(&mut live, b"pong")
+            .await
+            .expect("write into the earlier splice");
+        let mut echo = [0u8; 4];
+        tokio::time::timeout(
+            PATIENCE,
+            tokio::io::AsyncReadExt::read_exact(&mut live, &mut echo),
+        )
+        .await
+        .expect("the earlier splice still echoes")
+        .expect("read the echo");
+        assert_eq!(&echo, b"pong");
+        leg.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn a_lost_carriers_next_ssh_stream_reaches_no_handler_at_off() {
+    a_lost_carriers_next_ssh_stream_reaches_no_handler(EnforcePosture::Off).await;
+}
+
+#[tokio::test]
+async fn a_lost_carriers_next_ssh_stream_reaches_no_handler_at_audit() {
+    a_lost_carriers_next_ssh_stream_reaches_no_handler(EnforcePosture::Audit).await;
+}
+
+#[tokio::test]
+async fn a_lost_carriers_next_ssh_stream_reaches_no_handler_at_on() {
+    a_lost_carriers_next_ssh_stream_reaches_no_handler(EnforcePosture::On).await;
 }
 
 /// **G6, the SIMULATED leg** (the PRD's own fallback: "use the real phone iff
