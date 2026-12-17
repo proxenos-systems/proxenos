@@ -1,11 +1,12 @@
 # owed/release-readiness/t13/165 — agora's single-mesh coordinator puts no time limit on one request
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** hardening
 > **Owed-because:** cost
 > **Blocking:** Before the repository goes public (the arbiter's default; not an operator ruling, and the operator
 > may set it).
 > **Filed:** 2026-12-16 — #864's review, finding 2; on main since the loop was written
+> **Fixed:** PR #961 (2026-12-17) — shipped crates/proxenos-mesh/src/coord_server.rs::serve_conn; deviation the notice after an install is limited too, in both loops, the limit covers a whole frame and not progress on it, so a frame at the 4 MiB cap needs a link of about 1.1 Mbit/s (computed) and a client on a slower link redials (owed t13/167), a seat's loop that ends for another reason does not close its connection (owed t13/166), and no splice shows a seat row red alone; pin crates/proxenos-mesh/src/coord_server.rs::a_single_mesh_request_stalled_mid_frame_is_closed_at_the_deadline; run 20261217-093013Z-45340-000000 MET 0/1; applies when a coordinator serves in single-mesh mode, on agora or on a seat
 
 ## The gap
 

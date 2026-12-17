@@ -331,7 +331,7 @@
 
 **[164](./164-a-keyless-seat-redials-a-seat-that-serves-coordination-about-once-a-second.md)** a keyless seat redials a seat that serves coordination about once a second — Owed · defect · minor · fix-optimization.
 
-**[165](./165-agora-s-single-mesh-coordinator-puts-no-time-limit-on-one-request.md)** agora's single-mesh coordinator puts no time limit on one request — Owed · hardening · cost.
+**[165](./165-agora-s-single-mesh-coordinator-puts-no-time-limit-on-one-request.md)** agora's single-mesh coordinator puts no time limit on one request — Fixed · hardening · cost. Fixed: PR #961 (2026-12-17) — shipped crates/proxenos-mesh/src/coord_server.rs::serve_conn; deviation the notice after an install is limited too, in both loops, the limit covers a whole frame and not progress on it, so a frame at the 4 MiB cap needs a link of about 1.1 Mbit/s (computed) and a client on a slower link redials (owed t13/167), a seat's loop that ends for another reason does not close its connection (owed t13/166), and no splice shows a seat row red alone; pin crates/proxenos-mesh/src/coord_server.rs::a_single_mesh_request_stalled_mid_frame_is_closed_at_the_deadline; run 20261217-093013Z-45340-000000 MET 0/1; applies when a coordinator serves in single-mesh mode, on agora or on a seat
 
 **[166](./166-a-seat-s-coordinator-loop-can-end-and-leave-its-connection-open.md)** a seat's coordinator loop can end and leave its connection open — Owed · hardening · cost.
 
