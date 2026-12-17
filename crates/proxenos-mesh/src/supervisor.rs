@@ -544,8 +544,9 @@ pub(crate) enum Event {
     /// (the `outbound` module).
     RequestOutbound {
         conn: Arc<dyn MeshConn>,
-        /// Whether the connection is registered and its peer is in the current
-        /// set. `false` means it has already been closed and removed.
+        /// Whether the connection is registered and its peer is a member of the
+        /// current set with a capability key. `false` means it has already been
+        /// closed and removed.
         registered: oneshot::Sender<bool>,
     },
     /// The count of registered `ConnKind::Inference` connections, both
@@ -3050,8 +3051,9 @@ impl SupervisorCore {
     ///
     /// The order is insert, check, start (coordinator-roles part 1): the entry
     /// is in the registry before the current set is read, and no task of the
-    /// connection starts before that read says its peer is a member. Returns
-    /// true only then; every outbound leg's acknowledgment is this answer.
+    /// connection starts before that read says its peer is a member with a
+    /// capability key. Returns true only then; every outbound leg's
+    /// acknowledgment is this answer.
     fn register(&mut self, conn: Arc<dyn MeshConn>, direction: Direction) -> bool {
         let alpn = conn.alpn();
         let kind = if alpn == PRESENCE_ALPN {
@@ -3977,14 +3979,14 @@ impl SupervisorCore {
     }
 
     /// `sweep()`'s clauses, in its order, for ONE serving agent connection:
-    /// membership, the relay ceiling, then key coverage. (The ssh grant
-    /// clause is scoped to `ConnKind::Ssh` and never applies here.) The
-    /// predicates are the sweep's own (`relay_deauthorized`,
-    /// `agent_coverage_close`), so the two cannot disagree; this seat's own
-    /// membership is derived inside `agent_coverage_close`, from the same set
-    /// and instant the handler is given. Every
-    /// term is judged at the `now` it is given, as the sweep's are, so a test
-    /// can drive it at an instant the wall clock has not reached.
+    /// membership and the peer's capability key, the relay ceiling, then key
+    /// coverage. (The ssh grant clause is scoped to `ConnKind::Ssh` and never
+    /// applies here.) The predicates are the sweep's own (`membership_close`,
+    /// `relay_deauthorized`, `agent_coverage_close`), so the two cannot
+    /// disagree; this seat's own membership is derived inside
+    /// `agent_coverage_close`, from the same set and instant the handler is
+    /// given. Every term is judged at the `now` it is given, as the sweep's
+    /// are, so a test can drive it at an instant the wall clock has not reached.
     fn recheck_agent_conn(&mut self, key: ConnKey, now: u64) {
         let input = {
             let Some(c) = self
@@ -4001,8 +4003,8 @@ impl SupervisorCore {
             let ceiling = self.ceiling.read().unwrap_or_else(PoisonError::into_inner);
             // One instant for every term, as the sweep's: the peer's
             // membership, the handler's answer and this seat's own membership.
-            if !set.contains_at(&key.peer, now) {
-                Some(Input::Revoked)
+            if let Some(why) = membership_close(&set, &key.peer, now) {
+                Some(why)
             } else if ceiling.active() && relay_deauthorized(c, &ceiling) {
                 Some(Input::RelayDeauthorized)
             } else {
@@ -4493,7 +4495,7 @@ impl SupervisorCore {
     /// not left on the corpse until its next dial. The sessions riding the
     /// connection are cut; they were already wedged. A sleep at or under the
     /// bound may have left the connection alive, so it is left to the dial
-    /// legs. Inbound and inference entries are no dial cache, and our own
+    /// legs. Inbound, stoa and inference entries are no dial cache, and our own
     /// idle timer ends them about 30 s after the wake. A dial that reached the
     /// corpse before this ran (the event lags the wake by up to
     /// `RESUME_WATCH_PERIOD` plus the queue) is not stranded: the terminate
@@ -14033,13 +14035,14 @@ mod tests {
 
     /// gortyn/4.6 review F-104, round 2: the one-connection record-time
     /// re-check runs the sweep's MEMBERSHIP and RELAY-CEILING clauses too,
-    /// not only key coverage. Each row changes that one fact with NO wake
+    /// not only key coverage, and the first clause's second question, the
+    /// peer's capability key. Each row changes that one fact with NO wake
     /// and no sweep, then records a covered key: the record must be refused
     /// and the connection closed with that clause's own reason.
     #[tokio::test]
     async fn the_record_time_recheck_runs_the_membership_and_ceiling_clauses() {
         const KEY: &str = "SHA256:ddddddddddddddddddddddddddddddddddddddddddd";
-        for clause in ["membership", "ceiling"] {
+        for clause in ["membership", "capability key", "ceiling"] {
             let sk = random_secret();
             let (id_self, id_d) = (
                 *sk.public().as_bytes(),
@@ -14075,8 +14078,8 @@ mod tests {
                     .installed()
             );
             core.ssh_agent_handler = Some(StubAgent::retaining(&[KEY]));
-            // The ceiling row's connection rides a relay; the membership
-            // row's does not, so the ceiling clause cannot be what closes it
+            // The ceiling row's connection rides a relay; the other rows'
+            // do not, so the ceiling clause cannot be what closes them
             // (the install already activated a ceiling with no relays).
             let path = if clause == "ceiling" {
                 PathMetrics {
@@ -14102,6 +14105,15 @@ mod tests {
                     // D omitted, with no install event and no sweep.
                     *authorized.write().unwrap() = set_from(
                         &snapshot_bytes(&root, 2, &[me], &[]),
+                        &root.root_public_sec1(),
+                    );
+                    (CLOSE_REVOKED, b"revoked".to_vec())
+                }
+                "capability key" => {
+                    // D stays a member; its slot empties.
+                    let members = [me, (id_d, "00000000-0000-4000-8000-0000000000dd")];
+                    *authorized.write().unwrap() = set_from(
+                        &snapshot_bytes_keyless(&root, 2, &members, &[id_d]),
                         &root.root_public_sec1(),
                     );
                     (CLOSE_REVOKED, b"revoked".to_vec())
@@ -18885,10 +18897,10 @@ mod tests {
                         (_, Err(crate::MeshCallError::SupervisorStopped)) => b"shutdown",
                         (_, other) => panic!("{at}: {other:?}"),
                     };
-                    assert!(
-                        rig.at_target.accept_stream().await.is_err(),
-                        "{at}: a stream reached the target"
-                    );
+                    let stream = tokio::time::timeout(PATIENCE, rig.at_target.accept_stream())
+                        .await
+                        .unwrap_or_else(|_| panic!("{at}: the connection stays open"));
+                    assert!(stream.is_err(), "{at}: a stream reached the target");
                     assert_eq!(
                         rig.at_target.closed().await,
                         CloseCause::Peer {

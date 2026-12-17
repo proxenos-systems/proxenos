@@ -2911,7 +2911,10 @@ mod tests {
         });
 
         let _ = tokio::time::timeout(d, seat.dial(id_t, &t_hints, b"proxenos/presence/1")).await;
-        match observed.await.unwrap() {
+        let observed = tokio::time::timeout(2 * d, observed)
+            .await
+            .expect("the dial never reached the target");
+        match observed.unwrap() {
             Ok(ConnectionError::ApplicationClosed(close)) => {
                 assert_eq!(close.error_code.into_inner(), 1);
                 assert_eq!(&close.reason[..], KEYLESS_LOCAL_REASON);
@@ -3039,9 +3042,10 @@ mod tests {
         // incoming connection is refused on every protocol; (b) a coordination
         // dial is never refused; (c) every refusal names an end that is a
         // keyless member; (d) an incoming answer never depends on the local
-        // slot.
+        // slot; (e) any other dial with a keyless end is refused.
         let unknown: &[u8] = b"proxenos/unregistered/9";
         let ends = [s, l, p, k, a];
+        let keyless = [l, k];
         for alpn in SEAT_ALPNS.iter().copied().chain([unknown]) {
             for peer in &ends {
                 for local in &ends {
@@ -3056,6 +3060,12 @@ mod tests {
                         }
                         if side == Outgoing && alpn == COORD_ALPN {
                             assert_eq!(got, Allowed, "(b) {cell}");
+                        }
+                        if side == Outgoing
+                            && alpn != COORD_ALPN
+                            && (keyless.contains(peer) || keyless.contains(local))
+                        {
+                            assert_ne!(got, Allowed, "(e) {cell}");
                         }
                         match got {
                             PeerKeyless => assert!(set.is_keyless(peer), "(c) {cell}"),
