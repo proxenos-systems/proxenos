@@ -1,9 +1,21 @@
 # owed/release-readiness/t9/50 — the approval screen's information density
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** deferred-feature
 > **Owed-because:** later-phase
 > **Blocking:** Before the product's public App Store release; not a Gate BETA criterion, internal or outside (rr-ui-density-2)
 > **Filed:** 2026-11-16 — rr-phone-compose-s2 (phone-side compose S2, PR 1, #859), from the operator's rulings rr-ui-density-1 and rr-ui-density-2; number assigned by proxenos-cf
+> **Fixed:** PR #958 (2026-12-16) — shipped: each change is a short line that still names the fact
+> approved, with its full explanation and whole values on a detail screen one tap away, and an icon
+> guide drawn from the same list the rows use; deviation: the phone has no request-building steps
+> yet, so owed/release-readiness/t14/02 carries the shared icons to the first one; pins, record T9f,
+> at 72d953ea, each a `discriminate-ios` run: splice a (`ba0f0b4e1c7207f7`), the disclosed text's
+> typesetting language dropped: `20261217-045633Z-52538-000000` MET, 1 run / 1 failed; splice b
+> (`dc1855a596c0a732`), a row's title limited to one line: `20261217-045710Z-53548-000000` MET, 1
+> run / 1 failed; splice c (`84df572b6eeafa24`), a localizable literal in the short text:
+> `20261217-045824Z-55540-000000` MET, 1 run / 1 failed; splice e (`63fd3c58f270c7d1`), one in the
+> disclosed text: `20261217-050628Z-14405-000000` MET, 1 run / 1 failed; controls
+> `20261217-045556Z-51460-000000` and `20261217-045750Z-54776-000000`, each VIOLATED, 1 run / 1
+> passed
 
 ## The gap
 

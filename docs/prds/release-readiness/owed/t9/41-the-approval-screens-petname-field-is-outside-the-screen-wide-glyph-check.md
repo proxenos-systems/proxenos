@@ -1,9 +1,15 @@
 # owed/release-readiness/t9/41 — the approval screen's petname field is outside the screen-wide glyph check
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** limitation
 > **Owed-because:** cost
 > **Blocking:** none (the operator did not make it a gate)
 > **Filed:** 2026-11-15 — rr-phone-compose-s2 (phone-side compose S2, PR 1), on the operator's ruling rr-petname-field-1 (the field stays as it is in PR 1, the gap is owed); number assigned by proxenos-cf
+> **Fixed:** PR #958 (2026-12-16) — shipped: the review repeats the name whole, as "Local name: …",
+> under its one-line field, inside the screen-wide glyph check; deviation: the fixture holds the
+> 64-byte name in the field, which import fills from the proposal, not in a request; the field
+> itself stays one line (rr-petname-field-1); pin, record T9f, at 72d953ea: splice d
+> (`1c94440e64e07315`), the repeated name limited to one line: `20261217-050246Z-84491-000000` MET,
+> 1 run / 1 failed; control `20261217-045556Z-51460-000000` VIOLATED, 1 run / 1 passed
 
 ## The gap
 
