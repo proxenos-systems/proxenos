@@ -473,8 +473,18 @@ struct ApprovalScreenGlyphs {
     /// also shows the sign button, the validity line and the grant plane's
     /// own rows. The detail of each change in each case is held to the same
     /// rule: the explanations and the whole values are there.
+    /// So are the icon guide, the unchanged members and the review's header.
     @MainActor
     @Test func noRowShowsAGlyphItsValueDoesNotHold() throws {
+        for width in phoneWidths {
+            for size in sizes {
+                let at = "\(Int(width)) pt, \(size)"
+                expectWhole(counted(IconGuideRows(), size, phoneWidth: width), "icon guide, \(at)")
+                expectWhole(
+                    counted(ReviewHeader(pendingEpoch: .max), size, phoneWidth: width),
+                    "header, \(at)")
+            }
+        }
         for (name, model, shows) in cases() {
             #expect(shows(model), "\(name): the fixture does not show its row")
             for width in phoneWidths {
@@ -734,75 +744,99 @@ private func everyChange() throws -> (CeremonyModel, [ApprovalChange]) {
     )
 }
 
+/// The Form's list under `view`.
+@MainActor
+private func scrollView(in view: UIView) -> UIScrollView? {
+    if let found = view as? UIScrollView { return found }
+    return view.subviews.lazy.compactMap { scrollView(in: $0) }.first
+}
+
 struct ApprovalFormLayout {
     /// The same rule in the screens themselves. A row's stacks divide a
     /// fixed height between their lines, and can cut one while room is left
-    /// under another (seen in a window: a relay's address, a removed
-    /// member's confirmation words). The renderer above leaves the height
-    /// open and cannot see that, so this hosts the review and every detail
-    /// in a window tall enough to draw all their rows, at the widths of
-    /// current phones.
+    /// under another (seen in a window: a removed member's confirmation
+    /// words, a changed member's new endpoint). The renderer above leaves
+    /// the height open and cannot see that, so this hosts each screen in a
+    /// window, at the widths of current phones and at four text sizes: the
+    /// default, the largest ordinary one, and the smallest and the largest
+    /// accessibility ones. Every width counts: a line may wrap whole at a
+    /// narrow one and be cut at a wider one.
+    ///
+    /// A failure names the screen, the request (the LAN-only banner is one),
+    /// the width and the size.
     @MainActor
     @Test func noFormRowCutsItsText() async throws {
         let scene = try #require(
             UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        let window = UIWindow(windowScene: scene)
-        defer { window.isHidden = true }
-        func settle(_ tally: GlyphTally) async throws {
-            var last = -1
-            for _ in 0..<100 where tally.draws == 0 || tally.draws != last {
-                last = tally.draws
+        let widths: [CGFloat] = [320, 375, 393, 402]
+        let windows = widths.map { _ in UIWindow(windowScene: scene) }
+        defer { windows.forEach { $0.isHidden = true } }
+        func settle(_ tallies: [GlyphTally]) async throws {
+            var last: [Int] = []
+            for _ in 0..<100 where tallies.contains { $0.draws == 0 } || tallies.map(\.draws) != last {
+                last = tallies.map(\.draws)
                 try await Task.sleep(for: .milliseconds(40))
             }
         }
-        func expectWhole(
-            _ screen: some View, _ size: DynamicTypeSize, _ width: CGFloat, _ at: String
-        ) async throws {
-            let tally = GlyphTally()
-            window.overrideUserInterfaceStyle = .light
-            window.frame = CGRect(x: 0, y: 0, width: width, height: 12_000)
-            window.rootViewController = UIHostingController(
-                rootView: NavigationStack { screen }
-                    .textRenderer(GlyphCounting(tally: tally))
-                    .environment(\.dynamicTypeSize, size))
-            window.isHidden = false
-            try await settle(tally)
+        /// The screen at every width, each in its own window.
+        func drawn(_ screen: some View, _ size: DynamicTypeSize) async throws -> [GlyphTally] {
+            let tallies = widths.map { _ in GlyphTally() }
+            for (index, window) in windows.enumerated() {
+                window.overrideUserInterfaceStyle = .light
+                // Tall enough for every row: a Form draws only the rows
+                // inside the window.
+                window.frame = CGRect(
+                    x: 0, y: 0, width: widths[index],
+                    height: size == .accessibility5 ? 60_000 : 20_000)
+                window.rootViewController = UIHostingController(
+                    rootView: NavigationStack { screen }
+                        .textRenderer(GlyphCounting(tally: tallies[index]))
+                        .environment(\.dynamicTypeSize, size))
+                window.isHidden = false
+            }
+            try await settle(tallies)
             // A row may draw before its height is final. Judge only what is
             // drawn once the layout rests: a change of appearance draws
             // every text again, in place.
-            (tally.draws, tally.truncated, tally.cut) = (0, 0, [])
-            window.overrideUserInterfaceStyle = .dark
-            try await settle(tally)
-            #expect(tally.draws > 0, "\(at): nothing was drawn")
-            #expect(
-                tally.truncated == 0,
-                "\(at): of \(tally.draws) texts, cut to these lengths: \(tally.cut)")
+            for tally in tallies { (tally.draws, tally.truncated, tally.cut) = (0, 0, []) }
+            for window in windows { window.overrideUserInterfaceStyle = .dark }
+            try await settle(tallies)
+            return tallies
         }
-        let every = try everyChange().0
-        every.baseline?.petnames = [seat: "studio", longWordsUUID: "laptop"]
-        for size in [DynamicTypeSize.large, .accessibility1] {
-            for width in [320, 375, 393, 402] as [CGFloat] {
-                let at = "\(Int(width)) pt, \(size)"
-                try await expectWhole(
-                    ReviewView(model: every, close: {}), size, width, "every change, \(at)")
-                for index in ApprovalChange.list(every.diff, every.grantDiff).indices {
-                    try await expectWhole(
-                        ChangeDetailView(model: every, index: index), size, width,
-                        "every change, \(at), detail \(index + 1)")
+        func expectWhole(_ name: String, _ screen: some View) async throws {
+            for size in [DynamicTypeSize.large, .xxxLarge, .accessibility1, .accessibility5] {
+                for (window, tally) in zip(windows, try await drawn(screen, size)) {
+                    let at = "\(name), \(Int(window.frame.width)) pt, \(size)"
+                    #expect(tally.draws > 0, "\(at): nothing was drawn")
+                    #expect(
+                        tally.truncated == 0,
+                        "\(at): of \(tally.draws) texts, cut to these lengths: \(tally.cut)")
+                    // A Form draws only the rows inside the window: one
+                    // that does not fit has rows this never judged.
+                    let list = try #require(scrollView(in: window), "\(at): no list")
+                    let needed = list.contentSize.height + list.adjustedContentInset.top
+                        + list.adjustedContentInset.bottom
+                    #expect(
+                        needed <= window.frame.height,
+                        "\(at): needs \(needed) pt of \(window.frame.height), rows not drawn")
                 }
             }
         }
-        // The rows no request holds together with those, where they are
-        // tightest.
-        for (name, model, _) in cases() {
+        let every = try everyChange().0
+        every.baseline?.petnames = [seat: "studio", longWordsUUID: "laptop"]
+        for index in ApprovalChange.list(every.diff, every.grantDiff).indices {
             try await expectWhole(
-                ReviewView(model: model, close: {}), .accessibility1, 320, "\(name), 320 pt")
+                "detail \(index + 1)", ChangeDetailView(model: every, index: index))
+        }
+        // Between them the cases show every kind of row the review has.
+        for (name, model, _) in cases() {
+            try await expectWhole(name, ReviewView(model: model, close: {}))
             if model.diff?.unchanged.isEmpty == false {
                 try await expectWhole(
-                    UnchangedMembersView(model: model), .accessibility1, 320,
-                    "\(name), 320 pt, unchanged members")
+                    "\(name), unchanged members", UnchangedMembersView(model: model))
             }
         }
+        try await expectWhole("icon guide", IconGuideView())
     }
 }
 
@@ -1022,9 +1056,11 @@ struct ApprovalScreenIconGuide {
 ///
 /// It reads the sources because the glyph count above sees only what its
 /// fixtures show; this covers every site, present and future, in these
-/// three files. It fails closed: a file it cannot read (moved, or absent
+/// files. It fails closed: a file it cannot read (moved, or absent
 /// where the tests run) throws, and the test fails. It does NOT cover:
-/// files outside these three (ApprovalCopy.swift's GrantSectionHeader
+/// a navigation link's or a screen title's own literal, neither being on
+/// the `titled` list (owed/release-readiness/t14/03);
+/// files outside this list (ApprovalCopy.swift's GrantSectionHeader
 /// takes a String and is reached; that file's other views, the status
 /// rows and the error sheet, are outside the rule); a localized key built
 /// some other way (a LocalizedStringKey variable, or Text from a key
@@ -1032,7 +1068,11 @@ struct ApprovalScreenIconGuide {
 /// (values are never localized); or the petname field's text, a one-line
 /// UIKit field the glyph count cannot see, which never wraps.
 struct ApprovalRowSources {
-    static let files = ["ApprovalRows.swift", "MembershipRows.swift", "GrantCardView.swift"]
+    static let files = [
+        "ApprovalRows.swift", "MembershipRows.swift", "GrantCardView.swift",
+        "ApprovalGlyph.swift", "ApprovalShortCopy.swift", "ChangeDetailView.swift",
+        "IconGuideView.swift", "UnchangedMembersView.swift",
+    ]
 
     /// The views whose first argument may be a localizable title.
     static let titled = [
@@ -1165,7 +1205,7 @@ struct ApprovalRowSources {
             // Throws, and so fails, when the file cannot be read.
             let source = try String(
                 contentsOf: appSources.appendingPathComponent(file), encoding: .utf8)
-            #expect(source.contains("struct "), "\(file): not the source file")
+            #expect(source.contains("import SwiftUI"), "\(file): not the source file")
             let sites = Self.localizedSites(in: source)
             #expect(sites.isEmpty, "\(file): localized text: \(sites.joined(separator: "; "))")
         }
