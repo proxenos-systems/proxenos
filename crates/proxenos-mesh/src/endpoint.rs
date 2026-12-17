@@ -23,8 +23,7 @@ use crate::supervisor::MeshStartError;
 /// Empty `relay_urls` → `RelayMode::Disabled`; never the n0 default. The
 /// caller chooses the posture source (byzantion/5.3): the supervisor passes
 /// the installed effective ceiling — config `relay_urls` is bootstrap-only,
-/// honored at installed epoch 0 — while agora's coordinator half still
-/// passes its own config list.
+/// honored at installed epoch 0.
 /// `lan_discovery = true` adds mDNS address lookup under
 /// [`LAN_DISCOVERY_SERVICE_NAME`](crate::LAN_DISCOVERY_SERVICE_NAME) — the
 /// ONE production service name (addressing only; admission unchanged).
@@ -64,7 +63,8 @@ pub async fn bind_endpoint(
 /// Otherwise it differs from [`bind_endpoint`] in three things: it offers its
 /// exemption's one protocol, it carries no relay credential, and it takes a
 /// per-source cap (`source_cap`: the relay box's own for the hosted endpoint,
-/// [`SourceCap::off`] for the single-mesh one). The seat's path (seats,
+/// [`SourceCap::off`] for the single-mesh one). Agora passes its own config
+/// list as `relay_urls`. The seat's path (seats,
 /// supervisor) stays on [`bind_endpoint`], uncapped, which carries the rule
 /// and returns a [`Registrar`].
 pub async fn bind_endpoint_view(

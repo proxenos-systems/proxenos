@@ -20,7 +20,8 @@ use crate::{CLOSE_KEEPALIVE_TIMEOUT, CLOSE_RELAY_DEAUTHORIZED, CLOSE_REVOKED, CL
 pub enum KeylessEnd {
     /// The remote endpoint is a keyless member.
     Peer,
-    /// This seat is itself a keyless member, on a connection it dialed.
+    /// This seat is itself a keyless member, on a connection it dialed. No
+    /// close uses it yet: registration and the sweep ask about the peer only.
     Local,
 }
 

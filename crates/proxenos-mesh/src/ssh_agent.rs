@@ -266,8 +266,9 @@ pub struct AttestedPrincipalProto {
     pub recipe_content_hash: String,
 }
 
-/// The key-holding seat's decision frame — exactly one per stream, always
-/// ATTEMPTED, never guaranteed delivered.
+/// The key-holding seat's decision frame — at most one per stream. ATTEMPTED
+/// for every open frame that is read and whose sender the carrier check
+/// admits, a malformed one included; never guaranteed delivered.
 #[derive(Clone, PartialEq, Message)]
 pub struct AgentDecision {
     /// The decision. Absent is FATAL here (unlike an [`AgentFrame`] body):
@@ -353,8 +354,8 @@ pub struct AgentRequest {
 }
 
 /// The upstream agent's raw reply, relayed verbatim. A FAILURE byte in here
-/// is only ever the UPSTREAM's own answer — every refusal the key-holding
-/// seat makes crosses as [`AgentRefused`] instead.
+/// is only ever the UPSTREAM's own answer — a refusal the key-holding seat
+/// sends crosses as [`AgentRefused`] instead.
 #[derive(Clone, PartialEq, Default)]
 pub struct AgentReply {
     /// The raw ssh-agent message.
@@ -1051,9 +1052,9 @@ impl Drop for AgentStreamSlot {
 ///   100 concurrent incoming bidirectional streams per connection (noq's
 ///   default) times [`AGENT_PEER_CONNECTION_LIMIT`] registered connections —
 ///   each living at most [`FIRST_FRAME_TIMEOUT`] and holding at most one
-///   1 KiB buffer. A refusal still owes the peer an answer, so it cannot be
-///   an unread reset; it must not be able to displace a serving stream, so
-///   it cannot hold a slot.
+///   1 KiB buffer. A refusal still owes a peer the carrier check admits an
+///   answer, so it cannot be an unread reset; it must not be able to
+///   displace a serving stream, so it cannot hold a slot.
 pub(crate) async fn serve_ssh_agent_conn(
     conn: Arc<dyn MeshConn>,
     handler: Gated<dyn SshAgentHandler>,

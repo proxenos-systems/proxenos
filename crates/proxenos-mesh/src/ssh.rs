@@ -106,7 +106,9 @@ pub struct SshOpenFrame {
     pub target_service: String,
 }
 
-/// The accepting seat's decision frame — one per stream, always written.
+/// The accepting seat's decision frame — at most one per stream. Written for
+/// an open frame the seat could read, from a peer the carrier check admits; a
+/// peer it refuses gets none.
 #[derive(Clone, PartialEq, Message)]
 pub struct SshDecision {
     /// The decision (absent = protocol error on the serving side).

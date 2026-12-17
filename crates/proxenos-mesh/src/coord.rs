@@ -14,7 +14,8 @@
 //! # Who speaks, on which side
 //!
 //! Requests are client-opened bidi streams (one request frame → one
-//! response frame → close); [`Notify`] is the one server-initiated message —
+//! response frame → close; a seat that serves them gives none to a peer its
+//! carrier check refuses); [`Notify`] is the one server-initiated message —
 //! the serving side opens a fresh stream on the member's dialed connection
 //! and writes a single frame. The protocol is served by BOTH personas as of
 //! byzantion/5.4 (ADR 0020 — the phase-2 inbound tripwire retired

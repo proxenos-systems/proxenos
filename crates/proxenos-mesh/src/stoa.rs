@@ -19,7 +19,8 @@
 //!
 //! Stream semantics (a two-way door behind the ALPN version; tags
 //! append-only from birth): ONE request frame → ONE response frame per
-//! client-opened bidi stream; a connection may carry sequential streams; an
+//! client-opened bidi stream, or none when the carrier check refuses the
+//! peer; a connection may carry sequential streams; an
 //! unexpected or absent op refuses, never hangs. Framing is the coord.rs
 //! length-prefixed prost discipline ([`crate::coord::MAX_FRAME_LEN`]-capped)
 //! — shared helpers, same cap.
