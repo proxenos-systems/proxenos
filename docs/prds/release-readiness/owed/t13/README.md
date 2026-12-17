@@ -337,9 +337,9 @@
 
 **[167](./167-a-coordinator-client-on-a-slow-link-redials-at-the-same-short-delay.md)** a coordinator client on a slow link redials at the same short delay — Owed · hardening · fix-optimization.
 
-<!-- owed/release-readiness/t13/168: unfiled -->
+**[168](./168-a-directory-entry-over-the-size-limit-is-refused-and-only-a-debug-line-says-so.md)** a directory entry over the size limit is refused and only a debug line says so — Owed · hardening · second-opinion.
 
-<!-- owed/release-readiness/t13/169: unfiled -->
+**[169](./169-a-coordinator-logs-a-notice-as-pushed-when-it-was-not-sent.md)** a coordinator logs a notice as pushed when it was not sent — Owed · defect · trivial · second-opinion.
 
 <!-- owed/release-readiness/t13/170: unfiled -->
 
