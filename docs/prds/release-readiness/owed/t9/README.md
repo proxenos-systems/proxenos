@@ -188,7 +188,7 @@
 
 **[92](./92-every-worktree-runs-the-primary-checkouts-git-hooks.md)** every worktree runs the primary checkout's git hooks — Owed · defect · low · cost.
 
-**[93](./93-the-macs-home-directory-path-is-in-committed-files-on-main.md)** the Mac's home directory path is in committed files on main — Owed · hardening · cost.
+**[93](./93-the-macs-home-directory-path-is-in-committed-files-on-main.md)** the Mac's home directory path is in committed files on main — Accepted · hardening · cost. Accepted: `docs/release-engineering-followups.md`, "Old history is published as it stands" — the operator's pick of the first end below, 2026-12-16 (rr-home-path-accepted-1): the path stays where it is. Counted again that day at `25cda50d1c49c7151bc5305739a8692fd750c4e4` with the same command: 229 files, 970 lines, each folder as in the table. The broader pattern is not part of this: its hits are left to the go-public disclosure scan (PRD SRC-4). A new commit still carries no absolute home or scratch path (rr-home-path-owed-1).
 
 **[94](./94-the-review-probe-ci-job-keeps-no-transcript-so-a-red-cannot-be-read.md)** the review-probe CI job keeps no transcript, so a red cannot be read — Owed · limitation · cost.
 

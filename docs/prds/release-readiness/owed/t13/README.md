@@ -325,7 +325,7 @@
 
 **[161](./161-the-daemon-tests-puppet-approval-helpers-outlive-a-killed-test-run.md)** the daemon tests' puppet approval helpers outlive a killed test run — Owed · defect · minor · cost.
 
-<!-- owed/release-readiness/t13/162: unfiled -->
+**[162](./162-an-egress-tunnel-test-once-timed-out-waiting-for-its-serving-task.md)** An egress tunnel test once timed out waiting for its serving task — Owed · defect · moderate · cost.
 
 <!-- owed/release-readiness/t13/163: unfiled -->
 

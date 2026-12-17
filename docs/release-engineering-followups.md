@@ -780,10 +780,12 @@ links here rather than carrying the detail inline.
     their own tree, so a fork that edits `preflight`, or adds a workflow,
     defeats the tripwire; never enqueueing a fork's pull request, and the
     self-hosted runner cutover below, are the only controls against a hostile
-    one. The proof, the operator's step from an outside account after the
-    flip: a synthetic fork pull request's own run is hosted only, or none
-    until approved; until then, the queue tripwire's proof is
-    `scripts/ci-gate-table.py`'s route rows.
+    one. The web page's merge button also enqueues, and it passes over
+    `enqueue.sh`'s refusal: never use it on a fork's pull request. The proof,
+    the operator's step from an outside account after the flip: a synthetic
+    fork pull request's own run is hosted only, or none until approved; until
+    then, the queue tripwire's proof is `scripts/ci-gate-table.py`'s route
+    rows.
   - **Before outside contributions are accepted (Gate RELEASE, REL-3's
     contributions part):** perform one fail-closed cutover (steps 1–6), or
     make every self-hosted runner a contribution's job can reach disposable
@@ -1087,6 +1089,13 @@ links here rather than carrying the detail inline.
 
   Accepted risk: old commits contain home-directory paths and machine names.
   The current tree is scrubbed; history is not rewritten, for the same reason.
+
+  Accepted residual (owed `release-readiness/t9/93`, 2026-12-16): that scrub
+  leaves home paths in the current tree. 970 lines in 229 files, nearly all of
+  them evidence results, name the development Mac's home directory, which
+  holds its user name; the commits already publish that name. These files stay
+  as they are, and a new commit adds no such path. Other home and scratch
+  paths are left to the go-public disclosure scan (PRD SRC-4).
 - **Dependency-advisory posture: a scheduled loud non-blocking lane; masks are
   loans that clear at the release.** Split 2026-08-07 (the DOMPurify
   GHSA-55q2-fjhq-7xh7 red-wall across every open PR was the forcing case):
