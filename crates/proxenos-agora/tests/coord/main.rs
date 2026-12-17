@@ -272,12 +272,10 @@ impl TestAgora {
             state.install(boot, IngestSource::Boot),
             InstallOutcome::Installed { .. }
         ));
-        let transport = Arc::new(
-            proxenos_agora::coord::bind_single_mesh(&key, &[], shared, true, false)
-                .await
-                .unwrap(),
-        );
-        let hints = transport.bound_sockets();
+        let transport = proxenos_agora::coord::bind_single_mesh(&key, &[], shared, true, false)
+            .await
+            .unwrap();
+        let hints = transport.transport().bound_sockets();
         let token = CancellationToken::new();
         let task = tokio::spawn(serve(state.clone(), transport, token.child_token()));
         Self {
@@ -308,7 +306,8 @@ async fn member_conn(
             AdmissionHook::new(Arc::new(RwLock::new(member_set))),
         )
         .await
-        .unwrap(),
+        .unwrap()
+        .0,
     );
     let conn: Arc<dyn MeshConn> = Arc::from(
         transport
@@ -535,7 +534,8 @@ async fn publish_pushes_notify_and_tears_down_the_revoked_member() {
         AdmissionHook::new(Arc::new(RwLock::new(set_from(&snap1, &authority)))),
     )
     .await
-    .unwrap();
+    .unwrap()
+    .0;
     match redial.dial(agora.id, &agora.hints, COORD_ALPN).await {
         Err(_) => {}
         Ok(conn) => {
@@ -587,7 +587,8 @@ async fn stranger_is_refused_at_admission_before_any_coord_byte() {
         )))),
     )
     .await
-    .unwrap();
+    .unwrap()
+    .0;
     match stranger.dial(agora.id, &agora.hints, COORD_ALPN).await {
         Err(_) => {}
         Ok(conn) => {
@@ -644,12 +645,10 @@ async fn the_single_mesh_coordinator_refuses_a_member_whose_cert_lapsed_after_th
 
     let dir = tempfile::tempdir().unwrap();
     let key = agora_key(dir.path());
-    let coordinator = Arc::new(
-        proxenos_agora::coord::bind_single_mesh(&key, &[], installed(), true, false)
-            .await
-            .unwrap(),
-    );
-    let hints = coordinator.bound_sockets();
+    let coordinator = proxenos_agora::coord::bind_single_mesh(&key, &[], installed(), true, false)
+        .await
+        .unwrap();
+    let hints = coordinator.transport().bound_sockets();
     let (yielded_tx, mut yielded) = tokio::sync::mpsc::unbounded_channel();
     let accepting = tokio::spawn(async move {
         while let Ok(conn) = coordinator.accept().await {
@@ -668,6 +667,7 @@ async fn the_single_mesh_coordinator_refuses_a_member_whose_cert_lapsed_after_th
         )
         .await
         .unwrap()
+        .0
     };
     let lapsed = member(1).await;
     match lapsed.dial(id_agora, &hints, COORD_ALPN).await {
@@ -1027,20 +1027,20 @@ async fn daemon_supervisor_full_loop_via_real_agora() {
     let agora = TestAgora::start(&agora_dir, &root, &snap1).await;
 
     // b: a raw presence peer the daemon static-dials.
-    let b = Arc::new(
-        IrohTransport::bind_local(
-            secret(2),
-            vec![PRESENCE_ALPN.to_vec()],
-            AdmissionHook::new(Arc::new(RwLock::new(set_from(&snap1, &authority)))),
-        )
-        .await
-        .unwrap(),
-    );
+    let (b, b_registrar) = IrohTransport::bind_local(
+        secret(2),
+        vec![PRESENCE_ALPN.to_vec()],
+        AdmissionHook::new(Arc::new(RwLock::new(set_from(&snap1, &authority)))),
+    )
+    .await
+    .unwrap();
+    let b = Arc::new(b);
     let (b_conn_tx, mut b_conn_rx) = tokio::sync::mpsc::unbounded_channel();
     {
         let b = b.clone();
         tokio::spawn(async move {
             while let Ok(conn) = b.accept().await {
+                let conn = b_registrar.promote(&conn).expect("b's own candidate");
                 let _ = b_conn_tx.send(conn);
             }
         });
@@ -1298,7 +1298,8 @@ async fn install_gate_parity_across_personas() {
         AdmissionHook::new(Arc::new(RwLock::new(set_from(&snap1, &authority)))),
     )
     .await
-    .unwrap();
+    .unwrap()
+    .0;
     let conn: Arc<dyn MeshConn> = Arc::from(
         tokio::time::timeout(PATIENCE, t.dial(id_sup, &sup_hints, COORD_ALPN))
             .await
@@ -1425,20 +1426,18 @@ mod hosted_multitenant {
                 events,
             ));
             let view: Arc<dyn MembershipView> = registry.clone();
-            let transport = Arc::new(
-                proxenos_mesh::endpoint::bind_endpoint_view(
-                    &key,
-                    vec![COORD_ALPN.to_vec()],
-                    &[],
-                    view,
-                    true,
-                    false,
-                    proxenos_ipc::SourceCap::off(),
-                )
-                .await
-                .unwrap(),
-            );
-            let hints = transport.bound_sockets();
+            let transport = proxenos_mesh::endpoint::bind_endpoint_view(
+                proxenos_ipc::RegistrationExemption::HostedCoordinator,
+                &key,
+                &[],
+                view,
+                true,
+                false,
+                proxenos_ipc::SourceCap::off(),
+            )
+            .await
+            .unwrap();
+            let hints = transport.transport().bound_sockets();
             let token = CancellationToken::new();
             let task = tokio::spawn(serve_hosted(
                 registry.clone(),
@@ -1473,7 +1472,8 @@ mod hosted_multitenant {
                 AdmissionHook::new(Arc::new(RwLock::new(member_set))),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let conn: Arc<dyn MeshConn> = Arc::from(
             transport

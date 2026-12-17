@@ -1153,7 +1153,8 @@ async fn present_expired(
         None,
     )
     .await
-    .map_err(|e| anyhow::anyhow!("bind the presenter endpoint: {e}"))?;
+    .map_err(|e| anyhow::anyhow!("bind the presenter endpoint: {e}"))?
+    .0;
     let mjolnir_id = read_id32(artifacts, JOINER)?;
     let conn: Arc<dyn MeshConn> = Arc::from(
         tokio::time::timeout(

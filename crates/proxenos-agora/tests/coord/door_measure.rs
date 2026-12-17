@@ -350,18 +350,18 @@ struct DoorGen {
 
 impl DoorGen {
     async fn bind(rig: &Rig, max_conns: usize) -> Self {
-        let transport = Arc::new(
-            IrohTransport::bind(
-                secret(DOOR_SEED),
-                vec![proxenos_mesh::SUBMIT_ALPN.to_vec()],
-                iroh::RelayMode::Disabled,
-                proxenos_ipc::AdmissionHook::with_view(Arc::new(proxenos_agora::door::AdmitAny)),
-                true,
-                None,
-            )
-            .await
-            .unwrap(),
-        );
+        let exempt = IrohTransport::bind_exempt(
+            proxenos_ipc::RegistrationExemption::SnapshotDoor,
+            secret(DOOR_SEED),
+            iroh::RelayMode::Disabled,
+            Arc::new(proxenos_agora::door::AdmitAny),
+            proxenos_ipc::BindAddr::LoopbackOnly,
+            None,
+            proxenos_ipc::SourceCap::off(),
+        )
+        .await
+        .unwrap();
+        let transport = exempt.transport().clone();
         let door = proxenos_agora::door::SnapshotDoor::new(
             rig.registry.clone(),
             vec![issuer().public_sec1()],
@@ -372,7 +372,7 @@ impl DoorGen {
             Arc::new(proxenos_agora::boot::now_unix),
         );
         let token = tokio_util::sync::CancellationToken::new();
-        let task = tokio::spawn(door.clone().serve(transport.clone(), token.child_token()));
+        let task = tokio::spawn(door.clone().serve(exempt, token.child_token()));
         Self {
             transport,
             door,
@@ -387,7 +387,7 @@ impl DoorGen {
     async fn retire(self) -> usize {
         self.token.cancel();
         let _ = self.task.await;
-        self.transport.endpoint().close().await;
+        self.transport.close().await;
         drop(self.door);
         let refs = Arc::strong_count(&self.transport);
         drop(self.transport);
@@ -564,7 +564,8 @@ async fn client_pool(n: usize) -> Vec<Arc<IrohTransport>> {
             None,
         )
         .await
-        .unwrap();
+        .unwrap()
+        .0;
         v.push(Arc::new(t));
     }
     v
@@ -656,7 +657,8 @@ fn service_probe(
                         None,
                     )
                     .await
-                    .unwrap(),
+                    .unwrap()
+                    .0,
                 );
                 if warm_secs > 0 {
                     let _ =
@@ -664,7 +666,7 @@ fn service_probe(
                             .await;
                 }
                 let r = coordinator_service(member.clone(), coord, authority, secs).await;
-                member.endpoint().close().await;
+                member.close().await;
                 r
             })
     })
@@ -730,7 +732,8 @@ async fn flood_once(
         None,
     )
     .await
-    .unwrap();
+    .unwrap()
+    .0;
     let legit_body = encode_request(&token, &current);
     let (rss0, cpu0) = child.sample();
 
@@ -916,14 +919,15 @@ async fn fresh_key_handshakes(child: &Child_, n: u64, salt: u64) {
                     None,
                 )
                 .await
-                .unwrap();
+                .unwrap()
+                .0;
                 if let Ok(conn) = t
                     .dial(door_id, &[door_addr], proxenos_mesh::SUBMIT_ALPN)
                     .await
                 {
                     let _ = submit_on(Arc::from(conn), &body).await;
                 }
-                t.endpoint().close().await;
+                t.close().await;
             }
         }));
     }
@@ -1014,12 +1018,13 @@ async fn transport_record_retention_over_time() {
             None,
         )
         .await
-        .unwrap();
+        .unwrap()
+        .0;
         assert_eq!(
             submit(&t, door_t.local_id(), &hints, &body).await,
             the_refusal()
         );
-        t.endpoint().close().await;
+        t.close().await;
     }
     let start = Instant::now();
     for at in [0u64, 10, 30, 60, 120, 240] {
@@ -1029,7 +1034,7 @@ async fn transport_record_retention_over_time() {
         let mut held = 0;
         let mut sample = None;
         for id in &ids {
-            if let Some(info) = door_t.endpoint().remote_info(*id).await {
+            if let Some(info) = door_t.remote_info(*id.as_bytes()).await {
                 held += 1;
                 sample.get_or_insert_with(|| format!("{:?}", info.addrs().collect::<Vec<_>>()));
             }
@@ -1440,7 +1445,7 @@ async fn m3_long_flood_then_ninety_seconds() {
                         done.fetch_add(1, Ordering::Relaxed);
                     }
                 }
-                client.endpoint().close().await;
+                client.close().await;
             }));
         }
         let mut peak = rss0;

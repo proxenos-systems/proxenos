@@ -81,6 +81,9 @@ tokio = { workspace = true, features = ["full"] }
 # The deterministic sweep-race unit test stubs `MeshConn` (the trait is
 # async-trait-based in proxenos-ipc, so the stub impl needs the macro too).
 async-trait.workspace = true
+# A candidate over a stub connection (`Registrar::candidate_over`): the
+# supervisor's tests hand registration what the accept loop hands it.
+proxenos-ipc = { workspace = true, features = ["test-seams"] }
 
 # The presence-machine pair (CLAUDE.md convention: deterministic table +
 # proptest siblings for any non-trivial invariant). `required-features` keeps

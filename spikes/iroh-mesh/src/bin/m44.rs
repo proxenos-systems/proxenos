@@ -1351,7 +1351,8 @@ async fn run_arm_presentations(
         None,
     )
     .await
-    .map_err(|e| anyhow::anyhow!("bind the presenter endpoint: {e}"))?;
+    .map_err(|e| anyhow::anyhow!("bind the presenter endpoint: {e}"))?
+    .0;
     let serving_id = read_id32(artifacts, SERVING)?;
     let conn: Arc<dyn MeshConn> = Arc::from(
         tokio::time::timeout(
@@ -1535,7 +1536,8 @@ fn drive_park(flags: &Flags) -> anyhow::Result<()> {
             None,
         )
         .await
-        .map_err(|e| anyhow::anyhow!("bind the presenter endpoint: {e}"))?;
+        .map_err(|e| anyhow::anyhow!("bind the presenter endpoint: {e}"))?
+        .0;
         let serving_id = read_id32(&artifacts, &serving)?;
         let conn: Arc<dyn MeshConn> = Arc::from(
             tokio::time::timeout(

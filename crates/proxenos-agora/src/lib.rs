@@ -73,7 +73,6 @@ mod run_loop {
     use std::time::Duration;
 
     use proxenos_ipc::MembershipView;
-    use proxenos_mesh::COORD_ALPN;
     use proxenos_mesh_cert::{AuthorizedSet, VerifierPolicy};
     use proxenos_types::hex;
     use tokio_util::sync::CancellationToken;
@@ -216,16 +215,14 @@ mod run_loop {
         if let Some(section) = &config.coordinator {
             let key = proxenos_mesh::load_transport_key(&section.transport_key)?;
             let endpoint_id = key.endpoint_id();
-            let transport = Arc::new(
-                crate::coord::bind_single_mesh(
-                    &key,
-                    &section.relay_urls,
-                    shared.clone(),
-                    false,
-                    section.lan_discovery.unwrap_or(true),
-                )
-                .await?,
-            );
+            let transport = crate::coord::bind_single_mesh(
+                &key,
+                &section.relay_urls,
+                shared.clone(),
+                false,
+                section.lan_discovery.unwrap_or(true),
+            )
+            .await?;
             tracing::info!(
                 coordinator_id = %hex(&endpoint_id),
                 epoch = state.epoch(),
@@ -585,8 +582,8 @@ mod run_loop {
         // warming), served via the slot-resolving router.
         let view: Arc<dyn MembershipView> = registry.clone();
         let transport = match proxenos_mesh::endpoint::bind_endpoint_view(
+            proxenos_ipc::RegistrationExemption::HostedCoordinator,
             &key,
-            vec![COORD_ALPN.to_vec()],
             &coord_section.relay_urls,
             view,
             false,
@@ -595,7 +592,7 @@ mod run_loop {
         )
         .await
         {
-            Ok(transport) => Arc::new(transport),
+            Ok(transport) => transport,
             // The relay serves already and is not under the token: a client
             // it admitted would outlive this error without its shutdown. The
             // library's shutdown is not a drain: a client still registering

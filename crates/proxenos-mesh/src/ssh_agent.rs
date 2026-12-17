@@ -6412,14 +6412,16 @@ mod tests {
             AdmissionHook::new(authorized.clone()),
         )
         .await
-        .unwrap();
+        .unwrap()
+        .0;
         let client = IrohTransport::bind_local(
             sk_c,
             vec![crate::SSH_AGENT_ALPN.to_vec()],
             AdmissionHook::new(authorized.clone()),
         )
         .await
-        .unwrap();
+        .unwrap()
+        .0;
         (server, client, authorized)
     }
 
@@ -6441,7 +6443,7 @@ mod tests {
         })
         .await
         .expect("the endpoint pair connects");
-        let accepted = accepted.unwrap();
+        let accepted = accepted.unwrap().into_conn_for_test();
         let dialed = dialed.unwrap();
         let mut sender = dialed.open_stream().await.unwrap();
         sender.write_all(b"x").await.unwrap();
@@ -6489,7 +6491,7 @@ mod tests {
         let (handler, _observed) = StubHandler::accepting(vec![]);
         let authorized_srv = authorized.clone();
         let serving = tokio::spawn(async move {
-            let conn = server.accept().await.expect("accept");
+            let conn = server.accept().await.expect("accept").into_conn_for_test();
             let stream = conn.accept_stream().await.expect("accept_stream");
             let slots = Arc::new(AgentPeerSlots::new(AGENT_PEER_STREAM_LIMIT));
             let slot = slots.try_acquire().unwrap();
@@ -6584,7 +6586,7 @@ mod tests {
         let hints = server.bound_sockets();
         let (handler, observed) = StubHandler::accepting(vec![]);
         let serving = tokio::spawn(async move {
-            let conn = server.accept().await.expect("accept");
+            let conn = server.accept().await.expect("accept").into_conn_for_test();
             let slots = Arc::new(AgentPeerSlots::new(AGENT_PEER_STREAM_LIMIT));
             let (tx, _rx) = mpsc::channel(16);
             for id in 1..=2 {
@@ -6882,14 +6884,16 @@ mod tests {
             AdmissionHook::new(authorized.clone()),
         )
         .await
-        .unwrap();
+        .unwrap()
+        .0;
         let client = IrohTransport::bind_local(
             sk_c,
             vec![crate::SSH_AGENT_ALPN.to_vec()],
             AdmissionHook::new(authorized.clone()),
         )
         .await
-        .unwrap();
+        .unwrap()
+        .0;
         let hints = server.bound_sockets();
 
         // ---- Leg A: SILENT in both directions, no application traffic at
@@ -6915,7 +6919,7 @@ mod tests {
         // delivery.)
         let (observed_tx, observed_rx) = tokio::sync::oneshot::channel::<()>();
         let serving = tokio::spawn(async move {
-            let conn = server.accept().await.expect("accept");
+            let conn = server.accept().await.expect("accept").into_conn_for_test();
             let mut stream = conn.accept_stream().await.expect("accept_stream");
             let mut one = [0u8; 1];
             stream
@@ -7053,7 +7057,8 @@ mod tests {
                 proxenos_ipc::AdmissionHook::new(Arc::new(RwLock::new(AuthorizedSet::default()))),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         )
     }
 
@@ -7552,7 +7557,8 @@ mod tests {
                 proxenos_ipc::AdmissionHook::new(Arc::new(RwLock::new(set.clone()))),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let target_transport = Arc::new(
             IrohTransport::bind_local(
@@ -7561,11 +7567,16 @@ mod tests {
                 proxenos_ipc::AdmissionHook::new(Arc::new(RwLock::new(set))),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let hints = target_transport.bound_sockets();
         let served = tokio::spawn(async move {
-            let conn = target_transport.accept().await.unwrap();
+            let conn = target_transport
+                .accept()
+                .await
+                .unwrap()
+                .into_conn_for_test();
             let stream = conn.accept_stream().await.unwrap();
             accept_and_answer_one(stream).await
         });

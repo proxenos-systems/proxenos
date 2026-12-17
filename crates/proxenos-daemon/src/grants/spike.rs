@@ -351,7 +351,8 @@ impl LiveLeg {
                 AdmissionHook::new(Arc::new(RwLock::new(dialer_set))),
             )
             .await
-            .expect("dialer bind"),
+            .expect("dialer bind")
+            .0,
         );
 
         Self {

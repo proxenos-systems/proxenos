@@ -37,7 +37,7 @@ use iroh::endpoint::{Connection as RawConn, presets};
 use iroh::{Endpoint, EndpointAddr, RelayMap, RelayMode, RelayUrl, SecretKey};
 use proxenos_ipc::Connection as IpcConnection;
 use proxenos_ipc::{
-    AdmissionHook, IrohTransport, MeshConn, MeshStream, MeshTransport, PlainMeshStream,
+    AdmissionHook, IrohTransport, MeshConn, MeshStream, MeshTransport, PlainMeshStream, Registrar,
 };
 use proxenos_mesh_cert::{AuthorizedSet, VerifierPolicy};
 use proxenos_proto::ipc::{
@@ -181,7 +181,7 @@ impl PathSelector for RelayOnlySelector {
 /// unrepresentable through the seam, which is exactly the attacker posture
 /// the stranger wants).
 enum Bound {
-    Graduated(IrohTransport),
+    Graduated(IrohTransport, Registrar),
     Direct(Endpoint),
 }
 
@@ -191,7 +191,7 @@ impl Bound {
     // the accessor. `Endpoint` is a cheap handle.
     fn endpoint(&self) -> Endpoint {
         match self {
-            Self::Graduated(t) => t.endpoint(),
+            Self::Graduated(t, _) => t.endpoint(),
             Self::Direct(e) => e.clone(),
         }
     }
@@ -211,11 +211,13 @@ async fn bind_member(
     let alpns = vec![GATE_ALPN.to_vec(), LOAD_ALPN.to_vec()];
     let map = relay_map(relay_url)?;
     match (force, hook) {
-        (Force::UdpFirewall, Some(hook)) => Ok(Bound::Graduated(
-            IrohTransport::bind(secret, alpns, RelayMode::Custom(map), hook, false, None)
-                .await
-                .map_err(|e| anyhow::anyhow!("graduated bind: {e}"))?,
-        )),
+        (Force::UdpFirewall, Some(hook)) => {
+            let (transport, registrar) =
+                IrohTransport::bind(secret, alpns, RelayMode::Custom(map), hook, false, None)
+                    .await
+                    .map_err(|e| anyhow::anyhow!("graduated bind: {e}"))?;
+            Ok(Bound::Graduated(transport, registrar))
+        }
         // The certless stranger: raw iroh, outside the seam.
         (Force::UdpFirewall, None) => Ok(Bound::Direct(
             Endpoint::builder(presets::Minimal)
@@ -364,9 +366,13 @@ pub async fn serve(flags: &Flags) -> anyhow::Result<()> {
     );
 
     match &bound {
-        Bound::Graduated(t) => loop {
+        Bound::Graduated(t, registrar) => loop {
+            // This server keeps one snapshot for its whole life, so the hook's
+            // check at the handshake is the only one it has to make.
             let conn: Arc<dyn MeshConn> = match t.accept().await {
-                Ok(c) => Arc::from(c),
+                Ok(c) => registrar
+                    .promote(&c)
+                    .ok_or_else(|| anyhow::anyhow!("a candidate of another bind"))?,
                 Err(e) => anyhow::bail!("accept: {e}"),
             };
             tokio::spawn(async move {

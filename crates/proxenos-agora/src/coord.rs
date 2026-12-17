@@ -35,7 +35,7 @@ use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use proxenos_ipc::{
-    ConnSide, IrohTransport, KeylessAnswer, MembershipView, MeshConn, MeshId, MeshTransport,
+    ConnSide, ExemptTransport, KeylessAnswer, MembershipView, MeshId, RegistrationExemption,
     SourceCap,
 };
 use proxenos_mesh::coord_server::{
@@ -79,14 +79,14 @@ pub async fn bind_single_mesh(
     shared: Arc<RwLock<AuthorizedSet>>,
     loopback_only: bool,
     lan_discovery: bool,
-) -> Result<IrohTransport, MeshStartError> {
+) -> Result<ExemptTransport, MeshStartError> {
     // A coordinator holds no entitlement voucher: this half dials the relay as
     // an ordinary client, and in hosted mode the relay self-admits its OWN
     // colocated coordinator structurally (hardening H2), never by credential.
     // The view bind carries no relay auth.
     proxenos_mesh::endpoint::bind_endpoint_view(
+        RegistrationExemption::SingleMeshCoordinator,
         key,
-        vec![proxenos_mesh::COORD_ALPN.to_vec()],
         relay_urls,
         Arc::new(SingleMeshAdmission(shared)),
         loopback_only,
@@ -105,7 +105,7 @@ pub async fn bind_single_mesh(
 /// the tasks themselves.
 pub async fn serve(
     state: Arc<AgoraState>,
-    transport: Arc<IrohTransport>,
+    transport: ExemptTransport,
     shutdown: CancellationToken,
 ) {
     let mut tasks: JoinSet<()> = JoinSet::new();
@@ -123,7 +123,6 @@ pub async fn serve(
             _ = shutdown.cancelled() => break,
             res = transport.accept() => match res {
                 Ok(conn) => {
-                    let conn: Arc<dyn MeshConn> = Arc::from(conn);
                     let sink: Arc<dyn CoordInstallSink> = state.clone();
                     tasks.spawn(coord_server::serve_conn(
                         state.coord_state(),
@@ -158,7 +157,7 @@ pub async fn serve(
 /// mode; the single-mesh persona (seats, non-hosted agora) stays on [`serve`].
 pub async fn serve_hosted(
     registry: Arc<SlotRegistry>,
-    transport: Arc<IrohTransport>,
+    transport: ExemptTransport,
     shutdown: CancellationToken,
 ) {
     let resolver: Arc<dyn CoordSlotResolver> = Arc::new(RegistryResolver { registry });
@@ -176,7 +175,6 @@ pub async fn serve_hosted(
             _ = shutdown.cancelled() => break,
             res = transport.accept() => match res {
                 Ok(conn) => {
-                    let conn: Arc<dyn MeshConn> = Arc::from(conn);
                     tasks.spawn(coord_server::serve_conn_routed(
                         resolver.clone(),
                         conn,

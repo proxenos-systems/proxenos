@@ -24,6 +24,10 @@ mesh = [
     "dep:async-trait",
     "dep:proxenos-mesh-cert",
 ]
+# The raw iroh endpoint under `IrohTransport`, for the `spikes/` workspaces that
+# drive iroh beside the seam. It bypasses registration (coordinator-roles
+# part 1, H1), so no crate of this workspace enables it.
+raw-endpoint = ["mesh"]
 
 [dependencies]
 bytes.workspace = true

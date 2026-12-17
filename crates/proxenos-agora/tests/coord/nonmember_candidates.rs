@@ -66,7 +66,7 @@ use iroh_relay::client::ClientBuilder;
 use iroh_relay::protos::relay::{ClientToRelayMsg, Datagrams, RelayToClientMsg};
 use iroh_relay::server::Server;
 use iroh_relay::tls::CaTlsConfig;
-use proxenos_ipc::MeshTransport;
+use proxenos_ipc::{IrohTransport, MeshTransport};
 use proxenos_mesh::endpoint::{RelayAuth, bind_endpoint};
 use proxenos_mesh_cert::MeshRoot;
 
@@ -85,7 +85,7 @@ struct Rig {
     _dir: tempfile::TempDir,
     url: RelayUrl,
     seat_id: EndpointId,
-    seat_endpoint: Endpoint,
+    seat: Arc<IrohTransport>,
     /// The seat's loopback IPv4 socket, for the direct arms.
     seat_direct: SocketAddr,
     member: SecretKey,
@@ -103,7 +103,7 @@ impl Rig {
     /// The seat's advertised direct addresses right now, counted by class.
     fn advertised_classes(&self) -> String {
         let mut counts = [0usize; CLASS_NAMES.len()];
-        for addr in self.seat_endpoint.addr().ip_addrs() {
+        for addr in self.seat.advertised_addrs() {
             counts[class_of(addr.ip()) as usize] += 1;
         }
         CLASS_NAMES
@@ -243,18 +243,20 @@ async fn rig() -> Rig {
         RelayAuth::NONE,
     )
     .await
-    .expect("seat binds");
+    .expect("seat binds")
+    .0;
     await_relay_connected(&seat).await;
-    let seat_endpoint = seat.endpoint();
+    let seat = Arc::new(seat);
     let seat_direct = seat
         .bound_sockets()
         .into_iter()
         .find(SocketAddr::is_ipv4)
         .expect("the seat binds a loopback IPv4 socket");
     // Admitted connections are held so a member's stays open.
+    let accepting = seat.clone();
     tokio::spawn(async move {
         let mut held = Vec::new();
-        while let Ok(conn) = seat.accept().await {
+        while let Ok(conn) = accepting.accept().await {
             held.push(conn);
         }
     });
@@ -263,7 +265,7 @@ async fn rig() -> Rig {
         _dir: dir,
         url,
         seat_id: iroh::PublicKey::from_bytes(&seat_key.endpoint_id()).expect("seat id"),
-        seat_endpoint,
+        seat,
         seat_direct,
         member,
     }

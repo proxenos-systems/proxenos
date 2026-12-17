@@ -288,7 +288,8 @@ impl G6 {
                 AdmissionHook::new(Arc::new(RwLock::new(dialer_set))),
             )
             .await
-            .expect("dialer bind"),
+            .expect("dialer bind")
+            .0,
         );
         let conn = tokio::time::timeout(PATIENCE, dialer.dial(seat_ep, &hints, SSH_AGENT_ALPN))
             .await

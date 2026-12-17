@@ -1964,7 +1964,8 @@ mod dial_tests {
                 AdmissionHook::new(Arc::new(RwLock::new(AuthorizedSet::default()))),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         )
     }
 
@@ -2814,7 +2815,8 @@ mod dial_tests {
                 AdmissionHook::new(Arc::new(RwLock::new(set.clone()))),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let target_transport = Arc::new(
             IrohTransport::bind_local(
@@ -2823,13 +2825,18 @@ mod dial_tests {
                 AdmissionHook::new(Arc::new(RwLock::new(set))),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let hints = target_transport.bound_sockets();
 
         // The far end: accept one conn, serve one acceptance, echo 4 bytes.
         let served = tokio::spawn(async move {
-            let conn = target_transport.accept().await.unwrap();
+            let conn = target_transport
+                .accept()
+                .await
+                .unwrap()
+                .into_conn_for_test();
             let mut stream = conn.accept_stream().await.unwrap();
             let open: SshOpenFrame = read_frame(&mut *stream).await.unwrap();
             assert_eq!(open.target_service, "ssh");

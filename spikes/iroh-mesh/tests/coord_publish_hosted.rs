@@ -20,8 +20,7 @@ use prost::Message as _;
 use proxenos_agora::coord::serve_hosted;
 use proxenos_agora::events::EventLog;
 use proxenos_agora::slots::SlotRegistry;
-use proxenos_ipc::MembershipView;
-use proxenos_mesh::COORD_ALPN;
+use proxenos_ipc::{MembershipView, RegistrationExemption};
 use proxenos_mesh_cert::{CertPayload, MeshRoot, VerifierPolicy};
 use tokio_util::sync::CancellationToken;
 
@@ -133,20 +132,18 @@ impl Hosted {
             Arc::new(EventLog::new(None)),
         ));
         let view: Arc<dyn MembershipView> = registry.clone();
-        let transport = Arc::new(
-            proxenos_mesh::endpoint::bind_endpoint_view(
-                &key,
-                vec![COORD_ALPN.to_vec()],
-                &[],
-                view,
-                true,
-                false,
-                proxenos_ipc::SourceCap::off(),
-            )
-            .await
-            .unwrap(),
-        );
-        let hint = transport.bound_sockets()[0].to_string();
+        let transport = proxenos_mesh::endpoint::bind_endpoint_view(
+            RegistrationExemption::HostedCoordinator,
+            &key,
+            &[],
+            view,
+            true,
+            false,
+            proxenos_ipc::SourceCap::off(),
+        )
+        .await
+        .unwrap();
+        let hint = transport.transport().bound_sockets()[0].to_string();
         let token = CancellationToken::new();
         let task = tokio::spawn(serve_hosted(
             registry.clone(),
@@ -543,19 +540,17 @@ async fn a_voucher_carries_the_publish_through_a_gated_relay() {
 
     // agora's hosted coordinator, reachable through that relay.
     let view: Arc<dyn MembershipView> = registry.clone();
-    let transport = Arc::new(
-        proxenos_mesh::endpoint::bind_endpoint_view(
-            &coordinator_key,
-            vec![COORD_ALPN.to_vec()],
-            std::slice::from_ref(&relay_url),
-            view,
-            true,
-            false,
-            proxenos_ipc::SourceCap::off(),
-        )
-        .await
-        .unwrap(),
-    );
+    let transport = proxenos_mesh::endpoint::bind_endpoint_view(
+        RegistrationExemption::HostedCoordinator,
+        &coordinator_key,
+        std::slice::from_ref(&relay_url),
+        view,
+        true,
+        false,
+        proxenos_ipc::SourceCap::off(),
+    )
+    .await
+    .unwrap();
     let token = CancellationToken::new();
     let task = tokio::spawn(serve_hosted(
         registry.clone(),

@@ -267,7 +267,7 @@ pub const SSH_AGENT_ALPN: &[u8] = b"proxenos/ssh-agent/1";
 /// Offered only by `proxenos-agora`, iff the door's config table is present;
 /// spoken only by the join step's short-lived endpoint.
 #[cfg(feature = "mesh")]
-pub const SUBMIT_ALPN: &[u8] = b"proxenos/submit/1";
+pub const SUBMIT_ALPN: &[u8] = proxenos_ipc::SUBMIT_ALPN;
 
 /// The mDNS LAN-discovery service name (byzantion/2.1, the ratified rider) —
 /// announcements appear as `<endpoint-id>._proxenosv1._udp.local` on the

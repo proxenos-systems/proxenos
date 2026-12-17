@@ -36,7 +36,8 @@ use std::time::Duration;
 use iroh::RelayUrl;
 use prost::Message;
 use proxenos_ipc::{
-    CloseCause, IrohTransport, MeshConn, MeshError, MeshId, MeshTransport, PathKind,
+    Candidate, CloseCause, IrohTransport, MeshConn, MeshError, MeshId, MeshTransport, PathKind,
+    PathMetrics, Registrar,
 };
 use proxenos_mesh_cert::{
     AuthorizedSet, CapabilityEnvelope, CapabilityEnvelopePayload, CapabilityKey, CertPayload,
@@ -457,7 +458,7 @@ struct DirEntry {
 /// What the leaf tasks tell the supervisor loop.
 pub(crate) enum Event {
     /// The accept loop admitted an inbound connection.
-    Accepted(Box<dyn MeshConn>),
+    Accepted(Candidate),
     /// A dial attempt succeeded.
     Dialed {
         peer: MeshId,
@@ -900,9 +901,55 @@ pub(crate) enum ConnKind {
     SshAgent,
 }
 
+/// What a registry entry holds of its connection.
+enum Held {
+    /// Accepted, and not yet approved by registration's check: it can be read
+    /// and closed, and nothing can serve it.
+    Candidate(Candidate),
+    /// Dialed by this seat, or accepted and approved.
+    Usable(Arc<dyn MeshConn>),
+}
+
+impl Held {
+    fn usable(&self) -> Option<&Arc<dyn MeshConn>> {
+        match self {
+            Self::Candidate(_) => None,
+            Self::Usable(conn) => Some(conn),
+        }
+    }
+
+    fn peer_id(&self) -> MeshId {
+        match self {
+            Self::Candidate(c) => c.peer_id(),
+            Self::Usable(conn) => conn.peer_id(),
+        }
+    }
+
+    fn alpn(&self) -> Vec<u8> {
+        match self {
+            Self::Candidate(c) => c.alpn(),
+            Self::Usable(conn) => conn.alpn(),
+        }
+    }
+
+    fn path(&self) -> PathMetrics {
+        match self {
+            Self::Candidate(c) => c.path(),
+            Self::Usable(conn) => conn.path(),
+        }
+    }
+
+    fn close(&self, code: u32, reason: &[u8]) {
+        match self {
+            Self::Candidate(c) => c.close(code, reason),
+            Self::Usable(conn) => conn.close(code, reason),
+        }
+    }
+}
+
 struct SupervisedConn {
     id: u64,
-    conn: Arc<dyn MeshConn>,
+    conn: Held,
     direction: Direction,
     kind: ConnKind,
     machine: ConnMachine,
@@ -1235,6 +1282,9 @@ fn truncate(s: &str) -> String {
 
 pub(crate) struct SupervisorCore {
     transport: Arc<IrohTransport>,
+    /// What turns this transport's accepted candidates into connections a
+    /// task can serve. [`register`](Self::register) is its one user.
+    registrar: Registrar,
     authorized: Arc<RwLock<AuthorizedSet>>,
     root_pub: Vec<u8>,
     policy: VerifierPolicy,
@@ -1409,6 +1459,9 @@ pub(crate) struct SupervisorCore {
     tasks: JoinSet<()>,
     #[cfg(test)]
     tap: Option<mpsc::UnboundedSender<TapEvent>>,
+    /// Connection tasks that have begun to run ([`serve`](Self::serve)).
+    #[cfg(test)]
+    serving_started: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 /// Entries one coordinator's directory listing may contribute (M8/R29). A
@@ -3057,8 +3110,16 @@ impl SupervisorCore {
     /// is in the registry before the current set is read, and no task of the
     /// connection starts before that read says its peer is a member with a
     /// capability key. Returns true only then; every outbound leg's
-    /// acknowledgment is this answer.
-    fn register(&mut self, conn: Arc<dyn MeshConn>, direction: Direction) -> bool {
+    /// acknowledgment is this answer. For an accepted connection the compiler
+    /// holds the last step: until [`approve`](Self::approve) there is only a
+    /// [`Candidate`], which no serving task can take.
+    fn register(&mut self, conn: Held) -> bool {
+        // Read here and kept on the entry: once approved, an accepted
+        // connection is `Usable` too.
+        let direction = match &conn {
+            Held::Candidate(_) => Direction::TheyDialed,
+            Held::Usable(_) => Direction::WeDialed,
+        };
         let alpn = conn.alpn();
         let kind = if alpn == PRESENCE_ALPN {
             ConnKind::Presence
@@ -3241,7 +3302,7 @@ impl SupervisorCore {
         let seat_closing = CancellationToken::new();
         self.registry.entry(peer).or_default().push(SupervisedConn {
             id,
-            conn: conn.clone(),
+            conn,
             direction,
             kind,
             machine,
@@ -3271,49 +3332,53 @@ impl SupervisorCore {
             self.terminate(key, why, None);
             return false;
         }
+        let Some(conn) = self.approve(key) else {
+            tracing::error!(target: "mesh", peer = %hex(&peer), "candidate of another bind; closing");
+            self.terminate(
+                key,
+                Input::TransportError("candidate of another bind".into()),
+                Some((CLOSE_PROTOCOL_ERROR, b"foreign-candidate")),
+            );
+            return false;
+        };
         // Every serving task below asks the installed set again, per request
         // and per send, through this one gate (`crate::carrier`).
         let gate = CarrierGate::new(peer, self.authorized.clone());
         match serving {
             Serving::Nothing if kind == ConnKind::Presence => {
                 self.emit_presence(peer, "connected");
-                self.tasks.spawn(keepalive::pinger(
+                self.serve(keepalive::pinger(
                     conn.clone(),
                     key,
                     self.keepalive.interval,
                     self.tx.clone(),
                     gate.clone(),
                 ));
-                self.tasks.spawn(keepalive::attendant(
+                self.serve(keepalive::attendant(
                     conn.clone(),
                     key,
                     self.tx.clone(),
                     gate,
                 ));
-                self.tasks
-                    .spawn(keepalive::watcher(conn, key, self.tx.clone()));
+                self.serve(keepalive::watcher(conn, key, self.tx.clone()));
             }
             // An OUTBOUND connection of any other kind: the watcher keeps
             // registry cleanup uniform; the dial leg owns the streams, and a
             // request-scoped one (stoa, inference) closes the connection when
             // its one request ends.
             Serving::Nothing => {
-                self.tasks
-                    .spawn(keepalive::watcher(conn, key, self.tx.clone()));
+                self.serve(keepalive::watcher(conn, key, self.tx.clone()));
             }
             Serving::Stoa(handler) => {
                 // The watcher (protocol-neutral: awaits closure, reports the
                 // cause) keeps registry cleanup uniform; the serving loop
                 // handles request streams until the connection dies.
-                self.tasks
-                    .spawn(keepalive::watcher(conn.clone(), key, self.tx.clone()));
-                self.tasks
-                    .spawn(stoa::serve_conn(conn, handler.behind(gate)));
+                self.serve(keepalive::watcher(conn.clone(), key, self.tx.clone()));
+                self.serve(stoa::serve_conn(conn, handler.behind(gate)));
             }
             Serving::Inference(handler) => {
-                self.tasks
-                    .spawn(keepalive::watcher(conn.clone(), key, self.tx.clone()));
-                self.tasks.spawn(inference::serve_inference_conn(
+                self.serve(keepalive::watcher(conn.clone(), key, self.tx.clone()));
+                self.serve(inference::serve_inference_conn(
                     conn,
                     handler.behind(gate),
                     inference::IDLE_CONNECTION_LINGER,
@@ -3326,9 +3391,8 @@ impl SupervisorCore {
                 // connection), so the serve task gets a token that never
                 // fires; its epoch-watch revoked-close is the fast path,
                 // the every-tick sweep the load-bearing backstop.
-                self.tasks
-                    .spawn(keepalive::watcher(conn.clone(), key, self.tx.clone()));
-                self.tasks.spawn(coord_server::serve_conn(
+                self.serve(keepalive::watcher(conn.clone(), key, self.tx.clone()));
+                self.serve(coord_server::serve_conn(
                     state,
                     Arc::new(LoopInstallSink {
                         tx: self.tx.clone(),
@@ -3354,9 +3418,8 @@ impl SupervisorCore {
                         ))
                     })
                     .clone();
-                self.tasks
-                    .spawn(keepalive::watcher(conn.clone(), key, self.tx.clone()));
-                self.tasks.spawn(crate::ssh_agent::serve_ssh_agent_conn(
+                self.serve(keepalive::watcher(conn.clone(), key, self.tx.clone()));
+                self.serve(crate::ssh_agent::serve_ssh_agent_conn(
                     conn,
                     handler.behind(gate),
                     key,
@@ -3371,9 +3434,8 @@ impl SupervisorCore {
                 // accepted stream can record itself on THIS entry — the
                 // sweep's retention input (the `LoopInstallSink` precedent for
                 // a spawned serve task holding a send handle).
-                self.tasks
-                    .spawn(keepalive::watcher(conn.clone(), key, self.tx.clone()));
-                self.tasks.spawn(crate::ssh::serve_ssh_conn(
+                self.serve(keepalive::watcher(conn.clone(), key, self.tx.clone()));
+                self.serve(crate::ssh::serve_ssh_conn(
                     conn,
                     handler.behind(gate),
                     key,
@@ -3384,17 +3446,47 @@ impl SupervisorCore {
         true
     }
 
+    /// The usable connection of an entry whose check just passed. An accepted
+    /// one is promoted here, and its entry holds the result from now on.
+    /// `None` is unreachable: one bind feeds this loop and gave it its
+    /// registrar.
+    fn approve(&mut self, key: ConnKey) -> Option<Arc<dyn MeshConn>> {
+        let entry = self
+            .registry
+            .get_mut(&key.peer)?
+            .iter_mut()
+            .find(|c| c.id == key.id)?;
+        if let Held::Candidate(candidate) = &entry.conn {
+            entry.conn = Held::Usable(self.registrar.promote(candidate)?);
+        }
+        entry.conn.usable().cloned()
+    }
+
+    /// Start one task of an approved connection. Every one starts here, so a
+    /// test can count those that began to run.
+    fn serve(&mut self, task: impl Future<Output = ()> + Send + 'static) {
+        #[cfg(test)]
+        let task = {
+            let started = self.serving_started.clone();
+            async move {
+                started.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                task.await
+            }
+        };
+        self.tasks.spawn(task);
+    }
+
     pub(crate) fn on_event(&mut self, ev: Event) {
         match ev {
-            Event::Accepted(conn) => {
-                self.register(Arc::from(conn), Direction::TheyDialed);
+            Event::Accepted(candidate) => {
+                self.register(Held::Candidate(candidate));
             }
             Event::Dialed { peer, conn } => {
                 if let Some(state) = self.redial.get_mut(&peer) {
                     state.attempt = 0;
                     state.inflight = false;
                 }
-                self.register(Arc::from(conn), Direction::WeDialed);
+                self.register(Held::Usable(Arc::from(conn)));
             }
             Event::DialFailed { peer, attempted } => {
                 if let Some(state) = self.redial.get_mut(&peer) {
@@ -3618,7 +3710,7 @@ impl SupervisorCore {
             Event::RequestOutbound { conn, registered } => {
                 // A failed send means the leg is gone. Its guard has closed
                 // the connection, so the watcher removes the entry.
-                let _ = registered.send(self.register(conn, Direction::WeDialed));
+                let _ = registered.send(self.register(Held::Usable(conn)));
             }
             #[cfg(any(test, feature = "test-registry-count"))]
             Event::InferenceConnCount { reply } => {
@@ -3661,7 +3753,7 @@ impl SupervisorCore {
                                 .get(&audience)
                                 .into_iter()
                                 .flatten()
-                                .map(|e| e.conn.clone())
+                                .filter_map(|e| e.conn.usable().cloned())
                                 .filter(|c| !Arc::ptr_eq(cached, c))
                                 .collect(),
                         };
@@ -4037,7 +4129,7 @@ impl SupervisorCore {
             .get(&peer)?
             .iter()
             .find(|c| c.kind == ConnKind::SshAgent && c.direction == Direction::WeDialed)?;
-        Some((ConnKey { peer, id: entry.id }, entry.conn.clone()))
+        Some((ConnKey { peer, id: entry.id }, entry.conn.usable()?.clone()))
     }
 
     /// Select the ONE supervised outbound agent connection a fresh dial leg
@@ -4064,7 +4156,7 @@ impl SupervisorCore {
                 return Some(canonical);
             }
         }
-        self.register(candidate.clone(), Direction::WeDialed)
+        self.register(Held::Usable(candidate.clone()))
             .then_some(candidate)
     }
 
@@ -4491,7 +4583,7 @@ impl SupervisorCore {
             .get(&peer)?
             .iter()
             .find(|c| c.kind == ConnKind::Ssh && c.direction == Direction::WeDialed)?;
-        Some((ConnKey { peer, id: entry.id }, entry.conn.clone()))
+        Some((ConnKey { peer, id: entry.id }, entry.conn.usable()?.clone()))
     }
 
     /// After a host sleep past [`QUIC_MAX_IDLE`], terminate every cached
@@ -4590,7 +4682,7 @@ impl SupervisorCore {
             }
         }
 
-        self.register(candidate.clone(), Direction::WeDialed)
+        self.register(Held::Usable(candidate.clone()))
             .then_some(candidate)
     }
 
@@ -5260,25 +5352,24 @@ impl MeshSupervisor {
         if coord.is_some() {
             services.push(crate::COORD_SERVICE.to_string());
         }
-        let transport = Arc::new(
-            crate::endpoint::bind_endpoint(
-                &key,
-                alpns,
-                &bind_relays,
-                authorized.clone(),
-                cfg.loopback_only,
-                cfg.lan_discovery,
-                // byzantion/10.5a: the cached voucher rides the FIRST bind, so
-                // a restart does not spend a managed-relay deny waiting for
-                // the refresh task's first pass — once screened to this root
-                // (R4b, above).
-                crate::endpoint::RelayAuth {
-                    token: relay_auth_token.as_deref(),
-                    managed_suffixes: &cfg.managed_relay_suffixes,
-                },
-            )
-            .await?,
-        );
+        let (transport, registrar) = crate::endpoint::bind_endpoint(
+            &key,
+            alpns,
+            &bind_relays,
+            authorized.clone(),
+            cfg.loopback_only,
+            cfg.lan_discovery,
+            // byzantion/10.5a: the cached voucher rides the FIRST bind, so
+            // a restart does not spend a managed-relay deny waiting for
+            // the refresh task's first pass — once screened to this root
+            // (R4b, above).
+            crate::endpoint::RelayAuth {
+                token: relay_auth_token.as_deref(),
+                managed_suffixes: &cfg.managed_relay_suffixes,
+            },
+        )
+        .await?;
+        let transport = Arc::new(transport);
         // Bound `Disabled`, iroh constructs no relay transport — the 0→n
         // ceiling growth stages until rebind (the recorded floor).
         let relay_transport_bound = !bind_relays.is_empty();
@@ -5290,6 +5381,7 @@ impl MeshSupervisor {
         let (relay_ops, relay_ops_rx) = mpsc::unbounded_channel();
         let mut core = SupervisorCore {
             transport,
+            registrar,
             authorized,
             root_pub,
             policy: cfg.policy,
@@ -5342,6 +5434,8 @@ impl MeshSupervisor {
             tasks: JoinSet::new(),
             #[cfg(test)]
             tap: None,
+            #[cfg(test)]
+            serving_started: Arc::default(),
         };
         // A serving seat seeds its OWN NodeAddr into the serving directory
         // (byzantion/5.4 — about-self trivially true; advisory). The boot
@@ -5886,6 +5980,17 @@ mod tests {
     /// listing still clears its own slice).
     const TEST_COORD: MeshId = [0xc0; 32];
 
+    impl SupervisorCore {
+        /// Registration of a test's own connection, as the production callers
+        /// hand one over: an accepted one as a candidate.
+        fn register_stub(&mut self, conn: Arc<dyn MeshConn>, direction: Direction) -> bool {
+            self.register(match direction {
+                Direction::TheyDialed => Held::Candidate(self.registrar.candidate_over(conn)),
+                Direction::WeDialed => Held::Usable(conn),
+            })
+        }
+    }
+
     async fn start_tapped(cfg: MeshConfig) -> (mpsc::UnboundedReceiver<TapEvent>, MeshSupervisor) {
         let mut sup = MeshSupervisor::start(cfg).await.unwrap();
         let (tx, rx) = mpsc::unbounded_channel();
@@ -5916,6 +6021,7 @@ mod tests {
         let (tx, rx) = mpsc::unbounded_channel();
         tokio::spawn(async move {
             while let Ok(conn) = t.accept().await {
+                let conn = conn.into_conn_for_test();
                 let tx = tx.clone();
                 tokio::spawn(async move {
                     let cause = conn.closed().await;
@@ -6191,7 +6297,8 @@ mod tests {
                 AdmissionHook::new(peer_set.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
 
         // Without a handler: the dial must fail (ALPN not offered).
@@ -6367,7 +6474,8 @@ mod tests {
                 AdmissionHook::new(peer_set.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
 
         // Turn EVERY conditional service ON. Against an all-services-off
@@ -6443,7 +6551,8 @@ mod tests {
                 AdmissionHook::new(peer_set2.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let mut cfg2 = config(&paths2, inert_keepalive(), vec![]);
         cfg2.ssh_handler = Some(Arc::new(StubSsh {
@@ -6495,7 +6604,8 @@ mod tests {
                 AdmissionHook::new(peer_set),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
 
         let mut cfg = config(&paths, inert_keepalive(), vec![]);
@@ -6573,7 +6683,8 @@ mod tests {
                 AdmissionHook::new(full_set),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let (seen_tx, mut seen_rx) = mpsc::unbounded_channel();
         {
@@ -6581,6 +6692,7 @@ mod tests {
             tokio::spawn(async move {
                 let mut held = vec![];
                 while let Ok(conn) = p.accept().await {
+                    let conn = conn.into_conn_for_test();
                     if conn.alpn() != STOA_ALPN {
                         held.push(conn); // hold presence redials open, inert
                         continue;
@@ -6756,7 +6868,8 @@ mod tests {
                 AdmissionHook::new(peer_set.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let b = Arc::new(
             IrohTransport::bind_local(
@@ -6765,7 +6878,8 @@ mod tests {
                 AdmissionHook::new(peer_set),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let mut d_causes = spawn_close_reporter(d.clone());
 
@@ -6952,7 +7066,8 @@ mod tests {
                 AdmissionHook::new(peer_set),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let mut d_causes = spawn_close_reporter(d.clone());
 
@@ -7042,7 +7157,8 @@ mod tests {
                 AdmissionHook::new(peer_set),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let mut p_causes = spawn_close_reporter(p.clone());
 
@@ -7324,11 +7440,13 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let (tx, _rx) = mpsc::channel(64);
         let mut core = SupervisorCore {
             transport,
+            registrar: Registrar::detached(),
             authorized: authorized.clone(),
             root_pub: root.root_public_sec1(),
             policy: VerifierPolicy::AllowDevSoftware,
@@ -7377,11 +7495,12 @@ mod tests {
             tx,
             tasks: JoinSet::new(),
             tap: None,
+            serving_started: Arc::default(),
         };
 
         // Registered while authorized: survives (the re-check passes).
         let before = StubConn::new(id_d);
-        core.register(Arc::new(before.clone()), Direction::TheyDialed);
+        core.register_stub(Arc::new(before.clone()), Direction::TheyDialed);
         assert!(before.closes().is_empty());
 
         // The revoking install: the SAME tick's sweep closes it (2, revoked).
@@ -7398,7 +7517,7 @@ mod tests {
         let machine = ConnMachine::new(core.thresholds());
         core.registry.entry(id_d).or_default().push(SupervisedConn {
             id: 999,
-            conn: Arc::new(raced.clone()),
+            conn: Held::Usable(Arc::new(raced.clone())),
             direction: Direction::TheyDialed,
             kind: ConnKind::Presence,
             machine,
@@ -7414,7 +7533,7 @@ mod tests {
         // The register-time re-check also kills a post-revocation insert
         // immediately (defense in depth; the sweep stays load-bearing).
         let after = StubConn::new(id_d);
-        core.register(Arc::new(after.clone()), Direction::WeDialed);
+        core.register_stub(Arc::new(after.clone()), Direction::WeDialed);
         assert_eq!(after.closes(), vec![(2, b"revoked".to_vec())]);
 
         // Rollback refusal: replaying the stale epoch-1 snapshot neither
@@ -7459,11 +7578,13 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let (tx, _rx) = mpsc::channel(64);
         let mut core = SupervisorCore {
             transport,
+            registrar: Registrar::detached(),
             authorized,
             root_pub: root.root_public_sec1(),
             policy: VerifierPolicy::AllowDevSoftware,
@@ -7512,6 +7633,7 @@ mod tests {
             tx,
             tasks: JoinSet::new(),
             tap: None,
+            serving_started: Arc::default(),
         };
         // The install activates the ceiling (epoch 1, effective = fsn1).
         core.on_tick(Some(snap.clone()), now_unix());
@@ -7563,7 +7685,7 @@ mod tests {
             &unknown,
             &mixed_bad,
         ] {
-            core.register(Arc::new(stub.clone()), Direction::TheyDialed);
+            core.register_stub(Arc::new(stub.clone()), Direction::TheyDialed);
         }
 
         // The unchanged file dedups the install; the EVERY-TICK sweep runs
@@ -8636,7 +8758,8 @@ mod tests {
                 AdmissionHook::new(peer_set),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
 
         let static_b = StaticPeer {
@@ -8650,6 +8773,7 @@ mod tests {
             let b = b.clone();
             tokio::spawn(async move {
                 while let Ok(conn) = b.accept().await {
+                    let conn = conn.into_conn_for_test();
                     tokio::spawn(async move {
                         let _ = conn.closed().await;
                     });
@@ -8739,12 +8863,14 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let (tx, _rx) = mpsc::channel(64);
         let (tap_tx, mut tap) = mpsc::unbounded_channel();
         let mut core = SupervisorCore {
             transport,
+            registrar: Registrar::detached(),
             authorized,
             root_pub: root.root_public_sec1(),
             policy: VerifierPolicy::AllowDevSoftware,
@@ -8793,6 +8919,7 @@ mod tests {
             tx,
             tasks: JoinSet::new(),
             tap: Some(tap_tx),
+            serving_started: Arc::default(),
         };
         core.on_tick(Some(snap), now_unix());
         let dir_entry = |relay: &str| Event::DirectoryListing {
@@ -8883,11 +9010,13 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let (tx, _rx) = mpsc::channel(64);
         let mut core = SupervisorCore {
             transport,
+            registrar: Registrar::detached(),
             authorized: authorized.clone(),
             root_pub: root.root_public_sec1(),
             policy: VerifierPolicy::AllowDevSoftware,
@@ -8936,6 +9065,7 @@ mod tests {
             tx,
             tasks: JoinSet::new(),
             tap: None,
+            serving_started: Arc::default(),
         };
 
         // dev-d: a real presence registration with live path metrics.
@@ -8948,11 +9078,11 @@ mod tests {
                 path_changes: 2,
             },
         );
-        core.register(Arc::new(d_conn), Direction::TheyDialed);
+        core.register_stub(Arc::new(d_conn), Direction::TheyDialed);
         // dev-e: a stoa-only connection — transport, never a liveness signal.
         let e_entry = SupervisedConn {
             id: 100,
-            conn: Arc::new(StubConn::new(id_e)),
+            conn: Held::Usable(Arc::new(StubConn::new(id_e))),
             direction: Direction::TheyDialed,
             kind: ConnKind::Stoa,
             machine: ConnMachine::new(core.thresholds()),
@@ -8966,7 +9096,7 @@ mod tests {
         // mid-sweep race shape): no set-resolvable device UUID ⇒ omitted.
         let x_entry = SupervisedConn {
             id: 101,
-            conn: Arc::new(StubConn::new(id_x)),
+            conn: Held::Usable(Arc::new(StubConn::new(id_x))),
             direction: Direction::TheyDialed,
             kind: ConnKind::Presence,
             machine: ConnMachine::new(core.thresholds()),
@@ -9133,12 +9263,14 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let (tx, _rx) = mpsc::channel(64);
         let (tap_tx, mut tap) = mpsc::unbounded_channel();
         let mut core = SupervisorCore {
             transport,
+            registrar: Registrar::detached(),
             authorized,
             root_pub: root.root_public_sec1(),
             policy: VerifierPolicy::AllowDevSoftware,
@@ -9187,6 +9319,7 @@ mod tests {
             tx,
             tasks: JoinSet::new(),
             tap: Some(tap_tx),
+            serving_started: Arc::default(),
         };
 
         let stub = StubConn::with_metrics(
@@ -9198,7 +9331,7 @@ mod tests {
                 path_changes: 0,
             },
         );
-        core.register(Arc::new(stub), Direction::WeDialed);
+        core.register_stub(Arc::new(stub), Direction::WeDialed);
         let key = ConnKey { peer: id_p, id: 1 };
         while tap.try_recv().is_ok() {} // drain register's own tap events
 
@@ -9312,7 +9445,7 @@ mod tests {
                 let Ok(conn) = transport.accept().await else {
                     return;
                 };
-                let conn: Arc<dyn MeshConn> = Arc::from(conn);
+                let conn = conn.into_conn_for_test();
                 let state = state.clone();
                 let authority = authority.clone();
                 let mut rx = notify_rx.clone();
@@ -9380,7 +9513,8 @@ mod tests {
                 AdmissionHook::new(coord_set.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let state = Arc::new(StdMutex::new(StubState {
             snapshot: snap1.clone(),
@@ -9401,7 +9535,8 @@ mod tests {
                 AdmissionHook::new(coord_set),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let mut d_causes = spawn_close_reporter(d.clone());
 
@@ -9513,7 +9648,8 @@ mod tests {
                 AdmissionHook::new(coord_set),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let state = Arc::new(StdMutex::new(StubState {
             snapshot: snap1,
@@ -10245,6 +10381,7 @@ mod tests {
         drop(rx); // leaf sends are `let _` — nothing under test consumes
         SupervisorCore {
             transport,
+            registrar: Registrar::detached(),
             authorized,
             root_pub,
             policy: VerifierPolicy::AllowDevSoftware,
@@ -10293,6 +10430,7 @@ mod tests {
             tx,
             tasks: JoinSet::new(),
             tap: None,
+            serving_started: Arc::default(),
         }
     }
 
@@ -10320,7 +10458,8 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let (ev_tx, ev_rx) = mpsc::unbounded_channel();
         let core = det_core(
@@ -10952,7 +11091,8 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let mut core = det_core(
             transport,
@@ -10969,7 +11109,7 @@ mod tests {
 
         // Serving OFF: fail closed, never registered.
         let off = StubConn::with_alpn(id_d, COORD_ALPN);
-        core.register(Arc::new(off.clone()), Direction::TheyDialed);
+        core.register_stub(Arc::new(off.clone()), Direction::TheyDialed);
         assert_eq!(
             off.closes(),
             vec![(CLOSE_PROTOCOL_ERROR, b"coord-not-served".to_vec())]
@@ -10979,7 +11119,7 @@ mod tests {
         // The unknown-ALPN arm stays (still the fail-closed arm for
         // genuinely unknown ALPNs).
         let bogus = StubConn::with_alpn(id_d, b"proxenos/bogus/1");
-        core.register(Arc::new(bogus.clone()), Direction::TheyDialed);
+        core.register_stub(Arc::new(bogus.clone()), Direction::TheyDialed);
         assert_eq!(
             bogus.closes(),
             vec![(CLOSE_PROTOCOL_ERROR, b"unexpected-alpn".to_vec())]
@@ -10994,7 +11134,7 @@ mod tests {
             core.installed.clone(),
         )));
         let on = StubConn::with_alpn(id_d, COORD_ALPN);
-        core.register(Arc::new(on.clone()), Direction::TheyDialed);
+        core.register_stub(Arc::new(on.clone()), Direction::TheyDialed);
         assert!(on.closes().is_empty(), "a member's coord conn registers");
         assert!(
             core.registry
@@ -11102,7 +11242,8 @@ mod tests {
             AdmissionHook::new(authorized.clone()),
         )
         .await
-        .unwrap();
+        .unwrap()
+        .0;
         let refused = tokio::time::timeout(
             Duration::from_secs(10),
             client.dial(off_id, &off_hints, crate::SSH_AGENT_ALPN),
@@ -11144,7 +11285,8 @@ mod tests {
             AdmissionHook::new(authorized2),
         )
         .await
-        .unwrap();
+        .unwrap()
+        .0;
         let conn = tokio::time::timeout(
             Duration::from_secs(10),
             client2.dial(on_id, &on_hints, crate::SSH_AGENT_ALPN),
@@ -11217,7 +11359,8 @@ mod tests {
             AdmissionHook::new(authorized),
         )
         .await
-        .unwrap();
+        .unwrap()
+        .0;
         // Liveness first: the seat serves stoa to this member, so the refusal
         // below is not an accept loop that was not yet polled.
         let served = tokio::time::timeout(
@@ -11276,7 +11419,8 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let mut core = det_core(
             transport,
@@ -11308,7 +11452,7 @@ mod tests {
 
         // Serving OFF: the inbound leg is refused, fail-closed.
         let inbound = StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN);
-        core.register(Arc::new(inbound.clone()), Direction::TheyDialed);
+        core.register_stub(Arc::new(inbound.clone()), Direction::TheyDialed);
         assert_eq!(
             inbound.closes(),
             vec![(CLOSE_PROTOCOL_ERROR, b"agent-not-served".to_vec())]
@@ -11317,7 +11461,7 @@ mod tests {
 
         // The dial leg registers with NO handler.
         let outbound = StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN);
-        core.register(Arc::new(outbound.clone()), Direction::WeDialed);
+        core.register_stub(Arc::new(outbound.clone()), Direction::WeDialed);
         assert!(
             outbound.closes().is_empty(),
             "the outbound dial leg registers without a serving handler"
@@ -11339,7 +11483,7 @@ mod tests {
         // Serving ON: the inbound leg registers, with an empty record set.
         core.ssh_agent_handler = serve(StubAgent::retaining(&[]));
         let serving = StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN);
-        core.register(Arc::new(serving.clone()), Direction::TheyDialed);
+        core.register_stub(Arc::new(serving.clone()), Direction::TheyDialed);
         assert!(
             serving.closes().is_empty(),
             "a member's agent conn registers"
@@ -11365,7 +11509,7 @@ mod tests {
             < crate::ssh_agent::AGENT_PEER_CONNECTION_LIMIT
         {
             let extra = StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN);
-            core.register(Arc::new(extra.clone()), Direction::TheyDialed);
+            core.register_stub(Arc::new(extra.clone()), Direction::TheyDialed);
             assert!(
                 extra.closes().is_empty(),
                 "a connection under the bound registers"
@@ -11374,7 +11518,7 @@ mod tests {
         }
         let at_bound = core.registry[&id_d].len();
         let over = StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN);
-        let registered = core.register(Arc::new(over.clone()), Direction::TheyDialed);
+        let registered = core.register_stub(Arc::new(over.clone()), Direction::TheyDialed);
         assert!(!registered, "an over-bound connection is never registered");
         assert_eq!(
             over.closes(),
@@ -11407,7 +11551,7 @@ mod tests {
         // An OUTBOUND connection is still admitted at the bound: the cap
         // counts serving connections only.
         let dial_again = StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN);
-        core.register(Arc::new(dial_again.clone()), Direction::WeDialed);
+        core.register_stub(Arc::new(dial_again.clone()), Direction::WeDialed);
         assert!(
             dial_again.closes().is_empty(),
             "the connection bound is serving-direction only"
@@ -11443,7 +11587,8 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let mut core = det_core(
             transport,
@@ -11481,7 +11626,7 @@ mod tests {
             let name = String::from_utf8_lossy(literal).into_owned();
             let conn = StubConn::with_alpn(id_d, literal);
             assert!(
-                core.register(Arc::new(conn.clone()), Direction::TheyDialed),
+                core.register_stub(Arc::new(conn.clone()), Direction::TheyDialed),
                 "{name}: a member's connection registers: {:?}",
                 conn.closes()
             );
@@ -11502,7 +11647,7 @@ mod tests {
             let name = String::from_utf8_lossy(literal).into_owned();
             let dropped = StubConn::with_alpn(id_d, literal);
             assert!(
-                !core.register(Arc::new(dropped.clone()), Direction::TheyDialed),
+                !core.register_stub(Arc::new(dropped.clone()), Direction::TheyDialed),
                 "{name} must not register"
             );
             assert_eq!(
@@ -11573,7 +11718,8 @@ mod tests {
                     AdmissionHook::new(authorized.clone()),
                 )
                 .await
-                .unwrap(),
+                .unwrap()
+                .0,
             );
             let mut core = det_core(
                 transport,
@@ -11676,7 +11822,8 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let mut core = det_core(
             transport,
@@ -11692,7 +11839,7 @@ mod tests {
         core.ssh_agent_handler = serve(StubAgent::retaining(&[]));
 
         let old = StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN);
-        core.register(Arc::new(old.clone()), Direction::TheyDialed);
+        core.register_stub(Arc::new(old.clone()), Direction::TheyDialed);
         let old_key = ConnKey {
             peer: id_d,
             id: core.registry[&id_d]
@@ -11708,7 +11855,7 @@ mod tests {
             "the old connection is deregistered"
         );
 
-        core.register(
+        core.register_stub(
             Arc::new(StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN)),
             Direction::TheyDialed,
         );
@@ -11746,7 +11893,8 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let mut core = det_core(
             transport,
@@ -11762,7 +11910,7 @@ mod tests {
         core.ssh_agent_handler = serve(StubAgent::retaining(&[]));
         let mut seen = Vec::new();
         for _ in 0..crate::ssh_agent::AGENT_PEER_CONNECTION_LIMIT {
-            core.register(
+            core.register_stub(
                 Arc::new(StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN)),
                 Direction::TheyDialed,
             );
@@ -12024,7 +12172,8 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let mut core = det_core(
             transport,
@@ -12055,7 +12204,7 @@ mod tests {
             closes: std::sync::Mutex::new(Vec::new()),
             linger,
         });
-        core.register(conn.clone(), Direction::TheyDialed);
+        core.register_stub(conn.clone(), Direction::TheyDialed);
         let key = ConnKey {
             peer: id_d,
             id: core.registry[&id_d]
@@ -12267,7 +12416,8 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let mut core = det_core(
             transport,
@@ -12297,7 +12447,7 @@ mod tests {
         // The agent connection under test, with one served key recorded
         // through the production event (never by reaching into the entry).
         let target = StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN);
-        core.register(Arc::new(target.clone()), Direction::TheyDialed);
+        core.register_stub(Arc::new(target.clone()), Direction::TheyDialed);
         let agent_key = ConnKey {
             peer: id_d,
             id: core.registry[&id_d]
@@ -12324,7 +12474,7 @@ mod tests {
             SSH_ALPN,
         ] {
             let conn = StubConn::with_alpn(id_d, alpn);
-            core.register(Arc::new(conn.clone()), Direction::TheyDialed);
+            core.register_stub(Arc::new(conn.clone()), Direction::TheyDialed);
             others.push((alpn, conn));
         }
         let ssh_key = ConnKey {
@@ -12426,7 +12576,8 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let mut core = det_core(
             transport,
@@ -12443,8 +12594,8 @@ mod tests {
             StubConn::with_alpn(id_d, PRESENCE_ALPN),
             StubConn::with_alpn(id_e, PRESENCE_ALPN),
         );
-        core.register(Arc::new(d.clone()), Direction::WeDialed);
-        core.register(Arc::new(e.clone()), Direction::WeDialed);
+        core.register_stub(Arc::new(d.clone()), Direction::WeDialed);
+        core.register_stub(Arc::new(e.clone()), Direction::WeDialed);
 
         let now = now_unix();
         let certs: Vec<_> = members
@@ -12517,7 +12668,8 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let mut core = det_core(
             transport,
@@ -12534,8 +12686,8 @@ mod tests {
             StubConn::with_alpn(id_d, PRESENCE_ALPN),
             StubConn::with_alpn(id_e, PRESENCE_ALPN),
         );
-        core.register(Arc::new(d.clone()), Direction::WeDialed);
-        core.register(Arc::new(e.clone()), Direction::WeDialed);
+        core.register_stub(Arc::new(d.clone()), Direction::WeDialed);
+        core.register_stub(Arc::new(e.clone()), Direction::WeDialed);
 
         core.on_tick(None, now + 3600);
         assert!(
@@ -12662,7 +12814,8 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let mut core = det_core(
             transport,
@@ -12749,7 +12902,8 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let mut core = det_core(
             transport,
@@ -12768,7 +12922,7 @@ mod tests {
         let mut conns = Vec::new();
         for (peer, served) in [(id_d, KEY_D), (id_e, KEY_E)] {
             let conn = StubConn::with_alpn(peer, crate::SSH_AGENT_ALPN);
-            core.register(Arc::new(conn.clone()), Direction::TheyDialed);
+            core.register_stub(Arc::new(conn.clone()), Direction::TheyDialed);
             let key = ConnKey {
                 peer,
                 id: core.registry[&peer]
@@ -12885,7 +13039,8 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let mut core = det_core(
             transport,
@@ -12899,7 +13054,7 @@ mod tests {
                 .installed()
         );
         core.ssh_agent_handler = serve(StubAgent::retaining(&[KEY]));
-        core.register(
+        core.register_stub(
             Arc::new(StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN)),
             Direction::TheyDialed,
         );
@@ -13076,7 +13231,8 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let mut core = det_core(
             transport,
@@ -13100,7 +13256,7 @@ mod tests {
         // production path; returns its stub and key.
         let register_agent = |core: &mut SupervisorCore, peer: MeshId| {
             let conn = StubConn::with_alpn(peer, crate::SSH_AGENT_ALPN);
-            core.register(Arc::new(conn.clone()), Direction::TheyDialed);
+            core.register_stub(Arc::new(conn.clone()), Direction::TheyDialed);
             let key = ConnKey {
                 peer,
                 id: core.registry[&peer]
@@ -13117,7 +13273,7 @@ mod tests {
         let mut conns = HashMap::new();
         for (peer, served) in [(id_d, KEY_D), (id_e, KEY_E), (id_f, KEY_F)] {
             let ssh_conn = StubConn::with_alpn(peer, SSH_ALPN);
-            core.register(Arc::new(ssh_conn.clone()), Direction::TheyDialed);
+            core.register_stub(Arc::new(ssh_conn.clone()), Direction::TheyDialed);
             let ssh_key = ConnKey {
                 peer,
                 id: core.registry[&peer]
@@ -13342,7 +13498,8 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let mut core = det_core(
             transport,
@@ -13371,7 +13528,7 @@ mod tests {
         // Both stubs retain through the setup (the key's record-time re-check
         // runs then), and stop before the sweep.
         let ssh_conn = StubConn::with_alpn(id_d, SSH_ALPN);
-        core.register(Arc::new(ssh_conn.clone()), Direction::TheyDialed);
+        core.register_stub(Arc::new(ssh_conn.clone()), Direction::TheyDialed);
         let ssh_key = ConnKey {
             peer: id_d,
             id: core.registry[&id_d]
@@ -13385,7 +13542,7 @@ mod tests {
             target_service: "ssh".into(),
         });
         let agent_conn = StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN);
-        core.register(Arc::new(agent_conn.clone()), Direction::TheyDialed);
+        core.register_stub(Arc::new(agent_conn.clone()), Direction::TheyDialed);
         let agent_key = ConnKey {
             peer: id_d,
             id: core.registry[&id_d]
@@ -13522,7 +13679,8 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let mut core = det_core(
             transport,
@@ -13546,7 +13704,7 @@ mod tests {
         // own record-time re-check runs then), and stops before the re-check
         // under test.
         let agent_conn = StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN);
-        core.register(Arc::new(agent_conn.clone()), Direction::TheyDialed);
+        core.register_stub(Arc::new(agent_conn.clone()), Direction::TheyDialed);
         let agent_key = ConnKey {
             peer: id_d,
             id: core.registry[&id_d]
@@ -13614,7 +13772,7 @@ mod tests {
             .retain
             .store(true, std::sync::atomic::Ordering::SeqCst);
         let agent_conn2 = StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN);
-        core.register(Arc::new(agent_conn2.clone()), Direction::TheyDialed);
+        core.register_stub(Arc::new(agent_conn2.clone()), Direction::TheyDialed);
         let agent_key2 = ConnKey {
             peer: id_d,
             id: core.registry[&id_d]
@@ -13705,7 +13863,8 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let mut core = det_core(
             transport,
@@ -13723,9 +13882,9 @@ mod tests {
         // Aim a key record at a PRESENCE entry, and at the seat's own
         // OUTBOUND agent entry. Both are the shapes the guard forbids.
         let presence = StubConn::new(id_d);
-        core.register(Arc::new(presence), Direction::TheyDialed);
+        core.register_stub(Arc::new(presence), Direction::TheyDialed);
         let outbound = StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN);
-        core.register(Arc::new(outbound), Direction::WeDialed);
+        core.register_stub(Arc::new(outbound), Direction::WeDialed);
 
         for (label, wanted) in [
             ("presence", ConnKind::Presence),
@@ -13792,7 +13951,8 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let mut core = det_core(
             transport,
@@ -13809,7 +13969,7 @@ mod tests {
         // per-record, this connection would die.
         core.ssh_agent_handler = serve(StubAgent::retaining(&[]));
         let conn = StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN);
-        core.register(Arc::new(conn.clone()), Direction::TheyDialed);
+        core.register_stub(Arc::new(conn.clone()), Direction::TheyDialed);
         core.sweep(now_unix());
         assert!(
             conn.closes().is_empty(),
@@ -13847,7 +14007,8 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let mut core = det_core(
             transport,
@@ -13866,11 +14027,11 @@ mod tests {
             retain: true,
         }));
         let presence = StubConn::new(id_d);
-        core.register(Arc::new(presence.clone()), Direction::TheyDialed);
+        core.register_stub(Arc::new(presence.clone()), Direction::TheyDialed);
         let ssh = StubConn::with_alpn(id_d, SSH_ALPN);
-        core.register(Arc::new(ssh.clone()), Direction::TheyDialed);
+        core.register_stub(Arc::new(ssh.clone()), Direction::TheyDialed);
         let outbound = StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN);
-        core.register(Arc::new(outbound.clone()), Direction::WeDialed);
+        core.register_stub(Arc::new(outbound.clone()), Direction::WeDialed);
         for entry in core.registry.get_mut(&id_d).unwrap().iter_mut() {
             entry.served_keys.push(KEY.to_string());
         }
@@ -13926,7 +14087,8 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let mut core = det_core(
             transport,
@@ -13942,7 +14104,7 @@ mod tests {
         let agent = StubAgent::retaining(&[KEY]);
         core.ssh_agent_handler = serve(agent.clone());
         let conn = StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN);
-        core.register(Arc::new(conn.clone()), Direction::TheyDialed);
+        core.register_stub(Arc::new(conn.clone()), Direction::TheyDialed);
         let key = ConnKey {
             peer: id_d,
             id: core.registry[&id_d][0].id,
@@ -14003,7 +14165,8 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let mut core = det_core(
             transport,
@@ -14022,7 +14185,7 @@ mod tests {
         let mut conns = Vec::new();
         for peer in [id_d, id_e] {
             let conn = StubConn::with_alpn(peer, crate::SSH_AGENT_ALPN);
-            core.register(Arc::new(conn.clone()), Direction::TheyDialed);
+            core.register_stub(Arc::new(conn.clone()), Direction::TheyDialed);
             keys.push(ConnKey {
                 peer,
                 id: core.registry[&peer][0].id,
@@ -14080,7 +14243,8 @@ mod tests {
                     AdmissionHook::new(authorized.clone()),
                 )
                 .await
-                .unwrap(),
+                .unwrap()
+                .0,
             );
             let mut core = det_core(
                 transport,
@@ -14111,7 +14275,7 @@ mod tests {
                 alpn: crate::SSH_AGENT_ALPN.to_vec(),
                 ..StubConn::with_metrics(id_d, path)
             };
-            core.register(Arc::new(conn.clone()), Direction::TheyDialed);
+            core.register_stub(Arc::new(conn.clone()), Direction::TheyDialed);
             let key = ConnKey {
                 peer: id_d,
                 id: core.registry[&id_d][0].id,
@@ -14181,7 +14345,8 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let mut core = det_core(
             transport,
@@ -14197,7 +14362,7 @@ mod tests {
         let agent = StubAgent::retaining(&[KEY]);
         core.ssh_agent_handler = serve(agent.clone());
         let conn = StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN);
-        core.register(Arc::new(conn.clone()), Direction::TheyDialed);
+        core.register_stub(Arc::new(conn.clone()), Direction::TheyDialed);
         let key = ConnKey {
             peer: id_d,
             id: core.registry[&id_d][0].id,
@@ -14241,7 +14406,8 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let mut core = det_core(
             transport,
@@ -14258,13 +14424,13 @@ mod tests {
         core.ssh_agent_handler = serve(agent.clone());
 
         let keeper = StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN);
-        core.register(Arc::new(keeper.clone()), Direction::TheyDialed);
+        core.register_stub(Arc::new(keeper.clone()), Direction::TheyDialed);
         let keeper_key = ConnKey {
             peer: id_d,
             id: core.registry[&id_d].last().unwrap().id,
         };
         let loser = StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN);
-        core.register(Arc::new(loser.clone()), Direction::TheyDialed);
+        core.register_stub(Arc::new(loser.clone()), Direction::TheyDialed);
         let loser_key = ConnKey {
             peer: id_d,
             id: core.registry[&id_d].last().unwrap().id,
@@ -14272,7 +14438,7 @@ mod tests {
         // The connection that served BOTH keys: the clause's `any` is what it
         // exercises — under `all` it would outlive the omission of one.
         let both = StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN);
-        core.register(Arc::new(both.clone()), Direction::TheyDialed);
+        core.register_stub(Arc::new(both.clone()), Direction::TheyDialed);
         let both_key = ConnKey {
             peer: id_d,
             id: core.registry[&id_d].last().unwrap().id,
@@ -14346,7 +14512,8 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let mut core = det_core(
             transport,
@@ -14366,7 +14533,7 @@ mod tests {
         // keeps the fixture honest but proves nothing here; the admission
         // half is `ssh_alpn_never_offered_by_a_live_supervisor`'s job.
         let inbound = StubConn::with_alpn(id_d, SSH_ALPN);
-        core.register(Arc::new(inbound.clone()), Direction::TheyDialed);
+        core.register_stub(Arc::new(inbound.clone()), Direction::TheyDialed);
         assert_eq!(
             inbound.closes(),
             vec![(CLOSE_PROTOCOL_ERROR, b"ssh-not-served".to_vec())]
@@ -14378,7 +14545,7 @@ mod tests {
         // never configures a handler, and its outbound connection must be
         // supervised (membership + ceiling sweeps) from before first use.
         let outbound = StubConn::with_alpn(id_d, SSH_ALPN);
-        core.register(Arc::new(outbound.clone()), Direction::WeDialed);
+        core.register_stub(Arc::new(outbound.clone()), Direction::WeDialed);
         assert!(
             outbound.closes().is_empty(),
             "the outbound dial leg registers without a serving handler"
@@ -14403,7 +14570,7 @@ mod tests {
         // one — that distinction is what the routing-chain arm buys, and the
         // unknown-ALPN arm is unchanged.
         let bogus = StubConn::with_alpn(id_d, b"proxenos/bogus/1");
-        core.register(Arc::new(bogus.clone()), Direction::TheyDialed);
+        core.register_stub(Arc::new(bogus.clone()), Direction::TheyDialed);
         assert_eq!(
             bogus.closes(),
             vec![(CLOSE_PROTOCOL_ERROR, b"unexpected-alpn".to_vec())]
@@ -14416,7 +14583,7 @@ mod tests {
             retain: true,
         }));
         let on = StubConn::with_alpn(id_d, SSH_ALPN);
-        core.register(Arc::new(on.clone()), Direction::TheyDialed);
+        core.register_stub(Arc::new(on.clone()), Direction::TheyDialed);
         assert!(on.closes().is_empty(), "a member's ssh conn registers");
         let entry = core.registry[&id_d]
             .iter()
@@ -14502,7 +14669,8 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let mut core = det_core(
             transport,
@@ -14532,9 +14700,9 @@ mod tests {
         // attributed to membership, and a non-ssh kind so the scoping is what
         // is under test.
         let ssh_conn = StubConn::with_alpn(id_d, SSH_ALPN);
-        core.register(Arc::new(ssh_conn.clone()), Direction::TheyDialed);
+        core.register_stub(Arc::new(ssh_conn.clone()), Direction::TheyDialed);
         let coord_conn = StubConn::with_alpn(id_d, COORD_ALPN);
-        core.register(Arc::new(coord_conn.clone()), Direction::TheyDialed);
+        core.register_stub(Arc::new(coord_conn.clone()), Direction::TheyDialed);
         let ssh_key = ConnKey {
             peer: id_d,
             id: core.registry[&id_d]
@@ -14660,7 +14828,8 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let mut core = det_core(
             transport,
@@ -14683,7 +14852,7 @@ mod tests {
         // The serving-side control: a TheyDialed ssh conn with a recorded
         // admission, on the same peer — proves the clause still fires.
         let served = StubConn::with_alpn(id_d, SSH_ALPN);
-        core.register(Arc::new(served.clone()), Direction::TheyDialed);
+        core.register_stub(Arc::new(served.clone()), Direction::TheyDialed);
         let served_key = ConnKey {
             peer: id_d,
             id: core.registry[&id_d]
@@ -14699,7 +14868,7 @@ mod tests {
         let machine = ConnMachine::new(core.thresholds());
         core.registry.entry(id_d).or_default().push(SupervisedConn {
             id: 777,
-            conn: Arc::new(dialed.clone()),
+            conn: Held::Usable(Arc::new(dialed.clone())),
             direction: Direction::WeDialed,
             kind: ConnKind::Ssh,
             machine,
@@ -14858,7 +15027,8 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let mut core = det_core(
             transport,
@@ -14922,7 +15092,8 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let mut core = det_core(
             transport,
@@ -14997,7 +15168,7 @@ mod tests {
             .filter(|c| c.kind == ConnKind::Ssh && c.direction == Direction::WeDialed)
             .collect();
         assert_eq!(outbound.len(), 1, "one canonical outbound ssh entry");
-        assert!(Arc::ptr_eq(&outbound[0].conn, &conn_a));
+        assert!(Arc::ptr_eq(outbound[0].conn.usable().unwrap(), &conn_a));
         assert!(
             candidate_a.streams.lock().unwrap().is_empty(),
             "both independent opens multiplex on candidate A"
@@ -15040,7 +15211,8 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let mut core = det_core(
             transport,
@@ -15106,7 +15278,8 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let mut core = det_core(
             transport,
@@ -15187,7 +15360,7 @@ mod tests {
             .filter(|c| c.kind == ConnKind::SshAgent && c.direction == Direction::WeDialed)
             .collect();
         assert_eq!(outbound.len(), 1, "one canonical outbound agent entry");
-        assert!(Arc::ptr_eq(&outbound[0].conn, &conn_a));
+        assert!(Arc::ptr_eq(outbound[0].conn.usable().unwrap(), &conn_a));
         assert!(
             candidate_a.streams.lock().unwrap().is_empty(),
             "both independent opens multiplex on candidate A"
@@ -15253,7 +15426,8 @@ mod tests {
                     AdmissionHook::new(authorized.clone()),
                 )
                 .await
-                .unwrap(),
+                .unwrap()
+                .0,
             );
             let mut core = det_core(
                 transport,
@@ -15278,11 +15452,11 @@ mod tests {
             let inference = SeededConn::with_alpn(id_d, INFERENCE_ALPN, vec![]);
             let agent = SeededConn::with_alpn(id_d, SSH_AGENT_ALPN, vec![]);
             let inbound_agent = SeededConn::with_alpn(id_d, SSH_AGENT_ALPN, vec![]);
-            assert!(core.register(Arc::new(cached.clone()), Direction::WeDialed));
-            assert!(core.register(Arc::new(inbound_ssh.clone()), Direction::TheyDialed));
-            assert!(core.register(Arc::new(inference.clone()), Direction::WeDialed));
-            assert!(core.register(Arc::new(agent.clone()), Direction::WeDialed));
-            assert!(core.register(Arc::new(inbound_agent.clone()), Direction::TheyDialed));
+            assert!(core.register_stub(Arc::new(cached.clone()), Direction::WeDialed));
+            assert!(core.register_stub(Arc::new(inbound_ssh.clone()), Direction::TheyDialed));
+            assert!(core.register_stub(Arc::new(inference.clone()), Direction::WeDialed));
+            assert!(core.register_stub(Arc::new(agent.clone()), Direction::WeDialed));
+            assert!(core.register_stub(Arc::new(inbound_agent.clone()), Direction::TheyDialed));
 
             core.on_event(Event::HostResumed { slept });
 
@@ -15350,7 +15524,8 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let mut core = det_core(
             transport,
@@ -15366,7 +15541,7 @@ mod tests {
 
         let stale = SeededConn::new(id_d, vec![]);
         let stale_conn: Arc<dyn MeshConn> = Arc::new(stale.clone());
-        assert!(core.register(stale_conn.clone(), Direction::WeDialed));
+        assert!(core.register_stub(stale_conn.clone(), Direction::WeDialed));
         let (_far_one, near_one) = tokio::io::duplex(64);
         let (_far_two, near_two) = tokio::io::duplex(64);
         let candidate = SeededConn::new(
@@ -15479,7 +15654,10 @@ mod tests {
             .filter(|c| c.kind == ConnKind::Ssh && c.direction == Direction::WeDialed)
             .collect();
         assert_eq!(outbound.len(), 1);
-        assert!(Arc::ptr_eq(&outbound[0].conn, &candidate_conn));
+        assert!(Arc::ptr_eq(
+            outbound[0].conn.usable().unwrap(),
+            &candidate_conn
+        ));
     }
 
     /// gortyn/4.6 review F-57: the AGENT dial leg's twin of
@@ -15517,7 +15695,8 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let mut core = det_core(
             transport,
@@ -15533,7 +15712,7 @@ mod tests {
 
         let stale = SeededConn::with_alpn(id_d, crate::SSH_AGENT_ALPN, vec![]);
         let stale_conn: Arc<dyn MeshConn> = Arc::new(stale.clone());
-        assert!(core.register(stale_conn.clone(), Direction::WeDialed));
+        assert!(core.register_stub(stale_conn.clone(), Direction::WeDialed));
         let (_far_one, near_one) = tokio::io::duplex(64);
         let (_far_two, near_two) = tokio::io::duplex(64);
         let candidate = SeededConn::with_alpn(
@@ -15650,7 +15829,10 @@ mod tests {
             .filter(|c| c.kind == ConnKind::SshAgent && c.direction == Direction::WeDialed)
             .collect();
         assert_eq!(outbound.len(), 1);
-        assert!(Arc::ptr_eq(&outbound[0].conn, &candidate_conn));
+        assert!(Arc::ptr_eq(
+            outbound[0].conn.usable().unwrap(),
+            &candidate_conn
+        ));
     }
 
     /// **The dial arm's cache hit (gortyn/2.1 P2-2): a live `WeDialed` ssh
@@ -15684,7 +15866,8 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let mut core = det_core(
             transport,
@@ -15733,7 +15916,7 @@ mod tests {
         let machine = ConnMachine::new(core.thresholds());
         core.registry.entry(id_d).or_default().push(SupervisedConn {
             id: 777,
-            conn: Arc::new(cached.clone()),
+            conn: Held::Usable(Arc::new(cached.clone())),
             direction: Direction::WeDialed,
             kind: ConnKind::Ssh,
             machine,
@@ -15796,7 +15979,8 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let mut core = det_core(
             transport,
@@ -15854,7 +16038,8 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let mut core = det_core(
             transport,
@@ -15915,7 +16100,8 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let mut core = det_core(
             transport,
@@ -15983,7 +16169,8 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let mut core = det_core(
             transport,
@@ -16002,7 +16189,7 @@ mod tests {
         }));
 
         let conn = StubConn::with_alpn(id_d, SSH_ALPN);
-        core.register(Arc::new(conn.clone()), Direction::TheyDialed);
+        core.register_stub(Arc::new(conn.clone()), Direction::TheyDialed);
         core.on_tick(None, now_unix());
         assert!(
             conn.closes().is_empty(),
@@ -16038,7 +16225,8 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let mut core = det_core(
             transport,
@@ -16067,9 +16255,9 @@ mod tests {
         // same peer — the wake must inherit the sweep's scoping, not just
         // its trigger.
         let ssh_conn = StubConn::with_alpn(id_d, SSH_ALPN);
-        core.register(Arc::new(ssh_conn.clone()), Direction::TheyDialed);
+        core.register_stub(Arc::new(ssh_conn.clone()), Direction::TheyDialed);
         let coord_conn = StubConn::with_alpn(id_d, COORD_ALPN);
-        core.register(Arc::new(coord_conn.clone()), Direction::TheyDialed);
+        core.register_stub(Arc::new(coord_conn.clone()), Direction::TheyDialed);
         let ssh_key = ConnKey {
             peer: id_d,
             id: core.registry[&id_d]
@@ -16133,7 +16321,8 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let mut core = det_core(
             transport,
@@ -16152,7 +16341,7 @@ mod tests {
         }));
 
         let ssh_conn = StubConn::with_alpn(id_d, SSH_ALPN);
-        core.register(Arc::new(ssh_conn.clone()), Direction::TheyDialed);
+        core.register_stub(Arc::new(ssh_conn.clone()), Direction::TheyDialed);
         let ssh_key = ConnKey {
             peer: id_d,
             id: core.registry[&id_d]
@@ -16225,7 +16414,8 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
         let mut core = det_core(
@@ -16248,7 +16438,7 @@ mod tests {
 
         // A registered presence conn for the peer the publish revokes.
         let conn = StubConn::new(id_d);
-        core.register(Arc::new(conn.clone()), Direction::TheyDialed);
+        core.register_stub(Arc::new(conn.clone()), Direction::TheyDialed);
         assert!(conn.closes().is_empty());
 
         // The installing publish: disposition back, sweep BEFORE the reply
@@ -16342,7 +16532,8 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let mut core = det_core(
             transport,
@@ -16452,7 +16643,8 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let mut core = det_core(
             transport,
@@ -16553,7 +16745,8 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let mut core = det_core(
             transport,
@@ -16755,7 +16948,8 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let mut core = det_core(
             transport,
@@ -16903,7 +17097,8 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let mut core = det_core(
             transport,
@@ -17044,7 +17239,8 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let root = MeshRoot::generate();
         let mut core = det_core(
@@ -17118,7 +17314,8 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let mut core = det_core(
             transport,
@@ -17145,7 +17342,7 @@ mod tests {
         };
 
         // Register → up (stamped).
-        core.register(Arc::new(StubConn::new(id_d)), Direction::TheyDialed);
+        core.register_stub(Arc::new(StubConn::new(id_d)), Direction::TheyDialed);
         let up = peer_row(&core);
         assert_eq!(up.presence, "up");
         assert!(up.gone_reason.is_empty());
@@ -17211,7 +17408,8 @@ mod tests {
                 AdmissionHook::new(peer_set),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let _p_causes = spawn_close_reporter(p.clone());
 
@@ -17534,7 +17732,8 @@ mod tests {
                     AdmissionHook::new(authorized.clone()),
                 )
                 .await
-                .unwrap(),
+                .unwrap()
+                .0,
             );
             let mut core = det_core(
                 transport,
@@ -17683,7 +17882,8 @@ mod tests {
                             AdmissionHook::new(Arc::new(RwLock::new(AuthorizedSet::default()))),
                         )
                         .await
-                        .unwrap(),
+                        .unwrap()
+                        .0,
                     )
                 });
                 // Keep the endpoint's background tasks alive for the whole
@@ -17703,6 +17903,7 @@ mod tests {
             drop(rx); // leaf sends are `let _` — nothing under test sends
             SupervisorCore {
                 transport: c.transport.clone(),
+                registrar: Registrar::detached(),
                 authorized: Arc::new(RwLock::new(AuthorizedSet::default())),
                 root_pub: c.root_pub.clone(),
                 policy: VerifierPolicy::AllowDevSoftware,
@@ -17751,6 +17952,7 @@ mod tests {
                 tx,
                 tasks: JoinSet::new(),
                 tap: None,
+                serving_started: Arc::default(),
             }
         }
 
@@ -18339,14 +18541,16 @@ mod tests {
                 AdmissionHook::new(set.clone()),
             )
             .await
-            .unwrap();
+            .unwrap()
+            .0;
             let b = IrohTransport::bind_local(
                 sk_b,
                 vec![INFERENCE_ALPN.to_vec()],
                 AdmissionHook::new(set.clone()),
             )
             .await
-            .unwrap();
+            .unwrap()
+            .0;
             let b_hints = b.bound_sockets();
             let handler: Arc<dyn InferenceHandler> = Arc::new(Scripted {
                 cancelled_upstreams: Arc::new(AtomicUsize::new(0)),
@@ -18356,7 +18560,7 @@ mod tests {
             let serve = || async {
                 let (dialed, accepted) =
                     tokio::join!(a.dial(id_b, &b_hints, INFERENCE_ALPN), b.accept());
-                let accepted: Arc<dyn MeshConn> = Arc::from(accepted.unwrap());
+                let accepted = accepted.unwrap().into_conn_for_test();
                 tokio::spawn(serve_inference_conn(
                     accepted.clone(),
                     Served::new(handler.clone()).behind(CarrierGate::new(id_a, set.clone())),
@@ -18680,7 +18884,7 @@ mod tests {
             leg: tokio::task::JoinHandle<Outcome>,
             loop_rx: mpsc::Receiver<Event>,
             /// The target's end of the leg's connection.
-            at_target: Box<dyn MeshConn>,
+            at_target: Arc<dyn MeshConn>,
             _ends: (Arc<IrohTransport>, Arc<IrohTransport>),
         }
 
@@ -18698,7 +18902,8 @@ mod tests {
                         AdmissionHook::new(set.clone()),
                     )
                     .await
-                    .unwrap(),
+                    .unwrap()
+                    .0,
                 )
             };
             let (dialer, target) = (bind(sk).await, bind(sk_target).await);
@@ -18748,7 +18953,8 @@ mod tests {
                 .await
                 .expect("the dial reaches the target")
                 .unwrap()
-                .unwrap();
+                .unwrap()
+                .into_conn_for_test();
             Rig {
                 leg,
                 loop_rx,
@@ -18982,7 +19188,7 @@ mod tests {
 
                 let refused = StubConn::with_alpn(id_gone, alpn);
                 assert!(
-                    !core.register(Arc::new(refused.clone()), Direction::TheyDialed),
+                    !core.register_stub(Arc::new(refused.clone()), Direction::TheyDialed),
                     "{at}"
                 );
                 assert!(core.tasks.is_empty(), "{at}: a task started");
@@ -19001,12 +19207,35 @@ mod tests {
 
                 let member = StubConn::with_alpn(id_peer, alpn);
                 assert!(
-                    core.register(Arc::new(member.clone()), Direction::TheyDialed),
+                    core.register_stub(Arc::new(member.clone()), Direction::TheyDialed),
                     "{at}"
                 );
                 assert!(core.tasks.len() >= 2, "{at}: the control starts its tasks");
                 assert!(member.closes().is_empty(), "{at}");
             }
+        }
+
+        /// A candidate some other bind accepted is never served: the registrar
+        /// gives nothing for it, and the connection closes. The core's own
+        /// candidate is the control.
+        #[tokio::test]
+        async fn a_candidate_of_another_bind_is_closed_and_never_served() {
+            let (mut core, _root, _, id_peer) = serving_core().await;
+            let stub = StubConn::with_alpn(id_peer, STOA_ALPN);
+            let foreign = Registrar::detached().candidate_over(Arc::new(stub.clone()));
+            assert!(!core.register(Held::Candidate(foreign)));
+            assert!(core.tasks.is_empty(), "a task started");
+            assert!(core.registry.is_empty(), "an entry is left");
+            assert_eq!(
+                stub.closes(),
+                vec![(CLOSE_PROTOCOL_ERROR, b"foreign-candidate".to_vec())]
+            );
+
+            let stub = StubConn::with_alpn(id_peer, STOA_ALPN);
+            let own = core.registrar.candidate_over(Arc::new(stub.clone()));
+            assert!(core.register(Held::Candidate(own)), "the control");
+            assert_eq!(core.tasks.len(), 2, "the control");
+            assert!(stub.closes().is_empty(), "the control");
         }
 
         /// What registering an outbound request connection buys and shows, for
@@ -19179,7 +19408,10 @@ mod tests {
                 let dropped = StubConn::with_alpn(rig.dropped, alpn);
                 let kept = StubConn::with_alpn(rig.kept, alpn);
                 for conn in [&dropped, &kept] {
-                    assert!(rig.core.register(Arc::new(conn.clone()), direction), "{at}");
+                    assert!(
+                        rig.core.register_stub(Arc::new(conn.clone()), direction),
+                        "{at}"
+                    );
                 }
 
                 rig.core.on_tick(Some(rig.next.clone()), now_unix());
@@ -19219,7 +19451,7 @@ mod tests {
 
                 let late = StubConn::with_alpn(rig.dropped, alpn);
                 assert!(
-                    !rig.core.register(Arc::new(late.clone()), direction),
+                    !rig.core.register_stub(Arc::new(late.clone()), direction),
                     "{at}"
                 );
                 assert_eq!(
@@ -19237,10 +19469,129 @@ mod tests {
 
                 let kept = StubConn::with_alpn(rig.kept, alpn);
                 assert!(
-                    rig.core.register(Arc::new(kept.clone()), direction),
+                    rig.core.register_stub(Arc::new(kept.clone()), direction),
                     "{at}: the control"
                 );
                 assert!(kept.closes().is_empty(), "{at}: the control");
+            }
+        }
+
+        /// Pin 13. A connection a real handshake admitted under one set, whose
+        /// registration is delivered only after the install that drops its
+        /// peer's key or the peer itself: no task of it ever runs, on any
+        /// protocol, and its peer sees the revoked close. The count is of tasks
+        /// that began to run, and it is read once every task has ended, so a
+        /// task started early counts even when its connection is closed at
+        /// once. The control takes the same path across an install that changes
+        /// another member, and every one of its tasks runs.
+        #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+        async fn a_candidate_held_across_the_install_starts_no_task() {
+            use std::sync::atomic::Ordering::SeqCst;
+            #[derive(Clone, Copy, Debug, PartialEq)]
+            enum Next {
+                KeyDropped,
+                Removed,
+                AnotherDropped,
+            }
+            // The tasks of an approved connection: its watcher, and what serves
+            // it (presence has two).
+            for (alpn, tasks) in [
+                (PRESENCE_ALPN, 3),
+                (COORD_ALPN, 2),
+                (STOA_ALPN, 2),
+                (INFERENCE_ALPN, 2),
+                (SSH_ALPN, 2),
+                (crate::SSH_AGENT_ALPN, 2),
+            ] {
+                for next in [Next::KeyDropped, Next::Removed, Next::AnotherDropped] {
+                    let at = format!("{} {next:?}", String::from_utf8_lossy(alpn));
+                    let (mut core, root, _, id_spare) = serving_core().await;
+                    let (sk_self, sk_peer) = (random_secret(), random_secret());
+                    let (id_self, id_peer) =
+                        (*sk_self.public().as_bytes(), *sk_peer.public().as_bytes());
+                    let members = [
+                        (id_self, SELF_UUID),
+                        (id_peer, TARGET_UUID),
+                        (id_spare, OTHER_UUID),
+                    ];
+                    let admitting = snapshot_bytes(&root, 2, &members, &[]);
+                    assert!(
+                        core.try_install(&admitting, SnapshotSource::File, now_unix())
+                            .installed()
+                    );
+                    // The seat's own endpoint, and the registrar that came with it.
+                    let (seat, registrar) = IrohTransport::bind_local(
+                        sk_self,
+                        vec![alpn.to_vec()],
+                        AdmissionHook::new(core.authorized.clone()),
+                    )
+                    .await
+                    .unwrap();
+                    core.registrar = registrar;
+                    core.local_id = id_self;
+                    let peer_set = set_from(&admitting, &root.root_public_sec1());
+                    let (peer, _) = IrohTransport::bind_local(
+                        sk_peer,
+                        vec![alpn.to_vec()],
+                        AdmissionHook::new(Arc::new(RwLock::new(peer_set))),
+                    )
+                    .await
+                    .unwrap();
+
+                    let hints = seat.bound_sockets();
+                    let (dialed, candidate) = tokio::time::timeout(PATIENCE, async {
+                        tokio::join!(peer.dial(id_self, &hints, alpn), seat.accept())
+                    })
+                    .await
+                    .unwrap_or_else(|_| panic!("{at}: the pair connects"));
+                    let (dialed, candidate) = (dialed.unwrap(), candidate.unwrap());
+
+                    let installed = match next {
+                        Next::KeyDropped => snapshot_bytes_keyless(&root, 3, &members, &[id_peer]),
+                        Next::Removed => snapshot_bytes(&root, 3, &members, &[TARGET_UUID]),
+                        Next::AnotherDropped => {
+                            snapshot_bytes_keyless(&root, 3, &members, &[id_spare])
+                        }
+                    };
+                    assert!(
+                        core.try_install(&installed, SnapshotSource::File, now_unix())
+                            .installed(),
+                        "{at}"
+                    );
+                    let started = core.serving_started.clone();
+                    assert_eq!(started.load(SeqCst), 0, "{at}: started while it was held");
+                    core.on_event(Event::Accepted(candidate));
+
+                    if next == Next::AnotherDropped {
+                        tokio::time::timeout(PATIENCE, async {
+                            while started.load(SeqCst) < tasks {
+                                tokio::time::sleep(Duration::from_millis(1)).await;
+                            }
+                        })
+                        .await
+                        .unwrap_or_else(|_| panic!("{at}: the control starts its tasks"));
+                        assert!(core.registry.contains_key(&id_peer), "{at}");
+                        continue;
+                    }
+                    let cause = tokio::time::timeout(PATIENCE, dialed.closed())
+                        .await
+                        .unwrap_or_else(|_| panic!("{at}: still open at its peer"));
+                    tokio::time::timeout(PATIENCE, async {
+                        while core.tasks.join_next().await.is_some() {}
+                    })
+                    .await
+                    .unwrap_or_else(|_| panic!("{at}: a task outlived its connection"));
+                    assert_eq!(started.load(SeqCst), 0, "{at}: a task ran");
+                    assert_eq!(
+                        cause,
+                        CloseCause::Peer {
+                            code: u64::from(CLOSE_REVOKED),
+                            reason: b"revoked".to_vec(),
+                        },
+                        "{at}"
+                    );
+                    assert!(!core.registry.contains_key(&id_peer), "{at}");
+                }
             }
         }
 
@@ -19271,7 +19622,8 @@ mod tests {
                 )))),
             )
             .await
-            .unwrap();
+            .unwrap()
+            .0;
             let static_target = StaticPeer {
                 id: id_target,
                 relay_url: None,
@@ -19300,7 +19652,7 @@ mod tests {
                     .await
             });
             let (conn, _held) = tokio::time::timeout(PATIENCE, async {
-                let conn = target.accept().await.unwrap();
+                let conn = target.accept().await.unwrap().into_conn_for_test();
                 let mut stream = conn.accept_stream().await.unwrap();
                 let _: StoaRequest = read_frame(&mut stream).await.unwrap();
                 (conn, stream)
@@ -19449,6 +19801,7 @@ mod tests {
                 )
                 .await
                 .unwrap()
+                .0
             };
 
             let keyless = bind(sk_keyless).await;
@@ -20038,7 +20391,10 @@ mod tests {
                         }
                     });
                 }
-                assert!(self.core.register(self.conn.clone(), Direction::TheyDialed));
+                assert!(
+                    self.core
+                        .register_stub(self.conn.clone(), Direction::TheyDialed)
+                );
             }
 
             fn open(&self) -> PeerStream {

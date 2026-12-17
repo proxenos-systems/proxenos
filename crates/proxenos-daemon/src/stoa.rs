@@ -1645,7 +1645,8 @@ mod tests {
                 c_set,
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         use proxenos_ipc::MeshTransport as _;
         let c_conn: Arc<dyn proxenos_ipc::MeshConn> = Arc::from(
@@ -1917,7 +1918,8 @@ mod tests {
                 d_set,
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let refused = tokio::time::timeout(
             PATIENCE,

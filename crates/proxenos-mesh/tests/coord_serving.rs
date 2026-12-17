@@ -248,7 +248,8 @@ async fn member_transport(seed: u8, set: AuthorizedSet, alpns: Vec<Vec<u8>>) -> 
             AdmissionHook::new(Arc::new(RwLock::new(set))),
         )
         .await
-        .unwrap(),
+        .unwrap()
+        .0,
     )
 }
 
@@ -406,7 +407,7 @@ async fn embedded_coordinator_distributes_a_revocation_end_to_end() {
         let d = d.clone();
         tokio::spawn(async move {
             while let Ok(conn) = d.accept().await {
-                let _ = d_conn_tx.send(conn);
+                let _ = d_conn_tx.send(conn.into_conn_for_test());
             }
         });
     }
@@ -1092,7 +1093,8 @@ async fn a_keyless_coordinators_notify_reaches_the_seat_that_dialled_it() {
             AdmissionHook::with_view(Arc::new(MembershipOnly(set_from(&snap1, &authority)))),
         )
         .await
-        .unwrap(),
+        .unwrap()
+        .0,
     );
     let e_conn = dial_coord(&e, c.local_id, &c.hints).await;
     // M's session is established before the publish: its self-publish is in
@@ -1155,7 +1157,7 @@ async fn scripted_coordinator(
     tokio::spawn(async move {
         while let Ok(conn) = acc.accept().await {
             log.note("accepted".to_string());
-            let conn: Arc<dyn MeshConn> = Arc::from(conn);
+            let conn = conn.into_conn_for_test();
             let log = log.clone();
             tokio::spawn(async move {
                 loop {

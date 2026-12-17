@@ -83,7 +83,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use proxenos_ipc::{
-    ConnSide, IrohTransport, KeylessAnswer, MembershipView, MeshConn, MeshId, MeshTransport,
+    ConnSide, ExemptTransport, IrohTransport, KeylessAnswer, MembershipView, MeshConn, MeshId,
 };
 use proxenos_mesh_cert::{decode_token, verify_voucher};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -309,13 +309,13 @@ impl MembershipView for AdmitAny {
 /// is free once the runtime reaps the aborted tasks.
 pub struct BoundDoor {
     door: Arc<SnapshotDoor>,
-    transport: Arc<IrohTransport>,
+    transport: ExemptTransport,
 }
 
 impl BoundDoor {
     /// Its endpoint (its id, its bound address).
     pub fn transport(&self) -> &Arc<IrohTransport> {
-        &self.transport
+        self.transport.transport()
     }
 
     /// Serve until `shutdown`.
@@ -324,7 +324,7 @@ impl BoundDoor {
         let task = tokio::spawn(self.door.clone().serve(self.transport.clone(), shutdown));
         RunningDoor {
             door: self.door,
-            transport: self.transport,
+            transport: self.transport.transport().clone(),
             task,
         }
     }
@@ -368,17 +368,14 @@ pub async fn bind(
              key of its own"
         );
     }
-    let transport = Arc::new(
-        proxenos_mesh::endpoint::bind_door_endpoint(
-            &key,
-            proxenos_mesh::SUBMIT_ALPN,
-            Arc::new(AdmitAny),
-            section.bind,
-            cap,
-            DoorBounds::PROVISIONAL.request_cap,
-        )
-        .await?,
-    );
+    let transport = proxenos_mesh::endpoint::bind_door_endpoint(
+        &key,
+        Arc::new(AdmitAny),
+        section.bind,
+        cap,
+        DoorBounds::PROVISIONAL.request_cap,
+    )
+    .await?;
     let door = SnapshotDoor::with_events(
         registry,
         issuers,
@@ -463,11 +460,7 @@ impl SnapshotDoor {
     /// holder of the transport closes or rebinds its endpoint while `serve`
     /// runs, that close decides what live connections see, and `serve` can
     /// return before it completes.
-    pub async fn serve(
-        self: Arc<Self>,
-        transport: Arc<IrohTransport>,
-        shutdown: CancellationToken,
-    ) {
+    pub async fn serve(self: Arc<Self>, transport: ExemptTransport, shutdown: CancellationToken) {
         let mut tasks: JoinSet<()> = JoinSet::new();
         loop {
             while tasks.try_join_next().is_some() {}
@@ -481,7 +474,7 @@ impl SnapshotDoor {
                             // handler's first poll: the permit is held from
                             // now.
                             let accepted = tokio::time::Instant::now();
-                            tasks.spawn(self.clone().handle(Arc::from(conn), permit, accepted));
+                            tasks.spawn(self.clone().handle(conn, permit, accepted));
                         }
                         Err(_) => {
                             self.refuse(&*conn, None, DoorRefusal::OverBound);
@@ -496,7 +489,7 @@ impl SnapshotDoor {
         // Closed, not left to drop: the last handle dropped aborts the
         // endpoint's tasks, and the refusal close an aborted handler queued
         // can be lost with them.
-        close_within(ENDPOINT_CLOSE_BOUND, transport.endpoint().close()).await;
+        close_within(ENDPOINT_CLOSE_BOUND, transport.transport().close()).await;
     }
 
     /// One connection's handler, accepted at `accepted`. Its guard is built
@@ -1315,12 +1308,12 @@ mod tests {
         assert!(
             f.contains(concat!(
                 "close_within(ENDPOINT_CLOSE_BOUND, ",
-                "transport.endpoint().close())"
+                "transport.transport().close())"
             )),
             "serve does not close its endpoint through the bound"
         );
         assert!(
-            !f.contains(concat!("endpoint().close()", ".await")),
+            !f.contains(concat!("transport().close()", ".await")),
             "serve awaits its endpoint's close with no bound"
         );
     }
