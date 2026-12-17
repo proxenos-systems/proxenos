@@ -73,10 +73,15 @@ const PHASE1_BIND_DEADLINE: Duration = Duration::from_secs(30);
 ///
 /// Not a policy bound — a liveness one. A `select!` arm's body is not polled by
 /// the select, so an unbounded `read_frame`/`write_frame`/`open_stream` inside
-/// an arm parks [`PHASE2_ADMISSION_RECHECK`], the epoch arm and shutdown for as
-/// long as the peer chooses. Without this, a session that stalls mid-frame is
-/// never torn down (only never served), and the entitlement bound
+/// an arm parks the loop's other arms for as long as the peer chooses: the epoch
+/// arm and shutdown, and in the hosted loop [`PHASE2_ADMISSION_RECHECK`] too.
+/// Without this, a loop never tears down a session that stalls mid-frame (only
+/// never serves it), and in the hosted loop the entitlement bound
 /// `PHASE2_ADMISSION_RECHECK` claims does not hold for it.
+///
+/// The limit covers the whole frame, not progress on it: a frame at
+/// `MAX_FRAME_LEN` needs about 1.1 Mbit/s to arrive in time. A slower peer is
+/// dropped, redials, and starts that frame again.
 const REQUEST_EXCHANGE_DEADLINE: Duration = Duration::from_secs(30);
 
 /// How often a BOUND hosted coord session re-evaluates its admission
@@ -100,7 +105,7 @@ const PHASE2_ADMISSION_RECHECK: Duration = Duration::from_secs(30);
 /// the cause: a peer learns that it is out, never why, and the operator gets
 /// the distinction from the slot's own event stream. Two kill paths reading
 /// state at two moments is the shape that produced this bug. [`serve_conn`]
-/// uses it for its own pre-dispatch question.
+/// uses it for the pre-dispatch question it asks under agora's policy.
 fn close_revoked(conn: &Arc<dyn MeshConn>, peer: &MeshId) {
     tracing::info!(target: "agora", peer = %hex(peer), "coord_conn_revoked");
     conn.close(CLOSE_REVOKED, b"revoked");
@@ -400,8 +405,8 @@ impl CarrierPolicy {
 ///
 /// Every wait on the peer inside an arm is under `REQUEST_EXCHANGE_DEADLINE`.
 /// One that runs out closes the connection here, where a refused carrier's
-/// stays the sweep's to close: the supervisor's registry also holds the
-/// connection, so a loop that only ended would leave it open, unserved.
+/// stays the sweep's to close: on a seat the supervisor's registry also holds
+/// the connection, so a loop that only ended would leave it open, unserved.
 ///
 /// A caller whose connection teardown is externally owned (the supervisor
 /// registry: shutdown + sweeps close registered connections) may pass a
@@ -450,7 +455,8 @@ pub async fn serve_conn(
                 let pushed = tokio::time::timeout(REQUEST_EXCHANGE_DEADLINE, async {
                     if let Ok(mut stream) = conn.open_stream().await {
                         // After the open, not before it: the open can wait, and
-                        // an install can land while it does.
+                        // an install can land while it does. This matters on a
+                        // seat only; agora's policy always admits.
                         let Some(by) = policy.admit(&gate, "coord notify") else {
                             return false;
                         };
@@ -1372,7 +1378,7 @@ mod tests {
     }
 
     /// The hosted twin. This loop ends and drops its connection, as it does at
-    /// its other limits, so there is no close of its own to see.
+    /// Phase 2's other limits, so there is no close of its own to see.
     #[tokio::test(start_paused = true)]
     async fn a_hosted_notify_nobody_takes_ends_the_session_at_the_deadline() {
         struct OneSlot(Arc<CoordServerState>);
