@@ -331,15 +331,15 @@
 
 **[164](./164-a-keyless-seat-redials-a-seat-that-serves-coordination-about-once-a-second.md)** a keyless seat redials a seat that serves coordination about once a second — Owed · defect · minor · fix-optimization.
 
-**[165](./165-agora-s-single-mesh-coordinator-puts-no-time-limit-on-one-request.md)** agora's single-mesh coordinator puts no time limit on one request — Owed · hardening · cost.
+**[165](./165-agora-s-single-mesh-coordinator-puts-no-time-limit-on-one-request.md)** agora's single-mesh coordinator puts no time limit on one request — Fixed · hardening · cost. Fixed: PR #961 (2026-12-17) — shipped crates/proxenos-mesh/src/coord_server.rs::serve_conn; deviation the notice after an install is limited too, in both loops, the limit covers a whole frame and not progress on it, so a frame at the 4 MiB cap needs a link of about 1.1 Mbit/s (computed) and a client on a slower link redials (owed t13/167), a seat's loop that ends for another reason does not close its connection (owed t13/166), and no splice shows a seat row red alone; pin crates/proxenos-mesh/src/coord_server.rs::a_single_mesh_request_stalled_mid_frame_is_closed_at_the_deadline; run 20261217-093013Z-45340-000000 MET 0/1; applies when a coordinator serves in single-mesh mode, on agora or on a seat
 
-<!-- owed/release-readiness/t13/166: unfiled -->
+**[166](./166-a-seat-s-coordinator-loop-can-end-and-leave-its-connection-open.md)** a seat's coordinator loop can end and leave its connection open — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t13/167: unfiled -->
+**[167](./167-a-coordinator-client-on-a-slow-link-redials-at-the-same-short-delay.md)** a coordinator client on a slow link redials at the same short delay — Owed · hardening · fix-optimization.
 
-<!-- owed/release-readiness/t13/168: unfiled -->
+**[168](./168-a-directory-entry-over-the-size-limit-is-refused-and-only-a-debug-line-says-so.md)** a directory entry over the size limit is refused and only a debug line says so — Owed · hardening · second-opinion.
 
-<!-- owed/release-readiness/t13/169: unfiled -->
+**[169](./169-a-coordinator-logs-a-notice-as-pushed-when-it-was-not-sent.md)** a coordinator logs a notice as pushed when it was not sent — Owed · defect · trivial · second-opinion.
 
 <!-- owed/release-readiness/t13/170: unfiled -->
 
