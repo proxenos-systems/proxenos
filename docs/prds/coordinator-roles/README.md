@@ -1639,3 +1639,110 @@ The sentences of the approved texts that describe these parts are left out until
   `spikes/iroh-mesh` enables.
 - A peer the mesh layer refuses leaves one log warning per connection and no audit row
   (`rr-coord-roles-refusal-log-1`). The texts that promised a row carry dated corrections.
+
+### The proofs
+
+One batch, at `8fd5cdb41aa513104066115ded90d6cb34cf62bf`, started 2026-12-16 at
+23:59 PST, on a Mac. Each row changes the code with one patch and runs one test through panoptest:
+`discriminate-package` with `mesh` on, or `discriminate-doc` for the doctests. All 56 splices
+were caught (MET: 1 run, 1 failed), each at the line predicted for it. The five controls run the
+same tests with no splice, and all passed. The doctest control carries one changed line, explained
+below. The patches, the predictions and the run order were frozen by hash before the batch.
+
+| Control | Run | Counts |
+|---|---|---|
+| `proxenos-ipc` | `20261217-075949Z-22472-000000` | 3 run, 0 failed |
+| `proxenos-mesh` | `20261217-080132Z-25497-000000` | 27 run, 0 failed |
+| `proxenos-agora` | `20261217-080115Z-24757-000000` | 2 run, 0 failed |
+| `proxenos-daemon` | `20261217-080849Z-33928-000000` | 3 run, 0 failed |
+| `proxenos-ipc`, doctests | `20261217-080920Z-34295-000000` | 7 run, 0 failed |
+
+| Pin | What the splice changes | Test | Run | Failed at |
+|---|---|---|---|---|
+| 1 | the seat's view answers `Allowed` whatever the keyless rule says | `a_keyless_members_connection_is_never_yielded_on_any_protocol` | `20261217-075954Z-22616-000000` | ipc/transport.rs:3275 |
+| 2 | `before_connect` accepts a dial the rule refuses; the after-handshake check stays | `both_dial_calls_reach_a_keyless_target_for_coordination_only` | `20261217-080009Z-23140-000000` | ipc/transport.rs:3613 |
+| 2 | `before_connect` accepts a dial the rule refuses, and `after_handshake` gives no keyless reason either | `both_dial_calls_reach_a_keyless_target_for_coordination_only` | `20261217-080024Z-23498-000000` | ipc/transport.rs:3597 |
+| 2 | the rule's coordination arm never matches, so a coordination dial to a keyless target is refused | `both_dial_calls_reach_a_keyless_target_for_coordination_only` | `20261217-080030Z-23725-000000` | ipc/transport.rs:3606 |
+| 3 | the sweep asks membership and not the key | `an_install_that_drops_a_peers_key_closes_its_connections` | `20261217-080146Z-26684-000000` | mesh/supervisor.rs:19419 |
+| 3 | registration asks membership and not the key | `a_registration_delivered_after_the_key_was_dropped_is_refused` | `20261217-080152Z-27010-000000` | mesh/supervisor.rs:19453 |
+| 3 | a stoa call's connection is returned without being registered | `a_held_outbound_stoa_call_ends_when_its_target_loses_its_key` | `20261217-080157Z-27262-000000` | mesh/supervisor.rs:19668 |
+| 3 | the coordinator client's gate also refuses a keyless coordinator | `a_coordinator_that_loses_its_key_keeps_the_session_the_seat_dialled` | `20261217-080221Z-27627-000000` | mesh/tests/coord_serving.rs:1347 |
+| 3 | `membership_close` asks the key first and membership second | `the_membership_close_table` | `20261217-080244Z-27935-000000` | mesh/supervisor.rs:19394 |
+| 4 | the rule's coordination arm never matches, so the seat's dial to its keyless coordinator is refused | `a_keyless_coordinators_notify_reaches_the_seat_that_dialled_it` | `20261217-080249Z-28075-000000` | mesh/tests/coord_serving.rs:344 |
+| 5 | the single-mesh coordinator's view answers the seat's rule, not its exemption | `the_single_mesh_coordinator_admits_a_keyless_member` | `20261217-080123Z-25203-000000` | agora/tests/coord/main.rs:326 |
+| 5 | the hosted view refuses any member of a filled slot | `the_hosted_coordinator_admits_a_keyless_member` | `20261217-080128Z-25359-000000` | agora/tests/coord/main.rs:326 |
+| 6 | the seat's view answers `Allowed`, so the hook admits the keyless carrier and registration closes it instead | `a_keyless_carrier_of_a_keyed_members_envelope_is_never_served` | `20261217-080310Z-28749-000000` | mesh/supervisor.rs:19830 |
+| 8 | a rebind wraps the view in one that answers `Exempt` | `the_keyless_rule_survives_a_rebind` | `20261217-080045Z-24265-000000` | ipc/transport.rs:3275 |
+| 13 | `register` starts the tasks and acts on the check after | `a_candidate_held_across_the_install_starts_no_task` | `20261217-080317Z-29018-000000` | mesh/supervisor.rs:19584 |
+| 13 | `register` drops the check's refusal | `a_candidate_held_across_the_install_starts_no_task` | `20261217-080324Z-29220-000000` | mesh/supervisor.rs:19578 |
+| 13 | an accepted connection is registered as dialed, so on stoa, inference, ssh and the agent protocol nothing serves it | `a_candidate_held_across_the_install_starts_no_task` | `20261217-080345Z-29600-000000` | mesh/supervisor.rs:19572 |
+| 13 | `Candidate` gets a public `accept_stream` | the doctest on `Candidate`, line 333 | `20261217-080922Z-34363-000000` | ipc/transport.rs:333 |
+| 13 | `Candidate` gets a public `open_stream` | the doctest on `Candidate`, line 339 | `20261217-080924Z-34422-000000` | ipc/transport.rs:339 |
+| 13 | `Registrar` derives `Clone` | the doctest on `Registrar`, line 405 | `20261217-080925Z-34478-000000` | ipc/transport.rs:405 |
+| 13 | `Registrar`'s field is public | the doctest on `Registrar`, line 400 | `20261217-080928Z-34536-000000` | ipc/transport.rs:400 |
+| 13 | `endpoint()` is gated on `mesh`, not on `raw-endpoint` | the doctest on `IrohTransport`, line 1134 | `20261217-080931Z-34594-000000` | ipc/transport.rs:1134 |
+| 13 | `Candidate` implements `MeshConn` | the doctest on `Candidate`, line 347 | `20261217-080932Z-34651-000000` | ipc/transport.rs:347 |
+| 14 | the check admits whatever the installed set says | `each_admission_follows_the_last_install` | `20261217-080406Z-29826-000000` | mesh/carrier.rs:521 |
+| 14 | a keyless carrier is admitted | `work_admitted_before_the_install_may_finish` | `20261217-080411Z-29993-000000` | mesh/supervisor.rs:21042 |
+| 14 | an absent or lapsed carrier is admitted | `a_lapse_and_a_renewal_leave_the_connection_served` | `20261217-080417Z-30138-000000` | mesh/supervisor.rs:20917 |
+| 14 | a poisoned lock is read through, and the set behind it is judged | `the_carrier_check_table` | `20261217-080422Z-30232-000000` | mesh/carrier.rs:482 |
+| 14 | a Ping is sent whatever the gate says | `a_refused_ping_is_neither_sent_nor_counted_and_the_task_ticks_on` | `20261217-080427Z-30392-000000` | mesh/supervisor.rs:20795 |
+| 14 | a Pong is sent whatever the gate says | `a_held_ping_gets_no_pong_and_its_stream_is_served_after_a_renewal` | `20261217-080435Z-30573-000000` | mesh/supervisor.rs:20746 |
+| 14 | a Notify takes agora's exemption | `a_notify_is_judged_after_its_stream_opens` | `20261217-080442Z-30767-000000` | mesh/supervisor.rs:20706 |
+| 14 | a coord request takes agora's exemption | `a_held_coord_request_is_judged_by_the_set_just_installed` | `20261217-080450Z-30863-000000` | mesh/supervisor.rs:20549 |
+| 14 | the malformed inference answer is sent whatever the gate says | `a_held_malformed_inference_request_is_not_answered` | `20261217-080458Z-31013-000000` | mesh/supervisor.rs:20549 |
+| 14 | the agent stream-limit answer is sent whatever the gate says | `a_held_agent_open_over_the_stream_limit_is_not_answered` | `20261217-080506Z-31132-000000` | mesh/supervisor.rs:20549 |
+| 14 | stoa asks before it reads the request | `a_held_stoa_request_is_judged_by_the_set_just_installed` | `20261217-080514Z-31281-000000` | mesh/supervisor.rs:20544 |
+| 14 | inference asks after the header and before the body | `a_held_inference_request_is_judged_by_the_set_just_installed` | `20261217-080522Z-31380-000000` | mesh/supervisor.rs:20544 |
+| 14 | ssh asks before it reads the open | `a_held_ssh_stream_is_judged_by_the_set_just_installed` | `20261217-080531Z-31468-000000` | mesh/supervisor.rs:20544 |
+| 14 | the agent tenant asks before it reads the open | `a_held_agent_open_is_judged_by_the_set_just_installed` | `20261217-080539Z-31563-000000` | mesh/supervisor.rs:20544 |
+| 14 | an agent message asks before it waits its turn | `an_agent_message_waiting_its_turn_is_judged_by_the_set_just_installed` | `20261217-080547Z-31650-000000` | mesh/supervisor.rs:20224 |
+| 14 | coord asks before it reads the request | `a_held_coord_request_is_judged_by_the_set_just_installed` | `20261217-080610Z-31759-000000` | mesh/supervisor.rs:20549 |
+| 14 | the Notify arm asks before it opens the stream | `a_notify_is_judged_after_its_stream_opens` | `20261217-080618Z-31852-000000` | mesh/supervisor.rs:20706 |
+| 14 | a Ping is counted as outstanding before the gate is asked | `a_refused_ping_is_neither_sent_nor_counted_and_the_task_ticks_on` | `20261217-080626Z-31944-000000` | mesh/supervisor.rs:20806 |
+| 14 | the stoa loop returns on a refusal | `a_lapse_and_a_renewal_leave_the_connection_served` | `20261217-080634Z-32041-000000` | mesh/supervisor.rs:20917 |
+| 14 | the inference loop returns on a refusal | `a_lapse_and_a_renewal_leave_the_connection_served` | `20261217-080645Z-32171-000000` | mesh/supervisor.rs:20917 |
+| 14 | the coord loop ends on a refusal | `a_lapse_and_a_renewal_leave_the_connection_served` | `20261217-080655Z-32320-000000` | mesh/supervisor.rs:20917 |
+| 14 | the pinger returns on a refusal | `a_refused_ping_is_neither_sent_nor_counted_and_the_task_ticks_on` | `20261217-080705Z-32433-000000` | mesh/supervisor.rs:20760 |
+| 14 | the attendant drops the ping stream on a refusal | `a_held_ping_gets_no_pong_and_its_stream_is_served_after_a_renewal` | `20261217-080728Z-32645-000000` | mesh/supervisor.rs:20197 |
+| 14 | the agent tenant answers `malformed` before it asks the gate | `a_held_malformed_agent_open_is_not_answered` | `20261217-080737Z-33025-000000` | mesh/supervisor.rs:20549 |
+| 14 | the over-cap inference answer skips the gate | `a_held_malformed_inference_request_is_not_answered` | `20261217-080746Z-33139-000000` | mesh/supervisor.rs:20549 |
+| 14 | the Notify arm ends the loop on a refusal | `a_notify_is_judged_after_its_stream_opens` | `20261217-080755Z-33243-000000` | mesh/supervisor.rs:20177 |
+| 14 | the coordinator builds a fresh gate for each request | `a_refused_peer_drives_one_warn_per_run_on_each_protocol` | `20261217-080818Z-33464-000000` | mesh/supervisor.rs:20966 |
+| 14 | every refusal is logged | `a_refused_run_on_presence_leaves_one_warn_for_both_tasks` | `20261217-080826Z-33566-000000` | mesh/supervisor.rs:21012 |
+| 14 | an admission leaves the refusing mark set | `a_run_of_refusals_leaves_one_warn` | `20261217-080835Z-33729-000000` | mesh/carrier.rs:515 |
+| 14 | the stream-limit WARN is written at the call site, before the gate is asked | `a_refused_peer_drives_one_warn_per_run_on_each_protocol` | `20261217-080840Z-33833-000000` | mesh/supervisor.rs:20966 |
+| 14 | the check admits whatever the installed set says | `a_lost_carriers_next_ssh_stream_reaches_no_handler_at_off` | `20261217-080901Z-34034-000000` | daemon/grants/spike.rs:566 |
+| 14 | a keyless carrier is admitted | `a_lost_carriers_next_ssh_stream_reaches_no_handler_at_audit` | `20261217-080908Z-34134-000000` | daemon/grants/spike.rs:566 |
+| 14 | an absent or lapsed carrier is admitted | `a_lost_carriers_next_ssh_stream_reaches_no_handler_at_on` | `20261217-080914Z-34211-000000` | daemon/grants/spike.rs:566 |
+
+**How to read the rows:**
+
+- The doctest rows, their control included, also make `mesh` a default feature of `proxenos-ipc`,
+  because `discriminate-doc` takes no features (owed/release-readiness/t9/145). So that control
+  ran on a tree one line off the head (`rr-coord-roles-m4-14`). On a clean tree the six doctests
+  pass in the workspace's doctest run. CI run 50002214697 lists each by name, on Linux, macOS and
+  Windows. The control's seventh doctest is not this PR's. A doctest row's line is where the
+  doctest starts: it fails as a whole, because the code in it compiled.
+- The predictions were written before the batch's uncited trial, by reading the code at this head.
+  Their author also had the results of earlier uncited runs of most of these splices, at older
+  commits. Three rows' lines rest partly on them: the ping-stream row's, on how short its earlier
+  run was, and the two agora rows', on where their earlier runs failed. The files the checkers
+  read were made from that list after the trial, by a script that reads no result.
+- The poisoned-lock row's first panic, at `carrier.rs:458`, is its fixture's, which poisons the
+  lock. The checker reads the first panic, so its file holds 458 for this row and not the list's
+  line. The failure is at 482, read by eye.
+- The row where the attendant drops the ping stream is a race between the drop and the next
+  write. Line 20197 was its prediction; 20177 was named beforehand as the other line it could
+  fail at.
+- The `proxenos-mesh` control printed "27 tests run: 27 passed (1 leaky)". nextest put its LEAK
+  mark on `each_admission_follows_the_last_install`. The prediction stated none, so the checker
+  marks that row DIFF, the batch's only one. No other run of the batch shows the mark.
+  owed/release-readiness/t9/62 holds like observations.
+
+**What no splice covers:**
+
+- Each of the three daemon splices ran at one SSH posture, not at all three.
+- No splice gives a seat's two presence tasks a gate each.
+- Nothing proves that a refusal is marked under the lock that judged the peer.
+- The splice of a private promotion needs J1, so it comes with milestone 3.
