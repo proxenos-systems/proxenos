@@ -43,7 +43,7 @@
 # the step against local remotes whose AGENTS.md is a symlink, a tree and a
 # gitlink, each of which it must refuse. The root CLAUDE.md, CLAUDE.local.md
 # and .claude/ the session loads come from the action's restore, which the
-# probe cannot run. A person read that restore at the pin (restore-config.ts,
+# probe cannot run. That restore was read at the pin (restore-config.ts,
 # config-branch.ts, run.ts and agent mode: for any PR it deletes each of
 # those paths and checks it out, unconditionally, from the branch
 # config-branch.ts chooses, the default branch for this workflow). P5 is a
@@ -246,7 +246,7 @@ def fixture():
 PLANTED = ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".claude/settings.json", ".claude/planted.md",
            "sub/CLAUDE.md", "sub/deep/CLAUDE.local.md", "sub/AGENTS.md", "sub/.claude/settings.json",
            "sub/deep/.claude/CLAUDE.md", "REVIEW.md", "sub/REVIEW.md"]
-# P5's tripwire: the sha256 of each action file whose restore a person read,
+# P5's tripwire: the sha256 of each action file whose restore was read,
 # as GitHub serves it at the pin, its raw bytes (read at bbf0250c, v1.0.298).
 ACTION_READ = {
     "src/github/operations/restore-config.ts": "220c09ea65679763301cbd8e123619eaa5c9ed248e577941bbc3c7a5f583418f",
@@ -374,14 +374,14 @@ def pin(tmp, work, script):
 
 def action_restores(sha):
     """P5, a tripwire: each action file in ACTION_READ is, at the pin, the
-    copy a person read for the restore (by sha256). It does not prove what
+    copy that was read for the restore (by sha256). It does not prove what
     the restore does; a changed file means a person reads it again and
     re-pins it in the same PR."""
     # Bytes, never text: text mode would turn a CR or CRLF into LF before the hash.
     changed = [path for path, want in ACTION_READ.items()
                if hashlib.sha256(gh_bytes("api", "-H", "Accept: application/vnd.github.raw",
                                           f"repos/{ACTION}/contents/{path}?ref={sha}")).hexdigest() != want]
-    return ("P5", not changed, "the action files a person read for its restore are unchanged at the pin "
+    return ("P5", not changed, "the action files read for its restore are unchanged at the pin "
             "(a tripwire, not a proof of the restore)" + (f" (changed: {', '.join(changed)})" if changed else ""))
 
 
