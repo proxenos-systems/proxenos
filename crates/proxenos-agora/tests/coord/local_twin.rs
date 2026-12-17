@@ -249,6 +249,7 @@ impl GatedTwin {
         )
         .await
         .expect("seat binds")
+        .0
     }
 
     /// Every event line the relay has written so far.
@@ -1130,20 +1131,18 @@ impl GatedTwin {
         proxenos_ipc::set_owner_only_acl(&key_path).expect("coord key acl");
         let key = proxenos_mesh::load_transport_key(&key_path).expect("coord key loads");
         let view: Arc<dyn proxenos_ipc::MembershipView> = self.registry.clone();
-        let transport = Arc::new(
-            proxenos_mesh::endpoint::bind_endpoint_view(
-                &key,
-                vec![proxenos_mesh::COORD_ALPN.to_vec()],
-                &[],
-                view,
-                true,
-                false,
-                proxenos_ipc::SourceCap::off(),
-            )
-            .await
-            .expect("coordinator binds"),
-        );
-        let hints = transport.bound_sockets();
+        let transport = proxenos_mesh::endpoint::bind_endpoint_view(
+            proxenos_ipc::RegistrationExemption::HostedCoordinator,
+            &key,
+            &[],
+            view,
+            true,
+            false,
+            proxenos_ipc::SourceCap::off(),
+        )
+        .await
+        .expect("coordinator binds");
+        let hints = transport.transport().bound_sockets();
         let token = tokio_util::sync::CancellationToken::new();
         let task = tokio::spawn(proxenos_agora::coord::serve_hosted(
             self.registry.clone(),

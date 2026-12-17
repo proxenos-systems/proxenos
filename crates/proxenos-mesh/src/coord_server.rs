@@ -39,6 +39,7 @@ use proxenos_ipc::{MeshConn, MeshId};
 use proxenos_mesh_cert::AuthorizedSet;
 use tokio_util::sync::CancellationToken;
 
+use crate::carrier::{CarrierGate, SendAdmission};
 use crate::coord::{
     CoordRequest, CoordResponse, DirectoryAck, DirectoryListing, DirectoryRefused, FetchNewer,
     FetchNotNewer, FetchRefused, FetchSendMeYours, NodeAddr, Notify, PublishInstalled,
@@ -359,6 +360,28 @@ impl CoordServerState {
     }
 }
 
+/// Which rule admits each request and each Notify on a connection
+/// [`serve_conn`] serves. The caller must say: there is no default, because a
+/// forgotten seat would fall back to the weaker rule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CarrierPolicy {
+    /// A seat: the installed set must admit the peer, key included, at that
+    /// request (`crate::carrier`).
+    Seat,
+    /// Agora, exempt by name: it keeps the membership checks this module
+    /// already makes, and serves a keyless member.
+    Agora,
+}
+
+impl CarrierPolicy {
+    fn admit(self, gate: &CarrierGate, action: &'static str) -> Option<SendAdmission> {
+        match self {
+            Self::Seat => gate.admit_send(action),
+            Self::Agora => Some(SendAdmission::agora_exempt()),
+        }
+    }
+}
+
 /// Serve one accepted coord connection until it closes, `shutdown` cancels,
 /// or the peer leaves the set. Both personas spawn one of these per
 /// accepted connection — the host's own loop never pumps coord bytes (the
@@ -381,9 +404,11 @@ pub async fn serve_conn(
     sink: Arc<dyn CoordInstallSink>,
     conn: Arc<dyn MeshConn>,
     shutdown: CancellationToken,
+    policy: CarrierPolicy,
 ) {
     let peer = conn.peer_id();
     tracing::info!(target: "agora", peer = %hex(&peer), "coord_conn_opened");
+    let gate = CarrierGate::new(peer, state.authorized.clone());
     let mut epoch_rx = state.subscribe();
     // Mark the current epoch as seen (notify announces CHANGES), THEN
     // recheck membership — any install that raced this subscription is
@@ -416,14 +441,12 @@ pub async fn serve_conn(
                     break;
                 }
                 if let Ok(mut stream) = conn.open_stream().await {
-                    let _ = write_frame(
-                        &mut stream,
-                        &Notify {
-                            authority_key_sec1: state.authority().to_vec(),
-                            epoch,
-                        },
-                    )
-                    .await;
+                    // After the open, not before it: the open can wait, and
+                    // an install can land while it does.
+                    let Some(by) = policy.admit(&gate, "coord notify") else {
+                        continue;
+                    };
+                    send_notify(&mut stream, by, &state, epoch).await;
                 }
                 tracing::info!(target: "agora", peer = %hex(&peer), epoch, "notify_pushed");
             }
@@ -439,7 +462,10 @@ pub async fn serve_conn(
                         break;
                     }
                 };
-                let Some(response) = dispatch(&state, sink.as_ref(), peer, request).await
+                let Some(by) = policy.admit(&gate, "coord request") else {
+                    continue;
+                };
+                let Some(response) = dispatch(&state, sink.as_ref(), peer, by, request).await
                 else {
                     tracing::debug!(target: "agora", peer = %hex(&peer), "coord request without body");
                     break;
@@ -493,7 +519,7 @@ pub trait CoordSlotResolver: Send + Sync {
 /// stays in Phase 1 — no paid-status enumeration oracle (H1). Once bound, the
 /// session serves exactly one authority — a fetch for a different authority is
 /// refused by the bound state's byte-check. The per-request semantics reuse
-/// [`dispatch`] verbatim, so a slot's isolation is the resolver's routing plus
+/// `dispatch` verbatim, so a slot's isolation is the resolver's routing plus
 /// each slot's own install gate.
 pub async fn serve_conn_routed(
     resolver: Arc<dyn CoordSlotResolver>,
@@ -573,7 +599,8 @@ pub async fn serve_conn_routed(
                                 let _ = write_frame(&mut stream, &fetch_unknown_authority()).await;
                                 continue;
                             }
-                            match dispatch(&rs.state, rs.sink.as_ref(), peer, request).await {
+                            let by = SendAdmission::agora_exempt();
+                            match dispatch(&rs.state, rs.sink.as_ref(), peer, by, request).await {
                                 Some(r) => {
                                     if write_frame(&mut stream, &r).await.is_err() {
                                         return None;
@@ -642,14 +669,8 @@ pub async fn serve_conn_routed(
                     break;
                 }
                 if let Ok(mut stream) = conn.open_stream().await {
-                    let _ = write_frame(
-                        &mut stream,
-                        &Notify {
-                            authority_key_sec1: bound.state.authority().to_vec(),
-                            epoch,
-                        },
-                    )
-                    .await;
+                    let by = SendAdmission::agora_exempt();
+                    send_notify(&mut stream, by, &bound.state, epoch).await;
                 }
             }
             res = conn.accept_stream() => {
@@ -680,7 +701,8 @@ pub async fn serve_conn_routed(
                     close_revoked(&conn, &peer);
                     break;
                 }
-                match dispatch(&bound.state, bound.sink.as_ref(), peer, request).await {
+                let by = SendAdmission::agora_exempt();
+                match dispatch(&bound.state, bound.sink.as_ref(), peer, by, request).await {
                     Some(r) => {
                         // Bounded too: a peer that stops reading its own
                         // response is the same stall wearing a different hat.
@@ -697,6 +719,23 @@ pub async fn serve_conn_routed(
         }
     }
     tracing::info!(target: "agora", peer = %hex(&peer), "coord_conn_closed");
+}
+
+/// Push one epoch advance. Best effort: the peer polls the same path.
+async fn send_notify(
+    stream: &mut Box<dyn proxenos_ipc::MeshStream>,
+    _by: SendAdmission,
+    state: &CoordServerState,
+    epoch: u64,
+) {
+    let _ = write_frame(
+        stream,
+        &Notify {
+            authority_key_sec1: state.authority().to_vec(),
+            epoch,
+        },
+    )
+    .await;
 }
 
 /// A `Publish`/directory request arrived before any successful fetch bound the
@@ -735,16 +774,16 @@ fn fetch_unknown_authority() -> CoordResponse {
 /// leaves this module: it routes through the persona's install gate via the
 /// sink.
 ///
-/// Public so the hosted multi-slot relay (`proxenos-agora`, byzantion/10.2) can
-/// reuse the exact per-request semantics after it resolves the session's slot
-/// (fetch-first authority routing) — the per-slot `state`/`sink` are the slot's
-/// own, so isolation is the caller's resolution plus this function's
-/// unchanged, single-authority body. [`serve_conn`] (single-mesh seats /
-/// supervisor) calls it identically.
-pub async fn dispatch(
+/// [`serve_conn_routed`] reuses the exact per-request semantics after it
+/// resolves the session's slot (fetch-first authority routing) — the per-slot
+/// `state`/`sink` are the slot's own, so isolation is the caller's resolution
+/// plus this function's unchanged, single-authority body. [`serve_conn`] calls
+/// it identically. `_by` is the caller's admission of this one request.
+async fn dispatch(
     state: &CoordServerState,
     sink: &dyn CoordInstallSink,
     peer: MeshId,
+    _by: SendAdmission,
     request: CoordRequest,
 ) -> Option<CoordResponse> {
     let body = match request.body? {

@@ -126,7 +126,7 @@
 
 **[61](./61-a-program-running-as-the-seats-own-user-can-race-the-joins-checks.md)** A program running as the seat's own user can race the join's checks and acts in the state directory — Owed · limitation · cost.
 
-<!-- owed/release-readiness/t9/62: unfiled -->
+**[62](./62-concurrent-test-processes-can-inherit-a-sibling-s-stdout-pipe.md)** Concurrent test processes can inherit a sibling's stdout pipe end, so nextest flags LEAK on tests that hold nothing — Owed · limitation · cost.
 
 **[63](./63-the-citation-check-does-not-cover-owed-items-or-prds.md)** the tracker's citation check does not cover owed items or PRDs, so line-range citations into the release-readiness README drift silently — Owed · hardening · cost.
 
@@ -292,7 +292,7 @@
 
 **[144](./144-daemon-tests-on-a-mac-sometimes-time-out-waiting-for-proxd-to-start.md)** Daemon tests on a Mac sometimes time out waiting for proxd to start — Owed · defect · low · later-phase.
 
-<!-- owed/release-readiness/t9/145: unfiled -->
+**[145](./145-a-doctest-behind-a-crate-feature-cannot-be-proved-by-discriminate-doc.md)** A doctest behind a crate feature cannot be proved by discriminate-doc, because the suite takes no features — Owed · limitation · cost.
 
 <!-- owed/release-readiness/t9/146: unfiled -->
 

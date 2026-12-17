@@ -443,6 +443,16 @@ hermetic, iroh-free).**
 > version changed. Left beside the unedited clauses because editing a closed
 > phase's PRD body rewrites the record of what that phase believed.
 
+> **Errata (2026-12-16, coordinator-roles part 1,
+> `rr-coord-roles-refusal-log-1`).** The envelope clauses above stand. The
+> serving seat now checks the peer that carries a request before it reads the
+> envelope's authority. A peer that has been removed, whose certificate has
+> lapsed, or that holds no capability key gets no answer and no
+> `mesh.envelope_denied`, with one WARN per connection in the daemon's log.
+> `unknown_issuer` and `issuer_has_no_capability_key` are still the answers
+> for an envelope that names such an issuer and is carried by a peer the set
+> admits.
+
 *What lands where:* `proxenos-mesh-cert` gains the envelope module (payload +
 wrapper protos, mint/verify, the Ed25519 dep — the crate stays always-built and
 iroh-free); `crates/proxenos-mesh-cert/tests/vectors/` gains the envelope

@@ -117,6 +117,18 @@ log by nature) it needs an explicit structural guard, designed FIRST.
    artifacts and exercise no authority (consumers always re-verify
    against their own pinned root — H9; the a2a five-clause gate is not
    cloned).
+   *Amended (2026-12-16, coordinator-roles/part-1):* on a seat,
+   admission itself refuses a member with no capability key on every
+   protocol, this one included, so the embedded coordinator serves keyed
+   members; the standalone `proxenos-agora` serves every member, as
+   before. No envelope is added. On a seat, every fresh request it
+   serves, and every independent protocol action on a connection it
+   serves, requires a current carrier admission ordered against
+   installed-set publication; keyless or absent carriers receive no new
+   admission, irrespective of SSH enforcement posture. Work admitted
+   before publication may still finish or have effects; closing the
+   connection does not roll them back. Agora's explicit policy retains
+   its existing admission.
 5. **The RELAY half NEVER enters proxd.** Internet-facing infrastructure
    stays a separate persona so the public box runs a component with no
    credentials, no sandboxes, no capability engine — the

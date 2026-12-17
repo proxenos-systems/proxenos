@@ -1161,7 +1161,8 @@ fn drive_v1feed(flags: &Flags) -> anyhow::Result<()> {
             lan.then_some(LAN_DISCOVERY_SERVICE_NAME),
         )
         .await
-        .map_err(|e| anyhow::anyhow!("bind the presenter endpoint: {e}"))?;
+        .map_err(|e| anyhow::anyhow!("bind the presenter endpoint: {e}"))?
+        .0;
         let dial = async {
             match &relay_url {
                 Some(url) => {

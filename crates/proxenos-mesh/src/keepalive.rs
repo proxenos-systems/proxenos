@@ -20,10 +20,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
-use proxenos_ipc::MeshConn;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use proxenos_ipc::{MeshConn, MeshStream};
+use tokio::io::{AsyncReadExt, AsyncWriteExt, WriteHalf};
 use tokio::sync::mpsc;
 
+use crate::carrier::{CarrierGate, SendAdmission};
 use crate::supervisor::{ConnKey, Event};
 
 pub(crate) const FRAME_LEN: usize = 9;
@@ -58,6 +59,16 @@ pub(crate) fn decode(buf: &[u8; FRAME_LEN]) -> Result<Frame, u8> {
     }
 }
 
+/// Write one frame the gate admitted: each ping and each pong is a send of its
+/// own.
+async fn send(
+    wr: &mut WriteHalf<Box<dyn MeshStream>>,
+    _by: SendAdmission,
+    frame: Frame,
+) -> std::io::Result<()> {
+    wr.write_all(&encode(frame)).await
+}
+
 /// Owns this side's ping stream: sends a ping every `interval` (the first
 /// immediately — QUIC streams are lazy, so the peer's `accept_stream`
 /// completes only once the first bytes land), reads the peer's pongs off the
@@ -68,6 +79,9 @@ pub(crate) fn decode(buf: &[u8; FRAME_LEN]) -> Result<Frame, u8> {
 /// tick-driven and never pong-gated (byzantion/1.4: the samples must keep
 /// flowing exactly when pongs fail and when nothing transitions).
 ///
+/// A peer the installed set no longer admits gets no ping, and the task goes on
+/// ticking (`crate::carrier`).
+///
 /// Exits when the stream dies (the watcher task owns death reporting via
 /// `closed()` — this task never reports the connection itself).
 pub(crate) async fn pinger(
@@ -75,6 +89,7 @@ pub(crate) async fn pinger(
     key: ConnKey,
     interval: std::time::Duration,
     tx: mpsc::Sender<Event>,
+    gate: CarrierGate,
 ) {
     let Ok(stream) = conn.open_stream().await else {
         return; // connection dying; the watcher reports it
@@ -97,10 +112,13 @@ pub(crate) async fn pinger(
                 {
                     return;
                 }
+                let Some(by) = gate.admit_send("presence ping") else {
+                    continue;
+                };
                 let seq = next_seq;
                 next_seq += 1;
                 outstanding.insert(seq, Instant::now());
-                if wr.write_all(&encode(Frame::Ping(seq))).await.is_err() {
+                if send(&mut wr, by, Frame::Ping(seq)).await.is_err() {
                     return;
                 }
             }
@@ -151,7 +169,12 @@ pub(crate) async fn pinger(
 /// seq, and drops every OTHER stream on the presence ALPN unread (the drop's
 /// RESET/STOP_SENDING is the intended rejection — M1.3 connections carry the
 /// presence protocol and nothing else).
-pub(crate) async fn attendant(conn: Arc<dyn MeshConn>, key: ConnKey, tx: mpsc::Sender<Event>) {
+pub(crate) async fn attendant(
+    conn: Arc<dyn MeshConn>,
+    key: ConnKey,
+    tx: mpsc::Sender<Event>,
+    gate: CarrierGate,
+) {
     let mut serve = None;
     let mut buf = [0u8; FRAME_LEN];
     let mut filled = 0usize;
@@ -182,10 +205,8 @@ pub(crate) async fn attendant(conn: Arc<dyn MeshConn>, key: ConnKey, tx: mpsc::S
                             filled = 0;
                             match decode(&buf) {
                                 Ok(Frame::Ping(seq)) => {
-                                    if wr
-                                        .write_all(&encode(Frame::Pong(seq)))
-                                        .await
-                                        .is_err()
+                                    if let Some(by) = gate.admit_send("presence pong")
+                                        && send(wr, by, Frame::Pong(seq)).await.is_err()
                                     {
                                         serve_dead = true;
                                     }

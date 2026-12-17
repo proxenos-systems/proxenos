@@ -250,6 +250,17 @@ seat** is the seat whose sandbox or host-side shell asks.
    writes `peer_device_uuid` into `grant.allowed`/`grant.denied`. "The door
    consumed unchanged" therefore means: the protocol-core crate is untouched
    and the local tiers behave identically (their tests pass unmodified).
+   *Corrected 2026-12-16 (coordinator-roles part 1,
+   `rr-coord-roles-refusal-log-1`):* the mesh layer now asks the installed set
+   before an open reaches this handler, and again before each request. A
+   requester that is not a member, whose cert has lapsed, or whose cert holds
+   no capability key is refused there. Its stream ends with no answer and no
+   refusal row, and a WARN in the daemon's log names the presenting endpoint
+   and the reason, once per connection until the requester is admitted again.
+   An accepted stream that carried a request still writes its close row.
+   `peer_not_member`, with its row, is still this handler's answer when it
+   cannot resolve a requester that check admitted: a cert that reaches its end
+   between the two reads of the clock.
 4. **The key-holding seat ENFORCES at every posture.** The local door's
    posture semantics — `off` serves unevaluated, `audit` records an advisory
    denial and signs anyway — are correct for a door the presence capability
@@ -285,6 +296,10 @@ seat** is the seat whose sandbox or host-side shell asks.
    posture. Every refusal the key-holding seat makes crosses the tenant as a
    typed refusal with its reason; a bare agent-protocol FAILURE in a reply
    means the UPSTREAM answered failure.
+   *Corrected 2026-12-16 (coordinator-roles part 1,
+   `rr-coord-roles-refusal-log-1`):* a requester the mesh layer's carrier
+   check refuses gets no typed refusal. Its stream ends with no answer (locked
+   decision 3's correction).
 5. **The dialing seat: capability-mediated, no grant verdict.** Grants are
    scoped to the ENFORCING seat, so the dialing seat's phase-3 verdict would
    deny every forwarded request `no_matching_grant`; and the dialing seat
@@ -440,6 +455,10 @@ seat** is the seat whose sandbox or host-side shell asks.
    `mesh.snapshot_rejected` mould — with the withheld count rolled into the
    next written row's `suppressed`; an ALLOW, and any row for a request whose
    verdict spent a use, is never suppressed; the tracing WARN is unconditional.
+   *Corrected 2026-12-16 (coordinator-roles part 1,
+   `rr-coord-roles-refusal-log-1`):* A peer the mesh layer's carrier check
+   refuses does not reach this door: this seat's log has one WARN for it per
+   connection until it is admitted again.
    *Which rows (ruled 2026-09-17, Codex round Q09):* an open-time refusal
    writes exactly ONE row — `grant.denied` for a grant-plane reason,
    `agent.request` for a tenant reason — and it is budgeted; a request
@@ -899,6 +918,14 @@ request row `peer_unreachable` (the row reason stays the path's), and it
 closes the local connection `framing`, not `mesh_closed`. Before the fix the
 handshake reported such a violation as an unreachable path, and the door
 closed `mesh_closed`.
+*Corrected 2026-12-16 (coordinator-roles part 1,
+`rr-coord-roles-refusal-log-1`):* the table gains one event. When the mesh
+layer's carrier check refuses the requester at a later request, the accepted
+stream ends with no frame, and its row is
+`agent.connection_closed{mesh_closed}` with no request row. The carrying
+connection can still be open then; closing it is the sweep's. At open, a
+requester that check refuses is sent no decision frame, so "exactly one per
+stream, always ATTEMPTED" above holds for the opens it admits.
 
 An unaccepted stream (refused at open, or timed out before its open) writes
 no close row — its open-time refusal row is its whole record — and neither
@@ -925,6 +952,12 @@ request is and whether or not a key was ever recorded on the connection
 (the round-2 follow-up: an identities-only stream has no key record for the
 sweep to act on, so without this rule it would keep being served, empty,
 until detach).
+*Corrected 2026-12-16 (coordinator-roles part 1,
+`rr-coord-roles-refusal-log-1`):* every refusal in this list, `malformed`
+and `peer_stream_limit` included, is sent only to a requester the mesh
+layer's carrier check admits. Any other requester gets no refusal, and its
+open leaves no row at all (the log line is in locked decision 3's
+correction).
 *Amended 2026-09-23 (the gortyn/4.6 whole-branch review, F-37 with F-52;
 the operator's ruling).* `grant_expired` joins this vocabulary, beside
 `no_matching_grant`: a requester whom `ssh-signing` records DO name, but only
@@ -1637,6 +1670,12 @@ are local `cargo-nextest` ids on the 4.2 and review worktrees.*
   *Pinned 2026-09-23 (gortyn/4.6, future/0140):* the endpoint on
   `grant.denied` (`20260923-230906Z-95245-000000`). [`results/M4.6-pins.md`
   §P4-12](results/M4.6-pins.md#p4-12).
+  *Corrected 2026-12-16 (coordinator-roles part 1,
+  `rr-coord-roles-refusal-log-1`):* the mesh layer now refuses a requester
+  that is not a member before this handler is asked, with no `grant.denied`
+  and one WARN per connection, which carries the hex presenting endpoint. The
+  handler's refusal and its row stand behind that check, and the test named
+  here drives the handler directly.
 - **P4-13 — an expired requester cert.** Shipped: `resolve` reads
   `not_after_of` from the request's own snapshot and refuses `peer_not_member`
   inclusive of the instant, at open and per request; `None` means "not a
@@ -1652,6 +1691,11 @@ are local `cargo-nextest` ids on the 4.2 and review worktrees.*
   `a_lapsed_requester_is_refused_per_request_and_retains_nothing`)
   `20260923-230917Z-95474-000000`. [`results/M4.6-pins.md`
   §P4-13](results/M4.6-pins.md#p4-13).
+  *Corrected 2026-12-16 (coordinator-roles part 1,
+  `rr-coord-roles-refusal-log-1`):* the mesh layer refuses an expired
+  requester first, at open and per request, by the same inclusive instant,
+  with no refusal row and one WARN per connection. This clause stands behind
+  it.
 - **P4-14 — self-dial.** Shipped: refused at open before any verdict,
   spending nothing, against `local_seat` resolved from the SAME snapshot
   rather than from the plane's live handle. Differs from the spec: nothing.
@@ -1794,6 +1838,11 @@ are local `cargo-nextest` ids on the 4.2 and review worktrees.*
   as a reply reds the new pin at `Reply(1 bytes)` — the bare byte itself, which
   is the exact shape the rule forbids (run
   `d34d7b14-aeb6-43af-9b88-332c20c7f729`).
+  *Corrected 2026-12-16 (coordinator-roles part 1,
+  `rr-coord-roles-refusal-log-1`):* a requester the mesh layer's carrier
+  check refuses is not answered, so no `refused{reason}` crosses for it, at
+  open or per request. This clause stands for every refusal of a requester
+  that check admits.
 - **P4-21 — the key record gates the upstream.** Shipped: on an ALLOW the
   fingerprint is recorded AND acknowledged before any upstream contact; a
   refused acknowledgment resolves the pending, discards its reply, writes no
@@ -1949,6 +1998,10 @@ are local `cargo-nextest` ids on the 4.2 and review worktrees.*
   written or withheld together. ALLOW rows, spent-request rows, served rows
   and close rows are never budgeted; the WARN is unconditional and happens
   first.
+  *Corrected 2026-12-16 (coordinator-roles part 1,
+  `rr-coord-roles-refusal-log-1`):* A peer the mesh layer's carrier check
+  refuses does not reach this door: this seat's log has one WARN for it per
+  connection until it is admitted again.
 
   **Three of those claims were false when this text first made them, and none
   of the three had a test.** Both reviewers found them independently. At

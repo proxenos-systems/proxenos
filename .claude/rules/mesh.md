@@ -58,6 +58,16 @@ only cross-cutting rules.
   is append-only (`proxenos/ssh/1`'s sweep clause is guarded at the
   admitted-services WRITE site, not by conn-kind scoping); `[mesh]` config is
   file-only, `verifier_policy` absent = Production.
+- A member with no capability key (an empty slot in the installed snapshot) is
+  refused at every door a seat serves, `proxenos/coord/1` included, and dialled
+  for `proxenos/coord/1` only; a keyless seat itself dials for that only. The
+  admission hook decides it on every endpoint whose bind names no exemption, and
+  every membership view states its answer. The sweep closes supervised
+  connections whose peer became keyless; outgoing coordinator clients survive.
+  agora names its exemption; its admission is unchanged. Incoming service
+  requires positive registration through a mandatory handoff. A mandatory
+  service boundary denies fresh admission to a keyless or absent carrier; prior
+  admissions are not undone.
 - The member-cert ceiling is remaining-life (90 d + 1 d at `verify_cert`,
   the last check) and DROPS a cert, never refuses a snapshot; seats and
   relays heal a ceiling drop (a clock that was behind) inside the install

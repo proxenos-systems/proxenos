@@ -32,7 +32,9 @@ use proxenos_agora::door::{
 use proxenos_agora::events::EventLog;
 use proxenos_agora::slots::SlotRegistry;
 use proxenos_agora::store::InstallOutcome;
-use proxenos_ipc::{AdmissionHook, CloseCause, IrohTransport, MeshConn, MeshTransport};
+use proxenos_ipc::{
+    AdmissionHook, CloseCause, IrohTransport, MeshConn, MeshTransport, RegistrationExemption,
+};
 use proxenos_mesh_cert::{
     AuthorizedSet, MeshRoot, RelayVoucherPayload, VOUCHER_TIER_PREMIUM, VerifierPolicy,
     VoucherIssuerKey, encode_token, mint_voucher,
@@ -246,55 +248,46 @@ impl Rig {
     /// The coordinator, under the key the gate self-admits.
     pub(crate) async fn coordinator(&mut self, posture: Posture) -> Arc<IrohTransport> {
         let view: Arc<dyn proxenos_ipc::MembershipView> = self.registry.clone();
-        let transport = Arc::new(
-            IrohTransport::bind(
-                secret(COORD_SEED),
-                vec![proxenos_mesh::COORD_ALPN.to_vec()],
-                relay_mode(posture.relay.then_some(self.url.as_str()), None),
-                AdmissionHook::with_view(view),
-                true,
-                self.mdns_for(posture),
-            )
+        self.serve_coordinator(view, posture, proxenos_ipc::SourceCap::off())
             .await
-            .expect("coordinator binds"),
-        );
+    }
+
+    async fn serve_coordinator(
+        &mut self,
+        view: Arc<dyn proxenos_ipc::MembershipView>,
+        posture: Posture,
+        cap: proxenos_ipc::SourceCap,
+    ) -> Arc<IrohTransport> {
+        let exempt = IrohTransport::bind_exempt(
+            RegistrationExemption::HostedCoordinator,
+            secret(COORD_SEED),
+            relay_mode(posture.relay.then_some(self.url.as_str()), None),
+            view,
+            proxenos_ipc::BindAddr::LoopbackOnly,
+            self.mdns_for(posture),
+            cap,
+        )
+        .await
+        .expect("coordinator binds");
+        let transport = exempt.transport().clone();
         self.tasks
             .push(tokio::spawn(proxenos_agora::coord::serve_hosted(
                 self.registry.clone(),
-                transport.clone(),
+                exempt,
                 self.shutdown.child_token(),
             )));
         transport
     }
 
     /// [`coordinator`](Self::coordinator) under a per-source `cap`, bound
-    /// as a relay box binds it (`bind_at`).
+    /// as a relay box binds it (`bind_exempt`).
     pub(crate) async fn coordinator_capped(
         &mut self,
         posture: Posture,
         cap: proxenos_ipc::SourceCap,
     ) -> Arc<IrohTransport> {
         let view: Arc<dyn proxenos_ipc::MembershipView> = self.registry.clone();
-        let transport = Arc::new(
-            IrohTransport::bind_at(
-                secret(COORD_SEED),
-                vec![proxenos_mesh::COORD_ALPN.to_vec()],
-                relay_mode(posture.relay.then_some(self.url.as_str()), None),
-                AdmissionHook::with_view(view),
-                proxenos_ipc::BindAddr::LoopbackOnly,
-                self.mdns_for(posture),
-                cap,
-            )
-            .await
-            .expect("coordinator binds"),
-        );
-        self.tasks
-            .push(tokio::spawn(proxenos_agora::coord::serve_hosted(
-                self.registry.clone(),
-                transport.clone(),
-                self.shutdown.child_token(),
-            )));
-        transport
+        self.serve_coordinator(view, posture, cap).await
     }
 
     /// The door, in `form`, serving until the rig stops.
@@ -304,18 +297,18 @@ impl Rig {
         posture: Posture,
         bounds: DoorBounds,
     ) -> (Arc<IrohTransport>, Arc<SnapshotDoor>) {
-        let transport = Arc::new(
-            IrohTransport::bind(
-                secret(form.seed()),
-                vec![proxenos_mesh::SUBMIT_ALPN.to_vec()],
-                relay_mode(posture.relay.then_some(self.url.as_str()), None),
-                AdmissionHook::with_view(Arc::new(AdmitAny)),
-                true,
-                self.mdns_for(posture),
-            )
-            .await
-            .expect("door binds"),
-        );
+        let exempt = IrohTransport::bind_exempt(
+            RegistrationExemption::SnapshotDoor,
+            secret(form.seed()),
+            relay_mode(posture.relay.then_some(self.url.as_str()), None),
+            Arc::new(AdmitAny),
+            proxenos_ipc::BindAddr::LoopbackOnly,
+            self.mdns_for(posture),
+            proxenos_ipc::SourceCap::off(),
+        )
+        .await
+        .expect("door binds");
+        let transport = exempt.transport().clone();
         let door = SnapshotDoor::new(
             self.registry.clone(),
             vec![issuer().public_sec1()],
@@ -323,8 +316,7 @@ impl Rig {
             Arc::new(proxenos_agora::boot::now_unix),
         );
         self.tasks.push(tokio::spawn(
-            door.clone()
-                .serve(transport.clone(), self.shutdown.child_token()),
+            door.clone().serve(exempt, self.shutdown.child_token()),
         ));
         (transport, door)
     }
@@ -357,7 +349,8 @@ impl Rig {
                 self.mdns_for(posture),
             )
             .await
-            .expect("seat binds"),
+            .expect("seat binds")
+            .0,
         )
     }
 
@@ -416,6 +409,18 @@ struct SetAnd {
 impl proxenos_ipc::MembershipView for SetAnd {
     fn admits(&self, id: &proxenos_ipc::MeshId) -> bool {
         *id == self.extra || self.set.contains(id)
+    }
+
+    /// A seat's join endpoint carries the seat's rule (coordinator-roles part
+    /// 1); the door's id names no member, so it is never keyless.
+    fn keyless_answer(
+        &self,
+        peer: &proxenos_ipc::MeshId,
+        alpn: &[u8],
+        side: proxenos_ipc::ConnSide,
+        local: &proxenos_ipc::MeshId,
+    ) -> proxenos_ipc::KeylessAnswer {
+        proxenos_ipc::keyless_rule(&self.set, peer, alpn, side, local)
     }
 }
 
@@ -786,7 +791,7 @@ async fn the_bound_and_the_deadline_are_released_on_every_exit_path() {
     // never opened: `Unread`).
     assert_eq!(door.counters().refused(DoorRefusal::OverBound), 1);
     assert_eq!(door.counters().refused(DoorRefusal::Unread), 1);
-    door_t.endpoint().close().await;
+    door_t.close().await;
 
     // The second door: its deadline, with nothing else connecting. It binds
     // under the other form's key (no coordinator endpoint runs in this
@@ -1452,18 +1457,18 @@ async fn the_doors_shutdown_ends_its_live_handlers_before_serve_returns() {
         SLACK_SECS,
         Arc::new(EventLog::new(None)),
     ));
-    let transport = Arc::new(
-        IrohTransport::bind(
-            secret(DOOR_SEED),
-            vec![proxenos_mesh::SUBMIT_ALPN.to_vec()],
-            RelayMode::Disabled,
-            AdmissionHook::with_view(Arc::new(AdmitAny)),
-            true,
-            None,
-        )
-        .await
-        .expect("door binds"),
-    );
+    let exempt = IrohTransport::bind_exempt(
+        RegistrationExemption::SnapshotDoor,
+        secret(DOOR_SEED),
+        RelayMode::Disabled,
+        Arc::new(AdmitAny),
+        proxenos_ipc::BindAddr::LoopbackOnly,
+        None,
+        proxenos_ipc::SourceCap::off(),
+    )
+    .await
+    .expect("door binds");
+    let transport = exempt.transport().clone();
     let bounds = DoorBounds {
         read_deadline: Duration::from_secs(600),
         max_conns: 1,
@@ -1479,7 +1484,7 @@ async fn the_doors_shutdown_ends_its_live_handlers_before_serve_returns() {
     let door_addr =
         iroh::EndpointAddr::new(iroh::PublicKey::from_bytes(&transport.local_id()).unwrap())
             .with_ip_addr(transport.bound_sockets()[0]);
-    let serving = door.clone().serve(transport.clone(), shutdown.clone());
+    let serving = door.clone().serve(exempt, shutdown.clone());
     let submitting = async {
         let client = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
             .secret_key(secret(MEMBER_SEED))
@@ -1511,7 +1516,7 @@ async fn the_doors_shutdown_ends_its_live_handlers_before_serve_returns() {
         "serve returned with a handler still holding its permit"
     );
     assert!(
-        transport.endpoint().is_closed(),
+        transport.is_closed(),
         "serve returned without closing the door's endpoint"
     );
     let (client, conn, _send, _recv) = held;

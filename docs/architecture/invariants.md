@@ -4791,7 +4791,14 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   verifier's clock: an issuer whose certificate has lapsed is refused
   `unknown_issuer`, and a verifier whose own certificate has lapsed refuses
   every envelope that reaches clause 4 `audience_mismatch`, as if the lapsed certificate had never
-  entered the set. NO session is ever minted for a
+  entered the set.
+  These verdicts judge the envelope. The peer that carries the request is
+  checked first (coordinator-roles part 1, corrected 2026-12-16,
+  `rr-coord-roles-refusal-log-1`): one that has been removed, whose certificate
+  has lapsed, or that holds no capability key gets no answer on stoa or
+  inference, with one WARN per connection and neither `mesh.envelope_denied`
+  nor `mesh.inference_denied`.
+  NO session is ever minted for a
   fleet peer (`open_session` stays `local_os`-bound; the mesh ingress
   attributes via `Requestor::FleetPeer` without one); envelopes never wrap
   `CapabilityIssue`; cross-host re-delegation is default-deny
@@ -4997,6 +5004,33 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   append-only like the ALPN registry. The macOS-native delegated responder
   (`DNSServiceRegister`/`Browse`, coexists with `mDNSResponder`) is
   `future/0054`.
+- **A member with no capability key is admitted for coordination only.** A member whose
+  certificate in the installed snapshot carries an empty capability slot is a *keyless
+  member*. A seat (a) refuses every connection a keyless member dials to it, on every
+  protocol it offers, `proxenos/coord/1` included; (b) dials a keyless member for
+  `proxenos/coord/1` only; and (c) closes, on the sweep that closes a removed member's
+  connections, every supervised connection whose peer has become keyless. A seat that is
+  itself a keyless member dials for (b)'s protocol only. Outbound stoa connections are
+  included in (c)'s supervision; outgoing coordinator clients remain outside it. The
+  transport admission hook decides (a), (b) and the keyless seat's own dials, on the
+  endpoint id, the negotiated protocol, the dialling side and the seat's own installed
+  slot. A handshake alone licenses neither a serving task nor a later request. An ordinary
+  seat's accepted connection cannot start a serving task until registration returns the
+  current predicate's positive answer; ordinary serving APIs cannot bypass that handoff.
+  On a seat, every fresh request it serves, and every independent protocol action on a
+  connection it serves, requires a current carrier admission ordered against installed-set
+  publication; keyless or absent carriers receive no new admission, irrespective of SSH
+  enforcement posture. Work admitted before publication may still finish or have effects;
+  closing the connection does not roll them back. Agora's explicit policy retains its
+  existing admission. Every mesh endpoint carries the rule unless its bind names an
+  exemption, and every membership view states its answer to the rule's question: there is
+  no default answer. A stream a coordinator opens on a connection the seat dialled
+  (Notify) is not a connection to the seat and is unaffected. Keylessness is read from the
+  installed snapshot, never from a request, a directory entry or the peer; it marks no
+  role and identifies no coordinator. A keyed daemon keeps both its seat and coordinator
+  roles. The rule is the seat's: `proxenos-agora`'s coordinator endpoints state their
+  exemption and keep their existing membership, slot and entitlement conditions, with no
+  new keylessness restriction.
 - **The ssh host-key pin store is daemon-owned, known_hosts-formatted, and
   fail-closed (gortyn/2.2 P2-11, PRD decision 4).** `<state_dir>/ssh/host-pins`
   holds one entry per TARGET `device_uuid` (the cert-bound identity, stable
@@ -5900,7 +5934,14 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   step for a seat with a non-local-sovereignty backend; an all-local,
   ssh-only seat arms directly with a positive control at `on` (a mis-composed
   signing grant fails silently there — filtered + pre-check refused, no
-  `grant.denied`). `enforce !=
+  `grant.denied`).
+  Every posture's verdict is about a peer the installed set admits. A peer
+  that has been removed, whose cert has lapsed, or whose cert holds no
+  capability key is refused before any verdict, at `off`, `audit` and `on`
+  alike, on ssh admission and peer signing both, with no refusal row and one
+  WARN per connection (coordinator-roles part 1, corrected 2026-12-16,
+  `rr-coord-roles-refusal-log-1`).
+  `enforce !=
   "off"` with no `[mesh]` table REFUSES STARTUP (the
   `refuse_mesh_config_if_unbuilt` precedent): ADR 0029 decision 3 makes current
   fleet enrollment a precondition for every class, so arming without it could
@@ -6204,7 +6245,12 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   An UPSTREAM that answers FAILURE is a refusal too: the core maps it to
   `Outcome::Refused{upstream_failed}`, so it crosses typed as
   `upstream_failed` and the byte itself never crosses. The seat sends no
-  reply for any refusal, so it cannot manufacture that byte. On the dialing
+  reply for any refusal, so it cannot manufacture that byte.
+  *Corrected 2026-12-16 (coordinator-roles part 1,
+  `rr-coord-roles-refusal-log-1`):* this covers the refusals of a requester
+  the mesh layer's carrier check admits. Any other requester is not answered
+  at all, at open or per request.
+  On the dialing
   seat a `reply` whose type is not the one its request expects (FAILURE
   included) is a wire violation, which RESETS the stream and closes the
   local connection. Pinned by
@@ -6460,6 +6506,10 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   one. The tracing WARN is UNCONDITIONAL at every refusal and happens first;
   only the durable row is budgeted, so a flood stays visible in logs after the
   chain stops growing.
+  *Corrected 2026-12-16 (coordinator-roles part 1,
+  `rr-coord-roles-refusal-log-1`):* A peer the mesh layer's carrier check
+  refuses does not reach this door: this seat's log has one WARN for it per
+  connection until it is admitted again.
   **A stale bucket is dropped only once it has nothing left to report**
   (`bucket.window >= window || bucket.suppressed > 0`): the obvious
   drop-every-stale-bucket sweep discards the `suppressed` tally, which is the

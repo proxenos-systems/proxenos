@@ -394,7 +394,8 @@ async fn main() -> anyhow::Result<()> {
             .then_some(proxenos_mesh::LAN_DISCOVERY_SERVICE_NAME),
     )
     .await
-    .map_err(|e| anyhow::anyhow!("bind endpoint: {e}"))?;
+    .map_err(|e| anyhow::anyhow!("bind endpoint: {e}"))?
+    .0;
 
     let dial = async {
         match &args.relay_url {

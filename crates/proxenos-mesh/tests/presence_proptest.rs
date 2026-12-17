@@ -16,7 +16,7 @@
 //! sibling `presence_table.rs` (the repo's proptest+table convention).
 
 use proptest::prelude::*;
-use proxenos_mesh::presence::{ConnHealth, ConnMachine, Input, Step, Thresholds};
+use proxenos_mesh::presence::{ConnHealth, ConnMachine, Input, KeylessEnd, Step, Thresholds};
 
 const CASES: u32 = 1024;
 
@@ -34,6 +34,8 @@ fn input_strategy() -> impl Strategy<Value = Input> {
         1 => (any::<u64>(), ".{0,16}")
             .prop_map(|(code, reason)| Input::PeerClosed { code, reason }),
         1 => Just(Input::Revoked),
+        1 => prop_oneof![Just(KeylessEnd::Peer), Just(KeylessEnd::Local)]
+            .prop_map(|end| Input::Keyless { end }),
         1 => Just(Input::RelayDeauthorized),
         1 => Just(Input::LocalShutdown),
         1 => ".{0,16}".prop_map(Input::TransportError),

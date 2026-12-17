@@ -151,7 +151,13 @@ fn payload(id: [u8; 32], device: &str) -> CertPayload {
         allowed_routes: vec![],
         not_after_unix: proxenos_agora::boot::now_unix() + 30 * 86_400,
         format_version: 0, // stamped by mint
-        capability_pubkey: vec![],
+        // Keyed: the keyless rule (coordinator-roles part 1) refuses a member
+        // with an empty slot at a seat on every protocol but coordination.
+        // Agora's own endpoints are exempt; `snapshot_bytes_keyless` mints
+        // the members a test wants keyless.
+        capability_pubkey: proxenos_mesh_cert::CapabilityKey::generate()
+            .public_bytes()
+            .to_vec(),
         transport_key_kind: 0, // stamped by mint
         not_before_unix: 0,
         key_provenance: 0,       // stamped by mint
@@ -170,6 +176,28 @@ fn snapshot_bytes(
         .map(|(id, dev)| root.mint(payload(*id, dev)).unwrap())
         .collect();
     root.sign_snapshot(epoch, &certs, revoked)
+        .expect("sign snapshot")
+        .encode_to_vec()
+}
+
+/// As [`snapshot_bytes`], with `keyless` members' capability slots empty.
+fn snapshot_bytes_keyless(
+    root: &MeshRoot,
+    epoch: u64,
+    members: &[([u8; 32], &str)],
+    keyless: &[[u8; 32]],
+) -> Vec<u8> {
+    let certs: Vec<_> = members
+        .iter()
+        .map(|(id, dev)| {
+            let mut p = payload(*id, dev);
+            if keyless.contains(id) {
+                p.capability_pubkey = vec![];
+            }
+            root.mint(p).unwrap()
+        })
+        .collect();
+    root.sign_snapshot(epoch, &certs, &[])
         .expect("sign snapshot")
         .encode_to_vec()
 }
@@ -199,6 +227,26 @@ fn agora_member() -> ([u8; 32], &'static str) {
     )
 }
 
+/// Agora's transport key at `dir/transport.key` (the injected-key path),
+/// provisioned there when absent.
+fn agora_key(dir: &Path) -> proxenos_mesh::TransportKey {
+    let key_path = dir.join("transport.key");
+    if !key_path.exists() {
+        // Provision (inject) a fixed identity: hex seed, owner-only
+        // custody (0600 / owner-only DACL — what load_transport_key
+        // demands).
+        std::fs::write(&key_path, "aa".repeat(32)).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        #[cfg(windows)]
+        proxenos_ipc::set_owner_only_acl(&key_path).unwrap();
+    }
+    proxenos_mesh::load_transport_key(&key_path).unwrap()
+}
+
 /// A served agora over loopback: state + endpoint + the serve task.
 struct TestAgora {
     state: Arc<AgoraState>,
@@ -212,22 +260,7 @@ impl TestAgora {
     /// Boot an agora on `boot` bytes in `dir` (transport key provisioned at
     /// `dir/transport.key` — the injected-key path).
     async fn start(dir: &Path, root: &MeshRoot, boot: &[u8]) -> Self {
-        let key_path = dir.join("transport.key");
-        if !key_path.exists() {
-            // Provision (inject) a fixed identity: hex seed, owner-only
-            // custody (0600 / owner-only DACL — what load_transport_key
-            // demands).
-            std::fs::write(&key_path, "aa".repeat(32)).unwrap();
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o600))
-                    .unwrap();
-            }
-            #[cfg(windows)]
-            proxenos_ipc::set_owner_only_acl(&key_path).unwrap();
-        }
-        let key = proxenos_mesh::load_transport_key(&key_path).unwrap();
+        let key = agora_key(dir);
         let id = key.endpoint_id();
         let shared = Arc::new(RwLock::new(AuthorizedSet::default()));
         let state = Arc::new(AgoraState::new(
@@ -239,12 +272,10 @@ impl TestAgora {
             state.install(boot, IngestSource::Boot),
             InstallOutcome::Installed { .. }
         ));
-        let transport = Arc::new(
-            proxenos_mesh::endpoint::bind_endpoint_local(&key, vec![COORD_ALPN.to_vec()], shared)
-                .await
-                .unwrap(),
-        );
-        let hints = transport.bound_sockets();
+        let transport = proxenos_agora::coord::bind_single_mesh(&key, &[], shared, true, false)
+            .await
+            .unwrap();
+        let hints = transport.transport().bound_sockets();
         let token = CancellationToken::new();
         let task = tokio::spawn(serve(state.clone(), transport, token.child_token()));
         Self {
@@ -275,7 +306,8 @@ async fn member_conn(
             AdmissionHook::new(Arc::new(RwLock::new(member_set))),
         )
         .await
-        .unwrap(),
+        .unwrap()
+        .0,
     );
     let conn: Arc<dyn MeshConn> = Arc::from(
         transport
@@ -361,6 +393,36 @@ async fn fetch_arms_over_the_wire() {
         Some(coord_response::Body::FetchRefused(_))
     ));
 
+    agora.stop().await;
+}
+
+/// coordinator-roles part 1, pin 5 (single-mesh half): agora's single-mesh
+/// coordinator admits a member with no capability key and serves it, as
+/// before the rule. Its endpoint names the rule's exemption; the rule is the
+/// seat's.
+#[tokio::test]
+async fn the_single_mesh_coordinator_admits_a_keyless_member() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = MeshRoot::generate();
+    let id_k = *secret(1).public().as_bytes();
+    let members = [
+        (id_k, "00000000-0000-4000-8000-0000000000da"),
+        agora_member(),
+    ];
+    let snap1 = snapshot_bytes_keyless(&root, 1, &members, &[id_k]);
+    let agora = TestAgora::start(dir.path(), &root, &snap1).await;
+    let authority = root.root_public_sec1();
+    let member_set = set_from(&snap1, &authority);
+    assert!(
+        member_set.is_keyless(&id_k),
+        "the fixture's member has an empty slot"
+    );
+
+    let (_t, conn) = member_conn(1, member_set, &agora).await;
+    match request(&conn, fetch(&authority, 0)).await.body {
+        Some(coord_response::Body::Newer(n)) => assert_eq!(n.snapshot, snap1),
+        other => panic!("expected newer, got {other:?}"),
+    }
     agora.stop().await;
 }
 
@@ -472,7 +534,8 @@ async fn publish_pushes_notify_and_tears_down_the_revoked_member() {
         AdmissionHook::new(Arc::new(RwLock::new(set_from(&snap1, &authority)))),
     )
     .await
-    .unwrap();
+    .unwrap()
+    .0;
     match redial.dial(agora.id, &agora.hints, COORD_ALPN).await {
         Err(_) => {}
         Ok(conn) => {
@@ -524,7 +587,8 @@ async fn stranger_is_refused_at_admission_before_any_coord_byte() {
         )))),
     )
     .await
-    .unwrap();
+    .unwrap()
+    .0;
     match stranger.dial(agora.id, &agora.hints, COORD_ALPN).await {
         Err(_) => {}
         Ok(conn) => {
@@ -536,6 +600,112 @@ async fn stranger_is_refused_at_admission_before_any_coord_byte() {
     }
 
     agora.stop().await;
+}
+
+/// future/0120 on agora's own bind: [`bind_single_mesh`]'s view judges
+/// membership at the wall clock, as a seat's does, so a member whose cert
+/// lapsed since the install is refused at admission. The set is built two days
+/// back, when the cert was still in its window, so plain membership still
+/// answers yes; the live member, admitted by the same set, is the control.
+///
+/// [`bind_single_mesh`]: proxenos_agora::coord::bind_single_mesh
+#[tokio::test]
+async fn the_single_mesh_coordinator_refuses_a_member_whose_cert_lapsed_after_the_install() {
+    let root = MeshRoot::generate();
+    let (id_lapsed, id_live) = (
+        *secret(1).public().as_bytes(),
+        *secret(2).public().as_bytes(),
+    );
+    let now = proxenos_agora::boot::now_unix();
+    let mut lapsed = payload(id_lapsed, "00000000-0000-4000-8000-0000000000da");
+    lapsed.not_after_unix = now - 86_400;
+    let (id_agora, agora_device) = agora_member();
+    let certs = [
+        root.mint(lapsed).unwrap(),
+        root.mint(payload(id_live, "00000000-0000-4000-8000-0000000000db"))
+            .unwrap(),
+        root.mint(payload(id_agora, agora_device)).unwrap(),
+    ];
+    let snapshot = root.sign_snapshot(1, &certs, &[]).expect("sign snapshot");
+    let installed = || {
+        Arc::new(RwLock::new(
+            AuthorizedSet::from_snapshot(
+                &snapshot,
+                &root.root_public_sec1(),
+                now - 2 * 86_400,
+                VerifierPolicy::AllowDevSoftware,
+            )
+            .unwrap(),
+        ))
+    };
+    assert!(
+        installed().read().unwrap().contains(&id_lapsed),
+        "the rig: the install admitted it"
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    let key = agora_key(dir.path());
+    let coordinator = proxenos_agora::coord::bind_single_mesh(&key, &[], installed(), true, false)
+        .await
+        .unwrap();
+    let hints = coordinator.transport().bound_sockets();
+    let (yielded_tx, mut yielded) = tokio::sync::mpsc::unbounded_channel();
+    let accepting = tokio::spawn(async move {
+        while let Ok(conn) = coordinator.accept().await {
+            // The connection is sent whole, so it stays open until judged.
+            if yielded_tx.send(conn).is_err() {
+                return;
+            }
+        }
+    });
+
+    let member = async |seed| {
+        IrohTransport::bind_local(
+            secret(seed),
+            vec![COORD_ALPN.to_vec()],
+            AdmissionHook::new(installed()),
+        )
+        .await
+        .unwrap()
+        .0
+    };
+    let lapsed = member(1).await;
+    match lapsed.dial(id_agora, &hints, COORD_ALPN).await {
+        // A refusal that surfaces as the dial's own error must still be the
+        // membership one: a refusal for another reason does not pass.
+        Err(e) => {
+            let text = format!("{e:?}");
+            assert!(
+                text.contains("endpoint not in mesh membership"),
+                "refused otherwise: {text}"
+            );
+        }
+        Ok(conn) => {
+            let cause = tokio::time::timeout(PATIENCE, conn.closed())
+                .await
+                .expect("the coordinator admitted a lapsed member");
+            assert_eq!(
+                cause,
+                CloseCause::Peer {
+                    code: 1,
+                    reason: b"unauthorized: endpoint not in mesh membership".to_vec(),
+                }
+            );
+        }
+    }
+
+    let live = member(2).await;
+    let _live_conn = live.dial(id_agora, &hints, COORD_ALPN).await.unwrap();
+    let first = tokio::time::timeout(PATIENCE, yielded.recv())
+        .await
+        .expect("the live member is yielded")
+        .unwrap();
+    assert_eq!(
+        first.peer_id(),
+        id_live,
+        "the first connection yielded is the live member's"
+    );
+    accepting.abort();
 }
 
 #[tokio::test]
@@ -857,20 +1027,20 @@ async fn daemon_supervisor_full_loop_via_real_agora() {
     let agora = TestAgora::start(&agora_dir, &root, &snap1).await;
 
     // b: a raw presence peer the daemon static-dials.
-    let b = Arc::new(
-        IrohTransport::bind_local(
-            secret(2),
-            vec![PRESENCE_ALPN.to_vec()],
-            AdmissionHook::new(Arc::new(RwLock::new(set_from(&snap1, &authority)))),
-        )
-        .await
-        .unwrap(),
-    );
+    let (b, b_registrar) = IrohTransport::bind_local(
+        secret(2),
+        vec![PRESENCE_ALPN.to_vec()],
+        AdmissionHook::new(Arc::new(RwLock::new(set_from(&snap1, &authority)))),
+    )
+    .await
+    .unwrap();
+    let b = Arc::new(b);
     let (b_conn_tx, mut b_conn_rx) = tokio::sync::mpsc::unbounded_channel();
     {
         let b = b.clone();
         tokio::spawn(async move {
             while let Ok(conn) = b.accept().await {
+                let conn = b_registrar.promote(&conn).expect("b's own candidate");
                 let _ = b_conn_tx.send(conn);
             }
         });
@@ -1128,7 +1298,8 @@ async fn install_gate_parity_across_personas() {
         AdmissionHook::new(Arc::new(RwLock::new(set_from(&snap1, &authority)))),
     )
     .await
-    .unwrap();
+    .unwrap()
+    .0;
     let conn: Arc<dyn MeshConn> = Arc::from(
         tokio::time::timeout(PATIENCE, t.dial(id_sup, &sup_hints, COORD_ALPN))
             .await
@@ -1255,20 +1426,18 @@ mod hosted_multitenant {
                 events,
             ));
             let view: Arc<dyn MembershipView> = registry.clone();
-            let transport = Arc::new(
-                proxenos_mesh::endpoint::bind_endpoint_view(
-                    &key,
-                    vec![COORD_ALPN.to_vec()],
-                    &[],
-                    view,
-                    true,
-                    false,
-                    proxenos_ipc::SourceCap::off(),
-                )
-                .await
-                .unwrap(),
-            );
-            let hints = transport.bound_sockets();
+            let transport = proxenos_mesh::endpoint::bind_endpoint_view(
+                proxenos_ipc::RegistrationExemption::HostedCoordinator,
+                &key,
+                &[],
+                view,
+                true,
+                false,
+                proxenos_ipc::SourceCap::off(),
+            )
+            .await
+            .unwrap();
+            let hints = transport.transport().bound_sockets();
             let token = CancellationToken::new();
             let task = tokio::spawn(serve_hosted(
                 registry.clone(),
@@ -1303,7 +1472,8 @@ mod hosted_multitenant {
                 AdmissionHook::new(Arc::new(RwLock::new(member_set))),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let conn: Arc<dyn MeshConn> = Arc::from(
             transport
@@ -1312,6 +1482,57 @@ mod hosted_multitenant {
                 .unwrap(),
         );
         (transport, conn)
+    }
+
+    /// coordinator-roles part 1, pin 5 (hosted half): the hosted
+    /// coordinator admits a member with no capability key once its slot is
+    /// filled, by membership alone, and serves it. The slot registry names
+    /// the rule's exemption; slot and entitlement conditions are unchanged.
+    #[tokio::test]
+    async fn the_hosted_coordinator_admits_a_keyless_member() {
+        let dir = tempfile::tempdir().unwrap();
+        let agora = HostedAgora::start(dir.path()).await;
+        let root = MeshRoot::generate();
+        let auth = root.root_public_sec1();
+        let id_k = *secret(0xc1).public().as_bytes();
+        agora.registry.get_or_create(&auth, now_unix());
+        let snap = snapshot_bytes_keyless(
+            &root,
+            1,
+            &[
+                (agora.id, "00000000-0000-4000-8000-00000000a90a"),
+                (id_k, "00000000-0000-4000-8000-0000000000dc"),
+            ],
+            &[id_k],
+        );
+        let set = set_from(&snap, &auth);
+        assert!(
+            set.is_keyless(&id_k),
+            "the fixture's member has an empty slot"
+        );
+
+        // Fill the slot over the member's own connection.
+        let (filler, conn) = dial(0xc1, set.clone(), &agora).await;
+        assert!(matches!(
+            request(&conn, fetch(&auth, 1)).await.body,
+            Some(coord_response::Body::SendMeYours(_))
+        ));
+        assert!(matches!(
+            request(&conn, publish(&snap)).await.body,
+            Some(coord_response::Body::Installed(_))
+        ));
+        let slot = agora.registry.resolve_by_authority(&auth).unwrap();
+        assert!(slot.is_member(&id_k));
+        drop(conn);
+        drop(filler);
+
+        // A fresh connection from the keyless member, admitted and served.
+        let (_t, conn) = dial(0xc1, set, &agora).await;
+        assert!(matches!(
+            request(&conn, fetch(&auth, 1)).await.body,
+            Some(coord_response::Body::NotNewer(_))
+        ));
+        agora.stop().await;
     }
 
     #[tokio::test]
