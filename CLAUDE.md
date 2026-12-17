@@ -384,6 +384,9 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   line** (what shipped, the deviation, the pinning test *proved to
   discriminate*); a named test alone is not proof. A measured correction of a
   fact classifies EVERY prose-sweep hit (`docs/plan-template.md` §Evidence).
+- **Exception: a fix no test can pin by design** (a build setting) closes with
+  `pin none <reason>; run none`, its evidence written in the item; a fix a test
+  could pin but does not stays Owed (`tools/tracker/README.md`, "The close line").
 - A discrimination proof is a panoptest run, cited by run id and counts: a hand
   splice is a patch `git apply`'d, then `discriminate` (Linux-only pins: on a native-Linux devbox);
   a generator's mutant runs via `mutants-one-workspace`. A prose "red" proves
