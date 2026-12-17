@@ -536,3 +536,10 @@ opt-level = 2
 opt-level = 2
 [profile.dev.package.sha2]
 opt-level = 2
+# The same for Ed25519 (owed/release-readiness/t13/170): the cert verifier checks
+# every non-empty capability key slot for exactly prime order, a full scalar
+# multiplication, and the mesh tests whose certs carry a key bound on it
+# unoptimized. The name matches both curve25519-dalek versions in the lock
+# (ed25519-dalek 2's and iroh's). Codegen-only, release profile untouched.
+[profile.dev.package.curve25519-dalek]
+opt-level = 2
