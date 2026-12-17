@@ -454,7 +454,10 @@ pub enum RegistrationExemption {
 
 impl RegistrationExemption {
     /// The one protocol an endpoint bound under it offers. The caller does not
-    /// choose: no exempt endpoint can offer a seat's services.
+    /// choose, so no exempt endpoint can offer presence, stoa, inference, ssh
+    /// or ssh-agent. Coordination is the exception: a seat with the
+    /// coordinator role serves it too, on its own endpoint, where registration
+    /// applies.
     pub fn alpn(self) -> &'static [u8] {
         match self {
             Self::SingleMeshCoordinator | Self::HostedCoordinator => COORD_ALPN,
@@ -2817,8 +2820,8 @@ mod tests {
     }
 
     /// An exempt endpoint offers its exemption's one protocol and no other, and
-    /// what it accepts is usable with no registrar. The seat's services are
-    /// refused at the handshake, so the exemption cannot carry one.
+    /// what it accepts is usable with no registrar. Any other protocol, a
+    /// seat's stoa among those dialed here, is refused at the handshake.
     #[tokio::test]
     async fn an_exempt_endpoint_offers_only_its_own_protocol() {
         use RegistrationExemption as E;

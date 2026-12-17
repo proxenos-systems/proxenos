@@ -61,9 +61,9 @@ pub async fn bind_endpoint(
 /// and agora's single-mesh coordinator endpoint. Each such view names its
 /// exemption from the keyless rule, and `exemption` names why the endpoint's
 /// accepted connections need no registration (coordinator-roles part 1).
-/// Otherwise it differs from [`bind_endpoint`] in two things: it speaks the
-/// coordination protocol alone, and it takes a per-source cap
-/// (`source_cap`: the relay box's own for the hosted endpoint,
+/// Otherwise it differs from [`bind_endpoint`] in three things: it offers its
+/// exemption's one protocol, it carries no relay credential, and it takes a
+/// per-source cap (`source_cap`: the relay box's own for the hosted endpoint,
 /// [`SourceCap::off`] for the single-mesh one). The seat's path (seats,
 /// supervisor) stays on [`bind_endpoint`], uncapped, which carries the rule
 /// and returns a [`Registrar`].
