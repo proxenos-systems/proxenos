@@ -112,6 +112,12 @@ readable one that regresses against its anchor is an identity event, never
 loss. An unreadable anchor does not block the baseline. Until then a caller of
 `baseline_from_json` runs `BaselineAnchor::regression` before it uses the value.
 
+A last-signed number of `u64::MAX` is not handled here. Last-signed + 1 is a
+plain addition: it panics in a debug build and wraps to 0 in a release build,
+where Swift's stops the app (read from the source, not measured). S4 refuses
+the number before it calls the crate (`docs/prds/android/README.md`, the
+handoff from S1 to S4; owed `release-readiness/t10/04`).
+
 ## Tests
 
 `tests/ceremony_table.rs` (one binary) ports the iOS tests named in each

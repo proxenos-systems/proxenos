@@ -10,7 +10,7 @@
 
 **[03](./03-the-ios-root-app-shows-a-grant-whose-binding-mint-will-refuse.md)** The iOS root app shows a grant whose binding mint will refuse — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t10/04: unfiled -->
+**[04](./04-a-last-signed-number-at-its-maximum-stops-the-ios-root-app.md)** A last-signed number at its maximum stops the iOS root app — Owed · defect · low · later-phase.
 
 <!-- owed/release-readiness/t10/05: unfiled -->
 

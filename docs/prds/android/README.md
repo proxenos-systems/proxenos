@@ -406,12 +406,16 @@ iOS groups them by locale, so they differ from 1,000.
 
 ### Handoff from S1 to S4
 
-**Check the next number for overflow where S4 signs.** The crate computes last-signed + 1 with
-a plain addition, as the Swift does. At `u64::MAX` that panics in a debug build and wraps to 0
-in a release build, where preflight still refuses. This was traced in the source, not measured.
-The last-signed number comes from the phone's record, its anchor or a person typing it in
-recovery, never from a request file. S4 uses a checked addition where it signs, never a
-saturating one, and refuses in words the operator approves.
+**Refuse a last-signed number of `u64::MAX`, at import and at signing.** Four functions of the
+crate compute last-signed + 1 with a plain addition, as the Swift does: `preflight`, its
+grant-refusal step, `GrantDiff::compute` and `BaselineHealth::line`. At `u64::MAX` that panics in
+a debug build and wraps to 0 in a release build, where preflight still refuses but the text is
+wrong. This was traced in the source, not measured. The number comes from the phone's record, its
+anchor or a person typing it in recovery, never from a request file. S4 refuses it where it
+enters, before it calls any of the four, and uses a checked addition where it signs, never a
+saturating one. `ScreenInput.pending_epoch` is the caller's own addition and takes the same
+check. Both refusals are in words the operator approves. The iOS app has the same gap (owed
+`release-readiness/t10/04`).
 
 **Port the rule for loading the stored baseline.** iOS's `KeychainBaselineStore.decodeGuarded`
 is pure, and the crate holds only its pieces (`baseline_from_json`, `anchor_from_json`,
