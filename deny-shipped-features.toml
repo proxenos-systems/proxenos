@@ -1,0 +1,36 @@
+# cargo-deny configuration for ONE question: does a binary we ship turn on one
+# of the test or spike features LISTED here? Its own file because deny.toml
+# scans with all-features on, where every feature is on by definition.
+# Not listed: proxenos-credentials' `test-memory-backend`, which proxd links
+# today (docs/release-engineering-followups.md, "Memory backend gating").
+#
+# Run once per shipped package, as ci.yml's `license` job does (CI is the only
+# enforcer: scripts/gate.sh runs no cargo-deny step):
+#   cargo deny --manifest-path <package>/Cargo.toml --config deny-shipped-features.toml \
+#     check -D unknown-feature bans
+# `-D unknown-feature` fails the run when a feature named here no longer exists,
+# so renaming a feature cannot turn the check off. Renaming a crate can: an entry
+# whose crate is in no shipped graph matches nothing, and cargo-deny says nothing.
+
+[graph]
+# The shipped graph. Dev-dependencies are where these features belong.
+exclude-dev = true
+
+[bans]
+multiple-versions = "allow" # deny.toml's question, not this file's
+
+# `test-seams` moves the host pipe by env var and opens an accepted mesh
+# connection with no registration; `raw-endpoint` hands out the raw iroh
+# endpoint under the transport seam.
+[[bans.features]]
+crate = "proxenos-ipc"
+deny = ["test-seams", "raw-endpoint"]
+
+[[bans.features]]
+crate = "proxenos-sandbox"
+deny = ["test-seams"]
+
+# `test-utils` carries a client that accepts any relay certificate.
+[[bans.features]]
+crate = "iroh-relay"
+deny = ["test-utils"]

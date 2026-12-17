@@ -2975,6 +2975,21 @@ jobs:
         run: |
           cargo install cargo-deny --locked --version 0.20.2
           cargo deny check licenses sources bans
+      - name: shipped binaries enable none of the listed test-only features (cargo-deny)
+        # The grep step above reads `cargo tree` from the top down, and that
+        # form does not print a feature that a crate turns on through its own
+        # [features] table. cargo-deny resolves features, so it sees both
+        # routes. The package set is that step's; each is its own root here, so
+        # a red names the package. cargo-deny only warns when its --config file
+        # is missing, then checks with an empty one, so the file is asked for
+        # first.
+        run: |
+          set -euo pipefail
+          test -f deny-shipped-features.toml || { echo "::error::deny-shipped-features.toml missing"; exit 1; }
+          for package in crates/proxenos-daemon crates/proxenos-ssh crates/proxenos-test-client crates/proxenos-hcs-helper crates/proxenos-agora; do
+            cargo deny --manifest-path "$package/Cargo.toml" --config deny-shipped-features.toml --locked check -D unknown-feature bans
+          done
+          cargo deny --manifest-path app/src-tauri/Cargo.toml --features desktop --config deny-shipped-features.toml --locked check -D unknown-feature bans
       - name: Cargo.lock package-age table (scripts/check-cargo-lock-age-table.sh)
         run: scripts/check-cargo-lock-age-table.sh
       - name: Cargo.lock package age (crates.io packages a PR adds are at least 3 days old)
