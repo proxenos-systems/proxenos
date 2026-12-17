@@ -341,7 +341,7 @@
 
 **[169](./169-a-coordinator-logs-a-notice-as-pushed-when-it-was-not-sent.md)** a coordinator logs a notice as pushed when it was not sent — Owed · defect · trivial · second-opinion.
 
-<!-- owed/release-readiness/t13/170: unfiled -->
+**[170](./170-two-snapshot-install-proptests-run-several-times-slower-since-864.md)** two snapshot-install proptests run several times slower since #864 — Fixed · defect · low · cost. Fixed: PR #963 (2026-12-17) — shipped Cargo.toml::curve25519-dalek; deviation the evidence is timing only, an A/B by local nextest on an aarch64 Mac at ce468b3e with no run id and one CI run, 50154878228, whose Windows times sit at the top of their old range, and that CI's x86_64 jobs slowed more than the aarch64 Mac is a hypothesis, not measured; pin none a build setting changes how long the two proptests take, not their verdict, so no test discriminates it; run none; applies when a dev or test build verifies a cert with a non-empty capability key slot
 
 <!-- owed/release-readiness/t13/171: unfiled -->
 
@@ -362,6 +362,26 @@
 <!-- owed/release-readiness/t13/179: unfiled -->
 
 <!-- owed/release-readiness/t13/180: unfiled -->
+
+<!-- owed/release-readiness/t13/181: unfiled -->
+
+<!-- owed/release-readiness/t13/182: unfiled -->
+
+<!-- owed/release-readiness/t13/183: unfiled -->
+
+<!-- owed/release-readiness/t13/184: unfiled -->
+
+<!-- owed/release-readiness/t13/185: unfiled -->
+
+<!-- owed/release-readiness/t13/186: unfiled -->
+
+<!-- owed/release-readiness/t13/187: unfiled -->
+
+<!-- owed/release-readiness/t13/188: unfiled -->
+
+<!-- owed/release-readiness/t13/189: unfiled -->
+
+<!-- owed/release-readiness/t13/190: unfiled -->
 
 <!-- tracker:index:end -->
 
