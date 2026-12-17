@@ -1504,9 +1504,11 @@ links here rather than carrying the detail inline.
        `anthropics/claude-code-action` in `claude-code-review.yml` must
        first pass `tools/review/probe-permissions.py` (the Claude Code PR
        review item above).
-     - **One action has three pins.** `taiki-e/install-action@v2` resolves
-       to `ab689535` in the lanes this pass pinned. The two older pins,
-       `a2a5f6e9` and `ba47c86a`, are unchanged.
+     - **One action has three pins.** `taiki-e/install-action` is at
+       `b1bff72f` (v2.90.19) in the four steps that install protoc on a hosted
+       Windows runner, moved there on 2026-12-16 because that image no longer
+       has `unzip` on its PATH. The other lanes this pass pinned stay at
+       `ab689535`, and the older pin `a2a5f6e9` is unchanged.
      - **The pin freezes the tools that action installs.** The action
        carries its own tool manifest, so each pin also freezes the
        `cargo-nextest`, `protoc` and `cargo-deny` versions it installs.
