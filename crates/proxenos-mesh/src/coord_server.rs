@@ -102,9 +102,10 @@ const PHASE2_ADMISSION_RECHECK: Duration = Duration::from_secs(30);
 
 /// The most bytes one directory entry may take, encoded.
 ///
-/// A seat's entry takes about 110 today. The largest honest one, with every
-/// service a seat publishes and a relay address whose host name is the longest
-/// DNS allows, takes under 350.
+/// A seat's entry takes about 110 today. With every service a seat publishes
+/// and a relay address with no path, whose host name is the longest DNS allows,
+/// it takes under 350. No rule limits a relay address's path, so a long one can
+/// still take a seat's entry over.
 const MAX_DIRECTORY_ENTRY_BYTES: usize = 1024;
 
 /// The most service names one directory entry may carry. A count beside the

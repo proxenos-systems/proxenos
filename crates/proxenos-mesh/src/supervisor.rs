@@ -2320,8 +2320,9 @@ impl SupervisorCore {
     /// Seed/refresh this seat's own entry in the SERVING directory
     /// (byzantion/5.4 — about-self trivially true; advisory reachability
     /// like every directory row). No-op unless serving; refused (and
-    /// debug-logged) while this seat is outside its own installed set — the
-    /// same member door every publisher passes.
+    /// debug-logged) while this seat is outside its own installed set, or when
+    /// the entry is over the directory's size limits — the same door every
+    /// publisher passes.
     fn seed_own_directory_entry(&self) {
         let Some(coord) = &self.coord else {
             return;
