@@ -1,7 +1,18 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-src6-sentence-1 | 2026-12-16 | Operator: SRC-6's accepted-risk line says that the current tree is scrubbed except for the home paths named below it. [§](#rr-src6-sentence-1--the-src-6-line-names-its-exception) |
 | rr-home-path-accepted-1 | 2026-12-16 | Operator: the development Mac's home directory path stays in the files already on `main`, as an accepted residual. New commits still carry no such path. [§](#rr-home-path-accepted-1--the-home-path-already-on-main-is-accepted) |
 | rr-review-round-skill-ride-1 | 2026-12-16 | Spent. Operator: the queued change that lets a session start the review-round skill itself rides with the next docs or tooling PR, not one of its own. |
+
+### rr-src6-sentence-1 — the SRC-6 line names its exception
+
+- **Date:** 2026-12-16
+- **Decided by:** operator; the sentence was drafted by the arbiter and approved by name
+- **Status:** in force
+- **Question:** SRC-6's accepted-risk line says that the current tree is scrubbed, and the accepted home path (rr-home-path-accepted-1) is still in it. Should the sentence name that exception?
+- **Decision:** Yes. The sentence reads: "The current tree is scrubbed, except for the home paths named below; history is not rewritten, for the same reason."
+- **Why:** the arbiter's reason, put with the question: a reader would otherwise see the line and the residual under it contradict each other. The operator gave none of their own.
+- **Supersedes:** rr-go-public-picks-2 (in part: the second sentence of SRC-6's accepted-risk line)
 
 ### rr-home-path-accepted-1 — the home path already on main is accepted
 

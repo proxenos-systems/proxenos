@@ -1088,7 +1088,8 @@ links here rather than carrying the detail inline.
   evidence records pin commits that must stay ancestors.
 
   Accepted risk: old commits contain home-directory paths and machine names.
-  The current tree is scrubbed; history is not rewritten, for the same reason.
+  The current tree is scrubbed, except for the home paths named below; history
+  is not rewritten, for the same reason.
 
   Accepted residual (owed `release-readiness/t9/93`, 2026-12-16): that scrub
   leaves home paths in the current tree. 970 lines in 229 files, nearly all of
