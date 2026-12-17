@@ -15,6 +15,7 @@ enum ApprovalShortCopy {
     static let checkWithSender = "If you only expected a renewal, check with the sender first."
     static let nothingChanged =
         "Renew member certificates · members and relays stay the same"
+    static let membersUnchanged = "Members and relays stay the same"
 
     static let addMachine = "Add machine"
     static let noCapabilityKey = "No capability key"
@@ -29,6 +30,12 @@ enum ApprovalShortCopy {
     static func header(pendingEpoch: UInt64?) -> String {
         guard let next = pendingEpoch else { return fromAFile }
         return "\(fromAFile) · epoch \(next - 1) → \(next)"
+    }
+
+    /// The line for a request that changes no member and no relay. One that
+    /// also replaces the grant set is not called a renewal.
+    static func unchangedLine(_ grantDiff: GrantDiff?) -> String {
+        grantDiff?.change == nil ? nothingChanged : membersUnchanged
     }
 
     /// An action line: what the change is about, then what happens to it.

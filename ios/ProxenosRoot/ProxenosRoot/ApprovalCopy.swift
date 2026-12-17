@@ -47,7 +47,7 @@ enum BaselineHealth: Equatable {
     var glyph: ApprovalGlyph {
         switch self {
         case .intact: return .recordsIntact
-        case .recovered: return .checkThisChange
+        case .recovered: return .recordsRecovered
         case .lost, .unreadable: return .recordsLost
         }
     }

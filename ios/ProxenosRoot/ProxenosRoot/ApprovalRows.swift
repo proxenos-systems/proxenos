@@ -90,7 +90,7 @@ struct ApprovalRows: View {
             }
             .font(.footnote)
             if !diff.hasChanges {
-                Text(verbatim: ApprovalShortCopy.nothingChanged)
+                Text(verbatim: ApprovalShortCopy.unchangedLine(grantDiff))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }

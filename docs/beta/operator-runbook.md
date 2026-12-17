@@ -454,7 +454,10 @@ R4's runbook lays it out:
    id: it fills the seat snippet's `[[mesh.coordinators]] endpoint_id`.
 3. **Sign on the iPad.** The review shows one "Add machine" row
    (agora-beta), the relay set changing from empty to `usw1-1`, and the grant
-   plane untouched. Verify the snapshot offline before installing it
+   plane untouched. The relay's row also says "If you only expected a
+   renewal, check with the sender first.", and "Close without signing" is
+   highlighted: both are expected here, since this request adds a relay.
+   Verify the snapshot offline before installing it
    anywhere:
 
    ```

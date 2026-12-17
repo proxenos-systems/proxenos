@@ -24,6 +24,7 @@ enum ApprovalGlyph: CaseIterable {
     case details
     case sign
     case recordsIntact
+    case recordsRecovered
     case recordsLost
     case restoreCheck
 
@@ -36,7 +37,7 @@ enum ApprovalGlyph: CaseIterable {
         case .noCapabilityKey: return "key.slash"
         case .relay: return "antenna.radiowaves.left.and.right"
         case .lanOnly: return "antenna.radiowaves.left.and.right.slash"
-        case .checkThisChange: return "exclamationmark.triangle.fill"
+        case .checkThisChange, .recordsRecovered: return "exclamationmark.triangle.fill"
         case .nameAlreadyUsed: return "person.crop.circle.badge.questionmark"
         case .details: return "info.circle"
         case .sign: return "signature"
@@ -65,6 +66,7 @@ enum ApprovalGlyph: CaseIterable {
         case .details: return "Details"
         case .sign: return "Sign the whole request"
         case .recordsIntact: return "Records intact"
+        case .recordsRecovered: return "Records recovered"
         case .recordsLost: return "Records lost or unreadable"
         case .restoreCheck: return "Restored from a backup?"
         }
@@ -89,6 +91,7 @@ enum ApprovalGlyph: CaseIterable {
         case .details: return "the button beside a change"
         case .sign: return GrantDiff.approveTitle(epoch: 5, diff: nil)
         case .recordsIntact: return "Baseline intact"
+        case .recordsRecovered: return "Baseline recovered"
         case .recordsLost: return "Baseline lost"
         case .restoreCheck: return "the banner above the baseline"
         }

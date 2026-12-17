@@ -273,11 +273,14 @@ Per proxd seat:
    that asks for "last signed" numbers is answered 0 and 0, because it has
    signed nothing), one "Add machine" row per member (an older build's row
    reads "New machine — keys match no current member"), each with
-   "Will enroll as …<uuid> · <words>" and "endpoint <8 hex>…"; the relay set
-   as composed; the grant plane untouched.
+   "Will enroll as …<uuid> · <words>" and "endpoint <16 hex>…"; the relay set
+   as composed, each relay a "Relay authorized" row that also says "If you
+   only expected a renewal, check with the sender first.", with "Close
+   without signing" highlighted (a fresh root has no relay yet, so both are
+   expected here); the grant plane untouched.
 3. **The inventory check, at each member's seat, before signing.** For
    each row, at that seat: `proxenos-test-client fleet status | jq -r
-   .endpoint_id` begins with the row's 8 hex. agora's row matches fsn1's
+   .endpoint_id` begins with the row's 16 hex. agora's row matches fsn1's
    coordinator key (its `endpoint_id` in `dump-old.json` under agora's old
    uuid), pub's matches `~/m24-artifacts/` (B4 §10). Record each row's
    "Will enroll as" uuid fragment and words (photo is fine). Edit the

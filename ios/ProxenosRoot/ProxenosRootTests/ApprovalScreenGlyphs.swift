@@ -1104,9 +1104,72 @@ struct ApprovalChangeDetail {
         }
         #expect(warnings > 0, "no case carries a warning")
     }
+
+    /// With members and relays unchanged, the review speaks of a renewal
+    /// only when the grant set stays as it is too. Each line is found by
+    /// its length and width, as the warning above.
+    @MainActor
+    @Test func theReviewCallsOnlyAPlainRenewalARenewal() throws {
+        let renewal = drawnTexts(
+            of: Text(verbatim: "Renew member certificates · members and relays stay the same")
+                .font(.footnote))
+        let unchanged = drawnTexts(
+            of: Text(verbatim: "Members and relays stay the same").font(.footnote))
+        let renewalText = try #require(renewal.first)
+        let unchangedText = try #require(unchanged.first)
+        let host = "api.example"
+        let first = egressRecord("egr-a", host: host)
+        let second = egressRecord("egr-b", host: host)
+        let longer = egressRecord("egr-a", host: host, expiresAt: t0 + 172_800)
+        // The standing set, the requested one (nil: no grant block), and how
+        // many grants the request adds, changes and revokes.
+        let cases: [(
+            name: String, standing: [CeremonyRequest.GrantRecord],
+            requested: [CeremonyRequest.GrantRecord]?, counts: [Int]
+        )] = [
+            ("grants untouched", [first], nil, [0, 0, 0]),
+            ("a grant added", [first], [first, second], [1, 0, 0]),
+            ("a grant changed", [first], [longer], [0, 1, 0]),
+            ("a grant revoked", [first, second], [first], [0, 0, 1]),
+            ("the same grants signed again", [first], [first], [0, 0, 0]),
+        ]
+        for (name, standing, requested, counts) in cases {
+            let model = model(
+                grants: requested.map {
+                    .replace(.init(installedSeq: 3, refreshIntervalSecs: nil, records: $0))
+                } ?? .none,
+                baselineGrants: GrantPlaneBaseline(
+                    lastSignedSeq: 3, records: standing.map { GrantBaselineRecord($0) }),
+                diff: emptyDiff(unchanged: [seatMember]))
+            let change = model.grantDiff?.change
+            try #require((change == nil) == (requested == nil), "\(name)")
+            try #require(
+                [change?.added.count ?? 0, change?.changed.count ?? 0, change?.revoked.count ?? 0]
+                    == counts, "\(name)")
+            let drawn = drawnTexts(of: ApprovalRows(model: model))
+            #expect(
+                drawn.filter { $0 == renewalText }.count == (requested == nil ? renewal.count : 0),
+                "\(name): the renewal line")
+            #expect(
+                drawn.filter { $0 == unchangedText }.count
+                    == (requested == nil ? 0 : unchanged.count),
+                "\(name): the line for unchanged members and relays")
+        }
+    }
 }
 
 struct ApprovalScreenIconGuide {
+    /// Recovered records are no change to check: their status row takes its
+    /// own entry of the guide, and the entry quotes that row.
+    @Test func recoveredRecordsHaveTheirOwnEntry() {
+        let status = BaselineHealth.recovered(lastSignedEpoch: 11)
+        #expect(status.glyph == .recordsRecovered)
+        #expect(status.glyph.meaning == "Records recovered")
+        #expect(status.glyph.example == "Baseline recovered")
+        #expect(status.glyph.example == status.title)
+        #expect(status.glyph.symbolName == "exclamationmark.triangle.fill")
+    }
+
     /// The guide draws an entry for every glyph and marker on the two lists
     /// the review's rows use: its meaning and its example (and a marker's
     /// own character), each once per drawing pass. Texts are found by
