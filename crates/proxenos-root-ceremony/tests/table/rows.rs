@@ -1068,6 +1068,7 @@ fn the_screen_reads_in_order() {
         },
         ScreenEntry::PetnameField {
             index: 0,
+            initial: "frigg".into(),
             placeholder: "Petname (your local name — optional)",
         },
         row(

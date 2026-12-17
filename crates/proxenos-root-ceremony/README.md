@@ -39,14 +39,15 @@ test in `tests/table/decode.rs`:
 | Input | iOS | This crate |
 |---|---|---|
 | A key named twice in one object | the first value wins | refused, `RepeatedKey` (the operator's ruling; owed `release-readiness/t10/02` asks iOS to refuse too) |
-| `5.0` or `5e0` for an integer, `1e3`, `-0` | read as 5, 1000, 0 | the same |
-| A float literal holding an integer above 2^53 | read exactly | refused as malformed (serde_json has rounded it) |
+| `5.0`, `5e0`, `1e3` or `-0` where an integer belongs | read as 5, 5, 1000, 0 | refused as malformed, as every float literal is (serde_json can round a fraction to an integer; ruling rr-android-s1-float-1) |
 | An integer above `u64::MAX`, a fraction, a negative for an unsigned field | refused | refused |
 | A string where a number belongs, a number where a string belongs | refused | refused |
 | `null` for an optional field | absent | absent |
 | `null` for `version`, `ceremony_id`, `installed_epoch`, `existing`, `new`, `relays` | that field's named refusal | the same |
 | `"grants": null` | refused, "missing" | the same |
 | An unknown key outside the grant block | ignored | ignored |
+| Under such a key, arrays nested more than 126 deep | read to 511 deep, refused at 512 | refused as malformed |
+| Under such a key, `1E400` or a raw control character in a string | ignored | refused as malformed |
 | An unknown key inside the grant block | refused by name | the same |
 | Two refused keys in one grant-block object | the first in hash order, which differed in each of four launches | the first in document order |
 | A trailing comma | accepted | refused as malformed |
@@ -65,8 +66,9 @@ where it failed is carried beside the text, not in it.
 
 Two Swift behaviours are carried on purpose. Swift's `String ==` folds
 canonically equivalent spellings, so the petname-collision check compares NFC
-forms (`a_canonically_equivalent_petname_collides`); the grant field rows
-compare bytes, as Swift does there. Where Swift searches a dictionary for the
+forms (`a_canonically_equivalent_petname_collides`), and so does the check
+for a changed relay URL or region; the grant field rows compare bytes, as
+Swift does there. Where Swift searches a dictionary for the
 first match (one petname borne by two identities), its order is the
 dictionary's hash order, which varies between launches; this crate names the
 lowest uuid. A reissue key is a record's signing bytes from the signing
@@ -74,7 +76,11 @@ crates, as iOS builds it through the shim.
 
 ## The rows, against iOS
 
-The strings are ported, never re-typeset. The render fixture
+The strings are ported, never re-typeset. They are iOS's at `f69999aa`; the
+review rework (owed `release-readiness/t9/50`) changes them, and S3 re-ports
+them before any app uses this crate. A relay whose region alone changed reads
+"Relay changed" with the same URL on both sides, here and on iOS: today's row
+does not show a region change, and the rework's does. The render fixture
 (`crates/proxenos-grants/tests/vectors/grant-approval-render-v1.json`) is judged
 here too: its 5 set-level rows and 6 cards reproduce exactly. A grant card's
 rows carry the fixture's emphasis set; the screen around them is

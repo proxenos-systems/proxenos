@@ -348,6 +348,14 @@ ran on 2026-11-13 and 14.
 branch merged into `main` on 2026-12-09 (#759) and is gone from origin, so the Swift app and
 the crate are both on `main`.
 
+**Re-port the approval text before any app uses the crate.** The crate's rows are the iOS
+approval screen's text at `f69999aa`. The review rework owed as
+[`owed/release-readiness/t9/50`](../release-readiness/owed/t9/50-the-approval-screens-information-density.md)
+changes that text: each row gets a shorter text, some of it reworded, with the full
+explanation behind a disclosure. The crate was not changed for it, so once that rework is on
+`main`, S3 re-ports the rows and the full explanations, and repeats the search behind the
+"Screen text no iOS test states" list below.
+
 **Refusals no iOS test reaches** (read from the test sources at `f69999aa`). Each is a
 candidate for a Swift-emitted vector:
 
@@ -395,3 +403,12 @@ holds none of these strings.
 
 S3 also decides whether iOS prints its two unchanged counts as plain digits, as the crate does;
 iOS groups them by locale, so they differ from 1,000.
+
+### Handoff from S1 to S4
+
+**Check the next number for overflow where S4 signs.** The crate computes last-signed + 1 with
+a plain addition, as the Swift does. At `u64::MAX` that panics in a debug build and wraps to 0
+in a release build, where preflight still refuses. This was traced in the source, not measured.
+The last-signed number comes from the phone's record, its anchor or a person typing it in
+recovery, never from a request file. S4 uses a checked addition where it signs, never a
+saturating one, and refuses in words the operator approves.

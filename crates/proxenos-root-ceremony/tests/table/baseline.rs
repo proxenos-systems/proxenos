@@ -616,13 +616,13 @@ fn preflight_surfaces_the_grant_refusals() {
         let block = admission(id, &on);
         records.push(block["records"][0].clone());
     }
-    let mut full_request = serde_json::json!({
+    // The floor's edge: this phone would sign seq 2, the one installed.
+    let full_request = serde_json::json!({
         "version": 5, "ceremony_id": "g", "installed_epoch": 0,
         "existing": [{"uuid": seat, "endpoint_id": "11".repeat(32)}],
         "new": [], "relays": [],
-        "grants": {"op": "replace", "installed_seq": 7, "records": records},
+        "grants": {"op": "replace", "installed_seq": 2, "records": records},
     });
-    full_request["grants"]["installed_seq"] = 7.into();
     let request =
         proxenos_root_ceremony::decode_request(&serde_json::to_vec(&full_request).unwrap())
             .expect("decodes");
@@ -632,7 +632,7 @@ fn preflight_surfaces_the_grant_refusals() {
         [
             CeremonyError::GrantSeqBehindFleet {
                 signing: 2,
-                installed: 7
+                installed: 2
             }
             .to_string(),
             CeremonyError::GrantSeatNotInCeremony {

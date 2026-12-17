@@ -4,22 +4,18 @@
 //! The request's JSON as a tree, read by serde_json.
 //!
 //! serde_json reads every byte; this module only shapes its events. It
-//! exists for two reasons `serde_json::Value` cannot serve: an object keeps
+//! exists for a reason `serde_json::Value` cannot serve: an object keeps
 //! every entry in document order, so a repeated key is seen and refused
-//! (the operator's ruling, 2026-12-16) rather than silently overwritten;
-//! and a number keeps whether it was written as an integer, so `5.0` can be
-//! taken as 5 the way Swift's `JSONDecoder` takes it.
+//! (the operator's ruling, 2026-12-16) rather than silently overwritten.
 //!
 //! The accessors mirror the Swift `KeyedDecodingContainer` calls the decode
 //! ports: `decodeIfPresent` reads JSON `null` as absent, `decode` reads it as
 //! missing, and a value of the wrong type is a format error.
 
+use std::collections::HashSet;
 use std::fmt;
 
 use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
-
-/// The largest integer every JSON reader holds exactly (2^53).
-const EXACT_F64_INTEGER_MAX: f64 = 9_007_199_254_740_992.0;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Json {
@@ -36,35 +32,32 @@ pub(crate) enum Json {
 pub(crate) enum Number {
     Unsigned(u64),
     Signed(i64),
-    Float(f64),
+    /// What serde_json hands over as an `f64`: a fraction, an exponent, `-0`
+    /// and an integer past both ranges. Never read as an integer, though
+    /// Swift reads `5.0`, `1e3` and `-0`: serde_json can round a fraction to
+    /// an integer (`4503599627370491.5` arrives as `4503599627370491.0`),
+    /// which iOS refuses (ruling rr-android-s1-float-1).
+    Float,
 }
 
 impl Number {
-    /// As Swift's `UInt64` decode: an integer literal in range, or a float
-    /// literal holding an integer. A float above 2^53 is refused: serde_json
-    /// has already rounded it, where Swift reads the text exactly.
+    /// An integer literal in `u64`'s range.
     pub(crate) fn as_u64(self) -> Option<u64> {
         match self {
             Number::Unsigned(value) => Some(value),
             Number::Signed(value) => u64::try_from(value).ok(),
-            Number::Float(value) => exact_integer(value)
-                .filter(|integer| *integer >= 0.0)
-                .map(|integer| integer as u64),
+            Number::Float => None,
         }
     }
 
-    /// As Swift's `Int` decode (64-bit).
+    /// An integer literal in `i64`'s range, Swift's `Int`.
     pub(crate) fn as_i64(self) -> Option<i64> {
         match self {
             Number::Unsigned(value) => i64::try_from(value).ok(),
             Number::Signed(value) => Some(value),
-            Number::Float(value) => exact_integer(value).map(|integer| integer as i64),
+            Number::Float => None,
         }
     }
-}
-
-fn exact_integer(value: f64) -> Option<f64> {
-    (value.fract() == 0.0 && value.abs() <= EXACT_F64_INTEGER_MAX).then_some(value + 0.0)
 }
 
 impl<'de> Deserialize<'de> for Json {
@@ -98,8 +91,8 @@ impl<'de> Visitor<'de> for JsonVisitor {
         Ok(Json::Number(Number::Signed(value)))
     }
 
-    fn visit_f64<E>(self, value: f64) -> Result<Json, E> {
-        Ok(Json::Number(Number::Float(value)))
+    fn visit_f64<E>(self, _value: f64) -> Result<Json, E> {
+        Ok(Json::Number(Number::Float))
     }
 
     fn visit_str<E>(self, value: &str) -> Result<Json, E> {
@@ -139,16 +132,18 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Json, serde_json::Error> {
 pub(crate) fn first_repeated_key(value: &Json) -> Option<&str> {
     match value {
         Json::Array(items) => items.iter().find_map(first_repeated_key),
-        Json::Object(entries) => entries
-            .iter()
-            .enumerate()
-            .find_map(|(index, (key, child))| {
-                if entries[..index].iter().any(|(earlier, _)| earlier == key) {
-                    Some(key.as_str())
-                } else {
+        Json::Object(entries) => {
+            // A set, not a scan of the earlier entries: the file is hostile
+            // and nothing bounds its unknown keys.
+            let mut seen = HashSet::new();
+            entries.iter().find_map(|(key, child)| {
+                if seen.insert(key.as_str()) {
                     first_repeated_key(child)
+                } else {
+                    Some(key.as_str())
                 }
-            }),
+            })
+        }
         _ => None,
     }
 }

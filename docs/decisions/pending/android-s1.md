@@ -1,7 +1,18 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-android-s1-float-1 | 2026-12-16 | Operator and arbiter: the S1 crate refuses every float literal, `-0` included, where a ceremony request's integer belongs, though iOS reads `5.0`, `1e3` and `-0`. [§](#rr-android-s1-float-1--a-float-literal-is-never-an-integer-in-a-ceremony-request) |
 | rr-android-s1-ios-binding-1 | 2026-12-16 | Arbiter: the iOS root app showing a grant whose binding mint will refuse is filed as an owed hardening item in the S1 crate's first commit, its iOS half stated as read from source. [§](#rr-android-s1-ios-binding-1--the-ios-binding-size-gap-is-filed-as-an-owed-item) |
 | rr-android-s1-plan-1 | 2026-12-16 | Operator and arbiter: the S1 plan for the shared root-ceremony crate proceeds; the crate is `proxenos-root-ceremony`, two Unicode crates join the workspace, a repeated JSON key is refused, and seven implementation choices go as recommended. [§](#rr-android-s1-plan-1--the-s1-plan-for-the-shared-root-ceremony-crate) |
+
+### rr-android-s1-float-1 — a float literal is never an integer in a ceremony request
+
+- **Date:** 2026-12-16
+- **Decided by:** operator (the fix); arbiter (its form)
+- **Status:** in force
+- **Question:** The S1 crate read an integral float literal as an integer, as iOS does. serde_json can round a fraction to an integer, so some fractions just under 2^52, which iOS refuses, were read as integers. How does the crate stay a superset of iOS's refusals?
+- **Decision:** Every float literal, `-0` included, is refused as malformed where an integer belongs; under an ignored key it stays ignored. The crate README's decode table lists the difference and a test pins it. Reading the number's text by hand, and serde_json's `arbitrary_precision` or `float_roundtrip` features, are not used.
+- **Why:** The crate may be stricter than iOS, never looser, and a value the file does not hold must not be read. No vector, fixture or recorded request holds a float there, and Swift's encoder writes these integers plainly. A serde_json feature would apply to the whole workspace.
+- **Supersedes:** none
 
 ### rr-android-s1-ios-binding-1 — the iOS binding-size gap is filed as an owed item
 

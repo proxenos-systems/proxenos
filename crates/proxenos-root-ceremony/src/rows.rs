@@ -934,6 +934,8 @@ pub enum ScreenEntry {
     PetnameField {
         /// The new member's index.
         index: usize,
+        /// The text it opens with: the request's proposal, or empty.
+        initial: String,
         /// The placeholder.
         placeholder: &'static str,
     },
@@ -1224,6 +1226,7 @@ fn new_member_entries(
         ScreenEntry::Block { kind, rows },
         ScreenEntry::PetnameField {
             index: row.index,
+            initial: row.proposed_petname.clone().unwrap_or_default(),
             placeholder: PETNAME_PLACEHOLDER,
         },
     ];

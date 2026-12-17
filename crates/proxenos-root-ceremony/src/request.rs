@@ -9,10 +9,10 @@
 //! and what the signer signs. Baseline-dependent rules (membership,
 //! tombstones, the epoch floor) are the engine's.
 //!
-//! Where this decode and iOS differ, it is stricter, never looser: a key
-//! named twice, a trailing comma, a non-UTF-8 file and a float literal above
-//! 2^53 are refused here, and every grant record also passes through the
-//! signing crates' own builder (see the crate README's decode table).
+//! Where this decode and iOS differ, it is stricter: the crate README's
+//! decode table lists each difference, among them a key named twice, a
+//! trailing comma, a non-UTF-8 file and a float literal for an integer.
+//! Every grant record also passes through the signing crates' own builder.
 
 use std::collections::HashSet;
 
@@ -215,7 +215,10 @@ fn non_empty(value: Option<&str>) -> Option<String> {
 /// grant-v1 rule. `None` is acceptable; otherwise the reason. As given: no
 /// normalization.
 pub fn petname_error(petname: &str) -> Option<&'static str> {
-    if petname.trim().is_empty() {
+    // Foundation's `.whitespacesAndNewlines` holds U+200B; `White_Space`,
+    // which `char::is_whitespace` reads, does not. No other scalar differs.
+    let trimmed = |c: char| c.is_whitespace() || c == '\u{200b}';
+    if petname.chars().all(trimmed) {
         Some("empty after trim")
     } else if petname.len() > 64 {
         Some("longer than 64 UTF-8 bytes")

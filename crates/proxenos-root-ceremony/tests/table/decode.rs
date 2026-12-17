@@ -237,6 +237,11 @@ fn rejection_table() {
             new_case(new_json("22", "c2", Some("  "), "")),
             RequestError::BadPetname("  ".into(), "empty after trim".into()),
         ),
+        // U+200B is in Foundation's trim set, not in Rust's.
+        (
+            new_case(new_json("22", "c2", Some(" \u{200B} "), "")),
+            RequestError::BadPetname(" \u{200B} ".into(), "empty after trim".into()),
+        ),
         (
             new_case(new_json("22", "c2", Some(&"x".repeat(65)), "")),
             RequestError::BadPetname("x".repeat(65), "longer than 64 UTF-8 bytes".into()),
@@ -671,6 +676,69 @@ fn the_digest_matches_the_swift_pins() {
         canonical_digest(&historical(Some(false), "c-framed-new")),
         "8b8ae2d60ce01b74bfe3f025ffdff32628c039bca4a7ecef7055856e3e697301"
     );
+}
+
+/// The `replace` arm, against digests the Swift app's own code printed: the
+/// unchanged `CeremonyRequest.swift` and `DeviceIdentity.swift` at f69999aa
+/// were built alone with Swift 6.4.2 on 2026-12-16 (the relay-rule shim
+/// stubbed; no request here has a relay), and each of these requests was
+/// decoded and its `canonicalDigest` printed.
+#[test]
+fn the_replace_digests_match_the_swift_app() {
+    // Every ssh-signing list filled and every flag the other way round.
+    let mut narrow = signing_record("sign-narrow");
+    narrow["binding"] = json!({
+        "allow_self_requester": false,
+        "requester_device_uuids": [fixture_uuid("seat-y"), seat()],
+        "key_fingerprints": [GOOD_FP],
+        "kinds": ["sshsig", "userauth"],
+        "any_user": false,
+        "users": ["alice", "bob"],
+        "any_destination": false,
+        "dest_hostkey_fingerprints": [GOOD_FP],
+        "allow_unbound_destination": true,
+        "sshsig_namespaces": ["file", "git"],
+    });
+    let (egress, wide) = (egress_record("egress-mac"), signing_record("sign-wide"));
+    let admission = admission_record("adm-mac");
+    let daily = || json!({"refresh_interval_secs": DAY});
+    let all = vec![
+        wide.clone(),
+        egress.clone(),
+        admission.clone(),
+        narrow.clone(),
+    ];
+    for (records, extra, expected) in [
+        (
+            vec![egress],
+            json!({}),
+            "0eb3429b48dde43c793d6c34a5f9db689ad438570d9b5688f4bfa975336d2fc9",
+        ),
+        (
+            vec![wide],
+            json!({}),
+            "0cf5cde493f86362628c526902bc5b2c0c528355cab84d8f8ebf32cbcf859458",
+        ),
+        (
+            vec![narrow],
+            daily(),
+            "6a1535078bc13f441d0346e9ee9ef0b52e3c03711de426e3bd7f317961837206",
+        ),
+        (
+            vec![admission],
+            json!({}),
+            "a83c36a8fb4d6f94f45b0987e944cfb9a5714070cc48ae410f92c1eef023452a",
+        ),
+        (
+            all,
+            daily(),
+            "bd2ee4fece94de515e6426ddb1cc0885ca7596283b1d692f8c1e23d1613c1541",
+        ),
+    ] {
+        let request = request_with(Some(replace(records, json!(3), extra)));
+        let decoded = decode_value(&request).expect("decodes");
+        assert_eq!(canonical_digest(&decoded), expected, "{request}");
+    }
 }
 
 /// Member order and hex case do not change the ceremony.
@@ -1312,6 +1380,20 @@ fn a_host_with_more_than_a_host_in_it_refuses() {
     }
 }
 
+/// A mark combined onto one of those characters makes a different Character
+/// in Swift; here the scalar still refuses.
+#[test]
+fn a_combining_mark_does_not_hide_a_refused_host_character() {
+    for refused in ['/', '@', '[', ']', ' '] {
+        let host = format!("api{refused}\u{301}groq.com");
+        let error = grant_refusal(mutated_scope(|scope| scope["endpoint_host"] = json!(host)));
+        assert!(
+            matches!(error, RequestError::BadEndpointHost(..)),
+            "{host}: {error:?}"
+        );
+    }
+}
+
 /// Each userauth dimension refuses alone on a grant that signs no userauth.
 #[test]
 fn userauth_dimensions_need_the_userauth_kind() {
@@ -1467,18 +1549,17 @@ fn missing_error(path: &str) -> RequestError {
 }
 
 #[test]
-fn numbers_read_as_swift_reads_them() {
-    for (version, epoch, expected_epoch) in [
-        ("5", "7", 7),
-        ("5.0", "7", 7),
-        ("5e0", "1e3", 1000),
-        ("5", "-0", 0),
-        ("5", "1.0e2", 100),
-        ("5", "18446744073709551615", u64::MAX),
+fn numbers_that_are_not_integers_refuse() {
+    for (epoch, expected) in [
+        ("0", 0),
+        ("7", 7),
+        // 2^53 + 1, which no `f64` holds.
+        ("9007199254740993", 9_007_199_254_740_993),
+        ("18446744073709551615", u64::MAX),
     ] {
-        let parsed = decode(&minimal(version, epoch))
-            .unwrap_or_else(|error| panic!("{version}/{epoch}: {error}"));
-        assert_eq!(parsed.installed_epoch, expected_epoch);
+        let parsed =
+            decode(&minimal("5", epoch)).unwrap_or_else(|error| panic!("{epoch}: {error}"));
+        assert_eq!(parsed.installed_epoch, expected);
     }
     for epoch in [
         "18446744073709551616",
@@ -1502,19 +1583,42 @@ fn numbers_read_as_swift_reads_them() {
     }
     assert_eq!(refusal(&minimal("\"5\"", "7")), format_error("version"));
     assert_eq!(
-        refusal(&minimal("1e3", "7")),
-        RequestError::UnsupportedVersion(1000)
-    );
-    assert_eq!(
         refusal(&minimal("-5", "7")),
         RequestError::UnsupportedVersion(-5)
     );
-    // Integral above 2^53 in float notation: Swift reads it exactly; serde
-    // has already rounded it, so this decode refuses (a stated divergence).
+}
+
+/// Swift reads the first group as integers and refuses the second, which
+/// serde_json rounds to an integer. This decode refuses both (ruling
+/// rr-android-s1-float-1).
+#[test]
+fn a_float_literal_is_never_an_integer() {
+    for epoch in ["5.0", "5e0", "1e3", "1.0e2", "-0", "9007199254740991.0"]
+        .into_iter()
+        .chain(["4503599627370491.5", "4503599627370491.7"])
+    {
+        assert_eq!(
+            refusal(&minimal("5", epoch)),
+            format_error("installed_epoch"),
+            "{epoch}"
+        );
+    }
+    for version in ["5.0", "5e0", "1e3"] {
+        assert_eq!(
+            refusal(&minimal(version, "7")),
+            format_error("version"),
+            "{version}"
+        );
+    }
+    let mut record = egress_record("egress-mac");
+    record["not_before_unix"] = json!(1_800_000_000.0);
     assert_eq!(
-        refusal(&minimal("5", "9007199254740993.0")),
-        format_error("installed_epoch")
+        grant_refusal(Some(replace(vec![record], json!(0), json!({})))),
+        format_error("grants.records[0].not_before_unix")
     );
+    // Under a key the decode ignores, a float is ignored with it.
+    let ignored = minimal("5", "7").replacen('{', r#"{"extra": 5.5, "#, 1);
+    assert!(decode(&ignored).is_ok());
 }
 
 #[test]
@@ -1529,6 +1633,19 @@ fn null_reads_as_absent_where_swift_reads_it_so() {
         new_json("22", "c2", None, "")
     ));
     assert_eq!(refusal(&request), RequestError::MissingRelays);
+    for (field, expected) in [
+        (r#""ceremony_id": "c-1""#, RequestError::MissingCeremonyId),
+        (r#""existing": []"#, RequestError::MissingExisting),
+    ] {
+        let (key, _) = field.split_once(": ").expect("a field");
+        let request = minimal("5", "7").replacen(field, &format!("{key}: null"), 1);
+        assert_eq!(refusal(&request), expected, "{key}");
+    }
+    let request = v5(&format!(
+        r#""existing": [{}], "new": null, "relays": []"#,
+        good_existing()
+    ));
+    assert_eq!(refusal(&request), RequestError::MissingNew);
     let request = v5(&format!(
         r#""existing": [], "new": [{}], "relays": [{{"name": "r", "url": "https://r.example.com", "region": null}}]"#,
         new_json("22", "c2", None, "")
@@ -1605,6 +1722,43 @@ fn a_leading_byte_order_mark_is_skipped() {
     assert!(decode_request(&bytes).is_ok());
 }
 
+/// iOS reads UTF-16 in either byte order and refuses UTF-32; this decode
+/// reads UTF-8 only.
+#[test]
+fn only_utf8_is_read() {
+    let text = minimal("5", "7");
+    let wide = |mark: &str, encode: &dyn Fn(char) -> Vec<u8>| -> Vec<u8> {
+        mark.chars().chain(text.chars()).flat_map(encode).collect()
+    };
+    for mark in ["", "\u{FEFF}"] {
+        for (name, bytes) in [
+            ("UTF-16LE", wide(mark, &|c| (c as u16).to_le_bytes().into())),
+            ("UTF-16BE", wide(mark, &|c| (c as u16).to_be_bytes().into())),
+            ("UTF-32LE", wide(mark, &|c| (c as u32).to_le_bytes().into())),
+            ("UTF-32BE", wide(mark, &|c| (c as u32).to_be_bytes().into())),
+        ] {
+            assert_eq!(
+                decode_request(&bytes).unwrap_err(),
+                format_error(""),
+                "{name}, mark {mark:?}"
+            );
+        }
+    }
+}
+
+/// serde_json reads the whole file, the value of an ignored key included,
+/// so what it cannot read refuses there too. iOS reads all three.
+#[test]
+fn an_ignored_key_with_an_unreadable_value_refuses() {
+    let with =
+        |value: &str| minimal("5", "7").replacen('{', &format!(r#"{{"extra": {value}, "#), 1);
+    let nested = |depth: usize| format!("{}{}", "[".repeat(depth), "]".repeat(depth));
+    assert!(decode(&with(&nested(126))).is_ok());
+    for value in [nested(127), "1E400".to_owned(), "\"a\u{1}b\"".to_owned()] {
+        assert_eq!(refusal(&with(&value)), format_error(""), "{value:?}");
+    }
+}
+
 #[test]
 fn unknown_keys_outside_the_grant_block_are_ignored() {
     let request = format!(
@@ -1670,4 +1824,23 @@ fn a_binding_over_the_mint_ceiling_refuses_at_import() {
         grant_refusal(grants),
         RequestError::MintRefusesGrant(s("egress-mac"), s("malformed grant"))
     );
+    // A refusal iOS has, in a later record or over the whole set, is still
+    // the one named.
+    let mut oversized = egress_record("egress-mac");
+    oversized["binding"]["provider_scopes"][0]["models"] = json!(models);
+    let mut zero_uses = admission_record("adm-mac");
+    zero_uses["use_count"] = json!(0);
+    for (second, expected) in [
+        (zero_uses, RequestError::ZeroGrantUseCount(s("adm-mac"))),
+        (
+            admission_record("egress-mac"),
+            RequestError::DuplicateGrantId(s("egress-mac")),
+        ),
+    ] {
+        let records = vec![oversized.clone(), second];
+        assert_eq!(
+            grant_refusal(Some(replace(records, json!(0), json!({})))),
+            expected
+        );
+    }
 }

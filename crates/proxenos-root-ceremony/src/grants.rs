@@ -144,6 +144,16 @@ pub(crate) fn decode(value: &Json, path: &str) -> Decoded<Grants> {
             if let Some(record) = records.iter().find(|record| !ids.insert(&record.grant_id)) {
                 return Err(RequestError::DuplicateGrantId(record.grant_id.clone()));
             }
+            // After every record's iOS checks, so a refusal iOS has is still
+            // the one named.
+            for record in &records {
+                if let Err(reason) = record_signing_bytes(record) {
+                    return Err(RequestError::MintRefusesGrant(
+                        record.grant_id.clone(),
+                        reason,
+                    ));
+                }
+            }
             Ok(Grants::Replace(GrantsReplace {
                 installed_seq,
                 refresh_interval_secs,
@@ -266,7 +276,7 @@ fn decode_record(value: &Json, path: &str) -> Decoded<GrantRecord> {
     let binding_object = json::object(binding_value, &record.path_of("binding"))?;
     let binding = decode_binding(&binding_object, grant_class, &grant_id)?;
 
-    let decoded = GrantRecord {
+    Ok(GrantRecord {
         grant_id,
         subject_user,
         seat_device_uuid: seat,
@@ -276,11 +286,7 @@ fn decode_record(value: &Json, path: &str) -> Decoded<GrantRecord> {
         expires_at_unix: expires_at,
         use_count,
         human_in_loop,
-    };
-    if let Err(reason) = record_signing_bytes(&decoded) {
-        return Err(RequestError::MintRefusesGrant(decoded.grant_id, reason));
-    }
-    Ok(decoded)
+    })
 }
 
 /// The record's signing bytes through the signing crates, as the iOS shim
