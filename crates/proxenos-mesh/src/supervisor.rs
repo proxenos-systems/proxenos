@@ -939,7 +939,8 @@ struct SupervisedConn {
 }
 
 /// Why `peer` may keep no registered connection at `now`, or `None` while it
-/// may: the one decision registration and the sweep's first clause share.
+/// may: the one decision that registration, the sweep's first clause and the
+/// check at each served request (`crate::carrier`) share.
 /// Membership is asked first, so a peer that is out of the set is `revoked`
 /// whatever its slot holds.
 ///
@@ -20440,7 +20441,11 @@ mod tests {
                 // Answer the one Ping that did go out. Nothing is owed after
                 // that, so no tick may report a miss.
                 pings.io.write_all(&encode(Frame::Pong(1))).await.unwrap();
-                while event(&mut events).await != "pong" {}
+                tokio::time::timeout(PATIENCE, async {
+                    while event(&mut events).await != "pong" {}
+                })
+                .await
+                .expect("the pong is reported");
                 for _ in 0..3 {
                     assert_eq!(event(&mut events).await, "tick", "{next:?}");
                 }
@@ -20609,6 +20614,47 @@ mod tests {
                     logged.logged()
                 );
             }
+        }
+
+        /// Presence has two tasks that ask, the pinger and the attendant, and
+        /// they share one memory: a run that refuses both leaves one line. On
+        /// one thread, where a Ping is judged in the poll that reads its last
+        /// byte, so once it is read it has been judged.
+        #[tokio::test]
+        async fn a_refused_run_on_presence_leaves_one_warn_for_both_tasks() {
+            let mut rig = Rig::new(PRESENCE_ALPN).await;
+            rig.core.keepalive.interval = Duration::from_millis(1);
+            rig.conn.may_open.add_permits(1);
+            let ticks = Arc::new(AtomicUsize::new(0));
+            let mut events = rig.events.take().unwrap();
+            let counted = ticks.clone();
+            tokio::spawn(async move {
+                while let Some(event) = events.recv().await {
+                    if let Event::PathReportTick { .. } = event {
+                        counted.fetch_add(1, SeqCst);
+                    }
+                }
+            });
+            rig.register();
+            let mut pings = rig.open();
+            let logged = crate::carrier::testing::Warns::default();
+            let _guard = tracing::subscriber::set_default(logged.clone());
+            let mut lines = vec![];
+            for (seq, epoch, next) in [
+                (1, 3, Next::Lapsed),
+                (2, 4, Next::SpareDropped),
+                (3, 5, Next::KeyDropped),
+            ] {
+                rig.hold_install(epoch, next).publish();
+                // A tick reports and then asks, so the third report after the
+                // install has two whole asks behind it.
+                let from = ticks.load(SeqCst);
+                until("the pinger asks", || ticks.load(SeqCst) >= from + 3).await;
+                pings.deliver(&encode(Frame::Ping(seq))).await;
+                lines.push(logged.logged().len());
+            }
+            assert_eq!(lines, [1, 1, 2], "{:?}", logged.logged());
+            assert_eq!(pings.ping_frame().await, Frame::Pong(2), "the control");
         }
 
         /// What an earlier admission may still do: the request already running

@@ -773,8 +773,8 @@ pub enum AgentStreamEnd {
     Io,
     /// The carrying connection closed under the seat's OWN hand — the sweep,
     /// shutdown — or the supervisor is gone. Also a request the carrier check
-    /// refused: the installed set no longer admits the peer, and the sweep's
-    /// close follows.
+    /// refused: the installed set did not admit the peer at that request, and
+    /// closing the connection is left to the sweep.
     MeshClosed,
     /// The handler's own `End` / `RefusedThenEnd`. It already knows why, so
     /// the mesh layer does not guess.
@@ -1476,7 +1476,7 @@ async fn serve_requests(
                     // the turn, so a request that waited judges the set that
                     // is current when it runs rather than the one it queued
                     // under. A carrier that set refuses gets no answer, and
-                    // its stream ends as the sweep is about to end it.
+                    // its stream ends; its connection is the sweep's to close.
                     let Some(by) = gate.admit("agent request") else {
                         return (AgentStreamEnd::MeshClosed, requests, session);
                     };

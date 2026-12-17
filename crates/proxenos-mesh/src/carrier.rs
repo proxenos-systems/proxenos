@@ -2,8 +2,8 @@
 // Copyright 2026 Proxenos Systems PBC
 
 //! The carrier check (coordinator-roles part 1, I1): a seat serves a request,
-//! or makes an independent send, only for a peer the installed set admits at
-//! that moment.
+//! or makes an independent send on a connection it serves, only for a peer the
+//! installed set admits at that moment.
 //!
 //! Registration asks once and the sweep asks every tick. Between an install,
 //! or a certificate's lapse, and the sweep's close, a live connection can
@@ -19,8 +19,10 @@
 //! The claim stops at this crate: whoever built the handler still holds it.
 //! What is not fresh service needs no admission and has its own narrow method
 //! (`retains`, `retains_key`, `stream_closed`, `ended`). The sends that reach
-//! no handler (a ping, a pong, a notify, a refusal of a malformed request) take
-//! a [`SendAdmission`] the same way.
+//! no handler (a ping, a pong, a notify, a refusal of a malformed request) and a
+//! coordination request take a [`SendAdmission`]. That claim is smaller: the
+//! functions that ask for one are held to it, and the stream itself is not
+//! wrapped.
 //!
 //! **A refusal answers nothing and closes nothing.** The caller drops that
 //! request and goes on accepting, because closing is the sweep's: a certificate
@@ -31,7 +33,13 @@
 //! lock the sweep may not end them.
 //!
 //! What an admission does not do: withdraw work admitted under the set before.
-//! That work may finish, or have effects, until the connection closes.
+//! That work may finish, or have effects, until the connection closes. Two
+//! sends ask nothing here: an accepted agent stream's progress frame, which
+//! belongs to its admitted open, and a request on a stoa, inference, ssh or
+//! ssh-agent connection this seat dialed, which rests on that connection's
+//! registration and the sweep. The coordinator client's connection is never
+//! registered, and that client's own gate asks at each request
+//! (`crate::coordinator`).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
