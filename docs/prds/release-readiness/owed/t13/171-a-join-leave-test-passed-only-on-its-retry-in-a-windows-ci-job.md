@@ -1,4 +1,4 @@
-# owed/release-readiness/t13/NN — a join-leave test passed only on its retry in a Windows CI job
+# owed/release-readiness/t13/171 — a join-leave test passed only on its retry in a Windows CI job
 
 > **Status:** Owed
 > **Kind:** defect

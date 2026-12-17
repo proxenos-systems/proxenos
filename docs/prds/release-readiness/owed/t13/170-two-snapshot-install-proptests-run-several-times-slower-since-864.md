@@ -6,14 +6,15 @@
 > **Owed-because:** cost
 > **Blocking:** None
 > **Filed:** 2026-12-17 — install-slowdown, from CI's timings of #864's runs
-> **Fixed:** PR #963 (2026-12-17) — shipped Cargo.toml::curve25519-dalek; deviation the evidence is timing only, an A/B by local nextest on an aarch64 Mac at ce468b3e with no run id and one CI run, 50154878228, whose Windows times sit at the top of their old range, and that CI's x86_64 jobs slowed more than the aarch64 Mac is a hypothesis, not measured; pin none a build setting changes how long the two proptests take, not their verdict, so no test discriminates it; run none; applies when a dev or test build verifies a cert with a non-empty capability key slot
+> **Fixed:** PR #963 (2026-12-17) — shipped Cargo.toml::curve25519-dalek; deviation the evidence is timing only, an A/B by local nextest on an aarch64 Mac at ce468b3e with no run id and one CI run, 50154878228, whose Windows times sit at the top of their old range, and that curve25519-dalek's x86_64 backend explains CI's larger rise is a hypothesis, not measured; pin none a build setting changes how long the two proptests take, not their verdict, so no test discriminates it; run none; applies when a dev or test build verifies a cert with a non-empty capability key slot
 
 ## The gap
 
 Since #864's commit b4ce569b, `install_gate_proptest::install_gate_is_monotone_and_classifies_exactly`
 (`proxenos-agora`, `coord`) and `supervisor::tests::source_arbitration_proptest::the_gate_is_monotone_and_classifies_exactly`
-(`proxenos-mesh`) ran about 1.5x their old time on an aarch64 Mac and 7-9x in CI's Linux and Windows
-jobs, where Windows reached nextest's 360 s ceiling. b4ce569b gave both rigs' member certs a capability
+(`proxenos-mesh`) ran about 1.5x their old time on an aarch64 Mac, and in CI went from 11-29 s to
+110-176 s in the Linux jobs and from 40-61 s to 337-360 s in the Windows jobs, where they reached
+nextest's 360 s ceiling. b4ce569b gave both rigs' member certs a capability
 key, and the verifier checks every non-empty slot for exactly prime order (`is_valid_capability_pubkey`,
 a full scalar multiplication) in curve25519-dalek, which the dev profile built unoptimized. Emptying the
 keys, or skipping only that call, brought back the old time on the Mac. The tests' bodies and case counts
@@ -22,7 +23,7 @@ did not change.
 ## Bounds
 
 - Dev and test builds only: release builds optimize every crate, and the verifier code is unchanged
-  since 2026-08-10, so production did not slow.
+  since 2026-08-10, so production is not expected to have slowed (not measured).
 - The check stays: `.claude/rules/mesh.md` requires it at mint and at `verify_cert`.
 - On x86_64, curve25519-dalek 4 picks its `simd` backend and on aarch64 its `serial` one (its
   `build.rs`). That this explains the larger rise in CI is a hypothesis, not measured.

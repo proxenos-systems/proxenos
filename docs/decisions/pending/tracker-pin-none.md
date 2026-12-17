@@ -32,4 +32,4 @@
 - **Question:** #963 ships t13/170's fix, a build setting no test can pin, so the close line's `pin` and `run` had nothing to name, and filing the item Owed was refused for a fix that had shipped. Where and in what form is t13/170 filed?
 - **Decision:** #963 merges without the item. The tracker PR that adds `pin none <reason>; run none` (rr-tracker-nopin-1) then files t13/170 as Fixed in that form, citing #963, with the timing evidence written in the item. This supersedes rr-t13-170-plan-1's clause "The item is filed as Fixed in the same PR"; the rest of that ruling stands.
 - **Why:** A shipped fix is not Owed, and the honest Fixed form needed the tracker change first; keeping the tracker change out of #963 kept #963 to its one setting.
-- **Supersedes:** rr-t13-170-plan-1, in part (the filing clause)
+- **Supersedes:** rr-t13-170-plan-1 (in part: the item is filed as Fixed in the same PR)
