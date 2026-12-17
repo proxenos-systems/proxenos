@@ -19,6 +19,16 @@
 - **Why:** The README gave the line's shape and not which date. A record pass on PR #874 read two owed items' dates against their filing commits, and three items were corrected on 2026-11-23 under the arbiter's reading (owed t8/10 and t8/11 in that PR, t14/01 in this one), before the operator decided the rule on 2026-11-24.
 - **Supersedes:** none
 
+### rr-t13-104-severity-1 — owed t13/104 is a low defect
+
+- **Date:** 2026-11-23
+- **Decided by:** arbiter and operator
+- **Status:** in force
+- **Question:** What kind and severity is the owed item about the mesh fleet operations riding the wrong channel?
+- **Decision:** A defect, of low severity.
+- **Why:** The operator had described the current channel binding as an implementation mistake, and set the level.
+- **Supersedes:** none
+
 ### rr-fleet-plan2-2 — the fleet-channel plan is greenlit for the next wave
 
 - **Date:** 2026-11-19
@@ -37,14 +47,4 @@
 - **Question:** The arbiter recommended a release gate for the subscription store's renewal-binding gap. Should it block the release, and how severe is it?
 - **Decision:** No gate: its Blocking is None and its severity is minor. If it is still unfixed at the release cut, the close triage moves it to `docs/future/` as high priority with minor impact. It is a candidate for a parallel session when capacity allows; none is launched now.
 - **Why:** The operator's reason: they doubted that a minor fix should block the release, and it looked small.
-- **Supersedes:** none
-
-### rr-t13-104-severity-1 — owed t13/104 is a low defect
-
-- **Date:** 2026-11-23
-- **Decided by:** arbiter and operator
-- **Status:** in force
-- **Question:** What kind and severity is the owed item about the mesh fleet operations riding the wrong channel?
-- **Decision:** A defect, of low severity.
-- **Why:** The operator had described the current channel binding as an implementation mistake, and set the level.
 - **Supersedes:** none

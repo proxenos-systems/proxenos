@@ -1546,12 +1546,12 @@ typed it. ADR 0012's inventory of what infrastructure can observe has no machine
 
 ### Option set 3: how it meets the compose and join designs
 
-- **Where the name comes from.** By ruled direction a machine's name is set
-  on the phone's add screen. The machine may propose one, often its hostname; that proposal is
-  untrusted and shown as an editable suggestion (`docs/prds/join-ceremony/README.md` :1480,
-  :1521 at its head). The phone stores the name when the person signs (:1535). A signed name
-  would be that stored name, so it originates on the signing device: the template's preferred
-  source.
+- **Where the name comes from.** In the join design a machine's name is set on the phone's add
+  screen (an input the operator gave that design, `rr-compose-q9-1`). The machine may propose one,
+  often its hostname; that proposal is untrusted and shown as an editable suggestion
+  (`docs/prds/join-ceremony/README.md` :1480, :1521 at its head). The phone stores the name when
+  the person signs (:1535). A signed name would be that stored name, so it originates on the
+  signing device: the template's preferred source.
 - **What the approver sees.** The join design's review row for a new machine already shows its
   allocated id, its eight words and its name (:578). If the name is signed, the row shows the
   exact string that is signed; a composer cannot change it without changing the row.
@@ -1599,10 +1599,13 @@ answered in parts 1 and 2 when written.
 
 ## Part 1 as built (close text, 2026-12-16)
 
-Everything above is the design as carried onto the build branch
-(`rr-coord-roles-plan-1`); since then only its unfilled reference marks have been filled or cut,
-with the one sentence that named them. This section says what was built and where it differs. The choices
+Everything above is the design as carried onto the build branch, unchanged
+(`rr-coord-roles-plan-1`). This section says what was built and where it differs. The choices
 and pins are numbered as above.
+
+**Changed above since, on 2026-12-17** (`rr-ledger-marks-table-2`): the unfilled reference marks
+were filled, and two sentences were reworded: the one that named those marks, and the first one on
+where a name comes from, in option set 3.
 
 **Built, in #864:** milestones 1 and 2, with choices A1-default, B1, C (coordination only,
 `rr-coord-roles-c-1`), D1, H1 and I1. The normative texts above entered their files cut to what
