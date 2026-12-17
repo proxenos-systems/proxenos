@@ -2,7 +2,6 @@
 name: review-round
 description: The local review round before EVERY push, except the kinds in docs/build/review-process.md "Pushes that skip the local round" — a fresh subagent fixer, its tool calls checked and its diff read hunk by hunk, the gate, then a fresh read-only pre-check with the severity floor and one rule-level lens; then the PR's thread lifecycle (threads.sh reply, close-round).
 argument-hint: [lens]
-disable-model-invocation: true
 ---
 Run one local review round in the worktree, before a push (except the kinds in
 "Pushes that skip the local round"). The process page is

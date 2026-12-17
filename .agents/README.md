@@ -72,7 +72,7 @@ credentials, network policy, or the chosen approval mode.
 | `draft-critic` | Explicit | Compare drafts; default task `draft-commit` |
 | `gate` | Explicit | Run the full acceptance gate |
 | `selfhost` | Explicit | Requested daemon lifecycle verb, default `status` |
-| `review-round` | Explicit | The local review round before a push; optional lens |
+| `review-round` | Automatic or explicit | The local review round before a push; optional lens |
 | `flush-state` | Explicit | Write the session's pre-compact state block (`/flushcompact`, the queued `/compact` and its hook are Claude's) |
 
 Claude's explicit-only frontmatter is paired with Codex's
