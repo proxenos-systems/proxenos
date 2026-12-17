@@ -537,11 +537,17 @@ pub(crate) enum Event {
         key: ConnKey,
         target_service: String,
     },
-    /// The inference dial leg's connection, funneled back for registration
-    /// (byzantion/4.3): `register()` routes it by ALPN to
-    /// `ConnKind::Inference` — the sweep covers the outbound direction
-    /// exactly like the inbound one.
-    InferenceOutbound { conn: Arc<dyn MeshConn> },
+    /// A request-scoped leg's connection (a stoa call's or an inference
+    /// request's), funneled back for registration: `register()` routes it by
+    /// ALPN, so the sweep covers the outbound direction exactly like the
+    /// inbound one. The leg opens no stream until `registered` answers `true`
+    /// (the `outbound` module).
+    RequestOutbound {
+        conn: Arc<dyn MeshConn>,
+        /// Whether the connection is registered and its peer is in the current
+        /// set. `false` means it has already been closed and removed.
+        registered: oneshot::Sender<bool>,
+    },
     /// The count of registered `ConnKind::Inference` connections, both
     /// directions — the leak instrument behind
     /// [`crate::InferenceClient::registered_connections`] (test builds only).
@@ -3013,9 +3019,12 @@ impl SupervisorCore {
     /// share the registry so the epoch sweep tears them down like any other,
     /// but never feed presence derivation. Any other ALPN is closed unread
     /// (fail closed; the endpoint binds only known ALPNs, so reaching that
-    /// arm is a transport invariant violation, logged loudly). Returns true
-    /// only when the inserted entry survives the immediate current-set
-    /// check; the ssh fresh-dial acknowledgment relies on this completion.
+    /// arm is a transport invariant violation, logged loudly).
+    ///
+    /// The order is insert, check, start (coordinator-roles part 1): the entry
+    /// is in the registry before the current set is read, and no task of the
+    /// connection starts before that read says its peer is a member. Returns
+    /// true only then; every outbound leg's acknowledgment is this answer.
     fn register(&mut self, conn: Arc<dyn MeshConn>, direction: Direction) -> bool {
         let alpn = conn.alpn();
         let kind = if alpn == PRESENCE_ALPN {
@@ -3040,11 +3049,11 @@ impl SupervisorCore {
             conn.close(CLOSE_PROTOCOL_ERROR, b"unexpected-alpn");
             return false;
         };
-        // Fail closed: a stoa/inference/coord connection can only exist
-        // when the ALPN was offered, which start() gates on a configured
+        // Fail closed: a served stoa/inference/coord connection can only
+        // exist when the ALPN was offered, which start() gates on a configured
         // handler (or the serve_coordinator state) — but a missing one here
-        // must still refuse, never panic or hang. An OUTBOUND inference
-        // connection needs no handler (the dial leg's pump owns its one
+        // must still refuse, never panic or hang. An OUTBOUND stoa or
+        // inference connection needs no handler (the dial leg owns its one
         // stream; nothing is served on it).
         enum Serving {
             Nothing,
@@ -3056,17 +3065,20 @@ impl SupervisorCore {
         }
         let serving = match kind {
             ConnKind::Presence => Serving::Nothing,
-            ConnKind::Stoa => match &self.stoa_handler {
-                Some(h) => Serving::Stoa(h.clone()),
-                None => {
-                    tracing::warn!(
-                        target: "mesh",
-                        peer = %hex(&conn.peer_id()),
-                        "stoa connection without a configured handler; closing"
-                    );
-                    conn.close(CLOSE_PROTOCOL_ERROR, b"stoa-not-served");
-                    return false;
-                }
+            ConnKind::Stoa => match direction {
+                Direction::WeDialed => Serving::Nothing,
+                Direction::TheyDialed => match &self.stoa_handler {
+                    Some(h) => Serving::Stoa(h.clone()),
+                    None => {
+                        tracing::warn!(
+                            target: "mesh",
+                            peer = %hex(&conn.peer_id()),
+                            "stoa connection without a configured handler; closing"
+                        );
+                        conn.close(CLOSE_PROTOCOL_ERROR, b"stoa-not-served");
+                        return false;
+                    }
+                },
             },
             ConnKind::Inference => match direction {
                 Direction::WeDialed => Serving::Nothing,
@@ -3214,6 +3226,19 @@ impl SupervisorCore {
                 Direction::TheyDialed => "they_dialed",
             },
         });
+        // Insert, check, start: a peer revoked between admission and this
+        // insert is torn down here, by the SAME path the sweep uses, before
+        // any task below exists to serve it or to speak to it. The every-tick
+        // sweep remains the load-bearing guarantee.
+        let authorized = self
+            .authorized
+            .read()
+            .map(|s| s.contains_at(&peer, now_unix()))
+            .unwrap_or(false);
+        if !authorized {
+            self.terminate(key, Input::Revoked, None);
+            return false;
+        }
         match serving {
             Serving::Nothing if kind == ConnKind::Presence => {
                 self.emit_presence(peer, "connected");
@@ -3228,9 +3253,10 @@ impl SupervisorCore {
                 self.tasks
                     .spawn(keepalive::watcher(conn, key, self.tx.clone()));
             }
-            // An OUTBOUND inference connection: the watcher keeps registry
-            // cleanup uniform; the dial leg's pump owns the stream and
-            // closes the connection when its one request ends.
+            // An OUTBOUND connection of any other kind: the watcher keeps
+            // registry cleanup uniform; the dial leg owns the streams, and a
+            // request-scoped one (stoa, inference) closes the connection when
+            // its one request ends.
             Serving::Nothing => {
                 self.tasks
                     .spawn(keepalive::watcher(conn, key, self.tx.clone()));
@@ -3317,18 +3343,6 @@ impl SupervisorCore {
                 ));
             }
         }
-        // Insert-then-check: a peer revoked between admission and this insert
-        // is torn down immediately, by the SAME path the sweep uses. The
-        // every-tick sweep remains the load-bearing guarantee.
-        let authorized = self
-            .authorized
-            .read()
-            .map(|s| s.contains_at(&peer, now_unix()))
-            .unwrap_or(false);
-        if !authorized {
-            self.terminate(key, Input::Revoked, None);
-            return false;
-        }
         true
     }
 
@@ -3397,8 +3411,8 @@ impl SupervisorCore {
                     },
                     CloseCause::Transport(e) => Input::TransportError(e),
                     // We closed it outside a teardown path (endpoint drop,
-                    // or an inference connection's request-scoped close on
-                    // either side): fold into the local-shutdown shape.
+                    // or a request-scoped connection's close, stoa's or
+                    // inference's): fold into the local-shutdown shape.
                     CloseCause::Local => Input::LocalShutdown,
                 };
                 self.terminate(key, input, None);
@@ -3563,8 +3577,10 @@ impl SupervisorCore {
                     }
                 }
             }
-            Event::InferenceOutbound { conn } => {
-                self.register(conn, Direction::WeDialed);
+            Event::RequestOutbound { conn, registered } => {
+                // A failed send means the leg is gone. Its guard has closed
+                // the connection, so the watcher removes the entry.
+                let _ = registered.send(self.register(conn, Direction::WeDialed));
             }
             #[cfg(any(test, feature = "test-registry-count"))]
             Event::InferenceConnCount { reply } => {
@@ -4319,6 +4335,7 @@ impl SupervisorCore {
             relay_url,
             hints,
             frame,
+            self.tx.clone(),
             reply,
         ));
     }
@@ -18304,11 +18321,11 @@ mod tests {
     /// outbound stoa call is request-scoped, and its own close is what ends
     /// the connection (iroh's keepalive holds a reachable peer's idle
     /// connection open, the `stoa` module docs). Every exit after the dial
-    /// reaches the one close line in `stoa::call_inner`. This pins it on the
+    /// drops the one guard `stoa::call_inner` holds. This pins it on the
     /// three exits a scripted serving seat produces at once: a body, a
     /// refusal, and a response with no body. The stream-open, write,
-    /// read-error and response-timeout exits pass through the same line and
-    /// are not driven here (the response timeout is 30 s).
+    /// read-error and response-timeout exits drop the same guard and are not
+    /// driven here (the response timeout is 30 s).
     mod stoa_lifecycle {
         use super::*;
         use crate::stoa::{
@@ -18415,8 +18432,8 @@ mod tests {
 
         /// The table: each exit alone, all three at once, then four clean
         /// requests at once. Each request's connection closes on the
-        /// serving seat with the requester's `stoa-done`, and nothing else
-        /// closes there.
+        /// serving seat with the requester's `stoa-done`, nothing else closes
+        /// there, and the dialing seat's registry entry leaves with the call.
         #[tokio::test]
         async fn every_stoa_call_exit_closes_its_connection() {
             let (dir_a, dir_b) = (custody_tempdir(), custody_tempdir());
@@ -18439,10 +18456,8 @@ mod tests {
                 relay_url: None,
                 hints: sup_b.bound_sockets(),
             };
-            let mut sup_a =
-                MeshSupervisor::start(config(&paths_a, inert_keepalive(), vec![static_b]))
-                    .await
-                    .unwrap();
+            let (mut a_tap, mut sup_a) =
+                start_tapped(config(&paths_a, inert_keepalive(), vec![static_b])).await;
             // The mint needs a key; the scripted handler verifies nothing.
             sup_a.core.capability_key =
                 Some(proxenos_mesh_cert::CapabilityKey::from_seed(&[7u8; 32]));
@@ -18479,6 +18494,22 @@ mod tests {
                 };
                 assert_eq!(reason, SERVER_SEES, "close {n} of {requests}");
             }
+            // The dialing seat registered each call's connection, and each
+            // registry entry leaves with its call (the tap fires as the entry
+            // is removed). The presence connection to the same peer stays up
+            // until shutdown, so it adds no close here.
+            for n in 0..requests {
+                let ev = await_tap(
+                    &mut a_tap,
+                    "the dialing seat's stoa conn_closed",
+                    |e| matches!(e, TapEvent::Closed { peer, .. } if *peer == id_b),
+                )
+                .await;
+                let TapEvent::Closed { reason, .. } = ev else {
+                    unreachable!()
+                };
+                assert_eq!(reason, "local_shutdown", "entry {n} of {requests}");
+            }
             // "Nothing else closes there": a close that lands after the
             // counted ones must be seen, so the tap is watched for QUIET
             // before shutdown, not merely drained of what is already queued.
@@ -18508,6 +18539,428 @@ mod tests {
             token.cancel();
             for run in runs {
                 run.await.unwrap();
+            }
+        }
+    }
+
+    /// Coordinator-roles part 1, milestone 2: the ordering of the two
+    /// request-scoped outbound legs against registration, and of registration
+    /// against the tasks it starts.
+    mod registration_order {
+        use super::*;
+        use crate::coord::{read_frame, write_frame};
+        use crate::outbound::RequestConn;
+        use crate::stoa::{StoaRequest, StoaResponse};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        const SELF_UUID: &str = "00000000-0000-4000-8000-0000000000a1";
+        const TARGET_UUID: &str = "00000000-0000-4000-8000-0000000000a2";
+
+        /// The two request-scoped legs.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        enum Leg {
+            Stoa,
+            Inference,
+        }
+
+        impl Leg {
+            const ALL: [Leg; 2] = [Leg::Stoa, Leg::Inference];
+
+            fn alpn(self) -> &'static [u8] {
+                match self {
+                    Leg::Stoa => STOA_ALPN,
+                    Leg::Inference => INFERENCE_ALPN,
+                }
+            }
+
+            fn done(self) -> &'static [u8] {
+                match self {
+                    Leg::Stoa => b"stoa-done",
+                    Leg::Inference => b"inference-done",
+                }
+            }
+        }
+
+        /// What a leg hands back: an inference request's stream and guard, or
+        /// nothing for a stoa call that read a response body.
+        type Outcome = Result<Option<(Box<dyn MeshStream>, RequestConn)>, crate::MeshCallError>;
+
+        /// One real leg over loopback to a raw target, with the test standing
+        /// in for the supervisor loop: the registration event is in its hands.
+        struct Rig {
+            leg: tokio::task::JoinHandle<Outcome>,
+            loop_rx: mpsc::Receiver<Event>,
+            /// The target's end of the leg's connection.
+            at_target: Box<dyn MeshConn>,
+            _ends: (Arc<IrohTransport>, Arc<IrohTransport>),
+        }
+
+        async fn rig(leg: Leg) -> Rig {
+            let (sk, sk_target) = (random_secret(), random_secret());
+            let (id, id_target) = (*sk.public().as_bytes(), *sk_target.public().as_bytes());
+            let root = MeshRoot::generate();
+            let snap = snapshot_bytes(&root, 1, &[(id, SELF_UUID), (id_target, TARGET_UUID)], &[]);
+            let set = Arc::new(RwLock::new(set_from(&snap, &root.root_public_sec1())));
+            let bind = async |sk| {
+                Arc::new(
+                    IrohTransport::bind_local(
+                        sk,
+                        vec![leg.alpn().to_vec()],
+                        AdmissionHook::new(set.clone()),
+                    )
+                    .await
+                    .unwrap(),
+                )
+            };
+            let (dialer, target) = (bind(sk).await, bind(sk_target).await);
+            let hints = target.bound_sockets();
+            let accepting = tokio::spawn({
+                let target = target.clone();
+                async move { target.accept().await }
+            });
+            let (loop_tx, loop_rx) = mpsc::channel(4);
+            let transport = dialer.clone();
+            let leg = tokio::spawn(async move {
+                match leg {
+                    Leg::Stoa => {
+                        let (reply, outcome) = oneshot::channel();
+                        stoa::call(
+                            transport,
+                            id_target,
+                            None,
+                            hints,
+                            StoaRequest::default(),
+                            loop_tx,
+                            reply,
+                        )
+                        .await;
+                        outcome.await.expect("the leg answers").map(|_| None)
+                    }
+                    Leg::Inference => {
+                        let (reply, outcome) = oneshot::channel();
+                        inference::dial(
+                            transport,
+                            id_target,
+                            None,
+                            hints,
+                            CapabilityEnvelope::default(),
+                            loop_tx,
+                            reply,
+                        )
+                        .await;
+                        outcome
+                            .await
+                            .expect("the leg answers")
+                            .map(|(_, stream, conn)| Some((stream, conn)))
+                    }
+                }
+            });
+            let at_target = tokio::time::timeout(PATIENCE, accepting)
+                .await
+                .expect("the dial reaches the target")
+                .unwrap()
+                .unwrap();
+            Rig {
+                leg,
+                loop_rx,
+                at_target,
+                _ends: (dialer, target),
+            }
+        }
+
+        impl Rig {
+            /// The leg's registration event, held: the connection to register
+            /// and the answer the leg is waiting for.
+            async fn held(&mut self) -> (Arc<dyn MeshConn>, oneshot::Sender<bool>) {
+                let event = tokio::time::timeout(PATIENCE, self.loop_rx.recv())
+                    .await
+                    .expect("the registration event is queued within the bound")
+                    .expect("the registration channel stays open");
+                let Event::RequestOutbound { conn, registered } = event else {
+                    panic!("expected RequestOutbound");
+                };
+                (conn, registered)
+            }
+
+            async fn next_stream(&self) -> Box<dyn MeshStream> {
+                tokio::time::timeout(PATIENCE, self.at_target.accept_stream())
+                    .await
+                    .expect("a stream reaches the target")
+                    .unwrap()
+            }
+        }
+
+        /// While the registration is unanswered, the leg has opened no stream,
+        /// so no request byte can have left. The proof is the target's own
+        /// order, not a wait: QUIC yields a peer's streams in the order they
+        /// were opened, and the test opens one on the held connection, so a
+        /// stream the leg opened first would be yielded first. Then the yes,
+        /// and the request arrives: the control for what was held.
+        #[tokio::test]
+        async fn a_held_registration_lets_no_request_reach_the_target() {
+            for leg in Leg::ALL {
+                let mut rig = rig(leg).await;
+                let (conn, registered) = rig.held().await;
+
+                const MARK: &[u8] = b"the test's own stream";
+                let mut mark = conn.open_stream().await.unwrap();
+                mark.write_all(MARK).await.unwrap();
+                let mut first = rig.next_stream().await;
+                let mut got = [0u8; MARK.len()];
+                tokio::time::timeout(PATIENCE, first.read_exact(&mut got))
+                    .await
+                    .unwrap_or_else(|_| panic!("{leg:?}: the leg opened a stream before the yes"))
+                    .unwrap();
+                assert_eq!(
+                    got, MARK,
+                    "{leg:?}: the leg used the connection before the yes"
+                );
+                assert!(
+                    !rig.leg.is_finished(),
+                    "{leg:?}: the leg waits for the answer"
+                );
+
+                registered.send(true).unwrap();
+                match leg {
+                    Leg::Stoa => {
+                        let mut request = rig.next_stream().await;
+                        let _: StoaRequest = read_frame(&mut request).await.unwrap();
+                        write_frame(&mut request, &StoaResponse::default())
+                            .await
+                            .unwrap();
+                        // A response with no body is the caller's protocol
+                        // error: the round trip completed.
+                        let outcome = tokio::time::timeout(PATIENCE, rig.leg).await.unwrap();
+                        assert!(matches!(
+                            outcome.unwrap(),
+                            Err(crate::MeshCallError::Protocol(_))
+                        ));
+                    }
+                    Leg::Inference => {
+                        let outcome = tokio::time::timeout(PATIENCE, &mut rig.leg).await.unwrap();
+                        let (mut stream, request_conn) = outcome
+                            .unwrap()
+                            .unwrap_or_else(|e| panic!("registered, yet refused: {e}"))
+                            .expect("an inference leg hands its stream over");
+                        stream.write_all(b"r").await.unwrap();
+                        let mut request = rig.next_stream().await;
+                        assert_eq!(request.read_u8().await.unwrap(), b'r');
+                        drop((stream, request_conn));
+                    }
+                }
+                let cause = tokio::time::timeout(PATIENCE, rig.at_target.closed())
+                    .await
+                    .expect("the request's end closes its connection");
+                assert_eq!(
+                    cause,
+                    CloseCause::Peer {
+                        code: u64::from(CLOSE_SHUTDOWN),
+                        reason: leg.done().to_vec(),
+                    },
+                    "{leg:?}"
+                );
+            }
+        }
+
+        /// The ways a leg can be left without a yes.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        enum NoYes {
+            /// The peer left the set during the dial.
+            Refused,
+            /// The answer is dropped unsent while the loop still runs.
+            AnswerLost,
+            /// The loop stops with the event taken and the answer pending.
+            StoppedWhilePending,
+            /// The loop stops with the event still queued.
+            StoppedWhileQueued,
+        }
+
+        /// Each of them, on each leg: the caller gets its error promptly, the
+        /// leg closes the connection itself, and the target never sees a
+        /// stream. The stand-in loop closes nothing, so every close here is
+        /// the leg's own.
+        #[tokio::test]
+        async fn a_leg_without_a_yes_closes_its_connection_and_opens_no_stream() {
+            for leg in Leg::ALL {
+                for ending in [
+                    NoYes::Refused,
+                    NoYes::AnswerLost,
+                    NoYes::StoppedWhilePending,
+                    NoYes::StoppedWhileQueued,
+                ] {
+                    let at = format!("{leg:?} {ending:?}");
+                    let mut rig = rig(leg).await;
+                    // Held to the end of the arm: dropping it is an ending too.
+                    let mut pending = None;
+                    match ending {
+                        NoYes::Refused => {
+                            let (_, registered) = rig.held().await;
+                            registered.send(false).unwrap();
+                        }
+                        NoYes::AnswerLost => drop(rig.held().await),
+                        NoYes::StoppedWhilePending => {
+                            pending = Some(rig.held().await);
+                            rig.loop_rx.close();
+                        }
+                        NoYes::StoppedWhileQueued => {
+                            tokio::time::timeout(PATIENCE, async {
+                                while rig.loop_rx.is_empty() {
+                                    tokio::task::yield_now().await;
+                                }
+                            })
+                            .await
+                            .expect("the registration event is queued within the bound");
+                            rig.loop_rx.close();
+                        }
+                    }
+                    let outcome = tokio::time::timeout(PATIENCE, rig.leg)
+                        .await
+                        .unwrap_or_else(|_| panic!("{at}: the leg is still waiting"))
+                        .unwrap();
+                    let reason: &[u8] = match (ending, outcome.map(|_| ())) {
+                        (NoYes::Refused, Err(crate::MeshCallError::Unreachable(_))) => leg.done(),
+                        (NoYes::Refused, other) => panic!("{at}: {other:?}"),
+                        (_, Err(crate::MeshCallError::SupervisorStopped)) => b"shutdown",
+                        (_, other) => panic!("{at}: {other:?}"),
+                    };
+                    assert!(
+                        rig.at_target.accept_stream().await.is_err(),
+                        "{at}: a stream reached the target"
+                    );
+                    assert_eq!(
+                        rig.at_target.closed().await,
+                        CloseCause::Peer {
+                            code: u64::from(CLOSE_SHUTDOWN),
+                            reason: reason.to_vec(),
+                        },
+                        "{at}"
+                    );
+                    drop(pending);
+                }
+            }
+        }
+
+        /// A deterministic core with every service on, whose installed set
+        /// holds the peer of the returned id.
+        async fn serving_core() -> (SupervisorCore, MeshRoot, MeshId, MeshId) {
+            let (mut core, authorized, root, id_self, _) = heal_rig().await;
+            let id_peer = *random_secret().public().as_bytes();
+            let snap = snapshot_bytes(
+                &root,
+                1,
+                &[(id_self, SELF_UUID), (id_peer, TARGET_UUID)],
+                &[],
+            );
+            assert!(
+                core.try_install(&snap, SnapshotSource::File, now_unix())
+                    .installed()
+            );
+            core.stoa_handler = Some(StubHandler::new());
+            core.inference_handler = Some(Arc::new(StubInference));
+            core.ssh_handler = Some(Arc::new(StubSsh {
+                admit: true,
+                retain: true,
+            }));
+            core.ssh_agent_handler = Some(StubAgent::retaining(&[]));
+            core.coord = Some(Arc::new(CoordServerState::new(
+                root.root_public_sec1(),
+                authorized,
+                core.installed.clone(),
+            )));
+            (core, root, id_self, id_peer)
+        }
+
+        /// Insert, check, start: a connection whose peer is not in the current
+        /// set starts no task on any protocol, so nothing can serve it or ping
+        /// it, leaves no registry entry, and is never reported connected. The
+        /// member's own connection on the same protocol is the control: it
+        /// starts its tasks.
+        #[tokio::test]
+        async fn a_refused_registration_starts_no_task_on_any_protocol() {
+            for alpn in [
+                PRESENCE_ALPN,
+                COORD_ALPN,
+                STOA_ALPN,
+                INFERENCE_ALPN,
+                SSH_ALPN,
+                crate::SSH_AGENT_ALPN,
+            ] {
+                let at = String::from_utf8_lossy(alpn);
+                let (mut core, _root, _, id_peer) = serving_core().await;
+                let (tap, mut tapped) = mpsc::unbounded_channel();
+                core.tap = Some(tap);
+                let id_gone = *random_secret().public().as_bytes();
+
+                let refused = StubConn::with_alpn(id_gone, alpn);
+                assert!(
+                    !core.register(Arc::new(refused.clone()), Direction::TheyDialed),
+                    "{at}"
+                );
+                assert!(core.tasks.is_empty(), "{at}: a task started");
+                assert_eq!(
+                    refused.closes(),
+                    vec![(CLOSE_REVOKED, b"revoked".to_vec())],
+                    "{at}"
+                );
+                assert!(core.registry.is_empty(), "{at}: an entry is left");
+                while let Ok(ev) = tapped.try_recv() {
+                    assert!(
+                        !matches!(ev, TapEvent::Presence { .. }),
+                        "{at}: reported {ev:?}"
+                    );
+                }
+
+                let member = StubConn::with_alpn(id_peer, alpn);
+                assert!(
+                    core.register(Arc::new(member.clone()), Direction::TheyDialed),
+                    "{at}"
+                );
+                assert!(core.tasks.len() >= 2, "{at}: the control starts its tasks");
+                assert!(member.closes().is_empty(), "{at}");
+            }
+        }
+
+        /// What registering an outbound request connection buys and shows, for
+        /// each leg. The sweep after a revoking install closes it, the answer
+        /// for a peer already gone is no, and a peer known only by such a
+        /// connection reads not present in the status the fleet puller acts on
+        /// (an inbound stoa connection gives the same row).
+        #[tokio::test]
+        async fn an_outbound_request_connection_is_swept_and_is_never_presence() {
+            for leg in Leg::ALL {
+                let (mut core, root, id_self, id_peer) = serving_core().await;
+                // A seat that serves neither still registers what it dials.
+                core.stoa_handler = None;
+                core.inference_handler = None;
+                let outbound = async |core: &mut SupervisorCore, conn: &StubConn| {
+                    let (registered, registration) = oneshot::channel();
+                    core.on_event(Event::RequestOutbound {
+                        conn: Arc::new(conn.clone()),
+                        registered,
+                    });
+                    registration.await.unwrap()
+                };
+
+                let live = StubConn::with_alpn(id_peer, leg.alpn());
+                assert!(outbound(&mut core, &live).await, "{leg:?}");
+                let statuses = core.peer_statuses();
+                assert_eq!(statuses.len(), 1, "{leg:?}");
+                assert_eq!(statuses[0].endpoint_id, id_peer, "{leg:?}");
+                assert!(!statuses[0].present, "{leg:?}");
+
+                let revoking = snapshot_bytes(&root, 2, &[(id_self, SELF_UUID)], &[TARGET_UUID]);
+                core.on_tick(Some(revoking), now_unix());
+                let revoked = vec![(CLOSE_REVOKED, b"revoked".to_vec())];
+                assert_eq!(live.closes(), revoked, "{leg:?}: the sweep");
+                assert!(core.registry.is_empty(), "{leg:?}");
+
+                let late = StubConn::with_alpn(id_peer, leg.alpn());
+                assert!(
+                    !outbound(&mut core, &late).await,
+                    "{leg:?}: revoked mid-dial"
+                );
+                assert_eq!(late.closes(), revoked, "{leg:?}: the registration");
+                assert!(core.registry.is_empty(), "{leg:?}");
             }
         }
     }

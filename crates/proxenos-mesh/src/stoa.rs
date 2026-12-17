@@ -30,9 +30,11 @@
 //! keepalive holds a reachable peer's idle connection open past the QUIC
 //! idle timeout (the `inference` module docs; the M1.3 idle-timeout lesson
 //! holds only for an unreachable peer), so nothing else would end it.
-//! Serving-side stoa connections register in the supervisor registry so the
-//! epoch sweep tears them down like any other; they carry NO presence
-//! machinery (no pinger/attendant, no presence derivation input).
+//! Stoa connections register in the supervisor registry, in both directions,
+//! so the epoch sweep tears them down like any other; they carry NO presence
+//! machinery (no pinger/attendant, no presence derivation input). The
+//! outbound side registers BEFORE it opens its stream and sends nothing until
+//! the registration answers yes (the `outbound` module).
 
 use std::net::SocketAddr;
 use std::sync::{Arc, PoisonError, RwLock};
@@ -45,7 +47,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::coord::{read_frame, write_frame};
 use crate::supervisor::{Event, hex};
-use crate::{CLOSE_SHUTDOWN, MeshCallError, STOA_ALPN};
+use crate::{MeshCallError, STOA_ALPN, outbound};
 
 /// Bound on one outbound stoa phase (dial, and separately the response wait) —
 /// the redial-machinery bound reused; a wedged peer must not park a dispatch
@@ -54,6 +56,10 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 // A dial under this bound must not outlast the accept side's handshake deadline.
 const _: () =
     assert!(CALL_TIMEOUT.as_nanos() <= proxenos_ipc::INBOUND_HANDSHAKE_DEADLINE.as_nanos());
+
+/// The requester's close reason for its request-scoped connection — what the
+/// serving seat's `conn_closed` line names.
+const STOA_DONE: &[u8] = b"stoa-done";
 
 /// One stoa request: the presented capability envelope + the operation it
 /// authorizes. Tags append-only from birth.
@@ -323,7 +329,7 @@ impl StoaClient {
     }
 }
 
-/// The outbound leg: dial, one request stream, close. Spawned by the
+/// The outbound leg: dial, register, one request stream, close. Spawned by the
 /// supervisor loop (which minted `frame`'s envelope); the reply channel
 /// carries the outcome back to the dispatch arm. Op-agnostic since
 /// byzantion/4.2 — the typed [`StoaClient`] methods narrow the body.
@@ -333,9 +339,10 @@ pub(crate) async fn call(
     relay_url: Option<String>,
     hints: Vec<SocketAddr>,
     frame: StoaRequest,
+    loop_tx: mpsc::Sender<Event>,
     reply: oneshot::Sender<Result<stoa_response::Body, MeshCallError>>,
 ) {
-    let _ = reply.send(call_inner(transport, peer, relay_url, hints, frame).await);
+    let _ = reply.send(call_inner(transport, peer, relay_url, hints, frame, &loop_tx).await);
 }
 
 async fn call_inner(
@@ -344,6 +351,7 @@ async fn call_inner(
     relay_url: Option<String>,
     hints: Vec<SocketAddr>,
     frame: StoaRequest,
+    loop_tx: &mpsc::Sender<Event>,
 ) -> Result<stoa_response::Body, MeshCallError> {
     let dial = async {
         match &relay_url {
@@ -359,30 +367,22 @@ async fn call_inner(
         .await
         .map_err(|_| MeshCallError::Unreachable("dial timed out".into()))?
         .map_err(|e| MeshCallError::Unreachable(e.to_string()))?;
-    let result = async {
-        let mut stream = conn
-            .open_stream()
-            .await
-            .map_err(|e| MeshCallError::Unreachable(e.to_string()))?;
-        write_frame(&mut stream, &frame)
-            .await
-            .map_err(|e| MeshCallError::Unreachable(e.to_string()))?;
-        let response: StoaResponse = tokio::time::timeout(CALL_TIMEOUT, read_frame(&mut stream))
-            .await
-            .map_err(|_| MeshCallError::Unreachable("response timed out".into()))?
-            .map_err(|e| MeshCallError::Unreachable(e.to_string()))?;
-        match response.body {
-            Some(stoa_response::Body::Refused(r)) => Err(MeshCallError::Refused(r.reason)),
-            Some(body) => Ok(body),
-            None => Err(MeshCallError::Protocol("missing response body".into())),
-        }
+    // Request-scoped by design: `conn` closes the connection when it drops,
+    // which is on every exit below, before the outcome reaches the caller.
+    let conn = outbound::register(conn, STOA_DONE, loop_tx).await?;
+    let mut stream = conn.open_stream().await?;
+    write_frame(&mut stream, &frame)
+        .await
+        .map_err(|e| MeshCallError::Unreachable(e.to_string()))?;
+    let response: StoaResponse = tokio::time::timeout(CALL_TIMEOUT, read_frame(&mut stream))
+        .await
+        .map_err(|_| MeshCallError::Unreachable("response timed out".into()))?
+        .map_err(|e| MeshCallError::Unreachable(e.to_string()))?;
+    match response.body {
+        Some(stoa_response::Body::Refused(r)) => Err(MeshCallError::Refused(r.reason)),
+        Some(body) => Ok(body),
+        None => Err(MeshCallError::Protocol("missing response body".into())),
     }
-    .await;
-    // Request-scoped by design: close before returning. Nothing else would:
-    // iroh's transport keepalive holds a reachable peer's idle connection
-    // open past the QUIC idle timeout.
-    conn.close(CLOSE_SHUTDOWN, b"stoa-done");
-    result
 }
 
 #[cfg(test)]

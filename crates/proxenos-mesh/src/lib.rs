@@ -130,6 +130,8 @@ mod keepalive;
 #[cfg(feature = "mesh")]
 mod keyfile;
 #[cfg(feature = "mesh")]
+mod outbound;
+#[cfg(feature = "mesh")]
 pub mod presence;
 #[cfg(feature = "mesh")]
 mod relays;
