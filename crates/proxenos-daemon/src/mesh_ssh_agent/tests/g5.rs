@@ -771,6 +771,12 @@ fn snapshot_of(root: &MeshRoot, members: &[(MeshId, &str)]) -> Vec<u8> {
                 chain_depth: 1,
                 not_before_unix: now - 60,
                 not_after_unix: now + 3600,
+                // Keyed: the keyless rule (coordinator-roles part 1) refuses
+                // a member with an empty slot on every protocol but
+                // coordination.
+                capability_pubkey: proxenos_mesh_cert::CapabilityKey::generate()
+                    .public_bytes()
+                    .to_vec(),
                 ..Default::default()
             })
             .expect("mint")

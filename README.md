@@ -567,8 +567,9 @@ detail is in each [PRD's](docs/prds/byzantion/) close texts.
 - **Transport findings, kept honest** (from the phase-1 four-seat runs): the relay tax
   measured — 5 ms round-trip direct vs 290 ms through the geographically distant relay
   — and a CGNAT↔public pair hole-punching in 10 s, while both measured CGNAT↔home-NAT
-  pairs stayed relay-bound (the anticipated hard-pair finding, recorded rather than
-  hidden); hole-punching between two *independent* home NATs remains unmeasured.
+  pairs stayed relay-bound (recorded rather than hidden; the relay then served no QUIC
+  address discovery, so those runs do not separate NAT behaviour from the missing
+  discovery); hole-punching between two *independent* home NATs remains unmeasured.
 - **Not yet:** billing (byzantion/phase-9) is a sketch. Hosted models are never served
   cross-node — that one is by design, not a gap. Live relay-selection reload and
   session/cache affinity are named open items with recorded triggers.
@@ -727,6 +728,9 @@ multi-user / enterprise layer is a source-available, commercially-licensed
 **Commercial license.** Organizations that cannot meet AGPL's terms (e.g. embedding the
 core in a proprietary product, or running a closed modified service) can obtain a
 commercial license — see [`COMMERCIAL-LICENSE.md`](./COMMERCIAL-LICENSE.md).
+
+**Trademarks.** The Proxenos name and logos are not covered by the code's licenses. See
+[`TRADEMARKS.md`](./TRADEMARKS.md).
 
 **Contributing** requires signing the project CLA — see
 [`CONTRIBUTING.md`](./CONTRIBUTING.md) (outside pull requests are not accepted

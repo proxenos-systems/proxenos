@@ -32,7 +32,7 @@
 
 **[14](./14-no-age-gate-on-in-sandbox-harness-installs.md)** no minimum package age on installs a harness makes inside its sandbox — Owed · design-input · later-phase.
 
-**[15](./15-no-ci-age-check-on-human-bun-lock-edits.md)** no CI age check on a bun.lock change a person makes — Owed · hardening · later-phase.
+**[15](./15-no-ci-age-check-on-human-bun-lock-edits.md)** no CI age check on a bun.lock change a person makes — Fixed · hardening · later-phase. Fixed: PR #950 (2026-12-16) — shipped: `scripts/check-bun-lock-age.sh`, run by CI's `app` job on every PR before the install (705c3ba6, 5d222b8b): `bun-lock-age.ts` over a person's `app/bun.lock` change against the base lock (new releases at least 3 days old; each changed entry's dependency lists and integrity equal to the registry's), exempting exactly the targets of `bun audit fix --dry-run --json` over the BASE lock, with the verify job's guards (a plan was given; the copy was not written and gained no `node_modules`); deviation: no exceptions file (the operator's pick, rr-bun-lock-age-1), so a fix bun does not pick itself still waits 3 days; pins, `autofix-table`'s pr-gate rows, one cited batch at a3c895aa, each run printing all 61 rows; panoptest grades these verdicts weak (exit code only), so each run's PASS and FAIL counts are the evidence: splice S8 (`d958a8fa89f7d6ea`), no targets: `20261216-082725Z-51787-000000` VIOLATED, 60 PASS, 1 FAIL (b_target); S9 (`0f8f5fdd23fcae15`), the dry run over the PR's lock: `20261216-082729Z-53028-000000` VIOLATED, 59 PASS, 2 FAIL (b_over_base; b_plan_writes, because the splice puts the copy back and so undoes that row's write); S10 (`8b4faff28abd05f8`), no plan guard: `20261216-082732Z-54304-000000` VIOLATED, 60 PASS, 1 FAIL (b_no_plan); S11 (`3f1b12860557ab34`), no write guard: `20261216-082736Z-55569-000000` VIOLATED, 59 PASS, 2 FAIL (b_plan_writes, b_plan_installs); S1 (`220479a2df415b4a`), no node_modules check: `20261216-082739Z-56975-000000` VIOLATED, 60 PASS, 1 FAIL (b_plan_installs); S2 (`0359cedbee930825`), a missing base file not refused: `20261216-082743Z-58271-000000` VIOLATED, 58 PASS, 3 FAIL (the three b_no_base_* rows); control `20261216-082747Z-59528-000000` MET, 61 PASS, 0 FAIL
 
 **[16](./16-cargo-age-exceptions-are-self-service.md)** a Cargo age exception is not checked against advisory-db — Owed · hardening · later-phase.
 
@@ -70,13 +70,13 @@
 
 **[33](./33-a-long-lived-integration-branch-takes-main-weekly.md)** a long-lived integration branch takes main weekly — Fixed · hardening · cost. Fixed: 39b2deeae02ec6833f45e5a7c6a2cb9ddd5ea022 (2026-11-09) — `docs/parallel-batch-protocol.md` §"A long-lived integration branch takes main weekly": such a branch takes main at least once a week, and sooner when main merges build, release or lockfile inputs, by merge commit. Deviation: the kickoff's "at most weekly" became "at least once a week", to follow the operator's 2026-11-06 decision that a week is the longest delay; the operator approved the wording on 2026-11-09. No pin: a prose process rule has nothing executable to splice, and there is no reminder workflow, by the operator's decision.
 
-**[34](./34-a-swift-test-has-no-discriminate-suite-so-a-pin-cannot-cite-a-run-id.md)** a Swift test has no discriminate suite, so its pin cannot cite a run id — Owed · hardening · cost.
+**[34](./34-a-swift-test-has-no-discriminate-suite-so-a-pin-cannot-cite-a-run-id.md)** a Swift test has no discriminate suite, so its pin cannot cite a run id — Fixed · hardening · cost. Fixed: PR #851 (2026-11-14) and PR #942 (2026-12-15) — shipped: #851 the `discriminate-ios` suite (`scripts/discriminate-ios.sh`, one `-only-testing:` identifier through `simulator-tests.sh`) and its table `discriminate-ios-table`; #942 its verdict's counts through panoptest's `declared` parser (e4a33136); deviation: an instrument fault exits 3 with no counts, which panoptest reads as `instrument_error`, instead of the candidate fix's self-kill; pins, one cited batch at b78287ca with its predictions frozen first: `ProxenosRootTests/PeriodTextTests/aPaidOfferGetsNoLineSoItIsNeverCalledFree()` under a splice that drops `PeriodText.introLine`'s free-trial guard, `20261215-103117Z-28820-000000` MET 1 run, 1 failed, and its control `20261215-103152Z-31078-000000` VIOLATED 1 run, 0 failed; the whole run `ios-simulator` `20261215-103226Z-32951-000000` MET 248 run, 0 failed
 
 **[35](./35-compose-request-does-not-refuse-a-revoked-existing-uuid.md)** `compose-request` does not refuse an `--existing` uuid the installed snapshot lists as revoked — Owed · hardening · later-phase.
 
 **[36](./36-ci-installs-bun-with-no-integrity-check.md)** release and CI builds install bun with no integrity check — Owed · defect · medium · cost.
 
-**[37](./37-timing-tests-fail-under-host-load.md)** five timing-bound tests fail when the host is heavily loaded — Owed · defect · low · cost.
+**[37](./37-timing-tests-fail-under-host-load.md)** eight timing-bound tests fail on a busy host, three of them with no cause established — Owed · defect · low · cost.
 
 **[38](./38-windows-ci-runner-temp-dirs-grow-without-bound.md)** the Windows CI runner's temp folder grows without bound — Owed · defect · medium · cost.
 
@@ -84,13 +84,13 @@
 
 **[40](./40-sandbox-e2e-leaves-proxd-running-after-a-panic.md)** `sandbox_e2e` leaves its proxd running when the test panics — Owed · defect · low · cost.
 
-**[41](./41-the-approval-screens-petname-field-is-outside-the-screen-wide-glyph-check.md)** the approval screen's petname field is outside the screen-wide glyph check — Owed · limitation · cost.
+**[41](./41-the-approval-screens-petname-field-is-outside-the-screen-wide-glyph-check.md)** the approval screen's petname field is outside the screen-wide glyph check — Fixed · limitation · cost. Fixed: PR #958 (2026-12-16) — shipped: the review repeats the name whole, as "Local name: …", under its one-line field, inside the screen-wide glyph check; deviation: the fixture holds the 64-byte name in the field, which import fills from the proposal, not in a request; the field itself stays one line (rr-petname-field-1); pin, record T9f, at 72d953ea: splice d (`1c94440e64e07315`), the repeated name limited to one line: `20261217-050246Z-84491-000000` MET, 1 run / 1 failed; control `20261217-045556Z-51460-000000` VIOLATED, 1 run / 1 passed
 
 **[42](./42-the-approval-screens-wrapping-of-long-words-and-addresses.md)** the approval screen's wrapping of long words and addresses — Owed · limitation · cost.
 
 **[43](./43-the-relay-coordinator-endpoint-handshakes-before-it-refuses-a-stranger.md)** the relay's coordinator endpoint completes a stranger's handshake before it refuses it — Owed · hardening · later-phase.
 
-**[44](./44-the-script-judged-discriminate-suites-record-no-counts-in-the-verdict.md)** the script-judged discriminate suites record no counts in the verdict — Owed · hardening · cost.
+**[44](./44-the-script-judged-discriminate-suites-record-no-counts-in-the-verdict.md)** the script-judged discriminate suites record no counts in the verdict — Fixed · hardening · cost. Fixed: PR #942 (2026-12-15) — shipped: `scripts/discriminate-{doc,shim,vitest,ios}.sh` write `{"run": N, "failed": M}` to panoptest's `declared` parser (`expect = "fail"`), and `discriminate-doc.sh` and `discriminate-shim.sh` refuse a selected ignored test as an instrument fault (e4a33136); deviation: an instrument fault now exits 3 with no counts instead of killing itself, a direct call exits as a test runner does (0 no failure, 1 a failure), and the vitest and ios table suites keep their own self-kill when their interpreter is missing; pins, one cited batch at b78287ca with its predictions frozen first: discriminate-doc `20261215-103022Z-24849-000000` MET 1 run, 1 failed (a splice that makes `CapabilityCheckPass`'s fields public) and its control `20261215-103036Z-25793-000000` VIOLATED 1 run, 0 failed; discriminate-ios `20261215-103117Z-28820-000000` MET 1 run, 1 failed and its control `20261215-103152Z-31078-000000` VIOLATED 1 run, 0 failed, each verdict's counts equal to the script's `selected N, failed M` line; an ignored doctest `20261215-103036Z-26010-000000` instrument_error (unparseable output, no counts); the tables `discriminate-doc-table` `20261215-102822Z-45893-000000` and `discriminate-ios-table` `20261215-102825Z-47123-000000` MET
 
 **[45](./45-the-evidence-check-cannot-see-a-proof-a-later-change-voids.md)** The evidence check cannot see a proof a later change voids — Owed · hardening · cost.
 
@@ -102,7 +102,7 @@
 
 **[49](./49-relay-entries-reach-the-approval-screen-unchecked.md)** look-alike and invisible characters in a relay entry reach the approval screen and are signed — Fixed · defect · medium · second-opinion. Fixed: #862 (0e2417a3, f0c473f5, 257218d8, 64c0c14c, 16fdae4b, 0dd2eb22, 92b76ea0, 5ee19801; the review round's c45fa904, 1f237c5d, 84cb419e, d8a93fc2, ad57763d; the second cross-model round's c93375a5, a2637c29, 99a309cc; the third's b57e4828, 73ac0788; the fourth's 0e505f42; the certified review's 5179f63b, 44c4669f; the delta review's 461e1606) (2026-11-17) — one relay set rule, `proxenos_mesh_cert::relay_set_input_errors`, now runs at all four doors: mint (both builders), the phone's request decode through the certificate shim, the desktop app's composer and the spike's composer. Each entry passes the input rule (`relay_entry_input_error`): the address must already be in the URL parser's canonical spelling and its host a DNS name (within DNS's length limits, no label starting or ending with a hyphen) or an IPv4 address, and the name and a present region must match the grant-id grammar; across the set, names and parsed addresses are unique. Each door names a refused entry by its own position, and no refusal shows an invisible or non-ASCII character from the entry. Verification of signed snapshots is unchanged. The pins were proved to discriminate in frozen batches (the first proof round at 92b76ea0 and 5ee19801; the review round's batches A to D; the second cross-model round's batches G to I; the third's J1 and the fourth's K1, re-run with the shim's arm and the preview slot's pin through panoptest's `discriminate-vitest` and `discriminate-shim` at 44c4669f, the frontend arms again through the fixed suite at 461e1606), each a panoptest run beside a VIOLATED panoptest control (the earlier vitest and plain cargo checks, superseded, are not counted); the run ids are in the README's T13r close text. ASCII look-alikes still pass (below).
 
-**[50](./50-the-approval-screens-information-density.md)** the approval screen's information density — Owed · deferred-feature · later-phase.
+**[50](./50-the-approval-screens-information-density.md)** the approval screen's information density — Fixed · deferred-feature · later-phase. Fixed: PR #958 (2026-12-16) — shipped: each change is a short line that still names the fact approved, with its full explanation and whole values on a detail screen one tap away, and an icon guide drawn from the same list the rows use; deviation: the phone has no request-building steps yet, so owed/release-readiness/t14/02 carries the shared icons to the first one; pins, record T9f, at 72d953ea, each a `discriminate-ios` run: splice a (`ba0f0b4e1c7207f7`), the disclosed text's typesetting language dropped: `20261217-045633Z-52538-000000` MET, 1 run / 1 failed; splice b (`dc1855a596c0a732`), a row's title limited to one line: `20261217-045710Z-53548-000000` MET, 1 run / 1 failed; splice c (`84df572b6eeafa24`), a localizable literal in the short text: `20261217-045824Z-55540-000000` MET, 1 run / 1 failed; splice e (`63fd3c58f270c7d1`), one in the disclosed text: `20261217-050628Z-14405-000000` MET, 1 run / 1 failed; controls `20261217-045556Z-51460-000000` and `20261217-045750Z-54776-000000`, each VIOLATED, 1 run / 1 passed
 
 **[51](./51-a-re-add-in-a-later-request-is-not-flagged.md)** a removed member's endpoint re-added in a later request is not flagged — Owed · hardening · cost.
 
@@ -126,7 +126,7 @@
 
 **[61](./61-a-program-running-as-the-seats-own-user-can-race-the-joins-checks.md)** A program running as the seat's own user can race the join's checks and acts in the state directory — Owed · limitation · cost.
 
-<!-- owed/release-readiness/t9/62: unfiled -->
+**[62](./62-concurrent-test-processes-can-inherit-a-sibling-s-stdout-pipe.md)** Concurrent test processes can inherit a sibling's stdout pipe end, so nextest flags LEAK on tests that hold nothing — Owed · limitation · cost.
 
 **[63](./63-the-citation-check-does-not-cover-owed-items-or-prds.md)** the tracker's citation check does not cover owed items or PRDs, so line-range citations into the release-readiness README drift silently — Owed · hardening · cost.
 
@@ -188,7 +188,7 @@
 
 **[92](./92-every-worktree-runs-the-primary-checkouts-git-hooks.md)** every worktree runs the primary checkout's git hooks — Owed · defect · low · cost.
 
-**[93](./93-the-macs-home-directory-path-is-in-committed-files-on-main.md)** the Mac's home directory path is in committed files on main — Owed · hardening · cost.
+**[93](./93-the-macs-home-directory-path-is-in-committed-files-on-main.md)** the Mac's home directory path is in committed files on main — Accepted · hardening · cost. Accepted: `docs/release-engineering-followups.md`, "Old history is published as it stands" — the operator's pick of the first end below, 2026-12-16 (rr-home-path-accepted-1): the path stays where it is. Counted again that day at `25cda50d1c49c7151bc5305739a8692fd750c4e4` with the same command: 229 files, 970 lines, each folder as in the table. The broader pattern is not part of this: its hits are left to the go-public disclosure scan (PRD SRC-4). A new commit still carries no absolute home or scratch path (rr-home-path-owed-1).
 
 **[94](./94-the-review-probe-ci-job-keeps-no-transcript-so-a-red-cannot-be-read.md)** the review-probe CI job keeps no transcript, so a red cannot be read — Owed · limitation · cost.
 
@@ -222,7 +222,7 @@
 
 **[109](./109-agora-s-coordinator-drops-its-endpoint-at-shutdown-without-closing-it.md)** Agora's coordinator drops its endpoint at shutdown without closing it — Owed · hardening · later-phase.
 
-**[110](./110-on-macos-the-key-file-check-does-not-judge-a-key-file-s-extended-access-entries.md)** On macOS, the key-file check does not judge a key file's extended access entries — Owed · defect · low · second-opinion.
+**[110](./110-on-macos-the-key-file-check-does-not-judge-a-key-file-s-extended-access-entries.md)** On macOS, the key-file check does not judge a key file's extended access entries — Fixed · defect · low · second-opinion. Fixed: PR #948 (2026-12-16) — shipped: `crates/proxenos-ipc/src/macos_acl.rs` reads a file's extended ACL on its open handle and reports any entry but a deny entry; every mesh key loader refuses a key file that carries one, the key create path checks the new file before the write and removes it, and the state directory is judged the same way when it is prepared (9a32cb42, rr-macos-acl-1); each refusal prints its fix with the path quoted, `chmod -R -N` for a directory (d336ea7d, a76c6b59, e0219265; rr-batch-d-fix1-1); the inherited copy is read by the create path's check, which finds the folder's inheritable allow entry on the new key file; deviation: no run read whether another local user can read a key through such an entry, and a path holding a single quote still breaks the quoted fix; pins, record T9e, at 5e9ed2a5: splice S3v2 (`66f5f518da85f2bb`), an allow entry read as none: `20261216-190500Z-25018-000000` MET, 3 run / 3 failed; S4v2 (`0ed672520f2979af`), a deny entry refuses: `20261216-190521Z-33890-000000` MET, 2 run / 2 failed; S5v4 (`a9206dc3601c5544`), no check at create: `20261216-190549Z-45478-000000` MET, 2 run / 1 failed (`a_key_that_would_inherit_an_allow_entry_is_never_written`); S6v2 (`92c43ab12085bc17`), no check on the state directory: `20261216-190556Z-46308-000000` MET, 1 run / 1 failed; S7v4 (`93cd1f7fce776864`), no check at load: `20261216-190625Z-50595-000000` MET, 2 run / 1 failed (`a_key_file_with_an_extended_allow_entry_is_refused`); S15v3 (`7ee19b4ea5d2e881`), the path unquoted: `20261216-190848Z-90327-000000` MET, 2 run / 2 failed, and `20261216-190900Z-94547-000000` MET, 1 run / 1 failed; S16v3 (`aa43b077ab6e1b3b`), a directory's fix not recursive: `20261216-190945Z-13449-000000` MET, 2 run / 1 failed, and `20261216-190955Z-19819-000000` MET, 1 run / 1 failed; S18v2 (`b736218af791462f`), the refusal names the temp file: `20261216-191043Z-39155-000000` MET, 2 run / 1 failed; controls `20261216-191254Z-95116-000000` VIOLATED, 13 run / 13 passed, and `20261216-191302Z-97355-000000` VIOLATED, 2 run / 2 passed
 
 **[111](./111-the-windows-key-file-check-does-not-judge-the-key-file-s-owner.md)** The Windows key-file check does not judge the key file's owner — Owed · defect · low · second-opinion.
 
@@ -274,25 +274,25 @@
 
 **[135](./135-the-census-reads-only-backticked-names-so-a-new-form-fixed-line-s-pin-is-outside-it.md)** The census reads only backticked names, so a new-form Fixed line's pin is outside it — Owed · limitation · cost.
 
-<!-- owed/release-readiness/t9/136: unfiled -->
+**[136](./136-a-regressed-evidence-self-test-that-throws-instrumenterror-exits-2-which-the-pre-push-hook-passes-as-a-host-gap.md)** A regressed evidence self-test that throws InstrumentError exits 2, which the pre-push hook passes as a host gap — Owed · limitation · cost.
 
-<!-- owed/release-readiness/t9/137: unfiled -->
+**[137](./137-the-review-session-s-posture-is-claude-args-flags-not-a-managed-policy.md)** the review session's posture is claude_args flags, not a managed policy — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t9/138: unfiled -->
+**[138](./138-the-review-s-medium-and-low-recipes-are-unread-at-the-new-pin.md)** the review's medium and low recipes are unread at the new pin — Owed · limitation · later-phase.
 
-<!-- owed/release-readiness/t9/139: unfiled -->
+**[139](./139-a-seat-that-redials-as-its-place-frees-can-wait-out-a-half-hello.md)** A seat that redials as its place frees can wait out a half hello — Owed · defect · low · later-phase.
 
-<!-- owed/release-readiness/t9/140: unfiled -->
+**[140](./140-the-store-s-windows-custody-refusal-prints-its-icacls-commands-with-the-folder-unquoted.md)** The store's Windows custody refusal prints its icacls commands with the folder unquoted — Owed · defect · low · second-opinion.
 
-<!-- owed/release-readiness/t9/141: unfiled -->
+**[141](./141-the-release-jobs-take-each-other-s-files-by-artifact-name-and-a-name-can-be-uploaded-twice.md)** The release jobs take each other's files by artifact name, and a name can be uploaded twice — Owed · hardening · medium · later-phase.
 
-<!-- owed/release-readiness/t9/142: unfiled -->
+**[142](./142-ed25519-dalek-2-keeps-a-curve25519-dalek-with-an-open-advisory.md)** ed25519-dalek 2 keeps a curve25519-dalek with an open advisory — Owed · limitation · later-phase.
 
-<!-- owed/release-readiness/t9/143: unfiled -->
+**[143](./143-the-bundled-sqlite-waits-on-rust-1-94-and-sqlx-0-9.md)** The bundled SQLite waits on Rust 1.94 and sqlx 0.9 — Owed · limitation · later-phase.
 
-<!-- owed/release-readiness/t9/144: unfiled -->
+**[144](./144-daemon-tests-on-a-mac-sometimes-time-out-waiting-for-proxd-to-start.md)** Daemon tests on a Mac sometimes time out waiting for proxd to start — Owed · defect · low · later-phase.
 
-<!-- owed/release-readiness/t9/145: unfiled -->
+**[145](./145-a-doctest-behind-a-crate-feature-cannot-be-proved-by-discriminate-doc.md)** A doctest behind a crate feature cannot be proved by discriminate-doc, because the suite takes no features — Owed · limitation · cost.
 
 <!-- owed/release-readiness/t9/146: unfiled -->
 
@@ -303,5 +303,25 @@
 <!-- owed/release-readiness/t9/149: unfiled -->
 
 <!-- owed/release-readiness/t9/150: unfiled -->
+
+<!-- owed/release-readiness/t9/151: unfiled -->
+
+<!-- owed/release-readiness/t9/152: unfiled -->
+
+<!-- owed/release-readiness/t9/153: unfiled -->
+
+<!-- owed/release-readiness/t9/154: unfiled -->
+
+<!-- owed/release-readiness/t9/155: unfiled -->
+
+<!-- owed/release-readiness/t9/156: unfiled -->
+
+<!-- owed/release-readiness/t9/157: unfiled -->
+
+<!-- owed/release-readiness/t9/158: unfiled -->
+
+<!-- owed/release-readiness/t9/159: unfiled -->
+
+<!-- owed/release-readiness/t9/160: unfiled -->
 
 <!-- tracker:index:end -->

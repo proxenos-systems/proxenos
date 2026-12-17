@@ -151,8 +151,9 @@ pub use grant::{
     GrantSignatureSuite, MINT_CURRENT_GRANT_PROFILES, MINT_CURRENT_GRANT_SET_PROFILE,
     SUPPORTED_GRANT_PROFILES, SUPPORTED_GRANT_SET_PROFILES, VerifiedGrantRecord, VerifiedGrantSet,
     assemble_grant_record, assemble_grant_set, grant_record_signing_bytes, grant_set_signing_bytes,
-    mint_current_grant_set_profile, resolve_grant_profile, resolve_grant_set_profile,
-    resolve_mint_current_grant_profile, verify_grant_record, verify_grant_set,
+    is_canonical_grant_id, mint_current_grant_set_profile, resolve_grant_profile,
+    resolve_grant_set_profile, resolve_mint_current_grant_profile, verify_grant_record,
+    verify_grant_set,
 };
 pub use relay_registration::{
     RELAY_REGISTRATION_DOMAIN_LABEL, RELAY_REGISTRATION_NONCE_LEN, RelayRegistrationAction,
@@ -165,9 +166,9 @@ pub use subscribe_bind::{
 pub use voucher::{
     RelayVoucher, RelayVoucherPayload, VOUCHER_DOMAIN_LABEL, VOUCHER_FORMAT_VERSION,
     VOUCHER_FORWARD_SKEW_SECS, VOUCHER_MAX_VALIDITY_SECS, VOUCHER_TIER_BASIC, VOUCHER_TIER_PREMIUM,
-    VerifiedBasicVoucher, VerifiedVoucher, VoucherError, VoucherIssuerKey, assemble_voucher,
-    decode_token, encode_token, issuer_key_id_of, mint_voucher, root_pub_hash, valid_pub_sec1,
-    verify_basic_voucher, verify_voucher, voucher_signing_bytes,
+    VOUCHER_TOKEN_MAX_LEN, VerifiedBasicVoucher, VerifiedVoucher, VoucherError, VoucherIssuerKey,
+    assemble_voucher, decode_token, encode_token, issuer_key_id_of, mint_voucher, root_pub_hash,
+    valid_pub_sec1, verify_basic_voucher, verify_voucher, voucher_signing_bytes,
 };
 
 /// The cert-format version this crate mints and validates. Trust-affecting
@@ -2317,6 +2318,18 @@ impl AuthorizedSet {
                 .any(|m| &m.endpoint_id == id && now_unix <= m.not_after_unix)
     }
 
+    /// Whether `endpoint_id` is a *keyless member*: a member whose installed
+    /// cert carries an empty capability slot (coordinator-roles part 1). A
+    /// non-member is not keyless; whether it is a member is
+    /// [`contains`](Self::contains)'s question, and the admission hook asks
+    /// both. Read from this verified set alone, never from a request, a
+    /// directory row or the peer.
+    pub fn is_keyless(&self, endpoint_id: &[u8; 32]) -> bool {
+        self.members
+            .values()
+            .any(|m| &m.endpoint_id == endpoint_id && m.capability_pubkey.is_empty())
+    }
+
     /// Number of authorized endpoints.
     pub fn len(&self) -> usize {
         self.ids.len()
@@ -2573,6 +2586,44 @@ mod tests {
         assert!(
             set.contains(&member),
             "contains stays the install-time answer"
+        );
+    }
+
+    #[test]
+    fn is_keyless_is_true_only_for_a_member_with_an_empty_slot() {
+        let root = MeshRoot::generate();
+        let (keyed, keyless, revoked, stranger) = ([3u8; 32], [4u8; 32], [6u8; 32], [5u8; 32]);
+        let mut keyed_payload = payload_for(keyed, "00000000-0000-4000-8000-0000000000f1");
+        keyed_payload.capability_pubkey = capability_pub(7);
+        let certs = vec![
+            root.mint(keyed_payload).unwrap(),
+            mint_for(&root, keyless, "00000000-0000-4000-8000-0000000000f2"),
+            mint_for(&root, revoked, "00000000-0000-4000-8000-0000000000f3"),
+        ];
+        let snapshot = root
+            .sign_snapshot(1, &certs, &["00000000-0000-4000-8000-0000000000f3"])
+            .expect("sign snapshot");
+        let set =
+            AuthorizedSet::from_snapshot(&snapshot, &root.root_public_sec1(), NOW, POLICY).unwrap();
+
+        let rows: [(&str, [u8; 32], bool, bool); 4] = [
+            ("a member with a capability key", keyed, true, false),
+            ("a member with an empty slot", keyless, true, true),
+            (
+                "a revoked device: absent, not keyless",
+                revoked,
+                false,
+                false,
+            ),
+            ("an endpoint no cert binds", stranger, false, false),
+        ];
+        for (what, id, member, keyless) in rows {
+            assert_eq!(set.contains(&id), member, "{what}: membership");
+            assert_eq!(set.is_keyless(&id), keyless, "{what}: keylessness");
+        }
+        assert!(
+            !AuthorizedSet::default().is_keyless(&keyless),
+            "the deny-all boot posture holds no member, so none is keyless"
         );
     }
 

@@ -1,0 +1,11 @@
+--- a/ios/ProxenosRoot/ProxenosRoot/ApprovalRows.swift
++++ b/ios/ProxenosRoot/ProxenosRoot/ApprovalRows.swift
+@@ -312,7 +312,7 @@
+                 .autocorrectionDisabled()
+                 .textInputAutocapitalization(.never)
+                 if let name = ApprovalShortCopy.localName(model.editedPetnames[row.index]) {
+-                    Text(verbatim: name)
++                    Text(verbatim: name).lineLimit(1)
+                         .font(.footnote.monospaced())
+                         .foregroundStyle(.secondary)
+                 }

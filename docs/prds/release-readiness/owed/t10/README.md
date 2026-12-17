@@ -6,11 +6,11 @@
 
 **[01](./01-the-android-root-app-stamps-strongbox-only-until-a-tee-token-exists.md)** The Android root app stamps StrongBox only until a `tee` token exists — Owed · deferred-feature · later-phase.
 
-<!-- owed/release-readiness/t10/02: unfiled -->
+**[02](./02-the-ios-root-app-takes-the-first-of-a-repeated-json-key.md)** The iOS root app takes the first of a repeated JSON key — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t10/03: unfiled -->
+**[03](./03-the-ios-root-app-shows-a-grant-whose-binding-mint-will-refuse.md)** The iOS root app shows a grant whose binding mint will refuse — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t10/04: unfiled -->
+**[04](./04-a-last-signed-number-at-its-maximum-stops-the-ios-root-app.md)** A last-signed number at its maximum stops the iOS root app — Owed · defect · low · later-phase.
 
 <!-- owed/release-readiness/t10/05: unfiled -->
 

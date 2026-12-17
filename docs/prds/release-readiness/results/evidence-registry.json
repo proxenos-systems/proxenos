@@ -165,6 +165,18 @@
     "T13zd": {
       "id_pattern": "owed/release-readiness/t13/(?:\\d{2}|[1-9]\\d{2})",
       "anchor": "*Close texts (2026-12-11, release-readiness/T13zd — "
+    },
+    "T13ze": {
+      "id_pattern": "future/\\d{4}",
+      "anchor": "*Close texts (2026-12-16, release-readiness/T13ze — "
+    },
+    "T9e": {
+      "id_pattern": "owed/release-readiness/t(?:8/06|9/11[01])",
+      "anchor": "*Close texts (2026-12-16, release-readiness/T9e — "
+    },
+    "T9f": {
+      "id_pattern": "owed/release-readiness/t9/(?:41|50)",
+      "anchor": "*Close texts (2026-12-16, release-readiness/T9f — "
     }
   }
 }

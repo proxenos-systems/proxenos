@@ -8,8 +8,8 @@
 //! quinn-window posture (PRD "Quinn tuning note") is only settable there —
 //! the graduated seam deliberately doesn't expose `transport_config`, and a
 //! quarantined spike never modifies `crates/`. Admission stays the
-//! graduated [`AdmissionHook`] (it implements iroh's `EndpointHooks`
-//! directly), installed on BOTH bins — enforcement is symmetric, the
+//! graduated [`AdmissionHook`] (bound to the endpoint's own id with
+//! `for_endpoint`, it implements iroh's `EndpointHooks`), installed on BOTH bins — enforcement is symmetric, the
 //! standing mesh rule.
 //!
 //! [`RelayOnlySelector`] is the milestone-0-deferred COMPILE-PIN of the
@@ -122,12 +122,13 @@ pub async fn bind_spike_endpoint(
         None => RelayMode::Disabled,
     };
 
+    let local = *secret.public().as_bytes();
     let mut builder = Endpoint::builder(presets::Minimal)
         .secret_key(secret)
         .alpns(vec![SPIKE_ALPN.to_vec()])
         .relay_mode(relay_mode)
         .transport_config(transport)
-        .hooks(AdmissionHook::new(authorized));
+        .hooks(AdmissionHook::new(authorized).for_endpoint(local));
     if cfg.path_selector {
         builder = builder.path_selector(Arc::new(RelayOnlySelector));
     }

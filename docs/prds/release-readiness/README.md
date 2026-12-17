@@ -1,9 +1,12 @@
 # PRD: release-readiness — from gortyn/phase-6 to the internal TestFlight beta and the public release
 
-> **Status:** IN PROGRESS (2026-10-18). A plan plus the record of what has
+> **Status:** IN PROGRESS (2026-12-12). A plan plus the record of what has
 > merged: R1–R4 (into `release-readiness/beta`), R4b, F2, F3 and T3 pass 1 are
 > merged; F1 has only its dial bound (#590; 0157 stays open); T4, T7a–T7d,
-> T9a/b and T8 S0a/S0b/B1 are on `main`; W1–W4 have not run.
+> T9a/b and T8 S0a/S0b/B1 are on `main`. W1–W4 ran between 2026-11-05 and
+> 2026-11-23 (W2b on 2026-11-15 and 11-18), and the beta branch merged into
+> `main` with #759 (2026-12-09). Gate BETA's state: §Close texts, the
+> 2026-12-12 block; what merged since: `git log`.
 > Originally PLANNED (2026-10-06). Written by the release-readiness S0 session
 > (Opus 5.5) from the plan approved on 2026-10-05. That plan was made in a
 > Fable 5.1 session from six Sonnet inventories (the open `future/` items, the
@@ -218,7 +221,7 @@ outside user reaches runs a build that holds it.
   Root, which do not carry `proxenos-ssh`.
 - **DIST-13** Every LLM Root build an outside tester gets holds the
   approval-screen fixes of the phone composer's first PR (a relay's address
-  shown whole, the "Relay changed" row showing both the old and the new
+  shown whole, the row for a changed relay showing both the old and the new
   address, the removed-member row's confirmation words shown, and no added
   glyph on any row a person approves from), and the operator has heard
   VoiceOver read the approval rows on a real phone running those fixes. It
@@ -250,6 +253,10 @@ outside user reaches runs a build that holds it.
 - **DIST-17** `owed/release-readiness/t13/109` is Fixed, before the first
   distribution outside the PBC: a peer that keeps opening handshakes cannot
   keep an endpoint's handshake slots full. It does not gate internal testing.
+- **DIST-18** Coordinator roles part 1 is merged whole, and is in every build
+  an outside tester gets: a mesh member with no capability key, such as a
+  relay coordinator, is limited to coordination. It does not gate internal
+  testing. The source gate takes its first two milestones (SRC-8).
 
 Not on this list: `owed/release-readiness/t13/69` (Gate RELEASE; external
 TestFlight proceeds on the premise that TestFlight is outside Texas SB
@@ -273,10 +280,12 @@ numbered SRC-n. Done when:
   external TestFlight build is not gated by the re-number or the scrub;
   rr-owed-filing-5.)*
 - **REL-3, its flip part** (rr-rel3-split-1; amended by
-  rr-931-delta1-triage-1). A fork's pull request's own runs are
-  GitHub-hosted, and a fork's pull request is never enqueued:
-  - fork-PR workflow approval is set to "Require approval for all outside
-    collaborators";
+  rr-931-delta1-triage-1 and rr-go-public-stop1-1). A fork's pull
+  request's own runs are GitHub-hosted, and a fork's pull request is
+  never enqueued:
+  - fork-PR workflow approval is set to
+    "Require approval for all external contributors" (REST value
+    `all_external_contributors`);
   - every pull-request job routes a fork's pull request to a GitHub-hosted
     runner, and only a same-repository branch to a self-hosted one, as the
     workflow files show;
@@ -324,16 +333,18 @@ numbered SRC-n. Done when:
   (with SRC-7); the self-hosted Apple-Silicon AVF lane's go-public line;
   the self-hosted CI fleet (REL-3's flip part); the separate GitHub
   identity for agent sessions; the homelab exposure (REL-2); the App Store
-  Connect API key's rotation at go-public; `preflight`'s hosted-cache
-  revisit at go-public; and the pre-public hygiene item's action pinning
-  (its sub-item 1).
+  Connect API key's rotation at go-public (closed: the key was revoked on
+  2026-11-12); `preflight`'s hosted-cache revisit at go-public; and the
+  pre-public hygiene item's action pinning (its sub-item 1).
 - **SRC-1** `owed/release-readiness/t9/75` is done: the census of pins
   cited in closed docs.
 - **SRC-2** The security sweep is done: every still-open security item
   whose worst effect is outside denial of service and address disclosure
   has the operator's pick (fixed before the flip, or accepted and named in
   the security posture statement), and a delta at the flip's declared head
-  adds none unpicked.
+  adds none unpicked. The statement is
+  [`docs/security-posture.md`](../../security-posture.md); its last section
+  is the procedure that runs the delta at a given head.
 - **SRC-3** Private vulnerability reporting is live and tested at the flip:
   reporting is enabled; a test report from an account outside the
   maintainers arrives and is closed; a test message to the security address
@@ -348,6 +359,10 @@ numbered SRC-n. Done when:
   in old history, beside REL-10's.
 - **SRC-7** The Actions run logs and uploaded artifacts are handled before
   the flip, as the operator decides.
+- **SRC-8** #864 is merged with milestones 1 and 2 of coordinator roles part
+  1: a seat refuses every connection that a mesh member with no capability
+  key opens to it, closes any still open when a member loses its key, and
+  serves no new request in between. The rest of part 1 is DIST-18's.
 
 **Gate RELEASE — the product release: the first tagged release.** The
 source gate, and done when:
@@ -560,7 +575,7 @@ Other tracks carry their own inventories in their PRDs.
 | Beta subscription rows | root-pub hash, `originalTransactionId`, environment Sandbox, status, rebind bookkeeping | Proxenos Root (beta) → beta entitlementd; Apple → the notification route | the `entitlement-beta-data` SQLite volume | 180 days after the paid period ends (the retention sweep; a row still marked active whose newest Apple-signed event is dated before its period end is held until the operator deletes it); the volume is destroyed ≤ 30 days after the beta ends |
 | Beta comp rows | a tester's root hash, `--until` | the operator's on-box `comp` CLI | same volume | 180 days after `--until` (≤ 90 days), or `comp remove` |
 | Tester ↔ root-hash mapping | a name or email beside a hash | tester → operator | the operator's notes, never the repository | Deleted within 30 days of the beta's end (`docs/beta/operator-runbook.md` A10) |
-| Beta box notification and mint logs | a `voucher minted` line per mint that names no root and no caller; each App Store notification's type, subtype and outcome, with no transaction id or row id; a `subscription bound` line per subscribe bind with its outcome only (a re-bind logs a count instead, and a refused one a count or the artifact's two signing times); retention-sweep counts; and startup lines naming the service's own bind address, issuer public key, bundle id and product ids. No root hash and no client IP: per-root identifiers left every line at `info` and above in T8.1 (`future/0189`, resolved). Measured on the beta host on 2026-11-12 for the mint, notification (TEST) and startup lines; the bind lines are from source, since no purchase has run on the beta. The service uses a client IP only for rate limiting; the beta Caddy block keeps no access log | the container log | the beta entitlement host | ≤ ~7 days: a weekly container recreate deletes it (`docs/beta/operator-runbook.md` A6b; operator ruling 2026-10-11). The `compose.beta.yaml` caps, `max-size: 10m` × `max-file: 3`, are production's and never fill at beta traffic |
+| Beta box notification and mint logs | a `voucher minted` line per mint that names no root and no caller; each App Store notification's type, subtype and outcome, with no transaction id or row id; a `subscription bound` line per subscribe bind with its outcome only (a re-bind logs a count instead, and a refused one a count or the artifact's two signing times); retention-sweep counts; and startup lines naming the service's own bind address, issuer public key, bundle id and product ids. No root hash and no client IP: per-root identifiers left every line at `info` and above in T8.1 (`future/0189`, resolved). Measured on the beta host on 2026-11-12 for the mint, notification (TEST) and startup lines; one bind line was read at W2b on 2026-11-18 (`subscription bound`, `outcome="updated"`; rr-w2b-0061-verdicts-1); the re-bind and refused forms are from source. The service uses a client IP only for rate limiting; the beta Caddy block keeps no access log | the container log | the beta entitlement host | ≤ ~7 days: a weekly container recreate deletes it (`docs/beta/operator-runbook.md` A6b; operator ruling 2026-10-11). The `compose.beta.yaml` caps, `max-size: 10m` × `max-file: 3`, are production's and never fill at beta traffic |
 | Entitlement host proxy errors | client IP and route of a request that fails at Caddy (e.g. a 502 during the weekly recreate); Caddy logs errors without any `log` directive | Caddy → journald | the beta entitlement host's journal (a dedicated host since W2), `Storage=volatile` (RAM) | ≤ ~8 days (`MaxRetentionSec=7day`, `MaxFileSec=1day`) or the next reboot (operator ruling rr-w2-plan-6, 2026-11-10; it replaces the 2026-10-11 "named, not changed" for the shared host) |
 | Beta relay (agora-beta) | slots in RAM; no events file (`events_jsonl` unset) | seats → the beta relay | RAM | Process lifetime. No events file, by the operator's 2026-11-08 relay-logging decision (DIST-3, `owed/release-readiness/t13/65`); the 2026-10-11 logrotate bound no longer applies |
 | Beta relay journal | at `info`, the relay's own startup, snapshot and sweep lines (they name the relay's own endpoint id and bind addresses), and connection-failure error lines from its network library (iroh-relay). No client IP, no seat's endpoint id, no root hash: access events trace at `debug` and the journal prints only allow-listed fields (`future/0188`, resolved by T8.1), and measured on the beta relay 2026-11-12. An error line's message text is not filtered, so one could carry a client address or id. | agora's tracing → journald | the beta relay host's journal, `Storage=volatile` (RAM) | ≤ ~8 days (`MaxRetentionSec=7day`, `MaxFileSec=1day`) or the next reboot (operator ruling 2026-10-11) |
@@ -607,9 +622,10 @@ first epoch of the re-root is an unusual shape.
   above); TestFlight sends crash data and feedback to Apple, the desktop app
   reports nothing; the desktop app does not update itself while the
   repository is private; the AppImage is not signed and comes from the
-  operator directly; member certs need a ceremony every 90 days (30 if
-  0130 is not taken); losing the phone means re-pairing; no Windows testers;
-  the ring may be reset.
+  operator directly; member certs need a ceremony every 90 days; a machine can
+  stay off the mesh after its network returns, until proxd restarts
+  (`future/0157`); losing the phone means re-pairing; no Windows testers; the
+  ring may be reset.
 - CHANGELOG fragments (`changelog.d/`): the production phone app moves to the
   company team; proxd and the approval helper are signed by the company
   Developer ID (one keychain prompt per Mac seat); 0130's validity change.
@@ -1308,9 +1324,10 @@ Batches; each one builder session unless marked:
   memory-backend gate. `selfhost` smoke-tests the release proxd with
   `--backend memory` (`tools/selfhost/selfhost:1187-1190`, called from
   install and update), so the smoke step is redesigned FIRST or every seat
-  update aborts. Separately (S, any wave): the `fc_shares.rs:404-407`
-  comment; the operator CLI's product name with `proxenos-test-client` kept
-  as an alias for one minor.
+  update aborts. (The smoke's redesign landed in #952. The gate is still owed,
+  and merges only after each bundle seat has taken that `selfhost`.) Separately
+  (S, any wave): the `fc_shares.rs:404-407` comment; the operator CLI's product
+  name with `proxenos-test-client` kept as an alias for one minor.
 - **Advisory re-disposition** (M): `deny.toml` masks 21 advisories, not the
   7 the follow-ups doc lists (10 gtk-rs entries, RUSTSEC-2024-0370,
   RUSTSEC-2026-0194/0195 re-masked through `wayland-scanner`,
@@ -1534,6 +1551,28 @@ H6 is the outcome of the operator's answers to App Store Connect's
 export-compliance questions (rr-h6-1); it gates a build reaching testers, not
 R2's merge. The exemption key stays out of the project. H2/H4/H5 are
 measured at W2b if their distribution steps were deferred.
+
+*As run at W2b (2026-11-15; H4 at its second sitting, 2026-11-18), on build
+4623 (`0b80ceda`), read in its private record (rr-beta-records-plan-1):*
+- **H2 held.** The TestFlight build, installed over the development-signed beta
+  app, showed the same root and epoch, and signed the purchase's subscription
+  bind with that root, as the row it made shows. Deviation from W2 step 3: the
+  root was the iPad test mesh's live root, not a scratch root. One app holds
+  one root and the TestFlight build sees the development build's, so a scratch
+  root would have displaced it. The house root was not involved.
+- **H4 held.** With the app closed, three TestFlight renewals arrived about a
+  day apart, each within about five minutes of its derived due time, and the
+  row stayed current from the renewal notifications alone, with no bind
+  (rr-w2b-0061-verdicts-1).
+- **H5 was not measured:** BETA-3 has not run. The app has no refund path (its
+  subscription page offers Restore only), so the refund arm needs a refund from
+  Apple's side.
+- **H6 held for build 4623:** the operator's export-compliance answers needed
+  no documentation (rr-h6-1).
+- The service's container log is deleted at each weekly recreate (§Data
+  inventory), and the purchase's own bind line was lost that way before it
+  was read. A sitting that measures from that log reads it before the next
+  recreate.
 
 (H10 — a second proxd on one seat — is withdrawn: the tree shows it would
 hijack the live seat.)
@@ -1849,6 +1888,126 @@ with a per-item line here: what shipped, the deviation, and the pinning test
 - **DIST-7 (docs-lane-j, 2026-11-27):** `owed/release-readiness/t13/70` is
   Fixed (its header holds the close text and the sweep). No pin: text only.
 
+*Gate BETA and outside distribution, 2026-12-12 (beta-records). Each item has a
+close text when every leg was read at its source. Otherwise it has a dated
+status line naming what is shown (read at its source) or recorded (known only
+from a session's relayed report), and what remains. An item with nothing met
+has no line. Facts from the W2b and W3 private records cite
+rr-beta-records-plan-1.*
+
+- **BETA-1 (beta-records, 2026-12-12):** the operator, as the acceptance
+  tester, installed LLM Root Beta 1.0 build 4623 (`0b80ceda`, the beta bundle
+  id, the beta ring) from TestFlight on 2026-11-15 at W2b. The build was
+  uploaded for internal testing only (rr-beta-records-plan-1). Deviation: at
+  W2b, not W2; one tester; broader onboarding waits for the rest of the gate.
+  No pin: a fact about an install.
+- **BETA-2 (status, 2026-12-12):** shown at W2b (2026-11-15;
+  rr-beta-records-plan-1): a purchase in the TestFlight build made an active
+  row on the beta ring; with the comp row removed, the beta issuer minted a
+  voucher from that row alone; the beta relay accepted the voucher; and
+  production refused the same voucher at its issuer check (`unknown_issuer`).
+  The purchase ran in Apple's sandbox environment with a regular Apple
+  Account, not a Sandbox tester account. Remains: a member's admission at the
+  beta relay (the relay answered `endpoint not in mesh membership`: the voucher
+  accepted, no member admitted, since no tool presents a voucher without a
+  seat), and the purchase's own bind line, lost to the weekly container
+  recreate (rr-w2b-0061-verdicts-1).
+- **BETA-4 (status, 2026-12-12):** recorded: a DMG built at `23c65fc9` on
+  2026-11-15, signed under the company Developer ID, notarized and stapled.
+  Remains: the DMG's build inputs have changed since (`git diff --stat
+  23c65fc9..` over `app/` and the two build scripts: 10 files at 2026-12-12),
+  so a DMG rebuilt and notarized at the cut; and the AppImage, of which no
+  build is recorded.
+- **BETA-5 (beta-records, 2026-12-12):** the house fleet runs under the new
+  root. W3 (2026-11-13 and 14) moved the three running house seats, the macOS,
+  Linux and Windows seats, to it, each validated before the next, and the
+  production relay swapped its boot root last (rr-beta-records-plan-1). W4
+  (2026-11-23) retired the old root (rr-w4-verdict-1, within its stated
+  limits: no old-root voucher request was sent, and the deployed entitlement
+  image's source was not re-read). The probe on the one Mac
+  seat with a Touch ID enrollment read `ready` after its switch, so nothing was
+  re-enrolled. Deviation: at W3 only `ready` was read, so W3 did not show the
+  probe telling it from `key_invalidated` (at gortyn/phase-6's M6.1 a helper's
+  probe answered `failed key_invalidated` at readiness: P6-3's amendment). No
+  pin: a fact about seats.
+- **BETA-6 (status, 2026-12-12):** of Appendix B's seven Gate-BETA futures,
+  0057, 0061, 0071, 0093 and 0197 are Resolved. 0130 and 0157 are Open, each
+  with an operator-accepted line in its file naming why the beta ships with it
+  open (rr-0130-shipopen-2, rr-0157-shipopen-1). Every item of
+  `owed/release-readiness/t1` has its fate (01 Accepted, 02–07 Fixed). Remains:
+  the t1 dir's `Closed` at the cut's version (`tools/tracker/README.md`, close
+  rule 4).
+- **BETA-7 (beta-records, 2026-12-12):** `docs/beta/README.md` exists and
+  states each point §Disclosure lists. Deviation: its subscription row gives
+  that row's retention by its outer bound (the beta's end) and does not name
+  the row's rebind bookkeeping (§Data inventory, the beta subscription rows);
+  and its own footer holds it back from a tester until
+  `docs/beta/operator-runbook.md` Part D passes on the live beta hosts, and no
+  whole run of Part D is recorded. No pin: text.
+- **DIST-1 (status, 2026-12-12):** shown: the proxd bundles, the AppImage and
+  the DMG gather the Rust crates' and npm packages' licence texts and `NOTICE`
+  (#836). A bundle or an AppImage refuses to build without them unless the
+  build opts out (`PROXENOS_ALLOW_NO_LICENCES=1`, for a build that stays inside
+  the PBC); a notarized DMG refuses without them, and an ad-hoc DMG only warns.
+  Remains: that each outside artifact was built without the opt-out (a bundle
+  or an AppImage) or notarized (a DMG); LLM Root, which has no acknowledgments
+  page on `main` (no Settings bundle and no licence file under `ios/`) and no
+  archive check; `owed/release-readiness/t13/59` stays Owed.
+- **DIST-3 (status, 2026-12-12):** recorded: read-only reads of the beta relay
+  on 2026-11-12 measured its `info` lines to hold no client IP, seat endpoint
+  id or root hash (rr-w2-docs-3). Its journal is configured memory-only for
+  about eight days and its config leaves the events file unset (§Data inventory,
+  the beta relay journal row; H14); no host read of that setting is recorded
+  (`docs/beta/operator-runbook.md` Part D). Remains: that host read; the
+  production relay's drop-in and events file, and the purge of its old logs;
+  `owed/release-readiness/t13/65` stays Owed.
+- **DIST-4 (status, 2026-12-12):** shown: `owed/release-readiness/t13/66` is
+  Fixed (#832), and `main` holds it. Recorded: the beta relay's agora was built
+  from `bcd2b08d`, which holds the fix. Remains: what each relay host runs, read
+  on the host, and that each outside artifact that carries proxd (the proxd
+  bundles, the DMG and the AppImage) comes from a commit that holds it.
+- **DIST-5 (status, 2026-12-12):** shown: `owed/release-readiness/t13/67` is
+  Fixed (#832), and `main` holds it. Recorded: the beta entitlement service's
+  compose came from `e3380660`, which holds the fix commits. Remains: the
+  running image's source commit, read on the host.
+- **DIST-6 (status, 2026-12-12):** shown: `owed/release-readiness/t13/68` is
+  Fixed (#828); build 4623's commit (`0b80ceda`) and `main` hold it; 4623 was
+  uploaded for internal testing only (rr-beta-records-plan-1). Recorded: no
+  later LLM Root upload. Remains: that the first outside LLM Root build comes
+  from a commit that holds #828 (any build from `main` does).
+- **DIST-13 (status, 2026-12-12):** shown: the approval-screen fixes are on
+  `main` (#859, through #759), and build 4623 predates them. Remains: an LLM
+  Root build that holds them, and the operator's VoiceOver check on it on a
+  real phone (rr-voiceover-check-3).
+- **0057 (beta-records, 2026-12-12):** the ring decision is executed for the
+  beta. The beta ring has its own issuer keypair, entitlement service, relay
+  and app build (`systems.proxenos.Root.beta`; its `Beta` configuration sets
+  the one entitlement origin, held by `ios/tools/assert-bounded-egress.sh`
+  check 4, and check 4's both-directions harness,
+  `ios/tools/test-assert-bounded-egress.sh`, runs in CI), built at W2
+  (`docs/beta/operator-runbook.md`). On 2026-11-15 at W2b, production refused a
+  beta-issued voucher at its issuer check (`unknown_issuer`)
+  (rr-beta-records-plan-1). The two pieces the item asked to
+  land first came with byzantion/10's P15 fix (#168): a malformed issuer pin
+  fails the relay at startup (`load_issuer_pins`), and a voucher verifies only
+  where its issuer is pinned. Deviation: the pre-release ring is not built
+  (`future/0219`). The tests are on `main` and run in CI:
+  `a_rings_voucher_verifies_only_where_its_issuer_is_pinned`
+  (`crates/proxenos-agora/src/access.rs`) and
+  `a_malformed_pin_bails_naming_the_path_and_the_length`
+  (`crates/proxenos-agora/src/lib.rs`). No discrimination run is cited for
+  them, so they are named tests, not a proof.
+- **0061 (beta-records, 2026-12-12):** R2's fix (#609) holds on a TestFlight
+  build. At W2b's second sitting (2026-11-18), on build 4623, with three
+  renewals queued while the app was closed, a relaunch and one visit of the
+  Relay subscription page gave one biometric prompt (Touch ID on the device
+  used) and one bind, an existing row updated with the same root; the old
+  defect gives three of each (rr-w2b-0061-verdicts-1). Deviations: on that
+  build the page visit, not the launch, delivers the queued renewals
+  (`owed/release-readiness/t14/01`), and a second relaunch was needed after the
+  first process's delivery failed offline. No pin: CI pins the ordering only
+  (#609); this is a device read.
+
 *Close texts (2026-10-12, release-readiness/T9 — the referenced form: each
 item below is indexed by a record in `results/`, built with `tools/evidence`
 and registered in `results/evidence-registry.json`. The `- **NNNN (…):**`
@@ -1878,7 +2037,15 @@ items above keep their own shape.)*
   a680f2a5, outside any record, with local cargo-deny 0.19.8 and advisory-db
   2295466c: the root check reads `advisories ok` with no
   `advisory-not-detected` warning, and with the ignore list emptied it fails
-  on exactly the five accepted IDs, 0387 included.) Record: `results/T9.jsonl`.
+  on exactly the five accepted IDs, 0387 included.) (Reading note, 2026-12-16:
+  #954 added three ruled root masks, RUSTSEC-2026-0620, -0459 and -0543, and
+  gave `ee/` its first two, -0620 and -0459, outside this record: ruling
+  rr-advisories-dispositions-1, owed/release-readiness/t9/142 and t9/143.
+  Re-measured on #954 at 6951bb67, outside any record, with cargo-deny 0.19.8
+  and 0.20.2 and advisory-db 6ec1da01: the root and `ee/` checks read
+  `advisories ok` with no `advisory-not-detected` warning, and with the ignore
+  lists emptied the root check fails on exactly the eight accepted IDs and the
+  `ee/` check on exactly the two.) Record: `results/T9.jsonl`.
   The clause covers the root and `ee/` lockfiles only; the other seven tracked
   lockfiles, including `ios/mesh-cert-ffi` (which ships in the iOS app),
   get no cargo-deny run and are `future/0240`. REL-4 itself stays open:
@@ -6947,6 +7114,220 @@ only.)*
     `20261209-044934Z-67663-000000`, `20261209-044935Z-68306-000000`, `20261209-044936Z-68910-000000`,
     `20261209-044937Z-69602-000000`, `20261209-045008Z-94090-000000`, `20261209-045038Z-19299-000000`.
 
+*Close texts (2026-12-16, release-readiness/T13ze — the referenced form, as T13t's block above:
+the item below is indexed by `results/T13ze.jsonl`, registered in
+`results/evidence-registry.json`, and its cited runs' verdicts are
+`results/transcripts/T13ze/evidence/verdicts.jsonl`. Branch `release-readiness/iroh17`
+(PR #946) from main 5a16fd1f, its final head 1cc2d330 (tree equal to 39fde7af's). One batch
+at 1cc2d330 on the lane's Mac (macOS 27.2.1, arm64; panoptest 0.6.0-dev) under the mac-dev
+lock, the predictions frozen first (rr-946-freeze-1), on a clean tree dirty only by the splice:
+five splices and four controls. The predictions, the patches, the runner, the batch log and the
+matrix control's output are in `results/transcripts/T13ze/`. After 1cc2d330, up to this record's
+rev, the branch has a merge of main 3e6b2637, which changes no Rust, Cargo or lock file and
+nothing under tools/iroh-interop, and docs. future/0121 stays Open for its Part B.)*
+
+- **future/0121 — Part A holds on registry iroh 1.7.0, the floor is 1.7.0, and the mesh and
+  the relay agree on the post-quantum hybrid**
+  - **What shipped** (PR #946): iroh, iroh-base, iroh-dns and iroh-relay, and noq, noq-proto
+    and noq-udp, 1.5.0 to 1.7.0 in the root lock and `spikes/iroh-mesh`'s, and the root
+    manifest's `iroh` and `iroh-relay` floors at `1.7.0` (9e03d991). 1.7.0's default
+    `tls-ring-ml-kem` feature offers X25519MLKEM768 first and keeps X25519 for an older peer,
+    on the mesh's QUIC and on the relay's TLS (agora's `relay_tls_provider`). The two pins and
+    the matrix's group check (70f548af, 78ff9687). The docs, the changelog fragment and owed
+    t8/19, relay protocol v3 (60168b4f). The local rounds' fixes (e920a05b, 39fde7af). The
+    three T9d pins' `Re-verified` trailers (1cc2d330). Normative text: `invariants.md`, the
+    iroh bullet, and `.claude/rules/mesh.md` (rr-iroh17-normative-1).
+  - **The spin pin, both ways** (`relay_outage_does_not_spin`, panoptest
+    `discriminate-ignored`): splice `transcripts/T13ze/spin-1.2.0.patch` (registry iroh
+    1.2.0, T13n's and T13t's failing version) `20261216-051419Z-37991-000000` MET, 1 run / 1 failed at
+    path_open_spin.rs:99, "spin: 104% of one core in [relay-down 29] with nothing to do"; control
+    at registry 1.7.0 `20261216-051717Z-47520-000000` VIOLATED, 1 run / 1 passed.
+  - **The post-quantum pins, both ways** (panoptest `discriminate-package`, features `mesh`):
+    `mesh_handshake_negotiates_post_quantum_hybrid` (proxenos-ipc): control
+    `20261216-050902Z-18746-000000` VIOLATED, 1 run / 1 passed; splice S1 (the hybrid removed
+    from the endpoint's provider) `20261216-050911Z-19542-000000` MET, 1 run / 1 failed at
+    transport.rs:1912, the dialer's group X25519. `the_relay_tls_agrees_on_the_post_quantum_hybrid`
+    (proxenos-agora): control `20261216-050915Z-19914-000000` VIOLATED, 1 run / 1 passed;
+    splice S2 (the relay on rustls's bare ring provider) `20261216-050921Z-20458-000000` MET,
+    1 run / 1 failed at cert.rs:669, the group Some(X25519).
+  - **The interop matrix, 1.5.0 by 1.7.0, with its group check** (panoptest
+    `iroh-interop-matrix`, a pass suite): control `20261216-050925Z-20775-000000` MET, 20 run /
+    20 passed, "cells=16 passed=16 controls=4 controls_failed=4": the four 1.7.0-by-1.7.0 cells
+    agree on X25519MLKEM768 on both ends, and the twelve with a 1.5.0 end on X25519. Splice S4
+    (the tool's provider without the hybrid) `20261216-051148Z-29680-000000` VIOLATED, 20 run /
+    16 passed / 4 failed, the four 1.7.0-by-1.7.0 cells reading X25519. Splice S5 (the acceptor
+    logs no KX line) `20261216-051410Z-37391-000000` an instrument error (unparseable_output):
+    the check refuses a cell it cannot read.
+  - **T9d's three pins** (`a_source_over_its_share_is_refused_before_any_handshake`,
+    `closing_one_of_a_sources_two_connections_keeps_the_other_counted`,
+    `the_wired_door_carries_the_relay_boxs_cap`): T9d's close text stands as written. On 1.7.0
+    a seat's ClientHello spans two Initial datagrams, and one dial refused over its source's
+    share counts once or twice in `SourceCap::refused()`, so the three assert 1..=2 where T9d
+    proved exact counts, and the second bounds its retry by the 30 s handshake deadline plus 10 s.
+    Re-verified at 39fde7af, each splice dropping the count (the trailers of 1cc2d330): ipc
+    `20261216-044721Z-18747-000000` MET, 2 run / 2 failed; agora
+    `20261216-044724Z-19783-000000` MET, 2 run / 2 failed; controls
+    `20261216-044706Z-16373-000000` and `20261216-044712Z-16948-000000` VIOLATED, 2 run /
+    2 passed. The half hello a refused dial can leave is owed t9/139.
+  - **Not pinned by a run:** read in upstream source only, iroh 1.7.0's relay actor demoting the
+    home relay when a network report finds no preferred relay, and a full per-relay send queue
+    dropping datagrams; and the `rustls-platform-verifier` edge iroh-relay 1.7.0's `server`
+    feature brings, which changes no default root store (`CaTlsConfig::default()` stays the
+    embedded webpki roots; PR #946's review, rr-946-review-1).
+  - **Deviations:** the context-delta spike's lock moves to 1.7.0, which the plan kept at 1.5.0;
+    the refusal counts were not foreseen by the plan; S1's patch is v2's with its hunk header
+    moved two lines, so it applies with no offset at 1cc2d330. The batch log's and the runner's
+    local paths are shortened; the unshortened copies are kept in an evidence archive outside the
+    repository.
+  - **Gates:** `scripts/gate.sh` (full) and `scripts/gate.sh win` PASSED at 39fde7af, each
+    log opening with its date, worktree, HEAD, staged diff and target dir; the pre-push hook's
+    `GATE: PASSED (win)` at 1cc2d330. CI at 1cc2d330: run 49722157258 green, 19 checks passed
+    and 7 skipped.
+
+*Close texts (2026-12-16, release-readiness/T9e — the referenced form, as T13ze's block above:
+the items below are indexed by `results/T9e.jsonl`, registered in
+`results/evidence-registry.json`, and their cited runs' verdicts are
+`results/transcripts/T9e/evidence/verdicts.jsonl`. PR #948's branch, its cited head 5e9ed2a5, the merge of main f69999aa into e0219265. One batch at
+5e9ed2a5 on the lane's Mac (panoptest 0.6.0-dev), the predictions frozen first (rr-948-freeze-1),
+on a clean tree dirty only by the splice: fifteen
+splices in seventeen runs and two controls. The predictions, the patches, the runner and the batch
+log are in `results/transcripts/T9e/`, their local paths shortened (the unshortened runner and
+predictions are kept outside the repository). After 5e9ed2a5, up to this record's rev, the branch has
+docs only. Gates: `scripts/gate.sh` (full) and `scripts/gate.sh win` PASSED on the merge's
+staged tree (5e9ed2a5's), each log opening with its date, worktree, HEAD, MERGE_HEAD, staged diff and
+target dir; the pre-push hook's `GATE: PASSED (win)` and `GATE: PASSED (avf)` at 5e9ed2a5; CI at
+5e9ed2a5: run 49875896931 green, 19 checks passed and 7 skipped. owed t9/111 stays Owed for its
+Windows run.)*
+
+- **owed/release-readiness/t8/06 — a paid voucher token over 4096 characters is refused before
+  it is decoded**
+  - **What shipped** (PR #948): `VOUCHER_TOKEN_MAX_LEN`, 4096 characters, checked first in
+    `decode_token` (`crates/proxenos-mesh-cert/src/voucher.rs`), a token over it `Malformed`
+    (db85d57e); ADR 0028 binding rule 2's bullet naming it (5148e19b); the length proptest's
+    helper fixed at a varint boundary (532850d2). Ruling rr-voucher-cap-1.
+  - **The pins, each splice at 5e9ed2a5** (panoptest `discriminate`): V-S1, no length check
+    (`15759b5c2ac67f84`): `20261216-191056Z-47330-000000` MET, 4 run / 2 failed,
+    `a_voucher_token_at_the_cap_decodes_and_one_past_it_is_refused` and
+    `a_voucher_token_decodes_iff_it_is_within_the_cap`. V-S2, a cap under the widest voucher
+    (`0d3cbd4ef04c64f7`): `20261216-191148Z-67535-000000` MET, 4 run / 2 failed, `voucher_token_cap_derivation` and
+    the at-the-cap table. V-S9, the proptest's helper unfixed (`3b00695f962d39c0`):
+    `20261216-191220Z-79176-000000` MET, 4 run / 1 failed, the iff proptest. Control: `20261216-191254Z-95116-000000`
+    VIOLATED, 13 run / 13 passed (with the rows below).
+  - **Not pinned by a run:** `an_over_cap_token_is_refused_for_length` passed under every splice;
+    it tests the connect token's cap, not this row's.
+  - **Deviations:** none.
+- **owed/release-readiness/t9/110 — on macOS a key file or the state directory that carries an
+  extended allow entry is refused, and a key that would inherit one is never written**
+  - **What shipped** (PR #948): `crates/proxenos-ipc/src/macos_acl.rs` reads a file's extended
+    ACL on its open handle, and any entry but a deny entry is reported; every mesh key loader
+    refuses a key file that carries one; the key create path checks the new file before the
+    write and removes it; the state directory is judged the same way when it is prepared
+    (9a32cb42, rr-macos-acl-1). Each refusal prints its fix with the path quoted, `chmod -R -N`
+    for a directory and `chmod -N` for a key file, naming the key and not its temp file
+    (d336ea7d, a76c6b59, e0219265; rr-batch-d-fix1-1). The inherited copy: under the control,
+    the create path's check finds the folder's inheritable allow entry on the new key file.
+  - **The pins, each splice at 5e9ed2a5** (`discriminate`; the key-file pins
+    `discriminate-package`, features `mesh`): S3v2, an allow entry read as none
+    (`66f5f518da85f2bb`): `20261216-190500Z-25018-000000` MET, 3 run / 3 failed, the three allow-entry tests
+    of `macos_acl`. S4v2, a deny entry refuses (`0ed672520f2979af`): `20261216-190521Z-33890-000000` MET,
+    2 run / 2 failed, `deny_entries_alone_are_not_an_allow_entry` and
+    `a_state_dir_with_only_a_deny_entry_is_prepared`. S5v4, no check at create
+    (`a9206dc3601c5544`): `20261216-190549Z-45478-000000` MET, 2 run / 1 failed,
+    `a_key_that_would_inherit_an_allow_entry_is_never_written`. S6v2, no check on the state
+    directory (`92c43ab12085bc17`): `20261216-190556Z-46308-000000` MET, 1 run / 1 failed,
+    `a_state_dir_with_an_extended_allow_entry_is_refused`. S7v4, no check at load
+    (`93cd1f7fce776864`): `20261216-190625Z-50595-000000` MET, 2 run / 1 failed,
+    `a_key_file_with_an_extended_allow_entry_is_refused`. S15v3, the path unquoted
+    (`7ee19b4ea5d2e881`): key files `20261216-190848Z-90327-000000` MET, 2 run / 2 failed; state
+    directory `20261216-190900Z-94547-000000` MET, 1 run / 1 failed. S16v3, a directory's fix not recursive
+    (`aa43b077ab6e1b3b`): key files `20261216-190945Z-13449-000000` MET, 2 run / 1 failed (the inherit
+    test); state directory `20261216-190955Z-19819-000000` MET, 1 run / 1 failed. S18v2, the refusal names
+    the temp file (`b736218af791462f`): `20261216-191043Z-39155-000000` MET, 2 run / 1 failed (the inherit
+    test). Controls: `20261216-191254Z-95116-000000` VIOLATED, 13 run / 13 passed;
+    `20261216-191302Z-97355-000000` VIOLATED, 2 run / 2 passed.
+  - **Not pinned by a run:** whether another local user can read a key through such an entry;
+    an undefined or unknown entry tag, and a failure of `acl_get_entry` other than the end of
+    the list, both of which refuse and which no call here can make.
+  - **Deviations:** a path holding a single quote still breaks the quoted fix, and when the key's
+    temp file is already gone at clean-up an inherited-entry refusal comes back as an I/O error
+    carrying its text; the first declined in local round 1's triage (rr-batch-d-fix1-1), the
+    second in round 2's (a76c6b59).
+- **owed/release-readiness/t9/111 — the Windows key-file owner set is one rule, pinned on
+  every platform: PARTLY MET, the Win32 read has not run on a Windows seat**
+  - **What shipped** (PR #948): `file_owner_admitted`
+    (`crates/proxenos-ipc/src/dir_custody.rs`), the daemon's account, SYSTEM or Administrators,
+    shared by the state files' rule and, on Windows, by the mesh key loaders before the DACL
+    check (ca5bf005, rr-windows-owner-1); the refusal says the next load also refuses the file if
+    its permissions let another account in, and prints one command, `icacls "<path>" /setowner
+    *<this process's SID>`, from an elevated prompt (a76c6b59, e0219265).
+  - **The pins, each splice at 5e9ed2a5** (`discriminate`): S12v2, any owner admitted
+    (`27ae0f3388c0487c`): `20261216-190632Z-52217-000000` MET, 3 run / 2 failed,
+    `file_owner_admitted_is_exactly_the_account_system_and_administrators_table` and
+    `an_owner_is_admitted_exactly_when_it_is_the_account_system_or_administrators`. S13v2,
+    Administrators not admitted (`ec1322a3bd784644`): `20261216-190707Z-63515-000000` MET, 3 run /
+    2 failed, the same two. S19v2, the daemon's account not admitted (`eb043a3fc7a8ef34`):
+    `20261216-190818Z-85441-000000` MET, 3 run / 2 failed, the same two. S14v2, the state files' rule
+    on the directory rule (`0da5540dcdad7163`): `20261216-190746Z-77169-000000` MET, 3 run / 2 failed,
+    the table and `the_state_files_rule_agrees_with_the_owner_set`. Control: `20261216-191254Z-95116-000000`.
+  - **Not pinned by a run:** the Win32 owner read and the two Windows tests (ignored without an
+    elevated token); their run on a Windows seat needs the operator's word, and t9/111 stays
+    Owed until it.
+  - **Deviations:** the splice names keep their working prefixes: S18v2 (`t9111-`) is a
+    t9/110 pin.
+
+*Close texts (2026-12-16, release-readiness/T9f — the referenced form, as T9e's block above: the
+items below are indexed by `results/T9f.jsonl`, registered in `results/evidence-registry.json`, and
+their cited runs' verdicts are `results/transcripts/T9f/evidence/verdicts.jsonl`. PR #958's branch,
+its cited head 72d953ea. The runs were made there on the lane's Mac (macOS 27.2.1, arm64; panoptest
+0.6.0-dev) under the mac-dev lock, the predictions frozen first (rr-phone-review-b1-40; runs D and
+E, added at the same head, rr-phone-review-b1-42 and rr-phone-review-b1-43), on a clean tree dirty
+only by the splice, through `discriminate-ios` on the iOS simulator. The predictions, the patches,
+the drivers and the logs are in `results/transcripts/T9f/`, their local paths shortened. Gates: the
+simulator suite, 260 passed, 0 failed, 0 skipped, and `scripts/gate.sh fast` PASSED on 72d953ea's
+staged tree; `scripts/gate.sh` (full, the app frontend skipped) and `scripts/gate.sh win` PASSED on
+d98236eb's, and only `ios/` and documents changed between the two. CI at 72d953ea: run 49978386549,
+18 passed, 7 skipped, 0 failed.)*
+
+- **owed/release-readiness/t9/50 — every approval row shows a short text, its full explanation one
+  tap away, and an icon guide lists every mark the rows draw**
+  - **What shipped** (PR #958): each change is a short line that still names the fact approved, with
+    a Details button; a detail screen per change holds the full text and the whole values, with
+    Previous and Next (2237b11d); one list, `ApprovalGlyph` and `ApprovalMarker`, gives the rows and
+    the icon guide their marks (eb5cfa51, ca22ef8f). Rulings rr-phone-compose-plan-1,
+    rr-phone-review-b1-1, rr-phone-review-b1-28.
+  - **The pins, each splice at 72d953ea** (panoptest `discriminate-ios`). The glyph check,
+    `ApprovalScreenGlyphs/noRowShowsAGlyphItsValueDoesNotHold()`: splice a (`ba0f0b4e1c7207f7`), the
+    typesetting language off the detail screen: `20261217-045633Z-52538-000000` MET, 1 run / 1
+    failed, 143 issues, each an added glyph in the disclosed text. Splice b (`dc1855a596c0a732`), a
+    row's title limited to one line: `20261217-045710Z-53548-000000` MET, 1 run / 1 failed, 66
+    issues, each a cut text on a member or relay row. Control: `20261217-045556Z-51460-000000`
+    VIOLATED, 1 run / 1 passed. The source check,
+    `ApprovalRowSources/theRowFilesBuildNoLocalizedText()`: splice c (`84df572b6eeafa24`), the
+    warning's text as a localizable literal: `20261217-045824Z-55540-000000` MET, 1 run / 1 failed,
+    the one issue naming `ApprovalShortCopy.swift` line 103. Splice e (`63fd3c58f270c7d1`), a
+    heading of the detail screen as a localizable literal: `20261217-050628Z-14405-000000` MET, 1
+    run / 1 failed, the one issue naming `ChangeDetailView.swift` line 225. Control:
+    `20261217-045750Z-54776-000000` VIOLATED, 1 run / 1 passed.
+  - **Not pinned by a run:** that each Details button opens its own change, and that Previous and
+    Next open a change at its top; both were seen in simulator runs by hand. VoiceOver itself and a
+    device were not tried. The tests the two local review rounds added failed under their faults in
+    runs that are not cited here.
+  - **Deviations:** the request-building steps do not use the icons, because the phone has none yet;
+    owed/release-readiness/t14/02 carries that to the first one. The source check does not see a
+    navigation link's or a screen title's literal (owed/release-readiness/t14/03).
+- **owed/release-readiness/t9/41 — a new machine's local name is repeated whole under its one-line
+  field, inside the screen-wide glyph check**
+  - **What shipped** (PR #958): the review repeats the field's text under it, as "Local name: …"
+    (db80c526). Import fills the field from the request's proposal, so a proposal shows whole before
+    anyone edits it.
+  - **The pin, at 72d953ea**: the same glyph check, whose case "new member, a long local name typed"
+    holds a 64-byte name with no space. Splice d (`1c94440e64e07315`), the repeated name limited to
+    one line: `20261217-050246Z-84491-000000` MET, 1 run / 1 failed, 6 issues, each that case's text
+    cut. Control: `20261217-045556Z-51460-000000`, as above.
+  - **Deviations:** the fixture puts the 64-byte name in the field, not in the request's proposal;
+    the step from the proposal to the field is read from the code (`ContentView.swift`), not pinned.
+    The field itself stays one line and outside the check, by rr-petname-field-1.
+
 ## Appendix A — W1 operator checklist (the Apple portal)
 
 1. Confirm the Proxenos Systems PBC developer membership is Active; record
@@ -7012,7 +7393,8 @@ durable step; the restart window that remains is an accepted risk for the
 release, owed/release-readiness/t13/48: after an agora restart a revoked device
 can be admitted again until a member in both its old and the current epoch
 reconnects — measured 3.42 ms for that member's fetch and publish, a window
-derived at ≤ ~105 s per online such member and unbounded with none) · 0073 (a CLI-launched sandbox loses egress when its
+derived at ≤ ~105 s per online such member and unbounded with none; items 2–4
+and 6 stay open, not release-gating) · 0073 (a CLI-launched sandbox loses egress when its
 launcher exits — accepted risk 2026-10-18; the CLI now ends an orphan
 from any owner session, T13) · 0102 (coordinator carriage of grant sets) ·
 0112 (noncanonical host names — Resolved 2026-10-29, T13g) · 0118 (a stop failure retires a live sandbox —

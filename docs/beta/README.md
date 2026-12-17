@@ -28,10 +28,10 @@ renew.
 | What | What's in it | Where it's kept | For how long |
 |---|---|---|---|
 | Your subscription or grant | your root's fingerprint (a hash of its public key), the grant's end date, and for a sandbox purchase Apple's transaction id and its status | the beta entitlement service's database | until the beta ends; the database is destroyed within 30 days after that |
-| The entitlement service's log | a note each time your machines fetch their daily pass, and one each time Apple sends a notification about your purchase. Neither names your root, your machines or your purchase; never your IP address, and the web proxy keeps no access log | the service's container log | at most about 7 days: the log is deleted weekly |
+| The entitlement service's log | a note each time your machines fetch their daily pass, one each time the app ties a purchase to your root, and one each time Apple sends a notification about your purchase. None of them names your root, your machines or your purchase; never your IP address, and the web proxy keeps no access log | the service's container log | at most about 7 days: the log is deleted weekly |
 | The web proxy's error log | your IP address, only if a request fails at the proxy (for example during the few seconds of the weekly restart) | the entitlement host's system journal, kept in memory only and never written to disk | at most about 8 days, or until the entitlement host restarts |
 | Who you are ↔ your root's fingerprint | your name or email beside your fingerprint | the operator's private notes, never the repository | deleted within 30 days of the beta's end |
-| The relay's memory | which meshes and machines are connected | memory only | while the relay runs |
+| The relay's memory | which meshes and machines are connected, and the IP address and port each machine connects from | memory only | while the relay runs |
 | The relay's system log | the relay's own status messages, and notes of connections it failed to set up. Your machines' IP addresses, their mesh ids and your root's fingerprint are not written there, though an error message is not filtered and could include an IP address or a mesh id | the relay host's system journal, kept in memory only and never written to disk | at most about 8 days, or until the relay host restarts |
 | TestFlight | your Apple identity as a tester, crash reports, and any feedback or screenshots you send | Apple; the crash reports and feedback Apple passes on to us are kept in App Store Connect | Apple's policy |
 
@@ -56,10 +56,11 @@ anyone.
   yet: its ceremony composer only handles changes that touch no grants, and
   the tool that composes a new mesh doesn't ship in any download. So
   onboarding is a session with the operator.
-- **Your machines' certificates last 90 days** (30 days if the 90-day change
-  hasn't shipped yet when you join). Before they lapse, you sign a renewal
-  ceremony on your phone. If they lapse, your machines stop reaching each
-  other until you do.
+- **Your machines' certificates last 90 days.** Before they lapse, you sign a
+  renewal ceremony on your phone. If they lapse, your machines stop reaching
+  each other until you do.
+- **A machine can stay off the mesh after its network comes back.** If one
+  does, restart the Proxenos daemon on that machine; that brings it back.
 - **Losing your phone means re-pairing.** The root key lives in the phone's
   Secure Enclave and can't be backed up or restored. A new phone means a new
   root and setting up each machine again.

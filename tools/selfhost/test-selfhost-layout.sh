@@ -342,5 +342,91 @@ install_unhealthy install-unhealthy-no-updater no "$SKIPPED" "$AGAIN_BUNDLE" "$O
 install_unhealthy install-unhealthy-source-build source "$SKIPPED" "this checkout, still at ffff0006" \
   "a new commit, or the tree turning clean or dirty" "$tmp/install-unhealthy-source-build/home/checkout/proxenos-test-client"
 
+# The smoke boots a candidate as an installed seat runs it: the default
+# credential backend, never the test-only memory one (a later change takes it
+# out of builds that do not ask for it), with the backend doctor skipped so an
+# empty state dir reaches no keychain, and the IPC socket pinned to the
+# throwaway dir. The real smoke() runs against a stub proxd that records what
+# it was given; wait_http_200 is the one function replaced, to wait for that
+# record instead of a port.
+mkdir -p "$tmp/smoke-rec"
+cat >"$tmp/stub-proxd" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$@" >"$SMOKE_REC/args"
+printf '%s\n' "${XDG_RUNTIME_DIR-unset}" >"$SMOKE_REC/runtime"
+printf '%s\n' "${TMPDIR-unset}" >"$SMOKE_REC/tmpdir"
+printf '%s\n' "${PROXENOS_SKIP_BACKEND_DOCTOR-unset}" >"$SMOKE_REC/skip"
+exec sleep 30
+EOF
+chmod +x "$tmp/stub-proxd"
+SMOKE_REC="$tmp/smoke-rec" drive smoke-default-backend '
+  wait_http_200() {
+    local i
+    for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+      [ -s "$SMOKE_REC/skip" ] && return 0; sleep 0.25
+    done
+    return 1
+  }
+  smoke "$FIX/stub-proxd" || { echo "smoke returned non-zero"; exit 1; }
+  grep -Eq -- "^--backend(=|\$)" "$SMOKE_REC/args" && { echo "the smoke passed --backend"; exit 1; }
+  grep -Fxq -- memory "$SMOKE_REC/args" && { echo "the smoke asked for the memory backend"; exit 1; }
+  [ "$(cat "$SMOKE_REC/skip")" = 1 ] || { echo "PROXENOS_SKIP_BACKEND_DOCTOR is $(cat "$SMOKE_REC/skip"), not 1"; exit 1; }
+  state="$(grep -Fx -A1 -- --state-dir "$SMOKE_REC/args" | tail -n 1)"
+  [ -n "$state" ] && [ "$(cat "$SMOKE_REC/runtime")" = "$state" ] \
+    || { echo "XDG_RUNTIME_DIR is not the smoke'"'"'s throwaway state dir"; exit 1; }
+  [ "$(cat "$SMOKE_REC/tmpdir")" = "$state" ] \
+    || { echo "TMPDIR is not the smoke'"'"'s throwaway state dir"; exit 1; }
+  listen="$(grep -Fx -A1 -- --http-listen "$SMOKE_REC/args" | tail -n 1)"
+  [ "$listen" = "127.0.0.1:$SMOKE_PORT" ] \
+    || { echo "the smoke listens on $listen, not 127.0.0.1:$SMOKE_PORT"; exit 1; }
+  echo RESULT=default-backend'
+expect smoke-default-backend 'RESULT=default-backend'
+
+# A smoke port something already answers on is refused before the candidate
+# boots: its failed HTTP bind only warns, so the occupant would answer for it.
+# The occupant here serves a 200 at /v1/models, so a smoke that boots anyway
+# reads it and passes; the row also checks the stub proxd never started.
+mkdir -p "$tmp/smoke-busy-rec" "$tmp/smoke-busy-www/v1"
+printf '{}\n' >"$tmp/smoke-busy-www/v1/models"
+SMOKE_REC="$tmp/smoke-busy-rec" drive smoke-refuses-a-busy-port '
+  SMOKE_PORT=18646
+  python3 -I -m http.server --bind 127.0.0.1 --directory "$FIX/smoke-busy-www" "$SMOKE_PORT" \
+    >/dev/null 2>&1 &
+  srv=$!
+  trap '"'"'kill "$srv" 2>/dev/null'"'"' EXIT
+  wait_http_200 "http://127.0.0.1:$SMOKE_PORT/v1/models" 5 \
+    || { echo "the occupant never answered on $SMOKE_PORT"; exit 1; }
+  smoke "$FIX/stub-proxd" && { echo "the smoke passed on a port something already answers on"; exit 1; }
+  [ -e "$SMOKE_REC/args" ] && { echo "the smoke booted the candidate on a busy port"; exit 1; }
+  echo RESULT=refused'
+expect smoke-refuses-a-busy-port 'RESULT=refused'
+
+# A listener that accepts and never answers is refused too: only a refused
+# connection reads as a free port. The listener binds before it says ready,
+# and the kernel completes the connection from its backlog, so the probe's
+# request waits out its 3 s and reads no answer.
+mkdir -p "$tmp/smoke-silent-rec"
+cat >"$tmp/silent-listener.py" <<'EOF'
+import socket, sys, time
+s = socket.socket()
+s.bind(("127.0.0.1", int(sys.argv[1])))
+s.listen(8)
+open(sys.argv[2], "w").close()
+time.sleep(60)
+EOF
+SMOKE_REC="$tmp/smoke-silent-rec" drive smoke-refuses-a-silent-listener '
+  SMOKE_PORT=18647
+  python3 -I "$FIX/silent-listener.py" "$SMOKE_PORT" "$FIX/silent-ready" >/dev/null 2>&1 &
+  srv=$!
+  trap '"'"'kill "$srv" 2>/dev/null'"'"' EXIT
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    [ -e "$FIX/silent-ready" ] && break; sleep 0.25
+  done
+  [ -e "$FIX/silent-ready" ] || { echo "the listener never bound $SMOKE_PORT"; exit 1; }
+  smoke "$FIX/stub-proxd" && { echo "the smoke passed on a port a silent listener holds"; exit 1; }
+  [ -e "$SMOKE_REC/args" ] && { echo "the smoke booted the candidate beside a silent listener"; exit 1; }
+  echo RESULT=refused'
+expect smoke-refuses-a-silent-listener 'RESULT=refused'
+
 if [ "$fails" -ne 0 ]; then echo "test-selfhost-layout: $fails row(s) FAILED"; exit 1; fi
 echo 'test-selfhost-layout: every row PASSED'

@@ -170,6 +170,12 @@ idna_adapter = "=1.1.0"
 # byte pass-through (the dispatch forward streams the backend body verbatim).
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
 proptest = "1"
+# android-s1 (operator-approved 2026-12-16): grapheme clusters, so the root
+# ceremony crate counts text the way Swift's `Character` does.
+unicode-segmentation = "1"
+# android-s1 (operator-approved 2026-12-16): NFC/NFKC, so the root ceremony
+# crate compares and folds text as Swift's `String` does.
+unicode-normalization = "0.1"
 # Structured fuzz/proptest inputs (one generator set, two engines). This direct
 # edge is `arbitrary`'s only path into the lock; `zip` 9 no longer brings it.
 arbitrary = { version = "1.4", features = ["derive"] }
@@ -388,22 +394,27 @@ ts-rs = { version = "12", features = ["serde-compat"] }
 # them 1.5.0's bound on the relay handshake (#4621); and 1.5.0 takes noq
 # 1.5.0, whose noq-udp carries upstream's fix for a busy spin in the macOS
 # receive path (read in its diff, not reproduced here).
+# Floor 1.7.0 (2026-12-15): its default `tls-ring-ml-kem` feature makes the
+# QUIC and relay TLS key exchange offer X25519MLKEM768 first, keeping X25519
+# for older peers, on ring (ml-kem is RustCrypto's, via noq-proto); 1.6.0
+# adds relay protocol v3 (not enabled here) and the QAD server hardening.
 # A caret, not an exact pin: Cargo.lock holds the resolved version, and the
 # floor keeps a resolution off every release without the fix. An iroh move
 # is a transport change: diff the lock by edges, run
 # `relay_outage_does_not_spin` (crates/proxenos-agora/tests/coord/
 # path_open_spin.rs, #[ignore]d; panoptest `discriminate-ignored`) and check
 # a mixed-version fleet interoperates.
-iroh = "1.5.0"
+iroh = "1.7.0"
 # byzantion/2.1 (ADR 0010 / fork 1): the embedded relay half of proxenos-agora —
 # the spike's relay-server graduated into the workspace. Server-side only (the
 # `server` feature is enabled at the consumer); optional/feature-gated exactly
 # like iroh, so the default `--workspace` gate never compiles it while the full
 # transitive tree sits in the lock for cargo-deny (vetted green at 2.1 start
 # under [graph].targets; pulls a second reqwest major — warn-only under [bans]).
-# Floor 1.5.0 with iroh's (above): the relay-server fixes and the handshake
-# bound agora embeds.
-iroh-relay = "1.5.0"
+# Floor 1.7.0 with iroh's (above): the relay-server fixes and the handshake
+# bound agora embeds, and the post-quantum default provider agora's relay TLS
+# uses.
+iroh-relay = "1.7.0"
 # byzantion/2.1 (the ratified mDNS rider): LAN address lookup. iroh 1.0
 # externalized mDNS — the 0.x in-tree `discovery-local-network` feature does
 # not exist; the mechanism is this adapter crate over the swarm-discovery
@@ -458,6 +469,11 @@ proxenos-mesh = { path = "crates/proxenos-mesh" }
 # else in the workspace — no store, mesh, prover, or routing edge, so the
 # verify path cannot acquire an I/O dependency.
 proxenos-grants = { path = "crates/proxenos-grants" }
+# android-s1 (the Android root app's S1): the root phone's ceremony logic,
+# pure — the request decode, baseline rules, preflight, both diffs and the
+# approval rows — used by the Android app; iOS keeps its Swift until a later
+# decision moves it.
+proxenos-root-ceremony = { path = "crates/proxenos-root-ceremony" }
 # gortyn/phase-7 (decision 18): the YubiKey PIV attestation decode — ONE
 # function and the ONE two-arm refusal predicate, shared by the daemon's
 # enrollment read, the Linux helper and the Mac helper's FFI. Its only
@@ -519,4 +535,11 @@ opt-level = 2
 [profile.dev.package.crypto-bigint]
 opt-level = 2
 [profile.dev.package.sha2]
+opt-level = 2
+# The same for Ed25519 (owed/release-readiness/t13/170): the cert verifier checks
+# every non-empty capability key slot for exactly prime order, a full scalar
+# multiplication, and the mesh tests whose certs carry a key bound on it
+# unoptimized. The name matches both curve25519-dalek versions in the lock
+# (ed25519-dalek 2's and iroh's). Codegen-only, release profile untouched.
+[profile.dev.package.curve25519-dalek]
 opt-level = 2

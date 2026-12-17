@@ -9,6 +9,10 @@ sessions; `CLAUDE.md`'s Workflow conventions point here.
   green head with `tools/fleet/enqueue.sh <pr> --head <sha>` (`gh pr merge`
   cannot); a queued branch cannot be pushed; rollback = dequeue all + ruleset
   `disabled` (followups §"Merge queue on `main`").
+- **A fork's workflow run is never approved while a self-hosted runner label
+  exists**: that sentence in the follow-ups' self-hosted CI fleet item is PRD
+  REL-3's written never-approve rule; a wanted outside change is re-pushed as
+  an internal branch after review.
 - **Draft commit messages on a local model by default**: the `local-draft`
   skill (the user's `/draft-commit`); a kept local draft adds a
   `Draft-Provenance:` trailer; `Co-Authored-By` stays for the code

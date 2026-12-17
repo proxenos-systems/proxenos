@@ -390,7 +390,8 @@ checkout, that is the command to run:
 inference-routing-only, so the slow guest build is skipped, exactly as macOS CI does;
 **on Linux that default does not boot** — set `SELFHOST_BASE_IMAGE`, see below), copies + signs
 a stamped `proxd-<sha>`,
-**smoke-tests it in isolation** (a throwaway port + temp state + memory backend:
+**smoke-tests it in isolation** (a throwaway port + temp state + the default
+credential backend with its doctor skipped, so no keychain call:
 boot, `GET /v1/models`, expect 200 — no inference cost, no collision with the
 running daemon), then repoints `current` and restarts. It **verifies** the live
 daemon on `:8645/healthz`, waiting up to 120 s because proxd answers only after

@@ -127,6 +127,15 @@ Severity is the reviewer's; every one is FOLDED unless marked otherwise.
    same snapshot (`peer_not_member`). This bounds admission of new requests,
    not completion of a sign admitted before expiry; the shared membership path is
    [`future/0120`](../../future/0120-membership-is-time-blind-between-snapshot-installs.md).
+
+   > **Errata (2026-12-16, coordinator-roles part 1,
+   > `rr-coord-roles-refusal-log-1`).** Ruling 3's bound stands. The mesh
+   > layer now makes the expiry check first, at open and per request, so an
+   > expired requester gets no answer in place of `peer_not_member`, with no
+   > refusal row and one WARN per connection. The key-holding seat's own check
+   > stands behind it. Left beside the unedited ruling because editing a
+   > closed review rewrites the record of what that phase believed.
+
 4. **The open-time coverage gate (lenses a, h; lens g called it strictly
    good).** *Ruled:* ratified with the corrected predicate (finding 14).
 

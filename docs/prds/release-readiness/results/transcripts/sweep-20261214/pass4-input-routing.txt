@@ -1,0 +1,27 @@
+crates/proxenos-routing/src/codec.rs:172:5: replace filter_stage_to_proto -> proto::FilterStageProto with Default::default()
+crates/proxenos-routing/src/codec.rs:240:5: replace near_miss_to_proto -> proto::NearMissProto with Default::default()
+crates/proxenos-routing/src/codec.rs:259:5: replace unresolved_to_proto -> proto::UnresolvedProto with Default::default()
+crates/proxenos-routing/src/codec.rs:249:5: replace no_eligible_to_proto -> proto::NoEligiblePoolProto with Default::default()
+crates/proxenos-routing/src/engine.rs:315:59: replace + with * in evaluate_pool
+crates/proxenos-routing/src/engine.rs:335:9: delete match arm CapabilityClass::Small in class_rank
+crates/proxenos-routing/src/engine.rs:336:9: delete match arm CapabilityClass::Mid in class_rank
+crates/proxenos-routing/src/scorer.rs:296:9: delete match arm Residency::NotServed in residency_score
+crates/proxenos-routing/src/scorer.rs:344:74: replace / with * in network_distance_score
+crates/proxenos-routing/src/scorer.rs:346:47: replace + with * in network_distance_score
+crates/proxenos-routing/src/scorer.rs:346:47: replace + with - in network_distance_score
+crates/proxenos-routing/src/scorer.rs:364:37: replace || with && in cost_score
+crates/proxenos-routing/src/scorer.rs:381:20: replace match guard max_tput > 0.0 with true in throughput_score
+crates/proxenos-routing/src/scorer.rs:381:29: replace > with >= in throughput_score
+crates/proxenos-routing/src/scorer.rs:426:28: replace > with >= in SizeMetric::choose
+crates/proxenos-routing/src/scorer.rs:434:28: replace > with >= in SizeMetric::choose
+crates/proxenos-routing/src/scorer.rs:452:24: replace match guard max > 0.0 with true in SizeMetric::bonus
+crates/proxenos-routing/src/scorer.rs:452:28: replace > with >= in SizeMetric::bonus
+crates/proxenos-routing/src/snapshot.rs:178:9: replace RegistrySnapshot::backend_for -> Option<&BackendInstance> with None
+crates/proxenos-routing/src/store.rs:153:5: replace now_ts -> Result<String, RoutingError> with Ok(String::new())
+crates/proxenos-routing/src/store.rs:153:5: replace now_ts -> Result<String, RoutingError> with Ok("xyzzy".into())
+crates/proxenos-routing/src/types.rs:63:5: replace policy_preset_from_str -> Result<PolicyPreset, RoutingError> with Ok(Default::default())
+crates/proxenos-routing/src/types.rs:64:9: delete match arm "prefer_local" in policy_preset_from_str
+crates/proxenos-routing/src/types.rs:66:9: delete match arm "prefer_cheapest" in policy_preset_from_str
+crates/proxenos-routing/src/types.rs:65:9: delete match arm "prefer_fastest" in policy_preset_from_str
+crates/proxenos-routing/src/types.rs:67:9: delete match arm "prefer_largest_model" in policy_preset_from_str
+crates/proxenos-routing/src/types.rs:132:13: delete match arm "any" in AliasTarget::from_storage

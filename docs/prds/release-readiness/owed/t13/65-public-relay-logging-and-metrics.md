@@ -11,7 +11,7 @@
 
 **Logging on each public relay:**
 - A build of agora that includes the `future/0188` fix.
-- The journald drop-in from beta-2's runbook (`docs/beta/operator-runbook.md:541-544`, §B5):
+- The journald drop-in from the runbook's §B5 (`docs/beta/operator-runbook.md`):
   `Storage=volatile`, `MaxRetentionSec=7day`, `MaxFileSec=1day`.
 - `events_jsonl` unset.
 
@@ -19,8 +19,8 @@
 that no open owed item and no W2 or W3 step reads them. The purge is one-way; the transcripts
 survive it.
 
-**The PRD's data inventory:** the same change updates beta-2's data-inventory rows for the relay
-(beta-2 `docs/prds/release-readiness/README.md:555-556`).
+**The PRD's data inventory:** the same change updates the relay rows of the PRD's §Data inventory
+(`docs/prds/release-readiness/README.md`).
 
 **Aggregate relay metrics, when built:**
 - Counters and gauges only, with coarse labels (relay, region).
@@ -32,4 +32,13 @@ survive it.
 ## Bounds
 
 - Building the metrics is not needed to fix this item; the constraints above are.
-- A candidate to fold into the planned rebuild of fsn1 on iroh 1.4.1.
+- A candidate to fold into the planned rebuild of fsn1 on the workspace's iroh (1.7.0 since the iroh 1.7.0 move; 1.5.0 from #876).
+
+## Progress (2026-12-12)
+
+The beta relay has the logging part, as recorded: read-only reads on 2026-11-12 measured its `info`
+lines to hold no client IP, no seat's endpoint id and no root hash (rr-w2-docs-3), and its journal
+is configured memory-only for about eight days with the events file unset (the PRD's §Data
+inventory, the beta relay journal row; H14). No host read of that setting is recorded (the beta
+runbook's Part D). The production relay's part remains: its drop-in, `events_jsonl` unset, and the
+purge of its old logs. The item stays Owed.

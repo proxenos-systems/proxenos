@@ -1,0 +1,37 @@
+#!/bin/bash
+# phone-review-b1, the cited run D at 72d953ea, after the batch frozen as f07a5be3. Run as the mac-dev lock's own CMD.
+# usage: run-cited-d.sh WORKTREE PATCH_DIR
+set -u
+cd "$1" || exit 9
+SP=$2
+HEADWANT=72d953ea0bb6892d8ed3219c2cf3efd73eae09bf
+APP=ios/ProxenosRoot/ProxenosRoot
+FILES="$APP/ApprovalRows.swift ios/ProxenosRoot/ProxenosRootTests/ApprovalScreenGlyphs.swift"
+GLYPHS='ProxenosRootTests/ApprovalScreenGlyphs/noRowShowsAGlyphItsValueDoesNotHold()'
+echo "START $(date) HEAD $(git rev-parse HEAD) dirty=$(git status --porcelain | wc -l | tr -d ' ') load $(sysctl -n vm.loadavg)"
+[ "$(git rev-parse HEAD)" = $HEADWANT ] || { echo WRONG-HEAD; exit 7; }
+[ -z "$(git status --porcelain)" ] || { echo DIRTY; exit 7; }
+PRE=$(shasum -a 256 $FILES); echo "$PRE"
+IN=""
+# A stop of any kind takes the patch out again, so the tree is never left spliced.
+trap '[ -z "$IN" ] || git apply -R "$SP/$IN" && [ "$(shasum -a 256 $FILES)" = "$PRE" ] && echo "tree as at HEAD" || echo RESTORE-FAILED' EXIT
+run() { # LABEL TEST KIND "RUN PASSED FAILED"
+  echo "== $1 $(date)"
+  out=$(panoptest run --json discriminate-ios --root "$PWD" --param "test=$2" </dev/null); jq -c '{run_id, verdict}' <<<"$out"
+  id=$(jq -r .run_id <<<"$out")
+  got=$(jq -r '.verdict as $v | ($v.counts.tests // {}) as $t | "\($v.kind) \($t.run) \($t.passed) \($t.failed)"' ".panoptest/runs/$id/meta.json")
+  echo "RUN $id => $got (want $3 $4)"
+  [ "$got" = "$3 $4" ] || { echo "MISS: stopping the batch"; exit 6; }
+}
+splice() { # PATCH FILE
+  echo "== APPLY $1"; git apply -v "$SP/$1" 2>&1 || { echo APPLY-FAILED; exit 8; }
+  IN=$1; echo "spliced $(shasum -a 256 "$2")"
+}
+restore() {
+  git apply -R "$SP/$IN" || { echo RESTORE-FAILED; exit 8; }
+  IN=""; touch $FILES
+  [ "$(shasum -a 256 $FILES)" = "$PRE" ] || { echo RESTORE-MISMATCH; exit 8; }
+  echo "restored $(date)"
+}
+splice d-readback-one-line.patch $APP/ApprovalRows.swift; run "D" "$GLYPHS" met "1 0 1"; restore
+echo "END $(date) dirty=$(git status --porcelain | wc -l | tr -d ' ')"

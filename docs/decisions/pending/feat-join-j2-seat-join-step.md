@@ -2,26 +2,26 @@
 |---|---|---|
 | rr-856-last-docs-1 | 2026-11-25 | Spent. Operator, on the four docs findings of #856's last scoped review: they are corrected now, in the one docs commit that files owed t9/88, rather than held as a second owed item; they are the guide's node-name paragraph, t9/45's back-reference to t9/74, a blank line in t9/61 and t9/61's Filed header. |
 | rr-856-last-triage-1 | 2026-11-25 | Spent. Arbiter, ruled in part (the operator decided the rest): of #856's last scoped review (run 45751142889), no finding breaks behaviour that worked; its four code findings and the summary-only one in the shared Windows file primitive became one owed item, t9/88, with candidates for closing it and no code change; the operator had the four docs corrections made in the same docs commit as the filing, and no run is made for it. |
-| rr-856-nolinks-limit-1 | 2026-11-25 | Operator: the rule rr-856-cert-triage-1 set for a new mesh key on a file system without hard links stands, the in-place path only for link errors that mean no hard links; what each platform does there is a stated limit in owed t9/61, with no code change and no run on another machine. |
+| rr-856-nolinks-limit-1 | 2026-11-25 | Operator: the rule rr-856-cert-triage-1 set for a new mesh key on a file system without hard links stands, the in-place path only for link errors that mean no hard links; what each platform does there is a stated limit in owed t9/61, with no code change and no run on another machine. [§](#rr-856-nolinks-limit-1--a-mesh-key-on-a-file-system-without-hard-links-stays-a-stated-limit) |
 | rr-856-scoped-amend-1 | 2026-11-25 | Spent. Arbiter, adding to rr-856-scoped-triage-1 after a note the operator passed on: the node-name rewrite is proved by splices of the rewritten function, each caught by a named test, a pin added where none catches one; and owed t9/54, numbered on 2026-11-17 and never filed, is filed in this round's docs commit. |
 | rr-856-key-sentence-1 | 2026-11-25 | Spent. Operator: approved the same clause, unchanged, where the file a failed step left is the new mesh key itself rather than a temp. |
-| rr-856-scoped-answers-1 | 2026-11-25 | Operator, on the scoped review of #856's commits after its merge of main: both places where the mesh key's creation removes a file after a failed step name a failed removal with the clause approved for the join, the step's cause underneath; and one more scoped review of the new fix commits is the last round, after which only a finding that breaks behaviour is fixed in #856 and the rest become owed items. |
+| rr-856-scoped-answers-1 | 2026-11-25 | Spent. Operator, on the scoped review of #856's commits after its merge of main: both places where the mesh key's creation removes a file after a failed step name a failed removal with the clause approved for the join, the step's cause underneath; and one more scoped review of the new fix commits is the last round, after which only a finding that breaks behaviour is fixed in #856 and the rest become owed items. |
 | rr-856-scoped-triage-1 | 2026-11-25 | Spent. Arbiter, ruled in part (the operator decided the rest): of the scoped review of #856's commits after its merge of main (run 45740634670), a temp already gone is not reported as left, and the pin for it restores its directory on any exit; the node-name rule is written once for daemon start and `proxd identity`; owed t9/74 cites t9/45; the guide's identity step names the override; and `proxd identity`'s look at the node-name pin before its lock is a stated limit in owed t9/61. |
 | rr-856-f1-sentence-1 | 2026-11-25 | Spent. Operator: approved, with a next step added, the clause a join prints when removing its temp after a failed step fails too: it names the file that was left and says to delete it by hand. |
 | rr-856-local-read-triage-1 | 2026-11-25 | Spent. Arbiter: of the local read of #856's first two fix-round commits (a separate reviewer session read them by sha, since the PR review's range could not hold them apart from the PR's merge of main), a failed removal after a failed write or link is named in the error at both sites (F1); the two gaps the read traced by hand in what the tests cover are not changed (F2, F3); and two rows pin that relay_selection can settle a relay mix (F4). |
 | rr-856-fix4-eperm-1 | 2026-11-25 | Operator, replacing in part rr-856-fix4-libc-1 and rr-856-cert-triage-1's fix 4: on Linux, a link that fails with EPERM also takes the mesh key's in-place create-new, which still never replaces a key; Linux documents EPERM for a file system without hard links, as vfat is (read, not measured on a vfat mount); the extended pin gets one proof run on odin, with the error given by the test. [§](#rr-856-fix4-eperm-1--on-linux-eperm-from-the-link-also-makes-the-key-in-place) |
-| rr-856-pass-call-1 | 2026-11-25 | Arbiter: after #856's record pass, eleven corrections narrow sentences of its record texts (the ledger fragment and owed t9/61, t9/68 and t9/74) to what the code and the record show, or make a status true, and the code comments that carried two of those claims are worded to match; no behaviour changes and no run is made. |
-| rr-856-fix6-declined-1 | 2026-11-25 | Arbiter, replacing in part rr-856-cert-triage-1's fix 6: declined, the failure case was run and leave did not refuse; the behaviour is pinned instead. |
+| rr-856-pass-call-1 | 2026-11-25 | Spent. Arbiter: after #856's record pass, eleven corrections narrow sentences of its record texts (the ledger fragment and owed t9/61, t9/68 and t9/74) to what the code and the record show, or make a status true, and the code comments that carried two of those claims are worded to match; no behaviour changes and no run is made. |
+| rr-856-fix6-declined-1 | 2026-11-25 | Spent. Arbiter, replacing in part rr-856-cert-triage-1's fix 6: declined, the failure case was run and leave did not refuse; the behaviour is pinned instead. |
 | rr-856-fix4-libc-1 | 2026-11-25 | Partly superseded by rr-856-fix4-eperm-1. Arbiter: proxenos-mesh takes the workspace `libc` dependency, unix-only and under its `mesh` feature, so the mesh key's in-place fallback is chosen by libc's own ENOTSUP and EOPNOTSUPP values rather than numbers copied by hand. [§](#rr-856-fix4-libc-1--the-mesh-keys-fallback-codes-come-from-libc) |
-| rr-t974-scope-2 | 2026-11-18 | Operator: owed t9/74 (`evidence.mjs touched` does not read pins that only docs cite) is low and blocks nothing; owed t9/75 (a census of pins cited in closed docs) blocks the public release. |
-| rr-t974-scope-1 | 2026-11-18 | Arbiter: a census of the pins that closed docs cite, edited in merged work without a `Re-verified:` trailer, is warranted before the public release, as its own owed item (t9/75), apart from the tooling gap (t9/74). |
+| rr-t974-scope-2 | 2026-11-18 | Operator: owed t9/74 (`evidence.mjs touched` does not read pins that only docs cite) is low and blocks nothing; owed t9/75 (a census of pins cited in closed docs) blocks the public release. [§](#rr-t974-scope-2--the-two-evidence-gaps-and-what-each-blocks) |
+| rr-t974-scope-1 | 2026-11-18 | Spent. Arbiter: a census of the pins that closed docs cite, edited in merged work without a `Re-verified:` trailer, is warranted before the public release, as its own owed item (t9/75), apart from the tooling gap (t9/74). |
 | rr-856-cert-triage-1 | 2026-11-18 | Partly superseded by rr-856-fix6-declined-1; rr-856-fix4-eperm-1. Arbiter: of #856's certified review's findings, 1, 3, 4, 6 and 9 are fixed in #856, 2 is a stated limit and 8 is declined; the five record-cited pins the PR's store-open edit touched are re-verified with fresh splices; owed t9/74 is filed, and t9/75 beside it. The operator approved 5 and 10. [§](#rr-856-cert-triage-1--the-certified-reviews-findings) |
-| rr-exfat-custody-1 | 2026-11-17 | Operator: whether a state directory on a macOS exFAT mount without ownership passes the owner-only checks on every file becomes an owed item, with no change in #856; the item measures what a second account sees there, and then the operator picks refuse or warn. It is owed t9/54. |
-| rr-856-round2-fixes-1 | 2026-11-17 | Operator: the findings of #856's third outside read are fixed, including two older-code changes (the daemon's key and config decoders accept only strict hex; lock files never follow a symlink, so a daemon whose daemon.lock is a symlink refuses to start), followed by one more outside round; after it, only findings a stranger's input or a plain mistake can reach are fixed, and crafted files in the owner-only folder are stated limits. |
-| rr-856-behaviours-1 | 2026-11-17 | Operator: two #856 behaviours are approved. Join, leave and a key-making identity refuse, changing nothing, when the state directory cannot be searched, rather than repairing it silently. A retried join prepares the directory before refusing as interrupted (item 8b), kept as a stated limit, rather than reading the join record first. |
-| rr-856-guide-1 | 2026-11-17 | Arbiter: when `proxd leave` can prove nothing is the join's, it still names no file; the user guide says when leave names files and when it names none, and lists the files a join installs for the person to check before removing any. |
-| rr-856-delta-scope-1 | 2026-11-17 | Operator: of the second outside read's findings on #856, those that need no race are fixed in #856; the races that need a program running as the seat's own user are a stated limit under one owed item (t9/61); one more outside read covers the new fixes only. Arbiter: the exFAT finding stays owed t9/54, and item 8b stays the ruled order as a stated limit. |
-| rr-856-sr2a-1 | 2026-11-17 | Arbiter: the leave record-shape pin covers each half of its check on its own (a record with a short root, and one with a short endpoint, each refused by the shape sentence; a lone temp naming this machine with no root is kept), after a proof showed the pin held only the two halves together. Provisional pending the review round. |
+| rr-exfat-custody-1 | 2026-11-17 | Operator: whether a state directory on a macOS exFAT mount without ownership passes the owner-only checks on every file becomes an owed item, with no change in #856; the item measures what a second account sees there, and then the operator picks refuse or warn. It is owed t9/54. [§](#rr-exfat-custody-1--the-exfat-custody-gap-is-measured-before-a-choice) |
+| rr-856-round2-fixes-1 | 2026-11-17 | Operator: the findings of #856's third outside read are fixed, including two older-code changes (the daemon's key and config decoders accept only strict hex; lock files never follow a symlink, so a daemon whose daemon.lock is a symlink refuses to start), followed by one more outside round; after it, only findings a stranger's input or a plain mistake can reach are fixed, and crafted files in the owner-only folder are stated limits. [§](#rr-856-round2-fixes-1--strict-hex-no-follow-lock-files-and-crafted-files-as-limits) |
+| rr-856-behaviours-1 | 2026-11-17 | Operator: two #856 behaviours are approved. Join, leave and a key-making identity refuse, changing nothing, when the state directory cannot be searched, rather than repairing it silently. A retried join prepares the directory before refusing as interrupted (item 8b), kept as a stated limit, rather than reading the join record first. [§](#rr-856-behaviours-1--refuse-on-an-unsearchable-state-directory-a-retried-join-prepares-it-first) |
+| rr-856-guide-1 | 2026-11-17 | Arbiter: when `proxd leave` can prove nothing is the join's, it still names no file; the user guide says when leave names files and when it names none, and lists the files a join installs for the person to check before removing any. [§](#rr-856-guide-1--the-user-guide-says-when-leave-names-files) |
+| rr-856-delta-scope-1 | 2026-11-17 | Operator: of the second outside read's findings on #856, those that need no race are fixed in #856; the races that need a program running as the seat's own user are a stated limit under one owed item (t9/61); one more outside read covers the new fixes only. Arbiter: the exFAT finding stays owed t9/54, and item 8b stays the ruled order as a stated limit. [§](#rr-856-delta-scope-1--races-by-a-program-of-the-seats-own-user-are-a-stated-limit) |
+| rr-856-sr2a-1 | 2026-11-17 | Spent. Arbiter: the leave record-shape pin covers each half of its check on its own (a record with a short root, and one with a short endpoint, each refused by the shape sentence; a lone temp naming this machine with no root is kept), after a proof showed the pin held only the two halves together. Provisional pending the review round. |
 | rr-localnet-invariant-1 | 2026-11-17 | Operator: on macOS, a Mac on a mesh with no relay also needs proxd's Local Network permission; the mesh invariant says so, and the guide and the printed Mac comment tell a person to choose Allow. [§](#rr-localnet-invariant-1--the-local-network-permission-in-the-mesh-invariant) |
 | rr-join-j2-strings-3 | 2026-11-16 | Spent. Operator: approved, as written, the one line `proxd join` prints when it ignores a coordinator named in the join block because the snapshot signs no relay. |
 | rr-join-j2-strings-2 | 2026-11-16 | Spent. Operator: approved the no-relay lines' strings delta as listed, the changed other-machines comment included. |
@@ -45,6 +45,16 @@
 | rr-join-j2-code-1 | 2026-11-15 | Operator: the join code is 8 characters from a versioned hash of the installed snapshot and the endpoint id. [§](#rr-join-j2-code-1--the-join-code) |
 | rr-join-j2-plan-2 | 2026-11-15 | Arbiter: the join base part (the first build of the join design: the daemon's join, leave and identity commands)'s install record, printed config lines, `identity` lock rule, crate surface and strings review. [§](#rr-join-j2-plan-2--the-rest-of-the-join-base-plan) |
 | rr-join-j2-plan-1 | 2026-11-15 | Operator: daemon startup and the join commands share one lock file beside the state directory, taken first. [§](#rr-join-j2-plan-1--the-early-lock) |
+
+### rr-856-nolinks-limit-1 — a mesh key on a file system without hard links stays a stated limit
+
+- **Date:** 2026-11-25
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Creating a new mesh key uses a hard link. Where the file system has none, the key is written in place, and only for the link errors that mean exactly that. Does the rule change?
+- **Decision:** No. What each platform does there is a stated limit in owed t9/61, each fact marked by how it is known. No code change and no run on another machine.
+- **Why:** No state directory on such a file system is known or documented; a report of one reopens the question.
+- **Supersedes:** none
 
 ### rr-856-fix4-eperm-1 — on Linux, EPERM from the link also makes the key in place
 
@@ -82,6 +92,16 @@
   anyone noticing.
 - **Supersedes:** none
 
+### rr-t974-scope-2 — the two evidence gaps and what each blocks
+
+- **Date:** 2026-11-18
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** What do the two evidence-tooling items block?
+- **Decision:** Owed t9/74, the check that does not read pins only docs cite, is low and blocks nothing. Owed t9/75, the census of pins cited in closed docs, blocks the public release.
+- **Why:** The operator accepted the arbiter's recommendations.
+- **Supersedes:** none
+
 ### rr-856-cert-triage-1 — the certified review's findings
 
 - **Date:** 2026-11-18
@@ -110,6 +130,56 @@
     and 10 (relays sorted by the config's entitlement settings, with changed printed text).
 - **Why:** The stop rule (rr-856-round2-fixes-1). For 4, failing closed beats hiding a link error; for
   2, leave already names the file and gives by-hand steps.
+- **Supersedes:** none
+
+### rr-exfat-custody-1 — the exFAT custody gap is measured before a choice
+
+- **Date:** 2026-11-17
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** On a macOS exFAT mount without ownership the owner-only checks pass on every file. Is that fixed in the join work?
+- **Decision:** No change there. It becomes an owed item (t9/54) that measures what a second account sees on such a mount, and then the operator picks refuse or warn.
+- **Why:** The choice waits for the measurement.
+- **Supersedes:** none
+
+### rr-856-round2-fixes-1 — strict hex, no-follow lock files, and crafted files as limits
+
+- **Date:** 2026-11-17
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The third outside read of the join work found defects, two of them in older code. Which are fixed, and where does fixing stop?
+- **Decision:** All are fixed, with two changes of older behaviour: the daemon's key and config decoders accept only strict hex, and lock files never follow a symlink, so a daemon whose daemon.lock is a symlink refuses to start. One more outside round follows; after it, only findings that a stranger's input or a plain mistake can reach are fixed, and crafted files in the owner-only folder are stated limits.
+- **Why:** The operator accepted the recommendation.
+- **Supersedes:** none
+
+### rr-856-behaviours-1 — refuse on an unsearchable state directory; a retried join prepares it first
+
+- **Date:** 2026-11-17
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** What do join, leave and a key-making identity do when the state directory cannot be searched, and may a retried join change the directory before it refuses?
+- **Decision:** They refuse and change nothing, where they silently reset the directory's mode before. A retried join does prepare the directory before refusing as interrupted; this is kept as a stated limit.
+- **Why:** A running daemon cannot be ruled out without searching the directory, and the refusal names the file and the likely cause.
+- **Supersedes:** none
+
+### rr-856-guide-1 — the user guide says when leave names files
+
+- **Date:** 2026-11-17
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** A person whose transport key is missing or replaced is refused by leave, which then names no file, and by join, for the old record. Does the behaviour change?
+- **Decision:** No. When leave cannot prove anything is the join's it still names no file. The user guide says when it names files and when it names none, and lists the files a join installs, for the person to check before removing any.
+- **Why:** A list in the refusal would name files that leave has not proved are the join's.
+- **Supersedes:** none
+
+### rr-856-delta-scope-1 — races by a program of the seat's own user are a stated limit
+
+- **Date:** 2026-11-17
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The second outside read of the join work found defects, some of which need a race by a program running as the seat's own user. Are those fixed?
+- **Decision:** Findings that need no race are fixed. The races are a stated limit under owed t9/61. One more outside read covers the new fixes only. The arbiter adds: the exFAT finding stays owed t9/54, and a retried join still prepares the state directory before it refuses (item 8b), as ruled, and that is a stated limit.
+- **Why:** The operator accepted the arbiter's recommendation.
 - **Supersedes:** none
 
 ### rr-localnet-invariant-1 — the Local Network permission in the mesh invariant

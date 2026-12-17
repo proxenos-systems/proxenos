@@ -58,7 +58,10 @@ pre-check's lens includes a privacy read of each added or corrected entry
 (rule 4).
 
 **Why `medium` wherever findings are applied or posted.** The CLI's recipes
-(read from the binary the review job pins, 2.1.293): `low` targets min(files
+(read from the binary of CLI 2.1.293; at 2.1.345, which the review job now
+pins, the high recipe is rewritten as recall-first with no verify vote, and
+the medium and low recipes are not found as text, so the targets below are
+2.1.293's; owed t9/138): `low` targets min(files
 changed, 4) findings and does one more pass if it has fewer; `high` targets at
 least 5; `medium` asks that every finding be one a maintainer would act on,
 with a verify vote. A fixer applies whatever survives, so a padded recipe
@@ -116,9 +119,9 @@ listed below), and each fix a review asks for runs them again from step 1:
    it (red, with a parsed row), and the round's report names that run. A commit
    that changes a splice's own lines re-cuts that splice in that commit, its
    uncited run before it.
-2. **The local round and its fixes** (the round's steps are above; the skill is
-   not model-invocable, so a builder runs its steps by hand, whole and in order,
-   on its coordinator's go). Text a review triage already names goes in that
+2. **The local round and its fixes** (the round's steps are above; a builder
+   starts the skill itself, or runs its steps by hand, whole and in order, on
+   its coordinator's go). Text a review triage already names goes in that
    round's fix commit, whose message names both the code and the text; later
    text goes in one docs commit before step 6's freeze. That commit takes the
    local round unless it is kind (a); it, or that round's fix commit when the

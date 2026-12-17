@@ -8,7 +8,8 @@
 //!
 //!   peer version                              prints the built iroh/noq/iroh-relay
 //!   peer relay  <bind>                        plain-HTTP relay; prints READY <url> <versions>
-//!   peer accept <relay_url> <addr_file> <mode> echoes bi streams + datagrams; logs ACCEPT <versions>
+//!   peer accept <relay_url> <addr_file> <mode> echoes bi streams + datagrams; logs ACCEPT <versions>,
+//!                                             then KX <versions> kx=<group> per connection
 //!   peer dial   <relay_url> <addr_file> <mode> prints RESULT ...; exit 0 iff the cell passes
 //!
 //! mode = relay-only (both ends clear their IP transports, so the relay
@@ -113,6 +114,23 @@ async fn datagrams(conn: &Connection) -> Result<usize> {
     Ok(got)
 }
 
+/// The key exchange group this end's handshake agreed (rustls's name for
+/// it), read from noq's handshake data, which iroh does not re-export. A
+/// failed downcast reports `undowncastable` and an absent group `none`,
+/// never a group (run.sh reads either as an instrument fault).
+fn kx(conn: &Connection) -> String {
+    match conn
+        .handshake_data()
+        .map(|d| d.downcast::<noq::crypto::rustls::HandshakeData>())
+    {
+        Some(Ok(d)) => d
+            .negotiated_key_exchange_group
+            .map_or_else(|| "none".to_string(), |g| format!("{g:?}")),
+        Some(Err(_)) => "undowncastable".to_string(),
+        None => "none".to_string(),
+    }
+}
+
 fn selected(conn: &Connection) -> &'static str {
     let paths = conn.paths();
     match paths.iter().find(|p| p.is_selected()) {
@@ -160,6 +178,7 @@ async fn main() -> Result<()> {
             while let Some(incoming) = ep.accept().await {
                 tokio::spawn(async move {
                     if let Ok(conn) = incoming.await {
+                        eprintln!("KX {} kx={}", versions(), kx(&conn));
                         echo(conn).await;
                     }
                 });
@@ -209,9 +228,10 @@ async fn main() -> Result<()> {
             // pass.
             let ok = path == want && dgrams == DATAGRAMS;
             println!(
-                "RESULT {} mode={} connect_ms={connect_ms} streams=2/2 datagrams={dgrams}/{DATAGRAMS} selected={path} want={want} ok={ok}",
+                "RESULT {} mode={} connect_ms={connect_ms} streams=2/2 datagrams={dgrams}/{DATAGRAMS} selected={path} want={want} ok={ok} kx={}",
                 versions(),
-                args[4]
+                args[4],
+                kx(&conn)
             );
             conn.close(0u32.into(), b"done");
             ep.close().await;

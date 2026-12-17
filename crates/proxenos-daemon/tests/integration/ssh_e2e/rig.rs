@@ -71,7 +71,11 @@ pub(super) fn snapshot_bytes_for(root: &MeshRoot, members: &[([u8; 32], &str)]) 
                 allowed_routes: vec![],
                 chain_depth: 1,
                 not_after_unix: now_unix() + 86_400,
-                capability_pubkey: vec![],
+                // Keyed: the keyless rule (coordinator-roles part 1) refuses a member
+                // with an empty slot on every protocol but coordination.
+                capability_pubkey: proxenos_mesh_cert::CapabilityKey::generate()
+                    .public_bytes()
+                    .to_vec(),
                 transport_key_kind: 0,
                 not_before_unix: now_unix().saturating_sub(86_400),
                 key_provenance: 0,

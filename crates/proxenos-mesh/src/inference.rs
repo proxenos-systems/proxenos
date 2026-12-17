@@ -75,7 +75,7 @@
 //! measurement does not touch.
 
 use std::net::SocketAddr;
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::Arc;
 use std::time::Duration;
 
 use prost::Message;
@@ -85,7 +85,9 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::MeshCallError;
+use crate::carrier::{CarrierGate, Gated, SendAdmission};
 use crate::coord::{read_frame, write_frame};
+use crate::outbound::{self, RequestConn};
 use crate::supervisor::{Event, hex};
 use crate::{CLOSE_SHUTDOWN, INFERENCE_ALPN};
 
@@ -144,22 +146,6 @@ use proxenos_types::MAX_REQUEST_BODY_BYTES;
 /// request's connection (closed when that handle drops).
 pub(crate) type DialReply =
     Result<(CapabilityEnvelope, Box<dyn MeshStream>, RequestConn), MeshCallError>;
-
-/// One request's dialed connection, closed (`inference-done`) when this
-/// handle drops. A drop guard because the request can end on paths no
-/// explicit close call would see: the caller abandoning `serve_remote`
-/// mid-dial or before the header (its future is dropped), or the reader
-/// task ending by any of its arms. The close itself must be explicit:
-/// dropping a handle closes nothing while the registry entry and its
-/// watcher hold theirs, which is how every request used to leave its
-/// connection open.
-pub(crate) struct RequestConn(Arc<dyn MeshConn>);
-
-impl Drop for RequestConn {
-    fn drop(&mut self) {
-        self.0.close(CLOSE_SHUTDOWN, INFERENCE_DONE);
-    }
-}
 
 // =============================================================================
 // Frames (tags append-only from birth)
@@ -338,8 +324,7 @@ pub trait InferenceHandler: Send + Sync {
 /// [`IDLE_CONNECTION_LINGER`]), which this loop closes itself.
 pub(crate) async fn serve_inference_conn(
     conn: Arc<dyn MeshConn>,
-    handler: Arc<dyn InferenceHandler>,
-    authorized: Arc<RwLock<AuthorizedSet>>,
+    handler: Gated<dyn InferenceHandler>,
     idle_linger: Duration,
 ) {
     let peer = conn.peer_id();
@@ -362,7 +347,7 @@ pub(crate) async fn serve_inference_conn(
         // Per-stream errors drop THAT stream and keep accepting: a broken
         // stream is not a broken connection (conn death surfaces at the
         // accept above).
-        serve_one_stream(stream, peer, &handler, &authorized).await;
+        serve_one_stream(stream, peer, &handler).await;
     }
 }
 
@@ -385,8 +370,7 @@ pub(crate) async fn serve_inference_conn(
 async fn serve_one_stream(
     stream: Box<dyn MeshStream>,
     peer: MeshId,
-    handler: &Arc<dyn InferenceHandler>,
-    authorized: &Arc<RwLock<AuthorizedSet>>,
+    handler: &Gated<dyn InferenceHandler>,
 ) {
     let (mut rd, mut wr) = tokio::io::split(stream);
     let first: InfFrame = match read_frame(&mut rd).await {
@@ -397,7 +381,7 @@ async fn serve_one_stream(
         }
     };
     let Some(inf_frame::Body::Header(header)) = first.body else {
-        let _ = write_frame(&mut wr, &refused_frame("malformed")).await;
+        refuse_malformed(&mut wr, handler.gate()).await;
         return;
     };
 
@@ -416,14 +400,14 @@ async fn serve_one_stream(
         match frame.body {
             Some(inf_frame::Body::Chunk(c)) => {
                 if body.len().saturating_add(c.data.len()) > MAX_REQUEST_BODY_BYTES {
-                    let _ = write_frame(&mut wr, &refused_frame("malformed")).await;
+                    refuse_malformed(&mut wr, handler.gate()).await;
                     return;
                 }
                 body.extend_from_slice(&c.data);
             }
             Some(inf_frame::Body::End(_)) => break,
             _ => {
-                let _ = write_frame(&mut wr, &refused_frame("malformed")).await;
+                refuse_malformed(&mut wr, handler.gate()).await;
                 return;
             }
         }
@@ -442,11 +426,13 @@ async fn serve_one_stream(
     // ensure_loaded, backend first-byte) and is its evidence that this seat
     // is still working. The QUIC idle timeout is not the reason: the
     // transport keepalive outlives it on a reachable peer (the module docs).
-    let set = authorized
-        .read()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone();
-    let handler_fut = handler.serve(peer, set, header, body);
+    //
+    // A refused carrier's stream is dropped unanswered (`crate::carrier`);
+    // the heartbeats and the response belong to this one admission.
+    let Some(by) = handler.gate().admit("inference request") else {
+        return;
+    };
+    let handler_fut = handler.serve(by, header, body);
     tokio::pin!(handler_fut);
     let mut ticker = tokio::time::interval(PROGRESS_INTERVAL);
     let outcome = loop {
@@ -534,6 +520,15 @@ async fn serve_one_stream(
     // its half — see the doc comment for why the return must wait.
     let _ = wr.shutdown().await;
     let _ = (&mut reset_probe).await;
+}
+
+/// Answer a stream this layer refuses before any handler sees it. The answer is
+/// an application response, so it takes its own admission.
+async fn refuse_malformed(wr: &mut tokio::io::WriteHalf<Box<dyn MeshStream>>, gate: &CarrierGate) {
+    let Some(SendAdmission { .. }) = gate.admit_send("inference malformed answer") else {
+        return;
+    };
+    let _ = write_frame(wr, &refused_frame("malformed")).await;
 }
 
 fn refused_frame(reason: &str) -> InfFrame {
@@ -775,11 +770,10 @@ impl InferenceClient {
 }
 
 /// The outbound dial leg — spawned by the supervisor loop (which minted
-/// `envelope`). Dials `proxenos/inference/1`, funnels the connection back
-/// into the loop for registration (`ConnKind::Inference` — sweep coverage;
-/// the loop's insert-then-check covers a mid-dial revocation), opens the
-/// bidi stream, and hands `(envelope, stream, conn)` to the caller's pump
-/// through the oneshot.
+/// `envelope`). Dials `proxenos/inference/1`, registers the connection with
+/// the loop and waits for its answer (`ConnKind::Inference` — sweep coverage;
+/// a mid-dial revocation is the answer no), opens the bidi stream, and hands
+/// `(envelope, stream, conn)` to the caller's pump through the oneshot.
 pub(crate) async fn dial(
     transport: Arc<IrohTransport>,
     peer: MeshId,
@@ -810,33 +804,22 @@ pub(crate) async fn dial(
             return;
         }
     };
-    let conn: Arc<dyn MeshConn> = Arc::from(conn);
-    // Register BEFORE first use: the sweep must cover the stream's whole
-    // life (register()'s insert-then-check tears down a revoked peer's
-    // fresh conn immediately, killing the stream below).
-    if loop_tx
-        .send(Event::InferenceOutbound { conn: conn.clone() })
-        .await
-        .is_err()
-    {
-        conn.close(CLOSE_SHUTDOWN, b"shutdown");
-        let _ = reply.send(Err(MeshCallError::SupervisorStopped));
-        return;
-    }
-    // Registered: the registry's handle governs the sweep and the watcher's
-    // deregistration, and THIS handle is the request's — it closes the
-    // connection when dropped. A failed open drops it below; an
-    // undeliverable reply (the caller abandoned the call mid-dial) hands it
-    // back inside the `Err`, dropping it.
-    let request_conn = RequestConn(conn.clone());
-    match conn.open_stream().await {
-        Ok(stream) => {
-            let _ = reply.send(Ok((envelope, stream, request_conn)));
-        }
+    // Register BEFORE first use: the sweep must cover the stream's whole life,
+    // and no stream opens for a peer that left the set during the dial.
+    let conn = match outbound::register(conn, INFERENCE_DONE, &loop_tx).await {
+        Ok(conn) => conn,
         Err(e) => {
-            let _ = reply.send(Err(MeshCallError::Unreachable(e.to_string())));
+            let _ = reply.send(Err(e));
+            return;
         }
-    }
+    };
+    // The registry's handle governs the sweep and the watcher's
+    // deregistration, and `conn` is the request's: it closes the connection
+    // when dropped. A failed open drops it here; an undeliverable reply (the
+    // caller abandoned the call mid-dial) hands it back inside the `Err`,
+    // dropping it.
+    let opened = conn.open_stream().await;
+    let _ = reply.send(opened.map(|stream| (envelope, stream, conn)));
 }
 
 #[cfg(test)]

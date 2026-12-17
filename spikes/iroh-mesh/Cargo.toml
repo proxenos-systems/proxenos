@@ -37,7 +37,7 @@ publish = false
 autobins = false
 
 [dependencies]
-iroh = { version = "1.5.0", features = ["unstable-custom-transports"] }
+iroh = { version = "1.7.0", features = ["unstable-custom-transports"] }
 tokio = { version = "1", features = ["full"] }
 tokio-util = { version = "0.7", features = ["codec"] }
 bytes = "1"
@@ -63,7 +63,9 @@ proxenos-proto = { path = "../../crates/proxenos-proto" }
 # cert crate — the recorded evidence discharges the entry gate for the code
 # that ships, not for the spike's pre-graduation copies (which the closed
 # H1/H5/H9 scenarios keep using unchanged).
-proxenos-ipc = { path = "../../crates/proxenos-ipc", features = ["mesh"] }
+# `raw-endpoint`: the M1.1 scenarios drive iroh under the seam, which no
+# workspace crate may do.
+proxenos-ipc = { path = "../../crates/proxenos-ipc", features = ["mesh", "raw-endpoint"] }
 proxenos-mesh-cert = { path = "../../crates/proxenos-mesh-cert" }
 
 # byzantion/2.2: coord-publish + the m22 harness drive the GRADUATED

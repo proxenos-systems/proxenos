@@ -15,6 +15,25 @@
 
 use crate::{CLOSE_KEEPALIVE_TIMEOUT, CLOSE_RELAY_DEAUTHORIZED, CLOSE_REVOKED, CLOSE_SHUTDOWN};
 
+/// Which end of a connection has no capability key (coordinator-roles part 1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeylessEnd {
+    /// The remote endpoint is a keyless member.
+    Peer,
+    /// This seat is itself a keyless member, on a connection it dialed. No
+    /// close uses it yet: registration and the sweep ask about the peer only.
+    Local,
+}
+
+impl std::fmt::Display for KeylessEnd {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Peer => write!(f, "peer"),
+            Self::Local => write!(f, "local"),
+        }
+    }
+}
+
 /// Why a connection reached [`ConnHealth::Gone`]. Gone is terminal PER
 /// CONNECTION — presence recovers via a redial creating a NEW supervised
 /// connection, never by resurrecting this one.
@@ -24,6 +43,13 @@ pub enum GoneReason {
     /// outside the `AuthorizedSet`, or this seat is itself no longer a member
     /// and closed what it could no longer cover (`future/0120`).
     Revoked,
+    /// One end is a member with no capability key, which may only coordinate
+    /// (coordinator-roles part 1). Distinct from [`Self::Revoked`], which is
+    /// false of it: the membership stands, and the key's removal was signed.
+    Keyless {
+        /// The end that has no key.
+        end: KeylessEnd,
+    },
     /// The ceiling sweep found the connection's selected path transiting a
     /// relay outside the effective relay set (byzantion/5.3).
     RelayDeauthorized,
@@ -53,6 +79,7 @@ impl std::fmt::Display for GoneReason {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Revoked => write!(f, "revoked"),
+            Self::Keyless { end } => write!(f, "keyless({end})"),
             Self::RelayDeauthorized => write!(f, "relay_deauthorized"),
             Self::GrantRevoked => write!(f, "grant_revoked"),
             Self::KeepaliveTimeout => write!(f, "keepalive_timeout"),
@@ -105,6 +132,12 @@ pub enum Input {
     /// outside the `AuthorizedSet`, or this seat is itself no longer a member
     /// and closed what it could no longer cover (`future/0120`).
     Revoked,
+    /// The installed set holds one end as a member with no capability key
+    /// (coordinator-roles part 1).
+    Keyless {
+        /// The end that has no key.
+        end: KeylessEnd,
+    },
     /// The ceiling sweep found the connection's selected path transiting a
     /// relay outside the effective relay set (byzantion/5.3).
     RelayDeauthorized,
@@ -195,6 +228,18 @@ impl ConnMachine {
             Input::Revoked => {
                 self.health = ConnHealth::Gone(GoneReason::Revoked);
                 close = Some((CLOSE_REVOKED, b"revoked" as &[u8]));
+            }
+            // CLOSE_REVOKED again. A keyless peer reads `revoked`: it is told
+            // that it is out, not why. A peer this seat dialed before losing
+            // its own key is keyed and still a member, so it reads which end
+            // has no key.
+            Input::Keyless { end } => {
+                self.health = ConnHealth::Gone(GoneReason::Keyless { end });
+                let reason: &[u8] = match end {
+                    KeylessEnd::Peer => b"revoked",
+                    KeylessEnd::Local => b"dialer-has-no-capability-key",
+                };
+                close = Some((CLOSE_REVOKED, reason));
             }
             Input::RelayDeauthorized => {
                 self.health = ConnHealth::Gone(GoneReason::RelayDeauthorized);

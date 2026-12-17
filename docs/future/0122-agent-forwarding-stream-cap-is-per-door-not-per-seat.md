@@ -106,6 +106,8 @@ fact.
 
 *Corrected 2026-11-30: since `future/0120`'s fix, the transport hook refuses a lapsed member's handshake and the sweep closes its connections within a tick of its lapse, so this residual is reachable only by a member whose streams were open across that instant.*
 
+*Corrected 2026-12-16 (coordinator-roles part 1, `rr-coord-roles-refusal-log-1`): a lapsed member that reaches the bound is no longer told `peer_stream_limit`. The mesh layer checks the requester before any open-time answer, so it gets none. The self-dial half of this residual is unchanged.*
+
 ## Revisit trigger
 
 The first `peer_stream_limit` refusal observed on the fleet. gortyn/4.6

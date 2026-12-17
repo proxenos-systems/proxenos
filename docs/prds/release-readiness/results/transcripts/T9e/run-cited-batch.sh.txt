@@ -1,0 +1,171 @@
+#!/bin/bash
+# #948 CITED batch (after the arbiter's freeze); one splice in the tree at a time.
+# HEAD is the frozen head; an offset-only move re-cuts and stops for the arbiter (see the freeze).
+set -u
+cd <worktree> || exit 1
+R=<worktree>
+OUT=<scratch>/cited-948
+mkdir -p "$OUT/stray"
+[ "$(git rev-parse HEAD)" = 5e9ed2a5199e24079f5f89d689b5567e43797cf2 ] || { echo "STOP head moved"; exit 1; }
+[ -z "$(git status --porcelain)" ] || { echo "STOP tree not clean"; exit 1; }
+REG=crates/proxenos-mesh-cert/tests/format_freeze_proptest.proptest-regressions
+cp "$REG" "$OUT/reg.backup"; REGSHA=$(shasum -a 256 "$REG" | cut -c1-64)
+cur=""
+trap '[ -n "$cur" ] && git apply -R "$cur"' EXIT
+tidy() { # restore the tracked regressions file; move any new untracked file out of the tree
+  if [ "$(shasum -a 256 "$REG" | cut -c1-64)" != "$REGSHA" ]; then echo "  regressions file changed by $1:"; diff "$OUT/reg.backup" "$REG" | sed 's/^/    /'; cp "$OUT/reg.backup" "$REG"; touch "$REG"; fi
+  git status --porcelain --untracked-files=all | sed -n 's/^?? //p' | while read -r f; do echo "  stray untracked from $1: $f"; mv "$f" "$OUT/stray/$1-$(basename "$f")"; done
+  [ -z "$(git status --porcelain --untracked-files=all)" ] || { echo "STOP tree not clean after $1"; git status --porcelain; exit 1; }
+}
+run() { # $1 label, $2 kind w|m, $3 filter
+  if [ "$2" = m ]; then panoptest run discriminate-package --root "$R" --param package=proxenos-mesh --param features=mesh --param filter="$3" > "$OUT/$1.out" 2>&1; rc=$?
+  else panoptest run discriminate --root "$R" --param filter="$3" > "$OUT/$1.out" 2>&1; rc=$?; fi
+  echo "  $1 rc=$rc :: $(grep -E 'suite .*: (MET|VIOLATED|INSTRUMENT)|^run ' "$OUT/$1.out" | tr '\n' ' ')"
+  id=$(sed -n 's/^run //p' "$OUT/$1.out" | head -1)
+  [ -n "$id" ] && { mkdir -p "$R/<runs>/$id" && rsync -a --exclude artifacts "$R/.panoptest/runs/$id/" "$R/<runs>/$id/"; }
+  [ -n "$id" ] && panoptest show "$id" --json 2>/dev/null | jq -c '{v:.verdict.kind, c:.verdict.counts}' | sed 's/^/    /'
+  [ -n "$id" ] && panoptest output "$id" --stream stdout 2>/dev/null | grep -E '^\s+(FAIL|PASS) ' | sed 's/^/    /'
+}
+
+echo "=== S3v2 patch $(shasum -a 256 <splices>/t9110-S3v2-allow-reads-as-none.patch | cut -c1-16)  $(date)"
+git apply <splices>/t9110-S3v2-allow-reads-as-none.patch || { echo "STOP S3v2 apply"; exit 1; }; cur=<splices>/t9110-S3v2-allow-reads-as-none.patch
+git diff -- crates/proxenos-ipc/src/macos_acl.rs | cmp -s - <splices>/t9110-S3v2-allow-reads-as-none.patch || { echo "STOP S3v2 not as made"; exit 1; }
+echo "  spliced: $(shasum -a 256 crates/proxenos-ipc/src/macos_acl.rs | cut -c1-16 | tr '\n' ' ')"
+run S3v2-ACL3 w 'package(proxenos-ipc) & (test(/(^|::)an_allow_entry_on_a_file_is_reported$/) | test(/(^|::)an_allow_entry_after_a_deny_entry_is_reported$/) | test(/(^|::)a_directory_and_an_inherited_entry_are_judged_too$/))'
+git apply -R <splices>/t9110-S3v2-allow-reads-as-none.patch && cur=""
+[ -z "$cur" ] || { echo "STOP S3v2 reverse"; exit 1; }
+tidy S3v2
+
+echo "=== S4v2 patch $(shasum -a 256 <splices>/t9110-S4v2-deny-refuses.patch | cut -c1-16)  $(date)"
+git apply <splices>/t9110-S4v2-deny-refuses.patch || { echo "STOP S4v2 apply"; exit 1; }; cur=<splices>/t9110-S4v2-deny-refuses.patch
+git diff -- crates/proxenos-ipc/src/macos_acl.rs | cmp -s - <splices>/t9110-S4v2-deny-refuses.patch || { echo "STOP S4v2 not as made"; exit 1; }
+echo "  spliced: $(shasum -a 256 crates/proxenos-ipc/src/macos_acl.rs | cut -c1-16 | tr '\n' ' ')"
+run S4v2-DENY w '(package(proxenos-ipc) & test(/(^|::)deny_entries_alone_are_not_an_allow_entry$/)) | (package(proxenos-store) & test(/(^|::)a_state_dir_with_only_a_deny_entry_is_prepared$/))'
+git apply -R <splices>/t9110-S4v2-deny-refuses.patch && cur=""
+[ -z "$cur" ] || { echo "STOP S4v2 reverse"; exit 1; }
+tidy S4v2
+
+echo "=== S5v3 patch $(shasum -a 256 <splices>/t9110-S5v4-no-create-check.patch | cut -c1-16)  $(date)"
+git apply <splices>/t9110-S5v4-no-create-check.patch || { echo "STOP S5v3 apply"; exit 1; }; cur=<splices>/t9110-S5v4-no-create-check.patch
+git diff -- crates/proxenos-mesh/src/keyfile.rs | cmp -s - <splices>/t9110-S5v4-no-create-check.patch || { echo "STOP S5v3 not as made"; exit 1; }
+echo "  spliced: $(shasum -a 256 crates/proxenos-mesh/src/keyfile.rs | cut -c1-16 | tr '\n' ' ')"
+run S5v3-MESH2 m 'test(/(^|::)a_key_that_would_inherit_an_allow_entry_is_never_written$/) | test(/(^|::)a_key_file_with_an_extended_allow_entry_is_refused$/)'
+git apply -R <splices>/t9110-S5v4-no-create-check.patch && cur=""
+[ -z "$cur" ] || { echo "STOP S5v3 reverse"; exit 1; }
+tidy S5v3
+
+echo "=== S6v2 patch $(shasum -a 256 <splices>/t9110-S6v2-no-state-dir-check.patch | cut -c1-16)  $(date)"
+git apply <splices>/t9110-S6v2-no-state-dir-check.patch || { echo "STOP S6v2 apply"; exit 1; }; cur=<splices>/t9110-S6v2-no-state-dir-check.patch
+git diff -- crates/proxenos-store/src/lib.rs | cmp -s - <splices>/t9110-S6v2-no-state-dir-check.patch || { echo "STOP S6v2 not as made"; exit 1; }
+echo "  spliced: $(shasum -a 256 crates/proxenos-store/src/lib.rs | cut -c1-16 | tr '\n' ' ')"
+run S6v2-STORE w 'package(proxenos-store) & test(/(^|::)a_state_dir_with_an_extended_allow_entry_is_refused$/)'
+git apply -R <splices>/t9110-S6v2-no-state-dir-check.patch && cur=""
+[ -z "$cur" ] || { echo "STOP S6v2 reverse"; exit 1; }
+tidy S6v2
+
+echo "=== S7v3 patch $(shasum -a 256 <splices>/t9110-S7v4-no-load-check.patch | cut -c1-16)  $(date)"
+git apply <splices>/t9110-S7v4-no-load-check.patch || { echo "STOP S7v3 apply"; exit 1; }; cur=<splices>/t9110-S7v4-no-load-check.patch
+git diff -- crates/proxenos-mesh/src/keyfile.rs | cmp -s - <splices>/t9110-S7v4-no-load-check.patch || { echo "STOP S7v3 not as made"; exit 1; }
+echo "  spliced: $(shasum -a 256 crates/proxenos-mesh/src/keyfile.rs | cut -c1-16 | tr '\n' ' ')"
+run S7v3-MESH2 m 'test(/(^|::)a_key_that_would_inherit_an_allow_entry_is_never_written$/) | test(/(^|::)a_key_file_with_an_extended_allow_entry_is_refused$/)'
+git apply -R <splices>/t9110-S7v4-no-load-check.patch && cur=""
+[ -z "$cur" ] || { echo "STOP S7v3 reverse"; exit 1; }
+tidy S7v3
+
+echo "=== S12 patch $(shasum -a 256 <splices>/t9111-S12v2-file-owner-any.patch | cut -c1-16)  $(date)"
+git apply <splices>/t9111-S12v2-file-owner-any.patch || { echo "STOP S12 apply"; exit 1; }; cur=<splices>/t9111-S12v2-file-owner-any.patch
+git diff -- crates/proxenos-ipc/src/dir_custody.rs | cmp -s - <splices>/t9111-S12v2-file-owner-any.patch || { echo "STOP S12 not as made"; exit 1; }
+echo "  spliced: $(shasum -a 256 crates/proxenos-ipc/src/dir_custody.rs | cut -c1-16 | tr '\n' ' ')"
+run S12-OWN3 w 'package(proxenos-ipc) & test(/(^|::)(file_owner_admitted_is_exactly_the_account_system_and_administrators_table|an_owner_is_admitted_exactly_when_it_is_the_account_system_or_administrators|the_state_files_rule_agrees_with_the_owner_set)$/)'
+git apply -R <splices>/t9111-S12v2-file-owner-any.patch && cur=""
+[ -z "$cur" ] || { echo "STOP S12 reverse"; exit 1; }
+tidy S12
+
+echo "=== S13 patch $(shasum -a 256 <splices>/t9111-S13v2-file-owner-no-admins.patch | cut -c1-16)  $(date)"
+git apply <splices>/t9111-S13v2-file-owner-no-admins.patch || { echo "STOP S13 apply"; exit 1; }; cur=<splices>/t9111-S13v2-file-owner-no-admins.patch
+git diff -- crates/proxenos-ipc/src/dir_custody.rs | cmp -s - <splices>/t9111-S13v2-file-owner-no-admins.patch || { echo "STOP S13 not as made"; exit 1; }
+echo "  spliced: $(shasum -a 256 crates/proxenos-ipc/src/dir_custody.rs | cut -c1-16 | tr '\n' ' ')"
+run S13-OWN3 w 'package(proxenos-ipc) & test(/(^|::)(file_owner_admitted_is_exactly_the_account_system_and_administrators_table|an_owner_is_admitted_exactly_when_it_is_the_account_system_or_administrators|the_state_files_rule_agrees_with_the_owner_set)$/)'
+git apply -R <splices>/t9111-S13v2-file-owner-no-admins.patch && cur=""
+[ -z "$cur" ] || { echo "STOP S13 reverse"; exit 1; }
+tidy S13
+
+echo "=== S14 patch $(shasum -a 256 <splices>/t9111-S14v2-file-arm-directory-rule.patch | cut -c1-16)  $(date)"
+git apply <splices>/t9111-S14v2-file-arm-directory-rule.patch || { echo "STOP S14 apply"; exit 1; }; cur=<splices>/t9111-S14v2-file-arm-directory-rule.patch
+git diff -- crates/proxenos-ipc/src/dir_custody.rs | cmp -s - <splices>/t9111-S14v2-file-arm-directory-rule.patch || { echo "STOP S14 not as made"; exit 1; }
+echo "  spliced: $(shasum -a 256 crates/proxenos-ipc/src/dir_custody.rs | cut -c1-16 | tr '\n' ' ')"
+run S14-OWN3 w 'package(proxenos-ipc) & test(/(^|::)(file_owner_admitted_is_exactly_the_account_system_and_administrators_table|an_owner_is_admitted_exactly_when_it_is_the_account_system_or_administrators|the_state_files_rule_agrees_with_the_owner_set)$/)'
+git apply -R <splices>/t9111-S14v2-file-arm-directory-rule.patch && cur=""
+[ -z "$cur" ] || { echo "STOP S14 reverse"; exit 1; }
+tidy S14
+
+echo "=== S19 patch $(shasum -a 256 <splices>/t9111-S19v2-daemon-not-admitted.patch | cut -c1-16)  $(date)"
+git apply <splices>/t9111-S19v2-daemon-not-admitted.patch || { echo "STOP S19 apply"; exit 1; }; cur=<splices>/t9111-S19v2-daemon-not-admitted.patch
+git diff -- crates/proxenos-ipc/src/dir_custody.rs | cmp -s - <splices>/t9111-S19v2-daemon-not-admitted.patch || { echo "STOP S19 not as made"; exit 1; }
+echo "  spliced: $(shasum -a 256 crates/proxenos-ipc/src/dir_custody.rs | cut -c1-16 | tr '\n' ' ')"
+run S19-OWN3 w 'package(proxenos-ipc) & test(/(^|::)(file_owner_admitted_is_exactly_the_account_system_and_administrators_table|an_owner_is_admitted_exactly_when_it_is_the_account_system_or_administrators|the_state_files_rule_agrees_with_the_owner_set)$/)'
+git apply -R <splices>/t9111-S19v2-daemon-not-admitted.patch && cur=""
+[ -z "$cur" ] || { echo "STOP S19 reverse"; exit 1; }
+tidy S19
+
+echo "=== S15v2 patch $(shasum -a 256 <splices>/t9110-S15v3-path-unquoted.patch | cut -c1-16)  $(date)"
+git apply <splices>/t9110-S15v3-path-unquoted.patch || { echo "STOP S15v2 apply"; exit 1; }; cur=<splices>/t9110-S15v3-path-unquoted.patch
+git diff -- crates/proxenos-mesh/src/keyfile.rs crates/proxenos-store/src/lib.rs | cmp -s - <splices>/t9110-S15v3-path-unquoted.patch || { echo "STOP S15v2 not as made"; exit 1; }
+echo "  spliced: $(shasum -a 256 crates/proxenos-mesh/src/keyfile.rs crates/proxenos-store/src/lib.rs | cut -c1-16 | tr '\n' ' ')"
+run S15v2-MESH2 m 'test(/(^|::)a_key_that_would_inherit_an_allow_entry_is_never_written$/) | test(/(^|::)a_key_file_with_an_extended_allow_entry_is_refused$/)'
+run S15v2-STORE w 'package(proxenos-store) & test(/(^|::)a_state_dir_with_an_extended_allow_entry_is_refused$/)'
+git apply -R <splices>/t9110-S15v3-path-unquoted.patch && cur=""
+[ -z "$cur" ] || { echo "STOP S15v2 reverse"; exit 1; }
+tidy S15v2
+
+echo "=== S16v2 patch $(shasum -a 256 <splices>/t9110-S16v3-dir-fix-not-recursive.patch | cut -c1-16)  $(date)"
+git apply <splices>/t9110-S16v3-dir-fix-not-recursive.patch || { echo "STOP S16v2 apply"; exit 1; }; cur=<splices>/t9110-S16v3-dir-fix-not-recursive.patch
+git diff -- crates/proxenos-mesh/src/keyfile.rs crates/proxenos-store/src/lib.rs | cmp -s - <splices>/t9110-S16v3-dir-fix-not-recursive.patch || { echo "STOP S16v2 not as made"; exit 1; }
+echo "  spliced: $(shasum -a 256 crates/proxenos-mesh/src/keyfile.rs crates/proxenos-store/src/lib.rs | cut -c1-16 | tr '\n' ' ')"
+run S16v2-MESH2 m 'test(/(^|::)a_key_that_would_inherit_an_allow_entry_is_never_written$/) | test(/(^|::)a_key_file_with_an_extended_allow_entry_is_refused$/)'
+run S16v2-STORE w 'package(proxenos-store) & test(/(^|::)a_state_dir_with_an_extended_allow_entry_is_refused$/)'
+git apply -R <splices>/t9110-S16v3-dir-fix-not-recursive.patch && cur=""
+[ -z "$cur" ] || { echo "STOP S16v2 reverse"; exit 1; }
+tidy S16v2
+
+echo "=== S18 patch $(shasum -a 256 <splices>/t9111-S18v2-key-path-is-the-temp.patch | cut -c1-16)  $(date)"
+git apply <splices>/t9111-S18v2-key-path-is-the-temp.patch || { echo "STOP S18 apply"; exit 1; }; cur=<splices>/t9111-S18v2-key-path-is-the-temp.patch
+git diff -- crates/proxenos-mesh/src/keyfile.rs | cmp -s - <splices>/t9111-S18v2-key-path-is-the-temp.patch || { echo "STOP S18 not as made"; exit 1; }
+echo "  spliced: $(shasum -a 256 crates/proxenos-mesh/src/keyfile.rs | cut -c1-16 | tr '\n' ' ')"
+run S18-MESH2 m 'test(/(^|::)a_key_that_would_inherit_an_allow_entry_is_never_written$/) | test(/(^|::)a_key_file_with_an_extended_allow_entry_is_refused$/)'
+git apply -R <splices>/t9111-S18v2-key-path-is-the-temp.patch && cur=""
+[ -z "$cur" ] || { echo "STOP S18 reverse"; exit 1; }
+tidy S18
+
+echo "=== V-S1 patch $(shasum -a 256 <splices>/t806-S1v2-no-length-check.patch | cut -c1-16)  $(date)"
+git apply <splices>/t806-S1v2-no-length-check.patch || { echo "STOP V-S1 apply"; exit 1; }; cur=<splices>/t806-S1v2-no-length-check.patch
+git diff -- crates/proxenos-mesh-cert/src/voucher.rs | cmp -s - <splices>/t806-S1v2-no-length-check.patch || { echo "STOP V-S1 not as made"; exit 1; }
+echo "  spliced: $(shasum -a 256 crates/proxenos-mesh-cert/src/voucher.rs | cut -c1-16 | tr '\n' ' ')"
+run V-S1-VOUCH w 'package(proxenos-mesh-cert) & test(/(^|::)(a_voucher_token_at_the_cap_decodes_and_one_past_it_is_refused|voucher_token_cap_derivation|an_over_cap_token_is_refused_for_length|a_voucher_token_decodes_iff_it_is_within_the_cap)$/)'
+git apply -R <splices>/t806-S1v2-no-length-check.patch && cur=""
+[ -z "$cur" ] || { echo "STOP V-S1 reverse"; exit 1; }
+tidy V-S1
+
+echo "=== V-S2 patch $(shasum -a 256 <splices>/t806-S2v2-cap-under-widest.patch | cut -c1-16)  $(date)"
+git apply <splices>/t806-S2v2-cap-under-widest.patch || { echo "STOP V-S2 apply"; exit 1; }; cur=<splices>/t806-S2v2-cap-under-widest.patch
+git diff -- crates/proxenos-mesh-cert/src/voucher.rs | cmp -s - <splices>/t806-S2v2-cap-under-widest.patch || { echo "STOP V-S2 not as made"; exit 1; }
+echo "  spliced: $(shasum -a 256 crates/proxenos-mesh-cert/src/voucher.rs | cut -c1-16 | tr '\n' ' ')"
+run V-S2-VOUCH w 'package(proxenos-mesh-cert) & test(/(^|::)(a_voucher_token_at_the_cap_decodes_and_one_past_it_is_refused|voucher_token_cap_derivation|an_over_cap_token_is_refused_for_length|a_voucher_token_decodes_iff_it_is_within_the_cap)$/)'
+git apply -R <splices>/t806-S2v2-cap-under-widest.patch && cur=""
+[ -z "$cur" ] || { echo "STOP V-S2 reverse"; exit 1; }
+tidy V-S2
+
+echo "=== V-S9 patch $(shasum -a 256 <splices>/t806-S9v2-helper-unfixed.patch | cut -c1-16)  $(date)"
+git apply <splices>/t806-S9v2-helper-unfixed.patch || { echo "STOP V-S9 apply"; exit 1; }; cur=<splices>/t806-S9v2-helper-unfixed.patch
+git diff -- crates/proxenos-mesh-cert/tests/format_freeze_proptest.rs | cmp -s - <splices>/t806-S9v2-helper-unfixed.patch || { echo "STOP V-S9 not as made"; exit 1; }
+echo "  spliced: $(shasum -a 256 crates/proxenos-mesh-cert/tests/format_freeze_proptest.rs | cut -c1-16 | tr '\n' ' ')"
+run V-S9-VOUCH w 'package(proxenos-mesh-cert) & test(/(^|::)(a_voucher_token_at_the_cap_decodes_and_one_past_it_is_refused|voucher_token_cap_derivation|an_over_cap_token_is_refused_for_length|a_voucher_token_decodes_iff_it_is_within_the_cap)$/)'
+git apply -R <splices>/t806-S9v2-helper-unfixed.patch && cur=""
+[ -z "$cur" ] || { echo "STOP V-S9 reverse"; exit 1; }
+tidy V-S9
+
+echo "=== controls (unspliced) $(date)"
+run CTL-w w '(package(proxenos-ipc) & (test(/(^|::)an_allow_entry_on_a_file_is_reported$/) | test(/(^|::)an_allow_entry_after_a_deny_entry_is_reported$/) | test(/(^|::)a_directory_and_an_inherited_entry_are_judged_too$/))) | ((package(proxenos-ipc) & test(/(^|::)deny_entries_alone_are_not_an_allow_entry$/)) | (package(proxenos-store) & test(/(^|::)a_state_dir_with_only_a_deny_entry_is_prepared$/))) | (package(proxenos-store) & test(/(^|::)a_state_dir_with_an_extended_allow_entry_is_refused$/)) | (package(proxenos-ipc) & test(/(^|::)(file_owner_admitted_is_exactly_the_account_system_and_administrators_table|an_owner_is_admitted_exactly_when_it_is_the_account_system_or_administrators|the_state_files_rule_agrees_with_the_owner_set)$/)) | (package(proxenos-mesh-cert) & test(/(^|::)(a_voucher_token_at_the_cap_decodes_and_one_past_it_is_refused|voucher_token_cap_derivation|an_over_cap_token_is_refused_for_length|a_voucher_token_decodes_iff_it_is_within_the_cap)$/))'
+run CTL-m m 'test(/(^|::)a_key_that_would_inherit_an_allow_entry_is_never_written$/) | test(/(^|::)a_key_file_with_an_extended_allow_entry_is_refused$/)'
+tidy CTL
+[ -z "$(git status --porcelain)" ] && echo "tree clean after batch $(date)"

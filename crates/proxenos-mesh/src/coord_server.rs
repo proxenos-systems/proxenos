@@ -35,10 +35,12 @@ use std::collections::HashMap;
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
+use prost::Message as _;
 use proxenos_ipc::{MeshConn, MeshId};
 use proxenos_mesh_cert::AuthorizedSet;
 use tokio_util::sync::CancellationToken;
 
+use crate::carrier::{CarrierGate, SendAdmission};
 use crate::coord::{
     CoordRequest, CoordResponse, DirectoryAck, DirectoryListing, DirectoryRefused, FetchNewer,
     FetchNotNewer, FetchRefused, FetchSendMeYours, NodeAddr, Notify, PublishInstalled,
@@ -66,15 +68,21 @@ use crate::{CLOSE_PROTOCOL_ERROR, CLOSE_REVOKED, CLOSE_SHUTDOWN};
 /// fetch is its SECOND frame, two round-trips after dial.
 const PHASE1_BIND_DEADLINE: Duration = Duration::from_secs(30);
 
-/// How long one Phase-2 request/response exchange may take before the session
-/// is dropped.
+/// How long one wait on the peer may take before the session is dropped:
+/// reading a request, writing its answer, or pushing a [`Notify`]. Both
+/// [`serve_conn`] and Phase 2 of [`serve_conn_routed`] use it.
 ///
 /// Not a policy bound — a liveness one. A `select!` arm's body is not polled by
-/// the select, so an unbounded `read_frame`/`write_frame` inside the
-/// `accept_stream` arm parks [`PHASE2_ADMISSION_RECHECK`], the epoch arm and
-/// shutdown for as long as the peer chooses. Without this, a bound session that
-/// stalls mid-frame is never torn down (only never served), and the entitlement
-/// bound `PHASE2_ADMISSION_RECHECK` claims does not hold for it.
+/// the select, so an unbounded `read_frame`/`write_frame`/`open_stream` inside
+/// an arm parks the loop's other arms for as long as the peer chooses: the epoch
+/// arm and shutdown, and in the hosted loop [`PHASE2_ADMISSION_RECHECK`] too.
+/// Without this, a loop never tears down a session that stalls mid-frame (only
+/// never serves it), and in the hosted loop the entitlement bound
+/// `PHASE2_ADMISSION_RECHECK` claims does not hold for it.
+///
+/// The limit covers the whole frame, not progress on it: a frame at
+/// `MAX_FRAME_LEN` needs about 1.1 Mbit/s to arrive in time. A slower peer is
+/// dropped, redials, and starts that frame again.
 const REQUEST_EXCHANGE_DEADLINE: Duration = Duration::from_secs(30);
 
 /// How often a BOUND hosted coord session re-evaluates its admission
@@ -92,12 +100,26 @@ const REQUEST_EXCHANGE_DEADLINE: Duration = Duration::from_secs(30);
 /// on `ResolvedSlot` and let a tenant-facing knob move a payment bound.
 const PHASE2_ADMISSION_RECHECK: Duration = Duration::from_secs(30);
 
+/// The most bytes one directory entry may take, encoded.
+///
+/// A seat's entry takes about 110 today. With every service a seat publishes
+/// and a relay address with no path, whose host name is the longest DNS allows,
+/// it takes under 350. No rule limits a relay address's path, so a long one can
+/// still take a seat's entry over.
+const MAX_DIRECTORY_ENTRY_BYTES: usize = 1024;
+
+/// The most service names one directory entry may carry. A count beside the
+/// byte limit, because a short name takes more memory than bytes. A seat
+/// publishes at most four today.
+const MAX_DIRECTORY_ENTRY_SERVICES: usize = 16;
+
 /// The Phase-2 teardown of a bound session that is no longer admitted —
 /// spelled once for its three triggers (epoch advance, periodic recheck,
 /// pre-dispatch). `CLOSE_REVOKED` and the reason bytes are identical whatever
 /// the cause: a peer learns that it is out, never why, and the operator gets
 /// the distinction from the slot's own event stream. Two kill paths reading
-/// state at two moments is the shape that produced this bug.
+/// state at two moments is the shape that produced this bug. [`serve_conn`]
+/// uses it for the pre-dispatch question it asks under agora's policy.
 fn close_revoked(conn: &Arc<dyn MeshConn>, peer: &MeshId) {
     tracing::info!(target: "agora", peer = %hex(peer), "coord_conn_revoked");
     conn.close(CLOSE_REVOKED, b"revoked");
@@ -297,7 +319,9 @@ impl CoordServerState {
     }
 
     /// Upsert a member's self-published directory entry (about-self
-    /// enforced against the AUTHENTICATED peer; stored verbatim).
+    /// enforced against the AUTHENTICATED peer; stored verbatim). An entry over
+    /// `MAX_DIRECTORY_ENTRY_BYTES` or `MAX_DIRECTORY_ENTRY_SERVICES` is refused,
+    /// and the peer's earlier entry stays.
     pub fn directory_publish(&self, peer: [u8; 32], entry: NodeAddr) -> Result<(), String> {
         if entry.endpoint_id.as_slice() != peer.as_slice() {
             return Err("not about-self: entry endpoint_id must equal the publishing peer".into());
@@ -307,6 +331,17 @@ impl CoordServerState {
         if !self.is_member(&peer) {
             return Err("not a current member".into());
         }
+        if entry.encoded_len() > MAX_DIRECTORY_ENTRY_BYTES {
+            return Err(format!("entry over {MAX_DIRECTORY_ENTRY_BYTES} bytes"));
+        }
+        if entry.services.len() > MAX_DIRECTORY_ENTRY_SERVICES {
+            return Err(format!(
+                "entry over {MAX_DIRECTORY_ENTRY_SERVICES} services"
+            ));
+        }
+        // An exact-size copy: a decoded field can own a larger buffer than its
+        // text.
+        let entry = entry.clone();
         self.directory
             .write()
             .unwrap_or_else(PoisonError::into_inner)
@@ -359,6 +394,28 @@ impl CoordServerState {
     }
 }
 
+/// Which rule admits each request and each Notify on a connection
+/// [`serve_conn`] serves. The caller must say: there is no default, because a
+/// forgotten seat would fall back to the weaker rule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CarrierPolicy {
+    /// A seat: the installed set must admit the peer, key included, at that
+    /// request (`crate::carrier`).
+    Seat,
+    /// Agora, exempt by name: it keeps the membership checks this module
+    /// already makes, and serves a keyless member.
+    Agora,
+}
+
+impl CarrierPolicy {
+    fn admit(self, gate: &CarrierGate, action: &'static str) -> Option<SendAdmission> {
+        match self {
+            Self::Seat => gate.admit_send(action),
+            Self::Agora => Some(SendAdmission::agora_exempt()),
+        }
+    }
+}
+
 /// Serve one accepted coord connection until it closes, `shutdown` cancels,
 /// or the peer leaves the set. Both personas spawn one of these per
 /// accepted connection — the host's own loop never pumps coord bytes (the
@@ -373,6 +430,11 @@ impl CoordServerState {
 /// install landing between admission and this task's start is observed by
 /// the initial membership check).
 ///
+/// Every wait on the peer inside an arm is under `REQUEST_EXCHANGE_DEADLINE`.
+/// One that runs out closes the connection here, where a refused carrier's
+/// stays the sweep's to close: on a seat the supervisor's registry also holds
+/// the connection, so a loop that only ended would leave it open, unserved.
+///
 /// A caller whose connection teardown is externally owned (the supervisor
 /// registry: shutdown + sweeps close registered connections) may pass a
 /// token that never fires — connection closure ends the task.
@@ -381,9 +443,11 @@ pub async fn serve_conn(
     sink: Arc<dyn CoordInstallSink>,
     conn: Arc<dyn MeshConn>,
     shutdown: CancellationToken,
+    policy: CarrierPolicy,
 ) {
     let peer = conn.peer_id();
     tracing::info!(target: "agora", peer = %hex(&peer), "coord_conn_opened");
+    let gate = CarrierGate::new(peer, state.authorized.clone());
     let mut epoch_rx = state.subscribe();
     // Mark the current epoch as seen (notify announces CHANGES), THEN
     // recheck membership — any install that raced this subscription is
@@ -415,37 +479,79 @@ pub async fn serve_conn(
                     conn.close(CLOSE_REVOKED, b"revoked");
                     break;
                 }
-                if let Ok(mut stream) = conn.open_stream().await {
-                    let _ = write_frame(
-                        &mut stream,
-                        &Notify {
-                            authority_key_sec1: state.authority().to_vec(),
-                            epoch,
-                        },
-                    )
-                    .await;
+                let pushed = tokio::time::timeout(REQUEST_EXCHANGE_DEADLINE, async {
+                    if let Ok(mut stream) = conn.open_stream().await {
+                        // After the open, not before it: the open can wait, and
+                        // an install can land while it does. This matters on a
+                        // seat only; agora's policy always admits.
+                        let Some(by) = policy.admit(&gate, "coord notify") else {
+                            return false;
+                        };
+                        send_notify(&mut stream, by, &state, epoch).await;
+                    }
+                    true
+                })
+                .await;
+                match pushed {
+                    Ok(true) => {
+                        tracing::info!(target: "agora", peer = %hex(&peer), epoch, "notify_pushed");
+                    }
+                    Ok(false) => {}
+                    Err(_elapsed) => {
+                        tracing::debug!(target: "agora", peer = %hex(&peer), "coord notify timed out");
+                        conn.close(CLOSE_PROTOCOL_ERROR, b"request-deadline");
+                        break;
+                    }
                 }
-                tracing::info!(target: "agora", peer = %hex(&peer), epoch, "notify_pushed");
             }
             res = conn.accept_stream() => {
                 let mut stream = match res {
                     Ok(s) => s,
                     Err(_) => break, // connection closed
                 };
-                let request: CoordRequest = match read_frame(&mut stream).await {
-                    Ok(r) => r,
-                    Err(e) => {
+                let framed =
+                    tokio::time::timeout(REQUEST_EXCHANGE_DEADLINE, read_frame(&mut stream)).await;
+                let request: CoordRequest = match framed {
+                    Ok(Ok(r)) => r,
+                    Ok(Err(e)) => {
                         tracing::debug!(target: "agora", peer = %hex(&peer), error = %e, "coord frame error");
                         break;
                     }
+                    Err(_elapsed) => {
+                        tracing::debug!(target: "agora", peer = %hex(&peer), "coord request read timed out");
+                        conn.close(CLOSE_PROTOCOL_ERROR, b"request-deadline");
+                        break;
+                    }
                 };
-                let Some(response) = dispatch(&state, sink.as_ref(), peer, request).await
+                // Agora's membership question, asked again after the read: the
+                // read can wait, and an install can land while it does. A seat
+                // asks its own, stricter one next, and leaves the close of a
+                // removed peer to the sweep.
+                if policy == CarrierPolicy::Agora && !state.is_member(&peer) {
+                    close_revoked(&conn, &peer);
+                    break;
+                }
+                let Some(by) = policy.admit(&gate, "coord request") else {
+                    continue;
+                };
+                let Some(response) = dispatch(&state, sink.as_ref(), peer, by, request).await
                 else {
                     tracing::debug!(target: "agora", peer = %hex(&peer), "coord request without body");
                     break;
                 };
-                if write_frame(&mut stream, &response).await.is_err() {
-                    break;
+                let written = tokio::time::timeout(
+                    REQUEST_EXCHANGE_DEADLINE,
+                    write_frame(&mut stream, &response),
+                )
+                .await;
+                match written {
+                    Ok(Ok(())) => {}
+                    Ok(Err(_)) => break,
+                    Err(_elapsed) => {
+                        tracing::debug!(target: "agora", peer = %hex(&peer), "coord answer write timed out");
+                        conn.close(CLOSE_PROTOCOL_ERROR, b"request-deadline");
+                        break;
+                    }
                 }
             }
         }
@@ -493,7 +599,7 @@ pub trait CoordSlotResolver: Send + Sync {
 /// stays in Phase 1 — no paid-status enumeration oracle (H1). Once bound, the
 /// session serves exactly one authority — a fetch for a different authority is
 /// refused by the bound state's byte-check. The per-request semantics reuse
-/// [`dispatch`] verbatim, so a slot's isolation is the resolver's routing plus
+/// `dispatch` verbatim, so a slot's isolation is the resolver's routing plus
 /// each slot's own install gate.
 pub async fn serve_conn_routed(
     resolver: Arc<dyn CoordSlotResolver>,
@@ -573,7 +679,8 @@ pub async fn serve_conn_routed(
                                 let _ = write_frame(&mut stream, &fetch_unknown_authority()).await;
                                 continue;
                             }
-                            match dispatch(&rs.state, rs.sink.as_ref(), peer, request).await {
+                            let by = SendAdmission::agora_exempt();
+                            match dispatch(&rs.state, rs.sink.as_ref(), peer, by, request).await {
                                 Some(r) => {
                                     if write_frame(&mut stream, &r).await.is_err() {
                                         return None;
@@ -641,15 +748,16 @@ pub async fn serve_conn_routed(
                     close_revoked(&conn, &peer);
                     break;
                 }
-                if let Ok(mut stream) = conn.open_stream().await {
-                    let _ = write_frame(
-                        &mut stream,
-                        &Notify {
-                            authority_key_sec1: bound.state.authority().to_vec(),
-                            epoch,
-                        },
-                    )
-                    .await;
+                let pushed = tokio::time::timeout(REQUEST_EXCHANGE_DEADLINE, async {
+                    if let Ok(mut stream) = conn.open_stream().await {
+                        let by = SendAdmission::agora_exempt();
+                        send_notify(&mut stream, by, &bound.state, epoch).await;
+                    }
+                })
+                .await;
+                if pushed.is_err() {
+                    tracing::debug!(target: "agora", peer = %hex(&peer), "coord notify timed out");
+                    break;
                 }
             }
             res = conn.accept_stream() => {
@@ -680,7 +788,8 @@ pub async fn serve_conn_routed(
                     close_revoked(&conn, &peer);
                     break;
                 }
-                match dispatch(&bound.state, bound.sink.as_ref(), peer, request).await {
+                let by = SendAdmission::agora_exempt();
+                match dispatch(&bound.state, bound.sink.as_ref(), peer, by, request).await {
                     Some(r) => {
                         // Bounded too: a peer that stops reading its own
                         // response is the same stall wearing a different hat.
@@ -697,6 +806,23 @@ pub async fn serve_conn_routed(
         }
     }
     tracing::info!(target: "agora", peer = %hex(&peer), "coord_conn_closed");
+}
+
+/// Push one epoch advance. Best effort: the peer polls the same path.
+async fn send_notify(
+    stream: &mut Box<dyn proxenos_ipc::MeshStream>,
+    _by: SendAdmission,
+    state: &CoordServerState,
+    epoch: u64,
+) {
+    let _ = write_frame(
+        stream,
+        &Notify {
+            authority_key_sec1: state.authority().to_vec(),
+            epoch,
+        },
+    )
+    .await;
 }
 
 /// A `Publish`/directory request arrived before any successful fetch bound the
@@ -735,16 +861,16 @@ fn fetch_unknown_authority() -> CoordResponse {
 /// leaves this module: it routes through the persona's install gate via the
 /// sink.
 ///
-/// Public so the hosted multi-slot relay (`proxenos-agora`, byzantion/10.2) can
-/// reuse the exact per-request semantics after it resolves the session's slot
-/// (fetch-first authority routing) — the per-slot `state`/`sink` are the slot's
-/// own, so isolation is the caller's resolution plus this function's
-/// unchanged, single-authority body. [`serve_conn`] (single-mesh seats /
-/// supervisor) calls it identically.
-pub async fn dispatch(
+/// [`serve_conn_routed`] reuses the exact per-request semantics after it
+/// resolves the session's slot (fetch-first authority routing) — the per-slot
+/// `state`/`sink` are the slot's own, so isolation is the caller's resolution
+/// plus this function's unchanged, single-authority body. [`serve_conn`] calls
+/// it identically. `_by` is the caller's admission of this one request.
+async fn dispatch(
     state: &CoordServerState,
     sink: &dyn CoordInstallSink,
     peer: MeshId,
+    _by: SendAdmission,
     request: CoordRequest,
 ) -> Option<CoordResponse> {
     let body = match request.body? {
@@ -997,6 +1123,419 @@ mod tests {
         assert_eq!(
             conn.closes.lock().unwrap().as_slice(),
             [(CLOSE_SHUTDOWN, b"shutdown".to_vec())]
+        );
+    }
+
+    /// A connection that hands out at most one accepted stream and at most one
+    /// opened one. With none left, either call waits for ever, as `open_bi`
+    /// does for a peer that grants no stream credit.
+    struct OneStreamConn {
+        closes: Mutex<Vec<(u32, Vec<u8>)>>,
+        accepts: Mutex<Option<tokio::io::DuplexStream>>,
+        opens: Mutex<Option<tokio::io::DuplexStream>>,
+    }
+
+    impl OneStreamConn {
+        fn new(
+            accepts: Option<tokio::io::DuplexStream>,
+            opens: Option<tokio::io::DuplexStream>,
+        ) -> Arc<Self> {
+            Arc::new(Self {
+                closes: Mutex::new(Vec::new()),
+                accepts: Mutex::new(accepts),
+                opens: Mutex::new(opens),
+            })
+        }
+
+        fn closes(&self) -> Vec<(u32, Vec<u8>)> {
+            self.closes.lock().unwrap().clone()
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl MeshConn for OneStreamConn {
+        fn peer_id(&self) -> MeshId {
+            PEER
+        }
+        fn alpn(&self) -> Vec<u8> {
+            crate::COORD_ALPN.to_vec()
+        }
+        fn path(&self) -> PathMetrics {
+            PathMetrics::default()
+        }
+        fn rx_datagrams(&self) -> u64 {
+            0
+        }
+        async fn open_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
+            let stream = self.opens.lock().unwrap().take();
+            match stream {
+                Some(s) => Ok(Box::new(PlainMeshStream::new(s))),
+                None => std::future::pending().await,
+            }
+        }
+        async fn accept_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
+            let stream = self.accepts.lock().unwrap().take();
+            match stream {
+                Some(s) => Ok(Box::new(PlainMeshStream::new(s))),
+                None => std::future::pending().await,
+            }
+        }
+        fn close(&self, code: u32, reason: &[u8]) {
+            self.closes.lock().unwrap().push((code, reason.to_vec()));
+        }
+        async fn closed(&self) -> CloseCause {
+            std::future::pending().await
+        }
+    }
+
+    const PEER: MeshId = [7u8; 32];
+    const AUTHORITY: &[u8] = b"authority";
+    const POLICIES: [CarrierPolicy; 2] = [CarrierPolicy::Agora, CarrierPolicy::Seat];
+
+    /// No test here publishes.
+    struct NoInstalls;
+    #[async_trait::async_trait]
+    impl CoordInstallSink for NoInstalls {
+        async fn publish(&self, _peer: MeshId, _bytes: Vec<u8>) -> InstallDisposition {
+            panic!("no test here publishes")
+        }
+    }
+
+    /// Serving state whose one member is [`PEER`], keyed, so either policy
+    /// admits it.
+    fn one_member() -> Arc<CoordServerState> {
+        Arc::new(CoordServerState::new(
+            AUTHORITY.to_vec(),
+            Arc::new(RwLock::new(crate::carrier::testing::keyed_set(PEER))),
+            Arc::default(),
+        ))
+    }
+
+    /// A whole fetch frame. Nothing is installed, so its answer is not-newer.
+    async fn fetch_frame() -> Vec<u8> {
+        let mut frame = Vec::new();
+        let body = coord_request::Body::Fetch(crate::coord::FetchRequest {
+            authority_key_sec1: AUTHORITY.to_vec(),
+            installed_epoch: 0,
+        });
+        write_frame(&mut frame, &CoordRequest { body: Some(body) })
+            .await
+            .unwrap();
+        frame
+    }
+
+    /// Run one loop to its end and say how long that took. The outer limit is
+    /// paused time too: without it, a wait with no limit hangs the test instead
+    /// of failing it.
+    async fn ends(serving: impl Future<Output = ()>) -> Duration {
+        let started = tokio::time::Instant::now();
+        tokio::time::timeout(Duration::from_secs(600), serving)
+            .await
+            .expect("the loop must end by itself");
+        started.elapsed()
+    }
+
+    async fn serve_single(
+        conn: &Arc<OneStreamConn>,
+        state: &Arc<CoordServerState>,
+        shutdown: &CancellationToken,
+        policy: CarrierPolicy,
+    ) -> Duration {
+        ends(serve_conn(
+            state.clone(),
+            Arc::new(NoInstalls),
+            conn.clone(),
+            shutdown.clone(),
+            policy,
+        ))
+        .await
+    }
+
+    /// At the deadline, and not at some multiple of it.
+    fn assert_at_the_deadline(took: Duration, row: &str) {
+        let late = REQUEST_EXCHANGE_DEADLINE + Duration::from_secs(1);
+        assert!(
+            (REQUEST_EXCHANGE_DEADLINE..late).contains(&took),
+            "{row}: ended after {took:?}"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_single_mesh_request_stalled_mid_frame_is_closed_at_the_deadline() {
+        for policy in POLICIES {
+            let (mut theirs, ours) = tokio::io::duplex(64);
+            let conn = OneStreamConn::new(Some(ours), None);
+            // Three bytes of the four-byte length, and the stream stays open.
+            tokio::io::AsyncWriteExt::write_all(&mut theirs, &[0, 0, 0])
+                .await
+                .unwrap();
+
+            let took = serve_single(&conn, &one_member(), &CancellationToken::new(), policy).await;
+
+            assert_at_the_deadline(took, &format!("{policy:?}"));
+            assert_eq!(
+                conn.closes(),
+                [(CLOSE_PROTOCOL_ERROR, b"request-deadline".to_vec())],
+                "{policy:?}"
+            );
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_single_mesh_answer_nobody_reads_is_closed_at_the_deadline() {
+        for policy in POLICIES {
+            // One byte of room: the request gets in because the loop reads it,
+            // and the answer's second byte waits for a reader.
+            let (mut theirs, ours) = tokio::io::duplex(1);
+            let conn = OneStreamConn::new(Some(ours), None);
+            let request = fetch_frame().await;
+            let (state, never) = (one_member(), CancellationToken::new());
+
+            let (took, sent) = tokio::join!(
+                serve_single(&conn, &state, &never, policy),
+                tokio::io::AsyncWriteExt::write_all(&mut theirs, &request),
+            );
+
+            sent.unwrap();
+            assert_at_the_deadline(took, &format!("{policy:?}"));
+            assert_eq!(
+                conn.closes(),
+                [(CLOSE_PROTOCOL_ERROR, b"request-deadline".to_vec())],
+                "{policy:?}"
+            );
+        }
+    }
+
+    /// The install lands, and the epoch watch fires, while the loop is inside
+    /// its read. The close alone would prove nothing: the epoch arm makes the
+    /// same one a turn later. The empty answer is the claim.
+    #[tokio::test(start_paused = true)]
+    async fn a_single_mesh_request_is_answered_only_while_its_sender_is_a_member() {
+        let (mut theirs, ours) = tokio::io::duplex(1024);
+        let conn = OneStreamConn::new(Some(ours), None);
+        let request = fetch_frame().await;
+        let (last, head) = request.split_last().unwrap();
+        let (state, never) = (one_member(), CancellationToken::new());
+
+        let client = async {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            theirs.write_all(head).await.unwrap();
+            // The clock moves only once the loop has nothing left to do, so
+            // after this it is waiting for the last byte.
+            tokio::time::sleep(Duration::from_millis(1)).await;
+            *state.authorized.write().unwrap() = AuthorizedSet::default();
+            state.on_installed(2);
+            theirs.write_all(&[*last]).await.unwrap();
+            let mut answer = Vec::new();
+            theirs.read_to_end(&mut answer).await.unwrap();
+            answer
+        };
+        let (_, answer) = tokio::join!(
+            serve_single(&conn, &state, &never, CarrierPolicy::Agora),
+            client,
+        );
+
+        assert_eq!(answer, b"", "a removed peer was answered");
+        assert_eq!(conn.closes(), [(CLOSE_REVOKED, b"revoked".to_vec())]);
+    }
+
+    /// The control. Each wait uses all but the last second of its own limit, so
+    /// a shorter limit, or one shared by the read and the write, fails here.
+    #[tokio::test(start_paused = true)]
+    async fn a_single_mesh_request_finished_inside_the_deadline_is_answered() {
+        let nearly = REQUEST_EXCHANGE_DEADLINE - Duration::from_secs(1);
+        for policy in POLICIES {
+            let (mut theirs, ours) = tokio::io::duplex(1);
+            let conn = OneStreamConn::new(Some(ours), None);
+            let request = fetch_frame().await;
+            let (last, head) = request.split_last().unwrap();
+            let (state, done) = (one_member(), CancellationToken::new());
+
+            let client = async {
+                use tokio::io::AsyncWriteExt;
+                theirs.write_all(head).await.unwrap();
+                tokio::time::sleep(nearly).await;
+                // Not unwrapped: a loop that gave up early dropped its end, and
+                // the answer below is what says so.
+                let _ = theirs.write_all(&[*last]).await;
+                tokio::time::sleep(nearly).await;
+                let answer = read_frame::<_, CoordResponse>(&mut theirs).await;
+                done.cancel();
+                answer
+            };
+            let (_, answer) = tokio::join!(serve_single(&conn, &state, &done, policy), client);
+
+            let answer = answer.unwrap_or_else(|e| panic!("{policy:?}: no answer: {e}"));
+            assert!(
+                matches!(answer.body, Some(coord_response::Body::NotNewer(_))),
+                "{policy:?}: {answer:?}"
+            );
+            assert_eq!(
+                conn.closes(),
+                [(CLOSE_SHUTDOWN, b"shutdown".to_vec())],
+                "{policy:?}: only the test's own shutdown closes it"
+            );
+        }
+    }
+
+    /// The two waits of a Notify: for the stream, and for room to write on it.
+    #[tokio::test(start_paused = true)]
+    async fn a_single_mesh_notify_nobody_takes_is_closed_at_the_deadline() {
+        for policy in POLICIES {
+            for opens in [false, true] {
+                let row = format!("{policy:?}, opens: {opens}");
+                let (_theirs, ours) = tokio::io::duplex(1);
+                let conn = OneStreamConn::new(None, opens.then_some(ours));
+                let (state, never) = (one_member(), CancellationToken::new());
+
+                let install = async {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                    state.on_installed(2);
+                };
+                let (took, ()) = tokio::join!(serve_single(&conn, &state, &never, policy), install);
+
+                assert_at_the_deadline(took, &row);
+                assert_eq!(
+                    conn.closes(),
+                    [(CLOSE_PROTOCOL_ERROR, b"request-deadline".to_vec())],
+                    "{row}"
+                );
+            }
+        }
+    }
+
+    /// The hosted twin. This loop ends and drops its connection, as it does at
+    /// Phase 2's other limits, so there is no close of its own to see.
+    #[tokio::test(start_paused = true)]
+    async fn a_hosted_notify_nobody_takes_ends_the_session_at_the_deadline() {
+        struct OneSlot(Arc<CoordServerState>);
+        impl CoordSlotResolver for OneSlot {
+            fn resolve(&self, _authority_claim: &[u8]) -> Option<ResolvedSlot> {
+                Some(ResolvedSlot {
+                    state: self.0.clone(),
+                    sink: Arc::new(NoInstalls),
+                    admits: Arc::new(|_| true),
+                })
+            }
+        }
+
+        for opens in [false, true] {
+            let (mut theirs, ours) = tokio::io::duplex(1024);
+            let (_theirs, notify) = tokio::io::duplex(1);
+            let conn = OneStreamConn::new(Some(ours), opens.then_some(notify));
+            let request = fetch_frame().await;
+            let state = one_member();
+
+            let client = async {
+                tokio::io::AsyncWriteExt::write_all(&mut theirs, &request)
+                    .await
+                    .unwrap();
+                // The answer binds the session, so Phase 2 has begun.
+                let bound: CoordResponse = read_frame(&mut theirs).await.unwrap();
+                tokio::time::sleep(Duration::from_millis(1)).await;
+                state.on_installed(2);
+                bound
+            };
+            let (took, bound) = tokio::join!(
+                ends(serve_conn_routed(
+                    Arc::new(OneSlot(state.clone())),
+                    conn.clone(),
+                    CancellationToken::new(),
+                )),
+                client,
+            );
+
+            assert!(matches!(
+                bound.body,
+                Some(coord_response::Body::NotNewer(_))
+            ));
+            assert_at_the_deadline(took, &format!("opens: {opens}"));
+            assert_eq!(conn.closes(), [], "opens: {opens}");
+        }
+    }
+
+    /// [`PEER`]'s entry with `services` names, its relay address padded until
+    /// the whole entry encodes to `bytes`.
+    fn entry_of(bytes: usize, services: usize) -> NodeAddr {
+        let mut entry = NodeAddr {
+            endpoint_id: PEER.to_vec(),
+            services: vec![crate::PRESENCE_SERVICE.to_string(); services],
+            relay_url: Some(String::new()),
+            published_at_unix: 1_800_000_000,
+        };
+        // One more byte goes to the length of an address of 128 bytes or more.
+        let padding = bytes - entry.encoded_len() - 1;
+        entry.relay_url = Some("a".repeat(padding));
+        assert_eq!(entry.encoded_len(), bytes, "the row's own size");
+        entry
+    }
+
+    #[test]
+    fn a_directory_entry_at_the_limit_is_stored() {
+        let state = one_member();
+        let entry = entry_of(MAX_DIRECTORY_ENTRY_BYTES, MAX_DIRECTORY_ENTRY_SERVICES);
+        assert_eq!(state.directory_publish(PEER, entry.clone()), Ok(()));
+        assert_eq!(state.directory_list(), [entry]);
+    }
+
+    /// Each row is over one limit and inside the other.
+    #[test]
+    fn a_directory_entry_over_the_limit_is_refused_and_the_earlier_one_stays() {
+        let state = one_member();
+        let earlier = entry_of(300, 1);
+        state.directory_publish(PEER, earlier.clone()).unwrap();
+        for (bytes, services, reason) in [
+            (1025, 16, "entry over 1024 bytes"),
+            (1000, 17, "entry over 16 services"),
+        ] {
+            assert_eq!(
+                state.directory_publish(PEER, entry_of(bytes, services)),
+                Err(reason.to_string()),
+                "{bytes} bytes, {services} services"
+            );
+            assert_eq!(
+                state.directory_list(),
+                std::slice::from_ref(&earlier),
+                "{reason}"
+            );
+        }
+    }
+
+    /// A field sent twice keeps the first one's buffer when it is decoded; what
+    /// is stored must not.
+    #[test]
+    fn a_stored_directory_entry_keeps_no_spare_buffer() {
+        const SPARE: usize = 100_000;
+        let first = NodeAddr {
+            endpoint_id: vec![0; SPARE],
+            services: Vec::new(),
+            relay_url: Some("a".repeat(SPARE)),
+            published_at_unix: 0,
+        };
+        let sent = entry_of(300, 1);
+        let wire = [first.encode_to_vec(), sent.encode_to_vec()].concat();
+        let decoded = NodeAddr::decode(wire.as_slice()).unwrap();
+        assert_eq!(decoded, sent);
+        let buffers = |e: &NodeAddr| {
+            [
+                e.endpoint_id.capacity(),
+                e.relay_url.as_ref().unwrap().capacity(),
+            ]
+        };
+        assert!(
+            buffers(&decoded).iter().all(|b| *b >= SPARE),
+            "the decoder no longer keeps the buffer, so this test shows nothing"
+        );
+
+        let state = one_member();
+        state.directory_publish(PEER, decoded).unwrap();
+        let stored = state.directory.read().unwrap();
+        assert!(
+            buffers(&stored[&PEER])
+                .iter()
+                .all(|b| *b <= MAX_DIRECTORY_ENTRY_BYTES),
+            "stored buffers: {:?}",
+            buffers(&stored[&PEER])
         );
     }
 }

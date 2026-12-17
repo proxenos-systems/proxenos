@@ -75,7 +75,7 @@
 
 **[36](./36-a-departed-peers-fleet-slice-is-never-deleted.md)** a departed peer's fleet slice is never deleted: its models answer the peer-unreachable 503 until this seat restarts — Owed · defect · low · later-phase.
 
-**[37](./37-the-user-guide-omits-the-backend-down-503.md)** the local-endpoint user guide omits the backend-down 503 and its `Retry-After` — Owed · deferred-refinement · later-phase.
+**[37](./37-the-user-guide-omits-the-backend-down-503.md)** the local-endpoint user guide omits the backend-down 503 and its `Retry-After` — Fixed · deferred-refinement · later-phase. Fixed: 31aabce8, 8291d4df, #947 (2026-12-15) — `docs/user/local-endpoint.md` gains, beside the offline-seat `503`, the backend-down `503`: a model on a local engine that is known but down, on this seat or a reachable one, with `Retry-After: 60`, for an exact name, an alias to one and an alias with no size floor; and the list of requests that get a `404` instead. Docs only, as filed; no pin, no run.
 
 **[38](./38-the-source-scan-blanking-helper-misses-raw-c-strings.md)** The source-scan blanking helper misses raw C strings — Owed · defect · low · cost.
 
@@ -91,7 +91,7 @@
 
 **[44](./44-the-avf-crates-needs-live-questions-are-unanswered.md)** The AVF crate's `needs live` questions are unanswered — Owed · hardening · cost.
 
-**[45](./45-fuzz-sh-instrument-faults-read-violated.md)** fuzz.sh's instrument faults still read VIOLATED, not `instrument_error` — Owed · limitation · later-phase.
+**[45](./45-fuzz-sh-instrument-faults-read-violated.md)** fuzz.sh's instrument faults still read VIOLATED, not `instrument_error` — Fixed · limitation · later-phase. Fixed: PR #942 (2026-12-15) — shipped: `scripts/fuzz.sh` writes `{"run": N, "failed": M}` for panoptest's `declared` parser (preflight 2,0; replay seeds,0 or seeds,1; explore 1,0 or 1,1), its `instrument()` keeps exit 3 and writes none, so an instrument fault reads `instrument_error`, and a nonzero libFuzzer exit with no `Test unit written to` line is an instrument fault (d351d21f); deviation: neither candidate fix: no self-kill and no panoptest exit-code mapping, the declared parser instead, and CI's direct call still fails its step on exit 3; pins, one cited batch at b78287ca with its predictions frozen first: fuzz-preflight with the nightly pin set to an uninstalled date `20261215-103016Z-24433-000000` instrument_error (unparseable output, no counts, tool exit 3); fuzz-preflight `20261215-103036Z-26066-000000` MET 2 run, 0 failed; fuzz-replay-framing `20261215-102955Z-12731-000000` MET 34/0, fuzz-replay-tbs `20261215-102956Z-12905-000000` MET 11/0, fuzz-replay-session-bind `20261215-102957Z-13077-000000` MET 11/0; `fuzz-sh-table` `20261215-102842Z-52086-000000` MET
 
 **[46](./46-an-abandoned-resolving-connect-leaves-its-lookup-holding-the-permit.md)** an abandoned resolving CONNECT leaves its lookup holding the permit — Owed · limitation · fix-optimization.
 
@@ -315,33 +315,53 @@
 
 **[156](./156-a-join-s-install-record-rename-was-denied-on-the-windows-ci-runner.md)** A join's install-record rename was denied on the Windows CI runner — Owed · defect · moderate · cost.
 
-**[157](./157-the-monthly-evidence-log-batches-read-cited-runs-from-github-which-will-keep-them-only-14-days.md)** the monthly evidence-log batches read cited runs from GitHub, which will keep them only 14 days — Owed · defect · medium · cost.
+**[157](./157-the-monthly-evidence-log-batches-read-cited-runs-from-github-which-will-keep-them-only-14-days.md)** the monthly evidence-log batches read cited runs from GitHub, which will keep them only 14 days — Accepted · defect · medium · cost. Accepted: the evidence archive's README, "Refreshing" — fixed in the evidence archive, not in this repository, so this item's close names no file or run here: the archive's PR 2, merged ec6dc1f50f31e726a85f5707f4e5afc1814047ef (2026-12-16); what shipped: the monthly pass takes each cited run's logs from the all-runs backup (the staged zip, else the release tar), checked against the backup's recorded size and sha256, and asks GitHub only about a run the backup's index does not name; deviation: a run in neither place gets a row only when GitHub does not know the id; one whose logs are gone is listed as waiting for the weekly index, which writes its own expired row, and a month is not complete until that count and the unavailable count read 0; proof: 30 of 30 tests pass there and each of 38 checks, taken out one at a time, turns at least one test red; one real read-only pass on 2026-12-16 at the PR's head took the 32 pending December runs, 32 of 32, from the backup, every row and every zip sha256 equal to the archive's manifest, with no per-run GitHub call
 
 **[158](./158-the-test-client-s-credential-enroll-rotate-and-revoke-ask-for-a-manage-capability-their-own-session-cannot-supply.md)** the test client's credential enroll, rotate and revoke ask for a manage capability their own session cannot supply — Owed · defect · minor · cost.
 
-<!-- owed/release-readiness/t13/159: unfiled -->
+**[159](./159-four-store-paths-verify-chain-s-fast-window-and-the-audit-gloss-guards-survive-mutation.md)** four store paths, verify_chain's fast window and the audit gloss guards survive mutation — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t13/160: unfiled -->
+**[160](./160-identity-capabilities-and-routing-mutants-survive-the-whole-workspace.md)** identity, capabilities and routing mutants survive the whole workspace — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t13/161: unfiled -->
+**[161](./161-the-daemon-tests-puppet-approval-helpers-outlive-a-killed-test-run.md)** the daemon tests' puppet approval helpers outlive a killed test run — Owed · defect · minor · cost.
 
-<!-- owed/release-readiness/t13/162: unfiled -->
+**[162](./162-an-egress-tunnel-test-once-timed-out-waiting-for-its-serving-task.md)** An egress tunnel test once timed out waiting for its serving task — Owed · defect · moderate · cost.
 
-<!-- owed/release-readiness/t13/163: unfiled -->
+**[163](./163-an-admitted-member-s-streams-past-the-agent-limit-log-one-warn-each.md)** an admitted member's streams past the agent limit log one WARN each — Owed · hardening · fix-optimization.
 
-<!-- owed/release-readiness/t13/164: unfiled -->
+**[164](./164-a-keyless-seat-redials-a-seat-that-serves-coordination-about-once-a-second.md)** a keyless seat redials a seat that serves coordination about once a second — Owed · defect · minor · fix-optimization.
 
-<!-- owed/release-readiness/t13/165: unfiled -->
+**[165](./165-agora-s-single-mesh-coordinator-puts-no-time-limit-on-one-request.md)** agora's single-mesh coordinator puts no time limit on one request — Fixed · hardening · cost. Fixed: PR #961 (2026-12-17) — shipped crates/proxenos-mesh/src/coord_server.rs::serve_conn; deviation the notice after an install is limited too, in both loops, the limit covers a whole frame and not progress on it, so a frame at the 4 MiB cap needs a link of about 1.1 Mbit/s (computed) and a client on a slower link redials (owed t13/167), a seat's loop that ends for another reason does not close its connection (owed t13/166), and no splice shows a seat row red alone; pin crates/proxenos-mesh/src/coord_server.rs::a_single_mesh_request_stalled_mid_frame_is_closed_at_the_deadline; run 20261217-093013Z-45340-000000 MET 0/1; applies when a coordinator serves in single-mesh mode, on agora or on a seat
 
-<!-- owed/release-readiness/t13/166: unfiled -->
+**[166](./166-a-seat-s-coordinator-loop-can-end-and-leave-its-connection-open.md)** a seat's coordinator loop can end and leave its connection open — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t13/167: unfiled -->
+**[167](./167-a-coordinator-client-on-a-slow-link-redials-at-the-same-short-delay.md)** a coordinator client on a slow link redials at the same short delay — Owed · hardening · fix-optimization.
 
-<!-- owed/release-readiness/t13/168: unfiled -->
+**[168](./168-a-directory-entry-over-the-size-limit-is-refused-and-only-a-debug-line-says-so.md)** a directory entry over the size limit is refused and only a debug line says so — Owed · hardening · second-opinion.
 
-<!-- owed/release-readiness/t13/169: unfiled -->
+**[169](./169-a-coordinator-logs-a-notice-as-pushed-when-it-was-not-sent.md)** a coordinator logs a notice as pushed when it was not sent — Owed · defect · trivial · second-opinion.
 
 <!-- owed/release-readiness/t13/170: unfiled -->
+
+<!-- owed/release-readiness/t13/171: unfiled -->
+
+<!-- owed/release-readiness/t13/172: unfiled -->
+
+<!-- owed/release-readiness/t13/173: unfiled -->
+
+<!-- owed/release-readiness/t13/174: unfiled -->
+
+<!-- owed/release-readiness/t13/175: unfiled -->
+
+<!-- owed/release-readiness/t13/176: unfiled -->
+
+<!-- owed/release-readiness/t13/177: unfiled -->
+
+<!-- owed/release-readiness/t13/178: unfiled -->
+
+<!-- owed/release-readiness/t13/179: unfiled -->
+
+<!-- owed/release-readiness/t13/180: unfiled -->
 
 <!-- tracker:index:end -->
 

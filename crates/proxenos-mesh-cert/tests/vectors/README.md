@@ -536,7 +536,8 @@ container (`format_version = 1` at tag 1, the encoded `RelayVoucher` at tag 2,
 the encoded `DeviceCert` at tag 3), carried as base64url without padding. Tag 1
 is a varint here and length-delimited in `RelayVoucher`, so neither token
 decodes as the other. The length cap (`CONNECT_TOKEN_MAX_LEN`, N8) is checked
-before any decode.
+before any decode. A paid relay's bare voucher token has its own cap of the same
+value (`VOUCHER_TOKEN_MAX_LEN`), checked by `decode_token` before its base64 step.
 
 The composite is a coherent admission: a BASIC voucher for the v3 vector root
 (`root-pub.sec1`), issued by the fixed `VECTOR_CONNECT_ISSUER_SCALAR`

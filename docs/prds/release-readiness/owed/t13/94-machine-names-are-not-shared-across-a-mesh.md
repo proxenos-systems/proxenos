@@ -22,7 +22,8 @@ safely distribute names (or the name assigned when a machine was added), noting 
 
 ## What the survey found (the coordinator-roles design, part 3: options only)
 
-the coordinator-roles design branch at `e2753591` (`docs/prds/coordinator-roles/README.md`, part 3): what is
+The coordinator-roles design at `e2753591` (`docs/prds/coordinator-roles/README.md`, part 3). Its
+branch was retired on 2026-12-16; its commits are kept in the operator's private archive. It covers what is
 recorded today; who may assert a name a seat can act on; three places a signed name could live
 (the certificate, the snapshot, a separate root-signed record); who would then hold names (a table
 by placement, basic-tier relay boxes and the join door included); and how each meets the

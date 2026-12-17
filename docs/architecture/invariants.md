@@ -4315,20 +4315,13 @@ See also `LICENSE`, `NOTICE`, `CONTRIBUTING.md`, `CLA-individual.md` /
 - **Mobile apps ship AGPL-3.0-only; for app repos the HA-CAA is a DISTRIBUTION
   prerequisite, not relicense optionality** (decided 2026-07-03; full statement in
   `licensing-and-contribution.md` "Mobile app licensing", mirrored in
-  `CONTRIBUTING.md`). Rationale: App Store terms are incompatible with (A)GPL
-  obligations (the VLC precedent), so the first-party store build is lawful only
-  while Proxenos Systems PBC holds complete copyright in the app — a single
-  unassigned outside patch makes the store binary an infringement of that
-  contributor's rights. Source-available was rejected (forfeits F-Droid; reads as a
-  tell on the most trust-sensitive component; buys nothing platform terms don't
-  already provide). Enforcement: no outside contribution merges into an app repo
-  without an executed HA-CAA — CI-gated alongside the SPDX checks. Scope line
-  (deliberate, one-way): attested-build gating (App Attest / Play Integrity, key
-  attestation) may be required for the **managed mesh tier only** — the sovereign
-  tier pairs any client by design, and narrowing that later would be the
-  tivoization drift this product exists to oppose. Auditability is delivered by
-  engineering (reproducible builds + published build attestation), not license
-  text; anti-clone weight rests on the PROXENOS mark + copyright standing.
+  `CONTRIBUTING.md`). Enforcement: no outside contribution merges into an app repo
+  without an executed HA-CAA, gated by the CLA check on each pull request,
+  armed when the repository goes public. Scope line (deliberate, one-way):
+  attested-build gating (App Attest / Play Integrity, key attestation) may be
+  required for the **managed mesh tier only**; the sovereign tier pairs any client
+  by design. Auditability is delivered by engineering (reproducible builds +
+  published build attestation), not license text.
 
 ---
 
@@ -4691,17 +4684,21 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   protocol only (iroh-relay's `/relay` upgrade). Outside it, a relay's QUIC address
   discovery listener (UDP 7842, served whenever `[relay.tls]` is set) tells any
   prober the address the relay sees it at, and it relays nothing; and its HTTP(S)
-  listener serves iroh-relay's fixed pages to anyone (at iroh-relay 1.5.0: `/`,
+  listener serves iroh-relay's fixed pages to anyone (at iroh-relay 1.7.0: `/`,
   `/index.html`, `/ping`, `/robots.txt`, `/healthz`, and `/generate_204` on the
   plain-HTTP port). With `[relay.tls]` set, those pages come after a TLS
   handshake any prober completes, and agora's Let's Encrypt setup also answers
   ACME's TLS-ALPN-01 challenge on that listener.
-- **`iroh` resolves from crates.io at a floor of `1.5.0`.** 1.4.0 is the first
+- **`iroh` resolves from crates.io at a floor of `1.7.0`.** 1.4.0 is the first
   release carrying the path-open fix (future/0121 part A); 1.4.1 adds the
   rustls-webpki update (#4624); 1.4.2 and 1.5.0 add relay-actor and relay-server
-  fixes, among them 1.5.0's bound on the relay handshake (#4621); and 1.5.0
-  moves noq to 1.5.0, whose noq-udp carries upstream's fix for a busy spin in
-  the macOS receive path (read in its diff, not reproduced here). Before 1.4.0,
+  fixes, among them 1.5.0's bound on the relay handshake (#4621); 1.5.0 moves
+  noq to 1.5.0, whose noq-udp carries upstream's fix for a busy spin in the
+  macOS receive path (read in its diff, not reproduced here); and 1.7.0's
+  default `tls-ring-ml-kem` feature makes the mesh's QUIC and the relay's TLS
+  offer the post-quantum hybrid X25519MLKEM768 first, keeping X25519 for an
+  older peer (pinned by `mesh_handshake_negotiates_post_quantum_hybrid` and
+  `the_relay_tls_agrees_on_the_post_quantum_hybrid`). Before 1.4.0,
   upstream's `RemoteStateActor` pushed a blocked path-open onto
   `pending_open_paths` with no dedup. The 333 ms retry drains the queue through
   every connection to that remote, and each still-blocked connection pushed the
@@ -4710,17 +4707,18 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   never awaits (every new dial to that remote timed out), a PATHS_BLOCKED
   datagram flood at a healthy peer, and tens of GB of queue (mac-dev: 135 GB on
   2026-09-18, 22 GB on 2026-09-28; upstream n0-computer/iroh #4390 / #4509).
-  n0-computer/iroh #4551 (in 1.4.0, 1.4.1 and 1.5.0, not 1.3.0) guards that
+  n0-computer/iroh #4551 (in 1.4.0 through 1.7.0, not 1.3.0) guards that
   single `push_back` with `if !pending_open_paths.contains(..)`, the dedup the
   workspace vendored under `third_party/iroh` from 0.27.2 until 2026-11-05. The
-  requirement is a caret (`iroh = "1.5.0"`), not an exact pin. No patch has to
+  requirement is a caret (`iroh = "1.7.0"`), not an exact pin. No patch has to
   stay in use, `Cargo.lock` holds the resolved version, and the floor keeps
   every resolution off a release without the fix. The discriminating test is
   `relay_outage_does_not_spin`
   (`crates/proxenos-agora/tests/coord/path_open_spin.rs`: raw iroh endpoints,
   three held connections, a short-lived dial every 0.5 s, the relay shut down).
   It FAILS on registry 1.2.0 (220 % of one core ~145 s into the outage) and
-  PASSES on 1.4.1 (record T13n) and on 1.5.0 (record T13t). It stays
+  PASSES on 1.4.1 (record T13n), on 1.5.0 (record T13t) and on 1.7.0
+  (record T13ze). It stays
   `#[ignore]`d by decision (~3.5–5 min of wall clock) and is RUN BY HAND at
   every iroh version move through panoptest's `discriminate-ignored` suite: a
   version without the fix (registry 1.2.0) must fail it and the new one pass it.
@@ -4793,7 +4791,14 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   verifier's clock: an issuer whose certificate has lapsed is refused
   `unknown_issuer`, and a verifier whose own certificate has lapsed refuses
   every envelope that reaches clause 4 `audience_mismatch`, as if the lapsed certificate had never
-  entered the set. NO session is ever minted for a
+  entered the set.
+  These verdicts judge the envelope. The peer that carries the request is
+  checked first (coordinator-roles part 1, corrected 2026-12-16,
+  `rr-coord-roles-refusal-log-1`): one that has been removed, whose certificate
+  has lapsed, or that holds no capability key gets no answer on stoa or
+  inference, with one WARN per connection and neither `mesh.envelope_denied`
+  nor `mesh.inference_denied`.
+  NO session is ever minted for a
   fleet peer (`open_session` stays `local_os`-bound; the mesh ingress
   attributes via `Requestor::FleetPeer` without one); envelopes never wrap
   `CapabilityIssue`; cross-host re-delegation is default-deny
@@ -4832,12 +4837,16 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   ENFORCED at startup on both platforms (byzantion/7.3, `future/0036`
   discharged): unix `0600` + refuse-group/world + refuse a file whose owner
   is not the process's effective user (a root-owned file included; owed
-  t9/103) ↔ Windows owner-only DACL +
+  t9/103); on macOS also refuse a file carrying any extended allow entry,
+  its own or inherited (deny entries pass; owed t9/110), the state directory
+  judged the same way ↔ Windows owner-only DACL +
   refuse any grant beyond owner/SYSTEM/Administrators (the Win32-OpenSSH
   posture; the check cannot exclude SYSTEM/Administrators — a file ACL is no
   boundary against the OS TCB; same `InsecurePermissions` refusal as unix's
-  mode check, the error naming the offending principal). Creation is
-  custody-at-birth on both:
+  mode check, the error naming the offending principal), and refuse a file
+  owned by anyone but the daemon's account, SYSTEM or Administrators (owed
+  t9/111: not yet run on a Windows seat). Creation is custody-at-birth on
+  both:
   0600 at `open(2)` / `proxenos_ipc::create_owner_only_file` (a share-nothing
   handle whose protected owner-only DACL — owner + SYSTEM — is set before
   anyone else can open the file). The Win32 ACL helper lives in
@@ -4995,6 +5004,33 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   append-only like the ALPN registry. The macOS-native delegated responder
   (`DNSServiceRegister`/`Browse`, coexists with `mDNSResponder`) is
   `future/0054`.
+- **A member with no capability key is admitted for coordination only.** A member whose
+  certificate in the installed snapshot carries an empty capability slot is a *keyless
+  member*. A seat (a) refuses every connection a keyless member dials to it, on every
+  protocol it offers, `proxenos/coord/1` included; (b) dials a keyless member for
+  `proxenos/coord/1` only; and (c) closes, on the sweep that closes a removed member's
+  connections, every supervised connection whose peer has become keyless. A seat that is
+  itself a keyless member dials for (b)'s protocol only. Outbound stoa connections are
+  included in (c)'s supervision; outgoing coordinator clients remain outside it. The
+  transport admission hook decides (a), (b) and the keyless seat's own dials, on the
+  endpoint id, the negotiated protocol, the dialling side and the seat's own installed
+  slot. A handshake alone licenses neither a serving task nor a later request. An ordinary
+  seat's accepted connection cannot start a serving task until registration returns the
+  current predicate's positive answer; ordinary serving APIs cannot bypass that handoff.
+  On a seat, every fresh request it serves, and every independent protocol action on a
+  connection it serves, requires a current carrier admission ordered against installed-set
+  publication; keyless or absent carriers receive no new admission, irrespective of SSH
+  enforcement posture. Work admitted before publication may still finish or have effects;
+  closing the connection does not roll them back. Agora's explicit policy retains its
+  existing admission. Every mesh endpoint carries the rule unless its bind names an
+  exemption, and every membership view states its answer to the rule's question: there is
+  no default answer. A stream a coordinator opens on a connection the seat dialled
+  (Notify) is not a connection to the seat and is unaffected. Keylessness is read from the
+  installed snapshot, never from a request, a directory entry or the peer; it marks no
+  role and identifies no coordinator. A keyed daemon keeps both its seat and coordinator
+  roles. The rule is the seat's: `proxenos-agora`'s coordinator endpoints state their
+  exemption and keep their existing membership, slot and entitlement conditions, with no
+  new keylessness restriction.
 - **The ssh host-key pin store is daemon-owned, known_hosts-formatted, and
   fail-closed (gortyn/2.2 P2-11, PRD decision 4).** `<state_dir>/ssh/host-pins`
   holds one entry per TARGET `device_uuid` (the cert-bound identity, stable
@@ -5757,8 +5793,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   state; no subsequent import — including the monotonic-guard replay —
   may clobber a signed snapshot's export. Capability-key custody is the
   transport-key idiom: `<state_dir>/mesh/capability.key`, hex-seed, never
-  logged, the same owner-only enforcement on both platforms (0600 and
-  owned by the process's effective user / owner-only DACL — byzantion/7.3,
+  logged, the same owner-only enforcement on both platforms (0600, owned by
+  the process's effective user and, on macOS, carrying no extended allow
+  entry / owner-only DACL — byzantion/7.3,
   the same functions); the at-rest-wrap tier is `future/0032`.
   The app carries a SECOND composer (byzantion/6.4, ceiling-only over
   the unchanged membership): it emits the same v5 schema — `existing[]`
@@ -5897,7 +5934,14 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   step for a seat with a non-local-sovereignty backend; an all-local,
   ssh-only seat arms directly with a positive control at `on` (a mis-composed
   signing grant fails silently there — filtered + pre-check refused, no
-  `grant.denied`). `enforce !=
+  `grant.denied`).
+  Every posture's verdict is about a peer the installed set admits. A peer
+  that has been removed, whose cert has lapsed, or whose cert holds no
+  capability key is refused before any verdict, at `off`, `audit` and `on`
+  alike, on ssh admission and peer signing both, with no refusal row and one
+  WARN per connection (coordinator-roles part 1, corrected 2026-12-16,
+  `rr-coord-roles-refusal-log-1`).
+  `enforce !=
   "off"` with no `[mesh]` table REFUSES STARTUP (the
   `refuse_mesh_config_if_unbuilt` precedent): ADR 0029 decision 3 makes current
   fleet enrollment a precondition for every class, so arming without it could
@@ -6201,7 +6245,12 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   An UPSTREAM that answers FAILURE is a refusal too: the core maps it to
   `Outcome::Refused{upstream_failed}`, so it crosses typed as
   `upstream_failed` and the byte itself never crosses. The seat sends no
-  reply for any refusal, so it cannot manufacture that byte. On the dialing
+  reply for any refusal, so it cannot manufacture that byte.
+  *Corrected 2026-12-16 (coordinator-roles part 1,
+  `rr-coord-roles-refusal-log-1`):* this covers the refusals of a requester
+  the mesh layer's carrier check admits. Any other requester is not answered
+  at all, at open or per request.
+  On the dialing
   seat a `reply` whose type is not the one its request expects (FAILURE
   included) is a wire violation, which RESETS the stream and closes the
   local connection. Pinned by
@@ -6457,6 +6506,10 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   one. The tracing WARN is UNCONDITIONAL at every refusal and happens first;
   only the durable row is budgeted, so a flood stays visible in logs after the
   chain stops growing.
+  *Corrected 2026-12-16 (coordinator-roles part 1,
+  `rr-coord-roles-refusal-log-1`):* A peer the mesh layer's carrier check
+  refuses does not reach this door: this seat's log has one WARN for it per
+  connection until it is admitted again.
   **A stale bucket is dropped only once it has nothing left to report**
   (`bucket.window >= window || bucket.suppressed > 0`): the obvious
   drop-every-stale-bucket sweep discards the `suppressed` tally, which is the

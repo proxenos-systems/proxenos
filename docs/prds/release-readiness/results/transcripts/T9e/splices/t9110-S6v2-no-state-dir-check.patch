@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-store/src/lib.rs b/crates/proxenos-store/src/lib.rs
+index 0389ea4cf..a10cfeb7a 100644
+--- a/crates/proxenos-store/src/lib.rs
++++ b/crates/proxenos-store/src/lib.rs
+@@ -330,7 +330,7 @@ fn prepare_state_dir_unguarded(state_dir: &Path) -> Result<Preparation, StoreErr
+     // The mode does not show an extended entry; judged before anything is
+     // created in the directory, which would inherit an inheritable one.
+     #[cfg(target_os = "macos")]
+-    if proxenos_ipc::has_extended_allow_entry(&std::fs::File::open(state_dir)?)? {
++    if false && proxenos_ipc::has_extended_allow_entry(&std::fs::File::open(state_dir)?)? {
+         return Err(StoreError::ExtendedAllowEntry {
+             path: state_dir.to_path_buf(),
+         });

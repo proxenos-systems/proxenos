@@ -41,7 +41,7 @@
 //! | ALPN | status |
 //! |---|---|
 //! | `proxenos/presence/1` | **bound** (byzantion/1.3, `PRESENCE_ALPN`) |
-//! | `proxenos/coord/1` | **bound** (byzantion/2.1, `COORD_ALPN` — the coordination service: membership fetch/publish/notify + the advisory directory; served by `proxenos-agora` AND, as of byzantion/5.4, by the daemon supervisor IFF `serve_coordinator` (fail-closed; ADR 0020); spoken client-side by every seat) |
+//! | `proxenos/coord/1` | **bound** (byzantion/2.1, `COORD_ALPN` — the coordination service: membership fetch/publish/notify + the advisory directory; served by `proxenos-agora` AND, as of byzantion/5.4, by the daemon supervisor IFF `serve_coordinator` (fail-closed; ADR 0020); spoken client-side by every seat; the one protocol a seat dials a member with no capability key for, and the one a seat with none dials (coordinator-roles part 1)) |
 //! | `proxenos/a2a/1` | **unbound** (bound byzantion/3.2 to the fleet operations until stoa, owed release-readiness t13/104, moved them to `proxenos/stoa/1`; this build has no constant for it and does not offer it. That binding was a mis-implementation of the string's reserved purpose, corrected while only the company's own seats spoke it (rr-fleet-plan2-2): a correction, not a precedent, and the registry stays append-only. Reserved for real A2A) |
 //! | `proxenos/inference/1` | **bound** (byzantion/4.3, `INFERENCE_ALPN` — the envelope-gated fleet inference data plane, ADR 0017; offered IFF an `InferenceHandler` is configured, fail-closed; chunked-symmetric framed streams with progress heartbeats; the stream semantics stay a two-way door behind the ALPN version) |
 //! | `proxenos/ssh/1` | **bound** (gortyn/1.1 admission + gortyn/2.1 splice, `SSH_ALPN`, ADR 0029 — the fleet-SSH stream bridge). Offered IFF an `SshHandler` is configured (`[mesh].serve_ssh`, fail-closed — the stoa idiom; the outbound dial leg registers handler-free, the inference `WeDialed` exemption's twin); membership gates the connection at accept, the `ssh-admission` grant gates each STREAM at its open frame, an admitted stream splices to the seat-local destination, and the grant-coverage sweep clause is scoped to `ConnKind::Ssh` + `Direction::TheyDialed` — obligations whose discriminating tests are NOT the obvious ones (see the `ssh` module docs) |
@@ -58,7 +58,7 @@
 //! | 1 | `CLOSE_ADMISSION_REJECT` — the admission hook's reject (emitted in proxenos-ipc) |
 //! | 2 | `CLOSE_REVOKED` — epoch sweep teardown |
 //! | 3 | `CLOSE_KEEPALIVE_TIMEOUT` — presence verdict |
-//! | 4 | `CLOSE_PROTOCOL_ERROR` — keepalive protocol violation (a recorded M1.3 addition: the spec's table assigned no code for it); also the hosted coord router's Phase-1 bind deadline (byzantion/10, reason `bind-deadline`) — a connection that never named a slot has not followed the protocol |
+//! | 4 | `CLOSE_PROTOCOL_ERROR` — keepalive protocol violation (a recorded M1.3 addition: the spec's table assigned no code for it); also the hosted coord router's Phase-1 bind deadline (byzantion/10, reason `bind-deadline`) — a connection that never named a slot has not followed the protocol; and the single-mesh coordinator's serving loop, agora's or a seat's (reason `request-deadline`) — a peer that keeps a read, a write or a notice waiting past its limit; the hosted loop drops the connection there without this code |
 //! | 5 | `CLOSE_RELAY_DEAUTHORIZED` — the ceiling sweep clause (byzantion/5.3): the connection's selected path transits a relay outside the effective set |
 //!
 //! # Observability contract (tracing + the MeshEvent feed)
@@ -116,6 +116,8 @@
 //! what was OBSERVED, never inferred.
 
 #[cfg(feature = "mesh")]
+mod carrier;
+#[cfg(feature = "mesh")]
 pub mod coord;
 #[cfg(feature = "mesh")]
 pub mod coord_server;
@@ -129,6 +131,8 @@ pub mod inference;
 mod keepalive;
 #[cfg(feature = "mesh")]
 mod keyfile;
+#[cfg(feature = "mesh")]
+mod outbound;
 #[cfg(feature = "mesh")]
 pub mod presence;
 #[cfg(feature = "mesh")]
@@ -211,9 +215,10 @@ pub const STOA_ALPN: &[u8] = b"proxenos/stoa/1";
 /// `serve_coordinator` (fail-closed — the stoa/inference idiom); spoken
 /// client-side by every seat (dialed connections to configured/derived
 /// coordinators). Both personas serve the ONE `coord_server`
-/// implementation.
+/// implementation. Defined once, in `proxenos-ipc`, whose admission hook
+/// dials a keyless member for this protocol only (coordinator-roles part 1).
 #[cfg(feature = "mesh")]
-pub const COORD_ALPN: &[u8] = b"proxenos/coord/1";
+pub const COORD_ALPN: &[u8] = proxenos_ipc::COORD_ALPN;
 
 /// The fleet inference data-plane ALPN (byzantion/4.3, ADR 0017; see the
 /// crate-level registry table). Bound by the supervisor IFF an
@@ -262,7 +267,7 @@ pub const SSH_AGENT_ALPN: &[u8] = b"proxenos/ssh-agent/1";
 /// Offered only by `proxenos-agora`, iff the door's config table is present;
 /// spoken only by the join step's short-lived endpoint.
 #[cfg(feature = "mesh")]
-pub const SUBMIT_ALPN: &[u8] = b"proxenos/submit/1";
+pub const SUBMIT_ALPN: &[u8] = proxenos_ipc::SUBMIT_ALPN;
 
 /// The mDNS LAN-discovery service name (byzantion/2.1, the ratified rider) —
 /// announcements appear as `<endpoint-id>._proxenosv1._udp.local` on the
@@ -313,7 +318,8 @@ pub const CLOSE_SHUTDOWN: u32 = 0;
 /// one place; this crate never sends it.
 #[cfg(feature = "mesh")]
 pub const CLOSE_ADMISSION_REJECT: u32 = 1;
-/// Application close code: the peer left the `AuthorizedSet` (epoch sweep).
+/// Application close code: the peer left the `AuthorizedSet`, or is a member
+/// with no capability key (epoch sweep).
 #[cfg(feature = "mesh")]
 pub const CLOSE_REVOKED: u32 = 2;
 /// Application close code: the keepalive presence verdict.
@@ -328,6 +334,11 @@ pub const CLOSE_KEEPALIVE_TIMEOUT: u32 = 3;
 /// followed the protocol either. Reused rather than minting a sixth code
 /// deliberately — the deadline is state-independent by design, and a code of
 /// its own would tell a prober that this relay runs the hosted router.
+///
+/// Reused too by the single-mesh coordinator's serving loop, agora's or a
+/// seat's (reason `request-deadline`), for a peer that keeps a read, a write or
+/// a notice waiting past its limit. The hosted loop drops the connection there
+/// without this code.
 #[cfg(feature = "mesh")]
 pub const CLOSE_PROTOCOL_ERROR: u32 = 4;
 /// Application close code: the connection's selected path transits a relay

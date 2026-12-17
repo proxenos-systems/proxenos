@@ -79,8 +79,8 @@
 //! nothing has been consumed on it, and a new stream re-admits from scratch.
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
 use prost::Message;
@@ -89,6 +89,7 @@ use proxenos_mesh_cert::AuthorizedSet;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::MeshCallError;
+use crate::carrier::Gated;
 use crate::coord::{read_frame, write_frame};
 use crate::supervisor::{ConnKey, Event, hex};
 use crate::{CLOSE_SHUTDOWN, SSH_ALPN};
@@ -105,7 +106,9 @@ pub struct SshOpenFrame {
     pub target_service: String,
 }
 
-/// The accepting seat's decision frame — one per stream, always written.
+/// The accepting seat's decision frame — at most one per stream. Written for
+/// an open frame the seat could read, from a peer the carrier check admits; a
+/// peer it refuses gets none.
 #[derive(Clone, PartialEq, Message)]
 pub struct SshDecision {
     /// The decision (absent = protocol error on the serving side).
@@ -325,8 +328,7 @@ pub trait SshHandler: Send + Sync {
 /// `CoordInstallSink` precedent.
 pub(crate) async fn serve_ssh_conn(
     conn: Arc<dyn MeshConn>,
-    handler: Arc<dyn SshHandler>,
-    authorized: Arc<RwLock<AuthorizedSet>>,
+    handler: Gated<dyn SshHandler>,
     key: ConnKey,
     tx: mpsc::Sender<Event>,
 ) {
@@ -341,11 +343,10 @@ pub(crate) async fn serve_ssh_conn(
                     return;
                 };
                 let handler = handler.clone();
-                let authorized = authorized.clone();
                 let tx = tx.clone();
                 let conn = conn.clone();
                 streams.spawn(async move {
-                    serve_one_ssh_stream(stream, conn, key, handler, authorized, tx).await;
+                    serve_one_ssh_stream(stream, conn, key, handler, tx).await;
                 });
             }
             // Reap finished streams so a long-lived connection does not
@@ -360,8 +361,7 @@ async fn serve_one_ssh_stream(
     stream: Box<dyn proxenos_ipc::MeshStream>,
     conn: Arc<dyn MeshConn>,
     key: ConnKey,
-    handler: Arc<dyn SshHandler>,
-    authorized: Arc<RwLock<AuthorizedSet>>,
+    handler: Gated<dyn SshHandler>,
     tx: mpsc::Sender<Event>,
 ) {
     let peer = conn.peer_id();
@@ -385,24 +385,25 @@ async fn serve_one_ssh_stream(
     };
     // The set is snapshotted PER STREAM: authority is never cached across
     // streams, so a revocation that lands between two opens refuses the
-    // second (the stoa/inference discipline).
-    let set = authorized
-        .read()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone();
+    // second (the stoa/inference discipline). A refused carrier's stream ends
+    // unanswered at EVERY grant posture: the handler, whose `audit` admits
+    // what it denies, is never asked (`crate::carrier`).
+    let Some(by) = handler.gate().admit("ssh stream") else {
+        return;
+    };
     // The dialer's stable name for the close report, resolved from the SAME
     // snapshot the admission is judged against (sole binding — an ambiguous
     // or missing binding records empty; the handler's own admit re-resolves
     // and refuses independently).
-    let peer_device_uuid = set
+    let peer_device_uuid = by
+        .set()
         .sole_device_uuid_of(&peer)
         .map(str::to_owned)
         .unwrap_or_default();
     let target_service = open.target_service.clone();
     let decision = handler
-        .admit(
-            peer,
-            set,
+        .admit_stream(
+            by,
             SshOpen {
                 target_service: target_service.clone(),
             },
@@ -479,7 +480,7 @@ async fn serve_one_ssh_stream(
 /// return, every error path, AND the serve loop aborting the stream task at
 /// connection teardown — the sweep's kill must not lose the flow record.
 struct CloseGuard {
-    handler: Arc<dyn SshHandler>,
+    handler: Gated<dyn SshHandler>,
     conn: Arc<dyn MeshConn>,
     target_service: String,
     peer_device_uuid: String,
@@ -506,7 +507,7 @@ impl Drop for CloseGuard {
             path_kind: combine_path(self.path_open, path_close),
             clean: self.clean,
         };
-        self.handler.stream_closed(self.conn.peer_id(), info);
+        self.handler.stream_closed(info);
     }
 }
 
@@ -804,7 +805,7 @@ pub(crate) async fn open_registered_stream(
             // the dial leg from touching it, and classify the mid-dial
             // revocation as reachability rather than target refusal.
             return Err(MeshCallError::Unreachable(
-                "peer left the installed authorized set during ssh dial".into(),
+                "the installed authorized set stopped admitting the peer during ssh dial".into(),
             ));
         };
 
@@ -1303,8 +1304,24 @@ mod wire_tests {
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     use tokio::sync::mpsc;
 
+    use std::sync::RwLock;
+
     use super::*;
+    use crate::carrier::{Served, testing};
     use crate::supervisor::ConnKey;
+
+    /// `serve_ssh_conn` as these tests call it: a handler and a set, which the
+    /// supervisor joins as `Served::behind` does here.
+    async fn serve_ssh_conn(
+        conn: Arc<dyn MeshConn>,
+        handler: Arc<dyn SshHandler>,
+        authorized: Arc<RwLock<AuthorizedSet>>,
+        key: ConnKey,
+        tx: mpsc::Sender<Event>,
+    ) {
+        let handler = Served::new(handler).behind(testing::gate(key.peer, authorized));
+        super::serve_ssh_conn(conn, handler, key, tx).await;
+    }
 
     const PEER: MeshId = [9u8; 32];
     const HOST_KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeFakeFake";
@@ -1655,8 +1672,9 @@ mod wire_tests {
         assert_eq!(peer, PEER);
         assert_eq!(info.target_service, "ssh");
         assert_eq!(
-            info.peer_device_uuid, "",
-            "an empty admission snapshot resolves no name; the field is empty, never invented"
+            info.peer_device_uuid,
+            testing::DEVICE_UUID,
+            "the name the admitting set binds the dialer to"
         );
         assert_eq!(info.bytes_up, 6, "dialer→target payload counted");
         assert_eq!(info.bytes_down, 6, "target→dialer payload counted");
@@ -1905,7 +1923,11 @@ mod dial_tests {
             allowed_routes: vec![],
             not_after_unix: crate::supervisor::now_unix() + 30 * 86_400,
             format_version: 0, // stamped by mint
-            capability_pubkey: vec![],
+            // Keyed: the keyless rule (coordinator-roles part 1) refuses a member
+            // with an empty slot on every protocol but coordination.
+            capability_pubkey: proxenos_mesh_cert::CapabilityKey::generate()
+                .public_bytes()
+                .to_vec(),
             transport_key_kind: 0, // stamped by mint
             not_before_unix: 0,
             key_provenance: 0,       // stamped by mint
@@ -1944,7 +1966,8 @@ mod dial_tests {
                 AdmissionHook::new(Arc::new(RwLock::new(AuthorizedSet::default()))),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         )
     }
 
@@ -2794,7 +2817,8 @@ mod dial_tests {
                 AdmissionHook::new(Arc::new(RwLock::new(set.clone()))),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let target_transport = Arc::new(
             IrohTransport::bind_local(
@@ -2803,13 +2827,18 @@ mod dial_tests {
                 AdmissionHook::new(Arc::new(RwLock::new(set))),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let hints = target_transport.bound_sockets();
 
         // The far end: accept one conn, serve one acceptance, echo 4 bytes.
         let served = tokio::spawn(async move {
-            let conn = target_transport.accept().await.unwrap();
+            let conn = target_transport
+                .accept()
+                .await
+                .unwrap()
+                .into_conn_for_test();
             let mut stream = conn.accept_stream().await.unwrap();
             let open: SshOpenFrame = read_frame(&mut *stream).await.unwrap();
             assert_eq!(open.target_service, "ssh");

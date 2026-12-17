@@ -256,8 +256,11 @@ units are distinct, but the dogfood daemon and the app login-item still share th
 per-user IPC socket (`$XDG_RUNTIME_DIR/proxenos-<uid>.sock`) and `:8645` — run one
 or the other. `cargo-nextest` is unaffected: its test daemons isolate
 `XDG_RUNTIME_DIR` to a tempdir and use `--backend memory` (no socket, no `:8645`,
-no keychain), and the dogfood `smoke` does the same so it can never hijack the
-running daemon's socket (`Listener::bind` removes-and-rebinds on `AddrInUse`).
+no keychain). The dogfood `smoke` isolates the same socket and uses a throwaway
+port, so it can never hijack the running daemon's socket (`Listener::bind`
+removes-and-rebinds on `AddrInUse`). It runs the default credential backend
+with the backend doctor skipped, and its throwaway state dir holds no
+credential, so it makes no keychain call either.
 Full enumeration: `tools/selfhost/README.md` → "Test isolation".
 
 **Sandbox-capable mode (0.10.6).** By default the dogfood `build()` uses the

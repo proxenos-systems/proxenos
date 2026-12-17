@@ -14,7 +14,13 @@
 //! - startup HARD-REFUSES a key file readable beyond its owner, and on unix
 //!   one owned by any user but the process's effective user (root included:
 //!   a root process's own files pass, and a non-root process reads a
-//!   root-owned key only through a grant beyond its mode);
+//!   root-owned key only through a grant beyond its mode); on Windows one
+//!   owned by anyone but the daemon's account, SYSTEM or Administrators
+//!   (owed release-readiness/t9/111);
+//! - on macOS it also refuses a key file carrying an extended ALLOW entry,
+//!   its own or inherited, and the create path refuses a new file that
+//!   inherited one from its directory before the first secret byte (owed
+//!   release-readiness/t9/110; the read is `proxenos_ipc`'s);
 //! - `Zeroizing` in memory; never logged (the `EndpointId` is what's logged).
 //!
 //! **Custody equivalence (byzantion/7.3, `future/0036` half b — stated
@@ -46,8 +52,10 @@
 //! write UTF-16 — use `Set-Content -Encoding ascii -NoNewline`), and a file
 //! copied in by a DIFFERENT account is owned by that account, so any grant
 //! back to the daemon's user reads as "beyond the file owner" and is refused
-//! — transfer ownership too (the `chown` analogue:
-//! `icacls <path> /setowner <daemon-account>`).
+//! — transfer ownership too (the `chown` analogue, from an elevated prompt:
+//! `icacls "<path>" /setowner *<daemon-account-sid>`; the refusal prints it
+//! filled in, and says the next load also refuses a DACL that still grants
+//! another account).
 //!
 //! Since byzantion/3.1 the same custody discipline covers the seat's
 //! **capability signing key** (`<state_dir>/mesh/capability.key` — the
@@ -140,21 +148,73 @@ pub enum KeyfileError {
         #[cfg(windows)]
         principal: String,
     },
-    /// Unix: the key file is owned by a user other than the process's
-    /// effective user, so that user can rewrite or re-grant it — refused
-    /// wholesale, as a mode beyond the owner is. Fix the owner (chown it to
-    /// the user the service runs as) or re-provision.
-    #[cfg(unix)]
-    #[error(
-        "mesh key at {path} is owned by uid {owner}, not this process's user (uid {euid}); refusing"
+    /// The key file is owned by someone who can rewrite or re-grant it —
+    /// refused wholesale, as a mode beyond the owner is. Unix: a user other
+    /// than the process's effective user; fix the owner (chown it to the
+    /// user the service runs as) or re-provision. Windows (owed
+    /// release-readiness/t9/111): an owner outside the trusted files' set
+    /// (the daemon's account, SYSTEM, Administrators); fix it, from an
+    /// elevated prompt, with `icacls "<path>" /setowner *<daemon-account-sid>`
+    /// (the message prints it filled in, and says the next load also refuses
+    /// a DACL that still lets another account in) or re-provision.
+    #[cfg(any(unix, windows))]
+    #[cfg_attr(
+        unix,
+        error(
+            "mesh key at {path} is owned by uid {owner}, not this process's user (uid {euid}); refusing"
+        )
+    )]
+    #[cfg_attr(
+        windows,
+        error(
+            "mesh key at {path} is owned by {owner}, not this process's account, SYSTEM or Administrators; refusing. Fixing the owner may not be enough: the next load also refuses the file if its permissions let another account in, and names that account. Make this process's account its owner, from an elevated prompt: icacls \"{path}\" /setowner *{account}"
+        )
     )]
     ForeignOwner {
         /// The offending path.
         path: String,
-        /// The file's owner.
+        /// The file's owner: a uid on unix; `NAME (SID)` on Windows (the
+        /// SID always present, as in `InsecurePermissions`).
+        #[cfg(unix)]
         owner: u32,
+        #[cfg(windows)]
+        owner: String,
+        /// This process's account SID, the owner the printed fix sets.
+        #[cfg(windows)]
+        account: String,
         /// The process's effective user.
+        #[cfg(unix)]
         euid: u32,
+    },
+    /// macOS (owed release-readiness/t9/110): the key file carries an
+    /// extended access entry that ALLOWS access, its own or inherited. Such
+    /// an entry grants access in addition to the mode (acl(3)), so a 0600
+    /// file can still let another user in; refused like a mode beyond the
+    /// owner. Deny entries pass. Fix: remove the file's entries.
+    #[cfg(target_os = "macos")]
+    #[error(
+        "mesh key at {path} carries an extended access entry allowing access its mode does \
+         not show; refusing. Remove the file's entries: chmod -N '{path}'"
+    )]
+    ExtendedAllowEntry {
+        /// The offending path.
+        path: String,
+    },
+    /// macOS (owed release-readiness/t9/110): a new key file, opened
+    /// owner-only, came with an extended allow entry inherited from its
+    /// directory; it is removed before any secret byte is written. Fix:
+    /// remove the directory's entries.
+    #[cfg(target_os = "macos")]
+    #[error(
+        "a new mesh key at {path} inherited an extended access entry allowing access from \
+         {dir}; refusing, and nothing was written. Remove the entries of the directory \
+         and of everything in it: chmod -R -N '{dir}'"
+    )]
+    InheritedAllowEntry {
+        /// The key's path.
+        path: String,
+        /// The directory it inherits from.
+        dir: String,
     },
     /// The key file is not 64 hex chars encoding 32 bytes (a write cut
     /// short included): never read, never replaced.
@@ -283,7 +343,8 @@ pub fn load_or_create_capability_key(
 
 /// The sshd-posture refusal: a key file readable beyond its owner is never
 /// read (the custody equivalence in the module docs), nor on unix one owned
-/// by another user. Check-then-read has the same TOCTOU shape on both
+/// by another user, nor on Windows one owned outside the daemon's account,
+/// SYSTEM and Administrators. Check-then-read has the same TOCTOU shape on both
 /// platforms (`metadata`/ACL read, then a fresh open) — deliberate parity
 /// with the unix arm, not a Windows gap.
 fn check_permissions(path: &Path, meta: &std::fs::Metadata) -> Result<(), KeyfileError> {
@@ -292,11 +353,33 @@ fn check_permissions(path: &Path, meta: &std::fs::Metadata) -> Result<(), Keyfil
         use std::os::unix::fs::MetadataExt;
         check_unix(path, meta.mode(), meta.uid(), rustix::process::geteuid())?;
     }
+    // After the mode and owner, which do not show an extended entry.
+    #[cfg(target_os = "macos")]
+    {
+        let file = std::fs::File::open(path).map_err(|e| KeyfileError::io(path, e))?;
+        if proxenos_ipc::has_extended_allow_entry(&file).map_err(|e| KeyfileError::io(path, e))? {
+            return Err(KeyfileError::ExtendedAllowEntry {
+                path: path.display().to_string(),
+            });
+        }
+    }
     #[cfg(windows)]
     {
         // ACLs live on the file's security descriptor, not in `Metadata` —
         // the callers' stat result is only their existence probe here.
         let _ = meta;
+        // The owner first, as the trusted files' rule judges it: an owner can
+        // rewrite the DACL, and the DACL check below tolerates the owner.
+        if let Some(owner) =
+            proxenos_ipc::file_owner_refused(path).map_err(|e| KeyfileError::io(path, e))?
+        {
+            return Err(KeyfileError::ForeignOwner {
+                path: path.display().to_string(),
+                owner,
+                account: proxenos_ipc::current_process_user_sid()
+                    .map_err(|e| KeyfileError::io(path, e))?,
+            });
+        }
         if let Some(principal) =
             proxenos_ipc::acl_grants_beyond_owner(path).map_err(|e| KeyfileError::io(path, e))?
         {
@@ -423,7 +506,7 @@ fn create_seed_file_seams(
     // handle with the protected owner-only DACL), then hard-linked to `path`,
     // which never replaces a file and is the same file, DACL included.
     let tmp = path.with_extension("key.tmp");
-    write_new_owner_only(&tmp, hex.as_bytes(), write)?;
+    write_new_owner_only(&tmp, path, hex.as_bytes(), write)?;
     let linked = link(&tmp, path);
     let removed = std::fs::remove_file(&tmp);
     // Only a file system with no hard links answers these (macOS exFAT
@@ -451,14 +534,16 @@ fn create_seed_file_seams(
         // No hard link here: create the key at its name directly,
         // create-new, so still never a replace. A write cut short leaves a
         // file the load path refuses as malformed.
-        Err(e) if no_hard_links(&e) => match write_new_owner_only(path, hex.as_bytes(), write) {
-            Err(KeyfileError::Io { source, .. })
-                if source.kind() == std::io::ErrorKind::AlreadyExists =>
-            {
-                Ok(false)
+        Err(e) if no_hard_links(&e) => {
+            match write_new_owner_only(path, path, hex.as_bytes(), write) {
+                Err(KeyfileError::Io { source, .. })
+                    if source.kind() == std::io::ErrorKind::AlreadyExists =>
+                {
+                    Ok(false)
+                }
+                other => other.map(|()| true),
             }
-            other => other.map(|()| true),
-        },
+        }
         // Any other link error is returned, never hidden behind a write in
         // place: the temp is removed and nothing is at the key's name.
         Err(e) => Err(KeyfileError::io(path, e)),
@@ -471,8 +556,8 @@ fn create_seed_file_seams(
             path,
             source: left_behind(source, &tmp, removed),
         }),
-        // Unreachable today: write_new_owner_only returns only `Io`. Kept
-        // so a new variant fails as before, the removal's error first.
+        // Not `Io`: on macOS, `InheritedAllowEntry` (the new file inherited
+        // an allow entry). The removal's error comes first, as before.
         Err(other) => {
             removed.map_err(|e| KeyfileError::io(&tmp, e))?;
             Err(other)
@@ -505,12 +590,17 @@ fn left_behind(err: std::io::Error, left: &Path, removal: std::io::Result<()>) -
 
 /// Create `path` (it must not exist) owner-only from creation, write `bytes`
 /// and sync. On a failed write the file this call created is removed, and a
-/// removal that fails too is named on the error ([`left_behind`]).
+/// removal that fails too is named on the error ([`left_behind`]). `key` is
+/// the key's own path, which a refusal names (`path` may be its temp).
 fn write_new_owner_only(
     path: &Path,
+    key: &Path,
     bytes: &[u8],
     write: WriteAll<'_>,
 ) -> Result<(), KeyfileError> {
+    // Only the macOS ACL refusal names it.
+    #[cfg(not(target_os = "macos"))]
+    let _ = key;
     #[cfg(unix)]
     let mut file = {
         let mut opts = std::fs::OpenOptions::new();
@@ -521,6 +611,40 @@ fn write_new_owner_only(
     #[cfg(windows)]
     let mut file =
         proxenos_ipc::create_owner_only_file(path).map_err(|e| KeyfileError::io(path, e))?;
+    // The mode is 0600 from the open, but on macOS the new file also takes a
+    // copy of each inheritable entry of its directory, allow entries
+    // included (measured: module docs of `proxenos_ipc`'s `macos_acl`). So
+    // it is judged here, before the first secret byte, and removed if it
+    // fails.
+    #[cfg(target_os = "macos")]
+    {
+        let refusal = match proxenos_ipc::has_extended_allow_entry(&file) {
+            Ok(false) => None,
+            // Named by the key's path, not the temp's (`key` is `path` or
+            // its sibling, so the directory is the same).
+            Ok(true) => Some(KeyfileError::InheritedAllowEntry {
+                path: key.display().to_string(),
+                // A bare file name's parent is the empty path, which the
+                // pasted fix could not name: the current directory then.
+                dir: key
+                    .parent()
+                    .filter(|dir| !dir.as_os_str().is_empty())
+                    .unwrap_or_else(|| Path::new("."))
+                    .display()
+                    .to_string(),
+            }),
+            Err(e) => Some(KeyfileError::io(path, e)),
+        };
+        if let Some(refusal) = refusal {
+            drop(file);
+            let removed = std::fs::remove_file(path);
+            if removed.is_err() {
+                let cause = std::io::Error::other(refusal.to_string());
+                return Err(KeyfileError::io(path, left_behind(cause, path, removed)));
+            }
+            return Err(refusal);
+        }
+    }
     // Closed before any cleanup: with the share-nothing Windows handle open,
     // even our own by-name remove_file would fail.
     let written = write(&mut file, bytes);
@@ -714,6 +838,194 @@ mod tests {
             text.contains("S-1-1-0"),
             "the refusal names the offending principal: {text}"
         );
+    }
+
+    /// Set a file's owner by SID. icacls enables the restore privilege it
+    /// needs itself, which only an elevated token holds; only its exit
+    /// status is read.
+    #[cfg(windows)]
+    fn set_owner(path: &Path, sid: &str) {
+        let out = std::process::Command::new("icacls")
+            .arg(path)
+            .args(["/setowner", &format!("*{sid}")])
+            .output()
+            .expect("INSTRUMENT: icacls runs");
+        assert!(
+            out.status.success(),
+            "INSTRUMENT: icacls /setowner (needs an elevated token): {out:?}"
+        );
+    }
+
+    /// Owed release-readiness/t9/111, one way: a key file owned outside the
+    /// trusted files' set is refused by every loader, the refusal naming the
+    /// owner by SID, whether the owner is another account (`NETWORK
+    /// SERVICE`) or a group (`BUILTIN\Users`). The DACL grants the creating
+    /// token's owner (`BUILTIN\Administrators`, the test running elevated)
+    /// and SYSTEM, so only the owner rule can refuse it.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "needs an elevated token on a Windows host (owed release-readiness/t9/111)"]
+    fn a_key_file_owned_outside_the_trusted_set_is_refused() {
+        for owner in ["S-1-5-20", "S-1-5-32-545"] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("transport.key");
+            load_or_create_transport_key(&path).unwrap();
+            set_owner(&path, owner);
+            for err in [
+                load_or_create_transport_key(&path).err(),
+                load_transport_key(&path).err(),
+                load_capability_key(&path).err(),
+                load_or_create_capability_key(&path).err(),
+            ] {
+                let err = err.expect("refused");
+                assert!(
+                    matches!(err, KeyfileError::ForeignOwner { .. }),
+                    "{owner}: {err:?}"
+                );
+                let text = err.to_string();
+                assert!(text.contains(owner), "the refusal names the owner: {text}");
+                let account = proxenos_ipc::current_process_user_sid().unwrap();
+                assert!(
+                    text.contains(&format!("/setowner *{account}")),
+                    "the fix names this process's account: {text}"
+                );
+            }
+        }
+    }
+
+    /// The Windows owner refusal names a fix that works when pasted: the
+    /// path quoted (a state directory can hold a space), the account by SID.
+    /// Plain, not ignored, so CI's Windows lane runs it.
+    #[cfg(windows)]
+    #[test]
+    fn the_foreign_owner_refusal_prints_a_pasteable_fix() {
+        let err = KeyfileError::ForeignOwner {
+            path: r"D:\proxenos state\mesh\transport.key".to_string(),
+            owner: "NT AUTHORITY\\NETWORK SERVICE (S-1-5-20)".to_string(),
+            account: "S-1-5-21-1-2-3-1001".to_string(),
+        };
+        let text = err.to_string();
+        assert!(
+            text.ends_with(
+                r#": icacls "D:\proxenos state\mesh\transport.key" /setowner *S-1-5-21-1-2-3-1001"#
+            ),
+            "the command ends the message: {text}"
+        );
+        assert!(
+            text.contains(
+                "Fixing the owner may not be enough: the next load also refuses the file if its permissions let another account in, and names that account."
+            ),
+            "the second refusal is named: {text}"
+        );
+    }
+
+    /// Owed release-readiness/t9/111, the other way: an owner inside the set
+    /// that is not this account loads. `BUILTIN\Administrators` is the one
+    /// the test can read through (an elevated token's default owner, as an
+    /// elevated proxd's key files have); the DACL is reset to the new
+    /// owner's, as such a file's is, since the grant check tolerates only
+    /// the file's owner, SYSTEM and Administrators.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "needs an elevated token on a Windows host (owed release-readiness/t9/111)"]
+    fn a_key_file_owned_by_administrators_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("transport.key");
+        let made = load_or_create_transport_key(&path).unwrap().endpoint_id();
+        set_owner(&path, "S-1-5-32-544");
+        proxenos_ipc::set_owner_only_acl(&path).unwrap();
+        let loaded = load_transport_key(&path).unwrap();
+        assert_eq!(loaded.endpoint_id(), made);
+    }
+
+    /// Add one macOS extended entry with `chmod +a`; only its exit status
+    /// is read.
+    #[cfg(target_os = "macos")]
+    fn add_acl_entry(path: &Path, entry: &str) {
+        let status = std::process::Command::new("/bin/chmod")
+            .arg("+a")
+            .arg(entry)
+            .arg(path)
+            .status()
+            .expect("run /bin/chmod");
+        assert!(status.success(), "chmod +a {entry:?} {}", path.display());
+    }
+
+    // owed release-readiness/t9/110: an allow entry on a 0600 key file the
+    // process owns is refused by every loader, and the refusal names the fix.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_key_file_with_an_extended_allow_entry_is_refused() {
+        // The path is quoted in the fix: a state directory under
+        // "Application Support" has a space in it.
+        for sub in ["mesh", "mesh dir"] {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::create_dir(dir.path().join(sub)).unwrap();
+            let path = dir.path().join(sub).join("transport.key");
+            load_or_create_transport_key(&path).unwrap();
+            add_acl_entry(&path, "nobody allow read");
+            for err in [
+                load_or_create_transport_key(&path).err(),
+                load_transport_key(&path).err(),
+                load_capability_key(&path).err(),
+                load_or_create_capability_key(&path).err(),
+            ] {
+                let err = err.expect("refused");
+                assert!(
+                    matches!(err, KeyfileError::ExtendedAllowEntry { .. }),
+                    "{sub}: {err:?}"
+                );
+                let text = err.to_string();
+                assert!(
+                    text.contains(&format!("chmod -N '{}'", path.display())),
+                    "{sub}: the refusal names the fix: {text}"
+                );
+            }
+        }
+    }
+
+    // Deny entries only narrow access (macOS puts one on home folders): a
+    // key carrying only those loads.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_key_file_with_only_deny_entries_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("transport.key");
+        let made = load_or_create_transport_key(&path).unwrap().endpoint_id();
+        add_acl_entry(&path, "everyone deny delete");
+        add_acl_entry(&path, "nobody deny read");
+        assert_eq!(load_transport_key(&path).unwrap().endpoint_id(), made);
+    }
+
+    // A key created in a directory with an inheritable allow entry would
+    // carry a copy of it: refused before a secret byte is written, nothing
+    // left at the key's name or the temp's, and the fix is the directory's.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_key_that_would_inherit_an_allow_entry_is_never_written() {
+        for name in ["mesh", "mesh dir"] {
+            let dir = tempfile::tempdir().unwrap();
+            let mesh = dir.path().join(name);
+            std::fs::create_dir(&mesh).unwrap();
+            add_acl_entry(&mesh, "nobody allow read,file_inherit");
+            let path = mesh.join("transport.key");
+            let err = load_or_create_transport_key(&path).unwrap_err();
+            assert!(
+                matches!(err, KeyfileError::InheritedAllowEntry { .. }),
+                "{name}: {err:?}"
+            );
+            let text = err.to_string();
+            assert!(
+                text.contains(&format!("chmod -R -N '{}'", mesh.display())),
+                "{name}: the refusal names the directory's fix: {text}"
+            );
+            assert!(
+                text.contains(&path.display().to_string()) && !text.contains("transport.key.tmp"),
+                "{name}: the refusal names the key, not its temp: {text}"
+            );
+            let left: Vec<_> = std::fs::read_dir(&mesh).unwrap().collect();
+            assert!(left.is_empty(), "{name}: nothing left behind: {left:?}");
+        }
     }
 
     /// The load-bearing Windows creation test (no unix twin): the created

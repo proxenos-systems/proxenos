@@ -1401,7 +1401,8 @@ mod tests {
                 set,
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         use proxenos_ipc::MeshTransport as _;
         let b_id = f.b.local_id;

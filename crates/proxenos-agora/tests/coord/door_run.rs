@@ -30,8 +30,7 @@ const FORMS: [Form; 2] = [Form::CoordinatorKey, Form::OwnKey];
 
 /// What `seat` holds for `peer` in its transport (addresses, by usage).
 async fn remote_addrs(seat: &IrohTransport, peer: [u8; 32]) -> String {
-    let id = iroh::EndpointId::from_bytes(&peer).unwrap();
-    match seat.endpoint().remote_info(id).await {
+    match seat.remote_info(peer).await {
         Some(info) => format!("{:?}", info.addrs().collect::<Vec<_>>()),
         None => "none".to_string(),
     }
@@ -133,7 +132,7 @@ async fn leg_fresh_and_reused_seat_endpoints() {
                 // must admit the door's own id, which no snapshot names.
                 let join = rig.seat(JOINER_SEED, ordinary(), Posture::default()).await;
                 let r = submit(&join, door_t.local_id(), &door_hints, &body).await;
-                join.endpoint().close().await;
+                join.close().await;
                 r
             };
             row(leg, form, "submission", format!("{reply:?}"));
@@ -589,7 +588,7 @@ async fn leg_retry_while_the_daemon_holds_the_key() {
                 "daemon -> coordinator by relay",
                 format!("{fetched:?}"),
             );
-            join.endpoint().close().await;
+            join.close().await;
             drop(join);
             tokio::time::sleep(Duration::from_secs(1)).await;
             row(
@@ -1092,19 +1091,20 @@ async fn t9_43_starvation_with_and_without_the_cap() {
             .find(|a| a.is_ipv6())
             .map(|a| std::net::SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, a.port())))
             .expect("the coordinator's IPv6 socket");
-        let member = Arc::new(
-            IrohTransport::bind_at(
-                crate::secret(MEMBER_SEED),
-                vec![b"x".to_vec()],
-                iroh::RelayMode::Disabled,
-                proxenos_ipc::AdmissionHook::with_view(Arc::new(proxenos_agora::door::AdmitAny)),
-                proxenos_ipc::BindAddr::Exactly("[::1]:0".parse().unwrap()),
-                None,
-                proxenos_ipc::SourceCap::off(),
-            )
-            .await
-            .expect("the member binds on ::1"),
-        );
+        // It only dials. The exempt bind is the one that takes an address.
+        let member = IrohTransport::bind_exempt(
+            proxenos_ipc::RegistrationExemption::SnapshotDoor,
+            crate::secret(MEMBER_SEED),
+            iroh::RelayMode::Disabled,
+            Arc::new(proxenos_agora::door::AdmitAny),
+            proxenos_ipc::BindAddr::Exactly("[::1]:0".parse().unwrap()),
+            None,
+            proxenos_ipc::SourceCap::off(),
+        )
+        .await
+        .expect("the member binds on ::1")
+        .transport()
+        .clone();
         let authority = rig.root.root_public_sec1();
         let stop = Instant::now() + Duration::from_secs(20);
         let attempts = Arc::new(std::sync::atomic::AtomicU64::new(0));

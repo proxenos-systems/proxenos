@@ -1,6 +1,6 @@
 # owed/release-readiness/t9/93 — the Mac's home directory path is in committed files on main
 
-> **Status:** Owed
+> **Status:** Accepted
 > **Kind:** hardening
 > **Owed-because:** cost
 > **Blocking:** **Gate: before the repository is made public** (the operator's ruling, 2026-11-26,
@@ -8,6 +8,12 @@
 > blocks no merge, no wave PR and no release build.
 > **Filed:** 2026-11-26 — the tooling lane, on the operator's pick recorded in rr-home-path-owed-1;
 > number assigned by the orchestrator
+> **Accepted:** `docs/release-engineering-followups.md`, "Old history is published as it stands" —
+> the operator's pick of the first end below, 2026-12-16 (rr-home-path-accepted-1): the path stays
+> where it is. Counted again that day at `25cda50d1c49c7151bc5305739a8692fd750c4e4` with the same
+> command: 229 files, 970 lines, each folder as in the table. The broader pattern is not part of
+> this: its hits are left to the go-public disclosure scan (PRD SRC-4). A new commit still carries
+> no absolute home or scratch path (rr-home-path-owed-1).
 
 ## The gap
 

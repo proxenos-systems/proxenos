@@ -13,7 +13,7 @@
 
 **[05](./05-nothing-in-repo-holds-a-relay-to-its-clock-contract.md)** Nothing in the repo holds a relay to its clock contract — Owed · hardening · second-opinion.
 
-**[06](./06-the-paid-relays-voucher-token-has-no-length-cap-before-decode.md)** The paid relay's voucher token has no length cap before decode — Owed · hardening · second-opinion.
+**[06](./06-the-paid-relays-voucher-token-has-no-length-cap-before-decode.md)** The paid relay's voucher token has no length cap before decode — Fixed · hardening · second-opinion. Fixed: PR #948 (2026-12-16) — shipped: `VOUCHER_TOKEN_MAX_LEN`, 4096 characters, checked first in `decode_token` (`crates/proxenos-mesh-cert/src/voucher.rs`), a token over it refused as `Malformed` (db85d57e, rr-voucher-cap-1), and ADR 0028 binding rule 2's bullet naming it (5148e19b); deviation: none; pins, record T9e, at 5e9ed2a5: splice V-S1 (`15759b5c2ac67f84`), no length check: `20261216-191056Z-47330-000000` MET, 4 run / 2 failed (`a_voucher_token_at_the_cap_decodes_and_one_past_it_is_refused`, `a_voucher_token_decodes_iff_it_is_within_the_cap`); V-S2 (`0d3cbd4ef04c64f7`), a cap under the widest voucher: `20261216-191148Z-67535-000000` MET, 4 run / 2 failed (`voucher_token_cap_derivation` and the at-the-cap table); V-S9 (`3b00695f962d39c0`), the proptest's helper unfixed (532850d2): `20261216-191220Z-79176-000000` MET, 4 run / 1 failed (the iff proptest); control `20261216-191254Z-95116-000000` VIOLATED, 13 run / 13 passed
 
 **[07](./07-the-mesh-cert-fuzz-seeds-predate-the-odin-run.md)** The mesh-cert fuzz seeds predate the odin run's coverage — Fixed · hardening · cost. Fixed: PR #792 (2026-10-30) — shipped: the merged corpus as one reproducible `<target>_seed_corpus.zip` per target beside the named seeds, whose replay reproduces the run's final cov/ft on its own build (`results/transcripts/T8.4/t8-07-harvest/odin-harvest.txt`); deviation: `-merge=1` over `cargo fuzz cmin`, archives over loose files (the operator), the seed-pin test unchanged; pins: `fuzz-sh-table`'s archive lines, proved by 11 splices and the filter row by a twelfth at `e3ba32ed`, each VIOLATED, controls `20261031-012328Z-97794-000000` and `20261031-012332Z-99618-000000` MET (`table-splices.jsonl` there)
 
@@ -39,7 +39,7 @@
 
 **[18](./18-a-new-members-relay-dial-to-a-seat-that-has-not-yet-installed-it-goes-unanswered.md)** A new member's relay dial to a seat that has not yet installed it goes unanswered — Owed · defect · minor · later-phase.
 
-<!-- owed/release-readiness/t8/19: unfiled -->
+**[19](./19-the-relay-and-the-seats-do-not-use-relay-protocol-v3.md)** The relay and the seats do not use relay protocol v3 — Owed · deferred-feature · minor · later-phase.
 
 <!-- owed/release-readiness/t8/20: unfiled -->
 

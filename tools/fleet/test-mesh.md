@@ -87,7 +87,7 @@ full re-pair costs the personal mesh nothing. Stood up 2026-09-30 for the
    The first grant set comes at epoch 2 or later.
 4. **Sign on the iPad.**
    - AirDrop the request over, then **Import**.
-   - Check the review: the baseline epoch, one "New machine" row per seat,
+   - Check the review: the baseline epoch, one "Add machine" row per seat,
      LAN-only, and the grant plane untouched.
    - Sign with Touch ID, then **Share** the epoch's files back.
    - Verify on the Mac with `verify_snapshot <snapshot> <root-pub.sec1>`

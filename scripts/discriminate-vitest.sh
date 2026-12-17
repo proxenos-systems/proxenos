@@ -11,9 +11,9 @@
 # runs `bunx --no-install vitest run <file> -t <filter>` from app/ with the
 # JSON reporter and judges the report. `--no-install`, and the check that
 # app/node_modules/.bin/vitest exists, keep the run on the lockfile's vitest:
-# without them bunx would fetch an unpinned vitest into a global cache. Exit 0 (MET) only when at least one test was
-# selected and at least one FAILED; `selected N, failed 0` exits 1
-# (VIOLATED), the control.
+# without them bunx would fetch an unpinned vitest into a global cache. It
+# prints `discriminate-vitest: selected N, failed M` and exits the way a
+# test runner does: 0 when no selected test failed, 1 when one did.
 #
 # <file> is ONE test file under app/tests/, given from the tree root
 # (`app/tests/relayModel.test.ts`). <filter> is ONE non-empty test-name
@@ -31,23 +31,33 @@
 # (app/vite.config.ts) names none. Beyond this check, a proof's frozen
 # failing names and lines remain the guard.
 #
-# The suite's parser is generic: panoptest sees only how this process ended,
-# so an instrument fault (zero tests selected, no report or one that does not
-# parse, a test file that failed before any test ran, a `todo` or `pending`
-# test in the report, or a vitest exit status that disagrees with the counts)
-# prints its `INSTRUMENT:` line and then SIGKILLs itself, which panoptest
-# records as `instrument_error` (reason `tool_error`), the discriminate-doc
-# convention. A `todo` never runs and a `pending` one never finished; the
-# report cannot tell whether the filter selected either, so any refuses. The
-# report is read with `bun -e`: no python. Unix only.
+# The suite's parser is `declared`, with `expect = "fail"`, the
+# discriminate-doc contract: when panoptest sets PANOPTEST_COUNTS_FILE, the
+# script writes `{"run": N, "failed": M}` there; MET (caught) when tests ran
+# and one failed, VIOLATED (the control) when none failed. Zero selected
+# writes `{"run": 0, "failed": 0}` and exits 3 (`instrument_error
+# (zero_selected)`). Every other instrument fault (no report or one that
+# does not parse, a test file that failed before any test ran, a `todo` or
+# `pending` test in the report, or a vitest exit status that disagrees with
+# the counts) prints its `INSTRUMENT:` line and exits 3 without writing
+# counts (`instrument_error (unparseable_output)`). A `todo` never runs and a
+# `pending` one never finished; the report cannot tell whether the filter
+# selected either, so any refuses. The report is read with `bun -e`: no
+# python. Unix only.
 #
 # The table over this logic is scripts/discriminate-vitest-table.sh.
 
 instrument() {
   echo "INSTRUMENT: $1"
-  kill -KILL $$
-  # Reached only if the self-kill failed: never fall through to a verdict.
   exit 3
+}
+
+# Only when panoptest asked for them: a direct call (the table) reads the
+# exit code and the summary line.
+counts() {
+  [ -n "${PANOPTEST_COUNTS_FILE:-}" ] || return 0
+  printf '{"run": %d, "failed": %d}\n' "$1" "$2" >"$PANOPTEST_COUNTS_FILE" \
+    || instrument "could not write the counts to $PANOPTEST_COUNTS_FILE"
 }
 
 case "$1" in
@@ -73,8 +83,8 @@ root="$(cd "$(dirname "$0")/.." && pwd)" || instrument "cannot resolve the tree 
 if grep -Eq '(^|[^A-Za-z0-9_$.])(beforeAll|beforeEach|afterAll|afterEach)[[:space:]]*\(' "$root/$1"; then
   instrument "$1 declares a lifecycle hook: a failing hook marks every test failed, so a MET would not show the pinned assertion ran"
 fi
-# The report lives in a fresh temp dir, removed on exit; an instrument fault
-# exits by SIGKILL, which skips the trap, so a faulted run can leave it.
+# The report lives in a fresh temp dir, removed on exit, an instrument
+# fault's included.
 work="$(mktemp -d "${TMPDIR:-/tmp}/discriminate-vitest.XXXXXX")" || instrument "cannot make a temp work dir"
 trap 'rm -rf "$work"' EXIT
 report="$work/report.json"
@@ -109,9 +119,13 @@ esac
 set -- $(printf '%s\n' "$counts" | sed -n 's/^COUNTS //p') "$@"
 passed=$1 failed=$2 unrun=$3
 [ "$unrun" -eq 0 ] || instrument "$unrun todo or pending test(s) in the report: they never ran or never finished"
-if [ $((passed + failed)) -eq 0 ]; then instrument "the filter selected zero tests"; fi
+if [ $((passed + failed)) -eq 0 ]; then
+  counts 0 0
+  instrument "the filter selected zero tests"
+fi
 if [ "$failed" -eq 0 ] && [ "$rc" -ne 0 ]; then instrument "vitest exited $rc although no counted test failed"; fi
 if [ "$failed" -gt 0 ] && [ "$rc" -eq 0 ]; then instrument "vitest exited 0 although $failed test(s) failed"; fi
 printf '%s\n' "$counts" | sed -n 's/^FAILED /discriminate-vitest: failed: /p'
+counts $((passed + failed)) "$failed"
 echo "discriminate-vitest: selected $((passed + failed)), failed $failed"
-[ "$failed" -gt 0 ]
+[ "$failed" -eq 0 ]

@@ -2,7 +2,9 @@
 
 > **Status:** Open
 > **Kind:** hardening
-> **Blocking:** Not blocking. On Windows, the gortyn/phase-8 Astra round
+> **Blocking:** **The first signed Windows binary** (rr-sweep-picks-1): fixed
+> before it ships; accepted at the source gate (PRD SRC-2) and named in
+> `docs/security-posture.md`. On Windows, the gortyn/phase-8 Astra round
 > brought the mesh trust chain into the state-dir custody check (A8-02), but
 > not `<state_dir>/mesh/voucher.b64`, the cached relay entitlement voucher.
 > The voucher carries no authority inside the seat. It is a bearer credential,

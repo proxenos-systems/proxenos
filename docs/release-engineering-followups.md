@@ -12,13 +12,13 @@ links here rather than carrying the detail inline.
 > the AGPL relicense makes the tree readable by anyone, at which moment a
 > fail-open filesystem boundary in a shipped sandbox stops being a bug and
 > becomes a working roadmap against every deployed instance. It was the
-> critical finding, and it is fixed. **Two items remain open by decision, both
-> recorded in that PRD's close section — R23's durable half (an `unsafe` ObjC
-> rewrite in a vendored crate; the reachable defect is closed by the shipped
-> mitigation) and N6 (a registered audit kind with no producer, a governance
-> question). Neither is a publish blocker; both should be named in whatever
-> security posture statement accompanies the flip**, since a reader of the
-> public tree can find them from this file.
+> critical finding, and it is fixed. **One item remains open by decision,
+> recorded in that PRD's close section: N6 (a registered audit kind with no
+> producer, a governance question). R23's durable half, the other item the
+> close deferred, closed with #796. N6 is not a publish blocker; it is named in
+> the security posture statement,
+> [`docs/security-posture.md`](security-posture.md)**, since a reader of the
+> public tree can find it from this file.
 
 - **Memory backend gating**: `proxenos-daemon` currently links
   `proxenos-credentials` with `test-memory-backend` enabled, which means
@@ -196,8 +196,10 @@ links here rather than carrying the detail inline.
   `// Copyright … Dustin Douglas` header workspace-wide to **Proxenos Systems
   PBC**, updated `NOTICE` / copyright-holder references, and armed a CI holder
   check — the `license` job now enforces the holder line beside the SPDX tag.
-  (3) **Commercial-license finalization** — counsel/sales finalize
-  `COMMERCIAL-LICENSE.md` terms (the contact was filled with
+  (3) **Commercial-license terms** — the `ee/` grant is v1.1 since 2026-12-15:
+  view and study only; any other use needs a written agreement. Legal review of
+  `COMMERCIAL-LICENSE.md` and `ee/COMMERCIAL-LICENSE.md` follows the source
+  release (rr-legal-review-timing-1) (the contact was filled with
   dustin@proxenos.systems at `0.16.1`); nothing sells until the
   CLA is in force. (4) **SECURITY.md activation** — the contact was filled with
   security@proxenos.systems on 2026-10-28 (the address the company
@@ -223,7 +225,10 @@ links here rather than carrying the detail inline.
   someone with write access comments `/review [delta] [effort] [model]` on a PR
   (`/review help` prints usage); nothing runs on a push. It runs Claude
   Code's built-in `/code-review` skill on the PR head the request resolved
-  to, authenticated by the `CLAUDE_CODE_OAUTH_TOKEN` subscription token, and
+  to, authenticated by the `CLAUDE_CODE_OAUTH_TOKEN` subscription token (a
+  repository secret, which a workflow run from any branch here can read; the
+  probe lane uses the same one, and the workflow's header says what keeps it
+  from a fork's change), and
   leaves inline findings plus ONE status comment per request naming the
   commit, model and effort — that comment, not a check colour, is the record
   that a head was reviewed. Every review reads a pinned diff, `git diff
@@ -292,9 +297,15 @@ links here rather than carrying the detail inline.
   successful whole-PR or `delta` review, never on an explicit-base one, whose
   base may never have been reviewed.
   **Go-public posture, already in place**: the action is SHA-pinned
-  (`v1.0.245`, past the GHSA-8q5r `.mcp.json` fix); `show_full_output`
+  (`v1.0.298`, past the GHSA-8q5r `.mcp.json` fix); `show_full_output`
   follows `github.event.repository.private`, so transcripts stop reaching the
-  world-readable logs at the flip with no edit — for NEW runs only. **A flip
+  world-readable logs at the flip with no edit — for NEW runs only. **Before
+  the flip, once:** the first `/review` after the v1.0.298 bump is read for
+  `permissionMode` in its init event (in the run log only while the
+  repository is private); anything but `default` stops further reviews until
+  it is fixed. From the first review on, `report.py` also holds the line: it
+  withholds a review unless every init message in its record says `default`,
+  which catches a wrong mode after the session ran, not before. **A flip
   step, not automatic:** every review run since July (the automatic era, and
   `/review` while private) wrote its full transcript — files read, command
   output — into its Actions log, and making the repository public is expected
@@ -315,7 +326,12 @@ links here rather than carrying the detail inline.
   denied. The job token itself stays reachable — `gh` needs it in its
   environment, so `gh pr view --jq '$ENV.GH_TOKEN'` prints it — which is why
   its scope is the ceiling, not its secrecy. No `Skill` tool: a project
-  skill's `allowed-tools` would pre-approve tools for the whole session. A maintainer's `/review` on a fork PR runs on the fork's head with
+  skill's `allowed-tools` would pre-approve tools for the whole session. A
+  fork's PR gets no review: the parse job refuses it with a reply, before the
+  review job checks anything out or is given the token, and the pinned action
+  would skip it too (`allow_fork_prs` left unset). No fork's PR has tested
+  this yet. A maintainer carries a fork's change onto a
+  branch here. A `/review` still runs on a same-repository PR's head with
   secrets present, which is sound only while nothing in the job can EXECUTE
   a file the PR supplies, WRITE a file, or READ outside the workspace. The
   rules that keep it so (the reasons are on the allow-list in the
@@ -326,27 +342,33 @@ links here rather than carrying the detail inline.
   --contents` (an arbitrary read), which the CLI's own vetting refuses when
   no rule overrides it; never unscope Read/Grep/Glob — unscoped, they read
   `/proc/self/environ`, the OAuth token included; and never let the PR's
-  instruction files reach the session. The action restores only its ROOT
-  config paths (`.claude`, `CLAUDE.md`, `CLAUDE.local.md`, `.mcp.json` and a
-  few more), but Claude Code also loads nested `CLAUDE.md`,
-  `CLAUDE.local.md` and `.claude/` as memory, `AGENTS.md` is left as the PR
-  wrote it, and an instruction file's `@path` imports load at startup,
+  instruction files reach the session. These rules stay with forks skipped:
+  a same-repository branch is no more trusted than a fork's, and the refusal is
+  one check in the parse job and one action input. The action restores only its ROOT
+  config paths (`.claude`, `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` since
+  v1.0.298, `.mcp.json` and a few more), but Claude Code also loads nested
+  `CLAUDE.md`, `CLAUDE.local.md` and `.claude/` as memory, a nested
+  `AGENTS.md` is an instruction file, the built-in `/code-review` follows the
+  root `REVIEW.md`, and an instruction file's `@path` imports load at startup,
   outside the Read scope and past the `.git/` deny — `@.git/config` (the
   remote URL carries the job token) or `@/proc/self/environ` (the OAuth
   token), with a request to echo it into the posted final message. Whether
   headless mode follows an import from outside the project is unverified;
   the fix does not depend on it. A step before the session deletes every
-  `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` and `.claude` the PR supplies
-  at any depth (outside `.git/`, never following a link) and puts back the
-  default branch's root `AGENTS.md`, which the action never touches, from a
+  `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `REVIEW.md` and `.claude` the
+  PR supplies at any depth (outside `.git/`, never following a link) and puts
+  back the default branch's root `AGENTS.md` (which the action at v1.0.298
+  restores too; the step's own copy keeps it main's whatever a later pin's
+  list holds), from a
   fetch of its tip into a throwaway repository (the checkout's `.git/` is
   never written), and only as a regular file: a symlink, a tree or a
-  gitlink there fails the step. The root `CLAUDE.md`, `CLAUDE.local.md` and `.claude/` the session
+  gitlink there fails the step. The root `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` and `.claude/` the session
   loads are the action's: after the step, it deletes each of its paths and
   checks it out from the default branch (agent mode's base on an
-  `issue_comment`) whether or not it exists (restore-config.ts, run.ts and
-  modes/agent at the pin), and the probe's P5 reads that code at the pin so
-  a bump that changes it fails. The step runs before the action,
+  `issue_comment`) whether or not it exists (restore-config.ts, config-branch.ts,
+  run.ts and modes/agent at the pin), and the probe's P5 is a tripwire on a person's
+  read of that code: it fails when any of the four files differs at the
+  pin, by sha256, and proves nothing about what the restore does. The step runs before the action,
   whose `.claude-pr/` snapshot of its root paths would otherwise hold the
   PR's `CLAUDE.md` as a nested file. The review still reads the PR's versions
   from the pinned diff, which comes from commits, not the working tree. The
@@ -444,7 +466,9 @@ links here rather than carrying the detail inline.
   job token or a credential shape, so nothing of it was posted: read the
   PR's instruction files at every depth and the run by hand before another
   `/review`, since this is what an injection that worked looks like, and a
-  quoted fixture token is the benign case), links the run, and carries the
+  quoted fixture token is the benign case; or the session's record did not
+  show permission mode `default`: check the workflow's last `claude_args`
+  flag and the action pin), links the run, and carries the
   session's final message when there is one (never when withheld); the
   Claude step's log has any error. A `max` or
   Fable review gets a 90-minute job timeout: one ran past 45 (#536). While the repository is private the
@@ -478,8 +502,26 @@ links here rather than carrying the detail inline.
   (2026-10-09) until 2026-12-09, when queue runs moved to the guest pool
   with pull requests, so its `main` entry comes from `linux-hosted-cache.yml`
   instead, kept warm for the failover (`build/ci-runners.md`); hosted queue
-  runs restored it as an exact hit (`full match: true` on 2026-10-10). Revisit the remaining hosted gate caches at
-  go-public.
+  runs restored it as an exact hit (`full match: true` on 2026-10-10).
+  **Go-public (PRD REL-1): revisited 2026-12-12, no change.** The revisit asked
+  whether `main` keeps warm hosted caches for the lanes a public repository
+  runs hosted. At the flip a fork's pull request runs every lane it runs
+  hosted (the fleet item below) and restores `main`'s entries; a cache it saves
+  is scoped to its own merge ref, which neither `main` nor another pull request
+  restores ([GitHub's cache-access rules](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching#restrictions-for-accessing-a-cache)).
+  So a fork adds no write path into `main`'s caches, and a lane with no warm
+  hosted `main` entry (`fuzz`, and the lanes `main` runs on owned hardware)
+  costs a fork's run time, not coverage. Anyone who can open a pull request
+  can read `main`'s caches (the same page), so they hold only what a public
+  tree builds. `main`'s entries are rust-cache's `~/.cargo/bin`, cargo
+  registry, git dependencies and target dirs; setup-bun's Bun binary; a
+  `cargo-about` binary; and the Firecracker and Windows guest kernels.
+  `ci.yml` writes them on pushes to `main` (its bundle jobs, the Windows guest
+  kernel's among them, only on a dispatch on `main`); `linux-hosted-cache.yml`
+  writes the `linux` lane's rust-cache entry, and `fuzz-explore.yml` its own,
+  `cargo-fuzz` included, on its schedule. `branch-bundles.yml` only restores,
+  `release.yml`'s entries are scoped to its tag, and no other workflow saves a
+  cache.
 - **Merge queue on `main` — ENABLED 2026-10-09 (the S3 drill record)**: the
   queue is ruleset `24759463` ("main — merge queue", `~DEFAULT_BRANCH`, no
   bypass actors): MERGE, build 3, merge 1 (min 1, no wait), ALLGREEN, check
@@ -669,10 +711,15 @@ links here rather than carrying the detail inline.
   `avf: true` remains a manual capability verdict, not a public-PR lane. The
   open work is a recurring `macos-avf` tier using `scripts/gate.sh avf`, or an
   explicit decision to retain the local pre-push/phase-close gate. At
-  go-public, no fork's pull request may reach fulla (the fleet item's flip
-  part, below); before outside contributions are accepted, any fulla workflow
-  must follow the fleet cutover below: reviewed main-ref code only, never
-  `pull_request` or `merge_group`.
+  go-public, a fork's pull request's own runs are hosted and it is never
+  enqueued, so no fork's job reaches fulla except through the residual the
+  fleet item's flip part states (below); before outside contributions are
+  accepted, any fulla workflow must follow the fleet cutover below: reviewed
+  main-ref code only, never `pull_request` or `merge_group`. **Go-public
+  (PRD REL-1, the source gate):** this item's public-repository part is the
+  fleet item's flip part, which covers fulla as it covers every self-hosted
+  runner; the recurring `macos-avf` lane, or the decision to keep the local
+  gate, is Gate RELEASE's.
 - **Spike compile gate (`spikes/iroh-mesh/`) — add a `spike-build` CI job**: the mesh
   spike is a deliberately-quarantined SEPARATE workspace (its own `[workspace]` root,
   outside `cargo build/clippy/test --workspace` — which since the 2026-08-07
@@ -726,10 +773,12 @@ links here rather than carrying the detail inline.
     their own tree, so a fork that edits `preflight`, or adds a workflow,
     defeats the tripwire; never enqueueing a fork's pull request, and the
     self-hosted runner cutover below, are the only controls against a hostile
-    one. The proof, the operator's step from an outside account after the
-    flip: a synthetic fork pull request's own run is hosted only, or none
-    until approved; until then, the queue tripwire's proof is
-    `scripts/ci-gate-table.py`'s route rows.
+    one. The web page's merge button also enqueues, and it passes over
+    `enqueue.sh`'s refusal: never use it on a fork's pull request. The proof,
+    the operator's step from an outside account after the flip: a synthetic
+    fork pull request's own run is hosted only, or none until approved; until
+    then, the queue tripwire's proof is `scripts/ci-gate-table.py`'s route
+    rows.
   - **Before outside contributions are accepted (Gate RELEASE, REL-3's
     contributions part):** perform one fail-closed cutover (steps 1–6), or
     make every self-hosted runner a contribution's job can reach disposable
@@ -783,8 +832,9 @@ links here rather than carrying the detail inline.
      denies the management plane, RFC1918/home/corporate LANs, cloud metadata
      endpoints, and other sensitive services; allow only the egress required
      for GitHub and declared dependency sources.
-  6. Set fork-PR workflow approval to **"Require approval for all outside
-     collaborators"** (Settings → Actions → General), so no workflow runs on an
+  6. Set fork-PR workflow approval to
+     **"Require approval for all external contributors"** (Settings → Actions →
+     General; REST value `all_external_contributors`), so no workflow runs on an
      outside contributor's PR until a maintainer approves it (rr-w1-3,
      2026-11-05).
 
@@ -797,15 +847,21 @@ links here rather than carrying the detail inline.
   routing proof with a synthetic fork PR and merge-queue entry. See
   the fleet design in
   [`self-hosted-ci-runner.md`](build/self-hosted-ci-runner.md).
-- **A separate GitHub identity for agent sessions (before go-public; rr-w1-3,
-  2026-11-05)**. Agent sessions push as the operator's GitHub login, so no
+- **A separate GitHub identity for agent sessions (before the first tagged
+  release or before outside pull requests open, whichever comes first;
+  rr-go-public-set-2, 2026-12-15, replacing the go-public deadline of rr-w1-3
+  and rr-w1-4, both 2026-11-05)**. Agent sessions push as the operator's
+  GitHub login, so no
   ruleset bypass, environment reviewer or tag rule can tell an agent's action
   from the operator's. Today a `v*` tag, a `desktop-release` approval and a
   Release publish are guarded from agents only by
   `.claude/hooks/git-destructive-guard.py`, which stops mistakes, not attacks
   (`docs/build/release.md`). The fix: move agent sessions to their own account
   or GitHub App, with no ruleset bypass and no environment-reviewer role. The
-  hook's release rules then become a backstop.
+  hook's release rules then become a backstop. **Accepted risk (2026-12-15):**
+  the repository goes public with this gap open. Until the separate identity
+  lands, the hook above stays the only guard against an agent doing any of
+  those three.
 - **The Rust toolchain is PINNED (1.98.0) — bump it deliberately, and read the
   beta canary before you do.** `rust-toolchain.toml` carried
   `channel = "stable"` until 2026-08-20, which *floats*: a probe step added to
@@ -1062,6 +1118,22 @@ links here rather than carrying the detail inline.
   history. The touch-approval spike's build script requires
   `APPROVAL_SIGN_ID` (rr-scrub-partb-q5-1). Each list's counts can only fall,
   by a local `--pin` or a reviewed edit.
+- **Old history is published as it stands (PRD REL-10 and SRC-6)**:
+
+  Accepted risk: the founder's personal email appears in .mailmap and as
+  author on about 495 early commits. History is not rewritten, because
+  evidence records pin commits that must stay ancestors.
+
+  Accepted risk: old commits contain home-directory paths and machine names.
+  The current tree is scrubbed, except for the home paths named below; history
+  is not rewritten, for the same reason.
+
+  Accepted residual (owed `release-readiness/t9/93`, 2026-12-16): that scrub
+  leaves home paths in the current tree. 970 lines in 229 files, nearly all of
+  them evidence results, name the development Mac's home directory, which
+  holds its user name; the commits already publish that name. These files stay
+  as they are, and a new commit adds no such path. Other home and scratch
+  paths are left to the go-public disclosure scan (PRD SRC-4).
 - **Dependency-advisory posture: a scheduled loud non-blocking lane; masks are
   loans that clear at the release.** Split 2026-08-07 (the DOMPurify
   GHSA-55q2-fjhq-7xh7 red-wall across every open PR was the forcing case):
@@ -1197,8 +1269,9 @@ links here rather than carrying the detail inline.
   its id: the guard grows the closure from the new lock's own lists, so a
   forged list or a swapped key would otherwise pass (found by the PR's
   adversarial read, operator ruling 2026-10-21). A
-  person's `bun.lock` change gets the setting only
-  (`owed/release-readiness/t9/15`).
+  person's `bun.lock` change gets the same check on every PR: CI's `app`
+  job runs `scripts/check-bun-lock-age.sh` before the install, with the
+  same exemption, recomputed (`owed/release-readiness/t9/15`, fixed).
   Cargo: CI's `license` job runs `scripts/check-cargo-lock-age.sh` on every
   PR. Any crates.io package the PR adds to a checked-in `Cargo.lock` must be
   at least 3 days old by crates.io's `created_at`, or be listed as an
@@ -1216,13 +1289,14 @@ links here rather than carrying the detail inline.
 
   **Re-disposition, 2026-10-12 (release-readiness T9), as built.** Measured
   with cargo-deny 0.19.8 against advisory-db `57dcc0f2`; root and `ee/`.
-  `ee/` has no ignore list and no finding. Of the root's 21 masks, ten
+  `ee/` had no ignore list and no finding then. Of the root's 21 masks, ten
   were DROPPED (upstream withdrew the gtk-rs GTK3 advisories,
   `withdrawn = "2026-08-14"`, advisory-db commit `b266fb89`, after the
   gtk-rs repository was unarchived; gtk 0.18.2 is still locked), seven
   were FIXED by in-req lockfile updates, and four survive as **accepted**
   risks, one row each below (a fifth, RUSTSEC-2026-0387, was ruled on
-  2026-11-04: its own row, #807). The fixes: `wayland-scanner`
+  2026-11-04: its own row, #807; three more on 2026-12-15, the last
+  three rows). The fixes: `wayland-scanner`
   0.31.7 → 0.31.11 drops quick-xml 0.37.5 (RUSTSEC-2026-0194/0195), and,
   on the operator's ruling (2026-10-12: fix, not accept), `tauri-utils`
   2.9.2 → 2.10.1 drops urlpattern 0.3 and the five rust-unic crates
@@ -1258,6 +1332,9 @@ links here rather than carrying the detail inline.
   | RUSTSEC-2024-0370 (unmaintained) | proc-macro-error 1.0.4 | `glib-macros 0.18.5` and `gtk3-macros 0.18.2` ← gtk-rs 0.18 ← wry/tauri | proc-macro: compile time only; Linux desktop app | No vulnerability; nothing of it reaches a binary | wry leaving gtk-rs 0.18 (glib-macros 0.19+ drops it) | Tauri upgrades (0244) | accepted, operator 2026-10-12 |
   | RUSTSEC-2023-0071 (vulnerability) | rsa 0.9.10 | `ssh-key 0.6.7` (`rsa` feature) ← `proxenos-ssh-agent-broker` ← `proxenos-kernel` | proxd, every platform | Marvin is a timing channel in private-key operations. The broker only verifies (`hostkey.rs` `verify`); its `generators` feature (dev and fuzz only; `proxenos-kernel` takes the broker without it) makes Ed25519/ECDSA keys only; no RSA private key exists in proxd | none: no patched rsa (advisory-db `57dcc0f2`, 2026-10-12, `patched = []`, so every release is affected; the entry, last edited by `f246ae1a` on 2026-09-14, names 0.10.0-rc.18 as the latest as of 2026-09-12; crates.io's newest is 0.10.0-rc.19, checked 2026-10-13 with `curl https://crates.io/api/v1/crates/rsa` → `max_version`) | the first patched rsa / ssh-key 0.7 (0244) | accepted, operator 2026-10-12 |
   | RUSTSEC-2026-0387 (vulnerability) | crypto-bigint 0.5.5 | `ssh-key 0.6.7` (`p256`, `p384`, `p521` features) → `p256 0.13.2` / `p384 0.13.1` / `p521 0.13.3` → `elliptic-curve 0.13.8` ← `proxenos-ssh-agent-broker` ← `proxenos-kernel`; also the broker's fuzz lock | proxd, every platform | Timing variability in arithmetic meant to be constant-time; it matters only on secret scalars. The broker only parses host keys and verifies (`hostkey.rs` `verify`, ECDSA through ssh-key's `Verifier`); its `generators` feature (dev and fuzz only) is the one path that makes and signs keys on 0.13. Every shipped secret-key site (entitlementd's voucher issuer and App Store Connect keys) moved to the 0.14 curves (`crypto-bigint` 0.7.10) on 2026-11-04 (`cargo tree -i crypto-bigint@0.5.5 --all-features --target all -e normal,build`: the ssh-key route only) | `ssh-key` 0.7 stable; dropping ssh-key's curve features instead breaks ECDSA host-key verify at runtime (30 of 154 broker tests) unless the broker gains its own ECDSA decoder (measured 2026-11-04, t9/30) | ssh-key 0.7 stable (owed/release-readiness/t9/30); the ignore and its `[bans]` guards (root: the 0.13 stack allowed only under ssh-key; `ee/`: banned outright; both enforced by CI's `cargo deny check ... bans`) are removed together | accepted, operator 2026-11-04 (over the decoder), with the route guard (#807) |
+  | RUSTSEC-2026-0620 (vulnerability) | curve25519-dalek 4.1.3 | `ed25519-dalek 2.2.0` ← `proxenos-mesh-cert`, `proxenos-ssh-agent-broker` | proxd, `proxenos-test-client`, the coordinator (`proxenos-agora`) and the desktop app on every platform; entitlementd (`ee/`); the iOS app (`ios/mesh-cert-ffi`, a lock no lane scans) | Wrong results from scalar multiplication on the AVX-512 backend. In 4.1.3 that backend sits behind `cfg(nightly)`, which its `build.rs` sets only for a nightly rustc. Proxenos builds on pinned stable (`rust-toolchain.toml`, 1.98.0), so no shipped binary holds it. `scripts/fuzz.sh` does build `proxenos-mesh-cert` on nightly: test only | 5.1.0; 4.x has no fix, and `ed25519-dalek 2.2.0` requires `curve25519-dalek ^4`. iroh's 5.0.0-rc.0 copy moved to 5.1.0 on 2026-12-16 | the move to ed25519-dalek 3 (owed/release-readiness/t9/142); the ignores and the `[bans]` guards on 5.x below 5.1.0 (root and `ee/`) go together | accepted and tracked, operator 2026-12-15 |
+  | RUSTSEC-2026-0459 (vulnerability) | libsqlite3-sys 0.30.1 (bundled SQLite) | `sqlx-sqlite 0.8.6` ← `sqlx 0.8.6` ← `proxenos-store` and the crates over it | proxd, `proxenos-test-client`, `proxenos-ssh` and the desktop app on every platform; entitlementd (`ee/`) | Uninitialized memory is returned when a database is opened beside a `-wal` file of another page size, so it needs a pair a less trusted party wrote. proxd opens one database, `state.db` in its state dir (`proxenos-store/src/lib.rs`, the only non-test `SqliteConnectOptions` in `crates/` and `app/`): mode 0700 on Unix, owner and ACL judged on Windows. entitlementd opens only its own store (`store.rs` `open`). An owner who binds the state dir writable into a sandbox hands it that pair; create WARNs on it | libsqlite3-sys 0.39.0, through sqlx 0.9.1 or later (0.9.0 stops below 0.38), which needs Rust 1.94 (our MSRV is 1.91) | an MSRV of 1.94 and sqlx 0.9.1 or later (owed/release-readiness/t9/143) | accepted and tracked, operator 2026-12-15 (proxd) and 2026-12-16 (entitlementd) |
+  | RUSTSEC-2026-0543 (unmaintained) | chrono 0.4.44 | Linux: `libcontainer =0.6.0` and its `procfs 0.17.0`; Windows: iroh's `netwatch 0.20.3` and its `wmi 0.18.4` | Linux: proxd, `proxenos-test-client` and the desktop app; Windows: proxd and the coordinator (`proxenos-agora`); nothing on macOS | No vulnerability. No workspace crate uses chrono itself | none today: no safe upgrade, and libcontainer 0.8.0 and netwatch 0.20.3, the newest on 2026-12-16, both still require it | those four crates leaving chrono | accepted, revisit, operator 2026-12-15 |
 - **Entitlement deployment rings: decide the pre-release / beta story before
   the granting lever gets automated.** Today there is one entitlement
   deployment, one house `comp` row, and no pipeline, so nothing is wrong. Going
@@ -1296,13 +1373,10 @@ links here rather than carrying the detail inline.
   grant is open-ended (`CompUntil::Never`), the one comp row that opts out of
   the time-boxing ADR 0028 cites when justifying the rail, and `comp list` is
   the sole visibility surface — a manual CLI invocation with no startup log and
-  no periodic assertion behind it. Finally, **rotate the ASC API key at
-  go-public**: the App-Manager-role App Store Connect API key used through
-  phase-10 development has its key ID embedded in a pushed evidence-transcript
-  FILENAME (the 10.6a deploy log); the key file itself never left its two 0600
-  homes, so the remediation is rotation at the ADR-0009 go-public gate — mint a
-  fresh key, update the box env, revoke the old one — not history rewrite. The
-  DSA trader declaration (recorded outstanding at 10.5b) rides the same gate.
+  no periodic assertion behind it. Finally, the App-Manager-role App Store
+  Connect API key used through phase-10 development was **revoked on
+  2026-11-12**. The DSA trader declaration (recorded outstanding at 10.5b) is
+  due at the App Store release (release-readiness T12), not at go-public.
 
 - **A refund BEFORE the first bind still creates an `active` subscription —
   FIXED IN CODE 2026-08-07; the LIVE arm is still a go-live gate.** Found by
@@ -1359,7 +1433,7 @@ links here rather than carrying the detail inline.
   presentation rather than `signedDate`. **Fail-closed promotes the ASC API key
   to an availability dependency**, not merely an integrity one: an expired or
   badly-rotated key silently becomes "no new customer can subscribe", which
-  couples this to the key-rotation item above and argues for a startup
+  couples this to every rotation of that key and argues for a startup
   assertion plus alerting on that call's error rate. And **the lookup must
   follow the artifact's own `environment`** — the App Store Server API has
   separate sandbox and production hosts, so a fixed host makes every sandbox
@@ -1439,9 +1513,8 @@ links here rather than carrying the detail inline.
 
   When the swap happens it also discharges neighbours cheaply: the real bundle
   id is already what the tree commits (`systems.proxenos.Root`), so the
-  local uncommitted `defaultBaseURL` / bundle-id edits stop existing; and the
-  new App Store Connect key retires `GGX4Z26KZB`, which is most of the "rotate
-  the ASC API key at go-public" item above. One convenience the fix creates for
+  local uncommitted `defaultBaseURL` / bundle-id edits stop existing.
+  One convenience the fix creates for
   the rehearsal, worth recording: an unreachable service now leaves the
   transaction unfinished by design, which IS the "purchased but never bound"
   precondition — buy with the box stopped, refund, start the box, relaunch.
@@ -1478,9 +1551,11 @@ links here rather than carrying the detail inline.
        `anthropics/claude-code-action` in `claude-code-review.yml` must
        first pass `tools/review/probe-permissions.py` (the Claude Code PR
        review item above).
-     - **One action has three pins.** `taiki-e/install-action@v2` resolves
-       to `ab689535` in the lanes this pass pinned. The two older pins,
-       `a2a5f6e9` and `ba47c86a`, are unchanged.
+     - **One action has three pins.** `taiki-e/install-action` is at
+       `b1bff72f` (v2.90.19) in the four steps that install protoc on a hosted
+       Windows runner, moved there on 2026-12-16 because that image no longer
+       has `unzip` on its PATH. The other lanes this pass pinned stay at
+       `ab689535`, and the older pin `a2a5f6e9` is unchanged.
      - **The pin freezes the tools that action installs.** The action
        carries its own tool manifest, so each pin also freezes the
        `cargo-nextest`, `protoc` and `cargo-deny` versions it installs.
@@ -1527,8 +1602,10 @@ links here rather than carrying the detail inline.
   3. **Give the operator CLI a product name.** The binary operators use is
      `proxenos-test-client`. Before a public build, ship it under a
      product name, and keep the old name as an alias for one minor.
-  4. **Correct the `PartiallyEnforced` comment in `fc_shares.rs`.**
-     `crates/proxenos-sandbox/src/backend/fc_shares.rs:404-407` says the
+  4. **Correct the `PartiallyEnforced` comment in `fc_shares.rs` — RESOLVED
+     (2026-12-15).** The comment now names each dropped right and which way
+     it cuts. The original item, for the record:
+     `crates/proxenos-sandbox/src/backend/fc_shares.rs:404-407` said the
      rights best-effort drops on an older kernel "make the domain MORE
      restrictive, never less".
      - That is true for `REFER`, because a v1 domain always denies

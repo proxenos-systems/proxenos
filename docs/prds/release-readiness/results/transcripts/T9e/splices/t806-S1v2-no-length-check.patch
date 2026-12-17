@@ -1,0 +1,14 @@
+diff --git a/crates/proxenos-mesh-cert/src/voucher.rs b/crates/proxenos-mesh-cert/src/voucher.rs
+index 8f927574e..45f37ec16 100644
+--- a/crates/proxenos-mesh-cert/src/voucher.rs
++++ b/crates/proxenos-mesh-cert/src/voucher.rs
+@@ -681,9 +681,6 @@ pub fn encode_token(voucher: &RelayVoucher) -> String {
+ /// the one validator. A token over [`VOUCHER_TOKEN_MAX_LEN`] is refused before
+ /// the base64 step, so no caller decodes one.
+ pub fn decode_token(token: &str) -> Result<RelayVoucher, VoucherError> {
+-    if token.len() > VOUCHER_TOKEN_MAX_LEN {
+-        return Err(VoucherError::Malformed);
+-    }
+     let bytes = URL_SAFE_NO_PAD
+         .decode(token)
+         .map_err(|_| VoucherError::Malformed)?;

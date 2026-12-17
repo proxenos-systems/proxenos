@@ -11,8 +11,10 @@ repository.workspace = true
 default = []
 # gortyn/8.2: test-only surface (`create_owned_pipe_instance`, a pipe owned by
 # the test process for rigs that stand in for the operator's agent service).
-# Enabled only as a DEV-dependency feature (the daemon's), never in a
-# production build — the `proxenos-sandbox` `test-seams` precedent.
+# With `mesh` it also opens an accepted connection with no registration
+# (`Candidate::into_conn_for_test`; coordinator-roles part 1, H1).
+# Enabled only as a DEV-dependency feature (the daemon's and proxenos-mesh's),
+# never in a production build — the `proxenos-sandbox` `test-seams` precedent.
 test-seams = []
 # ADR 0015 graduation: the mesh transport seam (`transport` module) + iroh
 # behind it. OFF by default so the `--workspace` gate never compiles iroh's
@@ -24,6 +26,10 @@ mesh = [
     "dep:async-trait",
     "dep:proxenos-mesh-cert",
 ]
+# The raw iroh endpoint under `IrohTransport`, for the `spikes/` workspaces that
+# drive iroh beside the seam. It bypasses registration (coordinator-roles
+# part 1, H1), so no crate of this workspace enables it.
+raw-endpoint = ["mesh"]
 
 [dependencies]
 bytes.workspace = true
@@ -85,11 +91,18 @@ windows-sys = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+# file_owner_proptest.rs: the trusted files' owner set (owed t9/111).
+proptest.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["full"] }
 tracing-subscriber.workspace = true
 # The `mesh` admit/reject loopback test generates throwaway iroh secret keys.
 rand_core = { workspace = true }
+# The post-quantum pin downcasts `Connection::handshake_data()` to noq's
+# rustls `HandshakeData`, which iroh does not re-export. Test-only, and
+# taken the way iroh takes it; the version moves with iroh's, since a second
+# noq in the lock would make the downcast fail (it fails the pin by name).
+noq = { version = "1.7.0", default-features = false, features = ["rustls"] }
 
 # R39: the Windows seam tests assert the peer SID and the host pipe's DACL
 # against the CURRENT account, and `proxenos_hcs::current_user_sid()` is the

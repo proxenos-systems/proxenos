@@ -9,7 +9,10 @@
 use std::net::SocketAddr;
 use std::sync::{Arc, RwLock};
 
-use proxenos_ipc::{AdmissionHook, BindAddr, IrohTransport, MembershipView, SourceCap};
+use proxenos_ipc::{
+    AdmissionHook, BindAddr, ExemptTransport, IrohTransport, MembershipView, Registrar,
+    RegistrationExemption, SourceCap,
+};
 use proxenos_mesh_cert::AuthorizedSet;
 
 use crate::keyfile::TransportKey;
@@ -20,8 +23,7 @@ use crate::supervisor::MeshStartError;
 /// Empty `relay_urls` → `RelayMode::Disabled`; never the n0 default. The
 /// caller chooses the posture source (byzantion/5.3): the supervisor passes
 /// the installed effective ceiling — config `relay_urls` is bootstrap-only,
-/// honored at installed epoch 0 — while agora's coordinator half still
-/// passes its own config list.
+/// honored at installed epoch 0.
 /// `lan_discovery = true` adds mDNS address lookup under
 /// [`LAN_DISCOVERY_SERVICE_NAME`](crate::LAN_DISCOVERY_SERVICE_NAME) — the
 /// ONE production service name (addressing only; admission unchanged).
@@ -38,7 +40,7 @@ pub async fn bind_endpoint(
     loopback_only: bool,
     lan_discovery: bool,
     auth: RelayAuth<'_>,
-) -> Result<IrohTransport, MeshStartError> {
+) -> Result<(IrohTransport, Registrar), MeshStartError> {
     let relay = relay_mode(relay_urls, auth)?;
     Ok(IrohTransport::bind(
         key.secret(),
@@ -54,29 +56,35 @@ pub async fn bind_endpoint(
 /// Bind an iroh endpoint gated by an arbitrary [`MembershipView`] rather than a
 /// single [`AuthorizedSet`] — the hosted multi-slot relay's coordinator
 /// endpoint (byzantion/10.2), whose admission widens to "member of any
-/// registered slot ∪ any endpoint while a slot warms" (ADR 0028 decision 7).
-/// Identical to [`bind_endpoint`] in every other respect but one: it carries
-/// the relay box's per-source cap (`source_cap`; [`SourceCap::off`] for none).
-/// The single-mesh path (seats, supervisor, non-hosted agora) stays on
-/// [`bind_endpoint`], uncapped.
+/// registered slot ∪ any endpoint while a slot warms" (ADR 0028 decision 7),
+/// and agora's single-mesh coordinator endpoint. Each such view names its
+/// exemption from the keyless rule, and `exemption` names why the endpoint's
+/// accepted connections need no registration (coordinator-roles part 1).
+/// Otherwise it differs from [`bind_endpoint`] in three things: it offers its
+/// exemption's one protocol, it carries no relay credential, and it takes a
+/// per-source cap (`source_cap`: the relay box's own for the hosted endpoint,
+/// [`SourceCap::off`] for the single-mesh one). Agora passes its own config
+/// list as `relay_urls`. The seat's path (seats,
+/// supervisor) stays on [`bind_endpoint`], uncapped, which carries the rule
+/// and returns a [`Registrar`].
 pub async fn bind_endpoint_view(
+    exemption: RegistrationExemption,
     key: &TransportKey,
-    alpns: Vec<Vec<u8>>,
     relay_urls: &[String],
     view: Arc<dyn MembershipView>,
     loopback_only: bool,
     lan_discovery: bool,
     source_cap: SourceCap,
-) -> Result<IrohTransport, MeshStartError> {
+) -> Result<ExemptTransport, MeshStartError> {
     // The hosted relay's own coordinator endpoint holds no voucher (it is
     // self-admitted structurally — hardening H2), so this half never carries
     // relay auth.
     let relay = relay_mode(relay_urls, RelayAuth::NONE)?;
-    Ok(IrohTransport::bind_at(
+    Ok(IrohTransport::bind_exempt(
+        exemption,
         key.secret(),
-        alpns,
         relay,
-        AdmissionHook::with_view(view),
+        view,
         if loopback_only {
             BindAddr::LoopbackOnly
         } else {
@@ -96,21 +104,12 @@ pub async fn bind_endpoint_view(
 /// ([`IrohTransport::bind_door`]).
 pub async fn bind_door_endpoint(
     key: &TransportKey,
-    alpn: &[u8],
     view: Arc<dyn MembershipView>,
     bind: SocketAddr,
     source_cap: SourceCap,
     request_cap: usize,
-) -> Result<IrohTransport, MeshStartError> {
-    Ok(IrohTransport::bind_door(
-        key.secret(),
-        alpn.to_vec(),
-        AdmissionHook::with_view(view),
-        bind,
-        source_cap,
-        request_cap,
-    )
-    .await?)
+) -> Result<ExemptTransport, MeshStartError> {
+    Ok(IrohTransport::bind_door(key.secret(), view, bind, source_cap, request_cap).await?)
 }
 
 /// Bind loopback-only with explicit-hints dialing (the hermetic-test
@@ -119,7 +118,7 @@ pub async fn bind_endpoint_local(
     key: &TransportKey,
     alpns: Vec<Vec<u8>>,
     authorized: Arc<RwLock<AuthorizedSet>>,
-) -> Result<IrohTransport, MeshStartError> {
+) -> Result<(IrohTransport, Registrar), MeshStartError> {
     Ok(IrohTransport::bind_local(key.secret(), alpns, AdmissionHook::new(authorized)).await?)
 }
 

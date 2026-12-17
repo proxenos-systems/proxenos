@@ -1,0 +1,37 @@
+START Wed Dec 16 20:55:56 PST 2026 HEAD 72d953ea0bb6892d8ed3219c2cf3efd73eae09bf dirty=0 load { 21.77 29.41 23.04 }
+a088fbfc0588c0c2c099bb85da8ee34e425085b43fdadbb4390e0af6e522e065  ios/ProxenosRoot/ProxenosRoot/ChangeDetailView.swift
+0883bffd129a7fb3272528d8e44754943ad809891a06ea38cf6229db2bd69be6  ios/ProxenosRoot/ProxenosRoot/MembershipRows.swift
+7643482f1326148846ff8ef4dde14677a3c462c58057bc9b12a7ab1a28428bb4  ios/ProxenosRoot/ProxenosRoot/ApprovalShortCopy.swift
+21a58c51107559468434da472570c2570fe0dca3c0e1bf51cfe8884178d4f12b  ios/ProxenosRoot/ProxenosRootTests/ApprovalScreenGlyphs.swift
+== 1 C1 Wed Dec 16 20:55:56 PST 2026
+{"run_id":"20261217-045556Z-51460-000000","verdict":{"counts":{"tests":{"failed":0,"passed":1,"run":1,"skipped":0}},"evidence":"strong","kind":"violated"}}
+RUN 20261217-045556Z-51460-000000 => violated 1 1 0 (want violated 1 1 0)
+== APPLY a-detail-language.patch
+Checking patch ios/ProxenosRoot/ProxenosRoot/ChangeDetailView.swift...
+Applied patch ios/ProxenosRoot/ProxenosRoot/ChangeDetailView.swift cleanly.
+spliced dc2b02183ae08ec3e041a56e0e1a530c254e15d9e0909e3bd5515d48fe106c88  ios/ProxenosRoot/ProxenosRoot/ChangeDetailView.swift
+== 2 A Wed Dec 16 20:56:33 PST 2026
+{"run_id":"20261217-045633Z-52538-000000","verdict":{"counts":{"tests":{"failed":1,"passed":0,"run":1,"skipped":0}},"evidence":"strong","kind":"met"}}
+RUN 20261217-045633Z-52538-000000 => met 1 0 1 (want met 1 0 1)
+restored Wed Dec 16 20:57:10 PST 2026
+== APPLY b-line-limit.patch
+Checking patch ios/ProxenosRoot/ProxenosRoot/MembershipRows.swift...
+Applied patch ios/ProxenosRoot/ProxenosRoot/MembershipRows.swift cleanly.
+spliced 9e5fb7de953576182571983b7143ead3169ad09f6ead447c24fbe4a99426f269  ios/ProxenosRoot/ProxenosRoot/MembershipRows.swift
+== 3 B Wed Dec 16 20:57:10 PST 2026
+{"run_id":"20261217-045710Z-53548-000000","verdict":{"counts":{"tests":{"failed":1,"passed":0,"run":1,"skipped":0}},"evidence":"strong","kind":"met"}}
+RUN 20261217-045710Z-53548-000000 => met 1 0 1 (want met 1 0 1)
+restored Wed Dec 16 20:57:50 PST 2026
+== 4 C2 Wed Dec 16 20:57:50 PST 2026
+{"run_id":"20261217-045750Z-54776-000000","verdict":{"counts":{"tests":{"failed":0,"passed":1,"run":1,"skipped":0}},"evidence":"strong","kind":"violated"}}
+RUN 20261217-045750Z-54776-000000 => violated 1 1 0 (want violated 1 1 0)
+== APPLY c-literal-short-copy.patch
+Checking patch ios/ProxenosRoot/ProxenosRoot/ApprovalShortCopy.swift...
+Applied patch ios/ProxenosRoot/ProxenosRoot/ApprovalShortCopy.swift cleanly.
+spliced aaab6100e60769495cc1d8dba467e7735872ec964e845eae54ccd3112de014c6  ios/ProxenosRoot/ProxenosRoot/ApprovalShortCopy.swift
+== 5 C Wed Dec 16 20:58:24 PST 2026
+{"run_id":"20261217-045824Z-55540-000000","verdict":{"counts":{"tests":{"failed":1,"passed":0,"run":1,"skipped":0}},"evidence":"strong","kind":"met"}}
+RUN 20261217-045824Z-55540-000000 => met 1 0 1 (want met 1 0 1)
+restored Wed Dec 16 20:58:58 PST 2026
+END Wed Dec 16 20:58:58 PST 2026 dirty=0
+tree as at HEAD

@@ -41,9 +41,10 @@ only cross-cutting rules.
   default, runtime `[mesh]`-table-gated; the membership gate applies
   symmetrically (dial-side too); a dial a relay attributes to a non-member goes
   unanswered before the handshake; relays are self-hosted only.
-- iroh resolves from crates.io at a floor of `1.5.0` (upstream's path-open
+- iroh resolves from crates.io at a floor of `1.7.0` (upstream's path-open
   dedup from 1.4.0, n0-computer/iroh#4551, `docs/future/0121` A; 1.5.0's
-  relay and noq fixes); no vendor, no exact pin. Each iroh version move is a
+  relay and noq fixes; 1.7.0's post-quantum key exchange by default); no
+  vendor, no exact pin. Each iroh version move is a
   security review: the ignored spin repro both ways (`discriminate-ignored`),
   the lock diffed by edges, and the mixed-version interop matrix
   (`iroh-interop-matrix`).
@@ -57,6 +58,16 @@ only cross-cutting rules.
   is append-only (`proxenos/ssh/1`'s sweep clause is guarded at the
   admitted-services WRITE site, not by conn-kind scoping); `[mesh]` config is
   file-only, `verifier_policy` absent = Production.
+- A member with no capability key (an empty slot in the installed snapshot) is
+  refused at every door a seat serves, `proxenos/coord/1` included, and dialled
+  for `proxenos/coord/1` only; a keyless seat itself dials for that only. The
+  admission hook decides it on every endpoint whose bind names no exemption, and
+  every membership view states its answer. The sweep closes supervised
+  connections whose peer became keyless; outgoing coordinator clients survive.
+  agora names its exemption; its admission is unchanged. Incoming service
+  requires positive registration through a mandatory handoff. A mandatory
+  service boundary denies fresh admission to a keyless or absent carrier; prior
+  admissions are not undone.
 - The member-cert ceiling is remaining-life (90 d + 1 d at `verify_cert`,
   the last check) and DROPS a cert, never refuses a snapshot; seats and
   relays heal a ceiling drop (a clock that was behind) inside the install

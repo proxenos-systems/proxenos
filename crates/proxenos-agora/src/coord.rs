@@ -31,27 +31,81 @@
 //! recovery). The recorded freshness bound (~one poll interval) rides these
 //! channels, never file polling.
 
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
-use proxenos_ipc::{IrohTransport, MeshConn, MeshTransport};
-use proxenos_mesh::coord_server::{self, CoordInstallSink, CoordSlotResolver, ResolvedSlot};
+use proxenos_ipc::{
+    ConnSide, ExemptTransport, KeylessAnswer, MembershipView, MeshId, RegistrationExemption,
+    SourceCap,
+};
+use proxenos_mesh::coord_server::{
+    self, CarrierPolicy, CoordInstallSink, CoordSlotResolver, ResolvedSlot,
+};
+use proxenos_mesh::{MeshStartError, TransportKey};
+use proxenos_mesh_cert::AuthorizedSet;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
 use crate::slots::SlotRegistry;
 use crate::store::AgoraState;
 
+/// The single-mesh coordinator endpoint's admission: membership of the one
+/// installed set, as a seat's, and the keyless rule's named exemption
+/// (coordinator-roles part 1). The rule is the seat's; agora's coordinator
+/// keeps its existing membership condition and adds no keyless restriction.
+#[derive(Debug)]
+pub struct SingleMeshAdmission(pub Arc<RwLock<AuthorizedSet>>);
+
+impl MembershipView for SingleMeshAdmission {
+    /// The set's own answer ([`MembershipView`] over the lock), not a second
+    /// copy of it: a cert that lapsed since the install is refused here as on
+    /// a seat (`future/0120`).
+    fn admits(&self, id: &MeshId) -> bool {
+        self.0.admits(id)
+    }
+
+    fn keyless_answer(&self, _: &MeshId, _: &[u8], _: ConnSide, _: &MeshId) -> KeylessAnswer {
+        KeylessAnswer::Exempt
+    }
+}
+
+/// Bind the single-mesh coordinator endpoint over `shared` with
+/// [`SingleMeshAdmission`]: the run loop's bind, and the tests', so both carry
+/// the same exemption. `loopback_only` and an empty `relay_urls` with no LAN
+/// discovery give the hermetic test posture.
+pub async fn bind_single_mesh(
+    key: &TransportKey,
+    relay_urls: &[String],
+    shared: Arc<RwLock<AuthorizedSet>>,
+    loopback_only: bool,
+    lan_discovery: bool,
+) -> Result<ExemptTransport, MeshStartError> {
+    // A coordinator holds no entitlement voucher: this half dials the relay as
+    // an ordinary client, and in hosted mode the relay self-admits its OWN
+    // colocated coordinator structurally (hardening H2), never by credential.
+    // The view bind carries no relay auth.
+    proxenos_mesh::endpoint::bind_endpoint_view(
+        RegistrationExemption::SingleMeshCoordinator,
+        key,
+        relay_urls,
+        Arc::new(SingleMeshAdmission(shared)),
+        loopback_only,
+        lan_discovery,
+        SourceCap::off(),
+    )
+    .await
+}
+
 /// Serve the coordination protocol on an already-bound endpoint until
-/// `shutdown` cancels. The caller binds the endpoint (the run loop via
-/// `proxenos_mesh::endpoint::bind_endpoint`; tests via `bind_endpoint_local`)
+/// `shutdown` cancels. The caller binds the endpoint (the run loop and the
+/// tests via [`bind_single_mesh`])
 /// so this function is transport-posture-agnostic. One shared
 /// [`coord_server::serve_conn`] task per accepted connection, under a child
 /// token — shutdown closes every live connection `(0, b"shutdown")` through
 /// the tasks themselves.
 pub async fn serve(
     state: Arc<AgoraState>,
-    transport: Arc<IrohTransport>,
+    transport: ExemptTransport,
     shutdown: CancellationToken,
 ) {
     let mut tasks: JoinSet<()> = JoinSet::new();
@@ -69,13 +123,13 @@ pub async fn serve(
             _ = shutdown.cancelled() => break,
             res = transport.accept() => match res {
                 Ok(conn) => {
-                    let conn: Arc<dyn MeshConn> = Arc::from(conn);
                     let sink: Arc<dyn CoordInstallSink> = state.clone();
                     tasks.spawn(coord_server::serve_conn(
                         state.coord_state(),
                         sink,
                         conn,
                         shutdown.child_token(),
+                        CarrierPolicy::Agora,
                     ));
                 }
                 // accept() only errs when the endpoint closed.
@@ -103,7 +157,7 @@ pub async fn serve(
 /// mode; the single-mesh persona (seats, non-hosted agora) stays on [`serve`].
 pub async fn serve_hosted(
     registry: Arc<SlotRegistry>,
-    transport: Arc<IrohTransport>,
+    transport: ExemptTransport,
     shutdown: CancellationToken,
 ) {
     let resolver: Arc<dyn CoordSlotResolver> = Arc::new(RegistryResolver { registry });
@@ -121,7 +175,6 @@ pub async fn serve_hosted(
             _ = shutdown.cancelled() => break,
             res = transport.accept() => match res {
                 Ok(conn) => {
-                    let conn: Arc<dyn MeshConn> = Arc::from(conn);
                     tasks.spawn(coord_server::serve_conn_routed(
                         resolver.clone(),
                         conn,

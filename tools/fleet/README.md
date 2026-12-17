@@ -68,9 +68,10 @@ delete `tools/fleet/` and nothing else breaks.
    ≈ 4.7 GiB of copies; the tmpfs is what the sandbox crate's image hatch
    exhausted at byzantion/8.5). A sweep is a gate-class job: run it under
    `fleet-lock.sh`, never beside another gate. `panoptest` is installed on odin
-   in the user area (`~/.cargo/bin`, 0.6.0-dev = panoptest `804cc6b`, built
-   2026-11-03 from a `git archive` of that commit under `fleet-lock.sh`; kept
-   at mac-dev's version — mjolnir runs the same build); the `testing` skill's
+   in the user area (`~/.cargo/bin`, 0.6.0-dev = panoptest `2ee99d61`, built
+   2026-12-14 from a `git archive` of that commit, which cargo's install
+   record names; kept at mac-dev's version — mjolnir runs the same build, and
+   a `declared` suite needs it); the `testing` skill's
    "Discrimination proofs" has the odin steps.
 
 4. **GNU rsync on the Mac.** `brew install rsync` — macOS ships BSD `openrsync`,

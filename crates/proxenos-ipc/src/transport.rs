@@ -38,8 +38,8 @@ use async_trait::async_trait;
 use futures_util::StreamExt;
 use futures_util::stream::FuturesUnordered;
 use iroh::endpoint::{
-    AfterHandshakeOutcome, ConnectingError, Connection, ConnectionError, EndpointHooks, Incoming,
-    IncomingAddr, RelayMode,
+    AfterHandshakeOutcome, BeforeConnectOutcome, ConnectingError, Connection, ConnectionError,
+    EndpointHooks, Incoming, IncomingAddr, RelayMode,
 };
 use iroh::{Endpoint, EndpointAddr, RelayUrl, SecretKey, TransportAddr};
 use proxenos_mesh_cert::AuthorizedSet;
@@ -304,11 +304,189 @@ pub trait MeshTransport: Send + Sync {
         alpn: &[u8],
     ) -> Result<Box<dyn MeshConn>, MeshError>;
 
-    /// Accept the next **admitted** inbound connection. A peer refused by the
-    /// admission gate never yields a connection here (the H1 property) — its
-    /// failed handshake is logged and skipped, not surfaced as an error.
+    /// Accept the next **admitted** inbound connection, as a [`Candidate`]:
+    /// it carries no stream until the [`Registrar`] of this endpoint's bind
+    /// promotes it. A peer refused by the admission gate never yields one
+    /// here (the H1 property) — its failed handshake is logged and skipped,
+    /// not surfaced as an error.
     /// Returns [`MeshError::Closed`] once the endpoint shuts down.
-    async fn accept(&self) -> Result<Box<dyn MeshConn>, MeshError>;
+    async fn accept(&self) -> Result<Candidate, MeshError>;
+}
+
+/// Which bind a [`Candidate`] and a [`Registrar`] come from: one allocation
+/// per bind, compared by address. It belongs to the transport and not to its
+/// inner endpoint, so a rebind keeps it.
+type BindMark = Arc<()>;
+
+/// An accepted connection that nothing may serve yet (coordinator-roles
+/// part 1, H1). The handshake admitted its peer by the set of that moment; an
+/// install can change the set before the connection is registered. So it can be
+/// identified, observed and closed, and it has no stream: only
+/// [`Registrar::promote`] gives the usable connection, and registration calls
+/// that after its check of the current set. A caller that forgets the step
+/// holds something it cannot serve.
+///
+/// Dropped before a promotion, it closes its connection.
+///
+/// It has no stream methods:
+///
+/// ```compile_fail,E0599
+/// # async fn serve(candidate: proxenos_ipc::Candidate) {
+/// let _ = candidate.accept_stream().await;
+/// # }
+/// ```
+///
+/// ```compile_fail,E0599
+/// # async fn serve(candidate: proxenos_ipc::Candidate) {
+/// let _ = candidate.open_stream().await;
+/// # }
+/// ```
+///
+/// and it is not a [`MeshConn`], which is what every serving loop takes:
+///
+/// ```compile_fail,E0277
+/// fn usable<T: proxenos_ipc::MeshConn>() {}
+/// usable::<proxenos_ipc::Candidate>();
+/// ```
+pub struct Candidate {
+    conn: Arc<dyn MeshConn>,
+    bind: BindMark,
+}
+
+impl Candidate {
+    /// The peer's **TLS-verified** mesh identity.
+    pub fn peer_id(&self) -> MeshId {
+        self.conn.peer_id()
+    }
+
+    /// The ALPN this connection negotiated.
+    pub fn alpn(&self) -> Vec<u8> {
+        self.conn.alpn()
+    }
+
+    /// Which end opened it: the remote one, always.
+    pub fn side(&self) -> ConnSide {
+        ConnSide::Incoming
+    }
+
+    /// Current path observability for this connection.
+    pub fn path(&self) -> PathMetrics {
+        self.conn.path()
+    }
+
+    /// Close the connection ([`MeshConn::close`]).
+    pub fn close(&self, code: u32, reason: &[u8]) {
+        self.conn.close(code, reason);
+    }
+
+    /// The connection, with no registration: for a test that plays the peer
+    /// and serves by hand.
+    #[cfg(any(test, feature = "test-seams"))]
+    pub fn into_conn_for_test(self) -> Arc<dyn MeshConn> {
+        self.conn
+    }
+}
+
+/// The right to turn a bind's [`Candidate`]s into usable connections
+/// (coordinator-roles part 1, H1). Binding returns the transport together with
+/// its one `Registrar`, so whoever binds decides who holds it: on a seat, the
+/// supervisor's registration, which promotes only after its check passes.
+///
+/// It is neither `Clone` nor constructible outside this crate, and it promotes
+/// no other bind's candidates. It outlives a
+/// [`rebind`](IrohTransport::rebind), which replaces the endpoint and not the
+/// bind.
+///
+/// ```compile_fail,E0451
+/// // Its one field is private: nothing outside the crate builds one.
+/// let _ = proxenos_ipc::Registrar { bind: Default::default() };
+/// ```
+///
+/// ```compile_fail,E0277
+/// fn cloned<T: Clone>() {}
+/// cloned::<proxenos_ipc::Registrar>();
+/// ```
+pub struct Registrar {
+    bind: BindMark,
+}
+
+impl Registrar {
+    /// The usable connection under `candidate`, or `None` when another bind
+    /// accepted it. The caller has made its check; this asks nothing about the
+    /// peer.
+    pub fn promote(&self, candidate: &Candidate) -> Option<Arc<dyn MeshConn>> {
+        Arc::ptr_eq(&self.bind, &candidate.bind).then(|| candidate.conn.clone())
+    }
+
+    /// A registrar of no bind, for a test that promotes only its own
+    /// [`candidate_over`](Self::candidate_over).
+    #[cfg(any(test, feature = "test-seams"))]
+    pub fn detached() -> Self {
+        Self {
+            bind: BindMark::default(),
+        }
+    }
+
+    /// A candidate of this registrar's bind over a test's own connection.
+    #[cfg(any(test, feature = "test-seams"))]
+    pub fn candidate_over(&self, conn: Arc<dyn MeshConn>) -> Candidate {
+        Candidate {
+            conn,
+            bind: self.bind.clone(),
+        }
+    }
+}
+
+/// Why an endpoint's accepted connections need no registration
+/// (coordinator-roles part 1, H1): the one list of exemptions. Each is agora's,
+/// which keeps its own membership, slot and entitlement checks and holds no
+/// registry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RegistrationExemption {
+    /// The single-mesh coordinator.
+    SingleMeshCoordinator,
+    /// The hosted relay's coordinator, which learns a connection's slot from
+    /// its first stream.
+    HostedCoordinator,
+    /// The hosted relay's snapshot door, whose peers are strangers.
+    SnapshotDoor,
+}
+
+impl RegistrationExemption {
+    /// The one protocol an endpoint bound under it offers. The caller does not
+    /// choose, so no exempt endpoint can offer presence, stoa, inference, ssh
+    /// or ssh-agent. Coordination is the exception: a seat with the
+    /// coordinator role serves it too, on its own endpoint, where registration
+    /// applies.
+    pub fn alpn(self) -> &'static [u8] {
+        match self {
+            Self::SingleMeshCoordinator | Self::HostedCoordinator => COORD_ALPN,
+            Self::SnapshotDoor => SUBMIT_ALPN,
+        }
+    }
+}
+
+/// A transport bound under a [`RegistrationExemption`]: it offers that
+/// exemption's one protocol, and its [`accept`](Self::accept) yields usable
+/// connections. Only the exempt binds
+/// ([`IrohTransport::bind_exempt`], [`IrohTransport::bind_door`]) return one,
+/// and nothing turns a seat's transport into one.
+#[derive(Clone)]
+pub struct ExemptTransport {
+    transport: Arc<IrohTransport>,
+}
+
+impl ExemptTransport {
+    /// The transport, for everything but accepting: its own
+    /// [`accept`](MeshTransport::accept) yields candidates nobody can promote.
+    pub fn transport(&self) -> &Arc<IrohTransport> {
+        &self.transport
+    }
+
+    /// Accept the next admitted inbound connection, usable at once.
+    pub async fn accept(&self) -> Result<Arc<dyn MeshConn>, MeshError> {
+        Ok(self.transport.accept().await?.conn)
+    }
 }
 
 /// An established mesh connection: one authenticated peer, N bidirectional
@@ -358,27 +536,120 @@ pub trait MeshConn: Send + Sync {
     async fn closed(&self) -> CloseCause;
 }
 
-/// The membership predicate the [`AdmissionHook`] gates on: one method, one
-/// question — may this TLS-verified `EndpointId` complete a handshake?
+/// The coordination protocol (`proxenos/coord/1`, byzantion/2.1). Under the
+/// keyless rule (coordinator-roles part 1) it is the one protocol a seat dials
+/// a keyless member for, and the one protocol a keyless seat dials. It lives
+/// here because the admission hook decides that rule; `proxenos-mesh`
+/// re-exports it as its `COORD_ALPN`.
+pub const COORD_ALPN: &[u8] = b"proxenos/coord/1";
+
+/// The hosted relay's snapshot-door protocol (`proxenos/submit/1`,
+/// join-ceremony). It lives here because the door's
+/// [`RegistrationExemption`] names it; `proxenos-mesh` re-exports it.
+pub const SUBMIT_ALPN: &[u8] = b"proxenos/submit/1";
+
+/// The hook's close reason (code 1) when it refuses a keyless member: the
+/// remote endpoint is a member with no capability key. Informational, never
+/// trust-bearing; "not in mesh membership" would be false of it.
+pub const KEYLESS_PEER_REASON: &[u8] = b"unauthorized: endpoint has no capability key";
+
+/// The hook's close reason (code 1) when this endpoint is itself a keyless
+/// member and refuses its own non-coordination dial after the handshake: true
+/// for the keyed endpoint that receives it.
+pub const KEYLESS_LOCAL_REASON: &[u8] = b"unauthorized: dialing endpoint has no capability key";
+
+/// The close reason (code 1) of a membership refusal.
+const NOT_MEMBER_REASON: &[u8] = b"unauthorized: endpoint not in mesh membership";
+
+/// Which end opened a connection, as the admission hook sees it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConnSide {
+    /// The remote endpoint dialled this one.
+    Incoming,
+    /// This endpoint dialled the remote one.
+    Outgoing,
+}
+
+/// A membership view's answer to the keyless rule's question for one
+/// connection (coordinator-roles part 1). Every view states one: the
+/// question has no default answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeylessAnswer {
+    /// The view's endpoints carry no keyless restriction; admission is the
+    /// view's membership answer alone. `proxenos-agora`'s coordinator and
+    /// door endpoints name this exemption.
+    Exempt,
+    /// The rule applies and allows the connection.
+    Allowed,
+    /// Refused: the remote endpoint is a keyless member, and the connection
+    /// is not an outgoing coordination dial.
+    PeerKeyless,
+    /// Refused: this endpoint is itself a keyless member, and the connection
+    /// is an outgoing dial on a protocol other than coordination.
+    LocalKeyless,
+}
+
+/// The admission predicate the [`AdmissionHook`] gates on. Two questions:
+/// may this TLS-verified `EndpointId` complete a handshake at all
+/// ([`admits`](Self::admits)), and what does the keyless rule answer for this
+/// connection ([`keyless_answer`](Self::keyless_answer))?
 ///
 /// The single-mesh view is the blanket impl over the one phone-rooted
-/// [`AuthorizedSet`] below — byte-identical to the gate the hook held before
-/// this seam existed. The hosted relay (`proxenos-agora`, byzantion/10.2)
-/// supplies a multi-slot view that widens admission to "member of any
-/// registered slot ∪ any endpoint while a slot warms" (ADR 0028 decision 7 —
-/// deliberately coarse at the transport layer; the per-slot authority
-/// resolution and verify-on-ingest carry the security at the stream level).
+/// [`AuthorizedSet`] below: membership, and the keyless rule. The hosted relay
+/// (`proxenos-agora`, byzantion/10.2) supplies a multi-slot view that widens
+/// admission to "member of any registered slot ∪ any endpoint while a slot
+/// warms" (ADR 0028 decision 7 — deliberately coarse at the transport layer;
+/// the per-slot authority resolution and verify-on-ingest carry the security
+/// at the stream level) and names its exemption from the keyless rule.
 /// Fail closed: a poisoned lock denies.
 pub trait MembershipView: Send + Sync + std::fmt::Debug {
     /// Whether `id` may be admitted at `after_handshake`.
     fn admits(&self, id: &MeshId) -> bool;
+
+    /// The keyless rule's answer for a connection between `local` (the
+    /// endpoint carrying the hook) and `peer`, on protocol `alpn`, opened from
+    /// `side`. Asked after the handshake, and before an outgoing connect sends
+    /// a packet. A `peer` that is not a member is not keyless; membership is
+    /// [`admits`](Self::admits)'s question. Required, with no default, so a
+    /// view added later states its answer or does not compile.
+    fn keyless_answer(
+        &self,
+        peer: &MeshId,
+        alpn: &[u8],
+        side: ConnSide,
+        local: &MeshId,
+    ) -> KeylessAnswer;
+}
+
+/// The keyless rule over one installed set (coordinator-roles part 1): a
+/// keyless member's incoming connection is refused on every protocol,
+/// coordination included; an outgoing dial is allowed on [`COORD_ALPN`]
+/// whoever is keyless, and on any other protocol only when neither end is a
+/// keyless member. A local endpoint absent from the set is not keyless. The
+/// single-mesh view answers with it, and so does any view that carries the
+/// seat's rule.
+pub fn keyless_rule(
+    set: &AuthorizedSet,
+    peer: &MeshId,
+    alpn: &[u8],
+    side: ConnSide,
+    local: &MeshId,
+) -> KeylessAnswer {
+    match side {
+        ConnSide::Incoming if set.is_keyless(peer) => KeylessAnswer::PeerKeyless,
+        ConnSide::Incoming => KeylessAnswer::Allowed,
+        ConnSide::Outgoing if alpn == COORD_ALPN => KeylessAnswer::Allowed,
+        ConnSide::Outgoing if set.is_keyless(local) => KeylessAnswer::LocalKeyless,
+        ConnSide::Outgoing if set.is_keyless(peer) => KeylessAnswer::PeerKeyless,
+        ConnSide::Outgoing => KeylessAnswer::Allowed,
+    }
 }
 
 /// The single-mesh view: admit iff `id` is a member of the one phone-rooted
 /// set AT THIS INSTANT ([`AuthorizedSet::contains_at`] on the wall clock), so a
 /// cert that lapsed since the install is refused here, on both sides of every
-/// handshake and before it (`future/0120`). Every seat / supervisor /
-/// BYO-relay caller of [`AdmissionHook::new`] gets it through this impl — an
+/// handshake and before it (`future/0120`), and answer [`keyless_rule`] from the
+/// same set. Every caller of [`AdmissionHook::new`] gets both through this impl — an
 /// `Arc<RwLock<AuthorizedSet>>` coerces straight through it.
 impl MembershipView for RwLock<AuthorizedSet> {
     fn admits(&self, id: &MeshId) -> bool {
@@ -388,6 +659,19 @@ impl MembershipView for RwLock<AuthorizedSet> {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
         self.read().map(|s| s.contains_at(id, now)).unwrap_or(false)
+    }
+
+    fn keyless_answer(
+        &self,
+        peer: &MeshId,
+        alpn: &[u8],
+        side: ConnSide,
+        local: &MeshId,
+    ) -> KeylessAnswer {
+        // A poisoned lock refuses, as `admits` does.
+        self.read()
+            .map(|s| keyless_rule(&s, peer, alpn, side, local))
+            .unwrap_or(KeylessAnswer::PeerKeyless)
     }
 }
 
@@ -410,7 +694,18 @@ impl MembershipView for RwLock<AuthorizedSet> {
 /// mapping. Since byzantion/1.2 (freeze item ④) the hook is a REQUIRED
 /// constructor parameter: a hookless mesh endpoint is unrepresentable
 /// through the seam (see [`IrohTransport::bind`]).
-#[derive(Clone, Debug)] // Debug is an `EndpointHooks` supertrait bound
+///
+/// **The keyless rule (coordinator-roles part 1).** The hook also asks its
+/// view [`MembershipView::keyless_answer`], after the handshake and, with the
+/// same predicate, before an outgoing connect sends a packet. Over the
+/// single-mesh set that refuses a keyless member's incoming connection on
+/// every protocol, dials a keyless member for [`COORD_ALPN`] only, and, while
+/// this endpoint is itself a keyless member, refuses every dial but
+/// [`COORD_ALPN`]. The plain constructor carries the rule; an endpoint that
+/// must not (agora's coordinator and door endpoints) binds a view that names
+/// its exemption. The bind supplies this endpoint's own id
+/// ([`for_endpoint`](Self::for_endpoint)), and a rebind keeps it.
+#[derive(Clone, Debug)]
 pub struct AdmissionHook {
     view: Arc<dyn MembershipView>,
 }
@@ -420,17 +715,26 @@ impl AdmissionHook {
     /// with whatever component rebuilds it from signed state — provision/revoke
     /// distribution is distinct from enforcement, and they meet here). The
     /// `Arc<RwLock<AuthorizedSet>>` coerces to the [`MembershipView`] seam via
-    /// the blanket single-mesh impl, so this constructor and its behavior are
-    /// unchanged since byzantion/1.2.
+    /// the blanket single-mesh impl, which answers the keyless rule.
     pub fn new(authorized: Arc<RwLock<AuthorizedSet>>) -> Self {
         Self { view: authorized }
     }
 
     /// Gate admissions against an arbitrary [`MembershipView`] — the hosted
-    /// multi-slot relay's widened gate (byzantion/10.2). The single-mesh path
-    /// uses [`new`](Self::new); nothing else changes.
+    /// multi-slot relay's widened gate (byzantion/10.2), agora's single-mesh
+    /// coordinator view, the door's. The view states its own keyless answer.
     pub fn with_view(view: Arc<dyn MembershipView>) -> Self {
         Self { view }
+    }
+
+    /// This hook bound to the endpoint `local` that carries it: the form iroh
+    /// installs. [`IrohTransport`]'s binds do this with the bind's own key; a
+    /// raw iroh endpoint built outside the seam (a spike) does it by hand.
+    pub fn for_endpoint(&self, local: MeshId) -> BoundAdmissionHook {
+        BoundAdmissionHook {
+            hook: self.clone(),
+            local,
+        }
     }
 
     /// Whether the hook refuses `id` as a non-member: the ONE membership
@@ -446,7 +750,42 @@ impl AdmissionHook {
     }
 }
 
-impl EndpointHooks for AdmissionHook {
+/// An [`AdmissionHook`] bound to the endpoint that carries it (see
+/// [`AdmissionHook::for_endpoint`]). The keyless rule's local half needs that
+/// endpoint's id, and a hook must never hold the endpoint itself.
+#[derive(Clone, Debug)] // Debug is an `EndpointHooks` supertrait bound
+pub struct BoundAdmissionHook {
+    hook: AdmissionHook,
+    local: MeshId,
+}
+
+impl EndpointHooks for BoundAdmissionHook {
+    fn before_connect<'a>(
+        &'a self,
+        remote_addr: &'a EndpointAddr,
+        alpn: &'a [u8],
+    ) -> impl Future<Output = BeforeConnectOutcome> + Send + 'a {
+        // Only the keyless rule is asked here: a non-member target is still
+        // refused after the handshake, as before.
+        let peer = *remote_addr.id.as_bytes();
+        let answer = self
+            .hook
+            .view
+            .keyless_answer(&peer, alpn, ConnSide::Outgoing, &self.local);
+        async move {
+            match answer {
+                KeylessAnswer::Exempt | KeylessAnswer::Allowed => BeforeConnectOutcome::Accept,
+                refused => {
+                    tracing::debug!(
+                        answer = ?refused,
+                        "mesh dial refused before connect by the keyless rule"
+                    );
+                    BeforeConnectOutcome::Reject
+                }
+            }
+        }
+    }
+
     fn after_handshake<'a>(
         &'a self,
         conn: &'a Connection,
@@ -455,15 +794,31 @@ impl EndpointHooks for AdmissionHook {
         // post-handshake and the decision is a set lookup. No lock is held
         // across an await point. A poisoned lock fails closed (deny).
         let id = *conn.remote_id().as_bytes();
-        let authorized = !self.refuses_non_member(&id);
-        async move {
-            if authorized {
-                AfterHandshakeOutcome::Accept
+        let reason: Option<&'static [u8]> = if self.hook.refuses_non_member(&id) {
+            Some(NOT_MEMBER_REASON)
+        } else {
+            let side = if conn.side().is_client() {
+                ConnSide::Outgoing
             } else {
-                AfterHandshakeOutcome::Reject {
+                ConnSide::Incoming
+            };
+            match self
+                .hook
+                .view
+                .keyless_answer(&id, conn.alpn(), side, &self.local)
+            {
+                KeylessAnswer::Exempt | KeylessAnswer::Allowed => None,
+                KeylessAnswer::PeerKeyless => Some(KEYLESS_PEER_REASON),
+                KeylessAnswer::LocalKeyless => Some(KEYLESS_LOCAL_REASON),
+            }
+        };
+        async move {
+            match reason {
+                None => AfterHandshakeOutcome::Accept,
+                Some(reason) => AfterHandshakeOutcome::Reject {
                     error_code: 1u32.into(),
-                    reason: b"unauthorized: endpoint not in mesh membership".to_vec(),
-                }
+                    reason: reason.to_vec(),
+                },
             }
         }
     }
@@ -497,6 +852,14 @@ impl EndpointHooks for AdmissionHook {
 /// then fails keeps its source charged until `accept` is polled again or the
 /// transport is dropped. Every agora accept loop polls until its shutdown
 /// and then drops its transport. Seats bind with [`SourceCap::off`].
+///
+/// A dial's first flight can span two datagrams (iroh 1.7's post-quantum
+/// ClientHello does), and each datagram that finds no attempt starts one. If
+/// a place frees between the two, the second can be taken on its own: a half
+/// hello that holds its source's place until [`INBOUND_HANDSHAKE_DEADLINE`]
+/// ends it. A seat that redials while its previous connection's close is
+/// still freeing the place can meet this: its dials are then refused until
+/// the deadline ends the half hello.
 #[derive(Clone, Debug, Default)]
 pub struct SourceCap {
     inner: Arc<SourceCapInner>,
@@ -573,7 +936,10 @@ impl SourceCap {
             .len()
     }
 
-    /// Attempts refused over their share, since bind.
+    /// Attempts refused over their share, since bind. One dial can count
+    /// twice: when its first flight spans two datagrams (iroh 1.7's
+    /// post-quantum ClientHello), refusing the first forgets its connection
+    /// id, so the second starts a new attempt, refused in turn.
     pub fn refused(&self) -> u64 {
         self.inner.refused.load(Ordering::Relaxed)
     }
@@ -704,12 +1070,14 @@ fn early_admission(addr: &IncomingAddr, hook: &AdmissionHook) -> Early {
 /// arrives, so the windows bound the stream data a peer may send unread (the
 /// defaults: 100 + 100 streams of about 1.25 MB each, an unbounded
 /// connection window), not a request's size. They do not reach the queue of
-/// waiting attempts: at noq-proto 1.5.0's defaults (config/mod.rs 254-256)
+/// waiting attempts: at noq-proto 1.7.0's defaults (config/mod.rs 254-256)
 /// 65,536 attempts per endpoint, each holding its first datagram, and a
 /// buffer for the datagrams after it of 10 MiB per attempt and 100 MiB per
 /// endpoint. Attempts wait there from the bind to the first accept, and while
 /// `MAX_INFLIGHT_HANDSHAKES` (64) handshakes are in flight, as accept is then
-/// not polled. iroh 1.5.0 exposes no setting for it. Unmeasured.
+/// not polled. iroh 1.7.0 builds the endpoint's server config itself, at
+/// those defaults; its `ServerConfigBuilder::set_max_incoming` reaches only
+/// `Incoming::accept_with`, after an attempt has left the queue. Unmeasured.
 fn door_transport_config(request_cap: usize) -> iroh::endpoint::QuicTransportConfig {
     let window = iroh::endpoint::VarInt::from_u64((request_cap as u64).saturating_add(1))
         .unwrap_or(iroh::endpoint::VarInt::MAX);
@@ -759,6 +1127,15 @@ struct BindRecipe {
 
 /// The iroh implementation of the seam (ADR 0015: QUIC/TLS 1.3,
 /// dial-by-`EndpointId`, hole-punch + relay fallback).
+///
+/// The endpoint inside is not reachable from outside: it would accept with no
+/// [`Candidate`].
+///
+/// ```compile_fail,E0599
+/// fn raw(transport: &proxenos_ipc::IrohTransport) {
+///     let _ = transport.endpoint();
+/// }
+/// ```
 pub struct IrohTransport {
     // `(endpoint, generation)` — swapped atomically by `rebind`, read (and
     // cloned out — iroh's `Endpoint` is an Arc-backed handle) by every other
@@ -773,6 +1150,8 @@ pub struct IrohTransport {
     // a bound endpoint, and the admission hook must be the SAME hook (the
     // shared membership view) or a rebind would silently fork enforcement.
     recipe: BindRecipe,
+    // Shared with this bind's one `Registrar` and every candidate it accepts.
+    bind: BindMark,
     // In-flight inbound handshakes, driven concurrently by `accept`. An
     // un-polled iroh `Incoming` makes no handshake progress, so awaiting them
     // one at a time would serialize every admission behind the slowest peer.
@@ -808,7 +1187,7 @@ impl IrohTransport {
         secret: SecretKey,
         alpns: Vec<Vec<u8>>,
         admission: AdmissionHook,
-    ) -> Result<Self, MeshError> {
+    ) -> Result<(Self, Registrar), MeshError> {
         Self::bind(secret, alpns, RelayMode::Disabled, admission, true, None).await
     }
 
@@ -828,6 +1207,9 @@ impl IrohTransport {
     /// forever — callers pass a registry constant, never an ad-hoc string.
     /// [`bind_local`](Self::bind_local) never enables it (hermetic tests
     /// must not broadcast).
+    ///
+    /// The [`Registrar`] it returns is the only one this bind will have: a
+    /// caller that drops it has an endpoint that dials and serves nothing.
     ///
     /// The signature is the real guard; this doctest documents it and
     /// catches an `Option`/default creeping back:
@@ -854,13 +1236,13 @@ impl IrohTransport {
         admission: AdmissionHook,
         loopback_only: bool,
         lan_discovery: Option<&str>,
-    ) -> Result<Self, MeshError> {
+    ) -> Result<(Self, Registrar), MeshError> {
         let bind_addr = if loopback_only {
             BindAddr::LoopbackOnly
         } else {
             BindAddr::Default
         };
-        Self::bind_at(
+        let transport = Self::bind_at(
             secret,
             alpns,
             relay,
@@ -869,20 +1251,55 @@ impl IrohTransport {
             lan_discovery,
             SourceCap::off(),
         )
-        .await
+        .await?;
+        let registrar = Registrar {
+            bind: transport.bind.clone(),
+        };
+        Ok((transport, registrar))
     }
 
-    /// [`bind`](Self::bind) at `bind_addr`, with a per-source cap. A relay
-    /// box's endpoints bind here: the snapshot door at its fixed address,
-    /// the coordinator at its own, each with its own [`SourceCap`] (a hosted
-    /// box passes its `BoxCaps::door` and `BoxCaps::coordinator`), so a
-    /// source's connections to one never spend its share of the other. A
+    /// A coordinator of agora's: [`bind`](Self::bind) at `bind_addr` with a
+    /// per-source cap, gated by agora's own `view`, its accepted connections
+    /// exempt from registration for the reason `exemption` names.
+    ///
+    /// A relay box's two endpoints each bind with a [`SourceCap`] of their own
+    /// (a hosted box passes its `BoxCaps::coordinator` here and its
+    /// `BoxCaps::door` to [`bind_door`](Self::bind_door)), so a source's
+    /// connections to one never spend its share of the other. A
     /// [`rebind`](Self::rebind) keeps the cap and asks for the same address;
     /// at a [`BindAddr::Exactly`] address it fails while the predecessor holds
     /// the port, because the successor is built before the predecessor
     /// closes. A rebuild there must close first (owed
     /// release-readiness/t9/66).
-    pub async fn bind_at(
+    #[allow(clippy::too_many_arguments)]
+    pub async fn bind_exempt(
+        exemption: RegistrationExemption,
+        secret: SecretKey,
+        relay: RelayMode,
+        view: Arc<dyn MembershipView>,
+        bind_addr: BindAddr,
+        lan_discovery: Option<&str>,
+        source_cap: SourceCap,
+    ) -> Result<ExemptTransport, MeshError> {
+        let transport = Self::bind_at(
+            secret,
+            vec![exemption.alpn().to_vec()],
+            relay,
+            AdmissionHook::with_view(view),
+            bind_addr,
+            lan_discovery,
+            source_cap,
+        )
+        .await?;
+        Ok(ExemptTransport {
+            transport: Arc::new(transport),
+        })
+    }
+
+    /// The bind behind [`bind`](Self::bind) and
+    /// [`bind_exempt`](Self::bind_exempt). It returns no [`Registrar`] and no
+    /// [`ExemptTransport`]: those two each add their own.
+    async fn bind_at(
         secret: SecretKey,
         alpns: Vec<Vec<u8>>,
         relay: RelayMode,
@@ -902,8 +1319,9 @@ impl IrohTransport {
         Self::bind_recipe(secret, relay, recipe).await
     }
 
-    /// The hosted relay's snapshot door: [`bind_at`](Self::bind_at) at
-    /// exactly `addr`, one protocol, no relay and no discovery, with QUIC
+    /// The hosted relay's snapshot door
+    /// ([`RegistrationExemption::SnapshotDoor`]), gated by `view`: bound at
+    /// exactly `addr`, its one protocol, no relay and no discovery, with QUIC
     /// limits of its own, sized from `request_cap` (one
     /// bidirectional stream, no unidirectional stream, receive windows of
     /// `request_cap + 1` bytes or QUIC's largest value, no incoming
@@ -911,24 +1329,26 @@ impl IrohTransport {
     /// door's peers are strangers; the
     /// limits bound the stream data one of them may send unread, not the
     /// endpoint's queue of waiting attempts (noq's defaults, not settable at
-    /// iroh 1.5.0; see `door_transport_config`).
+    /// iroh 1.7.0; see `door_transport_config`).
     pub async fn bind_door(
         secret: SecretKey,
-        alpn: Vec<u8>,
-        admission: AdmissionHook,
+        view: Arc<dyn MembershipView>,
         addr: SocketAddr,
         source_cap: SourceCap,
         request_cap: usize,
-    ) -> Result<Self, MeshError> {
+    ) -> Result<ExemptTransport, MeshError> {
         let recipe = BindRecipe {
-            alpns: vec![alpn],
-            admission,
+            alpns: vec![RegistrationExemption::SnapshotDoor.alpn().to_vec()],
+            admission: AdmissionHook::with_view(view),
             bind_addr: BindAddr::Exactly(addr),
             lan_service: None,
             source_cap,
             door_request_cap: Some(request_cap),
         };
-        Self::bind_recipe(secret, RelayMode::Disabled, recipe).await
+        let transport = Self::bind_recipe(secret, RelayMode::Disabled, recipe).await?;
+        Ok(ExemptTransport {
+            transport: Arc::new(transport),
+        })
     }
 
     async fn bind_recipe(
@@ -949,6 +1369,7 @@ impl IrohTransport {
         Ok(Self {
             endpoint: RwLock::new((endpoint, 0)),
             recipe,
+            bind: BindMark::default(),
             inflight: tokio::sync::Mutex::new(FuturesUnordered::new()),
             rebind_serial: tokio::sync::Mutex::new(()),
             #[cfg(test)]
@@ -982,6 +1403,9 @@ impl IrohTransport {
         lan_discovery: Option<&str>,
         door_request_cap: Option<usize>,
     ) -> Result<Endpoint, MeshError> {
+        // The hook is bound to this key's id: the keyless rule's local half.
+        // A rebind passes the same key, so the successor answers identically.
+        let local = *secret.public().as_bytes();
         let mut builder = Endpoint::builder(iroh::endpoint::presets::Minimal)
             .secret_key(secret)
             .alpns(alpns)
@@ -999,7 +1423,7 @@ impl IrohTransport {
                     .disable_fallback()
                     .build(),
             )
-            .hooks(admission);
+            .hooks(admission.for_endpoint(local));
         if let Some(request_cap) = door_request_cap {
             builder = builder
                 .transport_config(door_transport_config(request_cap))
@@ -1103,14 +1527,38 @@ impl IrohTransport {
         Ok(())
     }
 
-    /// Escape hatch to the underlying iroh endpoint for iroh-specific
-    /// configuration the seam deliberately does not model (e.g. custom relay
-    /// or discovery wiring). Code that only speaks the seam never needs it.
+    /// The underlying iroh endpoint, for the `spikes/` binaries that drive raw
+    /// iroh beside the seam. It accepts and dials with no [`Candidate`], so it
+    /// would bypass registration: the `raw-endpoint` feature holds it, and no
+    /// workspace crate enables that.
     /// A clone of the CURRENT endpoint (an Arc-backed handle): a
     /// [`rebind`](Self::rebind) replaces the inner endpoint, so a held return
     /// value can go stale — re-call rather than retain.
+    #[cfg(feature = "raw-endpoint")]
     pub fn endpoint(&self) -> Endpoint {
         self.current()
+    }
+
+    /// Close the current endpoint and wait for its close to reach its peers.
+    /// The library bounds no part of that wait.
+    pub async fn close(&self) {
+        self.current().close().await;
+    }
+
+    /// Whether the current endpoint has closed.
+    pub fn is_closed(&self) -> bool {
+        self.current().is_closed()
+    }
+
+    /// The direct addresses the current endpoint advertises to its peers.
+    pub fn advertised_addrs(&self) -> Vec<SocketAddr> {
+        self.current().addr().ip_addrs().copied().collect()
+    }
+
+    /// What the current endpoint holds about `peer`: its addresses, by usage.
+    pub async fn remote_info(&self, peer: MeshId) -> Option<iroh::endpoint::RemoteInfo> {
+        let id = iroh::PublicKey::from_bytes(&peer).ok()?;
+        self.current().remote_info(id).await
     }
 
     /// Dial `peer` with its home-relay URL as the addressing hint
@@ -1120,9 +1568,9 @@ impl IrohTransport {
     /// the `EndpointAddr` carries its relay. Inherent rather than on
     /// [`MeshTransport`] deliberately: a relay URL is an iroh-shaped concept
     /// and the trait stays transport-neutral (the m11 spike reached this via
-    /// the raw [`endpoint()`](Self::endpoint) escape hatch, which cannot
-    /// re-enter the seam). This adds addressing, never authority — admission
-    /// still gates symmetrically at `after_handshake`.
+    /// the raw `endpoint()` escape hatch, which cannot re-enter the seam).
+    /// This adds addressing, never authority — admission still gates
+    /// symmetrically at `after_handshake`.
     pub async fn dial_with_relay(
         &self,
         peer: MeshId,
@@ -1255,7 +1703,7 @@ impl MeshTransport for IrohTransport {
         Ok(Box::new(IrohConn { conn }))
     }
 
-    async fn accept(&self) -> Result<Box<dyn MeshConn>, MeshError> {
+    async fn accept(&self) -> Result<Candidate, MeshError> {
         // A peer rejected by the AdmissionHook errors during establishment and
         // never yields a Connection — its failure is logged and skipped (H1:
         // the rejected peer cannot reach the application layer). Handshakes
@@ -1329,7 +1777,7 @@ impl MeshTransport for IrohTransport {
                             // report closure.
                             while let Some(res) = inflight.next().await {
                                 match res {
-                                    Ok(Ok((conn, slot))) => return Ok(Box::new(IrohConn::admitted(conn, slot))),
+                                    Ok(Ok((conn, slot))) => return Ok(self.candidate(conn, slot)),
                                     Ok(Err(e)) => tracing::debug!(
                                         error = %e,
                                         "mesh inbound handshake failed (admission reject or transport error)"
@@ -1355,7 +1803,7 @@ impl MeshTransport for IrohTransport {
                     }
                 }
                 Some(res) = inflight.next() => match res {
-                    Ok(Ok((conn, slot))) => return Ok(Box::new(IrohConn::admitted(conn, slot))),
+                    Ok(Ok((conn, slot))) => return Ok(self.candidate(conn, slot)),
                     // An intended H1 rejection and a systemic failure (ALPN
                     // mismatch, clock skew rejecting every member) look the
                     // same to a silent loop — keep the error visible.
@@ -1380,6 +1828,15 @@ impl MeshTransport for IrohTransport {
 /// An iroh connection behind the [`MeshConn`] seam.
 pub struct IrohConn {
     conn: Connection,
+}
+
+impl IrohTransport {
+    fn candidate(&self, conn: Connection, slot: Option<SourceSlot>) -> Candidate {
+        Candidate {
+            conn: Arc::new(IrohConn::admitted(conn, slot)),
+            bind: self.bind.clone(),
+        }
+    }
 }
 
 impl IrohConn {
@@ -1511,6 +1968,7 @@ mod tests {
     use crate::Connection as IpcConnection;
     use proxenos_mesh_cert::{AuthorizedSet, MeshRoot, VerifierPolicy};
     use proxenos_proto::ipc::PingResponse;
+    use std::sync::atomic::AtomicUsize;
     use std::time::Duration;
 
     const ALPN: &[u8] = b"proxenos-mesh-test/0";
@@ -1537,6 +1995,10 @@ mod tests {
     impl MembershipView for AdmitsOnly {
         fn admits(&self, id: &MeshId) -> bool {
             *id == self.0
+        }
+
+        fn keyless_answer(&self, _: &MeshId, _: &[u8], _: ConnSide, _: &MeshId) -> KeylessAnswer {
+            KeylessAnswer::Exempt
         }
     }
 
@@ -1739,7 +2201,11 @@ mod tests {
             allowed_routes: vec![],
             not_after_unix: now() + 30 * 86_400,
             format_version: 0, // stamped by mint
-            capability_pubkey: vec![],
+            // Keyed: the keyless rule (coordinator-roles part 1) refuses a member
+            // with an empty slot on every protocol but coordination.
+            capability_pubkey: proxenos_mesh_cert::CapabilityKey::generate()
+                .public_bytes()
+                .to_vec(),
             transport_key_kind: 0, // stamped by mint
             not_before_unix: 0,
             key_provenance: 0,       // stamped by mint
@@ -1785,11 +2251,13 @@ mod tests {
             AdmissionHook::new(authorized.clone()),
         )
         .await
-        .unwrap();
+        .unwrap()
+        .0;
         let b =
             IrohTransport::bind_local(sk_b, vec![ALPN.to_vec()], AdmissionHook::new(authorized))
                 .await
-                .unwrap();
+                .unwrap()
+                .0;
         let c = raw_stranger_endpoint(sk_c).await;
 
         let a_id = a.local_id();
@@ -1801,7 +2269,7 @@ mod tests {
         // the client closes — dropping the QUIC send-half un-drained would
         // RESET the stream and could discard the not-yet-acked echo.
         let server = tokio::spawn(async move {
-            let conn = a.accept().await.unwrap();
+            let conn = a.accept().await.unwrap().conn;
             let peer = conn.peer_id();
             let stream = conn.accept_stream().await.unwrap();
             let mut framed = IpcConnection::from_iroh_stream(stream, peer);
@@ -1823,6 +2291,78 @@ mod tests {
         // The server's application layer only ever saw B — never C (H1).
         let admitted = server.await.unwrap();
         assert_eq!(admitted, id_b);
+    }
+
+    /// The key exchange group rustls agreed for one end of a connection, read
+    /// from its handshake record. Every way of not reading one fails the test
+    /// by name: none of them is "no group".
+    fn negotiated_group(conn: &iroh::endpoint::Connection, end: &str) -> noq::rustls::NamedGroup {
+        let data = conn
+            .handshake_data()
+            .unwrap_or_else(|| panic!("{end}: an established connection has no handshake data"));
+        let data = data
+            .downcast::<noq::crypto::rustls::HandshakeData>()
+            .unwrap_or_else(|_| {
+                panic!("{end}: handshake data is not noq's rustls HandshakeData (a second noq in the lock?)")
+            });
+        data.negotiated_key_exchange_group
+            .unwrap_or_else(|| panic!("{end}: a completed handshake names no key exchange group"))
+    }
+
+    /// Two members bound by proxd's one endpoint constructor agree on the
+    /// post-quantum hybrid X25519MLKEM768 (iroh 1.7's default provider),
+    /// read on BOTH ends of a real loopback handshake. An endpoint built on a
+    /// provider without the hybrid agrees on X25519 and fails this.
+    #[tokio::test]
+    async fn mesh_handshake_negotiates_post_quantum_hybrid() {
+        let (sk_a, sk_b) = (random_secret(), random_secret());
+        let (id_a, id_b) = (*sk_a.public().as_bytes(), *sk_b.public().as_bytes());
+        let root = MeshRoot::generate();
+        let certs = vec![
+            root.mint(member_payload(id_a, "00000000-0000-4000-8000-0000000000ea"))
+                .unwrap(),
+            root.mint(member_payload(id_b, "00000000-0000-4000-8000-0000000000eb"))
+                .unwrap(),
+        ];
+        let snapshot = root.sign_snapshot(1, &certs, &[]).expect("sign snapshot");
+        let set = AuthorizedSet::from_snapshot(
+            &snapshot,
+            &root.root_public_sec1(),
+            now(),
+            VerifierPolicy::AllowDevSoftware,
+        )
+        .unwrap();
+        let authorized = Arc::new(RwLock::new(set));
+        let a = IrohTransport::bind_local(
+            sk_a,
+            vec![ALPN.to_vec()],
+            AdmissionHook::new(authorized.clone()),
+        )
+        .await
+        .unwrap()
+        .0;
+        let b =
+            IrohTransport::bind_local(sk_b, vec![ALPN.to_vec()], AdmissionHook::new(authorized))
+                .await
+                .unwrap()
+                .0;
+
+        let mut addr = EndpointAddr::new(iroh::PublicKey::from_bytes(&a.local_id()).unwrap());
+        for hint in a.bound_sockets() {
+            addr = addr.with_ip_addr(hint);
+        }
+        let (a_end, b_end) = (a.current(), b.current());
+        let d = Duration::from_secs(10);
+        let (dialed, accepted) = tokio::join!(
+            tokio::time::timeout(d, b_end.connect(addr, ALPN)),
+            tokio::time::timeout(d, async { a_end.accept().await.unwrap().await }),
+        );
+        let dialed = dialed.expect("dial timed out").expect("dial");
+        let accepted = accepted.expect("accept timed out").expect("accept");
+
+        let hybrid = noq::rustls::NamedGroup::X25519MLKEM768;
+        assert_eq!(negotiated_group(&dialed, "dialer"), hybrid, "dialer");
+        assert_eq!(negotiated_group(&accepted, "acceptor"), hybrid, "acceptor");
     }
 
     #[tokio::test]
@@ -1860,11 +2400,13 @@ mod tests {
             AdmissionHook::new(authorized.clone()),
         )
         .await
-        .unwrap();
+        .unwrap()
+        .0;
         let b =
             IrohTransport::bind_local(sk_b, vec![ALPN.to_vec()], AdmissionHook::new(authorized))
                 .await
-                .unwrap();
+                .unwrap()
+                .0;
 
         let a_id = a.local_id();
         let a_hints = a.bound_sockets();
@@ -1877,7 +2419,7 @@ mod tests {
         // timeout instead.
         let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
         let server = tokio::spawn(async move {
-            let conn = a.accept().await.unwrap();
+            let conn = a.accept().await.unwrap().conn;
             conn.close(2, b"revoked");
             // The local close is attributed as Local, not Peer.
             let cause = tokio::time::timeout(d, conn.closed()).await.unwrap();
@@ -1956,11 +2498,13 @@ mod tests {
             AdmissionHook::new(authorized.clone()),
         )
         .await
-        .unwrap();
+        .unwrap()
+        .0;
         let b =
             IrohTransport::bind_local(sk_b, vec![ALPN.to_vec()], AdmissionHook::new(authorized))
                 .await
-                .unwrap();
+                .unwrap()
+                .0;
         let (a_id, a_hints) = (a.local_id(), a.bound_sockets());
         let d = Duration::from_secs(10);
 
@@ -1977,7 +2521,7 @@ mod tests {
         let (primed_tx, primed_rx) = tokio::sync::oneshot::channel::<()>();
         let (observed_tx, observed_rx) = tokio::sync::oneshot::channel::<()>();
         let server = tokio::spawn(async move {
-            let conn = a.accept().await.unwrap();
+            let conn = a.accept().await.unwrap().conn;
             let mut reset_me = conn.accept_stream().await.unwrap();
             reset_me.write_all(b"x").await.unwrap();
             reset_me.flush().await.unwrap();
@@ -2046,10 +2590,12 @@ mod tests {
         let a =
             IrohTransport::bind_local(sk_a, vec![ALPN.to_vec()], AdmissionHook::new(empty.clone()))
                 .await
-                .unwrap();
+                .unwrap()
+                .0;
         let b = IrohTransport::bind_local(sk_b, vec![ALPN.to_vec()], AdmissionHook::new(empty))
             .await
-            .unwrap();
+            .unwrap()
+            .0;
         let denied = try_roundtrip(&b, a.local_id(), &a.bound_sockets()).await;
         assert!(denied.is_err(), "deny-all boot posture admitted a peer");
     }
@@ -2082,7 +2628,8 @@ mod tests {
             AdmissionHook::new(empty),
         )
         .await
-        .unwrap();
+        .unwrap()
+        .0;
         let first = resolver_shape(&t);
         t.rebind(RelayMode::Disabled).await.unwrap();
         let rebound = resolver_shape(&t);
@@ -2119,7 +2666,8 @@ mod tests {
             AdmissionHook::new(empty),
         )
         .await
-        .unwrap();
+        .unwrap()
+        .0;
         let endpoint = t.current();
         let addrs: Vec<_> = endpoint
             .dns_resolver()
@@ -2152,7 +2700,8 @@ mod tests {
             None,
         )
         .await
-        .unwrap();
+        .unwrap()
+        .0;
 
         assert!(t.remove_relay(&a).await, "the bind-time relay exists");
         assert!(!t.remove_relay(&a).await, "a second removal finds nothing");
@@ -2171,6 +2720,159 @@ mod tests {
             "a credentialed re-insert replaces the bare config"
         );
         assert!(t.remove_relay(&b).await);
+    }
+
+    /// H1 at the seam: a candidate says who it is and has to be promoted by
+    /// the registrar its own bind returned. Another bind's registrar gets
+    /// nothing from it. The promoted connection carries streams. A rebind
+    /// replaces the endpoint and keeps the registrar good.
+    #[tokio::test]
+    async fn only_its_own_binds_registrar_promotes_a_candidate() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let (sk_a, sk_b) = (random_secret(), random_secret());
+        let (id_a, id_b) = (id_of(&sk_a), id_of(&sk_b));
+        let set = rule_set(&[(id_a, true), (id_b, true)]);
+        let bind = |sk| {
+            IrohTransport::bind_local(sk, vec![ALPN.to_vec()], AdmissionHook::new(set.clone()))
+        };
+        let (a, registrar) = bind(sk_a).await.unwrap();
+        let (b, foreign) = bind(sk_b).await.unwrap();
+        let d = Duration::from_secs(10);
+        for rebound in [false, true] {
+            if rebound {
+                a.rebind(RelayMode::Disabled).await.unwrap();
+            }
+            let hints = a.bound_sockets();
+            let (dialed, candidate) = tokio::time::timeout(d, async {
+                tokio::join!(b.dial(id_a, &hints, ALPN), a.accept())
+            })
+            .await
+            .expect("the pair connects");
+            let (dialed, candidate) = (dialed.unwrap(), candidate.unwrap());
+            assert_eq!(candidate.peer_id(), id_b);
+            assert_eq!(candidate.alpn(), ALPN);
+            assert_eq!(candidate.side(), ConnSide::Incoming);
+
+            assert!(
+                foreign.promote(&candidate).is_none(),
+                "rebound {rebound}: another bind's registrar promoted it"
+            );
+            let conn = registrar
+                .promote(&candidate)
+                .unwrap_or_else(|| panic!("rebound {rebound}: its own registrar refused it"));
+            let mut sent = dialed.open_stream().await.unwrap();
+            sent.write_all(b"x").await.unwrap();
+            sent.flush().await.unwrap();
+            let mut got = [0u8; 1];
+            tokio::time::timeout(d, async {
+                conn.accept_stream()
+                    .await
+                    .unwrap()
+                    .read_exact(&mut got)
+                    .await
+                    .unwrap();
+            })
+            .await
+            .expect("the byte arrives");
+            assert_eq!(&got, b"x");
+        }
+    }
+
+    /// A candidate nobody promotes does not stay open at its peer: refused, it
+    /// closes with the reason it was given; dropped with no decision, it
+    /// closes too, well inside the 30-second idle timeout.
+    #[tokio::test]
+    async fn an_unpromoted_candidate_closes_at_its_peer() {
+        let (sk_a, sk_b) = (random_secret(), random_secret());
+        let (id_a, id_b) = (id_of(&sk_a), id_of(&sk_b));
+        let set = rule_set(&[(id_a, true), (id_b, true)]);
+        let bind = |sk| {
+            IrohTransport::bind_local(sk, vec![ALPN.to_vec()], AdmissionHook::new(set.clone()))
+        };
+        let (a, _registrar) = bind(sk_a).await.unwrap();
+        let (b, _) = bind(sk_b).await.unwrap();
+        let hints = a.bound_sockets();
+        let d = Duration::from_secs(10);
+        for refused in [true, false] {
+            let (dialed, candidate) = tokio::time::timeout(d, async {
+                tokio::join!(b.dial(id_a, &hints, ALPN), a.accept())
+            })
+            .await
+            .expect("the pair connects");
+            let (dialed, candidate) = (dialed.unwrap(), candidate.unwrap());
+            let want = if refused {
+                candidate.close(7, b"no");
+                (7, b"no".to_vec())
+            } else {
+                (0, vec![])
+            };
+            drop(candidate);
+            let cause = tokio::time::timeout(d, dialed.closed())
+                .await
+                .unwrap_or_else(|_| panic!("refused {refused}: still open at its peer"));
+            let (code, reason) = want;
+            assert_eq!(
+                cause,
+                CloseCause::Peer { code, reason },
+                "refused {refused}"
+            );
+        }
+    }
+
+    /// An exempt endpoint offers its exemption's one protocol and no other, and
+    /// what it accepts is usable with no registrar. Any other protocol, a
+    /// seat's stoa among those dialed here, is refused at the handshake.
+    #[tokio::test]
+    async fn an_exempt_endpoint_offers_only_its_own_protocol() {
+        use RegistrationExemption as E;
+        let d = Duration::from_secs(10);
+        for (exemption, own) in [
+            (E::SingleMeshCoordinator, b"proxenos/coord/1".as_slice()),
+            (E::HostedCoordinator, b"proxenos/coord/1"),
+            (E::SnapshotDoor, b"proxenos/submit/1"),
+        ] {
+            let exempt = IrohTransport::bind_exempt(
+                exemption,
+                random_secret(),
+                RelayMode::Disabled,
+                Arc::new(CountingView::default()),
+                BindAddr::LoopbackOnly,
+                None,
+                SourceCap::off(),
+            )
+            .await
+            .unwrap();
+            let id = iroh::PublicKey::from_bytes(&exempt.transport().local_id()).unwrap();
+            let mut addr = EndpointAddr::new(id);
+            for hint in exempt.transport().bound_sockets() {
+                addr = addr.with_ip_addr(hint);
+            }
+            let accepting = exempt.clone();
+            let accepted = tokio::spawn(async move { accepting.accept().await.unwrap() });
+            let client = raw_stranger_endpoint(random_secret()).await;
+            for other in [COORD_ALPN, SUBMIT_ALPN, b"proxenos/stoa/1", ALPN] {
+                if other != own {
+                    let dial = tokio::time::timeout(d, client.connect(addr.clone(), other)).await;
+                    assert!(
+                        matches!(dial, Ok(Err(_))),
+                        "{exemption:?} took {}",
+                        String::from_utf8_lossy(other)
+                    );
+                }
+            }
+            let dialed = tokio::time::timeout(d, client.connect(addr, own))
+                .await
+                .unwrap()
+                .unwrap_or_else(|e| panic!("{exemption:?} refused its own protocol: {e}"));
+            let conn = tokio::time::timeout(d, accepted).await.unwrap().unwrap();
+            assert_eq!(conn.alpn(), own, "{exemption:?}");
+            let (mut send, _recv) = dialed.open_bi().await.unwrap();
+            send.write_all(b"x").await.unwrap();
+            tokio::time::timeout(d, conn.accept_stream())
+                .await
+                .unwrap()
+                .unwrap_or_else(|e| panic!("{exemption:?}: no stream: {e}"));
+        }
     }
 
     /// byzantion/10.5a: `rebind` swaps the inner endpoint beneath the shared
@@ -2208,12 +2910,14 @@ mod tests {
                 AdmissionHook::new(authorized.clone()),
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         );
         let b =
             IrohTransport::bind_local(sk_b, vec![ALPN.to_vec()], AdmissionHook::new(authorized))
                 .await
-                .unwrap();
+                .unwrap()
+                .0;
 
         // One long-lived accept task echoing every admitted connection — the
         // supervisor's accept-loop shape. It must survive the rebind: exactly
@@ -2221,7 +2925,7 @@ mod tests {
         let (served_tx, mut served_rx) = tokio::sync::mpsc::unbounded_channel();
         let server = a.clone();
         let accept_task = tokio::spawn(async move {
-            while let Ok(conn) = server.accept().await {
+            while let Ok(Candidate { conn, .. }) = server.accept().await {
                 let peer = conn.peer_id();
                 let stream = conn.accept_stream().await.unwrap();
                 let mut framed = IpcConnection::from_iroh_stream(stream, peer);
@@ -2264,7 +2968,7 @@ mod tests {
         {
             let b = b.clone();
             tokio::spawn(async move {
-                if let Ok(conn) = b.accept().await {
+                if let Ok(Candidate { conn, .. }) = b.accept().await {
                     let peer = conn.peer_id();
                     let stream = conn.accept_stream().await.unwrap();
                     let mut framed = IpcConnection::from_iroh_stream(stream, peer);
@@ -2343,7 +3047,8 @@ mod tests {
             Some(TEST_SERVICE),
         )
         .await
-        .unwrap();
+        .unwrap()
+        .0;
         let b = IrohTransport::bind(
             sk_b,
             vec![ALPN.to_vec()],
@@ -2353,7 +3058,8 @@ mod tests {
             Some(TEST_SERVICE),
         )
         .await
-        .unwrap();
+        .unwrap()
+        .0;
         let c = IrohTransport::bind(
             sk_c,
             vec![ALPN.to_vec()],
@@ -2363,11 +3069,12 @@ mod tests {
             Some(TEST_SERVICE),
         )
         .await
-        .unwrap();
+        .unwrap()
+        .0;
 
         // The server side accepts (admission-gated) and holds.
         tokio::spawn(async move {
-            while let Ok(conn) = a.accept().await {
+            while let Ok(Candidate { conn, .. }) = a.accept().await {
                 tokio::spawn(async move {
                     let _ = conn.closed().await;
                 });
@@ -2399,6 +3106,639 @@ mod tests {
         }
     }
 
+    // ---- coordinator-roles part 1: the keyless rule at the hook ----
+
+    /// The six production ALPNs (`proxenos-mesh`'s registry), spelled here
+    /// because this crate sits below it.
+    const SEAT_ALPNS: [&[u8]; 6] = [
+        b"proxenos/presence/1",
+        COORD_ALPN,
+        b"proxenos/stoa/1",
+        b"proxenos/inference/1",
+        b"proxenos/ssh/1",
+        b"proxenos/ssh-agent/1",
+    ];
+
+    fn seat_alpns() -> Vec<Vec<u8>> {
+        SEAT_ALPNS.iter().map(|a| a.to_vec()).collect()
+    }
+
+    /// One signed set over `members`, each `(endpoint id, keyed)`; a keyless
+    /// member's cert carries an empty capability slot.
+    fn rule_set(members: &[([u8; 32], bool)]) -> Arc<RwLock<AuthorizedSet>> {
+        let root = MeshRoot::generate();
+        let certs: Vec<_> = members
+            .iter()
+            .enumerate()
+            .map(|(i, (id, keyed))| {
+                let device = format!("00000000-0000-4000-8000-{:012x}", 0xc0 + i);
+                let mut payload = member_payload(*id, &device);
+                if !keyed {
+                    payload.capability_pubkey = vec![];
+                }
+                root.mint(payload).unwrap()
+            })
+            .collect();
+        let snapshot = root.sign_snapshot(1, &certs, &[]).expect("sign snapshot");
+        let set = AuthorizedSet::from_snapshot(
+            &snapshot,
+            &root.root_public_sec1(),
+            now(),
+            VerifierPolicy::AllowDevSoftware,
+        )
+        .unwrap();
+        assert_eq!(set.len(), members.len());
+        Arc::new(RwLock::new(set))
+    }
+
+    fn id_of(secret: &SecretKey) -> MeshId {
+        *secret.public().as_bytes()
+    }
+
+    /// A raw iroh endpoint on every seat ALPN: an endpoint that runs no rule
+    /// of its own (an older build), so its attempts reach the seat's hook.
+    async fn raw_endpoint(secret: SecretKey) -> Endpoint {
+        Endpoint::builder(iroh::endpoint::presets::Minimal)
+            .secret_key(secret)
+            .alpns(seat_alpns())
+            .relay_mode(RelayMode::Disabled)
+            .bind_addr((Ipv4Addr::LOCALHOST, 0))
+            .unwrap()
+            .bind()
+            .await
+            .unwrap()
+    }
+
+    /// A raw target on every seat ALPN that counts each incoming attempt
+    /// when `accept()` yields it, before its handshake, while driven
+    /// concurrently; a completed connection echoes one byte. Raw, so the
+    /// target's own admission cannot hide an attempt.
+    async fn counting_target(secret: SecretKey) -> (Vec<SocketAddr>, Arc<AtomicUsize>) {
+        let endpoint = raw_endpoint(secret).await;
+        let hints: Vec<SocketAddr> = endpoint.bound_sockets().into_iter().collect();
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let counter = attempts.clone();
+        tokio::spawn(async move {
+            while let Some(incoming) = endpoint.accept().await {
+                counter.fetch_add(1, Ordering::SeqCst);
+                tokio::spawn(async move {
+                    let Ok(conn) = incoming.await else { return };
+                    if let Ok((mut send, mut recv)) = conn.accept_bi().await {
+                        let mut byte = [0u8; 1];
+                        if recv.read_exact(&mut byte).await.is_ok() {
+                            let _ = send.write_all(&byte).await;
+                            let _ = send.finish();
+                        }
+                    }
+                    let _ = conn.closed().await;
+                });
+            }
+        });
+        (hints, attempts)
+    }
+
+    /// One byte out and back on a fresh stream.
+    async fn one_byte_roundtrip(conn: &dyn MeshConn) -> Result<(), String> {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let d = Duration::from_secs(10);
+        let mut stream = tokio::time::timeout(d, conn.open_stream())
+            .await
+            .map_err(|_| "open_stream timed out".to_string())?
+            .map_err(|e| e.to_string())?;
+        stream.write_all(b"k").await.map_err(|e| e.to_string())?;
+        stream.flush().await.map_err(|e| e.to_string())?;
+        let mut byte = [0u8; 1];
+        tokio::time::timeout(d, stream.read_exact(&mut byte))
+            .await
+            .map_err(|_| "read timed out".to_string())?
+            .map_err(|e| e.to_string())?;
+        if byte == *b"k" {
+            Ok(())
+        } else {
+            Err(format!("echo mismatch: {byte:?}"))
+        }
+    }
+
+    /// An accept loop that reports each yielded connection's peer and ALPN,
+    /// and echoes one byte on its first stream.
+    fn yield_recorder(
+        seat: Arc<IrohTransport>,
+    ) -> (
+        tokio::sync::mpsc::UnboundedReceiver<(MeshId, Vec<u8>)>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let task = tokio::spawn(async move {
+            while let Ok(Candidate { conn, .. }) = seat.accept().await {
+                let _ = tx.send((conn.peer_id(), conn.alpn()));
+                tokio::spawn(async move {
+                    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+                    if let Ok(mut stream) = conn.accept_stream().await {
+                        let mut byte = [0u8; 1];
+                        if stream.read_exact(&mut byte).await.is_ok() {
+                            let _ = stream.write_all(&byte).await;
+                            let _ = stream.flush().await;
+                        }
+                    }
+                    let _ = conn.closed().await;
+                });
+            }
+        });
+        (rx, task)
+    }
+
+    /// A raw keyless dialer's attempt on `alpn`: the seat refuses it after
+    /// the handshake with code 1 and the keyless reason. A remote refusal may
+    /// also surface as the dial's own error.
+    async fn assert_refused_as_keyless(
+        raw: &Endpoint,
+        seat: MeshId,
+        hints: &[SocketAddr],
+        alpn: &[u8],
+    ) {
+        let d = Duration::from_secs(10);
+        let mut addr = EndpointAddr::new(iroh::PublicKey::from_bytes(&seat).unwrap());
+        for hint in hints {
+            addr = addr.with_ip_addr(*hint);
+        }
+        let label = String::from_utf8_lossy(alpn).into_owned();
+        match tokio::time::timeout(d, raw.connect(addr, alpn)).await {
+            Err(_) => panic!("{label}: the attempt hung instead of being refused"),
+            // A refusal that surfaces as the dial's own error must still be
+            // this one: a refusal for another reason does not pass.
+            Ok(Err(e)) => {
+                let text = format!("{e:?}");
+                let reason = std::str::from_utf8(KEYLESS_PEER_REASON).unwrap();
+                assert!(text.contains(reason), "{label}: refused otherwise: {text}");
+            }
+            Ok(Ok(conn)) => match tokio::time::timeout(d, conn.closed()).await {
+                Err(_) => panic!("{label}: the seat admitted a keyless member"),
+                Ok(ConnectionError::ApplicationClosed(close)) => {
+                    assert_eq!(close.error_code.into_inner(), 1, "{label}: close code");
+                    assert_eq!(
+                        &close.reason[..],
+                        KEYLESS_PEER_REASON,
+                        "{label}: close reason"
+                    );
+                }
+                Ok(other) => panic!("{label}: closed otherwise: {other:?}"),
+            },
+        }
+    }
+
+    /// D1's two code-1 reason strings, pinned literally: they are the bytes
+    /// a peer's log shows (informational, never trust-bearing).
+    #[test]
+    fn the_keyless_peer_close_reason_is_pinned() {
+        assert_eq!(
+            KEYLESS_PEER_REASON,
+            b"unauthorized: endpoint has no capability key"
+        );
+    }
+
+    #[test]
+    fn the_keyless_local_close_reason_is_pinned() {
+        assert_eq!(
+            KEYLESS_LOCAL_REASON,
+            b"unauthorized: dialing endpoint has no capability key"
+        );
+    }
+
+    /// A view whose local slot empties between the two checks: before
+    /// connect it allows, after the handshake it answers LocalKeyless. It
+    /// stands in for an install that empties the local slot mid-handshake.
+    #[derive(Debug, Default)]
+    struct LocalSlotEmptiesMidHandshake {
+        asked: AtomicUsize,
+    }
+
+    impl MembershipView for LocalSlotEmptiesMidHandshake {
+        fn admits(&self, _: &MeshId) -> bool {
+            true
+        }
+
+        fn keyless_answer(&self, _: &MeshId, _: &[u8], _: ConnSide, _: &MeshId) -> KeylessAnswer {
+            if self.asked.fetch_add(1, Ordering::SeqCst) == 0 {
+                KeylessAnswer::Allowed
+            } else {
+                KeylessAnswer::LocalKeyless
+            }
+        }
+    }
+
+    /// The hook's own refusal when this endpoint is keyless after the
+    /// handshake sends code 1 with the local reason, which is true for the
+    /// keyed target that receives it.
+    #[tokio::test]
+    async fn a_keyless_seats_refusal_after_the_handshake_sends_the_local_reason() {
+        let d = Duration::from_secs(10);
+        let view = Arc::new(LocalSlotEmptiesMidHandshake::default());
+        let seat = IrohTransport::bind_local(
+            random_secret(),
+            seat_alpns(),
+            AdmissionHook::with_view(view.clone()),
+        )
+        .await
+        .unwrap()
+        .0;
+        let sk_t = random_secret();
+        let id_t = id_of(&sk_t);
+        let target = raw_endpoint(sk_t).await;
+        let t_hints: Vec<SocketAddr> = target.bound_sockets().into_iter().collect();
+        let observed = tokio::spawn(async move {
+            let incoming = target.accept().await.expect("the dial reaches the target");
+            let conn = incoming.await.expect("the target completes its handshake");
+            tokio::time::timeout(Duration::from_secs(10), conn.closed()).await
+        });
+
+        let _ = tokio::time::timeout(d, seat.dial(id_t, &t_hints, b"proxenos/presence/1")).await;
+        let observed = tokio::time::timeout(2 * d, observed)
+            .await
+            .expect("the dial never reached the target");
+        match observed.unwrap() {
+            Ok(ConnectionError::ApplicationClosed(close)) => {
+                assert_eq!(close.error_code.into_inner(), 1);
+                assert_eq!(&close.reason[..], KEYLESS_LOCAL_REASON);
+            }
+            other => panic!("the target saw no local-keyless refusal: {other:?}"),
+        }
+        assert!(
+            view.asked.load(Ordering::SeqCst) >= 2,
+            "both checks were asked"
+        );
+    }
+
+    /// The rule itself, row by row: who is keyless, which side, which
+    /// protocol. `A` names no member.
+    #[test]
+    fn the_keyless_rule_table() {
+        let (s, l, p, k, a) = ([1u8; 32], [2u8; 32], [3u8; 32], [4u8; 32], [5u8; 32]);
+        let set = rule_set(&[(s, true), (l, false), (p, true), (k, false)]);
+        let set = set.read().unwrap();
+        let a2a: &[u8] = b"proxenos/stoa/1";
+        use ConnSide::{Incoming, Outgoing};
+        use KeylessAnswer::{Allowed, LocalKeyless, PeerKeyless};
+        type Row<'a> = (&'a str, ConnSide, &'a [u8], MeshId, MeshId, KeylessAnswer);
+        let rows: &[Row] = &[
+            (
+                "a keyless member's incoming coordination",
+                Incoming,
+                COORD_ALPN,
+                k,
+                s,
+                PeerKeyless,
+            ),
+            (
+                "a keyless member's incoming a2a",
+                Incoming,
+                a2a,
+                k,
+                s,
+                PeerKeyless,
+            ),
+            (
+                "a keyed member's incoming coordination",
+                Incoming,
+                COORD_ALPN,
+                p,
+                s,
+                Allowed,
+            ),
+            (
+                "a keyed member's incoming a2a to a keyless seat",
+                Incoming,
+                a2a,
+                p,
+                l,
+                Allowed,
+            ),
+            (
+                "an absent peer is membership's question",
+                Incoming,
+                a2a,
+                a,
+                s,
+                Allowed,
+            ),
+            (
+                "coordination dial to a keyless member",
+                Outgoing,
+                COORD_ALPN,
+                k,
+                s,
+                Allowed,
+            ),
+            (
+                "a keyless seat's coordination dial",
+                Outgoing,
+                COORD_ALPN,
+                p,
+                l,
+                Allowed,
+            ),
+            (
+                "both keyless, coordination",
+                Outgoing,
+                COORD_ALPN,
+                k,
+                l,
+                Allowed,
+            ),
+            (
+                "a2a dial to a keyless member",
+                Outgoing,
+                a2a,
+                k,
+                s,
+                PeerKeyless,
+            ),
+            (
+                "a keyless seat's a2a dial",
+                Outgoing,
+                a2a,
+                p,
+                l,
+                LocalKeyless,
+            ),
+            ("both keyless, a2a", Outgoing, a2a, k, l, LocalKeyless),
+            ("both keyed, a2a", Outgoing, a2a, p, s, Allowed),
+            (
+                "a local id absent from the set is not keyless",
+                Outgoing,
+                a2a,
+                p,
+                a,
+                Allowed,
+            ),
+        ];
+        for (what, side, alpn, peer, local, want) in rows {
+            assert_eq!(
+                keyless_rule(&set, peer, alpn, *side, local),
+                *want,
+                "{what}"
+            );
+        }
+
+        // Every cell, against the approved clauses: (a) a keyless member's
+        // incoming connection is refused on every protocol; (b) a coordination
+        // dial is never refused; (c) every refusal names an end that is a
+        // keyless member; (d) an incoming answer never depends on the local
+        // slot; (e) any other dial with a keyless end is refused.
+        let unknown: &[u8] = b"proxenos/unregistered/9";
+        let ends = [s, l, p, k, a];
+        let keyless = [l, k];
+        for alpn in SEAT_ALPNS.iter().copied().chain([unknown]) {
+            for peer in &ends {
+                for local in &ends {
+                    for side in [Incoming, Outgoing] {
+                        let got = keyless_rule(&set, peer, alpn, side, local);
+                        let cell = format!(
+                            "{side:?} {} peer {peer:?} local {local:?}",
+                            String::from_utf8_lossy(alpn)
+                        );
+                        if side == Incoming && set.is_keyless(peer) {
+                            assert_eq!(got, PeerKeyless, "(a) {cell}");
+                        }
+                        if side == Outgoing && alpn == COORD_ALPN {
+                            assert_eq!(got, Allowed, "(b) {cell}");
+                        }
+                        if side == Outgoing
+                            && alpn != COORD_ALPN
+                            && (keyless.contains(peer) || keyless.contains(local))
+                        {
+                            assert_ne!(got, Allowed, "(e) {cell}");
+                        }
+                        match got {
+                            PeerKeyless => assert!(set.is_keyless(peer), "(c) {cell}"),
+                            LocalKeyless => assert!(set.is_keyless(local), "(c) {cell}"),
+                            _ => {}
+                        }
+                        if side == Incoming {
+                            assert_eq!(got, keyless_rule(&set, peer, alpn, side, &s), "(d) {cell}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// coordinator-roles part 1, pin 1 (the transport half): the seat's
+    /// transport never yields a keyless member's connection, on any of the
+    /// six production protocols, coordination included, and the refusal
+    /// says why (D1). A keyed member's coordination connection is yielded
+    /// and carries a request: the positive control.
+    #[tokio::test]
+    async fn a_keyless_members_connection_is_never_yielded_on_any_protocol() {
+        let (sk_s, sk_k, sk_m) = (random_secret(), random_secret(), random_secret());
+        let (id_s, id_k, id_m) = (id_of(&sk_s), id_of(&sk_k), id_of(&sk_m));
+        let set = rule_set(&[(id_s, true), (id_k, false), (id_m, true)]);
+        let seat = Arc::new(
+            IrohTransport::bind_local(sk_s, seat_alpns(), AdmissionHook::new(set.clone()))
+                .await
+                .unwrap()
+                .0,
+        );
+        let hints = seat.bound_sockets();
+        let (mut yielded, accept_task) = yield_recorder(seat.clone());
+
+        let keyless = raw_endpoint(sk_k).await;
+        for alpn in SEAT_ALPNS {
+            assert_refused_as_keyless(&keyless, id_s, &hints, alpn).await;
+        }
+
+        let member =
+            IrohTransport::bind_local(sk_m, vec![COORD_ALPN.to_vec()], AdmissionHook::new(set))
+                .await
+                .unwrap()
+                .0;
+        let conn = tokio::time::timeout(
+            Duration::from_secs(10),
+            member.dial(id_s, &hints, COORD_ALPN),
+        )
+        .await
+        .unwrap()
+        .expect("a keyed member's coordination dial");
+        one_byte_roundtrip(&*conn).await.unwrap();
+
+        let first = tokio::time::timeout(Duration::from_secs(10), yielded.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            first,
+            (id_m, COORD_ALPN.to_vec()),
+            "the first yield is the keyed member's"
+        );
+        assert!(yielded.try_recv().is_err(), "nothing else was yielded");
+        accept_task.abort();
+    }
+
+    /// coordinator-roles part 1, pin 2: both dial calls refuse a keyless
+    /// target on every protocol but coordination before an attempt reaches
+    /// it. The target counts each attempt as its `accept()` yields it; the
+    /// coordination dials, which reach it and are answered, prove the
+    /// counter and the target live.
+    #[tokio::test]
+    async fn both_dial_calls_reach_a_keyless_target_for_coordination_only() {
+        let (sk_s, sk_t) = (random_secret(), random_secret());
+        let (id_s, id_t) = (id_of(&sk_s), id_of(&sk_t));
+        let set = rule_set(&[(id_s, true), (id_t, false)]);
+        let seat = IrohTransport::bind_local(sk_s, seat_alpns(), AdmissionHook::new(set))
+            .await
+            .unwrap()
+            .0;
+        let (t_hints, attempts) = counting_target(sk_t).await;
+        let relay = "https://127.0.0.1:1";
+        let d = Duration::from_secs(10);
+
+        for alpn in SEAT_ALPNS.iter().filter(|a| **a != COORD_ALPN) {
+            let label = String::from_utf8_lossy(alpn).into_owned();
+            let dial = tokio::time::timeout(d, seat.dial(id_t, &t_hints, alpn)).await;
+            assert!(matches!(dial, Ok(Err(_))), "{label}: dial");
+            let dial =
+                tokio::time::timeout(d, seat.dial_with_relay(id_t, relay, &t_hints, alpn)).await;
+            assert!(matches!(dial, Ok(Err(_))), "{label}: dial_with_relay");
+        }
+
+        let conn = tokio::time::timeout(d, seat.dial(id_t, &t_hints, COORD_ALPN))
+            .await
+            .unwrap()
+            .expect("coordination dial");
+        one_byte_roundtrip(&*conn).await.unwrap();
+        let conn = tokio::time::timeout(d, seat.dial_with_relay(id_t, relay, &t_hints, COORD_ALPN))
+            .await
+            .unwrap()
+            .expect("coordination dial_with_relay");
+        one_byte_roundtrip(&*conn).await.unwrap();
+        assert_eq!(
+            attempts.load(Ordering::SeqCst),
+            2,
+            "only the two coordination dials reached the target"
+        );
+    }
+
+    /// coordinator-roles part 1, pin 8: after a rebind the successor endpoint
+    /// carries the same rule: a keyless member's incoming attempt is refused
+    /// and not yielded, a dial to a keyless target never reaches it, and a
+    /// keyless seat's own dial reaches a keyed target for coordination only.
+    #[tokio::test]
+    async fn the_keyless_rule_survives_a_rebind() {
+        let (sk_s, sk_l, sk_k, sk_t, sk_u, sk_m) = (
+            random_secret(),
+            random_secret(),
+            random_secret(),
+            random_secret(),
+            random_secret(),
+            random_secret(),
+        );
+        let (id_s, id_l, id_k, id_t, id_u, id_m) = (
+            id_of(&sk_s),
+            id_of(&sk_l),
+            id_of(&sk_k),
+            id_of(&sk_t),
+            id_of(&sk_u),
+            id_of(&sk_m),
+        );
+        let set = rule_set(&[
+            (id_s, true),
+            (id_l, false),
+            (id_k, false),
+            (id_t, false),
+            (id_u, true),
+            (id_m, true),
+        ]);
+        let seat = Arc::new(
+            IrohTransport::bind_local(sk_s, seat_alpns(), AdmissionHook::new(set.clone()))
+                .await
+                .unwrap()
+                .0,
+        );
+        let keyless_seat =
+            IrohTransport::bind_local(sk_l, seat_alpns(), AdmissionHook::new(set.clone()))
+                .await
+                .unwrap()
+                .0;
+        seat.rebind(RelayMode::Disabled).await.unwrap();
+        keyless_seat.rebind(RelayMode::Disabled).await.unwrap();
+        let d = Duration::from_secs(10);
+        let presence: &[u8] = b"proxenos/presence/1";
+
+        // Incoming, on the successor endpoint.
+        let hints = seat.bound_sockets();
+        let (mut yielded, accept_task) = yield_recorder(seat.clone());
+        let keyless = raw_endpoint(sk_k).await;
+        assert_refused_as_keyless(&keyless, id_s, &hints, presence).await;
+        assert_refused_as_keyless(&keyless, id_s, &hints, COORD_ALPN).await;
+        let member =
+            IrohTransport::bind_local(sk_m, vec![COORD_ALPN.to_vec()], AdmissionHook::new(set))
+                .await
+                .unwrap()
+                .0;
+        let conn = tokio::time::timeout(d, member.dial(id_s, &hints, COORD_ALPN))
+            .await
+            .unwrap()
+            .expect("a keyed member's coordination dial");
+        one_byte_roundtrip(&*conn).await.unwrap();
+        let first = tokio::time::timeout(d, yielded.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            first,
+            (id_m, COORD_ALPN.to_vec()),
+            "only the keyed member is yielded"
+        );
+        assert!(yielded.try_recv().is_err());
+        accept_task.abort();
+
+        // Outgoing to a keyless target, from the successor endpoint, by both
+        // dial calls.
+        let relay = "https://127.0.0.1:1";
+        let (t_hints, t_attempts) = counting_target(sk_t).await;
+        let dial = tokio::time::timeout(d, seat.dial(id_t, &t_hints, presence)).await;
+        assert!(matches!(dial, Ok(Err(_))), "dial to a keyless target");
+        let dial =
+            tokio::time::timeout(d, seat.dial_with_relay(id_t, relay, &t_hints, presence)).await;
+        assert!(
+            matches!(dial, Ok(Err(_))),
+            "dial_with_relay to a keyless target"
+        );
+        let conn = tokio::time::timeout(d, seat.dial(id_t, &t_hints, COORD_ALPN))
+            .await
+            .unwrap()
+            .expect("coordination dial to a keyless target");
+        one_byte_roundtrip(&*conn).await.unwrap();
+        assert_eq!(
+            t_attempts.load(Ordering::SeqCst),
+            1,
+            "only coordination reached it"
+        );
+
+        // The keyless seat's own dials, from its successor endpoint.
+        let (u_hints, u_attempts) = counting_target(sk_u).await;
+        let dial = tokio::time::timeout(d, keyless_seat.dial(id_u, &u_hints, presence)).await;
+        assert!(matches!(dial, Ok(Err(_))), "a keyless seat's presence dial");
+        let dial = tokio::time::timeout(
+            d,
+            keyless_seat.dial_with_relay(id_u, relay, &u_hints, presence),
+        )
+        .await;
+        assert!(
+            matches!(dial, Ok(Err(_))),
+            "a keyless seat's presence dial_with_relay"
+        );
+        let conn = tokio::time::timeout(d, keyless_seat.dial(id_u, &u_hints, COORD_ALPN))
+            .await
+            .unwrap()
+            .expect("a keyless seat's coordination dial");
+        one_byte_roundtrip(&*conn).await.unwrap();
+        assert_eq!(
+            u_attempts.load(Ordering::SeqCst),
+            1,
+            "only coordination reached it"
+        );
+    }
+
     // ---- the per-source cap (join-ceremony R2b) ------------------------------
 
     /// Refuses its first `refuse_first` asks and admits anyone after, and
@@ -2415,6 +3755,10 @@ mod tests {
             let n = self.asked.fetch_add(1, Ordering::Relaxed);
             n >= self.refuse_first.load(Ordering::Relaxed)
         }
+
+        fn keyless_answer(&self, _: &MeshId, _: &[u8], _: ConnSide, _: &MeshId) -> KeylessAnswer {
+            KeylessAnswer::Exempt
+        }
     }
 
     /// The snapshot door's endpoint holds what one stranger can make it
@@ -2429,8 +3773,7 @@ mod tests {
         let door = Arc::new(
             IrohTransport::bind_door(
                 random_secret(),
-                ALPN.to_vec(),
-                AdmissionHook::with_view(view),
+                view,
                 SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
                 SourceCap::off(),
                 16,
@@ -2441,9 +3784,11 @@ mod tests {
         let accepting = door.clone();
         let held = tokio::spawn(async move { accepting.accept().await });
         let client = raw_stranger_endpoint(random_secret()).await;
-        let addr = EndpointAddr::new(iroh::PublicKey::from_bytes(&door.local_id()).unwrap())
-            .with_ip_addr(door.bound_sockets()[0]);
-        let conn = tokio::time::timeout(Duration::from_secs(10), client.connect(addr, ALPN))
+        let addr =
+            EndpointAddr::new(iroh::PublicKey::from_bytes(&door.transport().local_id()).unwrap())
+                .with_ip_addr(door.transport().bound_sockets()[0]);
+        let dial = client.connect(addr, SUBMIT_ALPN);
+        let conn = tokio::time::timeout(Duration::from_secs(10), dial)
             .await
             .expect("dial finished")
             .expect("the door admits a handshake");
@@ -2485,7 +3830,7 @@ mod tests {
     struct CapRig {
         server: Arc<IrohTransport>,
         view: Arc<CountingView>,
-        held: Arc<tokio::sync::Mutex<Vec<Box<dyn MeshConn>>>>,
+        held: Arc<tokio::sync::Mutex<Vec<Arc<dyn MeshConn>>>>,
         task: tokio::task::JoinHandle<()>,
     }
 
@@ -2523,7 +3868,8 @@ mod tests {
                     None,
                 )
                 .await
-                .unwrap(),
+                .unwrap()
+                .0,
             );
             Self::around(server, view)
         }
@@ -2532,7 +3878,7 @@ mod tests {
             let held = Arc::new(tokio::sync::Mutex::new(Vec::new()));
             let (s, h) = (server.clone(), held.clone());
             let task = tokio::spawn(async move {
-                while let Ok(conn) = s.accept().await {
+                while let Ok(Candidate { conn, .. }) = s.accept().await {
                     h.lock().await.push(conn);
                 }
             });
@@ -2613,7 +3959,13 @@ mod tests {
             second.is_err(),
             "a second live connection from one address was admitted"
         );
-        assert_eq!(cap.refused(), 1, "the second attempt is the cap's refusal");
+        // 1 or 2: iroh 1.7's post-quantum ClientHello spans two Initial datagrams, and once
+        // the first is refused noq starts a new attempt from the second.
+        assert!(
+            (1..=2).contains(&cap.refused()),
+            "the second attempt is the cap's refusal: {}",
+            cap.refused()
+        );
         assert_eq!(
             rig.asked(),
             1,
@@ -2821,7 +4173,7 @@ mod tests {
         let accept_loop = {
             let (s, h) = (server.clone(), held.clone());
             tokio::spawn(async move {
-                while let Ok(conn) = s.accept().await {
+                while let Ok(Candidate { conn, .. }) = s.accept().await {
                     h.lock().await.push(conn);
                 }
             })
@@ -2964,8 +4316,13 @@ mod tests {
         rig.until_held(2).await;
         conn.close(0u32.into(), b"done");
         client.close().await;
+        // Bounded by the handshake deadline, not a count: the close frees its place on
+        // another task, and if that lands between a dial's two Initial datagrams the
+        // second holds the place as a half hello until the deadline ends it.
         let mut third = None;
-        for _ in 0..200 {
+        let stop =
+            tokio::time::Instant::now() + INBOUND_HANDSHAKE_DEADLINE + Duration::from_secs(10);
+        while tokio::time::Instant::now() < stop {
             if let Ok(c) = rig.dial().await {
                 third = Some(c);
                 break;
@@ -2979,10 +4336,12 @@ mod tests {
             rig.dial().await.is_err(),
             "a fourth was admitted: the close freed the source's whole count"
         );
-        assert_eq!(
-            cap.refused(),
-            before + 1,
-            "the fourth dial's failure is the cap's refusal"
+        // 1 or 2: iroh 1.7's post-quantum ClientHello spans two Initial datagrams, and once
+        // the first is refused noq starts a new attempt from the second.
+        assert!(
+            (1..=2).contains(&(cap.refused() - before)),
+            "the fourth dial's failure is the cap's refusal: {}",
+            cap.refused() - before
         );
     }
 
@@ -3053,7 +4412,8 @@ mod tests {
             AdmissionHook::with_view(Arc::new(AdmitsOnly(id_b))),
         )
         .await
-        .unwrap();
+        .unwrap()
+        .0;
         a.handshake_deadline = Duration::from_millis(500);
         let b = IrohTransport::bind_local(
             sk_b,
@@ -3061,7 +4421,8 @@ mod tests {
             AdmissionHook::with_view(Arc::new(AdmitsOnly(id_a))),
         )
         .await
-        .unwrap();
+        .unwrap()
+        .0;
         let a_hints = a.bound_sockets();
         let a_v4 = *a_hints
             .iter()
