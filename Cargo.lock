@@ -5639,6 +5639,7 @@ dependencies = [
 name = "proxenos-app"
 version = "0.31.0"
 dependencies = [
+ "proptest",
  "prost",
  "proxenos-capabilities",
  "proxenos-credentials",
@@ -5648,6 +5649,7 @@ dependencies = [
  "proxenos-pools",
  "proxenos-proto",
  "proxenos-recipes",
+ "proxenos-root-ceremony",
  "proxenos-routing",
  "proxenos-sandbox",
  "proxenos-store",
@@ -6161,6 +6163,20 @@ dependencies = [
  "tokio",
  "url",
  "uuid",
+]
+
+[[package]]
+name = "proxenos-root-ceremony"
+version = "0.31.0"
+dependencies = [
+ "proptest",
+ "proxenos-grants",
+ "proxenos-mesh-cert",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "unicode-normalization",
+ "unicode-segmentation",
 ]
 
 [[package]]
