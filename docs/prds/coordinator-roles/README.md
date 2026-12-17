@@ -5,25 +5,25 @@
 > session: normative text appears here as **PROPOSED** text until the operator approves it by name.
 > - **The first read** (§What a coordinator needs): written.
 > - **Part 3, signed names:** a survey with options, written. **Deferred by the operator
->   (2026-11-14, `‹cf: ruling id›`): no signed-names plan is written until after the release
+>   (2026-11-14, `rr-signed-names-when-1`): no signed-names plan is written until after the release
 >   work, and nothing of it is built before the public release.** One stance is recorded for
->   that later plan (`‹cf: ruling id›`), not an approval of any format: if it is built, a name
+>   that later plan (`rr-signed-names-rename-1`), not an approval of any format: if it is built, a name
 >   is renameable and a rename is a signing act, so the signed name always equals the phone's.
 >   Who may hold the names is open. ADR 0030 decision 6 is unchanged.
 > - **Part 1, the empty capability slot's one meaning:** the operator made nine picks among the
 >   proposed options: A1-default with a stated answer, B1, D1, E1, F1 on-demand and G1
->   (`‹cf: ruling id›`), then H1, I1 and J1 (`‹cf: ruling id›`); C stays open. The outside
+>   (`rr-coord-p1-a-1`, `rr-coord-p1-b-1`, `rr-coord-p1-d-1`, `rr-coord-p1-e-1`, `rr-coord-p1-f-1`, `rr-coord-p1-g-1`), then H1, I1 and J1 (`rr-coord-p1-h-1`, `rr-coord-p1-i-1`, `rr-coord-p1-j-1`); C stays open. The outside
 >   reviewer read the fold of those picks and returned CLEAR after one fix round; in that last
 >   read it applied one correction of its own. The operator approved the three normative texts
->   by name on 2026-11-15 (`‹cf: ruling id›`): the invariant bullet, the rule-file headline and
+>   by name on 2026-11-15 (`rr-coord-p1-approve-1`): the invariant bullet, the rule-file headline and
 >   the ADR 0020 amendment, with C's brackets open. The operator also accepted the close
->   reason's two renderings on 2026-11-15 (`‹cf: ruling id›`); the stage table's phone lines
->   stay **PROPOSED** until C is chosen (`‹cf: ruling id›`). Nothing is built.
+>   reason's two renderings on 2026-11-15 (`rr-coord-p1-reason-render-1`); the stage table's phone lines
+>   stay **PROPOSED** until C is chosen (`rr-coord-p1-phone-lines-1`). Nothing is built.
 > - **Part 2, the coordinator on by default:** not yet written. It goes for approval with the
 >   results of a host spike this session writes and does not run.
 > **Track name:** open; the operator may rename it and this directory.
 > **Written by** the rr-coordinator-roles-design session (Fable 5.2) from three operator inputs
-> of 2026-11-14 (`‹cf: ruling ids›`): a direction for part 1, a direction for part 2, and a
+> of 2026-11-14 (`rr-keyless-c-1`, `rr-coord-default-1`): a direction for part 1, a direction for part 2, and a
 > question for part 3. A direction is a target for a plan, not an approval of any text.
 > **Read at** `origin/main` `09a8ab520ccc902b5b55761a3ba7d6ad454cd8ed`; the join design at
 > `design/join-ceremony` `a56c544ae631a3412c6e8ec1e96bcc3950b2ca83`; the compose design at
@@ -122,7 +122,7 @@ Three facts the plans carry:
   (:2716-2734); a static one runs until shutdown. What a removed coordinator can still send is
   snapshots, which the install gate verifies under the seat's own root, and directory rows,
   which are advisory, filtered by membership and capped (:3299-3339). A re-dial fails admission.
-  Filed as an owed item (`‹cf: owed id›`); it is not this track's to fix.
+  Filed as an owed item (`owed/release-readiness/t13/92`); it is not this track's to fix.
 
 ### The join design's door
 
@@ -180,16 +180,16 @@ Neither is edited.
 ## Part 1: the empty capability slot gets one meaning
 
 **PROPOSED, except part 1's three normative texts, which the operator approved by name on
-2026-11-15 (`‹cf: ruling id›`), and the close reason's two renderings, which the operator
-accepted (`‹cf: ruling id›`); C's brackets stay open.** The operator's direction
-(`‹cf: ruling id›`): a member
+2026-11-15 (`rr-coord-p1-approve-1`), and the close reason's two renderings, which the operator
+accepted (`rr-coord-p1-reason-render-1`); C's brackets stay open.** The operator's direction
+(`rr-keyless-c-1`): a member
 with no capability key can do nothing except coordinate, and a keyed daemon that coordinates is
 unchanged and does both. No request field, no schema change, no meaning for the reserved role
 field. This plan is one design. The operator has picked six of its original seven choices
-(`‹cf: ruling id›`); C stays open. The picks select among the proposed options and are written
+(`rr-coord-p1-a-1`, `rr-coord-p1-b-1`, `rr-coord-p1-d-1`, `rr-coord-p1-e-1`, `rr-coord-p1-f-1`, `rr-coord-p1-g-1`); C stays open. The picks select among the proposed options and are written
 below as selected; the options not picked stay in §Choices, marked not selected. H, I and J
 are new choices about incoming serving and outbound first use; the operator picked H1, I1 and
-J1 (`‹cf: ruling id›`). The direction is that a forgotten step fails closed at both boundaries.
+J1 (`rr-coord-p1-h-1`, `rr-coord-p1-i-1`, `rr-coord-p1-j-1`). The direction is that a forgotten step fails closed at both boundaries.
 
 ### Decision
 
@@ -215,12 +215,12 @@ with a signer that permits an empty slot.* Each close bundle through `0.31.0` se
 with no key as an ordinary member (§What a seat serves); nothing on `main` ends that.
 *Who needs it:* outside testers on a Proxenos
 relay, whose mesh names a relay coordinator they do not own as a member (an owed item gates
-outside distribution on that coordinator's key; `‹cf: owed id›`); and the phone's review, whose
+outside distribution on that coordinator's key; `owed/release-readiness/t13/85`); and the phone's review, whose
 no-key line can say no more than seats enforce (the compose design's interim line,
-`‹cf: ruling id›`). *What it commits to:* one invariant and its rule-file headline; one new
+`rr-keyless-f-3`). *What it commits to:* one invariant and its rule-file headline; one new
 question on the membership set and a second, required question on the membership view
 (in-process, no wire); a close reason with two renderings, one per keyless end (D1, and F's
-form 3; the operator accepted the second rendering on 2026-11-15, `‹cf: ruling id›`); a grant
+form 3; the operator accepted the second rendering on 2026-11-15, `rr-coord-p1-reason-render-1`); a grant
 denial reason (E1); and reason bytes under the existing close codes 1 and 2. No audit kind, no
 close code, no wire tag or field, no protocol name, no config key, no migration, no certificate,
 snapshot or request change.
@@ -309,9 +309,9 @@ builds. It does not decide a later request on an already-admitted connection (§
 
 For `docs/architecture/invariants.md`, §"Mesh coordinator & device identity", a new bullet,
 written with the picked options (A1-default, B1, F1 on-demand, G1, H1, I1, J1;
-`‹cf: ruling id›`). The C
+`rr-coord-p1-a-1`, `rr-coord-p1-b-1`, `rr-coord-p1-f-1`, `rr-coord-p1-g-1`, `rr-coord-p1-h-1`, `rr-coord-p1-i-1`, `rr-coord-p1-j-1`). The C
 brackets are present only if the join door takes form 2a. The operator approved this text by
-name on 2026-11-15 (`‹cf: ruling id›`), with the C brackets open; it enters its files at
+name on 2026-11-15 (`rr-coord-p1-approve-1`), with the C brackets open; it enters its files at
 milestone 4, not before.
 
 > - **A member with no capability key coordinates and does nothing else.** A member whose
@@ -354,7 +354,7 @@ seat is keyless. F's statement about local grant-gated service with enforcement 
 picked.
 
 For `.claude/rules/mesh.md`, one headline under the same heading, with the same C brackets,
-approved by name on 2026-11-15 (`‹cf: ruling id›`):
+approved by name on 2026-11-15 (`rr-coord-p1-approve-1`):
 
 > - A member with no capability key (an empty slot in the installed snapshot) is refused at
 >   every door a seat serves, `proxenos/coord/1` included, and dialled for `proxenos/coord/1`
@@ -375,7 +375,7 @@ For ADR 0020, decision 4 (B1 is picked, so this sentence applies). Its sentence 
 > frames distribute self-authenticating public artifacts and exercise no authority (consumers
 > always re-verify against their own pinned root — H9; the a2a five-clause gate is not cloned).
 
-gains one dated amendment after it, approved by name on 2026-11-15 (`‹cf: ruling id›`), and
+gains one dated amendment after it, approved by name on 2026-11-15 (`rr-coord-p1-approve-1`), and
 loses nothing:
 
 > *Amended (the build's date, coordinator-roles/part-1):* on a seat, admission itself refuses a
@@ -525,7 +525,7 @@ its own warrant names its sites, consumers and permanent mechanism.
   public API change across the workspace's callers, with unchanged wire bytes, and its normative
   commitment includes the selected answer's invariant sentence. This plan reads the spike's note
   and ADR 0015 as records, not normative signatures; the operator confirmed that neither needs
-  an amendment by name (`‹cf: ruling id›`). A broker can retain the low-level seam,
+  an amendment by name (`rr-coord-p1-adr0015-1`). A broker can retain the low-level seam,
   but must document and enforce its new seat-facing contract. No answer assumes that merely
   calling the old seam "internal" makes it inaccessible.
   J5/J6 keep the dial return types and commit to stream methods yielding no stream while
@@ -602,11 +602,11 @@ the existing check can mask a missing new guard.
 ### Choices: nine picked; C open
 
 The operator picked A1-default with a stated answer, B1, D1, E1, F1 on-demand and G1
-(`‹cf: ruling id›`), and H1, I1 and J1 (`‹cf: ruling id›`); C stays open. Each option not
-picked stays below as posed, marked **not selected** with its ruling's placeholder. A pick
+(`rr-coord-p1-a-1`, `rr-coord-p1-b-1`, `rr-coord-p1-d-1`, `rr-coord-p1-e-1`, `rr-coord-p1-f-1`, `rr-coord-p1-g-1`), and H1, I1 and J1 (`rr-coord-p1-h-1`, `rr-coord-p1-i-1`, `rr-coord-p1-j-1`); C stays open. Each option not
+picked stays below as posed, marked **not selected** with its ruling's id. A pick
 selects among the proposed options; the text written with it is still **PROPOSED**, except
-part 1's three normative texts, which the operator approved by name (`‹cf: ruling id›`), and the
-close reason's two renderings, which the operator accepted (`‹cf: ruling id›`). One
+part 1's three normative texts, which the operator approved by name (`rr-coord-p1-approve-1`), and the
+close reason's two renderings, which the operator accepted (`rr-coord-p1-reason-render-1`). One
 standing rule from the operator, recorded with A, is
 how the options are weighed here: a change needed to make the rule correct by construction is
 not a drawback before there are customers, so churn in tests, call sites or a neighbouring
@@ -628,7 +628,7 @@ transport and mesh crates take none by design), so a refusal is a log line and a
 audit row. A1 has two forms, and the difference is which endpoints carry the rule without
 anyone remembering to ask for it:
 
-- *A1-default, selected (`‹cf: ruling id›`): the plain constructor carries the rule,* and
+- *A1-default, selected (`rr-coord-p1-a-1`): the plain constructor carries the rule,* and
   agora's single-mesh bind names its exemption. Every endpoint anyone builds carries the rule
   unless it says otherwise. A forgotten step fails closed: an endpoint that should be exempt
   and is not refuses keyless members, and pin 5 shows it for agora. With the pick, one step the
@@ -636,7 +636,7 @@ anyone remembering to ask for it:
   (membership only), a view type added later would have been fail-open under either A1 form;
   required, every view states its answer, the single set by the rule and the slot registry by
   membership only (§The sites).
-- *A1-seat, not selected (`‹cf: ruling id›`): the seat's bind requires the seat's view.* The
+- *A1-seat, not selected (`rr-coord-p1-a-1`): the seat's bind requires the seat's view.* The
   mesh crate gains a bind for seats that takes a view type only the seat rule constructs, and
   the daemon's one bind call (`supervisor.rs` :4988-5006) uses it. The existing bind functions
   and the plain constructor over a set stay membership-only. What this does NOT cover: an
@@ -644,14 +644,14 @@ anyone remembering to ask for it:
   included. A forgotten step fails open: an endpoint that should carry the rule and does not
   admits keyless members.
 
-*A2, at the daemon's sites, not selected (`‹cf: ruling id›`):* the six dial sites,
+*A2, at the daemon's sites, not selected (`rr-coord-p1-a-1`):* the six dial sites,
 registration and the sweep each test it. It can write audit rows, and it leaves agora's code
 path visibly untouched. A forgotten step fails open: eight sites that must each remember, no
 cover for an endpoint the daemon does not build (the join step), and a refused connection has
 completed its handshake and been registered by the transport first.
 
 **B. A keyless member that dials a seat's own coordinator door.**
-*B1, selected (`‹cf: ruling id›`): refused, like every other door.* Nothing built needs it: a
+*B1, selected (`rr-coord-p1-b-1`): refused, like every other door.* Nothing built needs it: a
 relay's coordinator never dials, and coordinators do not talk to each other. A keyless daemon
 that serves the coordinator is still kept current by the keyed seats that dial it, which
 re-feed it when it is behind (`coordinator.rs` :339-358), on the next successful poll by a
@@ -661,7 +661,7 @@ naming it, or through a directory row it published on a coordinator that admits 
 seat also polls. With neither, nobody dials it and it has only its file. B1 keeps the rule one
 sentence: a seat accepts nothing a keyless member starts.
 
-*B2, not selected (`‹cf: ruling id›`): admitted for that one protocol.* A keyless daemon could
+*B2, not selected (`rr-coord-p1-b-1`): admitted for that one protocol.* A keyless daemon could
 then also pull from seats and publish into a seat's install gate and directory. The artifacts
 are self-verifying; it adds a coordination exception and lets a keyless member put a directory
 entry on a seat. **B2 would also have exempted these incoming coordinator sessions from the
@@ -682,7 +682,7 @@ own dials, the headline, the added code comments, the view row, pins 2 and 10 an
 claims.
 
 **D. How a refusal and a close are told to the operator.**
-*D1, selected (`‹cf: ruling id›`): one new close reason, and the handshake refusal's own reason
+*D1, selected (`rr-coord-p1-d-1`): one new close reason, and the handshake refusal's own reason
 bytes.* The sweep's close of a connection whose peer became keyless carries its own reason in
 the `conn_closed` and `presence_changed` lines (an append-only reason set,
 `crates/proxenos-mesh/src/presence.rs` :22-48), because "revoked" would be false of a member
@@ -698,7 +698,7 @@ sends its own reason bytes. Close reasons are informational and never trust-bear
 *With F's form 3, the reason says which end is keyless.* Form 3 also closes, on the sweep, the
 connections a seat dialled when the seat itself becomes keyless. Their peer is keyed, so a
 reason read as "the peer is keyless" would be false. **Accepted by the operator
-(`‹cf: ruling id›`):** the one new reason is one
+(`rr-coord-p1-reason-render-1`):** the one new reason is one
 variant with an end field, on the precedent of the peer-closed reason's fields (`presence.rs`
 :38-45), rendering two strings, `keyless(peer)` and `keyless(local)`. On the wire the peer case
 keeps code 2 with `revoked`. The local case sends code 2 with its own reason bytes, which say
@@ -706,28 +706,28 @@ the dialling seat has no capability key and so are true for a keyed receiver, on
 of the grant-revoked close (code 2, distinct bytes, `presence.rs` :200-206). No close code and
 no table row is added. The keyless seat's own refusal after an outgoing handshake sends code 1
 with bytes of the same meaning; refused before connect, it sends nothing. This form was a
-process call inside the operator's form-3 pick (`‹cf: ruling id›`); the operator accepted it on
-2026-11-15 (`‹cf: ruling id›`), knowing that its second rendering is a second permanent string
+process call inside the operator's form-3 pick (`rr-coord-p1-f-2`); the operator accepted it on
+2026-11-15 (`rr-coord-p1-reason-render-1`), knowing that its second rendering is a second permanent string
 beyond D1's one. Why the accurate form: under D the operator kept an accurate reason, and a keyless
 close signals a key removal signed outside the phone's flow; a line that hides which end
-defeats that. *Not selected (`‹cf: ruling id›`):* one neutral string true of both ends (for
+defeats that. *Not selected (`rr-coord-p1-reason-render-1`):* one neutral string true of both ends (for
 example `keyless_end`). It stays one string, and the line no longer says which end; the
 line's `direction` field does not tell it either.
 
-*D2, not selected (`‹cf: ruling id›`): nothing new;* the close is reported as revoked.
-Zero strings, one false statement per event. *D3, not selected (`‹cf: ruling id›`): typed
+*D2, not selected (`rr-coord-p1-d-1`): nothing new;* the close is reported as revoked.
+Zero strings, one false statement per event. *D3, not selected (`rr-coord-p1-d-1`): typed
 answers at the doors that dial* (the SSH dial door, the agent door, the a2a callers): a clearer
 message for a person who names a keyless member, with new refusal strings in three registries.
 It can be added later, when someone hits it.
 
 **E. The grant verdict's reason.**
-*E1, selected (`‹cf: ruling id›`): one new denial reason,* used for a keyless local seat and a
+*E1, selected (`rr-coord-p1-e-1`): one new denial reason,* used for a keyless local seat and a
 keyless named peer. Accurate, and it ripples: the reason enum (16 today,
 `crates/proxenos-grants/src/verify.rs` :238-256), the audit crate's two reason registries and
 their documented counts (`crates/proxenos-audit/src/lib.rs` :641, :731; "36 accepted of the
 45", :721), the SSH dial door's list of reasons a target can author, and a generator table.
 Each count is checked by a test, so a forgotten registry fails a test; the ripple's size is
-**unmeasured**. *E2, not selected (`‹cf: ruling id›`): reuse the two not-a-member reasons.* No
+**unmeasured**. *E2, not selected (`rr-coord-p1-e-1`): reuse the two not-a-member reasons.* No
 registry moves, and the audit row says a member is not a member. Under A1 a new forbidden
 connection is refused before reaching the grant gate. In the baseline and under I5, the
 peer-denial arm can still run on an old connection: the set's lock is released before the sweep
@@ -747,11 +747,11 @@ directory-derived coordinator dials while this member's installed slot is empty,
 statically configured coordinator clients, and leave coordinator serving available if
 configured. A static entry is an operator-selected target, not proof it will admit this daemon.
 
-- **F1-background, not selected (`‹cf: ruling id›`): automatic background dials only.**
+- **F1-background, not selected (`rr-coord-p1-f-1`): automatic background dials only.**
   On-demand a2a, inference, SSH and agent calls keep their existing local gates. A keyed target
   passes the outgoing peer predicate, so a keyless daemon may attempt a dial that the target
   refuses. This scope makes no promise that the daemon dials only coordinators.
-- **F1 on-demand, selected (`‹cf: ruling id›`): on-demand dials too.** While the local member
+- **F1 on-demand, selected (`rr-coord-p1-f-1`): on-demand dials too.** While the local member
   is keyless, a2a (`supervisor.rs` :4135-4163; shared mint :4172-4211), inference
   (:3384-3411), SSH (:3425-3474) and agent (:3552-3663) make no attempt, with the existing
   unreachable answer under D1. Its sweep closes supervised connections it dialled earlier;
@@ -818,7 +818,7 @@ table treats a positive result under N as a fresh decision under N+1 (§I's old-
 So the one-place form holds for every attempt and not for a cache hit. Three forms were put to
 the operator, each with the way a forgotten step fails:
 
-- **Form 3, hook and close, selected (`‹cf: ruling id›`).** The hook's local test refuses every
+- **Form 3, hook and close, selected (`rr-coord-p1-f-2`).** The hook's local test refuses every
   attempt but C's list while the local installed slot is empty. While it is empty, the sweep
   closes every supervised connection this seat dialled, and registration closes one admitted
   before the key-dropping install whose registration lands after it: the same two places the
@@ -835,7 +835,7 @@ the operator, each with the way a forgotten step fails:
   (if any) closes it; new dials still meet the hook. So each leg must keep first use after
   registration's positive result. It cuts calls in flight on those connections at the
   transition, and its close reason says which end (D). Pins 10-12.
-- **Form 1, the posed four guards, not selected (`‹cf: ruling id›`).** A local-slot guard at each
+- **Form 1, the posed four guards, not selected (`rr-coord-p1-f-2`).** A local-slot guard at each
   entry before mint, cache and flight selection, and a recheck before each actual attempt from
   spawned, delayed, parked or fallback legs. Its pins were one per protocol: a2a, inference,
   SSH (entry, and a delayed or fallback fresh dial) and agent (fresh, and a call parked behind a
@@ -843,7 +843,7 @@ the operator, each with the way a forgotten step fails:
   half; each splice removes that protocol's guard and recheck, and the target's attempt counter
   rises. A forgotten guard or recheck, or a future protocol, fails open: the keyless daemon
   dials.
-- **Form 2, hook and cache checks, not selected (`‹cf: ruling id›`).** The same hook, plus a
+- **Form 2, hook and cache checks, not selected (`rr-coord-p1-f-2`).** The same hook, plus a
   local-slot check at the three cache reads (:3445, :3572, :3651). No new strings, no cut. Any
   dial fails closed; a future cache read that skips the check fails open, on a connection opened
   while keyed. This plan's first draft of form 2 missed :3651, which is that failure. Its pins
@@ -864,7 +864,7 @@ install; peers that install the same view make the same cut on their side (claus
 Requests on connections the seat did not dial stay governed by the admission, verdict and sweep
 boundaries.
 
-*F2, not selected (`‹cf: ruling id›`): no local scheduling special case.* The keyless daemon can
+*F2, not selected (`rr-coord-p1-f-1`): no local scheduling special case.* The keyless daemon can
 keep retrying presence dials to keyed seats, and coordinator dials to seats under B1. These are
 its refused loops, not loops on both ends: keyed peers filter it out of presence targets, and
 may successfully dial its coordinator if it serves one. Under B2 the daemon's coordinator dials
@@ -873,20 +873,20 @@ protocol.
 
 Under G1 a keyless enforcing seat's grant verdicts deny, so with grant enforcement on its
 sandboxes lose grant-gated operations. The narrower reading posed here, that the rule stops at
-the mesh and a keyless seat's local verdicts stand, was not selected (`‹cf: ruling id›`).
+the mesh and a keyless seat's local verdicts stand, was not selected (`rr-coord-p1-g-1`).
 
 **G. Whether keylessness restricts an operation or the whole grant.**
 A grant may name several peers (`binding.rs` :111-142), while today's check asks only about the
 operation's peer (`verify.rs` :457-470).
 
-- *G1, selected (`‹cf: ruling id›`): operation-level* (posed as the outside reviewer's
+- *G1, selected (`rr-coord-p1-g-1`): operation-level* (posed as the outside reviewer's
   recommendation). Deny an operation when its enforcing seat or operation-named peer is
   keyless. A grant naming keyed T and keyless K can still authorize T on a keyed seat.
   Strengthen the shared member helpers, including the retention/signing-read/local-approval
   consumers, and use pin 7. The clause (d), headline ending and stage text above and below say
   exactly this. Consequence: the same signed grant can remain useful for its keyed members; "a
   grant naming a keyless member authorizes nothing" would be false and is not G1's claim.
-- *G2, not selected (`‹cf: ruling id›`): whole-grant.* A grant naming any keyless member
+- *G2, not selected (`rr-coord-p1-g-1`): whole-grant.* A grant naming any keyless member
   authorizes nothing, even for its other, keyed peers. Its clause (d) would have read
   "authorizes nothing under a grant that names any keyless member, in its enforcing-seat field
   or a peer list, even when the current operation names a different, keyed peer" (that grant
@@ -921,7 +921,7 @@ The common warrant above supplies the released-state, credential and timing fact
 answer. The positive result must use the installed predicate, not the handshake's saved answer.
 H is necessary even with I: denying a request later does not undo an incorrectly started task.
 
-- **H1, selected (`‹cf: ruling id›`): an accepted candidate becomes usable only at positive
+- **H1, selected (`rr-coord-p1-h-1`): an accepted candidate becomes usable only at positive
   registration.** `accept` returns a
   candidate with identity/protocol/side/close access but no stream methods. Registration alone
   promotes an ordinary seat candidate after its current check; serving entry points take only
@@ -940,7 +940,7 @@ H is necessary even with I: denying a request later does not undo an incorrectly
   fixes today's sites but leaves a future omission open. Milestone 2 builds this boundary and
   pin 13; milestone 4 records its API and normative amendments. It does not protect an
   already-promoted handle in interval (ii).
-- **H2, not selected (`‹cf: ruling id›`): a private seat connection broker owns acceptance and
+- **H2, not selected (`rr-coord-p1-h-1`): a private seat connection broker owns acceptance and
   startup.** Keep the low-level
   accept return type, but only the broker owns raw seat transport and raw accepted handles.
   It calls registration and starts serving only after a positive answer. Ordinary serving
@@ -957,7 +957,7 @@ H is necessary even with I: denying a request later does not undo an incorrectly
   change. Missing caller registration cannot skip the broker: **fails closed**. A broker
   returning a raw handle before approval would not be this answer. H3/H4 leave the omission
   open. Milestones 2 and 4 build/document it; pin 13's early-release splice tests the broker.
-- **H3, not selected (`‹cf: ruling id›`): order every serving-task start after the check, with
+- **H3, not selected (`rr-coord-p1-h-1`): order every serving-task start after the check, with
   pins and no type boundary.**
   **Warrant:** same released state and consumers; size by sites is registration's five other
   protocol starts plus the existing presence ordering and pin 13's six fixtures. It retains
@@ -967,7 +967,7 @@ H is necessary even with I: denying a request later does not undo an incorrectly
   starts; milestone 4 records that obligation. It fixes all listed interval-(i) sites, but a
   future starter with a raw handle can forget the order: **fails open on omission**. H4 does
   not even correct the current starts. This answer alone does not meet the operator's direction.
-- **H4, not selected (`‹cf: ruling id›`): retain the current window and state it.**
+- **H4, not selected (`rr-coord-p1-h-1`): retain the current window and state it.**
   **Warrant:** same released state, credentials and unmeasured timing; the current later gates
   give exactly the incoming table's partial protection. No new code sites or API mechanism;
   the affected consumers are all incoming services and the phone's claim. Wire/reasons/audit
@@ -1049,7 +1049,7 @@ admission but may not serve an application response before it. Keyed positives a
 modes retain their old behavior. Incoming service on a keyless *local* seat from a keyed peer
 still follows the selected direction and G1; I adds no unselected local-serving ban.
 
-- **I1, selected (`‹cf: ruling id›`): mandatory admission proof at service dispatch, using the
+- **I1, selected (`rr-coord-p1-i-1`): mandatory admission proof at service dispatch, using the
   installed-set lock.** A
   sealed common dispatcher acquires the installed-set read lock, checks the current carrier
   predicate and captures its snapshot, then issues a private one-request/action proof before
@@ -1069,7 +1069,7 @@ still follows the selected direction and G1; I adds no unselected local-serving 
   this service boundary and pin 14; milestone 4 records the signatures and claims. The pin's
   splice bypasses only carrier authorization at proof creation, preserving snapshot/issuer
   checks, registration and close.
-- **I2, not selected (`‹cf: ruling id›`): the supervisor brokers each service admission.** Parsed requests/actions ask the
+- **I2, not selected (`rr-coord-p1-i-1`): the supervisor brokers each service admission.** Parsed requests/actions ask the
   supervisor for the private proof and current snapshot; install and proof issuance are
   serialized loop events. No old snapshot travels in the request as authority. The same
   mandatory handler/send signatures and default-deny dispatch as I1 prevent bypass. Closed
@@ -1088,7 +1088,7 @@ still follows the selected direction and G1; I adds no unselected local-serving 
   leave omissions open. Milestone 2 builds the broker and pin 14's unchecked-reply splice;
   milestone 4 documents it. The finite per-request loop load and scheduling latency require
   measurement at build; no bound is claimed here.
-- **I3, not selected (`‹cf: ruling id›`): a mandatory install/admission barrier quiesces old
+- **I3, not selected (`rr-coord-p1-i-1`): a mandatory install/admission barrier quiesces old
   admission machinery before swap.**
   Block new admission, retire affected connections' admission routes, and obtain quiescence
   receipts from their admission workers before publishing the new set. Leave those routes
@@ -1120,7 +1120,7 @@ still follows the selected direction and G1; I adds no unselected local-serving 
   premature-publication counter turns red before close. Test every install source. Merely
   closing connections before publishing is not this answer: buffered a2a/coord requests can
   still invoke a handler after close. No synchronous lock is held across an async handler.
-- **I4, not selected (`‹cf: ruling id›`): current-carrier checks at each service site, with
+- **I4, not selected (`rr-coord-p1-i-1`): current-carrier checks at each service site, with
   ordering pins and no mandatory API.**
   Each listed boundary checks and captures the set under the same read lock; coord's caller
   supplies explicit seat/agora policy, SSH checks before its advisory collapse, and existing
@@ -1133,7 +1133,7 @@ still follows the selected direction and G1; I adds no unselected local-serving 
   leaves current gaps too; I1-I3 make a missing step deny. Milestone 2 adds checks/pins;
   milestone 4 records the obligation, without a claim of structural enforcement. This does
   not meet the direction on its own.
-- **I5, not selected (`‹cf: ruling id›`): retain the install-to-close window and state it.**
+- **I5, not selected (`rr-coord-p1-i-1`): retain the install-to-close window and state it.**
   **Warrant:** same released state, inputs and unmeasured timing; no new code or API mechanism.
   Consumers and limits are the incoming table: envelope carriers, seat coord, presence and
   audit SSH remain reachable; agent and off/on SSH retain their current-view G1 denials,
@@ -1165,7 +1165,7 @@ can share their handoff mechanism. A positive result issued before a later insta
 earlier authorization; this choice does not replace the sweep with an atomic cancellation
 promise or add F's unselected four entry guards.
 
-- **J1, selected (`‹cf: ruling id›`): candidate return types require positive registration
+- **J1, selected (`rr-coord-p1-j-1`): candidate return types require positive registration
   before usable handoff.** Change
   `dial` and `dial_with_relay` to candidates with private promotion; H1 separately covers
   `accept`. Every ordinary outbound leg receives a candidate it cannot stream on; the registrar
@@ -1181,7 +1181,7 @@ promise or add F's unselected four entry guards.
   positive result **fails closed**, including a newly added leg. J3's waits repair current
   callers but leave omission open; J4 states that limit. Milestones 2-3 build the handoff and
   pins 12/15, milestone 4 records the API change and J's sentence.
-- **J2, not selected (`‹cf: ruling id›`): a private seat dial broker returns only positively
+- **J2, not selected (`rr-coord-p1-j-1`): a private seat dial broker returns only positively
   registered connections.** Ordinary
   callers receive the dial broker, never raw transport or a generic raw-dial trait. It owns the
   dial candidate, waits for current registration/selection, and returns the existing usable
@@ -1196,7 +1196,7 @@ promise or add F's unselected four entry guards.
   **fails closed** because the broker owns it; a future raw-transport argument would violate
   this answer. J3/J4 leave that possible. Milestones 2-3 build it and pin 15's early-return
   splice; milestone 4 documents its restricted API.
-- **J3, not selected (`‹cf: ruling id›`): preserve ordering/acknowledgment rules and pins,
+- **J3, not selected (`rr-coord-p1-j-1`): preserve ordering/acknowledgment rules and pins,
   without a mandatory API.** **Warrant:**
   same released states, inputs and consumers; size by sites is the five existing first-use
   handoffs in §F, their positive waits/start ordering, cleanup and pins 12/15. Dial signatures
@@ -1207,7 +1207,7 @@ promise or add F's unselected four entry guards.
   limitation without the extended obligation/pin; J1/J2 close it by construction through handoff,
   J5/J6 through guarded stream use. This answer
   alone does not meet the direction.
-- **J4, not selected (`‹cf: ruling id›`): retain form 3's stated residual.** Keep fix 2's existing repairs, not a regression to
+- **J4, not selected (`rr-coord-p1-j-1`): retain form 3's stated residual.** Keep fix 2's existing repairs, not a regression to
   the old a2a/inference/presence ordering. **Warrant:** same released state, inputs and
   consumers; no additional code/API sites beyond that picked baseline. No additional
   wire/reason/audit commitment. Milestone 4 qualifies the invariant/headline and disclosure:
@@ -1237,7 +1237,7 @@ cause and the existing shutdown path for supervisor loss. Once Approved, the con
 registry-owned and subject to the sweep; this is not a new per-request I check or a promise to
 undo earlier authorization. Existing caller waits and presence startup ordering stay.
 
-- **J5, not selected (`‹cf: ruling id›`): return a guarded object; refuse a stream call while
+- **J5, not selected (`rr-coord-p1-j-1`): return a guarded object; refuse a stream call while
   pending.**
   `open_stream` and `accept_stream` immediately return the existing `MeshError::Stream`
   variant while Pending or Denied (`transport.rs` :57-59). Local diagnostic text identifies
@@ -1265,7 +1265,7 @@ undo earlier authorization. Existing caller waits and presence startup ordering 
   startup. J3/J4 leave raw early use possible; J1/J2 withhold the usable handle instead, and
   J6 waits while pending. Milestones 2-3 add the guard/control path and pin 15's direct public
   method cases; milestone 4 records the API semantics and normative sentence.
-- **J6, not selected (`‹cf: ruling id›`): return a guarded object; a stream call awaits
+- **J6, not selected (`rr-coord-p1-j-1`): return a guarded object; a stream call awaits
   approval.**
   While Pending, both stream methods await the shared private decision without invoking the
   underlying stream operation. Approved delegates to that operation; Denied returns the
@@ -1311,7 +1311,7 @@ stream access." This does not claim that no object was returned or that no task 
 
 ### What a review may claim
 
-The compose design's no-key line is interim until seats enforce more (`‹cf: ruling id›`). What
+The compose design's no-key line is interim until seats enforce more (`rr-keyless-f-3`). What
 is true at each stage:
 
 With H1, I1 and J1, the claim is initial connection refusal, mandatory registration before
@@ -1348,13 +1348,13 @@ reaches them. A fleet-wide claim also requires checking the installed views, not
 
 ### What it changes for the two owed items beside it
 
-- **The relay coordinator's capability key** (`‹cf: owed id›`): with the compose design's
+- **The relay coordinator's capability key** (`owed/release-readiness/t13/85`): with the compose design's
   keyless coordinator, this rule on every seat and each seat seeing it keyless or absent, B1
   permits no new incoming connection from that endpoint. H-I decide the transition on earlier
   connections; I's already-admitted effects are not undone. The owed item's own close condition
   (no secret half of that key is ever on a company machine) is the compose design's to meet, not
   this rule's.
-- **A seat serves its audit log to a member on that member's own grant** (`‹cf: owed id›`): the
+- **A seat serves its audit log to a member on that member's own grant** (`owed/release-readiness/t13/89`): the
   rule removes new connection admission as a carrier on seats that have installed the member
   as keyless or absent. Under the selected H1/I1 design, incoming serving tasks require positive
   registration, and every fresh service admission checks the connected peer against the current
@@ -1546,7 +1546,7 @@ typed it. ADR 0012's inventory of what infrastructure can observe has no machine
 
 ### Option set 3: how it meets the compose and join designs
 
-- **Where the name comes from.** By ruled direction (`‹cf: ruling id›`) a machine's name is set
+- **Where the name comes from.** By ruled direction a machine's name is set
   on the phone's add screen. The machine may propose one, often its hostname; that proposal is
   untrusted and shown as an editable suggestion (`docs/prds/join-ceremony/README.md` :1480,
   :1521 at its head). The phone stores the name when the person signs (:1535). A signed name
@@ -1560,7 +1560,7 @@ typed it. ADR 0012's inventory of what infrastructure can observe has no machine
   and no ceremony (`docs/architecture/invariants.md` :5569-5571: an on-phone name edit lands in
   the name map and rewrites no ledger entry). With signed names a rename is either a signing
   act (1a and 1b: a new epoch; 1c: a new name set) or the signed name and the phone's own name
-  drift apart. The operator's stance for the later plan (2026-11-14, `‹cf: ruling id›`):
+  drift apart. The operator's stance for the later plan (2026-11-14, `rr-signed-names-rename-1`):
   renameable, and a rename is a signing act.
 - **What does not change under any option.** The device id stays the identifier. No grant and
   no protocol carries a name. The eight words stay the key check. A seat's local label and SSH
@@ -1599,8 +1599,9 @@ answered in parts 1 and 2 when written.
 
 ## Part 1 as built (close text, 2026-12-16)
 
-Everything above is the design as carried onto the build branch, unchanged
-(`rr-coord-roles-plan-1`). This section says what was built and where it differs. The choices
+Everything above is the design as carried onto the build branch
+(`rr-coord-roles-plan-1`); since then only its unfilled reference marks have been filled or cut,
+with the one sentence that named them. This section says what was built and where it differs. The choices
 and pins are numbered as above.
 
 **Built, in #864:** milestones 1 and 2, with choices A1-default, B1, C (coordination only,
