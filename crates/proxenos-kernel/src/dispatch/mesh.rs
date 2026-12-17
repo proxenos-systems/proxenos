@@ -9,12 +9,12 @@
 //! principle: you cannot delegate what you do not hold). Minting is
 //! daemon-internal at the point of the call (no wire surface hands a caller
 //! a detached envelope — a recorded non-goal); the kernel reaches the mesh
-//! through the [`crate::a2a::PeerAuditDialer`] seam the daemon installs
+//! through the [`crate::stoa::PeerAuditDialer`] seam the daemon installs
 //! after mesh startup, so this module sees no iroh and no capability key.
 //!
 //! Ordering (the ratified shape): gate → outbound-readiness (a keyless seat
 //! refuses loudly NAMING the keyfile, producing no phantom audit) →
-//! `mesh.a2a_requested` with REAL local actors (the delegation record —
+//! `mesh.stoa_requested` with REAL local actors (the delegation record —
 //! fail-closed: an append failure refuses the call; authority must not
 //! cross a node boundary unaudited) → the dial. Errors map onto the eight
 //! wire codes only.
@@ -49,7 +49,7 @@ pub(crate) async fn handle_query_peer_audit(
             conn,
             request_id,
             error_codes::UNAVAILABLE,
-            "mesh a2a is not configured on this seat (no [mesh] config, or a mesh-less build)",
+            "mesh stoa is not configured on this seat (no [mesh] config, or a mesh-less build)",
         )
         .await?;
         return Ok(());
@@ -71,7 +71,8 @@ pub(crate) async fn handle_query_peer_audit(
     // CapabilityIssue) — structurally satisfied here (the op's grant IS
     // SystemMetadata), enforced anyway so every future outbound arm
     // inherits the check by construction.
-    let grant_payload = match crate::a2a::encode_delegated_grant(&CapabilityGrant::SystemMetadata) {
+    let grant_payload = match crate::stoa::encode_delegated_grant(&CapabilityGrant::SystemMetadata)
+    {
         Ok(bytes) => bytes,
         Err(reason) => {
             send_error(conn, request_id, error_codes::INTERNAL, reason).await?;
@@ -84,9 +85,9 @@ pub(crate) async fn handle_query_peer_audit(
     kernel
         .audit
         .append(proxenos_audit::build_event(
-            proxenos_proto::audit::MeshA2aRequestedPayload {
+            proxenos_proto::audit::MeshStoaRequestedPayload {
                 audience_device_uuid: req.peer_device_uuid.clone(),
-                op: crate::a2a::A2A_OP_QUERY_AUDIT.to_string(),
+                op: crate::stoa::STOA_OP_QUERY_AUDIT.to_string(),
             },
             Some(user.id),
             Some(session_id),
@@ -122,7 +123,7 @@ pub(crate) async fn handle_query_peer_audit(
     }
 }
 
-/// Map a [`crate::a2a::PeerAuditError`] onto the eight wire codes (no new
+/// Map a [`crate::stoa::PeerAuditError`] onto the eight wire codes (no new
 /// codes — the standing rule): provisioning/reachability → `unavailable`,
 /// an unknown peer device → `not_found`, the serving seat's refusal →
 /// `permission_denied` (the append-only denial reason rides the message),
@@ -130,14 +131,14 @@ pub(crate) async fn handle_query_peer_audit(
 async fn send_peer_audit_error(
     conn: &mut Connection,
     request_id: u64,
-    err: crate::a2a::PeerAuditError,
+    err: crate::stoa::PeerAuditError,
 ) -> Result<(), KernelError> {
-    use crate::a2a::PeerAuditError;
+    use crate::stoa::PeerAuditError;
     let (code, message) = match err {
         PeerAuditError::NoCapabilityKey { path } => (
             error_codes::UNAVAILABLE,
             format!(
-                "no capability key at {path}: provision the seat's capability key to enable outbound a2a"
+                "no capability key at {path}: provision the seat's capability key to enable outbound stoa"
             ),
         ),
         PeerAuditError::UnknownPeer(device) => (

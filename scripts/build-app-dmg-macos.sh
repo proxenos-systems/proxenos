@@ -34,6 +34,23 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
 fi
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+# 0. The app is built with the bun CI pins and the lockfile as committed
+#    (owed release-readiness t13/99), checked before any build starts.
+#    Every line here and in step 3 that reaches bun is pinned, line for line,
+#    by scripts/ci-gate-table.py's local_build_rows(): change both together.
+BUN_PIN="$(tr -d '[:space:]' < "${REPO_ROOT}/.bun-version")"
+BUN_HAVE="$(bun --version 2>/dev/null || true)"
+if [[ "${BUN_HAVE}" != "${BUN_PIN}" ]]; then
+    echo "build-app-dmg-macos.sh: bun on PATH is ${BUN_HAVE:-missing}; .bun-version pins ${BUN_PIN}: install bun ${BUN_PIN} first on PATH" >&2
+    exit 1
+fi
+echo "==> installing the app's packages (bun ${BUN_HAVE}, frozen lockfile)"
+( cd "${REPO_ROOT}/app" && bun install --frozen-lockfile ) || {
+    echo "build-app-dmg-macos.sh: bun install --frozen-lockfile failed; bun's reason is above: if it says the lockfile would change, update app/bun.lock in a reviewed change; otherwise fix what it names, then build" >&2
+    exit 1
+}
+
 SIGN_IDENTITY="${SIGN_IDENTITY:--}"
 OUT_DIR="${OUT_DIR:-${REPO_ROOT}/target/dmg}"
 ENTITLEMENTS="${REPO_ROOT}/crates/proxenos-daemon/proxd.entitlements"
@@ -125,8 +142,8 @@ TAURI_CFG="${TAURI_CFG}}"
 # `cfg(target_os = "macos")` gate onto the `desktop` cargo feature (so the
 # Linux build compiles the same half). macOS must now request it explicitly —
 # without it the app compiles to the types-only stub.
-( cd "${REPO_ROOT}/app" && bun install \
-    && bun tauri build --features desktop --bundles app --config "${TAURI_CFG}" )
+# The packages were installed in step 0, from the frozen lockfile.
+( cd "${REPO_ROOT}/app" && bun tauri build --features desktop --bundles app --config "${TAURI_CFG}" )
 
 APP="$(find "${REPO_ROOT}/target" -type d -name 'Proxenos.app' -path '*bundle/macos*' 2>/dev/null | head -1)"
 if [[ -z "${APP}" || ! -d "${APP}" ]]; then

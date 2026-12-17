@@ -2,6 +2,10 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** cost
+> **Blocking:** None (the operator's ruling in the item's Filed line): Nothing by itself. A bug in
+> the helper costs the whole machine on a Windows seat, where a narrower account would cost less.
+> The narrowing has never worked in measurement (the pipe drops under the virtual account)
+> (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-20 — the harness-image HCS measurement on mjolnir (arm F-7); filed by the release-readiness coordinator on the operator's ruling the same day (paraphrased: owed hardening, no gate)
 
 ## The gap

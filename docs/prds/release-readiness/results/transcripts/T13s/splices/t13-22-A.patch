@@ -1,0 +1,15 @@
+diff --git a/crates/proxenos-kernel/src/recipe_launch.rs b/crates/proxenos-kernel/src/recipe_launch.rs
+index 1025842d..d23a517e 100644
+--- a/crates/proxenos-kernel/src/recipe_launch.rs
++++ b/crates/proxenos-kernel/src/recipe_launch.rs
+@@ -445,10 +445,6 @@ pub async fn recipe_launch_until(
+     // or image directory prepared above stays, as a create refusal leaves
+     // it. The stop marks itself as what ended the launch, as the ready wait's
+     // does, so the sync door's shutdown arm answers it.
+-    if stop.is_stopped() {
+-        stop.mark_ended();
+-        return Err(RecipeLaunchError::Stopped);
+-    }
+     let lifecycle = kernel
+         .capabilities
+         .issue(

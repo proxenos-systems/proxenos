@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Proxenos acceptance gate — a token-efficient wrapper around the checks every
-# commit must leave green (CLAUDE.md). One PASS/FAIL line per gate; full output
-# is shown ONLY for a failing gate, so a green run is a handful of lines.
+# Proxenos acceptance gate — a token-efficient wrapper around the checks the
+# acceptance gate runs (CLAUDE.md, "Acceptance gate"). One PASS/FAIL line per
+# gate; full output is shown ONLY for a failing gate, so a green run is a
+# handful of lines.
 #
 # Tiers:
 #   scripts/gate.sh          full (default): lockfiles, fmt, clippy, spike check, nextest, doctests, doc
@@ -16,8 +17,11 @@
 #   scripts/gate.sh app      the app's feature-gated desktop lane + the frontend
 #                            checks (~6 s warm; ALSO run by the full tier)
 #
-# `fast` is for quick iteration during a change; the FULL gate is what a commit
-# must pass. The test gate runs cargo-nextest, the workspace runner (honoring
+# `fast` is for quick iteration during a change, and one of a review round's
+# gates (the review-round skill's step 3); a round's gate counts for the commit
+# holding the tree it gated. The FULL gate runs before a PR's first push and
+# before claiming ready, a docs-only PR included (docs/build/review-process.md).
+# The test gate runs cargo-nextest, the workspace runner (honoring
 # the serial-sandboxes group in .config/nextest.toml); without it, full and
 # fast refuse (exit 2) rather than fall back to plain `cargo test`, which is
 # not a supported path for the workspace (.config/nextest.toml). The full tier
@@ -311,9 +315,11 @@ run "spike (ceremony tools)" cargo check --manifest-path spikes/iroh-mesh/Cargo.
 # build every bin the package declares (for CARGO_BIN_EXE_*), so the 13
 # historical harness and probe bins are `required-features = ["harness"]`
 # (grant-plane-25): this builds only the lib, mesh-root and coord-publish, and
-# a dead experiment bin cannot red the gate. ~2.2 s warm on mac-dev.
+# a dead experiment bin cannot red the gate. `--bin mesh-root` runs that
+# binary's own test module, where the composer door's relay pins live
+# (rr-862-spike-pins-1, owed t9/60). ~2.2 s warm on mac-dev before it.
 run "spike pins (ceremony tools)" cargo test --manifest-path spikes/iroh-mesh/Cargo.toml \
-  --lib --test compose_mint --test coord_publish_hosted
+  --lib --bin mesh-root --test compose_mint --test coord_publish_hosted
 # macOS only: pre-warm the freshly-built test binaries at bounded concurrency
 # so the kernel's first-exec security assessment doesn't thrash syspolicyd
 # under nextest's concurrent `--list` enumeration (a multi-minute wedge

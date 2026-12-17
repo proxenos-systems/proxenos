@@ -3,6 +3,13 @@
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** cost
+> **Blocking:** after 1.0: Nothing for a product user. A developer who opts into the Windows
+> daemon e2e (`PROXENOS_RUN_WINDOWS_DAEMON_E2E=1`) on a host whose live seat serves the default
+> pipe gets the test's session, sandbox and exec written into that seat's store and audit chain,
+> which cannot be removed; the test then fails. `connect_with_retry` still dials
+> `default_pipe_name()` unchecked
+> (`crates/proxenos-daemon/tests/integration/windows_daemon_e2e.rs:909-924`)
+> (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-20 — release-readiness exec-lifecycle builder (the t13/03 Windows end to end on mjolnir; the coordinator routed it here as its own item the same day)
 
 ## The gap

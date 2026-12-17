@@ -3,7 +3,7 @@
 
 //! Command-line argument parsing for `proxd`.
 
-use clap::{Parser, ValueEnum};
+use clap::{Parser, Subcommand, ValueEnum};
 use serde::Deserialize;
 use std::path::PathBuf;
 
@@ -42,8 +42,13 @@ pub enum BackendChoice {
 pub struct Args {
     /// State directory. Defaults to `proxenos_store::default_state_dir()`
     /// (XDG on Linux, `Library/Application Support` on macOS).
-    #[arg(long)]
+    #[arg(long, global = true)]
     pub state_dir: Option<PathBuf>,
+
+    /// A join-ceremony step instead of running the daemon. None starts the
+    /// daemon or opens its store.
+    #[command(subcommand)]
+    pub command: Option<Command>,
 
     /// `tracing_subscriber::EnvFilter` directive — e.g. `info`,
     /// `proxenos_kernel=debug,info`. Falls back to `info` if the value
@@ -104,6 +109,38 @@ pub struct Args {
     pub ssh_agent_forward_seat: Option<String>,
 }
 
+/// The join ceremony's machine-side steps (`proxd <step>`). Their output and
+/// flags are not a scripting contract yet: they may change in any release.
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    /// Make this machine's mesh keys if they are absent, and show its
+    /// identity for the phone: one line of text, a file, and the eight
+    /// key-binding words. Needs no root and no running daemon; the daemon
+    /// must be stopped only when something has to be written (a key, or the
+    /// identity file). Output and flags may
+    /// change; the identity file's `.proxid` extension is PROVISIONAL.
+    Identity,
+    /// Join the mesh the phone added this machine to: verify the root key and
+    /// snapshot from the phone, confirm the root (type the 16 characters the
+    /// phone shows), install them, and print the config lines and the join
+    /// code. The daemon must be stopped. Output and flags may change.
+    Join {
+        /// The files from the phone (the root key and the snapshot, in any
+        /// order, or a file holding the join block), or `-` to paste the join
+        /// block on standard input.
+        #[arg(required = true, value_name = "FILE")]
+        inputs: Vec<PathBuf>,
+        /// The 16 characters the phone shows under the mesh's root key, for
+        /// an unattended join. Without it, the join asks on the terminal.
+        #[arg(long, value_name = "CHARACTERS")]
+        root_fingerprint: Option<String>,
+    },
+    /// Remove what `proxd join` installed on this machine (the root key, the
+    /// snapshot and the join's record), and nothing else: the keys and
+    /// config.toml stay. The daemon must be stopped. Output may change.
+    Leave,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -126,6 +163,42 @@ mod tests {
         );
         assert_eq!(args.log_level, "debug");
         assert!(args.fast_start);
+    }
+
+    /// `--state-dir` is global: accepted after the subcommand as well as
+    /// before it.
+    #[test]
+    fn parse_identity_with_the_state_dir_after_it() {
+        let args = Args::try_parse_from(["proxd", "identity", "--state-dir", "/tmp/j"]).unwrap();
+        assert!(matches!(args.command, Some(Command::Identity)));
+        assert_eq!(
+            args.state_dir.as_deref(),
+            Some(std::path::Path::new("/tmp/j"))
+        );
+        let args = Args::try_parse_from(["proxd", "--state-dir", "/tmp/j", "identity"]).unwrap();
+        assert!(matches!(args.command, Some(Command::Identity)));
+        assert!(Args::try_parse_from(["proxd"]).unwrap().command.is_none());
+    }
+
+    /// `join` takes files or `-`, at least one; `--root-fingerprint` is
+    /// optional; `leave` takes nothing.
+    #[test]
+    fn parse_join_and_leave() {
+        let args = Args::try_parse_from(["proxd", "join", "a", "-", "--root-fingerprint", "ab12"])
+            .unwrap();
+        let Some(Command::Join {
+            inputs,
+            root_fingerprint,
+        }) = args.command
+        else {
+            panic!("not a join");
+        };
+        assert_eq!(inputs, vec![PathBuf::from("a"), PathBuf::from("-")]);
+        assert_eq!(root_fingerprint.as_deref(), Some("ab12"));
+        assert!(Args::try_parse_from(["proxd", "join"]).is_err(), "no input");
+        let args = Args::try_parse_from(["proxd", "leave", "--state-dir", "/tmp/j"]).unwrap();
+        assert!(matches!(args.command, Some(Command::Leave)));
+        assert!(Args::try_parse_from(["proxd", "leave", "x"]).is_err());
     }
 
     #[test]

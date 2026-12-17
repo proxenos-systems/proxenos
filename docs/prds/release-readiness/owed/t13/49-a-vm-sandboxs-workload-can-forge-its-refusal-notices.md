@@ -4,6 +4,10 @@
 > **Kind:** defect
 > **Severity:** moderate
 > **Owed-because:** later-phase
+> **Blocking:** after 1.0: On AVF and Firecracker, a package installed in the sandbox can write
+> the refusal-notice files and make the agent believe Proxenos said something (for example that a
+> push was approved). Text only: every request is still judged, and the stated guarantee was
+> reworded to say so. The fix is phase-sized (rr-owed-bulk-1117-1).
 > **Filed:** 2026-11-04 — release-readiness refusal legibility (future/0214), the Opus adversarial plan read's m1 and the Fable design review; filed owed by the operator's ruling on the plan's Q10 ((a) reword the guarantee now, (b) this item for the real fix); number claimed from proxenos-cf
 
 ## The gap

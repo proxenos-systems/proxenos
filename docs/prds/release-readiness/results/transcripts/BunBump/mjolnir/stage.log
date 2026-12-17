@@ -1,0 +1,11 @@
+CMD: /Users/dustin/workspace/proxenos/.claude/bun-bump-drafts/batches/mjolnir-bunbump-stage-v3.sh ad9a6a9a4ceda251ca2a0a9cf4caf9d0b3a06840
+Thu Nov 19 11:08:29 PST 2026
+e224dcfb02e50c3ce23c186dea69bc37ed41ab4f21b27cc69e754d57fbf6a8fc  bzImage
+d07e7a1779692be37fcaa62b557432a654927ff16417558eba07a525c62eac48  rootdisk.vhdx
+ac427dda9992f518be70f8483b01dbee7876ed6d7fd87ac12d47069c7dde9974  src.zip
+created C:\Users\Public\proxenos-bun-bump
+staged. After the arbiter's read and the coordinator's token, run (a Mac-side timeout, if any, must exceed 2400+120+300 s; use >= 3000 s):
+  tools/fleet/win-pwsh -c 'powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\Public\proxenos-bun-bump\mjolnir-bunbump-v4.ps1'
+scratch dir on mac-dev: /private/tmp/claude-501/bunbump-mjolnir-hR2DMI (hashes in SHA256SUMS; compare with odin's sha256sum lines)
+stage rc=0
+Thu Nov 19 11:08:50 PST 2026

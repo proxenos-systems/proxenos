@@ -336,9 +336,11 @@ Linux" for the broader Aurora/KDE Plasma setup notes.
 
 ### The acceptance gate
 
-Every commit must leave the gate green — `fmt`, `clippy`, the `cargo-nextest` test run,
-doctests, and a clean `cargo doc`. Run it with [`scripts/gate.sh`](scripts/gate.sh)
-(`scripts/gate.sh fast` for the inner loop).
+[`scripts/gate.sh`](scripts/gate.sh) is the acceptance gate: the lockfile check, `fmt`,
+`clippy`, the spike check, the `cargo-nextest` test run, doctests, a clean `cargo doc`, and
+the app's desktop lane. Run it before a PR's first push and before marking it ready;
+`scripts/gate.sh fast` (the same without doctests, `cargo doc` and the app lane) is the
+inner loop.
 
 ## The control-plane app
 
@@ -565,8 +567,9 @@ detail is in each [PRD's](docs/prds/byzantion/) close texts.
 - **Transport findings, kept honest** (from the phase-1 four-seat runs): the relay tax
   measured — 5 ms round-trip direct vs 290 ms through the geographically distant relay
   — and a CGNAT↔public pair hole-punching in 10 s, while both measured CGNAT↔home-NAT
-  pairs stayed relay-bound (the anticipated hard-pair finding, recorded rather than
-  hidden); hole-punching between two *independent* home NATs remains unmeasured.
+  pairs stayed relay-bound (recorded rather than hidden; the relay then served no QUIC
+  address discovery, so those runs do not separate NAT behaviour from the missing
+  discovery); hole-punching between two *independent* home NATs remains unmeasured.
 - **Not yet:** billing (byzantion/phase-9) is a sketch. Hosted models are never served
   cross-node — that one is by design, not a gap. Live relay-selection reload and
   session/cache affinity are named open items with recorded triggers.
@@ -726,7 +729,10 @@ multi-user / enterprise layer is a source-available, commercially-licensed
 core in a proprietary product, or running a closed modified service) can obtain a
 commercial license — see [`COMMERCIAL-LICENSE.md`](./COMMERCIAL-LICENSE.md).
 
+**Trademarks.** The Proxenos name and logos are not covered by the code's licenses. See
+[`TRADEMARKS.md`](./TRADEMARKS.md).
+
 **Contributing** requires signing the project CLA — see
-[`CONTRIBUTING.md`](./CONTRIBUTING.md) (the CLA text is being finalized; external
-contributions open once it is, with the enforcement bot armed). Third-party components
-retain their own licenses — see [`NOTICE`](./NOTICE).
+[`CONTRIBUTING.md`](./CONTRIBUTING.md) (outside pull requests are not accepted
+yet). Third-party components retain their own licenses — see
+[`NOTICE`](./NOTICE).

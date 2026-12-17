@@ -1,6 +1,6 @@
 # future/0061 — a lapsed subscription costs one Face ID prompt per queued renewal on next launch
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** defect
 > **Severity:** minor
 > **Blocking:** **Gate BETA** of the release-readiness PRD
@@ -10,11 +10,29 @@
 > Reachable whenever a subscription renews (or lapses) while Proxenos Root is
 > not running, which is the normal case: renewals arrive monthly and the app is
 > opened rarely.
+> **Resolved:** release-readiness W2b (2026-11-18) — R2's fix held on TestFlight
+> build 4623: three queued renewals, one biometric prompt, one bind; close text
+> in the PRD, §Close texts, 2026-12-12 block.
 
 Observed live at byzantion/10.6b (2026-08-06) on the sandbox rehearsal app,
 where the accelerated clock (a "month" every 5 minutes) compressed a year of
 renewals into an hour and made the effect obvious: opening the app produced
 **11 Face ID prompts in a 24-second burst**, one every ~2.7 seconds.
+
+**Progress (2026-10-12):** the cheaper partial below is implemented in
+release-readiness R2 (PR #609): `SubscriptionStore.handle` binds only the newest
+verified transaction of a lineage and finishes the older ones unbound. CI pins
+the ordering only; the StoreKit reads are hand-proved. Stays Open until the
+device renewal check at W2 step 5 (H4).
+
+**Resolved (2026-12-12):** the device read ran at W2b's second sitting
+(2026-11-18) on TestFlight build 4623. Three renewals were queued, and the read
+gave one prompt and one bind (rr-w2b-0061-verdicts-1; the close text is in the
+release-readiness PRD, §Close texts). Two words in this file read differently
+on that build. "On next launch": the queued renewals are delivered at the first
+visit to the Relay subscription page after a launch, not at the launch itself
+(`owed/release-readiness/t14/01`). "Face ID": the prompt is the device's
+biometric, which was Touch ID on the device used.
 
 ## The mechanism
 

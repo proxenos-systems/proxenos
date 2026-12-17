@@ -1,0 +1,115 @@
+{
+ "suite": "discriminate-package",
+ "polarity": "discriminate",
+ "head": "7cc3d2ea85877c8bb5878a6b873bf092cf85ff40",
+ "rows": [
+  {
+   "label": "ctl-caps-table",
+   "kind": "control",
+   "run_id": "20261118-213251Z-97927-000000",
+   "verdict": "violated",
+   "head": "7cc3d2ea85877c8bb5878a6b873bf092cf85ff40",
+   "test": "test(=session_seal_table::a_sealed_session_mints_nothing_on_any_path)",
+   "counts": {
+    "run": 1,
+    "passed": 1,
+    "failed": 0
+   },
+   "failing": []
+  },
+  {
+   "label": "ctl-caps-snapshot",
+   "kind": "control",
+   "run_id": "20261118-213303Z-98889-000000",
+   "verdict": "violated",
+   "head": "7cc3d2ea85877c8bb5878a6b873bf092cf85ff40",
+   "test": "test(=session_seal_table::a_close_whose_snapshot_read_fails_still_seals_its_session)",
+   "counts": {
+    "run": 1,
+    "passed": 1,
+    "failed": 0
+   },
+   "failing": []
+  },
+  {
+   "label": "t13-11-A.table",
+   "kind": "splice",
+   "run_id": "20261118-213304Z-98949-000000",
+   "verdict": "met",
+   "head": "7cc3d2ea85877c8bb5878a6b873bf092cf85ff40",
+   "test": "test(=session_seal_table::a_sealed_session_mints_nothing_on_any_path)",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-capabilities::integration session_seal_table::a_sealed_session_mints_nothing_on_any_path"
+   ],
+   "first_issue": "crates/proxenos-capabilities/tests/integration/session_seal_table.rs:240",
+   "splice": "t13-11-A",
+   "patch": "t13-11-A.patch",
+   "spliced_sha256": "c40b9a46317b07b5ae941682f94729066f02053036ba74c018ceba834d595090"
+  },
+  {
+   "label": "t13-11-C.table",
+   "kind": "splice",
+   "run_id": "20261118-213306Z-99048-000000",
+   "verdict": "met",
+   "head": "7cc3d2ea85877c8bb5878a6b873bf092cf85ff40",
+   "test": "test(=session_seal_table::a_sealed_session_mints_nothing_on_any_path)",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-capabilities::integration session_seal_table::a_sealed_session_mints_nothing_on_any_path"
+   ],
+   "first_issue": "crates/proxenos-capabilities/tests/integration/session_seal_table.rs:240",
+   "splice": "t13-11-C",
+   "patch": "t13-11-C.patch",
+   "spliced_sha256": "13b0fdf4998983bbda274440e0a11f88f403dfe982857d2fd77a1bcc12dcab37"
+  },
+  {
+   "label": "t13-11-D.table",
+   "kind": "splice",
+   "run_id": "20261118-213309Z-99155-000000",
+   "verdict": "met",
+   "head": "7cc3d2ea85877c8bb5878a6b873bf092cf85ff40",
+   "test": "test(=session_seal_table::a_sealed_session_mints_nothing_on_any_path)",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-capabilities::integration session_seal_table::a_sealed_session_mints_nothing_on_any_path"
+   ],
+   "first_issue": "crates/proxenos-capabilities/tests/integration/session_seal_table.rs:240",
+   "splice": "t13-11-D",
+   "patch": "t13-11-D.patch",
+   "spliced_sha256": "7831a7c81065480a730192be0ca6d2ce3b6524a5ea64396bd90a7a950fc606d5"
+  },
+  {
+   "label": "t13-11-J.snapshot",
+   "kind": "splice",
+   "run_id": "20261118-213311Z-99252-000000",
+   "verdict": "met",
+   "head": "7cc3d2ea85877c8bb5878a6b873bf092cf85ff40",
+   "test": "test(=session_seal_table::a_close_whose_snapshot_read_fails_still_seals_its_session)",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-capabilities::integration session_seal_table::a_close_whose_snapshot_read_fails_still_seals_its_session"
+   ],
+   "first_issue": "crates/proxenos-capabilities/tests/integration/session_seal_table.rs:315",
+   "splice": "t13-11-J",
+   "patch": "t13-11-J.patch",
+   "spliced_sha256": "708d0fdaab5ede895faea54d4db075b185fd606b030bdc770eee8520e65b6eb0"
+  }
+ ]
+}

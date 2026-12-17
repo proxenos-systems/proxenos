@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+# Re-cut a frozen splice at a head by shifting only its @@ numbers (rr-880-recut-splices-4).
+#   recut-v3.py <repo> <head-sha> <frozen-patch> <accepted-sha256> <out-dir>
+# 1. The frozen patch's sha256 must be the accepted one.
+# 2. In a scratch copy of the spliced file at the head, `git apply -v` of the frozen patch; its only
+#    remarks may only be per-hunk offsets.
+# 3. The re-cut is the frozen bytes with each hunk's `@@ -a,b +c,d @@` shifted by its own offset;
+#    nothing else changes, so it equals the frozen file except the @@ numbers by construction.
+# 4. strict_apply.py (no git) must accept the re-cut against the file at the head, and its sha256 must
+#    equal the file `git apply` left in step 2; else it stops (exit 5).
+import hashlib, os, re, subprocess, sys, tempfile
+
+repo, head, frozen, accepted, outdir = sys.argv[1:6]
+here = os.path.dirname(os.path.abspath(__file__))
+data = open(frozen, 'rb').read()
+got = hashlib.sha256(data).hexdigest()
+print(f"frozen {os.path.basename(frozen)} sha256 {got}")
+if got != accepted:
+    print(f"STOP: frozen sha256 is not the accepted {accepted}"); sys.exit(5)
+text = data.decode()
+path = next(l for l in text.splitlines() if l.startswith('+++ b/'))[len('+++ b/'):]
+with tempfile.TemporaryDirectory(dir=os.environ.get('RECUT_TMP')) as tmp:
+    subprocess.run(['git', 'init', '-q', tmp], check=True)
+    blob = subprocess.run(['git', '-C', repo, 'show', f'{head}:{path}'], check=True,
+                          capture_output=True).stdout
+    f = os.path.join(tmp, path)
+    os.makedirs(os.path.dirname(f), exist_ok=True)
+    open(f, 'wb').write(blob)
+    head_copy = f + '.head'
+    open(head_copy, 'wb').write(blob)
+    r = subprocess.run(['git', '-C', tmp, 'apply', '-v', os.path.abspath(frozen)], capture_output=True, text=True)
+    remark = (r.stdout + r.stderr).strip()
+    print("git apply:", remark.replace('\n', ' | '))
+    if r.returncode != 0:
+        print("STOP: the frozen patch does not apply at this head"); sys.exit(5)
+    offs = {int(k): int(v) for k, v in
+            re.findall(r'Hunk #(\d+) succeeded at \d+ \(offset (-?\d+) lines?\)\.', remark)}
+    extra = [l for l in remark.splitlines()
+             if not (l.startswith('Checking patch') or l.startswith('Applied patch')
+                     or re.match(r'Hunk #\d+ succeeded at \d+ \(offset -?\d+ lines?\)\.', l))]
+    if extra:
+        print("STOP: git apply remarked more than offsets:", extra); sys.exit(5)
+    git_sha = hashlib.sha256(open(f, 'rb').read()).hexdigest()
+    k = [0]
+    def shift(m):  # hunk k+1 shifts by its own reported offset (0 when git apply names none)
+        k[0] += 1; n = offs.get(k[0], 0)
+        a, b, c, d = m.group(1), m.group(2), m.group(3), m.group(4)
+        return f"@@ -{int(a) + n}{b or ''} +{int(c) + n}{d or ''} @@"
+    recut = re.sub(r'(?m)^@@ -(\d+)(,\d+)? \+(\d+)(,\d+)? @@', shift, text)
+    n = ', '.join(f'hunk {i}: {offs.get(i, 0)}' for i in range(1, k[0] + 1))
+    name = os.path.basename(frozen)[:-len('.patch')] + f'-at-{head[:8]}.patch'
+    out = os.path.join(outdir, name)
+    open(out, 'w').write(recut)
+    s = subprocess.run([sys.executable, '-I', os.path.join(here, 'strict_apply.py'), head_copy, out],
+                       capture_output=True, text=True)
+    strict = s.stdout.strip()
+    if s.returncode != 0 or strict != git_sha:
+        os.remove(out)
+        print(f"STOP: strict_apply gives {strict!r}, git apply left {git_sha}"); sys.exit(5)
+print(f"re-cut {name} sha256 {hashlib.sha256(recut.encode()).hexdigest()}; @@ numbers shifted ({n}); "
+      f"strict_apply at the head = git apply's result = {git_sha}")

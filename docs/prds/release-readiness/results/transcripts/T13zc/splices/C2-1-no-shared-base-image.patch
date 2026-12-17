@@ -1,0 +1,16 @@
+diff --git a/crates/proxenos-daemon/tests/integration/common/mod.rs b/crates/proxenos-daemon/tests/integration/common/mod.rs
+index 7531f89c1..3c2b9dd12 100644
+--- a/crates/proxenos-daemon/tests/integration/common/mod.rs
++++ b/crates/proxenos-daemon/tests/integration/common/mod.rs
+@@ -144,7 +144,10 @@ fn dbus_unix_path_address_escapes_what_the_spec_requires() {
+ /// every `proxd` spawn.
+ pub fn link_shared_images(state_dir: &Path) -> Result<()> {
+     link_shared_firecracker_guest(state_dir)?;
+-    link_shared_base_image(state_dir)
++    if false {
++        link_shared_base_image(state_dir)?;
++    }
++    Ok(())
+ }
+ 
+ /// A shared unpack's directory, `<private>/<hash>`, and the held lock that

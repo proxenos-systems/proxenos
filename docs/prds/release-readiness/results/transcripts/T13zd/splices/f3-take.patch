@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-sandbox/src/backend/control_channel.rs b/crates/proxenos-sandbox/src/backend/control_channel.rs
+--- a/crates/proxenos-sandbox/src/backend/control_channel.rs
++++ b/crates/proxenos-sandbox/src/backend/control_channel.rs
+@@ -457,7 +457,7 @@
+     tx.send(&*frame).await?;
+     if let Some(ScfBody::CredentialEnv(ce)) = &mut frame.body {
+         for entry in &mut ce.entries {
+-            entry.value.zeroize();
++            std::mem::take(&mut entry.value);
+         }
+     }
+     Ok(())

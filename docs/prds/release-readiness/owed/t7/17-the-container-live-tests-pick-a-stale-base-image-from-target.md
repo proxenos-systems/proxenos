@@ -3,6 +3,14 @@
 > **Kind:** defect
 > **Severity:** medium
 > **Owed-because:** cost
+> **Blocking:** Gate RELEASE (T7; REL-9; bears on REL-3): No user meets it directly: the Linux
+> live tests can unpack an older image than the build embeds, so a green Linux lane at the release
+> cut may never have run the tree's entrypoint, which carries security behaviour (the
+> Landlock-required refusal, per-exec signals). The scan is unchanged
+> (`crates/proxenos-sandbox/tests/integration/native_linux.rs:100-124`, first match in directory
+> order), and CI's `linux` job still sets no image variable and can run on a self-hosted runner
+> with a kept `target/` (`.github/workflows/ci.yml:247`). Rated medium in the item
+> (rr-owed-gates-1117-1).
 > **Filed:** 2026-10-21 — release-readiness odin-gate-cache (the trace of #699's odin red)
 
 ## The gap

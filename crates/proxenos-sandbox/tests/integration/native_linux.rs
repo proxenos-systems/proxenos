@@ -1284,7 +1284,8 @@ async fn credential_injection_writes_env() {
 /// credential at all. `EnvValue::Credential` entries are deferred — the
 /// broker is never called from `create()`; resolution happens only in the
 /// post-handshake `CredentialEnv` frame, where the owner task
-/// `String::zeroize()`s the in-frame values after `conn.send`.
+/// `String::zeroize()`s the in-frame values after its writer's send
+/// succeeds (`send_then_scrub`).
 ///
 /// This proves the create-time invariant *deterministically* by observing
 /// the broker rather than scanning raw memory: `use_handle_from_sandbox`

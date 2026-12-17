@@ -1,0 +1,79 @@
+CMD: ssh odin-dev 'bash /home/dustin/fleet/proxenos-bun-bump/odin-bunbump-legs-v2.sh ad9a6a9a4ceda251ca2a0a9cf4caf9d0b3a06840'
+tree from git archive ad9a6a9a4ceda251ca2a0a9cf4caf9d0b3a06840
+VMM guard OK: Firecracker v1.16.2 (pinned v1.16.2)
+
+>> 2026-11-19T19:19:37Z guards: before
+PROXENOS_CI_APP_CONTAINER=0
+6c83da0fde3df60ddea8ee893bb8cb8ec074c35acbbca401c14cca48559c4080 4e2e8a6f99e4
+7c9d5b5c1ba1fad306a57c927d92ea77883143fa0dca20f063f5d52da5bede3a  /home/dustin/.cache/proxenos-base-image-real.tar.zst
+2026-10-14 02:19:06.196202125 -0700 112721894
+
+>> 2026-11-19T19:19:37Z FC guest image from the tree
+fc build 123s
+358:[3/3] STEP 11/17: COPY guest-trust-check.sh /tmp/guest-trust-check.sh
+360:[3/3] STEP 12/17: RUN sh /tmp/guest-trust-check.sh && rm /tmp/guest-trust-check.sh
+361:guest-trust-check: ok (node 24.22.1, bun 1.4.4)
+408:[3/4] STEP 11/17: COPY guest-trust-check.sh /tmp/guest-trust-check.sh
+411:[3/4] STEP 12/17: RUN sh /tmp/guest-trust-check.sh && rm /tmp/guest-trust-check.sh
+Firecracker v1.16.2
+8227875ceda44177a4d501052dae4a2f9d7837362f5399f02cf0748e68418377  /home/dustin/fc-spike/bin/firecracker
+1d9caccc058fe5b61b2d7a7d95778a5f0024d2584cb6d7e613ce2e113a36a5d0  /home/dustin/fleet/proxenos-bun-bump/out-ad9a6a9a-2/fc/proxenos-firecracker-guest.tar.zst
+d3ecb779914f2dedc5a90929ceaf77da3aab691cb240a861437fabdefccf2fd8  /home/dustin/fleet/proxenos-bun-bump/out-ad9a6a9a-2/fc/unpacked/vmlinux
+66b44c2c56f5fee9d953515739d2caf3405443f752062735178086525a17663e  /home/dustin/fleet/proxenos-bun-bump/out-ad9a6a9a-2/fc/unpacked/rootdisk.ext4
+
+>> 2026-11-19T19:21:41Z Windows HCS guest image from the tree (for the mjolnir batch)
+win build 123s
+299:[3/3] STEP 8/14: COPY guest-trust-check.sh /tmp/guest-trust-check.sh
+301:[3/3] STEP 9/14: RUN sh /tmp/guest-trust-check.sh && rm /tmp/guest-trust-check.sh
+302:guest-trust-check: ok (node 24.22.1, bun 1.4.4)
+340:[3/4] STEP 8/14: COPY guest-trust-check.sh /tmp/guest-trust-check.sh
+343:[3/4] STEP 9/14: RUN sh /tmp/guest-trust-check.sh && rm /tmp/guest-trust-check.sh
+4115ee5d1f19e6ffa6edd0f198a7fd800085d8954f4dba762aebca8a8bd6ad17  /home/dustin/fleet/proxenos-bun-bump/out-ad9a6a9a-2/win/proxenos-windows-guest.tar.zst
+e224dcfb02e50c3ce23c186dea69bc37ed41ab4f21b27cc69e754d57fbf6a8fc  /home/dustin/fleet/proxenos-bun-bump/out-ad9a6a9a-2/win/unpacked/bzImage
+56226b91d62c8b753260f1858e88c6b35fa20273240ec1e8cde65263fd44ee74  /home/dustin/fleet/proxenos-bun-bump/out-ad9a6a9a-2/win/unpacked/rootdisk.vhdx
+
+>> 2026-11-19T19:23:44Z sandbox crate: Firecracker live tier (CI filter) on the odin-built guest
+        PASS [   1.101s] ( 1/14) proxenos-sandbox::integration firecracker::live_boot_handshake_exec_and_mac_stack
+    2026-11-19T19:24:14.460374Z  INFO proxenos_sandbox::backend::firecracker: guest console: [    0.736829] EXT4-fs (vda): write access unavailable, skipping orphan cleanup sandbox_id=c2125a9c-acad-415c-9180-4936f0605297
+        PASS [   0.015s] ( 2/14) proxenos-sandbox::integration firecracker::live_egress_git_clone_allow_and_deny
+    skipping live egress git-clone arms: set PROXENOS_LIVE_INTERNET_TESTS=1
+        PASS [   3.234s] ( 3/14) proxenos-sandbox::integration firecracker::live_fc_a_signalled_guest_keeps_its_unsynced_writes
+        PASS [   1.019s] ( 4/14) proxenos-sandbox::integration firecracker::live_fc_carries_a_non_ascii_env_literal
+        PASS [   3.050s] ( 5/14) proxenos-sandbox::integration firecracker::live_fc_exec_caller_stop
+        PASS [   3.066s] ( 6/14) proxenos-sandbox::integration firecracker::live_fc_harness_image_persists_unsynced_writes_across_a_destroy
+        PASS [  10.070s] ( 7/14) proxenos-sandbox::integration firecracker::live_fc_per_exec_wall_clock
+        PASS [   2.600s] ( 8/14) proxenos-sandbox::integration firecracker::live_fc_share_link_semantics_and_installers
+    2026-11-19T19:24:35.988771Z  INFO proxenos_sandbox::backend::firecracker: guest console: [    0.707413] EXT4-fs (vda): write access unavailable, skipping orphan cleanup sandbox_id=671e7971-8795-41b4-9df8-187d544db879
+        PASS [   1.068s] ( 9/14) proxenos-sandbox::integration firecracker::live_fc_the_running_vmm_alone_holds_the_image_lock
+        PASS [   3.192s] (10/14) proxenos-sandbox::integration firecracker::live_fc_writable_bind_roundtrip
+    2026-11-19T19:24:39.652075Z  INFO proxenos_sandbox::backend::firecracker: guest console: [    0.707313] EXT4-fs (vda): write access unavailable, skipping orphan cleanup sandbox_id=06e64fc2-6718-4937-a341-83d2de036871
+        PASS [   5.721s] (11/14) proxenos-sandbox::integration firecracker::live_guest_init_reaps_drops_caps_and_bounds_exec_pids
+        PASS [   1.009s] (12/14) proxenos-sandbox::integration firecracker::live_guest_without_pids_max_still_caps_exec_memory
+        PASS [   1.519s] (13/14) proxenos-sandbox::integration firecracker::live_refusal_notice_reaches_the_guest_and_the_newest_wins
+        PASS [   1.264s] (14/14) proxenos-sandbox::integration firecracker::live_vm_oom_classified_memory_limit_exceeded
+     Summary [  37.944s] 14 tests run: 14 passed, 486 skipped
+fc-live-sandbox exit=0
+
+>> 2026-11-19T19:24:51Z sandbox + daemon suites, CI linux env (FC embedded; base image built from the tree by build.rs)
+     Summary [ 258.290s] 1258 tests run: 1258 passed, 4 skipped
+skipping/DEFERRED lines: 87
+      1 live_happy_path: in-guest bun 1.4.4
+      1 live_recipe_launch_provisions_sandbox: in-guest node v24.22.1
+suites exit=0
+-rw-r--r--. 1 dustin dustin 125990978 2026-11-19T11:25:53 target/debug/build/proxenos-sandbox-386df044cd8fb384/out/proxenos-base-image.tar.zst
+f05ecd06a86a1d6fd70e69024fa5ced073720bf7724f1ff77298d031dfa79519  target/debug/build/proxenos-sandbox-386df044cd8fb384/out/proxenos-base-image.tar.zst
+f05ecd06a86a1d6fd70e69024fa5ced073720bf7724f1ff77298d031dfa79519  /home/dustin/.cache/proxenos-base-image-bun-bump.tar.zst
+
+>> 2026-11-19T19:30:23Z Linux rootfs boot with the in-guest bun printed (--no-capture)
+live_happy_path: in-guest bun 1.4.4
+        PASS [   1.807s] (1/1) proxenos-daemon::integration sandbox_live_e2e::live_happy_path_create_exec_destroy
+     Summary [   1.809s] 1 test run: 1 passed, 761 skipped
+live-happy-path exit=0
+
+>> 2026-11-19T19:30:32Z guards: after
+G1 OK: localhost/proxenos-ci-app:current unchanged
+G2 OK: shared base image unchanged
+
+>> ALL rc=0
+outputs: /home/dustin/fleet/proxenos-bun-bump/out-ad9a6a9a-2 (win guest for the mjolnir batch: /home/dustin/fleet/proxenos-bun-bump/out-ad9a6a9a-2/win/unpacked/{bzImage,rootdisk.vhdx})
+legs ssh rc=0

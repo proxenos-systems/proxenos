@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-mesh/src/keyfile.rs b/crates/proxenos-mesh/src/keyfile.rs
+index 72b7c2fc9..7bd5f4ee0 100644
+--- a/crates/proxenos-mesh/src/keyfile.rs
++++ b/crates/proxenos-mesh/src/keyfile.rs
+@@ -635,7 +635,7 @@ fn write_new_owner_only(
+             }),
+             Err(e) => Some(KeyfileError::io(path, e)),
+         };
+-        if let Some(refusal) = refusal {
++        if let Some(refusal) = refusal.filter(|_| false) {
+             drop(file);
+             let removed = std::fs::remove_file(path);
+             if removed.is_err() {

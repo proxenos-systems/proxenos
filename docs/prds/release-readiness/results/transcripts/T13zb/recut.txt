@@ -1,0 +1,23 @@
+recut head=eba288d094a3630e2dbe72547732f6da6e8c13ea unspliced-ci=d2ea163c6e4ec04d71df745f4fbee6e9d68564f9c9fe4398dc2c562fa992fcad date=Wed Dec  9 18:01:21 PST 2026
+G1-fc-env-dropped how=apply same-lines index=[index 2576c4d13..adf71b720 100644] old=dc981593e176be4a new=2b15a7afec0086352c22d7a84aa0f196e476279cd87b5cc999805d8798d2503d
+G2-kvm-exit0 how=apply same-lines index=[index 2576c4d13..949210d2d 100644] old=04dfeafe1314a4ec new=f7af5fe9ff9c11208ed334ff9fb6ff290c1667aa0160114ec01caea1eb832005
+G3-fc-live-if-never how=apply same-lines index=[index 2576c4d13..f6300a437 100644] old=047c121bf2cccef2 new=6e311b4d9a8d3f3164dd15429f7109a2dd644b6862e9a9d0f26280be0e319b83
+G4-fc-guest-arm-eq how=apply same-lines index=[index 2576c4d13..61db75fad 100644] old=c29e1421af6bd82e new=72b1d7d36550df89f6fcef899eaebcab7a94fc5fe97b976a6e301e8d06f7096f
+G5-fc-continue-on-error how=apply same-lines index=[index 2576c4d13..494a02554 100644] old=e52e9607151d3f8b new=bdbdf939a954341eed42ae9f33fc7d771750f267e511e381fec4f07eb0f4a2e2
+G6-fc-nextest-or-true how=apply same-lines index=[index 2576c4d13..45a63e8bd 100644] old=27dfefcaf38c3331 new=69c287e588216be23d644a96b9cf5cf090fc4d0b926d45d5558560e841f39ce4
+G7-fc-second-exit0 how=apply same-lines index=[index 2576c4d13..f619c9a54 100644] old=26f9e4beaa5c5d92 new=c83aa691edcfa879fad7cb38eefe2bfecba12120b9a4914aa687ff484ef08c3d
+G8-fc-bare-exit how=apply same-lines index=[index 2576c4d13..54475dc30 100644] old=cc462a80cb9ceba4 new=bdfe586ff20faec28ce9d4644cd74def4f66adb0d15bc2141faa6d7f9d089bf2
+G9-fc-arms-swapped how=apply same-lines index=[index 2576c4d13..8129ccfab 100644] old=9690d6290c00edd9 new=a25468672a0ce9880407c028035b058de7feeb15a727e7691a147db8cb1071ac
+G10-fc-comment-expression how=apply same-lines index=[index 2576c4d13..ba780e6b4 100644] old=264946c7cc847e15 new=2798b4dbecda9b6e7f3e430c15c93bf4aab902b4323e69ee2bcfdbd427b06e9c
+C1-fc-comment-only how=apply same-lines index=[index 2576c4d13..894442238 100644] old=cc1c46757f7e7ff3 new=a0812799ef9f0f16cece5022c3445fd6d8bcf7e38edaaae62e357c461c9852b6
+G1-fc-env-dropped.patch diff-without-index-lines=0
+G10-fc-comment-expression.patch diff-without-index-lines=0
+G2-kvm-exit0.patch diff-without-index-lines=0
+G3-fc-live-if-never.patch diff-without-index-lines=0
+G4-fc-guest-arm-eq.patch diff-without-index-lines=0
+G5-fc-continue-on-error.patch diff-without-index-lines=0
+G6-fc-nextest-or-true.patch diff-without-index-lines=0
+G7-fc-second-exit0.patch diff-without-index-lines=0
+G8-fc-bare-exit.patch diff-without-index-lines=0
+G9-fc-arms-swapped.patch diff-without-index-lines=0
+C1-fc-comment-only.patch diff-without-index-lines=0

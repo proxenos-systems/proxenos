@@ -1,0 +1,13 @@
+diff --git a/tools/evidence/evidence.mjs b/tools/evidence/evidence.mjs
+index ffbef74e..bb757552 100644
+--- a/tools/evidence/evidence.mjs
++++ b/tools/evidence/evidence.mjs
+@@ -416,7 +416,7 @@ export function collectVerdicts({ repo = REPO, scopes = SCOPES, record, show, fr
+       ...homes.map((p) => [p, "~"]),
+     ].sort((a, b) => b[0].length - a[0].length).map(([p, to]) => ({ p, to, windows: /^(?:[A-Za-z]:\\|\\\\)/.test(p) }));
+     const shortenValue = (v) => {
+-      const pre = /^(?:panoptest:|--[A-Za-z0-9][A-Za-z0-9-]*=)?/.exec(v)[0];
++      const pre = /^(?:panoptest:|--[A-Za-z0-9][A-Za-z0-9-]*=|\\\\\?\\(?=[A-Za-z]:\\))?/.exec(v)[0];
+       const rest = v.slice(pre.length);
+       for (const { p, to, windows } of targets) {
+         if (rest === p || rest.startsWith(`${p}/`) || (windows && rest.startsWith(`${p}\\`))) return pre + to + rest.slice(p.length);

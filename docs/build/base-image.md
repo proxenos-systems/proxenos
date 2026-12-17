@@ -30,7 +30,7 @@ LTS (with npm/npx/corepack;
 `COPY --from` a digest-pinned `node:24-trixie-slim` donor stage —
 v1.0/phase-4 design-notes decision 4, every first-class harness is
 Node; the layering refinement is `docs/future/0015`), Bun (the `bun`
-binary `COPY --from` a digest-pinned `oven/bun:1.4.2-debian` donor — the
+binary `COPY --from` a digest-pinned `oven/bun:1.4.4-debian` donor — the
 in-repo offload CLI prefers it over Node, and it links only glibc so no
 extra packages are needed), and the entrypoint binary. The
 cleanup pass removes documentation, man pages, info pages, all
@@ -75,7 +75,7 @@ Current pins (in `assets/base-image/Containerfile`):
 ```
 FROM debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f54704f99cb061d2c5a
 FROM node:24-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea AS node
-FROM docker.io/oven/bun:1.4.2-debian@sha256:4f6e31d1a54d6a3dd312daef655fc998101b5043d52e12592ac293ef04b9bc73 AS bun
+FROM docker.io/oven/bun:1.4.4-debian@sha256:93d5032fe06d163427822dc1598f420363759bb18155c9cc90eb1be05a64a19e AS bun
 ```
 
 Debian digest captured 2026-05-07 via `skopeo inspect
@@ -83,9 +83,9 @@ docker://debian:trixie-slim`. Node donor digest (multi-arch index;
 Node v24.22.1, the Active LTS) captured 2026-10-21 via `docker buildx
 imagetools inspect node:24-trixie-slim` (was Node v24.16.0, `05c08ce4…`,
 captured 2026-06-09; 24.22.1 is the eMudhra-distrust floor). Bun donor digest (multi-arch
-index; Bun 1.4.2, matching `.bun-version`) captured 2026-10-01 via
-`docker buildx imagetools inspect oven/bun:1.4.2-debian` (was Bun 1.3.14,
-`9dba1a1b…`, captured 2026-06-17). The same three digests (Debian +
+index; Bun 1.4.4, matching `.bun-version`) captured 2026-11-17 via
+`docker buildx imagetools inspect oven/bun:1.4.4-debian` (was Bun 1.4.2,
+`4f6e31d1…`, captured 2026-10-01). The same three digests (Debian +
 Node + Bun) are pinned in `assets/macos-guest/Containerfile`,
 `assets/windows-guest/Containerfile`, and
 `assets/firecracker-guest/Containerfile` — bump each pin in lockstep across
@@ -325,6 +325,49 @@ The current artifact's expected SHA-256 (refresh whenever the inputs
 change):
 
 ```
+# release-readiness Bun 1.4.4 (2026-11-19) — the guest images at
+# `ad9a6a9a`: the Bun donor oven/bun:1.4.4-debian (`93d5032f…`), and no
+# BUN_G3_EXCEPTION in assets/guest-trust-check.sh. The Firecracker
+# builds (CI and Odin) and the Windows build logged `guest-trust-check: ok
+# (node 24.22.1, bun 1.4.4)`, as did the macOS build; the Linux rootfs's own
+# check line was not captured. Logs: results/transcripts/BunBump/ (release-
+# readiness PRD).
+#
+#   * Firecracker guest (proxenos-firecracker-guest.tar.zst) — the CI artifact
+#     of the head (`guest-image-firecracker`, run 44522949960; the guest that
+#     run's `linux` lane booted for its live tier):
+#       625b0b8d5983b8275bd4e14353584a6154092c41e00ad30c8f1b397e6b4f2f9c
+#     vmlinux d3ecb779… = FCGUEST_VMLINUX_SHA256, the pin. An Odin
+#     build of the head (podman; booted by the sandbox crate's live tier on
+#     Odin) differs, cross-host as T9 measured: archive
+#       1d9caccc058fe5b61b2d7a7d95778a5f0024d2584cb6d7e613ce2e113a36a5d0
+#     132,482,190 bytes; rootdisk.ext4
+#       66b44c2c56f5fee9d953515739d2caf3405443f752062735178086525a17663e
+#
+#   * Windows HCS guest (proxenos-windows-guest.tar.zst) — built on Odin by
+#     build.sh from the head's tree. NOT booted:
+#     owed/release-readiness/t9/79.
+#       - rootdisk.raw (ext4)  sha256 = 5b2ec4d9d809a51789b33ed06a471e6ab5e6168465375be79577c96b5d9aac78
+#         the anchor; NOT shipped.
+#       - rootdisk.vhdx        sha256 = d07e7a1779692be37fcaa62b557432a654927ff16417558eba07a525c62eac48
+#         486,539,264 bytes, PER-CAPTURE (qemu-img header GUIDs); the first
+#         Odin run's.
+#       - archive              sha256 = 3a202c2d07351193a52b2622d42ae6bbf07433f1293fd7c7559d77415c5b9be2
+#         130,563,794 bytes, per-capture; the first Odin run's.
+#     bzImage e224dcfb… = WINGUEST_BZIMAGE_SHA256.
+#
+#   * Linux rootfs (proxenos-base-image.tar.zst) — built on Odin by build.rs
+#     from the head's tree; booted on Odin (live_happy_path_create_exec_destroy,
+#     in-guest bun 1.4.4):
+#       f05ecd06a86a1d6fd70e69024fa5ced073720bf7724f1ff77298d031dfa79519
+#     125,990,978 bytes.
+#
+#   * macOS AVF guest (proxenos-macos-guest.tar.zst) — the build.rs OUT_DIR
+#     artifact of the full gate (the same in four build dirs); the AVF live
+#     test at `ce7dbd40`, whose assets/ and sandbox build.rs equal the
+#     head's, printed in-guest bun 1.4.4:
+#       6bb32b39e8c5c51f7a8ed2e8c3fbe3826c5d65fdd09f900d15685bce54e0743c
+#
 # release-readiness eMudhra distrust (2026-10-25) — the guest images of PR
 # #718 at its CI-accepted head `68161e46`: the Node donor 24.22.1
 # (`43b9ba11…`), ca-certificates 20250419+deb13u1 from trixie-security, and

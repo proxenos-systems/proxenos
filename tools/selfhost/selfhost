@@ -1070,7 +1070,7 @@ prepare_artifact() {
 # (an empty placeholder → no rootfs to unpack → `sandbox create` fails) — the
 # default, exactly as macOS CI builds. Linux-first; macOS deferred (leave its
 # knob unset). NOTE: sandbox capability is provable only by a real agent launch,
-# not by the memory-backend `smoke`.
+# not by the routing-only `smoke`.
 build() {
     local profile_flag="" empty base_img macos_img mode
 
@@ -1296,20 +1296,37 @@ stamp() {
     printf '%s' "$stamped"
 }
 
-# Boot a candidate binary in full isolation (throwaway port + temp state +
-# memory backend) and confirm GET /v1/models == 200. No collision with the
-# running daemon, no keychain touch, no inference cost.
+# Boot a candidate binary in full isolation (throwaway port + temp state + the
+# default credential backend, its doctor skipped) and confirm GET /v1/models ==
+# 200. No collision with the running daemon, no keychain touch, no inference
+# cost.
 smoke() {
-    local bin="$1" tmp pid rc=1
+    local bin="$1" tmp pid rc=1 probe=0
+    # A smoke port anything already listens on is refused before anything
+    # boots, the seat's own daemon included: the candidate's failed HTTP bind
+    # only warns, so the occupant could answer the wait below for it. Only a
+    # refused connection (curl's exit 7) reads as free: a listener that
+    # answers, or one that accepts and never answers, refuses.
+    curl -s -o /dev/null --max-time 3 "http://127.0.0.1:$SMOKE_PORT/" 2>/dev/null || probe=$?
+    if [ "$probe" -ne 7 ]; then
+        warn "something already listens on 127.0.0.1:$SMOKE_PORT; set SELFHOST_SMOKE_PORT to a free port"
+        return 1
+    fi
     tmp="$(mktemp -d)"
     info "smoke-testing $(basename "$bin") on 127.0.0.1:$SMOKE_PORT (isolated)..."
     # Isolate the IPC socket too, not just the state dir: proxd's socket path is
     # $XDG_RUNTIME_DIR/proxenos-<uid>.sock (then $TMPDIR), and Listener::bind
     # removes-and-rebinds on AddrInUse — so without pinning these to the throwaway
     # dir the smoke daemon would HIJACK the running daemon's socket. (Mirrors how
-    # cargo-nextest isolates its test daemons.) The smoke also uses --backend
-    # memory + a throwaway HTTP port, so it touches no keychain and no :8645.
-    XDG_RUNTIME_DIR="$tmp" TMPDIR="$tmp" "$bin" --backend memory --state-dir "$tmp" \
+    # cargo-nextest isolates its test daemons.) The smoke runs the default
+    # credential backend, as an installed seat does, so it never asks for a
+    # test-only one. On an empty state dir only the backend doctor's probe would
+    # reach the keychain, and PROXENOS_SKIP_BACKEND_DOCTOR skips it; startup's
+    # reconcile walks credential rows, and there are none. So it touches no
+    # keychain. docs/architecture/invariants.md calls that variable a test/dev
+    # hatch, never a shipped posture: it is set for this throwaway daemon only,
+    # never for the seat's own.
+    PROXENOS_SKIP_BACKEND_DOCTOR=1 XDG_RUNTIME_DIR="$tmp" TMPDIR="$tmp" "$bin" --state-dir "$tmp" \
         --http-listen "127.0.0.1:$SMOKE_PORT" --log-level warn \
         >"$tmp/smoke.log" 2>&1 &
     pid=$!

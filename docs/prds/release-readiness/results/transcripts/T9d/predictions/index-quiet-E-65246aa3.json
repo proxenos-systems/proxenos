@@ -1,0 +1,23 @@
+[
+ {
+  "splice": "KT3b",
+  "tests": [
+   "test(=door::the_door_limits_carry_a_request_at_the_cap_and_refuse_one_over_it)"
+  ],
+  "patch": "KT3b.patch"
+ },
+ {
+  "splice": "S44",
+  "tests": [
+   "test(=door::the_door_limits_carry_a_request_at_the_cap_and_refuse_one_over_it)"
+  ],
+  "patch": "S44.patch"
+ },
+ {
+  "splice": "K5",
+  "tests": [
+   "test(=slots::tests::door_pins::a_mark_is_read_in_one_observation_of_the_slot)"
+  ],
+  "patch": "K5.patch"
+ }
+]

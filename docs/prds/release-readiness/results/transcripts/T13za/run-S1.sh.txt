@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+set -u
+cd ~/workspace/proxenos-wt/handshake-deadline
+P=S1-no-handshake-deadline.patch
+F=crates/proxenos-ipc/src/transport.rs
+C2=e79c400000c35fc79c41fc3a64769cb691b6d2fa
+FILTER='test(=transport::tests::a_handshake_that_never_completes_frees_its_slot_by_the_deadline)'
+[ "$(git rev-parse HEAD)" = "$C2" ] || { echo "STOP: HEAD is not commit 2"; exit 3; }
+[ -z "$(git status --porcelain)" ] || { echo "STOP: tree not clean"; exit 3; }
+clean_sha=$(shasum -a 256 $F | cut -d' ' -f1); echo "unspliced $F $clean_sha"
+trap 'git apply -R $P 2>/dev/null; true' EXIT
+git apply $P || { echo "STOP: apply failed"; trap - EXIT; exit 3; }
+git diff -- $F | cmp -s - $P || { echo "STOP: applied patch differs (offset?)"; exit 3; }
+echo "spliced $F $(shasum -a 256 $F | cut -d' ' -f1)"; echo "porcelain: $(git status --porcelain | tr '\n' ' ')"
+echo "=== S1"
+panoptest run discriminate-package --root "$PWD" --param package=proxenos-ipc --param features=mesh --param filter="$FILTER"; echo "S1 exit $?"
+git apply -R $P || { echo "STOP: reverse failed"; exit 3; }
+trap - EXIT
+[ "$(shasum -a 256 $F | cut -d' ' -f1)" = "$clean_sha" ] && [ -z "$(git status --porcelain)" ] || { echo "STOP: not back to clean"; exit 3; }
+echo "restored clean"
+echo "=== control"
+panoptest run discriminate-package --root "$PWD" --param package=proxenos-ipc --param features=mesh --param filter="$FILTER"; echo "control exit $?"
+echo "final porcelain: [$(git status --porcelain)] head $(git rev-parse HEAD)"

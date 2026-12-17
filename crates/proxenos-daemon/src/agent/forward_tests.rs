@@ -1193,17 +1193,20 @@ fn the_relay_gate_excludes_exactly_the_reasons_this_door_authors() {
 #[test]
 fn the_two_key_holding_reasons_are_authored_by_the_serving_seat() {
     // `peer_stream_limit` is refused in the mesh layer's accept path, a
-    // different CRATE from `sign_capacity`'s serve loop; `mesh_agent.rs` carries
+    // different CRATE from `sign_capacity`'s serve loop; `mesh_ssh_agent.rs` carries
     // only a doc comment explaining its absence. The audit crate's cross-crate
     // scrape mould (a built path + `read_to_string`) is what reaches it.
     let serving = [
         (
             "sign_capacity",
-            concat!(env!("CARGO_MANIFEST_DIR"), "/src/mesh_agent.rs"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/src/mesh_ssh_agent.rs"),
         ),
         (
             "peer_stream_limit",
-            concat!(env!("CARGO_MANIFEST_DIR"), "/../proxenos-mesh/src/agent.rs"),
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../proxenos-mesh/src/ssh_agent.rs"
+            ),
         ),
     ];
     let door = door_sources();

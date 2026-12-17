@@ -227,6 +227,7 @@ Every stream the test period adds or changes. Numbers marked N are in
 | Per-connection byte counters (only if D1 builds them) | bytes sent and received per live connection | inside the relay → our `AccessControl` | RAM, beside the connection | until `on_disconnect` |
 | Rolling per-mesh counters (only if D1 builds them) | root fingerprint → bytes over the rolling window (N18); no IPs, no endpoint ids, no time series | free box; read on-box only (finding #10's form) | RAM | the window rolls over; a restart ends it; never written to disk or the journal |
 | Relayed datagrams | end-to-end-encrypted QUIC payloads, source and destination endpoint ids | seat → free box → seat | RAM queues | transit only |
+| Relay QUIC address discovery (a free box runs agora with `[relay.tls]`, so it serves it on UDP 7842) | a prober's source IP and UDP port as the box sees them, and the QUIC/TLS connection state; no endpoint id, no voucher and no certificate (the prober presents none), though the box could join the UDP port to a seat's relay connection by IP and timing | any prober → the free box, which returns that address to the prober | box RAM only; not the journal | the connection's life: a seat keeps one connection per address family open while that box is in its map; it ends when the seat stops, when the box restarts, or after 35 s without traffic |
 | iroh-relay's `sent_to` map | source endpoint id → destinations it sent to (`server/clients.rs:36,215`); D1 binds each relation to the admitted tenant/connection so a later endpoint owner gets no cross-root departure notification | inside the relay | RAM | at most until the SOURCE's last connection closes; D1 may discard stale relations earlier |
 | The deny-list | root fingerprint and expiry per entry | operator, on-box CLI → file → relay (read-only) | a file on the box: not version-controlled, excluded from snapshots | the relay ignores an entry past its expiry (N14); the file keeps it until the CLI prunes, which the box contract runs on a timer at most every N14b, so file retention ≤ N14 + N14b |
 | Free-box journal | info: summary counts only; identifying lines at `debug`, which a serving box never emits | free box → journald | volatile journal, or a stated `MaxRetentionSec` (N16) | volatile: until reboot; else N16 |
@@ -363,8 +364,10 @@ entry and its expiry, never automatic.
 - **T8.8's two sessions:** B7's live D6 coordination run is clause 1,
   recorded in `T8.8a.jsonl`; B8's local bounded-egress assertion and its
   discriminating splice are clause 3, recorded in `T8.8b.jsonl`.
-  `assert-bounded-egress.sh` is runbook-invoked, not run by iOS CI
-  (`invariants.md`, Root's egress rule). Each session collects on its OWN
+  Since owed/release-readiness/t9/23 (2026-10-29), CI's `agent-hooks` job
+  also runs `assert-bounded-egress.sh` on the real tree (`invariants.md`,
+  Root's egress rule); B8's local run stays that session's own clause-3
+  evidence. Each session collects on its OWN
   CI-accepted head and registers its own close block, so neither inherits
   proof from the other's earlier or independently built tree.
 - **The plumbing** (`tools/evidence/README.md` is the contract). The

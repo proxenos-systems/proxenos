@@ -4,6 +4,10 @@
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** cost
+> **Blocking:** None: Nothing today: `create` calls its rollback
+> (`crates/proxenos-sandbox/src/backend/native_windows_vm.rs:1085`). The cost is a later
+> regression there going unnoticed on the HCS tier, which only a live test on the Windows seat
+> could catch (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-29 — #788's `/review` (high, fable), its finding at `native_windows_vm.rs:1076`; number reserved by proxenos-cf
 
 ## The gap

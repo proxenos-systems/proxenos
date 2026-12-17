@@ -1,10 +1,11 @@
 # owed/release-readiness/t9/47 — A busy slot's reclaim has no bound
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** hardening
 > **Owed-because:** later-phase
-> **Blocking:** None (the arbiter's default; not an operator ruling, and the operator may set it).
+> **Blocking:** None (the arbiter's default; not an operator ruling, and the operator may set it). (kept by rr-owed-bulk-1117-1)
 > **Filed:** 2026-11-16 — rr-join-r2, from #857's delta review (finding 4), on the arbiter's ruling; number assigned by proxenos-cf
+> **Fixed:** PR #867, 312283db (2026-11-17) — candidate (b): a prune tick that finds a slot due for reclaim but its decision lock busy marks it prune-pending, every new intake on a marked slot (a member's publish and the door's) refuses as detached BEFORE it takes the decision lock, and the next tick takes the lock and reclaims it; a tick that finds the slot no longer due clears the mark; the intake reads the mark only while the slot is still due (da8d66c7), so a mark that a fill or a renewed horizon left behind refuses nothing; the bound is two ticks, provisional pending the review rounds; deviations: the mark is read outside the registry lock as a hint, and the detach is still decided under the lock; each intake's read of the mark has its own pin and splice, and the intake reads the mark as void while the slot has a live connection, as prune does (cf03ef99, #867's first review round); the two-tick bound holds when each decision in flight ends within a tick (the mark stops new intakes only). Proved to discriminate by the T9d batch at 65246aa3: the door's (slots.rs:417) by `a_slot_held_busy_at_every_tick_is_reclaimed_within_two_ticks` (S16, `door_offer` ignores the mark: `20261201-015913Z-60950-000000` MET at its predicted line), the publish path's (slots.rs:379) by `a_slot_held_busy_by_publishes_is_reclaimed_within_two_ticks` (S16p: `20261201-015921Z-61169-000000` MET at its predicted line), the still-due read by `a_mark_left_by_a_tick_during_a_fill_refuses_nothing_after_it` (S23: `20261201-020456Z-68806-000000` MET at its predicted line), and the live-connection read by `a_mark_on_a_slot_with_a_live_connection_refuses_nothing` (S26: `20261201-020507Z-69037-000000` MET at its predicted line); the agora control `20261201-015505Z-55858-000000` VIOLATED; release-readiness README, T9d's close text.
 
 ## The gap
 

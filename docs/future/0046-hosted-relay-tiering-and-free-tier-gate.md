@@ -96,7 +96,7 @@ through Proxenos relays as fallback is the paid feature"** — and never as
 or direct-peer cheap or free, hosted-relayed more expensive or metered") and
 ADR 0005's principle that paid tiers correspond to genuine infrastructure
 costs. No published promise constrains the choice: the repo ships no FAQ,
-and the README deliberately records the hard CGNAT↔NAT pairing as
+and the README deliberately records the measured CGNAT↔NAT pairs as
 *relay-carried, not direct* — hedged, never "add a relay and everything is
 free."
 

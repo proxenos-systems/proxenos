@@ -1,0 +1,2 @@
+crates/proxenos-identity/src/sqlite.rs:412:17: delete match arm "suspended" in UserRow::into_user
+crates/proxenos-identity/src/sqlite.rs:413:17: delete match arm "deleted" in UserRow::into_user

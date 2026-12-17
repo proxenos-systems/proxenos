@@ -1,0 +1,4 @@
+    thread 'tests::retired_audit_kinds_are_never_constructed' (176321396) panicked at crates/proxenos-audit/src/lib.rs:2425:9:
+    no line under crates/ may build or quote a RETIRED audit kind (docs/architecture/invariants.md, Audit & identity): [
+        "<worktree>/crates/proxenos-audit/../proxenos-audit/src/sqlite.rs:5: names MeshA2aServedPayload, the RETIRED mesh.a2a_served, outside a decode; use MeshStoaServedPayload",
+    ]

@@ -1,6 +1,6 @@
 # future/0057 — entitlement deployment rings: pre-release, beta, and production
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** design-input
 > **Blocking:** **Gate BETA** of the release-readiness PRD
 > (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Was recorded as
@@ -16,6 +16,9 @@
 > reason to record it now is that the obvious shortcut — `comp add` from CI —
 > hands automation a credential granting entitlement to arbitrary roots, which
 > is the admin surface ADR 0028 declined, arriving as "CI has SSH".
+> **Resolved:** release-readiness W2b (2026-11-15) — the beta ring, built at W2,
+> runs apart from production, and production refused a beta-issued voucher at its
+> issuer check; close text in the PRD, §Close texts, 2026-12-12 block.
 
 ## Background
 

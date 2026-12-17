@@ -6,10 +6,14 @@
 # (the C24 crash-on-probe row read INSTRUMENT; the C25 corpus row counted
 # five where libFuzzer counts three; the bound rows admitted 0 and 1800) — plus
 # a target's seed archive (owed t8/07): fuzz.sh's extraction and
-# scripts/fuzz-seed-archive.py, the committed zips included.
+# scripts/fuzz-seed-archive.py, the committed zips included. Every fuzz.sh
+# row also checks the counts file the fuzz suites' declared parser reads:
+# its exact JSON on a run that measured, none on a usage or INSTRUMENT exit.
 #
-# No toolchain is touched: a fake `cargo`, `rustup` and `mktemp -d` on PATH answer the
-# script's calls from FAKE_* variables, and FUZZ_ROOT points the script at a
+# No toolchain is touched: a fake `cargo`, `rustup` and `mktemp` on PATH answer the
+# script's calls from FAKE_* variables (a file mktemp passes through to the
+# real one unless FAKE_MKTEMP_FILE_FAILS_AT names its ordinal; the fake's own
+# comment below), and FUZZ_ROOT points the script at a
 # scratch tree holding both stub packages (manifest, lock, corpus); the fake
 # cargo checks each call names the package its target belongs to. One line per row,
 # PASS/FAIL; exit 1 if any row failed. Registered as panoptest's
@@ -82,11 +86,23 @@ case "${1:-} ${2:-}" in
   *) echo "fake cargo: unexpected call: $*" >&2; exit 99 ;;
 esac
 EOF
-# `mktemp -d`, fuzz.sh's extraction dir alone: records the path, so a row can
-# check it is gone on any exit path, or fails on request.
+# mktemp, in two roles. `mktemp -d` (fuzz.sh's extraction dir) records the
+# path, so a row can check it is gone on any exit path, or fails on request.
+# A file mktemp passes through, unless FAKE_MKTEMP_FILE_FAILS_AT names its
+# ordinal in the run (counted per row): a new file mktemp in fuzz.sh shifts
+# the ordinals the no-metadata-file and no-log-file rows name.
 cat >"$T/bin/mktemp" <<'EOF'
 #!/usr/bin/env bash
-[ "${1:-}" = -d ] || exec "$FAKE_REAL_MKTEMP" "$@"
+if [ "${1:-}" != -d ]; then
+  # FAKE_MKTEMP_FILE_FAILS_AT=N: the Nth file (not dir) mktemp of the run
+  # fails and prints nothing, counted in FAKE_MKTEMP_FILE_CALLS.
+  if [ -n "${FAKE_MKTEMP_FILE_FAILS_AT:-}" ]; then
+    n=$(( $(cat "$FAKE_MKTEMP_FILE_CALLS" 2>/dev/null || echo 0) + 1 ))
+    echo "$n" >"$FAKE_MKTEMP_FILE_CALLS"
+    [ "$n" -ne "$FAKE_MKTEMP_FILE_FAILS_AT" ] || exit 1
+  fi
+  exec "$FAKE_REAL_MKTEMP" "$@"
+fi
 [ -z "${FAKE_MKTEMP_D_FAILS:-}" ] || exit 1
 [ -z "${FAKE_MKTEMP_D_PRINTS_NOTHING:-}" ] || exit 0
 dir="$("$FAKE_REAL_MKTEMP" -d)" || exit 1
@@ -120,31 +136,46 @@ corpus
 
 SEED_LINE='INFO: seed corpus: files: 3 min: 5b max: 5b total: 15b rss: 40Mb'
 CRASH_TRANSCRIPT=$'==1== ERROR: libFuzzer: deadly signal\nSUMMARY: libFuzzer: deadly signal\nMS: 0 ; base unit: 0000000000000000000000000000000000000000\nartifact_prefix=\'fuzz/artifacts/framing/\'; Test unit written to fuzz/artifacts/framing/crash-da39a3ee5e6b4b0d3255bfef95601890afd80709'
+SLOW_TRANSCRIPT=$'Slowest unit: 12 s:\nartifact_prefix=\'fuzz/artifacts/tbs/\'; Test unit written to fuzz/artifacts/tbs/slow-unit-da39a3ee5e6b4b0d3255bfef95601890afd80709'
 BUILD_ERROR=$'error[E0425]: cannot find value `nope` in this scope\nError: failed to build fuzz script'
 
 fails=0
 nightly="$(sed -n 's/^NIGHTLY=//p' scripts/fuzz.sh)"
 # row <name> <expected exit> <stdout must match (regex, or "")> <stdout must NOT match (regex, or "")> -- <fuzz.sh args>
+# Every row also checks the counts file panoptest's declared parser reads:
+# exactly WANT_COUNTS when the row sets it, else none (a usage or INSTRUMENT
+# exit). NO_COUNTS=1 runs with PANOPTEST_COUNTS_FILE empty, as CI does;
+# COUNTS_AT points it somewhere else.
+COUNTS="$T/counts.json"
 row() {
   local name="$1" want="$2" must="$3" mustnot="$4"
   shift 5
-  local out got
+  local out got cf="${COUNTS_AT:-$COUNTS}" got_counts=""
+  [ -z "${NO_COUNTS:-}" ] || cf=""
+  rm -f "$COUNTS"
   out="$(PATH="$T/bin:$PATH" FUZZ_ROOT="$T" FAKE_BROKER="$B" FAKE_MESH_CERT="$M" \
     FAKE_EXPECT_DIR="${FAKE_EXPECT_DIR:-$B}" \
     FAKE_EXPECT_NIGHTLY="$nightly" FAKE_EXPECT_MODE="${1:-}" \
     FAKE_EXPECT_TARGET="${2:-}" FAKE_EXPECT_SECONDS="${3:-}" \
+    PANOPTEST_COUNTS_FILE="$cf" \
     "${FUZZ_SH:-scripts/fuzz.sh}" "$@" 2>&1)"
   got=$?
+  [ ! -e "$COUNTS" ] || got_counts="$(cat "$COUNTS")"
   local verdict=PASS
   [ "$got" = "$want" ] || verdict="FAIL (exit $got, want $want)"
   if [ -n "$must" ] && ! grep -qE -- "$must" <<<"$out"; then verdict="FAIL (stdout lacks /$must/)"; fi
   if [ -n "$mustnot" ] && grep -qE -- "$mustnot" <<<"$out"; then verdict="FAIL (stdout has /$mustnot/)"; fi
+  [ "$got_counts" = "${WANT_COUNTS:-}" ] || verdict="FAIL (counts '$got_counts', want '${WANT_COUNTS:-}')"
   echo "$verdict  $name"
   if [ "$verdict" != PASS ]; then fails=$((fails + 1)); printf '%s\n' "$out" | sed 's/^/    | /'; fi
 }
 
 # preflight: the pins and the license quote
-row preflight-clean 0 '^preflight: nightly-[0-9-]+, cargo-fuzz 0\.13\.2, ' 'INSTRUMENT' -- preflight
+WANT_COUNTS='{"run": 2, "failed": 0}' \
+  row preflight-clean 0 '^preflight: nightly-[0-9-]+, cargo-fuzz 0\.13\.2, ' 'INSTRUMENT' -- preflight
+NO_COUNTS=1 row preflight-clean-without-a-counts-file 0 '^preflight: nightly-' 'INSTRUMENT' -- preflight
+COUNTS_AT="$T/no-such-dir/counts.json" \
+  row preflight-unwritable-counts-is-instrument 3 '^INSTRUMENT: could not write the counts' '' -- preflight
 FAKE_CARGO_FUZZ=0.12.0 \
   row preflight-unpinned-cargo-fuzz 3 '^INSTRUMENT: cargo-fuzz 0\.12\.0 is not the pinned cargo-fuzz 0\.13\.2' '' -- preflight
 for pkg in "$B" "$M"; do
@@ -162,9 +193,10 @@ for target in voucher_decode verify_voucher verify_basic_voucher; do
   mkdir -p "$M/corpus/$target"
   printf 'seed1' >"$M/corpus/$target/one"
   FAKE_EXPECT_DIR="$M" FAKE_TRANSCRIPT='INFO: seed corpus: files: 1 min: 5b max: 5b total: 5b rss: 40Mb' \
+    WANT_COUNTS='{"run": 1, "failed": 0}' \
     row "replay-runs-$target-in-mesh-cert" 0 "^replay: $target — 1 seed\(s\) replayed clean" 'INSTRUMENT' -- replay "$target"
-  FAKE_EXPECT_DIR="$M" \
-    row "explore-runs-$target-in-mesh-cert" 0 '' 'usage:|INSTRUMENT' -- explore "$target" 60
+  FAKE_EXPECT_DIR="$M" WANT_COUNTS='{"run": 1, "failed": 0}' \
+    row "explore-runs-$target-in-mesh-cert" 0 "^explore: $target — 60s, no finding" 'usage:|INSTRUMENT' -- explore "$target" 60
 done
 
 # A target's seed archive: extracted beside the named seeds, counted with them,
@@ -194,15 +226,16 @@ extraction_is_gone() {
 }
 make_archive table-entry-1 table-entry-2
 FAKE_EXPECT_DIR="$M" FAKE_EXPECT_ENTRY=table-entry-1 FAKE_TRANSCRIPT='INFO: seed corpus: files: 3 min: 2b max: 5b total: 9b rss: 40Mb' \
-  row replay-counts-the-archive-with-the-named-seeds 0 '^replay: verify_voucher — 3 seed\(s\) replayed clean' 'INSTRUMENT' -- replay verify_voucher
+  WANT_COUNTS='{"run": 3, "failed": 0}' row replay-counts-the-archive-with-the-named-seeds 0 '^replay: verify_voucher — 3 seed\(s\) replayed clean' 'INSTRUMENT' -- replay verify_voucher
 extraction_is_gone replay
 FAKE_EXPECT_DIR="$M" FAKE_EXPECT_ENTRY=table-entry-1 FAKE_TRANSCRIPT='INFO: seed corpus: files: 1 min: 5b max: 5b total: 5b rss: 40Mb' \
   row replay-refuses-a-run-that-skipped-the-archive 3 "^INSTRUMENT: libFuzzer did not report 'seed corpus: files: 3'" '' -- replay verify_voucher
 extraction_is_gone replay-instrument
-FAKE_EXPECT_DIR="$M" FAKE_EXPECT_ENTRY=table-entry-1 FAKE_EXIT=77 \
+FAKE_EXPECT_DIR="$M" FAKE_EXPECT_ENTRY=table-entry-1 FAKE_EXIT=77 FAKE_TRANSCRIPT="$CRASH_TRANSCRIPT" \
+  WANT_COUNTS='{"run": 3, "failed": 1}' \
   row replay-crash-with-an-archive-keeps-its-status 77 '^replay: verify_voucher — exited 77' 'INSTRUMENT' -- replay verify_voucher
 extraction_is_gone replay-crash
-FAKE_EXPECT_DIR="$M" FAKE_EXPECT_ENTRY=table-entry-2 \
+FAKE_EXPECT_DIR="$M" FAKE_EXPECT_ENTRY=table-entry-2 WANT_COUNTS='{"run": 1, "failed": 0}' \
   row explore-passes-the-archive-second 0 '' 'usage:|INSTRUMENT' -- explore verify_voucher 60
 extraction_is_gone explore
 # No temp dir, whether mktemp fails or prints nothing: refused, and nothing
@@ -296,12 +329,36 @@ for target in voucher_decode verify_voucher verify_basic_voucher; do
 done
 
 # replay: libFuzzer's count rules (C25), then the status before the count (C24)
-FAKE_TRANSCRIPT="$SEED_LINE" \
+FAKE_TRANSCRIPT="$SEED_LINE" WANT_COUNTS='{"run": 3, "failed": 0}' \
   row replay-counts-like-libfuzzer 0 '^replay: framing — 3 seed\(s\) replayed clean' 'INSTRUMENT' -- replay framing
-FAKE_TRANSCRIPT="$CRASH_TRANSCRIPT" FAKE_EXIT=1 \
+FAKE_TRANSCRIPT="$CRASH_TRANSCRIPT" FAKE_EXIT=1 WANT_COUNTS='{"run": 3, "failed": 1}' \
   row replay-crash-on-probe-is-the-crash 1 'crash-da39a3ee' 'INSTRUMENT' -- replay framing
+# A nonzero exit with no libFuzzer artifact measured nothing: INSTRUMENT, the
+# build error still in the output above it.
 FAKE_TRANSCRIPT="$BUILD_ERROR" FAKE_EXIT=101 \
-  row replay-build-error-is-the-build-error 101 'E0425' 'INSTRUMENT' -- replay framing
+  row replay-build-error-is-instrument 3 '^INSTRUMENT: cargo fuzz run exited 101 for framing with no libFuzzer artifact' '' -- replay framing
+FAKE_TRANSCRIPT="$BUILD_ERROR" FAKE_EXIT=101 \
+  row replay-build-error-keeps-the-build-output 3 'E0425' '' -- replay framing
+FAKE_TRANSCRIPT="$CRASH_TRANSCRIPT" FAKE_EXIT=1 WANT_COUNTS='{"run": 1, "failed": 1}' \
+  row explore-crash-is-the-crash 1 '^explore: tbs — exited 1' 'INSTRUMENT' -- explore tbs 60
+FAKE_TRANSCRIPT="$BUILD_ERROR" FAKE_EXIT=101 \
+  row explore-build-error-is-instrument 3 '^INSTRUMENT: cargo fuzz run exited 101 for tbs with no libFuzzer artifact' '' -- explore tbs 60
+# A temp file mktemp could not make is an instrument fault before the run,
+# never a crash misread as one with no artifact (fuzz.sh runs without -e): the
+# preflight's metadata file, then each run's log (the 2nd file mktemp). Through
+# the fake, not TMPDIR: BSD mktemp falls back to /tmp when TMPDIR is missing.
+FAKE_MKTEMP_FILE_FAILS_AT=1 FAKE_MKTEMP_FILE_CALLS="$T/mktemp-calls-preflight" \
+  row preflight-no-metadata-file-is-instrument 3 '^INSTRUMENT: could not make a temp file' '' -- preflight
+FAKE_MKTEMP_FILE_FAILS_AT=2 FAKE_MKTEMP_FILE_CALLS="$T/mktemp-calls-replay" \
+FAKE_TRANSCRIPT="$CRASH_TRANSCRIPT" FAKE_EXIT=1 \
+  row replay-no-log-file-is-instrument-before-the-run 3 '^INSTRUMENT: could not make a temp file' 'crash-da39a3ee' -- replay framing
+FAKE_MKTEMP_FILE_FAILS_AT=2 FAKE_MKTEMP_FILE_CALLS="$T/mktemp-calls-explore" \
+FAKE_TRANSCRIPT="$CRASH_TRANSCRIPT" FAKE_EXIT=1 \
+  row explore-no-log-file-is-instrument-before-the-run 3 '^INSTRUMENT: could not make a temp file' 'crash-da39a3ee' -- explore tbs 60
+# A slow input's slow-unit- file is no finding: a run killed after it
+# (137, the OOM killer) measured nothing.
+FAKE_TRANSCRIPT="$SLOW_TRANSCRIPT" FAKE_EXIT=137 \
+  row explore-slow-unit-then-killed-is-instrument 3 '^INSTRUMENT: cargo fuzz run exited 137 for tbs with no libFuzzer artifact' '' -- explore tbs 60
 FAKE_TRANSCRIPT='INFO: A corpus is not provided, starting from an empty corpus' \
   row replay-no-corpus-is-instrument 3 '^INSTRUMENT: libFuzzer ran framing without the corpus' '' -- replay framing
 FAKE_TRANSCRIPT='INFO: seed corpus: files: 2 min: 5b max: 5b total: 10b rss: 40Mb' \
@@ -330,7 +387,7 @@ for shape in directory-link parent-cycle newline-name dot-file leading-dash dang
     self-link) ln -s link "$B/corpus/framing/link"; expected=0 ;;
   esac
   if [ "$expected" -eq 1 ]; then
-    FAKE_TRANSCRIPT='INFO: seed corpus: files: 1 min: 5b max: 5b total: 5b rss: 40Mb' \
+    FAKE_TRANSCRIPT='INFO: seed corpus: files: 1 min: 5b max: 5b total: 5b rss: 40Mb' WANT_COUNTS='{"run": 1, "failed": 0}' \
       row "replay-counts-$shape" 0 '^replay: framing — 1 seed\(s\) replayed clean' 'INSTRUMENT' -- replay framing
   else
     row "replay-does-not-count-$shape" 3 '^INSTRUMENT: empty corpus' '' -- replay framing
@@ -345,7 +402,7 @@ for t in 0 000 1501 1800 99999999999999999999 60x -5 ''; do
   row "explore-refuses-time-[$t]" 2 '^usage:' '' -- explore tbs "$t"
 done
 for t in 1 600 1500; do
-  row "explore-admits-time-[$t]" 0 '' 'usage:' -- explore tbs "$t"
+  WANT_COUNTS='{"run": 1, "failed": 0}' row "explore-admits-time-[$t]" 0 '' 'usage:' -- explore tbs "$t"
 done
 row explore-missing-time 2 '^usage:' '' -- explore tbs
 row unknown-target 2 '^usage:' '' -- replay nope

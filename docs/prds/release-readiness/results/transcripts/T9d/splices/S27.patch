@@ -1,0 +1,11 @@
+--- a/crates/proxenos-agora/src/door.rs
++++ b/crates/proxenos-agora/src/door.rs
+@@ -545,7 +545,7 @@
+         // clock cannot represent is no deadline: `+` would panic, and the
+         // timer library's own fallback is a finite far-future instant.
+         let read = match accepted.checked_add(self.bounds.read_deadline) {
+-            Some(deadline) => tokio::time::timeout_at(deadline, reading).await,
++            Some(_) => tokio::time::timeout(self.bounds.read_deadline, reading).await,
+             None => Ok(reading.await),
+         };
+         let (stream, body) = match read {

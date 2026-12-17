@@ -1,0 +1,27 @@
+fc:
+total 622168
+-rw-r--r--. 1 dustin dustin 132482190 Nov 19 10:56 proxenos-firecracker-guest.tar.zst
+-rw-r--r--. 1 dustin dustin 520093696 Nov 19 10:55 rootdisk.ext4
+drwxr-xr-x. 1 dustin dustin        40 Nov 19 10:56 unpacked
+-rwxr-xr-x. 1 dustin dustin  51000016 Nov 19 10:56 vmlinux
+
+fc/unpacked:
+total 557712
+-rw-r--r--. 1 dustin dustin 520093696 Dec 31  1969 rootdisk.ext4
+-rwxr-xr-x. 1 dustin dustin  51000016 Dec 31  1969 vmlinux
+
+win:
+total 565024
+-rw-r--r--. 1 dustin dustin  13067264 Nov 19 10:58 bzImage
+-rw-r--r--. 1 dustin dustin 130563794 Nov 19 10:58 proxenos-windows-guest.tar.zst
+-rw-r--r--. 1 dustin dustin 486539264 Nov 19 10:57 rootdisk.vhdx
+drwxr-xr-x. 1 dustin dustin        40 Nov 19 10:58 unpacked
+
+win/unpacked:
+total 487900
+-rw-r--r--. 1 dustin dustin  13067264 Dec 31  1969 bzImage
+-rw-r--r--. 1 dustin dustin 486539264 Dec 31  1969 rootdisk.vhdx
+132482190 fc/proxenos-firecracker-guest.tar.zst
+520093696 fc/unpacked/rootdisk.ext4
+130563794 win/proxenos-windows-guest.tar.zst
+486539264 win/unpacked/rootdisk.vhdx

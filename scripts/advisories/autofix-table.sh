@@ -5,7 +5,8 @@
 # The table over the advisories lane's frontend-autofix scripts:
 # bun-lock-guard.ts against synthetic lockfiles, audit-delta.sh against
 # synthetic audits, bun-lock-age.ts against a file:// fake registry, and
-# fetch-verified-lock.sh against a fake gh, plus bun's own lifecycle-script
+# fetch-verified-lock.sh against a fake gh, check-bun-lock-age.sh against a
+# fake `bun audit fix` in scratch git repos, plus bun's own lifecycle-script
 # behaviour against a loopback fake registry.
 # Each row discriminates a failure the lane must not have: a wide lockfile
 # change (the #339/#706 shape: a peer bump dragging @tauri-apps/*) or a key
@@ -14,7 +15,7 @@
 # entry passing the registry + age check.
 #
 # No network beyond loopback: synthetic locks and audits, a file:// and a
-# 127.0.0.1 fake registry. Needs bash, jq, openssl, tar and bun (BUN=... overrides; the lane runs it under the .bun-version
+# 127.0.0.1 fake registry. Needs bash, git, jq, openssl, tar and bun (BUN=... overrides; the lane runs it under the .bun-version
 # pin in the verify job). One line per row, PASS/FAIL; exit 1 if any row
 # failed.
 set -uo pipefail
@@ -198,8 +199,9 @@ FETCH="$PWD/scripts/advisories/fetch-verified-lock.sh"
 mkdir -p "$T/fbin"
 cat >"$T/fbin/gh" <<'EOF'
 #!/usr/bin/env bash
-# Answers `run view --json jobs --jq F`, `run view --job J --log` and
-# `run download --name N --dir D` from FAKE_* files; anything else fails.
+# Answers `run view --json jobs --jq F`, `run view --job J --log`,
+# `api <the run's artifacts> --jq F` and `run download --name N --dir D`
+# from FAKE_* files; anything else fails.
 jqf=""; job=""; dir=""; log=0
 args=("$@")
 while [ $# -gt 0 ]; do
@@ -210,6 +212,9 @@ while [ $# -gt 0 ]; do
 done
 case "${args[0]} ${args[1]}" in
   "run view") if [ "$log" = 1 ]; then [ "$job" = 77 ] || exit 98; cat "$FAKE_LOG"; else jq -r "$jqf" "$FAKE_JOBS"; fi ;;
+  "api --paginate") [ "${args[2]}" = "repos/o/r/actions/runs/123/artifacts?per_page=100" ] || exit 96
+    [ -z "$FAKE_API_FAIL" ] || exit 1
+    jq -r "$jqf" "$FAKE_ARTS" ;;
   "run download") case " ${args[*]} " in *" --name bun-autofix-verified "*) ;; *) exit 97 ;; esac
     [ -f "$FAKE_LOCK" ] || exit 0; cp "$FAKE_LOCK" "$dir/bun.lock" ;;
   *) echo "fake gh: unexpected: ${args[*]}" >&2; exit 99 ;;
@@ -219,10 +224,12 @@ chmod +x "$T/fbin/gh"
 mkdir -p "$T/repo/app" && echo '{"base":1}' >"$T/repo/app/bun.lock"
 printf '{"fixed":1}\n' >"$T/fetched.lock"
 FSHA="$(openssl dgst -sha256 -r "$T/fetched.lock" | cut -d' ' -f1)"
-jobs_json() { jq -n --arg c "$1" '{jobs: [{name: "frontend-autofix", conclusion: "success", databaseId: 76}, {name: "frontend-autofix-verify", conclusion: $c, databaseId: 77}]}' >"$T/jobs.json"; }
+arts() { # arts <n>: the run lists n artifacts named bun-autofix-verified (and the hand-off)
+  jq -n --argjson n "$1" '{artifacts: ([{id: 1, name: "bun-autofix"}] + [range($n) | {id: (. + 10), name: "bun-autofix-verified"}])}' >"$T/arts.json"; }
+jobs_json() { arts 1 && jq -n --arg c "$1" '{jobs: [{name: "frontend-autofix", conclusion: "success", databaseId: 76}, {name: "frontend-autofix-verify", conclusion: $c, databaseId: 77}]}' >"$T/jobs.json"; }
 fetch() { # fetch <log text>: run the script in the scratch repo; the copy lands in $T/repo/app/bun.lock
   printf '%s\n' "$1" >"$T/flog.txt"; echo '{"base":1}' >"$T/repo/app/bun.lock"
-  (cd "$T/repo" && env PATH="$T/fbin:$PATH" FAKE_JOBS="$T/jobs.json" FAKE_LOG="$T/flog.txt" FAKE_LOCK="$T/fetched.lock" bash "$FETCH" 123 o/r)
+  (cd "$T/repo" && env PATH="$T/fbin:$PATH" FAKE_JOBS="$T/jobs.json" FAKE_LOG="$T/flog.txt" FAKE_LOCK="$T/fetched.lock" FAKE_ARTS="$T/arts.json" FAKE_API_FAIL="${FAKE_API_FAIL:-}" bash "$FETCH" 123 o/r)
 }
 copied() { cmp -s "$T/repo/app/bun.lock" "$T/fetched.lock"; }
 untouched() { [ "$(cat "$T/repo/app/bun.lock")" = '{"base":1}' ]; }
@@ -248,7 +255,85 @@ row "fetch: two different VERIFIED-SHA256 lines -> nothing copied" f_two_lines
 row "fetch: the artifact does not hash to the logged sha -> nothing copied" f_mismatch
 row "fetch: two jobs named frontend-autofix-verify -> nothing copied" f_two_verify_jobs
 row "fetch: the artifact holds no bun.lock -> nothing copied" f_no_lock_in_artifact
+f_two_artifacts() { jobs_json success && arts 2 && ! fetch "x VERIFIED-SHA256 $FSHA" >"$T/g.out" 2>&1 && untouched &&
+  grep -q "lists 2 artifacts named bun-autofix-verified, not exactly one" "$T/g.out"; }
+f_no_artifact() { jobs_json success && arts 0 && ! fetch "x VERIFIED-SHA256 $FSHA" >"$T/g.out" 2>&1 && untouched &&
+  grep -q "lists 0 artifacts named bun-autofix-verified, not exactly one" "$T/g.out"; }
 row "fetch: a run id that is not a number -> nothing copied" f_bad_run
+row "fetch: two artifacts named bun-autofix-verified (the t9/31 drill's shape), even with the hash matching -> nothing copied" f_two_artifacts
+row "fetch: no artifact of that name -> nothing copied" f_no_artifact
+f_list_fails() { jobs_json success && ! FAKE_API_FAIL=1 fetch "x VERIFIED-SHA256 $FSHA" >"$T/g.out" 2>&1 && untouched &&
+  grep -q "could not list run 123's artifacts" "$T/g.out"; }
+row "fetch: the artifact listing fails -> nothing copied" f_list_fails
+
+# ---- check-bun-lock-age.sh: a person's bun.lock change, in a scratch repo ----
+# The PR gate (ci.yml's app job) over bun-lock-age.ts: the age exemption is
+# exactly the targets of `bun audit fix --dry-run` over the BASE lock. A
+# fake bun answers that one command from FAKE_PLAN (and records the lock it
+# was run over); anything else runs the real bun.
+PRGATE="$PWD/scripts/check-bun-lock-age.sh"
+cat >"$T/fbin/bun" <<'EOF'
+#!/usr/bin/env bash
+if [ "$1 $2 $3 $4" = "audit fix --dry-run --json" ]; then
+  cp bun.lock "$FAKE_SEEN"
+  [ -z "${FAKE_PLAN_WRITES:-}" ] || echo '{}' >bun.lock
+  [ -z "${FAKE_PLAN_INSTALLS:-}" ] || mkdir node_modules
+  cat "$FAKE_PLAN"
+  exit 1
+fi
+exec "$REAL_BUN" "$@"
+EOF
+chmod +x "$T/fbin/bun"
+REAL_BUN="$(command -v "$BUN")"
+b_repo() { # a scratch repo whose base commit holds app/ with base.lock
+  B="$T/b$RANDOM$RANDOM"
+  mkdir -p "$B/app" && cp "$T/base.lock" "$B/app/bun.lock" && echo '{"name":"app"}' >"$B/app/package.json" &&
+    printf '[install]\nminimumReleaseAge = 259200\n' >"$B/app/bunfig.toml" &&
+    (cd "$B" && git init -q && git config user.email t@t && git config user.name t && git config commit.gpgsign false &&
+      git add -A && git commit -qm base)
+}
+plan() { jq -n '{dryRun: true, fixes: [$ARGS.positional[] | split("@") | {name: .[0], to: .[1]}]}' --args "$@" >"$T/plan.json"; }
+prgate() { # prgate: run the gate in $B against its base commit
+  (cd "$B" && env PATH="$T/fbin:$PATH" BUN="$T/fbin/bun" REAL_BUN="$REAL_BUN" FAKE_PLAN="$T/plan.json" FAKE_SEEN="$T/seen.lock" \
+    NOW_EPOCH="$NOW" NPM_REGISTRY="file://$T/npm" bash "$PRGATE" HEAD)
+}
+b_unchanged() { b_repo && rm -f "$T/seen.lock" && prgate >"$T/g.out" 2>&1 &&
+  grep -qx "OK    app/bun.lock unchanged since HEAD" "$T/g.out" && [ ! -e "$T/seen.lock" ]; }
+b_old() { b_repo && plan && lock "$B/app/bun.lock" 5.9.3 3.4.13 && prgate >"$T/g.out" 2>&1 &&
+  grep -qx "OK    devalue: devalue@5.9.3 — matches the registry; published 10 d ago" "$T/g.out"; }
+b_young() { b_repo && plan && lock "$B/app/bun.lock" 5.9.4 3.4.13 &&
+  refuses "FAIL  devalue: devalue@5.9.4 — published 24 h ago, under the 72 h minimum" prgate; }
+b_target() { b_repo && plan dompurify@3.4.16 && lock "$B/app/bun.lock" 5.9.0 3.4.16 && prgate >"$T/g.out" 2>&1 &&
+  grep -q "OK    dompurify: dompurify@3.4.16 — matches the registry; the lowest safe release of a package this fix clears, age-exempt" "$T/g.out"; }
+b_not_target() { b_repo && plan dompurify@3.4.14 && lock "$B/app/bun.lock" 5.9.0 3.4.16 &&
+  refuses "FAIL  dompurify: dompurify@3.4.16 — published 1 h ago" prgate; }
+b_over_base() { b_repo && rm -f "$T/seen.lock" && plan && lock "$B/app/bun.lock" 5.9.3 3.4.13 && prgate >"$T/g.out" 2>&1 &&
+  cmp -s "$T/seen.lock" "$T/base.lock"; }
+b_no_plan() { b_repo && echo '{}' >"$T/plan.json" && lock "$B/app/bun.lock" 5.9.3 3.4.13 &&
+  refuses "FAIL  bun audit fix --dry-run gave no plan over HEAD's lock" prgate; }
+b_plan_writes() { b_repo && plan && lock "$B/app/bun.lock" 5.9.3 3.4.13 &&
+  FAKE_PLAN_WRITES=1 refuses "FAIL  bun audit fix --dry-run wrote to its copy" prgate; }
+b_base_lacks() { # b_base_lacks <file>: the base commit has no app/<file>; the change adds a lock
+  b_repo && (cd "$B" && git rm -q "app/$1" && git commit -qm "no $1") && plan &&
+    lock "$B/app/bun.lock" 5.9.3 3.4.13 && (cd "$B" && git add app/bun.lock) &&
+    refuses "FAIL  app/$1 is not at HEAD: no plan to read" prgate; }
+b_no_base_lock() { b_base_lacks bun.lock; }
+b_no_base_manifest() { b_base_lacks package.json; }
+b_no_base_bunfig() { b_base_lacks bunfig.toml; }
+b_plan_installs() { b_repo && plan && lock "$B/app/bun.lock" 5.9.3 3.4.13 &&
+  FAKE_PLAN_INSTALLS=1 refuses "FAIL  bun audit fix --dry-run wrote to its copy" prgate; }
+row "pr gate: app/bun.lock unchanged -> pass, no plan read" b_unchanged
+row "pr gate: a 10-day-old release added -> pass" b_old
+row "pr gate: a 1-day-old release added -> refused" b_young
+row "pr gate: a 1-hour-old release that is exactly the base dry-run's target -> exempt" b_target
+row "pr gate: a fresher release than the dry-run's target -> refused" b_not_target
+row "pr gate: the dry-run runs over the BASE lock, not the PR's" b_over_base
+row "pr gate: the dry-run gives no plan -> refused" b_no_plan
+row "pr gate: the dry-run writes to its copy -> refused" b_plan_writes
+row "pr gate: the dry-run creates node_modules in its copy -> refused" b_plan_installs
+row "pr gate: the base has no app/bun.lock -> refused, no plan to read" b_no_base_lock
+row "pr gate: the base has no app/package.json -> refused, no plan to read" b_no_base_manifest
+row "pr gate: the base has no app/bunfig.toml -> refused, no plan to read" b_no_base_bunfig
 
 # ---- bun's lifecycle-script behaviour, which the lane relies on -----------
 # The fix job runs no package code because every install passes

@@ -76,7 +76,16 @@ struct CeremonyRequest: Equatable {
         init(name: String, endpointIDHex: String, capabilityPubkeyHex: String? = nil) {
             self.name = name
             self.endpointIDHex = endpointIDHex
-            self.capabilityPubkeyHex = capabilityPubkeyHex
+            self.capabilityPubkeyHex = capabilityPubkeyHex == "" ? nil : capabilityPubkeyHex
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            self.init(
+                name: try container.decode(String.self, forKey: .name),
+                endpointIDHex: try container.decode(String.self, forKey: .endpointIDHex),
+                capabilityPubkeyHex: try container.decodeIfPresent(
+                    String.self, forKey: .capabilityPubkeyHex))
         }
     }
 
@@ -87,9 +96,10 @@ struct CeremonyRequest: Equatable {
         let uuid: String
         /// The 32-byte Ed25519 iroh EndpointId, lowercase hex.
         let endpointIDHex: String
-        /// The 32-byte Ed25519 capability public key, lowercase hex —
-        /// REQUIRED per member (validated at decode; optional in the type
-        /// for the same additive-schema reason as [`Member`]).
+        /// The 32-byte Ed25519 capability public key, lowercase hex, or
+        /// nil: a member may hold none (a relay's coordinator). Absent and
+        /// the empty string are one value, nil, from construction on; a
+        /// present key is validated at decode.
         let capabilityPubkeyHex: String?
 
         var id: String { uuid }
@@ -103,7 +113,16 @@ struct CeremonyRequest: Equatable {
         init(uuid: String, endpointIDHex: String, capabilityPubkeyHex: String? = nil) {
             self.uuid = uuid
             self.endpointIDHex = endpointIDHex
-            self.capabilityPubkeyHex = capabilityPubkeyHex
+            self.capabilityPubkeyHex = capabilityPubkeyHex == "" ? nil : capabilityPubkeyHex
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            self.init(
+                uuid: try container.decode(String.self, forKey: .uuid),
+                endpointIDHex: try container.decode(String.self, forKey: .endpointIDHex),
+                capabilityPubkeyHex: try container.decodeIfPresent(
+                    String.self, forKey: .capabilityPubkeyHex))
         }
 
         func endpointID() throws -> Data {
@@ -113,10 +132,8 @@ struct CeremonyRequest: Equatable {
             return bytes
         }
 
-        func capabilityPubkey() throws -> Data {
-            guard let hex = capabilityPubkeyHex, !hex.isEmpty else {
-                throw CeremonyRequestError.missingCapabilityKey(uuid)
-            }
+        func capabilityPubkey() throws -> Data? {
+            guard let hex = capabilityPubkeyHex, !hex.isEmpty else { return nil }
             guard let bytes = Data(hexString: hex), bytes.count == 32 else {
                 throw CeremonyRequestError.badCapabilityKey(uuid)
             }
@@ -133,8 +150,9 @@ struct CeremonyRequest: Equatable {
     struct New: Equatable {
         /// The 32-byte Ed25519 iroh EndpointId, lowercase hex.
         let endpointIDHex: String
-        /// The 32-byte Ed25519 capability public key, lowercase hex —
-        /// REQUIRED per member (validated at decode).
+        /// The 32-byte Ed25519 capability public key, lowercase hex, or
+        /// nil when the member holds none (absent and "" are one value from
+        /// construction on; a present key is validated at decode).
         let capabilityPubkeyHex: String?
         /// Untrusted advisory display text — rendered as an EDITABLE
         /// proposal, bounded by `DeviceIdentity.petnameError`, never
@@ -146,7 +164,7 @@ struct CeremonyRequest: Equatable {
             proposedPetname: String? = nil
         ) {
             self.endpointIDHex = endpointIDHex
-            self.capabilityPubkeyHex = capabilityPubkeyHex
+            self.capabilityPubkeyHex = capabilityPubkeyHex == "" ? nil : capabilityPubkeyHex
             self.proposedPetname = proposedPetname
         }
 
@@ -164,10 +182,8 @@ struct CeremonyRequest: Equatable {
             return bytes
         }
 
-        func capabilityPubkey() throws -> Data {
-            guard let hex = capabilityPubkeyHex, !hex.isEmpty else {
-                throw CeremonyRequestError.missingCapabilityKey(label)
-            }
+        func capabilityPubkey() throws -> Data? {
+            guard let hex = capabilityPubkeyHex, !hex.isEmpty else { return nil }
             guard let bytes = Data(hexString: hex), bytes.count == 32 else {
                 throw CeremonyRequestError.badCapabilityKey(label)
             }
@@ -179,9 +195,9 @@ struct CeremonyRequest: Equatable {
     /// phone-signed ceiling on whose relay infrastructure may observe the
     /// conceded metadata envelope. Authorization + service metadata, never
     /// a mesh peer. `name` is the stable human handle (the diff/selection
-    /// key); `url` is the enforcement key (canonical https — the decode
-    /// pre-validates exactly what mint enforces); `region` is advisory
-    /// display/grouping, optional.
+    /// key); `url` is the enforcement key (canonical https, already in its
+    /// canonical spelling — the decode runs mint's own set rule through
+    /// the shim); `region` is advisory display/grouping, optional.
     struct Relay: Codable, Equatable, Identifiable {
         let name: String
         let url: String
@@ -193,32 +209,6 @@ struct CeremonyRequest: Equatable {
             self.name = name
             self.url = url
             self.region = region
-        }
-
-        /// The mint rules, mirrored on-phone (the ADR 0019 canonical-form
-        /// rider): parseable https URL, non-empty host, no trailing dot, no
-        /// userinfo/query/fragment. Returns the normalized form (lowercased
-        /// host, default port dropped, empty path = "/") — the uniqueness
-        /// key, approximating the crate's parsed-URL equality; the crate
-        /// re-validates authoritatively at mint.
-        func normalizedURL() throws -> String {
-            guard let components = URLComponents(string: url),
-                components.scheme?.lowercased() == "https",
-                let host = components.host, !host.isEmpty
-            else {
-                throw CeremonyRequestError.badRelayURL(name)
-            }
-            guard !host.hasSuffix(".") else {
-                throw CeremonyRequestError.badRelayURL(name)
-            }
-            guard components.user == nil, components.password == nil,
-                components.query == nil, components.fragment == nil
-            else {
-                throw CeremonyRequestError.badRelayURL(name)
-            }
-            let port = components.port.flatMap { $0 == 443 ? nil : ":\($0)" } ?? ""
-            let path = components.path.isEmpty ? "/" : components.path
-            return "https://\(host.lowercased())\(port)\(path)"
         }
     }
 
@@ -399,10 +389,24 @@ struct CeremonyRequest: Equatable {
     /// both keys — the imported artifact's bytes are the ceremony; on-phone
     /// petname edits land in the petname map, never rewrite the ledger),
     /// then relays (the v3 entry shape). Count prefixes make the block
-    /// boundaries unambiguous. Phone-internal only — it never crosses a
-    /// language or wire boundary.
+    /// boundaries unambiguous. A request with any member that carries no
+    /// capability key folds instead under the domain
+    /// `proxenos-ceremony-request-v{version}-framed-v1` plus NUL, with every
+    /// capability slot length-prefixed (0 or 32 bytes), so a missing key
+    /// cannot shift entry boundaries; a fully keyed request folds exactly as
+    /// above, so earlier ledger entries still match. Phone-internal only — it
+    /// never crosses a language or wire boundary.
     var canonicalDigest: String {
-        var bytes = Data("proxenos-ceremony-request-v\(version)\u{0}".utf8)
+        // Selective framing: one keyless member (absent or "", one path)
+        // moves the whole request to the framed domain; a fully keyed
+        // request keeps the original domain and raw 32-byte slots.
+        let framed =
+            existing.contains { ($0.capabilityPubkeyHex ?? "").isEmpty }
+            || new.contains { ($0.capabilityPubkeyHex ?? "").isEmpty }
+        var bytes = Data(
+            (framed
+                ? "proxenos-ceremony-request-v\(version)-framed-v1\u{0}"
+                : "proxenos-ceremony-request-v\(version)\u{0}").utf8)
         Self.appendLengthPrefixed(Data(ceremonyID.utf8), to: &bytes)
         var epoch = installedEpoch.bigEndian
         withUnsafeBytes(of: &epoch) { bytes.append(contentsOf: $0) }
@@ -414,8 +418,13 @@ struct CeremonyRequest: Equatable {
                 var entry = Data()
                 Self.appendLengthPrefixed(Data(member.uuid.utf8), to: &entry)
                 entry.append(Data(hexString: member.endpointIDHex.lowercased()) ?? Data())
-                entry.append(
-                    Data(hexString: member.capabilityPubkeyHex?.lowercased() ?? "") ?? Data())
+                let capability =
+                    Data(hexString: member.capabilityPubkeyHex?.lowercased() ?? "") ?? Data()
+                if framed {
+                    Self.appendLengthPrefixed(capability, to: &entry)
+                } else {
+                    entry.append(capability)
+                }
                 return entry
             }
             .sorted { $0.lexicographicallyPrecedes($1) }
@@ -431,8 +440,13 @@ struct CeremonyRequest: Equatable {
                 Self.appendLengthPrefixed(
                     Data((member.proposedPetname ?? "").utf8), to: &entry)
                 entry.append(Data(hexString: member.endpointIDHex.lowercased()) ?? Data())
-                entry.append(
-                    Data(hexString: member.capabilityPubkeyHex?.lowercased() ?? "") ?? Data())
+                let capability =
+                    Data(hexString: member.capabilityPubkeyHex?.lowercased() ?? "") ?? Data()
+                if framed {
+                    Self.appendLengthPrefixed(capability, to: &entry)
+                } else {
+                    entry.append(capability)
+                }
                 return entry
             }
             .sorted { $0.lexicographicallyPrecedes($1) }
@@ -572,10 +586,11 @@ extension CeremonyRequest.New: Codable {
         guard !container.contains(.uuid) else {
             throw CeremonyRequestError.newCarriesUUID(petname ?? "unnamed")
         }
-        self.endpointIDHex = try container.decode(String.self, forKey: .endpointIDHex)
-        self.capabilityPubkeyHex = try container.decodeIfPresent(
-            String.self, forKey: .capabilityPubkeyHex)
-        self.proposedPetname = petname
+        self.init(
+            endpointIDHex: try container.decode(String.self, forKey: .endpointIDHex),
+            capabilityPubkeyHex: try container.decodeIfPresent(
+                String.self, forKey: .capabilityPubkeyHex),
+            proposedPetname: petname)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -659,7 +674,9 @@ extension CeremonyRequest: Codable {
             guard endpoints.insert(member.endpointIDHex.lowercased()).inserted else {
                 throw CeremonyRequestError.duplicateEndpointID(member.uuid)
             }
-            guard capabilities.insert(capabilityHex).inserted else {
+            // An empty slot is "no key" and never collides (the
+            // certificate crate's rule): several keyless members coexist.
+            guard capabilityHex.isEmpty || capabilities.insert(capabilityHex).inserted else {
                 throw CeremonyRequestError.duplicateCapabilityKey(member.uuid)
             }
         }
@@ -681,7 +698,7 @@ extension CeremonyRequest: Codable {
             guard endpoints.insert(member.endpointIDHex.lowercased()).inserted else {
                 throw CeremonyRequestError.duplicateEndpointID(member.label)
             }
-            guard capabilities.insert(capabilityHex).inserted else {
+            guard capabilityHex.isEmpty || capabilities.insert(capabilityHex).inserted else {
                 throw CeremonyRequestError.duplicateCapabilityKey(member.label)
             }
         }
@@ -691,19 +708,12 @@ extension CeremonyRequest: Codable {
         guard let relays = try container.decodeIfPresent([Relay].self, forKey: .relays) else {
             throw CeremonyRequestError.missingRelays
         }
-        var relayNames = Set<String>()
-        var relayURLs = Set<String>()
-        for relay in relays {
-            guard !relay.name.isEmpty else {
-                throw CeremonyRequestError.badRelayName
-            }
-            guard relayNames.insert(relay.name).inserted else {
-                throw CeremonyRequestError.duplicateRelayName(relay.name)
-            }
-            let normalized = try relay.normalizedURL()
-            guard relayURLs.insert(normalized).inserted else {
-                throw CeremonyRequestError.duplicateRelayURL(relay.name)
-            }
+        // Mint's own set rule, so this door refuses exactly what mint
+        // refuses; a refused entry is named by position, never by its text.
+        if let refusal = try MeshCertFFI.relaySetInputError(
+            relays.map { FFIRelay(name: $0.name, url: $0.url, region: $0.region ?? "") })
+        {
+            throw CeremonyRequestError.badRelayEntry(refusal.position, refusal.reason)
         }
         // `grants` is REQUIRED (v5): a missing key is a stale v4 composer,
         // refused loudly — never read as "the plane untouched" (which is a
@@ -1470,15 +1480,12 @@ enum CeremonyRequestError: Error, LocalizedError, Equatable {
     case badPetname(String, String)
     case badEndpointID(String)
     case duplicateEndpointID(String)
-    case missingCapabilityKey(String)
     case badCapabilityKey(String)
     case capabilityEqualsEndpoint(String)
     case duplicateCapabilityKey(String)
     case missingRelays
-    case badRelayName
-    case badRelayURL(String)
-    case duplicateRelayName(String)
-    case duplicateRelayURL(String)
+    /// `(position, reason)`: the 1-based entry and mint's own refusal.
+    case badRelayEntry(Int, String)
 
     // --- the v5 grant block (gortyn/1.1 Chunk E) ---
     case missingGrants
@@ -1566,9 +1573,6 @@ enum CeremonyRequestError: Error, LocalizedError, Equatable {
             return "Member “\(label)” has a malformed endpoint_id (expected 32 bytes of hex)."
         case .duplicateEndpointID(let label):
             return "Member “\(label)” repeats another member's endpoint_id."
-        case .missingCapabilityKey(let label):
-            return "Member “\(label)” carries no capability_pubkey — version "
-                + "\(CeremonyRequest.supportedVersion) requires one per member."
         case .badCapabilityKey(let label):
             return "Member “\(label)” has a malformed capability_pubkey (expected 32 bytes "
                 + "of hex)."
@@ -1581,15 +1585,8 @@ enum CeremonyRequestError: Error, LocalizedError, Equatable {
             return "The request carries no relays key — version "
                 + "\(CeremonyRequest.supportedVersion) requires it (an EMPTY list is the "
                 + "explicit LAN-only posture; a missing key is a stale composer)."
-        case .badRelayName:
-            return "A relay entry has an empty name."
-        case .badRelayURL(let name):
-            return "Relay “\(name)” has a malformed URL — expected a canonical https URL "
-                + "(non-empty host, no trailing dot, no userinfo/query/fragment)."
-        case .duplicateRelayName(let name):
-            return "Relay name “\(name)” appears more than once."
-        case .duplicateRelayURL(let name):
-            return "Relay “\(name)” repeats another relay's URL."
+        case .badRelayEntry(let position, let reason):
+            return "Relay entry \(position) is refused: \(reason)."
         case .missingGrants:
             return "The request carries no grants key — version "
                 + "\(CeremonyRequest.supportedVersion) requires it (a ceremony that "

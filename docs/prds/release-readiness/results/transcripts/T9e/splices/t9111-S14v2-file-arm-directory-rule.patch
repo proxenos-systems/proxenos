@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-ipc/src/dir_custody.rs b/crates/proxenos-ipc/src/dir_custody.rs
+index 823d3ed66..cebd4a92c 100644
+--- a/crates/proxenos-ipc/src/dir_custody.rs
++++ b/crates/proxenos-ipc/src/dir_custody.rs
+@@ -200,7 +200,7 @@ pub fn state_custody(
+ ) -> Result<(), CustodyViolation> {
+     let owner_admitted = match object {
+         StateObject::Directory => security.owner_sid == daemon_sid,
+-        StateObject::File => file_owner_admitted(&security.owner_sid, daemon_sid),
++        StateObject::File => security.owner_sid == daemon_sid,
+     };
+     if !owner_admitted {
+         return Err(CustodyViolation::Owner(security.owner_sid.clone()));

@@ -1,0 +1,13 @@
+2026-11-26 12:05:22 CST
+panoptest 0.6.0-dev
+== SPLICE Sf-backoff-zero spliced-file 9a8da7cb672c8b49
+suite discriminate-package: MET (strong evidence, 6.7s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261126-180522Z-86176-000000
+full output: .panoptest/runs/20261126-180522Z-86176-000000/
+== CONTROL (unspliced head)
+suite discriminate-package: VIOLATED (strong evidence, 3.5s, tool exit 0)
+tests: 1 run, 1 passed, 0 failed, 0 skipped
+run 20261126-180529Z-88245-000000
+full output: .panoptest/runs/20261126-180529Z-88245-000000/
+2026-11-26 12:05:33 CST

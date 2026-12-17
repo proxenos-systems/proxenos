@@ -13,8 +13,8 @@ it, and what to check when something queues.
 
 | job (workflow; bare = ci.yml) | runs on | lever (repo variable) | unset ⇒ |
 |---|---|---|---|
-| `linux` | guest pool on frigg (hlin/syn) for `pull_request` runs; queue and main-push runs are always hosted (2026-10-08) | `vars.LINUX_RUNNER` (pull requests only) | `ubuntu-latest` |
-| `linux-app-check`, `linux-app-build` (one lever for both) | hosted `ubuntu-22.04` while the lever is unset (since 2026-10-08); the guest pool's ubuntu-22.04 container when set | `vars.LINUX_APP_RUNNER` | `ubuntu-22.04` |
+| `linux` | guest pool on frigg (eir/gna/hlin/syn) for `pull_request` and merge-queue runs (queue runs since 2026-12-09; hosted 2026-10-08 → 12-09); main-push runs are always hosted | `vars.LINUX_RUNNER` (pull requests and queue runs) | `ubuntu-latest` |
+| `linux-app-check`, `linux-app-build` (one lever for both) | the lane the lever names when set: the guest pool's ubuntu-22.04 container when it points there (`gh variable list` shows its value); hosted `ubuntu-22.04` when unset | `vars.LINUX_APP_RUNNER` | `ubuntu-22.04` |
 | `macos` | fulla | `vars.MACOS_RUNNER` (JSON label ARRAY) | `macos-15` |
 | `ios` | fulla (one runner: it and `macos` serialize) | `vars.IOS_RUNNER` (JSON label ARRAY) | `macos-26` (macos-15 has no iOS 26.5 simulator SDK) |
 | `windows` | saga (the FULL hermetic gate on either arm since #321; hosted is a neutral failover, not a downgrade) | `vars.WINDOWS_RUNNER` (JSON label ARRAY) | `windows-latest` |
@@ -25,14 +25,73 @@ it, and what to check when something queues.
 | nightly cache refresh | per-member fan-out | `vars.LINUX_POOL_MEMBERS` | — |
 | `linux-hosted-cache.yml` (main's rust-cache for `linux`'s hosted runs) | hosted always | — | — |
 
-Every lever is an instant, deploy-free rollback: unset the variable and the
-lane is hosted again on the next run. `linux`'s became one on 2026-10-09,
+Every lever is a deploy-free rollback: unset the variable and the lane's
+jobs queued after the unset run hosted (a job's runner is chosen when it is
+queued; a queue entry whose job already waits is dequeued and enqueued again
+with fresh merge words, its run cancelled, or left to the queue's 120-min
+check timeout). `linux`'s became one on 2026-10-09,
 when its hosted lane went green (Measured baselines below); queue and
-main-push runs have run it hosted since. The levers are independent.
+main-push runs ran it hosted from then until 2026-12-09, when queue runs
+moved to the guests. The levers are independent.
+
+**A lever routes this repository's own branches only.** Each lever above
+(the six jobs with a `vars.*_RUNNER` lever) reads `preflight`'s
+`self_hosted_ok` output first, and a job routes to its hosted default
+whatever the lever says unless it is `'true'`. The `route` step decides it
+from the event: on a pull request it is `'true'` only when the head is a
+branch of this repository (a fork's head, or a deleted fork's, gives
+`'false'`); on a push to `main` and a dispatch it is `'true'`, and the levers
+apply as set; on any other event it is `'false'`. On a merge-queue run it is
+`'true'`, after the tripwire below passes. A crash, or a failed write of the
+answer, fails `preflight`, and the run with it, rather than quietly sending a
+queue run to hosted runners.
+
+The merge queue runs on owned hardware, so the tree that lands gets the
+Firecracker live tier, and a fork's pull request is never enqueued: a wanted
+outside change is re-pushed as a branch here after review, and
+`tools/fleet/enqueue.sh` refuses a cross-repository pull request. The web
+UI's merge button bypasses that refusal, so `route` is also a tripwire: it
+reads a queue run's newest entry from the queue branch's name
+(`gh-readonly-queue/<base>/pr-<N>-<sha>`), looks up pull request N, and fails
+the run when its head is another repository's, or when the name or the lookup
+cannot be read, before any job reaches owned hardware. Each entry is the
+newest in its own group's run, so a fork's entry fails its own run. The
+tripwire catches a fork's pull request enqueued by mistake only while the
+fork leaves the workflow files unedited: a queue run executes the workflow
+files in its own tree, so a fork that edits `preflight`, or adds a workflow,
+defeats it. The stated residual: a pull request enqueued behind a fork's
+before that fork entry's run fails, a window of minutes (its `ci-gate` waits
+for the jobs that do not need `preflight`), runs on owned hardware with the
+fork's change in its tree. A fork's own pull-request run is hosted, and may
+fail on a check that needs owned hardware: accepted for now, by the
+operator's decision.
+
+`scripts/ci-gate-table.py` pins each lever to its job, and lints every
+workflow file line by line: a `runs-on:` must carry, on its own line, a
+GitHub-hosted image name on its explicit list, one of `ci.yml`'s pinned lever
+lines, or a line on its short list of excepted schedule and dispatch jobs
+that use owned hardware today; any other line naming a runner variable or a
+`self-hosted` label fails. An excepted line must still be in its file, and an
+excepted file's triggers must be exactly its pinned schedule and dispatch
+block. No self-hosted runner may carry a label of the hosted form (see
+"Labels" below), or the name alone would reach it.
+
+**Neither the routing, the tripwire nor the lint is a security boundary.**
+They stop a maintainer's mistake. A fork's pull-request run, and a queue run
+holding a fork's change, execute the fork's own workflow file, and a fork can
+edit the table too. The boundary at the flip is the repository's settings and
+its people: fork-run approval, never approving a fork's run while a
+self-hosted runner exists; and never enqueueing a fork's pull request and the
+planned cutover below, the only controls against a hostile fork in the queue;
+the cutover comes before outside contributions are accepted. Nothing has
+exercised the fork path live: no fork can open a pull request before the
+flip, so the table's rows are its proof until the operator's synthetic fork
+pull request from an outside account after the flip.
 
 **Visibility boundary.** This table describes the current private-repository
-routing. Before public launch, delete `LINUX_RUNNER`, `LINUX_APP_RUNNER`,
-`MACOS_RUNNER`, `IOS_RUNNER`, and `WINDOWS_RUNNER`, and clear
+routing. Before outside contributions are accepted (REL-3's contributions
+part), delete `LINUX_RUNNER`, `LINUX_APP_RUNNER`, `MACOS_RUNNER`,
+`IOS_RUNNER`, and `WINDOWS_RUNNER`, and clear
 `LINUX_POOL_MEMBERS`; then
 disable and remove every repo-scoped runner. All `pull_request` and
 `merge_group` gates run hosted. Hardware may return only in the reviewed-main
@@ -41,12 +100,17 @@ or manual tier, or as a clean disposable worker, defined by the
 Labels and these failover variables select capacity; neither authorizes
 untrusted code.
 
+At the flip itself (REL-3's flip part) the runners may stay for this
+repository's branches and the merge queue: the guard above keeps a fork's
+pull request on hosted runners, as the workflow files show, and out of the
+queue, behind the boundary named above.
+
 ## The boxes
 
 | box | labels | lanes | deep-dive |
 |---|---|---|---|
 | frigg (bare metal) | `[self-hosted, Linux, X64, frigg-ci]` | legacy label, cutover complete to the guests. Not a drop-in failover for `linux`: its runner has not had the guests' 2026-10-10 OpenSSH fix (read 2026-10-10: SELinux enforcing, the runner in `initrc_t`, the guests' old shape), so `LINUX_RUNNER=frigg-ci` would most likely fail `PROXENOS_REQUIRE_SSH_TOOLS` on every PR. Fail over to hosted (unset `LINUX_RUNNER`) | `self-hosted-ci-runner.md` |
-| hlin / syn (VM guests on frigg) | `linux-vm, nested-kvm, host-frigg, guest-<name>` | `linux` (pull requests only), nightly refresh; `linux-app-check` + `linux-app-build` only when `vars.LINUX_APP_RUNNER` points here (unset since 2026-10-08), and then the three share two runners and queue | `self-hosted-ci-runner.md` (Phase 2 + nightly sections) |
+| eir / gna / hlin / syn (VM guests on frigg) | `linux-vm, nested-kvm, host-frigg, guest-<name>` | `linux` (pull requests and queue runs), nightly refresh; `linux-app-check` + `linux-app-build` when `vars.LINUX_APP_RUNNER` points here (`gh variable list` shows its value), and then the three share the pool's four runners and queue | `self-hosted-ci-runner.md` (Phase 2 + nightly sections) |
 | fulla (Mac mini, arm64) | `[self-hosted, proxenos-ci, macos, arm64, avf]` (`avf` claimed on the recorded 2026-08-21 verdict) | `macos` gate lane, `ios` | `self-hosted-ci-runner-macos.md` |
 | saga (Windows 11 Home tablet, x64; registered 2026-09-21, runner id 27) | `[self-hosted, proxenos-ci, windows, x64]` (`hcs` remains unclaimed) | `windows` gate lane (the §5.1 hermetic tests) | `self-hosted-ci-runner-windows.md` |
 
@@ -65,6 +129,12 @@ requires `WINDOWS_RUNNER` to be unset.
 
 Labels are CAPABILITIES, never hostnames (a hostname appears only in ops
 docs). `.github/actionlint.yaml` mirrors the label set for local linting.
+**Labels: never give a self-hosted runner a GitHub-style label** (`ubuntu-*`,
+`macos-*`, `windows-*`): a job asking for that name, a fork's included, could
+then land on owned hardware, and `scripts/ci-gate-table.py` would stay green,
+since it passes the hosted names in its `HOSTED_IMAGES` list as GitHub's own.
+CI's token cannot read the runner list, so this rule is checked by hand when
+a runner is added or relabelled (2026-12-11: none of the 7 does).
 
 ## Operating notes
 
@@ -90,14 +160,15 @@ docs). `.github/actionlint.yaml` mirrors the label set for local linting.
   push is cold and later pushes restore its own entries. `app`, `license`,
   `ee`, `linux-app-check` and `linux-app-build` run on every main push, so they
   restore main's entries. Merge-queue
-  runs restore but never save (`save-if`). `linux` is hosted on queue and
-  main-push runs, so the guests serve only pull requests. Its main entry
+  runs restore but never save (`save-if`). `linux` runs on the guests for pull
+  requests and queue runs (each guest keeps its own `target`) and hosted on
+  main-push runs and in the failover. Its hosted main entry
   (`shared-key: linux`) comes from `linux-hosted-cache.yml`, and from a main
   push that runs the lane, which under the queue is rare. That workflow runs
   daily, on a main push that changes an input of the key (any `Cargo.toml`,
   `Cargo.lock`, `rust-toolchain{,.toml}` or `.cargo/config.toml` in the tree,
   nested ones included), and by hand; on an exact hit it builds nothing.
-  Without it hosted queue runs would build cold. A red refresh still saves
+  Without it a failover's hosted queue runs would build cold. A red refresh still saves
   what it built, and that entry then counts as current for its key: delete
   main's `v0-rust-linux-` entry and dispatch the workflow to rebuild it.
 - **Docker Hub pulls go through a GHCR mirror on hosted runners:** every image
@@ -178,8 +249,8 @@ docs). `.github/actionlint.yaml` mirrors the label set for local linting.
   hit clippy fell to 2.6 min with a 55 s restore — the warm nextest sample
   was cancelled before completing. Kill criteria and samples: the per-box
   ledgers.
-  `linux` hosted (the `LINUX_RUNNER` failover, and every queue and main-push
-  run since #551) has been GREEN since 2026-10-09. Before that, five tests
+  `linux` hosted (the `LINUX_RUNNER` failover, every main-push run since #551,
+  and every queue run from #551 to 2026-12-09) has been GREEN since 2026-10-09. Before that, five tests
   failed on `ubuntu-latest`, both tries (#551's PR run `37862565123`, 20.5 min
   to the failure with no cache). The measured causes, each fixed:
   - `live_cgroup_oom` and `live_landlock_and_seccomp_deny`: the daemon test

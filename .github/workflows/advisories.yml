@@ -143,13 +143,14 @@ jobs:
     # every dependent's range), and scripts/advisories/bun-lock-guard.ts (its
     # header carries the why) refuses the lockfile change unless it stays
     # inside those packages' own dependency closure and off @tauri-apps/*.
-    # app/bunfig.toml's minimumReleaseAge holds the rest of that closure to
-    # releases at least 3 days old; `bun audit fix` lets the advisory target
-    # itself through (measured on 1.4.2). Guarantees: lockfile-only (any
-    # package.json diff aborts); narrow (the closure guard); a strict
-    # reduction (every advisory left was there before and at least one is
-    # gone, operator ruling 2026-10-21; the rest are listed as
-    # human-required).
+    # app/bunfig.toml's minimumReleaseAge is 3 days (a younger release held
+    # back was observed on 1.4.2 only, 2026-10-21; on 1.4.4 only parity with
+    # 1.4.2 was measured); `bun audit fix` lets the advisory target itself
+    # through (measured on 1.4.4, 2026-11-17; also held on 1.4.2).
+    # Guarantees: lockfile-only (any package.json diff aborts); narrow (the
+    # closure guard); a strict reduction (every advisory left was there before
+    # and at least one is gone, operator ruling 2026-10-21; the rest are listed
+    # as human-required).
     #
     # REPORT-ONLY (operator ruling 2026-10-21, reversing the 2026-08-09
     # self-remediation): nothing in this workflow can write to the repo.
@@ -250,7 +251,7 @@ jobs:
           echo "state=fixed" >>"$GITHUB_OUTPUT"
       - name: Hand the fixed lockfile to the verify job
         if: steps.fix.outputs.state == 'fixed'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bun-autofix
           path: |
@@ -291,7 +292,7 @@ jobs:
           bun-version-file: .bun-version
           # A cached bun could have been saved by code in another job.
           no-cache: true
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: bun-autofix
           path: ${{ runner.temp }}/autofix
@@ -338,7 +339,7 @@ jobs:
           # shellcheck disable=SC2046 # name@version ids hold no spaces
           bun scripts/advisories/bun-lock-age.ts app/bun.lock "$HANDOFF/bun.lock" $(cat "$HANDOFF/targets.txt")
       - name: Publish the verified lockfile
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bun-autofix-verified
           path: ${{ runner.temp }}/autofix/bun.lock

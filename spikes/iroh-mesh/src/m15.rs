@@ -13,8 +13,8 @@
 use anyhow::Context;
 use prost::Message as _;
 use proxenos_mesh_cert::{
-    AuthorizedSet, CERT_DOMAIN_LABEL_V3, CertPayload, ExternalKeyCustody, KEY_PROVENANCE_SE,
-    SNAPSHOT_DOMAIN_LABEL_V3, SignedSnapshot, SnapshotPayload, VerifierPolicy,
+    AuthorizedSet, CERT_DOMAIN_LABEL_V3, CertError, CertPayload, ExternalKeyCustody,
+    KEY_PROVENANCE_SE, SNAPSHOT_DOMAIN_LABEL_V3, SignedSnapshot, SnapshotPayload, VerifierPolicy,
     external_cert_signing_bytes, external_snapshot_signing_bytes, verify_cert,
 };
 use serde::Deserialize;
@@ -214,15 +214,24 @@ pub fn verify_parts(
         ));
     }
 
-    let snapshot_payload_identity = external_snapshot_signing_bytes(
+    // An entry signed before the relay input rule still verifies, but mint
+    // no longer builds it: that is a byte-identity failure, not an abort.
+    let snapshot_payload_identity = match external_snapshot_signing_bytes(
         expected_epoch,
         &payload.certs,
         None,
         &payload.relays,
         root_pub,
-    )?
-    .strip_prefix(SNAPSHOT_DOMAIN_LABEL_V3)
-        == Some(snap.payload.as_slice());
+    ) {
+        Ok(rebuilt) => {
+            rebuilt.strip_prefix(SNAPSHOT_DOMAIN_LABEL_V3) == Some(snap.payload.as_slice())
+        }
+        Err(CertError::InvalidRelayEntry(reason)) => {
+            details.push(format!("snapshot rebuild: mint refuses {reason}"));
+            false
+        }
+        Err(e) => return Err(e.into()),
+    };
 
     Ok(VerifyOutcome {
         admitted,
@@ -240,7 +249,8 @@ mod tests {
     use p256::ecdsa::signature::Signer;
     use p256::ecdsa::{Signature, SigningKey};
     use proxenos_mesh_cert::{
-        MeshRoot, assemble_cert_from_signing_bytes, assemble_snapshot_from_signing_bytes,
+        MeshRoot, RELAY_ROLE_RELAY, RelayEntry, assemble_cert_from_signing_bytes,
+        assemble_snapshot_from_signing_bytes,
     };
 
     const NOW: u64 = 1_800_000_000;
@@ -364,5 +374,43 @@ mod tests {
         let out = verify_parts(&root_pub, &snap, &request(&members), 1, NOW).unwrap();
         assert!(out.admitted, "an se cert with an odd role still admits");
         assert!(!out.cert_fields_ok && !out.payload_identity && !out.all_ok());
+    }
+
+    #[test]
+    fn a_relay_entry_signed_before_the_input_rule_fails_identity_by_position() {
+        // `:443` passes the form rules verify keeps, not the input rule mint
+        // now applies: the report says so instead of erroring.
+        let signer = <SigningKey as p256::elliptic_curve::Generate>::generate();
+        let members = [(DEV_A, [1u8; 32])];
+        let (root_pub, snap) = phone_like_artifacts(&signer, &members, "member", 1);
+        let mut payload = SnapshotPayload::decode(
+            SignedSnapshot::decode(snap.as_slice())
+                .unwrap()
+                .payload
+                .as_slice(),
+        )
+        .unwrap();
+        payload.relays.push(RelayEntry {
+            name: "fsn1".into(),
+            url: "https://fsn1.relay.example.com:443".into(),
+            region: String::new(),
+            roles: RELAY_ROLE_RELAY,
+        });
+        let mut signing_bytes = SNAPSHOT_DOMAIN_LABEL_V3.to_vec();
+        signing_bytes.extend_from_slice(&payload.encode_to_vec());
+        let sig: Signature = signer.sign(&signing_bytes);
+        let snap = assemble_snapshot_from_signing_bytes(signing_bytes, sig.to_bytes().to_vec())
+            .unwrap()
+            .encode_to_vec();
+        let out = verify_parts(&root_pub, &snap, &request(&members), 1, NOW).unwrap();
+        assert!(out.admitted && out.payload_identity, "{out:?}");
+        assert!(!out.snapshot_payload_identity && !out.all_ok(), "{out:?}");
+        assert!(
+            out.details
+                .iter()
+                .any(|d| d.starts_with("snapshot rebuild: mint refuses relay entry 1: ")),
+            "{:?}",
+            out.details
+        );
     }
 }

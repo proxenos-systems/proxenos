@@ -1,0 +1,1 @@
+crates/proxenos-capabilities/src/egress_group.rs:213:15: replace += with *= in EgressGroup::with_requirements

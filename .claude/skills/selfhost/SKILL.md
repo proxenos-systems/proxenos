@@ -76,5 +76,8 @@ On Linux the service is a systemd `--user` unit, so `logs` tails the journal
   expected, not an error.
 - If `status` shows `:8645` down right after `update`, the auto-rollback already
   fired; check `tools/selfhost/selfhost logs`.
+- The live daemon's binary is `selfhost/bin/current`, so `pgrep -fl proxd`
+  prints nothing for it. Find it with `pgrep -fl 'selfhost/bin/current '`; a
+  `selfhost/state` pattern also matches the `proxenos-ssh` dials beside it.
 
 See `tools/selfhost/README.md` for layout, signing, and env overrides.

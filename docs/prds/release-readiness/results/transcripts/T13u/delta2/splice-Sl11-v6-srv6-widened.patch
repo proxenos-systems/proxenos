@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-agora/tests/coord/nonmember_candidates.rs b/crates/proxenos-agora/tests/coord/nonmember_candidates.rs
+index f45419241..715fde3ec 100644
+--- a/crates/proxenos-agora/tests/coord/nonmember_candidates.rs
++++ b/crates/proxenos-agora/tests/coord/nonmember_candidates.rs
+@@ -198,7 +198,7 @@ fn class_of(ip: IpAddr) -> AddrClass {
+                     | [0x2001, 0..=0x01ff, ..]
+                     | [0x2002, ..]
+                     | [0x3fff, 0..=0x0fff, ..]
+-                    | [0x5f00, ..]
++                    | [0x5f00..=0x5f01, ..]
+             ) =>
+         {
+             AddrClass::Other

@@ -32,7 +32,7 @@
 //! | 60, 80–84 | [`recipes`] | harness recipes |
 //! | 85, 87–90 | [`routing`] | routing engine + route aliases |
 //! | 92–95 | [`jobs`] | async jobs |
-//! | 96, 98 | [`mesh`] | mesh ingress (the outbound a2a arm, byzantion/3.2) + the mesh-status read (byzantion/6.1) |
+//! | 96, 98 | [`mesh`] | mesh ingress (the outbound stoa arm, byzantion/3.2) + the mesh-status read (byzantion/6.1) |
 //! | 99 | [`grants`] | the installed-grants read (gortyn/1.1) |
 //! | 102–103 | [`ssh`] | the fleet-SSH dial door + the known-hosts read (gortyn/2.2) |
 //!
@@ -125,7 +125,7 @@ const MAX_QUERY_LIMIT: u32 = 10_000;
 
 impl Kernel {
     /// The `QueryAuditLog` internals in wire shape — shared VERBATIM by the
-    /// local tag-13 arm and the byzantion/3.2 a2a serving gate (the
+    /// local tag-13 arm and the byzantion/3.2 stoa serving gate (the
     /// async-jobs "the doors run the sync internals" precedent), so the mesh
     /// ingress differs from the local path only in how the grant arrives and
     /// how the requestor is attributed. The `MAX_QUERY_LIMIT` server cap

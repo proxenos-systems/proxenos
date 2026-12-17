@@ -1,0 +1,11 @@
+--- a/crates/proxenos-agora/src/door.rs
++++ b/crates/proxenos-agora/src/door.rs
+@@ -579,7 +579,7 @@
+         // lost, which it reads as an idle timeout, or as a reset if it sends
+         // again. The decision stays counted; a submitter that never read it
+         // lost nothing it lacked.
+-        let delivered = tokio::time::timeout(self.bounds.answer_deadline, async {
++        let delivered = tokio::time::timeout(Duration::from_secs(86_400), async {
+             stream.write_all(&[answer]).await?;
+             stream.shutdown().await
+         })

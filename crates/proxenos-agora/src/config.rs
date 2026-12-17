@@ -52,6 +52,127 @@ pub struct Config {
     pub relay: Option<RelaySection>,
     /// The coordinator role (`proxenos/coord/1`). Absent = coordinator off.
     pub coordinator: Option<CoordinatorSection>,
+    /// The hosted relay box's transport settings: the per-source caps, one
+    /// for the coordinator endpoint and one for the snapshot door, settings
+    /// of their OWN, independent of the snapshot door's table (ADR 0028's
+    /// door amendment, rule 7; rr-door-cap-split-1). Hosted mode only.
+    pub transport: Option<TransportSection>,
+    /// The file this config was read from, when it was read from one: the
+    /// hosted run loop re-reads `[transport]`'s two caps from it on SIGUSR1.
+    #[serde(skip)]
+    pub path: Option<PathBuf>,
+}
+
+/// `[transport]`: the per-source caps of the endpoints a hosted relay box
+/// binds. Each endpoint counts a source's live connections SEPARATELY
+/// (rr-door-cap-split-1), so connections one address holds on the
+/// coordinator never spend its allowance at the door, nor the reverse.
+///
+/// Each key is the live connections one source may hold on that endpoint
+/// before its next DIRECT connection there is refused, before any
+/// handshake: an integer of 1 or more, or `"off"`. A source is one IPv4
+/// address or one IPv6 /64, so every machine behind one address (one NAT,
+/// one prefix) SHARES that endpoint's allowance: a busy household or office
+/// counts as one source, and one flooding machine there also refuses its
+/// neighbours. A relayed connection is not counted. A refused client sees
+/// its connection attempt refused before any handshake (a QUIC connection
+/// refusal: the dial fails; nothing names the cap). Both keys are read at
+/// start and re-read on SIGUSR1, which touches nothing else
+/// (rr-door-cap-reread-1). A cap turned on by a re-read counts only the
+/// connections accepted after it: those a source already holds from while
+/// it was off are not counted, so until they close that source can hold
+/// them plus its share.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TransportSection {
+    /// The coordinator endpoint's cap. Absent: see
+    /// [`COORDINATOR_CAP_WHEN_ABSENT`] (off).
+    pub coordinator_per_source_live_conns: Option<CapSetting>,
+    /// The snapshot door's cap; it matters only when the door's table is
+    /// present. Absent: [`DOOR_CAP_WHEN_ABSENT`] (4).
+    pub door_per_source_live_conns: Option<CapSetting>,
+}
+
+/// The per-source cap's setting: a share, or off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CapSetting {
+    /// Live connections per source (1 or more).
+    Share(std::num::NonZeroUsize),
+    /// `"off"`: the accept path is the uncapped one.
+    Off,
+}
+
+/// A bad value names what is allowed (an untagged enum's own error does not).
+impl<'de> Deserialize<'de> for CapSetting {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        use serde::de::Error as _;
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Raw {
+            Int(i64),
+            Word(String),
+        }
+        const WANT: &str =
+            "a per-source live-connection count is an integer of 1 or more, or \"off\"";
+        match Raw::deserialize(d) {
+            Ok(Raw::Int(n)) => usize::try_from(n)
+                .ok()
+                .and_then(std::num::NonZeroUsize::new)
+                .map(Self::Share)
+                .ok_or_else(|| D::Error::custom(format!("{WANT}; got {n}"))),
+            Ok(Raw::Word(w)) if w == "off" => Ok(Self::Off),
+            Ok(Raw::Word(w)) => Err(D::Error::custom(format!("{WANT}; got {w:?}"))),
+            Err(_) => Err(D::Error::custom(WANT)),
+        }
+    }
+}
+
+/// What an ABSENT `coordinator_per_source_live_conns` means: off, today's
+/// accept behaviour, until the starvation run of owed
+/// release-readiness/t9/43 is done (ADR 0028's door amendment).
+pub const COORDINATOR_CAP_WHEN_ABSENT: CapSetting = CapSetting::Off;
+
+/// What an ABSENT `door_per_source_live_conns` means: on at 4
+/// (rr-door-cap-default-1). Computed, not measured: a quarter of the door's
+/// box-wide bound of 16 live connections ([`crate::door::DoorBounds`]),
+/// where a join holds one connection for about 17 s of the door's own
+/// deadlines (the 10 s read and 5 s answer deadlines, then up to 2 s
+/// waiting for the submitter to close), plus its handshake and the door's
+/// decision, which the door's deadlines do not cover.
+pub const DOOR_CAP_WHEN_ABSENT: CapSetting =
+    CapSetting::Share(std::num::NonZeroUsize::new(4).unwrap());
+
+impl CapSetting {
+    /// The transport's share (0 = off).
+    pub fn share(self) -> usize {
+        match self {
+            Self::Share(n) => n.get(),
+            Self::Off => 0,
+        }
+    }
+}
+
+/// The hosted box's two per-source counts, one per endpoint
+/// (rr-door-cap-split-1): the coordinator endpoint binds with `coordinator`,
+/// the snapshot door with `door`, so one address's connections on one never
+/// spend its allowance on the other. Built once at start; SIGUSR1 re-sets
+/// both shares in place.
+#[derive(Debug, Clone)]
+pub struct BoxCaps {
+    /// The coordinator endpoint's count.
+    pub coordinator: proxenos_ipc::SourceCap,
+    /// The snapshot door's count.
+    pub door: proxenos_ipc::SourceCap,
+}
+
+impl BoxCaps {
+    /// Two separate counts, each at its key's share in force.
+    pub fn from_config(config: &Config) -> Self {
+        Self {
+            coordinator: proxenos_ipc::SourceCap::new(config.coordinator_cap().share()),
+            door: proxenos_ipc::SourceCap::new(config.door_cap().share()),
+        }
+    }
 }
 
 /// The config spelling of [`VerifierPolicy`].
@@ -139,13 +260,37 @@ pub struct EntitlementSection {
     /// Default 86400.
     #[serde(default = "default_sweep_slack_secs")]
     pub sweep_slack_secs: u64,
+    /// The snapshot door (ADR 0028's door amendment). Absent ⇒ no door
+    /// listener starts and nothing else changes. The per-source cap is NOT
+    /// behind this table: it is `[transport]`'s.
+    pub door: Option<DoorSection>,
+}
+
+/// `[relay.entitlement.door]`: the snapshot door's own endpoint.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DoorSection {
+    /// The one UDP address the door binds (`0.0.0.0:<port>`), and no other.
+    /// A joining machine dials the relay host's resolved address at the
+    /// door's fixed port, the one the join step uses, so this port must be
+    /// that port (not chosen yet: ADR 0028's door amendment records it when it
+    /// is): port 0 is refused at load, and at the hosted relay's start for a
+    /// `Config` built another way. The address serves its own family only (iroh's IPv6 sockets are
+    /// v6-only; owed t9/59).
+    pub bind: SocketAddr,
+    /// The door's own deployment-INJECTED transport key (64 hex chars, mode
+    /// 0600, owned by the user agora runs as), distinct from the
+    /// coordinator's. Load-only, as the
+    /// coordinator's: agora never generates an identity.
+    pub transport_key: PathBuf,
 }
 
 /// The coordinator role's endpoint config.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CoordinatorSection {
-    /// The deployment-INJECTED transport key (64 hex chars, mode 0600).
+    /// The deployment-INJECTED transport key (64 hex chars, mode 0600, owned
+    /// by the user agora runs as).
     /// Load-only: agora never generates its own identity — a fresh box
     /// silently minting a key would mint an identity nobody certified.
     pub transport_key: PathBuf,
@@ -165,7 +310,55 @@ impl Config {
     pub fn load(path: &Path) -> anyhow::Result<Self> {
         let text = std::fs::read_to_string(path)
             .map_err(|e| anyhow::anyhow!("read config {}: {e}", path.display()))?;
-        toml::from_str(&text).map_err(|e| anyhow::anyhow!("parse {}: {e}", path.display()))
+        let mut config: Self =
+            toml::from_str(&text).map_err(|e| anyhow::anyhow!("parse {}: {e}", path.display()))?;
+        config.path = Some(path.to_path_buf());
+        config.refuse_a_door_at_port_0()?;
+        Ok(config)
+    }
+
+    /// The door's bind must be a fixed port: port 0 is refused. Called at
+    /// load, so a loaded or re-read file is refused there, and at the hosted
+    /// relay's start, so a `Config` built another way is refused before
+    /// anything binds. The refusal names the file when there is one.
+    pub(crate) fn refuse_a_door_at_port_0(&self) -> anyhow::Result<()> {
+        if let Some(door) = self
+            .relay
+            .as_ref()
+            .and_then(|r| r.entitlement.as_ref())
+            .and_then(|e| e.door.as_ref())
+            && door.bind.port() == 0
+        {
+            let file = self
+                .path
+                .as_ref()
+                .map(|p| format!("{}: ", p.display()))
+                .unwrap_or_default();
+            anyhow::bail!(
+                "{file}[relay.entitlement.door] bind = {}: the door needs a fixed port, the one \
+                 joining machines dial; port 0 picks a new port at every start",
+                door.bind
+            );
+        }
+        Ok(())
+    }
+
+    /// The coordinator endpoint's cap in force: its `[transport]` key, or
+    /// [`COORDINATOR_CAP_WHEN_ABSENT`] when the table or the key is absent.
+    pub fn coordinator_cap(&self) -> CapSetting {
+        self.transport
+            .as_ref()
+            .and_then(|t| t.coordinator_per_source_live_conns)
+            .unwrap_or(COORDINATOR_CAP_WHEN_ABSENT)
+    }
+
+    /// The snapshot door's cap in force: its `[transport]` key, or
+    /// [`DOOR_CAP_WHEN_ABSENT`] when the table or the key is absent.
+    pub fn door_cap(&self) -> CapSetting {
+        self.transport
+            .as_ref()
+            .and_then(|t| t.door_per_source_live_conns)
+            .unwrap_or(DOOR_CAP_WHEN_ABSENT)
     }
 
     /// The resolved verifier policy (absent = `Production`).
@@ -375,6 +568,27 @@ http_bind = "0.0.0.0:1"
 issuer_pubs = ["/i.sec1"]
 surprise = true
 "#,
+            // door section
+            r#"
+root_pub = "/r.sec1"
+boot_snapshot = "/s.bin"
+[relay]
+http_bind = "0.0.0.0:1"
+[relay.entitlement]
+issuer_pubs = ["/i.sec1"]
+[relay.entitlement.door]
+bind = "0.0.0.0:443"
+transport_key = "/d"
+surprise = true
+"#,
+            // transport section
+            r#"
+root_pub = "/r.sec1"
+boot_snapshot = "/s.bin"
+[transport]
+door_per_source_live_conns = 4
+surprise = true
+"#,
         ] {
             assert!(
                 toml::from_str::<Config>(bad).is_err(),
@@ -394,5 +608,165 @@ verifier_policy = "production"
         )
         .unwrap();
         assert_eq!(cfg.policy(), VerifierPolicy::Production);
+    }
+
+    const HOSTED: &str = r#"
+root_pub = "/r.sec1"
+boot_snapshot = "/s.bin"
+[relay]
+http_bind = "0.0.0.0:3340"
+[relay.entitlement]
+issuer_pubs = ["/i.sec1"]
+[coordinator]
+transport_key = "/k"
+"#;
+
+    /// The door's fixed port is refused as 0 (an ephemeral port is one no
+    /// joining machine can dial, and start-up would succeed on it): at load,
+    /// with the file's name, as before; and at the hosted relay's start for
+    /// a `Config` built from text, which names no file (#867's first delta
+    /// review).
+    #[tokio::test]
+    async fn a_door_bind_at_port_0_is_refused_at_load_and_at_the_hosted_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let root_pub = dir.path().join("r.sec1");
+        std::fs::write(&root_pub, b"r").unwrap();
+        let door = |bind: &str| {
+            format!(
+                "root_pub = {root_pub:?}\nboot_snapshot = \"/s.bin\"\n[relay]\n\
+                 http_bind = \"0.0.0.0:3340\"\n[relay.entitlement]\n\
+                 issuer_pubs = [\"/i.sec1\"]\n[coordinator]\ntransport_key = \"/k\"\n\
+                 [relay.entitlement.door]\nbind = \"{bind}\"\ntransport_key = \"/d\"\n"
+            )
+        };
+        let refusal = "[relay.entitlement.door] bind = 0.0.0.0:0: the door needs a fixed port, \
+                       the one joining machines dial; port 0 picks a new port at every start";
+        let path = dir.path().join("agora.toml");
+        std::fs::write(&path, door("0.0.0.0:0")).unwrap();
+        let err = Config::load(&path).expect_err("port 0").to_string();
+        assert_eq!(err, format!("{}: {refusal}", path.display()));
+        let built: Config = toml::from_str(&door("0.0.0.0:0")).unwrap();
+        let started = tokio::time::timeout(std::time::Duration::from_secs(10), crate::run(built))
+            .await
+            .expect("start-up returns before anything serves")
+            .expect_err("port 0")
+            .to_string();
+        assert_eq!(started, refusal);
+        std::fs::write(&path, door("0.0.0.0:443")).unwrap();
+        Config::load(&path).expect("a fixed port loads");
+    }
+
+    #[test]
+    fn the_door_table_is_absent_unless_written_and_parses_when_it_is() {
+        let cfg: Config = toml::from_str(HOSTED).unwrap();
+        let ent = cfg.relay.unwrap().entitlement.unwrap();
+        assert!(ent.door.is_none(), "an existing hosted config has no door");
+        let cfg: Config = toml::from_str(&format!(
+            "{HOSTED}\n[relay.entitlement.door]\nbind = \"0.0.0.0:443\"\ntransport_key = \"/d\"\n"
+        ))
+        .unwrap();
+        let door = cfg
+            .relay
+            .unwrap()
+            .entitlement
+            .unwrap()
+            .door
+            .expect("door on");
+        assert_eq!(door.bind, "0.0.0.0:443".parse().unwrap());
+        assert_eq!(door.transport_key, PathBuf::from("/d"));
+        assert!(
+            cfg.transport.is_none(),
+            "the door's table does not set the cap"
+        );
+    }
+
+    #[test]
+    fn the_cap_is_its_own_key_a_share_or_off() {
+        let with = |v: &str| toml::from_str::<Config>(&format!("{HOSTED}\n[transport]\n{v}\n"));
+        let caps = |v: &str| {
+            let cfg = with(v).unwrap();
+            (cfg.coordinator_cap().share(), cfg.door_cap().share())
+        };
+        for key in [
+            "coordinator_per_source_live_conns",
+            "door_per_source_live_conns",
+        ] {
+            for bad in ["0", "-1", "\"on\"", "\"OFF\"", "2.5"] {
+                let line = format!("{key} = {bad}");
+                let err = with(&line).expect_err(&line).to_string();
+                assert!(
+                    err.contains("an integer of 1 or more, or \"off\""),
+                    "{line}: the refusal does not say what is allowed: {err}"
+                );
+            }
+        }
+        // Each key sets its own endpoint's share, and only that one.
+        assert_eq!(
+            caps("coordinator_per_source_live_conns = 3\ndoor_per_source_live_conns = 7"),
+            (3, 7)
+        );
+        assert_eq!(
+            caps(
+                "coordinator_per_source_live_conns = \"off\"\ndoor_per_source_live_conns = \"off\""
+            ),
+            (0, 0)
+        );
+        // An absent key: the door's is 4 (rr-door-cap-default-1); the
+        // coordinator's is off (owed t9/43).
+        assert_eq!(
+            caps("coordinator_per_source_live_conns = 2"),
+            (2, 4),
+            "an absent door key means 4"
+        );
+        assert_eq!(
+            caps("door_per_source_live_conns = 2"),
+            (COORDINATOR_CAP_WHEN_ABSENT.share(), 2),
+            "an absent coordinator key means COORDINATOR_CAP_WHEN_ABSENT"
+        );
+        assert_eq!(DOOR_CAP_WHEN_ABSENT.share(), 4);
+        // The one key the two replace is refused, naming the two.
+        let err = with("per_source_live_conns = 4")
+            .expect_err("the old key")
+            .to_string();
+        assert!(
+            err.contains("coordinator_per_source_live_conns")
+                && err.contains("door_per_source_live_conns"),
+            "the old key's refusal does not name the two keys: {err}"
+        );
+        let cfg: Config = toml::from_str(HOSTED).unwrap();
+        assert!(cfg.transport.is_none());
+        assert_eq!(
+            (cfg.coordinator_cap(), cfg.door_cap()),
+            (COORDINATOR_CAP_WHEN_ABSENT, DOOR_CAP_WHEN_ABSENT),
+            "no [transport] table: both defaults"
+        );
+        assert!(
+            cfg.relay.unwrap().entitlement.unwrap().door.is_none(),
+            "the cap's table does not start a door"
+        );
+    }
+
+    /// The beta ring's relay template loads through the real loader. Every
+    /// table denies unknown keys, so a typo in the template would otherwise
+    /// surface as a startup refusal on the beta relay host. Also pins the ring
+    /// boundary the template exists for: hosted mode, with the beta issuer as
+    /// its ONLY pin (`docs/future/0057`).
+    #[test]
+    fn beta_ring_template_loads() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/beta/agora-beta.toml");
+        let cfg = Config::load(&path).unwrap();
+        assert_eq!(cfg.policy(), VerifierPolicy::Production);
+        assert!(
+            cfg.coordinator.is_some(),
+            "hosted mode requires [coordinator]"
+        );
+        let relay = cfg.relay.expect("relay role on");
+        assert!(relay.tls.is_some(), "the beta relay serves ACME TLS");
+        let ent = relay.entitlement.expect("hosted mode");
+        assert_eq!(
+            ent.issuer_pubs,
+            vec![PathBuf::from("/etc/proxenos-agora-beta/issuer.pub")],
+            "the beta relay pins the beta issuer and nothing else"
+        );
     }
 }

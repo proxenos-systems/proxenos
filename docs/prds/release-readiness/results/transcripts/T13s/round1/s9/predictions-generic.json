@@ -1,0 +1,34 @@
+{
+ "note": "Generic-parser suite (ci-gate-table, expect = pass), run at commit 6 7dd34bf32f91a6f9883abd494149db58ea94d264 in a clean detached tree: read row by row. The control passes (exit 0); a splice fails (exit 1) on exactly its row.",
+ "rows": {
+  "ctl-cigate-6": {
+   "suite": "ci-gate-table",
+   "kind": "control",
+   "verdict": "met",
+   "tool_exit": 0,
+   "last_line": "ok: 0 failing row(s)"
+  },
+  "t13-99-Sa.gate": {
+   "suite": "ci-gate-table",
+   "kind": "splice",
+   "patch": "t13-99-Sa.patch",
+   "verdict": "violated",
+   "tool_exit": 1,
+   "fail_rows": [
+    "local-dmg-refuses-an-unpinned-bun-before-any-bun-step"
+   ],
+   "last_line": "FAILED: 1 failing row(s)"
+  },
+  "t13-99-Sb.frozen": {
+   "suite": "ci-gate-table",
+   "kind": "splice",
+   "patch": "t13-99-Sb.patch",
+   "verdict": "violated",
+   "tool_exit": 1,
+   "fail_rows": [
+    "local-dmg-installs-only-from-the-frozen-lockfile"
+   ],
+   "last_line": "FAILED: 1 failing row(s)"
+  }
+ }
+}

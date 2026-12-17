@@ -1,0 +1,14 @@
+diff --git a/crates/proxenos-capabilities/src/engine.rs b/crates/proxenos-capabilities/src/engine.rs
+index 68fd0137..9b3ab169 100644
+--- a/crates/proxenos-capabilities/src/engine.rs
++++ b/crates/proxenos-capabilities/src/engine.rs
+@@ -401,8 +401,8 @@ impl CapabilityEngine for CapabilityEngineImpl {
+             label,
+         )?;
+         self.store.insert_capability(&cap).await?;
+-        self.emit_attenuated(&cap).await?;
+         drop(sealed);
++        self.emit_attenuated(&cap).await?;
+         Ok(cap)
+     }
+ 

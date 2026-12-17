@@ -1,0 +1,11 @@
+--- a/crates/proxenos-ipc/src/transport.rs
++++ b/crates/proxenos-ipc/src/transport.rs
+@@ -1289,7 +1289,7 @@
+                                         #[cfg(test)]
+                                         self.handshakes_started.fetch_add(1, Ordering::Relaxed);
+                                         let handshake = tokio::time::timeout(
+-                                            self.handshake_deadline(),
++                                            self.handshake_deadline() / 3,
+                                             incoming.into_future(),
+                                         );
+                                         // The slot lives in this block, so it is

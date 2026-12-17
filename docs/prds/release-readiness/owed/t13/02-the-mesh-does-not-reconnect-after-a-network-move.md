@@ -3,6 +3,10 @@
 > **Kind:** defect
 > **Severity:** medium
 > **Owed-because:** cost
+> **Blocking:** Gate RELEASE (T13: the tracks table names this item in T13's row, README.md:312;
+> its fate under REL-9): A laptop seat that changes networks can lose the whole mesh (no ssh dial,
+> no fleet inference, no fleet view) until someone restarts proxd; the item's Filed line records
+> it as a public-release blocker (rr-owed-gates-1117-1).
 > **Filed:** 2026-10-19 — release-readiness coordinator, on the operator's ruling the same day (paraphrased: a public-release blocker; test more to prove the cause and get it resolved, since seamless mesh reconnection is a selling point)
 
 ## The gap

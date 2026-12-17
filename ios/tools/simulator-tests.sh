@@ -61,6 +61,10 @@
 #   DEVELOPER_DIR             defaulted to /Applications/Xcode.app when
 #                             xcode-select points at the Command Line Tools
 #   PROXENOS_IOS_DEVICE       simulator device type (default "iPhone 17")
+#   PANOPTEST_COUNTS_FILE     set by panoptest: a whole run writes
+#                             {"run": N, "failed": M} there when the bundle
+#                             is complete (the check before the verdict);
+#                             --select never writes it
 
 set -euo pipefail
 
@@ -73,11 +77,9 @@ TEST_TARGET="ProxenosRootTests"
 # killed run's trap never fires); a by-hand run's `local` device is not swept.
 DEVICE_PREFIX="proxenos-tests-"
 
-fail() {
-    [ "${GITHUB_ACTIONS:-}" = "true" ] && echo "::error::simulator-tests: $1"
-    echo "FAIL: $1" >&2
-    exit 1
-}
+FAIL_TAG="simulator-tests"
+# shellcheck source=ios/tools/lib.sh
+. "$REPO_ROOT/ios/tools/lib.sh"
 
 CHECK_ONLY=false
 WORK=""
@@ -119,16 +121,7 @@ if ! "$CHECK_ONLY" && [ -n "${CARGO_TARGET_DIR+set}" ]; then
         || fail "CARGO_TARGET_DIR is '$CARGO_TARGET_DIR': unset it or set it to $ffi_target (build-ios.sh links from that literal path)"
 fi
 
-if [ -z "${DEVELOPER_DIR:-}" ]; then
-    case "$(xcode-select -p 2>/dev/null || true)" in
-        *CommandLineTools*)
-            [ -d /Applications/Xcode.app ] || fail "xcode-select points at the Command Line Tools and /Applications/Xcode.app is absent"
-            export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer ;;
-    esac
-fi
-
-# Every step that can fail ends in `fail`, so a failure names itself (and
-# annotates in CI) instead of set -e ending the script without a word.
+default_developer_dir
 
 # The runtime is the project's deployment target: the floor the app claims to
 # support, and one value read from the project rather than a second pin here.
@@ -268,8 +261,28 @@ fi
 [ "$total" -eq "$expected" ] && [ "$passed" -eq "$expected" ] \
     || problems+=("$passed of $total passed, but the sources declare $expected @Test functions")
 
+# panoptest's ios-simulator suite (parser `declared`) gets counts only from a
+# bundle that measured every @Test the sources declare, with nothing skipped
+# or expected-failing and xcodebuild agreeing with the failed count. Then the
+# exit below agrees with them: 0 with no failure, 1 with one. Any other
+# problem writes none, which panoptest reads as instrument_error.
+if [ -n "${PANOPTEST_COUNTS_FILE:-}" ] && [ "$skipped" -eq 0 ] && [ "$xfail" -eq 0 ] \
+    && [ "$total" -eq "$expected" ] && [ "$total" -eq $((passed + failed)) ] \
+    && { { [ "$failed" -eq 0 ] && [ "$rc" -eq 0 ] && [ "$outcome" = "Passed" ]; } \
+        || { [ "$failed" -gt 0 ] && [ "$rc" -ne 0 ] && [ "$outcome" = "Failed" ]; }; }; then
+    printf '{"run": %d, "failed": %d}\n' "$total" "$failed" >"$PANOPTEST_COUNTS_FILE" \
+        || fail "could not write the counts to $PANOPTEST_COUNTS_FILE"
+fi
+
 if [ "${#problems[@]}" -ne 0 ]; then
     fail "$(printf '%s; ' "${problems[@]}")result bundle: $result"
 fi
-echo "passed $passed" >"$WORK/verdict"
+# The verdict is the last FILE this script writes. After it come only the
+# success line on stdout and the EXIT trap (the simulator's deletion, whose
+# warning goes to stderr), so a caller that closes stdout or stderr early can
+# still see exit 1 with both files on disk. If the verdict write fails, the
+# counts are removed, best effort (a failed removal is not reported), and the
+# run fails.
+echo "passed $passed" >"$WORK/verdict" \
+    || { [ -z "${PANOPTEST_COUNTS_FILE:-}" ] || rm -f "$PANOPTEST_COUNTS_FILE"; fail "could not write $WORK/verdict"; }
 echo "simulator-tests: all $passed passed, 0 failed, 0 skipped"

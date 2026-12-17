@@ -10,11 +10,10 @@ section: Security
   git, anything that reads `/etc/ssl/certs`) therefore fail TLS to a server
   whose only chain runs through AAA. The image build now fails if a guest's
   system store or its Node regains either root, or its Node is older than
-  24.22.1. Bun 1.4.2 still bundles `emSign ECC Root CA - G3` (the build
-  allows it for that version only); it moves when a Bun release carries the
-  upstream fix. Proxenos does not control the harnesses and packages you
-  install in a sandbox: one that bundles its own trust list (a native
-  binary such as Claude Code's, or a Python package with its own CA bundle)
-  keeps the roots it shipped with, so update your sandboxed harnesses to
-  releases that drop the eMudhra roots. Update proxd on every seat: the new
-  images unpack on its next start.
+  24.22.1. The same check covers the roots bundled in Bun; the guests' Bun,
+  now 1.4.4, bundles neither. Proxenos does not control the harnesses and
+  packages you install in a sandbox: one that bundles its own trust list (a
+  native binary such as Claude Code's, or a Python package with its own CA
+  bundle) keeps the roots it shipped with, so update your sandboxed
+  harnesses to releases that drop the eMudhra roots. Update proxd on every
+  seat: the new images unpack on its next start.

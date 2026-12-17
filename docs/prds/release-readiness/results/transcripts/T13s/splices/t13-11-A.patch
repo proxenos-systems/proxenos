@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-capabilities/src/engine.rs b/crates/proxenos-capabilities/src/engine.rs
+index 68fd0137..0502a50a 100644
+--- a/crates/proxenos-capabilities/src/engine.rs
++++ b/crates/proxenos-capabilities/src/engine.rs
+@@ -603,7 +603,7 @@ impl CapabilityEngine for CapabilityEngineImpl {
+         // refused; and an `attenuate` under one of its roots lands wholly
+         // before the walk or wholly after it (as in `revoke`).
+         let mut sealed = self.sealed.write().await;
+-        sealed.insert(session);
++        let _ = session;
+         let session_caps = self.store.list_by_session(session).await?;
+         // Filter to "roots" within the session: caps whose parent is
+         // either absent or bound to a different session/task. Cascading

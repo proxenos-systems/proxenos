@@ -256,8 +256,11 @@ units are distinct, but the dogfood daemon and the app login-item still share th
 per-user IPC socket (`$XDG_RUNTIME_DIR/proxenos-<uid>.sock`) and `:8645` — run one
 or the other. `cargo-nextest` is unaffected: its test daemons isolate
 `XDG_RUNTIME_DIR` to a tempdir and use `--backend memory` (no socket, no `:8645`,
-no keychain), and the dogfood `smoke` does the same so it can never hijack the
-running daemon's socket (`Listener::bind` removes-and-rebinds on `AddrInUse`).
+no keychain). The dogfood `smoke` isolates the same socket and uses a throwaway
+port, so it can never hijack the running daemon's socket (`Listener::bind`
+removes-and-rebinds on `AddrInUse`). It runs the default credential backend
+with the backend doctor skipped, and its throwaway state dir holds no
+credential, so it makes no keychain call either.
 Full enumeration: `tools/selfhost/README.md` → "Test isolation".
 
 **Sandbox-capable mode (0.10.6).** By default the dogfood `build()` uses the
@@ -435,9 +438,13 @@ non-optional post-build step** in `build-app-appimage-linux.sh`:
 
 1. `--appimage-extract` the freshly built AppImage,
 2. delete `usr/lib/libwayland-*.so*` + `usr/lib/libepoxy.so*` from the AppDir,
-3. repack with the **same `appimagetool`** tauri downloaded (extracted from
-   `~/.cache/tauri/linuxdeploy-plugin-appimage.AppImage` — the same type-2 runtime),
-4. assert `--appimage-version` still reports a `type2-runtime` commit.
+3. make the AppDir readable by all (`chmod -R a+rX`): `--appimage-extract`
+   creates directories 0700, and appimagetool's `continuous` build 370 refuses
+   an AppDir other users cannot read,
+4. repack with the **same `appimagetool`** tauri downloaded (extracted from
+   `~/.cache/tauri/linuxdeploy-plugin-appimage.AppImage`), which downloads the
+   type-2 runtime from upstream's `continuous` release on each run,
+5. assert `--appimage-version` still reports a `type2-runtime` commit.
 
 Hard, not optional, *because* the worst case — newest Mesa against the oldest-
 glibc build userland — **is** the primary audience (immutable Atomic desktops).
@@ -452,9 +459,10 @@ Fedora Atomic dropped the FUSE2 (`libfuse.so.2`) packages in the F44 cycle, so a
 code runs. Proxenos's AppImage uses the **static type-2 runtime**
 (`AppImage/type2-runtime`), which carries no `libfuse2` dependency — confirmed by
 `--appimage-version` (a `type2-runtime` commit) and `ldd` (no `libfuse`). The
-exclusion repack uses the same runtime, so the guarantee survives it, and the
-build **asserts** it. Atomic users run the AppImage straight from `$HOME` — no
-`rpm-ostree` FUSE2 layer.
+exclusion repack embeds a type-2 runtime too (a fresh download of the same
+`continuous` release, not checked to be the same build), and the build
+**asserts** that it is one. Atomic users run the AppImage straight from
+`$HOME` — no `rpm-ostree` FUSE2 layer.
 
 ### The Critic pane (dogfooding)
 

@@ -52,7 +52,10 @@ root (0.x from birth — no lockstep bump at root phase closes).
   against a valid entitlement" is the tier posture; gating entitlementd on
   itself is circular, so the mechanism waits for the second `ee/` crate
   (`future/0039`, Open).
-- Contributions here are covered by the same CLA as the rest of the
-  repository (Harmony HA-CAA — coverage is the invariant).
+- Contributions to `ee/` are not accepted at this time
+  ([`COMMERCIAL-LICENSE.md`](COMMERCIAL-LICENSE.md), Conditions); every
+  contribution to the rest of the repository is covered by the Harmony HA-CAA,
+  and outside pull requests are not open yet
+  ([`CONTRIBUTING.md`](../CONTRIBUTING.md); coverage is the invariant).
 
 [ADR 0010]: ../docs/decisions/0010-coordinator-open-closed.md

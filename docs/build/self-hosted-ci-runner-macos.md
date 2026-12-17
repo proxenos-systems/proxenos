@@ -17,7 +17,10 @@ hardening spec.
   under the same trust reasoning as `proxd-artifact-linux`: this runner
   executes every PR's unreviewed code and keeps a warm ignored `target/`, so
   it must never attest a bundle.
-- **`vars.MACOS_RUNNER`** is the one-second failover lever, holding a JSON
+- **`vars.MACOS_RUNNER`** is the one-second failover lever (for jobs queued
+  after the unset; a queue entry whose job already waits is dequeued and
+  enqueued again with fresh merge words, its run cancelled, or left to the
+  queue's 120-min check timeout), holding a JSON
   label **array** (`["self-hosted","proxenos-ci","macos","arm64"]`), not a
   scalar — the runner is addressed by its capability-label set, and a scalar
   would silently misroute the day any single label lands on another box.
@@ -121,9 +124,24 @@ unchanged — no bun exists in either lane.
   `macos-26` for `ios`). A retained fulla tier is organization-group-restricted
   and main-ref-only; JIT registration on the same warm auto-login Mac is not a
   disposable machine.
-- **No disk eviction timer yet** — the bootstrap disk floor plus the cache
-  report are the only backstops (follow-on: an iac sweep timer like
-  frigg's).
+- **Eviction is the nightly wipe** — `nightly-cache-refresh.yml`'s
+  `refresh-macos` job wipes the warm in-tree `target/` each night and
+  rebuilds it with the `macos` lane's commands (the `target/` had reached
+  146 GB); the bootstrap disk floor plus the cache report stay the
+  backstops. The FFI workspaces' own targets are not wiped. A failed or
+  interrupted delete leaves `target.wipe-<run>-<attempt>`; the next night's
+  wipe deletes it by that exact name after the same checks as `target/`
+  (owed release-readiness/t13/143). An aside that fails those checks (a
+  link, or another filesystem mounted there) is never deleted: it is named
+  in an error and skipped, `target/` is still wiped, and the wipe step
+  fails, so the nightly does, every night until it passes the checks or is
+  removed by hand. An earlier aside that passes them but cannot be deleted
+  is named in an error and `target/` is still renamed and its delete tried,
+  but the wipe step then fails, so that night's warm is skipped, each night
+  the aside still cannot be deleted (a lock may clear; a denied file is
+  removed by hand). This night's aside that cannot be deleted is named in an
+  error too, and the next night retries it. Before this, an aside was never
+  looked at and the night went on.
 - **One runner** serializes PR `macos` and `ios` jobs the hosted pool ran in
   parallel — a measured decision at flip time; each lane's variable is its
   rollback.
@@ -203,7 +221,7 @@ Each row independently revertible; none entered until the previous is green.
 | M5.0 | Box provisioned (homelab-iac scripts): toolchain, credential sweep, runner agent staged | `runner-bootstrap-assert-macos.sh` default mode passes on the box, and FAILS on a dev Mac (the credential checks must fire somewhere) | wipe the box |
 | M5.1 | the integration PR merged (`infra/m5-macos-ci-lane` — five serial commits, ONE PR per the parallel-batch protocol: guest-image emulation fix + evidence, resolver exact-match, bootstrap-assert, producer, gate routing; each commit an individually revertible unit), `vars.MACOS_RUNNER` UNSET | CI green hosted proves every guard no-ops; the next main push publishes `proxd-macos-arm64`; `gh attestation verify` passes; a Mac seat completes `selfhost update --from latest`; resolver negative controls pass per-platform | revert the offending commit — the Linux lane is untouched by every one of them |
 | M5.2 | ~~Runner registered, var still unset~~ — **DONE 2026-08-21** | **MET:** fulla online, labels `[self-hosted, macOS, ARM64, proxenos-ci]`; selftest default green under the runner session (run `32463441329`); `--avf` took EIGHT dispatches to a trustworthy verdict — the instrument history is in the Decision section above; replacement verdict run `32515611909` selected both suites, rejected the complete test-skip grammar, asserted exec evidence, and bound artifact `9440004726` into the build-cache path; `avf` label held via the runner-labels API | `config.sh remove` |
-| M5.3 | ~~**Flip** — set the variable~~ — **DONE 2026-08-21** | **Kill criterion (written before the flip):** warm routed `macos` runs ≤ 2× the hosted control (11m48s, run `32461472516` ⇒ ~24 min ceiling); no systematic single-runner queueing beyond ~15 min; wedged/offline ⇒ immediate unset. **MET, decisively:** first routed run **3m27s** (run `32465829757`, target part-warmed by the avf selftest — a truly cold sample was not taken), warm rerun **1m42s**, both on `fulla`, runner identity API-verified. The avf verdict was replaced after the complete instrument-hardening sequence by run `32515611909`; superseded round-6 run `32468515077` is not evidence for the label | unset the variable — instant, independent of the Linux levers |
+| M5.3 | ~~**Flip** — set the variable~~ — **DONE 2026-08-21** | **Kill criterion (written before the flip):** warm routed `macos` runs ≤ 2× the hosted control (11m48s, run `32461472516` ⇒ ~24 min ceiling); no systematic single-runner queueing beyond ~15 min; wedged/offline ⇒ immediate unset. **MET, decisively:** first routed run **3m27s** (run `32465829757`, target part-warmed by the avf selftest — a truly cold sample was not taken), warm rerun **1m42s**, both on `fulla`, runner identity API-verified. The avf verdict was replaced after the complete instrument-hardening sequence by run `32515611909`; superseded round-6 run `32468515077` is not evidence for the label | unset the variable — instant for jobs queued after it (a waiting queue entry: the `vars.MACOS_RUNNER` bullet), independent of the Linux levers |
 
 Follow-ons, not M5: scheduled runner-health workflow · release.yml macOS
 bundle twin (`--from <tag>` has no macOS asset until then) · the `avf` lane

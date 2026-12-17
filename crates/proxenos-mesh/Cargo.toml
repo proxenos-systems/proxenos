@@ -30,6 +30,8 @@ mesh = [
     "dep:prost",
     "dep:rand_core",
     "dep:time",
+    "dep:libc",
+    "dep:rustix",
 ]
 # Test builds only (the `proxenos-credentials` `test-memory-backend` pattern):
 # exposes `InferenceClient::registered_connections`, the supervisor's count of
@@ -44,7 +46,7 @@ test-registry-count = []
 [dependencies]
 proxenos-ipc = { workspace = true, optional = true }
 proxenos-mesh-cert = { workspace = true, optional = true }
-# byzantion/3.2: the a2a frames embed the existing QueryAuditLog wire shapes
+# byzantion/3.2: the stoa frames embed the existing QueryAuditLog wire shapes
 # (the op payloads are the IPC messages, verbatim — no re-modeling).
 proxenos-proto = { workspace = true, optional = true }
 # 0.18.1: the shared lowercase-hex render (proxenos_types::hex).
@@ -62,6 +64,15 @@ rand_core = { workspace = true, optional = true }
 # byzantion/6.1: the status report's retention timestamps (RFC 3339 on the
 # wire — the house time convention).
 time = { workspace = true, optional = true }
+
+# The keyfile's link fallback names ENOTSUP/EOPNOTSUPP by their libc values
+# (rr-856-fix4-libc-1): std's ErrorKind does not map both to one kind.
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true, optional = true }
+# The key file's owner is checked against the effective user (owed
+# release-readiness/t9/103): rustix's safe `geteuid`, as this crate is
+# `unsafe`-free.
+rustix = { workspace = true, optional = true }
 
 [dev-dependencies]
 proptest.workspace = true

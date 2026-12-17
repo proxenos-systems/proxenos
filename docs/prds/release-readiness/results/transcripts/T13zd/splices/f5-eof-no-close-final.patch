@@ -1,0 +1,11 @@
+--- a/crates/proxenos-kernel/src/dispatch/sandbox.rs
++++ b/crates/proxenos-kernel/src/dispatch/sandbox.rs
+@@ -830,7 +830,7 @@
+                         }
+                     }
+                     // Client gone (clean EOF or error): hang the PTY up.
+-                    Ok(None) | Err(_) => return true,
++                    Ok(None) | Err(_) => return false,
+                 }
+             }
+         };

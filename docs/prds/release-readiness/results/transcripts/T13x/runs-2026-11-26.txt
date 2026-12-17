@@ -1,0 +1,18 @@
+Thu Nov 26 12:20:45 CST 2026
+LATE 224c10dae Merge pull request #796 from proxenos-systems/release-readin | T7i an_unconfirmed_avf_wall_clock_stop_keeps_the_sandbox_active | changed after its Re-verified trailer at de760bb5 (a hunk lands inside it)
+LATE 224c10dae Merge pull request #796 from proxenos-systems/release-readin | T7i a_vm_paused_at_the_wall_clock_records_the_paused_reason | changed after its Re-verified trailer at de760bb5 (a hunk lands inside it)
+LATE 14cd4857e Merge pull request #715 from proxenos-systems/release-readin | T7d a_libcontainer_failure_under_the_apparmor_restriction_reads_likely_cause | changed after its Re-verified trailer at 68e704ba (a hunk lands inside it, in 7009fdb7)
+SUMMARY merges=123 covered=157 newly-failing=3
+--- open branches
+Thu Nov 26 12:27:53 CST 2026
+feat/stoa: hits 119; uncovered main-rule 0, built-rule 0
+release-readiness/beta-2: hits 1; uncovered main-rule 0, built-rule 0
+feat/join-j2-seat-join-step: hits 0; uncovered main-rule 0, built-rule 0
+feat/join-r2b-relay-door: hits 0; uncovered main-rule 0, built-rule 0
+feat/coordinator-roles-part1: hits 1; uncovered main-rule 1, built-rule 1
+feat/stoa 7e52597f937783c44d6374791daf612d1ea1d4e3
+release-readiness/beta-2 285d358cc6c8c91ddf61fd7a88bd1294af3ced7f
+feat/join-j2-seat-join-step 5f4dfe73cee17a98556d449808a23bc55e7dea4b
+feat/join-r2b-relay-door 9eb5e9b826ccec8dd3d47ef4d09aacd194cb3bff
+feat/coordinator-roles-part1 b4ce569b0e8cac05a95097ca02334e998c79e3c4
+Thu Nov 26 12:28:41 CST 2026

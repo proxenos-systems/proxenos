@@ -1,6 +1,6 @@
 # future/0108 — panoptest has no `fuzz` parser: a missing toolchain reads VIOLATED, never `instrument_error`
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** limitation
 > **Blocking:** Not blocking. gortyn/3.1's second session registers a
 > cargo-fuzz lane (`scripts/fuzz.sh`, the `fuzz-preflight` /
@@ -24,6 +24,12 @@
 > without the pinned nightly and someone reads its VIOLATED as a
 > crash; or panoptest growing either a `fuzz` parser or a generic
 > "exit code N ⇒ `instrument_error`" mapping.
+> **Resolved:** owed/release-readiness/t13/45 (2026-12-15) — PR #942: the fuzz suites use
+> panoptest's `declared` parser (panoptest 2ee99d61): `scripts/fuzz.sh` writes its counts only for a
+> run that measured, and an `INSTRUMENT:` exit writes none, so it reads `instrument_error`, not
+> VIOLATED. The record is t13/45's close: an uninstalled nightly pin read `instrument_error` with no
+> counts (`20261215-103016Z-24433-000000`), and fuzz-preflight and the three replays read MET with
+> their counts.
 
 ## Shape of the fix
 

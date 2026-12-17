@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-ipc/src/transport.rs b/crates/proxenos-ipc/src/transport.rs
+index 3fc70ad04..3617f9988 100644
+--- a/crates/proxenos-ipc/src/transport.rs
++++ b/crates/proxenos-ipc/src/transport.rs
+@@ -492,6 +492,7 @@ fn early_admission(addr: &IncomingAddr, hook: &AdmissionHook) -> Early {
+         {
+             Early::Ignore
+         }
++        IncomingAddr::Ip(_) => Early::Ignore,
+         _ => Early::Handshake,
+     }
+ }

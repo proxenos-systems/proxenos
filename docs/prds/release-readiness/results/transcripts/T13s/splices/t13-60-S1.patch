@@ -1,0 +1,13 @@
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index 5b16276b..5879710b 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -376,7 +376,7 @@ jobs:
+           VERSION="$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)"
+           printf '%s' "$TAURI_SIGNING_PRIVATE_KEY" > "$RUNNER_TEMP/updater.key"
+           ( cd app && bun tauri signer sign -f "$RUNNER_TEMP/updater.key" \
+-              --app-version "$VERSION" "$RUNNER_TEMP/Proxenos.app.tar.gz" )
++              "$RUNNER_TEMP/Proxenos.app.tar.gz" )
+           rm -f "$RUNNER_TEMP/updater.key"
+       - name: Upload the macOS updater artifact
+         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

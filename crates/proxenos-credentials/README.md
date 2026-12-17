@@ -91,11 +91,11 @@ proxenos-doctor clean-test                  # wipe smoke-test cruft
 ```
 
 The `#[ignore]`-gated keyring smoke tests in
-`tests/keyring_smoke.rs` use `"proxenos-test"` so test entries are
+`tests/integration/keyring_smoke.rs` use `"proxenos-test"` so test entries are
 segregated from production entries. Run them via:
 
 ```bash
-cargo test -p proxenos-credentials --test keyring_smoke -- --ignored
+cargo test -p proxenos-credentials --test integration keyring_smoke -- --ignored
 ```
 
 ## Lifecycle methods (Broker trait)
@@ -161,7 +161,7 @@ pending entry via `Broker::use_handle_from_sandbox`, builds a
 `CredentialEnv` frame, and ships it through the
 `LiveControlChannel`. The control-channel owner task scrubs the
 in-frame `String` values via `String::zeroize()` immediately
-after `conn.send` returns.
+after the connection's send returns successfully.
 
 The heap-scrub test (PRD line 833 mandate) is implemented as
 `credential_bytes_not_added_to_daemon_heap_by_create` in

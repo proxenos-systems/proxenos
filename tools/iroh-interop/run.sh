@@ -3,25 +3,31 @@
 # Copyright 2026 Proxenos Systems PBC
 #
 # The iroh cross-version interop matrix (README.md beside this file; first
-# run for record T13n). panoptest suite `iroh-interop-matrix` (generic
-# parser, expect = pass):
+# run for record T13n). panoptest suite `iroh-interop-matrix` (parser
+# `declared`, expect = pass): a measured run writes {"run": 20, "failed": M}
+# to PANOPTEST_COUNTS_FILE when it is set, the 16 cells and 4 negative
+# controls, M counting each cell that failed and each control that connected.
 #
 #   exit 0     every one of the 16 cells passed AND all 4 negative controls
 #              failed (MET);
 #   exit 1     the matrix ran in full, and a cell failed or a control passed
 #              (VIOLATED);
-#   SIGKILL    the instrument did not measure: a build failed, a role never
+#   exit 3     the instrument did not measure: a build failed, a role never
 #              came up, a process reported versions other than its cell's,
 #              a control's dial exited with anything but CONNECT_TIMED_OUT
 #              (3) or 0, timeout(1) is missing, or the cell or control count is
-#              not exactly 16 / 4. An
-#              `INSTRUMENT:` line names the fault, and panoptest records
-#              instrument_error (the discriminate-doc convention).
+#              not exactly 16 / 4. An `INSTRUMENT:` line names the fault, no
+#              counts are written, and panoptest records instrument_error.
 #
 # Matrix: relay {old,new} x acceptor {old,new} x dialer {old,new} x mode
 # {relay-only,direct}; per relay, one control per dialer: a dial to an
 # endpoint id nobody holds must time out unconnected (exit CONNECT_TIMED_OUT). A cell
-# passes only with both stream echoes, all 20 datagrams and the expected path.
+# passes only with both stream echoes, all 20 datagrams, the expected path,
+# and on both ends the key exchange group kx_want names: the post-quantum
+# hybrid between two new ends, X25519 where either end is old. A wrong group
+# fails the cell once; a connected cell with no group read on an end (no kx=,
+# kx=none or kx=undowncastable) is an instrument fault. A cell whose dial
+# failed is a failed cell, and no group is asked of it.
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 # Sources and per-run logs go to a fresh scratch dir (kilobytes). Each side
@@ -38,7 +44,8 @@ sha256() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 25
 pids=()
 cleanup() { for p in ${pids[@]+"${pids[@]}"}; do kill "$p" 2>/dev/null; done; wait 2>/dev/null; }
 trap cleanup EXIT
-instrument() { echo "INSTRUMENT: $*"; cleanup; kill -9 $$; }
+# The EXIT trap runs cleanup.
+instrument() { echo "INSTRUMENT: $*"; exit 3; }
 command -v timeout >/dev/null || instrument "no timeout(1) on PATH"
 # The dialer's exit status when no connection establishes in its 20 s bound
 # (CONNECT_TIMED_OUT in src/main.rs): the one status a negative control
@@ -49,9 +56,20 @@ connect_timed_out=3
 sides=(12 14)
 want() {
   case "$1" in
-    12) echo "iroh=1.2.0 noq=1.3.0 iroh-relay=1.2.0" ;;
-    14) echo "iroh=1.4.1 noq=1.4.0 iroh-relay=1.4.1" ;;
+    12) echo "iroh=1.5.0 noq=1.5.0 iroh-relay=1.5.0" ;;
+    14) echo "iroh=1.7.0 noq=1.7.0 iroh-relay=1.7.0" ;;
   esac
+}
+# The group both ends must agree when acceptor $1 meets dialer $2.
+kx_want() {
+  if [ "$1" = 14 ] && [ "$2" = 14 ]; then echo X25519MLKEM768; else echo X25519; fi
+}
+# Instrument fault unless line $1 ends in a group read (kx= is its last
+# field); $2 names the end.
+kx_read() {
+  if ! grep -q -- ' kx=[^ ]*$' <<<"$1" || grep -qE -- ' kx=(none|undowncastable)$' <<<"$1"; then
+    instrument "$2: no key exchange group read in '$1'"
+  fi
 }
 
 for v in "${sides[@]}"; do
@@ -97,7 +115,19 @@ for r in "${sides[@]}"; do
     echo "relay=v$r acceptor=v$a dialer=v$d rc=$rc $line"
     if [ "$rc" = 0 ]; then
       has "$line" "$(want "$d")" "dialer v$d"
-      passed=$((passed+1))
+      kxline="$(grep '^KX ' "$alog" || true)"
+      [ -n "$kxline" ] || instrument "acceptor v$a logged no KX line on relay v$r ($mode)"
+      has "$kxline" "$(want "$a")" "acceptor v$a"
+      kx_read "$line" "dialer v$d"
+      kx_read "$kxline" "acceptor v$a"
+      # Matched whole, as each line's last field: X25519 is a prefix of
+      # X25519MLKEM768.
+      kx="$(kx_want "$a" "$d")"
+      if grep -q -- " kx=$kx$" <<<"$line" && grep -q -- " kx=$kx$" <<<"$kxline"; then
+        passed=$((passed+1))
+      else
+        bad+=("r$r a$a d$d $mode: want kx=$kx on both ends; got '$line' / '$kxline'")
+      fi
     else
       bad+=("r$r a$a d$d $mode: $(tail -1 "$f.dial.log")")
     fi
@@ -127,5 +157,9 @@ done
 [ "$cells" = 16 ] || instrument "ran $cells cells, want 16"
 [ "$controls" = 4 ] || instrument "ran $controls controls, want 4"
 echo "SUMMARY cells=$cells passed=$passed controls=$controls controls_failed=$controls_failed"
+if [ -n "${PANOPTEST_COUNTS_FILE:-}" ]; then
+  printf '{"run": %d, "failed": %d}\n' $((cells + controls)) $((cells - passed + controls - controls_failed)) \
+    >"$PANOPTEST_COUNTS_FILE" || instrument "could not write the counts to $PANOPTEST_COUNTS_FILE"
+fi
 for b in ${bad[@]+"${bad[@]}"}; do echo "BAD $b"; done
 [ "$passed" = 16 ] && [ "$controls_failed" = 4 ]

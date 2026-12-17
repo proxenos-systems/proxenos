@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# CITED batch, after the arbiter's freeze, at #929's final head 69d76a047e3c94ff2f7b51d7a31ff169e21be65b (rule 80 step 6): every pin's splice,
+# the five re-cut ones included, + one control of every pin. One splice in the tree at a time; restored from copies.
+set -u
+cd <worktree>
+SP=<scratch>/splices
+K=crates/proxenos-kernel/src/dispatch/sandbox.rs
+C=crates/proxenos-sandbox/src/backend/control_channel.rs
+clean() { cmp -s "$SP/sandbox.rs.finalwork" "$K" && cmp -s "$SP/control_channel.rs.finalwork" "$C" && [ -z "$(git status --porcelain -- crates)" ]; }
+restore() { cp "$SP/sandbox.rs.finalwork" "$K"; cp "$SP/control_channel.rs.finalwork" "$C"; clean && echo "restored"; }
+trap restore EXIT
+[ "$(git rev-parse HEAD)" = 69d76a047e3c94ff2f7b51d7a31ff169e21be65b ] || { echo "not at the final head"; exit 3; }
+clean || { echo "tree not unspliced"; exit 3; }
+one() { # patch test
+  echo "-- head $(git rev-parse HEAD) porcelain [$(git status --porcelain -- crates)]"
+  git apply "$SP/$1.patch" || { echo "apply failed $1"; exit 3; }
+  echo "== $1 spliced; target $2; diff sha256 $(git diff --full-index -- crates | shasum -a 256 | cut -d' ' -f1)"
+  panoptest run discriminate --root "$PWD" --param filter="test(/(^|::)$2\$/)" 2>&1 | tail -4
+  git apply -R "$SP/$1.patch" || { echo "reverse failed $1"; exit 3; }
+  clean || { echo "tree not clean after $1"; exit 3; }
+}
+one p1-one-loop-owner owner_reads_the_guest_while_a_send_to_it_waits
+one p2-one-loop-relay-final attach_relay_reads_output_while_input_waits
+one p3-join-both-loops owner_ends_on_a_receive_error_while_a_send_waits
+one p5-writer-first-skips-cleanup owner_ends_when_its_writer_ends_first
+one p4-no-zeroize credential_env_is_zeroized_after_its_send
+one f3-clear credential_env_is_zeroized_after_its_send
+one f3-take credential_env_is_zeroized_after_its_send
+one d1-f2-upstream-returns attach_relay_delivers_queued_output_after_input_meets_a_dead_channel
+one f5-eof-no-close-final attach_relay_hangs_up_when_the_client_goes
+one f5-send-fail-no-close-final attach_relay_hangs_up_when_an_output_send_fails
+one f5-shutdown-no-close-final attach_relay_hangs_up_on_shutdown
+one f5-none-waits-final attach_relay_ends_when_the_control_channel_dies
+one t155p1-session-held attach_relay_hangs_up_a_full_fifo_when_the_client_goes
+one t155p1-session-held attach_relay_hangs_up_a_full_fifo_on_shutdown
+echo "== control (unspliced): all 12 pins"
+panoptest run discriminate --root "$PWD" --param filter='test(/(^|::)(owner_reads_the_guest_while_a_send_to_it_waits|attach_relay_reads_output_while_input_waits|owner_ends_on_a_receive_error_while_a_send_waits|owner_ends_when_its_writer_ends_first|credential_env_is_zeroized_after_its_send|attach_relay_delivers_queued_output_after_input_meets_a_dead_channel|attach_relay_hangs_up_when_the_client_goes|attach_relay_hangs_up_when_an_output_send_fails|attach_relay_hangs_up_on_shutdown|attach_relay_ends_when_the_control_channel_dies|attach_relay_hangs_up_a_full_fifo_when_the_client_goes|attach_relay_hangs_up_a_full_fifo_on_shutdown)$/)' 2>&1 | tail -4

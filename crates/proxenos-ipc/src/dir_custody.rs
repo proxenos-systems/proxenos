@@ -200,8 +200,7 @@ pub fn state_custody(
 ) -> Result<(), CustodyViolation> {
     let owner_admitted = match object {
         StateObject::Directory => security.owner_sid == daemon_sid,
-        StateObject::File => [daemon_sid, LOCAL_SYSTEM_SID, BUILTIN_ADMINISTRATORS_SID]
-            .contains(&security.owner_sid.as_str()),
+        StateObject::File => file_owner_admitted(&security.owner_sid, daemon_sid),
     };
     if !owner_admitted {
         return Err(CustodyViolation::Owner(security.owner_sid.clone()));
@@ -239,6 +238,17 @@ pub fn state_custody(
         }
     }
     Ok(())
+}
+
+/// The owners a trusted FILE may have: the daemon's account, `LocalSystem`
+/// or `BUILTIN\Administrators` (the creating token's default owner when
+/// proxd runs elevated, which proxd cannot choose; see
+/// [`StateObject::File`]). An owner holds `WRITE_DAC` whatever the DACL
+/// says, so any other owner could re-grant the file. The state files' rule
+/// and the mesh key files' (owed release-readiness/t9/111) are this one set.
+/// Exact string comparison, as [`state_custody`].
+pub fn file_owner_admitted(owner_sid: &str, daemon_sid: &str) -> bool {
+    [daemon_sid, LOCAL_SYSTEM_SID, BUILTIN_ADMINISTRATORS_SID].contains(&owner_sid)
 }
 
 /// Whether an EXISTING state directory that fails [`state_custody`] may be

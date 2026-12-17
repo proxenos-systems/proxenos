@@ -3,36 +3,40 @@
 Thanks for your interest in Proxenos. This repository is the **AGPL-3.0-only open
 core**; please read the licensing and contribution model in
 [`docs/architecture/licensing-and-contribution.md`](docs/architecture/licensing-and-contribution.md)
-before opening a PR.
+before contributing.
+
+## Pull requests and issues
+
+Outside pull requests are not accepted yet. Contributions to the `ee/`
+directory are not accepted at this time
+([`ee/COMMERCIAL-LICENSE.md`](ee/COMMERCIAL-LICENSE.md)). Issues are welcome:
+open one to report a bug or suggest a change. To report a security problem, use
+GitHub's private vulnerability reporting.
 
 ## Contributor License Agreement (required)
 
-**Every contribution requires a signed CLA.** Proxenos is dual-licensed
-(AGPL-3.0-only to the public; a commercial license for organizations that cannot
-meet AGPL), and that model only works if the project controls the copyright in
-all contributions. We therefore require contributors to sign the project's
+**Every contribution requires a signed CLA.** Contributors sign the project's
 Contributor Assignment Agreement:
 
 - Individuals: [`CLA-individual.md`](CLA-individual.md)
 - Organizations: [`CLA-entity.md`](CLA-entity.md)
 
-The CLA is enforced automatically — a bot gates each pull request until your
-signature is on file. A `Signed-off-by` (DCO) line is also expected on each
-commit, but **a DCO alone is not sufficient**: the CLA is what permits the
-dual-license.
+You sign at cla-assistant.io from your first pull request: the CLA Assistant
+app, a hosted service operated by SAP, records your GitHub account, the fields
+its form asks for, and the time you signed. When you contribute for your
+employer, your employer's agreement ([`CLA-entity.md`](CLA-entity.md)) is signed
+and sent as that file describes, and is filed before your pull request merges.
 
-> The CLAs in this repository are currently **drafts pending legal
-> finalization** (see the banner in each file). External contributions are not
-> accepted until the CLA is finalized and the enforcement bot is armed.
+The CLA is checked automatically — a bot checks each pull request for your
+signature. A `Signed-off-by` (DCO) line is also expected on each
+commit, but **a DCO alone is not sufficient**: the signed CLA is required.
 
-For the **mobile apps** (iOS/Android, AGPL-3.0-only like core) the CAA is not
-merely relicense optionality but a **distribution prerequisite**: App Store
-terms are incompatible with (A)GPL obligations (the VLC precedent), so our own
-store build is lawful only while Proxenos Systems PBC holds complete copyright
-in the app. A single unassigned outside patch would make the store binary an
-infringement of that contributor's rights. No outside contribution merges into
-an app repo without an executed HA-CAA — enforced in CI alongside the SPDX
-checks.
+> When outside pull requests open, each contributor signs the agreement once,
+> from their first pull request.
+
+The **mobile apps** (iOS/Android) take contributions on the same terms: no
+outside contribution merges into an app repo without a signed Contributor
+Assignment Agreement.
 
 ## License headers
 
@@ -77,6 +81,46 @@ Dependencies must be license-compatible with AGPL-3.0 outbound distribution;
   writing code.
 - Match the surrounding code's style and conventions; see [`CLAUDE.md`](CLAUDE.md)
   for the project's working rules.
+
+## Local checks and the git hooks
+
+Turn on the hooks in `.githooks/` once per clone with
+`git config core.hooksPath .githooks`; each worktree then runs its own
+branch's hooks.
+
+- **commit-msg** checks the message's trailer block and address literals, then
+  runs `scripts/checks.sh staged --local-base`: the staged diff and the message,
+  judged on a throwaway merge with your clone's own `origin/main`. It makes no
+  network call, so `git fetch` keeps that base current; a hand run of
+  `scripts/checks.sh staged` fetches it. It refuses a commit on a real hit of
+  the disclosure scan (a home or scratch directory path; a uuid in the message,
+  or in a file outside `crates/`, `spikes/` and `app/`; an address the address
+  check refuses; an internal desk id; a secret's form), naming each by class and
+  place; on an input it cannot read; and when the check or its scanner crashes,
+  saying nothing was scanned. Every other line it prints is advisory. It took
+  about 2 seconds on a change outside the folders the tracker lint reads, and
+  about 22 when the staged paths include ones it reads.
+  git runs no commit-msg hook for `git cherry-pick` or `git revert --no-edit`,
+  so those commits are first checked when a maintainer runs the checks on the
+  pull request's commits.
+- **pre-push** runs its own lanes, listed in its header; this section does not
+  change them.
+
+A line that is not a real hit, such as a test fixture, passes once a maintainer
+answers it: see [`docs/decisions/answered/README.md`](docs/decisions/answered/README.md).
+`scripts/checks.sh --help` lists the other stages (`commit`, `range`, `post`).
+
+**Your own pattern list (optional).** The disclosure scan reads the tracked
+classes in `scripts/disclosure-classes.tsv`, then a private list of your own if
+you keep one: `$PROXENOS_DISCLOSURE_PATTERNS`, else
+`~/.config/proxenos/disclosure-patterns.tsv`, in the same three columns (name,
+extended regex, rule). It is judged by the same rules, and reports name it only
+by its hash and class count. Without one, the scan prints one notice line and
+runs the tracked classes. To make the list required on your clone, so a missing
+one refuses the commit, set `git config proxenos.privatePatterns required`.
+
+**`git commit --no-verify`** skips the hooks. Whether to use it is your call; a
+maintainer runs the same checks on the pull request's commits before it merges.
 
 ## Security
 

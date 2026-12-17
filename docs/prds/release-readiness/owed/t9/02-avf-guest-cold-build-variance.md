@@ -4,6 +4,12 @@
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** later-phase
+> **Blocking:** Gate RELEASE (REL-5): A tagged release's macOS guest cannot be reproduced by a
+> second cold build, so the tag's byte-honesty half stays open. REL-5's close text names this
+> recipe fix as the operator's, with REL-5 left open
+> (`docs/prds/release-readiness/README.md` Close texts, the REL-5 entry; lines 2279-2281 at
+> 6926b8cf); the follow-ups doc says to fix the recipe
+> before trusting a tag (`docs/release-engineering-followups.md:916-917`) (rr-owed-gates-1117-1).
 > **Filed:** 2026-10-18 — release-readiness/T9 (the AVF `--no-cache` control)
 
 ## The gap

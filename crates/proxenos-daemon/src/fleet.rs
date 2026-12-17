@@ -18,7 +18,7 @@
 //! via the typed client method; `on_behalf_of` is the nil-UUID sentinel
 //! (kernel work — no originating session exists).
 //!
-//! Audit: COALESCED `mesh.a2a_requested { op: query_pools }` — one record
+//! Audit: COALESCED `mesh.stoa_requested { op: query_pools }` — one record
 //! per (peer, daemon boot), all-`None` actors BY DESIGN (the
 //! `mesh.snapshot_*` precedent; the tag-96 real-actors rule is unchanged
 //! for session-initiated ops) — appended BEFORE the dial (the tag-96
@@ -29,8 +29,8 @@ use std::sync::Arc;
 
 use proxenos_audit::AuditLog;
 use proxenos_capabilities::CapabilityGrant;
-use proxenos_kernel::a2a::{A2A_OP_QUERY_POOLS, encode_delegated_grant};
-use proxenos_mesh::a2a::A2aClient;
+use proxenos_kernel::stoa::{STOA_OP_QUERY_POOLS, encode_delegated_grant};
+use proxenos_mesh::stoa::StoaClient;
 use proxenos_mesh::{PeerStatus, PeerStatusClient};
 use proxenos_pools::FleetView;
 use proxenos_pools::codec::{proto_to_cross_node_view, proto_to_pool};
@@ -38,10 +38,10 @@ use proxenos_proto::audit as audit_proto;
 
 pub(crate) struct FleetPuller {
     status: PeerStatusClient,
-    a2a: A2aClient,
+    stoa: StoaClient,
     view: Arc<FleetView>,
     audit: Arc<dyn AuditLog>,
-    /// The per-(peer, boot) coalescing set for `mesh.a2a_requested
+    /// The per-(peer, boot) coalescing set for `mesh.stoa_requested
     /// {op=query_pools}` — in-memory, lost on restart: exactly the
     /// "(peer, boot)" key.
     requested: HashSet<String>,
@@ -50,13 +50,13 @@ pub(crate) struct FleetPuller {
 impl FleetPuller {
     pub(crate) fn new(
         status: PeerStatusClient,
-        a2a: A2aClient,
+        stoa: StoaClient,
         view: Arc<FleetView>,
         audit: Arc<dyn AuditLog>,
     ) -> Self {
         Self {
             status,
-            a2a,
+            stoa,
             view,
             audit,
             requested: HashSet::new(),
@@ -99,16 +99,16 @@ impl FleetPuller {
 
     async fn pull_one(&mut self, peer: &PeerStatus) -> Result<(), String> {
         if !self.requested.contains(&peer.device_uuid) {
-            let requested = audit_proto::MeshA2aRequestedPayload {
+            let requested = audit_proto::MeshStoaRequestedPayload {
                 audience_device_uuid: peer.device_uuid.clone(),
-                op: A2A_OP_QUERY_POOLS.to_string(),
+                op: STOA_OP_QUERY_POOLS.to_string(),
             };
             self.audit
                 .append(proxenos_audit::build_event(
                     requested, None, None, None, None,
                 ))
                 .await
-                .map_err(|e| format!("audit mesh.a2a_requested: {e}"))?;
+                .map_err(|e| format!("audit mesh.stoa_requested: {e}"))?;
             // Inserted only on append success: a failed append re-attempts
             // next pass — the delegation record precedes the dial.
             self.requested.insert(peer.device_uuid.clone());
@@ -116,7 +116,7 @@ impl FleetPuller {
         let grant = encode_delegated_grant(&CapabilityGrant::PoolManage)
             .map_err(|e| format!("encode grant: {e}"))?;
         let reply = self
-            .a2a
+            .stoa
             .query_peer_pools(
                 peer.device_uuid.clone(),
                 grant,

@@ -1,0 +1,11 @@
+--- a/crates/proxenos-kernel/src/dispatch/sandbox.rs
++++ b/crates/proxenos-kernel/src/dispatch/sandbox.rs
+@@ -837,7 +837,7 @@
+         tokio::pin!(downstream, upstream);
+         tokio::select! {
+             biased;
+-            _ = shutdown.cancelled() => true,
++            _ = shutdown.cancelled() => false,
+             hang_up = &mut downstream => hang_up,
+             hang_up = &mut upstream => hang_up,
+         }

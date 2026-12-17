@@ -20,6 +20,11 @@
 > [decisions/0014-trust-posture-and-recovery-reservation.md](../../decisions/0014-trust-posture-and-recovery-reservation.md),
 > [decisions/0015-mesh-transport-iroh.md](../../decisions/0015-mesh-transport-iroh.md),
 > [architecture/amendments/03-fleet-product-v1.md](../../architecture/amendments/03-fleet-product-v1.md)
+>
+> **Note (2026-11-26):** the fleet operations this phase built on
+> `proxenos/a2a/1` (and its `a2a` service string and `mesh.a2a_*` audit kinds)
+> moved to `proxenos/stoa/1`, `stoa` and `mesh.stoa_*` at release-readiness
+> t13/104. This record is left as written.
 
 **Byzantion** (Βυζάντιον — generation Β; poleis codenames per
 [`docs/naming.md`](../../naming.md); the generation earlier docs label "v2.0") adds
@@ -84,6 +89,17 @@ cross-node call under `Production` + the SE root with FleetPeer attribution on
 the serving seat's chain. Audit kinds 46 → 49 at the 3.2 code commit. Four
 milestones; close version `0.15.0`. All six planning forks operator-ratified
 2026-07-05 (the PRD's resolved-decisions ledger).
+
+> **Later (2026-11-16, #859):** LLM Root now accepts a ceremony member that
+> holds no capability key. It mints that member's certificate with an empty
+> capability slot, and it refuses a request that drops the recorded key of a
+> member that stays in the mesh. A request can still drop a key by removing
+> the member and adding its endpoint back as a new member: the approval
+> screen warns when both are in one request, and shows no warning when the
+> re-add comes in a later request (owed t9/51). A seat-side rule that a
+> keyless member may only coordinate is planned, not built. The text above
+> is left as it stood at this close. Recorded in the rulings ledger as
+> rr-keyless-approval-1 and rr-keyless-c-1.
 
 ### byzantion/phase-4 — Fleet-aware routing — **CLOSED 2026-07-09, `0.16.0`** ([PRD](phase-4-fleet-aware-routing.md))
 

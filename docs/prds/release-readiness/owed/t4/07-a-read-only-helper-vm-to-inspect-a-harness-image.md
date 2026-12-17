@@ -2,6 +2,9 @@
 > **Status:** Owed
 > **Kind:** deferred-feature
 > **Owed-because:** later-phase
+> **Blocking:** after 1.0: An operator cannot look inside an image whose recipe was removed, and
+> looking otherwise means launching the recipe; the item records that a tool does not gate the
+> release (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-19 — the harness-image design session (unattended builder; operator rulings relayed by the coordinator)
 
 ## The gap

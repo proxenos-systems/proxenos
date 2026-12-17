@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-agora/src/store.rs b/crates/proxenos-agora/src/store.rs
+index d38db9cb6..5f79d2bb1 100644
+--- a/crates/proxenos-agora/src/store.rs
++++ b/crates/proxenos-agora/src/store.rs
+@@ -710,7 +710,7 @@ impl AgoraState {
+             drop(cur);
+             tracing::warn!(
+                 target: "agora",
+-                source = %source,
++                source = "-",
+                 current,
+                 candidate = cand,
+                 installed,

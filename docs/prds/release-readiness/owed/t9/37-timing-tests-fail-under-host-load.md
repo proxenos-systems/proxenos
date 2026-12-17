@@ -1,4 +1,4 @@
-# owed/release-readiness/t9/37 — five timing-bound tests fail when the host is heavily loaded
+# owed/release-readiness/t9/37 — eight timing-bound tests fail on a busy host, three of them with no cause established
 
 > **Status:** Owed
 > **Kind:** defect
@@ -8,14 +8,15 @@
 > does not block Gate BETA. The arbiter reads the three factor failures (a reading of the code,
 > not proved by a run under load) as the helper call outrunning the product's own 2 s timeout
 > under heavy load, which then asks for the PIN (fail-closed; nothing unlocks); the other two
-> failures are load-only on the evidence so far. Not yet put to the operator: rr-heavy-lock-2 puts
-> this line to them together with owed t8/08's.
+> failures are load-only on the evidence so far. Three more tests failed on 2026-12-15 at a load
+> where a re-run passed; their cause is not established. Not yet put to the operator:
+> rr-heavy-lock-2 puts this line to them together with owed t8/08's.
 > **Filed:** 2026-11-16 — rr-docs-lane-f, from the relay-door builder's gate runs of 2026-11-15
 > and the arbiter's rulings rr-heavy-lock-1 and rr-heavy-lock-2; number assigned by proxenos-cf
 
 *Severity low is the filer's proposal; the severity is the operator's call, pending.*
 
-Anchors: origin/main `79b62f7e`.
+Anchors: origin/main `79b62f7e`; for the three tests of 2026-12-15, `2dd5edf9` (PR #943's head).
 
 ## The gap
 
@@ -48,12 +49,35 @@ run under load):** the factor check's helper call has a 2 s budget
 asks for the PIN. That is fail-closed: nothing unlocks. **Product fact:** a factor check on a
 heavily loaded machine can ask for the PIN again.
 
+## Seen again at a far lower load (2026-12-15)
+
+A full gate run on mac-dev, at the tip of PR #943 (a Markdown-only change), failed three more
+proxd tests in `grants::signing::ask::tests`
+(`crates/proxenos-daemon/src/grants/signing/ask_tests.rs`):
+
+- `a_sandbox_holding_32_asks_yields_the_next_sheet_to_another_sandbox` (:989) got
+  `ApprovalTimeout` where `Sign` was expected, after 6.5 s;
+- `a_stale_set_never_withholds_a_row_that_records_a_spend_or_an_approval` (:2729) timed out
+  after 15 s waiting for an approval helper's request, the wait helper's panic at :729 again;
+- `a_deadline_during_a_successful_spend_is_a_counted_timeout` (:2244) was killed at 360 s.
+
+The load average at the end of the run read 11.67, 14.72 and 15.85, against 82 to 88 for the five
+tests above. nextest stopped at the first failures, with 1256 of 4138 tests run. One re-run of the
+full gate on the same tree, with no other heavy run beside it, passed; its one-minute load read
+11.91 at the start and 11.81 at the end, so the load average alone does not tell the two runs apart.
+
+The cause is not established. A reading of the code, not proved by a run: the third test waits on
+`entered` with no time limit, and an ask whose own 3 s deadline passes before the spend starts
+never reaches it, so a stall there shows as a hang. These three are owed the same answer as the
+five.
+
 ## What is owed
 
-For each of the five tests: whether its deadline measures the product's behaviour or only the
-rig's patience, and a fix for each that is the rig's (a deadline that holds under load, or a wait
-on an event instead of a clock), proved not to weaken what the test pins. Whether the product's own
-2 s factor budget should change under load is a separate question for the operator.
+For each of the five tests, and of the three seen on 2026-12-15: whether its deadline measures the
+product's behaviour or only the rig's patience, and a fix for each that is the rig's (a deadline
+that holds under load, or a wait on an event instead of a clock), proved not to weaken what the test
+pins. Whether the product's own 2 s factor budget should change under load is a separate question
+for the operator.
 
 ## Related
 

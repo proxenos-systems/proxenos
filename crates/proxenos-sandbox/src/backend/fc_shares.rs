@@ -53,9 +53,10 @@
 //! ruleset is not in force — `set_no_new_privs` failing, the build
 //! failing, or `NotEnforced` — and the caller then **closes the
 //! connection without reading a single frame**. It accepts
-//! `FullyEnforced` AND `PartiallyEnforced`, because on a v1-only kernel
-//! best-effort drops rights whose absence is more restrictive, not less
-//! (see `probe_landlock_support`); the match is exhaustive over
+//! `FullyEnforced` AND `PartiallyEnforced`, because the confinement rests
+//! on the v1 access bits alone; a later right the kernel lacks is not
+//! always more restrictive, and `probe_landlock_support` says why each one
+//! is acceptable; the match is exhaustive over
 //! `RulesetStatus`'s named variants ON PURPOSE, so a future variant is a
 //! compile error rather than a silent accept. The escape tests assert the
 //! confinement empirically against the real server on every Linux lane —
@@ -401,10 +402,13 @@ fn restrict_thread_to_share_root(share_root: &Path) -> Result<RulesetStatus, Str
     match restrict()? {
         // Every requested right is in force.
         RulesetStatus::FullyEnforced => Ok(RulesetStatus::FullyEnforced),
-        // Best-effort dropped rights the kernel does not know (a v1/v2-era
-        // kernel under our ABI-v5 request). ACCEPTED, deliberately: the
-        // dropped rights make the domain MORE restrictive, never less —
-        // see `probe_landlock_support` for why v1 is the real floor.
+        // Best-effort dropped rights the kernel does not know (an older
+        // kernel under our ABI-v5 request). ACCEPTED, deliberately, but the
+        // drops are not all alike: a missing `REFER` (ABI v2) is MORE
+        // restrictive, since a v1 domain denies every cross-directory
+        // rename or link; a missing `TRUNCATE` (ABI v3) or `IOCTL_DEV`
+        // (ABI v5) leaves the operation it governs unrestricted. See
+        // `probe_landlock_support` for why v1 is still the floor.
         RulesetStatus::PartiallyEnforced => Ok(RulesetStatus::PartiallyEnforced),
         // No ruleset is in force at all. This is the arm that used to warn
         // and serve.

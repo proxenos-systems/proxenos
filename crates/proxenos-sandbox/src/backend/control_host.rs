@@ -344,7 +344,8 @@ impl ControlHost {
 
         // 5. H.3: deliver pending credentials. The control_channel
         // owner task scrubs the in-frame strings via
-        // `String::zeroize()` after `conn.send` returns.
+        // `String::zeroize()` after the connection's send returns
+        // successfully.
         let pending = self
             .pending_credentials
             .write()
@@ -614,10 +615,9 @@ impl ControlHost {
 
         // Register active-exec slot BEFORE sending the request.
         // Lift the channel out and drop the read guard BEFORE taking
-        // `active_execs` — that mutex is held by the owner task's
-        // routing path across a bounded send, so holding the
-        // write-preferring `live_control_channels` read lock over it
-        // is a narrower instance of R21.
+        // `active_execs` — the owner task's routing path takes that
+        // mutex, so holding the write-preferring `live_control_channels`
+        // read lock over it is a narrower instance of R21.
         let ch = {
             let channels = self.live_control_channels.read().await;
             channels.get(&sandbox_id).cloned()
@@ -1690,7 +1690,7 @@ mod tests {
 
     /// A frame larger than any socket buffer (4 MiB of argv, under the 16 MiB
     /// frame cap): with the guest not reading, the owner task parks inside
-    /// `conn.send` on it, so the FIFO behind it cannot drain.
+    /// the write half's send on it, so the FIFO behind it cannot drain.
     fn blocker_frame() -> SandboxControlFrame {
         SandboxControlFrame {
             body: Some(ScfBody::ExecRequest(ScExecRequest {
@@ -1871,7 +1871,7 @@ mod tests {
             LiveControlChannel::spawn(SandboxId(Uuid::new_v4()), daemon, Some(slot), None);
         channel.outgoing.send(blocker_frame()).await.unwrap();
         for _ in 0..16 {
-            // Let the owner task take the blocker and park in `conn.send`.
+            // Let the owner task take the blocker and park in the write half's send.
             tokio::task::yield_now().await;
         }
         for i in 0..OUTGOING_CAPACITY {
@@ -2617,9 +2617,10 @@ mod tests {
     /// reader queues behind THAT writer. One sandbox whose exec
     /// consumer stopped draining therefore wedges the entire backend's
     /// control plane, not just itself. The consumer stall is easy to
-    /// reach: `route_pty_output`/`route_exec_output` park the owner
-    /// task, the owner task stops draining `outgoing_rx`, and
-    /// `outgoing` fills (N5, fixed in the same commit).
+    /// reach: `route_pty_output`/`route_exec_output` park the owner's
+    /// reader, the guest's output backs up until its control loop stops
+    /// taking input, and `outgoing` fills (inferred, owed
+    /// release-readiness/t13/155; N5, fixed in the same commit).
     ///
     /// Reproduces it directly: saturate `outgoing`, park `attach_in`
     /// on it, then assert the teardown path's write-lock take still

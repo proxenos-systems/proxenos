@@ -599,6 +599,11 @@ invariants at the build.
      `chain_depth` other than 1. A deeper chain is a format event.
    - **The token's length is capped before decode.** The cap is the operator's
      number.
+   - **The paid voucher is capped the same way.** `decode_token` refuses a
+     voucher token longer than `VOUCHER_TOKEN_MAX_LEN` (4096 characters,
+     about 18 times today's widest) before decoding it, on paid relays and
+     installed seats alike. A longer voucher within the cap needs no
+     redeploy; one past it waits until relays and seats carry a higher cap.
    - **Nothing held per mesh.** A free box holds no snapshot, no slot and no
      warming window, and never coordinates for a free mesh.
    - **Framing is closed against strangers.** A stranger can't hold a
@@ -855,3 +860,116 @@ The details are in `future/0190` §15.
 - **ADR 0019 decision 2.** Nothing rides the snapshot. The DeviceCert
   presented at connect is the seat's own cert, not the snapshot.
 - **BYO relays and LAN-only meshes.**
+
+## Amendment: a snapshot door on relays that keep a member list
+
+Where this section and decision 7 disagree, this section governs. Decision 7's admission
+rule does not change.
+
+1. **What it is.** In hosted mode a relay box may run a snapshot door: a second endpoint,
+   under a key of its own, whose one service takes a paid voucher and a signed snapshot
+   for that voucher's root, and offers the snapshot to that root's slot through the
+   slot's standing install gate. The door is off unless configured. Existing
+   configuration files remain valid without its table; the per-source cap of rule 7 is
+   set by its own key, independently of that table, and covers the box's coordinator
+   endpoint too.
+2. **It admits nobody.** Admission stays voucher AND membership, with the warming window
+   and the entitlement horizon as its only relaxations. A submission grants no relay
+   transit and binds no coordinator session; the submitter connects afterwards in the
+   ordinary way and is admitted, or not, by the standing rule. This is not the second
+   admission branch decision 7 declined: no endpoint is admitted that the slot's verified
+   snapshot does not name, and none without a paid voucher.
+3. **Who may submit.** An endpoint that the SUBMITTED snapshot, verified under the slot's
+   root, names as a member, proven by the door's own handshake. The gate checks inclusion in
+   the exact verified candidate it commits, under one policy and clock sample; a separate
+   precheck followed by a different verification is insufficient. A publisher on the
+   coordinator path must be a member of the INSTALLED snapshot; the door asks the same of
+   the candidate (`future/0058`'s guard). A relay that has not seen a later snapshot cannot
+   tell an endpoint a snapshot adds from one that a later snapshot revokes: such an endpoint
+   can bring the relay forward to the snapshot that names it, and that relay admits it until
+   a current member's snapshot arrives, which evicts it and raises the floor against a
+   repeat. Seats refuse it throughout. [OPEN, its delivery to the relay:
+   owed/release-readiness/t9/99.]
+4. **What installs.** Only what the standing gate installs: verified against the slot's
+   own root, at a strictly greater epoch and not below the standing epoch floor. For
+   EVERY intake of that gate (the boot seed, re-evaluation, a member's publish and the
+   door) the final decision is ONE step at the slot's one entrance, serialized with
+   installs, same-epoch re-evaluation and slot pruning: "still registered" is decided,
+   and the floor is read and raised, inside it, and pruning detaches a slot only under
+   the same lock. A member's publish commits only into a slot still registered at that
+   step; it may still fill an empty one during its warming window, as before. The door
+   commits only into a slot still registered AND FILLED, through that same decision.
+   Early checks do not establish that final state. The door never creates a slot and
+   never fills an empty one.
+5. **What it never does.** Serve a read (no fetch, no directory, no epoch a submitter does
+   not already hold); extend an entitlement horizon; relay; dial; keep anything durable.
+   This rule is about the door's own code. At the pinned version of the QUIC library two
+   transport behaviours cannot be turned off: a peer that has completed the handshake can
+   make the endpoint send path probes to addresses that peer names, and is told the
+   machine's interface addresses. [OPEN, both behaviours on every endpoint:
+   owed/release-readiness/t9/100.]
+6. **Two answers, one refusal.** "Installed" answers only a successful commit. "Already
+   current" requires a coherent read of identical installed bytes and the current verified
+   set naming the submitter, while the slot remains registered and filled; the same check
+   handles a concurrent install of those bytes. Every other outcome is ONE identical
+   refusal: a bad voucher, no slot, an empty slot, a signature that fails, an equal or older
+   epoch, a submitter the snapshot does not name, or a final gate refusal after a concurrent
+   change. An answer the submitter does not take within the answer's deadline closes as the
+   same refusal, and the decision behind it stands: a refusal does not always mean nothing
+   was installed. No internal gate reason or epoch is returned. So the door is no oracle for
+   a slot's existence or its epoch, to a stranger or to a removed member holding an older
+   snapshot.
+7. **Order and bounds.** Before any handshake, the box's door and coordinator endpoints
+   refuse a new connection from a validated source address that already holds its share
+   of live connections; the cap counts live connections only, keeps nothing after they
+   close, and does not count a relayed connection. A share turned on by a re-read counts
+   only the connections accepted after it; a source's connections accepted while it was
+   off are never counted, so until they close that source can hold them in addition to
+   its share. The share is a relay configuration
+   value of its own, independent of the door's table, with its own off, and changeable
+   without a new build; this section records its default and the default's basis. The
+   door's default is a share of 4 (`DOOR_CAP_WHEN_ABSENT` in
+   `crates/proxenos-agora/src/config.rs`): a quarter of the door's box-wide bound of 16
+   live connections, computed, not measured. The coordinator's default is off
+   (`COORDINATOR_CAP_WHEN_ABSENT`, the same file) until the starvation run of
+   owed/release-readiness/t9/43 is done. After the handshake: the request's
+   size is capped before any parse; one request per connection, under a read deadline,
+   and the answer under a deadline; one bound on concurrent door connections for the
+   box. The root's signature alone, and then the epoch, are checked before any
+   certificate, so only a root-signed snapshot strictly newer at that early check costs
+   the per-certificate pass, and bytes the root did not sign never reach the epoch
+   comparison; a concurrent install may still make a candidate stale before the final
+   decision. There is NO per-root charge, before or after the signature. Before it, any
+   holder of the public root can exhaust a charge; after it, any holder of a genuine old
+   snapshot can do so. The door's own numbers are `DoorBounds::PROVISIONAL` in
+   `crates/proxenos-agora/src/door.rs`, and none was measured:
+   - the request cap, 16 KiB: chosen, with no measured basis; by its doc comment it
+     holds a 67-member snapshot, or 59 members with capability keys;
+   - the read deadline, 10 s: chosen, with no measured basis;
+   - the answer deadline, 5 s: chosen, with no measured basis;
+   - the answer linger, 2 s, the wait for a submitter's close after a delivered answer,
+     with its connection's permit held through it: chosen, with no measured basis;
+   - the bound on live door connections for the box, 16: chosen, with no measured basis.
+   [OPEN, their measured basis: owed/release-readiness/t9/96.]
+8. **Logging and state.** A line that names an endpoint, a slot or a source address is
+   `debug` only. Debug is off by default; turning it on is the relay operator's
+   deliberate act, for a diagnosis, and while it is on each such line is a record of that
+   machine in the log. At `info`, counts only. The JSONL sink stays opt-in. The relay's
+   own refusal state keeps reason counts only, and no submitter or address record. With
+   the JSONL sink on, a refusal's event names the endpoint and the slot, never an
+   address: a record of that machine, like a debug line. [OPEN, debug lines: where they
+   go, their switch and how long they are kept; owed/release-readiness/t9/53.]
+   This is not a claim about transport state: per-endpoint
+   state remains in RAM for a time after a refusal, further state per handshake
+   accumulates beyond it, and a live-connection bound bounds neither. The door's is to
+   be bounded by a rebuild of its endpoint, which will drain the submissions in flight,
+   each getting the one refusal; the rebuild is not built. [OPEN, rule 8: the rebuild,
+   its trigger and its size; owed/release-readiness/t9/66.] Installs also
+   advance the existing root-keyed epoch floor, which survives pruning until restart or
+   SIGHUP. No new durable state is introduced, except debug lines while debug is on,
+   and the door's events in the JSONL file while that sink is on.
+9. **Wire.** The door's endpoint has a key of its own, is a member of no mesh, and offers
+   one protocol name, append-only, with one request and one reply; a joining machine is
+   told its id, which is unsigned. This revises "zero new wire surface" for hosted
+   relays; audit kinds, IPC tags, grants and migrations are untouched.
+10. **Free boxes** hold no slot and so have no door. Decision 12 stands.

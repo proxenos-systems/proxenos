@@ -289,7 +289,7 @@ impl LiveLeg {
             lan_discovery: false,
             loopback_only: true,
             events: None,
-            a2a_handler: None,
+            stoa_handler: None,
             inference_handler: None,
             ssh_handler: Some(Arc::new(KernelSshHandler::new(
                 plane.clone(),
@@ -299,7 +299,7 @@ impl LiveLeg {
                 sshd_port,
             ))),
             // This spike exercises the ssh tenant only.
-            agent_handler: None,
+            ssh_agent_handler: None,
             advertise_inference: false,
             serve_coordinator: false,
             authorized: Some(authorized.clone()),
@@ -722,7 +722,7 @@ impl TwoSeatRig {
             lan_discovery: false,
             loopback_only: true,
             events: None,
-            a2a_handler: None,
+            stoa_handler: None,
             inference_handler: None,
             ssh_handler: Some(Arc::new(KernelSshHandler::new(
                 plane.clone(),
@@ -732,7 +732,7 @@ impl TwoSeatRig {
                 sshd_port,
             ))),
             // This spike exercises the ssh tenant only.
-            agent_handler: None,
+            ssh_agent_handler: None,
             advertise_inference: false,
             serve_coordinator: false,
             authorized: Some(authorized.clone()),
@@ -775,11 +775,11 @@ impl TwoSeatRig {
             lan_discovery: false,
             loopback_only: true,
             events: None,
-            a2a_handler: None,
+            stoa_handler: None,
             inference_handler: None,
             ssh_handler: None,
             // This spike exercises the ssh tenant only.
-            agent_handler: None,
+            ssh_agent_handler: None,
             advertise_inference: false,
             serve_coordinator: false,
             authorized: None,

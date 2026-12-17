@@ -6,10 +6,13 @@
 > (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Every ceremony
 > re-mints every member cert with `not_after` = signing time +
 > `CeremonyEngine.defaultValiditySeconds`
-> (`ios/ProxenosRoot/ProxenosRoot/CeremonyEngine.swift`), which is 30 days. The
+> (`ios/ProxenosRoot/ProxenosRoot/CeremonyEngine.swift`), which was 30 days
+> until 2026-10-11 and is 90 days from that change (release-readiness R4; see
+> its 2026-10-11 note). The
 > value has two references in the app, no UI, no composer flag and no recorded
-> rationale, and no verifier enforces a ceiling on it — envelopes cap at 7 days
-> and grants at their class ceiling, a member cert at nothing. With renewal a
+> rationale, and until release-readiness T8.3 (2026-10-21; its note below) no
+> verifier enforced a ceiling on it — envelopes cap at 7 days and grants at
+> their class ceiling, a member cert at nothing. With renewal a
 > manual, attended, AirDrop-proximity ceremony, 30 days makes the cert the
 > fleet's binding cadence and its lapse a synchronized cliff: all nine certs are
 > minted in one Face-ID window, so a missed ceremony plus any daemon restart
@@ -18,6 +21,8 @@
 > gortyn/4 fleet-ops window (2026-09-21,
 > `docs/prds/gortyn/results/M4-fleet-ops.md` finding 1), whose early run moved
 > the cert deadline by seven days while every grant it minted runs ninety.
+> (Since `future/0120`'s fix the lapse alone partitions the fleet: this item's
+> 2026-11-29 correction.)
 > **Trigger:** the live-factor-channel ADR (use-driven refresh), which decides
 > the number; or, before it, use-driven refresh slipping past mid-October
 > 2026, or an expected absence from the phone + composer of more than about
@@ -26,6 +31,21 @@
 > grant-side twin), [future/0116](0116-aging-band-warning-names-only-the-set-age.md),
 > [future/0120](0120-membership-is-time-blind-between-snapshot-installs.md),
 > [future/0131](0131-the-approval-surface-after-the-first-renewal-shaped-ceremony.md).
+
+## 2026-10-11: the stopgap taken — 90 days (release-readiness R4)
+
+The trigger above fired: the re-root (release-readiness W3) and the
+cutover's attended windows make the phone + composer absence long, so the
+constant moved to 90 days in its own commit on `release-readiness/beta`,
+per the table below. It reaches `main` with the beta branch, as check 3's
+one enumerated expected FAIL (`ios/tools/assert-bounded-egress.sh`), which
+the script's one `APPROVED_CHANGES` entry now passes
+(owed/release-readiness/t9/23). A phone signs 90-day certs only from a build
+carrying the change, so the old-app fallback still mints 30. Nothing else
+moved: no verifier ceiling, no composer flag, no approval-screen date (`future/0131`; T3 pass 1 adds
+the `not_after` line). This item stays **Open** until a 90-day ceremony is
+observed — the W2 test-mesh rehearsal — and the "What the ADR inherits"
+list below stays the ADR's.
 
 ## Ruled 2026-09-21: it stays 30 days for now
 
@@ -46,7 +66,9 @@ if a deciding fact changes:
 - **Changing it is cheap when wanted.** `assert-bounded-egress.sh`'s
   byte-unchanged list is a merge-base tripwire proving a change that CLAIMS
   not to touch the signing paths did not — not a freeze; a deliberate
-  one-line edit is legitimate, its diff goes in the commit body, and nothing
+  one-line edit is legitimate, its diff goes in the commit body (and, since
+  owed/release-readiness/t9/23 runs the check in CI, its exact transition
+  goes in the script's `APPROVED_CHANGES`), and nothing
   on the wire or in the committed vectors moves. The cost is that there is no
   iOS CI lane: build, deploy to the device, and confirm the baseline line
   still reads the current epoch and member count. (Since 2026-10-08 CI's
@@ -66,6 +88,8 @@ What a longer cert costs in security is small: revocation is by epoch and
 swept every tick, and expiry is judged once, at snapshot install
 (`future/0120`), so it bounds only a revoked seat that never hears the newer
 snapshot — a case the 90-day staleness ceiling already accepts.
+
+*Corrected 2026-11-29: since `future/0120`'s fix, expiry is judged at each seat's clock, not once at snapshot install: a member is out at its certificate's expiry on every seat, and a fleet whose certificates lapse together reaches no seat over the mesh from that instant (owed release-readiness/t13/110). The cost argument above predates that.*
 
 ## What the ADR inherits
 
@@ -110,3 +134,19 @@ The item stays **Open** for the rest of its list. Refresh below half-life,
 the refresh line on the approval and the number itself remain with the
 live-factor-channel ADR. The 90-day stopgap is R4 (`55c113b2`, on
 `release-readiness/beta`).
+
+## Ships open for Gate BETA (2026-12-12)
+
+The line under which the beta ships with this item open, as the operator accepted it
+(rr-0130-shipopen-2, correcting rr-0130-shipopen-1 after `future/0120`'s fix):
+
+future/0130 ships open for Gate BETA (operator, 2026-11-15; corrected 2026-12-12). Shipped: 90-day
+member certs (R4), a seat-side ceiling that refuses any longer cert (T8.3), and the cert expiry date
+on every approval (T3). Open until the live-factor-channel ADR: a shorter lifetime chosen at the
+ceremony, refresh below half-life, an approval line naming the seats a ceremony renews, and the
+number itself. The beta's residual: renewal stays a manual, attended ceremony on the phone, and
+every cert in a mesh lapses at the same moment. At that moment every seat refuses the lapsed members
+and closes their connections within a tick (`future/0120`, #891), so the mesh's seats stop reaching
+each other over it, agent forwarding included (under enforcement `on`, a silent git outage in
+sandboxes), and no seat warns before the lapse (`owed/release-readiness/t13/110`). The tester notice
+states the 90 days and the lapse.

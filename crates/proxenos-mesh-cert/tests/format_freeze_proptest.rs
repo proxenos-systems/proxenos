@@ -23,6 +23,10 @@
 //!    verify over raw root-signed bytes; every canonical one mints and
 //!    verifies.
 //!
+//! 6. **The signature-only check** (join-ceremony R2b): no tampered snapshot
+//!    passes the root's signature alone, and the full verification refuses
+//!    with exactly that check's error whenever it fails.
+//!
 //! Default case count is 1024 per test (set in code so PR runs are
 //! deterministic). The `PROPTEST_CASES` environment variable still takes
 //! precedence — the planned nightly CI lane runs with `PROPTEST_CASES=10000`.
@@ -33,6 +37,7 @@ use p256::ecdsa::signature::Signer;
 use p256::ecdsa::{Signature, SigningKey};
 use proptest::prelude::*;
 use prost::Message;
+use proxenos_mesh_cert::relay_entry_input_error;
 use proxenos_mesh_cert::{
     AuthorizedSet, CERT_DOMAIN_LABEL_V3, CONNECT_TOKEN_MAX_LEN, CapabilityEnvelope,
     CapabilityEnvelopePayload, CapabilityKey, CertError, CertPayload, ConnectTokenError,
@@ -43,11 +48,11 @@ use proxenos_mesh_cert::{
     RelayVoucher, RelayVoucherPayload, SNAPSHOT_DOMAIN_LABEL_V3, SNAPSHOT_FORMAT_VERSION,
     SignedSnapshot, SnapshotPayload, TRANSPORT_KEY_ED25519_IROH, VOUCHER_DOMAIN_LABEL,
     VOUCHER_FORMAT_VERSION, VOUCHER_FORWARD_SKEW_SECS, VOUCHER_MAX_VALIDITY_SECS,
-    VOUCHER_TIER_BASIC, VOUCHER_TIER_PREMIUM, VerifierPolicy, VoucherIssuerKey,
-    decode_connect_token, decode_token, encode_connect_token, external_cert_signing_bytes,
-    is_canonical_device_uuid, issuer_key_id_of, mint_envelope, mint_voucher,
-    relay_registration_signing_bytes, verify_basic_voucher, verify_cert, verify_envelope,
-    verify_voucher,
+    VOUCHER_TIER_BASIC, VOUCHER_TIER_PREMIUM, VOUCHER_TOKEN_MAX_LEN, VerifierPolicy, VoucherError,
+    VoucherIssuerKey, decode_connect_token, decode_token, encode_connect_token,
+    external_cert_signing_bytes, is_canonical_device_uuid, issuer_key_id_of, mint_envelope,
+    mint_voucher, relay_registration_signing_bytes, verify_basic_voucher, verify_cert,
+    verify_envelope, verify_snapshot_root_signature, verify_voucher,
 };
 
 /// A canonical device-UUID strategy (the v3 grammar of ADR 0030).
@@ -361,7 +366,12 @@ proptest! {
 
     #[test]
     fn relay_sets_roundtrip_in_order_under_the_v3_encoding(
-        entries in prop::collection::vec(("[a-z0-9]{0,8}", "[ -~]{0,12}"), 0..5),
+        // Names, addresses and regions inside the relay input rule (the
+        // grant-id grammar; the canonical spelling), which mint enforces.
+        entries in prop::collection::vec(
+            ("[a-z0-9]{1,8}", "([a-z0-9]{1,6}(-[a-z0-9]{1,6}){0,2})?"),
+            0..5,
+        ),
     ) {
         let root = MeshRoot::generate();
         let relays: Vec<RelayEntry> = entries
@@ -403,6 +413,55 @@ proptest! {
             prop_assert_eq!(&got.region, &want.region);
             prop_assert_eq!(got.roles, RELAY_ROLE_RELAY);
         }
+    }
+
+    /// Verify keeps the meaning an entry was signed with, whatever the input
+    /// rule: entries signed before it (names and regions from all of
+    /// printable ASCII; addresses that pass only the form rules, with case,
+    /// a port and a path) roundtrip in order, byte for byte.
+    #[test]
+    fn already_signed_relay_sets_verify_in_order_outside_the_input_rule(
+        entries in prop::collection::vec(
+            (
+                "[ -~]{0,8}",
+                "[a-zA-Z0-9]{1,8}",
+                prop::sample::select(vec!["", ":443", ":8443"]),
+                prop::sample::select(vec!["", "/", "/a"]),
+                "[ -~]{0,12}",
+            ),
+            0..5,
+        ),
+    ) {
+        let root = RawRoot::generate();
+        let relays: Vec<RelayEntry> = entries
+            .iter()
+            .enumerate()
+            .map(|(i, (name, host, port, path, region))| RelayEntry {
+                name: format!("r{i}-{name}"),
+                url: format!("https://R{i}-{host}.relay.example.com{port}{path}"),
+                roles: RELAY_ROLE_RELAY,
+                region: region.clone(),
+            })
+            .collect();
+        let snapshot = root.sign_snapshot_payload(&SnapshotPayload {
+            format_version: SNAPSHOT_FORMAT_VERSION,
+            epoch: EPOCH,
+            authority_key_sec1: root.public_sec1(),
+            certs: vec![],
+            revocation: None,
+            relays: relays.clone(),
+        });
+
+        let payload = SnapshotPayload::decode(snapshot.payload.as_slice()).unwrap();
+        prop_assert_eq!(payload.encode_to_vec(), snapshot.payload.clone());
+        let set = AuthorizedSet::from_snapshot(
+            &snapshot,
+            &root.public_sec1(),
+            NOW,
+            VerifierPolicy::AllowDevSoftware,
+        )
+        .unwrap();
+        prop_assert_eq!(set.relays(), relays.as_slice());
     }
 
     #[test]
@@ -903,12 +962,58 @@ proptest! {
         prop_assert!(decode_token(&token).is_err(), "a connect token read as a voucher");
     }
 
+    /// The paid relay's twin (`owed/release-readiness/t8/06`): a token that
+    /// decodes at any length (a voucher padded with an unknown field, which
+    /// prost skips) decodes iff it is within `VOUCHER_TOKEN_MAX_LEN`. Lengths
+    /// run from well under the cap to well over it; the table twin is
+    /// `format_freeze_table.rs`'s
+    /// `a_voucher_token_at_the_cap_decodes_and_one_past_it_is_refused`.
+    #[test]
+    fn a_voucher_token_decodes_iff_it_is_within_the_cap(bytes in 100usize..6000) {
+        let token = padded_voucher_token(bytes);
+        if token.len() <= VOUCHER_TOKEN_MAX_LEN {
+            prop_assert!(decode_token(&token).is_ok(), "{} characters", token.len());
+        } else {
+            prop_assert_eq!(decode_token(&token), Err(VoucherError::Malformed));
+        }
+    }
+
     #[test]
     fn an_over_cap_token_is_refused_for_length(extra in 1usize..4096, fill in any::<u8>()) {
         let c = char::from(b'A' + fill % 26);
         let token: String = std::iter::repeat_n(c, CONNECT_TOKEN_MAX_LEN + extra).collect();
         prop_assert_eq!(decode_connect_token(&token).unwrap_err(), ConnectTokenError::TooLong);
     }
+}
+
+/// A voucher token whose encoding is `bytes` long: a small voucher plus one
+/// unknown length-delimited field (tag 15), so it decodes whatever its length
+/// unless something refuses it first.
+fn padded_voucher_token(bytes: usize) -> String {
+    use base64::Engine as _;
+    // A filler whose length crosses a varint boundary (127 to 128) can leave
+    // the encoding one byte short; a payload one byte longer then lands it.
+    for payload_len in [8, 9] {
+        let mut buf = RelayVoucher {
+            payload: vec![0x01; payload_len],
+            signature: vec![0x02; 64],
+        }
+        .encode_to_vec();
+        buf.push((15 << 3) | 2);
+        let fixed = buf.len();
+        let mut filler = bytes - fixed;
+        while fixed + prost::encoding::encoded_len_varint(filler as u64) + filler > bytes {
+            filler -= 1;
+        }
+        if fixed + prost::encoding::encoded_len_varint(filler as u64) + filler != bytes {
+            continue;
+        }
+        prost::encoding::encode_varint(filler as u64, &mut buf);
+        buf.resize(buf.len() + filler, 0x00);
+        assert_eq!(buf.len(), bytes);
+        return base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(buf);
+    }
+    unreachable!("no payload length gives an encoding of {bytes} bytes")
 }
 
 // =============================================================================
@@ -995,5 +1100,164 @@ proptest! {
             later <= not_after && later.checked_add(CEILING).is_none_or(|c| not_after <= c);
         prop_assert_eq!(set.ceiling_heal_due(later), ceiling_dropped && passes_later);
         prop_assert_eq!(set.contains(&MEMBER_A), not_after >= now && !ceiling_dropped);
+    }
+}
+
+// =============================================================================
+// 6. The signature-only check: nothing tampered passes it, and the full
+//    verification agrees with it.
+// =============================================================================
+
+proptest! {
+    #![proptest_config(cfg())]
+
+    #[test]
+    fn a_tampered_snapshot_never_passes_the_root_signature_alone(
+        idx in any::<usize>(),
+        xor in 1u8..=255,
+        target_sig in any::<bool>(),
+    ) {
+        let f = fixture();
+        prop_assert_eq!(
+            verify_snapshot_root_signature(&f.snapshot, &f.root_pub).map(|p| p.epoch),
+            Ok(EPOCH)
+        );
+        let mut mutated = f.snapshot.clone();
+        let buf = if target_sig { &mut mutated.root_sig } else { &mut mutated.payload };
+        let i = idx % buf.len();
+        buf[i] ^= xor;
+        let alone = verify_snapshot_root_signature(&mutated, &f.root_pub);
+        prop_assert!(alone.is_err(), "a mutated snapshot passed the root's signature");
+        let full = AuthorizedSet::from_snapshot(
+            &mutated,
+            &f.root_pub,
+            NOW,
+            VerifierPolicy::AllowDevSoftware,
+        );
+        prop_assert_eq!(full.err(), alone.err());
+    }
+}
+
+// =============================================================================
+// The relay-entry input rule (release-readiness rr-relay-host-profile-2,
+// rr-relay-host-length-2, rr-relay-host-hyphen-2, rr-relay-suggestion-2,
+// rr-relay-inputs-names-1 and rr-relay-inputs-norm-1). Addresses are drawn
+// from a mixed alphabet of what a composer could send: ASCII host characters,
+// the look-alike and invisible scalars measured to pass mint before the rule,
+// percent escapes, fullwidth letters, case, ports and paths.
+// =============================================================================
+
+fn relay_url_strategy() -> impl Strategy<Value = String> {
+    let piece = prop::sample::select(vec![
+        "a",
+        "b",
+        "z",
+        "0",
+        "9",
+        "-",
+        ".",
+        "A",
+        "Z",
+        "x",
+        "\u{43e}",
+        "\u{200b}",
+        "\u{ad}",
+        "%41",
+        "%2e",
+        "\u{ff46}",
+        "\t",
+        " ",
+        "xn--prxenos-bjg",
+        "xn--",
+        "\u{455}",
+        "_",
+        "\"",
+        "!",
+        "[::1]",
+        // 32 bytes: a few in a row cross DNS's 63-byte label and 253-byte
+        // name limits.
+        "abcdefghijklmnopqrstuvwxyz012345",
+        ".abcdefghijklmnopqrstuvwxyz01234",
+    ]);
+    let host = prop::collection::vec(piece, 1..16).prop_map(|parts| parts.concat());
+    let scheme = prop::sample::select(vec!["https://", "HTTPS://", "https:\\\\", " https://"]);
+    let port = prop::sample::select(vec!["", ":443", ":8443", ":0443"]);
+    let path = prop::sample::select(vec![
+        "",
+        "/",
+        "/a",
+        "/\u{200b}",
+        "/%E2%80%8B",
+        "/\u{43e}",
+        "//",
+    ]);
+    (scheme, host, port, path)
+        .prop_map(|(scheme, host, port, path)| format!("{scheme}{host}{port}{path}"))
+}
+
+proptest! {
+    #![proptest_config(cfg())]
+
+    /// An accepted address is ASCII, its host a DNS name (within DNS's
+    /// lengths, no label starting or ending with a hyphen) or an IPv4 address,
+    /// and it is the parser's own spelling (less a bare trailing `/`); a
+    /// refusal is printable ASCII, so it shows no invisible or non-ASCII
+    /// character of the input, and a fix it names is accepted (one
+    /// correction ends the loop).
+    #[test]
+    fn a_relay_address_passes_only_in_its_canonical_spelling(url in relay_url_strategy()) {
+        match relay_entry_input_error("r", &url, "") {
+            None => {
+                prop_assert!(url.is_ascii());
+                let parsed = url::Url::parse(&url).unwrap();
+                let serialized = parsed.as_str();
+                let dns_or_ipv4 = match parsed.host() {
+                    Some(url::Host::Ipv4(_)) => true,
+                    Some(url::Host::Domain(d)) => d.len() <= 253 && d.split('.').all(|l| {
+                        !l.is_empty()
+                            && l.len() <= 63
+                            && !l.starts_with('-')
+                            && !l.ends_with('-')
+                            && l.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                    }),
+                    _ => false,
+                };
+                prop_assert!(dns_or_ipv4, "accepted host of {url:?}");
+                prop_assert!(
+                    serialized == url || (parsed.path() == "/" && serialized == format!("{url}/")),
+                    "accepted {url:?}, serialized {serialized:?}"
+                );
+            }
+            Some(msg) => {
+                prop_assert!(msg.bytes().all(|b| (0x20..=0x7e).contains(&b)), "{msg:?}");
+                if let Some(fix) = msg
+                    .split_once("use \"")
+                    .and_then(|(_, rest)| rest.strip_suffix('"'))
+                {
+                    prop_assert_eq!(relay_entry_input_error("r", fix, ""), None, "fix {} for {:?}", fix, url);
+                }
+            }
+        }
+    }
+
+    /// A name or region the rule accepts is in the grant-id grammar: lowercase
+    /// ASCII alphanumerics in single-hyphen groups, at most 128 bytes.
+    #[test]
+    fn a_relay_name_or_region_passes_only_in_the_grant_id_grammar(
+        value in "[a-zA-Z0-9\\- _.\u{43e}\u{455}\u{200b}\u{2011}]{0,140}",
+    ) {
+        let in_grammar = !value.is_empty()
+            && value.len() <= 128
+            && value.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            && !value.starts_with('-')
+            && !value.ends_with('-')
+            && !value.contains("--");
+        let url = "https://r.example.com";
+        prop_assert_eq!(relay_entry_input_error(&value, url, "").is_none(), in_grammar);
+        // An empty region is "unspecified" and accepted; otherwise the same rule.
+        prop_assert_eq!(
+            relay_entry_input_error("r", url, &value).is_none(),
+            value.is_empty() || in_grammar
+        );
     }
 }

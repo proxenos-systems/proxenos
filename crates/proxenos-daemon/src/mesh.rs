@@ -42,8 +42,28 @@ use crate::config::MeshFileConfig;
 /// (desktop `avahi-daemon`, Apple Bonjour on Windows) — `lan_discovery = false`
 /// opts out there, and `lan_discovery = true` opts back in on macOS.
 ///
-/// The fleet never depends on this: peers are found via the relay + coordinator.
+/// A mesh with a relay never depends on this (peers are found via the relay +
+/// coordinator); a mesh with no relay does: its peers are found only by LAN
+/// discovery or by `direct_hints` on a `[[mesh.peers]]` entry, which hold only
+/// until that peer restarts (proxd binds no fixed port).
 const LAN_DISCOVERY_DEFAULT: bool = !cfg!(target_os = "macos");
+
+/// The `[mesh]` table's `verifier_policy`: the daemon's, and the one `proxd
+/// join` and `proxd leave` verify a snapshot under, so the join accepts what
+/// the daemon will.
+pub fn verifier_policy(file: &MeshFileConfig) -> anyhow::Result<VerifierPolicy> {
+    Ok(match file.verifier_policy.as_deref() {
+        // Absent = Production: default-strict, explicit opt-DOWN — the
+        // fail-closed direction for a product config (the relay-server's
+        // REQUIRED-key precedent was considered and rejected for proxd).
+        None | Some("production") => VerifierPolicy::Production,
+        Some("allow-dev-software") => VerifierPolicy::AllowDevSoftware,
+        Some(other) => anyhow::bail!(
+            "[mesh] verifier_policy must be \"production\" or \"allow-dev-software\" \
+             (got {other:?})"
+        ),
+    })
+}
 
 /// Resolve the `[mesh]` table against `<state_dir>` defaults. The transport
 /// key path is NOT configurable — it lives at
@@ -55,17 +75,7 @@ pub fn config_from_file(file: MeshFileConfig, state_dir: &Path) -> anyhow::Resul
     // suffixes, the refresh task needs only the url + cadence, and a tuple
     // return would churn every caller for no gain.
     let entitlement = crate::entitlement::Settings::resolve(file.entitlement.as_ref());
-    let policy = match file.verifier_policy.as_deref() {
-        // Absent = Production: default-strict, explicit opt-DOWN — the
-        // fail-closed direction for a product config (the relay-server's
-        // REQUIRED-key precedent was considered and rejected for proxd).
-        None | Some("production") => VerifierPolicy::Production,
-        Some("allow-dev-software") => VerifierPolicy::AllowDevSoftware,
-        Some(other) => anyhow::bail!(
-            "[mesh] verifier_policy must be \"production\" or \"allow-dev-software\" \
-             (got {other:?})"
-        ),
-    };
+    let policy = verifier_policy(&file)?;
     let mut static_peers = Vec::new();
     for (i, peer) in file.peers.unwrap_or_default().into_iter().enumerate() {
         let id = decode_hex32(&peer.endpoint_id).with_context(|| {
@@ -158,7 +168,7 @@ pub fn config_from_file(file: MeshFileConfig, state_dir: &Path) -> anyhow::Resul
         // `lan_discovery = true` opts back in on macOS (accepting the trade).
         lan_discovery: file.lan_discovery.unwrap_or(LAN_DISCOVERY_DEFAULT),
         // Absent = OFF (byzantion/4.2 — the byte-identical-daemon default):
-        // the flag publishes only beside a configured a2a handler (the
+        // the flag publishes only beside a configured stoa handler (the
         // supervisor's honest-signal AND).
         advertise_inference: file.serve_inference.unwrap_or(false),
         // Absent = OFF (byzantion/5.4, ADR 0020 — the same default): the
@@ -169,9 +179,9 @@ pub fn config_from_file(file: MeshFileConfig, state_dir: &Path) -> anyhow::Resul
         // The audit pump's sender is wired by main (startup owns the
         // channel); config resolution stays pure.
         events: None,
-        // The serving-side a2a handler is wired by main beside the events
+        // The serving-side stoa handler is wired by main beside the events
         // sender (it wraps the kernel, which config resolution never sees).
-        a2a_handler: None,
+        stoa_handler: None,
         inference_handler: None,
         // gortyn/1.1: the serving-side ssh handler is wired by main (it wraps
         // the grant plane, which config resolution never sees). Deliberately
@@ -183,9 +193,9 @@ pub fn config_from_file(file: MeshFileConfig, state_dir: &Path) -> anyhow::Resul
         // would add no routing fact.
         ssh_handler: None,
         // gortyn/4.2: the serving-side agent handler is wired by main iff
-        // `[mesh].serve_agent` (it wraps the grant plane and the upstream
+        // `[mesh].serve_ssh_agent` (it wraps the grant plane and the upstream
         // agent socket, which config resolution never sees).
-        agent_handler: None,
+        ssh_agent_handler: None,
         // gortyn/1.1: the membership handle the grant plane shares is
         // allocated by main (which owns both consumers) and injected there,
         // beside the events sender — config resolution stays pure.
@@ -263,7 +273,8 @@ fn audit_event_for(ev: MeshEvent) -> AuditEvent {
 pub(crate) use proxenos_types::hex;
 
 fn decode_hex32(s: &str) -> Option<[u8; 32]> {
-    if s.len() != 64 || !s.is_ascii() {
+    // Every character a hex digit: `from_str_radix` alone takes a leading `+`.
+    if s.len() != 64 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     let mut out = [0u8; 32];
@@ -294,7 +305,7 @@ mod tests {
             serve_inference: None,
             serve_coordinator: None,
             serve_ssh: None,
-            serve_agent: None,
+            serve_ssh_agent: None,
             ssh_host_keys_dir: None,
             ssh_target_port: None,
             use_fleet_inference: None,
@@ -308,6 +319,25 @@ mod tests {
     /// root from — the ONE read; the refresh task names the root `start`
     /// pinned — while the cache is passed through raw for `start` to judge.
     /// This pins the resolution half.
+    /// A peer's endpoint id is 64 hex digits, nothing else: "+1" x 32 is
+    /// 64 characters a radix parse would take, and the config refuses it.
+    #[test]
+    fn a_peer_id_that_is_not_all_hex_digits_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let table: MeshFileConfig = toml::from_str(&format!(
+            "[[peers]]\nendpoint_id = \"{}\"\n",
+            "+1".repeat(32)
+        ))
+        .expect("mesh table");
+        let Err(err) = config_from_file(table, dir.path()) else {
+            panic!("a peer id of \"+1\" x 32 was accepted");
+        };
+        assert!(
+            format!("{err:#}").contains("endpoint_id must be 64 hex chars"),
+            "{err:#}"
+        );
+    }
+
     #[test]
     fn an_overridden_root_path_resolves_and_the_cache_passes_through_raw() {
         let dir = tempfile::tempdir().unwrap();

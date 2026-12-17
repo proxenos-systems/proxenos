@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-mesh-cert/src/voucher.rs b/crates/proxenos-mesh-cert/src/voucher.rs
+index 8f927574e..356bb57d2 100644
+--- a/crates/proxenos-mesh-cert/src/voucher.rs
++++ b/crates/proxenos-mesh-cert/src/voucher.rs
+@@ -68,7 +68,7 @@ pub const VOUCHER_FORMAT_VERSION: u32 = 1;
+ /// issuer mints one. A new `format_version` is a separate matter: every deployed
+ /// relay refuses it by name ([`verify_voucher`]) whatever its length, so it
+ /// ships its verifiers first, cap or no cap.
+-pub const VOUCHER_TOKEN_MAX_LEN: usize = 4096;
++pub const VOUCHER_TOKEN_MAX_LEN: usize = 227;
+ 
+ /// The domain-separation label for voucher-format v1: the signed bytes are
+ /// **`VOUCHER_DOMAIN_LABEL || payload_bytes`**, never the bare payload (the

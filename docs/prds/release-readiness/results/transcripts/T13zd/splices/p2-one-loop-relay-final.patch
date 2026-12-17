@@ -1,0 +1,144 @@
+--- a/crates/proxenos-kernel/src/dispatch/sandbox.rs
++++ b/crates/proxenos-kernel/src/dispatch/sandbox.rs
+@@ -747,6 +747,13 @@
+     Ok(true)
+ }
+ 
++// SPLICE P2 (re-cut at the final head): the one-loop relay restored (the owner split kept).
++enum AttachRelayStep {
++    Shutdown,
++    Event(Option<proxenos_sandbox::AttachEvent>),
++    Inbound(Result<Option<proto::AttachClientFrame>, proxenos_ipc::IpcError>),
++}
++
+ /// The post-switch duplex relay: session events → `AttachServerFrame`s
+ /// (output, then the final exit), client frames → the attach session
+ /// (stdin bytes, resizes). Ends when the child exits (exit frame sent,
+@@ -778,78 +785,60 @@
+     mut session: proxenos_sandbox::AttachSession,
+     shutdown: &CancellationToken,
+ ) {
+-    let input = session.input();
+-    let hang_up = {
+-        let (mut client_tx, mut client_rx) = conn.split();
+-        let downstream = async {
+-            loop {
+-                match session.next_event().await {
+-                    Some(proxenos_sandbox::AttachEvent::Output(chunk)) => {
+-                        let frame = proto::AttachServerFrame {
+-                            body: Some(proto::attach_server_frame::Body::OutputChunk(chunk)),
+-                        };
+-                        if client_tx.send(&frame).await.is_err() {
+-                            return true;
+-                        }
+-                    }
+-                    Some(proxenos_sandbox::AttachEvent::Exit { exit_code, signal }) => {
+-                        let frame = proto::AttachServerFrame {
+-                            body: Some(proto::attach_server_frame::Body::Exit(proto::AttachExit {
+-                                exit_code,
+-                                signal,
+-                            })),
+-                        };
+-                        let _ = client_tx.send(&frame).await;
+-                        return false;
++    loop {
++        let step = tokio::select! {
++            biased;
++            _ = shutdown.cancelled() => AttachRelayStep::Shutdown,
++            event = session.next_event() => AttachRelayStep::Event(event),
++            inbound = conn.recv::<proto::AttachClientFrame>() => AttachRelayStep::Inbound(inbound),
++        };
++        match step {
++            AttachRelayStep::Shutdown => {
++                session.close().await;
++                return;
++            }
++            AttachRelayStep::Event(Some(proxenos_sandbox::AttachEvent::Output(chunk))) => {
++                let frame = proto::AttachServerFrame {
++                    body: Some(proto::attach_server_frame::Body::OutputChunk(chunk)),
++                };
++                if conn.send(&frame).await.is_err() {
++                    session.close().await;
++                    return;
++                }
++            }
++            AttachRelayStep::Event(Some(proxenos_sandbox::AttachEvent::Exit {
++                exit_code,
++                signal,
++            })) => {
++                let frame = proto::AttachServerFrame {
++                    body: Some(proto::attach_server_frame::Body::Exit(proto::AttachExit {
++                        exit_code,
++                        signal,
++                    })),
++                };
++                let _ = conn.send(&frame).await;
++                return;
++            }
++            AttachRelayStep::Event(None) => return,
++            AttachRelayStep::Inbound(Ok(Some(frame))) => {
++                let forwarded = match frame.body {
++                    Some(proto::attach_client_frame::Body::StdinChunk(chunk)) => {
++                        session.send_stdin(chunk).await
+                     }
+-                    // The control channel died (sandbox teardown): nothing
+-                    // more can arrive; the connection closing on return is
+-                    // the client's signal.
+-                    None => return false,
++                    Some(proto::attach_client_frame::Body::Resize(r)) => {
++                        session.resize(r.rows, r.cols).await
++                    }
++                    None => Ok(()),
++                };
++                if forwarded.is_err() {
++                    return;
+                 }
+             }
+-        };
+-        let upstream = async {
+-            loop {
+-                match client_rx.recv::<proto::AttachClientFrame>().await {
+-                    Ok(Some(frame)) => {
+-                        let forwarded = match frame.body {
+-                            Some(proto::attach_client_frame::Body::StdinChunk(chunk)) => {
+-                                input.send_stdin(chunk).await
+-                            }
+-                            Some(proto::attach_client_frame::Body::Resize(r)) => {
+-                                input.resize(r.rows, r.cols).await
+-                            }
+-                            None => Ok(()),
+-                        };
+-                        // A dead control channel: stop reading the client and
+-                        // leave the end to downstream, which still owes it the
+-                        // queued output and the exit (or sees the stream end).
+-                        if forwarded.is_err() {
+-                            std::future::pending::<()>().await;
+-                        }
+-                    }
+-                    // Client gone (clean EOF or error): hang the PTY up.
+-                    Ok(None) | Err(_) => return true,
+-                }
++            AttachRelayStep::Inbound(Ok(None) | Err(_)) => {
++                session.close().await;
++                return;
+             }
+-        };
+-        tokio::pin!(downstream, upstream);
+-        tokio::select! {
+-            biased;
+-            _ = shutdown.cancelled() => true,
+-            hang_up = &mut downstream => hang_up,
+-            hang_up = &mut upstream => hang_up,
+         }
+-    };
+-    // The session, and with it the attach's event receiver, goes before the
+-    // hang-up is queued (t13/155): the hang-up can wait on a full outgoing
+-    // FIFO, and a receiver nobody reads would hold the owner's reader on a
+-    // full event channel, so the guest's output, and the FIFO with it,
+-    // would never drain. Dropped, the reader's sends to it fail at once.
+-    drop(session);
+-    if hang_up {
+-        input.close().await;
+     }
+ }
+ 

@@ -13,34 +13,54 @@
 
 **[05](./05-nothing-in-repo-holds-a-relay-to-its-clock-contract.md)** Nothing in the repo holds a relay to its clock contract — Owed · hardening · second-opinion.
 
-**[06](./06-the-paid-relays-voucher-token-has-no-length-cap-before-decode.md)** The paid relay's voucher token has no length cap before decode — Owed · hardening · second-opinion.
+**[06](./06-the-paid-relays-voucher-token-has-no-length-cap-before-decode.md)** The paid relay's voucher token has no length cap before decode — Fixed · hardening · second-opinion. Fixed: PR #948 (2026-12-16) — shipped: `VOUCHER_TOKEN_MAX_LEN`, 4096 characters, checked first in `decode_token` (`crates/proxenos-mesh-cert/src/voucher.rs`), a token over it refused as `Malformed` (db85d57e, rr-voucher-cap-1), and ADR 0028 binding rule 2's bullet naming it (5148e19b); deviation: none; pins, record T9e, at 5e9ed2a5: splice V-S1 (`15759b5c2ac67f84`), no length check: `20261216-191056Z-47330-000000` MET, 4 run / 2 failed (`a_voucher_token_at_the_cap_decodes_and_one_past_it_is_refused`, `a_voucher_token_decodes_iff_it_is_within_the_cap`); V-S2 (`0d3cbd4ef04c64f7`), a cap under the widest voucher: `20261216-191148Z-67535-000000` MET, 4 run / 2 failed (`voucher_token_cap_derivation` and the at-the-cap table); V-S9 (`3b00695f962d39c0`), the proptest's helper unfixed (532850d2): `20261216-191220Z-79176-000000` MET, 4 run / 1 failed (the iff proptest); control `20261216-191254Z-95116-000000` VIOLATED, 13 run / 13 passed
 
 **[07](./07-the-mesh-cert-fuzz-seeds-predate-the-odin-run.md)** The mesh-cert fuzz seeds predate the odin run's coverage — Fixed · hardening · cost. Fixed: PR #792 (2026-10-30) — shipped: the merged corpus as one reproducible `<target>_seed_corpus.zip` per target beside the named seeds, whose replay reproduces the run's final cov/ft on its own build (`results/transcripts/T8.4/t8-07-harvest/odin-harvest.txt`); deviation: `-merge=1` over `cargo fuzz cmin`, archives over loose files (the operator), the seed-pin test unchanged; pins: `fuzz-sh-table`'s archive lines, proved by 11 splices and the filter row by a twelfth at `e3ba32ed`, each VIOLATED, controls `20261031-012328Z-97794-000000` and `20261031-012332Z-99618-000000` MET (`table-splices.jsonl` there)
 
 **[08](./08-a-seat-whose-clock-runs-ahead-may-step-its-tier-expiry-back.md)** a seat whose clock runs ahead may step its relay tier expiry back at each refresh — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t8/09: unfiled -->
+**[09](./09-off-lan-mesh-legs-took-the-relay-on-both-networks-measured-2026-11-16.md)** Off-LAN mesh legs took the relay on both networks measured 2026-11-16 — Owed · defect · minor · cost.
 
-<!-- owed/release-readiness/t8/10: unfiled -->
+**[10](./10-the-relays-quic-address-discovery-listener-has-no-per-source-connection-cap.md)** The relay's QUIC address discovery listener has no per-source connection cap — Owed · defect · minor · later-phase.
 
-<!-- owed/release-readiness/t8/11: unfiled -->
+**[11](./11-a-seats-address-candidates-reach-a-non-member-through-a-shared-relay.md)** A seat's address candidates reach a non-member that completes a handshake through a shared relay — Fixed · defect · moderate · later-phase. Fixed: PR #880 (2026-11-26) — shipped: a seat leaves unanswered, with iroh's `ignore` and before the handshake, a dial that a relay attributes to an endpoint id its admission hook refuses (crates/proxenos-ipc/src/transport.rs, `early_admission` over the hook's one membership decision, `refuses_non_member`), so a non-member whose dial a relay attributes to it completes no handshake and is sent no candidate (measured with an in-process relay), while a dial that a relay attributes to an id the hook admits, rightly or not, goes to the handshake and the hook, as a direct dial does; deviation: a direct dial still reaches the hook after registration and is filed as owed t8/13, and a prober on the seat's relay can still tell the seat is online (owed t8/15) (the full list is in record T13u's block); pins: `a_relay_dialer_the_seat_does_not_admit_is_left_unanswered` and `early_admission_leaves_only_a_relay_attributed_non_member_unanswered`, proved by splices S-a (the early check removed), S-c (a poisoned set admits) and S-e (`refuse` for `ignore`) at daaca000, a measurement commit of e414e9e1's tree: `20261126-175353Z-42199-000000`, `20261126-175407Z-56757-000000`, `20261126-175440Z-92459-000000` and `20261126-175444Z-95965-000000` MET, controls `20261126-175505Z-18377-000000` and `20261126-175528Z-47800-000000` VIOLATED (record T13u)
 
-<!-- owed/release-readiness/t8/12: unfiled -->
+**[12](./12-a-relay-url-with-a-path-no-longer-compares-equal-between-mesh-cert-and-iroh.md)** A relay URL with a path no longer compares equal between mesh-cert and iroh 1.5.0 — Owed · limitation · cost.
 
-<!-- owed/release-readiness/t8/13: unfiled -->
+**[13](./13-a-seats-address-candidates-reach-a-non-member-that-dials-it-directly.md)** A seat's address candidates reach a non-member that dials it directly — Owed · defect · moderate · later-phase.
 
-<!-- owed/release-readiness/t8/14: unfiled -->
+**[14](./14-a-removed-seat-sees-its-old-peers-as-timed-out-not-as-refusing-it-over-a-relay.md)** A removed seat sees its old peers as timed out, not as refusing it, over a relay — Owed · defect · minor · later-phase.
 
-<!-- owed/release-readiness/t8/15: unfiled -->
+**[15](./15-a-prober-on-a-seats-relay-can-still-tell-the-seat-is-online.md)** A prober on a seat's relay can still tell the seat is online — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t8/16: unfiled -->
+**[16](./16-a-relay-first-runs-the-new-acme-renewal-live-with-no-test-reaching-the-ca.md)** A relay first runs tokio-rustls-acme 0.10.0's certificate renewal live, with no test reaching the certificate authority — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t8/17: unfiled -->
+**[17](./17-a-loopback-only-mesh-bind-leaves-its-ipv6-socket-on-every-interface.md)** A `loopback_only` mesh bind leaves its IPv6 socket on every interface — Owed · defect · minor · later-phase.
 
-<!-- owed/release-readiness/t8/18: unfiled -->
+**[18](./18-a-new-members-relay-dial-to-a-seat-that-has-not-yet-installed-it-goes-unanswered.md)** A new member's relay dial to a seat that has not yet installed it goes unanswered — Owed · defect · minor · later-phase.
 
-<!-- owed/release-readiness/t8/19: unfiled -->
+**[19](./19-the-relay-and-the-seats-do-not-use-relay-protocol-v3.md)** The relay and the seats do not use relay protocol v3 — Owed · deferred-feature · minor · later-phase.
 
 <!-- owed/release-readiness/t8/20: unfiled -->
+
+<!-- owed/release-readiness/t8/21: unfiled -->
+
+<!-- owed/release-readiness/t8/22: unfiled -->
+
+<!-- owed/release-readiness/t8/23: unfiled -->
+
+<!-- owed/release-readiness/t8/24: unfiled -->
+
+<!-- owed/release-readiness/t8/25: unfiled -->
+
+<!-- owed/release-readiness/t8/26: unfiled -->
+
+<!-- owed/release-readiness/t8/27: unfiled -->
+
+<!-- owed/release-readiness/t8/28: unfiled -->
+
+<!-- owed/release-readiness/t8/29: unfiled -->
+
+<!-- owed/release-readiness/t8/30: unfiled -->
 
 <!-- tracker:index:end -->

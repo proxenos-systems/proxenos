@@ -55,15 +55,32 @@ mod pools_e2e;
 mod recipes_cli_e2e;
 #[cfg(unix)]
 mod recipes_e2e;
+// The shared rig's own pins: a failed attach leaves no live child.
+#[cfg(unix)]
+mod rig_discovery;
 #[cfg(unix)]
 mod routing_e2e;
 #[cfg(unix)]
 mod sandbox_e2e;
+// Only a Linux proxd embeds, and unpacks, a base image.
+#[cfg(target_os = "linux")]
+mod shared_base_image;
 // Writes a `[mesh]` table, which a mesh-less proxd refuses.
 #[cfg(all(unix, feature = "mesh"))]
-mod serve_agent_e2e;
+mod serve_ssh_agent_e2e;
 #[cfg(unix)]
 mod ssh_e2e;
+// A `proxd` run to its exit, isolated, on every platform (`common` is
+// unix-only): the join ceremony's e2e use it.
+mod isolated;
+// The join ceremony's early lock at daemon startup (rr-join-j2-plan-1): a
+// real proxd refuses busy before it reads or prepares anything.
+mod startup_lock_e2e;
+// `proxd identity` through the real binary: it runs instead of the daemon.
+mod identity_e2e;
+// `proxd join` and `proxd leave` through the real binary, and a real daemon
+// started on what the join installed (every platform).
+mod join_e2e;
 
 // The Windows daemon-mediated proof (v1.0/phase-12 M12.5a): a real `proxd`
 // child over `\\.\pipe\proxenos` drives create -> exec -> destroy + the

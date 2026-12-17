@@ -2,6 +2,9 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** later-phase
+> **Blocking:** None: Nothing for a user: CI already refuses a too-young crate on every PR;
+> without this, an author's local `cargo update` learns of it only at the PR. It is due at the
+> toolchain bump to 1.100 or later, an event and not a gate (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-21 — rr-advisories builder (advisories signed-autofix PR), by the operator ruling of 2026-10-21
 
 ## The gap

@@ -7,35 +7,44 @@
 #
 #   scripts/discriminate-doc.sh <package> <filter>
 #
-# runs `cargo test --doc -p <package> -- <filter>` and judges the sum over
-# libtest's `test result:` lines. Exit 0 (MET) only when at least one doctest
-# was selected and at least one FAILED; `selected N, failed 0` exits 1
-# (VIOLATED).
+# runs `cargo test --doc -p <package> -- <filter>`, sums libtest's
+# `test result:` lines, prints `discriminate-doc: selected N, failed M` and
+# exits the way a test runner does: 0 when no selected doctest failed, 1
+# when one did.
 #
 # <filter> is ONE non-empty, whitespace-free token, matched as a substring of
 # the doctest name `<path> - <item> (line N)`; the ` - compile fail` that
 # libtest prints after a name is display only, not part of it.
 #
-# The suite's parser is generic: panoptest sees only how this process ended.
-# An exit code, any exit code, reads MET or VIOLATED, so an instrument fault
-# (zero doctests selected, no `test result:` line because the doctest build
-# broke, or a result line whose counts do not parse) must not exit at all: it
-# prints its `INSTRUMENT:` line and then SIGKILLs itself, and panoptest
-# records a signal death as `instrument_error` (reason `tool_error`). KILL
-# because no inherited disposition can catch or ignore it. The line is
-# written before the kill, so it is in the run's stdout.log; it is what tells
-# a zero-selected filter from a broken build.
-# Unix only (a shell script and a POSIX signal): run doctest proofs on the
-# Mac or a Linux box.
+# The suite's parser is `declared`, with `expect = "fail"`. When panoptest
+# sets PANOPTEST_COUNTS_FILE, the script writes `{"run": N, "failed": M}`
+# there and panoptest judges it: MET (the splice was caught) when doctests
+# ran and one failed, VIOLATED (the control) when none failed. Zero selected
+# writes `{"run": 0, "failed": 0}` and exits 3, which panoptest reads as
+# `instrument_error (zero_selected)`. Every other instrument fault (no
+# `test result:` line because the doctest build broke, a result line whose
+# counts do not parse, a selected doctest libtest ignored, or a cargo exit
+# status that disagrees with the counts) prints its `INSTRUMENT:` line and
+# exits 3 WITHOUT writing counts: panoptest reads the missing file as
+# `instrument_error (unparseable_output)`, and the line in the run's
+# stdout.log tells one fault from another. A selected doctest marked
+# `ignore` never ran, so it must not count toward a control (owed t9/44, as
+# discriminate-ios refuses a skip).
+# Unix only (a shell script): run doctest proofs on the Mac or a Linux box.
 #
 # The table over this logic is scripts/discriminate-doc-table.sh.
 
 instrument() {
   echo "INSTRUMENT: $1"
-  kill -KILL $$
-  # Reached only if the self-kill failed: never fall through to a verdict.
-  # An exit code reads VIOLATED, never MET.
   exit 3
+}
+
+# Only when panoptest asked for them: a direct call (the table) reads the
+# exit code and the summary line.
+counts() {
+  [ -n "${PANOPTEST_COUNTS_FILE:-}" ] || return 0
+  printf '{"run": %d, "failed": %d}\n' "$1" "$2" >"$PANOPTEST_COUNTS_FILE" \
+    || instrument "could not write the counts to $PANOPTEST_COUNTS_FILE"
 }
 
 # The doctest runner splits a filter on whitespace and selects a doctest that
@@ -66,22 +75,28 @@ if [ -z "$lines" ]; then instrument "no libtest result line (the doctest build f
 # Edition 2024 rustdoc runs merged doctests and standalone ones (compile_fail
 # among them) as two libtest passes, each with its own result line: a crate
 # holding both kinds prints two, so every line counts, not the last.
-passed=0 failed=0
+passed=0 failed=0 ignored=0
 while IFS= read -r line; do
   p="$(printf '%s\n' "$line" | sed -nE 's/.* ([0-9]+) passed.*/\1/p')"
   f="$(printf '%s\n' "$line" | sed -nE 's/.* ([0-9]+) failed.*/\1/p')"
-  case "$p:$f" in
-    :* | *:) instrument "could not read the counts from: $line" ;;
+  i="$(printf '%s\n' "$line" | sed -nE 's/.* ([0-9]+) ignored.*/\1/p')"
+  case "$p:$f:$i" in
+    :* | *::* | *:) instrument "could not read the counts from: $line" ;;
   esac
-  passed=$((passed + p)) failed=$((failed + f))
+  passed=$((passed + p)) failed=$((failed + f)) ignored=$((ignored + i))
 done <<EOF
 $lines
 EOF
-if [ $((passed + failed)) -eq 0 ]; then instrument "filter '$2' selected zero doctests"; fi
+if [ "$ignored" -gt 0 ]; then instrument "filter '$2' selected $ignored ignored doctest(s): a doctest that never ran proves nothing"; fi
+if [ $((passed + failed)) -eq 0 ]; then
+  counts 0 0
+  instrument "filter '$2' selected zero doctests"
+fi
 # cargo exits nonzero exactly when a doctest failed (101) or the run broke; a
 # disagreement with the counts means some pass did not report, so neither
 # side is trusted.
 if [ "$failed" -eq 0 ] && [ "$rc" -ne 0 ]; then instrument "cargo exited $rc although no counted doctest failed (a pass that did not report?)"; fi
 if [ "$failed" -gt 0 ] && [ "$rc" -eq 0 ]; then instrument "cargo exited 0 although $failed doctest(s) failed"; fi
+counts $((passed + failed)) "$failed"
 echo "discriminate-doc: selected $((passed + failed)), failed $failed"
-[ "$failed" -gt 0 ]
+[ "$failed" -eq 0 ]

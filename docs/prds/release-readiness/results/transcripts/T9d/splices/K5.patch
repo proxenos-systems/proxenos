@@ -1,0 +1,12 @@
+--- a/crates/proxenos-agora/src/slots.rs
++++ b/crates/proxenos-agora/src/slots.rs
+@@ -289,8 +289,7 @@
+         if !self.prune_pending.load(Ordering::Acquire) {
+             return false;
+         }
+-        let live = self.live.lock().unwrap_or_else(PoisonError::into_inner);
+-        let idle = live.is_empty();
++        let idle = self.live.lock().unwrap_or_else(PoisonError::into_inner).is_empty();
+         #[cfg(test)]
+         self.state.stage(crate::store::Stage::ReclaimBetweenReads);
+         idle && self.due_for_reclaim(now)

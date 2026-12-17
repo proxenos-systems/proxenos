@@ -1,0 +1,11 @@
+--- a/tools/reroot/rehearse-loopback.sh
++++ b/tools/reroot/rehearse-loopback.sh
+@@ -122,7 +122,7 @@
+ }
+ # The first file (the reference) is readable, and the second is absent or
+ # differs from it: a missing reference is a failure, never a pass.
+-not_same_file() { [ -r "$1" ] && ! cmp -s "$1" "$2"; }
++not_same_file() { ! cmp -s "$1" "$2"; }
+ mark() { if [ -f "$EVENTS" ]; then echo $(($(wc -l < "$EVENTS") + 1)); else echo 1; fi; }
+ # A seat log's line offset, and a fixed-string match on one line after it.
+ seat_mark() { if [ -f "$RUN/seat$1.log" ]; then echo $(($(wc -l < "$RUN/seat$1.log") + 1)); else echo 1; fi; }

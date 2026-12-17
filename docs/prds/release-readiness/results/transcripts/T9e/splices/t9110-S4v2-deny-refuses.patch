@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-ipc/src/macos_acl.rs b/crates/proxenos-ipc/src/macos_acl.rs
+index 2f1cb6d7b..32f637b85 100644
+--- a/crates/proxenos-ipc/src/macos_acl.rs
++++ b/crates/proxenos-ipc/src/macos_acl.rs
+@@ -100,7 +100,7 @@ pub fn has_extended_allow_entry(file: &File) -> io::Result<bool> {
+         // Only a deny entry passes: an allow entry refuses, and so does an
+         // undefined or unknown tag (fail closed). No call here can make an
+         // entry whose tag is neither, so that arm is not pinned.
+-        if tag != ACL_EXTENDED_DENY {
++        if tag != 0 {
+             return Ok(true);
+         }
+     }

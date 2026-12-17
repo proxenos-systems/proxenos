@@ -3,6 +3,10 @@
 > **Status:** Owed
 > **Kind:** limitation
 > **Owed-because:** fix-optimization
+> **Blocking:** after 1.0: With a stuck resolver and clients that abandon and reconnect, one name
+> can hold several egress permits; at the cap other sandboxes' CONNECTs are dropped at accept
+> until the lookups end (within the resolver's budget). Needs both conditions, predates #801, and
+> a hostile sandbox gains nothing new (rr-owed-bulk-1117-1).
 > **Filed:** 2026-11-03 — #801's `/review high fable` (round 1 finding 1, `proxy.rs` `resolve_and_judge`), filed owed by the operator's ruling rr-main-findings-6 (b); premise corrected by the delta round (run 41785723063, finding 1); number claimed from proxenos-cf
 
 ## The gap

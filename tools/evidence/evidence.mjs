@@ -21,6 +21,9 @@
 //   node tools/evidence/evidence.mjs touched <base> [<head>] # CI: docs-tracker on PRs; a cited pin edited needs `Re-verified:`
 //   node tools/evidence/evidence.mjs verdicts --record T9v [--root <abs worktree>] [--from <dir>]... [--home <dir>]... [--out <file>]
 //        # each cited run's verdict beside its record; `validate` checks it is there
+//   node tools/evidence/evidence.mjs census [<head>]       # once: t9/75's census of pins cited in closed docs
+//   node tools/evidence/evidence.mjs archive-hash DIR [--manifest]   # a raw capture's digest, for derivation.raw_archive
+//   node tools/evidence/evidence.mjs archive-verify DIR --record NAME --label LABEL
 //   node tools/evidence/evidence.mjs --self-test           # hermetic
 //
 // `build` derives what is MECHANICAL (the criteria, their lines, the splice
@@ -34,15 +37,16 @@
 // Zero-dependency; node >= 18 and git.
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { SCOPES } from "./scopes.mjs";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
-// The one switch: a results directory joins by carrying an
-// `evidence-registry.json` and being listed here.
-const SCOPES = ["docs/prds/gortyn/results", "docs/prds/release-readiness/results"];
+// The one switch, tools/evidence/scopes.mjs: a results directory joins by
+// carrying an `evidence-registry.json` and being listed there.
 const REGISTRY = "evidence-registry.json";
 const NOTE =
   "`criteria[].close_text_line` is 1-based in `file` AS OF `rev` — resolve with `git show <rev>:<file>`, not against the working tree, which moves every milestone. The close text is the authority; this record indexes it and pins the tree it was true on.";
@@ -63,6 +67,19 @@ const VERDICT_KINDS = ["met", "violated", "instrument_error"];
 // non-path string holding `/home/<x>` (a branch `fix/home/page`) is refused
 // with it, which fails closed (none in any committed verdict, 2026-11-04).
 const HOME_SHAPED = /\/(?:Users|home)\/[^/\\\s"]+|[A-Za-z]:\\Users\\[^\\\s"]+/i;
+// A raw capture kept outside the repository (README "Evidence tiers") is named
+// in `derivation.raw_archive` by the digest of its manifest (`archiveManifest`),
+// so the pointer reads the same whether the bytes went to a public bundle or a
+// private archive.
+const ARCHIVE_KEYS = ["label", "sha256", "visibility"];
+const ARCHIVE_OPTIONAL = ["uri", "note"];
+const VISIBILITIES = ["public", "private"];
+// A pointer that only resolves on the author's machine points nowhere for the
+// next reader: an absolute (a drive letter too), home-relative, file: or UNC spelling.
+const LOCAL_SHAPED = /^(?:\/|~|file:|\\\\|[a-z]:[\\/])/i;
+// A private archive is named, never linked: `<store>:<path>`, no `//`.
+const PRIVATE_URI = /^[a-z][a-z0-9-]+:(?!\/)\S+$/;
+const ARCHIVE_CHUNK = 1 << 20;
 // The records registered before the verdicts file existed. They stay as they
 // were merged (a closed record takes dated notes only), so the check skips
 // them. Frozen: a record registered later is checked, and joining this set
@@ -198,11 +215,16 @@ function parseBlock(prd, anchor, idPattern, end) {
     );
   }
   // A scrape is only trustworthy if it finds everything the document lists.
-  const listed = [...block.matchAll(new RegExp(`^- \\*\\*(${idPattern})`, "gm"))].map((m) => m[1]);
-  const lost = listed.filter((id) => !items.some((c) => c.id === id));
+  // An entry is matched to an item by POSITION, never by id: this scan has
+  // nothing after the id, so an alternation can stop at a shorter arm (`V-10`
+  // of `V-104`), and a lost line whose short id equals a real item's would pass.
+  // The listed id can be such a prefix, so each lost entry is named by its line.
+  const listed = [...block.matchAll(new RegExp(`^- \\*\\*(${idPattern})`, "gm"))].map((m) => ({ id: m[1], at: m.index }));
+  const lost = listed.filter((l) => !starts.some((s) => s.at === l.at));
   if (lost.length > 0) {
+    const named = lost.map((l) => `line ${block.slice(0, l.at).split("\n").length + blockStartLine - 1}, listed as ${l.id}`);
     throw new Error(
-      `the scrape lost ${lost.length} of ${listed.length} items (${lost.join(", ")}) — the item shape moved; fix the pattern rather than recording a short record`,
+      `the scrape lost ${lost.length} of ${listed.length} items (${named.join("; ")}) — the item shape moved; fix the pattern rather than recording a short record`,
     );
   }
   if (items.length === 0) throw new Error("scraped zero criteria — the item shape moved");
@@ -514,6 +536,159 @@ export function validate({ repo = REPO, scopes = SCOPES, preVerdicts = PRE_VERDI
   return problems;
 }
 
+// The docs-only form (README "The docs-only form"): a record built at a docs
+// commit D, whose code CI last accepted at H, names H's run in `ci_run` with
+// this exact parenthetical. Text that reads as one (the loose form: any
+// parenthetical holding no parenthesis that opens with the word `accepted` and
+// closes with `docs` and `only`, joined by `-`, `_`, whitespace or nothing, in
+// any case and with spaces inside either end) is held to it, so a near-miss or
+// a second copy is refused, never read as prose; a record with no such text
+// takes none of the checks below.
+const DOCS_ONLY_LOOSE = /\(\s*accepted\b[^()]*\bdocs[\s_-]*only\s*\)/gi;
+const DOCS_ONLY_MARKER = /^\(accepted ([0-9a-f]{8,40}); ([0-9a-f]{8,40})\.\.([0-9a-f]{8,40}) docs-only\)$/;
+const DOCS_ONLY_DIRS = ["docs/", "changelog.d/"];
+
+function checkDocsOnly(repo, ciRun, rev) {
+  const found = typeof ciRun === "string" ? ciRun.match(DOCS_ONLY_LOOSE) ?? [] : [];
+  if (found.length === 0) return [];
+  const problems = [];
+  const fail = (rule, what) => problems.push(`the docs-only marker: ${rule}: ${what}`);
+  if (found.length > 1) { fail("the marker appears once", `ci_run holds ${found.length} parentheticals that read as the docs-only marker`); return problems; }
+  const m = DOCS_ONLY_MARKER.exec(found[0]);
+  if (!m) { fail("the marker's grammar", `${JSON.stringify(found[0])} reads as the docs-only marker but is not its grammar, (accepted <H>; <H>..<D> docs-only), each of H and D 8 to 40 lowercase hex: write the marker exactly, or reword prose that is not meant as one`); return problems; }
+  const [, h, rangeH, d] = m;
+  // A malformed marker names no range to check.
+  if (rangeH !== h) fail("H is spelled once", `the marker names H as ${h} and as ${rangeH}`);
+  if (d !== rev) fail("D is the record's rev", `the marker's D is ${d}, criteria_source.rev is ${rev}`);
+  if (problems.length) return problems;
+  const commit = (x) => {
+    const r = git(repo, ["rev-parse", "--verify", "--quiet", `${x}^{commit}`]);
+    return r.status === 0 ? r.stdout.trim() : null;
+  };
+  const hSha = commit(h), dSha = commit(rev);
+  if (hSha === null) { fail("H resolves", `${h} does not resolve to one commit`); return problems; }
+  if (hSha === dSha) { fail("H is not D", `${h} is the docs commit itself`); return problems; }
+  if (git(repo, ["merge-base", "--is-ancestor", hSha, dSha]).status !== 0) { fail("H is an ancestor of D", `${h} is not an ancestor of ${rev}`); return problems; }
+  const list = (args) => {
+    const r = git(repo, args);
+    if (r.status !== 0) { fail("the range is readable", `git ${args[0]} failed: ${r.stderr.trim()}`); return null; }
+    return r.stdout.split(args.includes("-z") ? "\0" : "\n").filter(Boolean);
+  };
+  const range = `${hSha}..${dSha}`;
+  // A merge of main brings code that no CI run on H saw.
+  const merges = list(["rev-list", "--reverse", "--merges", range]);
+  if (merges?.length) fail("no merge commit in H..D", `${merges[0]} is a merge`);
+  // `--no-renames`: a code file renamed into docs/ would otherwise list only
+  // its new name. `-z`: a path is matched as git stores it, never quoted.
+  const outside = (p) => !DOCS_ONLY_DIRS.some((dir) => p.startsWith(dir));
+  const net = list(["diff", "--name-only", "--no-renames", "-z", hSha, dSha]);
+  if (net !== null) {
+    if (net.length === 0) fail("H..D changes docs", `the net diff ${h}..${rev} is empty`);
+    const first = net.find(outside);
+    if (first !== undefined) fail("every path is under docs/ or changelog.d/", `the net diff changes ${JSON.stringify(first)}`);
+  }
+  // Each commit's own paths too: a code path added and later removed leaves
+  // the net diff clean while a commit in the range was never accepted.
+  for (const c of list(["rev-list", "--reverse", range]) ?? []) {
+    const paths = list(["diff-tree", "-r", "--no-commit-id", "--name-only", "--no-renames", "-z", c]);
+    const first = paths?.find(outside);
+    if (first !== undefined) { fail("every path is under docs/ or changelog.d/", `commit ${c} changes ${JSON.stringify(first)}`); break; }
+  }
+  return problems;
+}
+
+// Each `derivation.raw_archive` entry: the pointer's shape, never whether the
+// archive exists (CI cannot reach a private one; `archive-verify` checks the
+// bytes where they are).
+function checkRawArchive(derivation) {
+  if (derivation === null || typeof derivation !== "object" || !("raw_archive" in derivation)) return [];
+  const list = derivation.raw_archive;
+  if (!Array.isArray(list) || list.length === 0) return ["derivation.raw_archive is not a non-empty array"];
+  const problems = [];
+  const labels = new Set();
+  list.forEach((e, i) => {
+    const at = `derivation.raw_archive[${i}]`;
+    if (e === null || typeof e !== "object" || Array.isArray(e)) { problems.push(`${at} is not an object`); return; }
+    const keys = Object.keys(e);
+    if (ARCHIVE_KEYS.some((k) => !(k in e)) || keys.some((k) => !ARCHIVE_KEYS.includes(k) && !ARCHIVE_OPTIONAL.includes(k))) {
+      problems.push(`${at} keys are ${keys.join(",")}, not ${ARCHIVE_KEYS.join(",")} plus optional ${ARCHIVE_OPTIONAL.join(",")}`);
+    }
+    for (const k of keys) if (typeof e[k] !== "string" || e[k].trim() === "") problems.push(`${at}.${k} is not a non-empty string`);
+    if (typeof e.label === "string") {
+      if (labels.has(e.label)) problems.push(`${at}: duplicate label ${JSON.stringify(e.label)}`);
+      labels.add(e.label);
+    }
+    if (typeof e.sha256 === "string" && !/^[0-9a-f]{64}$/.test(e.sha256)) problems.push(`${at}.sha256 is not 64 lowercase hex digits`);
+    if (typeof e.visibility === "string" && !VISIBILITIES.includes(e.visibility)) problems.push(`${at}.visibility is ${JSON.stringify(e.visibility)}, not one of ${VISIBILITIES.join(", ")}`);
+    if (e.visibility === "public" && !(typeof e.uri === "string" && /^https:\/\/\S+$/.test(e.uri))) problems.push(`${at}: a public archive needs an https:// uri`);
+    if (e.visibility === "private" && typeof e.uri === "string" && !PRIVATE_URI.test(e.uri)) problems.push(`${at}.uri is not <store>:<path> — a private archive is named, never linked`);
+    for (const k of keys) {
+      if (typeof e[k] !== "string") continue;
+      const home = HOME_SHAPED.exec(e[k])?.[0];
+      if (home !== undefined) problems.push(`${at}.${k} holds the home directory ${JSON.stringify(home)}`);
+      // The note is prose ("~30 MB of screenshots"); only the two names are paths.
+      else if ((k === "label" || k === "uri") && LOCAL_SHAPED.test(e[k])) problems.push(`${at}.${k} is a local path`);
+    }
+  });
+  return problems;
+}
+
+// A capture directory's manifest: one `<sha256 of the file>  <path>` line per
+// file, `/`-separated and sorted by bytes, and the digest of that text — the
+// same bytes on any host and from any packaging, where a tarball's own hash
+// depends on the tar and zstd versions and on mtimes. Only plain files, named
+// in printable ASCII other than `\`: a symlink or special file has no bytes of
+// its own, and a name's Unicode normalization or a shell's escaping would
+// change the text between hosts. `(cd DIR && find . -type f | sed 's|^\./||' |
+// LC_ALL=C sort | while IFS= read -r f; do shasum -a 256 "$f"; done) | shasum
+// -a 256` gives the same digest.
+export function archiveManifest(dir) {
+  const files = [];
+  const walk = (rel) => {
+    for (const name of readdirSync(rel ? join(dir, rel) : dir)) {
+      const r = rel ? `${rel}/${name}` : name;
+      if (!/^[\x20-\x7e]+$/.test(name) || name.includes("\\")) throw new Error(`${JSON.stringify(r)}: a capture's names are printable ASCII without \`\\\` — rename it`);
+      // A leading `-` reads as an option to the README's `shasum` one-liner.
+      if (name.startsWith("-")) throw new Error(`${JSON.stringify(r)}: a name starting with \`-\` — rename it`);
+      // The OS writes these beside a capture (a file browser opening the
+      // folder, a copy onto SMB, exFAT or a USB volume): refused, file or
+      // directory, at any depth, so the digest cannot change under a capture
+      // nobody edited.
+      if ([".ds_store", "thumbs.db", "desktop.ini", "ehthumbs.db", ".directory", ".fseventsd", ".spotlight-v100", ".trashes", "$recycle.bin"].includes(name.toLowerCase()) || name.startsWith("._")) throw new Error(`${r}: the OS's metadata, not the capture — remove it and hash again`);
+      const st = lstatSync(join(dir, r));
+      if (st.isDirectory()) walk(r);
+      else if (st.isFile()) files.push(r);
+      else throw new Error(`${r} is not a plain file or directory: a capture is plain files`);
+    }
+  };
+  walk("");
+  if (files.length === 0) throw new Error(`${dir} holds no files`);
+  files.sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
+  let bytes = 0;
+  // In chunks: a screen recording passes the 2 GiB one read can return.
+  const chunk = Buffer.alloc(ARCHIVE_CHUNK);
+  const manifest = files.map((f) => {
+    const h = createHash("sha256");
+    const fd = openSync(join(dir, f), "r");
+    try {
+      for (let n; (n = readSync(fd, chunk, 0, chunk.length, null)) > 0; ) { h.update(chunk.subarray(0, n)); bytes += n; }
+    } finally { closeSync(fd); }
+    return `${h.digest("hex")}  ${f}\n`;
+  }).join("");
+  return { manifest, sha256: createHash("sha256").update(manifest).digest("hex"), files: files.length, bytes };
+}
+
+// A capture against the record's pointer to it.
+export function verifyArchive({ repo = REPO, scopes = SCOPES, dir, record, label }) {
+  const { scope } = scopeOf(repo, scopes, record);
+  const rec = JSON.parse(readFileSync(join(repo, scope, `${record}.jsonl`), "utf8"));
+  const entries = Array.isArray(rec.derivation?.raw_archive) ? rec.derivation.raw_archive : [];
+  const entry = entries.find((e) => e?.label === label);
+  if (!entry) throw new Error(`${record} has no derivation.raw_archive entry labelled ${JSON.stringify(label)} (it has ${entries.map((e) => JSON.stringify(e?.label)).join(", ") || "none"})`);
+  const got = archiveManifest(dir);
+  return { ok: got.sha256 === entry.sha256, want: entry.sha256, got };
+}
+
 function validateRecord(repo, scope, reg, name, preVerdicts) {
   const problems = [];
   const fail = (m) => problems.push(m);
@@ -525,6 +700,7 @@ function validateRecord(repo, scope, reg, name, preVerdicts) {
   try { rec = JSON.parse(lines[0] ?? ""); } catch (e) { return [`record is not JSON: ${e.message}`]; }
   if (rec.hypothesis !== name) fail(`hypothesis is ${JSON.stringify(rec.hypothesis)}, not ${JSON.stringify(name)}`);
   for (const k of [...BASE_KEYS, ...BUILT_KEYS]) if (!(k in rec)) fail(`record lacks ${k}`);
+  for (const p of checkRawArchive(rec.derivation)) fail(p);
 
   const criteria = Array.isArray(rec.criteria) ? rec.criteria : [];
   if (rec.criteria_count !== criteria.length) fail(`criteria_count is ${rec.criteria_count}, the array has ${criteria.length}`);
@@ -554,6 +730,7 @@ function validateRecord(repo, scope, reg, name, preVerdicts) {
   if (git(repo, ["rev-parse", "--verify", "--quiet", `${src.rev}^{commit}`]).status !== 0) return [...problems, `rev ${src.rev} does not resolve to one commit`];
   // A reference into an unreachable tree is unresolvable for the next reader.
   if (git(repo, ["merge-base", "--is-ancestor", src.rev, "HEAD"]).status !== 0) fail(`rev ${src.rev} is not an ancestor of HEAD`);
+  for (const p of checkDocsOnly(repo, rec.ci_run, src.rev)) fail(p);
 
   let prd, derived;
   try {
@@ -615,8 +792,8 @@ export function resolveCriterion({ repo = REPO, scopes = SCOPES, record, id }) {
 // span runs from its first attribute or doc line to its closing brace (the `}`
 // at the fn line's own indentation). A diff that deletes a pin's file, lands a
 // hunk inside its span, or changes its attribute block as re-walked at the head
-// fails unless a commit in the range says how it was re-verified, in one of
-// three forms (operator ruling
+// fails unless a commit in the range, at or after the last commit that changes
+// the pin, says how it was re-verified, in one of three forms (operator ruling
 // 2026-10-17: a CI run proves nothing about a pin weakened with its code):
 //
 //   Re-verified: <record> <pin> — splice <text naming a panoptest run id> at <sha>
@@ -636,10 +813,50 @@ export function resolveCriterion({ repo = REPO, scopes = SCOPES, record, id }) {
 // the last segment is the fn name.
 const IDENT = /`(?:[A-Za-z0-9_]+::)*([a-z][a-z0-9]*(?:_[a-z0-9]+)+)`/g;
 const PATHISH = /`([A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+\/?)`/g;
-const TEST_ATTR = /^\s*#\[[a-z_:]*test\b/;
-const FN_LINE = /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:const\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s+([a-z_][a-z0-9_]*)/;
-const TRAILER = /^Re-verified: (\S+)(?: (\S+))? — (\S.*)$/;
-const HOW = { splice: /^splice (?=.*(?<![0-9])\d{8}-\d{6}Z-\d+-\d{6}(?![0-9])).* at [0-9a-f]{7,40}$/, mechanical: /^mechanical: \S/, ruling: /^operator ruling \d{4}-\d{2}-\d{2}\b/ };
+export const TEST_ATTR = /^\s*#\[[a-z_:]*test\b/;
+export const FN_LINE = /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:const\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s+([a-z_][a-z0-9_]*)/;
+export const TRAILER = /^Re-verified: (\S+)(?: (\S+))? — (\S.*)$/;
+// A screenshot or recording added or changed under any track's results
+// transcripts (README "Evidence tiers"): the newest commit that writes it
+// must keep it by name (`keptBy`). `s`: git allows a line terminator in a path.
+// A capture is kept only by name: a `Capture-kept: <path> — <ruling id>` line
+// in the commit that writes it, the id also in that commit's `Ruling:` trailer
+// (so CI's `ruling trailers` step checks its ledger row), and never one of the
+// rulings that set this policy: they keep captures out, so they keep none. A
+// bare `Ruling:` line, an unrelated decision, keeps nothing. Returns the id,
+// or null.
+const POLICY_RULINGS = ["rr-evidence-tiers-1", "rr-evidence-tiers-review1-picks-1"];
+export function keptBy(body, file) {
+  const lines = body.split("\n").map((l) => l.replace(/\r$/, ""));
+  // Read as CI's `ruling trailers` step reads git's parse: any case, blanks
+  // before the colon, and a value on the continuation line.
+  const ids = lines.flatMap((l, i) => {
+    const m = l.match(/^ruling[ \t]*:[ \t]*(\S*)\s*$/i);
+    if (!m) return [];
+    if (m[1]) return [m[1]];
+    const next = (lines[i + 1] ?? "").match(/^[ \t]+(\S+)\s*$/);
+    return next ? [next[1]] : [];
+  });
+  for (const l of lines) {
+    const m = l.match(/^Capture-kept: (.+) — (\S+)$/);
+    if (m && m[1] === file && !POLICY_RULINGS.includes(m[2]) && ids.includes(m[2])) return m[2];
+  }
+  return null;
+}
+export const RAW_MEDIA = /^docs\/prds\/[^/]+\/results\/transcripts\/.+\.(?:png|jpe?g|heic|heif|avif|gif|webp|bmp|tiff?|mov|mp4|m4v|webm|mkv|avi)$/is;
+export const HOW = { splice: /^splice (?=.*(?<![0-9])\d{8}-\d{6}Z-\d+-\d{6}(?![0-9])).* at [0-9a-f]{7,40}$/, mechanical: /^mechanical: \S/, ruling: /^operator ruling \d{4}-\d{2}-\d{2}\b/ };
+
+// One `Re-verified:` line as touched reads it: its parts, plus `problem` when
+// the rule refuses it. scripts/checks.py imports this, so the two never differ.
+export function readTrailer(line) {
+  const m = line.match(TRAILER);
+  if (!m) return { problem: "not `Re-verified: <record> [<pin>] — <how>`" };
+  const t = { record: m[1], pin: m[2] ?? null, how: m[3] };
+  if (HOW.ruling.test(t.how)) return t;
+  if (!HOW.splice.test(t.how) && !HOW.mechanical.test(t.how)) return { ...t, problem: "the how must be `splice <text naming a panoptest run id> at <sha>`, `mechanical: <why the assertions are unchanged>` or `operator ruling <date>`" };
+  if (t.pin === null) return { ...t, problem: "only an operator ruling may cover a whole record; name the pin" };
+  return t;
+}
 
 // The attribute and doc block above the fn on 1-based line `start`: its first
 // line, and whether a `#[…test]` attribute is in it. A multi-line attribute
@@ -671,10 +888,157 @@ function mustGit(repo, args) {
   return r.stdout;
 }
 
-export function touched({ repo = REPO, scopes = SCOPES, base, head = "HEAD" }) {
+// The pin whose fn line is 1-based line `start` of `lines`, if it is a test fn
+// with one of `names`, else null.
+function pinAt(lines, start, names) {
+  const name = lines[start - 1].match(FN_LINE)?.[1];
+  if (!name || !names.includes(name)) return null;
+  // The span starts at the first attribute or doc line above the fn, so an
+  // added `#[ignore]` or `#[cfg]`, or a dropped `#[test]`, lands inside it.
+  const { first, isTest, text: attrs } = attributeBlock(lines, start);
+  if (!isTest) return null;
+  // Which same-named fn of this file it is, so the head's block is matched
+  // to this pin's own, never a sibling module's identical one.
+  const nth = lines.slice(0, start - 1).filter((l) => l.match(FN_LINE)?.[1] === name).length;
+  // And how many there are: a same-named fn added or removed shifts `nth`.
+  const count = lines.filter((l) => l.match(FN_LINE)?.[1] === name).length;
+  // It ends at the fn's closing brace: the `}` at the fn line's own
+  // indentation (rustfmt's layout), so a nested helper fn cannot end it
+  // early and code after the last test in a file is outside it.
+  const fnLine = lines[start - 1];
+  const indent = fnLine.match(/^\s*/)[0];
+  let end = lines.length;
+  const opens = (fnLine.match(/\{/g) ?? []).length;
+  if (opens > 0 && opens === (fnLine.match(/\}/g) ?? []).length) end = start;
+  else for (let j = start; j < lines.length; j += 1) if (lines[j].replace(/\r$/, "").replace(/\s*\/\/.*$/, "") === `${indent}}`) { end = j + 1; break; }
+  return { name, start: first, end, attrs, nth, count };
+}
+
+// The diff `from..to`, old-side hunks per file; renames as delete + add.
+// The parse below needs porcelain output whatever the user's config says
+// (diff.noprefix, color.diff, diff.external, core.quotePath would each
+// empty it).
+function diffHunks(repo, from, to, pathspec = "*.rs") {
+  const diff = mustGit(repo, ["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", "--no-renames", "--unified=0", from, to, "--", pathspec]);
+  const hunks = new Map(); // file -> [{ from, to, insertion }] (old side; an insertion lands after line `from`)
+  const deleted = new Set();
+  let cur = null;
+  for (const line of diff.split("\n")) {
+    const a = line.match(/^--- (?:a\/(.*)|\/dev\/null)$/);
+    if (a) { cur = a[1] ?? null; continue; }
+    if (line === "+++ /dev/null" && cur) { deleted.add(cur); continue; }
+    const h = line.match(/^@@ -(\d+)(?:,(\d+))? \+/);
+    if (h && cur) {
+      const start = Number(h[1]), count = h[2] === undefined ? 1 : Number(h[2]);
+      hunks.set(cur, [...(hunks.get(cur) ?? []), { from: start, to: count === 0 ? start : start + count - 1, insertion: count === 0 }]);
+    }
+  }
+  return { hunks, deleted };
+}
+
+// Why the diff to `to` changes `pin`, or null. An attribute added ON TOP of a
+// span (a multi-line one, one followed by a comment, one replacing the blank
+// line) sits outside its old-side lines, so each pin in a changed file also
+// has its block re-walked on the new side: a block that differs is a change.
+function whyHit(repo, pin, name, hunks, deleted, to, linesAt) {
+  // An insertion lands inside when it follows a line of the span but the last.
+  const inside = (hunks.get(pin.file) ?? []).some(({ from, to: last, insertion }) =>
+    insertion ? from >= pin.start && from < pin.end : from <= pin.end && last >= pin.start);
+  if (deleted.has(pin.file)) return "its file is deleted";
+  if (inside) return "a hunk lands inside it";
+  if (!hunks.has(pin.file)) return null;
+  const key = `${to}:${pin.file}`;
+  if (!linesAt.has(key)) linesAt.set(key, readAtRev(repo, to, pin.file).split("\n"));
+  const lines = linesAt.get(key);
+  const blocks = lines.flatMap((l, i) => (l.match(FN_LINE)?.[1] === name ? [attributeBlock(lines, i + 1).text] : []));
+  return blocks.length !== pin.count || blocks[pin.nth] !== pin.attrs ? "its attributes or doc lines changed" : null;
+}
+
+// Whether `from..to` changes the test fns named `name` in `file`, located at
+// `from`: the reason, or null. A file or fn absent at `from` is a change only
+// if it is back at `to` (a pin deleted under its trailer stays deleted).
+export function spanChange(repo, from, to, file, name) {
+  const at = (rev) => { const r = git(repo, ["show", `${rev}:${file}`]); return r.status === 0 ? r.stdout.split("\n") : null; };
+  const testsIn = (lines) => (lines ?? []).flatMap((l, i) => { const p = l.match(FN_LINE)?.[1] === name ? pinAt(lines, i + 1, [name]) : null; return p ? [{ file, ...p }] : []; });
+  const spans = testsIn(at(from));
+  if (spans.length === 0) return testsIn(at(to)).length > 0 ? `a test fn of that name is back at ${to.slice(0, 8)}` : null;
+  const { hunks, deleted } = diffHunks(repo, from, to, file);
+  const linesAt = new Map();
+  for (const s of spans) { const why = whyHit(repo, s, name, hunks, deleted, to, linesAt); if (why) return why; }
+  return null;
+}
+
+// A merge's OWN change to the pin, or null: a line of the merge's result
+// inside the pin's span (located in the result) that differs from EVERY
+// parent, git's `--cc` reading. A line only one side changed came in from
+// that side; what a merge of main brings in was main's own PR's to answer.
+function mergeOwnChange(repo, x, parents, file, name) {
+  const at = (rev) => { const r = git(repo, ["show", `${rev}:${file}`]); return r.status === 0 ? r.stdout.split("\n") : null; };
+  const testsIn = (lines) => (lines ?? []).flatMap((l, i) => { const p = l.match(FN_LINE)?.[1] === name ? pinAt(lines, i + 1, [name]) : null; return p ? [p] : []; });
+  const spans = testsIn(at(x));
+  if (spans.length === 0) return parents.every((p) => testsIn(at(p)).length > 0) ? "the merge drops it" : null;
+  // Each parent's diff, as the result's lines it changes; a pure deletion
+  // after line n is the point n + 0.5.
+  const changedIn = parents.map((p) => {
+    const set = new Set();
+    const diff = mustGit(repo, ["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--no-renames", "--unified=0", p, x, "--", file]);
+    for (const line of diff.split("\n")) {
+      const h = line.match(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/);
+      if (!h) continue;
+      const c = Number(h[1]), d = h[2] === undefined ? 1 : Number(h[2]);
+      if (d === 0) set.add(c + 0.5);
+      for (let k = c; k < c + d; k += 1) set.add(k);
+    }
+    return set;
+  });
+  const own = [...changedIn[0]].filter((n) => changedIn.every((s) => s.has(n)));
+  return spans.some((s) => own.some((n) => n >= s.start - 0.5 && n <= s.end)) ? "the merge's own resolution changes it" : null;
+}
+
+// What changes a pin after the trailer's commit `c`, or null. The branch's
+// own commits after `c` are read one by one along the tip's first-parent
+// chain. A merge of the base (every parent but the first is an ancestor of
+// `base`) is read by `mergeOwnChange`; any other merge, a side branch's, is a
+// plain change from its first parent, so a pin change it brings in is the
+// branch's. Read one by one, a change a later commit reverts still counts.
+// With no merge after `c`, or a carrier off that chain, the whole `c..tip`
+// diff is read instead: its net change, so a reverted change does not count.
+function changedAfter(repo, c, tip, file, name, firstParents, base) {
+  if (c === tip) return null;
+  const merges = mustGit(repo, ["rev-list", "--merges", `${c}..${tip}`]).trim();
+  if (!merges || !firstParents.has(c)) return spanChange(repo, c, tip, file, name);
+  const onBase = (p) => git(repo, ["merge-base", "--is-ancestor", p, base]).status === 0;
+  for (const x of mustGit(repo, ["rev-list", "--first-parent", `${c}..${tip}`]).split("\n").filter(Boolean)) {
+    const parents = mustGit(repo, ["rev-list", "--parents", "-n", "1", x]).trim().split(" ").slice(1);
+    const why = parents.length > 1 && parents.slice(1).every(onBase) ? mergeOwnChange(repo, x, parents, file, name) : spanChange(repo, parents[0], x, file, name);
+    if (why) return `${why}, in ${x.slice(0, 8)}`;
+  }
+  return null;
+}
+
+// CI checks out the merge commit GitHub builds: the PR merged into its base,
+// or a queue entry merged onto the entry ahead of it. Its second parent is the
+// PR head, the shape the walk reads; from the merge itself, a PR commit off the
+// first-parent chain falls back to a net diff that holds the base's changes.
+// A merge-commit queue is assumed: any other HEAD is an instrument error, never
+// read as the head itself (rr-tooling-t2-v2-1).
+export function prHead(repo, rev = "HEAD") {
+  noShallow(repo);
+  const parents = mustGit(repo, ["rev-list", "--parents", "-n", "1", rev]).trim().split(" ").slice(1);
+  if (parents.length !== 2) throw new InstrumentError(`--from-merge: ${rev} has ${parents.length} parent(s), not the two of the merge commit CI checks out`);
+  return parents[1];
+}
+
+// A shallow clone grafts parents away: the records' revs, the merge-base and
+// the merge's second parent cannot be read from it.
+function noShallow(repo) {
   if (git(repo, ["rev-parse", "--is-shallow-repository"]).stdout.trim() === "true") {
     throw new InstrumentError("this is a shallow clone — the records' revs and the merge-base cannot be resolved here (CI: fetch-depth: 0)");
   }
+}
+
+export function touched({ repo = REPO, scopes = SCOPES, base, head = "HEAD" }) {
+  noShallow(repo);
   const mb = mustGit(repo, ["merge-base", base, head]).trim();
   const tip = mustGit(repo, ["rev-parse", head]).trim();
 
@@ -705,89 +1069,82 @@ export function touched({ repo = REPO, scopes = SCOPES, base, head = "HEAD" }) {
       const [, file, n] = line.slice(mb.length + 1).match(/^(.*?):(\d+):/) ?? [];
       if (!file) continue;
       if (!files.has(file)) files.set(file, readAtRev(repo, mb, file).split("\n"));
-      const lines = files.get(file);
-      const start = Number(n);
-      const name = lines[start - 1].match(FN_LINE)?.[1];
-      if (!name || !all.includes(name)) continue;
-      // The span starts at the first attribute or doc line above the fn, so an
-      // added `#[ignore]` or `#[cfg]`, or a dropped `#[test]`, lands inside it.
-      const { first, isTest, text: attrs } = attributeBlock(lines, start);
-      if (!isTest) continue;
-      // Which same-named fn of this file it is, so the head's block is matched
-      // to this pin's own, never a sibling module's identical one.
-      const nth = lines.slice(0, start - 1).filter((l) => l.match(FN_LINE)?.[1] === name).length;
-      // And how many there are: a same-named fn added or removed shifts `nth`.
-      const count = lines.filter((l) => l.match(FN_LINE)?.[1] === name).length;
-      // It ends at the fn's closing brace: the `}` at the fn line's own
-      // indentation (rustfmt's layout), so a nested helper fn cannot end it
-      // early and code after the last test in a file is outside it.
-      const fnLine = lines[start - 1];
-      const indent = fnLine.match(/^\s*/)[0];
-      let endLine = lines.length;
-      const opens = (fnLine.match(/\{/g) ?? []).length;
-      if (opens > 0 && opens === (fnLine.match(/\}/g) ?? []).length) endLine = start;
-      else for (let j = start; j < lines.length; j += 1) if (lines[j].replace(/\r$/, "").replace(/\s*\/\/.*$/, "") === `${indent}}`) { endLine = j + 1; break; }
-      pins.set(name, [...(pins.get(name) ?? []), { file, start: first, end: endLine, attrs, nth, count }]);
+      const pin = pinAt(files.get(file), Number(n), all);
+      if (pin) pins.set(pin.name, [...(pins.get(pin.name) ?? []), { file, ...pin }]);
     }
   }
 
-  // The diff from the merge-base, old-side hunks per file; renames as delete + add.
-  // The parse below needs porcelain output whatever the user's config says
-  // (diff.noprefix, color.diff, diff.external, core.quotePath would each
-  // empty it).
-  const diff = mustGit(repo, ["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", "--no-renames", "--unified=0", mb, tip, "--", "*.rs"]);
-  const hunks = new Map(); // file -> [{ from, to, insertion }] (old side; an insertion lands after line `from`)
-  const deleted = new Set();
-  let cur = null;
-  for (const line of diff.split("\n")) {
-    const a = line.match(/^--- (?:a\/(.*)|\/dev\/null)$/);
-    if (a) { cur = a[1] ?? null; continue; }
-    if (line === "+++ /dev/null" && cur) { deleted.add(cur); continue; }
-    const h = line.match(/^@@ -(\d+)(?:,(\d+))? \+/);
-    if (h && cur) {
-      const from = Number(h[1]), count = h[2] === undefined ? 1 : Number(h[2]);
-      hunks.set(cur, [...(hunks.get(cur) ?? []), { from, to: count === 0 ? from : from + count - 1, insertion: count === 0 }]);
-    }
-  }
-  // An attribute added ON TOP of a span (a multi-line one, one followed by a
-  // comment, one replacing the blank line) sits outside its old-side lines, so
-  // each pin in a changed file also has its block re-walked on the new side:
-  // a block that differs is a change to the pin.
+  const { hunks, deleted } = diffHunks(repo, mb, tip);
   const tipLines = new Map();
-  const blocksAtTip = (file, name) => {
-    if (!tipLines.has(file)) tipLines.set(file, readAtRev(repo, tip, file).split("\n"));
-    const lines = tipLines.get(file);
-    return lines.flatMap((l, i) => (l.match(FN_LINE)?.[1] === name ? [attributeBlock(lines, i + 1).text] : []));
-  };
   const changed = mustGit(repo, ["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--no-renames", "--name-only", mb, tip]).split("\n").filter(Boolean);
+  // Added, overwritten or changed in type on net, so a capture added and
+  // removed again in the range is gone; `--no-renames`, so a capture moved to
+  // a new path is an add. A merge whose own resolution writes it is a
+  // writer too, found below. Only the newest commit that adds or
+  // changes the path counts: an earlier ruled one does not cover bytes a
+  // later commit wrote.
+  // `--no-show-signature`: a user's `log.showSignature` prints the signature
+  // check into stdout, between the hashes and inside the bodies. `--no-follow`:
+  // a user's `log.follow` would follow a moved capture to its old path and
+  // credit the commit that added it there. `--topo-order`: "newest" is by
+  // ancestry, never by a commit date a cherry-pick or a skewed clock wrote.
+  // `git log` lists no merge for a path, so a merge whose result differs
+  // there from every parent (its own resolution wrote the bytes) is found by
+  // asking each merge in the range; it counts only when its bytes are the
+  // tip's (a merge whose write a later merge discarded wrote nothing that
+  // lands), it is the writer when it comes first in topological order, and a
+  // merge's write is never ruled.
+  const mediaPaths = mustGit(repo, ["diff", "--no-color", "--no-ext-diff", "--no-renames", "--diff-filter=AMT", "--name-only", "-z", mb, tip])
+    .split("\0").filter((f) => RAW_MEDIA.test(f));
+  const topo = mediaPaths.length ? mustGit(repo, ["rev-list", "--topo-order", `${mb}..${tip}`]).split("\n").filter(Boolean) : [];
+  const mergesIn = mediaPaths.length ? mustGit(repo, ["rev-list", "--merges", `${mb}..${tip}`]).split("\n").filter(Boolean) : [];
+  const blobAt = (rev, file) => lsTreeBlob(rev, file, git(repo, ["ls-tree", "-z", "--full-tree", rev, "--", `:(literal)${file}`]));
+  const parentsOf = new Map(mergesIn.map((c) => [c, mustGit(repo, ["rev-list", "--parents", "-n", "1", c]).trim().split(" ").slice(1)]));
+  const media = mediaPaths.map((file) => {
+    const writers = mustGit(repo, ["log", "--no-show-signature", "--no-follow", "--topo-order", "--format=%H", "--diff-filter=AMT", "--no-renames", `${mb}..${tip}`, "--", `:(literal)${file}`]).split("\n").filter(Boolean);
+    const atTip = blobAt(tip, file);
+    for (const m of mergesIn) { const own = blobAt(m, file); if (own !== null && own === atTip && parentsOf.get(m).every((p) => blobAt(p, file) !== own)) writers.push(m); }
+    writers.sort((x, y) => topo.indexOf(x) - topo.indexOf(y));
+    const by = writers[0] ?? null;
+    const merge = by !== null && mergesIn.includes(by);
+    const kept = by !== null && !merge ? keptBy(mustGit(repo, ["log", "--no-show-signature", "-1", "--format=%B", by]), file) : null;
+    return { file, by, merge, kept, ruled: kept ? by : null };
+  });
 
-  const parsed = mustGit(repo, ["log", "--format=%B", `${mb}..${tip}`]).split("\n")
-    .map((l) => l.trim()).filter((l) => l.startsWith("Re-verified:"))
-    .map((line) => { const m = line.match(TRAILER); return m ? { line, record: m[1], pin: m[2] ?? null, how: m[3] } : { line, problem: "not `Re-verified: <record> [<pin>] — <how>`" }; })
+  // Each trailer keeps the commit it sits on: it covers a pin's changes in
+  // that commit and the commits before it, never a later commit's.
+  const parsed = mustGit(repo, ["log", "--no-show-signature", "--format=%x1e%H%n%B", `${mb}..${tip}`]).split("\x1e").filter(Boolean)
+    .flatMap((entry) => {
+      const [commit, ...body] = entry.split("\n");
+      return body.map((l) => l.trim()).filter((l) => l.startsWith("Re-verified:")).map((line) => ({ line, commit }));
+    })
     // A trailer covers pins only in a form the rule admits; the reason otherwise.
-    .map((t) => {
-      if (t.problem || HOW.ruling.test(t.how)) return t;
-      if (!HOW.splice.test(t.how) && !HOW.mechanical.test(t.how)) return { ...t, problem: "the how must be `splice <text naming a panoptest run id> at <sha>`, `mechanical: <why the assertions are unchanged>` or `operator ruling <date>`" };
-      if (t.pin === null) return { ...t, problem: "only an operator ruling may cover a whole record; name the pin" };
-      return t;
-    });
+    .map(({ line, commit }) => ({ line, commit, ...readTrailer(line) }));
   const trailers = parsed.filter((t) => !t.problem);
   const refused = parsed.filter((t) => t.problem);
 
+  // Commits newest first, so a pin's latest carrier is tried first.
+  const order = mustGit(repo, ["rev-list", "--topo-order", `${mb}..${tip}`]).split("\n").filter(Boolean);
+  const firstParents = new Set(mustGit(repo, ["rev-list", "--first-parent", `${mb}..${tip}`]).split("\n").filter(Boolean));
+  const later = new Map(); // `${commit} ${file} ${name}` -> why | null
   const hits = [];
   for (const { record, idents } of named) {
     for (const name of idents) {
       for (const pin of pins.get(name) ?? []) {
-        // An insertion lands inside when it follows a line of the span but the last.
-        const inside = (hunks.get(pin.file) ?? []).some(({ from, to, insertion }) =>
-          insertion ? from >= pin.start && from < pin.end : from <= pin.end && to >= pin.start);
-        const why = deleted.has(pin.file) ? "its file is deleted"
-          : inside ? "a hunk lands inside it"
-            : hunks.has(pin.file) && ((b) => b.length !== pin.count || b[pin.nth] !== pin.attrs)(blocksAtTip(pin.file, name)) ? "its attributes or doc lines changed"
-              : null;
+        const why = whyHit(repo, pin, name, hunks, deleted, tip, tipLines);
         if (!why) continue;
-        const cover = trailers.find((t) => t.record === record && (t.pin === null || t.pin === name));
-        hits.push({ record, pin: name, file: pin.file, start: pin.start, end: pin.end, why, cover });
+        const carriers = trailers.filter((t) => t.record === record && (t.pin === null || t.pin === name))
+          .sort((x, y) => order.indexOf(x.commit) - order.indexOf(y.commit));
+        let cover = null;
+        let late = null;
+        for (const t of carriers) {
+          const key = `${t.commit} ${pin.file} ${name}`;
+          if (!later.has(key)) later.set(key, changedAfter(repo, t.commit, tip, pin.file, name, firstParents, base));
+          const after = later.get(key);
+          if (!after) { cover = t; break; }
+          late ??= `changed after its Re-verified trailer at ${t.commit.slice(0, 8)} (${after})`;
+        }
+        hits.push({ record, pin: name, file: pin.file, start: pin.start, end: pin.end, why: cover ? why : (late ?? why), cover });
       }
     }
   }
@@ -795,30 +1152,208 @@ export function touched({ repo = REPO, scopes = SCOPES, base, head = "HEAD" }) {
     record,
     files: changed.filter((f) => [...paths].some((p) => f === p || f.startsWith(p.endsWith("/") ? p : `${p}/`))),
   })).filter((a) => a.files.length > 0);
-  return { mb, tip, records: named.length, pins: pins.size, hits, advisory, refused };
+  return { mb, tip, records: named.length, pins: pins.size, hits, advisory, refused, media };
 }
+
+// The object `file` names at `rev`, from `ls-tree -z`'s answer; null when
+// `rev` has no such path. Not `rev-parse <rev>:<file>`: it exits 1 both for a
+// path the commit lacks and for a tree it cannot read, so a failed read would
+// pass as absent and drop a merge from the writers. `ls-tree` answers an
+// absent path with exit 0 and no entry, and fails on a tree it cannot read
+// (measured, git 2.54.0, 2026-12-08: exit 1 with a subtree object removed).
+export function lsTreeBlob(rev, file, { status, stdout, stderr, error }) {
+  if (error || status !== 0) throw new InstrumentError(`git ls-tree ${rev} -- ${file}: ${error ? error.message : stderr.trim()}`);
+  if (stdout === "") return null;
+  const m = stdout.match(/^\d+ \w+ ([0-9a-f]+)\t([^\0]*)\0$/);
+  if (!m || m[2] !== file) throw new InstrumentError(`git ls-tree ${rev} -- ${file} answered ${JSON.stringify(stdout)}`);
+  return m[1];
+}
+
+// One capture's line in `touched`'s report; every self-test case builds it,
+// so no capture's shape can crash the report.
+export function mediaLine(m) {
+  if (m.ruled) return `  ok    ${m.file} — a screenshot or recording, kept at ${m.ruled.slice(0, 8)} under ${m.kept}`;
+  const fix = m.by === null
+    ? `or, where a ruling keeps it: no commit in the range writes it (a merge kept bytes from before the base), so remove it and add it back in a plain commit that carries \`Capture-kept: ${m.file} — <ruling id>\` and that ruling's \`Ruling:\` trailer`
+    : m.merge
+      ? `or, where a ruling keeps it: merge ${m.by.slice(0, 8)}'s own resolution wrote it, and a merge's write is never kept, so write it in a plain commit that carries \`Capture-kept: ${m.file} — <ruling id>\` and that ruling's \`Ruling:\` trailer`
+      : `or, where a ruling keeps it, add \`Capture-kept: ${m.file} — <ruling id>\` and that ruling's \`Ruling:\` trailer to ${m.by.slice(0, 8)}, the newest commit that writes it`;
+  return `  FAIL  ${m.file} — a screenshot or recording stays out of the repository: archive it and name it in the record's derivation.raw_archive (tools/evidence/README.md "Evidence tiers"), ${fix}`;
+}
+
+// The one pass rule `touched`'s exit reads, so the self-test checks the exit's own decision.
+export const touchedPasses = (t) => t.hits.every((h) => h.cover) && t.media.every((m) => m.ruled);
 
 function printTouched(t) {
   const failed = t.hits.filter((h) => !h.cover);
-  console.log(`touched: ${t.pins} pin(s) named by ${t.records} record(s); ${t.mb.slice(0, 8)}..${t.tip.slice(0, 8)} touches ${t.hits.length}, ${failed.length} without a Re-verified trailer`);
+  console.log(`touched: ${t.pins} pin(s) named by ${t.records} record(s); ${t.mb.slice(0, 8)}..${t.tip.slice(0, 8)} touches ${t.hits.length}, ${failed.length} without a Re-verified trailer; writes ${t.media.length} screenshot(s) or recording(s), ${t.media.filter((m) => !m.ruled).length} not kept by a Capture-kept trailer`);
   for (const h of t.hits) {
     const where = `${h.file}:${h.start}-${h.end}`;
     if (h.cover) console.log(`  ok    ${h.record} \`${h.pin}\` (${where}) — Re-verified: ${h.cover.how}`);
-    else console.log(`  FAIL  ${h.record} \`${h.pin}\` (${where}) — ${h.why}; add \`Re-verified: ${h.record} ${h.pin} — <splice <text naming a panoptest run id> at <sha> | mechanical: <why> | operator ruling <date>>\` to a commit in the range`);
+    else console.log(`  FAIL  ${h.record} \`${h.pin}\` (${where}) — ${h.why}; add \`Re-verified: ${h.record} ${h.pin} — <splice <text naming a panoptest run id> at <sha> | mechanical: <why> | operator ruling <date>>\` to a commit in the range at or after the last commit that changes it`);
   }
   for (const r of t.refused) console.log(`  refused trailer: ${r.line} — ${r.problem}`);
+  for (const m of t.media) console.log(mediaLine(m));
   if (t.advisory.length) {
     console.log("advisory — records whose close texts name a path this diff touches (the PR template's \"Evidence touched\" block):");
     for (const a of t.advisory) console.log(`  ${a.record}: ${a.files.join(", ")}`);
   }
-  return failed.length === 0;
+  return touchedPasses(t);
+}
+
+// --- census: owed/release-readiness/t9/75, once, before the public release ---
+//
+// `touched` guards later PRs, and only for pins a registered record names
+// (t9/74). Work merged before then may have edited a test that a closed doc
+// cites with no `Re-verified:` trailer. The census reads every backticked
+// test name in the closed docs, takes the commit that first cited it in each
+// doc, and compares the test's span there with the release head, by the same
+// `pinAt` / `spanChange` reading as `touched`. A change is covered by a
+// trailer naming the pin (any record) in a form `readTrailer` accepts, on a
+// commit between the citation and the head, with no change to the pin after
+// it. Blind spots: README "census".
+
+// The closed docs: whole folders of closed tracks, the byzantion phases its
+// README marks CLOSED (1 to 10), the two other PRDs whose headers read CLOSED
+// at H (byzantion's vLLM backend and repo-correctness hardening), the
+// release-readiness PRD's close-text section, and every owed or future item
+// that is closed.
+const CENSUS_WHOLE = [/^docs\/prds\/gortyn\/(?!owed\/).*\.md$/, /^docs\/prds\/v1\.0\/.*\.md$/, /^docs\/foundation\/.*\.md$/, /^docs\/prds\/byzantion\/phase-(?:[1-9]|10)-[^/]*\.md$/, /^docs\/prds\/byzantion\/vllm-backend\.md$/, /^docs\/prds\/repo-correctness-hardening\.md$/];
+const CENSUS_SECTIONS = { "docs/prds/release-readiness/README.md": "## Close texts" };
+const CENSUS_ITEM = /^docs\/(?:future|prds\/[^/]+\/owed\/[^/]+)\/(?!README\.md$)[^/]+\.md$/;
+const CENSUS_CLOSED = /^> \*\*Status:\*\* (?:Fixed|Resolved)\b/m;
+
+export function censusCorpus(repo, head) {
+  const files = mustGit(repo, ["-c", "core.quotePath=false", "ls-tree", "-r", "--name-only", head, "--", "docs"]).split("\n").filter(Boolean);
+  const docs = [];
+  for (const file of files) {
+    if (CENSUS_WHOLE.some((re) => re.test(file))) docs.push({ file });
+    else if (file in CENSUS_SECTIONS) docs.push({ file, section: CENSUS_SECTIONS[file] });
+    else if (CENSUS_ITEM.test(file) && CENSUS_CLOSED.test(readAtRev(repo, head, file))) docs.push({ file });
+  }
+  return docs;
+}
+
+// The text from the line that starts with `heading` to the next `## `.
+function sectionOf(text, heading, file) {
+  const lines = text.split("\n");
+  const from = lines.findIndex((l) => l.startsWith(heading));
+  if (from < 0) throw new InstrumentError(`${file}: no line starting ${JSON.stringify(heading)}`);
+  const to = lines.findIndex((l, i) => i > from && l.startsWith("## "));
+  return lines.slice(from, to < 0 ? lines.length : to).join("\n");
+}
+
+// Each commit in `file`'s history (renames followed), oldest first, with the
+// lines it added. A merge shows no diff, so a citation is dated by the
+// branch commit that wrote it.
+function addedLines(repo, head, file) {
+  const log = mustGit(repo, ["-c", "core.quotePath=false", "log", "--follow", "-p", "--no-color", "--no-ext-diff", "--unified=0", "--format=%x1e%H", head, "--", file]);
+  return log.split("\x1e").filter(Boolean).map((entry) => {
+    const [commit, ...rest] = entry.split("\n");
+    return { commit, added: rest.filter((l) => l.startsWith("+") && !l.startsWith("+++")).join("\n") };
+  }).reverse();
+}
+
+const word = (name) => new RegExp(`(?<![A-Za-z0-9_])${name}(?![A-Za-z0-9_])`);
+
+// The test fns named `name` at `rev`, by file (`pinAt`'s reading).
+function testFilesAt(repo, rev, name, cache) {
+  const key = `${rev} ${name}`;
+  if (cache.has(key)) return cache.get(key);
+  const grep = git(repo, ["-c", "core.quotePath=false", "grep", "--no-color", "-n", "-E", `fn ${name}([^A-Za-z0-9_]|$)`, rev, "--", "*.rs"]);
+  if (grep.status > 1) throw new InstrumentError(`git grep: ${grep.stderr.trim()}`);
+  const files = new Set();
+  const read = new Map();
+  for (const line of grep.stdout.split("\n").filter(Boolean)) {
+    const [, file, n] = line.slice(rev.length + 1).match(/^(.*?):(\d+):/) ?? [];
+    // An unparsed line is never dropped: a test it hides would read `not_a_test`.
+    if (!file) throw new InstrumentError(`git grep: an unparsed line ${JSON.stringify(line)}`);
+    if (!read.has(file)) read.set(file, readAtRev(repo, rev, file).split("\n"));
+    if (pinAt(read.get(file), Number(n), [name])) files.add(file);
+  }
+  cache.set(key, [...files]);
+  return cache.get(key);
+}
+
+export function census({ repo = REPO, head = "HEAD", docs } = {}) {
+  noShallow(repo);
+  const tip = mustGit(repo, ["rev-parse", head]).trim();
+  docs ??= censusCorpus(repo, tip);
+
+  // Every Re-verified line in the head's history, with the commit it sits on.
+  const trailers = mustGit(repo, ["log", "--format=%x1e%H%n%B", tip]).split("\x1e").filter(Boolean).flatMap((entry) => {
+    const [commit, ...body] = entry.split("\n");
+    return body.map((l) => l.trim()).filter((l) => l.startsWith("Re-verified:")).map((line) => ({ line, commit, ...readTrailer(line) }));
+  });
+  const ancestor = new Map();
+  const isAncestor = (a, b) => {
+    const key = `${a} ${b}`;
+    if (!ancestor.has(key)) ancestor.set(key, git(repo, ["merge-base", "--is-ancestor", a, b]).status === 0);
+    return ancestor.get(key);
+  };
+  const changes = new Map();
+  const changed = (from, file, name) => {
+    const key = `${from} ${file} ${name}`;
+    if (!changes.has(key)) changes.set(key, spanChange(repo, from, tip, file, name));
+    return changes.get(key);
+  };
+  const tests = new Map();
+
+  const rows = [];
+  for (const { file: doc, section } of docs) {
+    const whole = readAtRev(repo, tip, doc);
+    const text = section ? sectionOf(whole, section, doc) : whole;
+    const names = [...new Set([...text.matchAll(IDENT)].map((m) => m[1]))].sort();
+    if (names.length === 0) continue;
+    const history = addedLines(repo, tip, doc);
+    for (const name of names) {
+      const cite = history.find((h) => word(name).test(h.added))?.commit ?? null;
+      // A later commit that wrote the name into the doc again: an edit made
+      // before it may be one the doc's author already saw.
+      const last = history.findLast((h) => word(name).test(h.added))?.commit ?? null;
+      const row = { doc, name, cited_at: cite, last_cited_at: last, class: null, pins: [] };
+      rows.push(row);
+      if (!cite) { row.class = "no_citing_commit"; continue; }
+      const files = testFilesAt(repo, cite, name, tests);
+      if (files.length === 0) {
+        row.class = testFilesAt(repo, tip, name, tests).length > 0 ? "test_after_citation" : "not_a_test";
+        continue;
+      }
+      for (const file of files) {
+        const why = changed(cite, file, name);
+        if (!why) { row.pins.push({ file, why: null, since_last: null, cover: null }); continue; }
+        // `spanChange` reads a test fn absent at both ends as no change, so a
+        // test removed from a file that stays is named here, never left null.
+        const goneAt = (rev) => !testFilesAt(repo, rev, name, tests).includes(file);
+        const whyAt = why !== "its file is deleted" && goneAt(tip) ? `its test fn is gone at ${tip.slice(0, 12)}` : why;
+        const sinceLast = last === cite ? whyAt : goneAt(last) ? "gone" : changed(last, file, name);
+        // The newest accepted trailer after the citation that the pin has not changed since.
+        const cover = trailers.find((t) => !t.problem && t.pin === name && isAncestor(cite, t.commit) && !changed(t.commit, file, name));
+        const refused = trailers.filter((t) => t.problem && t.pin === name && isAncestor(cite, t.commit)).map((t) => `${t.commit.slice(0, 12)} ${t.line}`);
+        row.pins.push({ file, why: whyAt, since_last: sinceLast, cover: cover ? `${cover.commit.slice(0, 12)} ${cover.line}` : null, ...(refused.length ? { refused } : {}) });
+      }
+      row.class = row.pins.some((p) => p.why && !p.cover) ? "changed_uncovered" : row.pins.some((p) => p.why) ? "changed_covered" : "unchanged";
+    }
+  }
+  return { head: tip, docs: docs.length, rows };
+}
+
+const CENSUS_CLASSES = ["unchanged", "changed_covered", "changed_uncovered", "test_after_citation", "not_a_test", "no_citing_commit"];
+
+function printCensus(c) {
+  for (const r of c.rows) console.log(JSON.stringify(r));
+  const counts = CENSUS_CLASSES.map((k) => `${k} ${c.rows.filter((r) => r.class === k).length}`).join(", ");
+  console.error(`census: ${c.head}, ${c.docs} closed doc(s), ${c.rows.length} (doc, name) pair(s): ${counts}`);
 }
 
 const USAGE = `usage: evidence.mjs build --record NAME --rev SHA --base FILE [--scrape-splices] [--note TEXT]
        evidence.mjs validate
        evidence.mjs resolve NAME ID
-       evidence.mjs touched BASE [HEAD]
+       evidence.mjs touched BASE [HEAD | --from-merge]
        evidence.mjs verdicts --record NAME [--root DIR] [--from DIR]... [--home DIR]... [--out FILE]
+       evidence.mjs census [HEAD]
+       evidence.mjs archive-hash DIR [--manifest]
+       evidence.mjs archive-verify DIR --record NAME --label LABEL
        evidence.mjs --self-test`;
 
 // What one `panoptest show <id> --json` answered. Its exit code is the stored
@@ -846,7 +1381,7 @@ function panoptestShow(root) {
 
 function main(argv) {
   const [cmd, ...rest] = argv;
-  if (cmd === "--self-test") return selfTest();
+  if (cmd === "--self-test") return countedSelfTest(selfTest, process.env.PANOPTEST_COUNTS_FILE);
   if (cmd === "validate" && rest.length === 0) {
     const problems = validate();
     if (problems.length) { for (const p of problems) console.error(`FAIL: ${p}`); process.exit(1); }
@@ -854,10 +1389,15 @@ function main(argv) {
     return;
   }
   if (cmd === "resolve" && rest.length === 2) return void process.stdout.write(resolveCriterion({ record: rest[0], id: rest[1] }));
+  if (cmd === "touched" && rest.length === 2 && rest[1] === "--from-merge") {
+    if (!printTouched(touched({ base: rest[0], head: prHead(REPO) }))) process.exit(1);
+    return;
+  }
   if (cmd === "touched" && (rest.length === 1 || rest.length === 2)) {
     if (!printTouched(touched({ base: rest[0], head: rest[1] ?? "HEAD" }))) process.exit(1);
     return;
   }
+  if (cmd === "census" && rest.length <= 1) return printCensus(census({ head: rest[0] ?? "HEAD" }));
   if (cmd === "verdicts") {
     const opts = { from: [], home: [] };
     for (let i = 0; i < rest.length; i += 1) {
@@ -892,6 +1432,26 @@ function main(argv) {
     const meta = got.sources.filter((src) => src === "meta").length;
     return void console.log(`${out}: ${got.ids.length} verdicts (${got.ids.length - meta} from the store, ${meta} from run directories)`);
   }
+  // `--manifest` prints the manifest itself, whose sha256 is the digest: a
+  // reader can check the one against the other with any sha256 tool.
+  if (cmd === "archive-hash" && rest.length >= 1 && rest.length <= 2 && (rest.length === 1 || rest[1] === "--manifest")) {
+    let got;
+    try { got = archiveManifest(resolve(rest[0])); } catch (e) { console.error(e.message); process.exit(2); }
+    if (rest[1] === "--manifest") return void process.stdout.write(got.manifest);
+    return void console.log(`${got.sha256}  (${got.files} files, ${got.bytes} bytes)`);
+  }
+  if (cmd === "archive-verify") {
+    const opts = {};
+    for (let i = 1; i < rest.length; i += 1) {
+      if (["--record", "--label"].includes(rest[i]) && i + 1 < rest.length) opts[rest[i].slice(2)] = rest[++i];
+      else { console.error(USAGE); process.exit(2); }
+    }
+    if (!rest[0] || rest[0].startsWith("--") || !opts.record || !opts.label) { console.error(USAGE); process.exit(2); }
+    let r;
+    try { r = verifyArchive({ dir: resolve(rest[0]), record: opts.record, label: opts.label }); } catch (e) { console.error(e.message); process.exit(2); }
+    if (!r.ok) { console.error(`FAIL: ${opts.record} ${opts.label}: the record pins ${r.want}, ${rest[0]} hashes to ${r.got.sha256} (${r.got.files} files)`); process.exit(1); }
+    return void console.log(`${opts.record} ${opts.label}: ${r.got.sha256} matches (${r.got.files} files, ${r.got.bytes} bytes)`);
+  }
   if (cmd === "build") {
     const opts = {};
     for (let i = 0; i < rest.length; i += 1) {
@@ -907,18 +1467,48 @@ function main(argv) {
   process.exit(2);
 }
 
+// panoptest's evidence-self-test (expect pass) and its discriminate-evidence
+// twin (expect fail) read the self-test's counts with the `declared` parser.
+// The self-test stops at its first miss, so each check that passes adds one
+// to selfTestRan. When panoptest names a counts file, a clean run writes
+// {"run": the checks passed, "failed": 0}; a miss, or any other exception
+// from a case, {"run": the checks passed + 1, "failed": 1}, and exits 1. A
+// FixtureError or an InstrumentError writes nothing, which panoptest reads as
+// instrument_error. The fixture faults are exactly these: a fixture git
+// command (`g`, and the holed repository's set-up), git resolving another
+// repository than the fixture (an inherited GIT_DIR), a fixture file write
+// (`w`, and the census fixture's `edit` missing the text it replaces) and
+// the temp dir; any other fault inside a check (a symlink, a removal, a
+// read) counts as its miss.
+// A FixtureError still exits 1, not 2: the pre-push hook reads 2 as a host
+// gap and lets the push through.
+class FixtureError extends Error {}
+// A temp dir that cannot be made is the fixture's fault, not a miss: under
+// the discriminate-evidence twin a counted failure would read MET.
+const fixtureTempDir = (prefix) => {
+  try { return mkdtempSync(join(tmpdir(), prefix)); } catch (e) { throw new FixtureError(`self-test: cannot make a temp dir: ${e.message}`); }
+};
+let selfTestRan = 0;
+function countedSelfTest(body, countsFile) {
+  const write = (failed) => { if (countsFile) writeFileSync(countsFile, `${JSON.stringify({ run: selfTestRan + failed, failed })}\n`); };
+  try { body(); } catch (e) { if (!(e instanceof InstrumentError || e instanceof FixtureError)) write(1); throw e; }
+  write(0);
+}
+
 // Hermetic: a throwaway git repo holding a synthetic PRD, a registry and two
 // built records that validate — then one mutation per check, each of which
 // must be refused. The instrument proves it discriminates before it is trusted.
 function selfTest() {
-  const root = mkdtempSync(join(tmpdir(), "evidence-"));
+  const root = fixtureTempDir("evidence-");
   const env = { ...GIT_ENV, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" };
   const g = (...args) => {
     const r = spawnSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8", env });
-    if (r.status !== 0) throw new Error(`self-test: git ${args.join(" ")}: ${r.stderr}`);
+    if (r.status !== 0) throw new FixtureError(`self-test: git ${args.join(" ")}: ${r.stderr}`);
     return r.stdout.trim();
   };
-  const w = (p, s) => { mkdirSync(dirname(join(root, p)), { recursive: true }); writeFileSync(join(root, p), s); };
+  const w = (p, s) => {
+    try { mkdirSync(dirname(join(root, p)), { recursive: true }); writeFileSync(join(root, p), s); } catch (e) { throw new FixtureError(`self-test: cannot write ${p}: ${e.message}`); }
+  };
   const SCOPE = "results";
   const reg = {
     file: "prd.md",
@@ -987,18 +1577,18 @@ function selfTest() {
     // lane lets through.
     let p;
     try { p = validate(opts); } catch (e) { throw new Error(`self-test: ${label} threw instead of failing a check: ${e.message}`); }
-    if (!p.some((m) => m.includes(needle))) throw new Error(`self-test: ${label} was not refused (problems: ${JSON.stringify(p)})`);
+    if (!p.some((m) => m.includes(needle))) throw new Error(`self-test: ${label} was not refused (problems: ${JSON.stringify(p)})`); selfTestRan += 1;
     refused += 1;
   };
   const expectThrow = (label, needle, fn) => {
-    try { fn(); } catch (e) { if (e.message.includes(needle)) { refused += 1; return; } throw new Error(`self-test: ${label} failed otherwise: ${e.message}`); }
+    try { fn(); } catch (e) { if (e.message.includes(needle)) { refused += 1; selfTestRan += 1; return; } throw new Error(`self-test: ${label} failed otherwise: ${e.message}`); }
     throw new Error(`self-test: ${label} was not refused`);
   };
   try {
     g("init", "-q", "-b", "main");
     // The fixture must be the repository every later command writes to.
     const gitDir = g("rev-parse", "--absolute-git-dir");
-    if (realpathSync(gitDir) !== realpathSync(join(root, ".git"))) throw new Error(`self-test: git resolves ${gitDir}, not the fixture — an inherited GIT_DIR?`);
+    if (realpathSync(gitDir) !== realpathSync(join(root, ".git"))) throw new FixtureError(`self-test: git resolves ${gitDir}, not the fixture — an inherited GIT_DIR?`); selfTestRan += 1;
     w("prd.md", prd());
     w("prd2.md", prd2);
     w(`${SCOPE}/${REGISTRY}`, JSON.stringify(reg));
@@ -1071,17 +1661,17 @@ function selfTest() {
     w(`copied-runs/${r2}/meta.json`, run(r2, "violated"));
     for (const name of ["T1.1", "T1.2", "T2.1"]) {
       const got = collectVerdicts({ ...opts, record: name, show, from: [join(root, "nowhere"), copied], home });
-      if (got.missing.length) throw new Error(`self-test: ${name}'s verdicts missed ${got.missing.join(", ")}`);
+      if (got.missing.length) throw new Error(`self-test: ${name}'s verdicts missed ${got.missing.join(", ")}`); selfTestRan += 1;
       verdictFiles[got.path] = got.lines.join("");
     }
     const hole = collectVerdicts({ ...opts, record: "T1.2", show, from: [], home });
-    if (JSON.stringify(hole.missing) !== JSON.stringify([r2]) || hole.lines.length !== 0) throw new Error(`self-test: a run found nowhere was not reported missing: ${JSON.stringify(hole)}`);
+    if (JSON.stringify(hole.missing) !== JSON.stringify([r2]) || hole.lines.length !== 0) throw new Error(`self-test: a run found nowhere was not reported missing: ${JSON.stringify(hole)}`); selfTestRan += 1;
     expectThrow("a store answering for another run", "names run", () => collectVerdicts({ ...opts, record: "T1.1", show: () => run(r2, "met"), home }));
     base();
     g("add", "-A"); g("commit", "-qm", "the records; the PRD moved");
 
     const p0 = validate(opts);
-    if (p0.length) throw new Error(`self-test: the clean fixture failed: ${JSON.stringify(p0)}`);
+    if (p0.length) throw new Error(`self-test: the clean fixture failed: ${JSON.stringify(p0)}`); selfTestRan += 1;
     // Checked AFTER the clean fixture validates: a collector that drops a
     // line must red the check itself, not only this comparison.
     const line = (id, source, kind) => `{"id":"${id}","${source}":{"context":{"config_root":"<worktree>","git":{"common_dir":"~/repo/.git","worktree_root":"<worktree>"}},"duration_secs":13.0,"run_id":"${id}","target":{"argv":["cargo","panoptest:<worktree>/.panoptest/runs/${id}/x.toml"]},"verdict":{"kind":"${kind}"}}}\n`;
@@ -1091,16 +1681,16 @@ function selfTest() {
       [verdictsFile(SCOPE, "T2.1")]: line(r3, "show", "instrument_error") +
         `{"id":"${r4}","show":{"context":{"config_root":"<worktree>","root_source":"flag"},"duration_secs":0.1058095,"finished":"2026-11-04T05:20:44.927011Z","run_dir":".panoptest/runs/${r4}","run_id":"${r4}","schema":1,"started":"2026-11-04T05:20:44.808781Z","state":"finished","target":{"argv":["sh","-c","test -n \\"$PROBE_SECRET\\""],"cwd":".","env_names":["PROBE_SECRET"],"kind":"suite","name":"envprobe"},"tool_exit":0,"verdict":{"counts":{},"evidence":"weak","kind":"met"}}}\n`,
     };
-    if (JSON.stringify(verdictFiles) !== JSON.stringify(wantVerdicts)) throw new Error(`self-test: collected ${JSON.stringify(verdictFiles)}, expected ${JSON.stringify(wantVerdicts)}`);
+    if (JSON.stringify(verdictFiles) !== JSON.stringify(wantVerdicts)) throw new Error(`self-test: collected ${JSON.stringify(verdictFiles)}, expected ${JSON.stringify(wantVerdicts)}`); selfTestRan += 1;
     const sample = JSON.parse(verdictFiles[verdictsFile(SCOPE, "T2.1")].split("\n")[1]).show.target;
-    if (JSON.stringify(sample.env_names) !== '["PROBE_SECRET"]' || JSON.stringify(sample).includes("probe-value")) throw new Error(`self-test: the real sample's environment is ${JSON.stringify(sample)}`);
+    if (JSON.stringify(sample.env_names) !== '["PROBE_SECRET"]' || JSON.stringify(sample).includes("probe-value")) throw new Error(`self-test: the real sample's environment is ${JSON.stringify(sample)}`); selfTestRan += 1;
     // Synthetic paths, so the case does not depend on where the temp dir is.
     // Shortened only as a value's whole leading path: the root's `-wt2`
     // sibling is not rewritten into `<worktree>-wt2` (the home, which a
     // separator follows there, shortens it), nor is the root before `:`.
     const siblings = `{"context":{"config_root":"/srv/h/wt"},"run_id":"${r1}","target":{"argv":["/srv/h/wt-wt2/y","/srv/h/wt","--root=/srv/h/wt:/x"]},"verdict":{"kind":"met"}}`;
     const sib = collectVerdicts({ ...opts, record: "T1.1", show: () => siblings, home: "/srv/h" }).lines[0];
-    if (!sib.includes('"argv":["~/wt-wt2/y","<worktree>","--root=~/wt:/x"]')) throw new Error(`self-test: a sibling path was rewritten: ${sib}`);
+    if (!sib.includes('"argv":["~/wt-wt2/y","<worktree>","--root=~/wt:/x"]')) throw new Error(`self-test: a sibling path was rewritten: ${sib}`); selfTestRan += 1;
     // Any other occurrence of the root or the home is refused, never guessed
     // at: the root before `:`, a sibling of the root or of the home, outside
     // any home-shaped directory.
@@ -1112,7 +1702,7 @@ function selfTest() {
     // so it is shortened; only that string is re-encoded.
     const hidden = `{"context":{"config_root":"/srv/r/wt"},"run_id":"${r1}","target":{"argv":["\\/srv\\/r\\/wt\\/x"]},"verdict":{"kind":"met"}}`;
     const unhid = collectVerdicts({ ...opts, record: "T1.1", show: () => hidden, home: "/srv/h" }).lines[0];
-    if (!unhid.includes('"argv":["<worktree>/x"]')) throw new Error(`self-test: an escaped root was not shortened: ${unhid}`);
+    if (!unhid.includes('"argv":["<worktree>/x"]')) throw new Error(`self-test: an escaped root was not shortened: ${unhid}`); selfTestRan += 1;
     // Another host's home directory, which neither shortening knows.
     for (const other of ["/home/box/fleet/x", "/var/home/box/fleet/x", "/Users/someone/x", "C:\\Users\\someone\\x", "/mnt/c/Users/someone/x", "/System/Volumes/Data/Users/someone/x", "--root=/home/box/x"]) {
       const boxed = run(r1, "met").replace('"argv": ["cargo", ', `"argv": ["cargo", ${JSON.stringify(other)}, `);
@@ -1123,7 +1713,7 @@ function selfTest() {
     // other is refused, as it is for any home not named.
     const twoHost = `{"context":{"config_root":"/srv/r/wt","git":{"common_dir":"/Users/someone/repo/.git"}},"run_id":"${r1}","target":{"argv":["panoptest:/home/box/fleet/x"]},"verdict":{"kind":"met"}}`;
     const both = collectVerdicts({ ...opts, record: "T1.1", show: () => twoHost, home: ["/home/box", "/Users/someone"] }).lines[0];
-    if (!both.includes('"common_dir":"~/repo/.git"') || !both.includes('"argv":["panoptest:~/fleet/x"]')) throw new Error(`self-test: a two-host line was not shortened: ${both}`);
+    if (!both.includes('"common_dir":"~/repo/.git"') || !both.includes('"argv":["panoptest:~/fleet/x"]')) throw new Error(`self-test: a two-host line was not shortened: ${both}`); selfTestRan += 1;
     // A named home inside a longer path (odin's physical `/var/home/<x>`) is
     // not shortened into `/var~`: it is left whole and refused.
     const physical = twoHost.replace('"config_root":"/srv/r/wt"', '"config_root":"/srv/r/wt","cwd":"/var/home/box/fleet/x"');
@@ -1146,14 +1736,14 @@ function selfTest() {
     // under a home that is not home-shaped (`/root`) is still shortened.
     const local = `{"context":{"config_root":"/srv/r/wt"},"run_id":"${r1}","target":{"cwd":"/srv/localhome/x"},"verdict":{"kind":"met"}}`;
     const localLine = collectVerdicts({ ...opts, record: "T1.1", show: () => local, home: ["/home/box"], localHome: "/srv/localhome" }).lines[0];
-    if (!localLine.includes('"cwd":"~/x"')) throw new Error(`self-test: the local home was dropped when another was named: ${localLine}`);
+    if (!localLine.includes('"cwd":"~/x"')) throw new Error(`self-test: the local home was dropped when another was named: ${localLine}`); selfTestRan += 1;
     // A path in an object key is checked like any value.
     const keyed = local.replace('"cwd":"/srv/localhome/x"', '"files":{"/srv/localhomefs/z":1}');
     expectThrow("a local-home sibling in an object key", "still holds the local path", () => collectVerdicts({ ...opts, record: "T1.1", show: () => keyed, home: ["/home/box"], localHome: "/srv/localhome" }));
     // A home nested inside the root is shortened by the home, the longer path.
     const nested = `{"context":{"config_root":"/srv"},"run_id":"${r1}","target":{"cwd":"/srv/h/x"},"verdict":{"kind":"met"}}`;
     const nestedLine = collectVerdicts({ ...opts, record: "T1.1", show: () => nested, home: "/srv/h" }).lines[0];
-    if (!nestedLine.includes('"cwd":"~/x"')) throw new Error(`self-test: a home nested in the root was not shortened as the home: ${nestedLine}`);
+    if (!nestedLine.includes('"cwd":"~/x"')) throw new Error(`self-test: a home nested in the root was not shortened as the home: ${nestedLine}`); selfTestRan += 1;
     // And checked: a sibling of that local home is refused, though it is not
     // home-shaped.
     const localSib = local.replace("/srv/localhome/x", "/srv/localhomefs/z");
@@ -1163,7 +1753,7 @@ function selfTest() {
     // decoded, so it is shortened too.
     const escaped = run(r1, "met").replace(JSON.stringify(`${home}/repo/.git`), JSON.stringify(`${home}/repo/.git`).replace(/\//g, "\\/"));
     const unesc = collectVerdicts({ ...opts, record: "T1.1", show: () => escaped, home }).lines[0];
-    if (!unesc.includes('"common_dir":"~/repo/.git"')) throw new Error(`self-test: an escaped home was not shortened: ${unesc}`);
+    if (!unesc.includes('"common_dir":"~/repo/.git"')) throw new Error(`self-test: an escaped home was not shortened: ${unesc}`); selfTestRan += 1;
     // A Unix home that itself holds a `\` is not Windows-shaped: a value that
     // continues it with another `\` names a sibling, and is refused.
     const unixBs = `{"context":{"config_root":"/srv/r/wt"},"run_id":"${r1}","target":{"cwd":"/srv/a\\\\b\\\\c/y"},"verdict":{"kind":"met"}}`;
@@ -1171,26 +1761,26 @@ function selfTest() {
     // A Windows home followed by `\` is a whole leading path.
     const win = `{"context":{"config_root":"/srv/r/wt"},"run_id":"${r1}","target":{"cwd":"C:\\\\Users\\\\someone\\\\x"},"verdict":{"kind":"met"}}`;
     const winLine = collectVerdicts({ ...opts, record: "T1.1", show: () => win, home: "C:\\Users\\someone" }).lines[0];
-    if (!winLine.includes('"cwd":"~\\\\x"')) throw new Error(`self-test: a Windows home was not shortened: ${winLine}`);
+    if (!winLine.includes('"cwd":"~\\\\x"')) throw new Error(`self-test: a Windows home was not shortened: ${winLine}`); selfTestRan += 1;
     // The same Windows home behind the verbatim prefix `\\?\` is inside a
     // longer path, and is refused (the shape #805 measured).
     const verbatim = win.replace('"cwd":"C:', '"cwd":"\\\\\\\\?\\\\C:');
     expectThrow("a Windows home behind the verbatim prefix", "still holds the local path", () => collectVerdicts({ ...opts, record: "T1.1", show: () => verbatim, home: "C:\\Users\\someone" }));
     const t11 = load("T1.1"), t12 = load("T1.2"), t21 = load("T2.1");
-    if (t21.criteria_source.file !== "prd2.md" || t21.criteria.map((c) => `${c.id}@${c.close_text_line}`).join(" ") !== "U-1@5 U-2@6 U-4@7 U-5@8") throw new Error(`self-test: the second PRD's record built ${JSON.stringify(t21)}`);
+    if (t21.criteria_source.file !== "prd2.md" || t21.criteria.map((c) => `${c.id}@${c.close_text_line}`).join(" ") !== "U-1@5 U-2@6 U-4@7 U-5@8") throw new Error(`self-test: the second PRD's record built ${JSON.stringify(t21)}`); selfTestRan += 1;
     const shape = [t11.criteria.map((c) => `${c.id}@${c.close_text_line}`).join(" "), t12.criteria.map((c) => `${c.id}@${c.close_text_line}`).join(" "), t11.criteria[1].expected, t12.criteria[1].expected].join(" | ");
     const wantShape = "T-1@11 T-2@13 | T-3a@19 SR-1@20 | a headline that is long enough to be hard-wrapped onto a second line | added by the review";
-    if (shape !== wantShape) throw new Error(`self-test: built ${JSON.stringify(shape)}, expected ${JSON.stringify(wantShape)}`);
+    if (shape !== wantShape) throw new Error(`self-test: built ${JSON.stringify(shape)}, expected ${JSON.stringify(wantShape)}`); selfTestRan += 1;
     // One criterion per status, each derived from its headline alone.
     const statuses = [t11.criteria[0], ...t21.criteria].map((c) => `${c.id}:${c.status}`).join(" ");
-    if (statuses !== "T-1:evaluated U-1:evaluated U-2:evaluated U-4:partly_met U-5:descoped") throw new Error(`self-test: statuses built ${statuses}`);
-    if (Object.keys(t11).join(",") !== "hypothesis,run_id,ci_run,host,pin,criteria_source,derivation,criteria,criteria_count,verdict,notes") throw new Error(`self-test: key order is ${Object.keys(t11)}`);
-    if (build({ ...opts, record: "T1.1", rev, base: built["T1.1"], scrapeSplices: true }) !== built["T1.1"]) throw new Error("self-test: re-emitting a record from itself is not byte-identical");
+    if (statuses !== "T-1:evaluated U-1:evaluated U-2:evaluated U-4:partly_met U-5:descoped") throw new Error(`self-test: statuses built ${statuses}`); selfTestRan += 1;
+    if (Object.keys(t11).join(",") !== "hypothesis,run_id,ci_run,host,pin,criteria_source,derivation,criteria,criteria_count,verdict,notes") throw new Error(`self-test: key order is ${Object.keys(t11)}`); selfTestRan += 1;
+    if (build({ ...opts, record: "T1.1", rev, base: built["T1.1"], scrapeSplices: true }) !== built["T1.1"]) throw new Error("self-test: re-emitting a record from itself is not byte-identical"); selfTestRan += 1;
     const kept = '"derivation":{"gates_local":"g \\u2014 \\"q\\"","elapsed_secs":75.0,"tests":"t","splices":{"instrument":"i","run_ids_in_close_texts":["20260101-000000Z-1-000001"],"count_in_close_texts":1}},';
-    if (!built["T1.1"].includes(kept) || !built["T1.1"].includes('"notes":"n, with  two spaces"}')) throw new Error(`self-test: an author-sourced field did not survive byte for byte: ${built["T1.1"]}`);
+    if (!built["T1.1"].includes(kept) || !built["T1.1"].includes('"notes":"n, with  two spaces"}')) throw new Error(`self-test: an author-sourced field did not survive byte for byte: ${built["T1.1"]}`); selfTestRan += 1;
     const t1 = resolveCriterion({ ...opts, record: "T1.1", id: "T-1" }), t2 = resolveCriterion({ ...opts, record: "T1.1", id: "T-2" });
-    if (!t1.includes("goes on after the id")) throw new Error("self-test: a body was truncated at the Z of its run id");
-    if (t2.includes("light review")) throw new Error("self-test: the last item absorbed the prose after it");
+    if (!t1.includes("goes on after the id")) throw new Error("self-test: a body was truncated at the Z of its run id"); selfTestRan += 1;
+    if (t2.includes("light review")) throw new Error("self-test: the last item absorbed the prose after it"); selfTestRan += 1;
 
     const mutate = (name, fn) => { base(); const rec = load(name); fn(rec); save(name, rec); };
     mutate("T1.1", (r) => { r.criteria.pop(); r.criteria_count = 1; }); expectFail("a dropped item", "missing item T-2");
@@ -1233,36 +1823,104 @@ function selfTest() {
     base(); w(v21, wantVerdicts[v21].split("\n").filter(Boolean).reverse().join("\n") + "\n"); expectFail("verdicts out of the close texts' order", "not in the close texts' order");
     // Reordered AND one line malformed: both are reported in one run.
     base(); w(v21, [line(r4, "show", "met").replace('"kind":"met"', '"kind":"passed"'), line(r3, "show", "instrument_error")].join(""));
-    { const p = validate(opts); if (!p.some((m) => m.includes('verdict.kind is "passed"')) || !p.some((m) => m.includes("not in the close texts' order"))) throw new Error(`self-test: a reordered file with a bad line reported ${JSON.stringify(p)}`); refused += 1; }
+    { const p = validate(opts); if (!p.some((m) => m.includes('verdict.kind is "passed"')) || !p.some((m) => m.includes("not in the close texts' order"))) throw new Error(`self-test: a reordered file with a bad line reported ${JSON.stringify(p)}`); refused += 1; selfTestRan += 1; }
     // A verdicts file beside an open record's own is checked line by line too.
     base(); w(join(dirname(v11), "verdicts-salvaged.jsonl"), line(r2, "show", "met") + line(r2, "show", "met")); expectFail("an open record's malformed extra verdicts file", "verdicts-salvaged.jsonl: duplicate line for");
     // A record registered before the file existed is skipped, and only that one.
     base(); rmSync(join(root, v11));
     const elsewhere = validate({ ...opts, preVerdicts: new Set(["other/T1.1"]) });
-    if (!elsewhere.some((m) => m.startsWith("T1.1: ") && m.includes("is missing"))) throw new Error(`self-test: another scope's T1.1 excused this one: ${JSON.stringify(elsewhere)}`);
+    if (!elsewhere.some((m) => m.startsWith("T1.1: ") && m.includes("is missing"))) throw new Error(`self-test: another scope's T1.1 excused this one: ${JSON.stringify(elsewhere)}`); selfTestRan += 1;
     refused += 1;
     const grandfathered = validate({ ...opts, preVerdicts: new Set([`${SCOPE}/T1.1`]) });
-    if (grandfathered.length) throw new Error(`self-test: a record that predates the verdicts file was checked: ${JSON.stringify(grandfathered)}`);
+    if (grandfathered.length) throw new Error(`self-test: a record that predates the verdicts file was checked: ${JSON.stringify(grandfathered)}`); selfTestRan += 1;
     rmSync(join(root, verdictsFile(SCOPE, "T1.2")));
     const others = validate({ ...opts, preVerdicts: new Set([`${SCOPE}/T1.1`]) });
-    if (!others.some((m) => m.startsWith("T1.2: ") && m.includes("is missing"))) throw new Error(`self-test: the grandfather set excused a record outside it: ${JSON.stringify(others)}`);
+    if (!others.some((m) => m.startsWith("T1.2: ") && m.includes("is missing"))) throw new Error(`self-test: the grandfather set excused a record outside it: ${JSON.stringify(others)}`); selfTestRan += 1;
     refused += 1;
     // A closed record's verdicts files are checked line by line, never against
     // its close texts: an uncited id passes, a malformed line does not.
     const closed = { ...opts, preVerdicts: new Set([`${SCOPE}/T1.1`]) };
     base(); w(v11, wantVerdicts[v11] + line(r3, "show", "met"));
     const extra = validate(closed);
-    if (extra.length) throw new Error(`self-test: a closed record's uncited verdict was refused: ${JSON.stringify(extra)}`);
+    if (extra.length) throw new Error(`self-test: a closed record's uncited verdict was refused: ${JSON.stringify(extra)}`); selfTestRan += 1;
     w(join(dirname(v11), "verdicts-salvaged.jsonl"), line(r2, "show", "met") + line(r2, "show", "met"));
-    if (!validate(closed).some((m) => m.startsWith("T1.1: ") && m.includes("duplicate line for"))) throw new Error("self-test: a closed record's malformed salvage was not refused");
+    if (!validate(closed).some((m) => m.startsWith("T1.1: ") && m.includes("duplicate line for"))) throw new Error("self-test: a closed record's malformed salvage was not refused"); selfTestRan += 1;
     refused += 1;
     // A name two scopes register is refused by validate, as by scopeOf: a real
     // second scope whose registry also names T1.1.
     base(); w(`results2/${REGISTRY}`, JSON.stringify({ ...reg, records: { "T1.1": reg.records["T1.1"] } }));
-    if (!validate({ ...opts, scopes: [SCOPE, "results2"] }).some((m) => m === "T1.1: registered in results and results2 — rename the new record")) throw new Error("self-test: validate passed a name two scopes register");
+    if (!validate({ ...opts, scopes: [SCOPE, "results2"] }).some((m) => m === "T1.1: registered in results and results2 — rename the new record")) throw new Error("self-test: validate passed a name two scopes register"); selfTestRan += 1;
     refused += 1;
     expectThrow("a record registered in two scopes", "is registered in results and results2", () => collectVerdicts({ ...opts, scopes: [SCOPE, "results2"], record: "T1.1", show, home }));
     rmSync(join(root, "results2"), { recursive: true });
+
+    // A raw capture kept outside the repository, and the record's pointer to it.
+    // Written in two orders; the names sort differently by bytes than by locale
+    // (`Z` before `a`, ` ` before `/`).
+    const capture = (dir, order) => { for (const f of order) w(`${dir}/${f}`, `bytes of ${f}\n`); return join(root, dir); };
+    const names = ["b.txt", "a/c.png", "a b.txt", "Z.txt"];
+    const capA = capture("capture-a", names), capB = capture("capture-b", [...names].reverse());
+    const ma = archiveManifest(capA);
+    const wantManifest = ["Z.txt", "a b.txt", "a/c.png", "b.txt"].map((f) => `${createHash("sha256").update(`bytes of ${f}\n`).digest("hex")}  ${f}\n`).join("");
+    if (ma.manifest !== wantManifest || ma.sha256 !== createHash("sha256").update(wantManifest).digest("hex") || ma.files !== 4) throw new Error(`self-test: the manifest is ${JSON.stringify(ma)}`); selfTestRan += 1;
+    if (archiveManifest(capB).sha256 !== ma.sha256) throw new Error("self-test: one capture written in another order hashed differently"); selfTestRan += 1;
+    symlinkSync(join(capA, "b.txt"), join(capA, "link.txt"));
+    expectThrow("a symlink in a capture", "is not a plain file or directory", () => archiveManifest(capA));
+    rmSync(join(capA, "link.txt"));
+    w("capture-a/caf\u00e9.png", "x");
+    expectThrow("a non-ASCII name in a capture", "printable ASCII", () => archiveManifest(capA));
+    rmSync(join(capA, "caf\u00e9.png"));
+    for (const junk of ["a/.DS_Store", "Thumbs.db", "a/thumbs.db", "a/Desktop.ini", "._b.txt", "a/ehthumbs.db", "a/.directory"]) {
+      w(`capture-a/${junk}`, "x");
+      expectThrow(`the OS's ${junk} in a capture`, "the OS's metadata", () => archiveManifest(capA));
+      rmSync(join(capA, junk));
+    }
+    // A directory the OS writes is refused by its name, at any depth.
+    for (const junk of [".fseventsd", "a/.Spotlight-V100", ".Trashes", "a/$RECYCLE.BIN", "a/.trashes"]) {
+      w(`capture-a/${junk}/x`, "x");
+      expectThrow(`the OS's ${junk} in a capture`, "the OS's metadata", () => archiveManifest(capA));
+      rmSync(join(capA, junk), { recursive: true });
+    }
+    // A file past one chunk hashes as its whole bytes do.
+    const big = Buffer.alloc(2 * ARCHIVE_CHUNK + 7, 0x61);
+    big[ARCHIVE_CHUNK] = 0x62;
+    w("capture-big/big.bin", big);
+    if (archiveManifest(join(root, "capture-big")).manifest !== `${createHash("sha256").update(big).digest("hex")}  big.bin\n`) throw new Error("self-test: a file past one chunk hashed otherwise than its bytes"); selfTestRan += 1;
+    w("capture-a/a/-x.png", "x");
+    expectThrow("a name starting with `-` in a capture", "a name starting with `-`", () => archiveManifest(capA));
+    rmSync(join(capA, "a/-x.png"));
+    mkdirSync(join(root, "capture-empty"));
+    expectThrow("an empty capture", "holds no files", () => archiveManifest(join(root, "capture-empty")));
+    const pointer = (extra = {}) => ({ label: "screens", sha256: ma.sha256, visibility: "private", uri: "corporate-records:evidence/T1.1", note: "~4 files of screenshots", ...extra });
+    const publicPointer = { label: "bundle", sha256: ma.sha256, visibility: "public", uri: "https://example.com/evidence/T1.1.tar.zst" };
+    const withArchive = (list) => mutate("T1.1", (r) => { r.derivation.raw_archive = list; });
+    withArchive([pointer(), publicPointer]);
+    { const p = validate(opts); if (p.length) throw new Error(`self-test: a record with a private and a public raw archive failed: ${JSON.stringify(p)}`); selfTestRan += 1; }
+    { const r = verifyArchive({ ...opts, dir: capA, record: "T1.1", label: "screens" }); if (!r.ok) throw new Error(`self-test: archive-verify refused its own capture: ${JSON.stringify(r)}`); selfTestRan += 1; }
+    w("capture-a/b.txt", "bytes of b.txt, changed\n");
+    if (verifyArchive({ ...opts, dir: capA, record: "T1.1", label: "screens" }).ok) throw new Error("self-test: archive-verify passed a changed byte"); selfTestRan += 1;
+    refused += 1;
+    expectThrow("an unknown archive label", 'no derivation.raw_archive entry labelled "nope"', () => verifyArchive({ ...opts, dir: capA, record: "T1.1", label: "nope" }));
+    withArchive([]); expectFail("an empty raw_archive", "raw_archive is not a non-empty array");
+    withArchive({ ...pointer() }); expectFail("a raw_archive that is no array", "raw_archive is not a non-empty array");
+    withArchive(["screens"]); expectFail("an entry that is no object", "raw_archive[0] is not an object");
+    withArchive([{ ...pointer(), size: "4" }]); expectFail("an extra key", "raw_archive[0] keys are");
+    withArchive([(({ visibility: _v, ...rest }) => rest)(pointer())]); expectFail("a missing visibility", "raw_archive[0] keys are");
+    withArchive([pointer({ label: "" })]); expectFail("an empty label", "raw_archive[0].label is not a non-empty string");
+    withArchive([pointer(), publicPointer, pointer()]); expectFail("a duplicate label", 'raw_archive[2]: duplicate label "screens"');
+    withArchive([pointer({ sha256: ma.sha256.toUpperCase() })]); expectFail("an uppercase digest", "sha256 is not 64 lowercase hex digits");
+    withArchive([pointer({ sha256: ma.sha256.slice(1) })]); expectFail("a short digest", "sha256 is not 64 lowercase hex digits");
+    withArchive([pointer({ visibility: "internal" })]); expectFail("a visibility outside the two", 'visibility is "internal"');
+    withArchive([{ ...publicPointer, uri: "http://example.com/x" }]); expectFail("a public archive over http", "a public archive needs an https:// uri");
+    withArchive([(({ uri: _u, ...rest }) => rest)(publicPointer)]); expectFail("a public archive with no uri", "a public archive needs an https:// uri");
+    withArchive([pointer({ uri: "https://example.com/private" })]); expectFail("a private archive linked", "is not <store>:<path>");
+    withArchive([pointer({ uri: "/srv/evidence/T1.1" })]); expectFail("a private uri that is an absolute path", "is not <store>:<path>");
+    withArchive([pointer({ label: "~/captures/T1.1" })]); expectFail("a label that is a home-relative path", "raw_archive[0].label is a local path");
+    withArchive([pointer({ label: "file:captures" })]); expectFail("a label that is a file: path", "raw_archive[0].label is a local path");
+    withArchive([pointer({ label: "D:\\captures\\T1.1" })]); expectFail("a label that is a drive-letter path", "raw_archive[0].label is a local path");
+    withArchive([pointer({ note: "copied from C:\\Users\\someone\\captures" })]); expectFail("a home directory in the note", "raw_archive[0].note holds the home directory");
+    withArchive([pointer({ uri: "corporate-records:C:\\Users\\someone\\x" })]); expectFail("a Windows home in the uri", "raw_archive[0].uri holds the home directory");
+    withArchive([pointer({ note: 3 })]); expectFail("a note that is no string", "raw_archive[0].note is not a non-empty string");
 
     base(); w(`${SCOPE}/T1.1.jsonl`, built["T1.1"] + built["T1.1"]); expectFail("two JSON lines", "exactly one JSON line");
     base(); rmSync(join(root, SCOPE, "T1.2.jsonl")); expectFail("a registered record that is gone", "record missing");
@@ -1279,6 +1937,84 @@ function selfTest() {
     const orphan = g("rev-parse", "--short=8", "HEAD");
     g("checkout", "-q", "-f", "main");
     mutate("T1.1", (r) => { r.criteria_source.rev = orphan; }); expectFail("a non-ancestor rev", "is not an ancestor of HEAD");
+
+    // The docs-only marker. Each range is a run of commits on main, so every
+    // D is an ancestor of HEAD; T1.1 is rebuilt at each D, where the PRD has
+    // moved, so only the marker decides.
+    base();
+    const step = (files, msg) => {
+      for (const [p, s] of Object.entries(files)) {
+        if (s === null) g("rm", "-q", "--", p); else { w(p, s); g("add", "--", p); }
+      }
+      g("commit", "-qm", msg);
+      return g("rev-parse", "--short=8", "HEAD");
+    };
+    const h0 = g("rev-parse", "--short=8", "HEAD");
+    const dA = step({ "docs/a.md": "a\n" }, "docs only");
+    step({ "crates/x/src/lib.rs": "// code\n" }, "code");
+    const dB = step({ "docs/b.md": "b\n" }, "docs after code");
+    step({ "CLAUDE.md": "guide\n" }, "the agent guide");
+    const dC = step({ "docs/c.md": "c\n" }, "docs after the guide");
+    step({ "crates/y/src/lib.rs": "// code\n" }, "code added");
+    const dD = step({ "crates/y/src/lib.rs": null, "docs/d.md": "d\n" }, "code removed, docs added");
+    step({ "docs/e.md": "e\n" }, "docs added");
+    const dE = step({ "docs/e.md": null }, "docs removed");
+    g("checkout", "-q", "-b", "side2");
+    step({ "docs/f.md": "f\n" }, "docs on a side branch");
+    g("checkout", "-q", "main");
+    step({ "docs/g.md": "g\n" }, "docs on main");
+    g("merge", "-q", "--no-ff", "-m", "a merge", "side2");
+    const dM = g("rev-parse", "--short=8", "HEAD");
+    const marked = (d, ciRun) => {
+      base();
+      const rec = JSON.parse(build({ ...opts, record: "T1.1", rev: d, base: built["T1.1"], scrapeSplices: true }));
+      rec.ci_run = ciRun;
+      save("T1.1", rec);
+    };
+    const marker = (h, d, rangeH = h) => `run 1 on the code head (accepted ${h}; ${rangeH}..${d} docs-only), then prose`;
+    const expectPass = (label) => {
+      const p = validate(opts);
+      if (p.length) throw new Error(`self-test: ${label} was refused: ${JSON.stringify(p)}`); selfTestRan += 1;
+    };
+    marked(dA, marker(h0, dA)); expectPass("(a) a docs-only range under the marker");
+    marked(dB, marker(dA, dB)); expectFail("(b) a crates/ path in H..D", `the net diff changes "crates/x/src/lib.rs"`);
+    marked(dC, marker(dB, dC)); expectFail("(c) a CLAUDE.md path in H..D", `the net diff changes "CLAUDE.md"`);
+    marked(dM, marker(dE, dM)); expectFail("(d) a merge commit in H..D", "no merge commit in H..D");
+    marked(dA, marker(orphan, dA)); expectFail("(e) H not an ancestor of D", `${orphan} is not an ancestor of ${dA}`);
+    marked(dB, marker(h0, dA)); expectFail("(f) the marker's D is not the rev", `the marker's D is ${dA}, criteria_source.rev is ${dB}`);
+    marked(dA, marker("deadbeef", dA)); expectFail("(g) an unresolvable H", "deadbeef does not resolve to one commit");
+    marked(dA, marker(dA, dA)); expectFail("(h) H equal to D", "is the docs commit itself");
+    marked(dB, `run 1, docs-only (accepted ${dA}): prose that does not match the grammar`); expectPass("(i) an unmarked record over a code range");
+    // Each refusal the plan's six checks name beyond (a) to (i).
+    marked(dA, marker(h0, dA, g("rev-parse", "--short=12", h0))); expectFail("two spellings of H", "the marker names H as");
+    marked(dD, marker(dC, dD)); expectFail("a code path added and removed inside H..D", `changes "crates/y/src/lib.rs"`);
+    marked(dE, marker(dD, dE)); expectFail("an empty net diff", "is empty");
+    // Text that reads as a marker is held to the grammar, never read as prose.
+    marked(dA, `${marker(h0, dA)}; ${marker(h0, dA)}`); expectFail("a second marker", "the marker appears once");
+    marked(dA, marker(h0.slice(0, 7), dA)); expectFail("a 7-hex H", "the marker's grammar");
+    // A fixed spelling: an uppercased sha with no letter in it would not change.
+    marked(dA, marker("DEADBEEF", dA)); expectFail("an uppercase-hex marker", "the marker's grammar");
+    // A code file moved into docs/ is a delete outside the set: renames are not followed.
+    const hR = g("rev-parse", "--short=8", "HEAD");
+    g("mv", "--", "crates/x/src/lib.rs", "docs/moved.rs"); g("commit", "-qm", "code moved into docs");
+    const dR = g("rev-parse", "--short=8", "HEAD");
+    marked(dR, marker(hR, dR)); expectFail("a code file moved into docs/", `the net diff changes "crates/x/src/lib.rs"`);
+    // The loose form's other spellings are held to the grammar too.
+    for (const [what, text] of [
+      ["a colon after accepted", `(accepted: ${h0}; ${h0}..${dA} docs-only)`],
+      ["docs only, unhyphenated", `(accepted ${h0}; ${h0}..${dA} docs only)`],
+      ["docs_only", `(accepted ${h0}; ${h0}..${dA} docs_only)`],
+      ["a space before the close", `(accepted ${h0}; ${h0}..${dA} docs-only )`],
+      ["a space after the open", `( accepted ${h0}; ${h0}..${dA} docs-only)`],
+      ["docs and only joined by nothing", `(accepted ${h0}; ${h0}..${dA} docsonly)`],
+      ["a tab inside the open", `(\taccepted ${h0}; ${h0}..${dA} docs-only)`],
+    ]) { marked(dA, `run 1 ${text}`); expectFail(`a near-miss marker: ${what}`, "the marker's grammar"); }
+    marked(dA, `run 1 (Accepted ${h0}; ${h0}..${dA} Docs-Only)`); expectFail("a marker in another case", "the marker's grammar");
+    // changelog.d/ is in the set: a range adding a fragment beside docs passes.
+    const hL = g("rev-parse", "--short=8", "HEAD");
+    const dL = step({ "changelog.d/x.md": "fragment\n", "docs/h.md": "h\n" }, "a changelog fragment and docs");
+    marked(dL, marker(hL, dL)); expectPass("a changelog.d/ fragment beside docs under the marker");
+    base();
 
     // The build-side refusals, against PRDs committed on top.
     base();
@@ -1298,6 +2034,27 @@ function selfTest() {
       ["a verdict with no `: `", "the first headline — PARTLY MET."],
     ]) expectThrow(what, "outside its verdict", at(prd().replace("the first headline.", headline)));
     expectThrow("an item the pattern loses", "the scrape lost 1 of 2", at(prd().replace("- **T-2 — a headline", "- **T-2 - a headline")));
+    // An id that may end in a digit, in a third scope: the lost-item check
+    // matches by position, so (i) a two-digit-first pattern keeps a three-digit
+    // item, and (ii) a two-digit pattern's lost three-digit line is refused even
+    // beside a real item named by its prefix. Both run before either can throw,
+    // so one run shows each case's outcome.
+    const prd3 = (items) => `# PRD three\n\n*Close texts (2026-01-03, test/3.1 — evidence \`results3/T3.1.jsonl\`).*\n\n${items}\n## Tail\n`;
+    const third = { ...opts, scopes: ["results3"] };
+    const reg3 = (idPattern) => JSON.stringify({ file: "prd3.md", id_pattern: idPattern, require_registered: "^T\\d.*\\.jsonl$", records: { "T3.1": { anchor: "*Close texts (2026-01-03, test/3.1" } } });
+    const commit3 = (idPattern, items) => { w(`results3/${REGISTRY}`, reg3(idPattern)); w("prd3.md", prd3(items)); g("add", "-A"); g("commit", "-qm", "a third PRD"); return g("rev-parse", "--short=8", "HEAD"); };
+    const pinFailures = [];
+    try {
+      const rev3 = commit3("V-(?:\\d{2}|[1-9]\\d{2})", "- **V-07 — a two-digit item.** Shipped.\n- **V-104 — a three-digit item.** Shipped.\n");
+      w("results3/T3.1.jsonl", build({ ...third, record: "T3.1", rev: rev3, base: stub("T3.1") }));
+      const p3 = validate(third);
+      if (p3.length) pinFailures.push(`(i) a three-digit item under a two-digit-first pattern did not validate: ${JSON.stringify(p3)}`);
+    } catch (e) { pinFailures.push(`(i) a three-digit item under a two-digit-first pattern did not build: ${e.message}`); }
+    try {
+      expectThrow("(ii) a lost three-digit line beside its two-digit prefix", "the scrape lost 1 of 2", () => build({ ...third, record: "T3.1", rev: commit3("V-\\d{2}", "- **V-10 — the prefix, a real item.** Shipped.\n- **V-104 — a three-digit item.** Shipped.\n"), base: stub("T3.1") }));
+    } catch (e) { pinFailures.push(e.message); }
+    if (pinFailures.length) throw new Error(`self-test: ${pinFailures.join("; ")}`); selfTestRan += 1;
+    g("rm", "-rq", "--", "results3", "prd3.md"); g("commit", "-qm", "the third PRD and its scope removed");
     expectThrow("a block that moved", "the close-text block moved", at(prd().replace("*Close texts (2026-01-01", "*Close texts (2026-01-02")));
     expectThrow("a stub without a verdict", "lacks verdict", () => build({ ...opts, record: "T1.1", rev, base: stub("T1.1").replace('"verdict": "MET", ', "") }));
     expectThrow("an unregistered build", "is in no", () => build({ ...opts, record: "T9.9", rev, base: stub("T9.9") }));
@@ -1309,7 +2066,7 @@ function selfTest() {
     const alias = join(root, "entry through a symlink");
     symlinkSync(dirname(entry), alias, process.platform === "win32" ? "junction" : "dir");
     const cli = spawnSync(process.execPath, [join(alias, basename(entry)), "--not-a-command"], { encoding: "utf8", env: GIT_ENV });
-    if (cli.status !== 2 || cli.stderr.trim() !== USAGE) throw new Error(`self-test: the symlinked CLI did not run (status ${cli.status}, stderr ${JSON.stringify(cli.stderr)})`);
+    if (cli.status !== 2 || cli.stderr.trim() !== USAGE) throw new Error(`self-test: the symlinked CLI did not run (status ${cli.status}, stderr ${JSON.stringify(cli.stderr)})`); selfTestRan += 1;
 
     // `show`'s exit code is the stored verdict: every arm is collected, the
     // store's miss falls through to `--from`, and nothing else is a miss.
@@ -1322,19 +2079,72 @@ function selfTest() {
       [3, "", "", undefined, "gap"], [null, "", "", new Error("spawnSync panoptest ENOENT"), "gap"]];
     for (const [status, stdout, stderr, error, want] of table) {
       const got = outcome(status, stdout, stderr, error);
-      if (got !== want) throw new Error(`self-test: show exit ${status} (${JSON.stringify(stdout)}, ${JSON.stringify(stderr)}) read as ${JSON.stringify(got)}, not ${JSON.stringify(want)}`);
+      if (got !== want) throw new Error(`self-test: show exit ${status} (${JSON.stringify(stdout)}, ${JSON.stringify(stderr)}) read as ${JSON.stringify(got)}, not ${JSON.stringify(want)}`); selfTestRan += 1;
       refused += 1;
+    }
+
+    // `ls-tree`'s answer: an absent path is null, and a failed read is an
+    // instrument gap, never absent (a merge's own write would go unseen). The
+    // first two rows are controls (absent, present), not refusals.
+    const blob = (status, stdout, stderr, error, file) => { try { return lsTreeBlob("r", file, { status, stdout, stderr, error }); } catch (e) { return e instanceof InstrumentError ? "gap" : "other"; } };
+    const oid = "0123456789abcdef0123456789abcdef01234567";
+    // The real case the fix is for: a repository missing a subtree object
+    // on the path, which `rev-parse <rev>:<file>` reads as absent.
+    const holed = join(root, "holed");
+    mkdirSync(join(holed, "d"), { recursive: true });
+    writeFileSync(join(holed, "d", "a b.png"), "x");
+    for (const args of [["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-qm", "x"]]) {
+      const r = spawnSync("git", ["-C", holed, ...args], { encoding: "utf8", env });
+      if (r.status !== 0) throw new FixtureError(`self-test: git ${args.join(" ")} in the holed repository: ${r.stderr}`);
+    }
+    const sub = git(holed, ["rev-parse", "HEAD:d"]).stdout.trim();
+    rmSync(join(holed, ".git", "objects", sub.slice(0, 2), sub.slice(2)));
+    const holedRead = git(holed, ["ls-tree", "-z", "--full-tree", "HEAD", "--", ":(literal)d/a b.png"]);
+    const blobTable = [[0, "", "", undefined, null], [0, `100644 blob ${oid}\ta b.png\0`, "", undefined, oid],
+      // First among the refusals, so a splice of the status arm fails here.
+      [holedRead.status, holedRead.stdout, holedRead.stderr, holedRead.error, "gap", "d/a b.png"],
+      [0, `100644 blob ${oid}\tother.png\0`, "", undefined, "gap"], [0, "garbled", "", undefined, "gap"],
+      [1, "", `error: Could not read ${oid}`, undefined, "gap"], [128, "", "fatal: not a tree object", undefined, "gap"],
+      [null, "", "", new Error("spawnSync git EAGAIN"), "gap"],
+      // An error beside exit 0 and an entry (synthetic): the error arm alone refuses it.
+      [0, `100644 blob ${oid}\ta b.png\0`, "", new Error("spawnSync git ENOBUFS"), "gap"]];
+    for (const [status, stdout, stderr, error, want, file = "a b.png"] of blobTable) {
+      const got = blob(status, stdout, stderr, error, file);
+      if (got !== want) throw new Error(`self-test: ls-tree exit ${status} (${JSON.stringify(stdout)}, ${JSON.stringify(stderr)}) read as ${JSON.stringify(got)}, not ${JSON.stringify(want)}`); selfTestRan += 1;
+      if (want === "gap") refused += 1;
     }
 
     // `--out` only creates: an existing file is refused before anything is read.
     const taken = join(root, "taken.jsonl");
     w("taken.jsonl", "kept\n");
     const over = spawnSync(process.execPath, [entry, "verdicts", "--record", "T1.1", "--out", taken], { encoding: "utf8", env: GIT_ENV });
-    if (over.status !== 2 || !over.stderr.includes("already exists") || readFileSync(taken, "utf8") !== "kept\n") throw new Error(`self-test: --out over an existing file was not refused (status ${over.status}, stderr ${JSON.stringify(over.stderr)})`);
+    if (over.status !== 2 || !over.stderr.includes("already exists") || readFileSync(taken, "utf8") !== "kept\n") throw new Error(`self-test: --out over an existing file was not refused (status ${over.status}, stderr ${JSON.stringify(over.stderr)})`); selfTestRan += 1;
     refused += 1;
 
     const touchedCases = selfTestTouched(env);
-    console.log(`self-test: three records (two PRDs) build and validate at a rev the working tree has moved past, ${refused} mutations are refused, the symlinked CLI runs, and touched decides ${touchedCases} cases`);
+    const censusCases = selfTestCensus(env);
+    // countedSelfTest on stub bodies: what each ending writes and throws.
+    const countsAt = join(root, "counts.json");
+    const miss = new Error("self-test: a stub miss");
+    const fault = new InstrumentError("a stub instrument fault");
+    const broken = new FixtureError("a stub fixture fault");
+    for (const [label, body, file, wantThrown, wantCounts] of [
+      ["a clean run", () => { selfTestRan += 2; }, countsAt, null, '{"run":2,"failed":0}\n'],
+      ["a miss", () => { selfTestRan += 2; throw miss; }, countsAt, miss, '{"run":3,"failed":1}\n'],
+      ["an instrument fault", () => { selfTestRan += 2; throw fault; }, countsAt, fault, null],
+      ["a fixture fault", () => { selfTestRan += 2; throw broken; }, countsAt, broken, null],
+      ["no counts file named", () => { selfTestRan += 2; }, undefined, null, null],
+    ]) {
+      const saved = selfTestRan;
+      rmSync(countsAt, { force: true });
+      selfTestRan = 0;
+      let thrown = null;
+      try { countedSelfTest(body, file); } catch (e) { thrown = e; } finally { selfTestRan = saved; }
+      const counts = existsSync(countsAt) ? readFileSync(countsAt, "utf8") : null;
+      if (thrown !== wantThrown || counts !== wantCounts) throw new Error(`self-test: the counts of ${label}: threw ${thrown?.message}, wrote ${JSON.stringify(counts)}`);
+      selfTestRan += 1;
+    }
+    console.log(`self-test: three records (two PRDs) build and validate at a rev the working tree has moved past, a fourth from a third PRD builds and validates with a three-digit item, ${refused} mutations are refused, the symlinked CLI runs, touched decides ${touchedCases} cases, and census decides ${censusCases} cases`);
   } finally { rmSync(root, { recursive: true, force: true }); }
 }
 
@@ -1342,13 +2152,15 @@ function selfTest() {
 // two test fns (one of them twice-defined: a test and a same-named helper) and
 // a path; each case is a branch off the base, and its verdict is checked.
 function selfTestTouched(env) {
-  const root = mkdtempSync(join(tmpdir(), "evidence-touched-"));
+  const root = fixtureTempDir("evidence-touched-");
   const g = (...args) => {
     const r = spawnSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8", env });
-    if (r.status !== 0) throw new Error(`self-test: git ${args.join(" ")}: ${r.stderr}`);
+    if (r.status !== 0) throw new FixtureError(`self-test: git ${args.join(" ")}: ${r.stderr}`);
     return r.stdout.trim();
   };
-  const w = (p, s) => { mkdirSync(dirname(join(root, p)), { recursive: true }); writeFileSync(join(root, p), s); };
+  const w = (p, s) => {
+    try { mkdirSync(dirname(join(root, p)), { recursive: true }); writeFileSync(join(root, p), s); } catch (e) { throw new FixtureError(`self-test: cannot write ${p}: ${e.message}`); }
+  };
   const rust = (body = "    assert!(guarded());", extra = "") => `fn guarded() -> bool { true }
 
 #[test]
@@ -1403,22 +2215,29 @@ ${extra}`;
     w("src/props.rs", props());
     w("src/ünïcode.rs", "#[test]\nfn unicode_case() {\n    assert!(true);\n}\n");
     w("results/evidence-registry.json", JSON.stringify({ file: "prd.md", id_pattern: "T-\\d+", require_registered: "^T\\d.*\\.jsonl$", records: { "T1.1": { anchor: "*Close texts (2026-01-01, test/1.1" } } }));
+    const shots = "docs/prds/x/results/transcripts";
+    w(`${shots}/T0/old.png`, "an image committed before the rule");
     g("add", "-A"); g("commit", "-qm", "base");
     const rev = g("rev-parse", "--short=8", "HEAD");
     w("results/T1.1.jsonl", JSON.stringify({ hypothesis: "T1.1", criteria_source: { file: "prd.md", rev } }) + "\n");
     g("add", "-A"); g("commit", "-qm", "the record");
     const opts = { repo: root, scopes: ["results"], base: "main" };
-    const expect = (label, change, message, want) => {
+    const commit = (change, message) => { change(); g("add", "-A"); g("commit", "-q", "--allow-empty", "-m", message); };
+    const expect = (label, change, message, want) => seq(label, [[change, message]], want);
+    // Several commits on one case branch, then the verdict against `base`.
+    const seq = (label, steps, want, base = "main", after = () => {}, head = () => "HEAD") => {
       g("checkout", "-q", "-B", `case-${cases}`, "main");
-      change();
-      g("add", "-A"); g("commit", "-q", "--allow-empty", "-m", message);
-      const t = touched({ ...opts, head: "HEAD" });
-      const got = { failed: t.hits.filter((h) => !h.cover).map((h) => h.pin).join(","), covered: t.hits.filter((h) => h.cover).map((h) => h.pin).join(","), advisory: t.advisory.map((a) => a.files.join(",")).join(";"), refused: String(t.refused.length) };
-      for (const [k, v] of Object.entries(want)) if (got[k] !== v) throw new Error(`self-test: touched, ${label}: ${k} is ${JSON.stringify(got[k])}, expected ${JSON.stringify(v)} (${JSON.stringify(got)})`);
-      cases += 1;
+      for (const [change, message] of steps) commit(change, message);
+      after();
+      const t = touched({ ...opts, base, head: head() });
+      const got = { failed: t.hits.filter((h) => !h.cover).map((h) => h.pin).join(","), covered: t.hits.filter((h) => h.cover).map((h) => h.pin).join(","), advisory: t.advisory.map((a) => a.files.join(",")).join(";"), refused: String(t.refused.length), late: String(t.hits.some((h) => h.cover && h.why.startsWith("changed after"))), media: t.media.filter((m) => !m.ruled).map((m) => m.file).join(","), mediaRuled: t.media.filter((m) => m.ruled).map((m) => m.file).join(","), pass: String(touchedPasses(t)), lines: t.media.map(mediaLine).join("\n") };
+      // `linesHas`: a fragment the report's capture lines must hold, so a row
+      // names WHICH failure it saw, not only that one happened.
+      for (const [k, v] of Object.entries(want)) if (k === "linesHas" ? !got.lines.includes(v) : got[k] !== v) throw new Error(`self-test: touched, ${label}: ${k} is ${JSON.stringify(k === "linesHas" ? got.lines : got[k])}, expected ${k === "linesHas" ? "it to hold " : ""}${JSON.stringify(v)} (${JSON.stringify(got)})`);
+      cases += 1; selfTestRan += 1;
     };
     expect("an unrelated file", () => w("src/other.rs", "fn y() {}\n"), "other", { failed: "", covered: "", advisory: "" });
-    expect("the cited pin edited", () => w("src/door.rs", rust("    assert!(true);")), "weaken", { failed: "the_pinned_case", advisory: "src/door.rs" });
+    expect("the cited pin edited", () => w("src/door.rs", rust("    assert!(true);")), "weaken", { failed: "the_pinned_case", advisory: "src/door.rs", pass: "false" });
     expect("a line inserted inside the pin", () => w("src/door.rs", rust("    assert!(guarded());\n    let _ = 1;")), "insert", { failed: "the_pinned_case" });
     const weaken = () => w("src/door.rs", rust("    assert!(true);"));
     expect("re-proved by a splice", weaken, "weaken\n\nRe-verified: T1.1 the_pinned_case — splice 20261017-120000Z-1-000001 at abc1234", { failed: "", covered: "the_pinned_case" });
@@ -1458,10 +2277,274 @@ ${extra}`;
     expect("a test appended after the last test in a file", () => w("tests/live_e2e.rs", live(undefined, "\n#[test]\nfn another() {}\n")), "append live", { failed: "" });
     expect("the pin's file deleted", () => rmSync(join(root, "src/door.rs")), "delete", { failed: "the_pinned_case" });
     expect("the pin's file renamed", () => { g("mv", "src/door.rs", "src/door2.rs"); }, "rename", { failed: "the_pinned_case" });
+    // A trailer covers its own commit and the ones before it, never a later one.
+    const splice = "Re-verified: T1.1 the_pinned_case — splice 20261017-120000Z-1-000001 at abc1234";
+    const again = () => w("src/door.rs", rust("    assert!(false);"));
+    seq("a trailer, then a later commit changes the pin", [[weaken, `weaken\n\n${splice}`], [again, "again"]], { failed: "the_pinned_case", covered: "" });
+    seq("a change, then the trailer on a later commit", [[weaken, "weaken"], [() => {}, `re-proved\n\n${splice}`]], { failed: "", covered: "the_pinned_case" });
+    seq("a change, the trailer, another change", [[weaken, "weaken"], [() => {}, `re-proved\n\n${splice}`], [again, "again"]], { failed: "the_pinned_case" });
+    seq("a change, a trailer, a change, a second trailer", [[weaken, `weaken\n\n${splice}`], [again, `again\n\n${splice}`]], { failed: "", covered: "the_pinned_case" });
+    seq("a later change answered by a record-wide ruling after it", [[weaken, `weaken\n\n${splice}`], [again, "again"], [() => {}, "ruled\n\nRe-verified: T1.1 — operator ruling 2026-11-26"]], { failed: "", covered: "the_pinned_case" });
+    seq("a later change reverted before the tip", [[weaken, `weaken\n\n${splice}`], [again, "again"], [weaken, "back"]], { failed: "", covered: "the_pinned_case" });
+    // The newer trailer sees the revert as a later change; the older one covers, and a covered hit keeps its own reason.
+    seq("a second trailer, then a revert: covered by the first, with no late reason", [[weaken, `weaken\n\n${splice}`], [again, `again\n\n${splice}`], [weaken, "back"]], { failed: "", covered: "the_pinned_case", late: "false" });
+    // Main moves under the branch and is merged in: main's change to another
+    // line of the pin is main's; a line the merge itself writes is the branch's.
+    const liveSplice = "Re-verified: T1.1 live_case — mechanical: the helper's literal is spelled differently; the assertions are unchanged";
+    const branchSide = () => w("tests/live_e2e.rs", live().replace("        true\n", "        !false\n"));
+    const mainMoves = (resolve) => () => {
+      const side = `upstream-${cases}`;
+      g("checkout", "-q", "-B", side, "main");
+      commit(() => w("tests/live_e2e.rs", live("    assert!(ready && true);")), "main moves");
+      g("checkout", "-q", `case-${cases}`);
+      g("merge", "-q", "--no-ff", "--no-commit", side);
+      resolve();
+      g("add", "-A"); g("commit", "-q", "--no-edit");
+      return side;
+    };
+    {
+      const n = cases;
+      seq("main merged in after the trailer, main having changed another line of the pin", [[branchSide, `branch\n\n${liveSplice}`]], { failed: "", covered: "live_case" }, `upstream-${n}`, mainMoves(() => {}));
+    }
+    {
+      const n = cases;
+      const evil = () => { const p = join(root, "tests/live_e2e.rs"); writeFileSync(p, readFileSync(p, "utf8").replace("let ready = setup();", "let ready = setup() || true;")); };
+      seq("a merge whose own resolution changes the pin after the trailer", [[branchSide, `branch\n\n${liveSplice}`]], { failed: "live_case", covered: "" }, `upstream-${n}`, mainMoves(evil));
+    }
+    {
+      // With a merge after the trailer the commits are read one by one, so a
+      // change a later commit reverts still counts (the plain path reads the
+      // net diff and lets it through: the row above "a later change reverted").
+      const n = cases;
+      const edit = (from, to) => () => { const p = join(root, "tests/live_e2e.rs"); writeFileSync(p, readFileSync(p, "utf8").replace(from, to)); };
+      seq("a change and its revert after the trailer, with a merge of the base after them", [[branchSide, `branch\n\n${liveSplice}`], [edit("let ready = setup();", "let ready = setup() && true;"), "change"], [edit("let ready = setup() && true;", "let ready = setup();"), "revert"]], { failed: "live_case", covered: "" }, `upstream-${n}`, mainMoves(() => {}));
+    }
+    {
+      // A side branch off the PR's own branch, not the base: its change is the branch's.
+      const sideMerge = () => {
+        const side = `side-${cases}`;
+        g("checkout", "-q", "-B", side, `case-${cases}`);
+        commit(() => w("tests/live_e2e.rs", readFileSync(join(root, "tests/live_e2e.rs"), "utf8").replace("    assert!(ready);", "    assert!(ready || true);")), "side change");
+        g("checkout", "-q", `case-${cases}`);
+        commit(() => w("src/other.rs", "fn z() {}\n"), "branch moves on");
+        g("merge", "-q", "--no-ff", "--no-edit", side);
+      };
+      seq("a side branch's pin change merged in after the trailer", [[branchSide, `branch\n\n${liveSplice}`]], { failed: "live_case", covered: "" }, "main", sideMerge);
+    }
+    {
+      // CI's head: GitHub's merge commit, read with --from-merge from its second
+      // parent, the PR head. A pull request's merge into a base that has since
+      // changed another line of the pin (the base is the merge's first parent,
+      // as origin/<base> is in CI), and a second queue entry merged onto an
+      // earlier entry that did (the base is merge_group.base_sha, main here).
+      const moved = (name) => { g("checkout", "-q", "-B", name, "main"); commit(() => w("tests/live_e2e.rs", live("    assert!(ready && true);")), name); };
+      const prMerge = (n) => () => { moved(`base-${n}`); g("merge", "-q", "--no-ff", "--no-edit", `case-${n}`); };
+      const queueEntry2 = (n) => () => {
+        moved(`entry1-${n}`);
+        g("checkout", "-q", "-B", `queue-${n}`, "main");
+        g("merge", "-q", "--no-ff", "--no-edit", `entry1-${n}`);
+        g("merge", "-q", "--no-ff", "--no-edit", `case-${n}`);
+      };
+      const fromMerge = () => prHead(root);
+      let n = cases;
+      seq("a pull request's merge, read --from-merge", [[branchSide, `branch\n\n${liveSplice}`]], { failed: "", covered: "live_case" }, `base-${n}^1`, prMerge(n), fromMerge);
+      n = cases;
+      seq("a second queue entry, read --from-merge", [[branchSide, `branch\n\n${liveSplice}`]], { failed: "", covered: "live_case" }, "main", queueEntry2(n), fromMerge);
+      // The same entry with its base read as the entry ahead of it, the
+      // merge group's parent commit, the other reading of merge_group.base_sha.
+      n = cases;
+      seq("a second queue entry, its base the entry ahead, read --from-merge", [[branchSide, `branch\n\n${liveSplice}`]], { failed: "", covered: "live_case" }, `queue-${n}^1`, queueEntry2(n), fromMerge);
+      // A known limit of the walk, pinned: from the merge commit itself, the
+      // PR's commit is off the first-parent chain, its trailer falls back to the
+      // net diff to the merge, and the base's change reads as a later one.
+      n = cases;
+      seq("a pull request's merge read as the head: the walk's known false failure", [[branchSide, `branch\n\n${liveSplice}`]], { failed: "live_case", covered: "" }, `base-${n}^1`, prMerge(n));
+      // --from-merge on a HEAD that is no merge is an instrument error, never HEAD.
+      g("checkout", "-q", "main");
+      let refused = false;
+      try { prHead(root); } catch (e) { if (!(e instanceof InstrumentError)) throw e; refused = true; }
+      if (!refused) throw new Error("self-test: touched, --from-merge on a one-parent HEAD: no instrument error"); selfTestRan += 1;
+      cases += 1;
+    }
+    // A screenshot or recording added under a results transcripts folder.
+    const shot = `${shots}/T1/screen.png`;
+    const kept = (f = shot, id = "rr-x-1") => `Ruling: ${id}\nCapture-kept: ${f} — ${id}`;
+    const addShot = (f = shot) => () => w(f, "png bytes");
+    expect("a screenshot added", addShot(), "capture", { failed: "", media: shot, pass: "false" });
+    expect("a screenshot kept by name under a ruling", addShot(), `capture\n\n${kept()}`, { media: "", mediaRuled: shot, pass: "true" });
+    expect("a Ruling: trailer alone keeps no capture", addShot(), "capture\n\nRuling: rr-x-1", { media: shot, pass: "false", linesHas: "the newest commit that writes it" });
+    expect("a Ruling: word inside a line is no trailer for a Capture-kept id", addShot(), `capture, see Ruling: rr-x-1\n\nCapture-kept: ${shot} — rr-x-1`, { media: shot, pass: "false" });
+    expect("a Capture-kept line whose id is no Ruling: trailer", addShot(), `capture\n\nRuling: rr-x-2\nCapture-kept: ${shot} — rr-x-1`, { media: shot, pass: "false" });
+    expect("a Capture-kept line naming another path", addShot(), `capture\n\n${kept(`${shots}/T1/other.png`)}`, { media: shot, pass: "false" });
+    expect("the policy's own ruling keeps no capture", addShot(), `capture\n\n${kept(shot, "rr-evidence-tiers-1")}`, { media: shot, pass: "false" });
+    expect("the policy's review ruling keeps no capture", addShot(), `capture\n\n${kept(shot, "rr-evidence-tiers-review1-picks-1")}`, { media: shot, pass: "false" });
+    expect("an uppercase extension and a space in the name", addShot(`${shots}/T1/Screen Shot 1.PNG`), "capture", { media: `${shots}/T1/Screen Shot 1.PNG` });
+    expect("a recording added", addShot(`${shots}/T1/demo.mov`), "capture", { media: `${shots}/T1/demo.mov` });
+    expect("a WebM recording added", addShot(`${shots}/T1/demo.webm`), "capture", { media: `${shots}/T1/demo.webm` });
+    expect("a text capture added", addShot(`${shots}/T1/audit.jsonl`), "capture", { media: "", pass: "true" });
+    expect("an image outside a results transcripts folder", addShot("docs/img/diagram.png"), "diagram", { media: "" });
+    expect("a committed screenshot overwritten", addShot(`${shots}/T0/old.png`), "re-crop", { media: `${shots}/T0/old.png`, pass: "false" });
+    expect("a committed screenshot overwritten with a Ruling: trailer", addShot(`${shots}/T0/old.png`), `re-crop\n\n${kept(`${shots}/T0/old.png`)}`, { media: "", mediaRuled: `${shots}/T0/old.png` });
+    seq("a ruled add, then new bytes with no trailer", [[addShot(), `capture\n\n${kept()}`], [() => w(shot, "other bytes"), "swap"]], { media: shot, pass: "false" });
+    expect("a line separator in the name", addShot(`${shots}/T1/a\u2028b.png`), "capture", { media: `${shots}/T1/a\u2028b.png` });
+    expect("an M4V recording added", addShot(`${shots}/T1/demo.m4v`), "capture", { media: `${shots}/T1/demo.m4v` });
+    expect("a committed screenshot moved", () => g("mv", `${shots}/T0/old.png`, `${shots}/T0/moved.png`), "move", { media: `${shots}/T0/moved.png` });
+    expect("a Capture-kept inside a line is no trailer", addShot(), `capture, see Capture-kept: ${shot} — rr-x-1\n\nRuling: rr-x-1`, { media: shot });
+    seq("the Ruling: trailer on a later commit than the add", [[addShot(), "capture"], [() => {}, `ruled\n\n${kept()}`]], { media: shot });
+    seq("a ruled add removed, then re-added without a trailer", [[addShot(), `capture\n\n${kept()}`], [() => rmSync(join(root, shot)), "removed"], [addShot(), "capture again"]], { media: shot, pass: "false" });
+    seq("a screenshot added, then removed", [[addShot(), "capture"], [() => rmSync(join(root, shot)), "removed"]], { media: "" });
+    // A merge's own resolution writes the capture after ruled commits on both
+    // sides: the merge is the writer, and fails; taking one side's ruled bytes
+    // as they are is no write of its own.
+    const mergeSide = (own, message) => () => {
+      const side = `side-shot-${cases}`;
+      g("checkout", "-q", "-B", side, `case-${cases}`);
+      commit(() => w(shot, "side bytes"), `side\n\n${kept()}`);
+      g("checkout", "-q", `case-${cases}`);
+      commit(() => w("src/other.rs", "fn q() {}\n"), "branch moves on");
+      g("merge", "-q", "--no-ff", "--no-commit", side);
+      if (own) w(shot, "the merge's own bytes");
+      g("add", "-A"); if (message) g("commit", "-q", "-m", message); else g("commit", "-q", "--no-edit");
+    };
+    seq("a merge's own resolution writes a capture after ruled commits", [[addShot(), `capture\n\n${kept()}`]], { media: shot, pass: "false", linesHas: "own resolution wrote it" }, "main", mergeSide(true));
+    seq("a merge's own write is not kept even by a Capture-kept line in the merge", [[addShot(), `capture\n\n${kept()}`]], { media: shot, pass: "false", linesHas: "own resolution wrote it" }, "main", mergeSide(true, `merge\n\n${kept()}`));
+    seq("a merge takes one side's ruled capture as it is", [[addShot(), `capture\n\n${kept()}`]], { media: "", mediaRuled: shot, pass: "true" }, "main", mergeSide(false));
+    // A merge's own write that a later merge discards is not the writer: the
+    // ruled commit whose bytes reach the tip is.
+    const mergeDiscarded = () => {
+      const side = `side-shot-${cases}`;
+      g("checkout", "-q", "-B", side, `case-${cases}`);
+      g("checkout", "-q", `case-${cases}`);
+      commit(() => w("src/other.rs", "fn r() {}\n"), "branch moves on");
+      g("checkout", "-q", side);
+      g("merge", "-q", "--no-ff", "--no-commit", `case-${cases}`);
+      w(shot, "the side merge's own bytes");
+      g("add", "-A"); g("commit", "-q", "--no-edit");
+      g("checkout", "-q", `case-${cases}`);
+      commit(() => w(shot, "the final bytes"), `final\n\n${kept()}`);
+      g("merge", "-q", "--no-ff", "-s", "ours", "-m", "take ours", side);
+    };
+    seq("a side merge's own write discarded by a later merge", [[addShot(), `capture\n\n${kept()}`]], { media: "", mediaRuled: shot, pass: "true" }, "main", mergeDiscarded);
+    // The base changes a committed capture after the branch forked, and the
+    // branch merges the base keeping its own old bytes: no commit in the range
+    // writes them, and the report still names the capture.
+    {
+      const n = cases;
+      const baseMoves = () => {
+        g("checkout", "-q", "-B", `upstream-${n}`, "main");
+        commit(() => w(`${shots}/T0/old.png`, "the base's re-crop"), "base re-crops");
+        g("checkout", "-q", `case-${n}`);
+        g("merge", "-q", "--no-ff", "-s", "ours", "-m", "merge the base, keep ours", `upstream-${n}`);
+      };
+      seq("a merge keeps a capture's bytes from before the base", [[() => w("src/other.rs", "fn s() {}\n"), "branch"]], { media: `${shots}/T0/old.png`, pass: "false", linesHas: "no commit in the range writes it" }, `upstream-${n}`, baseMoves);
+    }
+    expect("a folded, lowercase Ruling trailer keeps a named capture", addShot(), `capture\n\nruling:\n rr-x-1\nCapture-kept: ${shot} — rr-x-1`, { media: "", mediaRuled: shot, pass: "true" });
     // The user's git config must not reshape the diff the parse reads.
     for (const [k, v] of [["diff.noprefix", "true"], ["color.ui", "always"], ["color.diff", "always"]]) g("config", k, v);
     expect("the pin edited under diff.noprefix and forced colour", weaken, "weaken", { failed: "the_pinned_case" });
     for (const k of ["diff.noprefix", "color.ui", "color.diff"]) g("config", "--unset", k);
+    // Nor follow a moved capture back to a ruled add at its old path.
+    g("config", "log.follow", "true");
+    seq("a ruled add, then moved with no trailer, under log.follow", [[addShot(), `capture\n\n${kept()}`], [() => g("mv", shot, `${shots}/T1/moved.png`), "move"]], { media: `${shots}/T1/moved.png`, pass: "false" });
+    g("config", "--unset", "log.follow");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+  return cases;
+}
+
+// `census` against its own throwaway repo: one closed doc cites eight names
+// at the first commit, a later commit edits some of the tests, a commit
+// carries trailers, a last commit edits more and adds a second closed doc;
+// every (doc, name) pair's class is checked, and the corpus filter too.
+function selfTestCensus(env) {
+  const root = fixtureTempDir("evidence-census-");
+  const g = (...args) => {
+    const r = spawnSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8", env });
+    if (r.status !== 0) throw new FixtureError(`self-test: git ${args.join(" ")}: ${r.stderr}`);
+    return r.stdout.trim();
+  };
+  const w = (p, s) => {
+    try { mkdirSync(dirname(join(root, p)), { recursive: true }); writeFileSync(join(root, p), s); } catch (e) { throw new FixtureError(`self-test: cannot write ${p}: ${e.message}`); }
+  };
+  const edit = (p, from, to) => {
+    const before = readFileSync(join(root, p), "utf8");
+    if (!before.includes(from)) throw new FixtureError(`self-test: census fixture: ${p} lacks ${JSON.stringify(from)}`);
+    w(p, before.replace(from, to));
+  };
+  const test = (name, body = "    assert!(true);") => `#[test]\nfn ${name}() {\n${body}\n}\n`;
+  const commit = (message) => { g("add", "-A"); g("commit", "-q", "--allow-empty", "-m", message); };
+  let cases = 0;
+  try {
+    g("init", "-q", "-b", "main");
+    w("src/t.rs", ["kept_case", "edited_case", "covered_case", "late_case", "attr_case", "refused_case", "removed_case", "removed_late_case"].map((n) => test(n)).join("\n") + "\nfn not_a_test_case() {}\n");
+    w("src/m.rs", test("moved_case"));
+    w("docs/closed.md", "# Closed\n\nPinned by `kept_case`, `edited_case`, `covered_case`, `late_case`,\n`attr_case`, `refused_case`, `src::m::moved_case`, `future_case`,\n`removed_case`, `removed_late_case` and `not_a_test_case`.\n");
+    w("docs/open.md", "# Open\n\n`kept_case` is cited in a doc outside the census.\n");
+    w("docs/future/0001-closed.md", "# future/0001\n\n> **Status:** Fixed\n\n`attr_case` pins the fix.\n");
+    w("docs/future/0002-open.md", "# future/0002\n\n> **Status:** Open\n\n`edited_case` is cited by an open item.\n");
+    commit("the citations");
+    edit("src/t.rs", "fn edited_case() {\n    assert!(true);", "fn edited_case() {\n    assert!(false || true);");
+    edit("src/t.rs", "fn covered_case() {\n    assert!(true);", "fn covered_case() {\n    assert!(1 == 1);");
+    edit("src/t.rs", "fn late_case() {\n    assert!(true);", "fn late_case() {\n    assert!(2 == 2);");
+    edit("src/t.rs", "fn refused_case() {\n    assert!(true);", "fn refused_case() {\n    assert!(3 == 3);");
+    edit("src/t.rs", `${test("removed_case")}\n`, "");
+    commit("the edits");
+    edit("docs/closed.md", "`not_a_test_case`.\n", "`not_a_test_case`.\n\n`late_case` again.\n`removed_case` and `removed_late_case` again.\n");
+    commit("the re-verification\n\nRe-verified: X covered_case — mechanical: the assertion is the same truth\nRe-verified: X late_case — mechanical: the assertion is the same truth\nRe-verified: X refused_case — CI run green");
+    edit("src/t.rs", "fn late_case() {\n    assert!(2 == 2);", "fn late_case() {\n    assert!(4 == 4);");
+    edit("src/t.rs", "#[test]\nfn attr_case", "#[test]\n#[ignore]\nfn attr_case");
+    edit("src/t.rs", test("removed_late_case"), "");
+    g("mv", "src/m.rs", "src/n.rs");
+    w("src/f.rs", test("future_case"));
+    w("docs/later.md", "# Later\n\n`edited_case` cited after its edit.\n");
+    edit("docs/closed.md", "`late_case` again.\n", "`late_case` again.\n`edited_case` again, after its edit.\n");
+    for (const f of ["byzantion/phase-10-x.md", "byzantion/vllm-backend.md", "byzantion/vllm-backend-design-notes.md", "repo-correctness-hardening.md", "byzantion/phase-11-x.md"]) w(`docs/prds/${f}`, "# Doc\n");
+    commit("after the trailers");
+    // The closed docs outside a track's phase files are named one by one; an open phase or a design note is not read.
+    const prds = censusCorpus(root, "HEAD").filter((d) => d.file.startsWith("docs/prds/")).map((d) => d.file).sort();
+    if (JSON.stringify(prds) !== JSON.stringify(["docs/prds/byzantion/phase-10-x.md", "docs/prds/byzantion/vllm-backend.md", "docs/prds/repo-correctness-hardening.md"])) throw new Error(`self-test: census corpus took ${JSON.stringify(prds)} of the prds docs`); selfTestRan += 1;
+    cases += 1;
+    const docs = censusCorpus(root, "HEAD").filter((d) => d.file.startsWith("docs/future/")).map((d) => d.file);
+    if (JSON.stringify(docs) !== JSON.stringify(["docs/future/0001-closed.md"])) throw new Error(`self-test: census corpus took ${JSON.stringify(docs)} of the items, not the Fixed one alone`); selfTestRan += 1;
+    cases += 1;
+    const got = census({ repo: root, docs: [{ file: "docs/closed.md" }, { file: "docs/later.md" }, { file: "docs/future/0001-closed.md" }] });
+    const want = {
+      "docs/closed.md kept_case": "unchanged",
+      "docs/closed.md edited_case": "changed_uncovered",
+      "docs/closed.md covered_case": "changed_covered",
+      "docs/closed.md late_case": "changed_uncovered",
+      "docs/closed.md attr_case": "changed_uncovered",
+      "docs/closed.md refused_case": "changed_uncovered",
+      "docs/closed.md moved_case": "changed_uncovered",
+      "docs/closed.md future_case": "test_after_citation",
+      "docs/closed.md not_a_test_case": "not_a_test",
+      "docs/closed.md removed_case": "changed_uncovered",
+      "docs/closed.md removed_late_case": "changed_uncovered",
+      "docs/later.md edited_case": "unchanged",
+      "docs/future/0001-closed.md attr_case": "changed_uncovered",
+    };
+    const seen = Object.fromEntries(got.rows.map((r) => [`${r.doc} ${r.name}`, r.class]));
+    for (const [k, v] of Object.entries(want)) {
+      if (seen[k] !== v) throw new Error(`self-test: census reads ${k} as ${JSON.stringify(seen[k])}, not ${v}`); selfTestRan += 1;
+      cases += 1;
+    }
+    if (Object.keys(seen).length !== Object.keys(want).length) throw new Error(`self-test: census read ${JSON.stringify(Object.keys(seen))}`); selfTestRan += 1;
+    // The column beside the class: changed since the doc's last citation.
+    const since = (doc, name) => got.rows.find((r) => r.doc === doc && r.name === name).pins.map((p) => p.since_last !== null);
+    for (const [doc, name, want] of [["docs/closed.md", "edited_case", false], ["docs/closed.md", "late_case", true], ["docs/closed.md", "attr_case", true]]) {
+      if (JSON.stringify(since(doc, name)) !== JSON.stringify([want])) throw new Error(`self-test: census reads ${doc} ${name} as changed since its last citation ${JSON.stringify(since(doc, name))}, not [${want}]`); selfTestRan += 1;
+      cases += 1;
+    }
+    // A test removed from a file that stays: named gone at the head, and
+    // "gone" at a later citation it was already gone at, never null.
+    for (const [name, sinceWant] of [["removed_case", "gone"], ["removed_late_case", null]]) {
+      const p = got.rows.find((r) => r.doc === "docs/closed.md" && r.name === name).pins;
+      const ok = p.length === 1 && /^its test fn is gone at [0-9a-f]{12}$/.test(p[0].why) && (sinceWant === null ? p[0].since_last !== null && p[0].since_last !== "gone" : p[0].since_last === sinceWant);
+      if (!ok) throw new Error(`self-test: census reads ${name} as ${JSON.stringify(p)}, not gone at the head with since_last ${sinceWant ?? "a change"}`); selfTestRan += 1;
+      cases += 1;
+    }
+    const refusedRow = got.rows.find((r) => r.name === "refused_case");
+    if (!refusedRow.pins[0].refused?.some((l) => l.includes("CI run green"))) throw new Error(`self-test: census did not list refused_case's refused trailer: ${JSON.stringify(refusedRow)}`); selfTestRan += 1;
+    cases += 1;
   } finally { rmSync(root, { recursive: true, force: true }); }
   return cases;
 }

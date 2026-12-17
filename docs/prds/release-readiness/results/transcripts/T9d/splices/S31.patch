@@ -1,0 +1,16 @@
+diff --git a/crates/proxenos-ipc/src/transport.rs b/crates/proxenos-ipc/src/transport.rs
+index d978159bd..a679eb160 100644
+--- a/crates/proxenos-ipc/src/transport.rs
++++ b/crates/proxenos-ipc/src/transport.rs
+@@ -995,7 +995,10 @@ impl IrohTransport {
+             .hooks(admission);
+         if let Some(request_cap) = door_request_cap {
+             builder = builder
+-                .transport_config(door_transport_config(request_cap))
++                .transport_config({
++                    let _ = door_transport_config(request_cap);
++                    iroh::endpoint::QuicTransportConfig::builder().build()
++                })
+                 .portmapper_config(iroh::endpoint::PortmapperConfig::Disabled);
+         }
+         if let Some(service_name) = lan_discovery {

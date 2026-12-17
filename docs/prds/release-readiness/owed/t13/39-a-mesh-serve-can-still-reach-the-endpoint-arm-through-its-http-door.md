@@ -3,6 +3,9 @@
 > **Status:** Owed
 > **Kind:** design-input
 > **Owed-because:** cost
+> **Blocking:** None: Nothing today: no code routes a mesh serve through the endpoint's HTTP doors
+> (the item's own code read). The gap is that no test would fail if a later change did, and each
+> candidate fix is a design question (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-30 — the operator's ruling on rr-audit-attribution-38, after T13h's verifier found splice X9; number reserved by proxenos-cf
 
 ## The gap

@@ -6,9 +6,10 @@
 //! `SecretKey` never leaves this crate ([`TransportKey`]'s custody
 //! discipline: no secret accessor outside the crate).
 
+use std::net::SocketAddr;
 use std::sync::{Arc, RwLock};
 
-use proxenos_ipc::{AdmissionHook, IrohTransport, MembershipView};
+use proxenos_ipc::{AdmissionHook, BindAddr, IrohTransport, MembershipView, SourceCap};
 use proxenos_mesh_cert::AuthorizedSet;
 
 use crate::keyfile::TransportKey;
@@ -56,8 +57,10 @@ pub async fn bind_endpoint(
 /// registered slot ∪ any endpoint while a slot warms" (ADR 0028 decision 7),
 /// and agora's single-mesh coordinator endpoint. Each such view names its
 /// exemption from the keyless rule (coordinator-roles part 1). Identical to
-/// [`bind_endpoint`] in every other respect; the seat's path (seats,
-/// supervisor) stays on [`bind_endpoint`], which carries the rule.
+/// [`bind_endpoint`] in every other respect but one: it takes a per-source cap
+/// (`source_cap`: the relay box's own for the hosted endpoint,
+/// [`SourceCap::off`] for the single-mesh one). The seat's path (seats,
+/// supervisor) stays on [`bind_endpoint`], uncapped, which carries the rule.
 pub async fn bind_endpoint_view(
     key: &TransportKey,
     alpns: Vec<Vec<u8>>,
@@ -65,18 +68,49 @@ pub async fn bind_endpoint_view(
     view: Arc<dyn MembershipView>,
     loopback_only: bool,
     lan_discovery: bool,
+    source_cap: SourceCap,
 ) -> Result<IrohTransport, MeshStartError> {
     // The hosted relay's own coordinator endpoint holds no voucher (it is
     // self-admitted structurally — hardening H2), so this half never carries
     // relay auth.
     let relay = relay_mode(relay_urls, RelayAuth::NONE)?;
-    Ok(IrohTransport::bind(
+    Ok(IrohTransport::bind_at(
         key.secret(),
         alpns,
         relay,
         AdmissionHook::with_view(view),
-        loopback_only,
+        if loopback_only {
+            BindAddr::LoopbackOnly
+        } else {
+            BindAddr::Default
+        },
         lan_discovery.then_some(crate::LAN_DISCOVERY_SERVICE_NAME),
+        source_cap,
+    )
+    .await?)
+}
+
+/// Bind the hosted relay's snapshot door (ADR 0028's door amendment): its
+/// own key, a fixed `bind` address, ONE protocol name, no relay and no
+/// discovery (it is reached directly, and a member of no mesh), the relay
+/// box's per-source cap, and `view` (the door admits any handshake). Its QUIC
+/// limits fit a request of at most `request_cap` bytes, and it maps no port
+/// ([`IrohTransport::bind_door`]).
+pub async fn bind_door_endpoint(
+    key: &TransportKey,
+    alpn: &[u8],
+    view: Arc<dyn MembershipView>,
+    bind: SocketAddr,
+    source_cap: SourceCap,
+    request_cap: usize,
+) -> Result<IrohTransport, MeshStartError> {
+    Ok(IrohTransport::bind_door(
+        key.secret(),
+        alpn.to_vec(),
+        AdmissionHook::with_view(view),
+        bind,
+        source_cap,
+        request_cap,
     )
     .await?)
 }

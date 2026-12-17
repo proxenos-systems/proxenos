@@ -79,12 +79,15 @@ stopped by hand on 2026-11-10, before it was inspected. What ended its ssh was n
   `crates/proxenos-kernel/src/dispatch/ssh.rs:158-160`; the cap is the egress `.mesh` branch's).
   The stream is one of the transport's 100 concurrent incoming bidirectional streams on the
   peer's connection (noq's default, which iroh does not override,
-  `crates/proxenos-mesh/src/agent.rs:206-208`).
+  `crates/proxenos-mesh/src/ssh_agent.rs:206-208`).
 - **The target's sshd connection.** The target-side relay to its sshd stays open while the
   stream does, so the sshd session is held (from the code; not measured on the target).
-- **The same relay as `owed/release-readiness/t13/14`.** The tag-102 relay checks its `SshDial`
-  capability once, at the dial; a leftover dial is that relay with no live driver, so it also
-  outlives a revoke made from another session until t13/14 is fixed.
+- **The same relay as `owed/release-readiness/t13/14`.** A leftover dial is the tag-102 relay
+  with no live driver. Before t13/14's fix (4d818649) that relay checked its `SshDial` once, at
+  the dial, so a leftover dial also outlived a revoke made from another session; since the fix
+  a revoke of that dial's own `SshDial` ends it. Expiry does not: `proxenos-ssh dial` mints its
+  `SshDial` with no expiry, and a leftover dial keeps its session open
+  (`crates/proxenos-ssh/src/dial.rs`, `issue_dial_capability`).
 
 ## Bounds
 
@@ -95,7 +98,8 @@ stopped by hand on 2026-11-10, before it was inspected. What ended its ssh was n
   failed write to stdout (`dial.rs:365-374`), so any byte from the target ends it; the run
   measured only the end of the target's command (arm A), not a lone byte.
 - The other ends: SIGTERM to the dial by hand (`proxenos-ssh` installs no signal handler, so
-  the default action ends it; "Until the fix"), and proxd stopping, which ends the relay it
+  the default action ends it; "Until the fix"), a revoke of the dial's `SshDial` from another
+  session (since owed/release-readiness/t13/14's fix), and proxd stopping, which ends the relay it
   serves (the end `owed/release-readiness/t13/14`'s Bounds names for the same relay).
 
 ## The Windows precedent, and why it does not carry over as is
@@ -153,6 +157,7 @@ ControlPersist session, 100 MB each way) and on Linux without the mesh (the odin
 `dial_exit.rs`, the pins, the splices and a 100 MB relay run). Before this item is Fixed, the Linux
 kill and bulk leg over the mesh with real OpenSSH still has to run, after W2/W3, once an
 ssh-admission grant with odin-dev as the dialer exists (rr-dial-leak-fix-2).
+At 2026-12-12 that Linux live leg is still owed.
 
 After the live leg, #843's review narrowed what ends silently: a broken pipe on a stdout pipe, and
 only when the relay itself ended because its reader went away or the target closed cleanly

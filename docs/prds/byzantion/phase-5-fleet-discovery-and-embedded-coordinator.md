@@ -455,6 +455,28 @@ Phone-side v3 validation mirrors the same rules (pre-validated
 on-request-import exactly as mint enforces — the capability-key v2
 lesson applied).
 
+> **Amended (release-readiness, 2026-11-17, #862):** mint, and every
+> door before it (the phone's request decode and both composers), also
+> refuses a relay entry unless (a) its `url` is already in the parser's
+> canonical spelling: exactly the string `url::Url` serializes it to, or
+> that string less its final `/` when the path is `/` alone; and its host
+> is lowercase ASCII letters, digits and hyphens in dot-separated labels
+> (`xn--` labels included), no label starting or ending with a hyphen,
+> at most 63 bytes a label and 253 in all, or a dotted-quad IPv4 address. So the
+> signed and shown address is ASCII, its host is the form
+> `canonical_endpoint_host` derives (IDNA to punycode, lowercase, the
+> dotted-quad IPv4), and no invisible or non-ASCII character rides in
+> it; a spelling refusal names the canonical spelling as the fix, and no
+> refusal shows an invisible or non-ASCII character from the entry. And
+> (b) its `name`, and its `region` when present, match the grant-id
+> grammar (`[a-z0-9]+(?:-[a-z0-9]+)*`, at most 128 bytes). And (c)
+> across the set, names are unique and URLs are unique after parse, at
+> every door; a duplicate is refused by its position and the position
+> it repeats. One implementation in `proxenos-mesh-cert`
+> (`relay_set_input_errors`) serves every door; the phone calls it
+> through the FFI shim. Verification is unchanged: a seat parses an
+> already-signed entry exactly as before.
+
 ## Architecture
 
 ```
@@ -715,6 +737,13 @@ platform/device milestone).**
 > capability-custody tail retained — and the external-signer block gained
 > the signing-bytes/label/relay-columns sentence; CLAUDE.md one-liner;
 > `future/0044` → Resolved in README + note.
+
+> **Amended (release-readiness, 2026-11-17, #862):** `Relay.normalizedURL()` and the phone's own
+> uniqueness key are gone. The phone pre-validates a relay set through the certificate shim with the
+> crate's own set rule (`relay_set_input_errors`), as the rider's amendment note above states. So
+> addresses are unique after parse, not after the old normalization (`/a` and `/%61` are two
+> relays), and an IPv6 literal host is refused. Both changes were approved by the operator
+> (rr-relay-set-rule-1, rr-relay-host-profile-1).
 
 *What lands where:* `ios/mesh-cert-ffi` — the replaced entry points
 (`pxm_external_cert_signing_bytes_se`,
@@ -1223,6 +1252,17 @@ REPLACED by:*
 > with v2 ledger entries); relay diffs render as their OWN rows, never
 > member churn. The request stays epoch-free; the ledger mechanism and
 > baseline monotonicity are unchanged (no second ledger).
+
+> **Later (2026-11-16, #859):** LLM Root now accepts a ceremony member that
+> holds no capability key. It mints that member's certificate with an empty
+> capability slot, and it refuses a request that drops the recorded key of a
+> member that stays in the mesh. A request can still drop a key by removing
+> the member and adding its endpoint back as a new member: the approval
+> screen warns when both are in one request, and shows no warning when the
+> re-add comes in a later request (owed t9/51). A seat-side rule that a
+> keyless member may only coordinate is planned, not built. The text above
+> is left as it stood at this close. Recorded in the rulings ledger as
+> rr-keyless-approval-1 and rr-keyless-c-1.
 
 *At byzantion/5.3 close — invariants.md, the mesh block ADDs:*
 

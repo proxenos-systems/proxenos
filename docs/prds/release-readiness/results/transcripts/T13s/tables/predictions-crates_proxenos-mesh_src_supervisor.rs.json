@@ -1,0 +1,25 @@
+{
+ "rows": {
+  "ctl-mesh": {
+   "verdict": "violated",
+   "counts": {
+    "run": 2,
+    "passed": 2,
+    "failed": 0
+   },
+   "failing": []
+  },
+  "t13-12-D2.sleep": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-mesh supervisor::tests::a_host_sleep_past_the_quic_idle_timeout_retires_only_the_dial_caches"
+   ],
+   "first_issue": "crates/proxenos-mesh/src/supervisor.rs:13775"
+  }
+ }
+}

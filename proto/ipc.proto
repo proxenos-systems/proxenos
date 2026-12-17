@@ -99,7 +99,7 @@ message ClientFrame {
     // ---- byzantion/3.2 (the mesh ingress — cross-node audit read) ----
     // The outbound arm: session-gated on HOLDING SystemMetadata (the grant
     // the envelope wraps — you cannot delegate what you do not hold), then
-    // a daemon-internal envelope mint + the a2a dial. No raw mint-envelope
+    // a daemon-internal envelope mint + the stoa dial. No raw mint-envelope
     // RPC exists (a recorded non-goal); minting happens only at the point
     // of this call.
     QueryPeerAuditLogRequest query_peer_audit = 96;
@@ -121,7 +121,7 @@ message ClientFrame {
     // `GrantObserve` is the recorded org-tier split, with two triggers; see the
     // handler doc. Deliberately UNNUMBERED there — naming a capability tag this
     // read does not mint would hold a slot nothing has reserved. LOCAL ONLY:
-    // absent from the a2a vocabulary, because the same-grant rule there would
+    // absent from the stoa vocabulary, because the same-grant rule there would
     // hand every peer holding a query_audit envelope this seat's whole binding
     // graph with no new authorization decision anywhere.
     QueryInstalledGrantsRequest query_installed_grants = 99;
@@ -135,7 +135,7 @@ message ClientFrame {
     // admission authority lives on the TARGET (its ssh-admission grant).
     SshDialRequest ssh_dial = 102;
     // The KnownHostsCommand read: the pinned sshd host keys for ONE seat.
-    // SystemMetadata-gated, LOCAL (the tag-99 rule: absent from the a2a
+    // SystemMetadata-gated, LOCAL (the tag-99 rule: absent from the stoa
     // vocabulary), RAM+file only, never a dial.
     SshKnownHostsRequest ssh_known_hosts = 103;
     // ---- release-readiness T13 (0268: in-place recipe update) ----
@@ -1558,7 +1558,11 @@ message JobProto {
 // project-authored `unregistered_refusal_reason`) → internal (protocol
 // fault) → permission_denied (host-key pin mismatch: the message names the
 // seat, the pinned-at time, the pin file and the `ssh-keygen -R` remedy;
-// the dialed stream is dropped pre-splice) → the OK. The egress `.mesh`
+// the dialed stream is dropped pre-splice) → the SshDial capability check
+// again, only when a revocation moved the capability engine's generation
+// or the pass's expiry passed since the capability rung (its own codes;
+// the dialed stream is dropped pre-splice; owed/release-readiness/t13/14)
+// → the OK. The egress `.mesh`
 // branch (gortyn/phase-5) runs the same dialer, capability class and pin
 // store from the proxy, with ONE trust divergence — it refuses an unpinned
 // seat and never pins — and its own precedence (invariants.md §Mesh).
@@ -1570,8 +1574,12 @@ message JobProto {
 // the client exits 255, which ssh reports as "proxy command exited with
 // status 255"); `closed` is always the FINAL frame and the daemon closes
 // the connection after it;
-// reason ∈ {"eof", "error", "shutdown"} (append-only: eof = the target
-// closed, error = a stream fault, shutdown = the daemon is stopping);
+// reason ∈ {"eof", "error", "shutdown", "capability_revoked",
+// "capability_expired"} (append-only: eof = the target closed, error = a
+// stream fault or a re-check refusal of any other kind, shutdown = the
+// daemon is stopping, capability_revoked / capability_expired = the
+// relay's re-check of the dial's SshDial refused it as revoked / expired,
+// owed/release-readiness/t13/14);
 // bytes_up/bytes_down are the door's own tallies of relayed payload
 // (client→target / target→client). The client closing its side ends the
 // relay with NO closed frame (nobody to send it to) and the daemon FINs the
@@ -1606,7 +1614,7 @@ message SshServerFrame {
 }
 
 message SshClosed {
-  string reason = 1;    // "eof" | "error" | "shutdown" (append-only)
+  string reason = 1;    // "eof" | "error" | "shutdown" | "capability_revoked" | "capability_expired" (append-only)
   uint64 bytes_up = 2;  // client → target payload bytes relayed
   uint64 bytes_down = 3;  // target → client payload bytes relayed
 }

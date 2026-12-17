@@ -1,0 +1,6 @@
+head 024850cbf1668655c44e17f4d3e847180e78a39b: 5605 tracked paths; odin: 5606 listed outside the exclusions
+MISSING 0
+EXTRA 1
+  .git  want=None have=('100644', '5df369771aa5c76385d5d682367455399ae9315d')
+DIFFER 0
+RESULT: MISMATCH

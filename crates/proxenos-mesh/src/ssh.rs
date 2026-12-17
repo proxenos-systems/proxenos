@@ -10,7 +10,7 @@
 //! `[mesh].serve_ssh` resolved a handler, and `register()`'s `None` leg on the
 //! serving direction is the refusal gortyn/1.1 shipped.
 //!
-//! Like the a2a and inference modules, this crate carries the WIRE only and
+//! Like the stoa and inference modules, this crate carries the WIRE only and
 //! stays audit-free and grant-blind: the injected handler (the daemon) runs
 //! the whole gate and writes the seat's audit chain.
 //!
@@ -43,7 +43,7 @@
 //!
 //! > **The `sweep()` landmine, discharged — and NOT where the plan expected.**
 //! > The hazard is real: a grant-coverage clause that applied `ssh-admission`
-//! > policy to every connection kind would close presence, a2a, coord and
+//! > policy to every connection kind would close presence, stoa, coord and
 //! > inference connections, which are not grant-covered in the general case.
 //! > The blast radius is the whole mesh.
 //! >
@@ -88,7 +88,7 @@ use proxenos_ipc::{IrohTransport, MeshConn, MeshId, MeshStream, MeshTransport};
 use proxenos_mesh_cert::AuthorizedSet;
 use tokio::sync::{mpsc, oneshot};
 
-use crate::a2a::A2aCallError;
+use crate::MeshCallError;
 use crate::coord::{read_frame, write_frame};
 use crate::supervisor::{ConnKey, Event, hex};
 use crate::{CLOSE_SHUTDOWN, SSH_ALPN};
@@ -143,7 +143,7 @@ pub struct SshAccepted {
 }
 
 /// A refusal. `reason` is the daemon's append-only `DenyReason::as_str`
-/// vocabulary, carried verbatim (the [`crate::a2a::A2aRefused`] discipline).
+/// vocabulary, carried verbatim (the [`crate::stoa::StoaRefused`] discipline).
 #[derive(Clone, PartialEq, Message)]
 pub struct SshRefused {
     /// Why (append-only vocabulary).
@@ -220,7 +220,8 @@ pub struct SshStreamClosed {
     /// W33; the ssh e2e baselines record it and never require it). So `clean`
     /// cannot tell a grant sweep's kill from a normal end. A sweep kill is
     /// distinguishable only in the daemon log (the mesh supervisor's
-    /// `grant_revoked` reason), not in this row.
+    /// `grant_revoked` reason, or `revoked` when this seat itself is no
+    /// longer a member), not in this row.
     pub clean: bool,
 }
 
@@ -245,7 +246,7 @@ pub fn combine_path(
 /// [`MeshConfig::ssh_handler`](crate::MeshConfig) by the daemon (which wraps
 /// its `GrantPlane`), keeping the dependency direction intact — this crate
 /// never depends on the kernel and never learns what a grant is.
-/// **Fail-closed binding** (the [`crate::a2a::A2aHandler`] precedent): the
+/// **Fail-closed binding** (the [`crate::stoa::StoaHandler`] precedent): the
 /// supervisor offers `proxenos/ssh/1` iff a handler is configured, so no
 /// handler means no ALPN and therefore no serving `ConnKind::Ssh` connection
 /// can exist — which is also what makes the sweep clause below unreachable
@@ -279,7 +280,11 @@ pub trait SshHandler: Send + Sync {
     /// would tear down the very stream a count-of-1 grant just admitted. The
     /// teardown triggers are revocation-by-omission, TTL expiry, and
     /// membership loss.
-    fn retains(&self, peer: MeshId, set: &AuthorizedSet, target_service: &str) -> bool;
+    ///
+    /// `now` is the sweep's instant, the one its other clauses and its close
+    /// labels read; the implementor judges at it and reads no clock of its
+    /// own, so one instant decides a sweep.
+    fn retains(&self, peer: MeshId, set: &AuthorizedSet, target_service: &str, now: u64) -> bool;
 
     /// One admitted stream closed (gortyn/2.1): the serving loop reports the
     /// flow's metadata — bytes, duration, path, clean flag — EXACTLY once,
@@ -300,11 +305,11 @@ pub trait SshHandler: Send + Sync {
 
 /// Serve admission streams on one accepted ssh connection until it closes.
 ///
-/// Diverges from [`crate::a2a::serve_conn`]'s shape in exactly one way, and
+/// Diverges from [`crate::stoa::serve_conn`]'s shape in exactly one way, and
 /// for one reason: **each stream runs in its own task.** An admitted stream
 /// SPLICES for the life of an ssh session (see the module docs), so a
 /// sequential loop would let the first admitted stream block every later one
-/// on the same connection. a2a and inference stay sequential because their
+/// on the same connection. stoa and inference stay sequential because their
 /// streams are short by protocol; this one's are long-lived by design.
 ///
 /// The child tasks live in a local [`tokio::task::JoinSet`], so returning
@@ -380,7 +385,7 @@ async fn serve_one_ssh_stream(
     };
     // The set is snapshotted PER STREAM: authority is never cached across
     // streams, so a revocation that lands between two opens refuses the
-    // second (the a2a/inference discipline).
+    // second (the stoa/inference discipline).
     let set = authorized
         .read()
         .unwrap_or_else(PoisonError::into_inner)
@@ -621,6 +626,9 @@ where
 /// parity). A wedged peer must not park either end. Module-local: inference's
 /// constant is module-private by the same reasoning.
 const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(30);
+// A dial under this bound must not outlast the accept side's handshake deadline.
+const _: () =
+    assert!(FIRST_FRAME_TIMEOUT.as_nanos() <= proxenos_ipc::INBOUND_HANDSHAKE_DEADLINE.as_nanos());
 
 /// How long a reused cached connection may stay SILENT before it is
 /// treated as dead (owed/release-readiness/t13/12). After a network move a
@@ -669,7 +677,7 @@ pub struct SshDialed {
 }
 
 /// What the dial leg hands back through the oneshot.
-pub type SshDialReply = Result<SshDialed, A2aCallError>;
+pub type SshDialReply = Result<SshDialed, MeshCallError>;
 
 /// The outbound dial leg — spawned by the supervisor loop (which resolved
 /// membership and the dial address; NO mint — admission authority lives on
@@ -723,11 +731,11 @@ pub(crate) async fn dial(
     let conn = match tokio::time::timeout(FIRST_FRAME_TIMEOUT, dial).await {
         Ok(Ok(c)) => c,
         Ok(Err(e)) => {
-            let _ = reply.send(Err(A2aCallError::Unreachable(e.to_string())));
+            let _ = reply.send(Err(MeshCallError::Unreachable(e.to_string())));
             return;
         }
         Err(_) => {
-            let _ = reply.send(Err(A2aCallError::Unreachable("dial timed out".into())));
+            let _ = reply.send(Err(MeshCallError::Unreachable("dial timed out".into())));
             return;
         }
     };
@@ -760,7 +768,7 @@ pub(crate) async fn open_registered_stream(
     candidate: Arc<dyn MeshConn>,
     mut stale: Option<Arc<dyn MeshConn>>,
     loop_tx: &mpsc::Sender<Event>,
-) -> Result<(Arc<dyn MeshConn>, Box<dyn MeshStream>), A2aCallError> {
+) -> Result<(Arc<dyn MeshConn>, Box<dyn MeshStream>), MeshCallError> {
     loop {
         let (registration_complete, registered) = oneshot::channel();
         if loop_tx
@@ -773,14 +781,14 @@ pub(crate) async fn open_registered_stream(
             .is_err()
         {
             candidate.close(CLOSE_SHUTDOWN, b"shutdown");
-            return Err(A2aCallError::SupervisorStopped);
+            return Err(MeshCallError::SupervisorStopped);
         }
         let selected = tokio::select! {
             result = registered => match result {
                 Ok(selected) => selected,
                 Err(_) => {
                     candidate.close(CLOSE_SHUTDOWN, b"shutdown");
-                    return Err(A2aCallError::SupervisorStopped);
+                    return Err(MeshCallError::SupervisorStopped);
                 }
             },
             // `run()` closes the receiver before draining leaf tasks. Observe
@@ -788,14 +796,14 @@ pub(crate) async fn open_registered_stream(
             // for the drain timeout while this task waits on its undelivered ack.
             _ = loop_tx.closed() => {
                 candidate.close(CLOSE_SHUTDOWN, b"shutdown");
-                return Err(A2aCallError::SupervisorStopped);
+                return Err(MeshCallError::SupervisorStopped);
             }
         };
         let Some(selected) = selected else {
             // `register()` already removed and closed the candidate. Keep
             // the dial leg from touching it, and classify the mid-dial
             // revocation as reachability rather than target refusal.
-            return Err(A2aCallError::Unreachable(
+            return Err(MeshCallError::Unreachable(
                 "peer left the installed authorized set during ssh dial".into(),
             ));
         };
@@ -813,7 +821,7 @@ pub(crate) async fn open_registered_stream(
                 if !Arc::ptr_eq(&selected, &candidate) {
                     candidate.close(CLOSE_SHUTDOWN, b"shutdown");
                 }
-                return Err(A2aCallError::SupervisorStopped);
+                return Err(MeshCallError::SupervisorStopped);
             }
         };
         match opened {
@@ -830,7 +838,7 @@ pub(crate) async fn open_registered_stream(
                 // The connection was registered before this attempt, so its
                 // watcher owns removal. There is no second unused candidate
                 // to fall back to.
-                return Err(A2aCallError::Unreachable(e.to_string()));
+                return Err(MeshCallError::Unreachable(e.to_string()));
             }
             Err(_) => {
                 // The canonical died after selection. Re-submit the still
@@ -859,18 +867,18 @@ async fn handshake(
     // ends its half instead of holding an admission for a dialer that left.
     if let Err(e) = write_frame(&mut *stream, &open).await {
         stream.reset();
-        return Err(A2aCallError::Unreachable(e.to_string()));
+        return Err(MeshCallError::Unreachable(e.to_string()));
     }
     let decision: SshDecision =
         match tokio::time::timeout(FIRST_FRAME_TIMEOUT, read_frame(&mut *stream)).await {
             Ok(Ok(d)) => d,
             Ok(Err(e)) => {
                 stream.reset();
-                return Err(A2aCallError::Unreachable(e.to_string()));
+                return Err(MeshCallError::Unreachable(e.to_string()));
             }
             Err(_) => {
                 stream.reset();
-                return Err(A2aCallError::Unreachable("ssh decision timed out".into()));
+                return Err(MeshCallError::Unreachable("ssh decision timed out".into()));
             }
         };
     decide(conn, stream, decision, false)
@@ -902,7 +910,7 @@ async fn cached_exchange(
         Waited::Done(Ok(stream)) => stream,
         Waited::Done(Err(_)) | Waited::Silent => return None,
         Waited::Unanswered => {
-            return Some(Err(A2aCallError::Unreachable(
+            return Some(Err(MeshCallError::Unreachable(
                 "ssh stream open timed out".into(),
             )));
         }
@@ -926,7 +934,7 @@ async fn cached_exchange(
         // close is checked first, and a closed connection is a miss.
         Waited::Done(Err(e)) if conn.rx_datagrams() != heard.this && !is_closed(conn).await => {
             stream.reset();
-            Some(Err(A2aCallError::Unreachable(e.to_string())))
+            Some(Err(MeshCallError::Unreachable(e.to_string())))
         }
         Waited::Done(Err(_)) | Waited::Silent => {
             stream.reset();
@@ -934,7 +942,7 @@ async fn cached_exchange(
         }
         Waited::Unanswered => {
             stream.reset();
-            Some(Err(A2aCallError::Unreachable(
+            Some(Err(MeshCallError::Unreachable(
                 "ssh decision timed out".into(),
             )))
         }
@@ -1043,10 +1051,10 @@ fn decide(
     reused: bool,
 ) -> SshDialReply {
     match decision.body {
-        None => Err(A2aCallError::Protocol("empty ssh decision".into())),
-        Some(ssh_decision::Body::Refused(r)) => Err(A2aCallError::Refused(r.reason)),
+        None => Err(MeshCallError::Protocol("empty ssh decision".into())),
+        Some(ssh_decision::Body::Refused(r)) => Err(MeshCallError::Refused(r.reason)),
         Some(ssh_decision::Body::Accepted(a)) if a.host_keys.is_empty() => {
-            Err(A2aCallError::Protocol(
+            Err(MeshCallError::Protocol(
                 "ssh acceptance carried no host keys (version-skew fail-closed; upgrade the target)"
                     .into(),
             ))
@@ -1063,7 +1071,7 @@ fn decide(
 /// The daemon-facing outbound ssh handle (gortyn/2.1 P2-2): a clonable
 /// sender into the supervisor loop, obtained from
 /// [`MeshSupervisor::ssh_client`](crate::MeshSupervisor::ssh_client) between
-/// `start` and `run` — the [`crate::A2aClient`] pattern. The loop owns
+/// `start` and `run` — the [`crate::StoaClient`] pattern. The loop owns
 /// membership + address resolution and the dial-leg spawn; the PUMP runs on
 /// the caller's task (the supervisor loop never pumps ssh bytes, and proxd
 /// never terminates SSH).
@@ -1088,7 +1096,7 @@ impl EnqueuedSshDial {
     pub async fn wait(self) -> SshDialReply {
         self.reply
             .await
-            .map_err(|_| A2aCallError::SupervisorStopped)?
+            .map_err(|_| MeshCallError::SupervisorStopped)?
     }
 }
 
@@ -1103,7 +1111,7 @@ impl SshClient {
         &self,
         peer_device_uuid: String,
         target_service: String,
-    ) -> Result<EnqueuedSshDial, A2aCallError> {
+    ) -> Result<EnqueuedSshDial, MeshCallError> {
         let (reply, rx) = oneshot::channel();
         self.tx
             .send(Event::SshDial {
@@ -1112,7 +1120,7 @@ impl SshClient {
                 reply,
             })
             .await
-            .map_err(|_| A2aCallError::SupervisorStopped)?;
+            .map_err(|_| MeshCallError::SupervisorStopped)?;
         Ok(EnqueuedSshDial { reply: rx })
     }
 
@@ -1131,7 +1139,7 @@ impl SshClient {
         &self,
         peer_device_uuid: String,
         target_service: String,
-    ) -> Result<SshDialed, A2aCallError> {
+    ) -> Result<SshDialed, MeshCallError> {
         self.enqueue_open(peer_device_uuid, target_service)
             .await?
             .wait()
@@ -1162,7 +1170,13 @@ mod tests {
             }
         }
 
-        fn retains(&self, _peer: MeshId, _set: &AuthorizedSet, target_service: &str) -> bool {
+        fn retains(
+            &self,
+            _peer: MeshId,
+            _set: &AuthorizedSet,
+            target_service: &str,
+            _now: u64,
+        ) -> bool {
             target_service == "ssh"
         }
 
@@ -1367,7 +1381,7 @@ mod wire_tests {
                 }
             }
         }
-        fn retains(&self, _: MeshId, _: &AuthorizedSet, _: &str) -> bool {
+        fn retains(&self, _: MeshId, _: &AuthorizedSet, _: &str, _now: u64) -> bool {
             true
         }
         fn stream_closed(&self, peer: MeshId, info: SshStreamClosed) {
@@ -1866,7 +1880,7 @@ mod dial_tests {
     use tokio::sync::{mpsc, oneshot};
 
     use super::*;
-    use crate::a2a::A2aCallError;
+    use crate::MeshCallError;
 
     const HOST_KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeFakeFake";
     /// Generous outer bound for dial-completing awaits (the supervisor
@@ -2078,7 +2092,7 @@ mod dial_tests {
             .expect("the rejected open completes within the bound")
             .unwrap();
         assert!(
-            matches!(outcome, Err(A2aCallError::Unreachable(_))),
+            matches!(outcome, Err(MeshCallError::Unreachable(_))),
             "registration rejection is an unreachable peer, never a raw stream"
         );
         assert_eq!(
@@ -2123,7 +2137,7 @@ mod dial_tests {
             .expect("the failed open resolves within the bound")
             .unwrap();
         assert!(
-            matches!(outcome, Err(A2aCallError::Unreachable(_))),
+            matches!(outcome, Err(MeshCallError::Unreachable(_))),
             "a registered candidate's own open failure is unreachable, never a retry"
         );
         assert!(
@@ -2190,7 +2204,7 @@ mod dial_tests {
             .expect("no deadline fired on the wedged open")
             .unwrap();
         assert!(
-            matches!(&outcome, Err(A2aCallError::Unreachable(m)) if m.contains("timed out")),
+            matches!(&outcome, Err(MeshCallError::Unreachable(m)) if m.contains("timed out")),
             "got {:?}",
             outcome.map(|_| ())
         );
@@ -2241,7 +2255,7 @@ mod dial_tests {
                 .unwrap();
             assert_eq!(started.elapsed(), expected, "{case}: the moment");
             assert!(
-                matches!(&answer, Err(A2aCallError::Unreachable(m)) if m.starts_with(message)),
+                matches!(&answer, Err(MeshCallError::Unreachable(m)) if m.starts_with(message)),
                 "{case}: got {:?}",
                 answer.map(|_| ())
             );
@@ -2287,7 +2301,7 @@ mod dial_tests {
             .expect("the leg answers")
             .unwrap();
         assert!(
-            matches!(&answer, Err(A2aCallError::Unreachable(m)) if !m.starts_with("mesh dial")),
+            matches!(&answer, Err(MeshCallError::Unreachable(m)) if !m.starts_with("mesh dial")),
             "a heard conn's stream error is answered, got {:?}",
             answer.map(|_| ())
         );
@@ -2336,7 +2350,7 @@ mod dial_tests {
             .expect("the leg answers")
             .unwrap();
         assert!(
-            matches!(&answer, Err(A2aCallError::Unreachable(m)) if m.starts_with("mesh dial")),
+            matches!(&answer, Err(MeshCallError::Unreachable(m)) if m.starts_with("mesh dial")),
             "a closed cached conn must fall through, got {:?}",
             answer.map(|_| ())
         );
@@ -2358,7 +2372,7 @@ mod dial_tests {
         let answer = handshake(&*conn, Box::new(ours), "ssh").await;
         assert_eq!(started.elapsed(), FIRST_FRAME_TIMEOUT);
         assert!(
-            matches!(&answer, Err(A2aCallError::Unreachable(m)) if m == "ssh decision timed out"),
+            matches!(&answer, Err(MeshCallError::Unreachable(m)) if m == "ssh decision timed out"),
             "got {:?}",
             answer.map(|_| ())
         );
@@ -2395,7 +2409,7 @@ mod dial_tests {
             .expect("loop closure wakes the registration wait within the bound")
             .unwrap();
         assert!(
-            matches!(outcome, Err(A2aCallError::SupervisorStopped)),
+            matches!(outcome, Err(MeshCallError::SupervisorStopped)),
             "shutdown preserves the supervisor-stopped error"
         );
         assert_eq!(
@@ -2466,7 +2480,7 @@ mod dial_tests {
         })
         .await;
         match reply {
-            Err(A2aCallError::Refused(reason)) => assert_eq!(
+            Err(MeshCallError::Refused(reason)) => assert_eq!(
                 reason, "budget_exhausted",
                 "the append-only denial reason crosses verbatim"
             ),
@@ -2514,7 +2528,7 @@ mod dial_tests {
         })
         .await;
         match reply {
-            Err(A2aCallError::Protocol(msg)) => assert!(
+            Err(MeshCallError::Protocol(msg)) => assert!(
                 msg.contains("no host keys"),
                 "the skew refusal names the cause: {msg}"
             ),
@@ -2637,7 +2651,7 @@ mod dial_tests {
                 "{case}: the fall-through's moment"
             );
             assert!(
-                matches!(&answer, Err(A2aCallError::Unreachable(m)) if m.starts_with("mesh dial")),
+                matches!(&answer, Err(MeshCallError::Unreachable(m)) if m.starts_with("mesh dial")),
                 "{case}: the leg must fall through to a fresh dial, got {:?}",
                 answer.map(|_| ())
             );
@@ -2749,7 +2763,7 @@ mod dial_tests {
             .unwrap();
         assert_eq!(started.elapsed(), FIRST_FRAME_TIMEOUT);
         assert!(
-            matches!(&answer, Err(A2aCallError::Unreachable(m)) if m == "ssh decision timed out"),
+            matches!(&answer, Err(MeshCallError::Unreachable(m)) if m == "ssh decision timed out"),
             "got {:?}",
             answer.map(|_| ())
         );

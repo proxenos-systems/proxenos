@@ -11,8 +11,9 @@
 # runs `ios/tools/simulator-tests.sh --select <test-id> WORK_DIR` (the same
 # FFI build, vectors and output-dir arming and fresh simulator as CI's whole
 # run, on ONE `-only-testing:` identifier) and judges the result bundle's
-# counts that script writes. Exit 0 (MET) only when at least one test was
-# selected and at least one FAILED; `selected N, failed 0` exits 1 (VIOLATED).
+# counts that script writes. It prints `discriminate-ios: selected N, failed
+# M` and exits the way a test runner does: 0 when no selected test failed, 1
+# when one did.
 #
 # <test-id> is ONE `-only-testing:` identifier under the test target, as
 # xcodebuild spells a Swift Testing function: the target, the suite's TYPE
@@ -34,20 +35,24 @@
 # from that literal path, so simulator-tests.sh refuses a CARGO_TARGET_DIR set
 # anywhere else, before any probe or build (here, an instrument fault).
 #
-# The suite's parser is generic: panoptest sees only how this process ended.
-# An instrument fault (a refused identifier, a build that broke, no result
-# bundle, counts that do not parse, zero selected, a skip, an expected
-# failure, or an xcodebuild exit status that disagrees with the counts) must
-# not exit at all: it prints its `INSTRUMENT:` line and SIGKILLs itself,
-# which panoptest records as `instrument_error` (the discriminate-doc
-# convention). A skipped test never ran, so it must not read VIOLATED.
+# The suite's parser is `declared`, with `expect = "fail"`, the
+# discriminate-doc contract: when panoptest sets PANOPTEST_COUNTS_FILE, the
+# script writes `{"run": N, "failed": M}` there; MET (caught) when tests ran
+# and one failed, VIOLATED (the control) when none failed. Zero selected
+# writes `{"run": 0, "failed": 0}` and exits 3 (`instrument_error
+# (zero_selected)`). Every other instrument fault (a refused identifier, a
+# build that broke, no result bundle, counts that do not parse, a skip, an
+# expected failure, or an xcodebuild exit status that disagrees with the
+# counts) prints its `INSTRUMENT:` line and exits 3 without writing counts
+# (`instrument_error (unparseable_output)`). A skipped test never ran, so it
+# must not read VIOLATED.
 #
 # The simulator device: simulator-tests.sh deletes it in its EXIT trap. If
 # that delete failed, this script deletes it by udid (WORK_DIR/device.udid)
-# before any verdict or self-kill, since a SIGKILL runs no trap. A panoptest
-# timeout kills the whole process group, so nothing runs: the device
-# survives, booted, and its udid is the `device:` line in the run's
-# stdout.log; delete it with `xcrun simctl delete <udid>`.
+# before any verdict or instrument exit. A panoptest timeout kills the whole
+# process group, so nothing runs: the device survives, booted, and its udid
+# is the `device:` line in the run's stdout.log; delete it with
+# `xcrun simctl delete <udid>`.
 #
 # macOS only (Xcode and the iOS simulator). The table over this logic is
 # scripts/discriminate-ios-table.sh.
@@ -85,10 +90,15 @@ delete_device() {
 instrument() {
   delete_device
   echo "INSTRUMENT: $1"
-  kill -KILL $$
-  # Reached only if the self-kill failed: never fall through to a verdict.
-  # An exit code reads VIOLATED, never MET.
   exit 3
+}
+
+# Only when panoptest asked for them: a direct call (the table) reads the
+# exit code and the summary line.
+counts() {
+  [ -n "${PANOPTEST_COUNTS_FILE:-}" ] || return 0
+  printf '{"run": %d, "failed": %d}\n' "$1" "$2" >"$PANOPTEST_COUNTS_FILE" \
+    || instrument "could not write the counts to $PANOPTEST_COUNTS_FILE"
 }
 
 # The bare target selects every test (a splice anywhere would read MET for
@@ -146,7 +156,10 @@ done
 # An empty result (simulator-tests.sh writes it as `-`) is a summary that
 # cannot say how its run ended; the whole run refuses it too.
 if [ "$outcome" = "-" ]; then instrument "the result summary's result is empty: a bundle that cannot say how its run ended proves nothing"; fi
-if [ "$total" -eq 0 ]; then instrument "test id '$1' selected zero tests (result $outcome; a function needs its type name and its '()')"; fi
+if [ "$total" -eq 0 ]; then
+  counts 0 0
+  instrument "test id '$1' selected zero tests (result $outcome; a function needs its type name and its '()')"
+fi
 if [ "$skipped" -ne 0 ]; then instrument "$skipped selected test(s) skipped: a test that never ran proves nothing"; fi
 if [ "$xfail" -ne 0 ]; then instrument "$xfail expected failure(s) (withKnownIssue): neither a pass nor a failure"; fi
 if [ "$total" -ne $((passed + failed)) ]; then instrument "the bundle counts $total tests but $passed passed and $failed failed"; fi
@@ -155,5 +168,6 @@ if [ "$total" -ne $((passed + failed)) ]; then instrument "the bundle counts $to
 # trusted.
 if [ "$failed" -eq 0 ] && [ "$rc" -ne 0 ]; then instrument "xcodebuild exited $rc although no counted test failed"; fi
 if [ "$failed" -gt 0 ] && [ "$rc" -eq 0 ]; then instrument "xcodebuild exited 0 although $failed test(s) failed"; fi
+counts "$total" "$failed"
 echo "discriminate-ios: selected $total, failed $failed"
-[ "$failed" -gt 0 ]
+[ "$failed" -eq 0 ]

@@ -7,7 +7,7 @@
 > under one root can hold a member its owner does not control, other than a relay's coordinator
 > (t13/85): a second person's seat, an organization's mesh (operator ruling rr-audit-read-1,
 > 2026-11-12).
-> **Filed:** 2026-11-12 — proxenos-cf, from rr-arbiter-session's reading while it fact-checked the
+> **Filed:** 2026-11-15 — proxenos-cf, from rr-arbiter-session's reading while it fact-checked the
 > phone-compose question batch; number assigned by proxenos-cf
 
 ## The gap
@@ -26,7 +26,7 @@ commit `8c40dc00`, `spikes/phone-compose/tests/loopback.rs`:
 pins: a member's own envelope is served the seat's audit log with enforcement off AND on, and
 the issuer is not tied to the connection (below).
 - **Clause 5 checks the wrapped grant only against the operation:** it decodes, it is not
-  `CapabilityIssue`, and it dominates the required grant (`crates/proxenos-kernel/src/a2a.rs:160-171`).
+  `CapabilityIssue`, and it dominates the required grant (`crates/proxenos-kernel/src/stoa.rs:160-171`).
   It consults nothing the root signed.
 - **No grant class covers an a2a read** (`crates/proxenos-grants/src/lib.rs:103-112`: SSH
   admission, SSH signing, inference egress, privileged command). So grant enforcement off or on,
@@ -41,7 +41,7 @@ the issuer is not tied to the connection (below).
   seat (`crates/proxenos-daemon/src/main.rs:1834-1838`; `crates/proxenos-mesh/src/supervisor.rs:4951-4955`).
 - **Only a member can ask, but any member's endpoint can carry any member's envelope:** the
   envelope's issuer is not tied to the connecting peer
-  (`crates/proxenos-mesh-cert/src/envelope.rs:409-414`; `crates/proxenos-daemon/src/a2a.rs:135-153`),
+  (`crates/proxenos-mesh-cert/src/envelope.rs:409-414`; `crates/proxenos-daemon/src/stoa.rs:135-153`),
   and only an admitted member endpoint can connect (`crates/proxenos-mesh/src/supervisor.rs:3176-3187`).
   RUN by the spike: one member's envelope was served over a keyless member's connection and over
   a third member's, and the seat's `mesh.a2a_served` rows named that issuer beside three
@@ -51,7 +51,7 @@ the issuer is not tied to the connection (below).
   key (t13/85's target) issues no request of its own, but its admitted endpoint keeps that
   carrier role.
 - **Each served read is recorded, not prevented:** it appends `mesh.a2a_served` to the serving
-  seat's own chain, fail-closed (`crates/proxenos-daemon/src/a2a.rs:247-275`).
+  seat's own chain, fail-closed (`crates/proxenos-daemon/src/stoa.rs:247-275`).
 
 In a single-owner mesh every member is the owner's, so the read crosses no owner boundary. The one
 member that is not the owner's is a hosted relay's coordinator; t13/85 and the operator's ruling

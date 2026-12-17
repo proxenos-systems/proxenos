@@ -165,3 +165,39 @@ answers the lead only if the lead is the cause, which no traced stall has shown.
 condition is unchanged: a stalled drop traced under debug logging, or a run of drops that
 recovers every time on a build that ships 1.4.1. No seat runs one yet: the fleet rollout is a
 separate operator decision.
+
+## 2026-11-24: the workspace moves to iroh 1.5.0 (not a close)
+
+The floor rises to iroh 1.5.0 (PR #876), whose 1.4.2 part closes three ways the relay actor could
+stop all outbound relay traffic, by the bump lane's read of the 1.4.1 to 1.5.0 diff: a relay
+connection waiting to reconnect now reads its inbox (a 64-slot channel,
+`src/socket/transports/relay/actor.rs:1410` in 1.5.0); an unreachable relay connection other than
+the home relay now exits; and a graceful close is now bounded in time and answers route queries.
+The home relay drains its inbox once it is connected, so for these fixes to explain a stall that
+outlasts the network's return, a second relay connection would have to stay unreachable or stuck
+closing, and this note's evidence does not show one. What would show it: a test that makes more
+than 64 `network_change()` calls with an unreachable relay in the relay map, expecting 1.4.1 to
+wedge and 1.5.0 not to; or a run across a real drop with `iroh=debug`. Neither was run. The closing
+condition is unchanged, read with 1.5.0 for 1.4.1: the coordinator dial is bounded, and either a
+stalled drop reproduces under debug logging and the cause is fixed (here or upstream), or a run of
+drops on a build that ships 1.5.0 recovers every time.
+
+## Ships open for Gate BETA (2026-12-12)
+
+The line under which the beta ships with this item open, as the operator accepted it
+(rr-0157-shipopen-1):
+
+future/0157 ships open for Gate BETA (operator, 2026-12-12). Shipped: the coordinator dial is
+bounded (F1, #590), and the workspace carries iroh 1.5.0 (#876), whose relay fixes close three ways
+outbound relay traffic could stop. Not shown: that a seat whose network drops and returns always
+recovers; no stalled drop has been traced and no run of drops is recorded on a 1.5.0 build. The
+beta's residual: a seat can stay off the mesh after its network returns, until proxd restarts.
+
+*Note (2026-12-13):* "Shipped" in that line means merged to `main`; the relay fixes are as the
+2026-11-24 section above reads them from the 1.4.1 to 1.5.0 diff, with no test run; and the one
+recorded beta DMG (2026-11-15, the PRD's BETA-4) predates #876, so a tester has them only from a
+DMG built after it.
+
+The tester notice says so (`docs/beta/README.md`, "Joining, and keeping your mesh alive"). The
+item still closes by the condition above: a run of real network drops on a build that ships 1.5.0,
+recovering every time, or a stalled drop traced and its cause fixed.

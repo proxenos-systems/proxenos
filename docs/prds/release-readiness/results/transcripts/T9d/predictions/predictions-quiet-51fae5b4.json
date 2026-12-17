@@ -1,0 +1,37 @@
+{
+  "rows": {
+    "X1": {
+      "verdict": "met",
+      "counts": {
+        "run": 1,
+        "passed": 0,
+        "failed": 1
+      },
+      "failing": [
+        "proxenos-ipc transport::tests::a_handshake_the_deadline_ends_frees_its_share"
+      ],
+      "first_issue": "crates/proxenos-ipc/src/transport.rs:2523"
+    },
+    "X2": {
+      "verdict": "met",
+      "counts": {
+        "run": 1,
+        "passed": 0,
+        "failed": 1
+      },
+      "failing": [
+        "proxenos-ipc transport::tests::a_handshake_the_deadline_ends_frees_its_share"
+      ],
+      "first_issue": "crates/proxenos-ipc/src/transport.rs:2517"
+    },
+    "control-ipc-quiet": {
+      "verdict": "violated",
+      "counts": {
+        "run": 3,
+        "passed": 3,
+        "failed": 0
+      },
+      "failing": []
+    }
+  }
+}

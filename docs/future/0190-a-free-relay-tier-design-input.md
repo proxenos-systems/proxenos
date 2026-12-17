@@ -595,7 +595,9 @@ ends it.
   - the root's custody class (`key_provenance`);
   - the device's keys (its endpoint id and capability key);
   - the device ID (UUID);
-  - `not_after`, which shows when the cert was last signed (plus 30 days).
+  - `not_after`, which shows when the cert was last signed (plus the signer's
+    validity: 30 days, 90 from a phone build carrying `future/0130`'s
+    2026-10-11 change).
 
   The token carries the WHOLE cert, so a future multi-seat `user_id` or a
   non-empty `allowed_routes` would reach free relays too. Rule 12 and the
@@ -842,7 +844,7 @@ The base is S2's round-1 copy (M8), corrected by rounds 2 and 3.
   used to be in your mesh, can see when it connects to and leaves a free
   relay."
 - **Revocation:** "A device you remove keeps using free relays until its
-  certificate expires (currently 30 days), and meanwhile it can use your
+  certificate expires (currently 90 days), and meanwhile it can use your
   mesh's free allowance. It could also get your mesh blocked."
 - **Delete:** "After you delete this mesh's free registration, this phone can't
   register a free mesh again until <cooldown> has passed."
@@ -1048,6 +1050,8 @@ S2's proposed fix.
     can become admissible later. The ratified remaining-life form and its
     approved qualification are in the [T8 PRD](../prds/release-readiness/t8-free-relay-tier.md)
     §D8; this older 31-day proposal does not govern that build.
+    (A phone build carrying `future/0130`'s 2026-10-11 change mints 90-day
+    certs, so a 31-day cap would refuse every cert it signs.)
 
 **The residual risks**
 - **a. No cross-mesh isolation at the relay.**
@@ -1058,9 +1062,12 @@ S2's proposed fix.
   - So an endpoint of mesh A that learns an endpoint id of mesh B can push
     datagrams at B. B drops them, but B's downlink and the box still carry
     them.
-  - It is also a liveness probe. An admitted client can send B a QUIC
-    Initial, and B's handshake completes before rejection. A former member
-    knows B's endpoint ids.
+  - It is also a liveness probe, narrowed by `owed/release-readiness/t8/11`
+    (PR #880, 2026-11-26): B leaves a dial the relay attributes to a
+    non-member unanswered before the handshake, but B's QUIC layer still
+    answers a malformed or wrong-version packet statelessly, so the silence
+    does not hide B from a prober on its relay (`invariants.md`, the mesh
+    admission rule). A former member knows B's endpoint ids.
   - Steady-connection estimate: the sender's rate times its connection cap;
     reconnects add fresh credit (§3). The box cap bounds total spend.
   - It already exists on hosted paid relays; a free box makes it cheaper to
@@ -1087,10 +1094,16 @@ S2's proposed fix.
   operator decision 12, and the sweep enforces the bound.
   - Who keeps access: a removed device, an older cert of a current device, or
     a thief of a seat's transport key.
-  - For how long: until that cert's `not_after`. Today's ceremony mints certs
-    for 30 days. Since release-readiness T8.3 (2026-10-21), every verifier
-    refuses a cert with more than 90 days plus one day of remaining life
-    (`future/0130`; open finding #19).
+  - For how long: until that cert's `not_after`. The signer's default
+    lifetime is 90 days from a phone build carrying `future/0130`'s
+    2026-10-11 change, 30 before it (`defaultValiditySeconds`,
+    `ios/ProxenosRoot/ProxenosRoot/CeremonyEngine.swift:17`); the last
+    ceremony (epoch 31, 2026-10-22) minted 30-day certs
+    (`docs/prds/gortyn/results/M8-fleet-ops.md`). Since release-readiness
+    T8.3 (2026-10-21), every verifier refuses a cert with more than 90 days
+    plus one day of remaining life (`MEMBER_CERT_MAX_REMAINING_LIFE_SECS` +
+    `MEMBER_CERT_CLOCK_SKEW_SECS` in `crates/proxenos-mesh-cert/src/lib.rs`;
+    `future/0130`; open finding #19).
   - What they can do meanwhile: use the mesh's free allowance, and possibly
     get the mesh blocked.
   - Confidentiality stays at the seats.

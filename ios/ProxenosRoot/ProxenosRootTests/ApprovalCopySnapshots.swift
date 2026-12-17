@@ -112,7 +112,7 @@ struct ApprovalCopySnapshots {
         try write(
             VStack(alignment: .leading, spacing: 12) {
                 RelayPathRow(
-                    title: "Proxenos Relay Subscription",
+                    title: "Relay Subscription",
                     detail: "For the mesh this phone roots, not this phone or an account",
                     hub: "antenna.radiowaves.left.and.right", tint: .blue)
                 RelayPathRow(

@@ -32,7 +32,7 @@
 
 **[14](./14-no-age-gate-on-in-sandbox-harness-installs.md)** no minimum package age on installs a harness makes inside its sandbox — Owed · design-input · later-phase.
 
-**[15](./15-no-ci-age-check-on-human-bun-lock-edits.md)** no CI age check on a bun.lock change a person makes — Owed · hardening · later-phase.
+**[15](./15-no-ci-age-check-on-human-bun-lock-edits.md)** no CI age check on a bun.lock change a person makes — Fixed · hardening · later-phase. Fixed: PR #950 (2026-12-16) — shipped: `scripts/check-bun-lock-age.sh`, run by CI's `app` job on every PR before the install (705c3ba6, 5d222b8b): `bun-lock-age.ts` over a person's `app/bun.lock` change against the base lock (new releases at least 3 days old; each changed entry's dependency lists and integrity equal to the registry's), exempting exactly the targets of `bun audit fix --dry-run --json` over the BASE lock, with the verify job's guards (a plan was given; the copy was not written and gained no `node_modules`); deviation: no exceptions file (the operator's pick, rr-bun-lock-age-1), so a fix bun does not pick itself still waits 3 days; pins, `autofix-table`'s pr-gate rows, one cited batch at a3c895aa, each run printing all 61 rows; panoptest grades these verdicts weak (exit code only), so each run's PASS and FAIL counts are the evidence: splice S8 (`d958a8fa89f7d6ea`), no targets: `20261216-082725Z-51787-000000` VIOLATED, 60 PASS, 1 FAIL (b_target); S9 (`0f8f5fdd23fcae15`), the dry run over the PR's lock: `20261216-082729Z-53028-000000` VIOLATED, 59 PASS, 2 FAIL (b_over_base; b_plan_writes, because the splice puts the copy back and so undoes that row's write); S10 (`8b4faff28abd05f8`), no plan guard: `20261216-082732Z-54304-000000` VIOLATED, 60 PASS, 1 FAIL (b_no_plan); S11 (`3f1b12860557ab34`), no write guard: `20261216-082736Z-55569-000000` VIOLATED, 59 PASS, 2 FAIL (b_plan_writes, b_plan_installs); S1 (`220479a2df415b4a`), no node_modules check: `20261216-082739Z-56975-000000` VIOLATED, 60 PASS, 1 FAIL (b_plan_installs); S2 (`0359cedbee930825`), a missing base file not refused: `20261216-082743Z-58271-000000` VIOLATED, 58 PASS, 3 FAIL (the three b_no_base_* rows); control `20261216-082747Z-59528-000000` MET, 61 PASS, 0 FAIL
 
 **[16](./16-cargo-age-exceptions-are-self-service.md)** a Cargo age exception is not checked against advisory-db — Owed · hardening · later-phase.
 
@@ -48,9 +48,9 @@
 
 **[22](./22-a-branch-cut-before-c7acab73-cannot-take-main-by-merge.md)** a branch cut before `c7acab73` cannot take main by merge — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t9/23: unfiled -->
+**[23](./23-the-ios-bounded-egress-check-never-runs-in-ci-on-the-real-tree.md)** the iOS bounded-egress check never runs in CI on the real tree — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t9/24: unfiled -->
+**[24](./24-can-a-ruleset-path-rule-carry-the-signing-file-approvals.md)** can a ruleset path rule carry the signing-file approvals? — Owed · hardening · cost.
 
 **[25](./25-the-box-side-splice-staging-is-a-pointer-not-a-procedure.md)** the box-side splice staging for odin and mjolnir is a pointer, not a procedure — Owed · hardening · fix-optimization.
 
@@ -70,98 +70,258 @@
 
 **[33](./33-a-long-lived-integration-branch-takes-main-weekly.md)** a long-lived integration branch takes main weekly — Fixed · hardening · cost. Fixed: 39b2deeae02ec6833f45e5a7c6a2cb9ddd5ea022 (2026-11-09) — `docs/parallel-batch-protocol.md` §"A long-lived integration branch takes main weekly": such a branch takes main at least once a week, and sooner when main merges build, release or lockfile inputs, by merge commit. Deviation: the kickoff's "at most weekly" became "at least once a week", to follow the operator's 2026-11-06 decision that a week is the longest delay; the operator approved the wording on 2026-11-09. No pin: a prose process rule has nothing executable to splice, and there is no reminder workflow, by the operator's decision.
 
-<!-- owed/release-readiness/t9/34: unfiled -->
+**[34](./34-a-swift-test-has-no-discriminate-suite-so-a-pin-cannot-cite-a-run-id.md)** a Swift test has no discriminate suite, so its pin cannot cite a run id — Fixed · hardening · cost. Fixed: PR #851 (2026-11-14) and PR #942 (2026-12-15) — shipped: #851 the `discriminate-ios` suite (`scripts/discriminate-ios.sh`, one `-only-testing:` identifier through `simulator-tests.sh`) and its table `discriminate-ios-table`; #942 its verdict's counts through panoptest's `declared` parser (e4a33136); deviation: an instrument fault exits 3 with no counts, which panoptest reads as `instrument_error`, instead of the candidate fix's self-kill; pins, one cited batch at b78287ca with its predictions frozen first: `ProxenosRootTests/PeriodTextTests/aPaidOfferGetsNoLineSoItIsNeverCalledFree()` under a splice that drops `PeriodText.introLine`'s free-trial guard, `20261215-103117Z-28820-000000` MET 1 run, 1 failed, and its control `20261215-103152Z-31078-000000` VIOLATED 1 run, 0 failed; the whole run `ios-simulator` `20261215-103226Z-32951-000000` MET 248 run, 0 failed
 
 **[35](./35-compose-request-does-not-refuse-a-revoked-existing-uuid.md)** `compose-request` does not refuse an `--existing` uuid the installed snapshot lists as revoked — Owed · hardening · later-phase.
 
 **[36](./36-ci-installs-bun-with-no-integrity-check.md)** release and CI builds install bun with no integrity check — Owed · defect · medium · cost.
 
-**[37](./37-timing-tests-fail-under-host-load.md)** five timing-bound tests fail when the host is heavily loaded — Owed · defect · low · cost.
+**[37](./37-timing-tests-fail-under-host-load.md)** eight timing-bound tests fail on a busy host, three of them with no cause established — Owed · defect · low · cost.
 
 **[38](./38-windows-ci-runner-temp-dirs-grow-without-bound.md)** the Windows CI runner's temp folder grows without bound — Owed · defect · medium · cost.
 
-<!-- owed/release-readiness/t9/39: unfiled -->
+**[39](./39-a-new-members-endpoint-and-key-lines-two-line-limit-is-unpinned.md)** a two-or-more-line limit on a new member's endpoint and key lines is unpinned — Owed · limitation · later-phase.
 
 **[40](./40-sandbox-e2e-leaves-proxd-running-after-a-panic.md)** `sandbox_e2e` leaves its proxd running when the test panics — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t9/41: unfiled -->
+**[41](./41-the-approval-screens-petname-field-is-outside-the-screen-wide-glyph-check.md)** the approval screen's petname field is outside the screen-wide glyph check — Owed · limitation · cost.
 
-<!-- owed/release-readiness/t9/42: unfiled -->
+**[42](./42-the-approval-screens-wrapping-of-long-words-and-addresses.md)** the approval screen's wrapping of long words and addresses — Owed · limitation · cost.
 
 **[43](./43-the-relay-coordinator-endpoint-handshakes-before-it-refuses-a-stranger.md)** the relay's coordinator endpoint completes a stranger's handshake before it refuses it — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t9/44: unfiled -->
+**[44](./44-the-script-judged-discriminate-suites-record-no-counts-in-the-verdict.md)** the script-judged discriminate suites record no counts in the verdict — Fixed · hardening · cost. Fixed: PR #942 (2026-12-15) — shipped: `scripts/discriminate-{doc,shim,vitest,ios}.sh` write `{"run": N, "failed": M}` to panoptest's `declared` parser (`expect = "fail"`), and `discriminate-doc.sh` and `discriminate-shim.sh` refuse a selected ignored test as an instrument fault (e4a33136); deviation: an instrument fault now exits 3 with no counts instead of killing itself, a direct call exits as a test runner does (0 no failure, 1 a failure), and the vitest and ios table suites keep their own self-kill when their interpreter is missing; pins, one cited batch at b78287ca with its predictions frozen first: discriminate-doc `20261215-103022Z-24849-000000` MET 1 run, 1 failed (a splice that makes `CapabilityCheckPass`'s fields public) and its control `20261215-103036Z-25793-000000` VIOLATED 1 run, 0 failed; discriminate-ios `20261215-103117Z-28820-000000` MET 1 run, 1 failed and its control `20261215-103152Z-31078-000000` VIOLATED 1 run, 0 failed, each verdict's counts equal to the script's `selected N, failed M` line; an ignored doctest `20261215-103036Z-26010-000000` instrument_error (unparseable output, no counts); the tables `discriminate-doc-table` `20261215-102822Z-45893-000000` and `discriminate-ios-table` `20261215-102825Z-47123-000000` MET
 
 **[45](./45-the-evidence-check-cannot-see-a-proof-a-later-change-voids.md)** The evidence check cannot see a proof a later change voids — Owed · hardening · cost.
 
 **[46](./46-store-close-may-return-with-its-files-still-open-on-windows.md)** `Store::close` can return on Windows with its SQLite files still open — Owed · limitation · cost.
 
-**[47](./47-a-busy-slot-s-reclaim-has-no-bound.md)** A busy slot's reclaim has no bound — Owed · hardening · later-phase.
+**[47](./47-a-busy-slot-s-reclaim-has-no-bound.md)** A busy slot's reclaim has no bound — Fixed · hardening · later-phase. Fixed: PR #867, 312283db (2026-11-17) — candidate (b): a prune tick that finds a slot due for reclaim but its decision lock busy marks it prune-pending, every new intake on a marked slot (a member's publish and the door's) refuses as detached BEFORE it takes the decision lock, and the next tick takes the lock and reclaims it; a tick that finds the slot no longer due clears the mark; the intake reads the mark only while the slot is still due (da8d66c7), so a mark that a fill or a renewed horizon left behind refuses nothing; the bound is two ticks, provisional pending the review rounds; deviations: the mark is read outside the registry lock as a hint, and the detach is still decided under the lock; each intake's read of the mark has its own pin and splice, and the intake reads the mark as void while the slot has a live connection, as prune does (cf03ef99, #867's first review round); the two-tick bound holds when each decision in flight ends within a tick (the mark stops new intakes only). Proved to discriminate by the T9d batch at 65246aa3: the door's (slots.rs:417) by `a_slot_held_busy_at_every_tick_is_reclaimed_within_two_ticks` (S16, `door_offer` ignores the mark: `20261201-015913Z-60950-000000` MET at its predicted line), the publish path's (slots.rs:379) by `a_slot_held_busy_by_publishes_is_reclaimed_within_two_ticks` (S16p: `20261201-015921Z-61169-000000` MET at its predicted line), the still-due read by `a_mark_left_by_a_tick_during_a_fill_refuses_nothing_after_it` (S23: `20261201-020456Z-68806-000000` MET at its predicted line), and the live-connection read by `a_mark_on_a_slot_with_a_live_connection_refuses_nothing` (S26: `20261201-020507Z-69037-000000` MET at its predicted line); the agora control `20261201-015505Z-55858-000000` VIOLATED; release-readiness README, T9d's close text.
 
-<!-- owed/release-readiness/t9/48: unfiled -->
+**[48](./48-a-request-with-a-capability-key-the-certificate-shim-refuses-is-approved-then-fails-at-sign.md)** a request with a capability key the certificate shim refuses is approved, then fails at sign — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t9/49: unfiled -->
+**[49](./49-relay-entries-reach-the-approval-screen-unchecked.md)** look-alike and invisible characters in a relay entry reach the approval screen and are signed — Fixed · defect · medium · second-opinion. Fixed: #862 (0e2417a3, f0c473f5, 257218d8, 64c0c14c, 16fdae4b, 0dd2eb22, 92b76ea0, 5ee19801; the review round's c45fa904, 1f237c5d, 84cb419e, d8a93fc2, ad57763d; the second cross-model round's c93375a5, a2637c29, 99a309cc; the third's b57e4828, 73ac0788; the fourth's 0e505f42; the certified review's 5179f63b, 44c4669f; the delta review's 461e1606) (2026-11-17) — one relay set rule, `proxenos_mesh_cert::relay_set_input_errors`, now runs at all four doors: mint (both builders), the phone's request decode through the certificate shim, the desktop app's composer and the spike's composer. Each entry passes the input rule (`relay_entry_input_error`): the address must already be in the URL parser's canonical spelling and its host a DNS name (within DNS's length limits, no label starting or ending with a hyphen) or an IPv4 address, and the name and a present region must match the grant-id grammar; across the set, names and parsed addresses are unique. Each door names a refused entry by its own position, and no refusal shows an invisible or non-ASCII character from the entry. Verification of signed snapshots is unchanged. The pins were proved to discriminate in frozen batches (the first proof round at 92b76ea0 and 5ee19801; the review round's batches A to D; the second cross-model round's batches G to I; the third's J1 and the fourth's K1, re-run with the shim's arm and the preview slot's pin through panoptest's `discriminate-vitest` and `discriminate-shim` at 44c4669f, the frontend arms again through the fixed suite at 461e1606), each a panoptest run beside a VIOLATED panoptest control (the earlier vitest and plain cargo checks, superseded, are not counted); the run ids are in the README's T13r close text. ASCII look-alikes still pass (below).
 
-<!-- owed/release-readiness/t9/50: unfiled -->
+**[50](./50-the-approval-screens-information-density.md)** the approval screen's information density — Owed · deferred-feature · later-phase.
 
-<!-- owed/release-readiness/t9/51: unfiled -->
+**[51](./51-a-re-add-in-a-later-request-is-not-flagged.md)** a removed member's endpoint re-added in a later request is not flagged — Owed · hardening · cost.
 
 **[52](./52-the-review-checker-credits-nothing-when-git-s-hash-width-changes.md)** The PR review's coverage check credits nothing when git's hash width changes between writing and checking — Fixed · defect · moderate · cost. Fixed: PR #861, 10a77610 and 03c3e9b5 (2026-11-17) — `pinned_parts` diffs with `--full-index`, so the parts written and the parts recomputed are byte-identical whatever the object count; a log-only, numbers-only diagnostic printed to stderr right after the credit step: `part NNNN-K: first mismatching line N` for each Read part not covered and `file NNNN: K of P parts never Read` for a file no channel credited whose per-file diff had a Read, and on every run `N Reads of .review-diffs seen (D of P parts), M files credited by them`; deviation: that summary line is not this item's text ("by them", the arbiter's wording, since M counts only the per-file channel; "(D of P parts)" and the counted never-Read line, from #861's first review); pinned by `test_parts_written_at_one_hash_width_credit_when_recomputed_at_another`, the two diagnostic tests and the per-file credit tests, proved to discriminate by the T9c batch at 03c3e9b5 (control MET, S1–S10 each VIOLATED at its predicted failing tests, both frozen copies matched; release-readiness README, T9c's close text); the replay of #859's two runs credits 0 and 0 raw (no retro-certification) and 3 and 4 on the SYNTHESIZED copy; the first live proof, #859's certified `/review` delta, has not run when this closes.
 
-<!-- owed/release-readiness/t9/53: unfiled -->
+**[53](./53-the-relay-door-s-debug-lines-name-no-source-address-and-have-no-retention.md)** the relay door's debug lines name no source address, and their route, switch and retention are unsettled — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t9/54: unfiled -->
+**[54](./54-on-a-macos-exfat-mount-without-ownership-the-owner-only-checks-pass-on-every-file.md)** On a macOS exFAT mount without ownership, the owner-only checks pass on every file — Owed · limitation · cost.
 
-<!-- owed/release-readiness/t9/55: unfiled -->
+**[55](./55-the-reviews-report-step-depends-on-the-default-branchs-checker-and-git-settings.md)** The review's Report step depends on the default branch's checker and git settings, and three log details from #861 are loose — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t9/56: unfiled -->
+**[56](./56-the-bounded-egress-guard-reads-a-guarded-path-through-a-symlink.md)** the bounded-egress guard reads a guarded path through a symlink — Fixed · hardening · second-opinion. Fixed: #868 (19ba420b, 4ee79db4, 2fc11131, 67f5ffd8) (2026-11-20) — `ios/tools/assert-bounded-egress.sh` check 3 judges each of the nine signing paths by its tree entry, mode and blob, in the commit (HEAD), the index and the work tree (by lstat, never through a link, the path's own or a leading directory's; the executable bit as git would record it: the owner's, or, where core.fileMode is false, the index entry's regular mode, else 100644), and judges an approved entry's cited commit by its tree entry too: a symlink, a symlinked leading directory in the work tree (named there; in the commit or the index a path below a symlinked directory has no entry, so it reads absent and is refused as a deletion), a mode change, a gitlink or directory, or an unmerged index entry is refused by name, so is a signing path that is not a regular file at the base while any state still holds that entry's mode (a repair to a regular file passes only as a listed transition from the base's blob, held by its commit; a state holding that mode with another blob, a retargeted symlink, is also named as that change where the state's blob is read, and a work-tree symlink's blob is its target text's), and an unapproved blob or a missing entry gets a note naming its state (rr-guard-tree-entry-1; the leading directory, the base's refusal by name and the owner's bit from #868's first review, rr-868-r1-triage-1; the base's repair and core.fileMode from its delta review, rr-arb12-answer-1; the named change from its third review, rr-868-round3-fix-1). Pinned by the harness's M64 to M79 (`ios/tools/test-assert-bounded-egress.sh`): a symlink and a mode change in all three states (M64, M65) and in each state alone (M66 to M71), a cited commit holding the approved blob as a symlink (M72), a gitlink staged over the file (M73), a symlinked leading directory in the work tree alone (M74), a symlink committed at a signing path on the base (M75, which pins the base refusal's name; 3b7c0651's guard refused that tree too, through the work tree's symlink), that base repaired with no transition listed (M76), and that base's symlink retargeted in all three states (M77), in the index alone (M78) and in the work tree alone (M79); and two must-pass cases: that repair listed as an approved transition (P10), and core.fileMode=false with a signing file made executable in the work tree alone (P11). Proved to discriminate through the `bounded-egress-table` panoptest suite (rr-guard-tree-entry-suite-1): `20261118-213011Z-63017-000000` VIOLATED at 33271eb7 plus 19ba420b's harness cases and suite entry, with the guard unchanged, as a patch of sha256 d4d7b517… (the old guard: M64 to M73 MISS, each with the guard exiting 0; the other 77 lines ok; M0 reports all 19 check-3 cases missed), and `20261118-225744Z-62616-000000` MET at 19ba420b (87 ok, M0 all 19); then `20261118-235001Z-50337-000000` VIOLATED at 3b7c0651 plus the harness's M74 and M75, with the guard unchanged (M74 MISS with the guard exiting 0; M75 MISS with the guard exiting 1 for another reason, the work tree's symlink; the other 87 lines ok), and `20261119-002742Z-38469-000000` MET at 4ee79db4 (89 lines ok, M0 all 21); then `20261120-070249Z-98356-000000` VIOLATED at aa02f7c1 plus the harness's P10, P11 and M76 (P10, P11 and M76 MISS, each with the guard exiting 1: P10 and M76 on the base refusal, P11 on the work tree's mode; the other 89 lines ok; M0 all 22), and `20261120-070810Z-86520-000000` MET at the commit candidate, the diff 2fc11131 commits (92 lines ok, M0 all 22); then `20261120-110655Z-54965-000000` VIOLATED at 02ffbc0e plus round 3's harness patch (M77, M78 and M79 MISS, each with the guard exiting 1 without the wanted name; the other 92 lines ok; M0 all 25), and `20261120-111120Z-37236-000000` MET at the commit candidate, the diff 67f5ffd8 commits (95 lines ok, M0 all 25). Read, not pinned: the unmerged-index form of the not-a-regular-file refusal; the base's note printing beside a changed-in note; which executable bit the read takes where core.fileMode is true (the owner's); the stop on a failed core.fileMode read (any `git config` failure but an unset key, which reads as git's default, true); the stated limit (rr-868-r1-triage-1), a hand run on a mount that marks every file executable refusing every signing file, now holds only where core.fileMode is true; and the stop on a failing git in the entry helpers (checked by hand with a stand-in `git` failing only the base's `ls-tree`, then only `ls-files -s`: exit 1 at check 3, no check-3 PASS). The run-1 prediction listed the case lines, not the guard's notes the harness echoes under each MISS, and the new cases print in table order, between M46 and M47. M73's prediction rests on a plain-git measurement in a throwaway scratch repository, and so does the work-tree symlink's blob (git 2.54.0: the blob of the `readlink` text equals the index entry's blob). The core.fileMode=false rule rests on a plain-git measurement too (git 2.54.0, a scratch repository): an indexed 100644 file made executable is added as 100644, a 0644 file over an index 100755 entry as 100755, and a new executable file, or one over an index symlink, as 100644.
 
-<!-- owed/release-readiness/t9/57: unfiled -->
+**[57](./57-the-url-idna-stack-is-held-equal-only-in-graphs-that-build-proxenos-grants.md)** the url/IDNA stack is held equal only in graphs that build proxenos-grants — Owed · hardening · second-opinion.
 
-<!-- owed/release-readiness/t9/58: unfiled -->
+**[58](./58-loopback-only-mesh-endpoints-also-bind-ipv6-on-every-interface.md)** loopback-only mesh endpoints also bind IPv6 on every interface — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t9/59: unfiled -->
+**[59](./59-the-relay-door-serves-one-address-family-per-config.md)** the relay door serves one address family per config — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t9/60: unfiled -->
+**[60](./60-the-gate-and-ci-never-build-the-ceremony-spikes-binary-test-modules.md)** the gate and CI never build the ceremony spike's binary test modules — Fixed · hardening · cost. Fixed: #862 (f7576a8d) (2026-11-17) — the spike's pinned test step gains `--bin mesh-root` in `scripts/gate.sh`, in `.github/workflows/ci.yml` and in the `--no-run` copy in `.github/workflows/linux-hosted-cache.yml`, so mesh-root's own test module is built and run in the gate and in CI (rr-862-spike-pins-1). Two firing checks in a scratch copy: a mesh-root test module that does not compile, and a failing mesh-root test, each pass the old step (exit 0) and fail the new one (exit 101). The step's warm time is unchanged (4.1 to 4.2 s on mac-dev); an edit to `mesh_root.rs` adds about 1.6 s.
 
-<!-- owed/release-readiness/t9/61: unfiled -->
+**[61](./61-a-program-running-as-the-seats-own-user-can-race-the-joins-checks.md)** A program running as the seat's own user can race the join's checks and acts in the state directory — Owed · limitation · cost.
 
 **[62](./62-concurrent-test-processes-can-inherit-a-sibling-s-stdout-pipe.md)** Concurrent test processes can inherit a sibling's stdout pipe end, so nextest flags LEAK on tests that hold nothing — Owed · limitation · cost.
 
-<!-- owed/release-readiness/t9/63: unfiled -->
+**[63](./63-the-citation-check-does-not-cover-owed-items-or-prds.md)** the tracker's citation check does not cover owed items or PRDs, so line-range citations into the release-readiness README drift silently — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t9/64: unfiled -->
+**[64](./64-odin-staging-drops-tracked-files-gitignore-re-includes.md)** odin's staging drops the tracked files `.gitignore` re-includes — Owed · defect · moderate · cost.
 
-<!-- owed/release-readiness/t9/65: unfiled -->
+**[65](./65-a-relay-row-missing-a-key-is-refused-without-its-position.md)** a relay row missing a key is refused without its position — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t9/66: unfiled -->
+**[66](./66-a-hosted-relay-s-coordinator-holds-state-for-every-stranger-it-refuses.md)** a hosted relay's coordinator holds state for every stranger it refuses — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t9/67: unfiled -->
+**[67](./67-the-local-appimage-build-does-not-check-bun-or-freeze-the-lockfile.md)** the local AppImage build does not check bun against the pin or freeze the lockfile — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t9/68: unfiled -->
+**[68](./68-two-hex-decoders-outside-the-join-take-a-leading-plus.md)** Two hex decoders outside the join take a leading `+` — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t9/69: unfiled -->
+**[69](./69-the-desktop-ceremony-composers-display-limits.md)** the desktop ceremony composer's display limits — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t9/70: unfiled -->
+**[70](./70-the-daemon-reads-under-mesh-without-judging-the-folder.md)** The daemon reads and writes under `mesh` without judging the folder as itself — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t9/71: unfiled -->
+**[71](./71-a-mint-s-seal-check-and-its-insert-share-one-hold-by-reading-only.md)** a mint's seal check and its insert share one hold by reading only — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t9/72: unfiled -->
+**[72](./72-eight-owed-blocking-lines-say-both-not-an-operator-ruling-and-kept-by-one.md)** eight owed Blocking lines say both "not an operator ruling" and "kept by" one — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t9/73: unfiled -->
+**[73](./73-flushcompact-s-hook-appends-undefined-and-can-match-its-own-compact-row.md)** /flushcompact's hook appends "undefined" to a bare compact and can match its own /compact row — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t9/74: unfiled -->
+**[74](./74-evidence-touched-does-not-read-pins-that-only-docs-cite.md)** `evidence.mjs touched` does not read pins that only docs cite — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t9/75: unfiled -->
+**[75](./75-a-census-of-pins-cited-in-closed-docs-before-the-public-release.md)** A census, before the public release, of pins cited in closed docs and edited since — Fixed · hardening · cost. Fixed: PR #910 (2026-12-09) and PR #932 (2026-12-12) — shipped `tools/evidence/evidence.mjs`'s `census` and the census record at `3ee931d6` (`docs/prds/release-readiness/results/t9-75-census/`); this close adds its delta at `9f122691` (`results/t9-75-census-delta-9f122691/`: no new row, no row in a new group; of the 8 pins their items name only in a new-form Fixed line's `pin` field, hand-checked from each item's last Fixed write, none changed in its span); deviation: no cited test is re-checked: 177 rows are pending t9/131, 117 rows t9/132 (both Blocking: No, rr-pins-census-dispo-1), 132 recorded as known; the count is a floor (the record's escape table); t9/134 (the close-texts branch has no self-test pin), t9/135 (a new-form Fixed line's pin is outside the census) and t9/74 (diffs after `9f122691`) stay open; pins: panoptest suites `evidence-self-test` and `t975-group`, #910's cited batch at `881d492c`: 2 controls MET, 12 splices VIOLATED (run ids in the PRD's SRC-1 close text; the ids and verdicts are committed in `results/t9-75-census-delta-9f122691/cited-runs-881d492c.tsv`, first recorded in #910's pull-request description)
 
-<!-- owed/release-readiness/t9/76: unfiled -->
+**[76](./76-ci-runners-md-says-linux-app-runner-is-unset-while-the-variable-is-set.md)** ci-runners.md says LINUX_APP_RUNNER is unset while the variable is set — Fixed · defect · minor · cost. Fixed: d3a48d0fcd4965737f95a51144b98d21845194d7 (2026-11-19) — corrected the two lines of `docs/build/ci-runners.md` (:17, the `linux-app-check`/`linux-app-build` row; :49, the hlin / syn row) from "unset"; f2fc6022c0387464357f1d9e8f5a1e000709dd5d (2026-11-20) rewords them to state no live value, and narrows :94 to the `linux` job. Deviation: the workflow comment below is not fixed here; owed t9/83. No pin: the change is prose, and a sentence has nothing executable to splice.
 
 <!-- owed/release-readiness/t9/77: unfiled -->
 
-<!-- owed/release-readiness/t9/78: unfiled -->
+**[78](./78-the-firecracker-share-test-checks-bun-s-bin-with-x-only.md)** the Firecracker share test checks bun's `.bin` with `-x` only — Owed · defect · minor · cost.
 
-<!-- owed/release-readiness/t9/79: unfiled -->
+**[79](./79-the-1-4-4-windows-guest-has-not-booted-on-hcs.md)** the Bun 1.4.4 Windows guest has not booted on HCS — Owed · defect · medium · cost.
 
-<!-- owed/release-readiness/t9/80: unfiled -->
+**[80](./80-a-non-administrator-account-on-mjolnir-for-unelevated-hcs-runs.md)** a non-administrator account on mjolnir for unelevated HCS runs — Owed · hardening · cost.
+
+**[81](./81-the-bounded-egress-guards-plist-count-stops-at-a-symlinked-app-directory.md)** the bounded-egress guard's plist count stops at a symlinked app directory — Owed · hardening · cost.
+
+**[82](./82-the-bounded-egress-guards-naming-and-p11s-pin-have-three-limits.md)** the bounded-egress guard's naming and P11's pin have three limits — Owed · hardening · cost.
+
+**[83](./83-ci-yml-comments-name-frigg-as-the-self-hosted-app-runner-while-ci-runners-md-names-the-guest-pool.md)** ci.yml's comments name frigg as the self-hosted app runner, while ci-runners.md names the guest pool — Owed · defect · minor · cost.
+
+**[84](./84-two-measured-cargo-update-forms-re-pick-unmoved-packages-dependencies.md)** Two measured cargo update forms re-pick unmoved packages' dependencies in the root lock — Owed · limitation · cost.
+
+**[85](./85-the-filed-check-s-history-walk-has-two-known-limits.md)** The Filed check's history walk has two known limits — Owed · limitation · cost.
+
+**[86](./86-a-large-review-range-cannot-certify-and-a-failed-certification-cannot-be-examined.md)** a large review range cannot certify, and a failed certification cannot be examined — Owed · limitation · cost.
+
+**[87](./87-the-approval-runners-cap-pin-can-lose-its-race-with-the-deadline-under-load.md)** the approval runner's cap pin can lose its race with the deadline under load — Owed · defect · low · cost.
+
+**[88](./88-key-and-join-creation-name-a-file-they-left-behind-on-some-failure-arms-not-all.md)** Key and join creation name a file they left behind on some failure arms, not all, in two copies of the approved clause — Owed · hardening · cost.
+
+**[89](./89-proxds-helper-waiting-signing-tests-time-out-in-local-gates-under-load.md)** proxd's helper-waiting signing tests time out in local gates under load — Owed · defect · low · cost.
+
+**[90](./90-two-closed-texts-still-say-buns-share-install-fails.md)** two closed texts still say bun's share install fails — Owed · limitation · cost.
+
+**[91](./91-t13ss-close-text-names-a-1-4-4-stub-as-refused.md)** T13s's close text names a 1.4.4 stub as refused — Owed · limitation · cost.
+
+**[92](./92-every-worktree-runs-the-primary-checkouts-git-hooks.md)** every worktree runs the primary checkout's git hooks — Owed · defect · low · cost.
+
+**[93](./93-the-macs-home-directory-path-is-in-committed-files-on-main.md)** the Mac's home directory path is in committed files on main — Owed · hardening · cost.
+
+**[94](./94-the-review-probe-ci-job-keeps-no-transcript-so-a-red-cannot-be-read.md)** the review-probe CI job keeps no transcript, so a red cannot be read — Owed · limitation · cost.
+
+**[95](./95-a-hosted-slot-s-install-decisions-run-on-the-relay-s-runtime-workers.md)** A hosted slot's install decisions run on the relay's runtime workers — Owed · hardening · minor · cost.
+
+**[96](./96-the-relay-door-s-four-bounds-have-no-measured-basis.md)** The relay door's six bounds have no measured basis — Owed · hardening · later-phase.
+
+**[97](./97-the-pre-push-address-check-skips-a-range-with-no-base-messages-included.md)** the pre-push address check skips a range with no base, messages included — Owed · hardening · cost.
+
+**[98](./98-evidence-touched-a-change-to-a-test-file-asks-no-re-verification-of-a-record-that-names-the-file-and-pins-no-function-in-it.md)** evidence touched: a change to a test file asks no re-verification of a record that names the file and pins no function in it — Owed · defect · moderate · cost.
+
+**[99](./99-a-revocation-signed-on-the-phone-reaches-the-relay-only-when-a-person-carries-the-file-to-a-seat.md)** A revocation signed on the phone reaches the relay only when a person carries the file to a seat, and nothing confirms it — Owed · defect · medium · later-phase.
+
+**[100](./100-two-nat-traversal-behaviours-of-the-quic-library-run-on-every-endpoint-with-no-off-switch.md)** Two NAT-traversal behaviours of the QUIC library run on every endpoint, with no off switch — Owed · defect · medium · cost.
+
+**[101](./101-a-root-signed-snapshot-has-byte-twins-and-the-first-installed-wins.md)** A root-signed snapshot has byte twins, and the first one installed wins — Owed · defect · low · cost.
+
+**[102](./102-installs-can-delay-the-hosted-relay-s-prune-tick.md)** Installs can delay the hosted relay's prune tick — Owed · defect · low · cost.
+
+**[103](./103-the-shared-key-file-loader-checks-the-mode-not-the-owner.md)** The shared key-file loader checks the mode, not the owner — Fixed · defect · low · cost. Fixed: PR #867, a8efbe2e (2026-11-28) — on Unix the shared loader also refuses a key file whose owner is not the process's effective user, after the mode check, with its own error (`KeyfileError::ForeignOwner`); deviation: the item's option text accepts root too, and this does not: a root-owned file is refused for a non-root process. Proved to discriminate by the T9d batch at 65246aa3: `a_key_file_owned_by_another_user_is_refused` (T1, the owner check removed from `check_unix`: `20261201-020443Z-68538-000000` MET, 1 run, 1 failed, at its predicted line, `keyfile.rs:655`); the mesh control `20261201-015551Z-56452-000000` VIOLATED, 1 run, 1 passed. Not pinned: the one line that passes the process's real effective user to the check; the Windows arm is unchanged. Release-readiness README, T9d's close text.
+
+**[104](./104-stranger-driven-error-lines-on-the-relay-s-https-listener-can-meet-the-journal-s-rate-limit.md)** Stranger-driven error lines on the relay's HTTPS listener can meet the journal's rate limit — Owed · defect · low · cost.
+
+**[105](./105-membership-after-a-certificate-s-expiry-on-the-relay.md)** Membership after a certificate's expiry on the relay — Owed · defect · low · cost.
+
+**[106](./106-the-relay-s-opt-in-event-sink-writes-on-the-runtime-s-workers.md)** The relay's opt-in event sink writes on the runtime's workers — Owed · hardening · later-phase.
+
+<!-- owed/release-readiness/t9/107: unfiled -->
+
+**[108](./108-the-single-mesh-run-leaves-its-relay-serving-when-the-coordinator-fails-to-start.md)** A relay client can outlive agora's relay: `run`'s start-up error, and the relay library's spawn error and shutdown — Owed · hardening · later-phase.
+
+**[109](./109-agora-s-coordinator-drops-its-endpoint-at-shutdown-without-closing-it.md)** Agora's coordinator drops its endpoint at shutdown without closing it — Owed · hardening · later-phase.
+
+**[110](./110-on-macos-the-key-file-check-does-not-judge-a-key-file-s-extended-access-entries.md)** On macOS, the key-file check does not judge a key file's extended access entries — Fixed · defect · low · second-opinion. Fixed: PR #948 (2026-12-16) — shipped: `crates/proxenos-ipc/src/macos_acl.rs` reads a file's extended ACL on its open handle and reports any entry but a deny entry; every mesh key loader refuses a key file that carries one, the key create path checks the new file before the write and removes it, and the state directory is judged the same way when it is prepared (9a32cb42, rr-macos-acl-1); each refusal prints its fix with the path quoted, `chmod -R -N` for a directory (d336ea7d, a76c6b59, e0219265; rr-batch-d-fix1-1); the inherited copy is read by the create path's check, which finds the folder's inheritable allow entry on the new key file; deviation: no run read whether another local user can read a key through such an entry, and a path holding a single quote still breaks the quoted fix; pins, record T9e, at 5e9ed2a5: splice S3v2 (`66f5f518da85f2bb`), an allow entry read as none: `20261216-190500Z-25018-000000` MET, 3 run / 3 failed; S4v2 (`0ed672520f2979af`), a deny entry refuses: `20261216-190521Z-33890-000000` MET, 2 run / 2 failed; S5v4 (`a9206dc3601c5544`), no check at create: `20261216-190549Z-45478-000000` MET, 2 run / 1 failed (`a_key_that_would_inherit_an_allow_entry_is_never_written`); S6v2 (`92c43ab12085bc17`), no check on the state directory: `20261216-190556Z-46308-000000` MET, 1 run / 1 failed; S7v4 (`93cd1f7fce776864`), no check at load: `20261216-190625Z-50595-000000` MET, 2 run / 1 failed (`a_key_file_with_an_extended_allow_entry_is_refused`); S15v3 (`7ee19b4ea5d2e881`), the path unquoted: `20261216-190848Z-90327-000000` MET, 2 run / 2 failed, and `20261216-190900Z-94547-000000` MET, 1 run / 1 failed; S16v3 (`aa43b077ab6e1b3b`), a directory's fix not recursive: `20261216-190945Z-13449-000000` MET, 2 run / 1 failed, and `20261216-190955Z-19819-000000` MET, 1 run / 1 failed; S18v2 (`b736218af791462f`), the refusal names the temp file: `20261216-191043Z-39155-000000` MET, 2 run / 1 failed; controls `20261216-191254Z-95116-000000` VIOLATED, 13 run / 13 passed, and `20261216-191302Z-97355-000000` VIOLATED, 2 run / 2 passed
+
+**[111](./111-the-windows-key-file-check-does-not-judge-the-key-file-s-owner.md)** The Windows key-file check does not judge the key file's owner — Owed · defect · low · second-opinion.
+
+**[112](./112-the-hosted-relay-s-coordinator-endpoint-keeps-the-quic-library-s-port-mapping-and-network-probes.md)** The hosted relay's coordinator endpoint keeps the QUIC library's port mapping and network probes — Owed · hardening · second-opinion.
+
+**[113](./113-evidence-touched-a-merge-of-the-base-whose-resolution-drops-the-bases-change-inside-a-pin-reads-as-no-change.md)** evidence touched: a merge of the base whose resolution drops the base's change inside a pin reads as no change — Owed · defect · low · cost.
+
+**[114](./114-flushcompact-s-typed-and-automatic-paths-queue-their-pair-from-two-copies.md)** /flushcompact's typed and automatic paths queue their pair from two copies — Owed · deferred-refinement · fix-optimization.
+
+<!-- owed/release-readiness/t9/115: unfiled -->
+
+<!-- owed/release-readiness/t9/116: unfiled -->
+
+<!-- owed/release-readiness/t9/117: unfiled -->
+
+<!-- owed/release-readiness/t9/118: unfiled -->
+
+<!-- owed/release-readiness/t9/119: unfiled -->
+
+<!-- owed/release-readiness/t9/120: unfiled -->
+
+**[121](./121-stripfences-toggles-on-either-fence-marker-so-a-citation-after-a-mixed-fence-is-hidden.md)** stripFences toggles on either fence marker, so a citation after a mixed fence is hidden — Owed · defect · minor · cost.
+
+**[122](./122-the-quote-check-finds-an-owed-id-in-any-track-so-a-reference-to-the-wrong-track-reads-found.md)** The quote check finds an owed id in any track, so a reference to the wrong track reads FOUND — Owed · defect · minor · cost.
+
+**[123](./123-git-destructive-guard-misses-wrapper-options-and-wrappers-it-does-not-list.md)** git-destructive-guard misses wrapper options and wrappers it does not list — Owed · limitation · cost.
+
+<!-- owed/release-readiness/t9/124: unfiled -->
+
+<!-- owed/release-readiness/t9/125: unfiled -->
+
+**[126](./126-evidence-touched-the-capture-check-s-trailer-parse-git-calls-merge-writer-rule-and-report-fields.md)** evidence touched: the capture check's trailer parse, git calls, merge-writer rule and report fields — Owed · deferred-refinement · cost.
+
+**[127](./127-the-change-text-check-s-not-found-parse-branch-name-fallback-and-range-forms-a-release-guard-for-t13-121.md)** The change-text check's NOT FOUND parse, branch-name fallback and range forms; a release guard for t13/121 — Owed · defect · minor · cost.
+
+<!-- owed/release-readiness/t9/128: unfiled -->
+
+**[129](./129-the-local-checks-private-disclosure-class-stops-on-product-doc-paths-and-test-names.md)** The local checks' private disclosure class stops on product doc paths and test names — Owed · limitation · cost.
+
+**[130](./130-evidence-touched-the-log-follow-self-test-row-does-not-discriminate-no-follow.md)** evidence touched: the log.follow self-test row does not discriminate --no-follow — Owed · defect · low · cost.
+
+**[131](./131-re-splice-the-177-cited-pins-that-changed-with-no-accepted-re-verified-trailer-since.md)** Re-splice the 177 cited pins that changed with no accepted Re-verified trailer since — Owed · hardening · cost.
+
+**[132](./132-re-point-or-annotate-the-117-cites-whose-test-moved-or-is-gone.md)** Re-point or annotate the 117 cites whose test moved or is gone — Owed · limitation · cost.
+
+**[133](./133-evidence-touched-keptby-takes-a-ruling-line-from-anywhere-in-the-body-not-git-s-trailer-block.md)** evidence touched: keptBy takes a Ruling: line from anywhere in the body, not git's trailer block — Owed · defect · trivial · cost.
+
+**[134](./134-the-census-self-test-reads-no-section-document-so-the-corpus-s-section-branch-has-no-pin.md)** The census self-test reads no section document, so the corpus's section branch has no pin — Owed · defect · minor · cost.
+
+**[135](./135-the-census-reads-only-backticked-names-so-a-new-form-fixed-line-s-pin-is-outside-it.md)** The census reads only backticked names, so a new-form Fixed line's pin is outside it — Owed · limitation · cost.
+
+**[136](./136-a-regressed-evidence-self-test-that-throws-instrumenterror-exits-2-which-the-pre-push-hook-passes-as-a-host-gap.md)** A regressed evidence self-test that throws InstrumentError exits 2, which the pre-push hook passes as a host gap — Owed · limitation · cost.
+
+**[137](./137-the-review-session-s-posture-is-claude-args-flags-not-a-managed-policy.md)** the review session's posture is claude_args flags, not a managed policy — Owed · hardening · later-phase.
+
+**[138](./138-the-review-s-medium-and-low-recipes-are-unread-at-the-new-pin.md)** the review's medium and low recipes are unread at the new pin — Owed · limitation · later-phase.
+
+**[139](./139-a-seat-that-redials-as-its-place-frees-can-wait-out-a-half-hello.md)** A seat that redials as its place frees can wait out a half hello — Owed · defect · low · later-phase.
+
+**[140](./140-the-store-s-windows-custody-refusal-prints-its-icacls-commands-with-the-folder-unquoted.md)** The store's Windows custody refusal prints its icacls commands with the folder unquoted — Owed · defect · low · second-opinion.
+
+**[141](./141-the-release-jobs-take-each-other-s-files-by-artifact-name-and-a-name-can-be-uploaded-twice.md)** The release jobs take each other's files by artifact name, and a name can be uploaded twice — Owed · hardening · medium · later-phase.
+
+<!-- owed/release-readiness/t9/142: unfiled -->
+
+<!-- owed/release-readiness/t9/143: unfiled -->
+
+**[144](./144-daemon-tests-on-a-mac-sometimes-time-out-waiting-for-proxd-to-start.md)** Daemon tests on a Mac sometimes time out waiting for proxd to start — Owed · defect · low · later-phase.
+
+<!-- owed/release-readiness/t9/145: unfiled -->
+
+<!-- owed/release-readiness/t9/146: unfiled -->
+
+<!-- owed/release-readiness/t9/147: unfiled -->
+
+<!-- owed/release-readiness/t9/148: unfiled -->
+
+<!-- owed/release-readiness/t9/149: unfiled -->
+
+<!-- owed/release-readiness/t9/150: unfiled -->
+
+<!-- owed/release-readiness/t9/151: unfiled -->
+
+<!-- owed/release-readiness/t9/152: unfiled -->
+
+<!-- owed/release-readiness/t9/153: unfiled -->
+
+<!-- owed/release-readiness/t9/154: unfiled -->
+
+<!-- owed/release-readiness/t9/155: unfiled -->
+
+<!-- owed/release-readiness/t9/156: unfiled -->
+
+<!-- owed/release-readiness/t9/157: unfiled -->
+
+<!-- owed/release-readiness/t9/158: unfiled -->
+
+<!-- owed/release-readiness/t9/159: unfiled -->
+
+<!-- owed/release-readiness/t9/160: unfiled -->
 
 <!-- tracker:index:end -->

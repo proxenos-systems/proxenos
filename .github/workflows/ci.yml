@@ -94,10 +94,15 @@ jobs:
     permissions:
       contents: read
       actions: read # the merge_group run + jobs lookup in (a)
+      pull-requests: read # the queue's newest entry in `route`
     env:
       GH_TOKEN: ${{ github.token }}
     outputs:
       run: ${{ steps.decide.outputs.run }}
+      # 'true' lets a job's routing lever (vars.*_RUNNER) send it to a
+      # self-hosted runner; anything else keeps it on its hosted default.
+      # Every lever reads it (scripts/ci-gate-table.py pins each one).
+      self_hosted_ok: ${{ steps.route.outputs.self_hosted_ok }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -156,6 +161,75 @@ jobs:
           fi
           [ "$found" -eq 0 ] || fail "remove it before this lands: retitle (then push, for a fresh run), or replay the change as new commits on a branch from current main"
           echo "no push-skip directive in $scanned commit(s) of $BASE..$HEAD_SHA${TITLE:+ or the PR title}"
+      - id: route
+        # Whether this run's code may reach a self-hosted runner. A fork's pull
+        # request may not (go-public, REL-3's flip part): its jobs stay on
+        # hosted runners whatever a lever says, and may fail where a check
+        # needs owned hardware, which is accepted for now. A same-repository
+        # pull request, a push and a dispatch keep the levers as set.
+        #
+        # The merge queue runs on owned hardware, so the tree that lands gets
+        # the Firecracker live tier, and a fork's pull request is never
+        # enqueued: a wanted outside change is re-pushed as a branch here after
+        # review, and tools/fleet/enqueue.sh refuses a fork's. The web merge
+        # button bypasses that refusal, so this step is a tripwire: it reads
+        # the run's newest entry from the queue branch's name
+        # (gh-readonly-queue/<base>/pr-<N>-<sha>), looks up pull request N, and
+        # FAILS the run when its head is another repository's, or when the name
+        # or the lookup cannot be read, before any job reaches owned hardware.
+        # Each entry is the newest in its own group's run, so a fork's entry
+        # fails its own run; an entry queued behind it before that run fails,
+        # a window of minutes (ci-gate waits for the jobs that do not need
+        # preflight), runs on owned hardware with the fork's change in its tree
+        # (PRD REL-3, its flip part).
+        #
+        # This is routing and a tripwire against mistakes, not a security
+        # boundary: a fork's PR run executes the fork's own copy of this file,
+        # and so does its queue run, so a fork that edits this step, or adds a
+        # workflow, defeats the tripwire.
+        # The boundary is fork-run approval, never approving a fork's run while
+        # a self-hosted runner exists, never enqueueing a fork's pull request,
+        # and the cutover before outside contributions
+        # (docs/build/self-hosted-ci-runner.md, "The go-public transition").
+        #
+        # The output is written once, as the step's last act, and a failed
+        # write fails the step. No continue-on-error: a crash fails preflight,
+        # and the run with it, rather than quietly sending a queue run hosted.
+        timeout-minutes: 2
+        env:
+          EVENT: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          HEAD_REF: ${{ github.event.merge_group.head_ref }}
+          BASE_REF: ${{ github.event.merge_group.base_ref }}
+        run: |
+          set -uo pipefail
+          route() {
+            echo "self_hosted_ok=$1" >>"$GITHUB_OUTPUT" || { echo "::error::cannot write self_hosted_ok"; exit 1; }
+            echo "self_hosted_ok=$1: $2"; exit 0
+          }
+          tripwire() { echo "::error::merge queue: $1; a fork's pull request is never enqueued (dequeue it, and re-push the reviewed change as a branch here)"; exit 1; }
+          case "$EVENT" in
+            push | workflow_dispatch) route true "$EVENT; the routing levers apply as set" ;;
+            pull_request)
+              [ -n "$HEAD_REPO" ] && [ "$HEAD_REPO" = "$REPO" ] && route true "the head is a branch of $REPO"
+              route false "the head repository ${HEAD_REPO:-<none: a deleted fork>} is not $REPO; hosted runners only" ;;
+            merge_group)
+              base="${BASE_REF#refs/heads/}"
+              [[ "$HEAD_REF" =~ ^refs/heads/gh-readonly-queue/(.+)/pr-([1-9][0-9]*)-[0-9a-f]{40}$ \
+                && "${BASH_REMATCH[1]}" == "$base" ]] \
+                || tripwire "cannot read a pull request number from the queue branch ${HEAD_REF:-<none>} (base ${base:-<none>})"
+              number="${BASH_REMATCH[2]}"
+              pr="$(gh api "repos/$REPO/pulls/$number" </dev/null)" \
+                || tripwire "cannot look up pull request #$number"
+              head="$(jq -er 'if type == "object" and (.head | type) == "object"
+                then (.head.repo.full_name // "<none: a deleted fork>") else error("not a pull request") end' <<<"$pr")" \
+                || tripwire "cannot read pull request #$number's head repository"
+              [ "$head" = "$REPO" ] || tripwire "#$number's head repository $head is not $REPO"
+              route true "merge_group; its newest entry #$number is a branch of $REPO" ;;
+          esac
+          echo "::warning::no routing rule for $EVENT; routing to hosted runners only"
+          route false "no routing rule for $EVENT"
       - id: decide
         env:
           EVENT: ${{ github.event_name }}
@@ -229,29 +303,37 @@ jobs:
     if: ${{ !cancelled() && needs.preflight.outputs.run == 'true' }}
     # One repo variable is the whole failover lever. Unset (the default) routes
     # here exactly as before; set to the self-hosted label it routes to frigg,
-    # and unsetting it reverts instantly with no deploy. Every self-hosted
+    # and unsetting it reverts with no deploy, for jobs queued after the unset
+    # (a job's runner is chosen when it is queued): a queue entry whose job
+    # already waits is dequeued and enqueued again with fresh merge words, its
+    # run cancelled, or left to the queue's 120-min check timeout
+    # (docs/release-engineering-followups.md, the queue's hotfix paragraph).
+    # Every self-hosted
     # divergence below keys off the built-in `runner.environment` context
     # ('github-hosted' | 'self-hosted'), so no label plumbing is needed and the
     # job stays green on both. Design + measurements:
     # docs/build/self-hosted-ci-runner.md
     #
-    # The lever routes PULL REQUESTS only. Queue and main-push runs are hosted,
-    # so the two guests serve nothing but PRs. With the merge queue, each queued
-    # PR adds a run, up to three at once, and a main push that fast-forwards a
-    # green queue run skips this lane anyway.
-    # The cost was accepted on 2026-10-08: the tree that lands gets no
-    # Firecracker live tier (KVM, self-hosted only below). Every PR still runs
-    # it, against the main its run merged with. A slower queue run delays a
-    # landing; a slower PR run delays the author. linux-hosted-cache.yml keeps
-    # main's hosted rust-cache warm, since queue runs never save one.
-    runs-on: ${{ github.event_name == 'pull_request' && vars.LINUX_RUNNER || 'ubuntu-latest' }}
+    # The lever routes PULL REQUESTS and MERGE-QUEUE runs (queue runs since
+    # 2026-12-09; PRs only from 2026-10-08). The guest pool serves both: each
+    # queued PR adds a run, up to three at once, beside open PRs' runs. #910's
+    # PR run did this job in 12 min on guest eir-1; its hosted queue run took
+    # 36 min. The tree that lands now gets the Firecracker live tier (KVM,
+    # self-hosted only below). Main-push runs stay hosted: a push
+    # that fast-forwards a green queue run skips this lane anyway.
+    # linux-hosted-cache.yml keeps main's hosted rust-cache warm for the
+    # failover: with LINUX_RUNNER unset, queue runs queued after it are hosted
+    # again and restore that entry.
+    # self_hosted_ok (preflight's `route` step) keeps a fork's pull request on
+    # the hosted default whatever the lever says.
+    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.preflight.outputs.self_hosted_ok == 'true' && vars.LINUX_RUNNER || 'ubuntu-latest' }}
     # A self-hosted runner that wedges would otherwise hold a job for the 6-hour
     # default. Only the jobs that can land on hardware we own carry a timeout
     # (this one, linux-app-check and linux-app-build). The guests get 45. Hosted
     # gets 75, the linux-app-build budget: hosted was ~26 min warm (1585 s) and
     # a cold run, after a toolchain bump, is longer. The queue's check timeout
     # (120) bounds it from above.
-    timeout-minutes: ${{ github.event_name == 'pull_request' && vars.LINUX_RUNNER != '' && 45 || 75 }}
+    timeout-minutes: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.preflight.outputs.self_hosted_ok == 'true' && vars.LINUX_RUNNER != '' && 45 || 75 }}
     steps:
       - name: Free up runner disk
         # The linux job builds + embeds the real ~94 MB base image across every
@@ -288,6 +370,14 @@ jobs:
       - name: Reset tree, preserving ignored build caches (self-hosted)
         if: runner.environment == 'self-hosted'
         run: git clean -ffd && git reset --hard HEAD
+      - name: Start the resource sampler (self-hosted only, informational)
+        # Samples pressure, memory, swap, /tmp and disk every 5 s for the job's
+        # step summary and an artifact (owed t13/144: /tmp's peak on the
+        # guests). Lowest CPU and I/O priority, reads only, bounded log; it
+        # never fails the job (scripts/ci-resource-sampler.sh).
+        if: runner.environment == 'self-hosted'
+        continue-on-error: true
+        run: scripts/ci-resource-sampler.sh start
       - name: Pull Docker Hub images through the GHCR mirror (hosted)
         # podman tries the digest-pinned copies on ghcr.io first and falls back
         # to Docker Hub (scripts/ci-registry-mirror.sh says why).
@@ -321,12 +411,12 @@ jobs:
         if: runner.environment == 'github-hosted'
         with:
           # A queue entry's cache scope is restored by nothing but a retry of
-          # that entry, and the repo sits near its 10 GB cache budget: queue
-          # runs restore main's entries and write none.
+          # that entry, and the repo sits near its 10 GB cache budget: hosted
+          # queue runs (the failover) restore main's entries and write none.
           save-if: ${{ github.event_name != 'merge_group' }}
           # Named on both sides: it equals this job's id, but the refresh job's
-          # id differs, and linux-hosted-cache.yml must write the key queue
-          # runs restore. Naming it means a rename of either job cannot split
+          # id differs, and linux-hosted-cache.yml must write the key hosted
+          # queue runs (the failover) restore. Naming it means a rename of either job cannot split
           # them.
           shared-key: linux
           # The spike is its own workspace with its own target/, so without
@@ -370,7 +460,7 @@ jobs:
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Fetch this commit's Firecracker guest image (self-hosted only)
         if: runner.environment == 'self-hosted' && needs.guest-image-firecracker.result == 'success'
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: firecracker-guest-image
           path: ${{ runner.temp }}/fc-guest
@@ -446,6 +536,27 @@ jobs:
             echo "PROXENOS_REQUIRE_FIRECRACKER_TIER=1"
             echo "PROXENOS_TEST_FC_GUEST_DIR=${RUNNER_TOOL_CACHE}/proxenos-fc-guest-unpacked"
           } >>"$GITHUB_ENV"
+      - name: Share one base-image unpack across the daemon tests (self-hosted only)
+        # Every test proxd on Linux unpacks the ~0.9 GB base image into its
+        # own tempdir state dir unless a current copy is there; at the guests'
+        # concurrency those unpacks overran the runner's share of the /tmp
+        # tmpfs (owed/release-readiness/t13/144). The fixture
+        # (`link_shared_base_image`) unpacks once per image hash under this
+        # directory, on the runner's disk, and symlinks it into each state
+        # dir; it keeps one hash there and evicts the rest. Not under the
+        # Firecracker guard: a failed guest-image job still embeds the base
+        # image. Hosted runners leave it unset (the temp dir, disk-backed).
+        # A copy of this user's in /tmp is a leftover from a run without
+        # the variable; it is removed, as the embed step removes its own
+        # (the fixture makes only that one directory: its lock is inside).
+        # KEEP IN LOCKSTEP with nightly-cache-refresh.yml refresh-linux' copy
+        # (the variable's path).
+        if: runner.environment == 'self-hosted'
+        run: |
+          stale="${TMPDIR:-/tmp}/proxenos-test-base-image-u$(id -u)"
+          rm -rf -- "$stale" \
+            || echo "::warning::could not remove the leftover fixture copy ${stale}"
+          echo "PROXENOS_TEST_BASE_IMAGE_DIR=${RUNNER_TOOL_CACHE}/proxenos-base-image-unpacked" >>"$GITHUB_ENV"
       - name: rustfmt
         run: cargo fmt --all -- --check
       - name: clippy
@@ -478,10 +589,11 @@ jobs:
         # the package declares (for CARGO_BIN_EXE_*), so the 13 historical
         # harness and probe bins are `required-features = ["harness"]`
         # (grant-plane-25): this builds only the lib, mesh-root and
-        # coord-publish. Mirrors the step in scripts/gate.sh.
+        # coord-publish; `--bin mesh-root` also runs that binary's own test
+        # module (rr-862-spike-pins-1). Mirrors the step in scripts/gate.sh.
         run: >-
           cargo test --manifest-path spikes/iroh-mesh/Cargo.toml
-          --lib --test compose_mint --test coord_publish_hosted
+          --lib --bin mesh-root --test compose_mint --test coord_publish_hosted
       - name: test (nextest, serial-sandboxes enforced)
         # PROXENOS_REQUIRE_LANDLOCK turns every `DEFERRED[landlock-unenforceable]`
         # self-skip into a hard failure. The 9p share-confinement tests are the
@@ -581,13 +693,21 @@ jobs:
         # fetched, the Linux bundle's pinned, sha256-checked release. The
         # runner env file's
         # PROXENOS_FIRECRACKER_{BINARY,GUEST_KERNEL,GUEST_ROOTDISK} are
-        # overridden, never read; a runner without read-write /dev/kvm reports
-        # and skips. The embed step's job-level variables reach this step too:
-        # the sandbox tier ignores the embed, and the build sees the same
-        # value as every other step, so the variable costs no rebuild.
+        # overridden, never read. Without read-write /dev/kvm the embed step's
+        # PROXENOS_REQUIRE_FIRECRACKER_TIER should fail the daemon tests first,
+        # skipping this step (its if: has no always()); its /dev/kvm arm is for
+        # a runner where that gate did not fire. PROXENOS_REQUIRE_LIVE_SANDBOX
+        # makes the live fixture fail, naming what is missing, where it would
+        # otherwise skip to a pass (an unset or missing VMM, kernel or
+        # rootdisk). The egress clone arms stay opt-in behind
+        # PROXENOS_LIVE_INTERNET_TESTS, which this step does not set. The embed
+        # step's job-level variables reach this step too: the sandbox tier
+        # ignores the embed, and the build sees the same value as every other
+        # step, so the variable costs no rebuild.
         if: runner.environment == 'self-hosted'
         env:
           PROXENOS_LIVE_FIRECRACKER_TESTS: "1"
+          PROXENOS_REQUIRE_LIVE_SANDBOX: "1"
           FC_GUEST_RESULT: ${{ needs.guest-image-firecracker.result }}
         run: |
           set -euo pipefail
@@ -596,8 +716,8 @@ jobs:
             exit 0
           fi
           if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
-            echo "::notice::/dev/kvm is not read-write on this runner; skipping the live micro-VM tier."
-            exit 0
+            echo "::error::/dev/kvm is not read-write on this runner: the live micro-VM tier cannot run."
+            exit 1
           fi
           archive="${PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE:?the embed step did not run}"
           [ -s "$archive" ] || { echo "::error::guest archive missing or empty: $archive"; exit 1; }
@@ -631,6 +751,19 @@ jobs:
         # `contents: read`.
         if: always()
         run: scripts/ci-cache-report.sh
+      - name: Stop the resource sampler (self-hosted only, informational)
+        if: always() && runner.environment == 'self-hosted'
+        continue-on-error: true
+        run: scripts/ci-resource-sampler.sh stop
+      - name: Upload the resource sampler's log (self-hosted only, informational)
+        if: always() && runner.environment == 'self-hosted'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: resource-sampler-${{ github.job }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/resource-sampler.log
+          if-no-files-found: ignore
+          retention-days: 14
 
   macos:
     needs: preflight
@@ -643,10 +776,14 @@ jobs:
     # and a scalar would have to pick ONE label. `proxenos-ci` reads like a
     # future fleet-wide pool label, and the day it lands on a Linux box a
     # scalar match would route macOS jobs there silently. Unset ⇒ hosted
-    # macos-15, instantly, independent of the Linux levers — 15, not 14,
+    # macos-15 for jobs queued after the unset (the linux job's lever comment
+    # says what a waiting queue entry needs), independent of the Linux
+    # levers — 15, not 14,
     # because the approval-helper smoke below needs Swift 6 and the macOS 15
     # SDK (scripts/build-approval-helper-macos.sh).
-    runs-on: ${{ fromJSON(vars.MACOS_RUNNER || '"macos-15"') }}
+    # self_hosted_ok (preflight's `route` step) keeps a fork's pull request on
+    # the hosted default whatever the lever says.
+    runs-on: ${{ fromJSON(needs.preflight.outputs.self_hosted_ok == 'true' && vars.MACOS_RUNNER || '"macos-15"') }}
     # A self-hosted runner that wedges would otherwise hold a job for the
     # 6-hour default (the linux lane's timeout rationale). Hosted baseline is
     # ~5m; 60 covers a cold self-hosted build, tighten after measurement.
@@ -874,8 +1011,9 @@ jobs:
       - name: Cache report
         # Reports only, both runner types (see the script header): on hosted
         # it documents headroom, on self-hosted it shows whether the warm
-        # target/ is growing — fulla has no eviction timer yet, so this and
-        # the bootstrap disk floor are the visibility.
+        # target/ is growing — between nightly-cache-refresh.yml's wipes
+        # (refresh-macos), this and the bootstrap disk floor are the
+        # visibility.
         if: always()
         run: scripts/ci-cache-report.sh
 
@@ -901,12 +1039,17 @@ jobs:
     # JSON-label-ARRAY idiom for the same reason (the box is addressed by
     # its capability-label set, hardening §3.4/§4.1; a scalar would have
     # to pick ONE label and collide with fleet-wide labels). Unset ⇒
-    # hosted windows-latest, instantly, independent of the other levers —
+    # hosted windows-latest for jobs queued after the unset (the linux job's
+    # lever comment says what a waiting queue entry needs), independent of
+    # the other levers —
     # and since the z3 step below closed the prover gap, that fallback is
     # now a full gate rather than a coverage downgrade.
-    runs-on: ${{ fromJSON(vars.WINDOWS_RUNNER || '"windows-latest"') }}
-    # Bounds a wedged box. The self-hosted arm measures ~2 min warm; the
-    # hosted arm builds cold behind rust-cache and is the binding case.
+    # self_hosted_ok (preflight's `route` step) keeps a fork's pull request on
+    # the hosted default whatever the lever says.
+    runs-on: ${{ fromJSON(needs.preflight.outputs.self_hosted_ok == 'true' && vars.WINDOWS_RUNNER || '"windows-latest"') }}
+    # Bounds a wedged box. The self-hosted arm's measured job times are in
+    # docs/build/self-hosted-ci-runner-windows.md's limits; the hosted arm
+    # builds cold behind rust-cache and is the binding case.
     timeout-minutes: 60
     # Git for Windows sets core.autocrlf=true in its system config, which
     # writes every text file CRLF unless an eol rule says otherwise. Turned
@@ -933,6 +1076,7 @@ jobs:
         shell: bash
         run: git clean -ffd && git reset --hard HEAD
       - name: eol=lf paths are checked out LF
+        # KEEP IN LOCKSTEP with nightly-cache-refresh.yml refresh-windows' copy.
         # .gitattributes pins *.rs / *.sh / *.sql to LF because tests read them
         # byte for byte. A checkout made before a rule existed keeps its CRLF
         # files (checkout and reset rewrite only what changed), so a persistent
@@ -1149,6 +1293,26 @@ jobs:
           echo "windows_seam: 5/5 armed hermetic assertions passed"
           echo "live-gated inventory: 16/16 cases collected with live opt-ins unset"
           echo "note: nextest reports PASS for both assertions and in-test early returns; the live inventory does not claim those assertions ran"
+      - name: Cache report
+        # KEEP IN LOCKSTEP with nightly-cache-refresh.yml refresh-windows' copy.
+        # Reports only (see the script header): between the nightly wipes
+        # (refresh-windows), this and the bootstrap disk floor are the
+        # visibility into the warm target/. CI_CACHE_REPORT_TARGET_ONLY: this
+        # lane sizes target/ and free space only (the script header says why).
+        # A report never fails the job: a du that prints its total past an
+        # unreadable entry is a lower bound that still warns, a read with no
+        # number is printed as such, and continue-on-error covers a du over a
+        # grown target/ that hits the step timeout. The job's own timeout
+        # still binds the whole job, this step included. Skipped on a
+        # cancelled job: a superseded push must not hold the one Windows
+        # runner for a du.
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: bash
+        env:
+          CI_CACHE_REPORT_TARGET_ONLY: "1"
+        run: scripts/ci-cache-report.sh
 
   app:
     needs: preflight
@@ -1184,6 +1348,17 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         with:
           save-if: ${{ github.event_name != 'merge_group' }} # see linux's rust-cache step
+      - name: bun.lock package age (packages a PR adds are at least 3 days old)
+        # The package-age rule (operator ruling 2026-10-21) for a person's
+        # app/bun.lock change: bunfig's minimumReleaseAge only steers a
+        # resolve. Exempt: exactly the targets of `bun audit fix --dry-run`
+        # over the base lock (scripts/check-bun-lock-age.sh). Before the
+        # install, so no dependency code has run. PRs only, as the Cargo twin.
+        if: github.event_name == 'pull_request'
+        working-directory: .
+        run: |
+          git fetch --no-tags --depth=2 origin "$GITHUB_SHA"
+          scripts/check-bun-lock-age.sh HEAD^1
       - name: Install frontend dependencies
         run: bun install --frozen-lockfile
       - name: ts-rs codegen drift check
@@ -1234,9 +1409,9 @@ jobs:
     # checks (~2 min warm, ~10 cold) run beside the AppImage build instead of
     # in front of it, since that job is the workflow's critical path. Beside
     # it on HOSTED runners only: pointed at the self-hosted guest pool through
-    # vars.LINUX_APP_RUNNER, the two jobs and `linux` share two runners and
-    # queue. rust-cache keys each entry by job id, so this job's debug
-    # artifacts and that job's release ones never overwrite each other.
+    # vars.LINUX_APP_RUNNER, the two jobs and `linux` share the pool's four
+    # runners and queue. rust-cache keys each entry by job id, so this job's
+    # debug artifacts and that job's release ones never overwrite each other.
     # The two jobs' setup steps are one block written twice, and
     # scripts/ci-gate-table.py fails when they differ (bun aside, which only
     # the bundle needs).
@@ -1248,14 +1423,16 @@ jobs:
     # floor is a property of the ARTIFACT, not the host; on hosted the shim is
     # a transparent exec, so the commands below stay byte-identical on both.
     # Design + measurements: docs/build/self-hosted-ci-runner.md ("Phase 2").
-    runs-on: ${{ vars.LINUX_APP_RUNNER || 'ubuntu-22.04' }}
+    # self_hosted_ok (preflight's `route` step) keeps a fork's pull request on
+    # the hosted default whatever the lever says.
+    runs-on: ${{ needs.preflight.outputs.self_hosted_ok == 'true' && vars.LINUX_APP_RUNNER || 'ubuntu-22.04' }}
     # Same reasoning as the linux job: bound a wedged self-hosted box. Hosted
     # needs more room: the first hosted run after the lane moved back there
     # (2026-10-08, empty cache) took 44m57s, 30 min of it the AppImage build,
     # three seconds inside the old flat 45. A timed-out run saves no cache, so
     # a limit under the cold time would keep every run cold. 75 covers cold
     # plus growth; the self-hosted bound stays 45.
-    timeout-minutes: ${{ vars.LINUX_APP_RUNNER && 45 || 75 }}
+    timeout-minutes: ${{ needs.preflight.outputs.self_hosted_ok == 'true' && vars.LINUX_APP_RUNNER != '' && 45 || 75 }}
     steps:
       - name: Free up runner disk (in the background)
         # The desktop build pulls the GTK/webkit tree + the AppImage tooling on
@@ -1289,6 +1466,14 @@ jobs:
       - name: Reset tree, preserving ignored build caches (self-hosted)
         if: runner.environment == 'self-hosted'
         run: git clean -ffd && git reset --hard HEAD
+      - name: Start the resource sampler (self-hosted only, informational)
+        # Samples pressure, memory, swap, /tmp and disk every 5 s for the job's
+        # step summary and an artifact (owed t13/144: /tmp's peak on the
+        # guests). Lowest CPU and I/O priority, reads only, bounded log; it
+        # never fails the job (scripts/ci-resource-sampler.sh).
+        if: runner.environment == 'self-hosted'
+        continue-on-error: true
+        run: scripts/ci-resource-sampler.sh start
       - name: Pull Docker Hub images through the GHCR mirror (hosted)
         # podman tries the digest-pinned copies on ghcr.io first and falls back
         # to Docker Hub (scripts/ci-registry-mirror.sh says why).
@@ -1405,6 +1590,19 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
         run: scripts/ci-app-exec.sh cargo doc --no-deps -p proxenos-app --features desktop
+      - name: Stop the resource sampler (self-hosted only, informational)
+        if: always() && runner.environment == 'self-hosted'
+        continue-on-error: true
+        run: scripts/ci-resource-sampler.sh stop
+      - name: Upload the resource sampler's log (self-hosted only, informational)
+        if: always() && runner.environment == 'self-hosted'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: resource-sampler-${{ github.job }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/resource-sampler.log
+          if-no-files-found: ignore
+          retention-days: 14
 
   linux-app-build:
     needs: preflight
@@ -1430,14 +1628,16 @@ jobs:
     # floor is a property of the ARTIFACT, not the host; on hosted the shim is
     # a transparent exec, so the commands below stay byte-identical on both.
     # Design + measurements: docs/build/self-hosted-ci-runner.md ("Phase 2").
-    runs-on: ${{ vars.LINUX_APP_RUNNER || 'ubuntu-22.04' }}
+    # self_hosted_ok (preflight's `route` step) keeps a fork's pull request on
+    # the hosted default whatever the lever says.
+    runs-on: ${{ needs.preflight.outputs.self_hosted_ok == 'true' && vars.LINUX_APP_RUNNER || 'ubuntu-22.04' }}
     # Same reasoning as the linux job: bound a wedged self-hosted box. Hosted
     # needs more room: the first hosted run after the lane moved back there
     # (2026-10-08, empty cache) took 44m57s, 30 min of it the AppImage build,
     # three seconds inside the old flat 45. A timed-out run saves no cache, so
     # a limit under the cold time would keep every run cold. 75 covers cold
     # plus growth; the self-hosted bound stays 45.
-    timeout-minutes: ${{ vars.LINUX_APP_RUNNER && 45 || 75 }}
+    timeout-minutes: ${{ needs.preflight.outputs.self_hosted_ok == 'true' && vars.LINUX_APP_RUNNER != '' && 45 || 75 }}
     steps:
       - name: Free up runner disk (in the background)
         # The desktop build pulls the GTK/webkit tree + the AppImage tooling on
@@ -1471,6 +1671,14 @@ jobs:
       - name: Reset tree, preserving ignored build caches (self-hosted)
         if: runner.environment == 'self-hosted'
         run: git clean -ffd && git reset --hard HEAD
+      - name: Start the resource sampler (self-hosted only, informational)
+        # Samples pressure, memory, swap, /tmp and disk every 5 s for the job's
+        # step summary and an artifact (owed t13/144: /tmp's peak on the
+        # guests). Lowest CPU and I/O priority, reads only, bounded log; it
+        # never fails the job (scripts/ci-resource-sampler.sh).
+        if: runner.environment == 'self-hosted'
+        continue-on-error: true
+        run: scripts/ci-resource-sampler.sh start
       - name: Pull Docker Hub images through the GHCR mirror (hosted)
         # podman tries the digest-pinned copies on ghcr.io first and falls back
         # to Docker Hub (scripts/ci-registry-mirror.sh says why).
@@ -1604,12 +1812,25 @@ jobs:
         # downloads after the review. Only a push to main keeps one for 14
         # days, a week or two of "which merge broke it"; PR, queue and other
         # runs keep theirs 3. Releases ship from release.yml, never from these.
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ github.event_name != 'push' && 'proxenos-appimage-unoptimized' || 'proxenos-appimage' }}
           path: appimage-out/*.AppImage
           if-no-files-found: error
           retention-days: ${{ github.event_name == 'push' && 14 || 3 }}
+      - name: Stop the resource sampler (self-hosted only, informational)
+        if: always() && runner.environment == 'self-hosted'
+        continue-on-error: true
+        run: scripts/ci-resource-sampler.sh stop
+      - name: Upload the resource sampler's log (self-hosted only, informational)
+        if: always() && runner.environment == 'self-hosted'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: resource-sampler-${{ github.job }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/resource-sampler.log
+          if-no-files-found: ignore
+          retention-days: 14
 
   # DRIFT CONTRACT: .github/workflows/branch-bundles.yml carries dispatch-
   # triggered COPIES of the eight producer jobs below (bundle-sbom,
@@ -1648,7 +1869,7 @@ jobs:
           mkdir -p "${RUNNER_TEMP}/bundle-sbom"
           cargo sbom --output-format spdx_json_2_3 >"${RUNNER_TEMP}/bundle-sbom/cargo-sbom.spdx.json"
           jq -e '.spdxVersion == "SPDX-2.3"' "${RUNNER_TEMP}/bundle-sbom/cargo-sbom.spdx.json"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bundle-sbom
           path: ${{ runner.temp }}/bundle-sbom/cargo-sbom.spdx.json
@@ -1751,7 +1972,7 @@ jobs:
             node tools/licences/licences.mjs generate --artifact "$artifact" \
               --out "${RUNNER_TEMP}/licence-texts/${artifact}.txt"
           done
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name == 'workflow_dispatch'
         with:
           name: licence-texts
@@ -1891,7 +2112,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/guest/vmlinux
           key: ${{ steps.kernel-cache.outputs.cache-primary-key }}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: firecracker-guest-image
           path: ${{ runner.temp }}/guest/proxenos-firecracker-guest.tar.zst
@@ -2007,7 +2228,7 @@ jobs:
         # Without it build.rs embeds the empty placeholder and every seat
         # installing this bundle comes up with the micro-VM tier ABSENT — the
         # silent capability downgrade the macOS/Windows producers refuse.
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: firecracker-guest-image
           path: ${{ runner.temp }}/guest
@@ -2051,12 +2272,12 @@ jobs:
         # script, and never extracts the jailer.
         run: assets/firecracker-vmm/fetch.sh "${RUNNER_TEMP}/fc-vmm"
       - name: Fetch this commit's SBOM (made by bundle-sbom, which holds no id-token)
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: bundle-sbom
           path: ${{ runner.temp }}/bundle-sbom
       - name: Fetch this commit's licence texts (made by licence-texts, which holds no id-token)
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: licence-texts
           path: ${{ runner.temp }}/licence-texts
@@ -2087,7 +2308,7 @@ jobs:
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
           subject-path: ${{ env.PROXD_BUNDLE }}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: proxd-linux-x86_64
           path: |
@@ -2172,7 +2393,7 @@ jobs:
         run: |
           mkdir -p "$OUT_DIR"
           assets/macos-guest/build.sh
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-guest-image
           path: ${{ runner.temp }}/guest/proxenos-macos-guest.tar.zst
@@ -2234,7 +2455,7 @@ jobs:
         # hatch. The empty-file hatch the `macos` gate job uses would ship a
         # proxd whose AVF backend is disabled — a silent capability
         # downgrade for every seat installing the bundle.
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: macos-guest-image
           path: ${{ runner.temp }}/guest
@@ -2257,12 +2478,12 @@ jobs:
         # proxd. package-proxd-bundle.sh refuses a macOS bundle without it.
         run: scripts/build-approval-helper-macos.sh
       - name: Fetch this commit's SBOM (made by bundle-sbom, which holds no id-token)
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: bundle-sbom
           path: ${{ runner.temp }}/bundle-sbom
       - name: Fetch this commit's licence texts (made by licence-texts, which holds no id-token)
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: licence-texts
           path: ${{ runner.temp }}/licence-texts
@@ -2290,7 +2511,7 @@ jobs:
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
           subject-path: ${{ env.PROXD_BUNDLE }}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: proxd-macos-arm64
           path: |
@@ -2436,7 +2657,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/guest/bzImage
           key: ${{ steps.kernel-cache.outputs.cache-primary-key }}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-guest-image
           path: ${{ runner.temp }}/guest/proxenos-windows-guest.tar.zst
@@ -2497,7 +2718,7 @@ jobs:
         # The gate lanes run with the empty-placeholder hatch; a BUNDLE
         # embedding an empty guest would be a silent capability downgrade
         # for every seat installing it (the macOS producer's rationale).
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: windows-guest-image
           path: ${{ runner.temp }}/guest
@@ -2513,12 +2734,12 @@ jobs:
         shell: bash
         run: cargo build --release -p proxenos-daemon -p proxenos-test-client -p proxenos-ssh -p proxenos-hcs-helper
       - name: Fetch this commit's SBOM (made by bundle-sbom, which holds no id-token)
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: bundle-sbom
           path: ${{ runner.temp }}/bundle-sbom
       - name: Fetch this commit's licence texts (made by licence-texts, which holds no id-token)
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: licence-texts
           path: ${{ runner.temp }}/licence-texts
@@ -2548,7 +2769,7 @@ jobs:
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
           subject-path: ${{ env.PROXD_BUNDLE }}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: proxd-windows-x86_64
           path: |
@@ -2722,6 +2943,11 @@ jobs:
         # each shipped build's, so it can only over-report. `--target all`
         # covers the Windows-only edges; `-e features,normal` is the shipped
         # graph, not dev-deps.
+        # The same graph must not enable iroh-relay's `test-utils` either
+        # (ruling rr-relay-qad-client-1): it carries
+        # `CaTlsConfig::insecure_skip_verify`, a client that accepts any
+        # relay certificate. proxenos-agora turns it on for its QAD round-trip
+        # test, from dev-deps only.
         run: |
           set -euo pipefail
           # Capture, then grep: `if cargo tree | grep` reads grep's status, so
@@ -2732,6 +2958,10 @@ jobs:
             echo "::error::a shipped binary's graph enables a test-seams feature (W28)"; exit 1
           fi
           echo "test-seams guard holds: no shipped binary's graph enables test-seams."
+          if grep -F 'iroh-relay feature "test-utils"' <<<"$deps"; then
+            echo "::error::a shipped binary's graph enables iroh-relay's test-utils (rr-relay-qad-client-1)"; exit 1
+          fi
+          echo "test-utils guard holds: no shipped binary's graph enables iroh-relay's test-utils."
       - name: cargo-deny license + sources + bans gate
         # Every dependency must be redistributable under an AGPL-3.0-only
         # outbound (allow-list in deny.toml), and every dependency must
@@ -2822,9 +3052,9 @@ jobs:
     # so MSRV survives the queue being off. ci-gate requires it on
     # merge_group and on a push with run=true, and accepts it skipped on a
     # pull_request and under the push-skip rule.
-    # Hosted, not the self-hosted pool: the pool's two guests already carry
-    # the linux lane on every PR, and a second persistent toolchain there is
-    # state nothing reaps. No rust-cache either: a cold check is minutes, and
+    # Hosted, not the self-hosted pool: the pool's guests already carry the
+    # linux lane on every PR and queue entry, and a second persistent
+    # toolchain there is state nothing reaps. No rust-cache either: a cold check is minutes, and
     # the repo sits near its cache budget.
     needs: preflight
     if: needs.preflight.outputs.run == 'true' && (github.event_name == 'merge_group' || github.event_name == 'push')
@@ -3085,10 +3315,13 @@ jobs:
         # (tools/evidence/README.md "touched"): CI re-runs a pin, but cannot
         # see one weakened together with the code it pins. A PR diffs from its
         # base branch, a queue entry from the queue's base; pushes have none.
+        # HEAD here is GitHub's merge commit, and --from-merge reads from its
+        # second parent, the PR head; it assumes a merge-commit queue and
+        # fails (exit 2) on any HEAD that is not a two-parent merge.
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env:
           BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.merge_group.base_sha }}
-        run: node tools/evidence/evidence.mjs touched "$BASE" HEAD
+        run: node tools/evidence/evidence.mjs touched "$BASE" --from-merge
       - name: ruling trailers
         # Every `Ruling:` trailer in the range is exactly one id with a row in
         # docs/decisions/rulings.md or a docs/decisions/pending/ fragment at the
@@ -3100,6 +3333,8 @@ jobs:
         # line git did not parse as a trailer is refused (rr-rulings-ledger-28;
         # history's older free-text lines predate every range, measured in
         # tools/tracker/README.md). Same base as touched, and pushes have none.
+        # The head stays HEAD, the merge commit, on purpose: its tree holds every
+        # fragment a trailer's id needs; touched reads from the PR head instead.
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env:
           BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.merge_group.base_sha }}
@@ -3130,19 +3365,43 @@ jobs:
     # lets a home-network address into a tree that is going public.
     # It needs PyYAML on the system python3; the runner image's yamllint
     # carries its own copy in a pipx venv, so the step below checks first.
+    # And ios/tools/test-assert-bounded-egress.sh: the phone's egress tripwire
+    # prints the same PASS whether or not its ring checks can still fire
+    # (audit finding P23), so their mutation harness runs here, on fixture
+    # repos. The tripwire itself runs on the real tree, as the job's last
+    # step (unless cancelled), against the event's own base (owed/release-readiness/t9/23): its check 3
+    # diffs the signing files against a merge base, which is why the checkout
+    # below carries full history, and passes a changed one only as an exact
+    # transition listed in the script's APPROVED_CHANGES. (On a main push,
+    # only when preflight runs the lanes.)
     needs: preflight
     if: needs.preflight.outputs.run == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0 # the real-tree bounded-egress run needs a merge base
       - name: prose-grep-warn self-test
         run: python3 .claude/hooks/prose-grep-warn.py --test
       - name: git-destructive-guard self-test
         run: python3 .claude/hooks/git-destructive-guard.py --test
       - name: running-script-guard self-test
         run: python3 .claude/hooks/running-script-guard.py --test
+      - name: primary-checkout-guard self-test
+        run: python3 -I .claude/hooks/primary-checkout-guard.py --test
       - name: orphan-process-report self-test
         run: python3 .claude/hooks/orphan-process-report.py --test
+      - name: compact-handoff self-test
+        run: python3 .claude/hooks/compact-handoff.py --test
+      # /flushcompact's guard decides whether a queued compaction may drop the
+      # context; a guard that wrongly passes loses state silently. Its two
+      # decisions run here; the engine wiring needs `claude plugin test`,
+      # which this runner lacks (run locally, .agents/README.md).
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: .bun-version
+      - name: flushcompact guard decisions (bun test)
+        run: bun test ./.claude/hooks/flushcompact-guard.test.ts
       - name: Codex guard adapter and shared skill discovery
         run: python3 .codex/hooks/test_pre_tool_use.py
       - name: Codex installed-parser comparison (reports SKIP without a native binary)
@@ -3164,18 +3423,41 @@ jobs:
         run: scripts/test-package-bundle-helpers.sh
       - name: discriminate-doc table (scripts/discriminate-doc-table.sh)
         # The doctest discriminate suite's endings, against a fake cargo: an
-        # instrument fault dies by SIGKILL (panoptest's instrument_error); the
-        # script's exit-code fallback, for a refused self-kill, is not pinned.
-        # Hermetic: bash, python3 and a temp dir, no toolchain.
+        # instrument fault exits 3 with no counts file (panoptest's declared
+        # parser reads instrument_error), zero selected writes {0,0}, and a
+        # control or a caught splice writes its counts and exits 0 or 1.
+        # Hermetic: bash and a temp dir, no toolchain.
         run: scripts/discriminate-doc-table.sh
       - name: discriminate-ios table (scripts/discriminate-ios-table.sh)
         # The Swift discriminate suite's endings, and simulator-tests.sh's
         # --select mode and whole-run verdict, against fake xcrun/xcodebuild
-        # in a scratch tree: an instrument fault dies by SIGKILL (panoptest's
-        # instrument_error), every device made is deleted, and the whole run
-        # still refuses a skip or a short count. Hermetic: bash, jq, python3
-        # and a temp dir, no Xcode; the ios lane runs neither script.
+        # in a scratch tree: an instrument fault exits 3 with no counts file
+        # (panoptest's instrument_error), a verdict writes the counts its
+        # summary line states, every device made is deleted, and the whole run
+        # still refuses a skip or a short count and writes the ios-simulator
+        # suite's counts only from a complete bundle. Hermetic: bash, jq,
+        # python3 and a temp dir, no Xcode; the ios lane runs neither script.
         run: scripts/discriminate-ios-table.sh
+      - name: discriminate-shim table (scripts/discriminate-shim-table.sh)
+        # The phone shim crate's discriminate suite's endings, against a fake
+        # cargo: an instrument fault (a broken build, counts that do not
+        # parse or disagree with cargo's exit, a selected ignored test) exits
+        # 3 with no counts file (panoptest's instrument_error), zero selected
+        # writes {0,0}, a control writes its counts and exits 0, a caught
+        # splice 1. Hermetic: bash and a temp dir, no toolchain.
+        run: scripts/discriminate-shim-table.sh
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: .bun-version
+      - name: discriminate-vitest table (scripts/discriminate-vitest-table.sh)
+        # The frontend discriminate suite's endings, against a fake bunx in a
+        # scratch tree (no app/node_modules needed): zero selected, a report
+        # that is missing or does not parse, a todo or pending test, and an
+        # exit status that disagrees with the counts each exit 3 with no
+        # counts file; zero selected writes {0,0}; a control writes its
+        # counts and exits 0, a caught splice 1. Needs bun (the script reads
+        # its report with `bun -e`); no frontend is installed.
+        run: scripts/discriminate-vitest-table.sh
       - name: selfhost layout table (tools/selfhost/test-selfhost-layout.sh)
         # Where selfhost stages a Linux bundle's VMM and approval helper
         # (beside the daemon it resolves) and what a same-stamp reinstall
@@ -3188,6 +3470,10 @@ jobs:
         run: python3 scripts/ci-change-filter-table.py
       - name: report-step table (tools/review/test_report.py)
         run: python3 -I tools/review/test_report.py
+      - name: probe-record table (tools/review/test_probe_record.py)
+        # The record line probe-permissions.py prints for a failed probe:
+        # hermetic, so it runs here unfiltered, not in review-probe.
+        run: python3 -I tools/review/test_probe_record.py
       - name: PyYAML for the action-pin check (system python3; apt only if absent)
         run: |
           python3 -I -c 'import yaml' 2>/dev/null || {
@@ -3199,10 +3485,50 @@ jobs:
         run: python3 -I scripts/check-action-pins.py --test
       - name: action pins (every uses under .github/ is SHA-pinned)
         run: python3 -I scripts/check-action-pins.py
+      - name: bounded-egress mutation harness (ios/tools/test-assert-bounded-egress.sh)
+        run: bash ios/tools/test-assert-bounded-egress.sh
       - name: private-address check self-test (scripts/check-private-addresses.py)
         run: python3 -I scripts/check-private-addresses.py --test
       - name: private addresses (no new private-network literal in the tree)
         run: python3 -I scripts/check-private-addresses.py
+      - name: bounded-egress on the real tree (ios/tools/assert-bounded-egress.sh, against the event's base)
+        # The base per event is scripts/ci-change-filter.sh's table: a pull
+        # request's merge checkout diffs against its first parent (the base
+        # tip it was merged onto, exact even after the base branch moves); a
+        # queue entry against merge_group.base_sha; a push against the
+        # before-sha. Unlike that filter, a base this step cannot resolve
+        # FAILS: a skipped tripwire is the silent pass this step removes.
+        # It is the job's LAST step and runs unless the run was cancelled, so
+        # no earlier failing step can skip it and its own failure skips
+        # nothing. Both other placements hid a verdict: right after the
+        # harness, #776's splice run 1 skipped it (the harness's fixtures copy
+        # the working tree, so a real-tree violation of checks 1, 2, 4 or 5
+        # fails the harness too; check 3 passes there, each fixture being its
+        # own base), and as the first step its failure skipped every later
+        # self-test (#775's review).
+        if: ${{ !cancelled() }}
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+        run: |
+          set -euo pipefail
+          case "$EVENT" in
+            pull_request)
+              [ "$(git rev-list --parents -n1 HEAD | wc -w)" -eq 3 ] \
+                || { echo "::error::HEAD is not the pull request's 2-parent merge checkout"; exit 1; }
+              base="$(git rev-parse HEAD^1)" ;;
+            merge_group) base="$BASE_SHA" ;;
+            push) base="$BEFORE" ;;
+            *) echo "::error::no bounded-egress base for event $EVENT"; exit 1 ;;
+          esac
+          case "$base" in
+            '' | 0000000000000000000000000000000000000000)
+              echo "::error::no bounded-egress base for $EVENT"; exit 1 ;;
+          esac
+          git rev-parse -q --verify "$base^{commit}" >/dev/null \
+            || git fetch -q --no-tags origin "$base"
+          bash ios/tools/assert-bounded-egress.sh "$base"
 
   fuzz:
     # The cargo-fuzz lane: the ssh-agent protocol core's three targets
@@ -3331,7 +3657,7 @@ jobs:
         # fresh process, `cargo fuzz tmin` it, minimize into corpus/ with a
         # twin *_table row (the crate README's "Fuzzing").
         if: failure() && steps.filter.outputs.run == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fuzz-artifacts-${{ github.run_id }}
           path: |
@@ -3343,7 +3669,7 @@ jobs:
 
   review-probe:
     # The on-demand Claude PR review's tool posture
-    # (.github/workflows/claude-code-review.yml, the fork-head rules on its
+    # (.github/workflows/claude-code-review.yml, the PR-head rules on its
     # allow-list) is half its own flags and half the Claude Code CLI's own
     # command vetting, which moves with the action pin.
     # tools/review/probe-permissions.py asserts both against the exact CLI the
@@ -3416,7 +3742,9 @@ jobs:
     # nothing this lane builds.
     needs: preflight
     if: needs.preflight.outputs.run == 'true'
-    runs-on: ${{ fromJSON(vars.IOS_RUNNER || '"macos-26"') }}
+    # self_hosted_ok (preflight's `route` step) keeps a fork's pull request on
+    # the hosted default whatever the lever says.
+    runs-on: ${{ fromJSON(needs.preflight.outputs.self_hosted_ok == 'true' && vars.IOS_RUNNER || '"macos-26"') }}
     # The 6-hour default would let a wedged simulator hold a self-hosted
     # runner, and every PR's `macos` job queues behind it.
     timeout-minutes: 45
@@ -3513,7 +3841,7 @@ jobs:
         # Diagnostics only: test output and PNGs of fixture grant cards, no
         # credentials. Seven days covers a debugging session.
         if: failure() && steps.filter.outputs.run == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ios-results-${{ github.run_id }}-${{ github.run_attempt }}
           path: |

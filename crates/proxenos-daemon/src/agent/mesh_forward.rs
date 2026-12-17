@@ -2,7 +2,7 @@
 // Copyright 2026 Proxenos Systems PBC
 
 //! The forwarding door's mesh half (gortyn/4.3): [`AgentForwarder`] over the
-//! supervisor's `proxenos/agent/1` dial leg. Everything that names a
+//! supervisor's `proxenos/ssh-agent/1` dial leg. Everything that names a
 //! `proxenos_mesh` type lives HERE, behind the `mesh` feature, so the door
 //! itself builds — and its tests run — on the mesh-less lane.
 //!
@@ -12,7 +12,7 @@
 //! stream's; every reason the door records is the door's own mapping.
 
 use proxenos_mesh::{
-    A2aCallError, AgentClient, AgentClientError, AgentClientStream, AgentOpen, AttestedPrincipal,
+    AgentClient, AgentClientError, AgentClientStream, AgentOpen, AttestedPrincipal, MeshCallError,
 };
 use zeroize::Zeroizing;
 
@@ -71,14 +71,14 @@ impl AgentForwarder for MeshAgentForwarder {
 }
 
 /// The dial leg's failure, as the door's three open outcomes.
-fn open_error(error: A2aCallError) -> ForwardOpenError {
+fn open_error(error: MeshCallError) -> ForwardOpenError {
     match error {
         // The ONE arm that carries the key-holding seat's WORDS.
-        A2aCallError::Refused(reason) => ForwardOpenError::Refused(reason),
+        MeshCallError::Refused(reason) => ForwardOpenError::Refused(reason),
         // The key-holding seat broke the wire on its decision frame; the
         // stream is already reset. Its row reason is still the path's
         // (`peer_unreachable`), its close `framing`.
-        A2aCallError::Protocol(detail) => ForwardOpenError::Violation(detail),
+        MeshCallError::Protocol(detail) => ForwardOpenError::Violation(detail),
         // Every other failure is this seat's own account of the PATH —
         // though its text may carry a peer's QUIC close reason (see
         // `ForwardOpenError::Unreachable`).
@@ -138,17 +138,17 @@ mod tests {
         // Not a registered reason: a registered literal here would read, to
         // the relay-gate scrape over this door's sources, as authorship.
         assert!(matches!(
-            open_error(A2aCallError::Refused("remote words".into())),
+            open_error(MeshCallError::Refused("remote words".into())),
             ForwardOpenError::Refused(r) if r == "remote words"
         ));
         assert!(matches!(
-            open_error(A2aCallError::Protocol("empty agent decision".into())),
+            open_error(MeshCallError::Protocol("empty agent decision".into())),
             ForwardOpenError::Violation(_)
         ));
         for path in [
-            A2aCallError::Unreachable("dial timed out".into()),
-            A2aCallError::SupervisorStopped,
-            A2aCallError::UnknownPeer("x".into()),
+            MeshCallError::Unreachable("dial timed out".into()),
+            MeshCallError::SupervisorStopped,
+            MeshCallError::UnknownPeer("x".into()),
         ] {
             assert!(matches!(open_error(path), ForwardOpenError::Unreachable(_)));
         }

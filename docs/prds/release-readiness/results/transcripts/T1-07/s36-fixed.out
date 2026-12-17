@@ -1,0 +1,16 @@
+bash good     exit=0   REFUSED=no  record=2L        .new=absent stale-renamed=1
+bash badC     exit=1   REFUSED=yes record=absent    .new=absent stale-renamed=1
+bash noC      exit=1   REFUSED=yes record=absent    .new=absent stale-renamed=1
+bash sshfail  exit=1   REFUSED=yes record=absent    .new=0L     stale-renamed=1
+bash zero     exit=1   REFUSED=yes record=absent    .new=0L     stale-renamed=1
+bash one      exit=1   REFUSED=yes record=absent    .new=1L     stale-renamed=1
+bash three    exit=1   REFUSED=yes record=absent    .new=3L     stale-renamed=1
+bash mvfail   exit=1   REFUSED=yes record=2L,STALE  .new=absent stale-renamed=0
+zsh  good     exit=0   REFUSED=no  record=2L        .new=absent stale-renamed=1
+zsh  badC     exit=1   REFUSED=yes record=absent    .new=absent stale-renamed=1
+zsh  noC      exit=1   REFUSED=yes record=absent    .new=absent stale-renamed=1
+zsh  sshfail  exit=1   REFUSED=yes record=absent    .new=0L     stale-renamed=1
+zsh  zero     exit=1   REFUSED=yes record=absent    .new=0L     stale-renamed=1
+zsh  one      exit=1   REFUSED=yes record=absent    .new=1L     stale-renamed=1
+zsh  three    exit=1   REFUSED=yes record=absent    .new=3L     stale-renamed=1
+zsh  mvfail   exit=1   REFUSED=yes record=2L,STALE  .new=absent stale-renamed=0

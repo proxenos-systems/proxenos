@@ -30,8 +30,8 @@ use super::*;
 ///    dial SSH in, which providers and models are authorized. It is the whole
 ///    authorization graph, not a marginal extension of what the chain already
 ///    shows.
-/// 2. **Anyone proposes a grant-read op on the a2a vocabulary.** This is the
-///    sharper trigger and it fails OPEN. `daemon/src/a2a.rs` states the rule
+/// 2. **Anyone proposes a grant-read op on the stoa vocabulary.** This is the
+///    sharper trigger and it fails OPEN. `daemon/src/stoa.rs` states the rule
 ///    that each op's envelope must dominate the SAME grant the local gate for
 ///    that read demands, and it gates `Op::QueryAudit` on `SystemMetadata`.
 ///    Adding `Op::QueryInstalledGrants` under that rule would mechanically
@@ -40,7 +40,7 @@ use super::*;
 ///    new authorization decision anywhere.** Minting the narrower grant first
 ///    is what forces that decision to be made explicitly. Nothing in gortyn/1.1
 ///    adds such an op — the vocabulary stays `query_audit` + `query_pools` —
-///    but the coupling is invisible from the a2a side and must not be
+///    but the coupling is invisible from the stoa side and must not be
 ///    rediscovered.
 async fn require_grant_read(
     kernel: &Kernel,

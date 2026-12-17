@@ -6,16 +6,20 @@ description: How to run Proxenos's tests correctly — cargo-nextest with the se
 # Running Proxenos tests
 
 ## The acceptance gate
-Run `scripts/gate.sh` (or `/gate`): fmt, clippy, `cargo nextest run --workspace`,
-`cargo test --doc --workspace`, and `cargo doc -D warnings`. Never claim green
-without `GATE: PASSED`.
+Run `scripts/gate.sh` (or `/gate`): the lockfile check, fmt, clippy, the spike
+check, `cargo nextest run --workspace`, `cargo test --doc --workspace`, and
+`cargo doc -D warnings`. Never claim green without `GATE: PASSED`.
 
 The full tier ALSO runs the app's **desktop** lane (see below). `scripts/gate.sh
-fast` is the inner-loop tier — fmt + clippy + nextest only (skips the doctest,
-`cargo doc` and app gates) for quick iteration during a change. A commit must
-still pass the FULL gate (`scripts/gate.sh`, no arg). The live/devbox/AVF tests
-are a separate manual tier (see "Live sandbox / VM tests" below); they are
-env-gated and not part of either `gate.sh` tier.
+fast` is the inner-loop tier — lockfiles, fmt, clippy, spike check, nextest
+(skips the doctest, `cargo doc` and app gates): for quick iteration, and as one
+of a review round's gates (the review-round skill's step 3); a round's gate
+counts for the commit holding the tree it gated (`docs/build/review-process.md`,
+lane step 3). The FULL gate (`scripts/gate.sh`,
+no arg) runs before a PR's first push and before claiming ready, docs-only PRs
+included: `proxenos-audit`'s docs-currency tests read `CLAUDE.md`,
+`invariants.md` and `versioning.md`. The live/devbox/AVF tests are a separate manual tier (see "Live sandbox / VM tests"
+below); they are env-gated and not part of either `gate.sh` tier.
 
 ## The app's desktop lane (`scripts/gate.sh app`; in the full tier too)
 `proxenos-app`'s GUI modules sit behind the `desktop` feature, so
@@ -27,12 +31,13 @@ literal: red on the `macos` and `linux-app-build` CI jobs with every local tier
 green, including `gate.sh win`. So the lane is in the FULL tier rather than
 behind a path-scoped pre-push hook, which that change would not have triggered.
 
-Six checks: clippy / nextest / doc for `-p proxenos-app --features desktop`, the
+Eight checks: clippy / nextest / doc for `-p proxenos-app --features desktop`, the
 ts-rs bindings drift check (`git diff --exit-code -- app/src/lib/bindings`,
-which the test step's export tests feed), then `bun run check` and
-`bun run build`. ~6 s warm, and it does not thrash the workspace cache
-(measured 2026-09-18: 0 s / 3 s / 2 s / 1 s, and the next `--workspace` clippy
-1 s). The frontend half needs `bun` plus an installed `app/node_modules` — both
+which the test step's export tests feed), then `bun run check`, `bun run test`,
+`bun run build`, and `node --test app/tests/*.test.mjs` (a `SKIP` line unless
+Node is 22.18+ or 23.6+). ~6 s warm, and it does not thrash the workspace cache
+(measured 2026-09-18, before the two test steps: 0 s / 3 s / 2 s / 1 s, and the
+next `--workspace` clippy 1 s). The frontend half needs `bun` plus an installed `app/node_modules` — both
 missing is a loud `SKIP` line, never a silent pass and never a failure, so a
 host without bun still gets a usable gate. Run `cd app && bun install` once.
 Proven to discriminate both ways (2026-09-18): dropping the field from
@@ -250,10 +255,12 @@ test reads as a same-scope catch, and a re-run with the same jobs can be
 load-killed again. A closure whose sweep the attribution check flags is no
 fix until its re-run alone reports it caught. After upgrading panoptest,
 check `skipped_lines` reads 0. `PANOPTEST_METRICS=off` records nothing for
-one run. Every machine that reads this registry needs
-panoptest 0.6.0-dev or later — the Mac, odin and mjolnir run it
-(`tools/fleet/README.md`); 0.5.0 refuses the `[metrics]` table and, with it,
-every suite. CI never runs panoptest.
+one run. Every machine that reads this registry needs panoptest
+`2ee99d61` or later — the Mac, odin and mjolnir run it
+(`tools/fleet/README.md`); an older build refuses a `declared` suite and
+0.5.0 the `[metrics]` table, and with either, every suite. A panoptest MCP
+server started before an upgrade still runs the old binary: restart it
+(`/mcp`) in every live session. CI never runs panoptest.
 
 **Worktree footgun:** panoptest walks upward for `panoptest.toml` with no
 `.git` boundary, and this repo keeps worktrees *inside* itself
@@ -275,10 +282,13 @@ touches one of their pins needs a `Re-verified:` trailer (`evidence.mjs
 touched`), and a splice re-verification cites a run id. It may run a newer
 panoptest than the record names (0.5.0 cannot load this registry since its
 `[metrics]` table) and names the build it ran by commit, since every
-unreleased build reports `0.6.0-dev`. The fleet's, `804cc6b`
-(`tools/fleet/README.md`), reads every run as 0.5.0 did except a missing
-cargo subcommand, now `tool_missing` (panoptest's CHANGELOG); check a later
-build the same way before it re-verifies.
+unreleased build reports `0.6.0-dev`. The fleet's, `2ee99d61`
+(`tools/fleet/README.md`), reads every run as `804cc6b` did, and `804cc6b`
+as 0.5.0 did except a missing cargo subcommand, now `tool_missing`;
+`2ee99d61` adds the `declared` parser, `expect = "fail"` with it, and a
+stderr warning when metrics fall back to `.panoptest/metrics/` beside a
+`.git` (panoptest's CHANGELOG); check a later build the same way before it
+re-verifies.
 
 - **A pin tests the decision, not a process-wide effect** (rule (A) of
   rr-process-4). A pin that would need one (an rlimit, the process's
@@ -324,23 +334,50 @@ build the same way before it re-verifies.
   The doctest runner splits a filter on whitespace and selects any word's
   match (`line 232` selects every doctest), and libtest takes a leading `-`
   for an option, so an empty, multi-word or `-` package or filter is refused
-  as an instrument fault before cargo runs. Its parser is generic
-  (exit code only), so `scripts/discriminate-doc.sh` checks selection
-  itself, summing every `test result:` line (edition 2024 runs merged and
-  standalone doctests as two libtest passes): MET means at least one
-  selected doctest FAILED; VIOLATED means `selected N, failed 0`. Zero
-  selected, a broken build, unparsable counts or a cargo exit status that
-  disagrees with them prints `INSTRUMENT:` and then SIGKILLs itself, which
-  panoptest records as `instrument_error` with reason `tool_error`: the
-  `INSTRUMENT:` line names the fault, and the metrics count it with real tool
-  faults. Unix only (a shell script and a POSIX signal): run doctest proofs,
+  as an instrument fault before cargo runs. `scripts/discriminate-doc.sh`
+  sums every `test result:` line (edition 2024 runs merged and standalone
+  doctests as two libtest passes) and hands the counts to panoptest's
+  `declared` parser (`expect = "fail"`), so the verdict carries them: MET
+  means at least one selected doctest FAILED; VIOLATED means `N run,
+  0 failed`; zero selected reads `instrument_error (zero_selected)`. A
+  broken build, unparsable counts, a selected doctest libtest ignored (it
+  never ran) or a cargo exit status that disagrees with the counts prints
+  `INSTRUMENT:` and exits 3 with no counts written, which panoptest reads as
+  `instrument_error (unparseable_output)`: the `INSTRUMENT:` line names the
+  fault. `discriminate-shim`, `discriminate-vitest` and `discriminate-ios`
+  follow the same contract. Unix only (a shell script): run doctest proofs,
   and the table, on the Mac or a Linux box.
   `scripts/discriminate-doc-table.sh` (the `discriminate-doc-table` suite)
-  pins every ending. Cite the
-  `discriminate-doc: selected N, failed M` line for every run, the control
-  included, and for a MET the failing doctest's name from stdout. A splice
+  pins every ending and the counts file. Cite the run id (its verdict
+  carries `run` and `failed`) for every run, the control included,
+  and for a MET the failing doctest's name from stdout. A splice
   that breaks the crate's build (a `missing_docs` field, say) proves nothing:
   it reads as that instrument line.
+- **A pin in a self-judging table** (`probe-record-table`,
+  `git-guard-self-test`, `evidence-self-test`) takes the table's
+  `discriminate-<name>` twin (`discriminate-probe-record`,
+  `discriminate-git-guard`, `discriminate-evidence`): the same command under
+  the `declared` parser with `expect = "fail"`. MET means a test failed (the
+  splice was caught), VIOLATED that every test ran and passed, and a run
+  that never reached its tests (an import error; in the evidence self-test,
+  a fixture git command or file write that failed, the holed repository's
+  set-up, git resolving another repository than the fixture, the census
+  `edit` missing its text, or the temp dir) reads `instrument_error`. An
+  exception inside a case counts as that case's failure, so a twin's MET is
+  a catch only when the failing case is a failed check or an exception from
+  the code under test. When it is an environment error (an `OSError` or one
+  of its subclasses, `PermissionError` say, or an errno code such as
+  `EACCES`, `ENOENT`, `EPERM` or `ENOSPC`), it is an instrument fault, not
+  a catch: the git guard prints it as `raised <type>:`, probe-record as a
+  unittest `ERROR:` entry whose traceback's last line names the type, and
+  the evidence self-test as an `ERROR:` line that begins with the code. A
+  splice that makes the evidence code under test throw `InstrumentError`
+  reads `instrument_error` under `discriminate-evidence`, never MET (the
+  self-test exits 2 and writes no counts): such a pin needs another proof.
+  Cite the twin's run id; its verdict carries the counts. The failing test's
+  name is in stdout for the git guard and in stderr for `unittest`
+  (probe-record) and the evidence self-test, which stops at its first miss,
+  so its counts are the checks that passed plus that one.
 - **One control per batch:** the union of the batch's filters on the unspliced
   head, read VIOLATED with every selected test passed.
 - **`--root` is an absolute path.** Since 0.5.0, panoptest builds nextest's
@@ -462,16 +499,18 @@ panoptest run fuzz-explore --param target=tbs --param time=600
 Rules that keep the evidence honest:
 
 - **An `INSTRUMENT:` line is not a red.** The script prints one
-  `INSTRUMENT: <what> — <fix>` line and exits 3 when it cannot measure (the
-  nightly not installed, `cargo-fuzz` missing or not the pinned version, the
-  lock missing or stale, an empty corpus, libFuzzer not reporting
-  `seed corpus: files: N` on a run that exited 0 — a nonzero exit is judged
-  first and passed through as libFuzzer's own). panoptest
-  0.4.2's generic parser records that as VIOLATED — never `instrument_error`
-  (`docs/future/0108`) — so read the **member name** in the gate record:
-  a VIOLATED `fuzz-preflight` is a missing instrument; a VIOLATED
-  `fuzz-replay-<target>` with a `fuzz/artifacts/<target>/…` path in its output
-  is a real finding. Descend to the child run for the output, as with sweeps.
+  `INSTRUMENT: <what> — <fix>` line and exits 3 with no counts when it cannot
+  measure (the nightly not installed, `cargo-fuzz` missing or not the pinned
+  version, the lock missing or stale, an empty corpus, libFuzzer not
+  reporting `seed corpus: files: N` on a run that exited 0, or a nonzero run
+  with no libFuzzer artifact, such as a build error). The fuzz suites'
+  `declared` parser records that as `instrument_error`. A nonzero run with
+  libFuzzer's `Test unit written to` line for a `crash-`, `timeout-`, `oom-`
+  or `leak-` file is a finding (a `slow-unit-` file, a slow input, is not:
+  killed after one, the run reads INSTRUMENT): the script passes its
+  exit status through with counts `failed: 1`, and panoptest records
+  VIOLATED, the `fuzz/artifacts/<target>/…` path in its output. Descend to
+  the child run for the output, as with sweeps.
 - **The seed corpus is committed** (`fuzz/corpus/<target>/`, extracted from
   `tests/vectors/`; `fuzz_seeds_table` pins it). Explore runs WRITE new
   inputs into it — run them after staging and drop what they wrote, or
@@ -546,9 +585,10 @@ ios/tools/simulator-tests.sh --check-prereqs     # only judge the box: SDK, the 
   **pre-push hook** (`.githooks/pre-push`) runs the AVF suite automatically when a
   push touches the sandbox/AVF/recipe paths, and the Windows cross-check above on
   any Rust change — activate once per clone with
-  `git config core.hooksPath .githooks` (bypass a run with `git push --no-verify`);
-  the same activation turns on `.githooks/commit-msg`, which checks the trailer
-  block's shape on every commit (`git commit --no-verify` bypasses).
+  `git config core.hooksPath .githooks`; the same activation turns on
+  `.githooks/commit-msg`, which checks the trailer block's shape on every commit.
+  `git push --no-verify` and `git commit --no-verify` skip these hooks: that is
+  the operator's call, never a session's.
   They additionally need the embedded guest image non-empty AND the test binary
   codesigned with the `com.apple.security.virtualization` entitlement (else they
   self-skip even with the env var): build with a valid

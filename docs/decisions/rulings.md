@@ -133,18 +133,21 @@ Field meanings:
 | rr-licence-texts-16 | 2026-11-09 | Operator: the producer half is tested before it is needed: one branch-bundles.yml dispatch on the PR branch at its green head, one local DMG and one local AppImage build with licence texts required, and the first rc tag's run as the test of release.yml's wiring, said in the PR and the release checklist. The dispatch also waits until the PR's review is CLEAR: a standing direction (2026-10-14) the arbiter applied, not part of this pick. [§](#rr-licence-texts-16--the-producer-half-is-tested-before-it-is-needed) | #836 |
 | rr-licence-texts-15 | 2026-11-09 | Superseded by rr-licence-texts-34. Arbiter, provisional until the PR's review round: the licence tool's discrimination proofs run through two panoptest suites in discriminate-doc's form (expect=pass, exit 0 only when the splice is caught, the control VIOLATED, an empty selection or a missing prerequisite an instrument error): discriminate-licences over the table tests and discriminate-licences-check over the real-graph check. The coordinator proposed the form on the precedent of the ee workspace's discrimination suite and the arbiter agreed; a pass-expecting suite read backwards was declined for consistency. (Text: #833, closed unmerged.) | #833 |
 | rr-licence-texts-14 | 2026-11-09 | Superseded by rr-licence-texts-34. Operator: the licence tool's npm side keeps every AND conjunct and picks within each OR group, the unchosen-half exemption holds only inside an OR group whose other member ships, and an expression with an AND inside an OR group is refused; whether the tool moves onto an SPDX parser is decided before the repository goes public (owed t13/77). The builder also refuses AND and OR side by side without parentheses, a shape beyond what the operator was shown. (Text: #833, closed unmerged.) | #833 |
+| rr-t1-07-3 | 2026-11-09 | Spent. Operator: owed t1/07's shell proofs (the two harnesses, the splice patches and their outputs), which lived only in the builder's worktree, are committed under the release-readiness results before #830 merges, with t1/07's close text pointing there and one delta review of that commit before the PR is final. | #830 (reaches main with #759) |
 | rr-licence-texts-13 | 2026-11-09 | Operator: CI's licence-texts job runs on every pull request, queue entry and push to main for now; a self-hosted runner for its pull-request runs is possible through the linux lane's pull-request-only runner variable, and is not applied. [§](#rr-licence-texts-13--the-licence-texts-ci-job-runs-on-every-pull-request-for-now) | #836 |
 | rr-licence-texts-12 | 2026-11-09 | Operator: a proxd bundle refuses to package without its third-party licence texts unless PROXENOS_ALLOW_NO_LICENCES=1 marks it for the house's own seats; no CI job sets it. [§](#rr-licence-texts-12--a-proxd-bundle-refuses-to-package-without-its-licence-texts-unless-opted-out) | #836 |
 | rr-licence-texts-11 | 2026-11-09 | Operator: a notarized DMG and every AppImage refuse to build without their third-party licence texts; only CI's two internal AppImage builds opt out, with PROXENOS_ALLOW_NO_LICENCES=1; the release doc gives the pinned cargo-about install. [§](#rr-licence-texts-11--a-notarized-dmg-and-every-appimage-refuse-to-build-without-their-licence-texts) | #836 |
 | rr-licence-texts-10 | 2026-11-09 | Spent. Operator: the t13/59 PR's first review is `/review high opus`, one round plus one delta. | #833 |
 | rr-licence-texts-9 | 2026-11-09 | Operator: each artifact's licence file names where the source of each MPL-2.0 package it carries is published, at the exact version; later, those packages' source joins t13/72's archive beside each bundle. [§](#rr-licence-texts-9--each-artifacts-licence-file-names-where-its-mpl-20-packages-source-is) | #836 |
 | rr-licence-texts-8 | 2026-11-09 | Superseded by rr-licence-texts-34. Operator: the routine exception entries land, and a maintainer adds future entries of the same kinds without a ruling (shipping a file the package carries; waiving a file with no licence text, or an alternative the package offers; an upstream text at the exact version), while a licence outside the accepted list, text from another version or source, or a waiver for code that is not compiled goes to the operator; an entry survives a version bump while its pinned files are byte-identical, and a failure prints the entry to paste; an exception for vendored sources holds only while the cargo feature that compiles them stays off; crossbeam-channel's third-party file is waived as a file-scope fact; the five netlink crates ship their own licence file under its real name, MITNFA, accepted for those crates only. Arbiter, not objected to by the operator: the six crates with no licence text of their own ship the closest real text, and asking upstream is a follow-up that blocks nothing. (Text: #833, closed unmerged.) | #833 |
+| rr-ios-subscription-period-2 | 2026-11-09 | Spent. Operator, by selection: three calls on the iOS purchase-screen PR. The hand-run splice proofs stand for this PR, and an owed item is filed for a Swift discriminate suite; the introductory line's missing eligibility check is an owed item gating the first App Store release and is not widened into this PR; the three app strings that said "Apple ID" now say "Apple Account", changed here. | #828 |
 | rr-licence-texts-7 | 2026-11-09 | Operator: the app's npm licence texts come from the packages its Vite build actually bundles, listed by an inline build hook, and are checked by the same wrapper and rules as the Rust crates; no new dependency. [§](#rr-licence-texts-7--the-apps-npm-licence-texts-come-from-what-the-vite-build-bundles) | #836 |
 | rr-licence-texts-6 | 2026-11-09 | Operator: cargo-about stays, with Apache-2.0 first in its order. The wrapper's generic-text rule holds for every licence except Apache-2.0, whose canonical text is accepted when the crate ships no licence file or an Apache-named one; a crate shipping a NOTICE file fails until it is carried; the remaining MIT and BSD misses and the no-file MIT and BSD crates get checked-in exceptions. [§](#rr-licence-texts-6--cargo-abouts-generic-apache-20-text-is-accepted-and-a-notice-file-must-be-carried) | #836 |
 | rr-licence-texts-5 | 2026-11-09 | Operator: owed t13/72 gates only the proxd bundles, the AppImage and the DMG, not an external TestFlight build of LLM Root; it is cleared by shipping the components' licence texts in each artifact and publishing each bundle's source for them beside it, with counsel reviewing the result under t13/71; PRD DIST-10 says so. The later session measures first (the AppImage's bundled libraries, whether the exact source versions can be fetched, the archive size), records a manifest per artifact, and carries full source beside each outside bundle, reusing it for an identical manifest. Arbiter, not objected to by the operator: the manifest also lists the Node and Bun binaries copied into the guests, and the plan measures what they bundle. [§](#rr-licence-texts-5--t1372-gates-the-bundles-the-appimage-and-the-dmg-cleared-by-texts-and-published-source) | #836 |
 | rr-licence-texts-4 | 2026-11-09 | Operator: the guest images and the AppImage's bundled host libraries become their own owed item (t13/72), gating outside distribution; t13/59's change makes no claim about them. [§](#rr-licence-texts-4--the-guest-images-and-the-appimages-host-libraries-become-their-own-owed-item) | #836 |
 | rr-licence-texts-3 | 2026-11-09 | Operator: LLM Root shows its third-party licence texts on a Settings.bundle page, not an in-app screen; this PR's `build-ios.sh` generates the text, and the page is wired in its own PR on the beta branch, where the app as built lives. [§](#rr-licence-texts-3--llm-roots-licence-texts-go-on-a-settings-page-wired-on-the-beta-branch) | #836 |
 | rr-licence-texts-2 | 2026-11-09 | Operator: DIST-1 names every outside-distributed artifact (the proxd bundles, the Linux AppImage, the macOS DMG and LLM Root) and the licence texts of its Rust crates and npm packages, plus `NOTICE`; no Appendix B line is added. [§](#rr-licence-texts-2--dist-1-names-each-outside-distributed-artifact-and-no-appendix-b-line-is-added) | #836 |
+| rr-t1-07-1 | 2026-11-09 | Operator: owed t1/07's fixes go ahead as planned, with a low-effort review: the PRD and runbook state the pre-R4b voucher measurements apart, 8b's new-slot admission as a race the boot refresh won, not a rule; §3.6 renames an earlier paths record, gives the new one its name only after a two-line count and refuses aloud; §10 names each empty value's cause and dates the E2 stand-in rounds; the T1-03 record cites the coordinator's lock grant; a hand harness with saved outputs proves the rig fixes. [§](#rr-t1-07-1--owed-t107s-fixes-the-pre-r4b-measurements-apart-and-36-refuses-aloud) | #830 (reaches main with #759) |
 | rr-licence-texts-1 | 2026-11-09 | Operator: owed t13/59's licence texts come from cargo-about, pinned by version and installed in a separate producer job, never the signing job, under an in-repo wrapper that fails the build in three cases: canonical licence text standing in for a crate that ships a licence file; a file named for a licence outside the crate's metadata expression; a licence file left unshipped that is not the unchosen half of a dual licence. Text inside a generically named file the tool does ship is an accepted residual. iroh-relay's attribution joins iroh's in `NOTICE` in the same PR. [§](#rr-licence-texts-1--cargo-about-under-a-strict-wrapper-produces-the-third-party-licence-texts) | #836 |
 | rr-rust-privacy-21 | 2026-11-09 | Spent. Arbiter: on #832's review delta, the in-place edits of the unmerged entries rr-rust-privacy-14 and -16 stand (an entry is immutable from its merge), the -16 row is reworded, and a review run that marks itself incomplete does not count as the PR's delta: it is run again over the whole range. | #832 |
 | rr-rust-privacy-20 | 2026-11-09 | Spent. Arbiter, applying the operator's standing approval for delta rounds after an approved first review: #832 gets one review delta. | #832 |
@@ -169,6 +172,7 @@ Field meanings:
 | rr-android-s0-5 | 2026-11-09 | Operator: the Android sessions build on main, not on the release integration branch. The one session that must edit the iOS app as built runs on that branch and ends with a single PR into main carrying only its fixture and vector files and their Rust tests. [§](#rr-android-s0-5--the-android-sessions-build-on-main-and-one-sessions-test-files-cross-from-the-beta-branch-once) | #831 |
 | rr-android-s0-2 | 2026-11-09 | Operator: a root key made on a sideloaded Android build is the user's own risk; it may not survive a move to the Google Play build, and the session plan does not change for it. [§](#rr-android-s0-2--a-root-made-on-a-sideloaded-android-build-is-throwaway) | #831 |
 | rr-android-s0-1 | 2026-11-09 | Operator: greenlit the Android root app's design plan. The ceremony logic is a shared Rust crate under the gate, not a Kotlin port; the first build's key uses a time window opened by one prompt, to be ruled again after two device tests; the first build has no subscription and no network permission; the warning and loss text is approved as drafted. [§](#rr-android-s0-1--the-android-root-app-a-shared-rust-ceremony-crate-a-time-window-key-for-now-no-network-in-the-first-build) | #831 |
+| rr-ios-subscription-period-1 | 2026-11-09 | Spent. Operator: approved the wording and scope of owed t13/68 on the iOS purchase screen. The price shows its subscription period; one auto-renew sentence names the subscription settings of the Apple Account, the name iOS 26 uses; the introductory line says "free" only for a free-trial offer, and a paid introductory offer shows no line (the two paid strings are not built); the PR is reviewed once at low effort on Opus 5.5. | #828 |
 | rr-android-build-1 | 2026-11-09 | Operator: the Android root app's first build keeps the root key in StrongBox only and refuses other phones, and a TEE custody token gates the public Google Play release; the binding is hand-written JNI glue in an FFI shim moved to a folder both apps share; a destroyed key means a new root and re-pairing, with a warning. [§](#rr-android-build-1--the-android-root-app-strongbox-only-at-first-jni-glue-in-a-shared-shim-a-destroyed-key-means-a-new-root) | #831 |
 | rr-t10-android-3 | 2026-11-09 | Operator: the Android root app's minimum is Android 11 (API 30). Custody is stamped from `getSecurityLevel()` from API 31, and on API 30 from the StrongBox request's outcome plus `isInsideSecureHardware()`, refusing a key outside secure hardware. [§](#rr-t10-android-3--the-android-minimum-is-api-30-with-two-path-custody-stamping) | #825 |
 | rr-owed-filing-8 | 2026-11-09 | Operator: no issuer-key overlap on either ring at the US move. Each relay switches to the new key alone, and the gap in new relay connections is accepted. [§](#rr-owed-filing-8--no-issuer-key-overlap-at-the-us-move) | #827 |
@@ -179,6 +183,7 @@ Field meanings:
 | rr-owed-filing-1 | 2026-11-09 | Spent. Operator: the list of what must be done before outside distribution goes into the release-readiness PRD, in the owed-filing PR. | #827 |
 | rr-addr-check-1 | 2026-11-08 | Spent. Operator: the address check's `--diff` arm passing on empty input, found on #821, is filed as an owed item (owed/release-readiness/t13/63), not fixed in #821. | #827 |
 | rr-t10-android-1 | 2026-11-08 | Spent. Operator: greenlit the T10 Android research plan: the research note lives in the repo beside the PRD skeleton, the store-distribution licensing question appears there as one neutral open line, no prototype code, and one read-only Fable 5.1 adversarial pass over the finished draft. | #825 |
+| rr-team-id-swap-2 | 2026-11-08 | Operator: archive.sh refuses every team but the PBC team. A project team that is any other id, the personal team included, is refused by an archive and reported by `--print`. Raised by the arbiter's review of #823's prose commit, since the shape check alone would archive on the personal team. [§](#rr-team-id-swap-2--the-archive-script-refuses-every-team-but-the-pbc-team) | #823 (reaches main with #759) |
 | rr-rulings-ledger-40 | 2026-11-08 | Spent. Arbiter: triaged #821's whole-PR review. The trailer check reads rows from the summary table alone, and a range end that names no commit is one line and exit 2, not a stack trace; a fixture pins that an id split across a folded trailer is refused; the citation lint's scope in future/0079 and the offload README's trailer example are brought up to date. Two findings are not changed, with the reasons in their replies. | #821 |
 | rr-rulings-ledger-38 | 2026-11-08 | Spent. Operator: a second header paragraph says the file is a record, not a spec. An entry's Status says whether it still binds; where docs or code carry what a ruling requires, they give the current text, and a disagreement with what an entry still binds is raised, not picked; look up one id rather than read the whole file. CLAUDE.md's ruling-trailer bullet gains the same advice in one clause. | #821 |
 | rr-rulings-ledger-37 | 2026-11-08 | Spent. Operator: the opening paragraph gains one framing sentence. A ruling records the call made at the time, on what was known then; its Why is the reason given, not a claim that it was right; any ruling may be superseded. | #821 |
@@ -814,6 +819,22 @@ Field meanings:
 - **Lands in:** #836 (decided on #833)
 - **Supersedes:** none
 
+### rr-t1-07-1 — owed t1/07's fixes: the pre-R4b measurements apart, and §3.6 refuses aloud
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Owed t1/07 holds ten minors from #820's last review rounds in the re-root runbook, the PRD's W3 paragraph, the loopback rehearsal and its T1-03 record, gated before W3. After the arbiter's check found seven defects in the builder's first mock-ups, the builder redrafted them. Is the four-commit plan approved; are the redrafted texts approved, several of them in passages approved on 2026-11-06; does the T1-03 record keep its claim that the run was inside the coordinator's lock window; and does a hand harness with saved outputs prove the rehearsal-rig fixes, since no test suite covers the re-root tools?
+- **Decision:** Operator, on every point as the arbiter recommended:
+  1. The plan goes ahead, with a low-effort review on the PR.
+  2. The PRD's W3 paragraph and runbook §8 step 3 state the pre-R4b measurements apart, in R4's rehearsal and with no run count: with the service unreachable, a seat restarted on the new root with the old voucher was admitted in the old root's slot (8a); with the new root comp'd and the service reachable, it was admitted in the new root's slot because the boot refresh minted the new voucher first, an outcome of a race, not a rule (8b); in R4b's repro, a new-root voucher installed directly did not move an admitted seat within 20 s. Whether a slower refresh leaves a seat in the old slot is stated as not measured; after the pre-push check found the two passages scoped differently, the operator had the PRD say "not re-measured on this branch", as the runbook does.
+  3. §3.6 renames an earlier paths record first, reads into a separate file, gives the record its name only after a two-line count, and otherwise prints a refusal and fails; §10's EXPECT names a cause for each empty value; §10's checked note gives the E2 stand-in rounds their own dated sentence, with the zsh control result and the dev-software verify substitution; §15 step 8 names 8b's cache check. The §10 checked note and §15 step 8 were approved on 2026-11-06 (rr-w3-ceremony-fixes-11 and -1); this entry edits those passages without replacing what those entries decide.
+  4. The T1-03 record keeps its lock-window claim, citing the coordinator's session ledger, which is outside the repository.
+  5. The saved-output hand harness is this PR's proof for the rig fixes, with no owed item for a test suite.
+- **Why:** Not stated by the operator. The arbiter's recommendation rested on: these are texts the operator reads and runs at the W3 ceremony, so the wording returns for approval; the redrafted §3.6 chain was measured under bash and zsh with stand-ins: every malformed or failed read is refused and leaves no record under the record's name, where the earlier text printed nothing and could leave a stale, empty or wrong-length record; and the harness runs the rig's own lines and turns red with each old line restored.
+- **Lands in:** #830 (reaches main with #759)
+- **Supersedes:** rr-w3-ceremony-fixes-8 (in part: the pre-R4b sticky-slot sentence, e2)
+
 ### rr-licence-texts-1 — cargo-about under a strict wrapper produces the third-party licence texts
 
 - **Date:** 2026-11-09
@@ -1051,6 +1072,17 @@ Field meanings:
 - **Decision:** The minimum is API 30. From API 31 the custody token is stamped from `getSecurityLevel()`. On API 30 it is stamped from the StrongBox request's outcome (a key that generates with StrongBox requested is StrongBox) and, when that request is refused, from `isInsideSecureHardware()` on a key generated without it; a key outside secure hardware is refused.
 - **Why:** The builder's reasons, which the operator accepted: the floor admits roughly ten more points of active devices for one extra code branch; the API 30 path's one inference can fail only as an under-claim, never an over-claim; and below API 30 a per-use key loses the PIN fallback.
 - **Lands in:** #825
+- **Supersedes:** none
+
+### rr-team-id-swap-2 — the archive script refuses every team but the PBC team
+
+- **Date:** 2026-11-08
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** After the PBC team's id was recorded in the iOS project (#823), the archive script's team check still accepted any well-formed team id, the personal team's included, although App IDs never move between Apple teams, automatic signing registers one on whatever team a device build names, and the iOS README says every configuration names the PBC team, never the personal one. The arbiter's review of #823's prose commit raised it: should the script pin the PBC team's id, as a small third commit in that PR (a behaviour change beyond the swap's mechanical scope), or keep the shape check plus review as the guard?
+- **Decision:** Pin it, as a third commit in #823: a project team other than the PBC team's id is refused by an archive and reported by `--print`.
+- **Why:** The arbiter's reason, which the operator accepted: an App ID registered on the wrong team never moves, and a one-line pin closes that one-way hazard now that the PBC team's id is known.
+- **Lands in:** #823 (reaches main with #759)
 - **Supersedes:** none
 
 ### rr-rulings-ledger-35 — a later partial supersession appends its id to the Status
@@ -1435,7 +1467,7 @@ Field meanings:
 
 - **Date:** 2026-11-06
 - **Decided by:** arbiter
-- **Status:** in force
+- **Status:** partly superseded by rr-t1-07-1
 - **Question:** #820's delta review, at its cap, found eight more items, among them: the PRD's pre-R4b sentence omitted its condition (e2), §10 spliced the unit's config path C unquoted into fsn1's root shell without requiring it absolute (e4), §3.6 had the operator type the config path that §10 derives (e5), and 8b never checked that the re-planted voucher left the cache (e6). How is each handled?
 - **Decision:**
   1. Arbiter: no MAJOR, and the small ones are fixed now with no further round. e2 states the condition (admitted on the old voucher with the service unreachable, then kept there). e4 requires an absolute C and quotes it in the remote command. e5 has §3.6 derive the path the same way §10 does. e6 adds a rehearsal assert and a re-run. e7 and e8 are wording fixes, e8 a dated note pointing at the T1-03 transcript. e1 is a false positive of the review workflow, and e3 is no defect if the committed texts equal the approved ones, checked by diff.
@@ -1534,7 +1566,7 @@ Field meanings:
 
 - **Date:** 2026-11-05
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-go-public-set-2
 - **Question:** An agent acting as the operator's GitHub login can also approve a waiting release build, since GitHub sees one reviewer. Should the planned hook refuse that call too?
 - **Decision:** Operator: yes, in the same PR. The release-env PR's hook commit also refuses, from agents, the call that approves a waiting deployment (the REST `pending_deployments` POST, through `gh api` or any other form visible in the command), with self-test rows. It stops mistakes, not a deliberate bypass; a separate agent identity remains the go-public fix.
 - **Why:** Not recorded beyond the question: the approval click is the release's real guard, and an agent holding the operator's login could make it.
@@ -1545,7 +1577,7 @@ Field meanings:
 
 - **Date:** 2026-11-05
 - **Decided by:** operator
-- **Status:** partly superseded by rr-release-env-1
+- **Status:** partly superseded by rr-release-env-1; rr-go-public-set-2
 - **Question:** Anyone able to push a `v*` tag can point it at any commit, whose own workflow file then runs, and agents act as the operator's GitHub login, so a tag rule's bypass for the operator also covers every agent. No tag ruleset and no `v*` tag existed yet. Which guards are added?
 - **Decision:** Operator: all three.
   1. The release runbook's deployment-approval step checks that the tagged commit is on main; the runbook wording is the operator's to approve.
@@ -2257,7 +2289,7 @@ Field meanings:
 
 - **Date:** 2026-11-03
 - **Decided by:** arbiter
-- **Status:** in force
+- **Status:** partly superseded by rr-pii-c3-declared-1
 - **Question:** The discriminate-doc panoptest suite marked an instrument fault with an exit code of 3 and an INSTRUMENT line, which panoptest's generic parser recorded as VIOLATED, the same verdict as a real control. Fix it in the repo by restructuring the command, add an exit-code option to panoptest, or switch parsers?
 - **Decision:** The in-repo restructure. The suite's inline shell moves to scripts/discriminate-doc.sh. On a fault it prints the INSTRUMENT line, then kills itself with SIGKILL, so panoptest's weak-parse arm with no exit code records an instrument error. Conditions:
   - The consequences are stated in the suite description, the testing skill and the PR's residuals: the reason recorded is a tool error rather than zero-selected, and the fix is Unix-only.
@@ -3184,7 +3216,7 @@ Field meanings:
 
 - **Date:** 2026-10-29
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-claude-md-hygiene-1
 - **Question:** Plan B for a docs PR on discrimination proofs: a CLAUDE.md workflow bullet to replace the mutant-shaped one, the testing skill's text, one plan-template §Evidence sentence, and a matching line for the builder agent. Approve as drafted, with edits, or hold?
 - **Decision:**
   1. Approved as drafted, as one docs PR with one review and one delta.
@@ -3361,7 +3393,7 @@ Field meanings:
 
 - **Date:** 2026-10-29
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-review-tiers-1
 - **Question:** A read-only adversarial pass found that while a session's cascade runs, another live session of the same owner could attenuate a parent bound to the closing session and land a live child under a revoked parent. The same race already existed against a plain revoke by id. Fix only the session case inside attenuate, or have both revoke paths hold the seal lock's write side across their walk? The pass also found that an unusable credential handle could be minted after the close, and that a failed snapshot leaves every grant live.
 - **Decision:**
   1. The operator overrode the arbiter's narrower fix and chose the general one. `revoke` and `revoke_session_capabilities` hold the write side across their subtree walk and their rows, so an attenuation lands wholly before the walk or is refused. No owed item is filed for the race. The lock's figures are re-measured, and the PR body states the new consequence: every revoke pauses all mints for the length of its walk.
@@ -3511,7 +3543,7 @@ Field meanings:
 
 - **Date:** 2026-10-29
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-invariants-4580-1
 - **Question:** invariants.md said the ceremony and signing paths stay byte-unchanged, proven by diff, while the approved sentence just below it lets a listed transition pass. The mesh rules said the nine files stay byte-unchanged as well. Reconcile them?
 - **Decision:** Approved verbatim as proposed. invariants.md says the ceremony and signing paths stay byte-unchanged, proven by diff rather than asserted, apart from an exact, commit-cited transition listed in the script's `APPROVED_CHANGES`. The mesh rules say the nine ceremony and signing files stay byte-unchanged apart from listed, exact transitions, as the bounded-egress script asserts on the real tree in CI.
 - **Why:** The two lines say exactly what rr-t9-23-4 ruled and what the script enforces.
@@ -3769,7 +3801,7 @@ Field meanings:
 
 - **Date:** 2026-10-25
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-review-tiers-1
 - **Question:** #704's delta round found seven slips that came from citing files present only on main, and one real code finding: Firecracker's destroy checks the VMM's identity and then sends a bare group kill, while the supervisor's ungated reap means the PID could be recycled between the two. How is the branch brought up to date, and is the PRD's correction a MAJOR, with one more delta, or a minor fixed at the cap?
 - **Decision:**
   1. Merge main into the branch as a signed merge commit, fix forward, then fix the text. This was carried out on a replacement branch (rr-704-9).

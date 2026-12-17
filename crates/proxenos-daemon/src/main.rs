@@ -11,10 +11,10 @@
 //! timeout), then close the store pool to flush WAL; the runtime then
 //! waits at most `RUNTIME_SHUTDOWN_BOUND` for its blocking jobs.
 
-// byzantion/3.2: the mesh-ingress halves — the kernel-wrapping A2aHandler
+// byzantion/3.2: the mesh-ingress halves — the kernel-wrapping StoaHandler
 // (the serving gate) + the PeerAuditDialer impl (the outbound seam).
 #[cfg(feature = "mesh")]
-mod a2a;
+mod stoa;
 // gortyn/phase-6: the runtime-approval factor's daemon half — the `[approval]`
 // settings, the enrollment read and the `proxenos-approval` runner.
 // Unconditional: the settings validate on every platform (review F12), and the
@@ -32,7 +32,7 @@ mod approval;
 mod agent;
 mod cli;
 mod config;
-// gortyn/4.2: the `proxenos/agent/1` key-holding seat. `feature = "mesh"`
+// gortyn/4.2: the `proxenos/ssh-agent/1` key-holding seat. `feature = "mesh"`
 // because the whole module — handler, session and tests — speaks
 // `proxenos_mesh`'s seam types, which the `--no-default-features` opt-out does
 // not link. Every platform since gortyn/8.2 (P8-13): it was Unix-only while a
@@ -40,7 +40,7 @@ mod config;
 // upstream dial is 8.1's `agent::upstream`, a Unix socket or the OpenSSH
 // agent's pipe.
 #[cfg(feature = "mesh")]
-mod mesh_agent;
+mod mesh_ssh_agent;
 // gortyn/1.1 (ADR 0029): the factor-grant plane's daemon half. Unconditional —
 // the plane exists on every seat, mesh or not, and answers honestly on a
 // mesh-less one rather than being structurally absent.
@@ -58,6 +58,8 @@ mod fleet;
 // MeshInferenceDialer impl over the supervisor (the outbound divert).
 #[cfg(feature = "mesh")]
 mod inference;
+#[cfg(feature = "mesh")]
+mod join;
 // byzantion/1.3: the `[mesh]` table → supervisor-config conversion. Wiring
 // only; the supervisor itself lives in proxenos-mesh (behind its `mesh`
 // feature). The `MeshFileConfig` TYPES stay unconditional in `config` so a
@@ -173,6 +175,80 @@ impl Drop for BoundedShutdown {
     }
 }
 
+/// Run one `proxd <step>` (the join ceremony's machine side) to completion.
+/// `node_name` is the `--node-name` / `PROXENOS_NODE_NAME` override, which
+/// `identity` proposes as the daemon's first start would pin it.
+#[cfg(feature = "mesh")]
+fn run_ceremony_step(
+    command: &cli::Command,
+    state_dir: &std::path::Path,
+    node_name: Option<&str>,
+) -> anyhow::Result<()> {
+    let mut out = std::io::stdout().lock();
+    match command {
+        cli::Command::Identity => join::identity(state_dir, node_name, &mut out),
+        cli::Command::Join {
+            inputs,
+            root_fingerprint,
+        } => {
+            let inputs: Vec<join::Input<'_>> = inputs
+                .iter()
+                .map(|path| {
+                    if path.as_os_str() == "-" {
+                        join::Input::Stdin
+                    } else {
+                        join::Input::File(path)
+                    }
+                })
+                .collect();
+            join::join(
+                state_dir,
+                &inputs,
+                root_fingerprint.as_deref(),
+                &mut std::io::stdin().lock(),
+                &mut join::terminal_prompt,
+                &mut out,
+            )
+        }
+        cli::Command::Leave => join::leave(state_dir, &mut out),
+    }
+}
+
+/// A build without the mesh has no join ceremony: refuse the step by name.
+#[cfg(not(feature = "mesh"))]
+fn run_ceremony_step(
+    command: &cli::Command,
+    _state_dir: &std::path::Path,
+    _node_name: Option<&str>,
+) -> anyhow::Result<()> {
+    // The step as the CLI spells it, never its Debug form.
+    let step = match command {
+        cli::Command::Identity => "identity",
+        cli::Command::Join { .. } => "join",
+        cli::Command::Leave => "leave",
+    };
+    anyhow::bail!("`proxd {step}` needs the mesh, which this build was compiled without")
+}
+
+/// The context for a failed [`proxenos_store::EarlyLock::acquire`]: who may
+/// hold it, what to do, and the older-daemon caveat (a proxd built before the
+/// lock does not take it).
+fn busy_or_lock_failure(state_dir: &std::path::Path) -> String {
+    // The lock file's own path, so a parent the account cannot write (the
+    // one new way a start can fail, rr-join-j2-plan-1) names where it looked.
+    let lock = proxenos_store::early_lock_path(state_dir)
+        .map(|p| format!(" ({})", p.display()))
+        .unwrap_or_default();
+    format!(
+        "could not take the state directory's lock{lock} for {}: if it is busy, another \
+         proxd, `proxd join` or `proxd leave` is using this state directory; stop it first. A \
+         proxd built before this lock does not take it: stop such a daemon before running a \
+         newer one, a join or a leave, and keep it stopped. If the cause below is a permission \
+         error, the account must be able to create that file beside the state directory",
+        state_dir.display()
+    )
+}
+
 async fn daemon_main() -> anyhow::Result<()> {
     // Parse to `ArgMatches` first (not the `Args::parse()` shortcut) so the
     // config layer can see each value's *source* — a flag/env value wins
@@ -189,6 +265,26 @@ async fn daemon_main() -> anyhow::Result<()> {
         Some(p) => p.clone(),
         None => proxenos_store::default_state_dir().context("resolve default state dir")?,
     };
+
+    // A join-ceremony step runs INSTEAD of the daemon: it takes its own
+    // exclusion (or, for `identity` with nothing to change, none) and never
+    // reaches the config layer, the store or a listener below.
+    if let Some(command) = &args.command {
+        return run_ceremony_step(command, &state_dir, args.node_name.as_deref());
+    }
+
+    // The join ceremony's base contract (choice E1; its form "P",
+    // rr-join-j2-plan-1): daemon startup, `proxd join` and `proxd leave`
+    // share ONE exclusion over the state directory, and startup takes it
+    // HERE — before its first config or trust read and before anything in the
+    // state directory is created, chmodded or (Windows) adopted. It is held for
+    // the daemon's life inside the store (`Store::open_prepared` below), so
+    // there is no gap at store open. Busy refuses with nothing changed.
+    // Everything after it is as before (rr-join-j2-startorder-1): the
+    // config layer and its refusals run under the held lock, and the state
+    // directory's preparation stays inside the store open.
+    let early_lock = proxenos_store::EarlyLock::acquire(&state_dir)
+        .map_err(|e| anyhow::Error::new(e).context(busy_or_lock_failure(&state_dir)))?;
 
     // Layer the config file under the parsed flag/env values. A malformed
     // (or unknown-key) file fails startup here, before tracing is up, so
@@ -225,11 +321,11 @@ async fn daemon_main() -> anyhow::Result<()> {
     #[cfg(not(feature = "mesh"))]
     config::refuse_mesh_config_if_unbuilt(&mesh_file)?;
 
-    // gortyn/4.2 P4-28: the same doctrine, one key later. `serve_agent` names
+    // gortyn/4.2 P4-28: the same doctrine, one key later. `serve_ssh_agent` names
     // a SECOND prerequisite (a resolvable upstream agent), refused here —
     // before the store opens, and before anything can bind an ALPN this seat
     // could not serve. Windows refused too until gortyn/8.2 (P8-12).
-    config::refuse_serve_agent_if_unsatisfiable(
+    config::refuse_serve_ssh_agent_if_unsatisfiable(
         &mesh_file,
         launch.ssh_agent_socket.as_deref(),
         cfg!(target_os = "windows"),
@@ -238,7 +334,7 @@ async fn daemon_main() -> anyhow::Result<()> {
     // OpenSSH agent lists keys but signs nothing — refused here, naming the
     // cause, rather than spending every peer's uses on `upstream_refused`.
     #[cfg(windows)]
-    config::refuse_serve_agent_on_network_logon(&mesh_file, || {
+    config::refuse_serve_ssh_agent_on_network_logon(&mesh_file, || {
         proxenos_ipc::current_token_has_enabled_group(proxenos_ipc::NETWORK_LOGON_SID)
     })?;
 
@@ -340,7 +436,7 @@ async fn daemon_main() -> anyhow::Result<()> {
     #[cfg(not(unix))]
     let approval_helpers = approval::Helpers::default();
 
-    let store = Store::open(&state_dir)
+    let store = Store::open_prepared(early_lock)
         .await
         .with_context(|| format!("open store at {}", state_dir.display()))?;
 
@@ -1486,7 +1582,7 @@ async fn daemon_main() -> anyhow::Result<()> {
     // on the operator's opt-in.
     let _ = kernel
         .fleet_view
-        .set(proxenos_kernel::a2a::FleetViewHandle {
+        .set(proxenos_kernel::stoa::FleetViewHandle {
             view: fleet_view.clone(),
             route_merge: use_fleet_inference,
         });
@@ -1795,7 +1891,7 @@ async fn daemon_main() -> anyhow::Result<()> {
         // gortyn/4.2: read before the move, like its `serve_ssh` sibling. Its
         // two prerequisites were already refused at startup, so `true` here
         // means the handler can be built.
-        let serve_agent = mesh_file.serve_agent.unwrap_or(false);
+        let serve_ssh_agent = mesh_file.serve_ssh_agent.unwrap_or(false);
         let ssh_host_keys_dir = mesh_file
             .ssh_host_keys_dir
             .clone()
@@ -1822,7 +1918,7 @@ async fn daemon_main() -> anyhow::Result<()> {
         // serves against can never be two different things. The supervisor
         // stays the one writer; the plane only reads.
         cfg.authorized = Some(grant_membership.clone());
-        // byzantion/3.2: the serving-side a2a handler — the a2a ALPN binds
+        // byzantion/3.2: the serving-side stoa handler — the stoa ALPN binds
         // IFF this is Some (fail-closed). The handler needs the seat's own
         // endpoint id for the clause-4 audience resolution; the transport
         // key is created here on first start and re-read by start() (the
@@ -1834,7 +1930,7 @@ async fn daemon_main() -> anyhow::Result<()> {
         // arm AND the `inference` directory flag — one resolved value
         // (`cfg.advertise_inference`) feeds both, so the handler and the
         // published flag can never disagree.
-        cfg.a2a_handler = Some(std::sync::Arc::new(a2a::KernelA2aHandler::new(
+        cfg.stoa_handler = Some(std::sync::Arc::new(stoa::KernelStoaHandler::new(
             kernel.clone(),
             local_id,
             cfg.advertise_inference,
@@ -1884,20 +1980,22 @@ async fn daemon_main() -> anyhow::Result<()> {
         //
         // Windows too since gortyn/8.2 (P8-14): the handler dials the same
         // upstream the local door names, a pipe there (8.1).
-        if serve_agent {
+        if serve_ssh_agent {
             let upstream = launch
                 .ssh_agent_socket
                 .clone()
-                .expect("serve_agent without an upstream refuses at startup");
-            cfg.agent_handler = Some(std::sync::Arc::new(mesh_agent::KernelAgentHandler::new(
-                grant_plane.clone(),
-                audit.clone(),
-                ssh_pins.clone(),
-                upstream,
-                local_id,
-                agent_work.clone(),
-            )));
-            mesh_agent::warn_live_requester_rows(&grant_plane);
+                .expect("serve_ssh_agent without an upstream refuses at startup");
+            cfg.ssh_agent_handler = Some(std::sync::Arc::new(
+                mesh_ssh_agent::KernelSshAgentHandler::new(
+                    grant_plane.clone(),
+                    audit.clone(),
+                    ssh_pins.clone(),
+                    upstream,
+                    local_id,
+                    agent_work.clone(),
+                ),
+            ));
+            mesh_ssh_agent::warn_live_requester_rows(&grant_plane);
         }
         let capability_key_path = cfg.capability_key_path.clone();
         // byzantion/10.5a: `start` consumes the config — so capture the
@@ -1923,8 +2021,8 @@ async fn daemon_main() -> anyhow::Result<()> {
         // byzantion/3.2: the outbound dialer into the kernel's OnceLock seam
         // (the kernel was built first; the handler wraps it; the dialer
         // closes the loop). Capability-key presence is static per daemon run.
-        let dialer = a2a::MeshPeerAuditDialer::new(
-            supervisor.a2a_client(),
+        let dialer = stoa::MeshPeerAuditDialer::new(
+            supervisor.stoa_client(),
             supervisor.capability_key().is_some(),
             capability_key_path,
         );
@@ -1934,7 +2032,7 @@ async fn daemon_main() -> anyhow::Result<()> {
         // tag-98 read answers on every mesh seat.
         let _ = kernel
             .mesh_status
-            .set(std::sync::Arc::new(a2a::MeshStatusAdapter::new(
+            .set(std::sync::Arc::new(stoa::MeshStatusAdapter::new(
                 supervisor.mesh_status_client(),
                 // gortyn/2.2: the bound sockets ride tag 98 (field 10) so a
                 // same-host peer can discover this seat's port without
@@ -1966,7 +2064,7 @@ async fn daemon_main() -> anyhow::Result<()> {
         let _ = kernel.ssh_dialer.set(ssh_dialer);
         // gortyn/4.3: the forwarding door's dial seam — wired whenever mesh
         // is on, like the ssh one and for its reason: a dialer-only seat is
-        // legal, and `serve_agent` gates only the SERVING side. Every
+        // legal, and `serve_ssh_agent` gates only the SERVING side. Every
         // platform since gortyn/8.3 (the Windows host pipe door).
         #[cfg(feature = "mesh")]
         let _ = agent_forwarder.set(std::sync::Arc::new(
@@ -2016,7 +2114,7 @@ async fn daemon_main() -> anyhow::Result<()> {
         if use_fleet_inference {
             let mut puller = fleet::FleetPuller::new(
                 supervisor.peer_status_client(),
-                supervisor.a2a_client(),
+                supervisor.stoa_client(),
                 fleet_view.clone(),
                 audit.clone(),
             );
@@ -2059,7 +2157,7 @@ async fn daemon_main() -> anyhow::Result<()> {
             // sweep — a strictly-newer install wakes the supervisor's sweep so
             // a revocation-by-omission never waits out a poll tick.
             Some(supervisor.grant_sweep_client()),
-            serve_agent,
+            serve_ssh_agent,
             shutdown.clone(),
         ));
         // owed/release-readiness/t13/12: forward proxd's wakes to the loop.
@@ -2403,7 +2501,7 @@ fn is_release_signed() -> bool {
 /// the documented ceiling a portable caller may ask for; reading
 /// `kern.maxfilesperproc` would need `sysctlbyname`, which is `unsafe` FFI this
 /// crate does not carry. It is 40x launchd's default of 256, far above the
-/// 128 upstream sockets a serving seat may hold (`mesh_agent`) plus egress's
+/// 128 upstream sockets a serving seat may hold (`mesh_ssh_agent`) plus egress's
 /// ~512.
 #[cfg(target_os = "macos")]
 const MACOS_NOFILE_TARGET: u64 = 10_240;
@@ -2851,6 +2949,56 @@ mod main_rs_code_tests {
         );
     }
 
+    /// The join ceremony's base contract (E1, form "P", rr-join-j2-plan-1):
+    /// daemon startup takes the early lock FIRST — before `config.toml` is
+    /// read and before anything that reads or changes state (the store and
+    /// its preparation, the node-name pin) — and the store is opened ON that
+    /// lock, so it is held for the daemon's life with no release at store
+    /// open (rr-join-j2-startorder-1: the rest of the order is unchanged). A
+    /// ceremony step returns before the daemon's lock: it takes its own.
+    #[test]
+    fn main_takes_the_early_lock_before_any_state_read_or_change() {
+        let main = super::main_rs_code();
+        let body = &main[main.find("async fn daemon_main()").expect("main")..];
+        // daemon_main's own body only (it ends at the first column-0 brace),
+        // so this test's needles further down the file do not count.
+        let body = &body[..body.find("\n}\n").expect("daemon_main closes")];
+        let at = |needle: &str| {
+            body.find(needle)
+                .unwrap_or_else(|| panic!("daemon_main lacks `{needle}`"))
+        };
+        let step = at("return run_ceremony_step(command, &state_dir, args.node_name.as_deref());");
+        let lock = at("let early_lock = proxenos_store::EarlyLock::acquire(&state_dir)");
+        assert!(
+            step < lock,
+            "a ceremony step leaves before the daemon's lock"
+        );
+        let config = at("config::load(&state_dir)");
+        let store = at("let store = Store::open_prepared(early_lock)");
+        let pin = at("node::resolve_and_pin_node_name(");
+        assert!(lock < config && config < store);
+        assert!(
+            !body.contains("prepare_state_dir"),
+            "the state dir is prepared inside the store open, not before the config read"
+        );
+        assert!(store < pin);
+        assert_eq!(
+            body.matches("EarlyLock::acquire(").count(),
+            1,
+            "one early lock"
+        );
+        assert!(
+            !body.contains(concat!("Store::open", "(&")),
+            "the store opens only on the early lock"
+        );
+        // Nothing reads or writes under the state dir before the lock but
+        // the state dir's own resolution: no path joined onto it.
+        assert!(
+            !body[..lock].contains("state_dir.join("),
+            "a state-dir path is used before the early lock"
+        );
+    }
+
     /// Astra review A8-02, the pre-check and #676 round 1, on every lane:
     /// main checks the grant set's custody once, after the store opens and
     /// BEFORE the first task is spawned (a refusal leaves nothing to drain),
@@ -2873,7 +3021,7 @@ mod main_rs_code_tests {
             "(&grant_settings.set_path).await?;"
         );
         assert_eq!(code.matches(check_call).count(), 1, "checked once");
-        let opened = at("let store = Store::open(&state_dir)", 0);
+        let opened = at("let store = Store::open_prepared(early_lock)", 0);
         let gated = at("if mesh_file.is_some() {", opened);
         let check = at(check_call, gated);
         assert!(opened < gated && gated < check, "after the store opens");
@@ -3369,7 +3517,9 @@ mod nofile_tests {
             body[..raise].ends_with("#[cfg(target_os = \"macos\")]"),
             "the raise is gated to macOS"
         );
-        let store = body.find("Store::open(").expect("main opens the store");
+        let store = body
+            .find("Store::open_prepared(")
+            .expect("main opens the store");
         let bind = body
             .find("Listener::bind(")
             .expect("main binds the IPC listener");
@@ -3391,7 +3541,9 @@ mod nofile_tests {
             body[..ensure].ends_with("#[cfg(target_os = \"linux\")]"),
             "the call is gated to Linux"
         );
-        let store = body.find("Store::open(").expect("main opens the store");
+        let store = body
+            .find("Store::open_prepared(")
+            .expect("main opens the store");
         let line = body
             .find("approval::log_startup(")
             .expect("main logs the approval startup line");
@@ -3437,7 +3589,9 @@ mod host_pipe_tests {
         let pipe = body
             .find("let pipe = std::path::Path::new(&pipe_name);")
             .expect("the checked name is the daemon's pipe name");
-        let store = body.find("Store::open(").expect("main opens the store");
+        let store = body
+            .find("Store::open_prepared(")
+            .expect("main opens the store");
         let bind = body
             .find("Listener::bind_pipe(pipe_name)")
             .expect("main binds the host pipe");

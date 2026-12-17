@@ -36,8 +36,10 @@ mod door;
 mod door_measure;
 mod door_run;
 mod local_twin;
+mod nonmember_candidates;
 mod path_open_spin;
 mod relay_liveness;
+mod relay_pages;
 
 /// Everything the production log subscriber writes, for the journal tests
 /// (`future/0188`).
@@ -225,6 +227,26 @@ fn agora_member() -> ([u8; 32], &'static str) {
     )
 }
 
+/// Agora's transport key at `dir/transport.key` (the injected-key path),
+/// provisioned there when absent.
+fn agora_key(dir: &Path) -> proxenos_mesh::TransportKey {
+    let key_path = dir.join("transport.key");
+    if !key_path.exists() {
+        // Provision (inject) a fixed identity: hex seed, owner-only
+        // custody (0600 / owner-only DACL — what load_transport_key
+        // demands).
+        std::fs::write(&key_path, "aa".repeat(32)).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        #[cfg(windows)]
+        proxenos_ipc::set_owner_only_acl(&key_path).unwrap();
+    }
+    proxenos_mesh::load_transport_key(&key_path).unwrap()
+}
+
 /// A served agora over loopback: state + endpoint + the serve task.
 struct TestAgora {
     state: Arc<AgoraState>,
@@ -238,22 +260,7 @@ impl TestAgora {
     /// Boot an agora on `boot` bytes in `dir` (transport key provisioned at
     /// `dir/transport.key` — the injected-key path).
     async fn start(dir: &Path, root: &MeshRoot, boot: &[u8]) -> Self {
-        let key_path = dir.join("transport.key");
-        if !key_path.exists() {
-            // Provision (inject) a fixed identity: hex seed, owner-only
-            // custody (0600 / owner-only DACL — what load_transport_key
-            // demands).
-            std::fs::write(&key_path, "aa".repeat(32)).unwrap();
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o600))
-                    .unwrap();
-            }
-            #[cfg(windows)]
-            proxenos_ipc::set_owner_only_acl(&key_path).unwrap();
-        }
-        let key = proxenos_mesh::load_transport_key(&key_path).unwrap();
+        let key = agora_key(dir);
         let id = key.endpoint_id();
         let shared = Arc::new(RwLock::new(AuthorizedSet::default()));
         let state = Arc::new(AgoraState::new(
@@ -592,6 +599,113 @@ async fn stranger_is_refused_at_admission_before_any_coord_byte() {
     }
 
     agora.stop().await;
+}
+
+/// future/0120 on agora's own bind: [`bind_single_mesh`]'s view judges
+/// membership at the wall clock, as a seat's does, so a member whose cert
+/// lapsed since the install is refused at admission. The set is built two days
+/// back, when the cert was still in its window, so plain membership still
+/// answers yes; the live member, admitted by the same set, is the control.
+///
+/// [`bind_single_mesh`]: proxenos_agora::coord::bind_single_mesh
+#[tokio::test]
+async fn the_single_mesh_coordinator_refuses_a_member_whose_cert_lapsed_after_the_install() {
+    let root = MeshRoot::generate();
+    let (id_lapsed, id_live) = (
+        *secret(1).public().as_bytes(),
+        *secret(2).public().as_bytes(),
+    );
+    let now = proxenos_agora::boot::now_unix();
+    let mut lapsed = payload(id_lapsed, "00000000-0000-4000-8000-0000000000da");
+    lapsed.not_after_unix = now - 86_400;
+    let (id_agora, agora_device) = agora_member();
+    let certs = [
+        root.mint(lapsed).unwrap(),
+        root.mint(payload(id_live, "00000000-0000-4000-8000-0000000000db"))
+            .unwrap(),
+        root.mint(payload(id_agora, agora_device)).unwrap(),
+    ];
+    let snapshot = root.sign_snapshot(1, &certs, &[]).expect("sign snapshot");
+    let installed = || {
+        Arc::new(RwLock::new(
+            AuthorizedSet::from_snapshot(
+                &snapshot,
+                &root.root_public_sec1(),
+                now - 2 * 86_400,
+                VerifierPolicy::AllowDevSoftware,
+            )
+            .unwrap(),
+        ))
+    };
+    assert!(
+        installed().read().unwrap().contains(&id_lapsed),
+        "the rig: the install admitted it"
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    let key = agora_key(dir.path());
+    let coordinator = Arc::new(
+        proxenos_agora::coord::bind_single_mesh(&key, &[], installed(), true, false)
+            .await
+            .unwrap(),
+    );
+    let hints = coordinator.bound_sockets();
+    let (yielded_tx, mut yielded) = tokio::sync::mpsc::unbounded_channel();
+    let accepting = tokio::spawn(async move {
+        while let Ok(conn) = coordinator.accept().await {
+            // The connection is sent whole, so it stays open until judged.
+            if yielded_tx.send(conn).is_err() {
+                return;
+            }
+        }
+    });
+
+    let member = async |seed| {
+        IrohTransport::bind_local(
+            secret(seed),
+            vec![COORD_ALPN.to_vec()],
+            AdmissionHook::new(installed()),
+        )
+        .await
+        .unwrap()
+    };
+    let lapsed = member(1).await;
+    match lapsed.dial(id_agora, &hints, COORD_ALPN).await {
+        // A refusal that surfaces as the dial's own error must still be the
+        // membership one: a refusal for another reason does not pass.
+        Err(e) => {
+            let text = format!("{e:?}");
+            assert!(
+                text.contains("endpoint not in mesh membership"),
+                "refused otherwise: {text}"
+            );
+        }
+        Ok(conn) => {
+            let cause = tokio::time::timeout(PATIENCE, conn.closed())
+                .await
+                .expect("the coordinator admitted a lapsed member");
+            assert_eq!(
+                cause,
+                CloseCause::Peer {
+                    code: 1,
+                    reason: b"unauthorized: endpoint not in mesh membership".to_vec(),
+                }
+            );
+        }
+    }
+
+    let live = member(2).await;
+    let _live_conn = live.dial(id_agora, &hints, COORD_ALPN).await.unwrap();
+    let first = tokio::time::timeout(PATIENCE, yielded.recv())
+        .await
+        .expect("the live member is yielded")
+        .unwrap();
+    assert_eq!(
+        first.peer_id(),
+        id_live,
+        "the first connection yielded is the live member's"
+    );
+    accepting.abort();
 }
 
 #[tokio::test]
@@ -968,15 +1082,15 @@ async fn daemon_supervisor_full_loop_via_real_agora() {
         lan_discovery: false,
         loopback_only: true,
         events: None,
-        // Agora's supervisor half never serves a2a (fail-closed: no handler,
+        // Agora's supervisor half never serves stoa (fail-closed: no handler,
         // no ALPN — the byzantion/3.2 binding rule), and never fleet
         // inference either.
-        a2a_handler: None,
+        stoa_handler: None,
         inference_handler: None,
         ssh_handler: None,
         // gortyn/4.1: `None` IS the inertness claim — no daemon
         // handler exists, so no configuration here can serve.
-        agent_handler: None,
+        ssh_agent_handler: None,
         advertise_inference: false,
         serve_coordinator: false,
         authorized: None,
@@ -1162,12 +1276,12 @@ async fn install_gate_parity_across_personas() {
         lan_discovery: false,
         loopback_only: true,
         events: Some(ev_tx),
-        a2a_handler: None,
+        stoa_handler: None,
         inference_handler: None,
         ssh_handler: None,
         // gortyn/4.1: `None` IS the inertness claim — no daemon
         // handler exists, so no configuration here can serve.
-        agent_handler: None,
+        ssh_agent_handler: None,
         advertise_inference: false,
         serve_coordinator: true,
         authorized: None,
@@ -1319,6 +1433,7 @@ mod hosted_multitenant {
                     view,
                     true,
                     false,
+                    proxenos_ipc::SourceCap::off(),
                 )
                 .await
                 .unwrap(),
@@ -1828,11 +1943,11 @@ mod hosted_multitenant {
             lan_discovery: false,
             loopback_only: true,
             events: None,
-            a2a_handler: None,
+            stoa_handler: None,
             inference_handler: None,
             ssh_handler: None,
             // gortyn/4.1: `None` IS the inertness claim.
-            agent_handler: None,
+            ssh_agent_handler: None,
             advertise_inference: false,
             serve_coordinator: false,
             authorized: None,
@@ -2146,12 +2261,12 @@ async fn the_real_client_still_publishes_to_a_single_mesh_directory() {
         lan_discovery: false,
         loopback_only: true,
         events: None,
-        a2a_handler: None,
+        stoa_handler: None,
         inference_handler: None,
         ssh_handler: None,
         // gortyn/4.1: `None` IS the inertness claim — no daemon
         // handler exists, so no configuration here can serve.
-        agent_handler: None,
+        ssh_agent_handler: None,
         advertise_inference: false,
         serve_coordinator: false,
         authorized: None,

@@ -4,7 +4,8 @@
 //! Fuzz target `voucher_decode` (release-readiness T8.4): the input as a
 //! Bearer token string, read by both decoders a relay runs before any
 //! signature check. Neither panics; a token over the connect-token cap is
-//! refused for length whatever it holds; a token never decodes as BOTH a bare
+//! refused for length whatever it holds, and so is a bare voucher token over
+//! the voucher-token cap; a token never decodes as BOTH a bare
 //! voucher and a connect token (tag 1's wire types differ); and a decoded
 //! connect token re-encodes to one that decodes to the same two artifacts.
 //!
@@ -15,8 +16,8 @@
 
 use libfuzzer_sys::fuzz_target;
 use proxenos_mesh_cert::{
-    CONNECT_TOKEN_MAX_LEN, ConnectTokenError, decode_connect_token, decode_token,
-    encode_connect_token,
+    CONNECT_TOKEN_MAX_LEN, ConnectTokenError, VOUCHER_TOKEN_MAX_LEN, VoucherError,
+    decode_connect_token, decode_token, encode_connect_token,
 };
 
 fuzz_target!(|data: &[u8]| {
@@ -25,6 +26,9 @@ fuzz_target!(|data: &[u8]| {
     let connect = decode_connect_token(&token);
     if token.len() > CONNECT_TOKEN_MAX_LEN {
         assert_eq!(connect, Err(ConnectTokenError::TooLong));
+    }
+    if token.len() > VOUCHER_TOKEN_MAX_LEN {
+        assert_eq!(bare, Err(VoucherError::Malformed));
     }
     assert!(
         !(bare.is_ok() && connect.is_ok()),

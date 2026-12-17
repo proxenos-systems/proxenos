@@ -10,7 +10,7 @@
 //! authoritative, so renaming a node is a deliberate act (delete the pin
 //! and migrate its registry rows), never an accident of a changed hostname.
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use proxenos_types::NodeId;
 use std::path::Path;
 
@@ -28,37 +28,63 @@ const PIN_FILE: &str = "node-name";
 ///    the sanitized OS hostname; else fall back to `local`. The resolved
 ///    name is validated through [`NodeId::new`] and written to the pin.
 pub fn resolve_and_pin_node_name(state_dir: &Path, cli_node_name: Option<&str>) -> Result<NodeId> {
-    let pin_path = state_dir.join(PIN_FILE);
-
-    if pin_path.exists() {
-        let raw = std::fs::read_to_string(&pin_path)
-            .with_context(|| format!("read node-name pin {}", pin_path.display()))?;
-        let pinned = NodeId::new(raw.trim()).with_context(|| {
-            format!("node-name pin {} holds an invalid name", pin_path.display())
-        })?;
-        if let Some(requested) = cli_node_name {
-            let requested = NodeId::new(requested)
-                .context("--node-name / PROXENOS_NODE_NAME is not a valid node name")?;
-            if requested != pinned {
-                bail!(
-                    "node identity is pinned as `{pinned}`, but `{requested}` was supplied; \
-                     renaming a node requires migrating its registry rows — remove {} to re-pin",
-                    pin_path.display()
-                );
-            }
-        }
-        return Ok(pinned);
+    let (resolved, pinned) = resolve(state_dir, cli_node_name)?;
+    if !pinned {
+        let pin_path = state_dir.join(PIN_FILE);
+        std::fs::write(&pin_path, format!("{resolved}\n"))
+            .with_context(|| format!("write node-name pin {}", pin_path.display()))?;
     }
-
-    let resolved = match cli_node_name {
-        Some(name) => NodeId::new(name)
-            .context("--node-name / PROXENOS_NODE_NAME is not a valid node name")?,
-        None => derive_from_hostname(),
-    };
-
-    std::fs::write(&pin_path, format!("{resolved}\n"))
-        .with_context(|| format!("write node-name pin {}", pin_path.display()))?;
     Ok(resolved)
+}
+
+/// This daemon's node name WITHOUT pinning it: what
+/// [`resolve_and_pin_node_name`] would resolve from the same override, which
+/// it refuses the same way (a pin and a differing override). For `proxd
+/// identity`'s proposed name, which must not write the pin a later daemon
+/// start owns.
+#[cfg(feature = "mesh")]
+pub fn peek_node_name(state_dir: &Path, cli_node_name: Option<&str>) -> Result<NodeId> {
+    resolve(state_dir, cli_node_name).map(|(name, _)| name)
+}
+
+/// The one resolution rule both callers share: the name, and whether it came
+/// from an existing pin. Only NotFound means no pin; any other failure to
+/// read it is an error.
+fn resolve(state_dir: &Path, cli_node_name: Option<&str>) -> Result<(NodeId, bool)> {
+    let pin_path = state_dir.join(PIN_FILE);
+    let pinned = match std::fs::read_to_string(&pin_path) {
+        Ok(raw) => Some(NodeId::new(raw.trim()).with_context(|| {
+            format!("node-name pin {} holds an invalid name", pin_path.display())
+        })?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => {
+            return Err(e).with_context(|| format!("read node-name pin {}", pin_path.display()));
+        }
+    };
+    let requested = cli_node_name.map(requested_name).transpose()?;
+    match (pinned, requested) {
+        (Some(pinned), Some(requested)) if requested != pinned => {
+            Err(pin_conflict(&pinned, &requested, &pin_path))
+        }
+        (Some(pinned), _) => Ok((pinned, true)),
+        (None, Some(requested)) => Ok((requested, false)),
+        (None, None) => Ok((derive_from_hostname(), false)),
+    }
+}
+
+/// The `--node-name` / `PROXENOS_NODE_NAME` override, validated.
+fn requested_name(name: &str) -> Result<NodeId> {
+    NodeId::new(name).context("--node-name / PROXENOS_NODE_NAME is not a valid node name")
+}
+
+/// The refusal for a pinned name and a differing override: the daemon's
+/// start and `proxd identity` give the same sentence.
+fn pin_conflict(pinned: &NodeId, requested: &NodeId, pin_path: &Path) -> anyhow::Error {
+    anyhow::anyhow!(
+        "node identity is pinned as `{pinned}`, but `{requested}` was supplied; \
+         renaming a node requires migrating its registry rows — remove {} to re-pin",
+        pin_path.display()
+    )
 }
 
 /// Derive a [`NodeId`] from the OS hostname, falling back to `local` if
@@ -166,6 +192,25 @@ mod tests {
         resolve_and_pin_node_name(tmp.path(), Some("node-a")).unwrap();
         let err = resolve_and_pin_node_name(tmp.path(), Some("node-b")).unwrap_err();
         assert!(err.to_string().contains("pinned"));
+    }
+
+    /// An existing pin is read, never rewritten: its bytes stay exactly as
+    /// they were, here a spelling the write would not produce (other case,
+    /// no newline), with no override and with a matching one.
+    #[test]
+    fn an_existing_pin_is_never_rewritten() {
+        let tmp = TempDir::new().unwrap();
+        let pin = tmp.path().join("node-name");
+        std::fs::write(&pin, "Node-A").unwrap();
+        for cli in [None, Some("node-a")] {
+            let name = resolve_and_pin_node_name(tmp.path(), cli).unwrap();
+            assert_eq!(name.as_str(), "node-a", "{cli:?}");
+            assert_eq!(
+                std::fs::read(&pin).unwrap(),
+                b"Node-A",
+                "{cli:?}: the pin was rewritten"
+            );
+        }
     }
 
     #[test]

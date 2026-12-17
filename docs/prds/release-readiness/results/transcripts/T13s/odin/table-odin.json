@@ -1,0 +1,41 @@
+{
+ "suite": "discriminate-package",
+ "polarity": "discriminate",
+ "head": "024850cbf1668655c44e17f4d3e847180e78a39b",
+ "rows": [
+  {
+   "label": "ctl-sandbox",
+   "kind": "control",
+   "run_id": "20261118-011016Z-2814289-000000",
+   "verdict": "violated",
+   "head": "024850cbf1668655c44e17f4d3e847180e78a39b",
+   "test": "test(=backend::native_linux::tests::an_unaddressable_create_rollback_keeps_the_sandbox_for_its_supervisor)",
+   "counts": {
+    "run": 1,
+    "passed": 1,
+    "failed": 0
+   },
+   "failing": []
+  },
+  {
+   "label": "t11-07-A.rollback",
+   "kind": "splice",
+   "run_id": "20261118-011102Z-2828988-000000",
+   "verdict": "met",
+   "head": "024850cbf1668655c44e17f4d3e847180e78a39b",
+   "test": "test(=backend::native_linux::tests::an_unaddressable_create_rollback_keeps_the_sandbox_for_its_supervisor)",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-sandbox backend::native_linux::tests::an_unaddressable_create_rollback_keeps_the_sandbox_for_its_supervisor"
+   ],
+   "first_issue": "crates/proxenos-sandbox/src/backend/native_linux.rs:4958",
+   "splice": "t11-07-A",
+   "patch": "t11-07-A.patch",
+   "spliced_sha256": "61b09b0cb91726c8431e98126d460a4deaf2b8fb9cd67b02eb239f58286a071a"
+  }
+ ]
+}

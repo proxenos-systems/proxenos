@@ -47,7 +47,7 @@ function fixtureRepo(t, prefix) {
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const trackerSource = process.env.TRACKER_SOURCE || path.join(here, 'tracker.mjs');
-const { checkRulingTrailers, lintRulingsPrivacy, readLedgerAt, readRulingTrailers, runRulings, scanRulingsPrivacy } = await import(
+const { checkRulingTrailers, lintRulingsPrivacy, readLedgerAt, readRulingTrailers, rulingShapeFinding, runRulingMessage, runRulings, scanRulingsPrivacy } = await import(
   pathToFileURL(trackerSource).href
 );
 
@@ -245,6 +245,77 @@ test('folded and spaced trailers are read; a spaced body line is refused', (t) =
   assert.equal(r.err.filter((l) => l.includes('outside the trailer block')).length, 4);
 });
 
+// rr-hook-lints-plan-1: the commit-msg hook (rule 6) refuses what CI refuses for the message's
+// own shape, no more and no less: a `Ruling:` line git does not read, and a value that is not
+// one ruling id. Each message is committed in a fixture repo and judged three ways: CI's range
+// reader (with the shape test checkRulingTrailers applies), `tracker.mjs ruling-message` on
+// the file the hook would get, and the hook itself. All three must give the expected class.
+const CAB = 'Co-Authored-By: A <a@a>';
+const SC = '# ------------------------ >8 ------------------------';
+const DIFF = '# Do not modify or remove the line above.\ndiff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+Ruling: rr-x-2';
+const AGREE = [
+  // [name, message file, expected class, cleanup]
+  ['P1 a Ruling line in a body paragraph', `s\n\nRuling: rr-x-1\nis prose.\n\n${CAB}\n`, 'outside'],
+  ['P2 a last paragraph mixed with prose', `s\n\n${CAB}\nRuling: rr-x-1\nSee the PR body.\n`, 'outside'],
+  ['P3 its own paragraph above the block', `s\n\nRuling: rr-x-1\n\n${CAB}\n`, 'outside'],
+  ['P4 a body line a prefix of a block trailer', `s\n\nRuling: rr-x-1\n\n${CAB}\nRuling: rr-x-12\n`, 'outside'],
+  ['P5 an id split across a fold', `s\n\n${CAB}\nRuling: rr-x-\n 1\n`, 'id'],
+  ['P6 the value on the continuation line', `s\n\n${CAB}\nRuling:\n rr-x-1\n`, 'accept'],
+  ['P7 Ruling : x in the block', `s\n\n${CAB}\nRuling : rr-x-1\n`, 'accept'],
+  ['P8 Ruling : x in a body paragraph', `s\n\nRuling : rr-x-1\n\n${CAB}\n`, 'outside'],
+  ['P9 a bare Ruling: in the block', `s\n\n${CAB}\nRuling:\n`, 'id'],
+  ['P11 no trailers', 'Merge pull request #1 from x/y\n\nfeat: x\n', 'accept'],
+  ['P12 a commented-out Ruling in the block', `s\n\n${CAB}\n# Ruling: rr-x-1\n`, 'accept'],
+  ['P13 a comment line inside the block', `s\n\n${CAB}\n# a comment\nRuling: rr-x-1\n`, 'accept'],
+  ['P14 a diff Ruling line below the scissors line', `s\n\n${CAB}\nRuling: rr-x-1\n${SC}\n${DIFF}\n`, 'accept', 'scissors'],
+  ['P15 a --- line in the body', `s\n\nbody\n---\nmore\n\n${CAB}\nRuling: rr-x-1\n`, 'accept'],
+  ['P16 a lowercase key', `s\n\n${CAB}\nruling: rr-x-1\n`, 'accept'],
+  ['P17 CRLF line ends', `s\r\n\r\n${CAB}\r\nRuling: rr-x-1\r\n`, 'accept'],
+  ['P18 an indented line in the body', `s\n\n  Ruling: indented prose\n\n${CAB}\n`, 'accept'],
+  ['P22 a value with a note', `s\n\n${CAB}\nRuling: rr-x-1 (provisional PROCEED).\n`, 'id'],
+  ['P23 two ids on one line', `s\n\n${CAB}\nRuling: rr-x-1 rr-x-2\n`, 'id'],
+  ['P24 an uppercase id', `s\n\n${CAB}\nRuling: RR-X-1\n`, 'id'],
+  ['P25 an id with no number', `s\n\n${CAB}\nRuling: rr-x\n`, 'id'],
+  // Stored by -F (whitespace cleanup): git keeps the text below the scissors line, and CI's
+  // line scan reads it; git's trailer parser stops at that line.
+  ['P26 a column-0 Ruling line below the scissors line', `s\n\n${CAB}\nRuling: rr-x-1\n${SC}\nRuling: rr-x-2\n`, 'outside'],
+];
+const classOf = (texts) =>
+  texts.some((t) => t.includes('outside the trailer block')) ? 'outside' : texts.some((t) => t.includes('is not one ruling id')) ? 'id' : 'accept';
+// A hook refusal with no Ruling finding in it is its own class, so a message the hook refuses
+// for another reason never reads as agreeing with CI's accept.
+const hookClassOf = (status, text) => {
+  if (status === 0) return 'accept';
+  const c = classOf([text]);
+  return c === 'accept' ? 'other' : c;
+};
+const HOOK = path.join(here, '..', '..', '.githooks', 'commit-msg');
+
+// The hook's class from its exit and output: a refusal with no Ruling finding is `other`, never
+// `accept`, so the agreement below cannot pass on a refusal for another reason.
+test('the hook class: a refusal for another reason is other, not accept', () => {
+  assert.equal(hookClassOf(0, ''), 'accept');
+  assert.equal(hookClassOf(1, "commit-msg: Co-Authored-By value must be 'Name <email>':"), 'other');
+  assert.equal(hookClassOf(1, 'commit-msg: a `Ruling:` line outside the trailer block (git does not read it): Ruling: rr-x-1'), 'outside');
+  assert.equal(hookClassOf(1, 'commit-msg: Ruling: rr-x is not one ruling id (one id per trailer line)'), 'id');
+});
+
+test('the commit-msg hook and CI give each message the same verdict', (t) => {
+  const { dir, git } = fixtureRepo(t, 'rulings-agree-');
+  git('commit', '-q', '--allow-empty', '-m', 'base');
+  for (const [name, msg, want, cleanup = 'default'] of AGREE) {
+    const file = path.join(dir, 'MSG');
+    writeFileSync(file, msg);
+    const base = git('rev-parse', 'HEAD');
+    git('commit', '-q', '--allow-empty', `--cleanup=${cleanup}`, '-F', file);
+    const ci = classOf(readRulingTrailers(base, 'HEAD', dir).map(rulingShapeFinding).filter(Boolean));
+    const door = classOf(runRulingMessage(file).err);
+    const hook = spawnSync(HOOK, [file], { cwd: dir, encoding: 'utf8', env: { ...process.env, PROXENOS_ADDRESS_DENYLIST: path.join(dir, 'no-denylist') } });
+    const hookClass = hookClassOf(hook.status, hook.stdout + hook.stderr);
+    assert.deepEqual([ci, door, hookClass], [want, want, want], `${name}: CI ${ci}, ruling-message ${door}, hook ${hookClass} (${hook.stderr.trim()})`);
+  }
+});
+
 // rr-rulings-ledger-30: `tracker cite` skips the ledger (its entries are immutable, so a
 // renamed name could never be fixed there) and, by rr-process-12, its pending fragments,
 // and nothing else under docs/decisions/.
@@ -254,6 +325,8 @@ test('tracker cite skips the rulings ledger and its fragments, and only those', 
   copyFileSync(trackerSource, path.join(dir, 'tools/tracker/tracker.mjs'));
   copyFileSync(path.join(here, '..', 'release', 'changelog.mjs'), path.join(dir, 'tools/release/changelog.mjs'));
   copyFileSync(path.join(here, '..', 'release', 'rulings-fold.mjs'), path.join(dir, 'tools/release/rulings-fold.mjs'));
+  mkdirSync(path.join(dir, 'tools/evidence'), { recursive: true });
+  copyFileSync(path.join(here, '..', 'evidence', 'scopes.mjs'), path.join(dir, 'tools/evidence/scopes.mjs'));
   writeFileSync(path.join(dir, 'docs/decisions/rulings.md'), `${LEDGER}\nPinned by \`ledger_only_name\`.\n`);
   writeFileSync(path.join(dir, 'docs/decisions/pending/a-pr.md'), `${FRAGMENT}\nPinned by \`fragment_only_name\`.\n`);
   // The directory's README is the format spec, not a fragment: it stays in scope.

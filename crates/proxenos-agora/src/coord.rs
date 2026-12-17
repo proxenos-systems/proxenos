@@ -36,6 +36,7 @@ use std::time::Duration;
 
 use proxenos_ipc::{
     ConnSide, IrohTransport, KeylessAnswer, MembershipView, MeshConn, MeshId, MeshTransport,
+    SourceCap,
 };
 use proxenos_mesh::coord_server::{self, CoordInstallSink, CoordSlotResolver, ResolvedSlot};
 use proxenos_mesh::{MeshStartError, TransportKey};
@@ -54,8 +55,11 @@ use crate::store::AgoraState;
 pub struct SingleMeshAdmission(pub Arc<RwLock<AuthorizedSet>>);
 
 impl MembershipView for SingleMeshAdmission {
+    /// The set's own answer ([`MembershipView`] over the lock), not a second
+    /// copy of it: a cert that lapsed since the install is refused here as on
+    /// a seat (`future/0120`).
     fn admits(&self, id: &MeshId) -> bool {
-        self.0.read().map(|s| s.contains(id)).unwrap_or(false)
+        self.0.admits(id)
     }
 
     fn keyless_answer(&self, _: &MeshId, _: &[u8], _: ConnSide, _: &MeshId) -> KeylessAnswer {
@@ -85,6 +89,7 @@ pub async fn bind_single_mesh(
         Arc::new(SingleMeshAdmission(shared)),
         loopback_only,
         lan_discovery,
+        SourceCap::off(),
     )
     .await
 }
