@@ -27,9 +27,11 @@
 #   addresses — on every push, the lines each pushed ref's tip holds over its
 #          merge-base with origin/main run through
 #          `scripts/check-private-addresses.py --diff`. That is the branch's own
-#          text, its earlier pushes included; a line a merge of main brought in is
-#          main's and is not read. With no origin/main or no merge-base, the diff
-#          starts at the remote tip. The check: no new
+#          text, its earlier pushes included; a line the merge-base already holds
+#          is main's and is not read. A merge of a main newer than the local
+#          origin/main still has its newer lines read: fetch first. With no
+#          origin/main or no merge-base, the diff starts at the remote tip. The
+#          check: no new
 #          private-network literal outside an allow-listed file (CI's tree
 #          check is the hard one and pins those), and nothing on the LOCAL
 #          public-infrastructure denylist anywhere — the only place that list
@@ -37,9 +39,10 @@
 #          file, a file under a `binary` attribute) is read from its blobs, by
 #          the ids on its `index` line. Each pushed commit's MESSAGE gets
 #          `--message -` (the commit-msg hook's check, which `--no-verify` skips
-#          and CI never runs), from the remote tip on (an earlier push's message
-#          cannot be fixed forward), except commits already on origin/main (history,
-#          brought in by a merge of main). Milliseconds. The allow-list read is
+#          and CI never runs), from the remote tip (a new branch: the merge-base)
+#          on, as an earlier push's message cannot be fixed forward, except
+#          commits already on origin/main (history, brought in by a merge of
+#          main). Milliseconds. The allow-list read is
 #          the working tree's, not the pushed tip's (the same older gap as win
 #          and avf).
 #          No python3 or no script: skipped; an unscoped push: a loud SKIP.
@@ -117,10 +120,12 @@ if [ -f "$lint" ] && command -v python3 >/dev/null 2>&1; then
       echo "pre-push: SKIPPED the address check at ${tip:0:12} — no base to diff against."
       continue
     fi
-    # The DIFF starts at the merge-base with origin/main, so a merge of main adds
-    # none of main's lines to it; with none to be found, at the remote tip. The
-    # messages start at the remote tip (`sent`) either way. The lint's --test
-    # reads the diff command below by its variable names.
+    # The DIFF starts at the merge-base with the local origin/main, so a line that
+    # merge-base holds is not read, though a merge of main brought it to the branch
+    # (a newer main's lines are); with none to be found, at the remote tip. The
+    # messages keep the push's own start (`sent`): the remote tip, or a new
+    # branch's merge-base. The lint's --test reads the diff command below by its
+    # variable names.
     sent="$base"
     base="$(git merge-base "$tip" origin/main 2>/dev/null)" || base="$sent"
     # A range that changes no file has no diff to check, and the lint refuses

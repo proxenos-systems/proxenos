@@ -288,6 +288,8 @@ g update-ref -d refs/remotes/origin/main
 g checkout -q -b a32 "$base"
 row "32 no origin/main, the branch's own denylisted line → blocked" 1 \
   "$(r="$(put ok a.txt)"; c="$(put "relay $pub" b.txt)"; base="$r" run_hook "$c")"
+row "32 … said as the address on b.txt:1, not a dead diff" yes \
+  "$(grep -q 'b.txt:1: denylisted address' "$root/out" && echo yes || echo no)"
 
 # --- the avf lane: the launchd stamp current, so only win and avf run.
 g checkout -q -b avf "$base"
