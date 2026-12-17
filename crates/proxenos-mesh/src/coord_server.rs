@@ -35,6 +35,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
+use prost::Message as _;
 use proxenos_ipc::{MeshConn, MeshId};
 use proxenos_mesh_cert::AuthorizedSet;
 use tokio_util::sync::CancellationToken;
@@ -98,6 +99,18 @@ const REQUEST_EXCHANGE_DEADLINE: Duration = Duration::from_secs(30);
 /// A module const rather than config: a configurable value would cost a field
 /// on `ResolvedSlot` and let a tenant-facing knob move a payment bound.
 const PHASE2_ADMISSION_RECHECK: Duration = Duration::from_secs(30);
+
+/// The most bytes one directory entry may take, encoded.
+///
+/// A seat's entry takes about 110 today. The largest honest one, with every
+/// service a seat publishes and a relay address whose host name is the longest
+/// DNS allows, takes under 350.
+const MAX_DIRECTORY_ENTRY_BYTES: usize = 1024;
+
+/// The most service names one directory entry may carry. A count beside the
+/// byte limit, because a short name takes more memory than bytes. A seat
+/// publishes at most four today.
+const MAX_DIRECTORY_ENTRY_SERVICES: usize = 16;
 
 /// The Phase-2 teardown of a bound session that is no longer admitted —
 /// spelled once for its three triggers (epoch advance, periodic recheck,
@@ -305,7 +318,9 @@ impl CoordServerState {
     }
 
     /// Upsert a member's self-published directory entry (about-self
-    /// enforced against the AUTHENTICATED peer; stored verbatim).
+    /// enforced against the AUTHENTICATED peer; stored verbatim). An entry over
+    /// `MAX_DIRECTORY_ENTRY_BYTES` or `MAX_DIRECTORY_ENTRY_SERVICES` is refused,
+    /// and the peer's earlier entry stays.
     pub fn directory_publish(&self, peer: [u8; 32], entry: NodeAddr) -> Result<(), String> {
         if entry.endpoint_id.as_slice() != peer.as_slice() {
             return Err("not about-self: entry endpoint_id must equal the publishing peer".into());
@@ -315,6 +330,17 @@ impl CoordServerState {
         if !self.is_member(&peer) {
             return Err("not a current member".into());
         }
+        if entry.encoded_len() > MAX_DIRECTORY_ENTRY_BYTES {
+            return Err(format!("entry over {MAX_DIRECTORY_ENTRY_BYTES} bytes"));
+        }
+        if entry.services.len() > MAX_DIRECTORY_ENTRY_SERVICES {
+            return Err(format!(
+                "entry over {MAX_DIRECTORY_ENTRY_SERVICES} services"
+            ));
+        }
+        // An exact-size copy: a decoded field can own a larger buffer than its
+        // text.
+        let entry = entry.clone();
         self.directory
             .write()
             .unwrap_or_else(PoisonError::into_inner)
@@ -1425,5 +1451,90 @@ mod tests {
             assert_at_the_deadline(took, &format!("opens: {opens}"));
             assert_eq!(conn.closes(), [], "opens: {opens}");
         }
+    }
+
+    /// [`PEER`]'s entry with `services` names, its relay address padded until
+    /// the whole entry encodes to `bytes`.
+    fn entry_of(bytes: usize, services: usize) -> NodeAddr {
+        let mut entry = NodeAddr {
+            endpoint_id: PEER.to_vec(),
+            services: vec![crate::PRESENCE_SERVICE.to_string(); services],
+            relay_url: Some(String::new()),
+            published_at_unix: 1_800_000_000,
+        };
+        // One more byte goes to the length of an address of 128 bytes or more.
+        let padding = bytes - entry.encoded_len() - 1;
+        entry.relay_url = Some("a".repeat(padding));
+        assert_eq!(entry.encoded_len(), bytes, "the row's own size");
+        entry
+    }
+
+    #[test]
+    fn a_directory_entry_at_the_limit_is_stored() {
+        let state = one_member();
+        let entry = entry_of(MAX_DIRECTORY_ENTRY_BYTES, MAX_DIRECTORY_ENTRY_SERVICES);
+        assert_eq!(state.directory_publish(PEER, entry.clone()), Ok(()));
+        assert_eq!(state.directory_list(), [entry]);
+    }
+
+    /// Each row is over one limit and inside the other.
+    #[test]
+    fn a_directory_entry_over_the_limit_is_refused_and_the_earlier_one_stays() {
+        let state = one_member();
+        let earlier = entry_of(300, 1);
+        state.directory_publish(PEER, earlier.clone()).unwrap();
+        for (bytes, services, reason) in [
+            (1025, 16, "entry over 1024 bytes"),
+            (1000, 17, "entry over 16 services"),
+        ] {
+            assert_eq!(
+                state.directory_publish(PEER, entry_of(bytes, services)),
+                Err(reason.to_string()),
+                "{bytes} bytes, {services} services"
+            );
+            assert_eq!(
+                state.directory_list(),
+                std::slice::from_ref(&earlier),
+                "{reason}"
+            );
+        }
+    }
+
+    /// A field sent twice keeps the first one's buffer when it is decoded; what
+    /// is stored must not.
+    #[test]
+    fn a_stored_directory_entry_keeps_no_spare_buffer() {
+        const SPARE: usize = 100_000;
+        let first = NodeAddr {
+            endpoint_id: vec![0; SPARE],
+            services: Vec::new(),
+            relay_url: Some("a".repeat(SPARE)),
+            published_at_unix: 0,
+        };
+        let sent = entry_of(300, 1);
+        let wire = [first.encode_to_vec(), sent.encode_to_vec()].concat();
+        let decoded = NodeAddr::decode(wire.as_slice()).unwrap();
+        assert_eq!(decoded, sent);
+        let buffers = |e: &NodeAddr| {
+            [
+                e.endpoint_id.capacity(),
+                e.relay_url.as_ref().unwrap().capacity(),
+            ]
+        };
+        assert!(
+            buffers(&decoded).iter().all(|b| *b >= SPARE),
+            "the decoder no longer keeps the buffer, so this test shows nothing"
+        );
+
+        let state = one_member();
+        state.directory_publish(PEER, decoded).unwrap();
+        let stored = state.directory.read().unwrap();
+        assert!(
+            buffers(&stored[&PEER])
+                .iter()
+                .all(|b| *b <= MAX_DIRECTORY_ENTRY_BYTES),
+            "stored buffers: {:?}",
+            buffers(&stored[&PEER])
+        );
     }
 }

@@ -1,8 +1,19 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-t13-165-limit-1 | 2026-12-17 | Arbiter (provisional, pending the PR's review rounds): the coordinator limits one directory entry to 1,024 bytes and 16 service names, and stores an exact-size copy. A larger one is refused with the existing refusal, and the earlier entry stays. [§](#rr-t13-165-limit-1--one-directory-entry-has-a-size-limit) |
 | rr-t13-165-r1-1 | 2026-12-16 | Arbiter (provisional, pending the PR's review rounds): the limit on one wait stays 30 seconds and covers the whole frame. The code comment and t13/165's close say what link speed the largest frame needs. How a client on a slower link redials is owed t13/167. [§](#rr-t13-165-r1-1--the-limit-stays-30-seconds-for-the-whole-frame) |
 | rr-t13-165-plan-1 | 2026-12-16 | Arbiter (provisional, pending the PR's review rounds): the membership question is asked again before a request is dispatched, not after it, and under agora's policy only; a wait that runs out closes a single-mesh connection with the existing code 4 and the reason `request-deadline`; the notice after an install gets the same limit in both loops. [§](#rr-t13-165-plan-1--where-the-question-is-asked-again-and-what-a-limit-does) |
 | rr-t13-165-lane-1 | 2026-12-16 | Arbiter (provisional, pending the PR's review rounds): owed t13/165 is fixed in a PR of its own. The single-mesh loop's read and write each get a time limit, as the hosted loop's have, and the membership question is asked again before a request is answered. Agora's admission itself does not change. [§](#rr-t13-165-lane-1--the-fix-is-a-pr-of-its-own) |
+
+### rr-t13-165-limit-1 — one directory entry has a size limit
+
+- **Date:** 2026-12-17
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** How large may one member's directory entry be, and what happens to a larger one?
+- **Decision:** At most 1,024 bytes encoded, and at most 16 service names. A larger entry is refused with the existing refusal, in fixed words and the limit's number, and the member's earlier entry stays. The coordinator stores an exact-size copy of an accepted entry.
+- **Why:** A seat's entry takes about 110 bytes today, and the largest honest one under 350, so the limit leaves room for more services. The count is there because a short name takes more memory than bytes.
+- **Supersedes:** none
 
 ### rr-t13-165-r1-1 — the limit stays 30 seconds for the whole frame
 
