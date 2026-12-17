@@ -1,0 +1,27 @@
+| Id | Date | Decision |
+|---|---|---|
+| rr-t13-165-plan-1 | 2026-12-16 | Arbiter (provisional, pending the PR's review rounds): the membership question is asked again before a request is dispatched, not after it, and under agora's policy only; a wait that runs out closes a single-mesh connection with the existing code 4 and the reason `request-deadline`; the notice after an install gets the same limit in both loops. [§](#rr-t13-165-plan-1--where-the-question-is-asked-again-and-what-a-limit-does) |
+| rr-t13-165-lane-1 | 2026-12-16 | Arbiter (provisional, pending the PR's review rounds): owed t13/165 is fixed in a PR of its own. The single-mesh loop's read and write each get a time limit, as the hosted loop's have, and the membership question is asked again before a request is answered. Agora's admission itself does not change. [§](#rr-t13-165-lane-1--the-fix-is-a-pr-of-its-own) |
+
+### rr-t13-165-plan-1 — where the question is asked again, and what a limit does
+
+- **Date:** 2026-12-16
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** The single-mesh coordinator loop gets a time limit on each request. Where is the membership question asked again, what does a limit that runs out do to the connection, and does the notice after an install get a limit too?
+- **Decision:**
+  1. Before dispatch only, under agora's policy only, and it is the question the loop already asks at entry and after an install. A seat's own check and its order do not change.
+  2. A wait that runs out closes the connection with the existing protocol-error code and the reason `request-deadline`.
+  3. The notice gets the same limit in the single-mesh loop and in the hosted one. The hosted loop ends its session there, as it does at its other limits. Nothing else in the hosted loop changes.
+- **Why:** Asked after dispatch as well, the question would give a member whose own publish removes it a close instead of its answer. On a seat the supervisor's registry also holds the connection, so a loop that only ended would leave it open. The notice waits on the peer as a read or a write does.
+- **Supersedes:** none
+
+### rr-t13-165-lane-1 — the fix is a PR of its own
+
+- **Date:** 2026-12-16
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** The review of #864 found that agora's single-mesh coordinator loop puts no time limit on one request. Is that fixed in #864 or apart from it, and what does the fix cover?
+- **Decision:** In a PR of its own, after #864. The loop's read and write each get a time limit, as the hosted loop's have, and the membership question is asked again before a request is answered. Each way out of a wait has a test shown to fail without its line. Agora's admission itself does not change.
+- **Why:** #864 changes the same loop and keeps agora's admission as it was, so a change to how agora serves belongs in its own review.
+- **Supersedes:** none
