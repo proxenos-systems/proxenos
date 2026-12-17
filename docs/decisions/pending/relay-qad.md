@@ -11,7 +11,7 @@
 | rr-relay-qad-client-1 | 2026-11-21 | Arbiter, kept by the operator: the relay's QUIC address discovery round-trip test uses an iroh endpoint as its client, with iroh's `unstable-net-report` and iroh-relay's `test-utils` on proxenos-agora's dev-dependencies only, the lock unchanged, and a ci.yml guard that refuses `test-utils` in the shipped graph. [§](#rr-relay-qad-client-1--the-qad-round-trip-uses-an-iroh-endpoint-and-two-dev-features) |
 | rr-relay-qad-q1-1 | 2026-11-19 | Operator: the relay serves iroh's QUIC address discovery listener without admission, with a per-source limit in the relay box's firewall as the interim bound and the transport-level cap filed as owed. [§](#rr-relay-qad-q1-1--qad-without-admission-a-firewall-limit-for-now-the-cap-owed) |
 | rr-relay-qad-round1-1 | 2026-11-23 | Spent. Arbiter: triaged the relay QAD lane's first local review round: two findings applied, one fixed by citing the Q1 answer by its own id, two left with their reasons, and the fixed UDP 7842 bind ruled not major, with no code change, with one README clause saying agora does not start if it cannot bind that port. |
-| rr-t8-10-header-1 | 2026-11-21 | Operator: owed t8/10 is minor and not a release gate; if it is still unfixed when the release is cut, it moves to `docs/future/`. |
+| rr-t8-10-header-1 | 2026-11-21 | Operator: owed t8/10 is minor and not a release gate; if it is still unfixed when the release is cut, it moves to `docs/future/`. [§](#rr-t8-10-header-1--owed-t810-is-not-a-release-gate) |
 | rr-t811-header-1 | 2026-11-23 | Operator, on the arbiter's recommendation: owed t8/11 is moderate and gates the release; a vendored iroh fix was to be planned and built in its own lane (the part rr-t811-prehandshake-2 replaces), the item is to be raised with n0, and the relay redeploy is not held. [§](#rr-t811-header-1--t811-gates-the-release-with-a-vendored-fix-lane) |
 | rr-t811-prehandshake-2 | 2026-11-23 | Operator, on the arbiter's recommendation: owed t8/11 is to be fixed by a seat-side refusal, before the handshake, of relay-carried dials from non-members, built in proxd as its own change after the relay QAD PR; the vendored iroh fix lane is dropped, and t8/11 then narrows to the direct dial, still to be raised with n0. Arbiter: until the refusal lands t8/11 keeps its severity and release gate, with the refusal as its closing condition, and the direct-dial remainder's header is the operator's when it is filed. [§](#rr-t811-prehandshake-2--a-seat-side-refusal-before-the-handshake-replaces-the-vendored-fix) |
 
@@ -93,6 +93,16 @@
 - **Question:** The relay QAD plan's round-trip test named iroh-relay's QUIC client, which needs a `noq` dev-dependency and so a lock change. How is the client built?
 - **Decision:** An iroh endpoint is the client, with iroh's `unstable-net-report` and iroh-relay's `test-utils` on proxenos-agora's dev-dependencies only. The lock stays unchanged, the shipped graph is shown free of both features, and ci.yml's shipped-graph guard also refuses `test-utils`. The operator kept it.
 - **Why:** both features add API only and pull no crate, so the test runs without a new edge; the guard keeps the cert-skip API out of shipped builds.
+- **Supersedes:** none
+
+### rr-t8-10-header-1 — owed t8/10 is not a release gate
+
+- **Date:** 2026-11-21
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Does the owed item about the relay's QUIC address discovery listener having no per-source connection cap gate the release?
+- **Decision:** No. It is minor. If it is still unfixed when the release is cut, it moves to docs/future/.
+- **Why:** The operator picked the recommended option.
 - **Supersedes:** none
 
 ### rr-t811-header-1 — t8/11 gates the release with a vendored fix lane
