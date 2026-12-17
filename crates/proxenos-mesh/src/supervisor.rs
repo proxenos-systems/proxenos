@@ -51,7 +51,7 @@ use crate::inference::{self, InferenceHandler};
 use crate::keepalive;
 use crate::keyfile::{load_capability_key, load_or_create_transport_key};
 use crate::presence::{
-    ConnHealth, ConnMachine, GoneReason, Input, PeerPresence, Thresholds, derive_peer,
+    ConnHealth, ConnMachine, GoneReason, Input, KeylessEnd, PeerPresence, Thresholds, derive_peer,
 };
 use crate::relays::{RelayCeiling, effective_relays};
 use crate::stoa::{self, StoaHandler, StoaRequest, stoa_request, stoa_response};
@@ -934,6 +934,29 @@ struct SupervisedConn {
     last_rtt: Option<Duration>,
 }
 
+/// Why `peer` may keep no registered connection at `now`, or `None` while it
+/// may: the one decision registration and the sweep's first clause share.
+/// Membership is asked first, so a peer that is out of the set is `revoked`
+/// whatever its slot holds.
+///
+/// The second question is the peer half of the admission hook's keyless rule
+/// (`proxenos_ipc::keyless_rule`, coordinator-roles part 1). That rule allows
+/// a keyless member one connection, the coordination session this seat dials
+/// to it, and that session is the coordinator client's
+/// (`crate::coordinator`), which never enters the registry. So no registered
+/// connection is exempt.
+fn membership_close(set: &AuthorizedSet, peer: &MeshId, now: u64) -> Option<Input> {
+    if !set.contains_at(peer, now) {
+        Some(Input::Revoked)
+    } else if set.is_keyless(peer) {
+        Some(Input::Keyless {
+            end: KeylessEnd::Peer,
+        })
+    } else {
+        None
+    }
+}
+
 /// Whether a connection ending for `reason` was closed by this seat's own
 /// hand — a sweep or shutdown — rather than found dead or closed by the peer.
 /// The PRD's terminal table gives the two different close rows
@@ -944,6 +967,7 @@ struct SupervisedConn {
 fn closed_by_the_seat(reason: &GoneReason) -> bool {
     match reason {
         GoneReason::Revoked
+        | GoneReason::Keyless { .. }
         | GoneReason::RelayDeauthorized
         | GoneReason::GrantRevoked
         | GoneReason::LocalShutdown => true,
@@ -2421,10 +2445,10 @@ impl SupervisorCore {
         }
     }
 
-    /// Close every registered connection whose peer is not in the installed
-    /// set, then every survivor whose SELECTED path transits a relay outside
-    /// the effective ceiling (byzantion/5.3). Runs EVERY tick (see the
-    /// module docs); idempotent and cheap when nothing is revoked-live.
+    /// Close every registered connection whose peer the installed set does not
+    /// let keep one ([`membership_close`]), then every survivor whose SELECTED
+    /// path transits a relay outside the effective ceiling (byzantion/5.3). Runs
+    /// EVERY tick (see the module docs); idempotent, and cheap with none to close.
     ///
     /// The first two clauses are deliberately KIND-AGNOSTIC — they sweep the
     /// whole registry. The THIRD is not (gortyn/1.1): a grant-coverage clause
@@ -2463,24 +2487,27 @@ impl SupervisorCore {
         // The membership clause judges each peer at `now`: a member whose
         // cert lapsed since the install has left the set (future/0120),
         // closed `revoked` like a removal (expiry is membership, ruling 3).
-        let kill: Vec<ConnKey> = {
+        let kill: Vec<(ConnKey, Input)> = {
             let set = self
                 .authorized
                 .read()
                 .unwrap_or_else(PoisonError::into_inner);
             self.registry
                 .iter()
-                .filter(|(peer, _)| !set.contains_at(peer, now))
-                .flat_map(|(peer, conns)| {
-                    conns.iter().map(|c| ConnKey {
-                        peer: *peer,
-                        id: c.id,
+                .filter_map(|(peer, conns)| Some((peer, conns, membership_close(&set, peer, now)?)))
+                .flat_map(|(peer, conns, why)| {
+                    conns.iter().map(move |c| {
+                        let key = ConnKey {
+                            peer: *peer,
+                            id: c.id,
+                        };
+                        (key, why.clone())
                     })
                 })
                 .collect()
         };
-        for key in kill {
-            self.terminate(key, Input::Revoked, None);
+        for (key, why) in kill {
+            self.terminate(key, why, None);
         }
         // The ceiling clause: live-path attribution off `MeshConn::path()`.
         // The predicate keys on the SELECTED path — when one exists, the
@@ -3226,17 +3253,16 @@ impl SupervisorCore {
                 Direction::TheyDialed => "they_dialed",
             },
         });
-        // Insert, check, start: a peer revoked between admission and this
-        // insert is torn down here, by the SAME path the sweep uses, before
-        // any task below exists to serve it or to speak to it. The every-tick
-        // sweep remains the load-bearing guarantee.
-        let authorized = self
-            .authorized
-            .read()
-            .map(|s| s.contains_at(&peer, now_unix()))
-            .unwrap_or(false);
-        if !authorized {
-            self.terminate(key, Input::Revoked, None);
+        // Insert, check, start: a peer revoked, or left without its key,
+        // between admission and this insert is torn down here, by the SAME
+        // decision and path the sweep uses, before any task below exists to
+        // serve it or to speak to it. The every-tick sweep remains the
+        // load-bearing guarantee. A poisoned lock refuses.
+        let refused = self.authorized.read().map_or(Some(Input::Revoked), |s| {
+            membership_close(&s, &peer, now_unix())
+        });
+        if let Some(why) = refused {
+            self.terminate(key, why, None);
             return false;
         }
         match serving {
@@ -5773,6 +5799,29 @@ mod tests {
             .map(|(id, dev)| root.mint(member_payload(*id, dev)).unwrap())
             .collect();
         root.sign_snapshot(epoch, &certs, revoked)
+            .expect("sign snapshot")
+            .encode_to_vec()
+    }
+
+    /// As [`snapshot_bytes`], with `keyless` members' capability slots empty
+    /// (coordinator-roles part 1).
+    fn snapshot_bytes_keyless(
+        root: &MeshRoot,
+        epoch: u64,
+        members: &[([u8; 32], &str)],
+        keyless: &[[u8; 32]],
+    ) -> Vec<u8> {
+        let certs: Vec<_> = members
+            .iter()
+            .map(|(id, dev)| {
+                let mut payload = member_payload(*id, dev);
+                if keyless.contains(id) {
+                    payload.capability_pubkey = vec![];
+                }
+                root.mint(payload).unwrap()
+            })
+            .collect();
+        root.sign_snapshot(epoch, &certs, &[])
             .expect("sign snapshot")
             .encode_to_vec()
     }
@@ -16579,6 +16628,18 @@ mod tests {
                 "peer_closed(code=7, reason=\"bye\")",
             ),
             (GoneReason::GrantRevoked, "grant_revoked"),
+            (
+                GoneReason::Keyless {
+                    end: KeylessEnd::Peer,
+                },
+                "keyless(peer)",
+            ),
+            (
+                GoneReason::Keyless {
+                    end: KeylessEnd::Local,
+                },
+                "keyless(local)",
+            ),
             (GoneReason::LocalShutdown, "local_shutdown"),
             (
                 GoneReason::TransportError("boom".to_string()),
@@ -16588,6 +16649,7 @@ mod tests {
         for (reason, wire) in &reasons {
             match reason {
                 GoneReason::Revoked
+                | GoneReason::Keyless { .. }
                 | GoneReason::RelayDeauthorized
                 | GoneReason::GrantRevoked
                 | GoneReason::KeepaliveTimeout
@@ -18553,8 +18615,8 @@ mod tests {
         use crate::stoa::{StoaRequest, StoaResponse};
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-        const SELF_UUID: &str = "00000000-0000-4000-8000-0000000000a1";
-        const TARGET_UUID: &str = "00000000-0000-4000-8000-0000000000a2";
+        pub(super) const SELF_UUID: &str = "00000000-0000-4000-8000-0000000000a1";
+        pub(super) const TARGET_UUID: &str = "00000000-0000-4000-8000-0000000000a2";
 
         /// The two request-scoped legs.
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18842,7 +18904,7 @@ mod tests {
 
         /// A deterministic core with every service on, whose installed set
         /// holds the peer of the returned id.
-        async fn serving_core() -> (SupervisorCore, MeshRoot, MeshId, MeshId) {
+        pub(super) async fn serving_core() -> (SupervisorCore, MeshRoot, MeshId, MeshId) {
             let (mut core, authorized, root, id_self, _) = heal_rig().await;
             let id_peer = *random_secret().public().as_bytes();
             let snap = snapshot_bytes(
@@ -18961,6 +19023,464 @@ mod tests {
                 );
                 assert_eq!(late.closes(), revoked, "{leg:?}: the registration");
                 assert!(core.registry.is_empty(), "{leg:?}");
+            }
+        }
+    }
+
+    /// Coordinator-roles part 1, pins 3 and 6: what a seat does with a
+    /// connection whose peer is a member with no capability key.
+    mod keyless_peers {
+        use super::registration_order::{SELF_UUID, TARGET_UUID, serving_core};
+        use super::*;
+        use crate::coord::{read_frame, write_frame};
+        use crate::stoa::{StoaRefused, StoaRequest, StoaResponse, stoa_response};
+        use proxenos_mesh_cert::{CapabilityKey, verify_envelope};
+
+        const OTHER_UUID: &str = "00000000-0000-4000-8000-0000000000a3";
+
+        /// Every kind of connection the registry holds. The outgoing
+        /// coordination session is not one: the coordinator client owns it.
+        fn registrable() -> Vec<(&'static [u8], Direction)> {
+            let mut kinds = vec![(COORD_ALPN, Direction::TheyDialed)];
+            for alpn in [
+                PRESENCE_ALPN,
+                STOA_ALPN,
+                INFERENCE_ALPN,
+                SSH_ALPN,
+                crate::SSH_AGENT_ALPN,
+            ] {
+                kinds.push((alpn, Direction::TheyDialed));
+                kinds.push((alpn, Direction::WeDialed));
+            }
+            kinds
+        }
+
+        /// A core with every service on, a tap, and two keyed peers: the one
+        /// whose key the next snapshot drops, and the control that keeps its
+        /// own.
+        struct Rig {
+            core: SupervisorCore,
+            tapped: mpsc::UnboundedReceiver<TapEvent>,
+            dropped: MeshId,
+            kept: MeshId,
+            /// The snapshot that empties `dropped`'s slot.
+            next: Vec<u8>,
+        }
+
+        async fn rig() -> Rig {
+            let (mut core, root, id_self, dropped) = serving_core().await;
+            let kept = *random_secret().public().as_bytes();
+            let members = [
+                (id_self, SELF_UUID),
+                (dropped, TARGET_UUID),
+                (kept, OTHER_UUID),
+            ];
+            let keyed = snapshot_bytes(&root, 2, &members, &[]);
+            assert!(
+                core.try_install(&keyed, SnapshotSource::File, now_unix())
+                    .installed()
+            );
+            let (tap, tapped) = mpsc::unbounded_channel();
+            core.tap = Some(tap);
+            Rig {
+                core,
+                tapped,
+                dropped,
+                kept,
+                next: snapshot_bytes_keyless(&root, 3, &members, &[dropped]),
+            }
+        }
+
+        impl Rig {
+            /// The reasons `peer`'s connections were logged closed with, and
+            /// whether any presence change was reported for it.
+            fn reported(&mut self, peer: MeshId) -> (Vec<String>, bool) {
+                let (mut reasons, mut presence) = (vec![], false);
+                while let Ok(ev) = self.tapped.try_recv() {
+                    match ev {
+                        TapEvent::Closed { peer: p, reason } if p == peer => reasons.push(reason),
+                        TapEvent::Presence { peer: p, .. } if p == peer => presence = true,
+                        _ => {}
+                    }
+                }
+                (reasons, presence)
+            }
+        }
+
+        /// The one decision: membership first, then the key.
+        #[test]
+        fn the_membership_close_table() {
+            let root = MeshRoot::generate();
+            let (keyed, keyless, stranger) = ([1u8; 32], [2u8; 32], [3u8; 32]);
+            let members = [(keyed, SELF_UUID), (keyless, TARGET_UUID)];
+            let set = set_from(
+                &snapshot_bytes_keyless(&root, 1, &members, &[keyless]),
+                &root.root_public_sec1(),
+            );
+            let now = now_unix();
+            // member_payload's certs last 30 days.
+            let lapsed = now + 31 * 86_400;
+            let no_key = Input::Keyless {
+                end: KeylessEnd::Peer,
+            };
+            for (row, peer, at, expected) in [
+                ("a keyed member", keyed, now, None),
+                ("a keyless member", keyless, now, Some(no_key)),
+                ("not a member", stranger, now, Some(Input::Revoked)),
+                ("a lapsed keyed member", keyed, lapsed, Some(Input::Revoked)),
+                (
+                    "a lapsed keyless member: membership is asked first",
+                    keyless,
+                    lapsed,
+                    Some(Input::Revoked),
+                ),
+            ] {
+                assert_eq!(membership_close(&set, &peer, at), expected, "{row}");
+            }
+        }
+
+        /// Pin 3, the connection first: a peer registered while it held a key
+        /// loses every connection when a snapshot that drops the key installs,
+        /// in both directions, on every protocol. The peer reads code 2
+        /// `revoked`; this seat's log names the end. A member that kept its
+        /// key keeps the same kind of connection.
+        #[tokio::test]
+        async fn an_install_that_drops_a_peers_key_closes_its_connections() {
+            for (alpn, direction) in registrable() {
+                let at = format!("{} {direction}", String::from_utf8_lossy(alpn));
+                let mut rig = rig().await;
+                let dropped = StubConn::with_alpn(rig.dropped, alpn);
+                let kept = StubConn::with_alpn(rig.kept, alpn);
+                for conn in [&dropped, &kept] {
+                    assert!(rig.core.register(Arc::new(conn.clone()), direction), "{at}");
+                }
+
+                rig.core.on_tick(Some(rig.next.clone()), now_unix());
+
+                assert_eq!(
+                    dropped.closes(),
+                    vec![(CLOSE_REVOKED, b"revoked".to_vec())],
+                    "{at}"
+                );
+                let (reasons, _) = rig.reported(rig.dropped);
+                assert_eq!(reasons, ["keyless(peer)"], "{at}");
+                assert!(!rig.core.registry.contains_key(&rig.dropped), "{at}");
+                assert!(kept.closes().is_empty(), "{at}: the control");
+                assert!(
+                    rig.core.registry.contains_key(&rig.kept),
+                    "{at}: the control"
+                );
+            }
+        }
+
+        /// Pin 3, the install first: a connection admitted while its peer held
+        /// a key, whose registration is delivered after the install that drops
+        /// it, is closed by the registration itself. No sweep runs after the
+        /// registration here, no task starts, and no presence is reported.
+        #[tokio::test]
+        async fn a_registration_delivered_after_the_key_was_dropped_is_refused() {
+            for (alpn, direction) in registrable() {
+                let at = format!("{} {direction}", String::from_utf8_lossy(alpn));
+                let mut rig = rig().await;
+                assert!(
+                    rig.core
+                        .try_install(&rig.next, SnapshotSource::File, now_unix())
+                        .installed(),
+                    "{at}"
+                );
+                let tasks = rig.core.tasks.len();
+
+                let late = StubConn::with_alpn(rig.dropped, alpn);
+                assert!(
+                    !rig.core.register(Arc::new(late.clone()), direction),
+                    "{at}"
+                );
+                assert_eq!(
+                    late.closes(),
+                    vec![(CLOSE_REVOKED, b"revoked".to_vec())],
+                    "{at}"
+                );
+                assert_eq!(rig.core.tasks.len(), tasks, "{at}: a task started");
+                assert!(!rig.core.registry.contains_key(&rig.dropped), "{at}");
+                assert_eq!(
+                    rig.reported(rig.dropped),
+                    (vec!["keyless(peer)".to_string()], false),
+                    "{at}"
+                );
+
+                let kept = StubConn::with_alpn(rig.kept, alpn);
+                assert!(
+                    rig.core.register(Arc::new(kept.clone()), direction),
+                    "{at}: the control"
+                );
+                assert!(kept.closes().is_empty(), "{at}: the control");
+            }
+        }
+
+        /// Pin 3, the outbound request in flight: a stoa call its target holds
+        /// open ends when the calling seat installs a snapshot that drops the
+        /// target's key. The target keeps the earlier snapshot, so it cannot
+        /// be the one that closes.
+        #[tokio::test]
+        async fn a_held_outbound_stoa_call_ends_when_its_target_loses_its_key() {
+            let dir = custody_tempdir();
+            let id_seat = load_or_create_transport_key(&dir.path().join("mesh/transport.key"))
+                .unwrap()
+                .endpoint_id();
+            let sk_target = random_secret();
+            let id_target = *sk_target.public().as_bytes();
+            let root = MeshRoot::generate();
+            let members = [(id_seat, SELF_UUID), (id_target, TARGET_UUID)];
+            let keyed = snapshot_bytes(&root, 1, &members, &[]);
+            let paths = write_paths(dir.path(), &root, &keyed);
+            // Stoa alone: the seat's presence dials find no protocol here, so
+            // the call's connection is the only one between the two.
+            let target = IrohTransport::bind_local(
+                sk_target,
+                vec![STOA_ALPN.to_vec()],
+                AdmissionHook::new(Arc::new(RwLock::new(set_from(
+                    &keyed,
+                    &root.root_public_sec1(),
+                )))),
+            )
+            .await
+            .unwrap();
+            let static_target = StaticPeer {
+                id: id_target,
+                relay_url: None,
+                hints: target.bound_sockets(),
+            };
+            let (mut tap, mut sup) =
+                start_tapped(config(&paths, inert_keepalive(), vec![static_target])).await;
+            // The mint needs a key; nothing verifies the envelope here.
+            sup.core.capability_key = Some(CapabilityKey::from_seed(&[7u8; 32]));
+            let client = sup.stoa_client();
+            let token = CancellationToken::new();
+            let run = tokio::spawn(sup.run(token.clone()));
+
+            let call = tokio::spawn(async move {
+                client
+                    .query_peer_audit(
+                        TARGET_UUID.into(),
+                        vec![1],
+                        "00000000-0000-0000-0000-000000000000".into(),
+                        proxenos_proto::ipc::QueryAuditLogRequest {
+                            since_sequence: None,
+                            limit: 1,
+                            event_kind_filter: String::new(),
+                        },
+                    )
+                    .await
+            });
+            let (conn, _held) = tokio::time::timeout(PATIENCE, async {
+                let conn = target.accept().await.unwrap();
+                let mut stream = conn.accept_stream().await.unwrap();
+                let _: StoaRequest = read_frame(&mut stream).await.unwrap();
+                (conn, stream)
+            })
+            .await
+            .expect("the request reaches the target");
+
+            let dropped = snapshot_bytes_keyless(&root, 2, &members, &[id_target]);
+            std::fs::write(&paths.snapshot, &dropped).unwrap();
+
+            let cause = tokio::time::timeout(PATIENCE, conn.closed())
+                .await
+                .expect("the install ends the held call's connection");
+            assert_eq!(
+                cause,
+                CloseCause::Peer {
+                    code: u64::from(CLOSE_REVOKED),
+                    reason: b"revoked".to_vec(),
+                }
+            );
+            let outcome = tokio::time::timeout(PATIENCE, call).await.unwrap().unwrap();
+            assert!(
+                matches!(outcome, Err(MeshCallError::Unreachable(_))),
+                "{:?}",
+                outcome.err()
+            );
+            let closed = await_tap(
+                &mut tap,
+                "the call's conn_closed",
+                |e| matches!(e, TapEvent::Closed { peer, .. } if *peer == id_target),
+            )
+            .await;
+            assert_eq!(
+                closed,
+                TapEvent::Closed {
+                    peer: id_target,
+                    reason: "keyless(peer)".into(),
+                }
+            );
+            token.cancel();
+            run.await.unwrap();
+        }
+
+        /// Verifies each request's envelope against the set it is handed, and
+        /// records who carried it and whether it verified.
+        struct Verifying {
+            local: MeshId,
+            seen: std::sync::Mutex<Vec<(MeshId, bool)>>,
+        }
+
+        #[async_trait::async_trait]
+        impl StoaHandler for Verifying {
+            async fn handle(
+                &self,
+                peer: MeshId,
+                set: AuthorizedSet,
+                request: StoaRequest,
+            ) -> StoaResponse {
+                let envelope = request.envelope.expect("every request here carries one");
+                let verified = verify_envelope(&envelope, &self.local, &set, now_unix()).is_ok();
+                self.seen.lock().unwrap().push((peer, verified));
+                StoaResponse {
+                    body: Some(stoa_response::Body::Refused(StoaRefused {
+                        reason: "seen".into(),
+                    })),
+                }
+            }
+        }
+
+        /// Pin 6: a keyless member that carries a keyed member's valid
+        /// envelope is refused at admission. Its connection never reaches the
+        /// seat's registry and its request never reaches the handler. The
+        /// control is the keyed member carrying the same envelope: the handler
+        /// gets it and it verifies, so no other check hides the refusal.
+        #[tokio::test]
+        async fn a_keyless_carrier_of_a_keyed_members_envelope_is_never_served() {
+            let dir = custody_tempdir();
+            let id_seat = load_or_create_transport_key(&dir.path().join("mesh/transport.key"))
+                .unwrap()
+                .endpoint_id();
+            let (sk_keyless, sk_keyed) = (random_secret(), random_secret());
+            let id_keyless = *sk_keyless.public().as_bytes();
+            let id_keyed = *sk_keyed.public().as_bytes();
+            let issuer = CapabilityKey::from_seed(&[9u8; 32]);
+            let root = MeshRoot::generate();
+            let members = [
+                (id_seat, SELF_UUID),
+                (id_keyless, TARGET_UUID),
+                (id_keyed, OTHER_UUID),
+            ];
+            let certs: Vec<_> = members
+                .iter()
+                .map(|(id, dev)| {
+                    let mut payload = member_payload(*id, dev);
+                    if *id == id_keyless {
+                        payload.capability_pubkey = vec![];
+                    } else if *id == id_keyed {
+                        payload.capability_pubkey = issuer.public_bytes().to_vec();
+                    }
+                    root.mint(payload).unwrap()
+                })
+                .collect();
+            let installed = root.sign_snapshot(2, &certs, &[]).unwrap().encode_to_vec();
+            let paths = write_paths(dir.path(), &root, &installed);
+            let handler = Arc::new(Verifying {
+                local: id_seat,
+                seen: std::sync::Mutex::new(vec![]),
+            });
+            let mut cfg = config(&paths, inert_keepalive(), vec![]);
+            cfg.stoa_handler = Some(handler.clone());
+            let (mut tap, sup) = start_tapped(cfg).await;
+            let hints = sup.bound_sockets();
+            let token = CancellationToken::new();
+            let run = tokio::spawn(sup.run(token.clone()));
+
+            let now = now_unix();
+            let request = StoaRequest {
+                envelope: Some(
+                    mint_envelope(
+                        &issuer,
+                        CapabilityEnvelopePayload {
+                            format_version: 0, // stamped by mint
+                            grant_payload: vec![1],
+                            issuer_device_uuid: OTHER_UUID.into(),
+                            audience_device_uuid: SELF_UUID.into(),
+                            issued_at_unix: now,
+                            expires_at_unix: now + 60,
+                            on_behalf_of_session: "00000000-0000-0000-0000-000000000000".into(),
+                        },
+                    )
+                    .unwrap(),
+                ),
+                op: None,
+            };
+            // Both dialers hold the earlier set, in which all three are keyed,
+            // so neither's own hook refuses its dial.
+            let earlier = set_from(
+                &snapshot_bytes(&root, 1, &members, &[]),
+                &root.root_public_sec1(),
+            );
+            let bind = async |sk| {
+                IrohTransport::bind_local(
+                    sk,
+                    vec![PRESENCE_ALPN.to_vec()],
+                    AdmissionHook::new(Arc::new(RwLock::new(earlier.clone()))),
+                )
+                .await
+                .unwrap()
+            };
+
+            let keyless = bind(sk_keyless).await;
+            let reason = proxenos_ipc::KEYLESS_PEER_REASON;
+            match tokio::time::timeout(PATIENCE, keyless.dial(id_seat, &hints, STOA_ALPN))
+                .await
+                .expect("the keyless carrier's dial hung")
+            {
+                // A refusal can surface as the dial's own error; it must still
+                // be this one.
+                Err(e) => {
+                    let text = format!("{e:?}");
+                    assert!(
+                        text.contains(std::str::from_utf8(reason).unwrap()),
+                        "refused otherwise: {text}"
+                    );
+                }
+                Ok(conn) => {
+                    // The carrier tries: these fail once the refusal lands.
+                    if let Ok(mut stream) = conn.open_stream().await {
+                        let _ = write_frame(&mut stream, &request).await;
+                    }
+                    let cause = tokio::time::timeout(PATIENCE, conn.closed())
+                        .await
+                        .expect("the seat admitted a keyless carrier");
+                    assert_eq!(
+                        cause,
+                        CloseCause::Peer {
+                            code: u64::from(crate::CLOSE_ADMISSION_REJECT),
+                            reason: reason.to_vec(),
+                        }
+                    );
+                }
+            }
+
+            let keyed = bind(sk_keyed).await;
+            let conn = tokio::time::timeout(PATIENCE, keyed.dial(id_seat, &hints, STOA_ALPN))
+                .await
+                .expect("the keyed carrier's dial hung")
+                .expect("a keyed member is admitted");
+            let mut stream = conn.open_stream().await.unwrap();
+            write_frame(&mut stream, &request).await.unwrap();
+            let _: StoaResponse = tokio::time::timeout(PATIENCE, read_frame(&mut stream))
+                .await
+                .expect("the keyed carrier's answer")
+                .unwrap();
+
+            assert_eq!(
+                *handler.seen.lock().unwrap(),
+                [(id_keyed, true)],
+                "the keyed carrier's request alone, and its envelope verifies"
+            );
+            token.cancel();
+            run.await.unwrap();
+            while let Ok(ev) = tap.try_recv() {
+                assert!(
+                    !matches!(ev, TapEvent::Registered { peer, .. } if peer == id_keyless),
+                    "the keyless carrier's connection reached the registry"
+                );
             }
         }
     }

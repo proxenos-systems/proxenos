@@ -2156,7 +2156,7 @@ pub(crate) async fn open_registered_stream(
         let Some(selected) = selected else {
             // `register()` already removed and closed the candidate.
             return Err(MeshCallError::Unreachable(
-                "peer left the installed authorized set during agent dial".into(),
+                "the installed authorized set stopped admitting the peer during agent dial".into(),
             ));
         };
 

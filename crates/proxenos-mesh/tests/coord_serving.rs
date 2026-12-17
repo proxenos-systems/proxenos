@@ -1298,3 +1298,70 @@ async fn a_static_coordinator_a_snapshot_removes_gets_no_request_and_is_closed_r
 
     s.stop().await;
 }
+
+/// coordinator-roles part 1, pin 3: an install that drops the coordinator's
+/// capability key ends nothing on the session the seat dialled to it, the one
+/// connection a keyless member keeps. The seat goes on fetching, at the new
+/// epoch, on the connection it already had.
+#[tokio::test]
+async fn a_coordinator_that_loses_its_key_keeps_the_session_the_seat_dialled() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = MeshRoot::generate();
+    let authority = root.root_public_sec1();
+    let id_s = seat_id(&dir.path().join("s"));
+    let id_c = *secret(0xc2).public().as_bytes();
+    let members = [
+        (id_s, "00000000-0000-4000-8000-0000000000a1"),
+        (id_c, "00000000-0000-4000-8000-0000000000c1"),
+    ];
+    let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+    let snap2 = snapshot_bytes_keyless(&root, 2, &members, &[id_c]);
+
+    let log = CoordLog::default();
+    let c = scripted_coordinator(0xc2, set_from(&snap1, &authority), log.clone()).await;
+    let mut s = seat(
+        &dir.path().join("s"),
+        &root,
+        &snap1,
+        SeatSpec {
+            serve_coordinator: false,
+            coordinators: vec![CoordinatorPeer {
+                id: id_c,
+                relay_url: None,
+                hints: c.bound_sockets(),
+            }],
+            static_peers: vec![],
+            poll: Duration::from_millis(200),
+        },
+    )
+    .await;
+    let logged = async |line: &str| {
+        tokio::time::timeout(PATIENCE, async {
+            while !log.lines().iter().any(|l| l == line) {
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("no {line}: {:?}", log.lines()));
+    };
+    logged("dir_publish").await;
+
+    std::fs::write(&s.snapshot_path, &snap2).unwrap();
+    await_event(&mut s.events, "epoch 2 installs", |e| {
+        matches!(e, MeshEvent::SnapshotInstalled { epoch: 2, .. })
+    })
+    .await;
+    logged("fetch epoch=2").await;
+
+    let lines = log.lines();
+    assert_eq!(
+        lines.iter().filter(|l| *l == "accepted").count(),
+        1,
+        "the seat did not dial again: {lines:?}"
+    );
+    assert!(
+        log.closes.lock().unwrap().is_empty(),
+        "the session's connection stays open"
+    );
+    s.stop().await;
+}

@@ -804,7 +804,7 @@ pub(crate) async fn open_registered_stream(
             // the dial leg from touching it, and classify the mid-dial
             // revocation as reachability rather than target refusal.
             return Err(MeshCallError::Unreachable(
-                "peer left the installed authorized set during ssh dial".into(),
+                "the installed authorized set stopped admitting the peer during ssh dial".into(),
             ));
         };
 

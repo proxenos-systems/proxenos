@@ -316,7 +316,8 @@ pub const CLOSE_SHUTDOWN: u32 = 0;
 /// one place; this crate never sends it.
 #[cfg(feature = "mesh")]
 pub const CLOSE_ADMISSION_REJECT: u32 = 1;
-/// Application close code: the peer left the `AuthorizedSet` (epoch sweep).
+/// Application close code: the peer left the `AuthorizedSet`, or one end of
+/// the connection is a member with no capability key (epoch sweep).
 #[cfg(feature = "mesh")]
 pub const CLOSE_REVOKED: u32 = 2;
 /// Application close code: the keepalive presence verdict.

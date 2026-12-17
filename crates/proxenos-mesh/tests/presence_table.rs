@@ -8,7 +8,8 @@
 //! harness parses, so a change here is a contract change.
 
 use proxenos_mesh::presence::{
-    ConnHealth, ConnMachine, GoneReason, Input, PeerPresence, Step, Thresholds, derive_peer,
+    ConnHealth, ConnMachine, GoneReason, Input, KeylessEnd, PeerPresence, Step, Thresholds,
+    derive_peer,
 };
 
 const THRESHOLDS: Thresholds = Thresholds {
@@ -149,6 +150,32 @@ fn full_transition_matrix() {
             expect_misses: 2,
         },
         Case {
+            name: "up + a keyless peer closes (2, revoked)",
+            prelude: vec![],
+            input: Input::Keyless {
+                end: KeylessEnd::Peer,
+            },
+            expect_health: ConnHealth::Gone(GoneReason::Keyless {
+                end: KeylessEnd::Peer,
+            }),
+            expect_transition: true,
+            expect_close: Some((2, b"revoked")),
+            expect_misses: 0,
+        },
+        Case {
+            name: "degraded + a keyless local end closes (2, its own reason)",
+            prelude: vec![Input::MissedPing; 2],
+            input: Input::Keyless {
+                end: KeylessEnd::Local,
+            },
+            expect_health: ConnHealth::Gone(GoneReason::Keyless {
+                end: KeylessEnd::Local,
+            }),
+            expect_transition: true,
+            expect_close: Some((2, b"dialer-has-no-capability-key")),
+            expect_misses: 2,
+        },
+        Case {
             name: "up + relay-deauthorized closes (5, relay-deauthorized)",
             prelude: vec![],
             input: Input::RelayDeauthorized,
@@ -217,6 +244,12 @@ fn full_transition_matrix() {
 fn gone_is_absorbing_for_every_input() {
     let terminal_preludes: Vec<(&str, Vec<Input>)> = vec![
         ("revoked", vec![Input::Revoked]),
+        (
+            "keyless",
+            vec![Input::Keyless {
+                end: KeylessEnd::Peer,
+            }],
+        ),
         ("relay_deauthorized", vec![Input::RelayDeauthorized]),
         ("keepalive_timeout", vec![Input::MissedPing; 4]),
         ("peer_closed", vec![peer_closed(1, "x")]),
@@ -228,6 +261,9 @@ fn gone_is_absorbing_for_every_input() {
         Input::MissedPing,
         peer_closed(9, "late"),
         Input::Revoked,
+        Input::Keyless {
+            end: KeylessEnd::Local,
+        },
         Input::RelayDeauthorized,
         Input::LocalShutdown,
         Input::TransportError("late".into()),
@@ -283,6 +319,12 @@ fn display_strings_are_the_parsing_contract() {
     assert_eq!(PeerPresence::Degraded.to_string(), "degraded");
     assert_eq!(PeerPresence::Gone.to_string(), "gone");
     assert_eq!(GoneReason::Revoked.to_string(), "revoked");
+    for (end, rendered) in [
+        (KeylessEnd::Peer, "keyless(peer)"),
+        (KeylessEnd::Local, "keyless(local)"),
+    ] {
+        assert_eq!(GoneReason::Keyless { end }.to_string(), rendered);
+    }
     assert_eq!(
         GoneReason::RelayDeauthorized.to_string(),
         "relay_deauthorized"

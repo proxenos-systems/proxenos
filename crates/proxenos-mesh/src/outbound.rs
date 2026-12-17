@@ -86,7 +86,7 @@ pub(crate) async fn register(
     match answer {
         Some(true) => Ok(request),
         Some(false) => Err(MeshCallError::Unreachable(
-            "peer left the installed authorized set during the dial".into(),
+            "the installed authorized set stopped admitting the peer during the dial".into(),
         )),
         None => {
             request.conn.close(CLOSE_SHUTDOWN, b"shutdown");
