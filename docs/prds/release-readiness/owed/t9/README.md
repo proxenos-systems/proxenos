@@ -84,7 +84,7 @@
 
 **[40](./40-sandbox-e2e-leaves-proxd-running-after-a-panic.md)** `sandbox_e2e` leaves its proxd running when the test panics — Owed · defect · low · cost.
 
-**[41](./41-the-approval-screens-petname-field-is-outside-the-screen-wide-glyph-check.md)** the approval screen's petname field is outside the screen-wide glyph check — Owed · limitation · cost.
+**[41](./41-the-approval-screens-petname-field-is-outside-the-screen-wide-glyph-check.md)** the approval screen's petname field is outside the screen-wide glyph check — Fixed · limitation · cost. Fixed: PR #958 (2026-12-16) — shipped: the review repeats the name whole, as "Local name: …", under its one-line field, inside the screen-wide glyph check; deviation: the fixture holds the 64-byte name in the field, which import fills from the proposal, not in a request; the field itself stays one line (rr-petname-field-1); pin, record T9f, at 72d953ea: splice d (`1c94440e64e07315`), the repeated name limited to one line: `20261217-050246Z-84491-000000` MET, 1 run / 1 failed; control `20261217-045556Z-51460-000000` VIOLATED, 1 run / 1 passed
 
 **[42](./42-the-approval-screens-wrapping-of-long-words-and-addresses.md)** the approval screen's wrapping of long words and addresses — Owed · limitation · cost.
 
@@ -102,7 +102,7 @@
 
 **[49](./49-relay-entries-reach-the-approval-screen-unchecked.md)** look-alike and invisible characters in a relay entry reach the approval screen and are signed — Fixed · defect · medium · second-opinion. Fixed: #862 (0e2417a3, f0c473f5, 257218d8, 64c0c14c, 16fdae4b, 0dd2eb22, 92b76ea0, 5ee19801; the review round's c45fa904, 1f237c5d, 84cb419e, d8a93fc2, ad57763d; the second cross-model round's c93375a5, a2637c29, 99a309cc; the third's b57e4828, 73ac0788; the fourth's 0e505f42; the certified review's 5179f63b, 44c4669f; the delta review's 461e1606) (2026-11-17) — one relay set rule, `proxenos_mesh_cert::relay_set_input_errors`, now runs at all four doors: mint (both builders), the phone's request decode through the certificate shim, the desktop app's composer and the spike's composer. Each entry passes the input rule (`relay_entry_input_error`): the address must already be in the URL parser's canonical spelling and its host a DNS name (within DNS's length limits, no label starting or ending with a hyphen) or an IPv4 address, and the name and a present region must match the grant-id grammar; across the set, names and parsed addresses are unique. Each door names a refused entry by its own position, and no refusal shows an invisible or non-ASCII character from the entry. Verification of signed snapshots is unchanged. The pins were proved to discriminate in frozen batches (the first proof round at 92b76ea0 and 5ee19801; the review round's batches A to D; the second cross-model round's batches G to I; the third's J1 and the fourth's K1, re-run with the shim's arm and the preview slot's pin through panoptest's `discriminate-vitest` and `discriminate-shim` at 44c4669f, the frontend arms again through the fixed suite at 461e1606), each a panoptest run beside a VIOLATED panoptest control (the earlier vitest and plain cargo checks, superseded, are not counted); the run ids are in the README's T13r close text. ASCII look-alikes still pass (below).
 
-**[50](./50-the-approval-screens-information-density.md)** the approval screen's information density — Owed · deferred-feature · later-phase.
+**[50](./50-the-approval-screens-information-density.md)** the approval screen's information density — Fixed · deferred-feature · later-phase. Fixed: PR #958 (2026-12-16) — shipped: each change is a short line that still names the fact approved, with its full explanation and whole values on a detail screen one tap away, and an icon guide drawn from the same list the rows use; deviation: the phone has no request-building steps yet, so owed/release-readiness/t14/02 carries the shared icons to the first one; pins, record T9f, at 72d953ea, each a `discriminate-ios` run: splice a (`ba0f0b4e1c7207f7`), the disclosed text's typesetting language dropped: `20261217-045633Z-52538-000000` MET, 1 run / 1 failed; splice b (`dc1855a596c0a732`), a row's title limited to one line: `20261217-045710Z-53548-000000` MET, 1 run / 1 failed; splice c (`84df572b6eeafa24`), a localizable literal in the short text: `20261217-045824Z-55540-000000` MET, 1 run / 1 failed; splice e (`63fd3c58f270c7d1`), one in the disclosed text: `20261217-050628Z-14405-000000` MET, 1 run / 1 failed; controls `20261217-045556Z-51460-000000` and `20261217-045750Z-54776-000000`, each VIOLATED, 1 run / 1 passed
 
 **[51](./51-a-re-add-in-a-later-request-is-not-flagged.md)** a removed member's endpoint re-added in a later request is not flagged — Owed · hardening · cost.
 
@@ -188,7 +188,7 @@
 
 **[92](./92-every-worktree-runs-the-primary-checkouts-git-hooks.md)** every worktree runs the primary checkout's git hooks — Owed · defect · low · cost.
 
-**[93](./93-the-macs-home-directory-path-is-in-committed-files-on-main.md)** the Mac's home directory path is in committed files on main — Owed · hardening · cost.
+**[93](./93-the-macs-home-directory-path-is-in-committed-files-on-main.md)** the Mac's home directory path is in committed files on main — Accepted · hardening · cost. Accepted: `docs/release-engineering-followups.md`, "Old history is published as it stands" — the operator's pick of the first end below, 2026-12-16 (rr-home-path-accepted-1): the path stays where it is. Counted again that day at `25cda50d1c49c7151bc5305739a8692fd750c4e4` with the same command: 229 files, 970 lines, each folder as in the table. The broader pattern is not part of this: its hits are left to the go-public disclosure scan (PRD SRC-4). A new commit still carries no absolute home or scratch path (rr-home-path-owed-1).
 
 **[94](./94-the-review-probe-ci-job-keeps-no-transcript-so-a-red-cannot-be-read.md)** the review-probe CI job keeps no transcript, so a red cannot be read — Owed · limitation · cost.
 
@@ -286,9 +286,9 @@
 
 **[141](./141-the-release-jobs-take-each-other-s-files-by-artifact-name-and-a-name-can-be-uploaded-twice.md)** The release jobs take each other's files by artifact name, and a name can be uploaded twice — Owed · hardening · medium · later-phase.
 
-<!-- owed/release-readiness/t9/142: unfiled -->
+**[142](./142-ed25519-dalek-2-keeps-a-curve25519-dalek-with-an-open-advisory.md)** ed25519-dalek 2 keeps a curve25519-dalek with an open advisory — Owed · limitation · later-phase.
 
-<!-- owed/release-readiness/t9/143: unfiled -->
+**[143](./143-the-bundled-sqlite-waits-on-rust-1-94-and-sqlx-0-9.md)** The bundled SQLite waits on Rust 1.94 and sqlx 0.9 — Owed · limitation · later-phase.
 
 **[144](./144-daemon-tests-on-a-mac-sometimes-time-out-waiting-for-proxd-to-start.md)** Daemon tests on a Mac sometimes time out waiting for proxd to start — Owed · defect · low · later-phase.
 

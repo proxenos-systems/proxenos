@@ -237,9 +237,16 @@ struct KeylessMemberTests {
                 capabilityPubkeyHex: nil, readd: readd)
         }
         for change in [ReaddKeyChange.dropped, .replaced, .added] {
-            #expect(summary(("odin", change)).heading == NewMemberCopy.newMachineHeading(isReadd: true))
+            #expect(
+                summary(("odin", change)).heading
+                    == "Re-add machine · endpoint matches odin")
         }
-        #expect(summary(nil).heading == NewMemberCopy.newMachineHeading(isReadd: false))
+        #expect(summary(nil).heading == "Add machine")
+        // The review's short warning, each kind written out.
+        let short = "Same endpoint as odin, removed here · "
+        #expect(ApprovalShortCopy.readdLine("odin", .dropped) == short + "key dropped")
+        #expect(ApprovalShortCopy.readdLine("odin", .replaced) == short + "key replaced")
+        #expect(ApprovalShortCopy.readdLine("odin", .added) == short + "key added")
         let opening = "Same endpoint as odin, which this request removes. "
         #expect(
             NewMemberCopy.readdLine("odin", .dropped)

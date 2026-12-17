@@ -74,7 +74,7 @@
 
 - **Date:** 2026-12-11
 - **Decided by:** operator; the three texts were drafted by the arbiter and approved by name
-- **Status:** in force
+- **Status:** partly superseded by rr-src6-sentence-1
 - **Question:** For the source gate: do owed t9/94 and future/0305 block the flip; what happens to the repository's non-main branches before it; does the follow-ups fleet item's sentence count as REL-3's written never-approve rule; and what do the accepted-risk lines for REL-10 and SRC-6 and CONTRIBUTING's line say?
 - **Decision:** Owed t9/94 and future/0305 do not block the flip. Each non-main branch is reviewed one by one before the flip, for anything worth keeping and as a check that pull requests and history are fine; each branch's fate is the operator's own pick, and there is no bulk delete. The follow-ups fleet item's sentence (a fork's run is never approved while a self-hosted label exists) is REL-3's written never-approve rule, and `docs/build/agent-workflow.md` gains one line saying so. The texts, landed verbatim: REL-10, "Accepted risk: the founder's personal email appears in .mailmap and as author on about 495 early commits. History is not rewritten, because evidence records pin commits that must stay ancestors."; SRC-6, "Accepted risk: old commits contain home-directory paths and machine names. The current tree is scrubbed; history is not rewritten, for the same reason."; CONTRIBUTING, "Outside pull requests are not accepted yet. Issues are welcome: open one to report a bug or suggest a change. To report a security problem, use GitHub's private vulnerability reporting."
 - **Why:** The operator gave no reason of their own beyond the branch review's purpose stated above.

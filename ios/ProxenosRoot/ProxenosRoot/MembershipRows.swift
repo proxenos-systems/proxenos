@@ -3,27 +3,52 @@
 
 import SwiftUI
 
+extension View {
+    /// For a stack of lines beside a glyph: it takes the height its lines
+    /// need. Given a fixed height, as in a Form's row, a stack may cut one
+    /// line and leave room under another, and these lines are what a
+    /// person approves.
+    func ownHeight() -> some View { fixedSize(horizontal: false, vertical: true) }
+}
+
+/// The review's labels: the icon beside its text at every text size. The
+/// system's style in a Form wraps large text around the icon.
+struct ReviewRowLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            configuration.icon
+            configuration.title.ownHeight()
+        }
+    }
+}
+
+extension LabelStyle where Self == ReviewRowLabelStyle {
+    static var reviewRow: ReviewRowLabelStyle { .init() }
+}
+
 /// A membership row the approval screen shows for an existing member: a
-/// marker, the member's name, and one detail line (a removed member's
-/// identity detail, or an endpoint change). Plain values in, so a test can
-/// render it without the screen's model.
+/// marker, the action line (the member's name and what happens to it), and
+/// one detail line (a removed member's identity detail, an endpoint change,
+/// a capability key). Plain values in, so a test can render it without the
+/// screen's model.
 struct MemberRow: View {
-    let marker: String
-    let name: String
+    let marker: ApprovalMarker
+    let title: String
     let detail: String
     let color: Color
 
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(marker)
+            Text(verbatim: marker.character)
                 .font(.body.monospaced().bold())
                 .foregroundStyle(color)
             VStack(alignment: .leading) {
-                Text(name)
+                Text(title)
                 Text(detail)
                     .font(.footnote.monospaced())
                     .foregroundStyle(.secondary)
             }
+            .ownHeight()
         }
     }
 
@@ -52,28 +77,30 @@ struct NewMemberSummary: View {
     /// different capability key, and how the key changes.
     var readd: (name: String, change: ReaddKeyChange)? = nil
 
-    /// The heading when the keys match no member: a re-added machine when
-    /// this entry re-adds a removed member's endpoint, else a new one.
-    var heading: String { NewMemberCopy.newMachineHeading(isReadd: readd != nil) }
+    /// A re-enrollment when the keys are a removed member's, a re-added
+    /// machine when only the endpoint is, else a new machine. The full
+    /// sentence for each is in the change's detail.
+    static func heading(reenrollmentOf prior: String?, readdOf removed: String?) -> String {
+        if let prior { return ApprovalShortCopy.reenroll(prior) }
+        return removed.map(ApprovalShortCopy.readdMachine) ?? ApprovalShortCopy.addMachine
+    }
+
+    var heading: String {
+        Self.heading(reenrollmentOf: reenrollmentOf, readdOf: readd?.name)
+    }
 
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(verbatim: "+")
+            Text(verbatim: ApprovalMarker.added.character)
                 .font(.body.monospaced().bold())
                 .foregroundStyle(reenrollmentOf == nil ? Color.green : Color.blue)
             VStack(alignment: .leading) {
-                if let prior = reenrollmentOf {
-                    Label(
-                        "Re-enrollment of \(prior) — same keys, "
-                            + "fresh identity" as String,
-                        systemImage: "arrow.triangle.2.circlepath")
-                    .font(.callout)
-                } else {
-                    Label(
-                        heading,
-                        systemImage: "plus.circle.fill")
-                    .font(.callout.bold())
+                Label {
+                    Text(verbatim: heading)
+                } icon: {
+                    (reenrollmentOf == nil ? ApprovalGlyph.added : .reenrolled).image
                 }
+                .font(reenrollmentOf == nil ? .callout.bold() : .callout)
                 if let enrollsAs {
                     Text(verbatim: "Will enroll as \(enrollsAs)")
                         .font(.footnote.monospaced())
@@ -96,23 +123,24 @@ struct NewMemberSummary: View {
                     // relay's coordinator is keyless by design, so a caution
                     // colour would show on every add-the-relay ceremony.
                     Label {
-                        Text(NewMemberCopy.capabilityLine(nil))
+                        Text(verbatim: ApprovalShortCopy.noCapabilityKey)
                     } icon: {
-                        Image(systemName: "key.slash")
+                        ApprovalGlyph.noCapabilityKey.image
                     }
                     .font(.footnote)
                     .foregroundStyle(.primary)
                 }
                 if let readd {
                     Label {
-                        Text(verbatim: NewMemberCopy.readdLine(readd.name, readd.change))
+                        Text(verbatim: ApprovalShortCopy.readdLine(readd.name, readd.change))
                     } icon: {
-                        Image(systemName: "exclamationmark.triangle.fill")
+                        ApprovalGlyph.checkThisChange.image
                             .foregroundStyle(.orange)
                     }
                     .font(.footnote.bold())
                 }
             }
+            .ownHeight()
         }
     }
 }
@@ -127,7 +155,7 @@ struct RelayRow: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
-            Image(systemName: "antenna.radiowaves.left.and.right")
+            ApprovalGlyph.relay.image
                 .foregroundStyle(color)
             VStack(alignment: .leading) {
                 Text(title)
@@ -135,6 +163,7 @@ struct RelayRow: View {
                     .font(.footnote.monospaced())
                     .foregroundStyle(.secondary)
             }
+            .ownHeight()
         }
     }
 }

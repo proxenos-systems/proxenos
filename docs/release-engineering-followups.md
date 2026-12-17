@@ -780,10 +780,12 @@ links here rather than carrying the detail inline.
     their own tree, so a fork that edits `preflight`, or adds a workflow,
     defeats the tripwire; never enqueueing a fork's pull request, and the
     self-hosted runner cutover below, are the only controls against a hostile
-    one. The proof, the operator's step from an outside account after the
-    flip: a synthetic fork pull request's own run is hosted only, or none
-    until approved; until then, the queue tripwire's proof is
-    `scripts/ci-gate-table.py`'s route rows.
+    one. The web page's merge button also enqueues, and it passes over
+    `enqueue.sh`'s refusal: never use it on a fork's pull request. The proof,
+    the operator's step from an outside account after the flip: a synthetic
+    fork pull request's own run is hosted only, or none until approved; until
+    then, the queue tripwire's proof is `scripts/ci-gate-table.py`'s route
+    rows.
   - **Before outside contributions are accepted (Gate RELEASE, REL-3's
     contributions part):** perform one fail-closed cutover (steps 1–6), or
     make every self-hosted runner a contribution's job can reach disposable
@@ -1086,7 +1088,15 @@ links here rather than carrying the detail inline.
   evidence records pin commits that must stay ancestors.
 
   Accepted risk: old commits contain home-directory paths and machine names.
-  The current tree is scrubbed; history is not rewritten, for the same reason.
+  The current tree is scrubbed, except for the home paths named below; history
+  is not rewritten, for the same reason.
+
+  Accepted residual (owed `release-readiness/t9/93`, 2026-12-16): that scrub
+  leaves home paths in the current tree. 970 lines in 229 files, nearly all of
+  them evidence results, name the development Mac's home directory, which
+  holds its user name; the commits already publish that name. These files stay
+  as they are, and a new commit adds no such path. Other home and scratch
+  paths are left to the go-public disclosure scan (PRD SRC-4).
 - **Dependency-advisory posture: a scheduled loud non-blocking lane; masks are
   loans that clear at the release.** Split 2026-08-07 (the DOMPurify
   GHSA-55q2-fjhq-7xh7 red-wall across every open PR was the forcing case):
@@ -1242,13 +1252,14 @@ links here rather than carrying the detail inline.
 
   **Re-disposition, 2026-10-12 (release-readiness T9), as built.** Measured
   with cargo-deny 0.19.8 against advisory-db `57dcc0f2`; root and `ee/`.
-  `ee/` has no ignore list and no finding. Of the root's 21 masks, ten
+  `ee/` had no ignore list and no finding then. Of the root's 21 masks, ten
   were DROPPED (upstream withdrew the gtk-rs GTK3 advisories,
   `withdrawn = "2026-08-14"`, advisory-db commit `b266fb89`, after the
   gtk-rs repository was unarchived; gtk 0.18.2 is still locked), seven
   were FIXED by in-req lockfile updates, and four survive as **accepted**
   risks, one row each below (a fifth, RUSTSEC-2026-0387, was ruled on
-  2026-11-04: its own row, #807). The fixes: `wayland-scanner`
+  2026-11-04: its own row, #807; three more on 2026-12-15, the last
+  three rows). The fixes: `wayland-scanner`
   0.31.7 → 0.31.11 drops quick-xml 0.37.5 (RUSTSEC-2026-0194/0195), and,
   on the operator's ruling (2026-10-12: fix, not accept), `tauri-utils`
   2.9.2 → 2.10.1 drops urlpattern 0.3 and the five rust-unic crates
@@ -1284,6 +1295,9 @@ links here rather than carrying the detail inline.
   | RUSTSEC-2024-0370 (unmaintained) | proc-macro-error 1.0.4 | `glib-macros 0.18.5` and `gtk3-macros 0.18.2` ← gtk-rs 0.18 ← wry/tauri | proc-macro: compile time only; Linux desktop app | No vulnerability; nothing of it reaches a binary | wry leaving gtk-rs 0.18 (glib-macros 0.19+ drops it) | Tauri upgrades (0244) | accepted, operator 2026-10-12 |
   | RUSTSEC-2023-0071 (vulnerability) | rsa 0.9.10 | `ssh-key 0.6.7` (`rsa` feature) ← `proxenos-ssh-agent-broker` ← `proxenos-kernel` | proxd, every platform | Marvin is a timing channel in private-key operations. The broker only verifies (`hostkey.rs` `verify`); its `generators` feature (dev and fuzz only; `proxenos-kernel` takes the broker without it) makes Ed25519/ECDSA keys only; no RSA private key exists in proxd | none: no patched rsa (advisory-db `57dcc0f2`, 2026-10-12, `patched = []`, so every release is affected; the entry, last edited by `f246ae1a` on 2026-09-14, names 0.10.0-rc.18 as the latest as of 2026-09-12; crates.io's newest is 0.10.0-rc.19, checked 2026-10-13 with `curl https://crates.io/api/v1/crates/rsa` → `max_version`) | the first patched rsa / ssh-key 0.7 (0244) | accepted, operator 2026-10-12 |
   | RUSTSEC-2026-0387 (vulnerability) | crypto-bigint 0.5.5 | `ssh-key 0.6.7` (`p256`, `p384`, `p521` features) → `p256 0.13.2` / `p384 0.13.1` / `p521 0.13.3` → `elliptic-curve 0.13.8` ← `proxenos-ssh-agent-broker` ← `proxenos-kernel`; also the broker's fuzz lock | proxd, every platform | Timing variability in arithmetic meant to be constant-time; it matters only on secret scalars. The broker only parses host keys and verifies (`hostkey.rs` `verify`, ECDSA through ssh-key's `Verifier`); its `generators` feature (dev and fuzz only) is the one path that makes and signs keys on 0.13. Every shipped secret-key site (entitlementd's voucher issuer and App Store Connect keys) moved to the 0.14 curves (`crypto-bigint` 0.7.10) on 2026-11-04 (`cargo tree -i crypto-bigint@0.5.5 --all-features --target all -e normal,build`: the ssh-key route only) | `ssh-key` 0.7 stable; dropping ssh-key's curve features instead breaks ECDSA host-key verify at runtime (30 of 154 broker tests) unless the broker gains its own ECDSA decoder (measured 2026-11-04, t9/30) | ssh-key 0.7 stable (owed/release-readiness/t9/30); the ignore and its `[bans]` guards (root: the 0.13 stack allowed only under ssh-key; `ee/`: banned outright; both enforced by CI's `cargo deny check ... bans`) are removed together | accepted, operator 2026-11-04 (over the decoder), with the route guard (#807) |
+  | RUSTSEC-2026-0620 (vulnerability) | curve25519-dalek 4.1.3 | `ed25519-dalek 2.2.0` ← `proxenos-mesh-cert`, `proxenos-ssh-agent-broker` | proxd, `proxenos-test-client`, the coordinator (`proxenos-agora`) and the desktop app on every platform; entitlementd (`ee/`); the iOS app (`ios/mesh-cert-ffi`, a lock no lane scans) | Wrong results from scalar multiplication on the AVX-512 backend. In 4.1.3 that backend sits behind `cfg(nightly)`, which its `build.rs` sets only for a nightly rustc. Proxenos builds on pinned stable (`rust-toolchain.toml`, 1.98.0), so no shipped binary holds it. `scripts/fuzz.sh` does build `proxenos-mesh-cert` on nightly: test only | 5.1.0; 4.x has no fix, and `ed25519-dalek 2.2.0` requires `curve25519-dalek ^4`. iroh's 5.0.0-rc.0 copy moved to 5.1.0 on 2026-12-16 | the move to ed25519-dalek 3 (owed/release-readiness/t9/142); the ignores and the `[bans]` guards on 5.x below 5.1.0 (root and `ee/`) go together | accepted and tracked, operator 2026-12-15 |
+  | RUSTSEC-2026-0459 (vulnerability) | libsqlite3-sys 0.30.1 (bundled SQLite) | `sqlx-sqlite 0.8.6` ← `sqlx 0.8.6` ← `proxenos-store` and the crates over it | proxd, `proxenos-test-client`, `proxenos-ssh` and the desktop app on every platform; entitlementd (`ee/`) | Uninitialized memory is returned when a database is opened beside a `-wal` file of another page size, so it needs a pair a less trusted party wrote. proxd opens one database, `state.db` in its state dir (`proxenos-store/src/lib.rs`, the only non-test `SqliteConnectOptions` in `crates/` and `app/`): mode 0700 on Unix, owner and ACL judged on Windows. entitlementd opens only its own store (`store.rs` `open`). An owner who binds the state dir writable into a sandbox hands it that pair; create WARNs on it | libsqlite3-sys 0.39.0, through sqlx 0.9.1 or later (0.9.0 stops below 0.38), which needs Rust 1.94 (our MSRV is 1.91) | an MSRV of 1.94 and sqlx 0.9.1 or later (owed/release-readiness/t9/143) | accepted and tracked, operator 2026-12-15 (proxd) and 2026-12-16 (entitlementd) |
+  | RUSTSEC-2026-0543 (unmaintained) | chrono 0.4.44 | Linux: `libcontainer =0.6.0` and its `procfs 0.17.0`; Windows: iroh's `netwatch 0.20.3` and its `wmi 0.18.4` | Linux: proxd, `proxenos-test-client` and the desktop app; Windows: proxd and the coordinator (`proxenos-agora`); nothing on macOS | No vulnerability. No workspace crate uses chrono itself | none today: no safe upgrade, and libcontainer 0.8.0 and netwatch 0.20.3, the newest on 2026-12-16, both still require it | those four crates leaving chrono | accepted, revisit, operator 2026-12-15 |
 - **Entitlement deployment rings: decide the pre-release / beta story before
   the granting lever gets automated.** Today there is one entitlement
   deployment, one house `comp` row, and no pipeline, so nothing is wrong. Going
@@ -1500,9 +1514,11 @@ links here rather than carrying the detail inline.
        `anthropics/claude-code-action` in `claude-code-review.yml` must
        first pass `tools/review/probe-permissions.py` (the Claude Code PR
        review item above).
-     - **One action has three pins.** `taiki-e/install-action@v2` resolves
-       to `ab689535` in the lanes this pass pinned. The two older pins,
-       `a2a5f6e9` and `ba47c86a`, are unchanged.
+     - **One action has three pins.** `taiki-e/install-action` is at
+       `b1bff72f` (v2.90.19) in the four steps that install protoc on a hosted
+       Windows runner, moved there on 2026-12-16 because that image no longer
+       has `unzip` on its PATH. The other lanes this pass pinned stay at
+       `ab689535`, and the older pin `a2a5f6e9` is unchanged.
      - **The pin freezes the tools that action installs.** The action
        carries its own tool manifest, so each pin also freezes the
        `cargo-nextest`, `protoc` and `cargo-deny` versions it installs.

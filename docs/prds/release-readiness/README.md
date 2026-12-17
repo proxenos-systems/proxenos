@@ -230,7 +230,7 @@ outside user reaches runs a build that holds it.
   Root, which do not carry `proxenos-ssh`.
 - **DIST-13** Every LLM Root build an outside tester gets holds the
   approval-screen fixes of the phone composer's first PR (a relay's address
-  shown whole, the "Relay changed" row showing both the old and the new
+  shown whole, the row for a changed relay showing both the old and the new
   address, the removed-member row's confirmation words shown, and no added
   glyph on any row a person approves from), and the operator has heard
   VoiceOver read the approval rows on a real phone running those fixes. It
@@ -262,6 +262,10 @@ outside user reaches runs a build that holds it.
 - **DIST-17** `owed/release-readiness/t13/109` is Fixed, before the first
   distribution outside the PBC: a peer that keeps opening handshakes cannot
   keep an endpoint's handshake slots full. It does not gate internal testing.
+- **DIST-18** Coordinator roles part 1 is merged whole, and is in every build
+  an outside tester gets: a mesh member with no capability key, such as a
+  relay coordinator, is limited to coordination. It does not gate internal
+  testing. The source gate takes its first two milestones (SRC-8).
 
 Not on this list: `owed/release-readiness/t13/69` (Gate RELEASE; external
 TestFlight proceeds on the premise that TestFlight is outside Texas SB
@@ -364,6 +368,10 @@ numbered SRC-n. Done when:
   in old history, beside REL-10's.
 - **SRC-7** The Actions run logs and uploaded artifacts are handled before
   the flip, as the operator decides.
+- **SRC-8** #864 is merged with milestones 1 and 2 of coordinator roles part
+  1: a seat refuses every connection that a mesh member with no capability
+  key opens to it, closes any still open when a member loses its key, and
+  serves no new request in between. The rest of part 1 is DIST-18's.
 
 **Gate RELEASE — the product release: the first tagged release.** The
 source gate, and done when:
@@ -2038,7 +2046,15 @@ items above keep their own shape.)*
   a680f2a5, outside any record, with local cargo-deny 0.19.8 and advisory-db
   2295466c: the root check reads `advisories ok` with no
   `advisory-not-detected` warning, and with the ignore list emptied it fails
-  on exactly the five accepted IDs, 0387 included.) Record: `results/T9.jsonl`.
+  on exactly the five accepted IDs, 0387 included.) (Reading note, 2026-12-16:
+  #954 added three ruled root masks, RUSTSEC-2026-0620, -0459 and -0543, and
+  gave `ee/` its first two, -0620 and -0459, outside this record: ruling
+  rr-advisories-dispositions-1, owed/release-readiness/t9/142 and t9/143.
+  Re-measured on #954 at 6951bb67, outside any record, with cargo-deny 0.19.8
+  and 0.20.2 and advisory-db 6ec1da01: the root and `ee/` checks read
+  `advisories ok` with no `advisory-not-detected` warning, and with the ignore
+  lists emptied the root check fails on exactly the eight accepted IDs and the
+  `ee/` check on exactly the two.) Record: `results/T9.jsonl`.
   The clause covers the root and `ee/` lockfiles only; the other seven tracked
   lockfiles, including `ios/mesh-cert-ffi` (which ships in the iOS app),
   get no cargo-deny run and are `future/0240`. REL-4 itself stays open:
@@ -7267,6 +7283,59 @@ Windows run.)*
     Owed until it.
   - **Deviations:** the splice names keep their working prefixes: S18v2 (`t9111-`) is a
     t9/110 pin.
+
+*Close texts (2026-12-16, release-readiness/T9f — the referenced form, as T9e's block above: the
+items below are indexed by `results/T9f.jsonl`, registered in `results/evidence-registry.json`, and
+their cited runs' verdicts are `results/transcripts/T9f/evidence/verdicts.jsonl`. PR #958's branch,
+its cited head 72d953ea. The runs were made there on the lane's Mac (macOS 27.2.1, arm64; panoptest
+0.6.0-dev) under the mac-dev lock, the predictions frozen first (rr-phone-review-b1-40; runs D and
+E, added at the same head, rr-phone-review-b1-42 and rr-phone-review-b1-43), on a clean tree dirty
+only by the splice, through `discriminate-ios` on the iOS simulator. The predictions, the patches,
+the drivers and the logs are in `results/transcripts/T9f/`, their local paths shortened. Gates: the
+simulator suite, 260 passed, 0 failed, 0 skipped, and `scripts/gate.sh fast` PASSED on 72d953ea's
+staged tree; `scripts/gate.sh` (full, the app frontend skipped) and `scripts/gate.sh win` PASSED on
+d98236eb's, and only `ios/` and documents changed between the two. CI at 72d953ea: run 49978386549,
+18 passed, 7 skipped, 0 failed.)*
+
+- **owed/release-readiness/t9/50 — every approval row shows a short text, its full explanation one
+  tap away, and an icon guide lists every mark the rows draw**
+  - **What shipped** (PR #958): each change is a short line that still names the fact approved, with
+    a Details button; a detail screen per change holds the full text and the whole values, with
+    Previous and Next (2237b11d); one list, `ApprovalGlyph` and `ApprovalMarker`, gives the rows and
+    the icon guide their marks (eb5cfa51, ca22ef8f). Rulings rr-phone-compose-plan-1,
+    rr-phone-review-b1-1, rr-phone-review-b1-28.
+  - **The pins, each splice at 72d953ea** (panoptest `discriminate-ios`). The glyph check,
+    `ApprovalScreenGlyphs/noRowShowsAGlyphItsValueDoesNotHold()`: splice a (`ba0f0b4e1c7207f7`), the
+    typesetting language off the detail screen: `20261217-045633Z-52538-000000` MET, 1 run / 1
+    failed, 143 issues, each an added glyph in the disclosed text. Splice b (`dc1855a596c0a732`), a
+    row's title limited to one line: `20261217-045710Z-53548-000000` MET, 1 run / 1 failed, 66
+    issues, each a cut text on a member or relay row. Control: `20261217-045556Z-51460-000000`
+    VIOLATED, 1 run / 1 passed. The source check,
+    `ApprovalRowSources/theRowFilesBuildNoLocalizedText()`: splice c (`84df572b6eeafa24`), the
+    warning's text as a localizable literal: `20261217-045824Z-55540-000000` MET, 1 run / 1 failed,
+    the one issue naming `ApprovalShortCopy.swift` line 103. Splice e (`63fd3c58f270c7d1`), a
+    heading of the detail screen as a localizable literal: `20261217-050628Z-14405-000000` MET, 1
+    run / 1 failed, the one issue naming `ChangeDetailView.swift` line 225. Control:
+    `20261217-045750Z-54776-000000` VIOLATED, 1 run / 1 passed.
+  - **Not pinned by a run:** that each Details button opens its own change, and that Previous and
+    Next open a change at its top; both were seen in simulator runs by hand. VoiceOver itself and a
+    device were not tried. The tests the two local review rounds added failed under their faults in
+    runs that are not cited here.
+  - **Deviations:** the request-building steps do not use the icons, because the phone has none yet;
+    owed/release-readiness/t14/02 carries that to the first one. The source check does not see a
+    navigation link's or a screen title's literal (owed/release-readiness/t14/03).
+- **owed/release-readiness/t9/41 — a new machine's local name is repeated whole under its one-line
+  field, inside the screen-wide glyph check**
+  - **What shipped** (PR #958): the review repeats the field's text under it, as "Local name: …"
+    (db80c526). Import fills the field from the request's proposal, so a proposal shows whole before
+    anyone edits it.
+  - **The pin, at 72d953ea**: the same glyph check, whose case "new member, a long local name typed"
+    holds a 64-byte name with no space. Splice d (`1c94440e64e07315`), the repeated name limited to
+    one line: `20261217-050246Z-84491-000000` MET, 1 run / 1 failed, 6 issues, each that case's text
+    cut. Control: `20261217-045556Z-51460-000000`, as above.
+  - **Deviations:** the fixture puts the 64-byte name in the field, not in the request's proposal;
+    the step from the proposal to the field is read from the code (`ContentView.swift`), not pinned.
+    The field itself stays one line and outside the check, by rr-petname-field-1.
 
 ## Appendix A — W1 operator checklist (the Apple portal)
 

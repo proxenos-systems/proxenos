@@ -33,8 +33,9 @@ logs are in the release-readiness coordinator's LOCAL archive (a gitignored `.cl
 folder on the operator's primary checkout, not in the tree): `rr-avf-binding-spike-report.md` §6.6;
 runs `spike-b/r1`, `spike-b/r2`, `spike-b/r3`, stamped in UTC `2026-10-31T01:5xZ`, which is
 2026-10-30 18:5x PDT — the same evening as the filing. The spike's code (the binaries that took the
-measurements) is in the tree's history on the KEEP branch `release-readiness/avf-binding-spike` at
-bfe653bb; rerunning `spikes/avf-binding/run.sh run spike-b r2 --iterations 20` reproduces the +3 per VM.
+measurements) is bfe653bb, on the branch `release-readiness/avf-binding-spike`. That branch was retired on
+2026-12-16, and its commits are kept in the operator's private archive. Reproducing the +3 per VM needs that
+archived copy: `spikes/avf-binding/run.sh run spike-b r2 --iterations 20`.
 
 ## The gap
 

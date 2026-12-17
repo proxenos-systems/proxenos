@@ -54,7 +54,7 @@
 
 - **Date:** 2026-11-16
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-dist13-relay-row-1
 - **Question:** The first review of the docs PR found that DIST-13's list of required fixes left out the defect that started the gate: a build could meet all three listed fixes while its "Relay changed" row still read as one address. Add a clause?
 - **Decision:** Yes. DIST-13's list of required fixes gains one clause, approved by name: the Relay changed row must show both the old and the new address. Nothing else in DIST-13 changes.
 - **Why:** The reason the arbiter put to the operator: that row was the defect the rule was made for. The operator gave none of their own.

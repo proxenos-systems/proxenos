@@ -26,6 +26,8 @@ private final class GlyphTally: @unchecked Sendable {
     /// Texts whose layout was cut (a line limit, a fixed height): the
     /// text system drew an ellipsis and dropped characters.
     var truncated = 0
+    /// The characters each of those drew, to tell which line it was.
+    var cut: [Int] = []
 }
 
 private struct GlyphCounting: TextRenderer {
@@ -43,7 +45,10 @@ private struct GlyphCounting: TextRenderer {
         }
         tally.draws += 1
         tally.added += glyphs - Set(indices).count
-        if layout.isTruncated { tally.truncated += 1 }
+        if layout.isTruncated {
+            tally.truncated += 1
+            tally.cut.append(Set(indices).count)
+        }
     }
 }
 
@@ -56,12 +61,12 @@ private let sizes: [DynamicTypeSize] = [.large, .accessibility1, .accessibility5
 
 @MainActor
 private func counted(
-    _ model: CeremonyModel, _ size: DynamicTypeSize, phoneWidth: CGFloat
+    _ rows: some View, _ size: DynamicTypeSize, phoneWidth: CGFloat
 ) -> GlyphTally {
     let columnWidth = phoneWidth - 64
     let tally = GlyphTally()
     let renderer = ImageRenderer(
-        content: VStack(alignment: .leading) { ApprovalRows(model: model) }
+        content: VStack(alignment: .leading) { rows }
             .textRenderer(GlyphCounting(tally: tally))
             .environment(\.dynamicTypeSize, size)
             .environment(\.colorScheme, .light)
@@ -95,6 +100,9 @@ private let longWordsUUID: String = (0..<400)
         < (DeviceIdentity.confirmationWords($1) ?? "").count }!
 
 private let longName = "superconductivity-laboratory"
+/// The longest name a request may propose, 64 bytes, with no space to
+/// break at.
+private let longestName = longName + "-" + longName + "-annex2"
 private let seat = fixtureUUID("seat")
 private let fsn1 = CeremonyRequest.Relay(
     name: "fsn1", url: "https://fsn1.relay.proxenos.systems", region: "eu-fsn1")
@@ -349,6 +357,22 @@ private func cases() -> [(String, CeremonyModel, (CeremonyModel) -> Bool)] {
                         petname: longName, uuid: longWordsUUID, isTombstone: false))
             ])),
          { $0.diff?.newMembers.first?.petnameCollision != nil }),
+        ("new member, a long local name typed",
+         {
+             let m = model(
+                new: [.init(endpointIDHex: endpoint(3), capabilityPubkeyHex: key(3))],
+                diff: emptyDiff(
+                    newMembers: [
+                        .init(
+                            index: 0, proposedPetname: nil, endpointIDHex: endpoint(3),
+                            capabilityPubkeyHex: key(3), continuityOfUUID: nil,
+                            petnameCollision: nil)
+                    ],
+                    unchanged: [seatMember, keylessWordsMember]))
+             m.editedPetnames = [longestName]
+             return m
+         }(),
+         { $0.editedPetnames == [longestName] }),
         ("removed member",
          model(
             members: [seatMember, wordsMember],
@@ -436,31 +460,60 @@ private func cases() -> [(String, CeremonyModel, (CeremonyModel) -> Bool)] {
     ]
 }
 
+@MainActor
+private func detailRows(_ model: CeremonyModel, _ index: Int) -> ChangeDetailRows {
+    ChangeDetailRows(model: model, index: .constant(index), back: {})
+}
+
 struct ApprovalScreenGlyphs {
     /// THE RULE: on every row type, at 320 and 393 pt and at the default
     /// and the largest text sizes, no glyph is ADDED to the text (no drawn
     /// glyph without a character of its own), and no text is CUT (no layout
     /// truncated: a cut draws an ellipsis and drops characters). Every case
     /// also shows the sign button, the validity line and the grant plane's
-    /// own rows.
+    /// own rows. The detail of each change in each case is held to the same
+    /// rule: the explanations and the whole values are there.
+    /// So are the icon guide, the unchanged members and the review's header.
     @MainActor
     @Test func noRowShowsAGlyphItsValueDoesNotHold() throws {
+        for width in phoneWidths {
+            for size in sizes {
+                let at = "\(Int(width)) pt, \(size)"
+                expectWhole(counted(IconGuideRows(), size, phoneWidth: width), "icon guide, \(at)")
+                expectWhole(
+                    counted(ReviewHeader(pendingEpoch: .max), size, phoneWidth: width),
+                    "header, \(at)")
+            }
+        }
         for (name, model, shows) in cases() {
             #expect(shows(model), "\(name): the fixture does not show its row")
             for width in phoneWidths {
                 for size in sizes {
-                    let drawn = counted(model, size, phoneWidth: width)
                     let at = "\(name), \(Int(width)) pt, \(size)"
-                    #expect(drawn.draws > 0, "\(at): nothing was drawn")
-                    #expect(
-                        drawn.added == 0,
-                        "\(at): \(drawn.added) glyph(s) added over \(drawn.draws) texts")
-                    #expect(
-                        drawn.truncated == 0,
-                        "\(at): \(drawn.truncated) of \(drawn.draws) texts cut")
+                    expectWhole(
+                        counted(ApprovalRows(model: model), size, phoneWidth: width), at)
+                    if model.diff?.unchanged.isEmpty == false {
+                        expectWhole(
+                            counted(UnchangedMembersRows(model: model), size, phoneWidth: width),
+                            "\(at), unchanged members")
+                    }
+                    // The same rule for the full text: every change's detail.
+                    for index in ApprovalChange.list(model.diff, model.grantDiff).indices {
+                        expectWhole(
+                            counted(detailRows(model, index), size, phoneWidth: width),
+                            "\(at), detail \(index + 1)")
+                    }
                 }
             }
         }
+    }
+
+    private func expectWhole(_ drawn: GlyphTally, _ at: String) {
+        #expect(drawn.draws > 0, "\(at): nothing was drawn")
+        #expect(
+            drawn.added == 0, "\(at): \(drawn.added) glyph(s) added over \(drawn.draws) texts")
+        #expect(
+            drawn.truncated == 0, "\(at): \(drawn.truncated) of \(drawn.draws) texts cut")
     }
 
     /// The premise the rule rests on: the OS reports no hyphenation rules
@@ -478,7 +531,14 @@ struct ApprovalScreenGlyphs {
 
 /// The character count of every Text drawn, in drawing order.
 private final class DrawnLengths: @unchecked Sendable {
-    var lengths: [Int] = []
+    var texts: [DrawnText] = []
+}
+
+/// What identifies a drawn Text: its characters, and its width on one line,
+/// which also tells apart two texts of one length.
+private struct DrawnText: Hashable {
+    let length: Int
+    let width: CGFloat
 }
 
 private struct LengthRecording: TextRenderer {
@@ -486,13 +546,15 @@ private struct LengthRecording: TextRenderer {
 
     func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
         var indices = Set<Text.Layout.CharacterIndex>()
+        var width: CGFloat = 0
         for line in layout {
             for run in line {
                 indices.formUnion(run.characterIndices)
             }
+            width += line.typographicBounds.width
             ctx.draw(line)
         }
-        record.lengths.append(indices.count)
+        record.texts.append(.init(length: indices.count, width: (width * 10).rounded() / 10))
     }
 }
 
@@ -501,9 +563,19 @@ private struct LengthRecording: TextRenderer {
 /// it breaks, is the question here.
 @MainActor
 private func drawnLengths(_ model: CeremonyModel) -> [Int] {
+    drawnLengths(of: ApprovalRows(model: model))
+}
+
+@MainActor
+private func drawnLengths(of rows: some View) -> [Int] {
+    drawnTexts(of: rows).map(\.length).sorted()
+}
+
+@MainActor
+private func drawnTexts(of rows: some View) -> [DrawnText] {
     let record = DrawnLengths()
     let renderer = ImageRenderer(
-        content: VStack(alignment: .leading) { ApprovalRows(model: model) }
+        content: VStack(alignment: .leading) { rows }
             .textRenderer(LengthRecording(record: record))
             .environment(\.dynamicTypeSize, .large)
             .environment(\.colorScheme, .light)
@@ -511,7 +583,7 @@ private func drawnLengths(_ model: CeremonyModel) -> [Int] {
             .fixedSize(horizontal: false, vertical: true))
     renderer.scale = 1
     _ = renderer.uiImage
-    return record.lengths.sorted()
+    return record.texts
 }
 
 /// `a` less `b`, as multisets of lengths, sorted.
@@ -564,15 +636,13 @@ struct ApprovalScreenReadd {
     /// line of that kind and the re-add heading in each drawing pass, and
     /// the twin draws only the plain heading in their place. The warning
     /// names the re-added member: every member's petname has its own
-    /// length, so another member's name is caught. The copy itself is
-    /// pinned in NewMemberCopyTests; this pins that the screen hands the
-    /// classifier's result, its member and its change, to the row.
+    /// length, so another member's name is caught. This pins that the
+    /// screen hands the classifier's result, its member and its change, to
+    /// the row; the full sentence is pinned in the detail, below.
     @MainActor
     @Test func theScreenDrawsTheReaddWarning() throws {
         let changes: [ReaddKeyChange] = [.dropped, .replaced, .added]
-        let readdHeading = NewMemberCopy.newMachineHeading(isReadd: true).count
-        let plainHeading = NewMemberCopy.newMachineHeading(isReadd: false).count
-        try #require(readdHeading != plainHeading)
+        let plainHeading = ApprovalShortCopy.addMachine.count
 
         // Each change: the removed member's key and the new entry's.
         let keys: [(String?, String?)] = [(key(2), nil), (key(2), key(7)), (nil, key(7))]
@@ -588,13 +658,14 @@ struct ApprovalScreenReadd {
             // member from every kind's line naming the re-added one.
             let petnames = try #require(readd.baseline?.petnames)
             let name = try #require(petnames[longWordsUUID])
-            let lineLengths = changes.map { NewMemberCopy.readdLine(name, $0).count }
+            let readdHeading = ApprovalShortCopy.readdMachine(name).count
+            let lineLengths = changes.map { ApprovalShortCopy.readdLine(name, $0).count }
             try #require(Set(lineLengths).count == 3, "warning lengths \(lineLengths)")
             try #require(
                 Set(petnames.values.map(\.count)).count == petnames.count,
                 "petname lengths \(petnames.values.map(\.count))")
             for other in petnames.values where other != name {
-                let otherLengths = changes.map { NewMemberCopy.readdLine(other, $0).count }
+                let otherLengths = changes.map { ApprovalShortCopy.readdLine(other, $0).count }
                 try #require(
                     Set(otherLengths).isDisjoint(with: lineLengths),
                     "\(other)'s warning lengths \(otherLengths) meet \(lineLengths)")
@@ -624,6 +695,545 @@ struct ApprovalScreenReadd {
     }
 }
 
+/// One of every change, in the order the review shows them.
+@MainActor
+private func everyChange() throws -> (CeremonyModel, [ApprovalChange]) {
+    let standing = [
+        egressRecord("egr-revoked", host: "a.example"),
+        egressRecord("egr-changed", host: "a.example"), admissionRecord("adm-old"),
+    ].map { GrantBaselineRecord($0) }
+    let added = MembershipDiff.NewRow(
+        index: 0, proposedPetname: longName, endpointIDHex: endpoint(2),
+        capabilityPubkeyHex: nil, continuityOfUUID: nil,
+        petnameCollision: .init(petname: longName, uuid: seat, isTombstone: false))
+    let moved = MembershipDiff.KeyChange(
+        uuid: seat, oldEndpointIDHex: endpoint(1), newEndpointIDHex: endpoint(6))
+    let rekeyed = MembershipDiff.CapabilityKeyChange(
+        uuid: seat, oldCapabilityPubkeyHex: key(1), newCapabilityPubkeyHex: key(8))
+    let rezoned = MembershipDiff.RelayChange(
+        name: "fsn1", old: fsn1, new: .init(name: "fsn1", url: fsn1.url, region: "eu-hel1"))
+    let model = model(
+        members: [seatMember, wordsMember],
+        existing: [.init(uuid: seat, endpointIDHex: endpoint(6), capabilityPubkeyHex: key(8))],
+        new: [.init(endpointIDHex: endpoint(2))],
+        grants: .replace(
+            .init(
+                installedSeq: 3, refreshIntervalSecs: 604_800,
+                records: [
+                    egressRecord("egr-changed", host: "a.example", expiresAt: t0 + 172_800),
+                    admissionRecord("adm-new"), egressRecord("egr-added", host: "b.example"),
+                ])),
+        baselineGrants: GrantPlaneBaseline(lastSignedSeq: 3, records: standing),
+        diff: emptyDiff(
+            newMembers: [added], removed: [wordsMember], keyChanged: [moved],
+            capabilityKeyChanged: [rekeyed], relaysAdded: [beta], relaysRemoved: [beta],
+            relayChanged: [rezoned]))
+    model.allocatedNewUUIDs = [longWordsUUID]
+    let grants = try #require(model.grantDiff?.change)
+    return (
+        model,
+        [
+            .newMember(added), .removedMember(wordsMember), .endpoint(moved),
+            .capabilityKey(rekeyed), .relayAdded(beta), .relayRemoved(beta),
+            .relayMoved(rezoned),
+            .grantRevoked(try #require(grants.revoked.first)),
+            .grantReissued(try #require(grants.reissued.first)),
+            .grantAdded(try #require(grants.added.first)),
+            .grantChanged(try #require(grants.changed.first)),
+        ]
+    )
+}
+
+/// The Form's list under `view`.
+@MainActor
+private func scrollView(in view: UIView) -> UIScrollView? {
+    if let found = view as? UIScrollView { return found }
+    return view.subviews.lazy.compactMap { scrollView(in: $0) }.first
+}
+
+struct ApprovalFormLayout {
+    /// The same rule in the screens themselves. A row's stacks divide a
+    /// fixed height between their lines, and can cut one while room is left
+    /// under another (seen in a window: a removed member's confirmation
+    /// words, a changed member's new endpoint). The renderer above leaves
+    /// the height open and cannot see that, so this hosts each screen in a
+    /// window, at four phone widths and an iPad's, and at four text sizes:
+    /// the default, the largest ordinary one, and the smallest and the
+    /// largest accessibility ones. A line may wrap whole at a narrow width
+    /// and be cut at a wider one, so the widths span the phones' range; the
+    /// ones between are not judged, nor is an iPad's own row layout.
+    ///
+    /// A failure names the screen, the request (the LAN-only banner is one),
+    /// the width and the size.
+    @MainActor
+    @Test func noFormRowCutsItsText() async throws {
+        let scene = try #require(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let widths: [CGFloat] = [320, 375, 402, 440, 834]
+        let windows = widths.map { _ in UIWindow(windowScene: scene) }
+        defer { windows.forEach { $0.isHidden = true } }
+        func settle(_ tallies: [GlyphTally]) async throws {
+            var last: [Int] = []
+            for _ in 0..<100 where tallies.contains { $0.draws == 0 } || tallies.map(\.draws) != last {
+                last = tallies.map(\.draws)
+                try await Task.sleep(for: .milliseconds(40))
+            }
+            #expect(tallies.map(\.draws) == last, "still drawing after 4 s")
+        }
+        /// The screen at every width, each in its own window.
+        func drawn(_ screen: some View, _ size: DynamicTypeSize) async throws -> [GlyphTally] {
+            let tallies = widths.map { _ in GlyphTally() }
+            for (index, window) in windows.enumerated() {
+                window.overrideUserInterfaceStyle = .light
+                // Tall enough for every row: a Form draws only the rows
+                // inside the window.
+                window.frame = CGRect(
+                    x: 0, y: 0, width: widths[index],
+                    height: size == .accessibility5 ? 60_000 : 20_000)
+                window.rootViewController = UIHostingController(
+                    rootView: NavigationStack { screen }
+                        .textRenderer(GlyphCounting(tally: tallies[index]))
+                        .environment(\.dynamicTypeSize, size))
+                window.isHidden = false
+            }
+            try await settle(tallies)
+            // A row may draw before its height is final. Judge only what is
+            // drawn once the layout rests: a change of appearance draws
+            // every text again, in place.
+            for tally in tallies {
+                (tally.draws, tally.added, tally.truncated, tally.cut) = (0, 0, 0, [])
+            }
+            for window in windows { window.overrideUserInterfaceStyle = .dark }
+            try await settle(tallies)
+            return tallies
+        }
+        func expectWhole(_ name: String, _ screen: some View) async throws {
+            for size in [DynamicTypeSize.large, .xxxLarge, .accessibility1, .accessibility5] {
+                for (window, tally) in zip(windows, try await drawn(screen, size)) {
+                    let at = "\(name), \(Int(window.frame.width)) pt, \(size)"
+                    #expect(tally.draws > 0, "\(at): nothing was drawn")
+                    #expect(
+                        tally.truncated == 0,
+                        "\(at): of \(tally.draws) texts, cut to these lengths: \(tally.cut)")
+                    #expect(tally.added == 0, "\(at): \(tally.added) glyphs not in the text")
+                    // A Form draws only the rows inside the window: one
+                    // that does not fit has rows this never judged.
+                    let list = try #require(scrollView(in: window), "\(at): no list")
+                    let needed = list.contentSize.height + list.adjustedContentInset.top
+                        + list.adjustedContentInset.bottom
+                    #expect(
+                        needed <= window.frame.height,
+                        "\(at): needs \(needed) pt of \(window.frame.height), rows not drawn")
+                }
+            }
+        }
+        let every = try everyChange().0
+        every.baseline?.petnames = [seat: "studio", longWordsUUID: "laptop"]
+        for index in ApprovalChange.list(every.diff, every.grantDiff).indices {
+            try await expectWhole(
+                "detail \(index + 1)", ChangeDetailView(model: every, index: index))
+        }
+        // Between them the cases show every kind of row ApprovalRows has.
+        // The states of this phone's own records follow them.
+        for (name, model, _) in cases() {
+            try await expectWhole(name, ReviewView(model: model, close: {}))
+            if model.diff?.unchanged.isEmpty == false {
+                try await expectWhole(
+                    "\(name), unchanged members", UnchangedMembersView(model: model))
+            }
+        }
+        let states: [(String, (CeremonyModel) -> Void)] = [
+            ("restored phone", { $0.witnessIntact = false }),
+            ("records recovered", { $0.recoveredBaseline = $0.baseline; $0.baseline = nil }),
+            ("records lost", { $0.baseline = nil }),
+            ("records unreadable", { $0.baseline = nil; $0.baselineCorrupt = true; $0.witnessIntact = false }),
+        ]
+        for (name, enter) in states {
+            let model = model(diff: emptyDiff(unchanged: [seatMember]))
+            enter(model)
+            try await expectWhole(name, ReviewView(model: model, close: {}))
+        }
+        try await expectWhole("icon guide", IconGuideView())
+    }
+
+    /// Signing clears the request and reloads the records while the review is
+    /// still on screen, sliding away. It must not show the next epoch there,
+    /// with a sign button (future/0066).
+    @MainActor
+    @Test func theReviewIsEmptyOnceItsRequestIsGone() async throws {
+        let scene = try #require(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true }
+        let model = model(diff: emptyDiff(unchanged: [seatMember]))
+        let tally = GlyphTally()
+        window.overrideUserInterfaceStyle = .light
+        window.frame = CGRect(x: 0, y: 0, width: 393, height: 12_000)
+        window.rootViewController = UIHostingController(
+            rootView: NavigationStack { ReviewView(model: model, close: {}) }
+                .textRenderer(GlyphCounting(tally: tally)))
+        window.isHidden = false
+        for _ in 0..<100 where tally.draws == 0 { try await Task.sleep(for: .milliseconds(40)) }
+        try #require(tally.draws > 0, "the review was never drawn")
+
+        model.request = nil
+        model.diff = nil
+        // Let the change land, then have whatever is left drawn again.
+        try await Task.sleep(for: .milliseconds(500))
+        tally.draws = 0
+        window.overrideUserInterfaceStyle = .dark
+        try await Task.sleep(for: .milliseconds(1_000))
+        #expect(tally.draws == 0, "\(tally.draws) texts drawn with no request")
+        #expect(model.pendingEpoch != nil, "the records would still offer an epoch")
+    }
+}
+
+struct ApprovalUnchangedAndReadback {
+    /// The list holds every unchanged member's name and identity line, says
+    /// which one holds no capability key, and nothing else. Texts are found
+    /// by length, as above.
+    @MainActor
+    @Test func theListDrawsEveryUnchangedMember() throws {
+        let model = model(
+            members: [seatMember, keylessWordsMember],
+            diff: emptyDiff(unchanged: [seatMember, keylessWordsMember]))
+        model.baseline?.petnames = [seat: "studio"]
+        let once = [
+            "studio", MemberRow.identityDetail(seat),
+            // No local name: the end of the member id stands in for it.
+            "…\(longWordsUUID.suffix(12))", MemberRow.identityDetail(longWordsUUID),
+            "No capability key",
+        ].map(\.count)
+        let drawn = drawnLengths(of: UnchangedMembersRows(model: model))
+        let passes = drawn.count / once.count
+        #expect(passes > 0, "drew \(drawn)")
+        #expect(
+            drawn == Array(repeating: once, count: passes).flatMap { $0 }.sorted(),
+            "drew \(drawn), expected \(once.sorted()) per pass")
+    }
+
+    /// The review offers the list exactly when something is unchanged: the
+    /// count and the link, beyond a twin with nothing unchanged.
+    @MainActor
+    @Test func theReviewLinksTheListWhenSomethingIsUnchanged() {
+        func texts(_ unchanged: [CeremonyRequest.Member]) -> [Int] {
+            drawnLengths(
+                model(
+                    members: [seatMember, wordsMember],
+                    diff: emptyDiff(removed: [wordsMember], unchanged: unchanged)))
+        }
+        let (with, without) = (texts([seatMember]), texts([]))
+        let beyond = lengthsLess(with, without)
+        let once = ["1 unchanged", ApprovalShortCopy.viewUnchanged].map(\.count)
+        let passes = beyond.count / once.count
+        #expect(passes > 0, "no count and no link")
+        #expect(beyond == Array(repeating: once, count: passes).flatMap { $0 }.sorted())
+        #expect(lengthsLess(without, with).isEmpty)
+    }
+
+    /// The typed name stands under its field in full, exactly as signing
+    /// records it, and a blank one, which records no name, shows no line.
+    @MainActor
+    @Test func theReviewReadsTheTypedNameBack() throws {
+        #expect(longestName.utf8.count == 64)
+        #expect(ApprovalShortCopy.localName("lab-2") == "Local name: lab-2")
+        #expect(ApprovalShortCopy.localName(" lab-2 ") == "Local name:  lab-2 ")
+        #expect(ApprovalShortCopy.localName("") == nil)
+        #expect(ApprovalShortCopy.localName(" \n") == nil)
+
+        let (_, typed, _) = try #require(
+            cases().first { $0.0 == "new member, a long local name typed" })
+        let with = drawnLengths(typed)
+        typed.editedPetnames = [" "]
+        let without = drawnLengths(typed)
+        let beyond = lengthsLess(with, without)
+        #expect(!beyond.isEmpty, "the name is not drawn")
+        #expect(beyond.allSatisfy { $0 == "Local name: ".count + 64 }, "drew beyond it \(beyond)")
+        #expect(lengthsLess(without, with).isEmpty)
+    }
+}
+
+struct ApprovalChangeDetail {
+    /// What VoiceOver reads on a Details control. Only the wording: a test
+    /// process has no accessibility tree to find the controls in.
+    @Test func theDetailsControlSaysWhichChangeItOpens() {
+        #expect(ApprovalShortCopy.details(index: 0, count: 7) == "Details, change 1 of 7")
+        #expect(ApprovalShortCopy.details(index: 6, count: 7) == "Details, change 7 of 7")
+    }
+
+    /// The list Previous and Next step through holds every change, none
+    /// missing, and the warning sits on exactly the relay, removal and key
+    /// changes. The taps themselves are not tested here.
+    @MainActor
+    @Test func theDetailStepsThroughEveryChange() throws {
+        let (model, expected) = try everyChange()
+        let changes = ApprovalChange.list(model.diff, model.grantDiff)
+        #expect(changes == expected)
+        #expect(
+            changes.map(\.checkWithSender)
+                == [false, true, true, true, true, true, true, false, false, false, false])
+    }
+
+    /// The text a short line leaves out is whole in the detail, with every
+    /// value uncut.
+    @MainActor
+    @Test func theDetailHoldsTheFullTextAndValues() throws {
+        let (model, changes) = try everyChange()
+        let details = changes.map { ChangeDetail($0, model: model) }
+        let added = try #require(details[0])
+        #expect(added.action == "Re-add machine · endpoint matches \(longName)")
+        #expect(
+            added.explanations == [
+                NewMemberCopy.newMachineHeading(isReadd: true),
+                NewMemberCopy.readdLine(longName, .dropped),
+                NewMemberCopy.noCapabilityKey,
+                "Proposed name “\(longName)” is already borne by current member "
+                    + MemberRow.identityDetail(seat)
+                    + " — legitimate if intended (e.g. odin-old beside odin); "
+                    + "edit the name in the review otherwise.",
+            ])
+        #expect(added.facts.first?.value.hasPrefix(longWordsUUID + " · ") == true)
+        #expect(added.facts.contains(.init(label: "Endpoint", value: endpoint(2))))
+        let removed = try #require(details[1])
+        #expect(removed.facts.contains(.init(label: "Endpoint", value: endpoint(2))))
+        #expect(removed.facts.contains(.init(label: "Capability key", value: key(2))))
+        #expect(removed.explanations == [ChangeDetail.removedExplanation])
+        let moved = try #require(details[2])
+        #expect(moved.before.first == .init(label: "Endpoint", value: endpoint(1)))
+        #expect(moved.after.first == .init(label: "Endpoint", value: endpoint(6)))
+        let rekeyed = try #require(details[3])
+        #expect(rekeyed.before.first == .init(label: "Capability key", value: key(1)))
+        #expect(rekeyed.after.first == .init(label: "Capability key", value: key(8)))
+        for relay in details[4...6] {
+            #expect(relay?.explanations == [ChangeDetail.relayExplanation])
+        }
+        // The action lines, written out: two verbs swapped in the copy
+        // would pass any check that takes its text from the copy.
+        #expect(
+            details[1...5].map { $0?.action } == [
+                "\(longName) · Remove member", "\(longName) · Endpoint changed",
+                "\(longName) · Capability key replaced", "\(longName) · Relay authorized",
+                "\(longName) · Relay removed",
+            ])
+        #expect(ApprovalShortCopy.capabilityKey(isAddition: true) == "Capability key added")
+        // A region that moved alone is never called an address change.
+        let rezoned = try #require(details[6])
+        #expect(rezoned.action == "fsn1 · Relay region changed")
+        #expect(rezoned.before.last == .init(label: "Region", value: "eu-fsn1"))
+        #expect(rezoned.after.last == .init(label: "Region", value: "eu-hel1"))
+        #expect(details[7...].allSatisfy { $0 == nil }, "a grant's detail is its card")
+    }
+
+    /// The detail draws every text it holds, and the sender warning where
+    /// the change carries one. Texts are found by length, as above.
+    @MainActor
+    @Test func theDetailDrawsEveryTextItHolds() throws {
+        let (model, changes) = try everyChange()
+        for (index, change) in changes.enumerated() {
+            guard let detail = ChangeDetail(change, model: model) else { continue }
+            let texts = [change.section, detail.action]
+                + (detail.facts + detail.before + detail.after).flatMap { [$0.label, $0.value] }
+                + (detail.before.isEmpty ? [] : ["Before", "After"])
+                + detail.explanations
+                + (change.checkWithSender ? [ApprovalShortCopy.checkWithSender] : [])
+            // Compared whole, each text once per drawing pass: a Before and
+            // an After value are equally long, so one of them missing shows
+            // only in the count.
+            let controls = [
+                "Change \(index + 1) of \(changes.count)", "From a file", "Previous",
+                "Next change", "Back to changes", "Icon guide",
+            ]
+            let drawn = drawnLengths(of: detailRows(model, index))
+            let once = (texts + controls).map(\.count)
+            let passes = (drawn.count + once.count - 1) / once.count
+            let owed = Array(repeating: once, count: passes).flatMap { $0 }
+            #expect(passes > 0, "\(detail.action): nothing was drawn")
+            #expect(
+                drawn == owed.sorted(),
+                """
+                \(detail.action), by length, in \(passes) passes: \
+                not drawn \(lengthsLess(owed, drawn)), extra \(lengthsLess(drawn, owed))
+                """)
+        }
+    }
+
+    /// A region that moves alone is never called an address change; an
+    /// address that moves is, with the regions under it when they moved
+    /// too. A region on one side only is a move, and "" is no region.
+    @Test func aRelayMoveNamesWhatMoved() {
+        let (a, b) = ("https://a.example", "https://b.example")
+        let cases: [(old: (String, String?), new: (String, String?), verb: String, line: String)] = [
+            ((a, "r1"), (a, "r2"), "Relay region changed", "\(a)  (r1) → \(a)  (r2)"),
+            ((a, nil), (a, "r2"), "Relay region changed", "\(a) → \(a)  (r2)"),
+            ((a, ""), (a, "r2"), "Relay region changed", "\(a) → \(a)  (r2)"),
+            ((a, "r1"), (a, nil), "Relay region changed", "\(a)  (r1) → \(a)"),
+            ((a, "r1"), (a, ""), "Relay region changed", "\(a)  (r1) → \(a)"),
+            ((a, "r1"), (b, "r1"), "Relay address changed", "\(a) → \(b)"),
+            ((a, nil), (b, ""), "Relay address changed", "\(a) → \(b)"),
+            ((a, "r1"), (b, "r2"), "Relay address changed", "\(a)  (r1) → \(b)  (r2)"),
+            ((a, nil), (b, "r2"), "Relay address changed", "\(a) → \(b)  (r2)"),
+        ]
+        for (old, new, verb, line) in cases {
+            let change = MembershipDiff.RelayChange(
+                name: "relay", old: .init(name: "relay", url: old.0, region: old.1),
+                new: .init(name: "relay", url: new.0, region: new.1))
+            #expect(ApprovalShortCopy.relayMoved(change) == verb, "\(old) to \(new)")
+            #expect(ApprovalRows.movedLine(change) == line, "\(old) to \(new)")
+        }
+    }
+
+    /// The review itself shows the sender warning once beside each change
+    /// that carries one, and nowhere else. The warning is found by its
+    /// length and width: other lines of the review are exactly as long.
+    @MainActor
+    @Test func theReviewWarnsBesideTheChangesARenewalWouldNotCarry() throws {
+        // Drawn alone: the warning's one text, once per drawing pass.
+        let alone = drawnTexts(of: CheckWithSender())
+        let warning = try #require(alone.first)
+        try #require(Set(alone).count == 1, "\(alone)")
+        try #require(warning.length == ApprovalShortCopy.checkWithSender.count)
+        var warnings = 0
+        for (name, model, _) in cases() {
+            let warned = ApprovalChange.list(model.diff, model.grantDiff)
+                .filter(\.checkWithSender).count
+            warnings += warned
+            #expect(
+                drawnTexts(of: ApprovalRows(model: model)).filter { $0 == warning }.count
+                    == alone.count * warned,
+                "\(name): \(warned) warning(s) expected")
+        }
+        #expect(warnings > 0, "no case carries a warning")
+    }
+
+    /// With members and relays unchanged, the review speaks of a renewal
+    /// only when the grant set stays as it is too, and a refused request
+    /// gets neither line: its diff can miss what the refusal names. Each
+    /// line is found by its length and width, as the warning above.
+    @MainActor
+    @Test func theReviewCallsOnlyAPlainRenewalARenewal() throws {
+        let renewal = "Renew member certificates · members and relays stay the same"
+        let unchanged = "Members and relays stay the same"
+        let host = "api.example"
+        let first = egressRecord("egr-a", host: host)
+        let second = egressRecord("egr-b", host: host)
+        let longer = egressRecord("egr-a", host: host, expiresAt: t0 + 172_800)
+        // A request that replaces the grant set. `standing` is nil for a
+        // phone that has signed none.
+        func replacing(
+            _ standing: [CeremonyRequest.GrantRecord]?, by requested: [CeremonyRequest.GrantRecord],
+            interval: UInt64? = nil, rebuilt: UInt64? = nil
+        ) -> CeremonyModel {
+            model(
+                grants: .replace(
+                    .init(
+                        installedSeq: standing == nil ? 0 : 3, refreshIntervalSecs: interval,
+                        records: requested)),
+                baselineGrants: standing.map {
+                    GrantPlaneBaseline(
+                        lastSignedSeq: 3, records: $0.map { GrantBaselineRecord($0) },
+                        rebuiltFromAnchorAtSeq: rebuilt)
+                },
+                diff: emptyDiff(unchanged: [seatMember]))
+        }
+        // A request the phone refuses, with the diff the import computes.
+        func refused(
+            _ existing: [CeremonyRequest.Existing], relays: [CeremonyRequest.Relay] = [fsn1],
+            recordsLost: Bool = false
+        ) -> CeremonyModel {
+            let refused = model(
+                existing: existing, relays: relays,
+                diff: MembershipDiff.compute(
+                    baseline: recordsLost ? [] : [seatMember], baselinePetnames: nil,
+                    baselineTombstones: nil, baselineRelays: recordsLost ? nil : [fsn1],
+                    existing: existing, new: [], requestedRelays: relays))
+            if recordsLost { refused.baseline = nil }
+            return refused
+        }
+        let known = CeremonyRequest.Existing(
+            uuid: seat, endpointIDHex: endpoint(1), capabilityPubkeyHex: key(1))
+        let ghost = fixtureUUID("ghost")
+        // `counts`: the grants added, changed and revoked, nil with no
+        // grant block. `line`: the one of the two lines that shows.
+        let cases: [(
+            name: String, model: CeremonyModel, counts: [Int]?, refusal: CeremonyError?,
+            line: String?
+        )] = [
+            ("grants untouched", model(diff: emptyDiff(unchanged: [seatMember])),
+             nil, nil, renewal),
+            ("a grant added", replacing([first], by: [first, second]), [1, 0, 0], nil, unchanged),
+            ("a grant changed", replacing([first], by: [longer]), [0, 1, 0], nil, unchanged),
+            ("a grant revoked", replacing([first, second], by: [first]),
+             [0, 0, 1], nil, unchanged),
+            ("the same grants signed again", replacing([first], by: [first]),
+             [0, 0, 0], nil, unchanged),
+            ("a refresh interval alone", replacing([first], by: [first], interval: 604_800),
+             [0, 0, 0], nil, unchanged),
+            ("a first grant set", replacing(nil, by: [first]), [1, 0, 0], nil, unchanged),
+            ("an empty grant list", replacing([first], by: []), [0, 0, 1], nil, unchanged),
+            ("a rebuilt inventory", replacing([], by: [first], rebuilt: 3),
+             [1, 0, 0], nil, unchanged),
+            ("a member this phone does not know",
+             refused([known, .init(uuid: ghost, endpointIDHex: endpoint(9))]),
+             nil, .existingNotInBaseline(ghost), nil),
+            ("a dropped capability key",
+             refused([.init(uuid: seat, endpointIDHex: endpoint(1))]),
+             nil, .capabilityKeyRemoved(longName), nil),
+            ("lost records", refused([known], relays: [], recordsLost: true),
+             nil, .existingMembersWithoutBaseline, nil),
+        ]
+        for (name, model, counts, refusal, expected) in cases {
+            try #require(model.diff?.hasChanges == false, "\(name)")
+            try #require(
+                model.preflightRefusals == (refusal.map { [$0.errorDescription ?? ""] } ?? []),
+                "\(name): \(model.preflightRefusals)")
+            let change = model.grantDiff?.change
+            try #require(
+                change.map { [$0.added.count, $0.changed.count, $0.revoked.count] } == counts,
+                "\(name)")
+            let drawn = drawnTexts(of: ApprovalRows(model: model))
+            for line in [renewal, unchanged] {
+                let alone = drawnTexts(of: Text(verbatim: line).font(.footnote))
+                let text = try #require(alone.first)
+                #expect(
+                    drawn.filter { $0 == text }.count == (line == expected ? alone.count : 0),
+                    "\(name): \(line)")
+            }
+        }
+    }
+}
+
+struct ApprovalScreenIconGuide {
+    /// Recovered records are no change to check: their status row takes its
+    /// own entry of the guide, and the entry quotes that row.
+    @Test func recoveredRecordsHaveTheirOwnEntry() {
+        let status = BaselineHealth.recovered(lastSignedEpoch: 11)
+        #expect(status.glyph == .recordsRecovered)
+        #expect(status.glyph.meaning == "Records recovered")
+        #expect(status.glyph.example == "Baseline recovered")
+        #expect(status.glyph.example == status.title)
+        #expect(status.glyph.symbolName == "exclamationmark.triangle.fill")
+    }
+
+    /// The guide draws an entry for every glyph and marker on the two lists
+    /// the review's rows use: its meaning and its example (and a marker's
+    /// own character), each once per drawing pass. Texts are found by
+    /// length, as above, so the lists' texts are compared as a whole.
+    @MainActor
+    @Test func theGuideDrawsEveryGlyphAndMarker() {
+        let glyphs = ApprovalGlyph.allCases.flatMap { [$0.meaning, "e.g. \($0.example)"] }
+        let markers = ApprovalMarker.allCases.flatMap {
+            [$0.character, $0.meaning, "e.g. \($0.example)"]
+        }
+        let once = (glyphs + markers).map(\.count)
+        let drawn = drawnLengths(of: IconGuideRows())
+        let passes = drawn.count / once.count
+        #expect(passes > 0, "the guide drew \(drawn.count) texts, the lists hold \(once.count)")
+        #expect(
+            drawn == Array(repeating: once, count: passes).flatMap { $0 }.sorted(),
+            "drawn \(drawn), the lists hold \(once.sorted())")
+    }
+}
+
 /// The rule's second half, enforced at the source. A Text, a Label, or any
 /// other view titled from a string LITERAL is localizable: the literal
 /// carries the app's language and ignores ApprovalRows' typesetting
@@ -636,9 +1246,11 @@ struct ApprovalScreenReadd {
 ///
 /// It reads the sources because the glyph count above sees only what its
 /// fixtures show; this covers every site, present and future, in these
-/// three files. It fails closed: a file it cannot read (moved, or absent
+/// files. It fails closed: a file it cannot read (moved, or absent
 /// where the tests run) throws, and the test fails. It does NOT cover:
-/// files outside these three (ApprovalCopy.swift's GrantSectionHeader
+/// a navigation link's or a screen title's own literal, neither being on
+/// the `titled` list (owed/release-readiness/t14/03);
+/// files outside this list (ApprovalCopy.swift's GrantSectionHeader
 /// takes a String and is reached; that file's other views, the status
 /// rows and the error sheet, are outside the rule); a localized key built
 /// some other way (a LocalizedStringKey variable, or Text from a key
@@ -646,7 +1258,11 @@ struct ApprovalScreenReadd {
 /// (values are never localized); or the petname field's text, a one-line
 /// UIKit field the glyph count cannot see, which never wraps.
 struct ApprovalRowSources {
-    static let files = ["ApprovalRows.swift", "MembershipRows.swift", "GrantCardView.swift"]
+    static let files = [
+        "ApprovalRows.swift", "MembershipRows.swift", "GrantCardView.swift",
+        "ApprovalGlyph.swift", "ApprovalShortCopy.swift", "ChangeDetailView.swift",
+        "IconGuideView.swift", "UnchangedMembersView.swift",
+    ]
 
     /// The views whose first argument may be a localizable title.
     static let titled = [
@@ -779,7 +1395,7 @@ struct ApprovalRowSources {
             // Throws, and so fails, when the file cannot be read.
             let source = try String(
                 contentsOf: appSources.appendingPathComponent(file), encoding: .utf8)
-            #expect(source.contains("struct "), "\(file): not the source file")
+            #expect(source.contains("import SwiftUI"), "\(file): not the source file")
             let sites = Self.localizedSites(in: source)
             #expect(sites.isEmpty, "\(file): localized text: \(sites.joined(separator: "; "))")
         }

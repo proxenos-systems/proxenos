@@ -1,0 +1,11 @@
+--- a/ios/ProxenosRoot/ProxenosRoot/ChangeDetailView.swift
++++ b/ios/ProxenosRoot/ProxenosRoot/ChangeDetailView.swift
+@@ -222,7 +222,7 @@
+                     if change.checkWithSender { CheckWithSender() }
+                     facts(detail.facts)
+                     if !detail.before.isEmpty {
+-                        Text(verbatim: "Before").font(.callout.bold())
++                        Text("Before").font(.callout.bold())
+                         facts(detail.before)
+                         Text(verbatim: "After").font(.callout.bold())
+                         facts(detail.after)

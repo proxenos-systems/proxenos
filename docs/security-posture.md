@@ -114,17 +114,15 @@ revocation.
 | `owed/release-readiness/t13/61` | Whoever can serve the update manifest can withhold updates | The risk lands at a release, which is gated on its own, not at the source gate. | rr-sweep-picks-1 |
 | `owed/release-readiness/t13/121` | The AppImage build fetches its packaging tools unpinned, so a substituted upstream file could ship in a release AppImage | The risk lands at a release; it blocks the next release build. | rr-src2-list2-picks-1 |
 
-### Stated limits of the design and the approval screen (19)
+### Stated limits of the design and the approval screen (18)
 
 Most rows are limits the design states. Several have a change planned or proposed; among them,
 `future/0131` and `owed/release-readiness/t13/49` are defects, `owed/release-readiness/t9/51` is
 a hardening item, and `future/0261` recommends a change not yet decided.
-`owed/release-readiness/t9/41` is accepted with `future/0131`.
 
 | Item | What | Why accepted | Ruling |
 |---|---|---|---|
-| `future/0131` | The phone approval screen omits a relay line on a membership change and can truncate a petname | Display gaps on the phone's approval screen, recorded from real ceremonies; the other gaps the item recorded have shipped fixes. | rr-sweep-picks-1 |
-| `owed/release-readiness/t9/41` | The tail of a new member's proposed petname can be out of view on the approval screen | The petname is a local name, never signed; the member is identified on the same row by values the screen shows whole. Accepted with `future/0131`. | rr-src2-list2-picks-1 |
+| `future/0131` | The phone approval screen omits a relay line on a membership change | A display gap on the phone's approval screen, recorded from real ceremonies; the other gaps the item recorded have shipped fixes. | rr-sweep-picks-1 |
 | `future/0170` | A touch approves an ssh login, not the commands that follow | A stated limit of the design. | rr-sweep-picks-1 |
 | `future/0208` | A touch approves any repository the key can reach | A stated limit of the design. | rr-sweep-picks-1 |
 | `future/0261` | Back-to-back approval asks invite a reflex approval: nothing slows a stream of approved asks, and a repeat of the same action reads the same | Not a release gate; the recommended pause between asks waits on a measurement of its length and the operator's words. | rr-sweep-picks-1 |

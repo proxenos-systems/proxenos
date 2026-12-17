@@ -1,0 +1,11 @@
+--- a/ios/ProxenosRoot/ProxenosRoot/ApprovalShortCopy.swift
++++ b/ios/ProxenosRoot/ProxenosRoot/ApprovalShortCopy.swift
+@@ -100,7 +100,7 @@
+ struct CheckWithSender: View {
+     var body: some View {
+         Label {
+-            Text(verbatim: ApprovalShortCopy.checkWithSender)
++            Text("If you only expected a renewal, check with the sender first.")
+         } icon: {
+             ApprovalGlyph.checkThisChange.image.foregroundStyle(.orange)
+         }

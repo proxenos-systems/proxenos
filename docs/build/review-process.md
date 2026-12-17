@@ -119,9 +119,9 @@ listed below), and each fix a review asks for runs them again from step 1:
    it (red, with a parsed row), and the round's report names that run. A commit
    that changes a splice's own lines re-cuts that splice in that commit, its
    uncited run before it.
-2. **The local round and its fixes** (the round's steps are above; the skill is
-   not model-invocable, so a builder runs its steps by hand, whole and in order,
-   on its coordinator's go). Text a review triage already names goes in that
+2. **The local round and its fixes** (the round's steps are above; a builder
+   starts the skill itself, or runs its steps by hand, whole and in order, on
+   its coordinator's go). Text a review triage already names goes in that
    round's fix commit, whose message names both the code and the text; later
    text goes in one docs commit before step 6's freeze. That commit takes the
    local round unless it is kind (a); it, or that round's fix commit when the

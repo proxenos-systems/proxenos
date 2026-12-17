@@ -39,9 +39,9 @@ The full report (survey with a URL and read-date per fact, the run logs, the pri
 report) is in the release-readiness coordinator's LOCAL archive (a gitignored `.claude/rr-archive/` folder on
 the operator's primary checkout, not in the tree): `rr-avf-binding-spike-report.md`,
 `landscape-web-survey.md`, `runs/`, with a `git bundle` of the prototype's commit. The prototype is the spike folder
-`spikes/avf-binding/` on the KEEP branch `release-readiness/avf-binding-spike` at **bfe653bb**, pushed
-bare to origin (no PR; never merge `main` into it; a bundle of the same commit is in the archive):
-spike code, never lifted as-is, the port's starting point.
+`spikes/avf-binding/` at **bfe653bb**, on the branch `release-readiness/avf-binding-spike` (no PR). That
+branch was retired on 2026-12-16, and its commits are kept in the operator's private archive; reading or
+running the prototype needs that archived copy. It is spike code, never lifted as-is, the port's starting point.
 
 ## The decision
 

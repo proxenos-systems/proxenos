@@ -444,6 +444,10 @@ pub async fn compose_ceiling_request(
 }
 
 #[cfg(test)]
+#[path = "ceremony_proptest.rs"]
+mod root_ceremony_proptest;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::types::{MeshCoordinatorView, MeshMemberView, MeshRelaysView};

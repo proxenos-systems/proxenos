@@ -29,7 +29,7 @@ private func statusRows() -> [(String, StatusRow)] {
         (
             name,
             StatusRow(
-                symbol: health.symbol, tint: health.tint, title: health.title,
+                glyph: health.glyph, tint: health.tint, title: health.title,
                 line: health.line, showDetails: name == "intact" ? nil : {})
         )
     }
@@ -37,7 +37,7 @@ private func statusRows() -> [(String, StatusRow)] {
         (
             "restore",
             StatusRow(
-                symbol: RestoreBadge.symbol, tint: .red, title: RestoreBadge.title,
+                glyph: RestoreBadge.glyph, tint: .red, title: RestoreBadge.title,
                 line: RestoreBadge.line, showDetails: {})
         ))
     return rows
@@ -99,14 +99,14 @@ struct ApprovalCopySnapshots {
         try write(
             VStack(alignment: .leading, spacing: 12) {
                 GrantSectionHeader(
-                    text: GrantDiff.revokedHeader(3), symbol: "xmark.octagon.fill", tint: .red)
+                    text: GrantDiff.revokedHeader(3), glyph: .grantsRevoked, tint: .red)
                 GrantSectionHeader(
-                    text: GrantDiff.reissuedHeader(2), symbol: "arrow.triangle.2.circlepath",
+                    text: GrantDiff.reissuedHeader(2), glyph: .grantReissued,
                     tint: .blue)
                 GrantSectionHeader(
-                    text: GrantDiff.addedHeader(4), symbol: "plus.circle.fill", tint: .green)
+                    text: GrantDiff.addedHeader(4), glyph: .added, tint: .green)
                 GrantSectionHeader(
-                    text: GrantDiff.changedHeader(1), symbol: "pencil.circle.fill",
+                    text: GrantDiff.changedHeader(1), glyph: .grantChanged,
                     tint: .orange)
             }, "section-headers")
         try write(

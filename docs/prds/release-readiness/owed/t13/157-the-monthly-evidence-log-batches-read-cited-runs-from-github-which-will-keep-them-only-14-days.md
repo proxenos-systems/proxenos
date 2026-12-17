@@ -1,12 +1,24 @@
 # owed/release-readiness/t13/157 — the monthly evidence-log batches read cited runs from GitHub, which will keep them only 14 days
 
-> **Status:** Owed
+> **Status:** Accepted
 > **Kind:** defect
 > **Severity:** medium
 > **Owed-because:** cost
 > **Blocking:** Fixed before the first monthly logs batch made after retention is cut to 14 days (rr-owed-monthly-sourcing-1).
 > **Filed:** 2026-12-12 — orchestrator, from the operator's go-public SRC-7 option-1 pick (the
 > release-readiness PRD's SRC-7); number assigned by the orchestrator
+> **Accepted:** the evidence archive's README, "Refreshing" — fixed in the evidence archive, not in
+> this repository, so this item's close names no file or run here: the archive's PR 2, merged
+> ec6dc1f50f31e726a85f5707f4e5afc1814047ef (2026-12-16); what shipped: the monthly pass takes each
+> cited run's logs from the all-runs backup (the staged zip, else the release tar), checked against
+> the backup's recorded size and sha256, and asks GitHub only about a run the backup's index does
+> not name; deviation: a run in neither place gets a row only when GitHub does not know the id; one
+> whose logs are gone is listed as waiting for the weekly index, which writes its own expired row,
+> and a month is not complete until that count and the unavailable count read 0; proof: 30 of 30
+> tests pass there and each of 38 checks, taken out one at a time, turns at least one test red; one
+> real read-only pass on 2026-12-16 at the PR's head took the 32 pending December runs, 32 of 32,
+> from the backup, every row and every zip sha256 equal to the archive's manifest, with no per-run
+> GitHub call
 
 ## The gap
 
