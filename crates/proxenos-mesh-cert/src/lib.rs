@@ -151,8 +151,9 @@ pub use grant::{
     GrantSignatureSuite, MINT_CURRENT_GRANT_PROFILES, MINT_CURRENT_GRANT_SET_PROFILE,
     SUPPORTED_GRANT_PROFILES, SUPPORTED_GRANT_SET_PROFILES, VerifiedGrantRecord, VerifiedGrantSet,
     assemble_grant_record, assemble_grant_set, grant_record_signing_bytes, grant_set_signing_bytes,
-    mint_current_grant_set_profile, resolve_grant_profile, resolve_grant_set_profile,
-    resolve_mint_current_grant_profile, verify_grant_record, verify_grant_set,
+    is_canonical_grant_id, mint_current_grant_set_profile, resolve_grant_profile,
+    resolve_grant_set_profile, resolve_mint_current_grant_profile, verify_grant_record,
+    verify_grant_set,
 };
 pub use relay_registration::{
     RELAY_REGISTRATION_DOMAIN_LABEL, RELAY_REGISTRATION_NONCE_LEN, RelayRegistrationAction,
@@ -165,9 +166,9 @@ pub use subscribe_bind::{
 pub use voucher::{
     RelayVoucher, RelayVoucherPayload, VOUCHER_DOMAIN_LABEL, VOUCHER_FORMAT_VERSION,
     VOUCHER_FORWARD_SKEW_SECS, VOUCHER_MAX_VALIDITY_SECS, VOUCHER_TIER_BASIC, VOUCHER_TIER_PREMIUM,
-    VerifiedBasicVoucher, VerifiedVoucher, VoucherError, VoucherIssuerKey, assemble_voucher,
-    decode_token, encode_token, issuer_key_id_of, mint_voucher, root_pub_hash, valid_pub_sec1,
-    verify_basic_voucher, verify_voucher, voucher_signing_bytes,
+    VOUCHER_TOKEN_MAX_LEN, VerifiedBasicVoucher, VerifiedVoucher, VoucherError, VoucherIssuerKey,
+    assemble_voucher, decode_token, encode_token, issuer_key_id_of, mint_voucher, root_pub_hash,
+    valid_pub_sec1, verify_basic_voucher, verify_voucher, voucher_signing_bytes,
 };
 
 /// The cert-format version this crate mints and validates. Trust-affecting

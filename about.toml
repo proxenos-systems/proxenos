@@ -56,9 +56,12 @@ license = "BSD-3-Clause"
 path = "LICENSE"
 checksum = "c0c56f26d9c051cac4d200c34c84e7ae9aaa853e01a982a1df08b09931e518ae"
 
-# Two versions ship (4.1.3 and 5.0.0-rc.0), and a clarification is per crate
-# name. The pinned part is the two holders' BSD-3-Clause text, which both
-# versions' LICENSE begin with; 4.1.3's further Go Authors section does not ship.
+# Two versions ship (4.1.3 and 5.1.0), and a clarification is per crate name.
+# The pinned part is 4.1.3's BSD-3-Clause text with its two holders; its
+# further Go Authors section does not ship. 5.1.0 names a third holder, so the
+# pin does not match it: CI lists it as lapsed at every run, and it ships its
+# whole LICENSE unaided. Expected: keep the entry until 4.1.3 goes
+# (owed/release-readiness/t9/142), or 4.1.3 ships a text that names no holder.
 [curve25519-dalek.clarify]
 license = "BSD-3-Clause"
 [[curve25519-dalek.clarify.files]]

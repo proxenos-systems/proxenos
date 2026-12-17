@@ -1,0 +1,35 @@
+diff --git a/crates/proxenos-mesh/src/keyfile.rs b/crates/proxenos-mesh/src/keyfile.rs
+index 72b7c2fc9..bdbf516ef 100644
+--- a/crates/proxenos-mesh/src/keyfile.rs
++++ b/crates/proxenos-mesh/src/keyfile.rs
+@@ -194,7 +194,7 @@ pub enum KeyfileError {
+     #[cfg(target_os = "macos")]
+     #[error(
+         "mesh key at {path} carries an extended access entry allowing access its mode does \
+-         not show; refusing. Remove the file's entries: chmod -N '{path}'"
++         not show; refusing. Remove the file's entries: chmod -N {path}"
+     )]
+     ExtendedAllowEntry {
+         /// The offending path.
+@@ -208,7 +208,7 @@ pub enum KeyfileError {
+     #[error(
+         "a new mesh key at {path} inherited an extended access entry allowing access from \
+          {dir}; refusing, and nothing was written. Remove the entries of the directory \
+-         and of everything in it: chmod -R -N '{dir}'"
++         and of everything in it: chmod -R -N {dir}"
+     )]
+     InheritedAllowEntry {
+         /// The key's path.
+diff --git a/crates/proxenos-store/src/lib.rs b/crates/proxenos-store/src/lib.rs
+index 0389ea4cf..c2eb19753 100644
+--- a/crates/proxenos-store/src/lib.rs
++++ b/crates/proxenos-store/src/lib.rs
+@@ -86,7 +86,7 @@ pub enum StoreError {
+     #[error(
+         "state directory {} carries an extended access entry allowing access its mode does \
+          not show; refusing to start on a store another user could reach. Remove the \
+-         entries of the directory and of everything in it: chmod -R -N '{}'",
++         entries of the directory and of everything in it: chmod -R -N {}",
+         path.display(),
+         path.display()
+     )]

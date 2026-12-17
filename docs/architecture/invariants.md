@@ -4830,12 +4830,16 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   ENFORCED at startup on both platforms (byzantion/7.3, `future/0036`
   discharged): unix `0600` + refuse-group/world + refuse a file whose owner
   is not the process's effective user (a root-owned file included; owed
-  t9/103) ↔ Windows owner-only DACL +
+  t9/103); on macOS also refuse a file carrying any extended allow entry,
+  its own or inherited (deny entries pass; owed t9/110), the state directory
+  judged the same way ↔ Windows owner-only DACL +
   refuse any grant beyond owner/SYSTEM/Administrators (the Win32-OpenSSH
   posture; the check cannot exclude SYSTEM/Administrators — a file ACL is no
   boundary against the OS TCB; same `InsecurePermissions` refusal as unix's
-  mode check, the error naming the offending principal). Creation is
-  custody-at-birth on both:
+  mode check, the error naming the offending principal), and refuse a file
+  owned by anyone but the daemon's account, SYSTEM or Administrators (owed
+  t9/111: not yet run on a Windows seat). Creation is custody-at-birth on
+  both:
   0600 at `open(2)` / `proxenos_ipc::create_owner_only_file` (a share-nothing
   handle whose protected owner-only DACL — owner + SYSTEM — is set before
   anyone else can open the file). The Win32 ACL helper lives in
@@ -5755,8 +5759,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   state; no subsequent import — including the monotonic-guard replay —
   may clobber a signed snapshot's export. Capability-key custody is the
   transport-key idiom: `<state_dir>/mesh/capability.key`, hex-seed, never
-  logged, the same owner-only enforcement on both platforms (0600 and
-  owned by the process's effective user / owner-only DACL — byzantion/7.3,
+  logged, the same owner-only enforcement on both platforms (0600, owned by
+  the process's effective user and, on macOS, carrying no extended allow
+  entry / owner-only DACL — byzantion/7.3,
   the same functions); the at-rest-wrap tier is `future/0032`.
   The app carries a SECOND composer (byzantion/6.4, ceiling-only over
   the unchanged membership): it emits the same v5 schema — `existing[]`

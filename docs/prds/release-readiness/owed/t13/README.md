@@ -315,7 +315,7 @@
 
 **[156](./156-a-join-s-install-record-rename-was-denied-on-the-windows-ci-runner.md)** A join's install-record rename was denied on the Windows CI runner — Owed · defect · moderate · cost.
 
-**[157](./157-the-monthly-evidence-log-batches-read-cited-runs-from-github-which-will-keep-them-only-14-days.md)** the monthly evidence-log batches read cited runs from GitHub, which will keep them only 14 days — Owed · defect · medium · cost.
+**[157](./157-the-monthly-evidence-log-batches-read-cited-runs-from-github-which-will-keep-them-only-14-days.md)** the monthly evidence-log batches read cited runs from GitHub, which will keep them only 14 days — Accepted · defect · medium · cost. Accepted: the evidence archive's README, "Refreshing" — fixed in the evidence archive, not in this repository, so this item's close names no file or run here: the archive's PR 2, merged ec6dc1f50f31e726a85f5707f4e5afc1814047ef (2026-12-16); what shipped: the monthly pass takes each cited run's logs from the all-runs backup (the staged zip, else the release tar), checked against the backup's recorded size and sha256, and asks GitHub only about a run the backup's index does not name; deviation: a run in neither place gets a row only when GitHub does not know the id; one whose logs are gone is listed as waiting for the weekly index, which writes its own expired row, and a month is not complete until that count and the unavailable count read 0; proof: 30 of 30 tests pass there and each of 38 checks, taken out one at a time, turns at least one test red; one real read-only pass on 2026-12-16 at the PR's head took the 32 pending December runs, 32 of 32, from the backup, every row and every zip sha256 equal to the archive's manifest, with no per-run GitHub call
 
 **[158](./158-the-test-client-s-credential-enroll-rotate-and-revoke-ask-for-a-manage-capability-their-own-session-cannot-supply.md)** the test client's credential enroll, rotate and revoke ask for a manage capability their own session cannot supply — Owed · defect · minor · cost.
 
@@ -325,7 +325,7 @@
 
 **[161](./161-the-daemon-tests-puppet-approval-helpers-outlive-a-killed-test-run.md)** the daemon tests' puppet approval helpers outlive a killed test run — Owed · defect · minor · cost.
 
-<!-- owed/release-readiness/t13/162: unfiled -->
+**[162](./162-an-egress-tunnel-test-once-timed-out-waiting-for-its-serving-task.md)** An egress tunnel test once timed out waiting for its serving task — Owed · defect · moderate · cost.
 
 <!-- owed/release-readiness/t13/163: unfiled -->
 

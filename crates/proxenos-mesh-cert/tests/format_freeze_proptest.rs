@@ -48,11 +48,11 @@ use proxenos_mesh_cert::{
     RelayVoucher, RelayVoucherPayload, SNAPSHOT_DOMAIN_LABEL_V3, SNAPSHOT_FORMAT_VERSION,
     SignedSnapshot, SnapshotPayload, TRANSPORT_KEY_ED25519_IROH, VOUCHER_DOMAIN_LABEL,
     VOUCHER_FORMAT_VERSION, VOUCHER_FORWARD_SKEW_SECS, VOUCHER_MAX_VALIDITY_SECS,
-    VOUCHER_TIER_BASIC, VOUCHER_TIER_PREMIUM, VerifierPolicy, VoucherIssuerKey,
-    decode_connect_token, decode_token, encode_connect_token, external_cert_signing_bytes,
-    is_canonical_device_uuid, issuer_key_id_of, mint_envelope, mint_voucher,
-    relay_registration_signing_bytes, verify_basic_voucher, verify_cert, verify_envelope,
-    verify_snapshot_root_signature, verify_voucher,
+    VOUCHER_TIER_BASIC, VOUCHER_TIER_PREMIUM, VOUCHER_TOKEN_MAX_LEN, VerifierPolicy, VoucherError,
+    VoucherIssuerKey, decode_connect_token, decode_token, encode_connect_token,
+    external_cert_signing_bytes, is_canonical_device_uuid, issuer_key_id_of, mint_envelope,
+    mint_voucher, relay_registration_signing_bytes, verify_basic_voucher, verify_cert,
+    verify_envelope, verify_snapshot_root_signature, verify_voucher,
 };
 
 /// A canonical device-UUID strategy (the v3 grammar of ADR 0030).
@@ -962,12 +962,58 @@ proptest! {
         prop_assert!(decode_token(&token).is_err(), "a connect token read as a voucher");
     }
 
+    /// The paid relay's twin (`owed/release-readiness/t8/06`): a token that
+    /// decodes at any length (a voucher padded with an unknown field, which
+    /// prost skips) decodes iff it is within `VOUCHER_TOKEN_MAX_LEN`. Lengths
+    /// run from well under the cap to well over it; the table twin is
+    /// `format_freeze_table.rs`'s
+    /// `a_voucher_token_at_the_cap_decodes_and_one_past_it_is_refused`.
+    #[test]
+    fn a_voucher_token_decodes_iff_it_is_within_the_cap(bytes in 100usize..6000) {
+        let token = padded_voucher_token(bytes);
+        if token.len() <= VOUCHER_TOKEN_MAX_LEN {
+            prop_assert!(decode_token(&token).is_ok(), "{} characters", token.len());
+        } else {
+            prop_assert_eq!(decode_token(&token), Err(VoucherError::Malformed));
+        }
+    }
+
     #[test]
     fn an_over_cap_token_is_refused_for_length(extra in 1usize..4096, fill in any::<u8>()) {
         let c = char::from(b'A' + fill % 26);
         let token: String = std::iter::repeat_n(c, CONNECT_TOKEN_MAX_LEN + extra).collect();
         prop_assert_eq!(decode_connect_token(&token).unwrap_err(), ConnectTokenError::TooLong);
     }
+}
+
+/// A voucher token whose encoding is `bytes` long: a small voucher plus one
+/// unknown length-delimited field (tag 15), so it decodes whatever its length
+/// unless something refuses it first.
+fn padded_voucher_token(bytes: usize) -> String {
+    use base64::Engine as _;
+    // A filler whose length crosses a varint boundary (127 to 128) can leave
+    // the encoding one byte short; a payload one byte longer then lands it.
+    for payload_len in [8, 9] {
+        let mut buf = RelayVoucher {
+            payload: vec![0x01; payload_len],
+            signature: vec![0x02; 64],
+        }
+        .encode_to_vec();
+        buf.push((15 << 3) | 2);
+        let fixed = buf.len();
+        let mut filler = bytes - fixed;
+        while fixed + prost::encoding::encoded_len_varint(filler as u64) + filler > bytes {
+            filler -= 1;
+        }
+        if fixed + prost::encoding::encoded_len_varint(filler as u64) + filler != bytes {
+            continue;
+        }
+        prost::encoding::encode_varint(filler as u64, &mut buf);
+        buf.resize(buf.len() + filler, 0x00);
+        assert_eq!(buf.len(), bytes);
+        return base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(buf);
+    }
+    unreachable!("no payload length gives an encoding of {bytes} bytes")
 }
 
 // =============================================================================

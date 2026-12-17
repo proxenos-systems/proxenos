@@ -262,6 +262,10 @@ outside user reaches runs a build that holds it.
 - **DIST-17** `owed/release-readiness/t13/109` is Fixed, before the first
   distribution outside the PBC: a peer that keeps opening handshakes cannot
   keep an endpoint's handshake slots full. It does not gate internal testing.
+- **DIST-18** Coordinator roles part 1 is merged whole, and is in every build
+  an outside tester gets: a mesh member with no capability key, such as a
+  relay coordinator, is limited to coordination. It does not gate internal
+  testing. The source gate takes its first two milestones (SRC-8).
 
 Not on this list: `owed/release-readiness/t13/69` (Gate RELEASE; external
 TestFlight proceeds on the premise that TestFlight is outside Texas SB
@@ -364,6 +368,10 @@ numbered SRC-n. Done when:
   in old history, beside REL-10's.
 - **SRC-7** The Actions run logs and uploaded artifacts are handled before
   the flip, as the operator decides.
+- **SRC-8** #864 is merged with milestones 1 and 2 of coordinator roles part
+  1: a seat refuses every connection that a mesh member with no capability
+  key opens to it, closes any still open when a member loses its key, and
+  serves no new request in between. The rest of part 1 is DIST-18's.
 
 **Gate RELEASE — the product release: the first tagged release.** The
 source gate, and done when:
@@ -1325,9 +1333,10 @@ Batches; each one builder session unless marked:
   memory-backend gate. `selfhost` smoke-tests the release proxd with
   `--backend memory` (`tools/selfhost/selfhost:1187-1190`, called from
   install and update), so the smoke step is redesigned FIRST or every seat
-  update aborts. Separately (S, any wave): the `fc_shares.rs:404-407`
-  comment; the operator CLI's product name with `proxenos-test-client` kept
-  as an alias for one minor.
+  update aborts. (The smoke's redesign landed in #952. The gate is still owed,
+  and merges only after each bundle seat has taken that `selfhost`.) Separately
+  (S, any wave): the `fc_shares.rs:404-407` comment; the operator CLI's product
+  name with `proxenos-test-client` kept as an alias for one minor.
 - **Advisory re-disposition** (M): `deny.toml` masks 21 advisories, not the
   7 the follow-ups doc lists (10 gtk-rs entries, RUSTSEC-2024-0370,
   RUSTSEC-2026-0194/0195 re-masked through `wayland-scanner`,
@@ -2037,7 +2046,15 @@ items above keep their own shape.)*
   a680f2a5, outside any record, with local cargo-deny 0.19.8 and advisory-db
   2295466c: the root check reads `advisories ok` with no
   `advisory-not-detected` warning, and with the ignore list emptied it fails
-  on exactly the five accepted IDs, 0387 included.) Record: `results/T9.jsonl`.
+  on exactly the five accepted IDs, 0387 included.) (Reading note, 2026-12-16:
+  #954 added three ruled root masks, RUSTSEC-2026-0620, -0459 and -0543, and
+  gave `ee/` its first two, -0620 and -0459, outside this record: ruling
+  rr-advisories-dispositions-1, owed/release-readiness/t9/142 and t9/143.
+  Re-measured on #954 at 6951bb67, outside any record, with cargo-deny 0.19.8
+  and 0.20.2 and advisory-db 6ec1da01: the root and `ee/` checks read
+  `advisories ok` with no `advisory-not-detected` warning, and with the ignore
+  lists emptied the root check fails on exactly the eight accepted IDs and the
+  `ee/` check on exactly the two.) Record: `results/T9.jsonl`.
   The clause covers the root and `ee/` lockfiles only; the other seven tracked
   lockfiles, including `ios/mesh-cert-ffi` (which ships in the iOS app),
   get no cargo-deny run and are `future/0240`. REL-4 itself stays open:
@@ -7175,6 +7192,97 @@ nothing under tools/iroh-interop, and docs. future/0121 stays Open for its Part 
     log opening with its date, worktree, HEAD, staged diff and target dir; the pre-push hook's
     `GATE: PASSED (win)` at 1cc2d330. CI at 1cc2d330: run 49722157258 green, 19 checks passed
     and 7 skipped.
+
+*Close texts (2026-12-16, release-readiness/T9e — the referenced form, as T13ze's block above:
+the items below are indexed by `results/T9e.jsonl`, registered in
+`results/evidence-registry.json`, and their cited runs' verdicts are
+`results/transcripts/T9e/evidence/verdicts.jsonl`. PR #948's branch, its cited head 5e9ed2a5, the merge of main f69999aa into e0219265. One batch at
+5e9ed2a5 on the lane's Mac (panoptest 0.6.0-dev), the predictions frozen first (rr-948-freeze-1),
+on a clean tree dirty only by the splice: fifteen
+splices in seventeen runs and two controls. The predictions, the patches, the runner and the batch
+log are in `results/transcripts/T9e/`, their local paths shortened (the unshortened runner and
+predictions are kept outside the repository). After 5e9ed2a5, up to this record's rev, the branch has
+docs only. Gates: `scripts/gate.sh` (full) and `scripts/gate.sh win` PASSED on the merge's
+staged tree (5e9ed2a5's), each log opening with its date, worktree, HEAD, MERGE_HEAD, staged diff and
+target dir; the pre-push hook's `GATE: PASSED (win)` and `GATE: PASSED (avf)` at 5e9ed2a5; CI at
+5e9ed2a5: run 49875896931 green, 19 checks passed and 7 skipped. owed t9/111 stays Owed for its
+Windows run.)*
+
+- **owed/release-readiness/t8/06 — a paid voucher token over 4096 characters is refused before
+  it is decoded**
+  - **What shipped** (PR #948): `VOUCHER_TOKEN_MAX_LEN`, 4096 characters, checked first in
+    `decode_token` (`crates/proxenos-mesh-cert/src/voucher.rs`), a token over it `Malformed`
+    (db85d57e); ADR 0028 binding rule 2's bullet naming it (5148e19b); the length proptest's
+    helper fixed at a varint boundary (532850d2). Ruling rr-voucher-cap-1.
+  - **The pins, each splice at 5e9ed2a5** (panoptest `discriminate`): V-S1, no length check
+    (`15759b5c2ac67f84`): `20261216-191056Z-47330-000000` MET, 4 run / 2 failed,
+    `a_voucher_token_at_the_cap_decodes_and_one_past_it_is_refused` and
+    `a_voucher_token_decodes_iff_it_is_within_the_cap`. V-S2, a cap under the widest voucher
+    (`0d3cbd4ef04c64f7`): `20261216-191148Z-67535-000000` MET, 4 run / 2 failed, `voucher_token_cap_derivation` and
+    the at-the-cap table. V-S9, the proptest's helper unfixed (`3b00695f962d39c0`):
+    `20261216-191220Z-79176-000000` MET, 4 run / 1 failed, the iff proptest. Control: `20261216-191254Z-95116-000000`
+    VIOLATED, 13 run / 13 passed (with the rows below).
+  - **Not pinned by a run:** `an_over_cap_token_is_refused_for_length` passed under every splice;
+    it tests the connect token's cap, not this row's.
+  - **Deviations:** none.
+- **owed/release-readiness/t9/110 — on macOS a key file or the state directory that carries an
+  extended allow entry is refused, and a key that would inherit one is never written**
+  - **What shipped** (PR #948): `crates/proxenos-ipc/src/macos_acl.rs` reads a file's extended
+    ACL on its open handle, and any entry but a deny entry is reported; every mesh key loader
+    refuses a key file that carries one; the key create path checks the new file before the
+    write and removes it; the state directory is judged the same way when it is prepared
+    (9a32cb42, rr-macos-acl-1). Each refusal prints its fix with the path quoted, `chmod -R -N`
+    for a directory and `chmod -N` for a key file, naming the key and not its temp file
+    (d336ea7d, a76c6b59, e0219265; rr-batch-d-fix1-1). The inherited copy: under the control,
+    the create path's check finds the folder's inheritable allow entry on the new key file.
+  - **The pins, each splice at 5e9ed2a5** (`discriminate`; the key-file pins
+    `discriminate-package`, features `mesh`): S3v2, an allow entry read as none
+    (`66f5f518da85f2bb`): `20261216-190500Z-25018-000000` MET, 3 run / 3 failed, the three allow-entry tests
+    of `macos_acl`. S4v2, a deny entry refuses (`0ed672520f2979af`): `20261216-190521Z-33890-000000` MET,
+    2 run / 2 failed, `deny_entries_alone_are_not_an_allow_entry` and
+    `a_state_dir_with_only_a_deny_entry_is_prepared`. S5v4, no check at create
+    (`a9206dc3601c5544`): `20261216-190549Z-45478-000000` MET, 2 run / 1 failed,
+    `a_key_that_would_inherit_an_allow_entry_is_never_written`. S6v2, no check on the state
+    directory (`92c43ab12085bc17`): `20261216-190556Z-46308-000000` MET, 1 run / 1 failed,
+    `a_state_dir_with_an_extended_allow_entry_is_refused`. S7v4, no check at load
+    (`93cd1f7fce776864`): `20261216-190625Z-50595-000000` MET, 2 run / 1 failed,
+    `a_key_file_with_an_extended_allow_entry_is_refused`. S15v3, the path unquoted
+    (`7ee19b4ea5d2e881`): key files `20261216-190848Z-90327-000000` MET, 2 run / 2 failed; state
+    directory `20261216-190900Z-94547-000000` MET, 1 run / 1 failed. S16v3, a directory's fix not recursive
+    (`aa43b077ab6e1b3b`): key files `20261216-190945Z-13449-000000` MET, 2 run / 1 failed (the inherit
+    test); state directory `20261216-190955Z-19819-000000` MET, 1 run / 1 failed. S18v2, the refusal names
+    the temp file (`b736218af791462f`): `20261216-191043Z-39155-000000` MET, 2 run / 1 failed (the inherit
+    test). Controls: `20261216-191254Z-95116-000000` VIOLATED, 13 run / 13 passed;
+    `20261216-191302Z-97355-000000` VIOLATED, 2 run / 2 passed.
+  - **Not pinned by a run:** whether another local user can read a key through such an entry;
+    an undefined or unknown entry tag, and a failure of `acl_get_entry` other than the end of
+    the list, both of which refuse and which no call here can make.
+  - **Deviations:** a path holding a single quote still breaks the quoted fix, and when the key's
+    temp file is already gone at clean-up an inherited-entry refusal comes back as an I/O error
+    carrying its text; the first declined in local round 1's triage (rr-batch-d-fix1-1), the
+    second in round 2's (a76c6b59).
+- **owed/release-readiness/t9/111 — the Windows key-file owner set is one rule, pinned on
+  every platform: PARTLY MET, the Win32 read has not run on a Windows seat**
+  - **What shipped** (PR #948): `file_owner_admitted`
+    (`crates/proxenos-ipc/src/dir_custody.rs`), the daemon's account, SYSTEM or Administrators,
+    shared by the state files' rule and, on Windows, by the mesh key loaders before the DACL
+    check (ca5bf005, rr-windows-owner-1); the refusal says the next load also refuses the file if
+    its permissions let another account in, and prints one command, `icacls "<path>" /setowner
+    *<this process's SID>`, from an elevated prompt (a76c6b59, e0219265).
+  - **The pins, each splice at 5e9ed2a5** (`discriminate`): S12v2, any owner admitted
+    (`27ae0f3388c0487c`): `20261216-190632Z-52217-000000` MET, 3 run / 2 failed,
+    `file_owner_admitted_is_exactly_the_account_system_and_administrators_table` and
+    `an_owner_is_admitted_exactly_when_it_is_the_account_system_or_administrators`. S13v2,
+    Administrators not admitted (`ec1322a3bd784644`): `20261216-190707Z-63515-000000` MET, 3 run /
+    2 failed, the same two. S19v2, the daemon's account not admitted (`eb043a3fc7a8ef34`):
+    `20261216-190818Z-85441-000000` MET, 3 run / 2 failed, the same two. S14v2, the state files' rule
+    on the directory rule (`0da5540dcdad7163`): `20261216-190746Z-77169-000000` MET, 3 run / 2 failed,
+    the table and `the_state_files_rule_agrees_with_the_owner_set`. Control: `20261216-191254Z-95116-000000`.
+  - **Not pinned by a run:** the Win32 owner read and the two Windows tests (ignored without an
+    elevated token); their run on a Windows seat needs the operator's word, and t9/111 stays
+    Owed until it.
+  - **Deviations:** the splice names keep their working prefixes: S18v2 (`t9111-`) is a
+    t9/110 pin.
 
 ## Appendix A — W1 operator checklist (the Apple portal)
 

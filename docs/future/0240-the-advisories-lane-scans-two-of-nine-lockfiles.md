@@ -99,3 +99,19 @@ next tracked lockfile gets a decision instead of silence.
 
 `third_party/arcbox-vz/Cargo.lock` left with #796 (`aa0c82f7`): eleven are tracked and nine get no
 cargo-deny run.
+
+## Update (2026-12-16): the nine unscanned locks checked again
+
+The same one-off check (cargo-deny 0.19.8, advisory-db `6ec1da01`), after the
+dependency-advisories PR moved the aligned locks:
+
+| Lockfile | Still reported |
+|---|---|
+| `ios/mesh-cert-ffi`, mesh-cert fuzz package, `spikes/piv-approval` | RUSTSEC-2026-0620 (`curve25519-dalek` 4.1.3): the root mask's finding |
+| broker fuzz package | RUSTSEC-2026-0620, RUSTSEC-2026-0387, RUSTSEC-2023-0071: the root masks' findings |
+| `macos/proxenos-factor-ffi`, seccomp-probe fixture, `tools/release/updater-verify` | `advisories ok` |
+| `spikes/context-delta`, `spikes/iroh-mesh` | their own findings, left: neither ships, and no lane builds them |
+
+The trigger "an advisory against a crate in `ios/mesh-cert-ffi`'s lock" has
+fired with RUSTSEC-2026-0620. It is accepted there as in the root: the affected
+code is x86_64 only and needs a nightly rustc.

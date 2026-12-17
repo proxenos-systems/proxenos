@@ -17,9 +17,9 @@ tracing.workspace = true
 
 # gortyn/phase-8 review W44: the state directory's owner + SYSTEM custody on
 # Windows — the Win32 ACL read/create/adopt is `proxenos-ipc`'s (this crate
-# stays `unsafe`-free). Windows-only; acyclic (proxenos-ipc depends on no
-# store crate).
-[target.'cfg(windows)'.dependencies]
+# stays `unsafe`-free). On macOS, its extended-entry read (owed
+# release-readiness/t9/110). Acyclic (proxenos-ipc depends on no store crate).
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 proxenos-ipc.workspace = true
 
 [dev-dependencies]
