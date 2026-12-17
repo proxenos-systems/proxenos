@@ -22,7 +22,7 @@
 - **Decided by:** operator
 - **Status:** partly superseded by rr-coord-roles-scope-1
 - **Question:** Is coordinator roles part 1 a formal condition before anyone outside the company gets a build?
-- **Decision:** Yes, as DIST-18. It does not gate internal testing. As first decided it did not gate the repository going public either.
+- **Decision:** Yes, as DIST-18. It does not gate internal testing. As first decided, the line named #864 only, and it did not gate the repository going public either.
 - **Why:** none recorded beyond the pick.
 - **Supersedes:** none
 
