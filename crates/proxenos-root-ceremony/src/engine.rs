@@ -4,10 +4,12 @@
 //! The engine's pure part: the refusals an import can already see, and the
 //! recovery rebuild (the iOS app's `CeremonyEngine.swift`).
 //!
-//! `preflight` lists, as text, the refusals signing will enforce, in
-//! signing's order, so the approval screen shows them at import. Signing
-//! itself (allocation, the signing batch, the store) is session S4's; every
-//! `CeremonyError` text is here now so one table holds the engine's words.
+//! `preflight` lists, as text, the refusals signing will enforce, in the
+//! order iOS's `preflight` lists them, so the approval screen shows them at
+//! import. That is not signing's order: iOS's `sign` checks the grant-seq
+//! floor before the `existing` members. Signing itself (allocation, the
+//! signing batch, the store) is session S4's; every `CeremonyError` text is
+//! here now so one table holds the engine's words.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -220,7 +222,7 @@ impl fmt::Display for CeremonyError {
 impl std::error::Error for CeremonyError {}
 
 /// The refusals signing will enforce that an import can already see, as
-/// text, in signing's order. `recovering` marks an anchor-seeded rebuild
+/// text, in iOS `preflight`'s order. `recovering` marks an anchor-seeded rebuild
 /// standing in for a lost record: `existing` members then refuse with the
 /// loss-path text and the per-member checks are skipped.
 pub fn preflight(

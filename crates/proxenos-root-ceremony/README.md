@@ -56,7 +56,8 @@ test in `tests/table/decode.rs`:
 | A UTF-32 file | refused | refused |
 | A lone surrogate escape, text after the value | refused | refused |
 | An encoded binding over `GRANT_MAX_BINDING_BYTES` (4096) | accepted at import, refused at sign (read from the source, not measured) | refused at import, `MintRefusesGrant` (owed `release-readiness/t10/03` asks iOS to refuse at import) |
-| `/`, `@`, `[`, `]` or whitespace with a combining mark in an endpoint host | compared as Characters (read from the source, not measured) | compared as scalars, so refused |
+| `/`, `@`, `[`, `]` or `:` with a combining mark in an endpoint host | not found by the check, which compares Characters (its comparisons measured, not a whole decode), so accepted | compared as scalars, so refused |
+| An IPv6 endpoint host with a zone id (`2001:db8::1%en0`), a group over 4 digits (`00001::`) or a zero-padded IPv4 tail (`::01.2.3.4`) | a literal to `inet_pton` (measured), so accepted | not a literal to Rust's `Ipv6Addr`, so refused |
 
 A malformed file refuses with Foundation's own sentence ("The data couldn’t be
 read because it is missing." or "… isn’t in the correct format."); the path
@@ -104,6 +105,12 @@ reads the other's output to an equal value: `tests/vectors/*-swift.json` are
 Swift's own output, read here by `baseline_json_reads_swift_encoder_output`,
 and a scratch build of the app's `Baseline.swift` read this crate's output
 for the same three values to equal values on 2026-12-16.
+
+iOS's rule for loading the stored record (`decodeGuarded`) is not in this crate
+yet; session S4 ports it. An unreadable baseline goes to the loss path. A
+readable one that regresses against its anchor is an identity event, never
+loss. An unreadable anchor does not block the baseline. Until then a caller of
+`baseline_from_json` runs `BaselineAnchor::regression` before it uses the value.
 
 ## Tests
 

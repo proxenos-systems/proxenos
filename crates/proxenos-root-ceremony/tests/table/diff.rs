@@ -333,6 +333,35 @@ fn a_petname_collision_names_the_prior_bearer_only() {
     assert_eq!(diff.new_members[3].petname_collision, None);
 }
 
+/// Swift names the first match in its dictionary's hash order; this crate
+/// names the lowest uuid.
+#[test]
+fn a_petname_two_members_bear_names_the_lowest_uuid() {
+    let base = record(
+        vec![member("dev-b", "11", None), member("dev-a", "33", None)],
+        Some(BTreeMap::from([
+            (fixture_uuid("dev-b"), "odin".to_owned()),
+            (fixture_uuid("dev-a"), "odin".to_owned()),
+        ])),
+        None,
+        Some(vec![]),
+    );
+    let diff = MembershipDiff::compute(
+        Some(&base),
+        &[existing("dev-b", "11", None), existing("dev-a", "33", None)],
+        &[new_member("22", Some("odin"))],
+        &[],
+    );
+    assert_eq!(
+        diff.new_members[0].petname_collision,
+        Some(PriorBearer {
+            petname: "odin".to_owned(),
+            uuid: fixture_uuid("dev-a"),
+            is_tombstone: false
+        })
+    );
+}
+
 /// Swift's `String ==` folds canonically equivalent spellings: a
 /// decomposed proposal collides with a precomposed petname.
 #[test]

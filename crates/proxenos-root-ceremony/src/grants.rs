@@ -538,7 +538,9 @@ fn check_fingerprints(set: &[String], grant: &str) -> Decoded<()> {
 /// The composition triple on a pinned endpoint host: lowercase; none of
 /// `/ @ [ ]` or whitespace; `:` only in an IPv6 literal. iOS compares
 /// Characters (grapheme clusters); this compares scalars, so a mark combined
-/// onto one of those characters still refuses here.
+/// onto one of `/ @ [ ] :` still refuses here. Marked whitespace refuses on
+/// both: Swift's `isWhitespace` reads a Character's first scalar. `Ipv6Addr`
+/// takes fewer spellings than iOS's `inet_pton` (the crate README's table).
 fn check_endpoint_host(host: &str, grant: &str) -> Decoded<()> {
     let refuse = |reason: String| Err(RequestError::BadEndpointHost(grant.to_owned(), reason));
     if host.bytes().any(|byte| byte.is_ascii_uppercase()) {

@@ -412,3 +412,15 @@ in a release build, where preflight still refuses. This was traced in the source
 The last-signed number comes from the phone's record, its anchor or a person typing it in
 recovery, never from a request file. S4 uses a checked addition where it signs, never a
 saturating one, and refuses in words the operator approves.
+
+**Port the rule for loading the stored baseline.** iOS's `KeychainBaselineStore.decodeGuarded`
+is pure, and the crate holds only its pieces (`baseline_from_json`, `anchor_from_json`,
+`BaselineAnchor::regression`). The rule: an unreadable baseline goes to the loss path; a
+readable one that regresses against its anchor is an identity event, never loss; an unreadable
+anchor does not block the baseline. S4 ports it with the door that takes the stored bytes, with
+the texts of `BaselineStoreError`'s `corrupt` and `regressed`, and with the iOS test
+`loadPathRoutesCorruptAndRegressedDistinctly`.
+
+**`sign` refuses in its own order.** The crate's `preflight` follows iOS's `preflight`, which
+lists the grant refusals last. iOS's `sign` checks the grant-sequence floor before the
+`existing` members, so S4 takes the order from `sign`.

@@ -1380,16 +1380,38 @@ fn a_host_with_more_than_a_host_in_it_refuses() {
     }
 }
 
-/// A mark combined onto one of those characters makes a different Character
-/// in Swift; here the scalar still refuses.
+/// A mark combined onto `/`, `@`, `[`, `]` or `:` makes a different Character
+/// in Swift; here the scalar still refuses. A marked space refuses on both.
 #[test]
 fn a_combining_mark_does_not_hide_a_refused_host_character() {
-    for refused in ['/', '@', '[', ']', ' '] {
+    for refused in ['/', '@', '[', ']', ':', ' '] {
         let host = format!("api{refused}\u{301}groq.com");
         let error = grant_refusal(mutated_scope(|scope| scope["endpoint_host"] = json!(host)));
         assert!(
             matches!(error, RequestError::BadEndpointHost(..)),
             "{host}: {error:?}"
+        );
+    }
+}
+
+/// iOS's `inet_pton` takes the refused spellings as IPv6 literals; Rust's
+/// `Ipv6Addr` does not.
+#[test]
+fn an_ipv6_host_reads_in_rusts_spellings_only() {
+    let host = |host: &str| mutated_scope(|scope| scope["endpoint_host"] = json!(host));
+    for literal in ["::1", "::ffff:1.2.3.4", "1:2:3:4:5:6:7:8"] {
+        decode_value(&request_with(host(literal))).expect(literal);
+    }
+    for refused in ["2001:db8::1%en0", "00001::", "::01.2.3.4"] {
+        assert_eq!(
+            grant_refusal(host(refused)),
+            RequestError::BadEndpointHost(
+                s("egress-mac"),
+                format!(
+                    "{refused} carries a colon but is not an IPv6 literal — a port is never part \
+                     of the derived host"
+                ),
+            ),
         );
     }
 }
@@ -1784,8 +1806,8 @@ fn the_first_refused_key_in_document_order_is_named() {
     );
 }
 
-/// The decode refuses what the signing crates refuse, never less: a
-/// record iOS would accept but `encode_binding` refuses is refused here.
+/// A valid record of each class decodes to one the signing crates encode.
+/// `a_binding_over_the_mint_ceiling_refuses_at_import` pins the refusal.
 #[test]
 fn every_decoded_record_is_signable() {
     let parsed = decode_value(&request_with(Some(replace(

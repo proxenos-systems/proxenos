@@ -416,7 +416,9 @@ pub fn baseline_to_json(baseline: &Baseline) -> Vec<u8> {
     sorted_json(baseline)
 }
 
-/// Read a stored baseline, Swift's output included.
+/// Read a stored baseline, Swift's output included. The caller must run
+/// [`BaselineAnchor::regression`] against the stored anchor before it uses the
+/// value.
 pub fn baseline_from_json(bytes: &[u8]) -> Result<Baseline, serde_json::Error> {
     serde_json::from_slice(bytes)
 }

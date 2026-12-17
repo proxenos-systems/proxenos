@@ -273,14 +273,12 @@ fn every_grant_section_reads_in_order_with_its_field_changes() {
     moved.expires_at_unix += DAY;
     let mut added = named(&signing(), "sign-new");
     added.subject_user = fixture_uuid("user-2");
-    let leaving = named(&admission(), "adm-1");
+    let mut leaving = named(&admission(), "adm-1");
+    leaving.subject_user = fixture_uuid("user-3");
+    let mut gone = named(&signing(), "sign-gone");
+    gone.subject_user.clone_from(&leaving.subject_user);
     let diff: GrantDiff = diff_of(
-        vec![
-            kept.clone(),
-            old,
-            leaving.clone(),
-            named(&signing(), "sign-gone"),
-        ],
+        vec![kept.clone(), old, leaving.clone(), gone],
         &[kept, moved, renewed(&leaving, "adm-2", Some(9)), added],
         None,
     );
@@ -304,6 +302,18 @@ fn every_grant_section_reads_in_order_with_its_field_changes() {
         now_unix: 0,
         pending_epoch: None,
     });
+    // Only user-3 is new to this phone. The reissued card says so; the
+    // revoked card, for the same user, does not.
+    for entry in &screen {
+        if let ScreenEntry::Card { section, card, .. } = entry {
+            let badge = "NEW user identifier — first appearance on this phone";
+            assert_eq!(
+                card.rows.iter().any(|r| r.value == badge),
+                *section == CardSection::Reissued,
+                "{section:?}"
+            );
+        }
+    }
     let ids = ["sign-gone", "adm-2", "sign-new", "egr-move", "egr-keep"];
     let read: Vec<Plane> = screen
         .into_iter()
