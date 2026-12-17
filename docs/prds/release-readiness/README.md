@@ -230,7 +230,7 @@ outside user reaches runs a build that holds it.
   Root, which do not carry `proxenos-ssh`.
 - **DIST-13** Every LLM Root build an outside tester gets holds the
   approval-screen fixes of the phone composer's first PR (a relay's address
-  shown whole, the "Relay changed" row showing both the old and the new
+  shown whole, the row for a changed relay showing both the old and the new
   address, the removed-member row's confirmation words shown, and no added
   glyph on any row a person approves from), and the operator has heard
   VoiceOver read the approval rows on a real phone running those fixes. It

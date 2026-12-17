@@ -6,11 +6,11 @@ import Observation
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The one screen of LLM Root: create the Secure-Enclave root, import
-/// a ceremony request, review the diff against this phone's OWN baseline,
-/// sign the next epoch, export the artifacts, and display the root public
-/// key as a QR code. A signing ceremony tool and nothing else — not the
-/// fleet UI, never a harness.
+/// The first screen of LLM Root: create the Secure-Enclave root, import
+/// a ceremony request, open its review (`ReviewView`, where the diff against
+/// this phone's OWN baseline is read and the next epoch signed), export the
+/// artifacts, and display the root public key as a QR code. A signing
+/// ceremony tool and nothing else — not the fleet UI, never a harness.
 ///
 /// Signed artifacts PERSIST (byzantion/5.2, the `future/0044` fix): every
 /// signed epoch's root-pub + snapshot are written under the app's Documents
@@ -197,19 +197,27 @@ struct ReviewView: View {
 
     var body: some View {
         Form {
-            Section {
-                ReviewHeader(pendingEpoch: model.pendingEpoch)
-                baselineStatus
-                ApprovalRows(
-                    model: model,
-                    openDetails: {
-                        openChange = ApprovalChange.list(model.diff, model.grantDiff)
-                            .firstIndex(of: $0)
-                    },
-                    close: close)
+            // Signing clears the request and reloads the baseline before this
+            // screen has slid away: with no request there is nothing to
+            // review, and the next epoch must not show here with a sign
+            // button (future/0066).
+            if model.request != nil {
+                Section {
+                    ReviewHeader(pendingEpoch: model.pendingEpoch)
+                    baselineStatus
+                    ApprovalRows(
+                        model: model,
+                        openDetails: { openChange = $0 },
+                        close: close)
+                }
             }
         }
         .labelStyle(.reviewRow)
+        // The records' rows and the loss path's are approved from too: no
+        // added hyphen in them either. Their long texts are `verbatim`: a
+        // localizable literal does not take this setting.
+        .typesettingLanguage(
+            Locale.Language(identifier: ApprovalRows.typesettingLanguageIdentifier))
         .navigationTitle(Text(verbatim: "Review this request"))
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $openChange) { index in
@@ -254,7 +262,7 @@ struct ReviewView: View {
 
             Toggle(isOn: $model.restoreConfirmed) {
                 Text(
-                    "I read both numbers from a seat I trust, not from this request"
+                    verbatim: "I read both numbers from a seat I trust, not from this request"
                 )
                 .font(.footnote)
             }
@@ -290,7 +298,7 @@ struct ReviewView: View {
 
             Toggle(isOn: $model.lossConfirmed) {
                 Text(
-                    "I understand this ceremony signs epoch "
+                    verbatim: "I understand this ceremony signs epoch "
                         + "\(recovered.lastSignedEpoch + 1) from the recovered records"
                 )
                 .font(.footnote)
@@ -325,7 +333,7 @@ struct ReviewView: View {
 
             Toggle(isOn: $model.lossConfirmed) {
                 Text(
-                    "I verified the last-signed epoch and grant-set sequence independently"
+                    verbatim: "I verified the last-signed epoch and grant-set sequence independently"
                 )
                 .font(.footnote)
             }

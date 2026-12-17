@@ -452,7 +452,7 @@ R4's runbook lays it out:
    the relay reads it) and `agora-beta.endpoint-id` into
    `~/rr-beta-artifacts`. Record the endpoint
    id: it fills the seat snippet's `[[mesh.coordinators]] endpoint_id`.
-3. **Sign on the iPad.** The review shows one "New machine" row
+3. **Sign on the iPad.** The review shows one "Add machine" row
    (agora-beta), the relay set changing from empty to `usw1-1`, and the grant
    plane untouched. Verify the snapshot offline before installing it
    anywhere:

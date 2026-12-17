@@ -368,7 +368,7 @@ private func cases() -> [(String, CeremonyModel, (CeremonyModel) -> Bool)] {
                             capabilityPubkeyHex: key(3), continuityOfUUID: nil,
                             petnameCollision: nil)
                     ],
-                    unchanged: [seatMember, wordsMember]))
+                    unchanged: [seatMember, keylessWordsMember]))
              m.editedPetnames = [longestName]
              return m
          }(),
@@ -757,10 +757,11 @@ struct ApprovalFormLayout {
     /// under another (seen in a window: a removed member's confirmation
     /// words, a changed member's new endpoint). The renderer above leaves
     /// the height open and cannot see that, so this hosts each screen in a
-    /// window, at the widths of current phones and at four text sizes: the
-    /// default, the largest ordinary one, and the smallest and the largest
-    /// accessibility ones. Every width counts: a line may wrap whole at a
-    /// narrow one and be cut at a wider one.
+    /// window, at four phone widths and an iPad's, and at four text sizes:
+    /// the default, the largest ordinary one, and the smallest and the
+    /// largest accessibility ones. A line may wrap whole at a narrow width
+    /// and be cut at a wider one, so the widths span the phones' range; the
+    /// ones between are not judged, nor is an iPad's own row layout.
     ///
     /// A failure names the screen, the request (the LAN-only banner is one),
     /// the width and the size.
@@ -768,7 +769,7 @@ struct ApprovalFormLayout {
     @Test func noFormRowCutsItsText() async throws {
         let scene = try #require(
             UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        let widths: [CGFloat] = [320, 375, 393, 402]
+        let widths: [CGFloat] = [320, 375, 402, 440, 834]
         let windows = widths.map { _ in UIWindow(windowScene: scene) }
         defer { windows.forEach { $0.isHidden = true } }
         func settle(_ tallies: [GlyphTally]) async throws {
@@ -777,6 +778,7 @@ struct ApprovalFormLayout {
                 last = tallies.map(\.draws)
                 try await Task.sleep(for: .milliseconds(40))
             }
+            #expect(tallies.map(\.draws) == last, "still drawing after 4 s")
         }
         /// The screen at every width, each in its own window.
         func drawn(_ screen: some View, _ size: DynamicTypeSize) async throws -> [GlyphTally] {
@@ -798,7 +800,9 @@ struct ApprovalFormLayout {
             // A row may draw before its height is final. Judge only what is
             // drawn once the layout rests: a change of appearance draws
             // every text again, in place.
-            for tally in tallies { (tally.draws, tally.truncated, tally.cut) = (0, 0, []) }
+            for tally in tallies {
+                (tally.draws, tally.added, tally.truncated, tally.cut) = (0, 0, 0, [])
+            }
             for window in windows { window.overrideUserInterfaceStyle = .dark }
             try await settle(tallies)
             return tallies
@@ -811,6 +815,7 @@ struct ApprovalFormLayout {
                     #expect(
                         tally.truncated == 0,
                         "\(at): of \(tally.draws) texts, cut to these lengths: \(tally.cut)")
+                    #expect(tally.added == 0, "\(at): \(tally.added) glyphs not in the text")
                     // A Form draws only the rows inside the window: one
                     // that does not fit has rows this never judged.
                     let list = try #require(scrollView(in: window), "\(at): no list")
@@ -828,7 +833,8 @@ struct ApprovalFormLayout {
             try await expectWhole(
                 "detail \(index + 1)", ChangeDetailView(model: every, index: index))
         }
-        // Between them the cases show every kind of row the review has.
+        // Between them the cases show every kind of row ApprovalRows has.
+        // The states of this phone's own records follow them.
         for (name, model, _) in cases() {
             try await expectWhole(name, ReviewView(model: model, close: {}))
             if model.diff?.unchanged.isEmpty == false {
@@ -836,23 +842,67 @@ struct ApprovalFormLayout {
                     "\(name), unchanged members", UnchangedMembersView(model: model))
             }
         }
+        let states: [(String, (CeremonyModel) -> Void)] = [
+            ("restored phone", { $0.witnessIntact = false }),
+            ("records recovered", { $0.recoveredBaseline = $0.baseline; $0.baseline = nil }),
+            ("records lost", { $0.baseline = nil }),
+            ("records unreadable", { $0.baseline = nil; $0.baselineCorrupt = true; $0.witnessIntact = false }),
+        ]
+        for (name, enter) in states {
+            let model = model(diff: emptyDiff(unchanged: [seatMember]))
+            enter(model)
+            try await expectWhole(name, ReviewView(model: model, close: {}))
+        }
         try await expectWhole("icon guide", IconGuideView())
+    }
+
+    /// Signing clears the request and reloads the records while the review is
+    /// still on screen, sliding away. It must not show the next epoch there,
+    /// with a sign button (future/0066).
+    @MainActor
+    @Test func theReviewIsEmptyOnceItsRequestIsGone() async throws {
+        let scene = try #require(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true }
+        let model = model(diff: emptyDiff(unchanged: [seatMember]))
+        let tally = GlyphTally()
+        window.overrideUserInterfaceStyle = .light
+        window.frame = CGRect(x: 0, y: 0, width: 393, height: 12_000)
+        window.rootViewController = UIHostingController(
+            rootView: NavigationStack { ReviewView(model: model, close: {}) }
+                .textRenderer(GlyphCounting(tally: tally)))
+        window.isHidden = false
+        for _ in 0..<100 where tally.draws == 0 { try await Task.sleep(for: .milliseconds(40)) }
+        try #require(tally.draws > 0, "the review was never drawn")
+
+        model.request = nil
+        model.diff = nil
+        // Let the change land, then have whatever is left drawn again.
+        try await Task.sleep(for: .milliseconds(500))
+        tally.draws = 0
+        window.overrideUserInterfaceStyle = .dark
+        try await Task.sleep(for: .milliseconds(1_000))
+        #expect(tally.draws == 0, "\(tally.draws) texts drawn with no request")
+        #expect(model.pendingEpoch != nil, "the records would still offer an epoch")
     }
 }
 
 struct ApprovalUnchangedAndReadback {
-    /// The list holds every unchanged member's name and identity line, and
-    /// nothing else. Texts are found by length, as above.
+    /// The list holds every unchanged member's name and identity line, says
+    /// which one holds no capability key, and nothing else. Texts are found
+    /// by length, as above.
     @MainActor
     @Test func theListDrawsEveryUnchangedMember() throws {
         let model = model(
-            members: [seatMember, wordsMember],
-            diff: emptyDiff(unchanged: [seatMember, wordsMember]))
+            members: [seatMember, keylessWordsMember],
+            diff: emptyDiff(unchanged: [seatMember, keylessWordsMember]))
         model.baseline?.petnames = [seat: "studio"]
         let once = [
             "studio", MemberRow.identityDetail(seat),
             // No local name: the end of the member id stands in for it.
             "…\(longWordsUUID.suffix(12))", MemberRow.identityDetail(longWordsUUID),
+            "No capability key",
         ].map(\.count)
         let drawn = drawnLengths(of: UnchangedMembersRows(model: model))
         let passes = drawn.count / once.count
@@ -904,8 +954,16 @@ struct ApprovalUnchangedAndReadback {
 }
 
 struct ApprovalChangeDetail {
-    /// Previous and Next step through every change, none missing, and the
-    /// warning sits on exactly the relay, removal and key changes.
+    /// What VoiceOver reads on a Details control. Only the wording: a test
+    /// process has no accessibility tree to find the controls in.
+    @Test func theDetailsControlSaysWhichChangeItOpens() {
+        #expect(ApprovalShortCopy.details(index: 0, count: 7) == "Details, change 1 of 7")
+        #expect(ApprovalShortCopy.details(index: 6, count: 7) == "Details, change 7 of 7")
+    }
+
+    /// The list Previous and Next step through holds every change, none
+    /// missing, and the warning sits on exactly the relay, removal and key
+    /// changes. The taps themselves are not tested here.
     @MainActor
     @Test func theDetailStepsThroughEveryChange() throws {
         let (model, expected) = try everyChange()
@@ -949,6 +1007,15 @@ struct ApprovalChangeDetail {
         for relay in details[4...6] {
             #expect(relay?.explanations == [ChangeDetail.relayExplanation])
         }
+        // The action lines, written out: two verbs swapped in the copy
+        // would pass any check that takes its text from the copy.
+        #expect(
+            details[1...5].map { $0?.action } == [
+                "\(longName) · Remove member", "\(longName) · Endpoint changed",
+                "\(longName) · Capability key replaced", "\(longName) · Relay authorized",
+                "\(longName) · Relay removed",
+            ])
+        #expect(ApprovalShortCopy.capabilityKey(isAddition: true) == "Capability key added")
         // A region that moved alone is never called an address change.
         let rezoned = try #require(details[6])
         #expect(rezoned.action == "fsn1 · Relay region changed")
@@ -969,8 +1036,24 @@ struct ApprovalChangeDetail {
                 + (detail.before.isEmpty ? [] : ["Before", "After"])
                 + detail.explanations
                 + (change.checkWithSender ? [ApprovalShortCopy.checkWithSender] : [])
-            let missing = lengthsLess(texts.map(\.count), drawnLengths(of: detailRows(model, index)))
-            #expect(missing.isEmpty, "\(detail.action): not drawn, by length: \(missing)")
+            // Compared whole, each text once per drawing pass: a Before and
+            // an After value are equally long, so one of them missing shows
+            // only in the count.
+            let controls = [
+                "Change \(index + 1) of \(changes.count)", "From a file", "Previous",
+                "Next change", "Back to changes", "Icon guide",
+            ]
+            let drawn = drawnLengths(of: detailRows(model, index))
+            let once = (texts + controls).map(\.count)
+            let passes = (drawn.count + once.count - 1) / once.count
+            let owed = Array(repeating: once, count: passes).flatMap { $0 }
+            #expect(passes > 0, "\(detail.action): nothing was drawn")
+            #expect(
+                drawn == owed.sorted(),
+                """
+                \(detail.action), by length, in \(passes) passes: \
+                not drawn \(lengthsLess(owed, drawn)), extra \(lengthsLess(drawn, owed))
+                """)
         }
     }
 

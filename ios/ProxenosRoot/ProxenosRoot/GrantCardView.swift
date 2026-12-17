@@ -7,7 +7,7 @@ import SwiftUI
 /// emphasis — the dynamic-pointer row deliberately unlike any list row,
 /// the `ANY …` badges amber. A view of its own (gortyn/6.3) so the rows the
 /// approver reads can be rendered outside the approval form, for the
-/// record's screenshots; ContentView builds the `GrantCard`.
+/// record's screenshots; `GrantChangeCard` builds the `GrantCard`.
 struct GrantCardView: View {
     let card: GrantCard
     let marker: ApprovalMarker

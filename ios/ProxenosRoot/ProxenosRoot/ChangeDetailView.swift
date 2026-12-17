@@ -3,9 +3,9 @@
 
 import SwiftUI
 
-/// One change a person approves, in the order the review shows them. The
-/// detail steps through this list, so the two cannot disagree on what there
-/// is to read.
+/// One change a person approves. The detail steps through this list, which
+/// repeats by hand the order `ApprovalRows` draws its rows in: change the
+/// two together.
 enum ApprovalChange: Equatable {
     case newMember(MembershipDiff.NewRow)
     case removedMember(CeremonyRequest.Member)
@@ -191,6 +191,9 @@ struct ChangeDetailView: View {
         Form {
             ChangeDetailRows(model: model, index: $index, back: { dismiss() })
         }
+        // A new form per change: the old one would keep its scroll position,
+        // and at the largest text size open the next change partway down.
+        .id(index)
         .navigationBarTitleDisplayMode(.inline)
     }
 }

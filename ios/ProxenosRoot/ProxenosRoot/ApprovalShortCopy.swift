@@ -62,6 +62,13 @@ enum ApprovalShortCopy {
         change.old.url == change.new.url ? "Relay region changed" : "Relay address changed"
     }
 
+    /// What VoiceOver reads on a change's Details control: the detail
+    /// screen's own number, "Change 3 of 7".
+    static func details(index: Int?, count: Int) -> String {
+        guard let index else { return ApprovalGlyph.details.meaning }
+        return "\(ApprovalGlyph.details.meaning), change \(index + 1) of \(count)"
+    }
+
     static let viewUnchanged = "View unchanged"
     static let unchangedMembers = "Unchanged members"
 

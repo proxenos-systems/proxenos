@@ -1,6 +1,17 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-dist13-relay-row-1 | 2026-12-16 | Operator: DIST-13's list of required fixes describes the row for a changed relay instead of quoting its name, which the reworked review changed; the condition is the same. [§](#rr-dist13-relay-row-1--dist-13-describes-the-changed-relay-row) |
 | rr-phone-review-b1-1 | 2026-12-16 | Operator, with the arbiter's reversible picks: the reworked review's new strings are approved word for word; "Close without signing" leaves the review and keeps the request loaded; t9/50 closes with the review PR, the composer-steps line a stated deviation carried by a new owed item; the review's warning sits beside relay, removal and key changes in a file request; status glyphs and the text markers join the icon guide, and grant cards join the detail sequence. [§](#rr-phone-review-b1-1--the-reworked-approval-reviews-strings-and-shape) |
+
+### rr-dist13-relay-row-1 — DIST-13 describes the changed-relay row
+
+- **Date:** 2026-12-16
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** DIST-13's list of required fixes quotes a "Relay changed" row. The reworked review names that row by what changed, "Relay address changed" or "Relay region changed", so the quoted name is no longer on the screen. Change the words?
+- **Decision:** Yes, in the list of required fixes only: it now says the row for a changed relay shows both the old and the new address. The condition is unchanged. The caveats keep the old name, because they describe builds without the fixes.
+- **Why:** The reason the arbiter put to the operator: the quoted name is gone from the screen. The operator gave none of their own.
+- **Supersedes:** rr-tester-rule-dist-2 (in part: the quoted row name)
 
 ### rr-phone-review-b1-1 — the reworked approval review's strings and shape
 

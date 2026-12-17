@@ -4,15 +4,16 @@
 import SwiftUI
 
 /// The approval screen's rows: the diff a person approves from (refusals,
-/// membership, relays, the grant plane) and the sign button. ContentView
-/// shows them in its Ceremony section, below the baseline status. They are
-/// a view of their own, taking the screen's model, so a test can render
-/// them with a fixture request.
+/// membership, relays, the grant plane), the way out and the sign button.
+/// ReviewView shows them below the baseline status. They are a view of
+/// their own, taking the screen's model, so a test can render them with a
+/// fixture request.
 struct ApprovalRows: View {
     @Bindable var model: CeremonyModel
-    /// Opens a change's detail. The screen owns the navigation: a
-    /// destination set inside a Form's rows is not reliable.
-    var openDetails: (ApprovalChange) -> Void = { _ in }
+    /// Opens a change's detail, by its place in `ApprovalChange.list`. The
+    /// screen owns the navigation: a destination set inside a Form's rows is
+    /// not reliable.
+    var openDetails: (Int) -> Void = { _ in }
     /// Leaves the review. The request stays loaded; nothing is signed.
     var close: () -> Void = {}
 
@@ -29,8 +30,10 @@ struct ApprovalRows: View {
     static let typesettingLanguageIdentifier = "zxx"
 
     var body: some View {
+        let grantDiff = model.grantDiff
+        let changes = ApprovalChange.list(model.diff, grantDiff)
         Group {
-            diffRows
+            diffRows(grantDiff, changes)
             IconGuideLink()
             closeButton
             signButton
@@ -40,11 +43,13 @@ struct ApprovalRows: View {
     }
 
     /// A change's row with its Details control, and the warning when a
-    /// renewal would not carry the change.
+    /// renewal would not carry the change. VoiceOver reads the control with
+    /// the number its detail shows: one index gives both.
     private func detailed(
-        _ change: ApprovalChange, @ViewBuilder row: () -> some View
+        _ change: ApprovalChange, of changes: [ApprovalChange], @ViewBuilder row: () -> some View
     ) -> some View {
-        HStack(alignment: .top) {
+        let index = changes.firstIndex(of: change)
+        return HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 4) {
                 row()
                 if change.checkWithSender { CheckWithSender() }
@@ -52,17 +57,18 @@ struct ApprovalRows: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .ownHeight()
             Button {
-                openDetails(change)
+                if let index { openDetails(index) }
             } label: {
                 ApprovalGlyph.details.image
             }
             .buttonStyle(.borderless)
-            .accessibilityLabel(Text(verbatim: ApprovalGlyph.details.meaning))
+            .accessibilityLabel(
+                Text(verbatim: ApprovalShortCopy.details(index: index, count: changes.count)))
         }
     }
 
     @ViewBuilder
-    private var diffRows: some View {
+    private func diffRows(_ grantDiff: GrantDiff?, _ changes: [ApprovalChange]) -> some View {
         // The refusals the engine will enforce, shown at import — a loud
         // banner naming the rollback or the refused identity, never a
         // quietly-adjusted ceremony. Signing stays disabled.
@@ -89,10 +95,10 @@ struct ApprovalRows: View {
                     .foregroundStyle(.secondary)
             }
             ForEach(diff.newMembers) { row in
-                detailed(.newMember(row)) { newMemberRow(row, removed: diff.removed) }
+                detailed(.newMember(row), of: changes) { newMemberRow(row, removed: diff.removed) }
             }
             ForEach(diff.removed) { member in
-                detailed(.removedMember(member)) {
+                detailed(.removedMember(member), of: changes) {
                     MemberRow(
                         marker: .removed,
                         title: ApprovalShortCopy.action(
@@ -101,7 +107,7 @@ struct ApprovalRows: View {
                 }
             }
             ForEach(diff.keyChanged, id: \.uuid) { change in
-                detailed(.endpoint(change)) {
+                detailed(.endpoint(change), of: changes) {
                     MemberRow(
                         marker: .changed,
                         title: ApprovalShortCopy.action(
@@ -113,7 +119,7 @@ struct ApprovalRows: View {
                 }
             }
             ForEach(diff.capabilityKeyChanged, id: \.uuid) { change in
-                detailed(.capabilityKey(change)) {
+                detailed(.capabilityKey(change), of: changes) {
                     capabilityRow(change)
                     keyBindingWordsRows(uuid: change.uuid)
                 }
@@ -133,7 +139,7 @@ struct ApprovalRows: View {
             // authorized", never as member churn. The ceiling binds whose
             // infrastructure may observe connection metadata.
             ForEach(diff.relaysAdded) { relay in
-                detailed(.relayAdded(relay)) {
+                detailed(.relayAdded(relay), of: changes) {
                     RelayRow(
                         title: ApprovalShortCopy.action(
                             relay.name, ApprovalShortCopy.relayAuthorized),
@@ -141,7 +147,7 @@ struct ApprovalRows: View {
                 }
             }
             ForEach(diff.relaysRemoved) { relay in
-                detailed(.relayRemoved(relay)) {
+                detailed(.relayRemoved(relay), of: changes) {
                     RelayRow(
                         title: ApprovalShortCopy.action(
                             relay.name, ApprovalShortCopy.relayRemoved),
@@ -149,7 +155,7 @@ struct ApprovalRows: View {
                 }
             }
             ForEach(diff.relayChanged, id: \.name) { change in
-                detailed(.relayMoved(change)) {
+                detailed(.relayMoved(change), of: changes) {
                     RelayRow(
                         title: ApprovalShortCopy.action(
                             change.name, ApprovalShortCopy.relayMoved(change)),
@@ -171,8 +177,8 @@ struct ApprovalRows: View {
         }
         // The grant-plane block (Chunk E): third in the screen order —
         // Membership → Relays → Grant plane.
-        if let grantDiff = model.grantDiff {
-            grantPlaneRows(grantDiff)
+        if let grantDiff {
+            grantPlaneRows(grantDiff, changes)
         }
     }
 
@@ -183,7 +189,7 @@ struct ApprovalRows: View {
     /// sub-rows, and the collapsed unchanged count. Op `none` renders the
     /// one untouched line.
     @ViewBuilder
-    private func grantPlaneRows(_ grantDiff: GrantDiff) -> some View {
+    private func grantPlaneRows(_ grantDiff: GrantDiff, _ changes: [ApprovalChange]) -> some View {
         if let change = grantDiff.change {
             Text(GrantDiff.seqRow(oldSeq: change.oldSeq, newSeq: change.newSeq))
                 .font(.callout.bold())
@@ -216,10 +222,10 @@ struct ApprovalRows: View {
                     .font(.footnote.bold())
                 }
             }
-            grantSection(change.revoked.map(ApprovalChange.grantRevoked), in: change)
-            grantSection(change.reissued.map(ApprovalChange.grantReissued), in: change)
-            grantSection(change.added.map(ApprovalChange.grantAdded), in: change)
-            grantSection(change.changed.map(ApprovalChange.grantChanged), in: change)
+            grantSection(change.revoked.map(ApprovalChange.grantRevoked), in: change, of: changes)
+            grantSection(change.reissued.map(ApprovalChange.grantReissued), in: change, of: changes)
+            grantSection(change.added.map(ApprovalChange.grantAdded), in: change, of: changes)
+            grantSection(change.changed.map(ApprovalChange.grantChanged), in: change, of: changes)
             if !change.unchanged.isEmpty {
                 Text(verbatim: "\(change.unchanged.count.formatted()) grants unchanged")
                     .font(.footnote)
@@ -236,12 +242,12 @@ struct ApprovalRows: View {
     /// for each change. Empty when the set has none of that kind.
     @ViewBuilder
     private func grantSection(
-        _ changes: [ApprovalChange], in set: GrantDiff.SetChange
+        _ section: [ApprovalChange], in set: GrantDiff.SetChange, of changes: [ApprovalChange]
     ) -> some View {
-        if let first = changes.first {
+        if let first = section.first {
             GrantChangeHeader(change: first, set: set)
-            ForEach(Array(changes.enumerated()), id: \.offset) { _, change in
-                detailed(change) { GrantChangeCard(model: model, change: change, set: set) }
+            ForEach(Array(section.enumerated()), id: \.offset) { _, change in
+                detailed(change, of: changes) { GrantChangeCard(model: model, change: change, set: set) }
             }
         }
     }
@@ -362,11 +368,12 @@ struct ApprovalRows: View {
     }
 
     /// The way out, above the sign button. Prominent when the request
-    /// carries a change a renewal would not.
+    /// carries a change a renewal would not. No grant change is one, so the
+    /// grant diff, recomputed at each read, is left out.
     @ViewBuilder
     private var closeButton: some View {
         let button = Button(action: close) { Text(verbatim: ApprovalShortCopy.close) }
-        if ApprovalChange.list(model.diff, model.grantDiff).contains(where: \.checkWithSender) {
+        if ApprovalChange.list(model.diff, nil).contains(where: \.checkWithSender) {
             button.buttonStyle(.borderedProminent)
         } else {
             button

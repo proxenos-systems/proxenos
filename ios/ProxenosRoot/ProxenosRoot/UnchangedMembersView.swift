@@ -16,9 +16,10 @@ struct UnchangedMembersView: View {
     }
 }
 
-/// The list's rows: each member's local name and identity line, in the
-/// approval rows' typesetting language. A view of its own so a test can
-/// render it without the Form.
+/// The list's rows: each member's local name and identity line, and that it
+/// holds no capability key where it holds none, in the approval rows'
+/// typesetting language. A view of its own so a test can render it without
+/// the Form.
 struct UnchangedMembersRows: View {
     let model: CeremonyModel
 
@@ -29,9 +30,19 @@ struct UnchangedMembersRows: View {
                 Text(MemberRow.identityDetail(member.name))
                     .font(.footnote.monospaced())
                     .foregroundStyle(.secondary)
+                // As on a new member's row: a fact, not a warning.
+                if member.capabilityPubkeyHex == nil {
+                    Label {
+                        Text(verbatim: ApprovalShortCopy.noCapabilityKey)
+                    } icon: {
+                        ApprovalGlyph.noCapabilityKey.image
+                    }
+                    .font(.footnote)
+                }
             }
             .ownHeight()
         }
+        .labelStyle(.reviewRow)
         .typesettingLanguage(
             Locale.Language(identifier: ApprovalRows.typesettingLanguageIdentifier))
     }

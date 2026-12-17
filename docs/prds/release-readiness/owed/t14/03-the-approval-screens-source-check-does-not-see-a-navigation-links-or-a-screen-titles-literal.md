@@ -14,7 +14,7 @@ language, so a wrapped line may gain a hyphen that is not in the value a person 
 
 The check looks only at the view names on its own list. `NavigationLink` and the `.navigationTitle`
 modifier are not on it, so `NavigationLink("Icon guide") { … }` or `.navigationTitle("Icon guide")`
-would pass. The re-shaped review uses both, for its guide and its detail screens.
+would pass. The re-shaped review uses both, for its guide and its list of unchanged members.
 
 ## Bounds
 

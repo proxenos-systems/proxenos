@@ -205,7 +205,7 @@ struct MembershipRowLayout {
 
     /// A new member's other long lines on their own: the enrolment line,
     /// the endpoint and the capability key. The row check above cannot see a
-    /// cut on any of them, since the row's title already wraps. At 320 pt
+    /// cut on any of them, since the row's other lines wrap. At 320 pt
     /// and .accessibility1 each of these lines, as written, is wider than the
     /// row (checked first, so wrapping is distinguishable there), and the
     /// same row with a one-character value on that line is not; so the full
