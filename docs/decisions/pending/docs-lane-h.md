@@ -7,7 +7,7 @@
 | rr-filed-date-1 | 2026-11-24 | Operator, on the arbiter's recommendation: an owed item's Filed date is the author date of the commit that files it, not the day the gap was found, and the tracker README says so. [§](#rr-filed-date-1--an-owed-items-filed-date-is-its-filing-commits-author-date) |
 | rr-fleet-plan2-2 | 2026-11-19 | Operator: greenlit the fleet-channel plan for the next wave: fleet operations move to a new `stoa` channel, real A2A later reuses the `a2a` channel name, one hard cutover sitting, the ssh-agent channel is renamed, the pool-gate change is left out, two audit kinds are retired and two added, and the work blocks outside distribution. [§](#rr-fleet-plan2-2--the-fleet-channel-plan-is-greenlit-for-the-next-wave) |
 | rr-t13-102-blocking-1 | 2026-11-18 | Operator: the subscription store's renewal-binding gap (filed as owed t14/01) is minor and not a release gate; if it is still unfixed when the release is cut, the close triage moves it to `docs/future/` as high priority with minor impact. [§](#rr-t13-102-blocking-1--the-renewal-binding-gap-is-minor-and-not-a-release-gate) |
-| rr-t13-104-severity-1 | 2026-11-23 | Arbiter and operator: owed t13/104 is filed as a defect, since the operator described the current channel binding as an implementation mistake; the operator set its severity to low. |
+| rr-t13-104-severity-1 | 2026-11-23 | Arbiter and operator: owed t13/104 is filed as a defect, since the operator described the current channel binding as an implementation mistake; the operator set its severity to low. [§](#rr-t13-104-severity-1--owed-t13104-is-a-low-defect) |
 
 ### rr-filed-date-1 — an owed item's Filed date is its filing commit's author date
 
@@ -37,4 +37,14 @@
 - **Question:** The arbiter recommended a release gate for the subscription store's renewal-binding gap. Should it block the release, and how severe is it?
 - **Decision:** No gate: its Blocking is None and its severity is minor. If it is still unfixed at the release cut, the close triage moves it to `docs/future/` as high priority with minor impact. It is a candidate for a parallel session when capacity allows; none is launched now.
 - **Why:** The operator's reason: they doubted that a minor fix should block the release, and it looked small.
+- **Supersedes:** none
+
+### rr-t13-104-severity-1 — owed t13/104 is a low defect
+
+- **Date:** 2026-11-23
+- **Decided by:** arbiter and operator
+- **Status:** in force
+- **Question:** What kind and severity is the owed item about the mesh fleet operations riding the wrong channel?
+- **Decision:** A defect, of low severity.
+- **Why:** The operator had described the current channel binding as an implementation mistake, and set the level.
 - **Supersedes:** none

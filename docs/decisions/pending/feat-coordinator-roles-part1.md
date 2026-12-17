@@ -7,9 +7,9 @@
 | rr-coord-roles-m2-plan-2 | 2026-12-16 | Arbiter (provisional, pending the PR's review rounds): the mesh layer asks the installed set at every request a seat serves and at every answer it sends itself. A `test-seams` feature on `proxenos-mesh` was allowed for the daemon's tests and proved unnecessary. A refused request gets no answer and the sweep closes the connection. [§](#rr-coord-roles-m2-plan-2--every-request-a-seat-serves-asks-the-installed-set-again) |
 | rr-coord-roles-m2-plan-1 | 2026-12-16 | Arbiter (provisional, pending the PR's review rounds): milestone 2's re-plan proceeds. An outbound stoa or inference connection waits for the supervisor's yes before it opens a stream, and that wait also ends when the supervisor's queue closes; registration inserts, checks the installed set, then starts tasks, in that order, on every protocol; a raw endpoint getter, if one is kept, sits behind its own feature that no workspace crate enables, never behind `test-seams`. [§](#rr-coord-roles-m2-plan-1--an-outbound-request-waits-for-registrations-yes-and-no-task-starts-before-the-check) |
 | rr-coord-roles-registrar-1 | 2026-11-17 | Operator: the registrar is compiler-enforced: binding returns the transport with its Registrar; the take-once form is withdrawn. [§](#rr-coord-roles-registrar-1--binding-returns-the-transport-with-its-registrar) |
-| rr-coord-roles-plan-1 | 2026-11-17 | Arbiter (provisional, pending the PR's review rounds): the coordinator-roles part 1 build carries its PRD onto its branch in the first commit, byte-identical to the design branch at `bee63571`, so the per-item close texts and the evidence record have a home on `main`; the three ranges the operator approved by name must hash the same at every later head, and the close text goes in a new section. |
-| rr-coord-roles-c-1 | 2026-11-17 | Operator: part 1's choice C is coordination only: a seat dials a keyless member, and a keyless seat dials, for `proxenos/coord/1` alone; at milestone 4 the invariant and the headline drop their C brackets whole. |
-| rr-coord-roles-m1-batch-1 | 2026-11-17 | Arbiter (provisional, pending the PR's review rounds): milestone 1's arm list for the verifier's splice batch is accepted, with two pin tasks set: a literal pin for both keyless close-reason constants, each with its own splice, and the keyless-peer pins asserting the refusal they expect rather than accepting any dial error. |
+| rr-coord-roles-plan-1 | 2026-11-17 | Arbiter (provisional, pending the PR's review rounds): the coordinator-roles part 1 build carries its PRD onto its branch in the first commit, byte-identical to the design branch at `bee63571`, so the per-item close texts and the evidence record have a home on `main`; the three ranges the operator approved by name must hash the same at every later head, and the close text goes in a new section. [§](#rr-coord-roles-plan-1--the-design-travels-with-the-build-and-its-approved-ranges-do-not-move) |
+| rr-coord-roles-c-1 | 2026-11-17 | Operator: part 1's choice C is coordination only: a seat dials a keyless member, and a keyless seat dials, for `proxenos/coord/1` alone; at milestone 4 the invariant and the headline drop their C brackets whole. [§](#rr-coord-roles-c-1--a-keyless-member-is-dialled-for-coordination-only) |
+| rr-coord-roles-m1-batch-1 | 2026-11-17 | Spent. Arbiter (provisional, pending the PR's review rounds): milestone 1's arm list for the verifier's splice batch is accepted, with two pin tasks set: a literal pin for both keyless close-reason constants, each with its own splice, and the keyless-peer pins asserting the refusal they expect rather than accepting any dial error. |
 
 ### rr-coord-roles-refusal-log-1 — a refused peer leaves a log warning and no audit row
 
@@ -72,4 +72,24 @@
 - **Question:** The PRD's choice H1 lets registration alone turn an accepted connection into a usable one. How does the supervisor come to hold that right: does the transport hand it out once, on request, checked while running, or does the compiler enforce it?
 - **Decision:** The compiler enforces it. Binding returns the transport together with its registrar. The form in which the registrar is taken once, at run time, is withdrawn.
 - **Why:** Whoever binds holds the registrar from the start, so there is no moment without a holder and nothing to check while running. The size of the rewrite did not count against it.
+- **Supersedes:** none
+
+### rr-coord-roles-plan-1 — the design travels with the build and its approved ranges do not move
+
+- **Date:** 2026-11-17
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** Where do the build's close texts and evidence record live, and what keeps the approved texts unchanged?
+- **Decision:** The build carries its PRD onto its branch in the first commit, byte-identical to the design branch at bee63571. The three ranges the operator approved by name must hash the same at every later head. The close text goes in a new section.
+- **Why:** So the per-item close texts and the evidence record have a home on main.
+- **Supersedes:** none
+
+### rr-coord-roles-c-1 — a keyless member is dialled for coordination only
+
+- **Date:** 2026-11-17
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Which connections may a seat still make to a keyless member, and a keyless seat make: coordination only, or the join door's protocol too?
+- **Decision:** Coordination only, proxenos/coord/1 alone. At milestone 4 the invariant and the headline drop their C brackets whole.
+- **Why:** It follows from the join door form the design picked, and the arbiter recommended it.
 - **Supersedes:** none

@@ -87,7 +87,7 @@
 | rr-coord-p1-a-1 | 2026-11-15 | Operator: the keyless-member rule applies at every endpoint unless that endpoint opts out, and every membership check must state its keyless answer. [§](#rr-coord-p1-a-1--the-keyless-member-rule-is-on-by-default-at-every-endpoint) |
 | rr-coord-p1-pose-1 | 2026-11-15 | Spent. Arbiter: re-posed the choices of coordinator-roles part 1 (the rule for mesh members with no capability key) after the operator objected to weighing a change's churn against getting it right, and moved its choice A recommendation to the form that fails closed. |
 | rr-coord-roles-launch-1 | 2026-11-14 | Spent. Operator: the session for the coordinator-roles design (where a mesh's coordinator runs, and what a member with no capability key may do) set to run on Fable 5.2 at high effort and to launch that night. |
-| rr-coord-roles-backup-1 | 2026-11-14 | Operator: the coordinator-roles design's working branch may be pushed to the private remote after each commit, as a backup only. [§](#rr-coord-roles-backup-1--the-coordinator-roles-design-branch-is-backed-up-only) |
+| rr-coord-roles-backup-1 | 2026-11-14 | Spent. Operator: the coordinator-roles design's working branch may be pushed to the private remote after each commit, as a backup only. [§](#rr-coord-roles-backup-1--the-coordinator-roles-design-branch-is-backed-up-only) |
 | rr-coord-default-1 | 2026-11-14 | Operator: a plan in which the daemon runs a coordinator unless a host turns it off comes back with its warrant, exact text and size, outside the first phone slice. [§](#rr-coord-default-1--a-plan-for-a-coordinator-running-by-default) |
 | rr-keyless-census-2 | 2026-11-15 | Operator: the iPad test mesh is checked for members without a capability key as well as the house mesh (the maintainer's own machines). [§](#rr-keyless-census-2--the-ipad-test-mesh-is-checked-too) |
 | rr-keyless-census-1 | 2026-11-15 | Operator: mesh members are checked for a missing capability key and given one if they lack it. [§](#rr-keyless-census-1--a-census-of-members-without-a-capability-key) |
@@ -823,7 +823,7 @@
 
 - **Date:** 2026-11-14
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** spent
 - **Question:** May the working branch of the coordinator-roles design (where a mesh's coordinator runs, and what a member with no capability key may do) be pushed to the project's private remote?
 - **Decision:** Yes, after each commit, as a backup only: no PR is opened from it and nothing is merged.
 - **Why:** The operator picked the recommended option.
