@@ -1111,8 +1111,12 @@ links here rather than carrying the detail inline.
   `spikes/iroh-mesh/results/M1.1.jsonl` and
   `spikes/iroh-mesh/results/M1.4.jsonl` (rr-record-files-replace-1). Two
   more, `docs/prds/byzantion/results/M10.5b.jsonl` and
-  `docs/prds/gortyn/results/M6.1.jsonl`, were edited for the team id alone,
-  each diff exactly the placeholder (rr-scrub-partb-plan-1). The iOS
+  `docs/prds/gortyn/results/M6.1.jsonl`, were edited for the team id alone
+  (rr-scrub-partb-plan-1), then returned to main's bytes with the rest of
+  the evidence the scrub had edited: evidence stays as captured but for the
+  edits the project's checks require (rr-scrub-scope-1), so these two keep
+  the personal team id, and the M8.5 record and transcript keep their
+  partial addresses. The iOS
   project names the company's team id, the value the beta release work
   (#759) carries, so its merge meets the same value; the personal id stays in
   history. The touch-approval spike's build script requires
