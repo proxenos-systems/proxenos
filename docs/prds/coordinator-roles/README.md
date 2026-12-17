@@ -1596,3 +1596,46 @@ answered in parts 1 and 2 when written.
   not identify the right one. A signed role is the option that would, and it was declined.
 - **More than one entry, or any other join-written item; and where a per-host switch lives:**
   part 2.
+
+## Part 1 as built (close text, 2026-12-16)
+
+Everything above is the design as carried onto the build branch, unchanged
+(`rr-coord-roles-plan-1`). This section says what was built and where it differs. The choices
+and pins are numbered as above.
+
+**Built, in #864:** milestones 1 and 2, with choices A1-default, B1, C (coordination only,
+`rr-coord-roles-c-1`), D1, H1 and I1. The normative texts above entered their files cut to what
+these milestones enforce.
+
+**Not built, and owed to a second PR** before any outside tester gets a build: milestone 3 (F1's
+background scheduling and its on-demand pins, the local-slot clauses of the sweep and of
+registration, and J1), and milestone 4's G1 and E1. Pins 7, 9, 10, 11, 12 and 15 go with them.
+The sentences of the approved texts that describe these parts are left out until then.
+
+| Pin | What shipped | Pinned by | Deviation |
+|---|---|---|---|
+| 1 | A seat never yields a keyless member's connection, on any protocol | `a_keyless_members_connection_is_never_yielded_on_any_protocol` | none |
+| 2 | Both dial calls reach a keyless target for coordination only | `both_dial_calls_reach_a_keyless_target_for_coordination_only` | The join protocol has no case: choice C is coordination only |
+| 3 | A dropped key closes registered connections, and a late registration is refused | `an_install_that_drops_a_peers_key_closes_its_connections`, `a_registration_delivered_after_the_key_was_dropped_is_refused`, `a_held_outbound_stoa_call_ends_when_its_target_loses_its_key`, `a_coordinator_that_loses_its_key_keeps_the_session_the_seat_dialled` | The splice of a private promotion needs J1, so it comes with milestone 3 |
+| 4 | A keyless coordinator's Notify reaches the seat that dialled it | `a_keyless_coordinators_notify_reaches_the_seat_that_dialled_it` | none |
+| 5 | Agora admits a keyless member in both modes | `the_single_mesh_coordinator_admits_a_keyless_member` and `the_hosted_coordinator_admits_a_keyless_member` | none |
+| 6 | A keyless carrier of a keyed member's envelope is never served | `a_keyless_carrier_of_a_keyed_members_envelope_is_never_served` | none |
+| 8 | The rule survives a rebind | `the_keyless_rule_survives_a_rebind` | The supervisor-level leg, pin 10's local refusal, comes with milestone 3 |
+| 13 | No serving task starts before registration's yes | `a_candidate_held_across_the_install_starts_no_task`, and six `compile_fail` doctests in `proxenos-ipc` | none |
+| 14 | Every fresh request a seat serves is judged by the set just installed | the `carrier_check` module in `supervisor.rs`; for SSH's three postures, `a_lost_carriers_next_ssh_stream_reaches_no_handler_at_off`, `_at_audit` and `_at_on` in the daemon | The check is a wrapper around each handler (`rr-coord-roles-c4-3`) |
+
+**Where the design's text no longer fits:**
+
+- It says a2a. `main` renamed the protocol to stoa, and the texts as entered say stoa.
+- It says no released tool can make a keyless member, because the phone requires a key. #859
+  changed that on `main`. No distributed LLM Root build is known to hold #859; the next one built
+  from `main` will.
+- It names three answers to the view question (milestone 1). A fourth view existed, in agora's door
+  tests, and answers by the seat's rule. Each view added since states its answer too.
+- I1 has each handler take the admission. The supervisor wraps each handler instead and the
+  handler traits keep their signatures (`rr-coord-roles-c4-3`).
+- H1's registrar comes back from the bind (`rr-coord-roles-registrar-1`). Agora's three endpoints
+  bind under a named exemption. The raw endpoint getter is behind a feature that only
+  `spikes/iroh-mesh` enables.
+- A peer the mesh layer refuses leaves one log warning per connection and no audit row
+  (`rr-coord-roles-refusal-log-1`). The texts that promised a row carry dated corrections.

@@ -144,6 +144,12 @@ review did find is the close's LABEL. The agent clause closed such a
 connection `grant-revoked`, which ruling 2 reserves for omission, whereas
 ruling 3 classes an expiry as membership (`revoked`). The code fix is the
 review's F-15.
+*Corrected 2026-12-16 (coordinator-roles part 1,
+`rr-coord-roles-refusal-log-1`).* The mesh layer now refuses a lapsed
+requester before the agent handler is asked, at open and per request. It gets
+no answer in place of `peer_not_member`, and no refusal row is written: the
+daemon's log has one WARN per connection. The bound on new requests is
+unchanged: the cert's expiry, on the seat's own clock.
 
 Every OTHER consumer of membership keeps the time-blind behaviour:
 the membership gate at connection accept (and its symmetric dial-side twin),

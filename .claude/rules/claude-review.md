@@ -49,7 +49,7 @@ metrics): `docs/build/review-process.md`.
   `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` and `.claude/` are the action's
   own unconditional restore after it. The probe runs that step on a planted
   fixture (P1–P4, P4 against GitHub's trees API; P6 an AGENTS.md that is a
-  symlink, a tree or a gitlink refused). P5 is a tripwire on a person's read
+  symlink, a tree or a gitlink refused). P5 is a tripwire on the read
   of that restore: the four action files are unchanged at the pin, by
   sha256; it proves nothing about what the restore does, and a bump re-reads
   and re-pins them. The pin step is

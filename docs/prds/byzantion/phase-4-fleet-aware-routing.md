@@ -236,6 +236,13 @@ coalesced the same way, kernel-initiated (all-`None` actors BY DESIGN — the
 puller is kernel work, the `mesh.snapshot_*` precedent; the tag-96
 real-actors rule is unchanged for session-initiated ops).
 
+> **Errata (2026-12-16, coordinator-roles part 1,
+> `rr-coord-roles-refusal-log-1`).** "Denials always audit" holds for a
+> request the serving seat judges. A request carried by a peer that has been
+> removed, whose certificate has lapsed, or that holds no capability key is
+> not judged: no answer, no `mesh.envelope_denied` or `mesh.inference_denied`,
+> and one WARN per connection in the daemon's log.
+
 **4 — Remote state is RAM-only, keyed by `device_uuid`; the registry gains
 no rows.** The fleet view lives in memory (the agora-ZDR posture:
 verify-on-ingest, lost on restart, re-pulled on the next cadence) as a

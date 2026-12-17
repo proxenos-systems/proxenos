@@ -457,7 +457,8 @@ message MeshPeerProto {
   string presence = 3;
   // The GoneReason string (append-only, mirroring presence.rs): `revoked`
   // | `relay_deauthorized` | `keepalive_timeout` | `peer_closed(code=…,
-  // reason=…)` | `local_shutdown` | `transport_error(…)`. Empty unless
+  // reason=…)` | `local_shutdown` | `transport_error(…)` |
+  // `grant_revoked` | `keyless(peer)` | `keyless(local)`. Empty unless
   // gone.
   string gone_reason = 4;
   string last_transition_at = 5;  // RFC 3339 'Z'; empty = never observed
