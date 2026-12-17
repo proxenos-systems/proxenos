@@ -333,9 +333,9 @@
 
 **[165](./165-agora-s-single-mesh-coordinator-puts-no-time-limit-on-one-request.md)** agora's single-mesh coordinator puts no time limit on one request — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t13/166: unfiled -->
+**[166](./166-a-seat-s-coordinator-loop-can-end-and-leave-its-connection-open.md)** a seat's coordinator loop can end and leave its connection open — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t13/167: unfiled -->
+**[167](./167-a-coordinator-client-on-a-slow-link-redials-at-the-same-short-delay.md)** a coordinator client on a slow link redials at the same short delay — Owed · hardening · fix-optimization.
 
 <!-- owed/release-readiness/t13/168: unfiled -->
 
