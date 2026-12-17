@@ -1,0 +1,11 @@
+--- a/ios/ProxenosRoot/ProxenosRoot/ChangeDetailView.swift
++++ b/ios/ProxenosRoot/ProxenosRoot/ChangeDetailView.swift
+@@ -244,8 +244,6 @@
+             IconGuideLink()
+         }
+         .labelStyle(.reviewRow)
+-        .typesettingLanguage(
+-            Locale.Language(identifier: ApprovalRows.typesettingLanguageIdentifier))
+     }
+ 
+     private func facts(_ facts: [ChangeDetail.Fact]) -> some View {

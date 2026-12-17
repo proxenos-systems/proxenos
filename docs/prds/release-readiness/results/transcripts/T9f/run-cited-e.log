@@ -1,0 +1,13 @@
+START Wed Dec 16 21:06:28 PST 2026 HEAD 72d953ea0bb6892d8ed3219c2cf3efd73eae09bf dirty=0 load { 6.88 21.77 25.26 }
+a088fbfc0588c0c2c099bb85da8ee34e425085b43fdadbb4390e0af6e522e065  ios/ProxenosRoot/ProxenosRoot/ChangeDetailView.swift
+21a58c51107559468434da472570c2570fe0dca3c0e1bf51cfe8884178d4f12b  ios/ProxenosRoot/ProxenosRootTests/ApprovalScreenGlyphs.swift
+== APPLY e-literal-detail.patch
+Checking patch ios/ProxenosRoot/ProxenosRoot/ChangeDetailView.swift...
+Applied patch ios/ProxenosRoot/ProxenosRoot/ChangeDetailView.swift cleanly.
+spliced 86659eb189be0115f70057e255e17394035b0d759d273e5021410939139655f0  ios/ProxenosRoot/ProxenosRoot/ChangeDetailView.swift
+== E Wed Dec 16 21:06:28 PST 2026
+{"run_id":"20261217-050628Z-14405-000000","verdict":{"counts":{"tests":{"failed":1,"passed":0,"run":1,"skipped":0}},"evidence":"strong","kind":"met"}}
+RUN 20261217-050628Z-14405-000000 => met 1 0 1 (want met 1 0 1)
+restored Wed Dec 16 21:07:03 PST 2026
+END Wed Dec 16 21:07:03 PST 2026 dirty=0
+tree as at HEAD

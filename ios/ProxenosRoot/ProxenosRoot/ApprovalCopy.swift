@@ -44,11 +44,11 @@ enum BaselineHealth: Equatable {
         }
     }
 
-    var symbol: String {
+    var glyph: ApprovalGlyph {
         switch self {
-        case .intact: return "checkmark.shield.fill"
-        case .recovered: return "exclamationmark.triangle.fill"
-        case .lost, .unreadable: return "xmark.shield.fill"
+        case .intact: return .recordsIntact
+        case .recovered: return .recordsRecovered
+        case .lost, .unreadable: return .recordsLost
         }
     }
 
@@ -69,7 +69,7 @@ enum RestoreBadge {
     static let line =
         "Enter the fleet's installed epoch and grant-set sequence, read from a seat "
         + "you trust. The app never guesses."
-    static let symbol = "exclamationmark.arrow.trianglehead.2.clockwise.rotate.90"
+    static let glyph = ApprovalGlyph.restoreCheck
     /// The Details sheet: the banner's earlier full text, with "seq"
     /// spelled out as the desktop Grants pane labels it.
     static let details =
@@ -154,7 +154,7 @@ func errorCode(_ error: Error) -> String {
 /// this width and text size, and grows past it rather than truncating; the
 /// Details slot is held even where there is nothing to show.
 struct StatusRow: View {
-    let symbol: String
+    let glyph: ApprovalGlyph
     let tint: Color
     let title: String
     let line: String
@@ -164,10 +164,10 @@ struct StatusRow: View {
     @ScaledMetric(relativeTo: .callout) private var iconWidth: CGFloat = 26
 
     init(
-        symbol: String, tint: Color, title: String, line: String,
+        glyph: ApprovalGlyph, tint: Color, title: String, line: String,
         showDetails: (() -> Void)?
     ) {
-        self.symbol = symbol
+        self.glyph = glyph
         self.tint = tint
         self.title = title
         self.line = line
@@ -176,7 +176,7 @@ struct StatusRow: View {
 
     init(_ health: BaselineHealth, showDetails: (() -> Void)?) {
         self.init(
-            symbol: health.symbol, tint: health.tint, title: health.title, line: health.line,
+            glyph: health.glyph, tint: health.tint, title: health.title, line: health.line,
             showDetails: showDetails)
     }
 
@@ -211,7 +211,7 @@ struct StatusRow: View {
                     .accessibilityHidden(showDetails == nil)
             }
         } icon: {
-            Image(systemName: symbol)
+            glyph.image
                 .foregroundStyle(tint)
                 .frame(width: iconWidth)
                 .accessibilityHidden(true)
@@ -224,14 +224,14 @@ struct StatusRow: View {
 /// stays first and red (the revocation triple-loudness's first leg).
 struct GrantSectionHeader: View {
     let text: String
-    let symbol: String
+    let glyph: ApprovalGlyph
     let tint: Color
 
     var body: some View {
         Label {
             Text(text).font(.callout.bold())
         } icon: {
-            Image(systemName: symbol)
+            glyph.image
                 .foregroundStyle(tint)
                 .accessibilityHidden(true)
         }

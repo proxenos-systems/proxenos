@@ -105,3 +105,10 @@ prints the two largest units, rounded down, with `about` when the rounding
 dropped a remainder (`(6480293 s)` reads "about 75 days"). Pinned by
 `ApprovalCopyTests` and `GrantDurationText`. Still open here: the petname
 truncation and the missing relay line on a membership change.
+
+## release-readiness/T9f (2026-12-16): the petname truncation is gone
+
+What B's row cut at "bull…" was the first confirmation word, not the petname. Since #859 a removed
+member's row shows that text whole, and since #958 a check holds the row to that at five widths and
+four text sizes, with a 28-character name; a 64-byte name in that row is not tested. Still open here:
+the missing relay line on a membership change.

@@ -6,11 +6,11 @@ import Observation
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The one screen of LLM Root: create the Secure-Enclave root, import
-/// a ceremony request, review the diff against this phone's OWN baseline,
-/// sign the next epoch, export the artifacts, and display the root public
-/// key as a QR code. A signing ceremony tool and nothing else — not the
-/// fleet UI, never a harness.
+/// The first screen of LLM Root: create the Secure-Enclave root, import
+/// a ceremony request, open its review (`ReviewView`, where the diff against
+/// this phone's OWN baseline is read and the next epoch signed), export the
+/// artifacts, and display the root public key as a QR code. A signing
+/// ceremony tool and nothing else — not the fleet UI, never a harness.
 ///
 /// Signed artifacts PERSIST (byzantion/5.2, the `future/0044` fix): every
 /// signed epoch's root-pub + snapshot are written under the app's Documents
@@ -33,7 +33,7 @@ struct ContentView: View {
     @State private var model = CeremonyModel()
     @State private var showImporter = false
     @State private var showRootQR = false
-    @State private var details: BaselineDetails?
+    @State private var showReview = false
     /// The error the sheet is showing: a swipe-dismissal clears only that
     /// one, never a newer error that arrived during it.
     @State private var shownErrorID: UUID?
@@ -91,8 +91,11 @@ struct ContentView: View {
                     .disabled(model.busy)
 
                     if model.request != nil {
-                        baselineStatus
-                        ApprovalRows(model: model)
+                        Button {
+                            showReview = true
+                        } label: {
+                            Text(verbatim: ApprovalShortCopy.reopen)
+                        }
                     }
                 }
 
@@ -148,6 +151,15 @@ struct ContentView: View {
                 allowedContentTypes: [.json]
             ) { result in
                 model.importRequest(result)
+                showReview = model.request != nil
+            }
+            .navigationDestination(isPresented: $showReview) {
+                ReviewView(model: model, close: { showReview = false })
+            }
+            // Signing completes the ceremony and clears the request: the
+            // review closes with it, onto the signed epoch's export.
+            .onChange(of: model.request == nil) { _, cleared in
+                if cleared { showReview = false }
             }
             .sheet(isPresented: $showRootQR) {
                 if let hex = model.rootPublicKeyHex,
@@ -157,21 +169,63 @@ struct ContentView: View {
                         .ringBanner()
                 }
             }
-            .sheet(item: $details) { details in
-                BaselineDetailsSheet(details: details)
-                    .ringBanner()
+        }
+        // On the stack, not the first screen: a refusal to sign is shown
+        // over the review.
+        .sheet(
+            item: Binding(
+                get: { model.lastError },
+                set: { if $0 == nil, let id = shownErrorID { model.dismissError(id: id) } })
+        ) { error in
+            // The presented error itself, not the model's current one:
+            // the sheet keeps its text while it slides away.
+            ErrorSheet(error: error) { model.dismissError(id: error.id) }
+                .ringBanner()
+                .onAppear { shownErrorID = error.id }
+        }
+    }
+}
+
+/// The review of an imported request, on its own screen: where it came
+/// from, this phone's records, every change, and signing last. Closing it
+/// signs nothing and keeps the request loaded.
+struct ReviewView: View {
+    @Bindable var model: CeremonyModel
+    let close: () -> Void
+    @State private var details: BaselineDetails?
+    @State private var openChange: Int?
+
+    var body: some View {
+        Form {
+            // Signing clears the request and reloads the baseline before this
+            // screen has slid away: with no request there is nothing to
+            // review, and the next epoch must not show here with a sign
+            // button (future/0066).
+            if model.request != nil {
+                Section {
+                    ReviewHeader(pendingEpoch: model.pendingEpoch)
+                    baselineStatus
+                    ApprovalRows(
+                        model: model,
+                        openDetails: { openChange = $0 },
+                        close: close)
+                }
             }
-            .sheet(
-                item: Binding(
-                    get: { model.lastError },
-                    set: { if $0 == nil, let id = shownErrorID { model.dismissError(id: id) } })
-            ) { error in
-                // The presented error itself, not the model's current one:
-                // the sheet keeps its text while it slides away.
-                ErrorSheet(error: error) { model.dismissError(id: error.id) }
-                    .ringBanner()
-                    .onAppear { shownErrorID = error.id }
-            }
+        }
+        .labelStyle(.reviewRow)
+        // The records' rows and the loss path's are approved from too: no
+        // added hyphen in them either. Their long texts are `verbatim`: a
+        // localizable literal does not take this setting.
+        .typesettingLanguage(
+            Locale.Language(identifier: ApprovalRows.typesettingLanguageIdentifier))
+        .navigationTitle(Text(verbatim: "Review this request"))
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(item: $openChange) { index in
+            ChangeDetailView(model: model, index: index)
+        }
+        .sheet(item: $details) { details in
+            BaselineDetailsSheet(details: details)
+                .ringBanner()
         }
     }
 
@@ -192,7 +246,7 @@ struct ContentView: View {
         // this surface mirrors the loss path's field + explicit toggle.
         if model.restoreReconciliationNeeded {
             StatusRow(
-                symbol: RestoreBadge.symbol, tint: .red, title: RestoreBadge.title,
+                glyph: RestoreBadge.glyph, tint: .red, title: RestoreBadge.title,
                 line: RestoreBadge.line,
                 showDetails: {
                     details = BaselineDetails(title: RestoreBadge.title, text: RestoreBadge.details)
@@ -208,7 +262,7 @@ struct ContentView: View {
 
             Toggle(isOn: $model.restoreConfirmed) {
                 Text(
-                    "I read both numbers from a seat I trust, not from this request"
+                    verbatim: "I read both numbers from a seat I trust, not from this request"
                 )
                 .font(.footnote)
             }
@@ -244,7 +298,7 @@ struct ContentView: View {
 
             Toggle(isOn: $model.lossConfirmed) {
                 Text(
-                    "I understand this ceremony signs epoch "
+                    verbatim: "I understand this ceremony signs epoch "
                         + "\(recovered.lastSignedEpoch + 1) from the recovered records"
                 )
                 .font(.footnote)
@@ -279,7 +333,7 @@ struct ContentView: View {
 
             Toggle(isOn: $model.lossConfirmed) {
                 Text(
-                    "I verified the last-signed epoch and grant-set sequence independently"
+                    verbatim: "I verified the last-signed epoch and grant-set sequence independently"
                 )
                 .font(.footnote)
             }

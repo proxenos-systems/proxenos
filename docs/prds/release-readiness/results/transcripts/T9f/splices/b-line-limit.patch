@@ -1,0 +1,20 @@
+--- a/ios/ProxenosRoot/ProxenosRoot/MembershipRows.swift
++++ b/ios/ProxenosRoot/ProxenosRoot/MembershipRows.swift
+@@ -43,7 +43,7 @@
+                 .font(.body.monospaced().bold())
+                 .foregroundStyle(color)
+             VStack(alignment: .leading) {
+-                Text(title)
++                Text(title).lineLimit(1)
+                 Text(detail)
+                     .font(.footnote.monospaced())
+                     .foregroundStyle(.secondary)
+@@ -158,7 +158,7 @@
+             ApprovalGlyph.relay.image
+                 .foregroundStyle(color)
+             VStack(alignment: .leading) {
+-                Text(title)
++                Text(title).lineLimit(1)
+                 Text(detail)
+                     .font(.footnote.monospaced())
+                     .foregroundStyle(.secondary)

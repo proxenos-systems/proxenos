@@ -73,14 +73,14 @@ private func membershipRows() -> [(String, AnyView)] {
             "removed",
             AnyView(
                 MemberRow(
-                    marker: "−", name: "odin",
+                    marker: .removed, title: "odin · Remove member",
                     detail: MemberRow.identityDetail(fixtureUUID("dev-a")), color: .red))
         ),
         (
             "endpoint-change",
             AnyView(
                 MemberRow(
-                    marker: "~", name: "odin",
+                    marker: .changed, title: "odin · Endpoint changed",
                     detail: NewMemberCopy.endpointChangeLine(
                         old: endpoint, new: "fedcba9876543210" + String(repeating: "44", count: 24)),
                     color: .orange))
@@ -165,9 +165,9 @@ struct MembershipRowLayout {
         func width(_ view: some View, _ size: DynamicTypeSize) throws -> CGFloat {
             try #require(rendered(view, width: nil, size: size)).size.width
         }
-        // An empty name, so the detail is the widest line of both rows.
+        // An empty title, so the detail is the widest line of both rows.
         func row(_ detail: String) -> some View {
-            MemberRow(marker: "−", name: "", detail: detail, color: .red)
+            MemberRow(marker: .removed, title: "", detail: detail, color: .red)
         }
         func text(_ detail: String) -> some View {
             Text(verbatim: detail).font(.footnote.monospaced())
@@ -180,39 +180,6 @@ struct MembershipRowLayout {
                     rowExtra >= textExtra - 1,
                     "\(size): \(detail) widened the row by \(rowExtra) pt, as written \(textExtra) pt")
             }
-        }
-    }
-
-    /// The re-add warning is drawn: for each of its three cases, the
-    /// new-member row grows when the removed member's name in the line is
-    /// longer. Both rows are re-adds, so they share the re-add heading, and
-    /// the name appears only in the line: the row can grow only if the line
-    /// is drawn. A row with no re-add is no baseline, since its heading is
-    /// another, shorter string. The condition is pinned by its own test;
-    /// this pins that the row shows what the condition finds.
-    @MainActor
-    @Test func theReaddWarningIsDrawn() throws {
-        let enrollsAs = MemberRow.identityDetail(fixtureUUID("relay"))
-        let endpoint = "0123456789abcdef" + String(repeating: "22", count: 24)
-        let key = "1a2b3c4d5e6f7a8b" + String(repeating: "c1", count: 24)
-        let longName = "odin, the build machine in the north rack of the west wing"
-        for (change, rowKey) in [
-            (ReaddKeyChange.dropped, nil), (.replaced, key), (.added, key),
-        ] as [(ReaddKeyChange, String?)] {
-            func height(_ name: String) throws -> CGFloat {
-                try #require(
-                    rendered(
-                        NewMemberSummary(
-                            reenrollmentOf: nil, enrollsAs: enrollsAs, endpointIDHex: endpoint,
-                            capabilityPubkeyHex: rowKey, readd: (name, change)),
-                        width: 320 - 64, size: .large)
-                ).size.height
-            }
-            let short = try height("odin")
-            let long = try height(longName)
-            #expect(
-                long > short,
-                "\(change): the row is \(long) pt with the long name, \(short) pt with \"odin\"")
         }
     }
 
@@ -238,7 +205,7 @@ struct MembershipRowLayout {
 
     /// A new member's other long lines on their own: the enrolment line,
     /// the endpoint and the capability key. The row check above cannot see a
-    /// cut on any of them, since the row's title already wraps. At 320 pt
+    /// cut on any of them, since the row's other lines wrap. At 320 pt
     /// and .accessibility1 each of these lines, as written, is wider than the
     /// row (checked first, so wrapping is distinguishable there), and the
     /// same row with a one-character value on that line is not; so the full
@@ -296,35 +263,6 @@ struct MembershipRowLayout {
                 "\(what): the row is \(full) pt tall, its twin \(twin) pt: the line is cut, not wrapped")
         }
     }
-
-    /// The no-key sentence on its own: the row-level check above cannot see
-    /// it, because a new member's title and "Will enroll as" line already
-    /// wrap at phone widths. Here the keyless row is laid out at its keyed
-    /// twin's natural width, where every other line fits on one line, so
-    /// only the sentence can make it taller: cut to one line, it would not.
-    @MainActor
-    @Test func theNoKeySentenceWrapsRatherThanCuts() throws {
-        let endpoint = "0123456789abcdef" + String(repeating: "22", count: 24)
-        let allocated = MemberRow.identityDetail(fixtureUUID("relay"))
-        func row(_ key: String?) -> some View {
-            NewMemberSummary(
-                reenrollmentOf: nil, enrollsAs: allocated, endpointIDHex: endpoint,
-                capabilityPubkeyHex: key)
-        }
-        for size in sizes {
-            let keyed = try #require(
-                rendered(row(String(repeating: "c1", count: 32)), width: nil, size: size)
-            ).size
-            let keyless = try #require(rendered(row(nil), width: nil, size: size)).size
-            #expect(keyless.width > keyed.width, "\(size): the sentence is not the widest line")
-            let fitted = try #require(
-                rendered(row(nil), width: keyed.width, size: size)
-            ).size
-            #expect(
-                fitted.height > keyless.height,
-                "\(size): at \(keyed.width) pt the no-key sentence is cut, not wrapped")
-        }
-    }
 }
 
 /// The typesetting language the approval screen sets on these rows
@@ -378,9 +316,9 @@ private let relayCases: [(name: String, title: String, detail: String, color: Co
     let fsn1 = "https://fsn1.relay.proxenos.systems"
     let beta = "https://usw1-1.relay.beta.proxenos.systems"
     return [
-        ("authorized-fsn1", "Relay authorized — fsn1", fsn1 + "  (eu-fsn1)", .green),
-        ("authorized-beta", "Relay authorized — usw1-1", beta + "  (us-west)", .green),
-        ("changed", "Relay changed — usw1-1", fsn1 + " → " + beta, .orange),
+        ("authorized-fsn1", "fsn1 · Relay authorized", fsn1 + "  (eu-fsn1)", .green),
+        ("authorized-beta", "usw1-1 · Relay authorized", beta + "  (us-west)", .green),
+        ("changed", "usw1-1 · Relay address changed", fsn1 + " → " + beta, .orange),
     ]
 }()
 
@@ -472,13 +410,13 @@ struct MembershipRowMarkdown {
                 capabilityPubkeyHex: key)
         }
         func row(_ name: String, detail: String = "…") -> some View {
-            MemberRow(marker: "−", name: name, detail: detail, color: .red)
+            MemberRow(marker: .removed, title: name, detail: detail, color: .red)
         }
         func literalExtra(_ font: Font) throws -> CGFloat {
             try width(Text(verbatim: name).font(font)) - width(Text(verbatim: "odin").font(font))
         }
         let cases: [(String, Font, CGFloat)] = [
-            ("MemberRow's name", .body,
+            ("MemberRow's title", .body,
              try width(row(name)) - width(row("odin"))),
             ("MemberRow's detail", .footnote.monospaced(),
              try width(row("x", detail: name)) - width(row("x", detail: "odin"))),

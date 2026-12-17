@@ -52,8 +52,9 @@ execute before the sitting; check it live and record what you saw.
   new root's. Audit rows written before the switch keep the old uuids
   (the B4 §13 seam; nothing renames the past).
 - **The genesis is an INVENTORY, not a diff.** A fresh phone has no
-  baseline, so the approver sees every member as a "New machine — keys
-  match no current member" row: no removals, no continuity marker. That is
+  baseline, so the approver sees every member as an "Add machine" row (its
+  Details, and older builds' rows, say "New machine — keys match no current
+  member"): no removals, no continuity marker. That is
   acceptable only because N is small and **each row's endpoint is checked
   at that member's seat before signing** (§5). Every later epoch is a diff
   again.
@@ -270,13 +271,16 @@ Per proxd seat:
    baseline (nothing signed yet; the test mesh's 2026-09-30 genesis went
    through this screen, test-mesh.md §Setup 4 **(verify)** — a fresh root
    that asks for "last signed" numbers is answered 0 and 0, because it has
-   signed nothing), one "New machine — keys match no current member" row
-   per member, each with
-   "Will enroll as …<uuid> · <words>" and "endpoint <8 hex>…"; the relay set
-   as composed; the grant plane untouched.
+   signed nothing), one "Add machine" row per member (an older build's row
+   reads "New machine — keys match no current member"), each with
+   "Will enroll as …<uuid> · <words>" and "endpoint <16 hex>…"; the relay set
+   as composed, each relay a "Relay authorized" row that also says "If you
+   only expected a renewal, check with the sender first.", with "Close
+   without signing" highlighted (a fresh root has no relay yet, so both are
+   expected here); the grant plane untouched.
 3. **The inventory check, at each member's seat, before signing.** For
    each row, at that seat: `proxenos-test-client fleet status | jq -r
-   .endpoint_id` begins with the row's 8 hex. agora's row matches fsn1's
+   .endpoint_id` begins with the row's 16 hex. agora's row matches fsn1's
    coordinator key (its `endpoint_id` in `dump-old.json` under agora's old
    uuid), pub's matches `~/m24-artifacts/` (B4 §10). Record each row's
    "Will enroll as" uuid fragment and words (photo is fine). Edit the

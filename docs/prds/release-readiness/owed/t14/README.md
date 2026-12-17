@@ -6,9 +6,9 @@
 
 **[01](./01-the-subscription-store-binds-a-renewal-only-while-the-subscription-page-is-open.md)** the subscription store binds a renewal only while the subscription page is open — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t14/02: unfiled -->
+**[02](./02-the-phones-request-building-steps-do-not-use-the-approval-screens-icons.md)** The phone's request-building steps do not use the approval screen's icons — Owed · deferred-feature · later-phase.
 
-<!-- owed/release-readiness/t14/03: unfiled -->
+**[03](./03-the-approval-screens-source-check-does-not-see-a-navigation-links-or-a-screen-titles-literal.md)** The approval screen's source check does not see a navigation link's or a screen title's literal — Owed · hardening · cost.
 
 <!-- owed/release-readiness/t14/04: unfiled -->
 
