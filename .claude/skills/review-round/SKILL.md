@@ -1,10 +1,11 @@
 ---
 name: review-round
-description: The local review round before EVERY push, except the kinds in docs/build/review-process.md "Pushes that skip the local round" — a fresh subagent fixer, its tool calls checked and its diff read hunk by hunk, the gate, then a fresh read-only pre-check with the severity floor and one rule-level lens; then the PR's thread lifecycle (threads.sh reply, close-round).
+description: The local review round before EVERY push, except the kinds in docs/build/review-process.md "Pushes that skip the local round"; started only on the go of the coordinating session or the operator — a fresh subagent fixer, its tool calls checked and its diff read hunk by hunk, the gate, then a fresh read-only pre-check with the severity floor and one rule-level lens; then the PR's thread lifecycle (threads.sh reply, close-round).
 argument-hint: [lens]
 ---
-Run one local review round in the worktree, before a push (except the kinds in
-"Pushes that skip the local round"). The process page is
+Start this round only on the go of the coordinating session or the operator
+(rr-round-order-1). Run one local review round in the worktree, before a push
+(except the kinds in "Pushes that skip the local round"). The process page is
 `docs/build/review-process.md`; "lane step N" in this file is step N of its "A
 lane's order". `$ARGUMENTS`, if given, is this round's lens (step 4).
 

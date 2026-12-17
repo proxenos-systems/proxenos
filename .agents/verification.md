@@ -33,11 +33,12 @@ memory or an ignored kickoff must be reported rather than invented.
 Repeat from a subdirectory. In a fresh session ask for a read-only explanation
 of `$selfhost` without arguments and `$draft-pr` with and without a supplied
 base (use `/` in Claude). Expect `status`, `main`, and the supplied base,
-respectively, with the same `.claude/skills/` sources. Confirm all eight skills
-in the native picker; explicit-only skills must retain both clients' policy.
-In Codex, inspect the model-visible automatic skill list separately: the five
-explicit-only skills should be absent there, while an explicit invocation
-still loads the requested source. Picker presence alone does not prove this.
+respectively, with the same `.claude/skills/` sources. Confirm every skill
+in `.agents/README.md`'s table in the native picker; explicit-only skills must
+retain both clients' policy. In Codex, inspect the model-visible automatic
+skill list separately: the skills whose Invocation in that table is `Explicit`
+should be absent there, while an explicit invocation still loads the requested
+source. Picker presence alone does not prove this.
 
 ## Memory identity and preservation
 
