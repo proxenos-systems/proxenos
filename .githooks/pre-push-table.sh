@@ -46,6 +46,13 @@
 #  25. a clean binary file                             → passes
 #  26. a binary copied from an edited one holding a denylisted address,
 #      under the user's diff.renames=copies             → blocked (a copy is new)
+#   and which lines are the branch's, each on a branch already on the remote:
+#  27. a denylisted line on origin/main, brought in by a merge of main → passes
+#  28. the branch's own denylisted line, in this push  → blocked
+#  29. the branch's own, pushed earlier, still in the tip → blocked
+#  30. a denylisted line written in the merge commit   → blocked
+#  31. a stale origin/main, main's denylisted line merged in → blocked (fails closed)
+#  32. no origin/main, the branch's own denylisted line → blocked (never a skip)
 #
 # And the avf lane, on the Darwin/arm64 shims with a FAKE scripts/gate.sh
 # (gate.sh avf itself takes the mac-dev lock: scripts/gate-avf-lock-table.sh):
@@ -253,6 +260,37 @@ row "26 a binary copy of a file holding a denylisted address, diff.renames=copie
      g add -A && g commit -qm "copy src.bin"
      base="$src" GIT_CONFIG_PARAMETERS="'diff.renames=copies'" run_hook "$(g rev-parse HEAD)")"
 
+# What the diff is read against. main gains a denylisted line; each branch has
+# a clean first commit on the remote (`base=` is that remote tip). Every message
+# is clean, so a block here is the diff's.
+merge_main() { g merge -q --no-ff -m "merge main" "$main_tip" && g rev-parse HEAD; }
+g checkout -q -b main27 "$base"
+main_tip="$(put "relay $pub" m.txt)"
+g update-ref refs/remotes/origin/main "$main_tip"
+g checkout -q -b a27 "$base"
+row "27 main's denylisted line, brought in by a merge → passes" 0 \
+  "$(r="$(put ok a.txt)"; c="$(merge_main)"; base="$r" run_hook "$c")"
+g checkout -q -b a28 "$base"
+row "28 the branch's own denylisted line, in this push → blocked" 1 \
+  "$(r="$(put ok a.txt)"; merge_main >/dev/null; c="$(put "relay $pub" b.txt)"; base="$r" run_hook "$c")"
+g checkout -q -b a29 "$base"
+row "29 the branch's own, pushed earlier, a clean commit on top → blocked" 1 \
+  "$(r="$(put "relay $pub" a.txt)"; c="$(put ok b.txt)"; base="$r" run_hook "$c")"
+g checkout -q -b a30 "$base"
+row "30 a denylisted line written in the merge commit → blocked" 1 \
+  "$(r="$(put ok a.txt)"; merge_main >/dev/null; echo "relay $pub" >"$repo/b.txt"
+     g add -A && g commit -q --amend --no-edit; base="$r" run_hook "$(g rev-parse HEAD)")"
+g update-ref refs/remotes/origin/main "$base"   # stale: main has moved on
+g checkout -q -b a31 "$base"
+row "31 a stale origin/main, main's line merged in → blocked" 1 \
+  "$(r="$(put ok a.txt)"; c="$(merge_main)"; base="$r" run_hook "$c")"
+g update-ref -d refs/remotes/origin/main
+g checkout -q -b a32 "$base"
+row "32 no origin/main, the branch's own denylisted line → blocked" 1 \
+  "$(r="$(put ok a.txt)"; c="$(put "relay $pub" b.txt)"; base="$r" run_hook "$c")"
+row "32 … said as the address on b.txt:1, not a dead diff" yes \
+  "$(grep -q 'b.txt:1: denylisted address' "$root/out" && echo yes || echo no)"
+
 # --- the avf lane: the launchd stamp current, so only win and avf run.
 g checkout -q -b avf "$base"
 # shellcheck disable=SC2016  # the fake's body expands when it runs
@@ -277,5 +315,5 @@ g checkout -q main
 # Nothing left behind: every temporary worktree was removed.
 [[ "$(g worktree list | wc -l | tr -d ' ')" == 1 ]] || { echo "FAIL a temporary worktree was left registered"; g worktree list; fail=1; }
 
-((fail == 0)) && echo "pre-push-table: OK (29 rows)"
+((fail == 0)) && echo "pre-push-table: OK (35 rows)"
 exit "$fail"
