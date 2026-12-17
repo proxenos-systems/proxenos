@@ -30,8 +30,11 @@ that draft, check that `Proxenos.app/Contents/Resources/THIRD-PARTY-LICENSES.txt
 AppImage's `usr/share/licenses/proxenos/THIRD-PARTY-LICENSES.txt` are present and non-empty.
 
 At every tag, read the `licence-texts` job's summary. A "Lapsed licence clarifications" table
-lists the crates whose pinned licence file changed, so each shipped a generic text instead; re-pin
-or drop each entry (`tools/licences/README.md`). It never fails the run (rr-licence-texts-34).
+lists the crates whose pinned licence file changed, so each shipped what cargo-about found unaided,
+often a generic text; re-pin or drop each entry (`tools/licences/README.md`). It never fails the run
+(rr-licence-texts-34). One lapse is expected: curve25519-dalek 5.1.0, whose own whole LICENSE, three
+holders, ships that way. Its entry stays for 4.1.3 until `owed/release-readiness/t9/142`. A lapse
+that names another version is not expected: read it.
 
 ## Tags
 

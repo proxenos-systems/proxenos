@@ -7,6 +7,8 @@
 # Run:  cargo deny --manifest-path ee/Cargo.toml check licenses sources bans
 #       (PR-blocking in ci.yml's ee job, the only enforcer: scripts/gate.sh runs
 #       no cargo-deny step)
+#       cargo deny --manifest-path ee/Cargo.toml check advisories
+#       (scheduled, non-blocking: advisories.yml)
 
 [graph]
 # Same shipped-target scoping as the root file (see the rationale there);
@@ -64,6 +66,9 @@ deny = [
     { crate = "p521@0.13", reason = "RUSTSEC-2026-0387 guard (t9/30)" },
     { crate = "elliptic-curve@0.13", reason = "RUSTSEC-2026-0387 guard (t9/30)" },
     { crate = "crypto-bigint@0.5", reason = "RUSTSEC-2026-0387 guard (t9/30)" },
+    # As in the root file: the RUSTSEC-2026-0620 ignore below accepts 4.1.3 and
+    # would also hide 5.0.0, whose affected code a stable rustc can compile.
+    { name = "curve25519-dalek", version = ">=5.0.0-pre.0, <5.1.0", reason = "RUSTSEC-2026-0620 version guard (t9/142)" },
 ]
 
 [sources]
@@ -72,3 +77,12 @@ deny = [
 # flags.
 unknown-registry = "deny"
 unknown-git = "deny"
+
+[advisories]
+# The root file's house rule: every ignore is an accepted risk the operator
+# ruled, with a written reason and a revisit trigger. The evidence is in
+# docs/release-engineering-followups.md, advisory table.
+ignore = [
+    { id = "RUSTSEC-2026-0620", reason = "Accepted risk (operator, 2026-12-15). curve25519-dalek 4.1.3 AVX-512 miscomputation; via ed25519-dalek 2.2.0 <- proxenos-mesh-cert; that code is compiled only by a nightly rustc. Revisit: the move to ed25519-dalek 3 (owed/release-readiness/t9/142)." },
+    { id = "RUSTSEC-2026-0459", reason = "Accepted risk (operator, 2026-12-16). Bundled SQLite in libsqlite3-sys 0.30.1; via sqlx 0.8.6; needs a database and -wal pair written by a less trusted party, and entitlementd opens only its own store. Revisit: an MSRV of 1.94 and sqlx 0.9.1 or later (owed/release-readiness/t9/143)." },
+]
