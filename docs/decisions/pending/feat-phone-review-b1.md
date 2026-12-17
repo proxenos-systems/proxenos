@@ -1,13 +1,13 @@
 | Id | Date | Decision |
 |---|---|---|
-| rr-phone-review-b1-28 | 2026-12-16 | Operator: the icon guide gains "Records recovered", with a sample of its status row; a request that leaves members and relays alone but changes the grants says only "Members and relays stay the same". Arbiter: so does one that signs the same grants again. [§](#rr-phone-review-b1-28--two-wordings-from-the-reviews-review) |
+| rr-phone-review-b1-28 | 2026-12-16 | Operator: the icon guide gains "Records recovered", with a sample of its status row; a request that leaves members and relays alone but changes the grants says only "Members and relays stay the same". Arbiter: so does one that signs the same grants again, and a refused request shows neither line. [§](#rr-phone-review-b1-28--two-wordings-from-the-reviews-review) |
 | rr-dist13-relay-row-1 | 2026-12-16 | Operator: DIST-13's list of required fixes describes the row for a changed relay instead of quoting its name, which the reworked review changed; the condition is the same. [§](#rr-dist13-relay-row-1--dist-13-describes-the-changed-relay-row) |
 | rr-phone-review-b1-1 | 2026-12-16 | Operator, with the arbiter's reversible picks: the reworked review's new strings are approved word for word; "Close without signing" leaves the review and keeps the request loaded; t9/50 closes with the review PR, the composer-steps line a stated deviation carried by a new owed item; the review's warning sits beside relay, removal and key changes in a file request; status glyphs and the text markers join the icon guide, and grant cards join the detail sequence. [§](#rr-phone-review-b1-1--the-reworked-approval-reviews-strings-and-shape) |
 
 ### rr-phone-review-b1-28 — two wordings from the review's review
 
 - **Date:** 2026-12-16
-- **Decided by:** operator (the two wordings); arbiter, told to the operator for veto (the same grants signed again)
+- **Decided by:** operator (the two wordings); arbiter, told to the operator for veto (the same grants signed again, and a refused request)
 - **Status:** in force
 - **Question:** The review of #958 asked about two lines of the approved wording:
   - the icon guide explained the orange triangle only as a change to check, while the same triangle stands beside "Baseline recovered", which is no change;
@@ -15,9 +15,10 @@
 - **Decision:**
   - the guide gains one line with the triangle, "Records recovered", "e.g. Baseline recovered", beside the lines for intact and for lost records;
   - when members and relays are unchanged and the request changes grants, the screen shows "Members and relays stay the same"; the longer line stays when nothing changes;
-  - a request that signs the same grants again takes the shorter line too.
-- **Why:** The reasons the arbiter put to the operator: the guide should explain each mark where it stands, and the first line of a request that revokes grants should not call it a renewal. The operator gave none of their own. The arbiter's, for the same grants signed again: the grant set is replaced and its sequence moves, so it is not the case where nothing changes.
-- **Supersedes:** rr-phone-review-b1-1 (in part: the unchanged-members line when the request replaces the grant set)
+  - a request that signs the same grants again takes the shorter line too;
+  - a request the phone refuses shows neither line.
+- **Why:** The reasons the arbiter put to the operator: the guide should explain each mark where it stands, and the first line of a request that revokes grants should not call it a renewal. The operator gave none of their own. The arbiter's, for the same grants signed again: the grant set is replaced and its sequence moves, so it is not the case where nothing changes. For a refused request: the line could be false there, because the comparison skips a member this phone does not know and counts a dropped capability key as unchanged.
+- **Supersedes:** rr-phone-review-b1-1 (in part: the unchanged-members line when the request replaces the grant set or is refused)
 
 ### rr-dist13-relay-row-1 — DIST-13 describes the changed-relay row
 

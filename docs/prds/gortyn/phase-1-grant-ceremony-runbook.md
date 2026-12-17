@@ -223,7 +223,8 @@ row with its full text behind its Details button (ⓘ). In screen order —
 Membership (continuing members are a count, "N unchanged", listed under
 "View unchanged"; with no member or relay change, the line "Members and
 relays stay the same", or "Renew member certificates · members and relays
-stay the same" when the request leaves the grants alone too; there is
+stay the same" when the request leaves the grants alone too; a refused
+request shows neither; there is
 no separate Relays screen: a relay change shows as its own row, the relay's
 name then "Relay authorized", "Relay removed", "Relay address changed" or
 "Relay region changed", and a
@@ -232,7 +233,7 @@ request whose relay list is empty adds the banner
 every relay change, removed member, endpoint change and capability-key
 change also says "If you only expected a renewal, check with the sender
 first.", and "Close without signing" is then highlighted: expected when the
-manifest makes that change)
+request was composed to make that change)
 → **Grant plane**: `Grant set: sequence
 (last) → $SEQ`, the cadence row, the fleet-scope row, then the sections —
 REVOKED first and always expanded (first ceremony: none), REISSUED (§3's

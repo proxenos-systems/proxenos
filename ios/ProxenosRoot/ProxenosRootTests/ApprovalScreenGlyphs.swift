@@ -1106,54 +1106,98 @@ struct ApprovalChangeDetail {
     }
 
     /// With members and relays unchanged, the review speaks of a renewal
-    /// only when the grant set stays as it is too. Each line is found by
-    /// its length and width, as the warning above.
+    /// only when the grant set stays as it is too, and a refused request
+    /// gets neither line: its diff can miss what the refusal names. Each
+    /// line is found by its length and width, as the warning above.
     @MainActor
     @Test func theReviewCallsOnlyAPlainRenewalARenewal() throws {
-        let renewal = drawnTexts(
-            of: Text(verbatim: "Renew member certificates · members and relays stay the same")
-                .font(.footnote))
-        let unchanged = drawnTexts(
-            of: Text(verbatim: "Members and relays stay the same").font(.footnote))
-        let renewalText = try #require(renewal.first)
-        let unchangedText = try #require(unchanged.first)
+        let renewal = "Renew member certificates · members and relays stay the same"
+        let unchanged = "Members and relays stay the same"
         let host = "api.example"
         let first = egressRecord("egr-a", host: host)
         let second = egressRecord("egr-b", host: host)
         let longer = egressRecord("egr-a", host: host, expiresAt: t0 + 172_800)
-        // The standing set, the requested one (nil: no grant block), and how
-        // many grants the request adds, changes and revokes.
-        let cases: [(
-            name: String, standing: [CeremonyRequest.GrantRecord],
-            requested: [CeremonyRequest.GrantRecord]?, counts: [Int]
-        )] = [
-            ("grants untouched", [first], nil, [0, 0, 0]),
-            ("a grant added", [first], [first, second], [1, 0, 0]),
-            ("a grant changed", [first], [longer], [0, 1, 0]),
-            ("a grant revoked", [first, second], [first], [0, 0, 1]),
-            ("the same grants signed again", [first], [first], [0, 0, 0]),
-        ]
-        for (name, standing, requested, counts) in cases {
-            let model = model(
-                grants: requested.map {
-                    .replace(.init(installedSeq: 3, refreshIntervalSecs: nil, records: $0))
-                } ?? .none,
-                baselineGrants: GrantPlaneBaseline(
-                    lastSignedSeq: 3, records: standing.map { GrantBaselineRecord($0) }),
+        // A request that replaces the grant set. `standing` is nil for a
+        // phone that has signed none.
+        func replacing(
+            _ standing: [CeremonyRequest.GrantRecord]?, by requested: [CeremonyRequest.GrantRecord],
+            interval: UInt64? = nil, rebuilt: UInt64? = nil
+        ) -> CeremonyModel {
+            model(
+                grants: .replace(
+                    .init(
+                        installedSeq: standing == nil ? 0 : 3, refreshIntervalSecs: interval,
+                        records: requested)),
+                baselineGrants: standing.map {
+                    GrantPlaneBaseline(
+                        lastSignedSeq: 3, records: $0.map { GrantBaselineRecord($0) },
+                        rebuiltFromAnchorAtSeq: rebuilt)
+                },
                 diff: emptyDiff(unchanged: [seatMember]))
-            let change = model.grantDiff?.change
-            try #require((change == nil) == (requested == nil), "\(name)")
+        }
+        // A request the phone refuses, with the diff the import computes.
+        func refused(
+            _ existing: [CeremonyRequest.Existing], relays: [CeremonyRequest.Relay] = [fsn1],
+            recordsLost: Bool = false
+        ) -> CeremonyModel {
+            let refused = model(
+                existing: existing, relays: relays,
+                diff: MembershipDiff.compute(
+                    baseline: recordsLost ? [] : [seatMember], baselinePetnames: nil,
+                    baselineTombstones: nil, baselineRelays: recordsLost ? nil : [fsn1],
+                    existing: existing, new: [], requestedRelays: relays))
+            if recordsLost { refused.baseline = nil }
+            return refused
+        }
+        let known = CeremonyRequest.Existing(
+            uuid: seat, endpointIDHex: endpoint(1), capabilityPubkeyHex: key(1))
+        let ghost = fixtureUUID("ghost")
+        // `counts`: the grants added, changed and revoked, nil with no
+        // grant block. `line`: the one of the two lines that shows.
+        let cases: [(
+            name: String, model: CeremonyModel, counts: [Int]?, refusal: CeremonyError?,
+            line: String?
+        )] = [
+            ("grants untouched", model(diff: emptyDiff(unchanged: [seatMember])),
+             nil, nil, renewal),
+            ("a grant added", replacing([first], by: [first, second]), [1, 0, 0], nil, unchanged),
+            ("a grant changed", replacing([first], by: [longer]), [0, 1, 0], nil, unchanged),
+            ("a grant revoked", replacing([first, second], by: [first]),
+             [0, 0, 1], nil, unchanged),
+            ("the same grants signed again", replacing([first], by: [first]),
+             [0, 0, 0], nil, unchanged),
+            ("a refresh interval alone", replacing([first], by: [first], interval: 604_800),
+             [0, 0, 0], nil, unchanged),
+            ("a first grant set", replacing(nil, by: [first]), [1, 0, 0], nil, unchanged),
+            ("an empty grant list", replacing([first], by: []), [0, 0, 1], nil, unchanged),
+            ("a rebuilt inventory", replacing([], by: [first], rebuilt: 3),
+             [1, 0, 0], nil, unchanged),
+            ("a member this phone does not know",
+             refused([known, .init(uuid: ghost, endpointIDHex: endpoint(9))]),
+             nil, .existingNotInBaseline(ghost), nil),
+            ("a dropped capability key",
+             refused([.init(uuid: seat, endpointIDHex: endpoint(1))]),
+             nil, .capabilityKeyRemoved(longName), nil),
+            ("lost records", refused([known], relays: [], recordsLost: true),
+             nil, .existingMembersWithoutBaseline, nil),
+        ]
+        for (name, model, counts, refusal, expected) in cases {
+            try #require(model.diff?.hasChanges == false, "\(name)")
             try #require(
-                [change?.added.count ?? 0, change?.changed.count ?? 0, change?.revoked.count ?? 0]
-                    == counts, "\(name)")
+                model.preflightRefusals == (refusal.map { [$0.errorDescription ?? ""] } ?? []),
+                "\(name): \(model.preflightRefusals)")
+            let change = model.grantDiff?.change
+            try #require(
+                change.map { [$0.added.count, $0.changed.count, $0.revoked.count] } == counts,
+                "\(name)")
             let drawn = drawnTexts(of: ApprovalRows(model: model))
-            #expect(
-                drawn.filter { $0 == renewalText }.count == (requested == nil ? renewal.count : 0),
-                "\(name): the renewal line")
-            #expect(
-                drawn.filter { $0 == unchangedText }.count
-                    == (requested == nil ? 0 : unchanged.count),
-                "\(name): the line for unchanged members and relays")
+            for line in [renewal, unchanged] {
+                let alone = drawnTexts(of: Text(verbatim: line).font(.footnote))
+                let text = try #require(alone.first)
+                #expect(
+                    drawn.filter { $0 == text }.count == (line == expected ? alone.count : 0),
+                    "\(name): \(line)")
+            }
         }
     }
 }

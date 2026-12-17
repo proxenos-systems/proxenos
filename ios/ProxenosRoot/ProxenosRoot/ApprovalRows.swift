@@ -89,7 +89,9 @@ struct ApprovalRows: View {
                         now: context.date))
             }
             .font(.footnote)
-            if !diff.hasChanges {
+            // Not on a refused request: the diff skips a member this phone
+            // does not know, and counts a dropped key as unchanged.
+            if !diff.hasChanges && model.preflightRefusals.isEmpty {
                 Text(verbatim: ApprovalShortCopy.unchangedLine(grantDiff))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
