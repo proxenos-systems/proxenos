@@ -262,6 +262,10 @@ outside user reaches runs a build that holds it.
 - **DIST-17** `owed/release-readiness/t13/109` is Fixed, before the first
   distribution outside the PBC: a peer that keeps opening handshakes cannot
   keep an endpoint's handshake slots full. It does not gate internal testing.
+- **DIST-18** Coordinator roles part 1 is merged whole, and is in every build
+  an outside tester gets: a mesh member with no capability key, such as a
+  relay coordinator, is limited to coordination. It does not gate internal
+  testing. The source gate takes its first two milestones (SRC-8).
 
 Not on this list: `owed/release-readiness/t13/69` (Gate RELEASE; external
 TestFlight proceeds on the premise that TestFlight is outside Texas SB
@@ -364,6 +368,10 @@ numbered SRC-n. Done when:
   in old history, beside REL-10's.
 - **SRC-7** The Actions run logs and uploaded artifacts are handled before
   the flip, as the operator decides.
+- **SRC-8** #864 is merged with milestones 1 and 2 of coordinator roles part
+  1: a seat refuses every connection that a mesh member with no capability
+  key opens to it, closes any still open when a member loses its key, and
+  serves no new request in between. The rest of part 1 is DIST-18's.
 
 **Gate RELEASE — the product release: the first tagged release.** The
 source gate, and done when:
