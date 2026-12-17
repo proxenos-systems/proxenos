@@ -122,8 +122,9 @@ It installs nothing, and changes nothing, when:
   changed after `proxd identity`);
 - the 16 characters don't match (it says only that they didn't match);
 - a root key is already installed: a machine belongs to one mesh at a time.
-  To move to another mesh, run `proxd leave`, then join. Joining the same
-  mesh again also needs a `proxd leave` first, for now;
+  To move to another mesh, run `proxd leave`, remove the `[mesh]` table
+  (see [Leaving a mesh](#leaving-a-mesh)), then join. Joining the same mesh
+  again also needs a `proxd leave` first, for now;
 - `config.toml` sets `root_pub_path` or `snapshot_path` to anything other
   than the default under the state directory's `mesh` folder;
 - a root key or member list is already in place that `proxd join` didn't
@@ -155,7 +156,10 @@ state directory's `mesh` folder). See
 [When `proxd leave` names no file](#when-proxd-leave-names-no-file).
 
 After leaving, the daemon won't start until you remove the `[mesh]` table
-from `config.toml` (or join a mesh again).
+from `config.toml` (or join a mesh again). Remove it before you join again:
+`proxd join` prints a new `[mesh]` table to add, and `config.toml` can hold
+only one. Keep a copy of any setting you added to the old table by hand,
+such as `relay_selection`, to add back after the join.
 
 ### When `proxd leave` names no file
 
@@ -176,3 +180,40 @@ refuses too while the old join record is there. To clean up by hand:
 4. Remove the `[mesh]` table from `config.toml`, or the daemon won't start.
 
 Then you can join again.
+
+## The machine's keys
+
+This machine has two mesh keys, in the state directory's `mesh` folder:
+`transport.key`, which proves which machine this is to the rest of the
+mesh, and `capability.key`, which signs what this machine asks other
+machines to do. They are private keys: never send them anywhere (the
+identity line and `identity.proxid` hold only their public halves).
+
+They are protected the way SSH keys are: by file permissions that let only
+your account open them (and, as with any file, the computer's
+administrators), not by encryption. Proxenos refuses to use a key file that
+other users can open. Anything running as your account can read them.
+Backups, such as Time Machine, carry copies of them.
+
+### If a copy of the keys may have leaked
+
+Replace them:
+
+1. On the phone, remove this machine from the mesh. The other machines
+   stop trusting the old keys once they have the new member list.
+2. Stop the daemon and run `proxd leave` (see
+   [Leaving a mesh](#leaving-a-mesh)). Run it before you delete the keys:
+   it needs `transport.key` to tell which files the join installed. Then
+   remove the `[mesh]` table from `config.toml`, as `proxd leave` says.
+   Keep a copy of any setting you added to that table by hand, such as
+   `relay_selection`, to add back after the join.
+3. With the daemon still stopped, delete `transport.key` and
+   `capability.key` from the state directory's `mesh` folder.
+4. Run `proxd identity`. It makes two new keys and saves a new
+   `identity.proxid`.
+5. Add the machine on the phone again with the new identity, as in
+   [step 2](#2-add-the-machine-on-the-phone).
+6. Run `proxd join` with the files the phone gives you, and finish as in
+   [step 3](#3-join). If your mesh has no relay, also replace this
+   machine's old `[[mesh.peers]]` entry on each of the other machines with
+   the new one `proxd join` prints.
