@@ -840,7 +840,7 @@ test('the close line: pin none with run none closes a fix no test can pin', asyn
   assert.deepEqual(await msgsOf(t, noPin(GOOD_CLOSE)), []);
   // a setting in a file that is not Rust: shipped names the file and the word it holds, as for any symbol
   const files = {
-    ...closed(noPin(GOOD_CLOSE).replace('crates/demo/src/lib.rs::do_thing', 'Cargo.toml::curve25519-dalek')),
+    ...closed(noPin(GOOD_CLOSE).replace('crates/demo/src/lib.rs::do_thing', 'Cargo.toml::profile.dev.package.curve25519-dalek')),
     'Cargo.toml': '[profile.dev.package.curve25519-dalek]\nopt-level = 2\n',
   };
   assert.deepEqual((await closeRun(t, files)).msgs, []);

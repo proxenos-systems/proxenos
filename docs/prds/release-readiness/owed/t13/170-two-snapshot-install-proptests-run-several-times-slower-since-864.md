@@ -6,7 +6,7 @@
 > **Owed-because:** cost
 > **Blocking:** None
 > **Filed:** 2026-12-17 — install-slowdown, from CI's timings of #864's runs
-> **Fixed:** PR #963 (2026-12-17) — shipped Cargo.toml::curve25519-dalek; deviation the evidence is timing only, an A/B by local nextest on an aarch64 Mac at ce468b3e with no run id and one CI run, 50154878228, whose Windows times sit at the top of their old range, and that curve25519-dalek's x86_64 backend explains CI's larger rise is a hypothesis, not measured; pin none a build setting changes how long the two proptests take, not their verdict, so no test discriminates it; run none; applies when a dev or test build verifies a cert with a non-empty capability key slot
+> **Fixed:** PR #963 (2026-12-17) — shipped Cargo.toml::profile.dev.package.curve25519-dalek; deviation the evidence is timing only, an A/B by local nextest on an aarch64 Mac at ce468b3e with no run id and one CI run, 50154878228, whose Windows times sit at the top of their old range, and that curve25519-dalek's x86_64 backend explains CI's larger rise is a hypothesis, not measured; pin none a build setting changes how long the two proptests take, not their verdict, so no test discriminates it; run none; applies when a dev or test build verifies a cert with a non-empty capability key slot
 
 ## The gap
 
@@ -30,7 +30,9 @@ did not change.
 
 ## Candidate fix
 
-Shipped in #963: `[profile.dev.package.curve25519-dalek]` at opt-level 2 in `Cargo.toml`. At
+The cause, measured on an aarch64 Mac (256 cases, a fixed seed, two runs each, nextest's times; #963's
+Proof): at `b4ce569b`'s parent the two tests took about 1.31 and 1.36 s, and at `b4ce569b` about 1.95
+and 2.0 s. Shipped in #963: `[profile.dev.package.curve25519-dalek]` at opt-level 2 in `Cargo.toml`. At
 `ce468b3e7f06e0ab9a4cf84353a7b4a51afb1605` on an aarch64 Mac (256 cases, seed 170170170, nextest's
 times): with it, agora 1.363 and 1.369 s and mesh 1.409 and 1.400 s; with it removed, agora 1.942 and
 1.935 s and mesh 1.975 and 1.990 s. CI run 50154878228 at the same head: linux job 154665442215, agora
