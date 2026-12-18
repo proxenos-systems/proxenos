@@ -122,9 +122,8 @@ It installs nothing, and changes nothing, when:
   changed after `proxd identity`);
 - the 16 characters don't match (it says only that they didn't match);
 - a root key is already installed: a machine belongs to one mesh at a time.
-  To move to another mesh, run `proxd leave`, remove the `[mesh]` table
-  (see [Leaving a mesh](#leaving-a-mesh)), then join. Joining the same mesh
-  again also needs a `proxd leave` first, for now;
+  To move to another mesh, run `proxd leave`, then join. Joining the same
+  mesh again also needs a `proxd leave` first, for now;
 - `config.toml` sets `root_pub_path` or `snapshot_path` to anything other
   than the default under the state directory's `mesh` folder;
 - a root key or member list is already in place that `proxd join` didn't
@@ -156,10 +155,7 @@ state directory's `mesh` folder). See
 [When `proxd leave` names no file](#when-proxd-leave-names-no-file).
 
 After leaving, the daemon won't start until you remove the `[mesh]` table
-from `config.toml` (or join a mesh again). Remove it before you join again:
-`proxd join` prints a new `[mesh]` table to add, and `config.toml` can hold
-only one. Keep a copy of any setting you added to the old table by hand,
-such as `relay_selection`, to add back after the join.
+from `config.toml` (or join a mesh again).
 
 ### When `proxd leave` names no file
 
@@ -200,20 +196,27 @@ Backups, such as Time Machine, carry copies of them.
 Replace them:
 
 1. On the phone, remove this machine from the mesh. The other machines
-   stop trusting the old keys once they have the new member list.
+   stop trusting the old keys once they have the new member list. In a
+   mesh with no relay, nothing brings it to them: each one keeps trusting
+   the old keys until it has the new member list.
 2. Stop the daemon and run `proxd leave` (see
    [Leaving a mesh](#leaving-a-mesh)). Run it before you delete the keys:
-   it needs `transport.key` to tell which files the join installed. Then
-   remove the `[mesh]` table from `config.toml`, as `proxd leave` says.
-   Keep a copy of any setting you added to that table by hand, such as
-   `relay_selection`, to add back after the join.
+   it needs `transport.key` to tell which files the join installed.
 3. With the daemon still stopped, delete `transport.key` and
    `capability.key` from the state directory's `mesh` folder.
 4. Run `proxd identity`. It makes two new keys and saves a new
    `identity.proxid`.
 5. Add the machine on the phone again with the new identity, as in
-   [step 2](#2-add-the-machine-on-the-phone).
+   [step 2](#2-add-the-machine-on-the-phone). It comes back as a new
+   member, with a new device uuid, so grants for this machine and anything
+   that names its old device uuid, such as `<device-uuid>.mesh` SSH names
+   and `ssh_agent_forward_seat`, must be set up again.
 6. Run `proxd join` with the files the phone gives you, and finish as in
-   [step 3](#3-join). If your mesh has no relay, also replace this
+   [step 3](#3-join). Keep the `[mesh]` table in `config.toml`, because
+   `proxd join` reads its settings, and add only the printed lines it
+   doesn't already have. If your mesh has no relay, also replace this
    machine's old `[[mesh.peers]]` entry on each of the other machines with
-   the new one `proxd join` prints.
+   the new one `proxd join` prints. If this machine serves the mesh's
+   coordinator (`serve_coordinator = true`), the other machines'
+   coordinator entry still names its old `endpoint_id`, and they stop
+   getting membership updates from it.

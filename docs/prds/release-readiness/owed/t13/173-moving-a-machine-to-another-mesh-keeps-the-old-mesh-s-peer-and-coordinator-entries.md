@@ -1,0 +1,29 @@
+# owed/release-readiness/t13/173 — moving a machine to another mesh keeps the old mesh's peer and coordinator entries
+
+> **Status:** Owed
+> **Kind:** defect
+> **Severity:** minor
+> **Owed-because:** cost
+> **Blocking:** None
+> **Filed:** 2026-12-17 — mesh-keys-doc, the /review of #964; read in the code, not run
+
+## The gap
+
+To move a machine to another mesh, the user guide says to run `proxd leave`, then join (`docs/user/adding-a-machine.md`,
+"What `proxd join` refuses"). `proxd leave` keeps `config.toml` and its `[mesh]` table
+(`crates/proxenos-daemon/src/join.rs`, `leave`). The table must stay for the join, which reads its `verifier_policy`,
+`[mesh.entitlement]` and `relay_selection` (`join.rs`, `join`), and the join says to add only the printed lines the file
+does not already have. So the old mesh's `[[mesh.peers]]` and `[[mesh.coordinators]]` entries stay beside the new
+mesh's, and the guide says nothing about them.
+
+## Bounds
+
+- The guide only; no code change is implied.
+- Joining the SAME mesh again is not affected: its entries are the same mesh's.
+- What the stale entries do is not checked. Assumed: dials to machines that are not members of the new mesh, which
+  fail.
+
+## Candidate fix
+
+Unverified: say to remove the old mesh's `[[mesh.peers]]` and `[[mesh.coordinators]]` entries, and to check that the
+table's `verifier_policy`, `[mesh.entitlement]` and `relay_selection` suit the new mesh, before running `proxd join`.
