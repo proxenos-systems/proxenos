@@ -14,7 +14,7 @@ keys may have leaked") remove the machine on the phone and add it again. Three t
 - **A new member.** Adding it again makes a new member with a new device uuid (ADR 0030, "re-enrollment is `new`,
   which means a new UUID and new authorization from zero"). Grants for the machine, `<device-uuid>.mesh` SSH names and
   `ssh_agent_forward_seat` values that named the old uuid must be set up again.
-- **No relay.** In a mesh with no relay, the other machines install a new member list only from their own
+- **No relay.** In a mesh with no relay and no coordinator, the other machines install a new member list only from their own
   `snapshot.bin` (`crates/proxenos-mesh/src/supervisor.rs`, `on_tick`, `SnapshotSource::File`). Nothing brings them
   the list that drops the old keys, so they keep trusting the leaked keys.
 - **The coordinator.** If the machine serves the mesh's coordinator, the other machines' `[[mesh.coordinators]]`
