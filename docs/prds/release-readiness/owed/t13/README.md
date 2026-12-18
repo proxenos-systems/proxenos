@@ -349,7 +349,7 @@
 
 **[173](./173-moving-a-machine-to-another-mesh-keeps-the-old-mesh-s-peer-and-coordinator-entries.md)** moving a machine to another mesh keeps the old mesh's peer and coordinator entries — Owed · defect · minor · cost.
 
-<!-- owed/release-readiness/t13/174: unfiled -->
+**[174](./174-a-recipe-list-order-test-failed-once-in-a-local-gate-the-suspected-cause-is-timestamps-compared-as-text.md)** a recipe list-order test failed once in a local gate; the suspected cause is timestamps compared as text — Owed · defect · minor · cost.
 
 <!-- owed/release-readiness/t13/175: unfiled -->
 

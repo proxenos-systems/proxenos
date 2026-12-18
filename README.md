@@ -1,5 +1,8 @@
 # Proxenos
 
+[![CI](https://github.com/proxenos-systems/proxenos/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/proxenos-systems/proxenos/actions/workflows/ci.yml?query=branch%3Amain)
+[![License: AGPL-3.0-only](https://img.shields.io/badge/license-AGPL--3.0--only-blue)](LICENSE)
+
 In Ancient Greece, a *proxenos* (πρόξενος) was a citizen of one city who hosted and
 vouched for travelers from another — a trusted broker who belonged to neither side. The
 role was, in many cities, hereditary; [Creanza's 2024 study in the *Journal of Economic
@@ -19,9 +22,8 @@ Point a coding harness at Proxenos — Claude Code, Pi, and OpenCode ship as see
 recipes, and any Anthropic-native or OpenAI-compatible client works by design — and the
 daemon stands between it and everything it needs:
 
-- **It runs the harness inside an OS-enforced sandbox.** On Linux that is an OCI
-  container (`libcontainer`/youki) or a Firecracker micro-VM — the seeded recipes
-  request the virtualized (micro-VM) floor by default; on macOS an Apple
+- **It runs the harness inside an OS-enforced sandbox.** On Linux that is a Firecracker
+  micro-VM — or, if you opt in, an OCI container (`libcontainer`/youki); on macOS an Apple
   Virtualization Framework VM (Apple Silicon only); on Windows a Hyper-V Linux micro-VM
   via the Host Compute Service. Per-sandbox daemon channels (control, network egress,
   inference) are the harness's only outbound surface: no ambient network, filesystem,
@@ -35,13 +37,17 @@ daemon stands between it and everything it needs:
 - **It exposes every backend through one unified endpoint** speaking both API flavors —
   native Anthropic (`/v1/messages`) and OpenAI-compatible (`/v1/chat/completions`) — and
   routes each request by policy across local engines (oMLX on Apple Silicon, LM Studio
-  on any platform, vLLM on CUDA-class GPU boxes) and hosted providers (Anthropic,
-  OpenRouter) — balancing capability, latency, and cost. Hosted providers sit behind a
-  fail-closed gate: no request reaches one without an explicit opt-in.
+  and llama.cpp on any platform, vLLM on CUDA-class GPU boxes) and hosted providers
+  (Anthropic, OpenRouter) — balancing capability, latency, and cost. Hosted providers
+  sit behind a fail-closed gate: no request reaches one without an explicit opt-in.
 - **It routes across your fleet.** Over the Byzantion mesh, the harness sandboxed on
   your laptop can be served by the GPU box in the other room — with the identity,
   capability, and audit story preserved across the wire (see
   [The mesh](#the-mesh-byzantion)).
+- **It carries SSH across your fleet.** Stock `ssh` reaches a machine's own `sshd`
+  through the mesh, and a sandboxed agent can sign with your SSH key without ever
+  holding it, each signature checked against phone-signed grants and, if you choose,
+  approved with Touch ID or a YubiKey (see [Fleet SSH](#fleet-ssh-and-approvals-gortyn)).
 - **It audits authorization, routing, and lifecycle activity** in a hash-chained,
   tamper-evident log. Audit-write failure behavior is operation-specific; see
   [audit guarantees and limits](#audit-guarantees-and-limits).
@@ -53,10 +59,36 @@ the daemon runs natively — per-user, never elevated, with the same sandbox, cr
 and mesh story — driven from the CLI; there is no Windows desktop app yet.
 
 Proxenos is a **harness broker / control plane** — first for a single machine
-(generation Α, "Argos", the v1.0 track), now extended across a fleet of your own
-machines (generation Β, "Byzantion", the mesh). It is deliberately *not* an agent
+(generation Α, "Argos", the v1.0 track), then across a fleet of your own machines
+(generation Β, "Byzantion", the mesh), then with phone-signed grants for fleet SSH
+(generation Γ, "Gortyn"). It is deliberately *not* an agent
 framework, an inference engine, or a cloud service: it is the trusted layer underneath
 whatever harness and whatever models you already use.
+
+## What's supported
+
+There are no published builds yet: today every platform runs from a source build
+([Getting started](#getting-started-running-it-from-a-clone)).
+
+| | macOS | Linux | Windows |
+| --- | --- | --- | --- |
+| Hardware | Apple Silicon only | x86_64 (the guest images are built for x86_64 only) | x86_64, with Hyper-V available |
+| Sandbox | Apple Virtualization Framework VM | Firecracker micro-VM (the default); OCI container, **off unless you opt in** | Hyper-V Linux micro-VM via the Host Compute Service |
+| Daemon runs as | your user | your user, rootless; **running as root is unsupported** (it warns at every start) | your user, never elevated; a narrow LocalSystem helper service owns only the VMs |
+| Desktop app | yes | yes (AppImage) | no: the CLI only |
+| Credential store | Keychain | Secret Service | Credential Manager |
+| Fleet SSH (mesh) | yes | yes | yes; an HCS sandbox has no SSH agent and cannot `ssh` to fleet machines |
+| Approving a signature | Touch ID or a YubiKey | a YubiKey, at an unlocked desktop session (no headless mode) | no |
+
+- **Model backends:** local oMLX (Apple Silicon), LM Studio and llama.cpp (any
+  platform) and vLLM (CUDA-class GPUs); hosted Anthropic and OpenRouter (through
+  the OpenAI-compatible adapter), behind the hosted opt-in. Not yet: Ollama, Lemonade.
+- **Harnesses:** Claude Code, Pi and OpenCode are seeded recipes. Claude Code's
+  brokered run is recorded on all four sandbox backends; Pi and OpenCode are recorded on
+  macOS, with their Linux runs not yet recorded. Hermes can be registered but is not seeded.
+- **The mesh** joins macOS, Linux and Windows machines. Its root key lives on an iPhone
+  with a Secure Enclave, in the **LLM Root** app ([`ios/`](ios/); Proxenos Root in older
+  docs), which is not in the App Store yet. An Android root app is designed but not built.
 
 ## Architecture at a glance
 
@@ -81,7 +113,7 @@ flowchart TB
         keychain[("OS credential store")]
     end
 
-    local["Local engines<br/>(oMLX / LM Studio / vLLM)"]
+    local["Local engines<br/>(oMLX / LM Studio / llama.cpp / vLLM)"]
     hosted["Hosted providers<br/>(Anthropic, OpenRouter)"]
     fleet["Fleet peers<br/>(your other machines,<br/>over the Byzantion mesh)"]
     net["Allowed internet hosts"]
@@ -150,7 +182,7 @@ guidelines the code tries to honor.
    the Pi and OpenCode recipes landed with zero new mechanism: no schema, wire,
    capability, or migration changes, with a short setup script absorbing each harness's
    config quirk. New inference
-   backends are adapters behind one trait (five today). Routing treats dollars and
+   backends are adapters behind one trait (six today). Routing treats dollars and
    latency as first-class constraints, not afterthoughts — and it never widens to a
    hosted provider on its own: when nothing eligible remains it says exactly which
    filter eliminated each candidate rather than silently sending your prompt to the
@@ -163,9 +195,9 @@ guidelines the code tries to honor.
    default from source, on by default in the packaged app, where the Origin/Host guard
    (not its on/off state) is the protection and Settings exposes the switch. Secrets
    live in the OS credential store. The mesh, when you enable it, connects only machines
-   your phone-held root key has signed into membership, over self-hosted,
-   membership-enforced relays — no third-party rendezvous service in the path. It runs
-   on your machines.
+   your phone-held root key has signed into membership, over membership-enforced
+   relays that you or Proxenos run — never iroh's public relays, and no third-party
+   rendezvous service in the path. It runs on your machines.
 
 ### Audit guarantees and limits
 
@@ -187,61 +219,86 @@ work, not a shipped guarantee of a complete compliance record.
 
 ## Status
 
-Proxenos is two shipped generations deep:
+Proxenos is three generations deep:
 
 - **Generation Α — Argos (the v1.0 track).** The single-machine broker is
-  feature-complete, extended post-completion by the LM Studio backend, the Linux app +
-  AppImage, the Pi + OpenCode harnesses, and the Windows-native sandbox. Every one of
-  the four sandbox backends has a **recorded end-to-end flagship** on real hardware — a
-  real Claude Code, sandboxed, running real inference through the brokered endpoint.
-- **Generation Β — Byzantion (the mesh).** Phases 1–8 are closed: transport, fleet
+  feature-complete, extended since by the LM Studio and llama.cpp backends, the Linux
+  app + AppImage, the Pi + OpenCode harnesses, and the Windows-native sandbox. Every one
+  of the four sandbox backends has a **recorded end-to-end flagship** on real hardware —
+  a real Claude Code, sandboxed, running real inference through the brokered endpoint.
+- **Generation Β — Byzantion (the mesh).** Phases 1–10 are closed: transport, fleet
   coordination, cross-machine identity, fleet-aware routing, discovery + the embedded
-  coordinator, the fleet UI, the Windows seat, and the Firecracker micro-VM tier. Every
-  phase closed on a recorded capstone run on real hardware — the mesh-trust capstones
-  under the strict `Production` verifier policy with the durable phone Secure-Enclave
-  root (phase 1's closing run minted that root as the first `Production` evidence;
-  phase 8's capstone is the recorded Firecracker sandbox flagship). Billing
-  (byzantion/phase-9) is a sketch.
+  coordinator, the fleet UI, the Windows seat, the Firecracker micro-VM tier, writable
+  workspaces on every backend, and admission to the relays Proxenos runs. The mesh-trust
+  capstones ran under the strict `Production` verifier policy with the durable phone
+  Secure-Enclave root.
+- **Generation Γ — Gortyn (fleet SSH).** Phases 1–8 are closed: phone-signed grant
+  records, the SSH stream bridge, ssh-agent brokering for sandboxes, agent forwarding
+  over the mesh, SSH from a sandbox to a fleet machine, Touch ID and YubiKey approval,
+  and the Windows key-holding seat.
+
+The work now is release readiness: preparing the repository to go public and the first
+published release ([`docs/prds/release-readiness/`](docs/prds/release-readiness/README.md)).
 
 Per [SemVer](https://semver.org/) it is **pre-1.0 (`0.x`)** — the IPC and on-disk
 surfaces are still allowed to change, which is exactly what `0.y.z` signals; `1.0.0` is
 deliberately reserved for the first external API-stability promise, not
 feature-completeness (the convention and the full phase↔version table live in
-[`docs/versioning.md`](docs/versioning.md)). The remaining gate to a tagged public
-release — CI signing secrets, the go-public licensing items — is
+[`docs/versioning.md`](docs/versioning.md)). What stands between the tree and a published
+release, item by item, is in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md).
 
-## Getting started
+## Getting started: running it from a clone
 
-**On macOS and Linux**, the control-plane app is the turnkey experience — but there's no
-published build yet (no tagged release, Homebrew Cask, or AppImage download; those land
-at the public-release gate). Until then, build it from source — the
+There are no published builds yet (no Homebrew Cask, AppImage download or signed app),
+so a clone and a source build is the way in. Roughly:
+
+1. **Install the build prerequisites** for your platform
+   ([Building from source](#building-from-source), below), including a container engine:
+   the sandbox guest images are built with one.
+2. **Build:** `cargo build --workspace`. On macOS, sign `proxd` with the virtualization
+   entitlement before you run it ([`scripts/codesign-proxd-macos.sh`](scripts/codesign-proxd-macos.sh);
+   an ad-hoc signature is enough). On Linux, the default micro-VM tier also needs the
+   `firecracker` binary, `/dev/kvm` and a Firecracker guest image you build yourself
+   ([below](#sandbox-images)). On Windows, install the helper service once from an
+   elevated prompt (`proxenos-hcs-helper install-service --allow-sid <your user's SID>`)
+   and supply a guest image built on a Linux machine.
+3. **Run `proxd`** as your own user. `proxenos-doctor` checks the host
+   (`proxenos-doctor virtualization`, `proxenos-doctor sandbox`).
+4. **Add a backend:** register a local engine with `proxenos-test-client backend
+   register`. A hosted provider also needs its key enrolled and the hosted opt-in
+   ([`docs/architecture/backends.md`](docs/architecture/backends.md),
+   [`routing.md`](docs/architecture/routing.md)). Enroll the key through the desktop
+   app's onboarding for now: the CLI's `cred enroll` asks for a capability its own
+   session cannot supply
+   ([owed t13/158](docs/prds/release-readiness/owed/t13/158-the-test-client-s-credential-enroll-rotate-and-revoke-ask-for-a-manage-capability-their-own-session-cannot-supply.md)),
+   so on Windows, which has no desktop app, there is no documented way to enroll one
+   yet. The seeded recipes need no routing setup: their model alias resolves to your
+   best available pool.
+5. **Launch a harness:** `proxenos-test-client recipe launch <recipe id> --workspace <dir>`.
+   Add `--harness <dir>` only on macOS or the opt-in Linux container tier: the Linux and
+   Windows VM tiers refuse it, since the harness's home there is the recipe's own disk
+   image. The commands and their options are in
+   [`docs/architecture/harness-recipes.md`](docs/architecture/harness-recipes.md);
+   credentials, backends and routing have their own deep-dives under
+   [`docs/architecture/`](docs/architecture/).
+
+On macOS and Linux you can build the **desktop app** instead of driving the CLI: the
 [DMG](scripts/build-app-dmg-macos.sh) on macOS, the
 [AppImage](scripts/build-app-appimage-linux.sh) on Linux (in a toolbox/distrobox on an
-immutable host, with the build dependencies below, `libpcsclite-dev` among them) — then
-complete the short onboarding (optionally enroll a hosted-provider key and/or point it
-at a local engine — LM Studio or vLLM on Linux,
-oMLX/LM Studio on macOS) and launch a harness. See
-[`docs/architecture/app.md`](docs/architecture/app.md),
-[`docs/architecture/linux-packaging.md`](docs/architecture/linux-packaging.md), and
-[`app/README.md`](app/README.md).
+immutable host). It carries `proxd`, runs it as a login item, and its onboarding enrolls
+a key or points at a local engine ([The control-plane app](#the-control-plane-app)).
 
-**From source**, build the workspace (see below) and run `proxd`. For a source build the
-operator surface is the `proxenos-test-client` CLI (`recipe launch …`) and, for
-fleet SSH, the `proxenos-ssh` ProxyCommand client (`proxenos-ssh enable`): the seeded
-recipes (Claude Code, Pi, OpenCode) need no routing setup (their alias resolves to your
-best available pool), though launching one end-to-end is a few steps. (Claude Code's
-brokered flagship is recorded on all four sandbox backends; Pi and OpenCode are
-live-validated on macOS, their Linux twin a named follow-up.) See
-[`docs/architecture/harness-recipes.md`](docs/architecture/harness-recipes.md) for the
-enroll / register / launch commands, and the other deep-dives under
-[`docs/architecture/`](docs/architecture/) for credentials, backends, and routing.
+Past one machine, the guides under [`docs/user/`](docs/user/README.md) cover adding a
+machine to a mesh, the local inference endpoint, SSH agent forwarding, and Touch ID or
+YubiKey approval. A mesh needs the iOS root app, which you build from [`ios/`](ios/) with
+Xcode, and a relay if your machines are on different networks: run your own
+([`crates/proxenos-agora/`](crates/proxenos-agora/README.md) carries one).
 
-**On Windows**, there is no desktop app: build the workspace, run `proxd` per-user — the
-daemon never runs elevated; a narrow LocalSystem helper service owns only the sandbox VM
-lifecycle — and drive it with the same CLI. The sandbox tier is gated on Hyper-V
-*capability*, not a Windows edition (`proxenos-doctor virtualization` is the preflight);
-LM Studio is the proven local engine there.
+**What a clone does not give you:** the relays Proxenos runs (being tested now, and will
+be free for testers); a signed, notarized app or published bundles; and the
+[`ee/`](ee/) tree, which you may read but not run without a commercial agreement
+([License](#license)).
 
 ## Building from source
 
@@ -260,6 +317,10 @@ LM Studio is the proven local engine there.
   there instead. On Windows, unpack the release zip and point `Z3_SYS_Z3_HEADER` at
   its `z3.h` and `LIB` at its `bin` (what CI's Windows lane does), or skip the prover
   (`--exclude proxenos-prover`).
+- **A container engine** — Podman or Docker on Linux; Docker, Podman or Colima on
+  macOS — for the sandbox guest images the `proxenos-sandbox` build script builds
+  ([Sandbox images](#sandbox-images)). The musl targets those builds need come with the
+  pinned toolchain.
 - **`libseccomp`** headers — linked by the Linux container backend via `libcontainer`
   (Linux only; `libseccomp.so.2` is also required at daemon runtime).
 - **`libdbus-1` + `pkg-config`** — for the `proxenos-credentials` keyring backend
@@ -315,6 +376,20 @@ daemon is unaffected. Each ask also posts a desktop banner carrying the request
 through `/usr/bin/notify-send` (libnotify: `libnotify-bin` on Debian/Ubuntu, `libnotify`
 on Fedora); without it the ask proceeds with no banner.
 
+### Sandbox images
+
+Each sandbox tier runs a Linux guest image that ships inside `proxd`:
+
+- **Linux** (the container tier's base image) and **macOS** (the AVF guest): built by
+  `cargo build` itself, through the container engine.
+- **Firecracker** (Linux): never built by cargo, because it compiles a kernel. Build it
+  with [`assets/firecracker-guest/build.sh`](assets/firecracker-guest/build.sh) on a
+  Linux machine with Podman and point `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE` at the
+  result before building `proxd`; without it the micro-VM tier is simply absent.
+- **Windows** (HCS): likewise built on Linux, with
+  [`assets/windows-guest/build.sh`](assets/windows-guest/build.sh), and supplied through
+  `PROXENOS_PREBUILT_WINDOWS_GUEST_IMAGE`.
+
 ### rpm-ostree (Aurora, Bluefin, Bazzite, Silverblue, Kinoite)
 
 Atomic Fedora variants don't expose `dnf` on the host filesystem. Use Homebrew and point
@@ -336,11 +411,10 @@ Linux" for the broader Aurora/KDE Plasma setup notes.
 
 ### The acceptance gate
 
-[`scripts/gate.sh`](scripts/gate.sh) is the acceptance gate: the lockfile check, `fmt`,
-`clippy`, the spike check, the `cargo-nextest` test run, doctests, a clean `cargo doc`, and
-the app's desktop lane. Run it before a PR's first push and before marking it ready;
-`scripts/gate.sh fast` (the same without doctests, `cargo doc` and the app lane) is the
-inner loop.
+[`scripts/gate.sh`](scripts/gate.sh) is the acceptance gate (tests run under
+`cargo-nextest`; [`CONTRIBUTING.md`](CONTRIBUTING.md) lists the core checks). Run it
+before a PR's first push and before marking it ready; `scripts/gate.sh fast` is the inner
+loop.
 
 ## The control-plane app
 
@@ -361,8 +435,8 @@ format-preserving, applied through a real in-app daemon restart) — and an in-a
 Recipe launch is isolation-tier-aware: container vs micro-VM labels, and on the Linux
 micro-VM tier sharing a workspace folder is optional — pick one and the sandbox edits
 those files in place over a 9p share plane (Firecracker has no virtio-fs), or leave it
-empty for VM-private scratch. The harness's own home stays VM-private on that tier, so
-its tools are reinstalled per launch. The fleet surfaces were
+empty for VM-private scratch. The harness's own home is the recipe's disk image on that
+tier, so its tools persist across launches. The fleet surfaces were
 live-proven driving the real fleet from the app on both macOS and Linux; the tier-aware
 micro-VM launch was recorded live from the app on Linux, where the tier exists.
 
@@ -397,9 +471,11 @@ The `mesh` cargo feature is **ON by default** (since 2026-08-07 — the ADR 0015
 addendum; `cargo build -p proxenos-daemon --no-default-features` builds an iroh-free
 proxd for those who want the opt-out), and a mesh-capable daemon starts its mesh half
 only when a `[mesh]` table is present in its config file. Standing a fleet up today has two
-operational prerequisites: an iOS device with a Secure Enclave running the **Proxenos
-Root** app (built from [`ios/`](ios/) with Xcode — it isn't distributed yet), and, for
-fleets that cross networks, a self-hosted `iroh-relay`.
+operational prerequisites: an iPhone with a Secure Enclave running the **LLM Root** app
+(built from [`ios/`](ios/) with Xcode; not in the App Store yet), and, for fleets that
+cross networks, a relay — your own `iroh-relay`, or the relays Proxenos runs, which are
+being tested now and will be free for testers. Adding a machine is
+[`docs/user/adding-a-machine.md`](docs/user/adding-a-machine.md).
 
 ### What Proxenos builds on top of iroh
 
@@ -410,7 +486,7 @@ fallback. iroh authenticates *that you are talking to endpoint X*; it deliberate
 imposes no membership, authorization, or trust-root model. That missing layer is exactly
 what Proxenos builds — the parts that make a set of iroh endpoints *your* fleet:
 
-- **A phone-rooted trust plane** (`proxenos-mesh-cert` + the iOS **Proxenos Root** app,
+- **A phone-rooted trust plane** (`proxenos-mesh-cert` + the iOS **LLM Root** app,
   [`ios/`](ios/)). A P-256 root key held in your phone's Secure Enclave signs a
   `DeviceCert` per machine, binding that machine's transport `EndpointId`: only the
   phone-rooted chain makes an identity↔address binding authoritative (a coordinator may
@@ -420,9 +496,11 @@ what Proxenos builds — the parts that make a set of iroh endpoints *your* flee
   if greater — and validates into the `AuthorizedSet` every endpoint enforces. Every
   membership change is a phone ceremony: the app renders the diff, the operator
   approves on-device, and the phone signs exactly the next epoch against its own ledger
-  — replay is refused mechanically. The signature format is v2
-  ([ADR 0019](docs/decisions/0019-mesh-cert-format-v2-relay-set-and-domain-separation.md)
-  — per-type domain separation, append-only, frozen), and three keys are kept
+  — replay is refused mechanically. The cert and snapshot formats are v3
+  ([ADR 0019](docs/decisions/0019-mesh-cert-format-v2-relay-set-and-domain-separation.md)'s
+  per-type domain separation, carried on by
+  [ADR 0030](docs/decisions/0030-device-identity-returns-to-uuid.md);
+  verifiers accept v3 only), and three keys are kept
   structurally distinct: the P-256 root, the Ed25519 transport identity, and the
   Ed25519 capability-envelope key.
 - **Symmetric admission, before any application byte** (`proxenos-ipc`). At iroh's
@@ -453,9 +531,12 @@ what Proxenos builds — the parts that make a set of iroh endpoints *your* flee
   one state, one gate, zero-knowledge posture: served traffic is never audited or
   persisted, and the coordinator can vanish without taking the fleet's trust with it.
   It distributes; it enforces nothing and signs nothing.
-- **Self-hosted, phone-authorized relays.** Relay fallback never touches public relay
-  infrastructure: production relays are self-hosted `iroh-relay` with membership
-  enforced at the relay door — and *which relays exist* is itself a root-signed
+- **Phone-authorized relays.** Relay fallback never touches iroh's public relay
+  infrastructure: every relay is an `iroh-relay` that you or Proxenos run, with
+  membership enforced at the relay door (Proxenos's own relays also require a voucher
+  bound to the fleet root,
+  [ADR 0028](docs/decisions/0028-relay-entitlement-and-subscription-tiering.md)) — and
+  *which relays exist* is itself a root-signed
   authorization carried in the membership snapshot. Seats enforce a ceiling (authorized
   ∩ local selection, never wider), and a relay region can be authorized or
   de-authorized by a phone ceremony alone, with zero seat config edits. The relay is
@@ -480,7 +561,7 @@ what Proxenos builds — the parts that make a set of iroh endpoints *your* flee
 ```mermaid
 flowchart TB
     subgraph prox["Proxenos - the trust plane and the daemon"]
-        phone["Proxenos Root - iOS app<br/>P-256 root key, Secure Enclave"]
+        phone["LLM Root - iOS app<br/>P-256 root key, Secure Enclave"]
         cert["DeviceCert<br/>binds a transport EndpointId"]
         snap["SignedSnapshot: epoch N<br/>certs + revocations + authorized relays,<br/>one root signature"]
         aset["AuthorizedSet"]
@@ -493,7 +574,7 @@ flowchart TB
 
     subgraph ir["iroh - the connectivity substrate"]
         ep["Endpoint<br/>Ed25519 EndpointId, QUIC/TLS 1.3, hole-punch"]
-        relay["Self-hosted iroh-relay<br/>phone-authorized, membership at the door"]
+        relay["iroh-relay<br/>phone-authorized, membership at the door"]
     end
 
     phone -->|"signs (phone-approved ceremony)"| cert
@@ -515,7 +596,7 @@ A connection's life, end to end — who does what:
 ```mermaid
 sequenceDiagram
     participant A as proxd A - dialer
-    participant R as Relay - self-hosted
+    participant R as Relay
     participant B as proxd B - acceptor
 
     Note over A,B: connect - iroh, relay-first for fast setup
@@ -540,17 +621,16 @@ sequenceDiagram
 ### Proven — on the record
 
 Per the repo's honest-close discipline, every Byzantion phase closed only on a recorded
-capstone run on real hardware — the seven mesh-trust capstones each under the strict
-`Production` verifier policy and the same durable Secure-Enclave root; phase 8's
-capstone is the recorded Firecracker sandbox flagship. The JSONL evidence lives in
-[`spikes/iroh-mesh/results/`](spikes/iroh-mesh/results/) (phases 1–7) and
-[`docs/prds/byzantion/results/`](docs/prds/byzantion/results/) (phase 8); the run-by-run
-detail is in each [PRD's](docs/prds/byzantion/) close texts.
+capstone run on real hardware — the mesh-trust capstones each under the strict
+`Production` verifier policy and the same durable Secure-Enclave root. The JSONL
+evidence lives in [`spikes/iroh-mesh/results/`](spikes/iroh-mesh/results/) (phases 1–7)
+and [`docs/prds/byzantion/results/`](docs/prds/byzantion/results/) (phases 8–10); the
+run-by-run detail is in each [PRD's](docs/prds/byzantion/) close texts.
 
-- **The standing fleet is real, not a demo rig:** an Apple-Silicon Mac, an x86_64
-  Linux GPU box, a Hetzner cloud seat, and a Windows box, behind the standing self-hosted
-  relay (`fsn1.relay.proxenos.systems`) — with membership epochs advanced into the
-  mid-teens, every one signed by the same phone.
+- **A real fleet, not a demo rig:** an Apple-Silicon Mac, an x86_64 Linux GPU box, a
+  cloud seat, and a Windows box, behind the project's own relay; at the last recorded
+  close (gortyn/phase-8) its membership had reached epoch 31, every epoch signed by the
+  same phone.
 - **Cross-node inference, recorded:** a sandboxed Claude Code on the Mac served by a
   Linux seat's local engine over the envelope-gated inference channel (M4.4), then both
   directions on the Windows seat — consumed *from* a Windows HCS sandbox and served *by*
@@ -570,31 +650,64 @@ detail is in each [PRD's](docs/prds/byzantion/) close texts.
   pairs stayed relay-bound (recorded rather than hidden; the relay then served no QUIC
   address discovery, so those runs do not separate NAT behaviour from the missing
   discovery); hole-punching between two *independent* home NATs remains unmeasured.
-- **Not yet:** billing (byzantion/phase-9) is a sketch. Hosted models are never served
-  cross-node — that one is by design, not a gap. Live relay-selection reload and
-  session/cache affinity are named open items with recorded triggers.
+- **The managed relay's admission gate, live:** relay admission on the project's
+  relay became a voucher AND membership, with no exempt path, recorded with
+  an App Store sandbox payment (M10.6).
+- **Not yet:** hosted models are never served cross-node — that one is by design, not a
+  gap. Live relay-selection reload and session/cache affinity are named open items with
+  recorded triggers.
 
 The normative rules live in
 [`docs/architecture/invariants.md`](docs/architecture/invariants.md) ("Mesh coordinator
 & device identity"); the decisions in ADRs 0010–0021 under
 [`docs/decisions/`](docs/decisions/).
 
+## Fleet SSH and approvals (Gortyn)
+
+The third generation adds a **factor-signed grant plane**: records signed by the phone's
+root, distributed to every machine and checked offline at each door, with no online
+decision service on the path
+([ADR 0029](docs/decisions/0029-factor-signed-grant-records.md)). Enforcement is
+`off`, `audit` or `on` per machine, `off` by default. Its consumers are SSH:
+
+- **The SSH bridge.** `ssh <device-uuid>.mesh` reaches the target's own stock `sshd` on
+  its loopback address, through a `ProxyCommand` over the mesh
+  (`proxenos-ssh enable` sets it up). A Windows seat may also keep LAN `:22`, key-only,
+  beside the mesh. Proxenos never terminates SSH; host keys are
+  pinned on first connect, and each login is an `ssh-admission` grant decision.
+- **Brokered signing.** A sandbox gets its own filtered, audited `SSH_AUTH_SOCK`; the
+  keys stay in your own agent, and each signature is an `ssh-signing` grant decision.
+  A machine with no keys can forward its requests to one that holds them
+  ([`docs/user/ssh-agent-forwarding.md`](docs/user/ssh-agent-forwarding.md)), and a
+  recipe can declare which fleet machines its sandbox may `ssh` to.
+- **Approval at the machine.** A grant can require a person: a Touch ID touch on a Mac,
+  or a YubiKey PIN and touch on Linux or macOS, spending a budget the phone signed.
+  Approval is local: a request forwarded from another machine never prompts. An
+  approval never creates authority
+  ([ADR 0034](docs/decisions/0034-runtime-human-approval.md);
+  [Touch ID](docs/user/touch-id-approval.md), [YubiKey](docs/user/yubikey-approval.md)).
+- **Windows** machines dial and serve the agent too, upstream to the OpenSSH agent
+  service; an HCS sandbox has no agent door and cannot reach fleet machines over SSH.
+
+Each phase closed on a recorded run on the project's own machines:
+[`docs/prds/gortyn/results/`](docs/prds/gortyn/results/) and the phase plan,
+[`docs/prds/gortyn/README.md`](docs/prds/gortyn/README.md).
+
 ## What's next
 
 The shipped generations don't change shape from here; the near-term work:
 
-- **Billing (byzantion/phase-9, a sketch)** — paid tiers tied to real
-  relay-infrastructure costs: relay entitlement with zero customer identity (a store
-  receipt exchanged for a signed voucher bound to the fleet root, validated offline at
-  the relay).
-- **More local engines** — oMLX, LM Studio, and vLLM shipped; Lemonade (AMD) is the
-  recorded next candidate (its adapter waits on an upstream fix), with Ollama the
-  obvious one after — so any machine's accelerator can be a first-class pool.
+- **Going public and the first published release** — the release-readiness track
+  ([`docs/prds/release-readiness/`](docs/prds/release-readiness/README.md)) and the
+  signing and packaging items in
+  [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md).
+- **The Android root app** — designed ([`docs/prds/android/`](docs/prds/android/README.md)),
+  not yet built.
+- **More local engines** — Lemonade (AMD) waits on an upstream fix
+  ([`future/0031`](docs/future/0031-lemonade-backend-integration.md)), and Ollama has no
+  adapter yet ([`future/0161`](docs/future/0161-no-ollama-adapter.md)).
 - **WebAssembly tool/component hosting** — designed but deferred (see
   [`docs/future/0017-wasm-component-host.md`](docs/future/0017-wasm-component-host.md)).
-- **The public-release gate** — CI signing secrets, the go-public / licensing items,
-  and the packaging revisits tracked in
-  [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md).
 
 ## Project layout
 
@@ -614,7 +727,7 @@ proxenos/
 │   ├── proxenos-sandbox/           # containers, VMs, egress, channels (foundation)
 │   │
 │   ├── proxenos-pools/             # pool registry                     (v1.0)
-│   ├── proxenos-backends/          # adapters: oMLX, LM Studio, vLLM + hosted (v1.0)
+│   ├── proxenos-backends/          # adapters: oMLX, LM Studio, llama.cpp, vLLM + hosted (v1.0)
 │   ├── proxenos-recipes/           # harness recipes                   (v1.0)
 │   ├── proxenos-routing/           # routing engine + aliases          (v1.0)
 │   ├── proxenos-endpoint/          # brokered inference endpoint       (v1.0)
@@ -623,6 +736,7 @@ proxenos/
 │   ├── proxenos-avf/               # Virtualization.framework binding  (macOS)
 │   │
 │   ├── proxenos-grants/            # factor-grant classes, bindings, verify path (gortyn)
+│   ├── proxenos-factor/            # binary: the Linux YubiKey approval helper (gortyn)
 │   ├── proxenos-piv-attestation/   # YubiKey PIV attestation decode + refusal predicate (gortyn)
 │   ├── proxenos-piv-card/          # YubiKey PIV APDUs + the PC/SC transport, Linux + Mac helpers (gortyn)
 │   ├── proxenos-ssh/               # ssh ProxyCommand/KnownHostsCommand client (gortyn)
@@ -631,6 +745,7 @@ proxenos/
 │   ├── proxenos-mesh-cert/         # DeviceCert, AuthorizedSet, capability envelopes (byzantion)
 │   ├── proxenos-mesh/              # supervisor, fleet inference, embedded coordinator (byzantion)
 │   ├── proxenos-agora/             # base coordinator + relay persona  (byzantion)
+│   ├── proxenos-root-ceremony/     # the root phone's ceremony logic, pure (Android app)
 │   │
 │   ├── proxenos-store/             # sqlx pool, migrations (shared)
 │   ├── proxenos-ipc/               # UDS/vsock IPC + mesh transport seam (shared)
@@ -645,7 +760,10 @@ proxenos/
 ├── app/                            # control-plane app (macOS + Linux)
 │   ├── src-tauri/                  # workspace member: proxenos-app (Tauri core)
 │   └── src/                        # Svelte 5 + TS frontend (Bun + Vite)
-├── ios/                            # Proxenos Root: the Secure-Enclave root-key app (+ FFI shim)
+├── ios/                            # LLM Root: the Secure-Enclave root-key app (+ FFI shim)
+├── macos/                          # the Swift approval helper (Touch ID, YubiKey) + its FFI shim
+├── assets/                         # sandbox guest-image recipes
+├── packaging/                      # distribution packaging (Homebrew)
 ├── ee/                             # commercial tier (own license): proxenos-entitlementd
 ├── third_party/                    # vendored p9, patched
 └── tools/                          # fleet remote-gate, local-model offload, selfhost helpers
@@ -658,10 +776,9 @@ only on the shared crates and earlier-layer crates; no circular dependencies.
 
 ## How it's built
 
-- **Rust 2024**, MSRV `1.91` (raised from the edition-2024 floor of 1.85:
-  `time` ≥0.3.47 / RUSTSEC-2026-0009 needs 1.88, and the mesh feature's
-  `iroh 1.0.1` already required 1.91); async on `tokio`; SQLite via `sqlx`
-  (runtime API, no
+- **Rust 2024**, MSRV `1.91` (raised from the edition-2024 floor of 1.85 by
+  `time` ≥0.3.47 / RUSTSEC-2026-0009 and by iroh); the toolchain itself is pinned in
+  `rust-toolchain.toml`; async on `tokio`; SQLite via `sqlx` (runtime API, no
   compile-time query macros); `time` (never `chrono`). No workspace crate is published
   to crates.io — the product ships as the app bundles.
 - **Sandboxing:** `libcontainer` from youki (pinned `=0.6.0`) and Firecracker (an
@@ -700,10 +817,15 @@ Contributor conventions, the normative invariants, and the full design rationale
   identity, capabilities, credentials, sandboxing, network policy, pool registry,
   backends, harness recipes, routing, endpoint, app, Linux packaging.
 - [`docs/decisions/`](docs/decisions/) — Architectural Decision Records
-  (ADR-0001…0024).
+  (ADR 0001–0038).
 - [`docs/prds/v1.0/README.md`](docs/prds/v1.0/README.md) — the v1.0 product phase plan;
   [`docs/prds/byzantion/README.md`](docs/prds/byzantion/README.md) — the Byzantion
-  (mesh) phase plan, all eight built phases closed with recorded capstones.
+  (mesh) phase plan, ten phases closed;
+  [`docs/prds/gortyn/README.md`](docs/prds/gortyn/README.md) — the Gortyn (grant plane +
+  fleet SSH) phase plan, eight phases closed.
+- [`docs/user/`](docs/user/README.md) — setup guides for people running Proxenos.
+- [`SECURITY.md`](SECURITY.md) and [`docs/security-posture.md`](docs/security-posture.md)
+  — reporting a vulnerability, and what the project does and does not claim.
 - [`docs/versioning.md`](docs/versioning.md) — the SemVer convention and the full
   phase↔version history table.
 - [`docs/naming.md`](docs/naming.md) — the Proxenos naming story and spelling rules.
@@ -721,8 +843,10 @@ users the corresponding source of your version.
 **Open core.** This repository is the open core. The mesh / root-of-trust control
 plane lives here too, split at the zero-knowledge boundary: its base coordinator
 (cert distribution, discovery, relay) is AGPL like the rest of the core, while its
-multi-user / enterprise layer is a source-available, commercially-licensed
-[`ee/`](./ee/) tier — in-tree, with the entitlement service as its first crate — see
+multi-user / enterprise layer is the commercially-licensed [`ee/`](./ee/) tier —
+in-tree, with the entitlement service as its first crate. Its
+[license](./ee/COMMERCIAL-LICENSE.md) lets you view and study that code; any other use,
+running it included, needs a written agreement — see
 [ADR 0010](./docs/decisions/0010-coordinator-open-closed.md).
 
 **Commercial license.** Organizations that cannot meet AGPL's terms (e.g. embedding the
