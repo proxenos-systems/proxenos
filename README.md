@@ -77,8 +77,8 @@ There are no published builds yet: today every platform runs from a source build
 | Daemon runs as | your user | your user, rootless; **running as root is unsupported** (it warns at every start) | your user, never elevated; a narrow LocalSystem helper service owns only the VMs |
 | Desktop app | yes | yes (AppImage) | no: the CLI only |
 | Credential store | Keychain | Secret Service | Credential Manager |
-| Fleet SSH (mesh) | yes | yes | yes; no SSH agent inside an HCS sandbox |
-| Approving a signature | Touch ID or a YubiKey | a YubiKey | no |
+| Fleet SSH (mesh) | yes | yes | yes; an HCS sandbox has no SSH agent and cannot `ssh` to fleet machines |
+| Approving a signature | Touch ID or a YubiKey | a YubiKey, at an unlocked desktop session (no headless mode) | no |
 
 - **Model backends:** local oMLX (Apple Silicon), LM Studio and llama.cpp (any
   platform) and vLLM (CUDA-class GPUs); hosted Anthropic and OpenRouter (through
@@ -266,13 +266,19 @@ so a clone and a source build is the way in. Roughly:
 3. **Run `proxd`** as your own user. `proxenos-doctor` checks the host
    (`proxenos-doctor virtualization`, `proxenos-doctor sandbox`).
 4. **Add a backend:** register a local engine with `proxenos-test-client backend
-   register`. A hosted provider also needs its key enrolled (`proxenos-test-client
-   credential enroll`) and the hosted opt-in
+   register`. A hosted provider also needs its key enrolled and the hosted opt-in
    ([`docs/architecture/backends.md`](docs/architecture/backends.md),
-   [`routing.md`](docs/architecture/routing.md)). The seeded recipes need no routing
-   setup: their model alias resolves to your best available pool.
-5. **Launch a harness:** `proxenos-test-client recipe launch <recipe id> --workspace
-   <dir> --harness <dir>`. The commands and their options are in
+   [`routing.md`](docs/architecture/routing.md)). Enroll the key through the desktop
+   app's onboarding for now: the CLI's `cred enroll` asks for a capability its own
+   session cannot supply
+   ([owed t13/158](docs/prds/release-readiness/owed/t13/158-the-test-client-s-credential-enroll-rotate-and-revoke-ask-for-a-manage-capability-their-own-session-cannot-supply.md)),
+   so on Windows, which has no desktop app, there is no documented way to enroll one
+   yet. The seeded recipes need no routing setup: their model alias resolves to your
+   best available pool.
+5. **Launch a harness:** `proxenos-test-client recipe launch <recipe id> --workspace <dir>`.
+   Add `--harness <dir>` only on macOS or the opt-in Linux container tier: the Linux and
+   Windows VM tiers refuse it, since the harness's home there is the recipe's own disk
+   image. The commands and their options are in
    [`docs/architecture/harness-recipes.md`](docs/architecture/harness-recipes.md);
    credentials, backends and routing have their own deep-dives under
    [`docs/architecture/`](docs/architecture/).
@@ -406,7 +412,9 @@ Linux" for the broader Aurora/KDE Plasma setup notes.
 ### The acceptance gate
 
 [`scripts/gate.sh`](scripts/gate.sh) is the acceptance gate (tests run under
-`cargo-nextest`); [`CONTRIBUTING.md`](CONTRIBUTING.md) lists its checks.
+`cargo-nextest`; [`CONTRIBUTING.md`](CONTRIBUTING.md) lists the core checks). Run it
+before a PR's first push and before marking it ready; `scripts/gate.sh fast` is the inner
+loop.
 
 ## The control-plane app
 
@@ -662,9 +670,10 @@ decision service on the path
 ([ADR 0029](docs/decisions/0029-factor-signed-grant-records.md)). Enforcement is
 `off`, `audit` or `on` per machine, `off` by default. Its consumers are SSH:
 
-- **The SSH bridge.** `ssh <device-uuid>.mesh` reaches the target's own stock `sshd`,
-  listening on loopback only, through a `ProxyCommand` over the mesh
-  (`proxenos-ssh enable` sets it up). Proxenos never terminates SSH; host keys are
+- **The SSH bridge.** `ssh <device-uuid>.mesh` reaches the target's own stock `sshd` on
+  its loopback address, through a `ProxyCommand` over the mesh
+  (`proxenos-ssh enable` sets it up). A Windows seat may also keep LAN `:22`, key-only,
+  beside the mesh. Proxenos never terminates SSH; host keys are
   pinned on first connect, and each login is an `ssh-admission` grant decision.
 - **Brokered signing.** A sandbox gets its own filtered, audited `SSH_AUTH_SOCK`; the
   keys stay in your own agent, and each signature is an `ssh-signing` grant decision.
@@ -672,12 +681,13 @@ decision service on the path
   ([`docs/user/ssh-agent-forwarding.md`](docs/user/ssh-agent-forwarding.md)), and a
   recipe can declare which fleet machines its sandbox may `ssh` to.
 - **Approval at the machine.** A grant can require a person: a Touch ID touch on a Mac,
-  or a YubiKey PIN and touch on Linux or macOS, spending a budget the phone signed. An
+  or a YubiKey PIN and touch on Linux or macOS, spending a budget the phone signed.
+  Approval is local: a request forwarded from another machine never prompts. An
   approval never creates authority
   ([ADR 0034](docs/decisions/0034-runtime-human-approval.md);
   [Touch ID](docs/user/touch-id-approval.md), [YubiKey](docs/user/yubikey-approval.md)).
 - **Windows** machines dial and serve the agent too, upstream to the OpenSSH agent
-  service; the HCS sandbox tier has no agent door.
+  service; an HCS sandbox has no agent door and cannot reach fleet machines over SSH.
 
 Each phase closed on a recorded run on the project's own machines:
 [`docs/prds/gortyn/results/`](docs/prds/gortyn/results/) and the phase plan,
@@ -717,7 +727,7 @@ proxenos/
 │   ├── proxenos-sandbox/           # containers, VMs, egress, channels (foundation)
 │   │
 │   ├── proxenos-pools/             # pool registry                     (v1.0)
-│   ├── proxenos-backends/          # adapters: oMLX, LM Studio, vLLM + hosted (v1.0)
+│   ├── proxenos-backends/          # adapters: oMLX, LM Studio, llama.cpp, vLLM + hosted (v1.0)
 │   ├── proxenos-recipes/           # harness recipes                   (v1.0)
 │   ├── proxenos-routing/           # routing engine + aliases          (v1.0)
 │   ├── proxenos-endpoint/          # brokered inference endpoint       (v1.0)
