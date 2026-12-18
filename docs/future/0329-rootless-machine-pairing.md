@@ -57,10 +57,10 @@ arbiter ruled on the other two. The decisions are written into the items below a
 5. **The pair list is the only standing state, one-way, one pair.** Each entry names the peer's key
    and this machine's role toward it: *serves* (it accepts that peer's requests) or *uses* (it
    sends requests to that peer). Service in both directions is two entries, one each way. For now
-   a machine pairs with ONE peer, so its list holds one entry or two. An empty list means the
-   machine accepts and sends nothing. A list command shows the entries and a remove command ends
-   one; removing is the off switch, and there is no other. Each machine's list is its own:
-   removing an entry stops that machine's side and changes nothing on the peer.
+   a machine pairs with ONE peer, so its list holds at most two entries, one each way. An empty
+   list means the machine accepts and sends nothing. A list command shows the entries and a
+   remove command ends one; removing is the off switch, and there is no other. Each machine's
+   list is its own: removing an entry stops that machine's side and changes nothing on the peer.
 6. **No `config.toml` key.** Pairing adds no setting to `<state_dir>/config.toml`.
 7. **Routing.** A paired host's pools route as fleet pools do, except that a local candidate wins a
    tie for the same model id. Pools keep their native model ids, with no pair-qualified naming, so
@@ -136,15 +136,17 @@ no wording.
 8. **Pool visibility and the fleet namespace.** Pool visibility is peer-to-peer over stoa, the
    fleet view is RAM-only and keyed by device UUID, with verify-on-ingest
    (`docs/architecture/invariants.md:4818-4822`; ADR 0017 decision 3,
-   `docs/decisions/0017-fleet-inference-data-plane.md:58-63`). The namespace is the union of
-   native model ids with no node qualifiers (ADR 0018,
-   `docs/decisions/0018-cross-node-model-namespace.md:33-35`). Stoa's `query_pools` is gated by
-   `PoolManage` (`crates/proxenos-daemon/src/stoa.rs:182`).
+   `docs/decisions/0017-fleet-inference-data-plane.md:58-63`, which names the channel's earlier
+   ALPN, `proxenos/a2a/1`; the fleet operations moved to stoa,
+   `crates/proxenos-mesh/src/lib.rs:49`). The namespace is the union of native model ids with no
+   node qualifiers (ADR 0018, `docs/decisions/0018-cross-node-model-namespace.md:33-35`). Stoa's
+   `query_pools` is gated by `PoolManage` (`crates/proxenos-daemon/src/stoa.rs:182`).
 9. **The requester variants.** `docs/architecture/invariants.md:235-237` lists the `Requestor`
    variants.
 10. **Join, leave and startup exclusion.** They share one exclusion; the person stops the daemon
-    before a join, and the base join refuses any installed root
-    (`docs/architecture/invariants.md:3355-3361`; `crates/proxenos-daemon/src/main.rs:269-280`).
+    before a join (`docs/architecture/invariants.md:3355-3361`;
+    `crates/proxenos-daemon/src/main.rs:269-280`), and the base join refuses any installed root
+    (`crates/proxenos-daemon/src/join/install.rs:305-312`).
     Shape item 4 adds a second refusal (a held pair) to the same join.
 11. **LAN discovery.** mDNS LAN discovery follows the platform default "when mesh is on", with
     `lan_discovery = false` to disable it anywhere, and "The service name `proxenosv1` is
@@ -316,6 +318,11 @@ the standing setting and on finding the peer on macOS; the decisions are in the 
   differs per pair fits the append-only service-name rule is open (rule 11). Before a pair exists
   there is nothing to derive the name from, so how the window finds its peer is the build's to
   settle under the same rule. The Mac's native discovery (item 3) carries the same requirement.
+  A serving machine also presents a transport key made for that pair, never its mesh key: a
+  direct dial reaches the handshake before admission refuses it
+  (`crates/proxenos-ipc/src/transport.rs:678-681`, `:1049-1051`), and the handshake shows the
+  serving key, so a key shared across pairs would let a stranger who dials recognise the machine
+  on any network.
 - **Requirement: the role is chosen while pairing.** The person picks *serves* or *uses* during
   the pair command (item 5's roles), and the serving side shows then, in plain words, that the
   machine will announce itself on the networks it joins. There is no first-launch choice and no
@@ -323,10 +330,10 @@ the standing setting and on finding the peer on macOS; the decisions are in the 
   as trusted is not part of the shape.
 - **Keys.** `proxd identity` already makes a machine's two mesh keys if absent, under the shared
   exclusion, and prints the key-binding words (`crates/proxenos-daemon/src/join.rs:175-206`). A
-  build says whether pairing uses the same keys. If it does, a former pair still knows this
-  machine's endpoint key and capability key after the pair is removed and the machine joins,
-  which weakens shape item 4's "never carried into a membership". An existing transport identity
-  must never be silently replaced.
+  serving machine's transport key is made for the pair (the discovery-privacy requirement). A
+  build says whether pairing uses the mesh keys anywhere else; if it does, a former pair still
+  knows them after the pair is removed and the machine joins, which weakens shape item 4's "never
+  carried into a membership". An existing transport identity must never be silently replaced.
 - **Exclusion, ordering and recovery.** Pair completion, removal, join and startup share one
   exclusion, with a last root check before a pairing is written and a last pair check before a
   join writes. Startup refuses if both a root and a non-empty pair list exist. Durable removal is ordered

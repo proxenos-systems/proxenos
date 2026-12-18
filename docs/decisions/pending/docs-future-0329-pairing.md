@@ -1,8 +1,23 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-pairing-review-2 | 2026-12-17 | Operator: a serving machine presents a transport key made for the pair, never its mesh key. With it, the review's citation and wording fixes to future/0329. [§](#rr-pairing-review-2--a-serving-machine-presents-a-per-pair-transport-key) |
 | rr-pairing-plan-1 | 2026-12-17 | Operator: the reviewers' challenges to the pairing shape are decided: the words are bound to the attempt; a join refuses while a pair is held; pairing is one-way with the role in the entry and one peer per machine for now; paired pools route like fleet pools, except that a local candidate wins a tie for the same model id. A build must announce a serving machine under an opaque, rotating name derived from the pair, and the role is chosen in the pairing flow. [§](#rr-pairing-plan-1--the-challenges-to-the-pairing-shape-are-decided) |
 | rr-pairing-note-4 | 2026-12-17 | Partly superseded by rr-pairing-plan-1. Operator: future/0329 is written in the agreed pairing shape: an action with a short window at both machines, approved with eight words at each; the pair list as the only standing state; pairing and phone-rooted membership exclude each other; no `config.toml` key. A standing setting is recorded as the alternative rejected. [§](#rr-pairing-note-4--future0329-is-written-in-the-agreed-pairing-shape) |
 | rr-pairing-note-2 | 2026-12-17 | Spent. Operator: the pairing note (future/0329) is drafted before the public switch, in parallel with the user note on mesh keys, and never gates the switch. |
+
+### rr-pairing-review-2 — a serving machine presents a per-pair transport key
+
+- **Date:** 2026-12-17
+- **Decided by:** operator (the per-pair key); arbiter (the three text fixes)
+- **Status:** in force
+- **Question:** The PR's review found that the discovery-privacy requirement hides only the announcement: a stranger who dials the announced address reaches the handshake, which shows the serving machine's key. Should the note record this and leave it open, or require a key made for the pair? The review also found three smaller faults in future/0329: the pair list's size, the citation for the join's root refusal, and the ADR 0017 citation's older channel name.
+- **Decision:**
+  - (operator) a serving machine presents a transport key made for that pair, never its mesh key;
+  - (arbiter) the pair list holds at most two entries, one each way;
+  - (arbiter) the base join's root refusal is cited at the join's install check, and the startup dispatch stays cited for the shared exclusion;
+  - (arbiter) the ADR 0017 citation notes the channel's earlier ALPN and that the fleet operations moved to stoa.
+- **Why:** A rotating announcement name hides only the announcement. The handshake shows the serving key to anyone who dials, so a key shared across pairs would let a stranger recognise the same machine on any network.
+- **Supersedes:** none
 
 ### rr-pairing-plan-1 — the challenges to the pairing shape are decided
 
