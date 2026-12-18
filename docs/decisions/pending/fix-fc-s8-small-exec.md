@@ -1,3 +1,0 @@
-| Id | Date | Decision |
-|---|---|---|
-| rr-912-review1-triage-1 | 2026-12-08 | Spent. Operator, approving the arbiter's triage of #912's PR-open review: the writable-bind live test's comments say S8 pins exec-mappability, not the 9p cache mode (owed t13/134); owed t13/129's hand-run bound no longer says the PR's CI cannot run on the nested guests; owed t13/135 gains a bound on the byzantion/9.4 close's node-probe wording, and the close is not edited; a new trivial owed item, t13/136, tracks the self-hosted runner doc's stale timing row. Declined: the x86_64 libattr path (ADR 0023's guest contract is x86_64 only), the per-test destroy shape and the destroy panic (owed t13/130), the hand run's standing (owed t13/129) and base-image.md's node line (owed t13/135). |

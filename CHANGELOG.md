@@ -11,6 +11,502 @@ There is no Unreleased section. The commit that bumps the workspace version
 runs `node tools/release/changelog.mjs assemble <version> <date>`, which moves
 the fragments under a new `## <version> — <date>` heading with their PR links.
 
+## 0.31.1 — 2026-12-18
+
+### Added
+
+- **A trademark policy, `TRADEMARKS.md`.** It says how forks, packagers and
+  others may use the Proxenos name and logos.
+  ([#943](https://github.com/proxenos-systems/proxenos/pull/943))
+- **`proxenos-test-client sandbox attach --raw` runs a program with the guest
+  terminal set raw before any input is sent,** so a program on the other end
+  can use attach as a byte pipe. The output filter is off and the exit record
+  goes to stderr; the guest needs `sh` and `stty`.
+  ([#916](https://github.com/proxenos-systems/proxenos/pull/916))
+- **A TLS relay warns in its journal before its certificate lapses.** agora
+  reads the certificate it serves every 6 hours and writes `warn`, then
+  `error`, lines under `proxenos_agora::cert` once a renewal is overdue; alert
+  on them (agora README).
+  ([#879](https://github.com/proxenos-systems/proxenos/pull/879))
+- **A hosted relay caps live connections per source address,** counted
+  separately on its snapshot door and its coordinator endpoint.
+  `[transport] door_per_source_live_conns` (absent: 4) and
+  `coordinator_per_source_live_conns` each refuse a source's next direct
+  connection on that endpoint before any handshake; machines behind one
+  address share each allowance. SIGUSR1 re-reads both.
+  ([#867](https://github.com/proxenos-systems/proxenos/pull/867))
+- **A hosted relay can run the snapshot door** (`[relay.entitlement.door]`),
+  off unless configured: it installs a newer root-signed member list from a
+  machine that list names, into that mesh's existing slot.
+  ([#867](https://github.com/proxenos-systems/proxenos/pull/867))
+- **`proxd identity`, `proxd join` and `proxd leave` add a machine to a mesh
+  without hand-copied files.** `identity` makes the machine's keys and shows
+  what the phone needs; `join` checks the phone's files, asks you to type the
+  root key's 16 characters, installs them and shows a join code; `leave`
+  removes what `join` installed. Stop the daemon first. The phone app does
+  not yet have the add screen, the pasted block or the join code's entry.
+  ([#856](https://github.com/proxenos-systems/proxenos/pull/856))
+- **`proxenos-entitlementd root delete <hash>` deletes one mesh root's rows.**
+  It lists them first, deletes with `--yes`, and refuses a row that still
+  entitles unless `--include-live` is given.
+  ([#832](https://github.com/proxenos-systems/proxenos/pull/832))
+- **A sandboxed agent can now see why it was refused.** A refused egress
+  CONNECT names its reason (`403 Forbidden (proxenos: <reason>; why:
+  /run/proxenos/egress-refusal)`), that file keeps one line per host group and
+  reason, never a host, and every key the sandbox's SSH agent lists points at
+  `/run/proxenos/agent-refusal`.
+  ([#812](https://github.com/proxenos-systems/proxenos/pull/812))
+- **The LLM Root beta build shows a banner on every screen and sheet.**
+  Its icon is purple (production: blue). The app also gains a
+  privacy manifest, and `ios/tools/archive.sh` archives and exports either
+  ring.
+  ([#759](https://github.com/proxenos-systems/proxenos/pull/759))
+- **The phone app's subscription screen links the Terms of Service and the
+  Privacy Policy.**
+  ([#759](https://github.com/proxenos-systems/proxenos/pull/759))
+
+### Changed
+
+- **A coordinator now limits the size of a directory entry.** An entry may be
+  up to 1,024 bytes and name up to 16 services. A larger one is refused, and
+  the member's earlier entry stays.
+  ([#961](https://github.com/proxenos-systems/proxenos/pull/961))
+- **LLM Root's approval review is shorter, with each change in full one tap
+  away.** It opens on its own screen, and gains an icon guide and a list of
+  the members that stay the same.
+  ([#958](https://github.com/proxenos-systems/proxenos/pull/958))
+- **The `ee/` directory's license is v1.1: view and study only.** Any other
+  use of the commercial tier needs a written agreement, and it takes no
+  contributions. The AGPL core is unchanged.
+  ([#943](https://github.com/proxenos-systems/proxenos/pull/943))
+- **A seat removed from a mesh now sees its old peers time out over a relay,**
+  where it used to see them refuse it, and backs off its redials to them. Its
+  mesh status shows that those peers revoked it only if their closing of its
+  connections reached it; when that close is lost, as on the fleet's own
+  removal test, or when the seat was offline then or has restarted since, it
+  shows them as it would offline peers (owed t8/14). Direct dials still show
+  the refusal.
+  ([#880](https://github.com/proxenos-systems/proxenos/pull/880))
+- **Seats now carry their fleet operations on `proxenos/stoa/1`.** Pool views
+  and peer audit reads move off `proxenos/a2a/1`, and their audit rows are
+  `mesh.stoa_requested` and `mesh.stoa_served`. Upgrade every seat in a mesh
+  together: until then, seats on different versions cannot see each other's
+  models.
+  ([#878](https://github.com/proxenos-systems/proxenos/pull/878))
+- **SSH-agent forwarding between seats moves to `proxenos/ssh-agent/1`, and
+  `[mesh].serve_agent` is now `serve_ssh_agent`.** A config that still holds
+  `serve_agent` refuses to start. Upgrade every seat in a mesh together: until
+  then, seats on different versions cannot forward SSH-agent requests to each
+  other.
+  ([#878](https://github.com/proxenos-systems/proxenos/pull/878))
+- **The relay answers QUIC address discovery on UDP 7842 whenever
+  `[relay.tls]` is set,** so seats can learn a public address for a direct
+  link. Open UDP 7842 in the relay's firewall; agora does not start if it
+  cannot bind that port (crates/proxenos-agora/README.md).
+  ([#874](https://github.com/proxenos-systems/proxenos/pull/874))
+- **A seat checks the member list again at every mesh request.** A removed or
+  lapsed member gets no answer, SSH at `enforce = "audit"` included. The log
+  has one warning per connection, and the audit log no refusal row.
+  ([#864](https://github.com/proxenos-systems/proxenos/pull/864))
+- **The daemon locks its state directory before it reads anything.** The lock
+  is a small file beside the state directory, so the account must be able to
+  create files in its parent. Stop an older daemon before running a newer one,
+  `proxd join` or `proxd leave`: it does not take this lock.
+  ([#856](https://github.com/proxenos-systems/proxenos/pull/856))
+- **`selfhost` signs macOS builds with the company Developer ID by default.**
+  A Mac without it fails at the sign step before anything is swapped: import it,
+  or set a non-empty `PROXD_SIGN_ID`, which always wins.
+  ([#847](https://github.com/proxenos-systems/proxenos/pull/847))
+- **entitlementd deletes a subscription row 180 days after its paid period
+  ends.** A row Apple never reported as ended is held for the operator. After
+  a delete a lapsed root answers `unknown_root`, a resumed subscription returns
+  only when the phone restores it, and old rebinds are no longer listed.
+  ([#832](https://github.com/proxenos-systems/proxenos/pull/832))
+- **The mesh no longer falls back to public DNS resolvers.** proxd and the
+  relay resolve relay hostnames through the system's nameservers only; while
+  those fail, relayed connections wait and direct ones keep working.
+  ([#832](https://github.com/proxenos-systems/proxenos/pull/832))
+- **The mesh transport moves to upstream iroh 1.4.1, retiring the vendored,
+  patched 1.2.0.** Upstream now carries the same fix for the relay-loss CPU spin.
+  1.4.1 seats interoperate with 1.2.0 seats and relays.
+  ([#816](https://github.com/proxenos-systems/proxenos/pull/816))
+- **The desktop app's logo, favicon and app icon are the symbolon mark.**
+  The Fleet pane names the phone app "LLM Root".
+  ([#814](https://github.com/proxenos-systems/proxenos/pull/814))
+- **`mesh-root compose-request --new <petname>` no longer mints keys on its
+  own.** Each `--new` takes `--adopt <petname>` (the keys in `--artifacts`;
+  missing public files are back-filled) or `--mint <petname>`, and a refused
+  run writes no key.
+  ([#808](https://github.com/proxenos-systems/proxenos/pull/808))
+- **`coord-publish publish` now states its baseline and stops at exit 4 when
+  a publish revokes.** Pass `--previous` (the snapshot agora's boot file
+  holds) or `--no-previous`; a revoking publish needs `--target
+  hosted|self-hosted` and names its durable step until `--durable-confirmed`.
+  ([#808](https://github.com/proxenos-systems/proxenos/pull/808))
+- **A direct recipe can no longer reach a model server on the host's
+  loopback.** Its base URL's destination is refused at registration, and a
+  name resolving to loopback is refused at connect. Use the broker, or bind
+  the server on the host's LAN address and set the destination's private opt-in.
+  ([#787](https://github.com/proxenos-systems/proxenos/pull/787))
+- **Recipes and network grants may no longer name `localhost`.** Registering,
+  updating or issuing a destination that is `localhost`, a name under it, or a
+  loopback or link-local address literal is refused. A stored row still lists,
+  survives edits elsewhere, and is refused when it would connect.
+  ([#787](https://github.com/proxenos-systems/proxenos/pull/787))
+- **A recipe launch whose client goes away before its sandbox create begins
+  no longer creates it.** This covers both the direct and the job launch: the
+  launch stops and revokes the grants it minted. A create already under way
+  (or one the client leaves just as it begins) still finishes; destroy that
+  sandbox by hand.
+  ([#782](https://github.com/proxenos-systems/proxenos/pull/782))
+- **The phone app is named "LLM Root" on the home screen ("LLM Root Beta"
+  for the beta build).** Its icons are the symbolon mark, blue for
+  production and purple for the beta.
+  ([#759](https://github.com/proxenos-systems/proxenos/pull/759))
+- **LLM Root now signs member certificates for 90 days, not 30.** A
+  validity-only ceremony is needed about four times a year; certificates
+  signed by an older app build keep their 30 days.
+  ([#759](https://github.com/proxenos-systems/proxenos/pull/759))
+- **A new relay row in the ceremony composer starts with `https://`.** It is
+  the only scheme a relay may use; a full address pasted after it keeps
+  its own prefix, not two.
+  ([#759](https://github.com/proxenos-systems/proxenos/pull/759))
+- **LLM Root accepts a ceremony request with a member that holds no
+  capability key.** A new member's row now says whether it holds one (with
+  the key's first 16 hex characters) and shows 16 characters of its
+  endpoint. A request that would drop the key of a member it keeps is
+  refused. A request that removes a member and adds its endpoint back as a
+  new member is not refused when the key changes: the new member's row
+  warns when the key is dropped, replaced by another, or added where the
+  removed member held none. A removal and a re-add in two separate requests
+  are not warned.
+  ([#759](https://github.com/proxenos-systems/proxenos/pull/759))
+- **The phone app's subscription screen shows the period beside the price and
+  says the subscription renews automatically and where to cancel it.** An
+  introductory offer is called free only when it is a free trial.
+  ([#759](https://github.com/proxenos-systems/proxenos/pull/759))
+
+### Fixed
+
+- **A coordinator now limits how long it waits for one peer.** In single-mesh
+  mode, reading a request and writing its answer get 30 seconds each, as in
+  hosted mode once a connection has named its mesh; in both modes, so does a
+  notice. It closes a connection that passes the limit. In single-mesh mode,
+  agora checks the member list again before it answers.
+  ([#961](https://github.com/proxenos-systems/proxenos/pull/961))
+- **LLM Root's approval review no longer cuts lines at larger text sizes.**
+  ([#958](https://github.com/proxenos-systems/proxenos/pull/958))
+- **An attach whose program echoes a large input back no longer stalls.**
+  The daemon's per-sandbox control channel and its attach relay each read
+  while they send, so 4 MiB echoes now complete on the AVF, Firecracker and
+  Linux container tiers.
+  ([#929](https://github.com/proxenos-systems/proxenos/pull/929))
+- **`proxenos-test-client sandbox attach` keeps reading the program's output
+  while it sends input**, so the client no longer stalls itself when a program
+  echoes its input back.
+  ([#925](https://github.com/proxenos-systems/proxenos/pull/925))
+- **A Firecracker sandbox whose creation fails at its audit record can no
+  longer finish its handshake.** If the VM's stop could not be confirmed, its
+  pending handshake stayed armed, so it could still be sent its credentials.
+  The handshake is now withdrawn before the stop, and the error says the
+  sandbox may still be running.
+  ([#889](https://github.com/proxenos-systems/proxenos/pull/889))
+- **Agora now stops in order on SIGTERM, as it does on an interrupt.** On Unix, a
+  stop signal sent while it is still starting is held until its run loop takes
+  it. When the relay ends on its own, agora exits with an error and does not
+  shut the relay down again.
+  ([#867](https://github.com/proxenos-systems/proxenos/pull/867))
+- **A hosted relay no longer installs a snapshot into a slot it has just
+  pruned.** Pruning now leaves a slot alone while an install there is in
+  progress, removing it on a later pass, and an install refuses a slot pruned
+  since its early check. Before, it could land there and raise that mesh's
+  replay floor from state nothing serves.
+  ([#857](https://github.com/proxenos-systems/proxenos/pull/857))
+- **On macOS and Linux, `proxenos-ssh dial` no longer outlives a killed or
+  crashed ssh.** It exits once nothing reads its output any more, instead of
+  holding a mesh stream and the remote session until the remote side
+  next sent something. A pipeline that reads `dial`'s output now also ends
+  `dial` as soon as its reader exits.
+  ([#843](https://github.com/proxenos-systems/proxenos/pull/843))
+- **Narrowing a network grant that still carries a `localhost` row works
+  again.** Attenuating a grant issued before `localhost` destinations were
+  refused no longer fails because of that row, as long as the narrowed grant
+  keeps it unchanged; the row is still refused when it would connect. Adding or
+  changing a `localhost` row is still refused.
+  ([#801](https://github.com/proxenos-systems/proxenos/pull/801))
+- **An egress name that does not resolve within 30 seconds is refused.** The
+  sandbox gets `502 Bad Gateway`, and the attempt is recorded as
+  `dns_resolution_failed`, as for any name that does not resolve. Before, the
+  sandbox waited for the host's own DNS timeout, which can be two minutes.
+  ([#801](https://github.com/proxenos-systems/proxenos/pull/801))
+- **macOS sandboxes no longer leak descriptors and a thread per lifecycle.** Each AVF sandbox left
+  three descriptors and one thread in proxd until a restart, which could exhaust a busy seat. proxd now
+  reaches Virtualization.framework through its own crate, `proxenos-avf`.
+  ([#796](https://github.com/proxenos-systems/proxenos/pull/796))
+- **A macOS sandbox whose creation fails at its audit record no longer keeps
+  running.** If writing the `sandbox.created` audit row failed after the VM had
+  started, the create returned an error but left the VM running with its
+  network policy in place, unlisted to the caller. The VM is now stopped, its
+  network policy released and its pending handshake withdrawn; if the stop
+  cannot be confirmed, the error says the sandbox may still be running.
+  ([#788](https://github.com/proxenos-systems/proxenos/pull/788))
+- **A `*.` egress destination no longer matches malformed names.** A CONNECT
+  host such as `.github.com` or `x..github.com` is refused like any name outside
+  the policy, instead of matching `*.github.com`.
+  ([#787](https://github.com/proxenos-systems/proxenos/pull/787))
+- **A restarting backend answers 503 with `Retry-After`, not 404.** While a
+  model's backend is known but down (its probe failed on this seat, or a mesh
+  peer reports it unreachable), the inference endpoint answers `503` with
+  `Retry-After: 60`, so a client that retries 5xx rides out the restart. A
+  model that was removed, disabled here, or never registered still answers
+  `404`. Each such refusal logs a WARN naming each down backend and its model.
+  Requests through an exact model id, an alias to one, or an `Any` alias such
+  as the default `proxenos/default` get the 503; a class alias such as
+  `proxenos/mid` still answers `404` while its backend is down. An `Any` alias
+  does not count a down backend on a mesh peer that is offline.
+  ([#786](https://github.com/proxenos-systems/proxenos/pull/786))
+- **A Linux container sandbox whose create fails at its audit write and whose
+  stop finds nothing to kill stays tracked.** Its row stays active with its
+  supervisor and wall clock, instead of being closed orphaned.
+  ([#773](https://github.com/proxenos-systems/proxenos/pull/773))
+- **On Windows, `proxenos-ssh dial` no longer outlives a dead ssh.exe.** It
+  exits when its input closes. The reported hang, where ssh.exe itself never
+  exits, is not fixed yet; a piped Windows `dial` now loses replies sent after
+  its input ends.
+  ([#767](https://github.com/proxenos-systems/proxenos/pull/767))
+- **A Linux container sandbox whose create fails at `pidfd_open` is stopped
+  and closed when proxd can confirm the stop.** Otherwise its row stays
+  active for the next start's reconcile.
+  ([#766](https://github.com/proxenos-systems/proxenos/pull/766))
+- **Destroying a Firecracker sandbox can no longer signal a recycled PID.**
+  `destroy` sends its SIGKILL through a pidfd opened at spawn and watches that
+  pidfd to confirm the VMM died. A host that lacks pidfd support (Linux 5.10+)
+  no longer offers the micro-VM tier: the startup line names the reason.
+  ([#762](https://github.com/proxenos-systems/proxenos/pull/762))
+- **LLM Root's approval screen shows what you approve exactly as it is.** A
+  relay's address was cut to fit one line, and at large text sizes
+  addresses, names and confirmation words could wrap with added hyphens
+  that look like part of them.
+  ([#759](https://github.com/proxenos-systems/proxenos/pull/759))
+- **LLM Root's approval screen shows a removed member's confirmation words
+  whole.** They were cut to their first four characters.
+  ([#759](https://github.com/proxenos-systems/proxenos/pull/759))
+- **LLM Root asks for Face ID once, not once per renewal, after a
+  subscription renewed while the app was closed.** It binds only the newest
+  queued renewal and finishes the older ones unbound.
+  ([#759](https://github.com/proxenos-systems/proxenos/pull/759))
+
+### Security
+
+- **Local-network discovery packets can no longer make proxd or a standalone
+  coordinator reserve large amounts of memory.** hickory-proto moves to 0.26.2
+  (RUSTSEC-2026-0491 and four smaller parser fixes). A small crafted packet from
+  the same network made the process reserve about 18 MB, by the advisory's
+  figure. mDNS discovery is on by default in proxd on Linux and Windows with
+  `[mesh]`, and in the coordinator on every platform; a Mac with
+  `lan_discovery = true` is affected too.
+  ([#954](https://github.com/proxenos-systems/proxenos/pull/954))
+- **A deeply nested inference request body no longer aborts proxd.** serde_json
+  moves to 1.0.157 (RUSTSEC-2026-0650). A body nested deeply enough, from a
+  sandbox, any local client or, with `serve_inference` on, an admitted fleet
+  peer, overflowed the stack while it was parsed, stopping the daemon. Now the
+  daemon refuses it: a sandbox or local client gets a `400`, and a fleet
+  peer's request is refused as malformed.
+  ([#949](https://github.com/proxenos-systems/proxenos/pull/949))
+- **On macOS, a mesh key file or state folder with an access-list entry allowing
+  another user is now refused.** The refusal prints the `chmod` command that
+  clears the entry.
+  ([#948](https://github.com/proxenos-systems/proxenos/pull/948))
+- **On Windows, a mesh key file owned by another account is now refused.** The
+  refusal prints the `icacls /setowner` command that makes this process's
+  account its owner.
+  ([#948](https://github.com/proxenos-systems/proxenos/pull/948))
+- **A voucher token over 4096 characters is refused before it is decoded.** Paid
+  relays and seats both check the cap, so an oversized token costs no decode.
+  ([#948](https://github.com/proxenos-systems/proxenos/pull/948))
+- **The mesh transport moves to iroh 1.7.0, with post-quantum key exchange by
+  default.** Seat-to-seat connections and a seat's connection to the relay now
+  offer the hybrid X25519MLKEM768 first and keep X25519 for older peers, so
+  1.5.0 and 1.7.0 seats and relays interoperate while the fleet updates. Relays
+  take it when redeployed, seats when updated; relay protocol v3 stays off
+  (owed t8/19).
+  ([#946](https://github.com/proxenos-systems/proxenos/pull/946))
+- **`cookie` moves from 0.18.1 to 0.18.3 (GHSA-8wcq-xq25-7fhm, private cookie
+  nonces that can repeat in forked processes).** The desktop app's `tauri`,
+  `tauri-runtime` and `wry` pull `cookie`. For `proxenos-app --features
+  desktop` on all targets, `cargo tree -e features -i cookie` lists only
+  `cookie feature "default"`: the `private` and `secure` features are not
+  enabled.
+  ([#936](https://github.com/proxenos-systems/proxenos/pull/936))
+- **A mesh member whose certificate expires is out of the mesh at that
+  instant, and a seat stops talking to a coordinator the member list drops.**
+  Before, a member whose certificate lapsed after its member list installed
+  kept its connections and stayed admitted until a newer list installed or the
+  seat restarted, and a seat kept fetching from, and re-feeding, a configured
+  coordinator that a newer list had removed. Now a lapsed member's connections
+  close and its new ones are refused, the seat logs each lapse, and it logs an
+  error naming the remedy when every other member has lapsed: once that
+  happens no member list can reach it over the mesh, so the new one is copied
+  onto each seat as its snapshot file. A coordinator client parks while its
+  coordinator is not a member and comes back when a later list names it.
+  A capability envelope signed by a member whose certificate has lapsed is
+  refused. When a seat's own certificate lapses, the seat stops authorizing on
+  both planes: under the enforcing posture (`on`) its local grant verdicts,
+  signing at its own agent door included, are denied
+  (`subject_seat_not_member`), and it refuses every envelope addressed to it
+  that reaches clause 4 (`audience_mismatch`), until a new member list with a
+  fresh certificate installs from its snapshot file.
+  ([#891](https://github.com/proxenos-systems/proxenos/pull/891))
+- **Revoking an ssh dial capability now ends the host ssh sessions opened with
+  it.** A session into another fleet seat opened through `proxenos-ssh` kept
+  running after its dial capability was revoked from another session, until
+  either side closed it. It now closes: the client exits 255 and prints a
+  line starting `proxenos-ssh: relay closed: capability_revoked` on stderr. A
+  revoke that lands while the dial is still connecting refuses the dial. A
+  dial capability minted with an expiry also ends its session at the expiry
+  (`capability_expired`); `proxenos-ssh` mints its own without one.
+  ([#890](https://github.com/proxenos-systems/proxenos/pull/890))
+- **A mesh handshake that never completes no longer holds an inbound slot
+  without end.** An inbound handshake not complete after 30 s now fails and
+  frees its slot, so stalled handshakes no longer stop a seat or the relay's
+  coordinator from taking connections (release-readiness t13/108). A peer that
+  keeps opening new handshakes can still fill the slots (owed t13/109).
+  ([#887](https://github.com/proxenos-systems/proxenos/pull/887))
+- **A seat leaves a dial that a relay attributes to a non-member unanswered,**
+  before the handshake, so a device the seat does not admit gets none of its
+  address candidates through a shared relay (release-readiness t8/11). Each
+  seat is protected once it runs this release. Two limits remain: a device
+  that dials the seat directly needs only one of its addresses and its port:
+  it learns the seat's endpoint id in the handshake and can still be sent the
+  others, public ones included (owed t8/13); and a prober on the seat's relay
+  can still tell the seat is online (owed t8/15). A member's relay dial to a
+  seat that has not yet installed the membership that adds it is also left
+  unanswered: within the same dial a later retransmit can connect, and past it the
+  dialer waits out its redial backoff, where it used to be refused (owed t8/18).
+  ([#880](https://github.com/proxenos-systems/proxenos/pull/880))
+- **The mesh transport moves to iroh 1.5.0.** It carries upstream's fixes for
+  relay frames that let one admitted member disconnect another, a bound on the
+  relay handshake, and a macOS receive spin. Relays take it when redeployed,
+  seats when updated; 1.4.1 and 1.5.0 interoperate. A relay first runs the new
+  certificate-renewal client at its next renewal (owed t8/16).
+  ([#876](https://github.com/proxenos-systems/proxenos/pull/876))
+- **A seat's address candidates can reach a dialer the seat then refuses at
+  admission,** its public address included once its relays serve QUIC address
+  discovery. Who can do it is in crates/proxenos-agora/README.md. This release
+  closes it for a dial that arrives through a relay (release-readiness t8/11);
+  a direct dial remains (owed t8/13).
+  ([#874](https://github.com/proxenos-systems/proxenos/pull/874))
+- **Bun in every guest image no longer trusts `emSign ECC Root CA - G3`.**
+  Bun moves to 1.4.4, whose bundled roots match Node 24.22.1's, and the image
+  build refuses a Bun that bundles a distrusted root. Update proxd on every
+  seat: the new images unpack on its next start.
+  ([#869](https://github.com/proxenos-systems/proxenos/pull/869))
+- **A mesh key file owned by another user is now refused.** On Unix, every mesh
+  key load (proxd's and agora's transport keys, the capability key) refuses a
+  key file whose owner is not the user the process runs as, as it already
+  refused one readable by group or others.
+  ([#867](https://github.com/proxenos-systems/proxenos/pull/867))
+- **A mesh member with no capability key can now only coordinate.** A seat
+  refuses every connection it dials, and closes its live ones when it loses its
+  key. Each seat enforces this once it runs this release, so update them all.
+  ([#864](https://github.com/proxenos-systems/proxenos/pull/864))
+- **The virtualized tier refuses a Firecracker VMM older than v1.16.2.**
+  v1.16.0 and v1.16.1 carry CVE-2026-122192 / GHSA-48ww-rqpp-2mgm; our VMs do
+  not meet its conditions, so this is hardening. Bundles ship v1.16.2; an
+  override pointing at an older VMM loses the tier until it is unset or updated.
+  ([#842](https://github.com/proxenos-systems/proxenos/pull/842))
+- **Updater signatures now bind the app version.** Each updater tarball is
+  signed with its version (`--app-version`), and the app refuses an update
+  whose signature names a different version than the manifest announces, or
+  none (`requireSignedVersion`). This closes the replay of an older signed
+  release under a newer version number before any release has shipped.
+  ([#819](https://github.com/proxenos-systems/proxenos/pull/819))
+- **Dependency security refresh: P-256/P-384/P-521 move to RustCrypto 0.14,
+  tokio to 1.53.3, zstd to 0.13.4.** This clears RUSTSEC-2026-0385, -0386,
+  -0387 on signing keys, -0391, -0398, -0403 and -0410; the Linux folder
+  picker drops zbus (RUSTSEC-2026-0370, -0371, -0372).
+  ([#807](https://github.com/proxenos-systems/proxenos/pull/807))
+- **A sandbox on a Linux host can no longer create namespaces through
+  `clone(2)`.** The container and Firecracker seccomp filters now refuse
+  `clone` with any `CLONE_NEW*` flag with `EPERM`, as they already did
+  `unshare`; fork and threads are unchanged. macOS and Windows guests run
+  no in-guest seccomp and are unchanged.
+  ([#803](https://github.com/proxenos-systems/proxenos/pull/803))
+- **The vendored `arcbox-vz` is gone, so `cargo deny` sees the macOS VM binding.** `objc2-virtualization`
+  is a pinned registry dependency, which the advisories lane checks; the vendored crate was invisible to it.
+  ([#796](https://github.com/proxenos-systems/proxenos/pull/796))
+- **The desktop app's updater moves off the vulnerable `zip` 4.6.1
+  (GHSA-m665-v7pm-7grj).** `tauri-plugin-updater` 2.14.1 with `zip` 9.0.5;
+  the Tauri runtime moves to 2.12. The updater verifies an update's signature
+  before it unpacks it, and only a Windows build parses zip.
+  ([#791](https://github.com/proxenos-systems/proxenos/pull/791))
+- **Hosted-inference grant verdicts now name the sandbox that asked.** On a
+  seat with `[grants]` armed, each `grant.allowed` and `grant.denied` row for
+  a hosted inference request that arrived over a sandbox's inference channel
+  carries that sandbox; before, the row named no one, and the sandbox could
+  only be inferred from the adjacent `route.decided` row. A request through
+  the host loopback listener still names no one, because that listener does
+  not authenticate its caller. When a seat's grant set goes stale, each sandbox
+  refused now gets its own `grant_set_stale` row per window, for hosted
+  inference and SSH signing, instead of one shared row naming whichever sandbox
+  was refused first.
+  ([#790](https://github.com/proxenos-systems/proxenos/pull/790))
+- **Capability revocations now name who revoked them.** Every
+  `capability.revoked` audit row from `RevokeCapability`, a failed recipe
+  launch's cleanup or a session close carries the capability's owner and the
+  revoking session; direct revokes used to carry no actor at all. A session
+  close whose revocation of one grant fails now still revokes the rest, and a
+  cascade whose audit row fails still records its other rows.
+  ([#788](https://github.com/proxenos-systems/proxenos/pull/788))
+- **Egress now judges the address an allowed name resolves to.** A name that
+  resolves to loopback, link-local (cloud metadata), `0/8`, multicast or
+  broadcast is refused, and a private LAN address only for a destination with
+  the new `allow_private_addresses` opt-in (`recipe allow-private`). An
+  unresolvable name is now refused before `allowed` (`dns_resolution_failed`),
+  still answering `502`.
+  ([#787](https://github.com/proxenos-systems/proxenos/pull/787))
+- **A recipe launch submitted as a job now stops granting authority when its
+  client goes, and a revoke now also revokes a child attenuated during it.**
+  Once the session that submitted a launch closes, the launch can issue no new
+  grants: a launch still before its first grant stops there, one mid-create
+  leaves its sandbox running without network, SSH-agent or credential
+  authority, and a running setup command is stopped. Before, the launch issued
+  live grants after the session had closed, and an attenuation that read its
+  parent just before a revoke could save a live child just after it.
+  ([#778](https://github.com/proxenos-systems/proxenos/pull/778))
+- **Revoking a sandbox's egress authority now ends its open tunnels.** A
+  `RevokeCapability`, the session close that revokes a launch's grants, or the
+  capability's expiry now cuts every live egress connection admitted under it,
+  `.mesh` SSH sessions to other fleet seats included. Before, only new
+  connections were refused.
+  ([#761](https://github.com/proxenos-systems/proxenos/pull/761))
+- **A relay entry with an invisible or non-ASCII character is refused before
+  it is composed, shown or signed.** Its address must be in canonical spelling,
+  with a host that is a DNS name or an IPv4 address, and its name and region
+  lowercase ASCII. A repeated name or address is refused too, the same way on
+  the phone, in the app and at signing; each refusal names the entry by its
+  position. ASCII look-alikes (`fsnl` for `fsn1`) still pass: read an added
+  relay row carefully.
+  ([#759](https://github.com/proxenos-systems/proxenos/pull/759))
+- **Guest images no longer trust the compromised eMudhra CA keys.** Every
+  guest image (the Linux base image and the macOS, Firecracker and Windows
+  guests) now ships Node 24.22.1, which drops `emSign ECC Root CA - G3` and
+  refuses the eight compromised intermediates by key, and Debian's
+  `ca-certificates` 20250419+deb13u1, which distrusts `emSign ECC Root CA -
+  G3` and `AAA Certificate Services` (each of the eight compromised
+  intermediates is cross-signed by AAA). System tools in a sandbox (curl,
+  git, anything that reads `/etc/ssl/certs`) therefore fail TLS to a server
+  whose only chain runs through AAA. The image build now fails if a guest's
+  system store or its Node regains either root, or its Node is older than
+  24.22.1. The same check covers the roots bundled in Bun; the guests' Bun,
+  now 1.4.4, bundles neither. Proxenos does not control the harnesses and
+  packages you install in a sandbox: one that bundles its own trust list (a
+  native binary such as Claude Code's, or a Python package with its own CA
+  bundle) keeps the roots it shipped with, so update your sandboxed
+  harnesses to releases that drop the eMudhra roots. Update proxd on every
+  seat: the new images unpack on its next start.
+  ([#718](https://github.com/proxenos-systems/proxenos/pull/718))
+
 ## 0.31.0 — 2026-10-23
 
 ### Added
