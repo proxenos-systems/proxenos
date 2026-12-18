@@ -341,9 +341,9 @@
 
 **[169](./169-a-coordinator-logs-a-notice-as-pushed-when-it-was-not-sent.md)** a coordinator logs a notice as pushed when it was not sent — Owed · defect · trivial · second-opinion.
 
-<!-- owed/release-readiness/t13/170: unfiled -->
+**[170](./170-two-snapshot-install-proptests-run-several-times-slower-since-864.md)** two snapshot-install proptests run several times slower since #864 — Fixed · defect · low · cost. Fixed: PR #963 (2026-12-17) — shipped Cargo.toml::profile.dev.package.curve25519-dalek; deviation the evidence is timing only, an A/B by local nextest on an aarch64 Mac at ce468b3e with no run id and one CI run, 50154878228, whose Windows times sit at the top of their old range, and that curve25519-dalek's x86_64 backend explains CI's larger rise is a hypothesis, not measured; pin none a build setting changes how long the two proptests take, not their verdict, so no test discriminates it; run none; applies when a dev or test build verifies a cert with a non-empty capability key slot
 
-<!-- owed/release-readiness/t13/171: unfiled -->
+**[171](./171-a-join-leave-test-passed-only-on-its-retry-in-a-windows-ci-job.md)** a join-leave test passed only on its retry in a Windows CI job — Owed · defect · low · cost.
 
 **[172](./172-replacing-a-machine-s-keys-makes-it-a-new-member-and-misses-no-relay-and-coordinator-meshes.md)** replacing a machine's keys makes it a new member, and misses no-relay and coordinator meshes — Owed · limitation · cost.
 

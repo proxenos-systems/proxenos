@@ -127,7 +127,8 @@ Each fate field appears on its status alone. **Filed**'s date is the author
 date of the commit that files the item, not the day the gap was found; the
 source after the dash says where it came from. **Fixed**'s close-text line is
 the per-item one CLAUDE.md requires (what shipped, the deviation, the pin
-proved to discriminate). **Promotion** moves the content and leaves a pointer:
+proved to discriminate, or, for a fix no test can pin, `pin none` and the
+reason). **Promotion** moves the content and leaves a pointer:
 the future takes the whole body plus `> **Origin:** owed/<track>/<phase>/NN`;
 the owed file keeps its header, gains `Promoted-to:`, and its body shrinks to
 one nonblank line, so every citation of the owed path still resolves. The lint
@@ -190,7 +191,21 @@ close-text line (after `<PR or sha> (YYYY-MM-DD) — `) is fields, separated by
 
 ```
 shipped <path>::<symbol>; deviation <none or text>; pin <crate or path>::<test>; run <run id> <MET|VIOLATED>[ <passed>/<failed>][; record <name>]; applies when <condition or always>
+shipped <path>::<symbol>; deviation <none or text>; pin none <reason>; run none; applies when <condition or always>
 ```
+
+The second form is for a fix no test can pin by design, where a test of the
+effect would have to time a build or read the setting back: a build or
+profile setting, or a toolchain or CI setting that changes how long something
+takes, not its result. `pin none` gives the reason, `run none` cites no run,
+and the evidence (the measurements, with their run or job ids where they have
+them) is written as words in the item. It does not fit a fix a test could pin
+but does not yet (that item stays Owed until the test is written), or a fix
+outside the repository (Accepted). The two go together: `pin none` with no
+reason, `pin none` with a run, `run none` with a pin, and a `record` beside
+`run none` are each a finding. Only `none` as the whole word starts the
+form: `pin none::<test>` names a crate called `none`, and `pin None …` or
+`run none MET` read as any other malformed pin or run.
 
 A close line is record text, so the lint resolves its names in the tree of the
 last commit that changed the item file (`git log -1` on its path), never in
