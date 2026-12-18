@@ -345,9 +345,9 @@
 
 <!-- owed/release-readiness/t13/171: unfiled -->
 
-<!-- owed/release-readiness/t13/172: unfiled -->
+**[172](./172-replacing-a-machine-s-keys-makes-it-a-new-member-and-misses-no-relay-and-coordinator-meshes.md)** replacing a machine's keys makes it a new member, and misses no-relay and coordinator meshes — Owed · limitation · cost.
 
-<!-- owed/release-readiness/t13/173: unfiled -->
+**[173](./173-moving-a-machine-to-another-mesh-keeps-the-old-mesh-s-peer-and-coordinator-entries.md)** moving a machine to another mesh keeps the old mesh's peer and coordinator entries — Owed · defect · minor · cost.
 
 <!-- owed/release-readiness/t13/174: unfiled -->
 
@@ -362,6 +362,26 @@
 <!-- owed/release-readiness/t13/179: unfiled -->
 
 <!-- owed/release-readiness/t13/180: unfiled -->
+
+<!-- owed/release-readiness/t13/181: unfiled -->
+
+<!-- owed/release-readiness/t13/182: unfiled -->
+
+<!-- owed/release-readiness/t13/183: unfiled -->
+
+<!-- owed/release-readiness/t13/184: unfiled -->
+
+<!-- owed/release-readiness/t13/185: unfiled -->
+
+<!-- owed/release-readiness/t13/186: unfiled -->
+
+<!-- owed/release-readiness/t13/187: unfiled -->
+
+<!-- owed/release-readiness/t13/188: unfiled -->
+
+<!-- owed/release-readiness/t13/189: unfiled -->
+
+<!-- owed/release-readiness/t13/190: unfiled -->
 
 <!-- tracker:index:end -->
 
