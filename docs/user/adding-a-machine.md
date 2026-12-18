@@ -217,8 +217,10 @@ Replace them:
    `proxd join` reads its settings, and add only the printed lines it
    doesn't already have. If your mesh has no relay, also replace this
    machine's old `[[mesh.peers]]` entry on each of the other machines with
-   the new one `proxd join` prints. They let it in only once they have the
-   new member list (step 1). If this machine serves the mesh's coordinator
+   the new one `proxd join` prints. They let it in only once each has the
+   member list you gave `proxd join`: put that `snapshot.bin` on each of
+   them. If this machine serves the mesh's coordinator
    (`serve_coordinator = true`), the other machines' coordinator entry
    still names its old `endpoint_id`, and they stop getting membership
-   updates from it, so they keep trusting the old keys.
+   updates from it, so they keep trusting the old keys until the new
+   member list is put on each of them.
