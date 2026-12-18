@@ -321,8 +321,9 @@ the standing setting and on finding the peer on macOS; the decisions are in the 
   A serving machine also presents a transport key made for that pair, never its mesh key: a
   direct dial reaches the handshake before admission refuses it
   (`crates/proxenos-ipc/src/transport.rs:678-681`, `:1049-1051`), and the handshake shows the
-  serving key, so a key shared across pairs would let a stranger who dials recognise the machine
-  on any network.
+  serving key. The per-pair key keeps the mesh key from strangers and differs between pairs, but
+  it stays the same for the pair's life, so a stranger who dials can still recognise the machine
+  across networks. Whether the key rotates, or the handshake hides it, is open for the build.
 - **Requirement: the role is chosen while pairing.** The person picks *serves* or *uses* during
   the pair command (item 5's roles), and the serving side shows then, in plain words, that the
   machine will announce itself on the networks it joins. There is no first-launch choice and no

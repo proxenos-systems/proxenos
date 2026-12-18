@@ -16,7 +16,7 @@
   - (arbiter) the pair list holds at most two entries, one each way;
   - (arbiter) the base join's root refusal is cited at the join's install check, and the startup dispatch stays cited for the shared exclusion;
   - (arbiter) the ADR 0017 citation notes the channel's earlier ALPN and that the fleet operations moved to stoa.
-- **Why:** A rotating announcement name hides only the announcement. The handshake shows the serving key to anyone who dials, so a key shared across pairs would let a stranger recognise the same machine on any network.
+- **Why:** A rotating announcement name hides only the announcement, and the handshake shows the serving key to anyone who dials. A per-pair key keeps the machine's mesh key from strangers and differs between pairs; it stays the same for the pair's life, so whether it rotates, or the handshake hides it, is left to the build.
 - **Supersedes:** none
 
 ### rr-pairing-plan-1 — the challenges to the pairing shape are decided
