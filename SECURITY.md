@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Proxenos is pre-1.0 (`0.0.x`). Security fixes land on `main`; there is no
+Proxenos is pre-1.0 (`0.x`). Security fixes land on `main`; there is no
 back-port channel yet. Pin to a commit and update forward.
 
 ## Reporting a vulnerability
