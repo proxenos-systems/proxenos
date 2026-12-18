@@ -197,8 +197,9 @@ Replace them:
 
 1. On the phone, remove this machine from the mesh. The other machines
    stop trusting the old keys once they have the new member list. In a
-   mesh with no relay and no coordinator, nothing brings it to them: each
-   one keeps trusting the old keys until it has the new member list.
+   mesh with no relay, and no coordinator other than this machine,
+   nothing brings it to them: each one keeps trusting the old keys until
+   it has the new member list.
 2. Stop the daemon and run `proxd leave` (see
    [Leaving a mesh](#leaving-a-mesh)). Run it before you delete the keys:
    it needs `transport.key` to tell which files the join installed.
