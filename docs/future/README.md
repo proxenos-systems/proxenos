@@ -689,7 +689,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0328](./0328-raw-from-start-pty-attach.md)** A raw-from-start mode on PTY attach (wire option) — Open · deferred-feature. Not blocking. Today the test-client's `sandbox attach --raw` sets the guest terminal raw through an `sh`/`stty` handshake, client-side. Trigger: (a) an integration that uses attach as a program-to-program transport is shipped or documented, or (b) a second program-to-program consumer of attach appears (an IPC client other than the test-client, or a guest without `sh`/`stty`).
 
-<!-- future/0329: unfiled -->
+**[0329](./0329-rootless-machine-pairing.md)** Rootless machine pairing: local inference between two machines without a phone root — Open · design-input. Not blocking. A design note, not a plan: it records the shape agreed for pairing two machines that have no phone root, the rules that shape touches, and three open questions. No code, no rule change. Trigger: a plan to build pairing, which first takes the note's open questions and the rule changes it names to the operator.
 
 <!-- future/0330: unfiled -->
 
