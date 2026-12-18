@@ -202,8 +202,9 @@ Replace them:
    the new member list is put on it. To put a member list on a machine,
    copy `snapshot.bin` over the one its `[mesh]` table uses (by default in
    the state directory's `mesh` folder). On Windows, copy it, do not move
-   it: a moved file keeps its old permissions, and the daemon ignores it
-   and keeps the old list.
+   it: a moved file keeps its old permissions, so a running daemon
+   ignores it and keeps the old list, and a daemon that starts with it
+   refuses to start.
 2. Stop the daemon and run `proxd leave` (see
    [Leaving a mesh](#leaving-a-mesh)). Run it before you delete the keys:
    it needs `transport.key` to tell which files the join installed.
