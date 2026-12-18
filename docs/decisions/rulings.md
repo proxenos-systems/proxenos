@@ -2893,7 +2893,7 @@ Field meanings:
 
 - **Date:** 2026-12-09
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-bump-0311-2
 - **Question:** The final live re-run at the lane's head passed `--raw` at 1 MiB 2 of 3; the third stopped after 259,676 bytes, and the daemon logged the same control-channel WARN as at the plain-mode stalls. The changelog and owed/release-readiness/t13/151 said `--raw` did not stall in any run. Do the texts change within the client-only scope, or does the scope change?
 - **Decision:** The scope stands, with no new code. The changelog says the client no longer stalls itself, gives `--raw`'s measured counts, and says `--raw` can still stall in the daemon, marking that inferred from the WARN, not traced. owed/release-readiness/t13/151 widens to both modes with this run's counts. owed/release-readiness/t13/147 closes with the deviation named: `--raw` is not stall-free, and its daemon stall is t13/151.
 - **Why:** The client fix still ends the stall the client caused, and the daemon stall is already owed to its own lane; what was wrong was the claim, not the change.

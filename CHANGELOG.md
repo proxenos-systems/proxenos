@@ -13,6 +13,8 @@ the fragments under a new `## <version> — <date>` heading with their PR links.
 
 ## 0.31.1 — 2026-12-18
 
+This patch carries the release-readiness work merged to `main` since 0.31.0 (165 PRs), ahead of the source release; no phase closes. [`docs/versioning.md`](docs/versioning.md) has the summary.
+
 ### Added
 
 - **A trademark policy, `TRADEMARKS.md`.** It says how forks, packagers and
