@@ -199,7 +199,11 @@ Replace them:
    stop trusting the old keys once they have the new member list. In a
    mesh with no relay, and no coordinator other than this machine,
    nothing brings it to them: each one keeps trusting the old keys until
-   the new member list is put on it.
+   the new member list is put on it. To put a member list on a machine,
+   copy `snapshot.bin` over the one its `[mesh]` table uses (by default in
+   the state directory's `mesh` folder). On Windows, copy it, do not move
+   it: a moved file keeps its old permissions, and the daemon ignores it
+   and keeps the old list.
 2. Stop the daemon and run `proxd leave` (see
    [Leaving a mesh](#leaving-a-mesh)). Run it before you delete the keys:
    it needs `transport.key` to tell which files the join installed.
