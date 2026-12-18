@@ -199,7 +199,7 @@ Replace them:
    stop trusting the old keys once they have the new member list. In a
    mesh with no relay, and no coordinator other than this machine,
    nothing brings it to them: each one keeps trusting the old keys until
-   it has the new member list.
+   the new member list is put on it.
 2. Stop the daemon and run `proxd leave` (see
    [Leaving a mesh](#leaving-a-mesh)). Run it before you delete the keys:
    it needs `transport.key` to tell which files the join installed.
@@ -217,7 +217,8 @@ Replace them:
    `proxd join` reads its settings, and add only the printed lines it
    doesn't already have. If your mesh has no relay, also replace this
    machine's old `[[mesh.peers]]` entry on each of the other machines with
-   the new one `proxd join` prints. If this machine serves the mesh's
-   coordinator (`serve_coordinator = true`), the other machines'
-   coordinator entry still names its old `endpoint_id`, and they stop
-   getting membership updates from it.
+   the new one `proxd join` prints. They let it in only once they have the
+   new member list (step 1). If this machine serves the mesh's coordinator
+   (`serve_coordinator = true`), the other machines' coordinator entry
+   still names its old `endpoint_id`, and they stop getting membership
+   updates from it, so they keep trusting the old keys.

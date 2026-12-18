@@ -20,6 +20,8 @@ mesh's, and the guide says nothing about them.
 
 - The guide only; no code change is implied.
 - Joining the SAME mesh again is not affected: its entries are the same mesh's.
+- `relay_selection` can filter the new mesh's relays to none: the join keeps only the signed relays whose name it
+  lists (`crates/proxenos-daemon/src/join/config_lines.rs`, `printed`), and then prints no coordinator entry.
 - What the stale entries do is not checked. Assumed: dials to machines that are not members of the new mesh, which
   fail.
 
