@@ -3,24 +3,25 @@
 [![CI](https://github.com/proxenos-systems/proxenos/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/proxenos-systems/proxenos/actions/workflows/ci.yml?query=branch%3Amain)
 [![License: AGPL-3.0-only](https://img.shields.io/badge/license-AGPL--3.0--only-blue)](LICENSE)
 
-In Ancient Greece, a *proxenos* (πρόξενος) was a citizen of one city who hosted and
-vouched for travelers from another — a trusted broker who belonged to neither side. The
-role was, in many cities, hereditary; [Creanza's 2024 study in the *Journal of Economic
-History*](https://doi.org/10.1017/S0022050723000505) argues it materially expanded
-inter-polis trade by lowering the cost of trust.
+**Proxenos runs AI coding agents in a sandbox. You choose which folders they can use,
+where they can connect, and which models they can reach.**
 
-**Proxenos is that broker for AI coding agents** — a local daemon that sandboxes every
-agent and stands between it and everything it reaches: your credentials, your models
-(local and hosted), the network. The agent gets no ambient access; it works only with
-what the daemon deliberately grants, mediates, and records. A proxenos is trusted by both
-parties and belongs to neither; the platform's first commitment is that the daemon is
-structurally that.
+The local daemon, `proxd`, enforces those rules outside the agent. You can run an agent on
+your laptop, use a model on your GPU workstation, and require Touch ID before the agent can
+sign in to GitHub with a write-enabled SSH key.
+
+**Pre-1.0 · Source builds only.** We're preparing for external testing.
+[Issues and feedback](CONTRIBUTING.md) are welcome. Outside pull requests are closed for now.
+[Open security items](docs/security-posture.md) · [Report a vulnerability privately](SECURITY.md)
+
+[Platform support](#whats-supported) · [Build and run](#getting-started-running-it-from-a-clone) · [Architecture](#architecture-at-a-glance) · [License](#license)
 
 ## What it is
 
-Point a coding harness at Proxenos — Claude Code, Pi, and OpenCode ship as seeded
-recipes, and any Anthropic-native or OpenAI-compatible client works by design — and the
-daemon stands between it and everything it needs:
+Point a coding harness at Proxenos. Claude Code, Pi, and OpenCode ship as seeded recipes,
+Hermes Agent can be registered as one, and any Anthropic-native or OpenAI-compatible client
+works by design. The harness gets no ambient access, only what the daemon grants, mediates,
+and records:
 
 - **It runs the harness inside an OS-enforced sandbox.** On Linux that is a Firecracker
   micro-VM — or, if you opt in, an OCI container (`libcontainer`/youki); on macOS an Apple
@@ -46,8 +47,9 @@ daemon stands between it and everything it needs:
   [The mesh](#the-mesh-byzantion)).
 - **It carries SSH across your fleet.** Stock `ssh` reaches a machine's own `sshd`
   through the mesh, and a sandboxed agent can sign with your SSH key without ever
-  holding it, each signature checked against phone-signed grants and, if you choose,
-  approved with Touch ID or a YubiKey (see [Fleet SSH](#fleet-ssh-and-approvals-gortyn)).
+  holding it. With grant enforcement turned on (it is off by default), each signature is
+  checked against phone-signed grants and, if you choose, approved with Touch ID or a
+  YubiKey (see [Fleet SSH](#fleet-ssh-and-approvals-gortyn)).
 - **It audits authorization, routing, and lifecycle activity** in a hash-chained,
   tamper-evident log. Audit-write failure behavior is operation-specific; see
   [audit guarantees and limits](#audit-guarantees-and-limits).
@@ -62,8 +64,8 @@ Proxenos is a **harness broker / control plane** — first for a single machine
 (generation Α, "Argos", the v1.0 track), then across a fleet of your own machines
 (generation Β, "Byzantion", the mesh), then with phone-signed grants for fleet SSH
 (generation Γ, "Gortyn"). It is deliberately *not* an agent
-framework, an inference engine, or a cloud service: it is the trusted layer underneath
-whatever harness and whatever models you already use.
+framework, an inference engine, or a cloud service: it runs underneath whatever harness
+and whatever models you already use.
 
 ## What's supported
 
@@ -237,14 +239,15 @@ Proxenos is three generations deep:
   over the mesh, SSH from a sandbox to a fleet machine, Touch ID and YubiKey approval,
   and the Windows key-holding seat.
 
-The work now is release readiness: preparing the repository to go public and the first
-published release ([`docs/prds/release-readiness/`](docs/prds/release-readiness/README.md)).
+Publishing this repository and shipping the first packaged release are separate steps: the
+repository carries source only, and work is underway on the first packaged release
+([`docs/prds/release-readiness/`](docs/prds/release-readiness/README.md)).
 
 Per [SemVer](https://semver.org/) it is **pre-1.0 (`0.x`)** — the IPC and on-disk
 surfaces are still allowed to change, which is exactly what `0.y.z` signals; `1.0.0` is
 deliberately reserved for the first external API-stability promise, not
 feature-completeness (the convention and the full phase↔version table live in
-[`docs/versioning.md`](docs/versioning.md)). What stands between the tree and a published
+[`docs/versioning.md`](docs/versioning.md)). What stands between the tree and a packaged
 release, item by item, is in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md).
 
@@ -444,7 +447,7 @@ Distribution is, by design, a signed + notarized **DMG** (macOS) and a self-cont
 **AppImage** (Linux — the sole Linux vehicle; Flatpak is a structural non-goal because
 its bubblewrap sandbox can't host `proxd`'s rootless youki containers), both with in-app
 updates (`tauri-plugin-updater`) over one signed endpoint — wired up in `release.yml`
-but not yet published; until the public-release gate, build locally with the scripts
+but not yet published; until the first packaged release, build locally with the scripts
 below.
 
 - Dev loop + frontend conventions: [`app/README.md`](app/README.md).
@@ -697,7 +700,7 @@ Each phase closed on a recorded run on the project's own machines:
 
 The shipped generations don't change shape from here; the near-term work:
 
-- **Going public and the first published release** — the release-readiness track
+- **The first packaged release** — the release-readiness track
   ([`docs/prds/release-readiness/`](docs/prds/release-readiness/README.md)) and the
   signing and packaging items in
   [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md).
@@ -805,6 +808,16 @@ only on the shared crates and earlier-layer crates; no circular dependencies.
 Contributor conventions, the normative invariants, and the full design rationale live in
 [`CLAUDE.md`](CLAUDE.md), [`CONTRIBUTING.md`](CONTRIBUTING.md), and
 [`docs/`](docs/).
+
+## Why Proxenos?
+
+In Ancient Greece, a *proxenos* (πρόξενος) was a citizen of one city who hosted and
+vouched for travelers from another — a trusted broker who belonged to neither side. The
+role was, in many cities, hereditary; [Creanza's 2024 study in the *Journal of Economic
+History*](https://doi.org/10.1017/S0022050723000505) argues it materially expanded
+inter-polis trade by lowering the cost of trust. Proxenos is that broker for AI coding
+agents: trusted by both parties, belonging to neither. Spelling rules and the generation
+codenames are in [`docs/naming.md`](docs/naming.md).
 
 ## Where to look
 
