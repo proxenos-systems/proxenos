@@ -351,7 +351,7 @@
 
 **[174](./174-a-recipe-list-order-test-failed-once-in-a-local-gate-the-suspected-cause-is-timestamps-compared-as-text.md)** a recipe list-order test failed once in a local gate; the suspected cause is timestamps compared as text — Owed · defect · minor · cost.
 
-<!-- owed/release-readiness/t13/175: unfiled -->
+**[175](./175-folded-ledger-entries-carry-statuses-that-later-entries-or-closed-reviews-made-stale.md)** folded ledger entries carry Statuses that later entries or closed reviews made stale — Owed · defect · minor · cost.
 
 <!-- owed/release-readiness/t13/176: unfiled -->
 

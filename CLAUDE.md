@@ -32,8 +32,8 @@ Maintainer notes (stripped from agent context; visible on Read):
 `docs/prds/gortyn/`); phase-8 = Windows fleet-SSH parity (verdict MET with
 stated deviations, `M8.5.jsonl`). Release readiness (PR #519) is next.
 
-Registered audit kinds total **63**; workspace version **0.31.0** (the
-gortyn/phase-8 close). Closed phases:
+Registered audit kinds total **63**; workspace version **0.31.1** (a
+patch after the gortyn/phase-8 close). Closed phases:
 `docs/versioning.md` (phase↔version table) + the PRD as-builts
 (`docs/prds/*/`, `docs/foundation/phase-N-summary.md`).
 
