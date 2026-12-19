@@ -1,4 +1,4 @@
-# owed/release-readiness/t9/30 — RUSTSEC-2026-0387 is an accepted ignore until ssh-key 0.7 is stable
+# owed/release-readiness/t9/30 — RUSTSEC-2026-0387 is an accepted ignore until the move to ssh-key 0.7
 > **Status:** Owed
 > **Kind:** limitation
 > **Owed-because:** later-phase

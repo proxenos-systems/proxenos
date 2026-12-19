@@ -153,7 +153,7 @@ a hardening item, and `future/0261` recommends a change not yet decided.
 
 | Item | What | Why accepted | Ruling |
 |---|---|---|---|
-| RUSTSEC-2023-0071 (`rsa`; four Dependabot alerts, one per lockfile that holds it) | A timing side channel in RSA private-key operations; the daemon holds no RSA private key | A patched release exists, `rsa` 0.10.0. Taking it needs breaking upgrades: `ssh-key` 0.7 for the daemon, and `sqlx` 0.9 for the lockfiles that list the crate but do not build it (`future/0244`). Accepted on 2026-10-12, as the root `deny.toml` and the advisory table in `docs/release-engineering-followups.md` record, and confirmed on 2026-12-19 with the patched release known; the acceptance covers every lockfile that holds the crate. | rr-src2-list2-picks-1, rr-advisory-text-1 |
+| RUSTSEC-2023-0071 (`rsa`; four Dependabot alerts, one per lockfile that holds it) | A timing side channel in RSA private-key operations; the daemon holds no RSA private key | A patched release exists, `rsa` 0.10.0. Taking it needs breaking upgrades: `ssh-key` 0.7 for the daemon and the SSH agent broker's fuzz package, and `sqlx` 0.9 for the three lockfiles (the root, `ee/` and `spikes/iroh-mesh`) that list the crate through `sqlx-mysql`, which none of them builds (`future/0244`). Accepted on 2026-10-12, as the root `deny.toml` and the advisory table in `docs/release-engineering-followups.md` record, and confirmed on 2026-12-19 with the patched release known; the acceptance covers every lockfile that holds the crate. | rr-src2-list2-picks-1, rr-advisory-text-1 |
 
 ### Named by the follow-ups list (1)
 
