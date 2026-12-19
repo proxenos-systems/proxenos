@@ -7,8 +7,9 @@
 where they can connect, and which models they can reach.**
 
 The local daemon, `proxd`, enforces those rules outside the agent. You can run an agent on
-your laptop, use a model on your GPU workstation, and require Touch ID before the agent can
-sign in to GitHub with a write-enabled SSH key.
+your laptop, use a model on your GPU workstation, and, with SSH grant enforcement turned
+on, [require Touch ID](docs/user/touch-id-approval.md) before the agent can sign in to
+GitHub with a write-enabled SSH key.
 
 **Pre-1.0 · Source builds only.** We're preparing for external testing.
 [Issues and feedback](CONTRIBUTING.md) are welcome. Outside pull requests are closed for now.
