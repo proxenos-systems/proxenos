@@ -97,8 +97,7 @@ ADR 0005's commitments, checked against the tree at `9338d8f7`:
 5. Distribution: the signed, notarized DMG holds (Gate BETA's BETA-4 and
    Gate RELEASE's REL-5 in [README.md](README.md)). No Mac App Store also
    holds (`.claude/rules/app-distribution.md`). The Homebrew Cask is
-   authored but unpublished: `packaging/homebrew/` is pending-public, and
-   the root `README.md` says it lands at the public-release gate. This
+   authored but unpublished: `packaging/homebrew/` is pending-public. This
    README has no Cask item. Sparkle was replaced by the app core's own
    updater.
 6. Pricing (single-machine free, mesh paid): replaced by ADR 0028's

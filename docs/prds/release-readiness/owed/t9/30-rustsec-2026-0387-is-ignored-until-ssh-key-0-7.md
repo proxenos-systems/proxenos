@@ -4,7 +4,8 @@
 > **Owed-because:** later-phase
 > **Blocking:** after 1.0: Nothing known for a user: the one remaining route is verify-only on
 > public data in proxd, a ruled accepted risk with a route guard. The first stable release may
-> ship with the ignore; the fix waits on `ssh-key` 0.7 stable, an upstream event. REL-4's mask
+> ship with the ignore; the fix is the move to `ssh-key` 0.7, which `future/0244` lists for Gate
+> RELEASE; this item does not itself block that gate. REL-4's mask
 > criterion is met for this mask by its ruled disposition (`README.md` T9, the advisory
 > re-disposition item's reading note of 2026-11-04; lines 1163-1166 at 6926b8cf)
 > (rr-owed-bulk-1117-1).
@@ -20,9 +21,9 @@ the spikes no longer resolve 0.5.5 at all. One route still does:
 - **Root `Cargo.lock` and `crates/proxenos-ssh-agent-broker/fuzz/Cargo.lock`:**
   `ssh-key` 0.6.7 (its `p256`, `p384`, `p521` features, `Cargo.toml`'s workspace `ssh-key` entry)
   → `p256` 0.13.2 / `p384` 0.13.1 / `p521` 0.13.3 → `elliptic-curve` 0.13.8 → `crypto-bigint`
-  0.5.5. `ssh-key` has no stable release on the 0.14 curve crates; the newest is 0.7.0-rc.11
-  (2026-06-29), which also pulls `rsa` 0.10.0-rc and `ed25519-dalek` 3.0.0-rc (route R1, not
-  chosen).
+  0.5.5. At filing, `ssh-key` had no stable release on the 0.14 curve crates; the newest was
+  0.7.0-rc.11 (2026-06-29), which also pulls `rsa` 0.10.0-rc and `ed25519-dalek` 3.0.0-rc (route
+  R1, not chosen). `ssh-key` 0.7.0, stable since 2026-12-05, is on the 0.14 curve crates.
 
 The root `deny.toml` carries a ruled ignore for it (operator, 2026-11-04), with the trigger below.
 Because an advisory ignore is keyed by ID and would also silence a NEW route, `deny.toml`'s
@@ -63,7 +64,8 @@ ruled ignore over that decoder on 2026-11-04.
 
 ## Revisit trigger
 
-`ssh-key` 0.7 published as a stable release. Then move the workspace `ssh-key` to it, drop the
+`ssh-key` 0.7 published as a stable release: met on 2026-12-05 by 0.7.0, and the upgrade is
+`future/0244`'s. Then move the workspace `ssh-key` to it, drop the
 0.13 curve crates from both locks, remove the ignore, both `[bans]` guards (root and `ee/`) and its table row,
 and confirm `cargo deny
 check advisories` reports no RUSTSEC-2026-0387. The same release is the revisit trigger of the
