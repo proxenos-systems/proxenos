@@ -22,6 +22,7 @@
 | rr-901-round1-precheck-1 | 2026-12-12 | Arbiter: owed t13/86 does not close on (A) and (B) alone once main adds class (D): the operator's later pick (rr-759-r14-3) replaces the rehearsal's name-shaped App Store ids at head in live prose, over the earlier keep (rr-scrub-r2-q6-2); the App Store Connect key id stays public, so the scrub leaves it as it is, and the personal signing team id, which the scrub already replaced, stays replaced. [§](#rr-901-round1-precheck-1--class-d-closes-in-live-prose-the-key-id-stays) |
 | rr-901-classd-picks-1 | 2026-12-12 | Operator: the five closed byzantion evidence files, the seven Apple-signed test fixtures and the test literals that must equal them keep the rehearsal's ids as captured; owed t13/86's close lists them by path and count. [§](#rr-901-classd-picks-1--evidence-fixtures-and-test-literals-keep-the-ids) |
 | rr-901-round2-precheck-1 | 2026-12-12 | Spent. Arbiter: the round-2 pre-check's ledger finding is fixed in one docs commit, which also adds owed t13/86's counts after main's merge beside the scrub head's: rr-scrub-r2-q6-2 reads partly superseded by rr-901-round1-precheck-1, whose Supersedes names it in part (the ids in live prose); no third local round. |
+| rr-src6-sentence-2 | 2026-12-18 | Operator: SRC-6's accepted-risk line says that the current tree keeps the machine names, accepted as public, and the home paths named below it; the residual's count becomes approximate. [§](#rr-src6-sentence-2--the-src-6-line-says-the-machine-names-stay) |
 
 ### rr-classa-keep-pinned-1 — pinned records keep their public infrastructure addresses under a tracked exception
 
@@ -232,3 +233,13 @@
 - **Decision:** Yes, all three keep them as captured. Owed t13/86's close lists each by path and count, with one clause of reason; the exception file is unchanged (it knows classes A and B only).
 - **Why:** The evidence stays as captured under the scrub's scope; the fixtures are the byzantion/10.5b hard gate's committed conformance evidence and cannot be re-signed.
 - **Supersedes:** none
+
+### rr-src6-sentence-2 — the SRC-6 line says the machine names stay
+
+- **Date:** 2026-12-18
+- **Decided by:** operator; the sentence was drafted by the arbiter and approved by name
+- **Status:** in force
+- **Question:** SRC-6's accepted-risk line says that the current tree is scrubbed except for the home paths, but the machine names are still in the tree, and the scrub's as-built accepts the seat and host names as public. Should the sentence say so, and how should the home-path residual state its count, which the scrub lowered by one line and one file?
+- **Decision:** Yes. The sentence reads: "The current tree keeps the machine names, which the scrub above accepts as public, and the home paths named below; history is not rewritten, for the same reason." The residual says about 970 lines in about 230 files.
+- **Why:** the arbiter's reason, put with the question: the old sentence was not true of machine names and contradicted the as-built above it, and an approximate count stays true when a later edit removes a line. The operator gave none of their own.
+- **Supersedes:** rr-src6-sentence-1

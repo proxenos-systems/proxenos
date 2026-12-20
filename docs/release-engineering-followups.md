@@ -1129,15 +1129,16 @@ links here rather than carrying the detail inline.
   evidence records pin commits that must stay ancestors.
 
   Accepted risk: old commits contain home-directory paths and machine names.
-  The current tree is scrubbed, except for the home paths named below; history
-  is not rewritten, for the same reason.
+  The current tree keeps the machine names, which the scrub above accepts as
+  public, and the home paths named below; history is not rewritten, for the
+  same reason.
 
   Accepted residual (owed `release-readiness/t9/93`, 2026-12-16): that scrub
-  leaves home paths in the current tree. 970 lines in 229 files, nearly all of
-  them evidence results, name the development Mac's home directory, which
-  holds its user name; the commits already publish that name. These files stay
-  as they are, and a new commit adds no such path. Other home and scratch
-  paths are left to the go-public disclosure scan (PRD SRC-4).
+  leaves home paths in the current tree. About 970 lines in about 230 files,
+  nearly all of them evidence results, name the development Mac's home
+  directory, which holds its user name; the commits already publish that name.
+  These files stay as they are, and a new commit adds no such path. Other home
+  and scratch paths are left to the go-public disclosure scan (PRD SRC-4).
 - **Dependency-advisory posture: a scheduled loud non-blocking lane; masks are
   loans that clear at the release.** Split 2026-08-07 (the DOMPurify
   GHSA-55q2-fjhq-7xh7 red-wall across every open PR was the forcing case):
