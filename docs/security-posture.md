@@ -3,9 +3,10 @@
 This statement names every known security item that is still open, whose worst effect is
 something other than denial of service or address disclosure, and that will not be fixed before
 the repository goes public. It was made from a sweep of the open trackers (`docs/future/` and
-`docs/prds/*/owed/`) and the repository's open dependency alerts at `main`
-`9f12269152ee809a17cb9c8d7a8fcf4ba1b1923e`. Items whose worst effect is denial of service or
-address disclosure are tracked in the same trackers and are not listed here.
+`docs/prds/*/owed/`), the repository's open dependency alerts and its accepted dependency
+advisories, brought up to date at `main` `ed2c3463fa1b3f78cb7465dd2d6f78230d214073`. Items whose
+worst effect is denial of service or address disclosure are tracked in the same trackers and are
+not listed here.
 
 Each row gives the tracker item, what can go wrong (what, never how; no more than the item's own
 text says), why it is accepted, and the ruling that accepted it. Every item stays open in its
@@ -30,10 +31,10 @@ signed Windows binary ships.
 
 ## Accepted and named
 
-### Someone outside the trust given to them crosses a boundary (8)
+### Someone outside the trust given to them crosses a boundary (10)
 
 Each needs a configuration the product warns about or does not support, or a precondition that
-the row states.
+the row states. `owed/release-readiness/t13/44` is a set of questions not yet measured.
 
 | Item | What | Why accepted | Ruling |
 |---|---|---|---|
@@ -45,13 +46,16 @@ the row states.
 | `future/0127` | Another local uid can stand in for the agent door under an unsafe runtime-dir ancestor | It needs an unsupported placement whose precondition is documented. | rr-sweep-picks-1 |
 | `owed/release-readiness/t7/15` | A same-user process, or a sandbox under a WARNed state-dir bind, that connects in the boot window keeps a VM's monitor API | It needs a connect in a window of milliseconds at VM create, by a process already running as the user or a sandbox under a bind the product warns about; a running VM cannot be reached anew. | rr-sweep-picks-1 |
 | `future/0049` | Host-side tools can follow a link a guest planted on a share after a later rename | The residual is stated in ADR 0027; the share server itself follows no link out of its root. | rr-sweep-picks-1 |
+| `owed/release-readiness/t7/01` | On the opt-in Linux container tier, creating a sandbox can leave an empty file or directory in the base image that all sandboxes share, so its path name shows to later sandboxes | Only the name shows, never content. Whoever creates the sandbox chooses the path, never code inside one, and the tier is off unless the owner opts in. | rr-src2-delta-picks-1 |
+| `owed/release-readiness/t13/44` | Eight questions about the macOS VM layer are unmeasured. A wrong answer to either of two would be a finding: a race on a VM connection's descriptor, or a process the daemon starts inheriting one | No wrong answer is known. Each question is a short live probe, due before the first release. | rr-src2-delta-picks-1 |
 
-### Reach through the mesh or a relay (13)
+### Reach through the mesh or a relay (17)
 
 Most rows are a party the mesh trusts or once trusted keeping reach.
 `owed/release-readiness/t9/100` needs only a completed handshake; `future/0190` and
 `owed/release-readiness/t8/15` need only admission to the relay and a known endpoint id;
-`future/0056` is a set of gaps in the ceremony tooling.
+`future/0056` is a set of gaps in the ceremony tooling, and `owed/release-readiness/t9/35` is one
+more.
 
 | Item | What | Why accepted | Ruling |
 |---|---|---|---|
@@ -68,16 +72,22 @@ Most rows are a party the mesh trusts or once trusted keeping reach.
 | `owed/release-readiness/t8/15` | A prober admitted to a seat's relay that knows the seat's endpoint id can tell the seat is online and when it leaves | The prober learns that the seat is online and when it leaves, never an address, a connection or data; the invariants state the limit. The candidate fixes, none built, are upstream or a vendored patch. | rr-sweep-picks-1 |
 | `owed/release-readiness/t9/100` | A handshaked peer can make an endpoint send probe traffic to addresses it names, and learns the machine's interface addresses | The QUIC library cannot turn either behaviour off at the pinned version; ADR 0028's door amendment states the gap. | rr-sweep-picks-1 |
 | `owed/release-readiness/t13/111` | A mesh member whose certificate lapsed stays admitted at a relay and a shared coordinator until the next member-list install; it keeps receiving member lists and can read the relay's directory | Only the relay and the coordinator lag; every seat refuses the lapsed member. Fixed before the first public production release. | rr-src2-list2-picks-1 |
+| `owed/release-readiness/t13/172` | After a person removes a machine on the phone because its keys may have leaked, the other machines of a mesh with no relay, and no coordinator other than that machine, keep trusting the old keys until the new member list is put on each of them | The user guide states the limit and gives the by-hand step. | rr-src2-delta-picks-1 |
+| `owed/release-readiness/t8/19` | Seats and relays still use relay protocol v2, under which a hostile relay could pass a seat's relay sign-in on to another relay | Once a seat holds its mesh's signed member list it dials only the relays that list authorizes, so the hostile relay would have to be one of those. Requiring v3 would lock out older seats and relays. | rr-src2-delta-picks-1 |
+| `owed/release-readiness/t9/35` | The request composer does not refuse a member that the installed member list shows as revoked when it is given as an existing one | No installed member list carries a revocation list today, and the runbook has a stop line. Due before the first revocation ceremony run from the phone. | rr-src2-delta-picks-1 |
+| Coordinator roles part 1, the part not yet built (`docs/prds/coordinator-roles/README.md`, no tracker id) | A machine whose capability key was removed still passes its own local grant checks | It reaches only that machine: every seat that has the new member list refuses its connections. The rest of the work is due before any outside tester gets a build (PRD DIST-18). | rr-src2-delta-picks-1 |
 
-### Faults, races and closed sessions (19)
+### Faults, races and closed sessions (27)
 
 Most rows need a store, kernel, host or environment fault. `future/0087`,
 `owed/release-readiness/t13/19` and `owed/release-readiness/t11/02` are races,
 `owed/release-readiness/t13/18` follows a client that went away,
 `owed/release-readiness/t13/10` follows a shutdown that cut a long request short,
+`owed/release-readiness/t13/16` follows a host sleep,
 `owed/release-readiness/t11/06` and `owed/release-readiness/t13/154` also follow a guest that
 stopped or closed its channel, and `owed/release-readiness/t13/13` also covers a tunnel cut on
-revocation.
+revocation. `future/0175` follows a daemon crash. `future/0019`, `future/0106` and `future/0214`
+need no fault: each records an ordinary event with a wrong or missing reason.
 
 | Item | What | Why accepted | Ruling |
 |---|---|---|---|
@@ -100,8 +110,16 @@ revocation.
 | `owed/release-readiness/t11/10` | A sandbox reported failed can briefly hold a live channel and may have been sent its credentials | It needs two things: the store write that records the create must fail, and the sandbox's hello must land in the short window before the rollback forfeits it. The sandbox stays confined, has no egress, and no caller holds its id. | rr-sweep-picks-1 |
 | `owed/release-readiness/t13/41` | Once both of the daemon's standard streams have failed, a guest can trigger a panic inside a system framework callback; unwinding through those non-Rust frames is undefined behaviour, and the daemon aborts at best | It needs both of the daemon's standard streams to have failed first, which is the operator's environment and out of the guest's reach; a daemon run by its service manager has both open. | rr-sweep-picks-1 |
 | `owed/release-readiness/t13/154` | A credential's plaintext can stay unzeroized in the daemon's own memory on three exits, among them a guest that closes its channel during a send | Only the daemon itself can reach that memory, the same class as the documented non-zeroizing send window. | rr-src2-list2-picks-1 |
+| `future/0312` | A member list file that is there but cannot be read is skipped with no warning and no audit row. The seat keeps its old list, so a removal in the new one takes no effect, and the first sign is the next restart refusing to start | It needs a local fault: file permissions, an I/O error or a lock that never lifts. | rr-src2-delta-picks-1 |
+| `owed/release-readiness/t13/06` | A crash or a failed audit append just after a recipe edit is saved loses that edit's audit row, a widened allowed-kinds list included | It needs a crash or a store fault in that window, which the architecture docs state. On a failed append the caller is told that the change was saved and its audit write failed. | rr-src2-delta-picks-1 |
+| `owed/release-readiness/t13/16` | A closed tunnel's recorded duration leaves out host sleep on Linux and macOS and counts it on Windows, and no document says which | Only the duration field is short: the timestamps of the opening and closing rows give the true span. Changed or documented before the first release. | rr-src2-delta-picks-1 |
+| `owed/release-readiness/t13/40` | If the macOS virtualization framework's queue hangs, the daemon's own stop of a VM can be recorded as the guest's | It needs a hung queue, which no live run has shown. The stop is still recorded; only its cause is wrong. | rr-src2-delta-picks-1 |
+| `future/0019` | A command in a sandbox that exits with an error, or whose terminal is closed, is recorded as a failure to start | Only the reason is wrong: the row is written, and its detail carries the exit code or the signal. | rr-src2-delta-picks-1 |
+| `future/0106` | An SSH server whose RSA host key is smaller than 2048 or larger than 4096 bits has its proof of identity refused, and the audit row says the signature is invalid when it could not be checked | It fails closed; only the reason is wrong. | rr-src2-delta-picks-1 |
+| `future/0175` | After a daemon crash, the capabilities bound to the sessions then open stay recorded as unrevoked, and a later session of the same user can derive from one a capability that outlives every session | The old capabilities cannot be used again themselves. Deriving from one needs the owner's right to issue capabilities, which can mint the same capability directly, so no authority is gained today. | rr-src2-delta-picks-1 |
+| `future/0214` | When the target seat refuses a sandbox's mesh SSH connection, or its host key does not match the pinned one, the dialing seat's audit row cannot be told from a plain connection failure | The connection is still refused, and a log line carries the cause. | rr-src2-delta-picks-1 |
 
-### Supply chain and release (8)
+### Supply chain and release (10)
 
 | Item | What | Why accepted | Ruling |
 |---|---|---|---|
@@ -113,12 +131,15 @@ revocation.
 | `owed/release-readiness/t9/36` | Release and CI builds trust a download host for the bundler | The risk lands at release and CI builds; the item does not block Gate BETA (a default the operator may change). | rr-sweep-picks-1 |
 | `owed/release-readiness/t13/61` | Whoever can serve the update manifest can withhold updates | The risk lands at a release, which is gated on its own, not at the source gate. | rr-sweep-picks-1 |
 | `owed/release-readiness/t13/121` | The AppImage build fetches its packaging tools unpinned, so a substituted upstream file could ship in a release AppImage | The risk lands at a release; it blocks the next release build. | rr-src2-list2-picks-1 |
+| `owed/release-readiness/t9/141` | Build code in a job that holds no secret could put its own file under another job's artifact name, and a signing job might sign that file into the app. The bundles CI attests take files by name too | No release tag has run, so nothing has shipped this way. It is measured, and fixed if the measurement confirms it, before the first release tag. | rr-src2-delta-picks-1 |
+| `future/0240` | The daily advisory check does not read the lockfiles of two shipped libraries, the iOS app's certificate library and the macOS factor library, so it would miss an advisory against a crate that only they hold | Both lockfiles are also listed for Dependabot, and a one-off check on 2026-12-16 found nothing in them beyond an advisory already accepted. | rr-src2-delta-picks-1 |
 
-### Stated limits of the design and the approval screen (18)
+### Stated limits of the design and the approval screen (20)
 
 Most rows are limits the design states. Several have a change planned or proposed; among them,
-`future/0131` and `owed/release-readiness/t13/49` are defects, `owed/release-readiness/t9/51` is
-a hardening item, and `future/0261` recommends a change not yet decided.
+`future/0131`, `future/0209` and `owed/release-readiness/t13/49` are defects,
+`owed/release-readiness/t9/51` and `owed/release-readiness/t10/02` are hardening items, and
+`future/0261` recommends a change not yet decided.
 
 | Item | What | Why accepted | Ruling |
 |---|---|---|---|
@@ -140,6 +161,8 @@ a hardening item, and `future/0261` recommends a change not yet decided.
 | `owed/release-readiness/t6/01` | The HCS helper runs as LocalSystem, so a helper bug is a machine compromise | A stated limit of the design. | rr-sweep-picks-1 |
 | `owed/release-readiness/t13/49` | On AVF and Firecracker, a sandbox's workload can forge the refusal notices the agent reads; text only | Text only: every request is still judged, and the stated guarantee was reworded to say so; the fix is phase-sized. | rr-sweep-picks-1 |
 | `future/0041` | The byzantion/1.5 ceremony did not independently authenticate the channel that carried the root public key | Recorded at the byzantion/1.5 close among the decisions that close deliberately did not make; the advice recorded there is an output-only display of the root key, built before any scanned input. | rr-sweep-picks-1 |
+| `future/0209` | On the phone's approval screen, a grant card that covers both logins and git signing reads as if signing were limited to the listed hosts; it is not | A display gap: it can mislead the person reading the card, and changes nothing in what is signed. Due at the next change to that screen's code. | rr-src2-delta-picks-1 |
+| `owed/release-readiness/t10/02` | When a request file names a key twice, the iOS root app takes the first value, so another reader of the same file can see a different value | The app's screen and its signature agree, and neither of the project's composers can write a repeated key. | rr-src2-delta-picks-1 |
 
 ### Ruled not to block the source gate (3)
 
@@ -149,11 +172,14 @@ a hardening item, and `future/0261` recommends a change not yet decided.
 | `owed/release-readiness/t9/94` | An unexplained red in the PR review's permission probe on Linux is a possible gap in its deny posture; a call that read past a deny could carry the CI job's own tokens | Ruled not a blocker of the source gate; it stays as filed. Repository CI, not the product. | rr-go-public-picks-2 |
 | `future/0325` | A relay voucher issuer key that may have leaked timing information still signs | A gate on the first release, not on the source gate: no release ships until the key is replaced. | rr-go-public-picks-1 |
 
-### Dependency advisories (1)
+### Dependency advisories (4)
 
 | Item | What | Why accepted | Ruling |
 |---|---|---|---|
 | RUSTSEC-2023-0071 (`rsa`; four Dependabot alerts, one per lockfile that holds it) | A timing side channel in RSA private-key operations; the daemon holds no RSA private key | A patched release exists, `rsa` 0.10.0. Taking it needs breaking upgrades: `ssh-key` 0.7 for the daemon and the SSH agent broker's fuzz package, and `sqlx` 0.9 for the three lockfiles (the root, `ee/` and `spikes/iroh-mesh`) that list the crate through `sqlx-mysql`, which none of them builds (`future/0244`). Accepted on 2026-10-12, as the root `deny.toml` and the advisory table in `docs/release-engineering-followups.md` record, and confirmed on 2026-12-19 with the patched release known; the acceptance covers every lockfile that holds the crate. | rr-src2-list2-picks-1, rr-advisory-text-1 |
+| RUSTSEC-2026-0459 (the SQLite bundled by `libsqlite3-sys`; `owed/release-readiness/t9/143`) | SQLite can return uninitialized memory when it opens a database and write-ahead file that a less trusted party wrote | The daemon and the entitlement service open only their own databases. An owner who gives a sandbox a writable mount of the state directory lets it write such a pair, and the product warns about that mount. The fix needs Rust 1.94 and `sqlx` 0.9.1 or later. | rr-advisories-dispositions-1 |
+| RUSTSEC-2026-0620 (`curve25519-dalek`; `owed/release-readiness/t9/142`) | Wrong results from curve arithmetic on one processor-specific backend | That backend compiles only under a nightly compiler, and Proxenos ships on pinned stable, so no shipped binary holds it. A CI check refuses the affected 5.x releases. | rr-advisories-dispositions-1 |
+| RUSTSEC-2026-0387 (`crypto-bigint`; `owed/release-readiness/t9/30`) | Timing variability in arithmetic meant to be constant-time | Every shipped path that handles a secret key is on a fixed release. The one route left, in the SSH agent broker, only verifies public data, and a CI check allows the old curve crates on that route alone. | advlane-3 |
 
 ### Named by the follow-ups list (1)
 
@@ -163,13 +189,13 @@ a hardening item, and `future/0261` recommends a change not yet decided.
 
 ## Keeping this list current
 
-This statement covers the trackers at `9f12269152ee809a17cb9c8d7a8fcf4ba1b1923e` (the base). Before
+This statement covers the trackers at `ed2c3463fa1b3f78cb7465dd2d6f78230d214073` (the base). Before
 the repository goes public, the sweep runs again at the declared head of that change:
 
 1. List every tracker file added, changed or deleted since the base:
 
    ```
-   git diff --name-status --no-renames 9f12269152ee809a17cb9c8d7a8fcf4ba1b1923e <head> -- docs/future 'docs/prds/*/owed/*'
+   git diff --name-status --no-renames ed2c3463fa1b3f78cb7465dd2d6f78230d214073 <head> -- docs/future 'docs/prds/*/owed/*'
    ```
 
    The pathspec's trailing `/*` matters: without it the owed items do not match.
