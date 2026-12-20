@@ -348,9 +348,12 @@ This patch carries the release-readiness work merged to `main` since 0.31.0 (165
   seat kept fetching from, and re-feeding, a configured coordinator that a
   newer list had removed. Now each seat refuses a lapsed member's new
   connections and closes its open ones within one poll interval (5 s by
-  default). A relay does not check the expiry yet: it can keep serving a lapsed
-  member, and its coordinator can keep sending it member lists, until a newer
-  member list installs there (owed t13/111). The seat logs each lapse, and it
+  default). A relay checks a member's expiry when a member list installs, but
+  does not yet re-check it between installs: it can keep serving a member whose
+  certificate lapsed since, and its coordinator can keep sending that member the
+  member lists, until a newer member list installs there, the relay restarts or,
+  on a hosted relay, the mesh's entitlement lapses (owed t13/111). The seat logs
+  each lapse, and it
   logs an error naming the remedy when every other member has lapsed: once that
   happens no member list can reach it over the mesh, so the new one is copied
   onto each seat as its snapshot file. A coordinator client parks while its

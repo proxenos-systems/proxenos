@@ -2200,7 +2200,7 @@ Field meanings:
 
 - **Date:** 2026-12-12
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-src2-delta-picks-1
 - **Question:** Is the security posture statement, redrafted after the second local round and the pull-request review, approved, and how should rr-sweep-picks-1's Why read?
 - **Decision:** The security posture statement is approved by name at its committed text, replacing the earlier approved text. rr-sweep-picks-1's Why drops its class rules: it says that the picks took the sweep's recommendation tier by tier, and that the ground on which each accepted item is accepted is its row in the statement.
 - **Why:** none recorded beyond the approval.
