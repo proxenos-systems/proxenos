@@ -319,9 +319,9 @@ This patch carries the release-readiness work merged to `main` since 0.31.0 (165
   another user is now refused.** The refusal prints the `chmod` command that
   clears the entry.
   ([#948](https://github.com/proxenos-systems/proxenos/pull/948))
-- **On Windows, a mesh key file owned by another account is now refused.** The
-  refusal prints the `icacls /setowner` command that makes this process's
-  account its owner.
+- **On Windows, a mesh key file owned by any account but proxd's own, SYSTEM or
+  Administrators is now refused.** The refusal prints the `icacls /setowner`
+  command that makes this process's account its owner.
   ([#948](https://github.com/proxenos-systems/proxenos/pull/948))
 - **A voucher token over 4096 characters is refused before it is decoded.** Paid
   relays and seats both check the cap, so an oversized token costs no decode.
@@ -329,9 +329,10 @@ This patch carries the release-readiness work merged to `main` since 0.31.0 (165
 - **The mesh transport moves to iroh 1.7.0, with post-quantum key exchange by
   default.** Seat-to-seat connections and a seat's connection to the relay now
   offer the hybrid X25519MLKEM768 first and keep X25519 for older peers, so
-  1.5.0 and 1.7.0 seats and relays interoperate while the fleet updates. Relays
-  take it when redeployed, seats when updated; relay protocol v3 stays off
-  (owed t8/19).
+  1.5.0 and 1.7.0 seats and relays interoperate while the fleet updates. 0.31.0
+  shipped iroh 1.2.0, and no interop run between 1.2.0 and 1.7.0 is recorded,
+  so update every seat and relay. Relays take it when redeployed, seats when
+  updated; relay protocol v3 stays off (owed t8/19).
   ([#946](https://github.com/proxenos-systems/proxenos/pull/946))
 - **`cookie` moves from 0.18.1 to 0.18.3 (GHSA-8wcq-xq25-7fhm, private cookie
   nonces that can repeat in forked processes).** The desktop app's `tauri`,
@@ -340,18 +341,21 @@ This patch carries the release-readiness work merged to `main` since 0.31.0 (165
   `cookie feature "default"`: the `private` and `secure` features are not
   enabled.
   ([#936](https://github.com/proxenos-systems/proxenos/pull/936))
-- **A mesh member whose certificate expires is out of the mesh at that
-  instant, and a seat stops talking to a coordinator the member list drops.**
-  Before, a member whose certificate lapsed after its member list installed
-  kept its connections and stayed admitted until a newer list installed or the
-  seat restarted, and a seat kept fetching from, and re-feeding, a configured
-  coordinator that a newer list had removed. Now a lapsed member's connections
-  close and its new ones are refused, the seat logs each lapse, and it logs an
-  error naming the remedy when every other member has lapsed: once that
+- **Every seat now refuses a mesh member whose certificate has expired, and a
+  seat stops talking to a coordinator the member list drops.** Before, a member
+  whose certificate lapsed after its member list installed kept its connections
+  and stayed admitted until a newer list installed or the seat restarted, and a
+  seat kept fetching from, and re-feeding, a configured coordinator that a
+  newer list had removed. Now each seat refuses a lapsed member's new
+  connections and closes its open ones within one poll interval (5 s by
+  default). A relay does not check the expiry yet: it can keep serving a lapsed
+  member, and its coordinator can keep sending it member lists, until a newer
+  member list installs there (owed t13/111). The seat logs each lapse, and it
+  logs an error naming the remedy when every other member has lapsed: once that
   happens no member list can reach it over the mesh, so the new one is copied
   onto each seat as its snapshot file. A coordinator client parks while its
-  coordinator is not a member and comes back when a later list names it.
-  A capability envelope signed by a member whose certificate has lapsed is
+  coordinator is not a member and comes back when a later list names it. A
+  capability envelope signed by a member whose certificate has lapsed is
   refused. When a seat's own certificate lapses, the seat stops authorizing on
   both planes: under the enforcing posture (`on`) its local grant verdicts,
   signing at its own agent door included, are denied
@@ -412,10 +416,11 @@ This patch carries the release-readiness work merged to `main` since 0.31.0 (165
   refuses every connection it dials, and closes its live ones when it loses its
   key. Each seat enforces this once it runs this release, so update them all.
   ([#864](https://github.com/proxenos-systems/proxenos/pull/864))
-- **The virtualized tier refuses a Firecracker VMM older than v1.16.2.**
-  v1.16.0 and v1.16.1 carry CVE-2026-122192 / GHSA-48ww-rqpp-2mgm; our VMs do
-  not meet its conditions, so this is hardening. Bundles ship v1.16.2; an
-  override pointing at an older VMM loses the tier until it is unset or updated.
+- **The virtualized tier now accepts only Firecracker v1.16.2 or a later v1.16
+  release.** v1.16.0 and v1.16.1 carry CVE-2026-122192 / GHSA-48ww-rqpp-2mgm;
+  our VMs do not meet its conditions, so this is hardening. Bundles ship
+  v1.16.2; an override pointing at an older VMM loses the tier until it is
+  unset or points at one of those.
   ([#842](https://github.com/proxenos-systems/proxenos/pull/842))
 - **Updater signatures now bind the app version.** Each updater tarball is
   signed with its version (`--app-version`), and the app refuses an update
@@ -443,15 +448,16 @@ This patch carries the release-readiness work merged to `main` since 0.31.0 (165
   before it unpacks it, and only a Windows build parses zip.
   ([#791](https://github.com/proxenos-systems/proxenos/pull/791))
 - **Hosted-inference grant verdicts now name the sandbox that asked.** On a
-  seat with `[grants]` armed, each `grant.allowed` and `grant.denied` row for
-  a hosted inference request that arrived over a sandbox's inference channel
+  seat with `[grants]` armed, each `grant.allowed` and `grant.denied` row for a
+  hosted inference request that arrived over a sandbox's inference channel
   carries that sandbox; before, the row named no one, and the sandbox could
-  only be inferred from the adjacent `route.decided` row. A request through
-  the host loopback listener still names no one, because that listener does
-  not authenticate its caller. When a seat's grant set goes stale, each sandbox
+  only be inferred from the adjacent `route.decided` row. A request through the
+  host loopback listener still names no one, because that listener does not
+  authenticate its caller. When a seat's grant set goes stale, each sandbox
   refused now gets its own `grant_set_stale` row per window, for hosted
-  inference and SSH signing, instead of one shared row naming whichever sandbox
-  was refused first.
+  inference and SSH signing, instead of one shared row per class, which for
+  hosted inference named no one and for SSH signing named whichever sandbox was
+  refused first.
   ([#790](https://github.com/proxenos-systems/proxenos/pull/790))
 - **Capability revocations now name who revoked them.** Every
   `capability.revoked` audit row from `RevokeCapability`, a failed recipe
@@ -949,11 +955,11 @@ This patch carries the release-readiness work merged to `main` since 0.31.0 (165
   October 2026 (RUSTSEC-2026-0381, RUSTSEC-2026-0382). proxd's hosted-backend
   and mesh HTTPS clients trust the bundled roots, so update every seat.
   ([#712](https://github.com/proxenos-systems/proxenos/pull/712))
-- **Seats and relays refuse a member cert that expires more than 90 days
-  (plus a one-day clock-skew allowance) past their clock.** A seat or relay
-  whose clock was behind admits the member again once its clock corrects. A
-  clock that runs ahead still refuses members as expired until a restart, so
-  sync a relay's clock before it starts.
+- **Seats and relays refuse a member cert that expires more than 90 days (plus
+  a one-day clock-skew allowance) past their clock.** A seat or relay whose
+  clock was behind admits the member again once its clock corrects. A clock
+  that runs ahead still refuses members as expired until a restart or a newer
+  member list, so sync a relay's clock before it starts.
   ([#709](https://github.com/proxenos-systems/proxenos/pull/709))
 - **A rootless Linux sandbox's rootfs is now a read-only mount.** A sandbox can
   no longer chmod, chown, retime or set xattrs on the shared base image; writes
@@ -1241,7 +1247,8 @@ This patch carries the release-readiness work merged to `main` since 0.31.0 (165
 
 - **Security: the seeded recipes no longer allow `*.github.com`,** which
   admitted `ssh.github.com:443`; they allow `registry.npmjs.org` and
-  `github.com` only. Seeded rows flip on the next daemon start. A recipe you
+  `github.com` only. Seeded rows flip on the next daemon start of 0.27.1 to
+  0.29.x; later versions leave them and warn (see 0.30.0). A recipe you
   registered from the `claude-code` base keeps the glob (above all with
   `--agent-brokering`): `recipe remove` it and register it again. ([#395](https://github.com/proxenos-systems/proxenos/pull/395))
 - **A sandbox that would boot without its mounts is now refused** with

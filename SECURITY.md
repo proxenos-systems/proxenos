@@ -10,7 +10,6 @@ back-port channel yet. Pin to a commit and update forward.
 **Please report security issues privately — do not open a public issue or PR.**
 
 - Preferred: GitHub private vulnerability reporting.
-  <!-- PRE-PUBLIC: enable "Private vulnerability reporting" in repository settings before going public. -->
 - Email: `security@proxenos.systems`
 
 Include a description, the affected component, reproduction steps, and impact.
