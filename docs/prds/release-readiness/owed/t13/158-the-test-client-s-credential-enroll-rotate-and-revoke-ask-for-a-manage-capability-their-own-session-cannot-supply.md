@@ -10,7 +10,7 @@
 
 ## The gap
 
-`proxenos-test-client credential enroll`, `rotate` and `revoke` each require
+`proxenos-test-client cred enroll`, `rotate` and `revoke` each require
 `--manage-cap <id>`, a `CredentialManage` capability id
 (`crates/proxenos-test-client/src/cli.rs`), and the claude-code-api steps in
 `docs/architecture/harness-recipes.md` pass one. Each invocation opens its own session; the
@@ -35,4 +35,6 @@ When `--manage-cap` is omitted, the test client takes its own session's `Credent
 `ListCapabilities` and passes that id, as `pool_manage_cap` and `recipe_manage_cap` already do
 for their grants (`crates/proxenos-test-client/src/main.rs`): one helper that takes the grant
 kind, not a third copy. An explicit `--manage-cap` keeps today's behaviour. The claude-code-api
-step in `harness-recipes.md` drops the flag in the same change.
+step in `harness-recipes.md` drops the flag in the same change. The same change corrects that
+file's `credential enroll` spellings (the verb is `cred`) and updates `README.md`'s Getting started
+step 4, which sends hosted keys through the desktop app and names this item.

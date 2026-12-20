@@ -319,8 +319,8 @@ export function owedFormFindings(lines, start) {
 // field's value: it separates the fields. A close line is record text, so its names resolve in the tree of the
 // last commit that changed the item, never today's tree, and a later rename leaves a closed item clean; an item
 // modified or not yet committed resolves in the working tree (rr-text-forms-close-tree-1).
-export const CLOSE_LINE_SHAPE = 'shipped <path>::<symbol>; deviation <none or text>; pin <crate or path>::<test>; ' +
-  'run <run id> <MET|VIOLATED>[ <passed>/<failed>][; record <name>]; applies when <condition or always>';
+export const CLOSE_LINE_SHAPE = 'shipped <path>::<symbol>; deviation <none or text>; pin <crate or path>::<test> or none <reason>; ' +
+  'run <run id> <MET|VIOLATED>[ <passed>/<failed>] or none (only with pin none)[; record <name>]; applies when <condition or always>';
 const CLOSE_KEYS = ['shipped', 'deviation', 'pin', 'run', 'record', 'applies when']; // record alone is optional
 const RUN_ID_RE = /^\d{8}-\d{6}Z-\d+-\d{6}$/;
 
@@ -461,8 +461,13 @@ export function closeLineFindings(text, tree) {
     out.push(`shipped names \`${shipped[2]}\`, which ${shipped[1]} does not contain in ${tree.label}`);
   }
 
-  const pin = got.pin.match(/^(\S+?)::(\S.*)$/);
-  if (!pin) out.push(`pin is \`<crate or path>::<test>\` (got \`${got.pin}\`)`);
+  // `pin none <reason>`: a fix no test can pin by design (a build setting), its evidence written in the item.
+  // The word alone, then a space or the end: `none::x` is a crate named none and reads as any other pin.
+  const none = got.pin.match(/^none(?: (.*))?$/);
+  const pin = !none && got.pin.match(/^(\S+?)::(\S.*)$/);
+  if (none) {
+    if (!none[1]?.trim()) out.push('pin none takes the reason no test can pin the fix: `pin none <reason>`');
+  } else if (!pin) out.push(`pin is \`<crate or path>::<test>\` (got \`${got.pin}\`)`);
   else if (pin[1].includes('/')) {
     if (outside(pin[1])) out.push(`pin names ${pin[1]}, which is absolute or goes through \`..\`: a path in the repository`);
     else if (!tree.isFile(pin[1])) out.push(`pin names ${pin[1]}, which is not a file in ${tree.label}`);
@@ -483,7 +488,12 @@ export function closeLineFindings(text, tree) {
   }
 
   const run = got.run.match(/^(\S+) (MET|VIOLATED)(?: (\d+)\/(\d+))?$/);
-  if (!run || !RUN_ID_RE.test(run[1])) out.push(`run is \`<run id> <MET|VIOLATED>[ <passed>/<failed>]\`, the id as panoptest prints it (got \`${got.run}\`)`);
+  // the two go together, so no run ever reads as the proof of a pin that does not exist (rr-tracker-nopin-1)
+  if (none || got.run === 'none') {
+    if (!none) out.push(`run none goes only with \`pin none <reason>\`: a pinned fix cites the run that proved its pin (got \`pin ${got.pin}\`)`);
+    else if (got.run !== 'none') out.push(`pin none goes only with \`run none\`: no run proves a pin that does not exist (got \`run ${got.run}\`)`);
+    else if (got.record !== undefined) out.push('record names the record that holds the run: with `run none` there is no run, so no record');
+  } else if (!run || !RUN_ID_RE.test(run[1])) out.push(`run is \`<run id> <MET|VIOLATED>[ <passed>/<failed>]\`, the id as panoptest prints it (got \`${got.run}\`)`);
   else if (got.record !== undefined) {
     // A malformed registry or verdicts line is a finding on this item, never a crash of the whole lint.
     const parse = (rel, json) => {

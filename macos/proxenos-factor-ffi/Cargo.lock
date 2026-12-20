@@ -328,14 +328,14 @@ dependencies = [
 
 [[package]]
 name = "proxenos-piv-attestation"
-version = "0.31.0"
+version = "0.31.1"
 dependencies = [
  "x509-cert",
 ]
 
 [[package]]
 name = "proxenos-piv-card"
-version = "0.31.0"
+version = "0.31.1"
 dependencies = [
  "pcsc",
  "proxenos-piv-attestation",

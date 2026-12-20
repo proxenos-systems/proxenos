@@ -832,6 +832,41 @@ test('the close line: run is a panoptest run id, its verdict and its counts', as
   }
 });
 
+// a fix no test can pin by design (a build setting): `pin none <reason>` with `run none` (rr-tracker-nopin-1)
+const NO_PIN = 'pin none a build setting changes how long the tests take, not their verdict; run none';
+const noPin = (close) => close.replace(`pin demo::pinned_test; run ${RUN} MET 1/1`, NO_PIN);
+
+test('the close line: pin none with run none closes a fix no test can pin', async (t) => {
+  assert.deepEqual(await msgsOf(t, noPin(GOOD_CLOSE)), []);
+  // a setting in a file that is not Rust: shipped names the file and the word it holds, as for any symbol
+  const files = {
+    ...closed(noPin(GOOD_CLOSE).replace('crates/demo/src/lib.rs::do_thing', 'Cargo.toml::profile.dev.package.curve25519-dalek')),
+    'Cargo.toml': '[profile.dev.package.curve25519-dalek]\nopt-level = 2\n',
+  };
+  assert.deepEqual((await closeRun(t, files)).msgs, []);
+});
+
+test('the close line: pin none takes a reason, and goes only with run none and no record', async (t) => {
+  assertFinding(await msgsOf(t, noPin(GOOD_CLOSE).replace(/pin none [^;]*;/, 'pin none;')),
+    /06-formed\.md:\d+: pin none takes the reason no test can pin the fix: `pin none <reason>`/);
+  assertFinding(await msgsOf(t, noPin(GOOD_CLOSE).replace('run none', `run ${RUN} MET 1/1`)),
+    /pin none goes only with `run none`: no run proves a pin that does not exist \(got `run 20261206-120000Z-1-000000 MET 1\/1`\)/);
+  const pinnedNoRun = await msgsOf(t, GOOD_CLOSE.replace(`run ${RUN} MET 1/1`, 'run none'));
+  assertFinding(pinnedNoRun, /run none goes only with `pin none <reason>`: a pinned fix cites the run that proved its pin \(got `pin demo::pinned_test`\)/);
+  assert.equal(pinnedNoRun.length, 1, pinnedNoRun.join('\n'));
+  assertFinding(await msgsOf(t, noPin(GOOD_CLOSE).replace('; applies when', '; record T99; applies when')),
+    /record names the record that holds the run: with `run none` there is no run, so no record/);
+});
+
+test('the close line: a pin or run that only starts like none reads as it does today', async (t) => {
+  // a crate named none is a crate pin
+  assertFinding(await msgsOf(t, GOOD_CLOSE.replace('pin demo::', 'pin none::')), /pin names crate none, which has no crates\/none\//);
+  assertFinding(await msgsOf(t, GOOD_CLOSE.replace('pin demo::pinned_test', 'pin None no test can pin it')), /pin is `<crate or path>::<test>`/);
+  for (const bad of ['none MET 1/1', 'None']) {
+    assertFinding(await msgsOf(t, GOOD_CLOSE.replace(`run ${RUN} MET 1/1`, `run ${bad}`)), /run is `<run id> <MET\|VIOLATED>\[ <passed>\/<failed>\]`/);
+  }
+});
+
 test('the close line: a named record is registered and holds the run', async (t) => {
   assertFinding(await msgsOf(t, GOOD_CLOSE.replace('; applies when', '; record T98; applies when')), /record T98 is registered in no results directory/);
   const other = GOOD_CLOSE.replace(RUN, '20261206-120001Z-2-000000').replace('; applies when', '; record T99; applies when');

@@ -34,7 +34,7 @@ exclude = [
 # Templates seeded by code carry a semver string in
 # `capability_templates.introduced_in_version` matching the workspace
 # version at first seed.
-version = "0.31.0"
+version = "0.31.1"
 edition = "2024"
 rust-version = "1.91"
 license = "AGPL-3.0-only"
@@ -121,7 +121,7 @@ p256 = { version = "0.14", features = ["getrandom"] }
 # point at parse — on the curve, uncompressed — through each curve crate's
 # `VerifyingKey`, built from the key's SEC1 bytes. These direct edges are the
 # 0.14 line (RUSTSEC-2026-0387) while ssh-key 0.6.7 keeps its own 0.13 copies,
-# so both lines sit in the lock until ssh-key 0.7 is stable
+# so both lines sit in the lock until the move to ssh-key 0.7
 # (owed/release-readiness/t9/30); the feature set stays `ecdsa`, no `ecdh`.
 p384 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
 p521 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }

@@ -176,3 +176,56 @@ refuses too while the old join record is there. To clean up by hand:
 4. Remove the `[mesh]` table from `config.toml`, or the daemon won't start.
 
 Then you can join again.
+
+## The machine's keys
+
+This machine has two mesh keys, in the state directory's `mesh` folder:
+`transport.key`, which proves which machine this is to the rest of the
+mesh, and `capability.key`, which signs what this machine asks other
+machines to do. They are private keys: never send them anywhere (the
+identity line and `identity.proxid` hold only their public halves).
+
+They are protected the way SSH keys are: by file permissions that let only
+your account open them (and, as with any file, the computer's
+administrators), not by encryption. Proxenos refuses to use a key file that
+other users can open. Anything running as your account can read them.
+Backups, such as Time Machine, carry copies of them.
+
+### If a copy of the keys may have leaked
+
+Replace them:
+
+1. On the phone, remove this machine from the mesh. The other machines
+   stop trusting the old keys once they have the new member list. In a
+   mesh with no relay, and no coordinator other than this machine,
+   nothing brings it to them: each one keeps trusting the old keys until
+   the new member list is put on it. To put a member list on a machine,
+   copy `snapshot.bin` over the one its `[mesh]` table uses (by default in
+   the state directory's `mesh` folder). On Windows, copy it, do not move
+   it: a moved file keeps its old permissions, so a running daemon
+   ignores it and keeps the old list, and a daemon that starts with it
+   refuses to start.
+2. Stop the daemon and run `proxd leave` (see
+   [Leaving a mesh](#leaving-a-mesh)). Run it before you delete the keys:
+   it needs `transport.key` to tell which files the join installed.
+3. With the daemon still stopped, delete `transport.key` and
+   `capability.key` from the state directory's `mesh` folder.
+4. Run `proxd identity`. It makes two new keys and saves a new
+   `identity.proxid`.
+5. Add the machine on the phone again with the new identity, as in
+   [step 2](#2-add-the-machine-on-the-phone). It comes back as a new
+   member, with a new device uuid, so grants for this machine and anything
+   that names its old device uuid, such as `<device-uuid>.mesh` SSH names
+   and `ssh_agent_forward_seat`, must be set up again.
+6. Run `proxd join` with the files the phone gives you, and finish as in
+   [step 3](#3-join). Keep the `[mesh]` table in `config.toml`, because
+   `proxd join` reads its settings, and add only the printed lines it
+   doesn't already have. If your mesh has no relay, also replace this
+   machine's old `[[mesh.peers]]` entry on each of the other machines with
+   the new one `proxd join` prints. They let it in only once each has the
+   member list you gave `proxd join`: put that `snapshot.bin` on each of
+   them. If this machine serves the mesh's coordinator
+   (`serve_coordinator = true`), the other machines' coordinator entry
+   still names its old `endpoint_id`, and they stop getting membership
+   updates from it, so they keep trusting the old keys until the new
+   member list is put on each of them.

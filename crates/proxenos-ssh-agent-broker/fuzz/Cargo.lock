@@ -898,7 +898,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-grants"
-version = "0.31.0"
+version = "0.31.1"
 dependencies = [
  "async-trait",
  "idna_adapter",
@@ -912,7 +912,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-mesh-cert"
-version = "0.31.0"
+version = "0.31.1"
 dependencies = [
  "base64",
  "ed25519-dalek",
@@ -928,7 +928,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-ssh-agent-broker"
-version = "0.31.0"
+version = "0.31.1"
 dependencies = [
  "arbitrary",
  "base64",

@@ -32,8 +32,8 @@ Maintainer notes (stripped from agent context; visible on Read):
 `docs/prds/gortyn/`); phase-8 = Windows fleet-SSH parity (verdict MET with
 stated deviations, `M8.5.jsonl`). Release readiness (PR #519) is next.
 
-Registered audit kinds total **63**; workspace version **0.31.0** (the
-gortyn/phase-8 close). Closed phases:
+Registered audit kinds total **63**; workspace version **0.31.1** (a
+patch after the gortyn/phase-8 close). Closed phases:
 `docs/versioning.md` (phase↔version table) + the PRD as-builts
 (`docs/prds/*/`, `docs/foundation/phase-N-summary.md`).
 
@@ -384,6 +384,9 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   line** (what shipped, the deviation, the pinning test *proved to
   discriminate*); a named test alone is not proof. A measured correction of a
   fact classifies EVERY prose-sweep hit (`docs/plan-template.md` §Evidence).
+- **Exception: a fix no test can pin by design** (a build setting) closes with
+  `pin none <reason>; run none`, its evidence written in the item; a fix a test
+  could pin but does not stays Owed (`tools/tracker/README.md`, "The close line").
 - A discrimination proof is a panoptest run, cited by run id and counts: a hand
   splice is a patch `git apply`'d, then `discriminate` (Linux-only pins: on a native-Linux devbox);
   a generator's mutant runs via `mutants-one-workspace`. A prose "red" proves
