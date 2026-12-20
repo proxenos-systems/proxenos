@@ -19,8 +19,9 @@ delete `tools/fleet/` and nothing else breaks.
    rest. When the devbox role moves to another box, flip that one line.
 
 2. **SSH.** Add the host to `~/.ssh/config` (auth via your existing agent; keep
-   `ForwardAgent no`). Off-network, the Mac's WireGuard→Unifi tunnel + Technitium
-   DNS make `odin.idealsolenoid.com` resolve and route unchanged.
+   `ForwardAgent no`): a `Host` alias (e.g. `odin`) whose `HostName` is the
+   box's DNS name. Off-network, the Mac's WireGuard→Unifi tunnel + Technitium
+   DNS resolve and route that name unchanged.
    On mac-dev, `ssh odin-dev` is the mesh door (`Host odin-dev` /
    `HostName <uuid>.mesh`), not a LAN path: it rides the standing grant set's
    ssh-admission record on odin-dev for dialer mac-dev, so if that record

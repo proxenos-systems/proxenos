@@ -320,7 +320,7 @@ kickoff's question number is in brackets.
     config line, not mechanism [Q2].** Before the sshd edit, `ssh <mjolnir
     uuid>.mesh` from mac-dev works (needs decision 9's `serve_ssh` and the
     `ssh-admission` record of decision 11); thor's `mjolnir` alias (today
-    plain `mjolnir.idealsolenoid.com:22`, no `ProxyCommand`) then gains
+    plain `mjolnir:22`, no `ProxyCommand`) then gains
     `ProxyCommand proxenos-ssh dial <uuid>.mesh` so `tools/fleet/win-pwsh`
     keeps working. Nothing in proxd changes for it. A LAN firewall exception
     for thor is rejected: it is the listener the gate exists to remove.
@@ -1515,8 +1515,10 @@ fleet and the close; PR #733 into `gortyn/phase-8`; evidence
   - (4) `ssh <mjolnir uuid>.mesh` from mac-dev answered `Mjolnir`; the gate
     `--expect-loopback` exited 0 twice, mjolnir `wildcard` with external
     `open` and `expect=open`, thor and odin `closed`/`loopback`. Its first
-    three runs exited 1 on thor's DNS record (`.35`, thor at `.67`), which
-    the operator corrected; run 1 also read saga's on-node leg as `error`
+    three runs exited 1 on thor's DNS record (a stale address;
+    [`M8.5-real-fleet.md`](results/M8.5-real-fleet.md):144-146 has both
+    readings), which the operator corrected; run 1 also read saga's
+    on-node leg as `error`
     and run 2 odin's, once each, both read right in runs 3–5 and untraced
     (`owed/phase-8/06`).
   - (5) Clause 2: every lane green on the accepted head, CI run

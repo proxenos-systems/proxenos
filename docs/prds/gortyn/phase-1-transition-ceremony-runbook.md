@@ -57,10 +57,10 @@ admitted set with confirmation words). The loopback dress rehearsal rig is
       Face-ID exercise.
 - [ ] Bitwarden vault UNLOCKED before any SSH (a locked vault presents as
       a hang, not an error).
-- [ ] All boxes reachable: mac (this workstation), odin `192.168.1.107`,
-      frigg `192.168.1.21` (user `core`), mjolnir `192.168.1.230`
+- [ ] All boxes reachable: mac (this workstation), odin,
+      frigg (user `core`), mjolnir
       (Windows; SSH → PowerShell, `-EncodedCommand` for anything
-      non-trivial), fsn1 `ssh root@178.105.149.60`. Fleet SSH —
+      non-trivial), fsn1 `ssh root@fsn1.relay.proxenos.systems`. Fleet SSH —
       fsn1 included — is served by the Bitwarden agent (the on-disk
       `proxenos-hetzner` private key is retired; only the `.pub`
       remains), so the unlocked vault gates EVERY remote step.
@@ -140,11 +140,11 @@ pre-import half and an at-import half:
       | member | box / access | service + state dir (expected) | pre-state |
       |---|---|---|---|
       | mac | this Mac | staged per-run binary + `~/m24-fleet/mac/state` (start-*.sh beside it) | stopped? |
-      | odin | `dustin@192.168.1.107` | staged per-run binary + `~/m24/state` | stopped? |
-      | frigg | `core@192.168.1.21` | `proxenos-dogfood.service` (tools/selfhost), `~/.proxenos/selfhost/state` | running |
-      | mjolnir | `dustin@192.168.1.230` | staged per-run binary + `C:\Users\dustin\m74\state` | stopped? |
+      | odin | `dustin@odin` | staged per-run binary + `~/m24/state` | stopped? |
+      | frigg | `core@frigg` | `proxenos-dogfood.service` (tools/selfhost), `~/.proxenos/selfhost/state` | running |
+      | mjolnir | `dustin@mjolnir` | staged per-run binary + `%USERPROFILE%\m74\state` | stopped? |
       | mac-dev | this Mac | selfhost (launchd), selfhost state dir, `:8645` | running |
-      | odin-dev | `dustin@192.168.1.107` | selfhost (systemd --user; drive via `tools/selfhost/selfhost`, not raw systemctl) | running |
+      | odin-dev | `dustin@odin` | selfhost (systemd --user; drive via `tools/selfhost/selfhost`, not raw systemctl) | running |
       | agora | fsn1 | `proxenos-agora.service` — §9, no seat step | running |
       | pub | this Mac | `coord-publish` CLI + `~/m24-artifacts/` keys — §10, no daemon | n/a |
 
@@ -190,7 +190,7 @@ All binaries at `$PIN`. Long pole first.
       `cargo build --release -p proxenos-daemon -p proxenos-test-client`,
       stage beside the m74 layout. Record the SHA the box built.
 - [ ] **odin + frigg** (Linux): odin via
-      `git push dustin@192.168.1.107:workspace/proxenos <branch>` then
+      `git push dustin@odin:workspace/proxenos <branch>` then
       remote checkout at `$PIN`; frigg via git bundle from the Mac (its
       clone has no origin auth). Build gotchas that already bit: odin
       `source ~/.fleet-toolchain-env`; frigg needs brew's
@@ -359,8 +359,8 @@ window, not a regression.
 ## 9. fsn1 cutover (LAST — the fail-hard component)
 
 ```sh
-scp ~/b4-evidence/snapshot-$NEW_EPOCH.bin root@178.105.149.60:/root/
-ssh root@178.105.149.60 \
+scp ~/b4-evidence/snapshot-$NEW_EPOCH.bin root@fsn1.relay.proxenos.systems:/root/
+ssh root@fsn1.relay.proxenos.systems \
   'sha256sum /root/snapshot-'$NEW_EPOCH'.bin && \
    install -o proxenos -g proxenos -m 0600 /root/snapshot-'$NEW_EPOCH'.bin /etc/proxenos-agora/snapshot.bin && \
    install -o proxenos -g proxenos -m 0755 /root/proxenos-agora-b4 /home/proxenos/bin/proxenos-agora && \

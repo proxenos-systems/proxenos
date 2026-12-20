@@ -19,5 +19,5 @@ done
 echo "## mjolnir mesh files"
 ssh -o BatchMode=yes mjolnir 'powershell -NoProfile -Command "cd C:/Users/dustin/proxenos-seat/state/mesh; (Get-FileHash snapshot.bin).Hash.ToLower(); (Get-FileHash grant-set.bin).Hash.ToLower(); icacls snapshot.bin; icacls grant-set.bin"'
 echo "## fsn1 agora"
-ssh -o BatchMode=yes root@178.105.149.60 "systemctl is-active proxenos-agora; journalctl -u proxenos-agora --since '-30 min' --no-pager | grep -E 'snapshot_installed|epoch=31' | tail -4"
+ssh -o BatchMode=yes root@203.0.113.2 "systemctl is-active proxenos-agora; journalctl -u proxenos-agora --since '-30 min' --no-pager | grep -E 'snapshot_installed|epoch=31' | tail -4"
 } 2>&1 | tee -a "$D/post-checks-$tag.txt"

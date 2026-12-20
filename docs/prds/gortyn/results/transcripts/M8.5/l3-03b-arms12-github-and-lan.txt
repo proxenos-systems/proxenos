@@ -1,6 +1,6 @@
-# gortyn/8.5 L3 step 3b (tag l3b): arm 1 against GitHub with the deploy key; arm 2 against odin.idealsolenoid.com:22.
+# gortyn/8.5 L3 step 3b (tag l3b): arm 1 against GitHub with the deploy key; arm 2 against odin:22.
 # Arm 2's egress upstream got Connection refused: odin's sshd listens on 127.0.0.1/::1 only (the fleet's loopback posture):
-#   mac-dev proxd 2026-10-22T22:43:21.070640Z WARN proxenos_sandbox::egress::proxy: egress upstream connect failed error=Connection refused (os error 61) host=odin.idealsolenoid.com port=22
+#   mac-dev proxd 2026-10-22T22:43:21.070640Z WARN proxenos_sandbox::egress::proxy: egress upstream connect failed error=Connection refused (os error 61) host=odin port=22
 #   odin: ss -tlnp -> LISTEN 127.0.0.1:22, [::1]:22; host key ssh_host_ed25519_key.pub SHA256:H1ZFye5CqhhExO13YPkjKj5gj7GysOZ+q0INj97/UoE
 #   GitHub: the deploy key read back read-only, id 167364506, 2026-10-22T22:41:38Z
 
@@ -15,9 +15,9 @@ ssh-add exit=0
 arm1 ssh -T github exit=1
 Hi proxenos-systems/agent-door-scratch! You've successfully authenticated, but GitHub does not provide shell access.
 
-## step: ssh -T -o BatchMode=yes -o StrictHostKeyChecking=accept-new dustin@odin.idealsolenoid.com; echo "arm2 ssh -T odin.idealsolenoid.com exit=$?"
-arm2 ssh -T odin.idealsolenoid.com exit=255
-proxenos-agent-entrypoint: --egress-connect: CONNECT odin.idealsolenoid.com:22 refused: HTTP/1.1 502 Bad Gateway
+## step: ssh -T -o BatchMode=yes -o StrictHostKeyChecking=accept-new dustin@odin; echo "arm2 ssh -T odin exit=$?"
+arm2 ssh -T odin exit=255
+proxenos-agent-entrypoint: --egress-connect: CONNECT odin:22 refused: HTTP/1.1 502 Bad Gateway
 Connection closed by UNKNOWN port 65535
 
 ## sandbox 25d13a10-0846-49fe-9493-2f78adc4b9f8 kind native_macos_vm destroyed true

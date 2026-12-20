@@ -1,5 +1,5 @@
 # M10.5.1 exit 1 — entitlementd redeploy (2026-08-05)
-# Box: proxenos-entitlement-1 (hcloud 157715508, cx23 fsn1, 49.13.74.86)
+# Box: proxenos-entitlement-1 (hcloud 157715508, cx23 fsn1, 203.0.113.1)
 # Pin: 728de4a (byzantion/phase-10; CI run 31051383870 fully green at this sha)
 
 ## Pre-state (22:25:49Z)

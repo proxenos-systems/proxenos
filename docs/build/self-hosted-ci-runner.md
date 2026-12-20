@@ -5,7 +5,7 @@ runs it in the `eir` / `gna` / `hlin` / `syn` guest pool on that host. This
 document keeps the original measurements and milestones as the decision
 record, then documents the current pool and its trust boundary. Follows `docs/plan-template.md`.
 
-Companion changes live in the **`homelab-iac`** repo (net-new runner role);
+Companion changes live in the **infra** repo (net-new runner role);
 this doc is the single reference for both halves.
 
 ---
@@ -18,7 +18,7 @@ private-repository speed tier, not public-PR isolation. Both normal Linux lanes 
 `linux-vm` capability; the `guest-<name>` labels exist only so the trusted
 nightly refresh can address every cache independently.
 
-The homelab-iac boundary is deliberately small and operationally one-way:
+The infra repo's boundary is deliberately small and operationally one-way:
 
 - `provision-vm-runners.yml` refuses retained root or cache disks when a domain
   is absent. Its guest-storage half refuses once the root-owned runner service
@@ -825,7 +825,7 @@ the go-public posture change is recorded in
 | **Zen 1 makes the serialized test half slower** — structural, ~8m35s, partly `max-threads = 1` by design | the per-segment timing comparison at rollout step 5 | The kill criterion below. This is the leading candidate for abandoning the effort. |
 | **Warm-cache staleness yields a green-but-wrong run** | a hosted run disagreeing with a self-hosted one. Since 2026-12-09 a routine landing gets no hosted `linux` run (its PR and queue runs both go to the guests, and `preflight` skips the `main` push after a green queue run), so that comparison comes only from the failover or a `main` push `preflight` runs; the guests' nightly cold rebuild is the remaining cold build | `git clean -ffd`; never setting `CARGO_TARGET_DIR`; the "hosted wins" tiebreaker. Residual cargo-fingerprint bugs remain — real, not fully eliminable. Accepted on 2026-12-09 with the queue move: the landing gate now carries the warm-cache risk PR runs already carried, and the nightly cold rebuild bounds how long a stale fingerprint survives. |
 | **Shared-host contention starves inference** | inference latency; `metrics.csv` trend | `CPUQuota` / `MemoryHigh` / `Nice=5` on the unit for CPU and RAM; XFS quota for disk. |
-| **frigg offline ⇒ jobs queue up to 24 h.** `timeout-minutes` only starts once a job *begins*; no workflow setting shortens the queue wait | PRs and, since 2026-12-09, merge-queue entries sitting in "Queued" | The guests run no watchdog (homelab-iac's guest play replaces it with the sweep's high-water tier), and frigg's own watchdog is tokenless: nothing reroutes by itself. The operator's manual unset of `vars.LINUX_RUNNER`, and of `vars.LINUX_APP_RUNNER` when it points at the pool, is the failover. Runs queued after the unset go hosted at once. A job's runner is chosen when the job is queued, so a queue entry whose `linux` job is already waiting is dequeued and enqueued again with fresh merge words (cancelling its run also ejects it), or it waits out the queue's 120-min check timeout. A hard panic mid-job still costs one 45-min timeout. |
+| **frigg offline ⇒ jobs queue up to 24 h.** `timeout-minutes` only starts once a job *begins*; no workflow setting shortens the queue wait | PRs and, since 2026-12-09, merge-queue entries sitting in "Queued" | The guests run no watchdog (the infra repo's guest play replaces it with the sweep's high-water tier), and frigg's own watchdog is tokenless: nothing reroutes by itself. The operator's manual unset of `vars.LINUX_RUNNER`, and of `vars.LINUX_APP_RUNNER` when it points at the pool, is the failover. Runs queued after the unset go hosted at once. A job's runner is chosen when the job is queued, so a queue entry whose `linux` job is already waiting is dequeued and enqueued again with fresh merge words (cancelling its run also ejects it), or it waits out the queue's 120-min check timeout. A hard panic mid-job still costs one 45-min timeout. |
 | **Disk fills and wedges both tenants** | warn at 80% of quota; halt at 95% quota / 90% `/var` | On frigg bare metal: XFS project quota returns ENOSPC to the runner only; the halt path stops the runners and logs a HALT line saying to set `vars.LINUX_RUNNER` / `vars.LINUX_APP_RUNNER` back on resume. Nothing fails over by itself (the watchdog is tokenless): the operator's manual unset of `vars.LINUX_RUNNER`, and of `vars.LINUX_APP_RUNNER` when it points at the pool, sends the lanes' jobs queued after it hosted (a waiting queue entry: the row above). A guest runs no watchdog: its cache disk is its own, and a full one is a red job. |
 | **`ee` job timing is unmeasured** — new at byzantion/10.3, absent from every run timed here | first post-merge run | It stays hosted, so it cannot affect this work; it may shift the critical path independently. Measure after phase-10 merges. |
 | ~~The watchdog token is a long-lived secret on the box~~ — **stale: the shipped watchdog is tokenless** | n/a | Halting the runner units host-side stops the bleeding but fails nothing over: routed runs queue until the operator unsets the lever(s) by hand, and the unset moves only jobs queued after it (the rows above); the resume instruction is a journald log line naming the repo variable(s). No standing GitHub credential exists on frigg (registration tokens are minted on the workstation, in memory). |
@@ -965,7 +965,7 @@ inference tenants up throughout. Full mechanism, evidence and disclosure posture
 `docs/future/0009`.
 
 **The mask is codified** (stale claim fixed 2026-08-07): it landed in
-`homelab-iac`'s runner play as `ci_runner_mask_nsresourced: true`
+the infra repo's runner play as `ci_runner_mask_nsresourced: true`
 (`host_vars/frigg.yml`), so a reimage reapplies it rather than silently
 reintroducing a defect that takes the whole box down.
 
@@ -1275,7 +1275,7 @@ Recorded because each cost real time or would have failed silently.
   because at ~250 s per cycle a `StartLimitIntervalSec=300` window could never
   accumulate its burst of 5. The trigger was the play's own
   `state: restarted` handler firing three seconds after the listener first
-  printed "Listening for Jobs". Fixed in `homelab-iac`
+  printed "Listening for Jobs". Fixed in the infra repo
   (`ansible/playbooks/templates/gh-runner@.service.j2`) with upstream's own
   `RUNNER_MANUALLY_TRAP_SIG=1` — which selects `run.sh`'s `runWithManualTrap()`,
   `set -m` plus `trap 'kill -INT -$PID'`, i.e. a **process-group** signal that

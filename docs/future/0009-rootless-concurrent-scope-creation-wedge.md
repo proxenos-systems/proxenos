@@ -187,7 +187,7 @@ with the BPF-LSM hooks leaving the filesystem hot path.
 > the root cause was fixed. That was wrong, and the correction is the point of
 > the next section.
 
-**Codified** 2026-07-27 in `homelab-iac`: `ci_runner_mask_nsresourced` in
+**Codified** 2026-07-27 in the infra repo: `ci_runner_mask_nsresourced` in
 `host_vars/frigg.yml` plus a masking task in `configure-gh-runner.yml`
 (tag `nsresourced`), verified in both directions.
 
@@ -295,7 +295,7 @@ vblank, the wait times out while holding locks, and the console path wedges —
 after which every task that tries to `printk` looks stuck. That accounts for the
 arbitrary and disjoint stuck-task sets across the two incidents, and for incident
 2 hitting at idle. The Arc B50 llama.cpp quadlet landed 2026-07-26
-(`homelab-iac 9e9c204`) — the same window as SMT.
+(the infra repo's `9e9c204`) — the same window as SMT.
 
 The original phrasing had the wait time out "on a GPU busy with compute". That
 half is now doubtful: incident 2 was at idle with no inference running, and an
@@ -567,25 +567,25 @@ Planned reboots are explicitly fine from here; unplanned resets remain the
 signal.
 
 Same day, frigg took its first planned reboots since the arm began
-(homelab-iac side): rebase onto `ucore-hci:lts`, SMT persisted as
+(the infra repo's side): rebase onto `ucore-hci:lts`, SMT persisted as
 `mitigations=auto` (the runtime-only write is gone), `processor.max_cstate=1`
 dropped as redundant with the BIOS setting — the 10.4 arm table's "none" in
 the karg column was wrong; the karg had survived on the booted deployment —
 `efi_pstore.pstore_disable=0` retained until this note closes, and
 `rpm-ostreed-automatic.timer` re-enabled, staging only (the stale-digest
-hazard recorded at 10.4 is now codified against in homelab-iac). Detour worth
+hazard recorded at 10.4 is now codified against in the infra repo). Detour worth
 keeping: the first lts boot died in GRUB at `bad shim signature` —
 `kernel-longterm` is ublue-signed, not Fedora-signed, and the box runs Secure
 Boot — recovered from the pinned deployment, fixed by enrolling the ublue MOK
 (`akmods-ublue.der`). Back up on 6.18.42-200 with 16 threads and every tenant
 green: CI runner, the llama → proxd chain end-to-end, the vouchered seat
-(8 members), and a full homelab-iac converge replay at zero changed.
+(8 members), and a full infra repo converge replay at zero changed.
 
 **Live-state correction, 2026-08-22:** `/proc/cmdline` again contains
 `processor.max_cstate=1`. Nothing in the recorded evidence identifies which
 later deployment restored it, so the history above is not rewritten into a
 guess. The parameter remains falsified and is not part of the accepted arm;
-homelab-iac's provision-time proof now verifies the compiled ACPI CPUIdle path,
+the infra repo's provision-time proof now verifies the compiled ACPI CPUIdle path,
 the effective suppression parameters, `current_driver=none`, and zero idle
 states without treating this karg as evidence. Remove the stale karg on the
 next planned host deployment/reboot.
@@ -593,7 +593,7 @@ next planned host deployment/reboot.
 ## Follow-up (optional, pre-release)
 
 - **(B, do first if the runner is adopted)** codify the `systemd-nsresourced`
-  mask in `homelab-iac`'s runner play, so a reimage cannot silently reintroduce
+  mask in the infra repo's runner play, so a reimage cannot silently reintroduce
   it.
 - **(B)** decide whether this is worth reporting upstream. The reproducer is
   narrow but real — sustained userns create/destroy on systemd 259 with the

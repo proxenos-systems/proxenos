@@ -204,20 +204,13 @@ links here rather than carrying the detail inline.
   CLA is in force. (4) **SECURITY.md activation** — the contact was filled with
   security@proxenos.systems on 2026-10-28 (the address the company
   website's security.txt publishes); enable GitHub private vulnerability
-  reporting. (5) **Trademark + domains** — file
-  the "Proxenos" mark (clearance search first, software/computing class) and reserve
-  domains + variants, and publish a **trademark usage policy** (what forks, packagers and
-  derivative builds may call themselves and how they may use the mark) before the flip
+  reporting. (5) **Domains and a usage policy** —
+  reserve domains + variants, and publish a **trademark usage policy** (what forks,
+  packagers and derivative builds may call themselves and how they may use the mark)
   (rr-w1-3, 2026-11-05). (6) **Dependency-license clean pass** — `cargo deny check
   licenses` green; resolve any flagged dependency before tagging. (7) **Placeholder
   + stale-reference sweep** — all `<PLACEHOLDER>` tokens filled; no stale FSL refs
-  (except ADR 0009's Context). (8) **Patent-filing precedence (added 2026-08-08)** —
-  the provisional patent application must be **on file before the repository goes
-  public**: the gortyn/phase-1 grant-model PRD and ADR 0029 embody the invention
-  disclosure's subject matter (landed while the repo is private; the private
-  drafts remain the filing mirror), and publishing them ahead of the filing would
-  be a self-disclosure against absolute-novelty jurisdictions. Owner: counsel +
-  DD; verify filed-status as a hard checklist line at the public flip.
+  (except ADR 0009's Context).
   (9) **Provenance timestamps (added 2026-09-30)** — anchor an independent
   timestamp on each release tag's commit, and periodically on `main` before the
   public flip: OpenTimestamps (stamp the commit hash) or an RFC 3161 timestamp
@@ -1026,8 +1019,8 @@ links here rather than carrying the detail inline.
   build failure, but never yet dispatched to completion.
 - **Homelab exposure: invalidate the network, THEN scrub, before the repo goes
   public.** The tree and pushed history freely describe the operator's home
-  network — LAN addresses (`192.168.1.x`), hostnames, hardware, uptime
-  patterns, and references to the private `homelab-iac` repo — across
+  network — LAN addresses, hostnames, hardware, uptime patterns, and
+  references to the private infra repo — across
   `docs/future/`, `docs/build/`, `ci.yml` and commit messages. Accepted while
   private, and history cannot be rewritten anyway, so the plan is
   invalidation, not concealment (the same principle as credential rotation):
@@ -1043,7 +1036,7 @@ links here rather than carrying the detail inline.
   Ordering is load-bearing: topology change → scrub commit → public flip,
   with minimal daylight — a scrub that lands while the old network is live
   makes a false claim, and new-topology details committed before the scrub
-  line leak the replacement. (`homelab-iac` itself stays private as-is; if
+  line leak the replacement. (The infra repo itself stays private as-is; if
   pieces of it ever graduate into a public platform-style repo, that happens
   well after this gate and under these same rules.)
 
@@ -1075,12 +1068,60 @@ links here rather than carrying the detail inline.
   head's instrument for owed `release-readiness/t13/86` class (A), never a CI
   gate. The commit-msg and pre-push hooks also refuse the seats' private DNS
   domain (t13/86 class (B)) on every added line and path; the script names it
-  in plain text (rr-classb-plain-text-1), and its tree-mode arm comes with
-  the scrub. The pre-push check reads a section git shows as binary (a UTF-16
-  file, a file under a `binary` attribute) from its blobs, by the ids on the
-  section's `index` line, never by path. A transcript copied from a seat
-  names each host by its bare seat name: strip the domain by hand before the
-  commit.
+  in plain text (rr-classb-plain-text-1), and its tree-mode arm (CI) refuses
+  it outside the exception file below. The pre-push check reads a section
+  git shows as binary (a UTF-16 file, a file under a `binary` attribute)
+  from its blobs, by the ids on the section's `index` line, never by path.
+  A transcript copied from a seat names each host by its bare seat name:
+  strip the domain by hand before the commit.
+
+  **As-built: the scrub (release-readiness REL-2, 2026-12-06).** It landed
+  after the re-number, and removed from the tree at head what the re-number
+  invalidated: home (RFC1918) addresses, the relays' and the entitlement
+  host's public addresses, the seats' private DNS domain, a home box's MAC
+  address and partial addresses. It also removed the other private values at
+  head: home paths on the lines it edited (three one-line records rewritten
+  for an address token keep theirs, rr-scrub-trial1-1), the private
+  infrastructure repository's name, and the personal signing team id and
+  identity. What stays true, and is accepted as public: the seat and host
+  names, the hardware, the relays' public host names, and the App Store
+  Connect key id (rr-759-r14-3). The sandbox rehearsal's App Store ids,
+  which carry the operator's name, were kept at first
+  (rr-scrub-r2-q6-2); the later pick rr-759-r14-3 replaced them at head in
+  live prose with placeholders. Owed t13/86 lists the files that keep them
+  as captured: the Apple-signed test fixtures, the test literals that must
+  equal them, and five closed byzantion records (rr-901-classd-picks-1).
+  History is not rewritten (REL-10), so every removed value stays in the
+  commits before it.
+  Closed records whose bytes a validator or a held digest pins keep their
+  values. `scripts/private-value-exceptions.tsv` lists them with an exact
+  count and the file's sha256 each: class A (a denylisted public address,
+  read by `--local-tree`) and class B (the private domain, read by the tree
+  mode in text, paths and a binary's bytes). The allow-list keeps the files
+  whose private addresses a validator checks byte for byte, the M2.4
+  validator's verbatim copy of its record's text, and two range
+  specifications.
+  `docs/prds/gortyn/results/transcripts/M5-ops-redeploy-mac-dev.txt` keeps
+  the personal team id: its digest is held in
+  `docs/prds/gortyn/results/transcripts/M5-ops-sidecar.json`
+  (rr-scrub-partb-plan-1). Four closed records that nothing pins were edited
+  by replacement, each diff exactly the address tokens:
+  `docs/prds/byzantion/results/M10.5.1.jsonl`,
+  `docs/prds/byzantion/results/M10.6a.jsonl`,
+  `spikes/iroh-mesh/results/M1.1.jsonl` and
+  `spikes/iroh-mesh/results/M1.4.jsonl` (rr-record-files-replace-1). Two
+  more, `docs/prds/byzantion/results/M10.5b.jsonl` and
+  `docs/prds/gortyn/results/M6.1.jsonl`, were edited for the team id alone
+  (rr-scrub-partb-plan-1), then returned to main's bytes with the rest of
+  the evidence the scrub had edited: evidence stays as captured but for the
+  edits the project's checks require (rr-scrub-scope-1), so these two keep
+  the personal team id, and the M8.5 record and transcript keep their
+  partial addresses. The iOS
+  project names the company's team id, the value the beta release work
+  (#759) carries, so its merge meets the same value; the personal id stays in
+  history. The touch-approval spike's build script requires
+  `APPROVAL_SIGN_ID` (rr-scrub-partb-q5-1). Each list's counts can only fall,
+  by a local `--pin` or a reviewed edit.
 - **Old history is published as it stands (PRD REL-10 and SRC-6)**:
 
   Accepted risk: the founder's personal email appears in .mailmap and as
@@ -1088,15 +1129,16 @@ links here rather than carrying the detail inline.
   evidence records pin commits that must stay ancestors.
 
   Accepted risk: old commits contain home-directory paths and machine names.
-  The current tree is scrubbed, except for the home paths named below; history
-  is not rewritten, for the same reason.
+  The current tree keeps the machine names, which the scrub above accepts as
+  public, and the home paths named below; history is not rewritten, for the
+  same reason.
 
   Accepted residual (owed `release-readiness/t9/93`, 2026-12-16): that scrub
-  leaves home paths in the current tree. 970 lines in 229 files, nearly all of
-  them evidence results, name the development Mac's home directory, which
-  holds its user name; the commits already publish that name. These files stay
-  as they are, and a new commit adds no such path. Other home and scratch
-  paths are left to the go-public disclosure scan (PRD SRC-4).
+  leaves home paths in the current tree. About 970 lines in about 230 files,
+  nearly all of them evidence results, name the development Mac's home
+  directory, which holds its user name; the commits already publish that name.
+  These files stay as they are, and a new commit adds no such path. Other home
+  and scratch paths are left to the go-public disclosure scan (PRD SRC-4).
 - **Dependency-advisory posture: a scheduled loud non-blocking lane; masks are
   loans that clear at the release.** Split 2026-08-07 (the DOMPurify
   GHSA-55q2-fjhq-7xh7 red-wall across every open PR was the forcing case):
@@ -1457,7 +1499,7 @@ links here rather than carrying the detail inline.
   `/v1/subscribe`, then present the archived artifact and watch the service
   answer 403 `subscription_not_live`. **That rehearsal is the gate on the first
   real purchase, and it is deliberately deferred to the developer-account swap**
-  (throwaway `dustin.douglas.TestingPleaseIgnore` → the Proxenos Systems
+  (throwaway `<rehearsal-bundle-id>` → the Proxenos Systems
   account and the real identifiers). Running it now against the throwaway
   account would prove a ring that is about to be discarded — `future/0057`'s
   point exactly, since a ring is `{issuer keypair, entitlementd, relay set, app

@@ -1,0 +1,1 @@
+The source scrub replaced private values in `e30/install-30.sh`, `e30/op-install-fsn1.sh`, `e31/install-31.sh` and `e31/post-checks-31.sh`; they stay replaced because the commit hook refuses to re-add them (rr-scrub-restore-hook-1). Every other byte is as captured.

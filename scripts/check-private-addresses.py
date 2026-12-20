@@ -37,10 +37,21 @@ subnets, a ULA prefix with no `::`); a quad or dashed form directly after
 `digit.` / `digit-` (read as part of a longer number); an IPv6 literal glued
 to a key ending in a hex letter (`id:` + address; `listen:` + address is
 read); IPv6 forms that embed
-IPv4 other than `::ffff:`; a true binary's content in the tree mode (its path
-is read; a UTF-16 file with a BOM is read in every mode, and `--diff`
-reads a binary's bytes, by the blob ids its diff names, for the denylist and
-the domain).
+IPv4 other than `::ffff:`; a true binary's content for the private ranges (its path is read). A
+UTF-16 file with a BOM is read in every mode, and a binary's bytes, read as
+latin-1, are read for the denylist (`--diff`, `--local-tree`) and the domain
+(`--diff`, the tree mode); `--diff` reads them by the blob ids its diff
+names. The domain split across lines or by string concatenation, or encoded
+(percent or entity escapes, base64, punycode), is not read either. Nor is any
+value in UTF-16 or UTF-32 text with no BOM, in any mode: it reads as a
+binary, and its raw bytes put NULs between the characters. Nor is
+compressed content (zip or gzip entries, a PNG's deflate data). The shapes'
+digits and spaces are ASCII only (re.ASCII): a quad or tuple spaced by an
+em space or a no-break space is not read, so a file's text and raw readings
+agree on every line for the address shapes. The domain is matched in any
+case with Unicode case folding: in the decoded text a look-alike letter (the
+Kelvin sign, a long s, a dotted or dotless i) still matches, which the raw
+bytes cannot, so the text reading may see more, and the merge keeps it.
 
 Escape: a line carrying `private-address: fixture` is excused, that line
 only, for a test whose code under test classifies a private address (or a
@@ -60,6 +71,9 @@ flip a CI log is world-readable.
         # hold at HEAD is refused. Growth is a hand edit in a reviewed diff.
         # It measures against the list as last COMMITTED: commit one re-pin
         # before running another.
+    python3 -I scripts/check-private-addresses.py --pin-exceptions  # print
+        # the exception file with each row's missing sha256 written from the
+        # file on disk; a row whose sha256 no longer matches is refused.
     python3 -I scripts/check-private-addresses.py --message F   # commit-msg
     git log --format=%B A..B | ... --message -                  # pre-push
     git diff -U0 -M --full-index A B | python3 -I scripts/check-private-addresses.py --diff
@@ -79,17 +93,52 @@ it: grandfathered evidence already carries such addresses, and CI has no list.
 of owed/release-readiness/t13/86) as a whole name, any case, on every added
 line and path, allow-listed or exempt: a host is named by its bare seat name.
 The domain is written below as its labels, so this file holds no hit of its
-own. The tree mode does not read it yet.
+own. The tree mode refuses it too, in every tracked text file, path and
+binary's bytes (no exemption, no marker), except where the exception file
+below lists the file.
+
+The exception file `scripts/private-value-exceptions.tsv` lists the files that
+keep a class-A (a denylisted address) or class-B (the domain) value, each a
+closed record whose bytes another record pins: `class<TAB>path<TAB>count<TAB>
+sha256<TAB>reason`. The count is exact, both ways (A: denylisted address hits;
+B: lines holding the domain), so a listed file can neither gain a hit nor drop
+one unseen, and the sha256 is the file's bytes (a symlink's target), so a
+same-count swap is refused too. The list only shrinks, by a reviewed edit;
+`--pin-exceptions` writes a missing sha256 and never moves one. The tree mode
+reads its B
+rows; `--local-tree` reads its A rows; `--message` and `--diff` read neither,
+so a listed file's new hit is still refused.
 
 `--local-tree` is the scrub's instrument, never CI's: it reads every tracked
 text file, path and symlink target, and every binary's bytes read as latin-1
 (`third_party/` too), against that denylist ALONE and names
 `path:line` and the entry number. The marker does not excuse a denylisted
-address. It REFUSES to run (exit 2, nothing checked) when the list is absent,
+address; a file the exception file lists for class A passes at exactly its
+listed count. It REFUSES to run (exit 2, nothing checked) when the list is absent,
 unreadable or empty, or holds a bad line, so a machine without the list
 cannot read a pass, and when the tracked tree on disk is not HEAD (a changed
 or staged path, a tracked file with nothing on disk, or an assume-unchanged
 or skip-worktree path), so a pass speaks for HEAD.
+
+Residuals, named, not mechanised: every mode that lists the tree runs `git
+ls-files` or `git status`, which honour GIT_DIR, GIT_WORK_TREE,
+GIT_INDEX_FILE and core.fsmonitor, so an inherited index or a lying
+fsmonitor changes what is read (CI's environment sets none). CI reads the
+exception file's class-A rows only to parse them: their counts and sha256
+are checked by `--local-tree`, on a machine that holds the denylist.
+The tree mode and `--local-tree` read the checkout, not the blobs: a
+`working-tree-encoding` attribute (UTF-16LE is written with no BOM, so the
+file reads as a binary), a `filter` attribute's smudge (LFS) or a
+sparse checkout makes what is read differ from what is published. CI's
+checkout is full, and a tracked attribute comes only by a reviewed edit.
+`--local-tree`'s HEAD check reads `git status`, which trusts git's stat
+cache: an edit that keeps a file's size and puts its mtime back reads as
+HEAD (more easily under core.checkStat=minimal or core.trustctime=false), so
+a pass can speak for a tree that is not HEAD; the exception rows' sha256
+cover only the listed files. A checkout that rewrites line endings
+(core.autocrlf, an eol=crlf attribute) changes every listed file's bytes, so
+every exception row's sha256 is refused: it fails closed, and the tree mode
+runs on CI's Linux checkout.
 """
 import codecs
 from collections import Counter
@@ -104,6 +153,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
 ALLOWLIST = "scripts/private-address-allowlist.tsv"
+EXCEPTIONS = "scripts/private-value-exceptions.tsv"
 MARKER = "private-address: fixture"
 # Class (B): the domain in plain text (ruling rr-classb-plain-text-1), split
 # into its labels so that the line itself is no hit.
@@ -126,6 +176,9 @@ RANGES = [
     ("fe80/10 link-local", ipaddress.IPv6Network((0xFE80 << 112, 10))),
 ]
 
+# Every shape below is compiled re.ASCII: a Unicode digit or space would join a
+# match in a file's decoded text and not in its raw bytes (or the reverse), and
+# the two readings meet on each line.
 # A dotted run of 4 or 5 numbers (the fifth is netstat's port), dots plain or
 # regex-escaped. Not preceded by a digit or `digit.`, and not followed by
 # another `.digit`, so a component of a longer dotted number never matches.
@@ -133,19 +186,19 @@ _SEP = r"(?:\\?\.)"
 DOTTED = re.compile(
     r"(?<![0-9])(?<![0-9]\.)(?<![0-9]\\\.)"
     rf"(\d+){_SEP}(\d+){_SEP}(\d+){_SEP}(\d+)(?:{_SEP}\d+)?"
-    rf"(?![0-9])(?!{_SEP}\d)")
-DASHED = re.compile(r"(?<![0-9])(?<![0-9]-)(\d{1,3})-(\d{1,3})-(\d{1,3})-(\d{1,3})(?![0-9])(?!-\d)")
+    rf"(?![0-9])(?!{_SEP}\d)", re.ASCII)
+DASHED = re.compile(r"(?<![0-9])(?<![0-9]-)(\d{1,3})-(\d{1,3})-(\d{1,3})-(\d{1,3})(?![0-9])(?!-\d)", re.ASCII)
 _OCTET = r"\s*(0[xX][0-9a-fA-F]{1,2}|\d{1,3})(?:_?u8)?\s*"
 TUPLE = re.compile(
-    rf"(?:\[|\{{|Ipv4Addr::new\(|IPv4\(){_OCTET},{_OCTET},{_OCTET},{_OCTET}[\])}}]")
+    rf"(?:\[|\{{|Ipv4Addr::new\(|IPv4\(){_OCTET},{_OCTET},{_OCTET},{_OCTET}[\])}}]", re.ASCII)
 _SEGMENT = r"\s*(0[xX][0-9a-fA-F]{1,4}|\d{1,5})(?:_?u16)?\s*"
-SEGMENTS = re.compile(r"Ipv6Addr::new\(" + ",".join([_SEGMENT] * 8) + r"\)")
+SEGMENTS = re.compile(r"Ipv6Addr::new\(" + ",".join([_SEGMENT] * 8) + r"\)", re.ASCII)
 # Hex groups with at least two colons; `ipaddress` decides what is an address.
 # A `:` may precede it only after a non-hex character (`listen:` + address), so
 # a start inside a longer address never matches.
 V6 = re.compile(r"(?<![0-9A-Za-z.])(?<![0-9A-Fa-f:]:)\[?"
-                r"([0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7})(?![0-9A-Za-z:])")
-ARPA = re.compile(r"\.in-addr\.arpa", re.IGNORECASE)
+                r"([0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7})(?![0-9A-Za-z:])", re.ASCII)
+ARPA = re.compile(r"\.in-addr\.arpa", re.IGNORECASE | re.ASCII)
 
 
 def _int(text):
@@ -214,12 +267,35 @@ def shown(path, denylist=()):
 
 def denylisted(line, denylist):
     """1-based denylist entry numbers the line's literals fall in."""
+    if not denylist:  # the tree mode's domain-only pass: nothing to match
+        return []
     hits = []
     for addr in addresses(line):
         for n, net in enumerate(denylist, 1):
             if addr.version == net.version and addr in net:
                 hits.append(n)
     return hits
+
+
+def line_hits(line, denylist, private=True):
+    """[(kind, label)] for one line, the per-line check of every mode (owed t13/120):
+    ("private", range label) per private literal unless the marker excuses it, read only
+    when `private`; ("denylisted", entry number) per denylisted address; ("domain", None)
+    when the private domain is on the line. Each caller keeps its own keys and words."""
+    hits = [("private", label) for label in private_hits(line)] if private else []
+    hits += [("denylisted", entry) for entry in denylisted(line, denylist)]
+    if DOMAIN.search(line):
+        hits.append(("domain", None))
+    return hits
+
+
+def hit_text(kind, label, where=""):
+    """A hit's words as a refusal prints them; `where` is " in the path" for a path."""
+    if kind == "private":
+        return f"private-address literal{where} ({label})"
+    if kind == "denylisted":
+        return f"denylisted address{where} (entry {label})"
+    return f"the private domain{where}"
 
 
 def denylist_path():
@@ -279,9 +355,8 @@ def exempt(path):
 
 def scan(path, text):
     """[(line, label)] for the file's unexcused private literals; line 0 = the path."""
-    hits = [(0, label) for label in private_hits(path)]
-    return hits + [(n, label) for n, line in enumerate(text.splitlines(), 1)
-                   for label in private_hits(line)]
+    return [(n, label) for n, line in enumerate([path] + text.splitlines())
+            for kind, label in line_hits(line, ()) if kind == "private"]
 
 
 def digest(lits):
@@ -320,10 +395,11 @@ def check_files(files, allow_text):
 
 
 def literals(path, text):
-    """The file's unexcused literal multiset, as {canonical address: count}."""
+    """The file's unexcused literal multiset, as {canonical address: count}; a line
+    counts when line_hits finds a private literal on it (the marker's verdict)."""
     out = {}
     for line in [path] + text.splitlines():
-        if MARKER not in line:
+        if any(kind == "private" for kind, _ in line_hits(line, ())):
             for a, _ in _private(line):
                 out[str(a)] = out.get(str(a), 0) + 1
     return out
@@ -439,15 +515,12 @@ def raw_too(data):
     return data[:2] in (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE) or b"\0" in data
 
 
-def blob_lines(data):
-    """(decoded, raw): numbered lines of a blob. `decoded` (None for a
-    binary) is read for every check; `raw` (empty unless `raw_too`) for the
-    denylist and the domain only, never the private ranges: its bytes are
-    not the file's text (a UTF-16 CJK pair can spell an ASCII quad)."""
-    body = decode(data)
-    decoded = None if body is None else list(enumerate(body.splitlines(), 1))
-    raw = list(enumerate(data.decode("latin-1").splitlines(), 1)) if raw_too(data) else []
-    return decoded, raw
+def file_sha(root, rel):
+    """sha256 of a tracked path's bytes on disk: a symlink's target, else the file."""
+    path = root / rel
+    data = (os.readlink(path).encode("utf-8", "surrogateescape") if path.is_symlink()
+            else path.read_bytes())
+    return hashlib.sha256(data).hexdigest()
 
 
 def tracked_list(root):
@@ -514,12 +587,8 @@ def check_message(text, denylist):
     grandfathered literal is refused; commit without `-v` there."""
     refusals = []
     for n, line in enumerate(text.splitlines(), 1):
-        for label in private_hits(line):
-            refusals.append(f"commit message line {n}: private-address literal ({label})")
-        for entry in denylisted(line, denylist):
-            refusals.append(f"commit message line {n}: denylisted address (entry {entry})")
-        if DOMAIN.search(line):
-            refusals.append(f"commit message line {n}: the private domain")
+        for kind, label in line_hits(line, denylist):
+            refusals.append(f"commit message line {n}: {hit_text(kind, label)}")
     return refusals
 
 
@@ -535,16 +604,158 @@ def diff_path(header):
     return target[2:] if target.startswith("b/") else None
 
 
-def check_denylisted(files, denylist):
-    """files: {path: text}. Refusals for every denylisted address in a path
-    (line 0) or a line; no exemption, no marker."""
-    refusals = []
-    for path in sorted(files):
-        where = shown(path, denylist)
-        for n, line in enumerate([path] + files[path].splitlines()):
-            for entry in denylisted(line, denylist):
-                refusals.append(f"{where}:{n}: denylisted address (entry {entry})")
+def parse_exceptions(text):
+    """({(class, path): (count, sha256)}, refusals) from the exception file."""
+    entries, refusals = {}, []
+    for n, raw in enumerate(text.splitlines(), 1):
+        if not raw.strip() or raw.startswith("#"):
+            continue
+        fields = raw.split("\t")
+        if (len(fields) != 5 or fields[0] not in ("A", "B")
+                or not (fields[2].isascii() and fields[2].isdigit())
+                or not re.fullmatch(r"[0-9a-f]{64}", fields[3]) or not fields[4].strip()):
+            refusals.append(f"{EXCEPTIONS}:{n}: not `class<TAB>path<TAB>count<TAB>sha256<TAB>"
+                            f"reason` with class A or B")
+            continue
+        cls, path, count, sha = fields[0], fields[1], int(fields[2]), fields[3]
+        if any(c in path for c in "*?[") or path.endswith("/"):
+            refusals.append(f"{EXCEPTIONS}:{n}: entries are files, never globs or directories")
+        elif (cls, path) in entries:
+            refusals.append(f"{EXCEPTIONS}:{n}: a path listed twice for class {cls}")
+        elif count == 0:
+            refusals.append(f"{EXCEPTIONS}:{n}: a zero count; remove the entry")
+        else:
+            entries[(cls, path)] = (count, sha)
+    return entries, refusals
+
+
+def pin_exceptions(exc_text, sha_of):
+    """(the exception file with each row's missing sha256 written, refusals). A
+    row with no sha256 (four fields) gains its file's; a row whose sha256
+    matches is kept; one that does not is refused, never re-pinned: a closed
+    record's change is a reviewed edit of its row. No row is added or
+    dropped and no count changes."""
+    out, refusals = [], []
+    for n, raw in enumerate(exc_text.splitlines(), 1):
+        fields = raw.split("\t")
+        if raw.startswith("#") or not raw.strip() or len(fields) not in (4, 5):
+            out.append(raw)  # a malformed row is left for parse_exceptions to refuse
+            continue
+        if len(fields) == 4 and re.fullmatch(r"[0-9a-f]{64}", fields[3]):
+            refusals.append(f"{EXCEPTIONS}:{n}: {shown(fields[1])}: its fourth field is a sha256 "
+                            f"and its reason is missing; --pin-exceptions never moves a pin")
+            out.append(raw)
+            continue
+        try:
+            now = sha_of(fields[1])
+        except OSError:
+            refusals.append(f"{EXCEPTIONS}:{n}: {shown(fields[1])}: no such file to pin")
+            out.append(raw)
+            continue
+        if len(fields) == 4:
+            fields = fields[:3] + [now] + fields[3:]
+        elif fields[3] != now:
+            refusals.append(f"{EXCEPTIONS}:{n}: {shown(fields[1])}: the file is not the bytes "
+                            f"its row pins; --pin-exceptions never moves a pin")
+        out.append("\t".join(fields))
+    text = "\n".join(out) + "\n"
+    return text, refusals + parse_exceptions(text)[1]
+
+
+def apply_exceptions(cls, hits, files, exc_text, show, sha_of=None):
+    """hits: {path: [refusal, ...]} of class `cls` over `files`. The refusals
+    left after the exception file's `cls` rows: a listed file at exactly its
+    count passes; above it every hit is refused, below it the entry is (the
+    list only shrinks); a row for an untracked path is refused. With
+    `sha_of` (path -> sha256), a listed file whose bytes are not its row's
+    sha256 is refused too: an edit, or a same-count swap."""
+    entries, refusals = parse_exceptions(exc_text)
+    listed = {p: v for (c, p), v in entries.items() if c == cls}
+    for path in sorted(set(hits) | set(listed)):
+        found, (allowed, sha) = hits.get(path, []), listed.get(path, (0, ""))
+        if path in listed and path in files and sha_of is not None:
+            try:
+                same = sha_of(path) == sha
+            except OSError:
+                same = False
+            if not same:
+                refusals.append(f"{EXCEPTIONS}: {show(path)}: class {cls}: the file is not the "
+                                f"bytes its row's sha256 pins (an edit or a same-count swap); a "
+                                f"closed record changes only by a reviewed edit of its row")
+        if path in listed and path not in files:
+            refusals.append(f"{EXCEPTIONS}: {show(path)}: class {cls}: not a tracked file; "
+                            f"remove the entry")
+        elif len(found) < allowed:
+            refusals.append(f"{EXCEPTIONS}: {show(path)}: class {cls} listed for {allowed}, "
+                            f"found {len(found)}; lower or remove the entry")
+        elif len(found) > allowed:
+            where = f" (class {cls} listed for {allowed}, found {len(found)})" if allowed else ""
+            refusals += [h + where for h in found]
     return refusals
+
+
+def line_findings(text, denylist, private=True):
+    """[(n, kind, label, key)] for every line_hits hit on each of text.splitlines(),
+    numbered from 1; key = (kind, label, the printable ASCII of the newline-ended
+    line holding it). Two readings of one file's bytes (the decoded text and the
+    latin-1 raw bytes) can number its lines differently (a 0x85 byte inside a UTF-8
+    character, a U+2028), but they agree on its newlines and its ASCII, so the key
+    lets their findings meet."""
+    owner, whole, cur = [], [], []
+    for piece in text.splitlines(keepends=True):
+        owner.append(len(whole))
+        cur.append(piece)
+        if piece.endswith("\n"):
+            whole.append("".join(cur))
+            cur = []
+    if cur:
+        whole.append("".join(cur))
+    ascii_ = ["".join(ch for ch in w if " " <= ch <= "~") for w in whole]
+    return [(n, kind, label, (kind, label, ascii_[i]))
+            for n, (line, i) in enumerate(zip(text.splitlines(), owner), 1)
+            for kind, label in line_hits(line, denylist, private)]
+
+
+def merged(text_found, raw_found):
+    """Every text finding, plus a raw finding only where the raw bytes hold more
+    copies of its key than the text does: two hits on one line both count, a
+    raw-only copy counts, and a line both readings hold counts once."""
+    room = Counter(f[-1] for f in text_found)
+    out = list(text_found)
+    for f in raw_found:
+        if room[f[-1]]:
+            room[f[-1]] -= 1
+        else:
+            out.append(f)
+    return out
+
+
+def kind_hits(files, raw, kind, denylist=(), show=shown):
+    """{path: [refusal]} for the `kind` hits ("denylisted" or "domain") in each
+    path (line 0) and its text and raw readings, merged."""
+    hits = {}
+    for path in sorted(set(files) | set(raw)):
+        def reading(text):
+            return [f for f in line_findings(text, denylist, private=False) if f[1] == kind]
+        found = [(0, k, label, None) for k, label in line_hits(path, denylist, private=False)
+                 if k == kind]
+        found += merged(reading(files.get(path, "")), reading(raw[path]) if path in raw else [])
+        if found:
+            hits[path] = [f"{show(path)}:{n}: {hit_text(kind, label)}" for n, _, label, _ in found]
+    return hits
+
+
+def domain_hits(files, raw=None):
+    """{path: [refusal per line holding the domain]}; line 0 = the path; `raw`: the
+    latin-1 bytes of the files raw_too covers (a binary's too)."""
+    return kind_hits(files, raw or {}, "domain")
+
+
+def denylisted_hits(files, raw, denylist):
+    """{path: [refusal per denylisted address]}: the text and raw readings merged.
+    Two hits of one entry on one line both count; the exception file's class-A
+    counts are these merged findings, as --local-tree counts them."""
+    return kind_hits(files, raw, "denylisted", denylist, lambda path: shown(path, denylist))
 
 
 NOT_A_DIFF = "--diff input is not a `git diff` (no `diff --git` header); nothing was checked"
@@ -606,40 +817,28 @@ def check_diff(text, denylist, allowlisted, read_blobs=None):
     pending = None
 
     def path_refusals(p):
-        out = []
-        if not exempt(p):
-            for label in private_hits(p):
-                out.append(f"{shown(p, denylist)}: private-address literal in the path ({label})")
-        for entry in denylisted(p, denylist):
-            out.append(f"{shown(p, denylist)}: denylisted address in the path (entry {entry})")
-        if DOMAIN.search(p):
-            out.append(f"{shown(p, denylist)}: the private domain in the path")
-        return out
+        return [f"{shown(p, denylist)}: {hit_text(kind, label, ' in the path')}"
+                for kind, label in line_hits(p, denylist, private=not exempt(p))]
 
     def unchecked(p, why):
         return [f"{shown(p or '?', denylist)}: binary content not checked ({why})"]
 
     def blob_findings(p, data):
-        """[(key, refusal)] in line order; key None for a private literal
-        (judged on the whole blob), else (what was hit, the channel, the
-        whole line): the old blob's count is measured against the LINE, so a
-        new address in the same entry, or a new host under the domain, is a
-        new key; and per channel (decoded or raw), so a line the old blob
-        counted twice (an ASCII line in a text blob with a late NUL) cannot
-        cover a second copy in a new blob read once."""
-        decoded, raw = blob_lines(data)
-        out = []
-        # The private ranges read the decoded text only (blob_lines).
-        lines = [(k, line, True) for k, line in decoded or []] + [(k, line, False) for k, line in raw]
-        for k, line, is_text in lines:
-            if is_text and not (exempt(p) or p in allowlisted):
-                for label in private_hits(line):
-                    out.append((None, f"{shown(p, denylist)}:{k}: private-address literal ({label})"))
-            for entry in denylisted(line, denylist):
-                out.append(((entry, is_text, line), f"{shown(p, denylist)}:{k}: denylisted address (entry {entry})"))
-            if DOMAIN.search(line):
-                out.append((("domain", is_text, line), f"{shown(p, denylist)}:{k}: the private domain"))
-        return out
+        """[(key, refusal)]: the decoded text's findings and the raw bytes'
+        (raw_too), merged as the tree's are, so a line both readings hold
+        counts once however each numbers it. The private ranges read the
+        decoded text only: raw bytes are not the file's text (a UTF-16 CJK
+        pair can spell an ASCII quad). Key None for a private literal (judged
+        on the whole blob), else the finding's (kind, label, ASCII line): the
+        old blob's count is measured against the LINE, so a new address in
+        the same entry, or a new host under the domain, is a new key."""
+        body = decode(data)
+        text_found = line_findings(body or "", denylist,
+                                   private=not (exempt(p) or p in allowlisted))
+        raw_found = (line_findings(data.decode("latin-1"), denylist, private=False)
+                     if raw_too(data) else [])
+        return [(None if kind == "private" else key, f"{shown(p, denylist)}:{n}: {hit_text(kind, label)}")
+                for n, kind, label, key in merged(text_found, raw_found)]
 
     def binary_refusals(p, old, new):
         if new is None:
@@ -648,7 +847,7 @@ def check_diff(text, denylist, allowlisted, read_blobs=None):
         now = Counter(key for key, _ in found if key is not None)
         # The old blob only lowers a keyed count: with none, it is never read.
         before = Counter(key for key, _ in blob_findings(p, old or b"")) if now else Counter()
-        return list(dict.fromkeys(r for key, r in found if key is None or now[key] > before[key]))
+        return [r for key, r in found if key is None or now[key] > before[key]]
 
     for line in text.splitlines():
         if line.startswith("diff --git "):
@@ -690,17 +889,12 @@ def check_diff(text, denylist, allowlisted, read_blobs=None):
                 refusals += path_refusals(path)
         elif line.startswith("@@"):
             header = False
-            m = re.match(r"@@ -\S+ \+(\d+)", line)
+            m = re.match(r"@@ -\S+ \+(\d+)", line, re.ASCII)
             n = int(m.group(1)) if m else 0
         elif line.startswith("+") and path is not None:
-            body = line[1:]
-            if not (exempt(path) or path in allowlisted):
-                for label in private_hits(body):
-                    refusals.append(f"{shown(path, denylist)}:{n}: private-address literal ({label})")
-            for entry in denylisted(body, denylist):
-                refusals.append(f"{shown(path, denylist)}:{n}: denylisted address (entry {entry})")
-            if DOMAIN.search(body):
-                refusals.append(f"{shown(path, denylist)}:{n}: the private domain")
+            for kind, label in line_hits(line[1:], denylist,
+                                         private=not (exempt(path) or path in allowlisted)):
+                refusals.append(f"{shown(path, denylist)}:{n}: {hit_text(kind, label)}")
             n += 1
     if pending is not None:
         refusals += path_refusals(pending)
@@ -993,6 +1187,48 @@ def self_test():
     row(sorted(r.split(": ", 1)[1] for r in refs)
         == ["denylisted address (entry 1)", "private-address literal (192.168/16)", "the private domain"],
         "diff: a UTF-32 file in a binary section: each value refused")
+    # One table of lines through every mode (owed t13/120): a message, a diff's added line, a
+    # binary section's text blob and the tree (check_files, denylisted_hits, domain_hits), read
+    # as text alone and as a file whose late NUL puts it in both readings, merged, must give
+    # each line the same hits, counted, in the same words.
+    def flat(hits):
+        return [r for hs in hits.values() for r in hs]
+
+    def kinds(refusals):
+        return sorted(m.group(0) for r in refusals for m in re.finditer(
+            r"private-address literal \([^)]*\)|denylisted address \(entry \d+\)|the private domain", r))
+    pw, dw, mw = "private-address literal (192.168/16)", "denylisted address (entry 1)", "the private domain"
+    for name, line, want in [("a clean line", "ok\n", []),
+                             ("a private literal", f"x {H}\n", [pw]),
+                             ("a marked private literal", f"x {H} {MARKER}\n", []),
+                             ("two private literals", f"x {H} {H}\n", [pw, pw]),
+                             ("a denylisted address", f"relay {infra9}\n", [dw]),
+                             ("two of one denylisted entry", f"relay {infra9} via {infra9}\n", [dw, dw]),
+                             ("the private domain", f"ssh host.{PRIVATE_DOMAIN}\n", [mw]),
+                             ("the private domain twice", f"a.{PRIVATE_DOMAIN} b.{PRIVATE_DOMAIN}\n", [mw]),
+                             ("a marked denylisted address", f"relay {infra9} {MARKER}\n", [dw]),
+                             ("the private domain marked", f"ssh host.{PRIVATE_DOMAIN} {MARKER}\n", [mw]),
+                             ("all three", f"{H} {infra9} host.{PRIVATE_DOMAIN}\n", sorted([dw, mw, pw]))]:
+        got = {"message": kinds(check_message(line, deny)),
+               "diff": kinds(check_diff("diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n"
+                                        f"@@ -1,0 +1,1 @@\n+{line}", deny, set())),
+               "binary": kinds(check_diff(binsec("logs/w.txt"), deny, set(), blobs(line.encode("utf-16")))),
+               "tree": kinds(check_files({"a.rs": line}, "")[1] + flat(denylisted_hits({"a.rs": line}, {}, deny))
+                             + flat(domain_hits({"a.rs": line})))}
+        data = line.encode() + b"." * 8192 + b"\0"  # text decoded (no NUL in 8 KiB) and raw read
+        both, raw = {"a.txt": decode(data)}, {"a.txt": data.decode("latin-1")} if raw_too(data) else {}
+        got["tree, both readings"] = kinds(check_files(both, "")[1] + flat(denylisted_hits(both, raw, deny))
+                                           + flat(domain_hits(both, raw)))
+        same = all(g == want for g in got.values())
+        row(same, f"one line through every mode, {name}: {', '.join(want) or 'passes'}",
+            "" if same else f" (got {got})")
+    # ARPA folds case in ASCII only: a dotless i is not the reverse-DNS suffix in the
+    # decoded text, as it cannot be in the raw bytes, so the two readings agree.
+    rev = q(9, 1, 168, 192)
+    dotless = f"{rev}.ın-addr.arpa"
+    row(private_hits(f"{rev}.in-addr.arpa") == ["192.168/16"] and private_hits(dotless) == []
+        and line_hits(dotless, [], True) == line_hits(dotless.encode().decode("latin-1"), [], True),
+        "reverse DNS spelled with a dotless i: not read as reverse, as in its raw bytes (ASCII case folding)")
     refs = check_diff(binsec("a.mp1"), deny, set(), blobs(b"\xff\xfe\x01\0" + f"relay {infra9}\n".encode()))
     row(any("denylisted address (entry 1)" in r for r in refs),
         "diff: a binary whose first bytes look like a BOM: its raw bytes read too")
@@ -1178,10 +1414,15 @@ def self_test():
 
     # The temp repos below read no global or system git config (a user's diff
     # or commit settings would reshape what the rows see); the environment is
-    # restored when the block ends, on every exit.
+    # restored when the block ends, on every exit. No other GIT_* variable is
+    # left: a hook's GIT_DIR, GIT_WORK_TREE or GIT_INDEX_FILE would aim the temp
+    # repos' git at the real repository.
     from unittest import mock
     with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull,
                                                                 GIT_CONFIG_NOSYSTEM="1"):
+        for k in [k for k in os.environ if k.startswith("GIT_")
+                  and k not in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM")]:
+            del os.environ[k]
         # The denylist loader.
         p = Path(tmp) / "deny"
         p.write_text(f"# infra\n{q(203, 0, 113, 50)}\n2001:db8::/32  # v6\nnonsense\n")
@@ -1208,21 +1449,21 @@ def self_test():
         # machine without a usable list reads no pass.
         infra = q(203, 0, 113, 50)
         local = [ipaddress.ip_network(q(198, 51, 100, 0) + "/24"), ipaddress.ip_network(infra)]
-        refs = check_denylisted({"docs/run.log": f"ok\nrelay {infra}:443\n"}, local)
+        refs = flat(denylisted_hits({"docs/run.log": f"ok\nrelay {infra}:443\n"}, {}, local))
         row(refs == ["docs/run.log:2: denylisted address (entry 2)"] and infra not in refs[0],
             "--local-tree: a planted address refused by entry number, not literal")
-        row(not check_denylisted({"docs/run.log": f"{q(203, 0, 113, 51)} {q(192, 0, 2, 9)}\n"}, local),
+        row(not flat(denylisted_hits({"docs/run.log": f"{q(203, 0, 113, 51)} {q(192, 0, 2, 9)}\n"}, {}, local)),
             "--local-tree: a documentation-range near miss passes")
-        refs = check_denylisted({f"logs/{infra}.txt": "clean\n"}, local)
+        refs = flat(denylisted_hits({f"logs/{infra}.txt": "clean\n"}, {}, local))
         row(len(refs) == 1 and ":0:" in refs[0] and infra not in refs[0],
             "--local-tree: an address in a path refused, the path redacted")
-        row(bool(check_denylisted({"third_party/x/a.txt": f"{infra} {MARKER}\n"}, local)),
+        row(bool(flat(denylisted_hits({"third_party/x/a.txt": f"{infra} {MARKER}\n"}, {}, local))),
             "--local-tree: no exempt prefix, no marker")
         v6 = [ipaddress.ip_network("2001:db" + "8:1::/48")]
-        row(check_denylisted({"docs/v6.log": "relay [2001:db" + "8:1::5]:443\n"}, v6)
+        row(flat(denylisted_hits({"docs/v6.log": "relay [2001:db" + "8:1::5]:443\n"}, {}, v6))
             == ["docs/v6.log:1: denylisted address (entry 1)"],
             "--local-tree: an address in an IPv6 entry refused")
-        row(not check_denylisted({"docs/v6.log": "relay 2001:db" + "8:2::5\n"}, v6),
+        row(not flat(denylisted_hits({"docs/v6.log": "relay 2001:db" + "8:2::5\n"}, {}, v6)),
             "--local-tree: an address outside the IPv6 entry passes")
 
         def local_tree(text):
@@ -1469,6 +1710,200 @@ def self_test():
         tree = subprocess.run([sys.executable, "-I", str(pcopy)], capture_output=True, text=True)
         row(tree.returncode == 0, "tree mode passes the same two entries (the fixture is CI-green)")
 
+        # The exception file end to end: the tree mode reads its B rows,
+        # --local-tree its A rows, each at an exact count.
+        xr = Path(tmp) / "excrepo"
+        (xr / "scripts").mkdir(parents=True)
+        xgit = ["git", "-C", str(xr), "-c", "user.name=t", "-c", "user.email=t@t",
+                "-c", "commit.gpgsign=false"]
+        subprocess.run(xgit + ["init", "-q"], check=True)
+        xinfra = q(203, 0, 113, 7)
+        rec = f"ssh host.{PRIVATE_DOMAIN}\nrelay {xinfra}\n"
+        (xr / "rec.txt").write_text(rec)
+        (xr / EXCEPTIONS).write_text("# x\n" + "".join(
+            f"{c}\trec.txt\t1\t{hashlib.sha256(rec.encode()).hexdigest()}\tpinned\n" for c in "BA"))
+        xcopy = xr / "scripts" / Path(__file__).name
+        xcopy.write_text(Path(__file__).read_text(encoding="utf-8"), encoding="utf-8")
+        (Path(tmp) / "x-list").write_text(xinfra + "\n")
+        xenv = {**os.environ, "PROXENOS_ADDRESS_DENYLIST": str(Path(tmp) / "x-list")}
+
+        def xrun(*a):
+            subprocess.run(xgit + ["add", "-A"], check=True)
+            subprocess.run(xgit + ["commit", "-qm", "x", "--allow-empty"], check=True)
+            return subprocess.run([sys.executable, "-I", str(xcopy), *a], capture_output=True,
+                                  text=True, env=xenv)
+
+        def clean(r):
+            out = (r.stdout + r.stderr).lower()
+            return PRIVATE_DOMAIN not in out and xinfra not in out
+
+        r = xrun()
+        row(r.returncode == 0 and "1 excepted line(s) in 1 listed file(s)" in r.stdout and clean(r),
+            "tree: a B-listed file at its count passes")
+        r = xrun("--local-tree")
+        row(r.returncode == 0 and "1 excepted in 1 listed file(s)" in r.stdout and clean(r),
+            "--local-tree: an A-listed file at its count passes")
+        (xr / "rec.txt").write_text(f"relay {xinfra}\nssh host.{PRIVATE_DOMAIN}\n")
+        r = xrun()
+        row(r.returncode == 1 and "class B: the file is not the bytes" in r.stdout and clean(r),
+            "tree: a B-listed file's same-count swap refused (its sha256)")
+        r = xrun("--local-tree")
+        row(r.returncode == 1 and "class A: the file is not the bytes" in r.stdout and clean(r),
+            "--local-tree: an A-listed file's same-count swap refused (its sha256)")
+        (xr / "rec.txt").write_text(rec)
+        (xr / "blob.bin").write_bytes(b"\0\0ssh host." + PRIVATE_DOMAIN.encode() + b"\n")
+        r = xrun()
+        row(r.returncode == 1 and "blob.bin:1: the private domain" in r.stdout and clean(r),
+            "tree: the domain in a binary's bytes refused, redacted")
+        (xr / "blob.bin").unlink()
+        (xr / "rec.txt").write_text(f"ssh host.{PRIVATE_DOMAIN}\nssh b.{PRIVATE_DOMAIN}\n"
+                                    f"relay {xinfra}\nrelay {xinfra}\n")
+        r = xrun()
+        row(r.returncode == 1 and "(class B listed for 1, found 2)" in r.stdout and clean(r),
+            "tree: a B-listed file above its count refused, redacted")
+        r = xrun("--local-tree")
+        row(r.returncode == 1 and "(class A listed for 1, found 2)" in r.stdout and clean(r),
+            "--local-tree: an A-listed file above its count refused, redacted")
+        (xr / "rec.txt").write_text("clean\n")
+        r = xrun()
+        row(r.returncode == 1 and "class B listed for 1, found 0" in r.stdout,
+            "tree: a B-listed file below its count refused (lower the entry)")
+        r = xrun("--local-tree")
+        row(r.returncode == 1 and "class A listed for 1, found 0" in r.stdout,
+            "--local-tree: an A-listed file below its count refused (lower the entry)")
+
+    # The exception file's parser and its application, as pure functions.
+    Z = "0" * 64
+    good = f"# head\nB\tr.txt\t2\t{Z}\tpinned\nA\tr.txt\t1\t{Z}\tpinned\n"
+    row(parse_exceptions(good) == ({("B", "r.txt"): (2, Z), ("A", "r.txt"): (1, Z)}, []),
+        "exceptions: a B and an A row for one file parse")
+    for name, bad, want in [("class C", f"C\tr.txt\t1\t{Z}\tx\n", "class A or B"),
+                            ("a zero count", f"B\tr.txt\t0\t{Z}\tx\n", "zero count"),
+                            ("a glob", f"B\tdocs/*\t1\t{Z}\tx\n", "never globs"),
+                            ("a directory", f"B\tdocs/\t1\t{Z}\tx\n", "never globs"),
+                            ("a blank reason", f"B\tr.txt\t1\t{Z}\t \n", "<TAB>reason"),
+                            ("a non-ASCII digit", f"B\tr.txt\t\u00b2\t{Z}\tx\n", "<TAB>reason"),
+                            ("four fields (no sha256)", "B\tr.txt\t1\tx\n", "<TAB>reason"),
+                            ("a short sha256", "B\tr.txt\t1\tabc123\tx\n", "<TAB>reason"),
+                            ("an upper-case sha256", f"B\tr.txt\t1\t{'A' * 64}\tx\n", "<TAB>reason"),
+                            ("a tab in a path", f"B\tr\t.txt\t1\t{Z}\tx\n", "<TAB>reason"),
+                            ("a duplicate", f"B\tr.txt\t1\t{Z}\tx\nB\tr.txt\t1\t{Z}\tx\n", "listed twice")]:
+        row(any(want in r for r in parse_exceptions(bad)[1]), f"exceptions: {name} refused")
+    seat = f"ssh host.{PRIVATE_DOMAIN}\n"
+    dfiles = {"r.txt": seat * 2, "s.txt": seat, "t.txt": "clean\n"}
+    dh = domain_hits(dfiles)
+    row(sorted(dh) == ["r.txt", "s.txt"] and len(dh["r.txt"]) == 2
+        and not any(PRIVATE_DOMAIN in h for hs in dh.values() for h in hs),
+        "domain hits: one per line, named path:line, no value")
+    row(list(domain_hits({f"logs/host.{PRIVATE_DOMAIN}.txt": ""}).values())
+        == [["<a path carrying the private domain>:0: the private domain"]],
+        "domain hits: a path carrying the domain, redacted")
+    row(len(domain_hits({"r.txt": f"a.{PRIVATE_DOMAIN} b.{PRIVATE_DOMAIN}\n"})["r.txt"]) == 1,
+        "domain hits: two on one line count once (class B counts lines)")
+    row(list(domain_hits({"b.bin": ""}, {"b.bin": f"\0ssh host.{PRIVATE_DOMAIN}\n"}).values())
+        == [["b.bin:1: the private domain"]], "domain hits: a binary's raw bytes are read")
+    row(len(domain_hits({"m.txt": seat}, {"m.txt": seat})["m.txt"]) == 1,
+        "domain hits: a line both readings hold counts once")
+    dp = f"logs/host.{PRIVATE_DOMAIN}.txt"
+    row(apply_exceptions("B", domain_hits({dp: ""}), {dp: ""}, f"B\t{dp}\t1\t{Z}\tx\n", shown) == [],
+        "exceptions: a B-listed file whose path holds the domain passes at its count (line 0)")
+    xr2 = apply_exceptions("B", dh, dfiles, f"B\tr.txt\t2\t{Z}\tx\n", shown)
+    row(xr2 == ["s.txt:1: the private domain"], "exceptions: a listed file at its count passes, "
+        "an unlisted one is refused")
+    row(any("(class B listed for 1, found 2)" in r
+            for r in apply_exceptions("B", dh, dfiles, f"B\tr.txt\t1\t{Z}\tx\nB\ts.txt\t1\t{Z}\tx\n",
+                                      shown)),
+        "exceptions: above the listed count, every hit refused with both counts")
+    row(any("class B listed for 3, found 2; lower or remove" in r
+            for r in apply_exceptions("B", dh, dfiles, f"B\tr.txt\t3\t{Z}\tx\nB\ts.txt\t1\t{Z}\tx\n",
+                                      shown)),
+        "exceptions: below the listed count, the entry refused")
+    row(any("class B listed for 1, found 0" in r
+            for r in apply_exceptions("B", dh, dfiles, f"B\tr.txt\t2\t{Z}\tx\nB\ts.txt\t1\t{Z}\tx\n"
+                                      f"B\tt.txt\t1\t{Z}\tx\n", shown)),
+        "exceptions: a listed clean file refused (remove the entry)")
+    row(any("not a tracked file" in r
+            for r in apply_exceptions("B", {}, dfiles, f"B\tgone.txt\t1\t{Z}\tx\n", shown)),
+        "exceptions: a row for an untracked path refused")
+    row(len(apply_exceptions("B", dh, dfiles, f"A\tr.txt\t2\t{Z}\tx\nA\ts.txt\t1\t{Z}\tx\n",
+                             shown)) == 3,
+        "exceptions: an A row excuses no B hit")
+    one = "1" * 64
+    exc = f"B\tr.txt\t2\t{one}\tx\nB\ts.txt\t1\t{Z}\tx\n"
+    row(apply_exceptions("B", dh, dfiles, exc, shown, {"r.txt": one, "s.txt": Z}.get) == [],
+        "exceptions: listed files at their counts and sha256 pass")
+    row(any(r.endswith("reviewed edit of its row") and "r.txt: class B: the file is not the bytes" in r
+            for r in apply_exceptions("B", dh, dfiles, exc, shown, {"r.txt": Z, "s.txt": Z}.get)),
+        "exceptions: a listed file whose bytes are not its sha256 refused (a same-count swap)")
+    row(pin_exceptions("# h\nB\tr.txt\t2\tx\n", lambda path: Z) == (f"# h\nB\tr.txt\t2\t{Z}\tx\n", []),
+        "--pin-exceptions: a row's missing sha256 written")
+    row(pin_exceptions(f"B\tr.txt\t2\t{Z}\tx\n", lambda path: Z) == (f"B\tr.txt\t2\t{Z}\tx\n", []),
+        "--pin-exceptions: a matching sha256 kept")
+    row(any("never moves a pin" in r for r in pin_exceptions(f"B\tr.txt\t2\t{Z}\tx\n", lambda path: one)[1]),
+        "--pin-exceptions: a sha256 the file no longer matches refused, never moved")
+
+    def gone(path):
+        raise FileNotFoundError(path)
+    row(any("no such file to pin" in r for r in pin_exceptions("B\tgone.txt\t1\tx\n", gone)[1]),
+        "--pin-exceptions: a row for a missing file refused")
+    row(any("its reason is missing" in r for r in pin_exceptions(f"B\tr.txt\t2\t{one}\n", lambda path: Z)[1]),
+        "--pin-exceptions: a four-field row whose fourth field is a sha256 refused (the pin never moves)")
+    # A symlink is published as its target's text: file_sha hashes that text, the
+    # tree mode reads it for the domain, and an exception row pins it.
+    with tempfile.TemporaryDirectory() as sl:
+        sroot, target = Path(sl), f"host.{PRIVATE_DOMAIN}/x"
+        (sroot / "l").symlink_to(target)
+        row(file_sha(sroot, "l") == hashlib.sha256(target.encode()).hexdigest(),
+            "file_sha: a symlink's sha256 is its target's text, not followed")
+        sfiles = tracked_paths(sroot, True, ["l"])[0]
+        row(list(domain_hits(sfiles).values()) == [["l:1: the private domain"]],
+            "tree: the domain in a symlink's target refused")
+        pinned = f"B\tl\t1\t{file_sha(sroot, 'l')}\tx\n"
+        passed = apply_exceptions("B", domain_hits(sfiles), sfiles, pinned, shown,
+                                  lambda path: file_sha(sroot, path)) == []
+        (sroot / "l").unlink()
+        (sroot / "l").symlink_to(f"other.{PRIVATE_DOMAIN}/y")
+        sfiles = tracked_paths(sroot, True, ["l"])[0]
+        row(passed and any("the file is not the bytes" in r for r in apply_exceptions(
+                "B", domain_hits(sfiles), sfiles, pinned, shown, lambda path: file_sha(sroot, path))),
+            "exceptions: a B-listed symlink passes at its target's sha256; re-pointed at its count, refused")
+    unet = [ipaddress.ip_network(q(203, 0, 113, 0) + "/24")]
+    uinfra = q(203, 0, 113, 9)
+    uh = denylisted_hits({"r.txt": f"relay {uinfra}\n", "b.dat": ""},
+                         {"b.dat": f"\0relay {uinfra}\n"}, unet)
+    row(sorted(uh) == ["b.dat", "r.txt"] and all(len(h) == 1 for h in uh.values())
+        and not any(uinfra in h for hs in uh.values() for h in hs),
+        "denylisted hits: text and raw bytes, one per address, no value")
+    pair = f"relay {uinfra} via {uinfra}\n"
+    row(len(denylisted_hits({"d.txt": pair}, {}, unet).get("d.txt", [])) == 2,
+        "denylisted hits: two of one entry on one line count twice")
+    mh = denylisted_hits({"e.txt": f"relay {uinfra}\n", "f.txt": f"relay {uinfra}\n"},
+                         {"e.txt": f"relay {uinfra}\n", "f.txt": f"relay {uinfra}\n\0relay {uinfra}\n"}, unet)
+    row(len(mh.get("e.txt", [])) == 1 and len(mh.get("f.txt", [])) == 2,
+        "denylisted hits: text and raw meet as a multiset (no double count, a raw-only copy kept)")
+    row(apply_exceptions("A", uh, {"r.txt": "", "b.dat": ""},
+                         f"A\tr.txt\t1\t{Z}\tx\nA\tb.dat\t1\t{Z}\tx\n",
+                         lambda path: shown(path, unet)) == [],
+        "exceptions: A rows at their counts pass")
+    for name, body in [("a 0x85 byte inside a UTF-8 character", f"\u2705 relay {uinfra}\n"),
+                       ("a U+2028 inside the line", f"pre\u2028relay {uinfra}\n")]:
+        data = body.encode() + b"\0"
+        row(len(denylisted_hits({"z.txt": data.decode()}, {"z.txt": data.decode("latin-1")},
+                                unet).get("z.txt", [])) == 1,
+            f"denylisted hits: text and raw meet when their line numbers drift ({name})")
+    row(private_hits("\uff11" + H) == ["192.168/16"],
+        "a fullwidth digit glued before a quad: the quad is still read (ASCII digits only)")
+    tup = uinfra.split(".")
+    spaced = (f"relay [{tup[0]},\u2003{tup[1]},{tup[2]},{tup[3]}]\n".encode()
+            + f"relay [{tup[0]},".encode() + b"\xa0" + f"{tup[1]},{tup[2]},{tup[3]}]\n".encode() + b"\0")
+    text_lines = spaced.decode("utf-8", "replace").split("\n")[:2]
+    raw_lines = spaced.decode("latin-1").split("\n")[:2]
+    row(all(line_hits(a, unet, private=False) == line_hits(b, unet, private=False)
+            for a, b in zip(text_lines, raw_lines)),
+        "an em space or a no-break byte in a tuple: the text and raw readings agree (ASCII classes only)")
+    row(not [r for r in check_diff(binsec("p.bin"), unet, set(), blobs(spaced)) if "denylisted" in r],
+        "binary arm: neither spacing is read, so one reading cannot cover the other's copy")
+
     print(f"{'FAILED' if failures else 'ok'}: {failures} failing row(s) of {rows}")
     return failures == 0
 
@@ -1479,6 +1914,8 @@ def main():
         sys.exit(0 if self_test() else 1)
     allow_path = ROOT / ALLOWLIST
     allow_text = allow_path.read_text(encoding="utf-8") if allow_path.exists() else ""
+    exc_path = ROOT / EXCEPTIONS
+    exc_text = exc_path.read_text(encoding="utf-8") if exc_path.exists() else ""
     if args == ["--pin"]:
         files = tracked_paths(ROOT)[0]  # what the tree mode counts
         text, refusals = pin(files, allow_text, pinned_files(ROOT, allow_text))
@@ -1487,6 +1924,13 @@ def main():
             return
         print("\n".join(refusals), file=sys.stderr)
         sys.exit("FAILED: --pin refused; nothing written")
+    if args == ["--pin-exceptions"]:
+        text, refusals = pin_exceptions(exc_text, lambda path: file_sha(ROOT, path))
+        if not refusals:
+            sys.stdout.write(text)
+            return
+        print("\n".join(refusals), file=sys.stderr)
+        sys.exit("FAILED: --pin-exceptions refused; nothing written")
     if args and args[0] in ("--message", "--diff") and not denylist_path().exists():
         # Every run says so: without the list, nothing here stops a public
         # infrastructure address.
@@ -1538,24 +1982,34 @@ def main():
             print("REFUSED: nothing was checked", file=sys.stderr)
             sys.exit(2)
         files, _, raw = tracked_paths(ROOT, binary_bytes=True, rels=[r for _, r in listing])
-        refusals = list(dict.fromkeys(check_denylisted(files, denylist)
-                                      + check_denylisted(raw, denylist)))
+        hits = denylisted_hits(files, raw, denylist)
+        refusals = apply_exceptions("A", hits, files, exc_text,
+                                    lambda path: shown(path, denylist),
+                                    lambda path: file_sha(ROOT, path))
         if not refusals:
+            kept = sum(len(h) for h in hits.values())
             print(f"ok: no denylisted address in {len(files)} tracked path(s) "
-                  f"({len(denylist)} denylist entries)")
+                  f"({len(denylist)} denylist entries; {kept} excepted in {len(hits)} "
+                  f"listed file(s))")
             return
         print("\n".join(refusals))
         sys.exit(f"FAILED: {len(refusals)} denylisted address(es). Use a hostname or a "
                  f"documentation-range address (192.0.2/24); no marker excuses one here")
     elif not args:
-        total, refusals = check_files(tracked_paths(ROOT)[0], allow_text)
+        files, _, raw = tracked_paths(ROOT, binary_bytes=True)
+        total, refusals = check_files(files, allow_text)
+        hits = domain_hits(files, raw)
+        refusals += apply_exceptions("B", hits, files, exc_text, shown,
+                                     lambda path: file_sha(ROOT, path))
         if not refusals:
             print(f"ok: no new private-address literal; {total} grandfathered in "
-                  f"{len(parse_allowlist(allow_text)[0])} allow-listed file(s)")
+                  f"{len(parse_allowlist(allow_text)[0])} allow-listed file(s); the private "
+                  f"domain on {sum(len(h) for h in hits.values())} excepted line(s) in "
+                  f"{len(hits)} listed file(s)")
             return
     else:
         sys.exit("usage: check-private-addresses.py "
-                 "[--test | --pin | --message FILE|- | --diff | --local-tree]")
+                 "[--test | --pin | --pin-exceptions | --message FILE|- | --diff | --local-tree]")
     for r in refusals:
         print(r)
     if refusals:

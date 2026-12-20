@@ -1899,7 +1899,7 @@ Field meanings:
 
 - **Date:** 2026-12-16
 - **Decided by:** operator; the sentence was drafted by the arbiter and approved by name
-- **Status:** in force
+- **Status:** superseded by rr-src6-sentence-2
 - **Question:** SRC-6's accepted-risk line says that the current tree is scrubbed, and the accepted home path (rr-home-path-accepted-1) is still in it. Should the sentence name that exception?
 - **Decision:** Yes. The sentence reads: "The current tree is scrubbed, except for the home paths named below; history is not rewritten, for the same reason."
 - **Why:** the arbiter's reason, put with the question: a reader would otherwise see the line and the residual under it contradict each other. The operator gave none of their own.

@@ -3,7 +3,7 @@
 The macOS sibling of [`self-hosted-ci-runner.md`](self-hosted-ci-runner.md)
 (frigg — read that first; the caching design, trust reasoning, and go-public
 posture carry over and are not restated). This doc records only the macOS
-deltas and the M5 rollout ledger. Provisioning lives in homelab-iac
+deltas and the M5 rollout ledger. Provisioning lives in the infra repo
 (shell-script vehicle — one Mac does not justify greenfield macOS Ansible);
 the hardening-spec references (§3.x principles, §4.1 labels, §4.3
 containment, §4.4 bootstrap assertions) are to the operator's runner
@@ -77,7 +77,7 @@ hardening spec.
 ## Runtime identity and credential posture
 
 **As built:** `svc.sh` runs as a per-user LaunchAgent in the auto-login
-`proxenos` account, and homelab-iac currently records that account as a local
+`proxenos` account, and the infra repo currently records that account as a local
 administrator. It has no passwordless sudo and the self-hosted workflow invokes
 no sudo, but administrator-group membership is still a least-privilege
 deviation, not an isolation boundary. Before fulla is retained as a post-public
@@ -218,7 +218,7 @@ Each row independently revertible; none entered until the previous is green.
 
 | # | milestone | acceptance criterion | rollback |
 |---|---|---|---|
-| M5.0 | Box provisioned (homelab-iac scripts): toolchain, credential sweep, runner agent staged | `runner-bootstrap-assert-macos.sh` default mode passes on the box, and FAILS on a dev Mac (the credential checks must fire somewhere) | wipe the box |
+| M5.0 | Box provisioned (the infra repo's scripts): toolchain, credential sweep, runner agent staged | `runner-bootstrap-assert-macos.sh` default mode passes on the box, and FAILS on a dev Mac (the credential checks must fire somewhere) | wipe the box |
 | M5.1 | the integration PR merged (`infra/m5-macos-ci-lane` — five serial commits, ONE PR per the parallel-batch protocol: guest-image emulation fix + evidence, resolver exact-match, bootstrap-assert, producer, gate routing; each commit an individually revertible unit), `vars.MACOS_RUNNER` UNSET | CI green hosted proves every guard no-ops; the next main push publishes `proxd-macos-arm64`; `gh attestation verify` passes; a Mac seat completes `selfhost update --from latest`; resolver negative controls pass per-platform | revert the offending commit — the Linux lane is untouched by every one of them |
 | M5.2 | ~~Runner registered, var still unset~~ — **DONE 2026-08-21** | **MET:** fulla online, labels `[self-hosted, macOS, ARM64, proxenos-ci]`; selftest default green under the runner session (run `32463441329`); `--avf` took EIGHT dispatches to a trustworthy verdict — the instrument history is in the Decision section above; replacement verdict run `32515611909` selected both suites, rejected the complete test-skip grammar, asserted exec evidence, and bound artifact `9440004726` into the build-cache path; `avf` label held via the runner-labels API | `config.sh remove` |
 | M5.3 | ~~**Flip** — set the variable~~ — **DONE 2026-08-21** | **Kill criterion (written before the flip):** warm routed `macos` runs ≤ 2× the hosted control (11m48s, run `32461472516` ⇒ ~24 min ceiling); no systematic single-runner queueing beyond ~15 min; wedged/offline ⇒ immediate unset. **MET, decisively:** first routed run **3m27s** (run `32465829757`, target part-warmed by the avf selftest — a truly cold sample was not taken), warm rerun **1m42s**, both on `fulla`, runner identity API-verified. The avf verdict was replaced after the complete instrument-hardening sequence by run `32515611909`; superseded round-6 run `32468515077` is not evidence for the label | unset the variable — instant for jobs queued after it (a waiting queue entry: the `vars.MACOS_RUNNER` bullet), independent of the Linux levers |

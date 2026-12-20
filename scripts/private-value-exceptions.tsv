@@ -1,0 +1,32 @@
+# Files allowed to keep a class-A or class-B private value (owed/release-readiness/t13/86).
+# class<TAB>path<TAB>count<TAB>sha256<TAB>reason
+# A = a denylisted public address, checked only by --local-tree (the denylist is local);
+# B = the seats' private DNS suffix, checked by the tree mode (CI) in text, paths and a binary's bytes.
+# count = A: denylisted address hits in the file (the merged findings, as --local-tree counts them);
+#         B: lines holding the suffix. Exact, both ways: a ratchet that only shrinks, by a reviewed edit.
+# sha256 = the file's bytes (a symlink: its target), so a same-count swap is refused too;
+#          --pin-exceptions writes a missing one and never moves one.
+A	docs/prds/gortyn/results/transcripts/M4.6-budget-mesh-log-mac-dev.txt	2	7a4d2d0e1501fe14319255eff8cf1ee4dc107891e07e69459130584a94a5187e	the gortyn-m46 validator checks this transcript byte for byte
+A	docs/prds/gortyn/results/transcripts/M4.6-ceremony-a-script-install.txt	2	f5fe24dc63f8b433adf27aafcd23d5924f2ffe2803206e59959c4ad426b4e969	the gortyn-m46 validator checks this transcript byte for byte
+A	docs/prds/gortyn/results/transcripts/M4.6-ceremony-b-cleanup-k-revert.txt	4	9024e5f3043eacae7debc88a2239b7c3945447663965986c384e5f2d02b973eb	the gortyn-m46 validator checks this transcript byte for byte
+A	docs/prds/gortyn/results/transcripts/M4.6-demo-mesh-log-mac-dev.txt	8	1b0a4a399d0275cefe29b3b7a38a91498a9e158caf727d9f0d306022178accab	the gortyn-m46 validator checks this transcript byte for byte
+A	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-mac-dev.txt	6	5bff07f04c70ba9bdd03f3b382df41e3a665967fbb269972bced9e69a373eefd	the gortyn-m46 validator checks this transcript byte for byte
+A	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt	4	38cf8bd9381a19fe8c6ae44e8fd0dc61d47a2fd0f99187098409ef951c33850f	the gortyn-m46 validator checks this transcript byte for byte
+A	docs/prds/gortyn/results/transcripts/M4.6-g6-detach-mesh-log-x.txt	4	093cc632d2c3fd623a6c71377df2c5020c9256f44fb21fbfb470e95c414e5a1f	the gortyn-m46 validator checks this transcript byte for byte
+A	docs/prds/gortyn/results/transcripts/M4.6-g6-omission-mesh-log-mac-dev.txt	2	35bb304ed3445db4d64f3a0cd3b70f839134f532a146ef725d6ba1feb550826f	the gortyn-m46 validator checks this transcript byte for byte
+A	docs/prds/gortyn/results/transcripts/M5-ops-script-install.txt	2	13965e6d171be1bbf316904714c4a3ed3e893178a48de9d47f8e42a4602302fe	its digest is held in M5-ops-sidecar.json, a closed record
+A	docs/prds/gortyn/results/transcripts/M6-ops/ceremony/install-29-fsn1.txt	2	5664cdff9dda1ca463f2e36da024842a733083a0eb10fed05187631ba7e9d0bb	the gortyn-m65 validator checks this file byte for byte
+A	docs/prds/gortyn/results/transcripts/M6-ops/ceremony/install-29.sh	2	0066637f936213cc029c107c265d5b8ed69be7fd82e18e08858934b734cfa48b	the gortyn-m65 validator checks this file byte for byte
+B	docs/prds/gortyn/results/transcripts/M2.4-a1-arming.txt	2	109179bee4a0f12ac66c55aa7de6a1eb1679aac0a2e241b22db646f1d4115c00	the gortyn-m24 validator's standing content root hashes this file
+B	docs/prds/gortyn/results/transcripts/M3.4-f1-ceremony.txt	1	8b344a1eb0f9da51994594f1f56a0d0f6fef5df03d88d2ed4bfe99024abecb7d	the M3.4 record's content root hashes this file (gortyn-m34)
+B	docs/prds/gortyn/results/transcripts/M3.4-f1-p325-fulla-24-lan-probe-after-revert.txt	1	fd1f70d2cf3a04ed84bd2dfc0bc1a3711d13383771f233b23c8b62a0f1e1cd1b	the M3.4 record's content root hashes this file (gortyn-m34)
+B	docs/prds/gortyn/results/transcripts/M3.4-f1-p325-g2-prereads.txt	3	c1cc48e581c8cc546f0e73944b5a199ed2dcb4ddd658bcc20c55773f6569585f	the M3.4 record's content root hashes this file (gortyn-m34)
+B	docs/prds/gortyn/results/transcripts/M4.6-checkpoint-avf-driver.json	22	84e9ec6a0367484a1cb51b0f958bbd91e03be80bd4a0c8753be747221f22e16f	the M4.6 record's content_root hashes this file (gortyn-m46)
+B	docs/prds/gortyn/results/transcripts/M4.6-checkpoint-container-driver.json	22	10f984d59fd2c4ae001ce2f49140c4982a8ef0695867ce720965180e2a323e1d	the M4.6 record's content_root hashes this file (gortyn-m46)
+B	docs/prds/gortyn/results/transcripts/M4.6-checkpoint-h1-pilot-container-refused.json	2	fc56866545920819a473c8307252d92398477e64c300144906606dc9c23a2e92	the M4.6 record's content_root hashes this file (gortyn-m46)
+B	docs/prds/gortyn/results/transcripts/M4.6-checkpoint-h1-pilot-container.json	3	84de0bcb104ac48766375bd4843e3c8e9dff84bec68723afd2b794dbdb7bc303	the M4.6 record's content_root hashes this file (gortyn-m46)
+B	docs/prds/gortyn/results/transcripts/M4.6-g5-driver.json	1	1e628e05c712f507d28947974f5193be4e355f61444a6a540051be22a79ed2cd	the M4.6 record's content_root hashes this file (gortyn-m46)
+B	docs/prds/gortyn/results/transcripts/M4.6-g5-ping.txt	2	bec953eafc06510d86a757028431db0f176cdc868a93786521d037b0457527fb	the M4.6 record's content_root hashes this file (gortyn-m46)
+B	docs/prds/gortyn/results/transcripts/M4.6-mac-dev-w1-audit.jsonl	20	eea32d3d23375d39e4356d87150c83e7eb469328897c7e2cf1987a93f2adec4b	the M4.6 record's content_root hashes this file (gortyn-m46)
+B	docs/prds/gortyn/results/transcripts/M4.6-odin-dev-w1-audit.jsonl	21	b51bebc25b9087533a623fc0c049f0c532c7bc29f10ca12cdda7e65b0f5fc9c2	the M4.6 record's content_root hashes this file (gortyn-m46)
+B	docs/prds/gortyn/results/transcripts/M8.5/scripts/arm12.sh	1	b174e28f20c318af269cc77cf53bc9608e98833a76751da576167be5f8caa674	M8.5/scripts/SHA256SUMS holds this file's digest, a closed record

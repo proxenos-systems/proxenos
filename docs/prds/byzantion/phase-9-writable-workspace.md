@@ -1096,7 +1096,7 @@ The merge gate is **both recorded flagships** (9.6 + 9.10, or 9.6 +
   hand-run dirs, and `pkill -f fc-spike/bin/firecracker`: a VMM SURVIVES
   its daemon by design (spike S5), so an aborted live run leaves an orphan
   holding GiBs.
-- **Mjolnir** (Windows truth box, 192.168.1.230): SSH → PowerShell
+- **Mjolnir** (Windows truth box): SSH → PowerShell
   orchestration; the helper runs as LocalSystem via schtasks; vmcompute
   is auto-start. **Preflight for this phase:** build ≥ 17763 and
   `Test-Path "$env:SystemRoot\System32\vp9fs.dll"`.

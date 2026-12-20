@@ -4,9 +4,9 @@ A mesh for test infrastructure, kept apart from the personal (production) mesh.
 Its root is the Proxenos Root app on a spare iPad, and it has one seat per
 platform:
 
-- **frigg** (`frigg.idealsolenoid.com`): Linux, ucore;
-- **fulla** (`fulla.idealsolenoid.com`): macOS;
-- **saga** (`saga.idealsolenoid.com`): Windows.
+- **frigg**: Linux, ucore;
+- **fulla**: macOS;
+- **saga**: Windows.
 
 A throwaway root makes destructive work cheap. A restore drill, an erase or a
 full re-pair costs the personal mesh nothing. Stood up 2026-09-30 for the

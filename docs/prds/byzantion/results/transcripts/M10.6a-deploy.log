@@ -17,7 +17,7 @@
 - hcloud (admin ctx, reverted to readonly after): firewall entitlement-fw
   (id 11399772; in: tcp/22, tcp/80, tcp/443, icmp) + server
   proxenos-entitlement-1 (id 157715508, cx23, debian-13, fsn1,
-  ssh-key proxenos-mesh-mac). IPv4 49.13.74.86, IPv6 2a01:4f8:c015:b09f::/64.
+  ssh-key proxenos-mesh-mac). IPv4 203.0.113.1, IPv6 2001:db8::1/64.
 - Served-key match verified before create: hcloud proxenos-mesh-mac MD5
   8e:8f:de:f8:94:24:83:b9:8a:c2:7e:13:94:4b:aa:2f == agent "proxenos-mesh ssh key".
 - Host key pinned on first scan: ED25519 SHA256:+9cl/pwqXOEfbKBS+YwdP9qvO8576fh1EVqLFuNBVwA
@@ -86,7 +86,7 @@
   refusal path verified.
 
 ## B7 — DNS (operator-created on signal, 2026-07-31)
-- entitlement.proxenos.systems A 49.13.74.86, GREY cloud. Verified at
+- entitlement.proxenos.systems A 203.0.113.1, GREY cloud. Verified at
   opal.ns.cloudflare.com AND 1.1.1.1 (both answer the box IP — grey-cloud
   proven by the answer itself). Never queried via the homelab resolver
   pre-confirmation.

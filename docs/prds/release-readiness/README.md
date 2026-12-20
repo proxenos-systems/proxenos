@@ -51,12 +51,7 @@ releases:
 1. **An internal TestFlight beta** of Proxenos Root, plus the desktop app
    its testers install. This is the true priority. The repository stays
    private through it.
-2. **The public repository flip and the first tagged release.** Patent and
-   trademark filing status is operator-owned. On 2026-10-11 the operator
-   reported trademark ITUs filed and the provisional patent filing expected
-   that week; the patent filed-status remains pending confirmation. These
-   gate the public flip/release and external-TestFlight decision, not
-   development or internal beta. No trademark examination wait is added.
+2. **The public repository flip and the first tagged release.**
 
 The operator's additions to the release-engineering list: Windows parity,
 Linux parity (YubiKey PIN + touch as the human-in-the-loop vehicle, since
@@ -174,10 +169,8 @@ Each criterion is numbered so it can close with a close-text line
 - **BETA-7** `docs/beta/README.md` (the tester notice) exists and states
   what §Disclosure lists.
 
-Not needed for BETA: the public-flip items, the free tier (testers ride
-time-boxed `comp` rows on the beta ring), the patent and trademark filings
-(an internal TestFlight is not a public disclosure — re-check at DIST-9,
-before any EXTERNAL TestFlight link). There are no Windows testers: the
+Not needed for BETA: the public-flip items and the free tier (testers ride
+time-boxed `comp` rows on the beta ring). There are no Windows testers: the
 Windows seat is source-only, and the tester notice says so.
 
 **Before outside distribution — the first external TestFlight build, or a
@@ -209,8 +202,6 @@ outside user reaches runs a build that holds it.
   text matches the runbook and the code.
 - **DIST-8** The website repository's /terms/ and /privacy/ app sections
   are deployed, after DIST-2.
-- **DIST-9** The patent and trademark re-check is done (see "Not needed for
-  BETA").
 - **DIST-10** `owed/release-readiness/t13/72` is Fixed, before any proxd
   bundle, AppImage or DMG goes outside the PBC: the guest images and the
   AppImage's bundled host libraries ship their licence texts, and each
@@ -329,10 +320,10 @@ numbered SRC-n. Done when:
   from 2026-12-02 unless an Actions event policy allows it (its changelog,
   2026-11-02). No workflow here uses that trigger, so the block adds no
   control to this line and removes no step.
-- **REL-4, whole.** Patent and trademark are filed; the CLA is armed at the
-  flip, and that clause is evidenced as the flip's own step, right after the
-  repository goes public, while the rest of REL-4 is checked before the flip;
-  the `deny.toml` mask set is re-dispositioned.
+- **REL-4, whole.** The CLA is armed at the flip, and that clause is
+  evidenced as the flip's own step, right after the repository goes public,
+  while the rest of REL-4 is checked before the flip; the `deny.toml` mask
+  set is re-dispositioned.
 - **REL-10, whole.** An accepted-risk line exists for the personal email in
   history (`.mailmap:1` plus ~495 commits). History is never rewritten
   here: evidence records pin heads that must stay ancestors.
@@ -738,13 +729,13 @@ pinned its issuer.
   registers both App IDs on the PBC team before any R1 device build**, and
   R1 itself sets `DEVELOPMENT_TEAM` to the PBC team on the configurations it
   touches. Before R1 (`ef0b104e`) the committed project named the personal
-  team (`9ZFZ9363G2`) with automatic signing, which registers an explicit
+  team (`ABCDE12345`) with automatic signing, which registers an explicit
   App ID only when a capability needs one (In-App Purchase, App Groups, push,
   keychain sharing); otherwise it signs with the team's wildcard profile. R1
   replaced the team with the `__PBC_TEAM_ID__` placeholder. The house app's
   builds so far are wildcard-signed:
   on 2026-10-11 thor's only provisioning profile was the personal team's
-  `XC Wildcard` (`9ZFZ9363G2.*`). So add no such capability, and create
+  `XC Wildcard` (`ABCDE12345.*`). So add no such capability, and create
   nothing for either id on the personal team, before the project moves to
   the PBC team. **Do not rebuild the house app before it is deleted at W3's
   close:** the certs-only fallback re-mint runs on the installed app
@@ -1369,9 +1360,9 @@ Batches; each one builder session unless marked:
 - **Operator-only:** the GitHub variables, runners and rulesets; arming the
   CLA (the CLA Assistant app, its Gist and its status check); private
   vulnerability reporting (the SECURITY.md contact was filled 2026-10-28);
-  trademark and domains; the patent filed-status line; OpenTimestamps on
-  release tags; the Software Heritage request; the home re-number; the
-  production relay configs (untracked today — consider tracking templates).
+  domains; OpenTimestamps on release tags; the Software Heritage request;
+  the home re-number; the production relay configs (untracked today —
+  consider tracking templates).
 
 ## T10 — Android (not gating)
 
@@ -1667,7 +1658,7 @@ every deferred distribution check. It can follow W3; that does not release the b
 | **1** (dispatch by prerequisites) | R1 ios-ring · R3 ring-kit · R4 reroot · T3 ux-phone pass 1 · F2 app session · T9a action pins · F1 investigation | W1; wording and 0093 default-set rulings; reserve hardware/network windows |
 | **2** | R2 ios-store · gortyn/7.0 spike → gortyn/7.1 vocabulary (its phone-copy commit after T3 merges) · gortyn/8.0 → gortyn/8.1 · T4 ux-desktop × 2 · T7 (a) + (b) · F1 repro · F3 · T9b tooling · T9 advisories | reserved hardware/network windows; W2 |
 | **3** | gortyn/7.2a → gortyn/7.2b · gortyn/8.2 + gortyn/8.4 · T7 (c) + (d) · T9 reproducibility · T9 RFC1918 lint · the T8 PRD session · T9 SMAppService | W3; R5 merges after it |
-| **4** | gortyn/7.3 → the gortyn/phase-7 security review → gortyn/7.4 → gortyn/7.5 · gortyn/8.3 → the gortyn/phase-8 review (gortyn/8.1–8.4) → gortyn/8.5 (L3 + close, after the records' signing) · R6 · T3 pass 2 · T9 daemon hygiene · T10 · T11 S1 (Ruling 0) → S2 (the rulings applied) · T11 S3 (the `future/` pass) · T12 preparation · the T8 build begins (RT2-03 first; it gates the release, so it runs to completion before REL-6) | the gortyn/7.5 legs; mjolnir's live leg; the external-TestFlight decision once the patent and trademark are filed; the T11 ruling windows |
+| **4** | gortyn/7.3 → the gortyn/phase-7 security review → gortyn/7.4 → gortyn/7.5 · gortyn/8.3 → the gortyn/phase-8 review (gortyn/8.1–8.4) → gortyn/8.5 (L3 + close, after the records' signing) · R6 · T3 pass 2 · T9 daemon hygiene · T10 · T11 S1 (Ruling 0) → S2 (the rulings applied) · T11 S3 (the `future/` pass) · T12 preparation · the T8 build begins (RT2-03 first; it gates the release, so it runs to completion before REL-6) | the gortyn/7.5 legs; mjolnir's live leg; the external-TestFlight decision; the T11 ruling windows |
 | **5** (after the first release) | the gortyn/phase-8 successor: the HCS door · the `.mesh` lift · Windows YubiKey · the H0 spike → Windows Hello · their security review | mjolnir, attended, for the factor touches |
 
 **File-overlap watch.**
@@ -2058,7 +2049,7 @@ items above keep their own shape.)*
   The clause covers the root and `ee/` lockfiles only; the other seven tracked
   lockfiles, including `ios/mesh-cert-ffi` (which ships in the iOS app),
   get no cargo-deny run and are `future/0240`. REL-4 itself stays open:
-  its patent, trademark and CLA clauses are not closed here.
+  its CLA clause is not closed here.
 
 *Close texts (2026-10-13, release-readiness/T4b — the referenced form, as
 T9's block above: the item below is indexed by `results/T4b.jsonl`,

@@ -227,7 +227,7 @@
   }
 }
 
-## 2026-09-30T19:05:36Z core@frigg.idealsolenoid.com
+## 2026-09-30T19:05:36Z core@frigg
 f46a769bd263d082f7f1ac6b17aed3f772d7cb02abb99b7fa585d195aead7a76  /var/home/core/.proxenos/selfhost/state/mesh/snapshot.bin
 4f485360886abbafb7d5d5afb038f9588c98618a8332e7ac2557514add2cc77b  /var/home/core/.proxenos/selfhost/state/mesh/grant-set.bin
 log=

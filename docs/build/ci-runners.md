@@ -116,11 +116,11 @@ queue, behind the boundary named above.
 
 saga is a stopgap: baldur (runner id 26) served the lane 2026-08-23 →
 2026-09-16, was retired for hardware reclamation, and returns once more
-DDR5 turns up — its `.26` address is held. Because hosted runs the same five
+DDR5 turns up — its DHCP reservation is held. Because hosted runs the same five
 commands, a Windows box is a SPEED decision, not a coverage one. Windows
 **Home** is sufficient: the gate makes no HCS call, and `VirtualMachinePlatform`
 satisfies the `vmcompute`/`computecore` assertions (proved on saga, 30/30).
-Two console settings decide its speed, and the homelab-iac provisioner
+Two console settings decide its speed, and the infra repo's provisioner
 header records both: Smart App Control OFF, and a Defender exclusion on the
 runner's `target\`. Together they took saga from ~21 to ~10¾ min.
 Two runners carrying the same labels form a pool, so baldur's return needs no
@@ -239,7 +239,7 @@ a runner is added or relabelled (2026-12-11: none of the 7 does).
 - **Credential posture:** no runner holds a PAT, signing identity, or
   password store. fulla asserts ABSENCE on every run (bootstrap step);
   registration tokens are minted on the control node and spent immediately
-  (homelab-iac `scripts/provision-macos-runner.sh`, the guest playbooks).
+  (the infra repo's `scripts/provision-macos-runner.sh`, the guest playbooks).
 - **Measured baselines:** `linux` warm 472–625s on the pool vs 1585s hosted;
   `macos` on fulla 3m27s first routed run (target part-warmed by the avf
   selftest; a truly cold sample was not taken) and 1m42s warm rerun, vs the
@@ -283,7 +283,7 @@ a runner is added or relabelled (2026-12-11: none of the 7 does).
 
 ## Adding a box (the shape to follow)
 
-1. Provision + credential-sweep it (homelab-iac; script or playbook).
+1. Provision + credential-sweep it (the infra repo; script or playbook).
 2. Write/extend the platform bootstrap-assert script (§4.4) and prove it
    discriminates (it must FAIL somewhere real).
 3. Register with capability labels only; NO routing variable set.
