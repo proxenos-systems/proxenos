@@ -15,7 +15,13 @@
 //! `ready` and its answer at once and waits). Every wait is a file the test controls,
 //! so an ordering is set by the test, never by a sleep. A puppet whose rig is
 //! gone exits: a helper the code under test failed to kill (a splice of
-//! `kill_on_drop`, a leaked pending ask) must not spin on after its test.
+//! `kill_on_drop`, a leaked pending ask) must not spin on after its test. So
+//! does one whose test process is gone, or that has waited `PUPPET_DEADLINE`
+//! seconds (600 unset), in either wait: a test killed outright never drops its
+//! TempDir (t13/161). Its parent is read fresh against the pid the runner
+//! passes, never a first `$PPID` (taken after the parent died, that is the
+//! reaper) nor a `kill -0` (pid reuse), and only every 25th turn, so a waiting
+//! puppet forks `ps` twice a second.
 
 use std::collections::{HashMap, HashSet};
 use std::os::unix::fs::PermissionsExt as _;
@@ -824,10 +830,12 @@ fn puppet(dir: &Path) -> String {
     format!(
         r#"#!/bin/sh
 D='{dir}'
+P="$PROXENOS_APPROVAL_PARENT_PID"; T=$(( $(date +%s) + ${{PUPPET_DEADLINE:-600}} )); n=0
+gone() {{ n=$((n + 1)); [ $((n % 25)) -eq 0 ] || return 1; [ $(ps -o ppid= -p $$) -ne "$P" ] || [ $(date +%s) -ge $T ]; }}
 echo $$ >> "$D/started"
 echo proxenos-approval/1
 [ -f "$D/crash-before-ready" ] && kill -9 $$
-while [ -f "$D/hold-ready" ] && [ ! -f "$D/go.$$" ]; do sleep 0.02; done
+while [ -f "$D/hold-ready" ] && [ ! -f "$D/go.$$" ]; do gone && exit 0; sleep 0.02; done
 if [ -f "$D/answer-early" ]; then printf 'ready\n%s\n' "$(cat "$D/answer-early")"; exec sleep 30; fi
 if [ -f "$D/ready-line" ]; then line=$(cat "$D/ready-line"); else line=ready; fi
 f="$D/ready-line.$(basename "$2")"; [ -f "$f" ] && line=$(cat "$f")
@@ -838,12 +846,101 @@ IFS= read -r sheet || exit 0
 printf '%s\n' "$sheet" >> "$D/sheets"
 printf '%s' "$req" > "$D/.req.$$"
 mv "$D/.req.$$" "$D/req.$$"
-while [ ! -f "$D/answer.$$" ]; do [ -d "$D" ] || exit 0; sleep 0.02; done
+while [ ! -f "$D/answer.$$" ]; do [ -d "$D" ] || exit 0; gone && exit 0; sleep 0.02; done
 cat "$D/answer.$$"
 if [ -f "$D/hold-after-answer" ]; then exec sleep 30; fi
 "#,
         dir = dir.display()
     )
+}
+
+// t13/161's table fixes its own puppet, so it runs once.
+one_factor_only! {
+    /// Spawns `helper` the way the runner does, but under a stand-in parent
+    /// shell (`PROXENOS_APPROVAL_PARENT_PID` = the stand-in's pid), waits until
+    /// a file named `marker…` shows it is at its wait, then SIGKILLs the
+    /// stand-in (a test killed outright) or, with `kill_parent` false, leaves
+    /// it alive with a 1 s deadline. The puppet and its `sleep`s inherit the
+    /// stand-in's stdout pipe, so EOF there within `bound` means none of them
+    /// is left: no pid probe, and no reliance on whatever reaps orphans on the
+    /// box. (`agent/approval_tests.rs` keeps its own copy, as it keeps its own
+    /// puppet.)
+    fn puppet_gone_within(
+        helper: &Path,
+        dir: &Path,
+        marker: &str,
+        kill_parent: bool,
+        bound: Duration,
+    ) -> bool {
+        use std::io::Read as _;
+        let mut parent = std::process::Command::new("/bin/sh")
+            .args(["-c", r#"PROXENOS_APPROVAL_PARENT_PID=$$ "$0" sign f < "$1" & wait"#])
+            .arg(helper)
+            .arg(dir.join("in"))
+            .env("PUPPET_DEADLINE", if kill_parent { "600" } else { "1" })
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut out = parent.stdout.take().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = out.read_to_end(&mut Vec::new());
+            let _ = tx.send(());
+        });
+        let waiting = (0..250).any(|_| {
+            let seen = std::fs::read_dir(dir).unwrap().any(|entry| {
+                entry
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(marker)
+            });
+            if !seen {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            seen
+        });
+        if kill_parent {
+            parent.kill().unwrap();
+        }
+        let gone = waiting && rx.recv_timeout(bound).is_ok();
+        let _ = parent.kill();
+        let _ = parent.wait();
+        assert!(waiting, "the puppet never reached its wait (no `{marker}…`)");
+        gone
+    }
+
+    /// t13/161: the puppet exits within 5 s of its test process's death, and
+    /// with the process alive once its deadline passes, from each of its two
+    /// waits: `hold` (held before `ready`, its pid in `started`) and `answer`
+    /// (its request published as `req.<pid>`).
+    #[test]
+    fn a_puppet_exits_when_its_test_process_dies_or_its_deadline_passes() {
+        for (label, hold, kill_parent) in [
+            ("hold/parent-killed", true, true),
+            ("hold/deadline", true, false),
+            ("answer/parent-killed", false, true),
+            ("answer/deadline", false, false),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let helper = dir.path().join("puppet");
+            std::fs::write(&helper, puppet(dir.path())).unwrap();
+            std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o700)).unwrap();
+            std::fs::write(dir.path().join("in"), "req\nsheet\n").unwrap();
+            if hold {
+                std::fs::write(dir.path().join("hold-ready"), "").unwrap();
+            }
+            let marker = if hold { "started" } else { "req." };
+            let gone = puppet_gone_within(
+                &helper,
+                dir.path(),
+                marker,
+                kill_parent,
+                Duration::from_secs(5),
+            );
+            assert!(gone, "{label}: the puppet was still running after 5 s");
+        }
+    }
 }
 
 fn sandbox(n: u8) -> SandboxId {
