@@ -2248,10 +2248,10 @@ def plants(t):
     rc, body, out = t.stage(["staged", "--msg", msg, "--lint", "never", "--public"] + R)
     t.check("staged public mode: no matched text in the report or on stdout", F_HOME not in body and F_HOME not in out
             and "real hit" in body, str(rc))
-    t.write(W, "docs/note.md", "The operator picked it; see %srules/absent.md.\n" % F_CL)
+    t.write(W, "docs/note.md", "See %srules/absent.md.\n" % F_CL)
     t.g(W, "add", "-A")
     rc, body, _ = t.stage(["staged", "--msg", msg, "--lint", "never"] + R)
-    t.expect("staged plant: advisory lines only (a role word, an untracked .claude path)", body, "r4", ("PASS",))
+    t.expect("staged plant: an advisory line only (an untracked .claude path)", body, "r4", ("PASS",))
     t.check("staged plant: advisory lines are exit 0 or 1, never 3", rc in (0, 1) and "advisory:" in body, str(rc))
     # a uuid (P2) is listed, never a real hit: in an added line outside crates/, and in the message
     t.write(W, "docs/note.md", "See the attachment %s.\n" % F_UUID)

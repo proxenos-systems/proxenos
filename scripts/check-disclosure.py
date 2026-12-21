@@ -41,11 +41,12 @@ a home or scratch path; an address the address check refused; and a secret's
 form (the desk-id rule's match too, which no tracked class uses). Each such line
 is marked `real`; scripts/checks.sh and the commit-msg hook refuse on it. Every
 other stop or JUDGE line is advisory at a commit: it is listed, and the commit
-goes ahead. A stop line that is not a real hit (an address that is not reserved,
-P6; infrastructure state in a message or text, P11; tracked-path's last stop
-above, P4) fails scripts/checks.sh post, which reads no answered file, so the
-text is reworded; and it fails range until a maintainer's ruling answers it. A
-JUDGE line (a uuid, P2) is listed in both and fails nothing.
+goes ahead. A stop line that is not a real hit (such as an address that is
+neither reserved nor the noreply trailer, P6; infrastructure state in a message
+or text, P11; tracked-path's last stop above, P4) fails scripts/checks.sh post,
+which reads no answered file, so the text is reworded; and it fails range until
+a maintainer's ruling answers it. A JUDGE line (such as a uuid, P2) is listed in
+both and fails nothing.
 
 Classes: the tracked class file (--classes, default disclosure-classes.tsv beside
 this script), then the contributor's private list, same three columns:
@@ -1173,6 +1174,7 @@ def self_test():
             case("T53 the tracked class file: a uuid in a text is a JUDGE line, never a real hit",
                  any(l.startswith("M judge advisory") for l in m_lines(body, "P2-uuid")) and "M stop real" not in body)
             case("T54 the tracked class file: an rr- id, a role word and a desk id match no class",
+                 any("ids.txt line 1" in l for l in m_lines(body, "P2-uuid")) and
                  not [l for l in body.splitlines() if l.startswith("M ") and "ids.txt line 2" in l])
             g("checkout", "-q", "main")
 

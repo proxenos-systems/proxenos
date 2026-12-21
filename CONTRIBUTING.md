@@ -97,11 +97,13 @@ branch's hooks.
   check refuses; a secret's form), naming each by class and place; on an input
   it cannot read; and when the check or its scanner crashes, saying nothing was
   scanned. Every other line it prints is advisory: listed, and the commit goes
-  ahead. A uuid is never refused, only listed. An email address that is not a
-  reserved example (P6), or a statement of infrastructure state such as an open
-  port in a commit message or pull-request text (P11), is listed at the commit.
-  It fails `scripts/checks.sh post`, where you reword the text, and it fails
-  `range` until a maintainer answers it.
+  ahead. A uuid is only listed, at the commit and in every later check. Some
+  listed lines must still be cleared later, such as an email address other
+  than a reserved example name or the `Co-Authored-By:` noreply trailer (P6),
+  or a mention of infrastructure state, such as a firewall or an open port, in
+  a commit message or pull-request text (P11): in a pull-request text it fails
+  `scripts/checks.sh post`, which reads no answered file, so you reword it; in
+  a commit it fails `range` until a maintainer answers it.
   The hook took about 2 seconds on a change outside the folders the tracker
   lint reads, and about 22 when the staged paths include ones it reads.
   git runs no commit-msg hook for `git cherry-pick` or `git revert --no-edit`,
