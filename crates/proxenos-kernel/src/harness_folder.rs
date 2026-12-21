@@ -293,9 +293,9 @@ fn image_message(inner: &HarnessFolderError) -> String {
 /// Create or adopt the harness image's directory, `<collection>/<recipe id>/`,
 /// no-follow at both levels (the folder's checks: a real directory, owned by
 /// this uid, private); the image FILE is the backend's to create or adopt,
-/// because its format and lock are per tier. Returns whether a level was
-/// created.
-pub(crate) fn prepare_image_dir(image: &Path) -> Result<bool, HarnessFolderError> {
+/// because its format and lock are per tier. Returns which levels this call
+/// created (rather than adopted).
+pub(crate) fn prepare_image_dir(image: &Path) -> Result<CreatedLevels, HarnessFolderError> {
     let recipe_dir = image.parent().ok_or(HarnessFolderError::NotAdoptable {
         path: image.to_owned(),
         why: "it has no parent directory",
@@ -314,11 +314,45 @@ pub(crate) fn prepare_image_dir(image: &Path) -> Result<bool, HarnessFolderError
             source,
         })?;
     }
-    let mut created = false;
-    for level in [collection, recipe_dir] {
-        created |= create_or_adopt(level)?;
-    }
-    Ok(created)
+    Ok(CreatedLevels {
+        collection: create_or_adopt(collection)?,
+        recipe_dir: create_or_adopt(recipe_dir)?,
+    })
+}
+
+/// The managed levels of the image's directory that one
+/// [`prepare_image_dir`] call created: each is its own non-recursive
+/// `mkdir`'s `Ok`, so at most one launch ever reads `true` for a level.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CreatedLevels {
+    pub(crate) collection: bool,
+    pub(crate) recipe_dir: bool,
+}
+
+/// Undo [`prepare_image_dir`] after the registry refused the create (owed
+/// release-readiness/t4/12): remove `<collection>/<recipe id>/` only when
+/// `created` says this launch made it, and only while it is empty —
+/// `remove_dir`, never a recursive removal, so a directory that holds
+/// anything (the backend's image file included) stays as it is. Returns
+/// whether it removed the directory.
+///
+/// The collection is never removed: every recipe shares it and no
+/// reservation covers it, so another recipe's launch may have adopted it
+/// and not yet made its own directory. The caller holds the image's
+/// reservation until this returns, which keeps out an image-tier launch of
+/// the same recipe on this daemon. Not excluded: a folder-tier launch of the
+/// same recipe id (its reservation is the `harness` payload, another key),
+/// reachable only after an in-place recipe update changes the kind while
+/// this launch is in flight. That launch either finds its leaf here (the
+/// removal fails, the directory stays) or, if the removal lands between its
+/// adopting this directory and creating its leaf, is refused once with the
+/// folder's I/O error; nothing is removed that holds data.
+pub(crate) fn remove_created_recipe_dir(image: &Path, created: CreatedLevels) -> io::Result<bool> {
+    let Some(recipe_dir) = image.parent().filter(|_| created.recipe_dir) else {
+        return Ok(false);
+    };
+    std::fs::remove_dir(recipe_dir)?;
+    Ok(true)
 }
 
 /// The collection refusal (release-readiness T13, R-12 with Q2, Q3 and Q5):
@@ -412,7 +446,7 @@ pub(crate) fn kept_payload(collection: &Path, id: &RecipeId) -> Option<PathBuf> 
 pub(crate) fn prepare(payload: &Path) -> Result<bool, HarnessFolderError> {
     let upper = prepare_image_dir(payload)?;
     let leaf = create_or_adopt(payload)?;
-    Ok(upper || leaf)
+    Ok(upper.collection || upper.recipe_dir || leaf)
 }
 
 fn create_or_adopt(level: &Path) -> Result<bool, HarnessFolderError> {
@@ -830,10 +864,26 @@ mod tests {
     fn prepare_image_dir_creates_the_directory_never_the_file() {
         let tmp = TempDir::new().unwrap();
         let image = tmp.path().join("home/.proxenos/recipes/rid/harness_image");
-        assert!(prepare_image_dir(&image).unwrap(), "first launch creates");
+        let both = CreatedLevels {
+            collection: true,
+            recipe_dir: true,
+        };
+        let neither = CreatedLevels {
+            collection: false,
+            recipe_dir: false,
+        };
+        assert_eq!(
+            prepare_image_dir(&image).unwrap(),
+            both,
+            "first launch creates"
+        );
         assert!(!image.exists(), "the file is the backend's");
         std::fs::write(&image, b"").unwrap();
-        assert!(!prepare_image_dir(&image).unwrap(), "a later launch adopts");
+        assert_eq!(
+            prepare_image_dir(&image).unwrap(),
+            neither,
+            "a later launch adopts"
+        );
         assert!(image.exists(), "the image is kept as is");
         #[cfg(unix)]
         {
@@ -846,6 +896,58 @@ mod tests {
                 assert_eq!(mode, 0o700, "{}", level.display());
             }
         }
+    }
+
+    /// owed release-readiness/t4/12: each level reports its own creation,
+    /// so a launch knows which recipe directory is its own to remove.
+    #[test]
+    fn prepare_image_dir_reports_each_level_it_created() {
+        let tmp = TempDir::new().unwrap();
+        let collection = tmp.path().join("home/.proxenos/recipes");
+        private_dirs(&collection);
+        let image = collection.join("rid/harness_image");
+        assert_eq!(
+            prepare_image_dir(&image).unwrap(),
+            CreatedLevels {
+                collection: false,
+                recipe_dir: true,
+            },
+            "the collection is adopted, the recipe's directory is new"
+        );
+    }
+
+    /// owed release-readiness/t4/12: after a refused create, only the
+    /// recipe directory this launch made is removed, and only while empty;
+    /// the collection always stays.
+    #[test]
+    fn a_refused_launch_removes_only_the_recipe_dir_it_created() {
+        let made = CreatedLevels {
+            collection: true,
+            recipe_dir: true,
+        };
+        let tmp = TempDir::new().unwrap();
+
+        // Made by this launch and empty: removed; the collection stays.
+        let image = tmp.path().join("a/recipes/rid/harness_image");
+        assert_eq!(prepare_image_dir(&image).unwrap(), made);
+        assert!(remove_created_recipe_dir(&image, made).unwrap());
+        assert!(!image.parent().unwrap().exists());
+        assert!(image.parent().unwrap().parent().unwrap().is_dir());
+
+        // Made by this launch but no longer empty: kept, its file untouched.
+        let image = tmp.path().join("b/recipes/rid/harness_image");
+        assert_eq!(prepare_image_dir(&image).unwrap(), made);
+        std::fs::write(&image, b"image bytes").unwrap();
+        assert!(remove_created_recipe_dir(&image, made).is_err());
+        assert_eq!(std::fs::read(&image).unwrap(), b"image bytes");
+
+        // Adopted (it existed before the launch) and empty: kept.
+        let image = tmp.path().join("c/recipes/rid/harness_image");
+        private_dirs(image.parent().unwrap());
+        let adopted = prepare_image_dir(&image).unwrap();
+        assert!(!adopted.recipe_dir);
+        assert!(!remove_created_recipe_dir(&image, adopted).unwrap());
+        assert!(image.parent().unwrap().is_dir());
     }
 
     #[cfg(unix)]

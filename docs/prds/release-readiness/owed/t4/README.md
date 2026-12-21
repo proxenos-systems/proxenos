@@ -37,7 +37,7 @@
 
 **[17](./17-no-avf-rig-drives-the-harness-image-flush-arms.md)** No AVF rig drives the harness-image flush arms — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t4/18: unfiled -->
+**[18](./18-exits-before-create-leave-the-recipe-directory.md)** A launch that ends before create leaves the recipe's directory behind — Owed · defect · low · later-phase.
 
 <!-- owed/release-readiness/t4/19: unfiled -->
 

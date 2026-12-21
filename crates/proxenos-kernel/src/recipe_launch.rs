@@ -60,7 +60,7 @@
 
 use crate::Kernel;
 use crate::grant_plane::EnforcePosture;
-use crate::harness_folder::{self, HarnessFolderError, Reservation};
+use crate::harness_folder::{self, CreatedLevels, HarnessFolderError, Reservation};
 use crate::sandbox_create::{CreateOrigin, CreateRefusal, create_sandbox_in_process, tier_of};
 use proxenos_audit::build_event;
 use proxenos_capabilities::{CapabilityBinding, CapabilityError, CapabilityGrant, CheckContext};
@@ -384,14 +384,17 @@ pub async fn recipe_launch_until(
     }
 
     // At most one is Some: a tier's harness role binds or is an image.
-    let harness_reservation = match (managed, image) {
-        (Some((reservation, payload)), _) => {
-            Some(prepare_managed_harness(&recipe, payload, reservation).await?)
-        }
+    let (harness_reservation, image_dir) = match (managed, image) {
+        (Some((reservation, payload)), _) => (
+            Some(prepare_managed_harness(&recipe, payload, reservation).await?),
+            None,
+        ),
         (None, Some((reservation, image))) => {
-            Some(prepare_harness_image_dir(&recipe, image, reservation).await?)
+            let (reservation, created) =
+                prepare_harness_image_dir(&recipe, image.clone(), reservation).await?;
+            (Some(reservation), Some((image, created)))
         }
-        (None, None) => None,
+        (None, None) => (None, None),
     };
 
     // byzantion/9.1: launch-intent mount records for recipe.launched.
@@ -442,9 +445,10 @@ pub async fn recipe_launch_until(
         )
     });
     // A caller already gone gets nothing minted (t13/22). Any harness folder
-    // or image directory prepared above stays, as a create refusal leaves
-    // it. The stop marks itself as what ended the launch, as the ready wait's
-    // does, so the sync door's shutdown arm answers it.
+    // or image directory prepared above stays (owed t4/18: only a create
+    // refusal removes the image directory this launch made). The stop marks
+    // itself as what ended the launch, as the ready wait's does, so the sync
+    // door's shutdown arm answers it.
     if stop.is_stopped() {
         stop.mark_ended();
         return Err(RecipeLaunchError::Stopped);
@@ -659,11 +663,13 @@ pub async fn recipe_launch_until(
         Ok(Err(refusal)) => {
             revoke_after_failed_create(kernel, &preissued, session_id, REVOKE_REASON_CREATE_FAILED)
                 .await;
+            remove_image_dir_after_failed_create(image_dir, harness_reservation).await;
             return Err(RecipeLaunchError::Create(refusal));
         }
         Err(e) => {
             revoke_after_failed_create(kernel, &preissued, session_id, REVOKE_REASON_CREATE_FAILED)
                 .await;
+            remove_image_dir_after_failed_create(image_dir, harness_reservation).await;
             return Err(e.into());
         }
     };
@@ -913,14 +919,15 @@ async fn managed_image(
 
 /// Create or adopt the reserved image's directory — after every refusal made
 /// before create and before the first mint, with the reservation travelling
-/// into the blocking task exactly as [`prepare_managed_harness`]'s does. A
-/// refusal AT create (a VM tier this host lacks) leaves the directory, empty
-/// (owed release-readiness/t4/12).
+/// into the blocking task exactly as [`prepare_managed_harness`]'s does.
+/// Returns the levels it created, so a refusal AT create (a VM tier this host
+/// lacks) removes the recipe directory this launch made
+/// ([`remove_image_dir_after_failed_create`]).
 async fn prepare_harness_image_dir(
     recipe: &HarnessRecipe,
     image: PathBuf,
     reservation: Reservation,
-) -> Result<Reservation, RecipeLaunchError> {
+) -> Result<(Reservation, CreatedLevels), RecipeLaunchError> {
     let at = image.clone();
     let (created, network, image, reservation) =
         blocking("creating or adopting the image's folder", at, move || {
@@ -943,10 +950,59 @@ async fn prepare_harness_image_dir(
     tracing::info!(
         recipe = %recipe.name,
         path = %image.display(),
-        created,
+        created = ?created,
         "harness image folder"
     );
-    Ok(reservation)
+    Ok((reservation, created))
+}
+
+/// After a refused create, remove the recipe directory this launch made for
+/// the harness image, while it is empty
+/// ([`harness_folder::remove_created_recipe_dir`] has the rule and its
+/// bound). The reservation travels into the blocking task, so the image stays
+/// held until the removal returns, even if the launch future is dropped. The
+/// result is logged and never changes the launch's own error.
+async fn remove_image_dir_after_failed_create(
+    image_dir: Option<(PathBuf, CreatedLevels)>,
+    reservation: Option<Reservation>,
+) {
+    let Some((image, created)) = image_dir else {
+        return;
+    };
+    let at = image.clone();
+    let outcome = blocking("removing the image's folder", at.clone(), move || {
+        let removed = harness_folder::remove_created_recipe_dir(&image, created);
+        drop(reservation);
+        Ok(removed)
+    })
+    .await;
+    let error = match outcome {
+        Ok(Ok(removed)) => {
+            tracing::info!(
+                path = %at.display(),
+                removed,
+                "the refused launch's harness image folder"
+            );
+            return;
+        }
+        // Expected when the backend made the image file before it failed:
+        // the folder rightly stays.
+        Ok(Err(e)) if e.kind() == std::io::ErrorKind::DirectoryNotEmpty => {
+            tracing::info!(
+                path = %at.display(),
+                removed = false,
+                "the refused launch's harness image folder is not empty; it stays"
+            );
+            return;
+        }
+        Ok(Err(e)) => e.to_string(),
+        Err(e) => e.to_string(),
+    };
+    tracing::warn!(
+        path = %at.display(),
+        %error,
+        "the refused launch's harness image folder could not be removed; it stays"
+    );
 }
 
 fn declares_harness(recipe: &HarnessRecipe) -> bool {

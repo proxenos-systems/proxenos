@@ -85,6 +85,9 @@ pub(crate) struct ExecHold {
     pub(crate) finish_ok: bool,
 }
 
+/// The `SandboxError` variant a failing fake create refuses with.
+type CreateRefusalKind = fn(String) -> SandboxError;
+
 pub(crate) struct FakeSandboxRegistry {
     pub(crate) creates: Mutex<Vec<CreateCall>>,
     pub(crate) execs: Mutex<Vec<(SandboxId, ExecCommand)>>,
@@ -103,10 +106,11 @@ pub(crate) struct FakeSandboxRegistry {
     pub(crate) signals: Mutex<Vec<(SandboxId, Signal)>>,
     /// Canned rows `list_recent_network_events` answers with.
     pub(crate) network_events: Mutex<Vec<NetworkConnectionRow>>,
-    /// When set, `create` records its call and then fails with this backend
-    /// error — a backend failing AFTER it saw (and, in production, may have
-    /// registered) the pre-issued ids (`future/0155`'s shape).
-    fail_create: Mutex<Option<String>>,
+    /// When set, `create` records its call and then fails with this error
+    /// (a backend error, or the registry's tier refusal) — a backend failing
+    /// AFTER it saw (and, in production, may have registered) the pre-issued
+    /// ids (`future/0155`'s shape).
+    fail_create: Mutex<Option<(String, CreateRefusalKind)>>,
     /// When set, the next `create` signals the first `Notify` on entry and
     /// waits for the second before returning — a launch held mid-create, so
     /// a concurrent launch meets its in-flight harness-folder reservation.
@@ -179,7 +183,15 @@ impl FakeSandboxRegistry {
     }
 
     pub(crate) fn failing_create(self, error: &str) -> Self {
-        *self.fail_create.lock().unwrap() = Some(error.to_owned());
+        *self.fail_create.lock().unwrap() = Some((error.to_owned(), SandboxError::Backend));
+        self
+    }
+
+    /// Fail every `create` as a host without the requested isolation tier
+    /// does (`TierUnavailable`, the `unavailable` wire code).
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    pub(crate) fn failing_create_unavailable(self, error: &str) -> Self {
+        *self.fail_create.lock().unwrap() = Some((error.to_owned(), SandboxError::TierUnavailable));
         self
     }
 
@@ -269,8 +281,8 @@ impl SandboxRegistry for FakeSandboxRegistry {
             ssh_dial_cap: egress.ssh_dial,
             lifecycle_cap: pass.capability_id(),
         });
-        if let Some(error) = self.fail_create.lock().unwrap().clone() {
-            return Err(SandboxError::Backend(error));
+        if let Some((error, refusal)) = self.fail_create.lock().unwrap().clone() {
+            return Err(refusal(error));
         }
         self.sandboxes.lock().unwrap().push(sandbox.clone());
         Ok(sandbox)
@@ -2970,6 +2982,67 @@ async fn a_failed_create_releases_the_image() {
     recipe_launch(&h.kernel, h.user, h.session, id, params())
         .await
         .expect("the failed launch held nothing");
+}
+
+/// owed release-readiness/t4/12: a VM-tier create the registry refuses
+/// (`unavailable`, a host without the tier) removes the recipe directory the
+/// launch made for the image. The collection is shared by every recipe and
+/// stays. The reservation is released, so a later launch is admitted.
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[tokio::test]
+async fn a_refused_vm_tier_create_leaves_no_recipe_dir_it_created() {
+    let fake =
+        Arc::new(FakeSandboxRegistry::new(0).failing_create_unavailable("no KVM on this host"));
+    let (h, _home, collection) = managed_rig(fake.clone()).await;
+    let id = h
+        .recipes
+        .register_recipe(vm_two_roles("vm-refused"), h.session)
+        .await
+        .unwrap();
+    let err = recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .expect_err("the tier is unavailable");
+    assert!(
+        matches!(
+            &err,
+            RecipeLaunchError::Create(proxenos_kernel::CreateRefusal::Sandbox(
+                SandboxError::TierUnavailable(_)
+            ))
+        ),
+        "{err}"
+    );
+    let recipe_dir = own_image(&collection, id).parent().unwrap().to_path_buf();
+    assert!(!recipe_dir.exists(), "{}", recipe_dir.display());
+    assert!(collection.is_dir(), "the collection stays");
+    fake.stop_failing_create();
+    recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .expect("the refused launch held nothing");
+}
+
+/// owed release-readiness/t4/12, the control: a recipe directory that
+/// existed before the refused launch is not the launch's to remove.
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[tokio::test]
+async fn a_refused_vm_tier_create_keeps_a_recipe_dir_that_existed() {
+    let fake =
+        Arc::new(FakeSandboxRegistry::new(0).failing_create_unavailable("no KVM on this host"));
+    let (h, _home, collection) = managed_rig(fake.clone()).await;
+    let id = h
+        .recipes
+        .register_recipe(vm_two_roles("vm-kept"), h.session)
+        .await
+        .unwrap();
+    let recipe_dir = own_image(&collection, id).parent().unwrap().to_path_buf();
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(&recipe_dir).unwrap();
+    recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .expect_err("the tier is unavailable");
+    assert!(recipe_dir.is_dir(), "{}", recipe_dir.display());
 }
 
 /// H1: a failed setup leaves its sandbox running with the image attached,
