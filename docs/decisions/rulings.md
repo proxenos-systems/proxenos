@@ -6081,7 +6081,7 @@ Field meanings:
 
 - **Date:** 2026-11-17
 - **Decided by:** operator, first-hand in the arbiter's tab
-- **Status:** in force
+- **Status:** partly superseded by rr-app-cap-cache-5
 - **Question:** Approve the owed items the triage newly gave a gating value: 28 at Gate RELEASE and 4 at before public launch?
 - **Decision:** Approved as proposed. Owed t13/27 is settled by rr-owed-t13-27-1117-1.
 - **Why:** None given beyond the decision.

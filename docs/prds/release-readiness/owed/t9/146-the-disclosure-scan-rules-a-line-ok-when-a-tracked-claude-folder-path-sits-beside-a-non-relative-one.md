@@ -1,10 +1,11 @@
 # owed/release-readiness/t9/146 — The disclosure scan rules a line ok when a tracked repository-relative path into the Claude folder sits beside a non-relative one
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** hardening
 > **Owed-because:** cost
 > **Blocking:** None
 > **Filed:** 2026-12-20 — #975's Fable review (finding 1, pre-existing), owed by the operator's pick; number assigned by the orchestrator
+> **Fixed:** PR #980 (2026-12-21) — shipped scripts/check-disclosure.py::judge_line; deviation the mixed line is an advisory stop, not a real hit, as the path alone is, and a bare mention of the folder beside a tracked path is now one too; pin scripts/check-disclosure.py::mixed-path; run 20261221-220145Z-90686-000000 VIOLATED; applies when always
 
 ## The gap
 
@@ -33,8 +34,9 @@ paths on one line, `M ok - P4-path tracked-path` on both; the home-relative path
 
 ## Candidate fix
 
-A line holding a non-relative Claude-folder path is never ruled ok by the
-tracked-path rule; the fix decides stop or real hit. It changes the hand-written
-scanner's matching, so its plan asks the operator's approval first (CLAUDE.md,
-"Code conventions"). `check-disclosure.py --test` gains the mixed line's case
-and a control.
+Taken, on the operator's approval of this one change to the hand-written scanner's matching
+(rr-parser-by-name-1). The rule calls a line ok only when it names no more Claude-folder paths than
+`CLAUDE_REL` collected and each collected one is tracked; no regex changes. In
+`check-disclosure.py --test`, T55 is the mixed line, T56 a line with two tracked paths, and the control
+`mixed-path` shows T55 failing without the condition. Of about 197 lines in the tree that the rule called
+ok before, one becomes an advisory stop: prose that names the bare folder beside a tracked path.

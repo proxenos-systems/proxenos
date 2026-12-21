@@ -294,7 +294,7 @@
 
 **[145](./145-a-doctest-behind-a-crate-feature-cannot-be-proved-by-discriminate-doc.md)** A doctest behind a crate feature cannot be proved by discriminate-doc, because the suite takes no features — Owed · limitation · cost.
 
-**[146](./146-the-disclosure-scan-rules-a-line-ok-when-a-tracked-claude-folder-path-sits-beside-a-non-relative-one.md)** The disclosure scan rules a line ok when a tracked repository-relative path into the Claude folder sits beside a non-relative one — Owed · hardening · cost.
+**[146](./146-the-disclosure-scan-rules-a-line-ok-when-a-tracked-claude-folder-path-sits-beside-a-non-relative-one.md)** The disclosure scan rules a line ok when a tracked repository-relative path into the Claude folder sits beside a non-relative one — Fixed · hardening · cost. Fixed: PR #980 (2026-12-21) — shipped scripts/check-disclosure.py::judge_line; deviation the mixed line is an advisory stop, not a real hit, as the path alone is, and a bare mention of the folder beside a tracked path is now one too; pin scripts/check-disclosure.py::mixed-path; run 20261221-220145Z-90686-000000 VIOLATED; applies when always
 
 **[147](./147-ci-jobs-that-never-build-the-prover-still-install-z3.md)** CI jobs that never build the prover still install z3 — Owed · deferred-refinement · later-phase.
 
@@ -302,7 +302,7 @@
 
 **[149](./149-the-whole-workspace-mutation-suites-do-not-run-the-prover-s-differential-test.md)** The whole-workspace mutation suites do not run the prover's differential test — Owed · limitation · later-phase.
 
-<!-- owed/release-readiness/t9/150: unfiled -->
+**[150](./150-a-store-property-test-failed-its-first-try-in-two-windows-ci-runs-and-the-log-does-not-say-why.md)** A store property test failed its first try in two Windows CI runs, and the log does not say why — Owed · defect · low · later-phase.
 
 **[151](./151-the-prover-s-build-script-does-not-run-again-when-libz3-is-installed-after-a-failed-build.md)** The prover's build script does not run again when libz3 is installed after a failed build — Owed · limitation · later-phase.
 
