@@ -470,6 +470,8 @@ impl AccessControl for MeshAccessControl {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::LazyLock;
+
     use super::*;
     use prost::Message;
     use proxenos_mesh_cert::{
@@ -477,7 +479,9 @@ mod tests {
         VerifierPolicy, VoucherIssuerKey, encode_token, mint_voucher,
     };
 
-    const NOW: u64 = 1_800_000_000;
+    /// The real clock, sampled once per test process: membership is judged
+    /// against it, and one sample keeps the exact-second boundaries exact.
+    static NOW: LazyLock<u64> = LazyLock::new(crate::boot::now_unix);
     const WARMING: u64 = 120;
     const SLACK: u64 = 86_400;
 
@@ -489,7 +493,7 @@ mod tests {
             role: "member".to_string(),
             chain_depth: 1,
             allowed_routes: vec![],
-            not_after_unix: NOW + 3600,
+            not_after_unix: *NOW + 3600,
             format_version: 0, // stamped by mint
             capability_pubkey: vec![],
             transport_key_kind: 0, // stamped by mint
@@ -543,7 +547,7 @@ mod tests {
         AuthorizedSet::from_snapshot(
             &snapshot,
             &root.root_public_sec1(),
-            NOW,
+            *NOW,
             VerifierPolicy::AllowDevSoftware,
         )
         .unwrap()
