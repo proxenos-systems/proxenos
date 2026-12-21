@@ -12,6 +12,7 @@ directory are not accepted at this time
 ([`ee/COMMERCIAL-LICENSE.md`](ee/COMMERCIAL-LICENSE.md)). Issues are welcome:
 open one to report a bug or suggest a change. To report a security problem, use
 GitHub's private vulnerability reporting.
+Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
 
 ## Contributor License Agreement (required)
 

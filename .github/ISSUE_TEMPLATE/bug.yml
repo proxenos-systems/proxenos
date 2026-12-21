@@ -1,0 +1,65 @@
+name: Bug report
+description: Proxenos did something wrong.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. A security problem goes through private
+        vulnerability reporting instead (see the
+        [security policy](https://github.com/proxenos-systems/proxenos/security/policy)),
+        not here.
+
+        This issue is public. Do not paste secrets: no API keys, tokens or
+        passwords, no log lines that carry one, and no paths under your home
+        directory. Replace each with a placeholder such as `<token>` or `~/…`.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What you ran, what happened, and what you expected
+      description: The command, recipe or app action you ran, what Proxenos did, and what it should have done.
+    validations:
+      required: true
+  - type: input
+    id: proxd-version
+    attributes:
+      label: Proxenos version
+      description: Output of `proxd --version`.
+      placeholder: proxd 0.x.y
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Platform
+      description: Operating system, version and architecture.
+      placeholder: macOS 26.2 (arm64) / Ubuntu 24.04 (x86_64) / Windows 11 24H2 (x86_64)
+    validations:
+      required: true
+  - type: dropdown
+    id: tier
+    attributes:
+      label: Isolation tier
+      description: The sandbox tier the problem happened in, if a sandbox was involved.
+      options:
+        - Virtualized (macOS, AVF)
+        - Virtualized (Linux, Firecracker micro-VM)
+        - Virtualized (Windows, HCS)
+        - Container (Linux, opt-in)
+        - No sandbox involved
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant log lines
+      description: |
+        The lines of proxd's log around the problem. Check them first for
+        tokens, keys and home paths, and replace each with a placeholder.
+      render: text
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else
+      description: Steps to reproduce, how often it happens, the harness or model backend in use, and so on.
