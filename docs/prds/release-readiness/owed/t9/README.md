@@ -302,7 +302,7 @@
 
 <!-- owed/release-readiness/t9/149: unfiled -->
 
-<!-- owed/release-readiness/t9/150: unfiled -->
+**[150](./150-a-store-property-test-failed-its-first-try-in-two-windows-ci-runs-and-the-log-does-not-say-why.md)** A store property test failed its first try in two Windows CI runs, and the log does not say why — Owed · defect · low · later-phase.
 
 <!-- owed/release-readiness/t9/151: unfiled -->
 
@@ -323,5 +323,25 @@
 <!-- owed/release-readiness/t9/159: unfiled -->
 
 <!-- owed/release-readiness/t9/160: unfiled -->
+
+<!-- owed/release-readiness/t9/161: unfiled -->
+
+<!-- owed/release-readiness/t9/162: unfiled -->
+
+<!-- owed/release-readiness/t9/163: unfiled -->
+
+<!-- owed/release-readiness/t9/164: unfiled -->
+
+<!-- owed/release-readiness/t9/165: unfiled -->
+
+<!-- owed/release-readiness/t9/166: unfiled -->
+
+<!-- owed/release-readiness/t9/167: unfiled -->
+
+<!-- owed/release-readiness/t9/168: unfiled -->
+
+<!-- owed/release-readiness/t9/169: unfiled -->
+
+<!-- owed/release-readiness/t9/170: unfiled -->
 
 <!-- tracker:index:end -->
