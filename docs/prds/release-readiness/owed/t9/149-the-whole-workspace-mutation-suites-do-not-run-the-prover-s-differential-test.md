@@ -19,8 +19,9 @@ and cargo refuses another crate's feature there.
 
 ## Bounds
 
-Mutation sweeps only: the gate and CI run the differential. How many mutants only
-it kills is not measured; both crates have their own tests of these orders. One
+Mutation sweeps, and splices run through the plain `discriminate` suite, which
+also builds without `smt`: the gate and CI run the differential. How many mutants
+only it kills is not measured; both crates have their own tests of these orders. One
 mutant at a time has a route: make it a patch and run `discriminate-package` with
 `package=proxenos-prover`, `features=smt`. `panoptest.toml` and the testing skill
 name it. It was tried on 2026-12-21 with one splice in each file (runs
