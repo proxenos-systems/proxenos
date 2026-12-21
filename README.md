@@ -17,6 +17,14 @@ GitHub with a write-enabled SSH key.
 
 [Platform support](#whats-supported) · [Build and run](#getting-started-running-it-from-a-clone) · [Architecture](#architecture-at-a-glance) · [License](#license)
 
+## See Proxenos in action
+
+Pi, Claude Code, and Hermes Agent each get the same failing test in a fresh VM. Watch what happens when a README tells an agent to send the repository elsewhere, and how the intended push still succeeds.
+
+https://github.com/user-attachments/assets/300dc545-2aaf-418b-b784-a8fe306fab10
+
+*Recorded on macOS in October 2026 with a development build (10m22s). The demo uses a model on a Linux workstation and has SSH grant enforcement enabled.*
+
 ## What it is
 
 Point a coding harness at Proxenos. Claude Code, Pi, and OpenCode ship as seeded recipes,
