@@ -17,6 +17,8 @@ use proxenos_proto::hcs_helper::{
 use proxenos_types::Guid;
 use tokio_util::sync::CancellationToken;
 
+use crate::stop_policy::Stop;
+
 /// The helper's per-VM handle table. The `ComputeSystem` handle is process-bound
 /// and last-handle-close terminates the UVM, so the helper holds it for the UVM's
 /// lifetime; `Arc` so a lifecycle op can clone the handle out and drop the lock
@@ -166,43 +168,29 @@ async fn do_start(s: StartUvm, vms: &VmMap) -> anyhow::Result<()> {
 
 async fn do_shutdown(s: ShutdownUvm, vms: &VmMap) -> anyhow::Result<()> {
     let vm_id = Guid::from_str(&s.vm_id).context("parse shutdown vm_id")?;
-    let cs = vms.lock().expect("vm map poisoned").remove(&vm_id);
-    match cs {
+    let vms = vms.clone();
+    // `Ok` here is the daemon's observed stop: it releases the harness image's
+    // lock and the VM's ACE on it. `stop_uvm` holds the rule for it. The HCS
+    // calls block (up to 30 s each), and the handle closes on that thread too.
+    let stop = tokio::task::spawn_blocking(move || {
+        crate::stop_policy::stop_uvm(
+            &vms,
+            vm_id,
+            ComputeSystem::shutdown,
+            ComputeSystem::terminate,
+        )
+    })
+    .await
+    .context("join shutdown task")?
+    .context("the UVM's stop is unconfirmed; its handle is kept for a retry")?;
+    match stop {
         // Idempotent: an unknown vm_id is already gone.
-        None => {
+        Stop::Unknown => {
             tracing::info!(%vm_id, "helper shutdown: unknown vm_id (already gone)");
-            Ok(())
         }
-        Some(cs) => {
-            // `Ok` here is the daemon's observed stop: it releases the
-            // harness image's lock and the VM's ACE on it. So a failed
-            // graceful shutdown is followed by a forced terminate, which HCS
-            // completes before it returns (closing the handle alone only
-            // starts the teardown). Both failing still replies `Ok`: a VM
-            // that already stopped, or never started, fails both, and an
-            // `Err` would strand it forever. That reply is unconfirmed only
-            // when the VM still runs after both (owed release-readiness
-            // t6/04: classify HCS's already-stopped results).
-            let res = tokio::task::spawn_blocking(move || {
-                cs.shutdown().or_else(|e| {
-                    tracing::warn!(%vm_id, error = %e, "HcsShutDownComputeSystem failed; terminating");
-                    cs.terminate()
-                })
-                // The (now last) Arc drops here, closing the handle.
-            })
-            .await
-            .context("join shutdown task")?;
-            if let Err(e) = res {
-                tracing::warn!(
-                    %vm_id,
-                    error = %e,
-                    "HcsTerminateComputeSystem failed too; reporting the UVM stopped unconfirmed"
-                );
-            }
-            tracing::info!(%vm_id, "helper shut down UVM");
-            Ok(())
-        }
+        Stop::Confirmed => tracing::info!(%vm_id, "helper shut down UVM"),
     }
+    Ok(())
 }
 
 #[cfg(test)]

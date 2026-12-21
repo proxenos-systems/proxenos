@@ -1544,8 +1544,11 @@ See also `docs/architecture/sandboxing.md`,
   `Killed { signal: 9 }` if `destroy()`'s stop was sent
   (`ExitGate.destroy_signalled`), else `Graceful`.
   Accepted residuals:
-  - HCS: the observation is only as truthful as the helper. It replies `Ok` when
-    both HCS stop calls failed (`owed/release-readiness/t6/04`).
+  - HCS: the observation is only as truthful as the helper. It replies `Ok` only
+    when a stop call succeeded, when the terminate reports the VM already stopped
+    (`0x80370110`), or when it holds no such VM; any other failure is an `Err`, and
+    it keeps the VM's handle for the retry. A VM whose terminate keeps failing
+    another way stays ACTIVE, its harness image locked, until the helper restarts.
   - HCS: a crashed helper's handle close only starts the teardown, so a retry's
     "unknown vm_id ⇒ `Ok`" may release the image while the teardown still runs.
     The window is about the retry delay plus the helper's restart; it is
