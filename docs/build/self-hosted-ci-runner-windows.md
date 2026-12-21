@@ -234,8 +234,10 @@ distinguished the two.
   `refresh-windows` job wipes the warm in-tree `target/` each night and
   rebuilds it with this lane's commands (the `target/` had reached 298.5 GB);
   the bootstrap disk floor (60 GB against a 1.8 TB drive) stays the backstop.
-  The wipe does not touch NETWORK SERVICE's temp folder, which grows without
-  bound and needs a hand cleanup (owed release-readiness/t9/38). A failed or
+  The wipe does not touch NETWORK SERVICE's temp folder. The lane's nextest
+  run, which filled it, no longer writes there (the Defender bullet below);
+  what it already holds needs a hand cleanup, and other steps still use it
+  (owed release-readiness/t9/38). A failed or
   interrupted delete leaves `target.wipe-<run>-<attempt>`; the next night's
   wipe deletes it by that exact name after the same checks as `target/` (owed
   release-readiness/t13/143). An aside that fails those checks (a link or a
@@ -308,12 +310,27 @@ distinguished the two.
   guard or privilege boundary is relaxed to bring it back.
 - **Defender does not scan the runner's `target\`** (a folder exclusion,
   operator-applied on the box, 2026-09-21). Build outputs there go unscanned;
-  sources, the cargo registry, the toolchain and `%TEMP%` stay covered. That
-  is accepted while PRs come only from the operator and the autofix App,
-  since saga is retired before go-public anyway. A PROCESS exclusion is
-  ruled out: `C:\tools\rustup` is runner-writable, so PR code could replace
-  an excluded binary. The measurements live in the infra repo's provisioner
-  header, beside the day-0 steps.
+  sources, the cargo registry, the toolchain and the service account's temp
+  folder stay covered. A PROCESS exclusion is ruled out: `C:\tools\rustup` is
+  runner-writable, so PR code could replace an excluded binary. The
+  measurements live in the infra repo's provisioner header, beside the day-0
+  steps.
+- **The tests' temp files go unscanned too, as a named mask** (since
+  2026-12-21, rr-windows-test-temp-1). The self-hosted lane points nextest's
+  `TEMP` and `TMP` at `target\test-tmp`, emptied before each run, because
+  scanning can make Windows refuse a rename that `proxd join` makes (owed
+  release-readiness/t13/156). The mask hides that failure from CI; it does not
+  fix it, and it ends with the item's fix. The folder has an access list of
+  its own (NETWORK SERVICE, SYSTEM, Administrators), since the store refuses a
+  state directory that grants anyone else.
+- **Who can run code there.** The exclusion was first accepted while PRs came
+  only from the operator and the autofix App. The repository is public now and
+  saga still serves the lane, so that condition no longer holds. `ci.yml`
+  routes a fork's PR to the hosted runner, but that routing is a tripwire, not
+  a security boundary: a fork's run executes the fork's own copy of the file.
+  The boundary is fork-run approval, and never approving one while a
+  self-hosted runner exists
+  ([the go-public transition](self-hosted-ci-runner.md#the-go-public-transition-fleet-wide)).
 
 ## M6 rollout ledger
 
