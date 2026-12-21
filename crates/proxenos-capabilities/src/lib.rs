@@ -42,6 +42,7 @@ pub mod error;
 pub mod grant;
 pub mod pass;
 pub mod policy;
+pub mod seal;
 pub mod seed;
 pub mod store;
 

@@ -16,6 +16,7 @@ use crate::codec::{
     binding_kind_from_str, binding_kind_str, decode_grant, encode_grant, grant_kind_str,
 };
 use crate::error::CapabilityError;
+use crate::seal::MintPermit;
 use crate::{BindingKind, Capability, CapabilityTemplate};
 use proxenos_types::{CapabilityId, CapabilityTemplateId, SessionId, TaskId, UserId};
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
@@ -49,7 +50,27 @@ impl CapabilityStore {
     /// Insert a new capability row. The caller is responsible for
     /// generating the `id` (typically a UUID v4); the engine in 2.4
     /// will own that policy.
-    pub async fn insert_capability(&self, cap: &Capability) -> Result<(), CapabilityError> {
+    ///
+    /// `_permit` is the mint's seal check, still holding the lock it was read
+    /// under: borrowed for the whole insert, so the row lands before a session
+    /// close can seal. It is not compared with `cap` ([`MintPermit`]).
+    ///
+    /// Without one it does not compile ([`MintPermit`] has the version that
+    /// does):
+    ///
+    /// ```compile_fail,E0061
+    /// use proxenos_capabilities::store::CapabilityStore;
+    /// use proxenos_capabilities::{Capability, CapabilityError};
+    ///
+    /// async fn mint(store: &CapabilityStore, cap: &Capability) -> Result<(), CapabilityError> {
+    ///     store.insert_capability(cap).await
+    /// }
+    /// ```
+    pub async fn insert_capability(
+        &self,
+        _permit: &MintPermit<'_>,
+        cap: &Capability,
+    ) -> Result<(), CapabilityError> {
         validate_binding(cap.bound_to_task.is_some(), cap.bound_to_session.is_some())?;
         let payload = encode_grant(&cap.grant);
         let kind = grant_kind_str(&cap.grant);
