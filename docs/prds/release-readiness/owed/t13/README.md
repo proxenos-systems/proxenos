@@ -323,7 +323,7 @@
 
 **[160](./160-identity-capabilities-and-routing-mutants-survive-the-whole-workspace.md)** identity, capabilities and routing mutants survive the whole workspace — Owed · hardening · cost.
 
-**[161](./161-the-daemon-tests-puppet-approval-helpers-outlive-a-killed-test-run.md)** the daemon tests' puppet approval helpers outlive a killed test run — Owed · defect · minor · cost.
+**[161](./161-the-daemon-tests-puppet-approval-helpers-outlive-a-killed-test-run.md)** the daemon tests' puppet approval helpers outlive a killed test run — Fixed · defect · minor · cost. Fixed: PR #977 (2026-12-21) — shipped crates/proxenos-daemon/src/agent/approval_tests.rs::PUPPET_DEADLINE; deviation the ask puppet's two `exec sleep 30` modes stay unwatched, each bounded by 30 s, and on a host without `ps` only the 600 s deadline ends a puppet (Bounds gives the runs and what they do not show); pin proxenos-daemon::a_puppet_exits_when_its_test_process_dies_or_its_deadline_passes; run 20261221-202943Z-13455-000000 MET 0/1; applies when always
 
 **[162](./162-an-egress-tunnel-test-once-timed-out-waiting-for-its-serving-task.md)** An egress tunnel test once timed out waiting for its serving task — Owed · defect · moderate · cost.
 
