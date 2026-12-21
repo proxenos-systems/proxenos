@@ -16,11 +16,20 @@ eight `?` exits of the pre-issue mints (the lifecycle, the network policy, the f
 `SshDial`, the agent forward, and the credential handles' checks and issues). Each leaves the
 empty 0700 directory, as a refused create did before t4/12.
 
+Two more cases leave it. A launch dropped during the create, or during the revoke after a failed
+one (the daemon's shutdown abort), runs neither failure arm; its directory may already hold the
+image. And a prepare that makes the directory and then refuses it (a filesystem that keeps no
+modes) returns before the create.
+
 ## Bounds
 
-- The directory is empty, private, in the user's own collection and keyed by the recipe id; the
-  next launch of that recipe reuses it. A mint fails only on an engine or store fault; a stop
-  needs the caller gone during the launch.
+- The directory is in the user's own collection, keyed by the recipe id, and private unless the
+  prepare refused it as not private; the next launch of that recipe reuses it, or refuses it
+  again. It is empty, except after a launch dropped during the create, where it may hold the image
+  the backend made.
+- A mint fails only on an engine or store fault; a stop needs the caller gone during the launch; a
+  dropped launch needs the daemon to shut down while the create, or the revoke after a failed one,
+  is still running.
 
 ## Candidate fix
 
@@ -28,3 +37,4 @@ empty 0700 directory, as a refused create did before t4/12.
 - For the `?` exits, one exit path for everything after the prepare (the pre-issues in an inner
   function whose error the outer one handles), rather than a guard that removes on drop, which
   would do blocking filesystem work from `Drop`.
+- Neither covers a dropped launch, or a prepare that refuses its own directory.

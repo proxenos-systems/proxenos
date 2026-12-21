@@ -230,8 +230,9 @@ pub enum RecipeLaunchError {
     /// The launch's caller went away (its client disconnected, or the daemon
     /// began shutting down) before the launch minted its pre-issues or before
     /// it began the create (`owed/release-readiness/t13/22`). Either stop
-    /// leaves what a create refusal leaves: a prepared harness folder or image
-    /// directory stays on disk. A stop before the pre-issues minted nothing; a
+    /// leaves a prepared harness folder or image directory on disk (owed
+    /// t4/18: only a create refusal removes the image directory the launch
+    /// made). A stop before the pre-issues minted nothing; a
     /// stop before the create revoked the pre-issues first, and any credential
     /// handle rows stay, disarmed because each use re-validates its revoked
     /// capability. A create already under way is never interrupted; it runs to

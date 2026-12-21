@@ -346,7 +346,9 @@ pub(crate) struct CreatedLevels {
 /// this launch is in flight. That launch either finds its leaf here (the
 /// removal fails, the directory stays) or, if the removal lands between its
 /// adopting this directory and creating its leaf, is refused once with the
-/// folder's I/O error; nothing is removed that holds data.
+/// folder's I/O error; nothing is removed that holds data. Nor is a second
+/// daemon on this account (the reservation is per daemon): one that adopted
+/// this directory and has not made its image yet is refused once.
 pub(crate) fn remove_created_recipe_dir(image: &Path, created: CreatedLevels) -> io::Result<bool> {
     let Some(recipe_dir) = image.parent().filter(|_| created.recipe_dir) else {
         return Ok(false);
