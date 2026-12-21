@@ -118,9 +118,11 @@ async fn do_create(c: CreateUvm, vms: &VmMap, peer: PeerInfo) -> anyhow::Result<
     // principal does not own before HCS sees it — the attachment set is read
     // back from the document itself, never trusted from its builder, and a
     // document HCS could read differently (a repeated key, a device proxd
-    // never emits) is refused outright.
+    // never emits) is refused outright. So is any other setting proxd does not
+    // write, at every level (owed release-readiness/t6/02).
     let attachments =
         proxenos_hcs::document_disk_attachments(&document).map_err(|e| anyhow::anyhow!(e))?;
+    proxenos_hcs::check_document_keys(&document).map_err(|e| anyhow::anyhow!(e))?;
     let peer_sid = peer.sid.clone();
     // HcsCreateComputeSystem is blocking and needs the elevated token the helper
     // holds; spawn_blocking keeps the accept loop responsive. The owner reads
@@ -206,6 +208,47 @@ async fn do_shutdown(s: ShutdownUvm, vms: &VmMap) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Owed release-readiness/t6/02, the helper's own call: a create whose
+    /// document holds a setting proxd does not write is refused by name, and
+    /// no VM is held. Without the check HCS gets the document, and whatever it
+    /// answers does not name the key this way.
+    #[tokio::test]
+    async fn a_create_with_an_unknown_setting_is_refused_before_hcs() {
+        let document = proxenos_hcs::ComputeSystemDocument::new("proxenos")
+            .to_json()
+            .replacen(
+                r#""VirtualMachine":{"#,
+                r#""VirtualMachine":{"GuestState":{},"#,
+                1,
+            );
+        assert!(document.contains("GuestState"), "INSTRUMENT: {document}");
+        let vms: VmMap = Arc::new(Mutex::new(HashMap::new()));
+        let peer = PeerInfo {
+            uid: 0,
+            pid: None,
+            cid: None,
+            vm_id: None,
+            mesh_id: None,
+            sid: None,
+        };
+        let request = HelperRequest {
+            request_id: 7,
+            body: Some(helper_request::Body::Create(CreateUvm {
+                sandbox_id: "test".to_string(),
+                vm_id: Guid::from_bytes([0x5b; 16]).to_string(),
+                document_json: document,
+            })),
+        };
+        let response = process(request, &vms, peer).await;
+        assert!(!response.ok);
+        assert!(
+            response.error.contains("unknown field `GuestState`"),
+            "{}",
+            response.error
+        );
+        assert!(vms.lock().unwrap().is_empty());
+    }
 
     /// Review W1 through the real helper: `run_helper`'s pipe reads back as
     /// owned by this process's own SID through a client handle, and the
