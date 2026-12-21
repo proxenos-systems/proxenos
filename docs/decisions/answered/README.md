@@ -5,6 +5,9 @@ leak (a test fixture, a documented example), passes once a maintainer's ruling
 answers it. The answer is a line in this directory, in the pull request's own
 diff, so its reviewers see exactly which stops it waives and by which ruling.
 
+A JUDGE line (a uuid, for one) fails nothing and takes no answer:
+`scripts/checks.sh range` lists it as JUDGE even when a line here names it.
+
 **The file:** `docs/decisions/answered/<branch>.tsv`, the branch name with `/`
 read as `-` (branch `chore/checks` is `chore-checks.tsv`). One line per answered
 stop, four tab-separated fields:

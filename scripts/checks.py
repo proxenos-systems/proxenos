@@ -3139,8 +3139,9 @@ def plants(t):
     rc, body, out = t.stage(["post", "--pr", "1", "--file", uuidf, "--accepted-sha256", sha256_file(uuidf), "--head",
                              rhead, "--post"] + R, env)
     t.expect("post: a uuid in the text is a JUDGE line, not a stop", body, "r4", ("JUDGE",))
+    calls = t.gh_calls()
     t.check("post: the uuid line is listed, and the text is posted",
-            any("P2-uuid" in l for l in t.row_lines(body, "r4")) and t.gh_calls() == ["POST edit"])
+            any("P2-uuid" in l for l in t.row_lines(body, "r4")) and calls == ["POST edit"], ",".join(calls))
     homef = os.path.join(t.tmp, "home.md")
     open(homef, "w").write("Ran in %s today.\n" % F_HOME)
     rc, body, out = t.stage(["post", "--pr", "1", "--file", homef, "--accepted-sha256", sha256_file(homef), "--head",
