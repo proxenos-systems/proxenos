@@ -890,7 +890,8 @@ links here rather than carrying the detail inline.
   a red scheduled run IS the alarm, and muting it would leave a canary that
   cannot chirp. **Procedure:** edit the
   one `channel` line, sweep locally BEFORE pushing with
-  `cargo +<version> clippy --workspace --all-targets -- -D warnings` plus the
+  `cargo +<version> clippy --workspace --all-targets -- -D warnings` (here
+  with `--features proxenos-prover/smt`, for the prover's SMT code) plus the
   same over `--manifest-path ee/Cargo.toml` (ee/ is not covered by
   `scripts/gate.sh` and is where the drift bit) and over
   `--manifest-path ios/mesh-cert-ffi/Cargo.toml` (CI's `ios` lane holds it to

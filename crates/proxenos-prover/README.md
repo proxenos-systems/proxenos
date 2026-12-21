@@ -29,12 +29,12 @@ Two jobs:
    `Unsat` is a theorem ("no chain ≤ k reaches the target"); `Sat` returns a
    witness chain.
 
-## Build prerequisite: system Z3
+## The `smt` feature and system Z3
 
-This crate links the **system** `libz3` (the `z3` crate's `bundled` feature
-is deliberately *not* enabled). Install Z3 before building this crate or the
-workspace — this is a deliberate, documented exception to the project's
-"zero further setup" rule, parallel to the existing `protoc` requirement:
+Every module here, and the tests, sit behind the `smt` feature, off by
+default: without it the crate is empty and the workspace builds with no Z3.
+With it, the crate links the **system** `libz3` (the `z3` crate's `bundled`
+feature stays off):
 
 | Platform              | Install                       |
 |-----------------------|-------------------------------|
@@ -47,7 +47,12 @@ The floor is **Z3 4.13.3** (`z3-sys` 0.13's supported minimum, Ubuntu 26.04's
 Z3). Ubuntu 22.04/24.04 ship 4.8.12; `z3-sys` warns and builds anyway, with no
 guarantee — install a [Z3 release](https://github.com/Z3Prover/z3/releases) there.
 
-If Z3 is missing, the build fails at link time with an unresolved `libz3`.
+If Z3 is missing, an `smt` build fails at link time with an unresolved `libz3`.
+
+`scripts/gate.sh` and CI build it with `smt` and set `PROXENOS_REQUIRE_SMT=1`
+(any value turns the check on), so a lane that drops the feature fails on
+`smt_feature_is_on` (`tests/smt_feature_guard.rs`) instead of passing with the
+SMT tests unrun.
 
 ## Safety-query discipline
 
@@ -59,8 +64,8 @@ For a safety question, `Reachability::Reachable` is the unsafe verdict and
 ## Tests
 
 ```
-cargo test -p proxenos-prover                  # default 1024 proptest cases
-PROPTEST_CASES=10000 cargo test -p proxenos-prover   # nightly dial-up
+cargo nextest run -p proxenos-prover --features smt                       # default 1024 proptest cases
+PROPTEST_CASES=10000 cargo nextest run -p proxenos-prover --features smt  # nightly dial-up
 ```
 
 The two reference queries (`any_root_makes_exfil_reachable`,

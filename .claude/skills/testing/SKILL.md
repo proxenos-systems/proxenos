@@ -9,6 +9,9 @@ description: How to run Proxenos's tests correctly — cargo-nextest with the se
 Run `scripts/gate.sh` (or `/gate`): the lockfile check, fmt, clippy, the spike
 check, `cargo nextest run --workspace`, `cargo test --doc --workspace`, and
 `cargo doc -D warnings`. Never claim green without `GATE: PASSED`.
+Its workspace steps pass `--features proxenos-prover/smt` (needs system
+`libz3`): a plain `--workspace` run leaves the prover's SMT tests out and
+still passes.
 
 The full tier ALSO runs the app's **desktop** lane (see below). `scripts/gate.sh
 fast` is the inner-loop tier — lockfiles, fmt, clippy, spike check, nextest
@@ -84,11 +87,12 @@ hosts are `unix`, so an item behind `#[cfg(unix)]` (a module, a fn, an import)
 referenced from a file every backend compiles — `control_host.rs`, `codec.rs`,
 a `mod.rs` — compiles on both and fails ONLY on the Windows CI lane, which the
 `pull_request` trigger alone runs. `scripts/gate.sh win` runs the lane's own
-command (`cargo clippy --workspace --all-targets -- -D warnings`) against the
+command (`cargo clippy --workspace --features proxenos-prover/smt --all-targets
+-- -D warnings`) against the
 gnu Windows target locally in ~30 s warm: `cfg(windows)` / `cfg(unix)` and the
 lints resolve the same as on msvc, mingw-w64 builds the C `-sys` crates, and
 nothing links. Then it runs CI's `RUSTDOCFLAGS="-D warnings" cargo doc
---no-deps --workspace` for the host and for that target, because an intra-doc
+--no-deps --workspace --features proxenos-prover/smt` for the host and for that target, because an intra-doc
 link to a cfg-gated item is broken on one target only. Once per host:
 `rustup target add x86_64-pc-windows-gnu` and `brew install mingw-w64`
 (`apt install mingw-w64` / `dnf install mingw64-gcc`).
@@ -103,7 +107,8 @@ the `unused_imports` it uncovered), each red under the splice.
 
 ## Always run the full crate, never just --lib
 `--lib` skips `tests/*.rs` integration tests (counts, seeds, e2e) and has bitten
-CI before. Run the full crate or `cargo nextest run --workspace`.
+CI before. Run the full crate or `cargo nextest run --workspace --features
+proxenos-prover/smt`; for the prover alone, `-p proxenos-prover --features smt`.
 
 ## Doctests are not run by nextest
 The executable `compile_fail` structural-defense doctests
@@ -163,7 +168,11 @@ Exit codes: 0 met · 1 usage · 2 violated · 4 instrument error.
 - **Another crate kills it.** cargo-mutants tests the mutated package ONLY by
   default, so a cross-crate pin (a daemon integration test killing a kernel
   mutant) reads as a survivor. Probe with `mutants-file-workspace` before
-  calling it a gap.
+  calling it a gap. That suite leaves out the prover's differential test, the
+  second check on `proxenos-capabilities/src/grant.rs` and
+  `proxenos-grants/src/binding.rs`: for a survivor there, run the mutant as a
+  patch through `discriminate-package` (`package=proxenos-prover`,
+  `features=smt`, `filter=binary(lattice_differential)`).
 - **Proptest killed it, randomly.** Proptest suites are flaky mutant-killers
   (random seeds); the `*_table` twins are the reliable ones.
 - **A doctest pins it.** nextest runs no doctests, so behaviour pinned only by
@@ -397,7 +406,8 @@ re-verifies.
   2026-10-29 on both boxes: control VIOLATED, splice MET, zero-selected
   `instrument_error`.
 - **A generator's mutant** (one `cargo mutants --list` emits) runs as that one
-  mutant through `mutants-one-workspace`, not as a file sweep: `integrity-file`
+  mutant through `mutants-one-workspace` (which leaves out the prover's
+  differential test, as above), not as a file sweep: `integrity-file`
   sweeps every mutant in the file and can outrun its suite's timeout (134 in
   `host_door.rs` at gortyn/8).
 - **The close text cites, per splice:** ``splice S<n> (`<patch sha256, 16

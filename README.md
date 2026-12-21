@@ -322,13 +322,6 @@ be free for testers); a signed, notarized app or published bundles; and the
   Ubuntu 22.04's `protobuf-compiler` (3.12) — there, install a release binary
   from [protobuf releases](https://github.com/protocolbuffers/protobuf/releases)
   instead (CI's 22.04 app-build lane does the same).
-- **`libz3`** — the Z3 solver, linked by `proxenos-prover` (the bundled-solver feature
-  is deliberately off). **≥ 4.13.3**, the floor `z3-sys` 0.13 supports (Ubuntu 26.04's
-  Z3): Ubuntu 22.04/24.04's `libz3-dev` (4.8.12) is older, and `z3-sys` only warns
-  before building against it — install a [Z3 release](https://github.com/Z3Prover/z3/releases)
-  there instead. On Windows, unpack the release zip and point `Z3_SYS_Z3_HEADER` at
-  its `z3.h` and `LIB` at its `bin` (what CI's Windows lane does), or skip the prover
-  (`--exclude proxenos-prover`).
 - **A container engine** — Podman or Docker on Linux; Docker, Podman or Colima on
   macOS — for the sandbox guest images the `proxenos-sandbox` build script builds
   ([Sandbox images](#sandbox-images)). The musl targets those builds need come with the
@@ -359,13 +352,22 @@ be free for testers); a signed, notarized app or published bundles; and the
 
 | Platform | Install command |
 | --- | --- |
-| Debian / Ubuntu | `sudo apt install protobuf-compiler libz3-dev libseccomp-dev libdbus-1-dev libpcsclite-dev pkg-config` |
-| Fedora | `sudo dnf install protobuf-compiler z3-devel libseccomp-devel dbus-devel pcsc-lite-devel pkgconf-pkg-config` |
-| Arch / Manjaro | `sudo pacman -S protobuf z3 libseccomp dbus pcsclite pkgconf` |
-| openSUSE | `sudo zypper install protobuf-devel z3-devel libseccomp-devel dbus-1-devel pcsc-lite-devel pkg-config` |
-| Alpine | `sudo apk add protoc z3-dev libseccomp-dev dbus-dev pcsc-lite-dev pkgconf` |
-| macOS | `brew install protobuf z3` (and `xcode-select --install` for `swiftc`) |
-| Windows | `protoc` on `PATH`; system Z3 only if building `proxenos-prover` |
+| Debian / Ubuntu | `sudo apt install protobuf-compiler libseccomp-dev libdbus-1-dev libpcsclite-dev pkg-config` |
+| Fedora | `sudo dnf install protobuf-compiler libseccomp-devel dbus-devel pcsc-lite-devel pkgconf-pkg-config` |
+| Arch / Manjaro | `sudo pacman -S protobuf libseccomp dbus pcsclite pkgconf` |
+| openSUSE | `sudo zypper install protobuf-devel libseccomp-devel dbus-1-devel pcsc-lite-devel pkg-config` |
+| Alpine | `sudo apk add protoc libseccomp-dev dbus-dev pcsc-lite-dev pkgconf` |
+| macOS | `brew install protobuf` (and `xcode-select --install` for `swiftc`) |
+| Windows | `protoc` on `PATH` |
+
+**For the prover's SMT tests only: `libz3`.** `proxenos-prover`'s SMT model and its
+differential test sit behind its `smt` feature, off by default, so `cargo build --workspace`
+and every shipped binary need no Z3. `scripts/gate.sh` and CI turn it on. To run them,
+install Z3 **≥ 4.13.3** (`brew install z3`, `apt install libz3-dev`, `dnf install z3-devel`,
+`pacman -S z3`, `zypper install z3-devel`, `apk add z3-dev`; Ubuntu 22.04/24.04 ship 4.8.12,
+so install a [Z3 release](https://github.com/Z3Prover/z3/releases) there; on Windows point
+`Z3_SYS_Z3_HEADER` at its `z3.h` and `LIB` at its `bin`), then
+`cargo nextest run -p proxenos-prover --features smt`.
 
 One Linux *runtime* prerequisite is separate from the build: the virtualized
 (micro-VM) tier runs an external `firecracker` binary (v1.16.2 or a later v1.16.x —
@@ -408,7 +410,7 @@ Atomic Fedora variants don't expose `dnf` on the host filesystem. Use Homebrew a
 `pkg-config` at the brew prefix:
 
 ```sh
-brew install protobuf z3 libseccomp dbus
+brew install protobuf libseccomp dbus
 export PKG_CONFIG_PATH=/home/linuxbrew/.linuxbrew/lib/pkgconfig:/home/linuxbrew/.linuxbrew/share/pkgconfig:/home/linuxbrew/.linuxbrew/opt/dbus/lib/pkgconfig
 # proxenos-factor links the image's own libpcsclite.so.1 — the one its pcscd
 # speaks — never a brew copy:

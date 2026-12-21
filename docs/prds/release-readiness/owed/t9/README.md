@@ -296,15 +296,15 @@
 
 **[146](./146-the-disclosure-scan-rules-a-line-ok-when-a-tracked-claude-folder-path-sits-beside-a-non-relative-one.md)** The disclosure scan rules a line ok when a tracked repository-relative path into the Claude folder sits beside a non-relative one — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t9/147: unfiled -->
+**[147](./147-ci-jobs-that-never-build-the-prover-still-install-z3.md)** CI jobs that never build the prover still install z3 — Owed · deferred-refinement · later-phase.
 
-<!-- owed/release-readiness/t9/148: unfiled -->
+**[148](./148-the-prover-s-chain-check-has-no-pin-on-its-read-and-write-monotonicity-edges.md)** The prover's chain check has no pin on its read and write monotonicity edges — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t9/149: unfiled -->
+**[149](./149-the-whole-workspace-mutation-suites-do-not-run-the-prover-s-differential-test.md)** The whole-workspace mutation suites do not run the prover's differential test — Owed · limitation · later-phase.
 
 <!-- owed/release-readiness/t9/150: unfiled -->
 
-<!-- owed/release-readiness/t9/151: unfiled -->
+**[151](./151-the-prover-s-build-script-does-not-run-again-when-libz3-is-installed-after-a-failed-build.md)** The prover's build script does not run again when libz3 is installed after a failed build — Owed · limitation · later-phase.
 
 <!-- owed/release-readiness/t9/152: unfiled -->
 
@@ -323,5 +323,25 @@
 <!-- owed/release-readiness/t9/159: unfiled -->
 
 <!-- owed/release-readiness/t9/160: unfiled -->
+
+<!-- owed/release-readiness/t9/161: unfiled -->
+
+<!-- owed/release-readiness/t9/162: unfiled -->
+
+<!-- owed/release-readiness/t9/163: unfiled -->
+
+<!-- owed/release-readiness/t9/164: unfiled -->
+
+<!-- owed/release-readiness/t9/165: unfiled -->
+
+<!-- owed/release-readiness/t9/166: unfiled -->
+
+<!-- owed/release-readiness/t9/167: unfiled -->
+
+<!-- owed/release-readiness/t9/168: unfiled -->
+
+<!-- owed/release-readiness/t9/169: unfiled -->
+
+<!-- owed/release-readiness/t9/170: unfiled -->
 
 <!-- tracker:index:end -->

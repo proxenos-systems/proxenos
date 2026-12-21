@@ -59,11 +59,14 @@ See the build prerequisites in [`README.md`](README.md). Every change must leave
 
 ```
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo nextest run --workspace
-cargo test --doc --workspace
-RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace
+cargo clippy --workspace --features proxenos-prover/smt --all-targets -- -D warnings
+cargo nextest run --workspace --features proxenos-prover/smt
+cargo test --doc --workspace --features proxenos-prover/smt
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --features proxenos-prover/smt
 ```
+
+The feature needs system `libz3`. Without the feature, these commands leave out the
+prover's SMT code and tests.
 
 Dependencies must be license-compatible with AGPL-3.0 outbound distribution;
 `cargo deny check licenses` (config in `deny.toml`) enforces this.

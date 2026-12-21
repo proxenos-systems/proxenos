@@ -78,7 +78,7 @@ jobs:
           touch "$img"
           echo "PROXENOS_PREBUILT_BASE_IMAGE=$img" >> "$GITHUB_ENV"
       - name: clippy (workspace, beta)
-        run: cargo +beta clippy --workspace --all-targets -- -D warnings
+        run: cargo +beta clippy --workspace --features proxenos-prover/smt --all-targets -- -D warnings
       - name: clippy (ee/, beta)
         # ee/ is a separate workspace that no root job covers, and it is where
         # the floating channel actually bit (#235). Runs even when the workspace
@@ -97,9 +97,10 @@ jobs:
         with:
           tool: protoc
       - name: clippy (workspace, beta)
-        # The `windows` job's exclusion and its reasoning: no system libz3 on
-        # the runner, and on a Windows target build.rs short-circuits every
-        # image to a placeholder, so no hatch is needed. This lane exists
-        # because the historical bite class is a cfg(windows)-only lint,
-        # structurally invisible to any mac- or linux-side sweep.
-        run: cargo +beta clippy --workspace --exclude proxenos-prover --all-targets -- -D warnings
+        # The prover is linted with its default features, which need no system
+        # libz3 (this runner has none); beta-linux lints its `smt` code.
+        # On a Windows target build.rs short-circuits every image to a
+        # placeholder, so no hatch is needed. This lane exists because the
+        # historical bite class is a cfg(windows)-only lint, structurally
+        # invisible to any mac- or linux-side sweep.
+        run: cargo +beta clippy --workspace --all-targets -- -D warnings

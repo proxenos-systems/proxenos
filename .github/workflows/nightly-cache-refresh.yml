@@ -438,15 +438,15 @@ jobs:
       # run (no --no-run), and nextest has already built their libraries.
       - name: clippy (full workspace)
         shell: bash
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --features proxenos-prover/smt --all-targets -- -D warnings
       - name: nextest (build only)
         env:
           PROXENOS_RUN_WINDOWS_IPC_TESTS: "1"
         shell: bash
-        run: cargo nextest run --workspace --profile ci --color never --no-run
+        run: cargo nextest run --workspace --features proxenos-prover/smt --profile ci --color never --no-run
       - name: rustdoc
         shell: bash
-        run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace
+        run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --features proxenos-prover/smt
       - name: Cache report
         # ci.yml's windows step, verbatim. KEEP IN LOCKSTEP with it. After a
         # refused wipe this sizes the target/ that was left in place.
@@ -587,15 +587,15 @@ jobs:
       # build), doctests (compiled when run), and the factor-FFI, approval
       # helper and test-binary exec steps (their own targets, or no build).
       - name: clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --features proxenos-prover/smt --all-targets -- -D warnings
       - name: test binaries (nextest, build only)
         # The lane builds these through scripts/warm-macos-test-binaries.sh
         # (`cargo nextest list --profile ci`), the same build.
-        run: cargo nextest run --workspace --profile ci --no-run
+        run: cargo nextest run --workspace --profile ci --features proxenos-prover/smt --no-run
       - name: doc
         env:
           RUSTDOCFLAGS: -D warnings
-        run: cargo doc --no-deps --workspace
+        run: cargo doc --no-deps --workspace --features proxenos-prover/smt
       - name: clippy (proxenos-app, desktop)
         run: cargo clippy -p proxenos-app --features desktop --all-targets -- -D warnings
       - name: test binaries (proxenos-app, desktop, build only)

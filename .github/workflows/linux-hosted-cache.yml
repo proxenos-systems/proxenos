@@ -51,6 +51,7 @@ permissions:
 env:
   CARGO_INCREMENTAL: "0"
   CARGO_TERM_COLOR: always
+  PROXENOS_REQUIRE_SMT: "1"
 
 # Per ref, so a dispatch on a branch (which never saves) lands in its own
 # group and cannot touch main's. Never cancel: a refresh in progress is never
@@ -110,7 +111,10 @@ jobs:
       # (the gate table holds the two lists together).
       - name: clippy
         if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
-        run: cargo clippy --workspace --exclude proxenos-factor --exclude proxenos-piv-card --all-targets -- -D warnings
+        run: cargo clippy --workspace --exclude proxenos-factor --exclude proxenos-piv-card --features proxenos-prover/smt --all-targets -- -D warnings
+      - name: clippy (proxenos-prover, default features)
+        if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
+        run: cargo clippy -p proxenos-prover --all-targets -- -D warnings
       - name: spike check (the ceremony tools build)
         if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
         run: >-
@@ -126,7 +130,7 @@ jobs:
           --lib --bin mesh-root --test compose_mint --test coord_publish_hosted --no-run
       - name: build the tests (nextest --no-run)
         if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
-        run: cargo nextest run --workspace --exclude proxenos-factor --exclude proxenos-piv-card --profile ci --no-run
+        run: cargo nextest run --workspace --exclude proxenos-factor --exclude proxenos-piv-card --profile ci --features proxenos-prover/smt --no-run
       - name: no-mesh opt-out build
         if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
         run: |

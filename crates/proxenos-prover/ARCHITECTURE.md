@@ -113,8 +113,9 @@ precomputed subset bits if performance ever demands it.
 ## What it depends on
 
 `proxenos-capabilities` (the `HostPattern` / lattice it mirrors) and
-`proxenos-types`. It links the system `libz3` (see `README.md`). It pulls in
-no daemon/runtime crate and is reachable from nothing on the request path.
+`proxenos-types`. Under its `smt` feature (off by default) it links the system
+`libz3` (see `README.md`). It pulls in no daemon/runtime crate and is reachable
+from nothing on the request path.
 `proxenos-grants` is a **dev-dependency only** — the differential's Rust
 side. `src/` never touches grants types, which structurally enforces the
 two-implementations independence rule (`grant_lattice_smt` cannot become a

@@ -30,6 +30,11 @@
 //! checks the Rust impl against hand-written table expectations; this checks
 //! it against an independent formalization. Default 1024 cases; override with
 //! `PROPTEST_CASES` (the nightly lane runs `PROPTEST_CASES=10000`).
+//!
+//! Behind the `smt` feature, as the whole crate is; `smt_feature_guard.rs`
+//! fails a gate or CI run that drops it.
+
+#![cfg(feature = "smt")]
 
 use proptest::prelude::*;
 use proxenos_capabilities::HostPattern;
