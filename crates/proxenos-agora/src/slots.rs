@@ -218,9 +218,14 @@ impl MeshSlot {
         self.horizon.load(Ordering::Acquire)
     }
 
-    /// Whether `id` is in this slot's verified membership set.
+    /// Whether `id` is a member of this slot's mesh now.
     pub fn is_member(&self, id: &[u8; 32]) -> bool {
         self.state.is_member(id)
+    }
+
+    /// [`is_member`](Self::is_member) at an instant the caller already holds.
+    pub fn is_member_at(&self, id: &[u8; 32], now: u64) -> bool {
+        self.state.is_member_at(id, now)
     }
 
     /// Whether [`SlotRegistry::prune`] has dropped this slot from the registry.
@@ -319,7 +324,7 @@ impl MeshSlot {
     ) -> bool {
         !self.detached()
             && !self.entitlement_lapsed(now, slack_secs)
-            && (self.is_member(peer) || self.is_warming(now, warming_secs))
+            && (self.is_member_at(peer, now) || self.is_warming(now, warming_secs))
     }
 
     /// Per-slot install: the AgoraState gate wholesale (verify-against-pinned-
@@ -1715,6 +1720,30 @@ mod tests {
         assert!(!reg.any_admits(&stranger, *NOW + WARMING));
     }
 
+    /// A member's certificate can lapse with no install behind it. Both
+    /// instants are inside the slot's warming window, so the refusal is also
+    /// the proof that a filled slot whose members have all lapsed does not
+    /// warm again.
+    #[test]
+    fn a_lapsed_member_is_admitted_nowhere_and_reopens_no_window() {
+        let reg = registry();
+        let root = MeshRoot::generate();
+        let idv = ids(2);
+        let (member, stranger) = (idv[0], idv[1]);
+        let end = *NOW + 100;
+        assert!(end + 1 < *NOW + WARMING, "inside the window");
+        let slot = gate_pins::filled(&reg, &root, &[(member, gate_pins::OTHER, end)], *NOW);
+        slot.ratchet(*NOW + 10 * SLACK);
+
+        assert!(slot.admits_session(&member, end, WARMING, SLACK));
+        assert!(reg.any_admits(&member, end), "its last second");
+
+        assert!(!slot.admits_session(&member, end + 1, WARMING, SLACK));
+        assert!(!reg.any_admits(&member, end + 1));
+        assert!(!slot.is_warming(end + 1, WARMING));
+        assert!(!reg.any_admits(&stranger, end + 1));
+    }
+
     #[test]
     fn sighup_clears_the_epoch_floors_and_unstrands_the_slot() {
         // The P32 recovery lever. A relay whose floor lags a revocation it
@@ -2321,7 +2350,7 @@ mod tests {
                 }
             );
             assert!(
-                slot.is_member(&sub),
+                slot.is_member_at(&sub, T0),
                 "the committed set names the submitter"
             );
             assert_eq!(floor(&reg, &slot), 2, "the commit advanced the floor");
@@ -2687,7 +2716,7 @@ mod tests {
                 InstallOutcome::Installed { epoch: 2, .. }
             ));
             assert!(
-                !slot.is_member(&sub),
+                !slot.is_member_at(&sub, early),
                 "ceiling-dropped at the install's clock"
             );
             assert_eq!(
@@ -2699,7 +2728,7 @@ mod tests {
                 slot.reevaluate(later),
                 InstallOutcome::Installed { epoch: 2, .. }
             ));
-            assert!(slot.is_member(&sub), "healed at the same epoch");
+            assert!(slot.is_member_at(&sub, later), "healed at the same epoch");
             assert_eq!(
                 slot.door_offer(&bytes, sub, later),
                 DoorDecision::AlreadyCurrent

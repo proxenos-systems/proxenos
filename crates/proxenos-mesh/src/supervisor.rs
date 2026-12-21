@@ -20949,6 +20949,8 @@ mod tests {
                     rig.core.agent_slots.insert(rig.ids[1], full);
                 }
                 rig.register();
+                // One request answered: the loop is past its entry check.
+                rig.ask(&ask(&rig)).await;
                 let logged = crate::carrier::testing::Warns::default();
                 let _guard = tracing::subscriber::set_default(logged.clone());
                 let mut lines = vec![];

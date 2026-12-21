@@ -46,7 +46,7 @@ use crate::coord::{
     FetchNotNewer, FetchRefused, FetchSendMeYours, NodeAddr, Notify, PublishInstalled,
     PublishRefused, coord_request, coord_response, read_frame, write_frame,
 };
-use crate::supervisor::hex;
+use crate::supervisor::{hex, now_unix};
 use crate::{CLOSE_PROTOCOL_ERROR, CLOSE_REVOKED, CLOSE_SHUTDOWN};
 
 /// How long a HOSTED coord connection may stay in Phase 1 before it is closed
@@ -220,6 +220,18 @@ pub trait CoordInstallSink: Send + Sync {
     async fn publish(&self, peer: MeshId, bytes: Vec<u8>) -> InstallDisposition;
 }
 
+/// Whether `id` is a member of `set` at `now`: named by the installed
+/// snapshot, with a certificate that has not lapsed since. The one question
+/// every live-peer check here and in agora asks, so that a lapse ends a
+/// membership without waiting for the next install.
+///
+/// Fail closed: nobody is a member of a set whose lock is poisoned, nor at
+/// `now == 0`, which is what `now_unix` answers when the clock cannot be read
+/// and which every certificate would otherwise outlive.
+pub fn member_at(set: &RwLock<AuthorizedSet>, id: &MeshId, now: u64) -> bool {
+    now != 0 && set.read().is_ok_and(|s| s.contains_at(id, now))
+}
+
 /// The serving state — a projection over the host persona's own trust
 /// state, plus the two pieces only the serving role needs: the
 /// full-fidelity directory (the supervisor's lossy consumer projection is a
@@ -275,13 +287,15 @@ impl CoordServerState {
             .epoch()
     }
 
-    /// Whether `id` is in the installed set (the revocation probe). Fail
-    /// closed on a poisoned lock, like every other consumer of the set.
+    /// Whether `id` is a member now (the revocation and lapse probe; see
+    /// [`member_at`]).
     pub fn is_member(&self, id: &[u8; 32]) -> bool {
-        self.authorized
-            .read()
-            .map(|s| s.contains(id))
-            .unwrap_or(false)
+        self.is_member_at(id, now_unix())
+    }
+
+    /// [`is_member`](Self::is_member) at an instant the caller already holds.
+    pub fn is_member_at(&self, id: &[u8; 32], now: u64) -> bool {
+        member_at(&self.authorized, id, now)
     }
 
     /// Subscribe to install pushes (per-conn notify + revocation recheck).
@@ -349,13 +363,16 @@ impl CoordServerState {
         Ok(())
     }
 
-    /// The advisory directory listing (current members' entries).
+    /// The advisory directory listing (current members' entries). Filtered
+    /// here too, because a certificate can lapse with no install to prune it.
     pub fn directory_list(&self) -> Vec<NodeAddr> {
+        let now = now_unix();
         self.directory
             .read()
             .unwrap_or_else(PoisonError::into_inner)
-            .values()
-            .cloned()
+            .iter()
+            .filter(|(id, _)| self.is_member_at(id, now))
+            .map(|(_, entry)| entry.clone())
             .collect()
     }
 
@@ -375,17 +392,14 @@ impl CoordServerState {
     /// can remove members (a cert that expired since the install) but has no
     /// new epoch to push.
     pub fn prune_directory(&self, epoch: u64) {
+        let now = now_unix();
         let pruned: usize = {
             let mut dir = self
                 .directory
                 .write()
                 .unwrap_or_else(PoisonError::into_inner);
             let before = dir.len();
-            let set = self
-                .authorized
-                .read()
-                .unwrap_or_else(PoisonError::into_inner);
-            dir.retain(|id, _| set.contains(id));
+            dir.retain(|id, _| self.is_member_at(id, now));
             before - dir.len()
         };
         if pruned > 0 {
@@ -922,6 +936,7 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use proxenos_ipc::{CloseCause, MeshError, MeshStream, PathMetrics, PlainMeshStream};
+    use proxenos_mesh_cert::{CapabilityKey, CertPayload, MeshRoot, VerifierPolicy};
 
     use super::*;
 
@@ -1452,6 +1467,153 @@ mod tests {
             assert_at_the_deadline(took, &format!("opens: {opens}"));
             assert_eq!(conn.closes(), [], "opens: {opens}");
         }
+    }
+
+    const OTHER: MeshId = [9u8; 32];
+
+    /// A set verified at `at`, one keyed member per row, each with the last
+    /// second of its certificate.
+    fn set_at(at: u64, members: &[(MeshId, u64)]) -> AuthorizedSet {
+        let root = MeshRoot::generate();
+        let certs: Vec<_> = members
+            .iter()
+            .enumerate()
+            .map(|(i, (id, not_after_unix))| {
+                root.mint(CertPayload {
+                    endpoint_id: id.to_vec(),
+                    device_uuid: format!("00000000-0000-4000-8000-0000000000{i:02x}"),
+                    user_id: "u".to_string(),
+                    role: "member".to_string(),
+                    chain_depth: 1,
+                    not_after_unix: *not_after_unix,
+                    capability_pubkey: CapabilityKey::generate().public_bytes().to_vec(),
+                    ..Default::default()
+                })
+                .expect("mint")
+            })
+            .collect();
+        let set = AuthorizedSet::from_snapshot(
+            &root.sign_snapshot(1, &certs, &[]).expect("sign"),
+            &root.root_public_sec1(),
+            at,
+            VerifierPolicy::AllowDevSoftware,
+        )
+        .expect("the snapshot verifies");
+        assert_eq!(set.len(), members.len(), "every row is a member at `at`");
+        set
+    }
+
+    /// [`PEER`] in the installed set, its certificate a minute past its end,
+    /// beside [`OTHER`], whose certificate is good.
+    fn peer_lapsed() -> AuthorizedSet {
+        let now = now_unix();
+        set_at(now - 3600, &[(PEER, now - 60), (OTHER, now + 86_400)])
+    }
+
+    #[test]
+    fn a_membership_ends_with_its_certificate_and_fails_closed() {
+        const END: u64 = 1_790_000_000;
+        let set = Arc::new(RwLock::new(set_at(END - 3600, &[(PEER, END)])));
+        for (id, now, member, row) in [
+            (PEER, END - 1, true, "inside its life"),
+            (PEER, END, true, "its last second"),
+            (PEER, END + 1, false, "one second past"),
+            (OTHER, END, false, "never named"),
+            (PEER, 0, false, "a clock that cannot be read"),
+        ] {
+            assert_eq!(member_at(&set, &id, now), member, "{row}");
+        }
+
+        let held = set.clone();
+        let _ = std::thread::spawn(move || {
+            let _guard = held.write().unwrap();
+            panic!("an install that dies in its write");
+        })
+        .join();
+        assert!(set.is_poisoned());
+        assert!(!member_at(&set, &PEER, END), "a poisoned set");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_single_mesh_peer_whose_certificate_lapsed_is_closed_as_revoked() {
+        for policy in POLICIES {
+            let state = one_member();
+            *state.authorized.write().unwrap() = peer_lapsed();
+            let conn = OneStreamConn::new(None, None);
+
+            serve_single(&conn, &state, &CancellationToken::new(), policy).await;
+
+            assert_eq!(
+                conn.closes(),
+                [(CLOSE_REVOKED, b"revoked".to_vec())],
+                "{policy:?}"
+            );
+        }
+    }
+
+    /// The certificate runs out while the loop is inside its read. No install
+    /// is announced, because a lapse has none.
+    #[tokio::test(start_paused = true)]
+    async fn a_single_mesh_request_finished_after_the_lapse_is_not_answered() {
+        let (mut theirs, ours) = tokio::io::duplex(1024);
+        let conn = OneStreamConn::new(Some(ours), None);
+        let request = fetch_frame().await;
+        let (last, head) = request.split_last().unwrap();
+        let (state, never) = (one_member(), CancellationToken::new());
+
+        let client = async {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            theirs.write_all(head).await.unwrap();
+            // As above: after this the loop is waiting for the last byte.
+            tokio::time::sleep(Duration::from_millis(1)).await;
+            *state.authorized.write().unwrap() = peer_lapsed();
+            theirs.write_all(&[*last]).await.unwrap();
+            let mut answer = Vec::new();
+            theirs.read_to_end(&mut answer).await.unwrap();
+            answer
+        };
+        let (_, answer) = tokio::join!(
+            serve_single(&conn, &state, &never, CarrierPolicy::Agora),
+            client,
+        );
+
+        assert_eq!(answer, b"", "a lapsed peer was answered");
+        assert_eq!(conn.closes(), [(CLOSE_REVOKED, b"revoked".to_vec())]);
+    }
+
+    /// Both members publish, then [`PEER`]'s certificate lapses.
+    fn directory_with_a_lapsed_entry() -> Arc<CoordServerState> {
+        let state = one_member();
+        let end = now_unix() + 86_400;
+        *state.authorized.write().unwrap() = set_at(now_unix(), &[(PEER, end), (OTHER, end)]);
+        for id in [PEER, OTHER] {
+            let mut entry = entry_of(300, 1);
+            entry.endpoint_id = id.to_vec();
+            state.directory_publish(id, entry).unwrap();
+        }
+        *state.authorized.write().unwrap() = peer_lapsed();
+        state
+    }
+
+    /// Read from the map: the listing has a filter of its own.
+    #[test]
+    fn a_prune_drops_a_lapsed_members_entry() {
+        let state = directory_with_a_lapsed_entry();
+        assert_eq!(state.directory.read().unwrap().len(), 2, "both published");
+        state.prune_directory(1);
+        let left: Vec<MeshId> = state.directory.read().unwrap().keys().copied().collect();
+        assert_eq!(left, [OTHER]);
+    }
+
+    #[test]
+    fn the_listing_omits_a_lapsed_member_before_any_install() {
+        let state = directory_with_a_lapsed_entry();
+        let listed: Vec<Vec<u8>> = state
+            .directory_list()
+            .into_iter()
+            .map(|e| e.endpoint_id)
+            .collect();
+        assert_eq!(listed, [OTHER.to_vec()]);
     }
 
     /// [`PEER`]'s entry with `services` names, its relay address padded until
