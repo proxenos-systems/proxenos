@@ -6,7 +6,9 @@ body:
     attributes:
       value: |
         Thanks for the report. A security problem goes through private
-        vulnerability reporting instead (see SECURITY.md), not here.
+        vulnerability reporting instead (see the
+        [security policy](https://github.com/proxenos-systems/proxenos/security/policy)),
+        not here.
 
         This issue is public. Do not paste secrets: no API keys, tokens or
         passwords, no log lines that carry one, and no paths under your home
@@ -23,7 +25,7 @@ body:
     attributes:
       label: Proxenos version
       description: Output of `proxd --version`.
-      placeholder: proxd 0.31.1
+      placeholder: proxd 0.x.y
     validations:
       required: true
   - type: input
