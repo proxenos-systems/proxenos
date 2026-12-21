@@ -12,10 +12,10 @@
 
 #[test]
 fn smt_feature_is_on() {
-    let required = std::env::var_os("PROXENOS_REQUIRE_SMT").is_some_and(|v| v == "1");
+    let required = std::env::var_os("PROXENOS_REQUIRE_SMT").is_some();
     assert!(
         !required || cfg!(feature = "smt"),
-        "PROXENOS_REQUIRE_SMT=1 but proxenos-prover was built without its `smt` feature, \
+        "PROXENOS_REQUIRE_SMT is set but proxenos-prover was built without its `smt` feature, \
          so the SMT tests did not run: add `--features proxenos-prover/smt` (needs system libz3)"
     );
 }

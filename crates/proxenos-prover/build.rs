@@ -3,6 +3,8 @@
 
 //! Build script: make the system Z3 linkable on macOS Homebrew.
 //!
+//! Only the `smt` feature links Z3, so without it this script does nothing.
+//!
 //! `z3-sys` emits `cargo:rustc-link-lib=z3`, but the macOS system linker
 //! does not search Homebrew's prefix (`/opt/homebrew` on Apple Silicon,
 //! `/usr/local` on Intel), so linking test/bin targets fails with
@@ -14,6 +16,10 @@
 use std::path::Path;
 
 fn main() {
+    if std::env::var_os("CARGO_FEATURE_SMT").is_none() {
+        return;
+    }
+
     // Use the *target* OS (set by cargo) so this stays correct under
     // cross-compilation, not the host the build script runs on.
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {

@@ -359,6 +359,10 @@ expect = "pass"
 timeout = "45m"
 description = "the workspace test run (the gate's nextest tier)"
 
+# Builds without proxenos-prover's `smt`, so the prover's differential test,
+# the second check on proxenos-capabilities' src/grant.rs and proxenos-grants'
+# src/binding.rs, is not in it: to run a splice there against that test, use
+# discriminate-package with package = proxenos-prover, features = smt.
 [suite.discriminate]
 cmd = ["cargo", "nextest", "run", "--workspace", "-E", "{filter}"]
 params = ["filter"]
@@ -595,6 +599,11 @@ description = "per-test-binary diagnostic: which mutants THIS binary kills"
 # PROXENOS_REQUIRE_SMT can go here: cargo-mutants builds the baseline with
 # --package=<the mutated crate>, which refuses another crate's feature, and
 # the variable would fail the guard in every mutant's workspace test run.
+# So the prover's differential test does not run here either: a mutant in
+# proxenos-capabilities' src/grant.rs or proxenos-grants' src/binding.rs that
+# only it kills reads MISSED. Before calling one there a gap, make it a patch
+# and run discriminate-package with package = proxenos-prover, features = smt
+# (owed/release-readiness/t9/149).
 [suite.mutants-file-workspace]
 cmd = ["cargo", "mutants", "--file", "{file}", "--test-tool=nextest", "--test-workspace=true"]
 params = ["file"]
@@ -637,6 +646,11 @@ description = "per-binary attribution sweep with {jobs} parallel jobs"
 # PROXENOS_REQUIRE_SMT can go here: cargo-mutants builds the baseline with
 # --package=<the mutated crate>, which refuses another crate's feature, and
 # the variable would fail the guard in every mutant's workspace test run.
+# So the prover's differential test does not run here either: a mutant in
+# proxenos-capabilities' src/grant.rs or proxenos-grants' src/binding.rs that
+# only it kills reads MISSED. Before calling one there a gap, make it a patch
+# and run discriminate-package with package = proxenos-prover, features = smt
+# (owed/release-readiness/t9/149).
 [suite.mutants-one-workspace]
 cmd = ["cargo", "mutants", "--file", "{file}", "--re", "{mutant}", "--test-workspace=true", "--test-tool=nextest", "--jobs", "{jobs}"]
 params = ["file", "mutant", "jobs"]

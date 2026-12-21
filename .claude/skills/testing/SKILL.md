@@ -168,7 +168,11 @@ Exit codes: 0 met · 1 usage · 2 violated · 4 instrument error.
 - **Another crate kills it.** cargo-mutants tests the mutated package ONLY by
   default, so a cross-crate pin (a daemon integration test killing a kernel
   mutant) reads as a survivor. Probe with `mutants-file-workspace` before
-  calling it a gap.
+  calling it a gap. That suite leaves out the prover's differential test, the
+  second check on `proxenos-capabilities/src/grant.rs` and
+  `proxenos-grants/src/binding.rs`: for a survivor there, run the mutant as a
+  patch through `discriminate-package` (`package=proxenos-prover`,
+  `features=smt`).
 - **Proptest killed it, randomly.** Proptest suites are flaky mutant-killers
   (random seeds); the `*_table` twins are the reliable ones.
 - **A doctest pins it.** nextest runs no doctests, so behaviour pinned only by
@@ -402,7 +406,8 @@ re-verifies.
   2026-10-29 on both boxes: control VIOLATED, splice MET, zero-selected
   `instrument_error`.
 - **A generator's mutant** (one `cargo mutants --list` emits) runs as that one
-  mutant through `mutants-one-workspace`, not as a file sweep: `integrity-file`
+  mutant through `mutants-one-workspace` (which leaves out the prover's
+  differential test, as above), not as a file sweep: `integrity-file`
   sweeps every mutant in the file and can outrun its suite's timeout (134 in
   `host_door.rs` at gortyn/8).
 - **The close text cites, per splice:** ``splice S<n> (`<patch sha256, 16

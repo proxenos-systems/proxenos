@@ -97,9 +97,10 @@ jobs:
         with:
           tool: protoc
       - name: clippy (workspace, beta)
-        # The `windows` job's exclusion and its reasoning: no system libz3 on
-        # the runner, and on a Windows target build.rs short-circuits every
-        # image to a placeholder, so no hatch is needed. This lane exists
-        # because the historical bite class is a cfg(windows)-only lint,
-        # structurally invisible to any mac- or linux-side sweep.
-        run: cargo +beta clippy --workspace --exclude proxenos-prover --all-targets -- -D warnings
+        # The prover is linted with its default features: its `smt` code needs
+        # a system libz3, which this runner lacks, and beta-linux lints that
+        # code. On a Windows target build.rs short-circuits every image to a
+        # placeholder, so no hatch is needed. This lane exists because the
+        # historical bite class is a cfg(windows)-only lint, structurally
+        # invisible to any mac- or linux-side sweep.
+        run: cargo +beta clippy --workspace --all-targets -- -D warnings

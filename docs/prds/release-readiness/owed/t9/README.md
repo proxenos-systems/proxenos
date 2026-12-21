@@ -300,7 +300,7 @@
 
 **[148](./148-the-prover-s-chain-check-has-no-pin-on-its-read-and-write-monotonicity-edges.md)** The prover's chain check has no pin on its read and write monotonicity edges — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t9/149: unfiled -->
+**[149](./149-the-whole-workspace-mutation-suites-do-not-run-the-prover-s-differential-test.md)** The whole-workspace mutation suites do not run the prover's differential test — Owed · limitation · later-phase.
 
 <!-- owed/release-readiness/t9/150: unfiled -->
 
