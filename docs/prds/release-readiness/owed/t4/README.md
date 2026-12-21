@@ -25,7 +25,7 @@
 
 **[11](./11-the-guest-wide-writeback-sysctls-cost-on-a-workspace-share-is-unmeasured.md)** The guest-wide writeback sysctls' cost on a workspace share is unmeasured — Owed · limitation · later-phase.
 
-**[12](./12-a-vm-tier-create-refusal-leaves-the-recipe-directory.md)** A VM-tier create refusal leaves the recipe's directory behind — Owed · defect · low · later-phase.
+**[12](./12-a-vm-tier-create-refusal-leaves-the-recipe-directory.md)** A VM-tier create refusal leaves the recipe's directory behind — Fixed · defect · low · later-phase. Fixed: PR #978 (2026-12-21) — shipped crates/proxenos-kernel/src/harness_folder.rs::remove_created_recipe_dir; deviation only the recipe's own directory is removed and never the collection, which every recipe shares, two launches the removal does not exclude are each refused once with no data lost (a folder-tier launch of the same recipe after an in-place kind change, and a second daemon on the same account that adopted the directory and has not made its image yet), and the exits before the create still leave the directory (owed t4/18); pin crates/proxenos-kernel::a_refused_vm_tier_create_leaves_no_recipe_dir_it_created; run 20261221-205541Z-2104369-000000 MET 0/1; applies when the harness role is the recipe's image, on Linux Firecracker and Windows HCS
 
 **[13](./13-a-yellow-then-red-caution-sign-for-cert-and-grant-set-lapse.md)** a yellow, then red, caution sign for cert and grant-set lapse — Owed · deferred-feature · cost.
 
