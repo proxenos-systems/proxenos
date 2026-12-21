@@ -3058,8 +3058,8 @@ async fn a_refused_vm_tier_create_keeps_a_recipe_dir_that_existed() {
 /// that fails on the capability store, before the registry is asked, removes
 /// the recipe directory too. The trigger spoils the lifecycle capability's
 /// payload as it is minted, so the mint succeeds and the create's own read of
-/// that row fails to decode. A failure any earlier would leave the directory
-/// (owed t4/18) and fail this test.
+/// that row fails to decode. Only a read of that row gives this error, so the
+/// launch reached the create.
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 #[tokio::test]
 async fn a_create_failing_on_the_capability_store_leaves_no_recipe_dir() {
@@ -3081,7 +3081,13 @@ async fn a_create_failing_on_the_capability_store_leaves_no_recipe_dir() {
     let err = recipe_launch(&h.kernel, h.user, h.session, id, params())
         .await
         .expect_err("the lifecycle row does not decode");
-    assert!(matches!(&err, RecipeLaunchError::Capability(_)), "{err}");
+    assert!(
+        matches!(
+            &err,
+            RecipeLaunchError::Capability(proxenos_capabilities::CapabilityError::GrantDecode(_))
+        ),
+        "{err}"
+    );
     assert!(
         fake.creates.lock().unwrap().is_empty(),
         "never reached the registry"
