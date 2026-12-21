@@ -626,17 +626,6 @@ def row_body_ids(rep, msg_text, label):
     return rep.row("r7", title, "PASS")
 
 
-def row_deskid(rep, texts):
-    hits = []
-    for name, data in texts:
-        for n, l in enumerate(data.splitlines(), 1):
-            if re.search(r"\barb-[0-9]+", l):
-                hits.append("stop: %s line %d%s" % (name, n, "" if rep.public else " | " + l))
-    if hits:
-        return rep.row("r5", "no arb-N desk id", "FAIL", hits)
-    return rep.row("r5", "no arb-N desk id", "PASS")
-
-
 def row_body_length(rep, msg_text):
     n = len([l for l in msg_text.splitlines() if not l.startswith("#")])
     if n > 40:
@@ -1100,9 +1089,9 @@ def stage_staged(a):
     cut_at = SCISSORS + b"\n" + CUT_COMMENT
     cut = msg.split(cut_at, 1) if msg.startswith(cut_at) else msg.split(b"\n" + cut_at, 1)
     # An edited message under git's default cleanup loses its comment lines (the template lists the staged paths):
-    # git publishes none of them, so they are not scanned, or a path name ruled advisory (a uuid under crates/)
-    # would refuse the commit as a message line. A stated limit: git commit --cleanup=verbatim or =whitespace on the
-    # command line keeps them, and the hook cannot see that flag; the range stage's r4 reads the stored message.
+    # git publishes none of them, so they are not scanned. A stated limit: git commit --cleanup=verbatim or
+    # =whitespace on the command line keeps them, and the hook cannot see that flag; the range stage's r4 reads the
+    # stored message.
     cleanup = git(repo, "config", "--get", "commit.cleanup")[1].decode().strip()
     # core.commentChar and core.commentString are one setting to git, the last one set wins
     cvals = [l.split(" ", 1)[-1] for l in git(repo, "config", "--get-regexp", r"^core\.comment(char|string)$")[1]
@@ -1223,7 +1212,6 @@ def stage_staged(a):
         else:
             rep.row("r6", "Ruling: trailer rows", "SKIPPED", ["no merge to read the ledger from"])
             rep.row("rL", "ledger rows the staged diff adds", "SKIPPED", ["no merge to read the ledger from"])
-        row_deskid(rep, [(os.path.basename(a.msg), msg_text)])
         row_body_ids(rep, msg_text, "the message")
         run_lint = a.lint == "always" or (a.lint == "auto" and any(LINT_AUTO.match(p) for p in changed))
         if not run_lint:
@@ -1487,7 +1475,7 @@ def stage_range(a):
         else:
             rep.row("rS", "every commit in the range is signed (%G? = G)", "FAIL" if unsigned else "PASS",
                     unsigned or ["%d commit(s)" % len(commits)])
-        hook_bad, hook_skip, id_lines, desk = [], [], [], []
+        hook_bad, hook_skip, id_lines = [], [], []
         hook = tool(trial.dir, ".githooks/commit-msg")
         msgs = {}
         for c in commits:
@@ -1504,9 +1492,6 @@ def stage_range(a):
             tids = set(ruling_trailer_ids(msgs[c]))
             for i in sorted(set(RR_ID.findall(message_body(msgs[c], parse_trailers(m)))) - tids):
                 id_lines.append("%s: %s named in the body with no Ruling: trailer" % (c[:12], i))
-            for n, l in enumerate(msgs[c].splitlines(), 1):
-                if re.search(r"\barb-[0-9]+", l):
-                    desk.append("stop: %s message line %d%s" % (c[:12], n, "" if rep.public else " | " + l))
         if not hook and commits:
             rep.row("r2", "commit-msg hook (the merge's) on each stored message", "SKIPPED", ["no hook in the merge"])
         elif hook_bad:
@@ -1519,7 +1504,6 @@ def stage_range(a):
             rep.row("r7", "body-named ruling ids have a Ruling: trailer", "JUDGE", id_lines)
         elif commits:
             rep.row("r7", "body-named ruling ids have a Ruling: trailer", "PASS")
-        rep.row("r5", "no arb-N desk id in the messages", "FAIL" if desk else "PASS", desk)
         # Each commit's own added lines, not the net diff: an address one commit adds and a later one removes is
         # still published in the history the per-commit scan below rules with --address-ok. A merge's own lines are
         # those its combined diff adds against every parent (a line from one side is that side's commit's).
@@ -1537,7 +1521,7 @@ def stage_range(a):
             if addr_ok:
                 sargs.append("--address-ok")
             rc, matches, info = scan(rep, trial.dir, raw, sargs, a, repo)
-            title = "disclosure scan on each commit, by class rule (a NEW stop goes to the arbiter)"
+            title = "disclosure scan on each commit, by class rule (an unanswered stop fails)"
             if matches is None:
                 rep.row("r4", title, "FAIL", info)
                 matches = []
@@ -1723,7 +1707,6 @@ def stage_post(a):
             judges = [scan_line(m, rep.public) for m in matches if m["verdict"] == "judge"]
             rep.row("r4", "disclosure scan of the text, by class rule", "FAIL" if stops else "JUDGE" if judges
                     else "PASS", stops + judges + ["info: " + i for i in info])
-        row_deskid(rep, [(os.path.basename(a.file), text.decode(errors="replace"))])
         row_run_heads(rep, repo, text.decode(errors="replace"), a, head)
         row_accepted(rep, text, a.accepted_copy, a)
         pr, perr = gh_json(["pr", "view", str(a.pr), "--repo", GH_REPO, "--json", "headRefName,headRefOid"])
@@ -2165,7 +2148,7 @@ def plants(t):
     t.write(W, "docs/note.md", "A note.\n")
     t.g(W, "add", "-A")
     rc, body, _ = t.stage(["staged", "--msg", msg, "--lint", "never"] + R)
-    for rid in ("rM", "r2", "r3", "r4", "r5", "r14"):
+    for rid in ("rM", "r2", "r3", "r4", "r14"):
         t.expect("staged control", body, rid, ("PASS", "N/A"))
     t.check("staged control: exit 0 or 1, never 3", rc in (0, 1), str(rc))
     # r3 by class: a NOT FOUND owed or future id FAILS; a NOT FOUND path alone stays JUDGE
@@ -2270,6 +2253,16 @@ def plants(t):
     rc, body, _ = t.stage(["staged", "--msg", msg, "--lint", "never"] + R)
     t.expect("staged plant: advisory lines only (a role word, an untracked .claude path)", body, "r4", ("PASS",))
     t.check("staged plant: advisory lines are exit 0 or 1, never 3", rc in (0, 1) and "advisory:" in body, str(rc))
+    # a uuid (P2) is listed, never a real hit: in an added line outside crates/, and in the message
+    t.write(W, "docs/note.md", "See the attachment %s.\n" % F_UUID)
+    t.g(W, "add", "-A")
+    umsg = os.path.join(t.tmp, "uuid-msg.txt")
+    open(umsg, "w").write("docs: a uuid\n\nThe video is attachment %s.\n\n" % F_UUID + co)
+    rc, body, _ = t.stage(["staged", "--msg", umsg, "--lint", "never"] + R)
+    t.expect("staged plant: a uuid in an added line and the message is advisory", body, "r4", ("PASS",))
+    t.check("staged plant: the uuid lines are listed, exit 0 or 1, never 3", rc in (0, 1) and
+            any(l.strip().startswith("advisory: P2-uuid docs/note.md:1") for l in t.row_lines(body, "r4")) and
+            any(l.strip().startswith("advisory: P2-uuid message line 3") for l in t.row_lines(body, "r4")), str(rc))
     open(os.path.join(t.tmp, "required-list"), "w").close()
     t.g(W, "config", "proxenos.privatePatterns", "required")
     rc, body, out = t.stage(["staged", "--msg", msg, "--lint", "never"] + R)
@@ -2723,8 +2716,8 @@ def plants(t):
     t.g(W, "add", "-A")
     planted = os.path.join(t.tmp, "planted-msg.txt")
     open(planted, "w").write(
-        "docs: planted failures\n\nSee `docs/no-such-file-planted.md` for it; the desk said %s;\n"
-        "it rests on %sbody-named-1 and run 20000101-000000Z-1-000009 proves it.\n" % ("arb" + "-123", F_RR)
+        "docs: planted failures\n\nSee `docs/no-such-file-planted.md` for it;\n"
+        "it rests on %sbody-named-1 and run 20000101-000000Z-1-000009 proves it.\n" % F_RR
         + "".join("filler line %d\n" % i for i in range(45)) + "\nRuling: %sno-such-ruling-planted-1\n" % F_RR + co)
     accepted = os.path.join(t.tmp, "accepted.txt")
     open(accepted, "w").write("docs: an earlier wording\n")
@@ -2736,7 +2729,6 @@ def plants(t):
     for rid, want, what in (("r1", ("FAIL",), "approved hash differs"),
                             ("r2", ("FAIL",), "Ruling trailer before Co-Authored-By"),
                             ("r3", ("JUDGE",), "a backticked path that does not exist"),
-                            ("r5", ("FAIL",), "a desk id in the message"),
                             ("r6", ("FAIL",), "a Ruling trailer with no ledger row"),
                             ("r7", ("JUDGE",), "a body-named ruling id with no trailer"),
                             ("r10", ("FAIL",), "a census file changed"),
@@ -2745,7 +2737,7 @@ def plants(t):
                             ("r15", ("JUDGE",), "differs from the accepted copy"),
                             ("r19", ("JUDGE",), "a body over 40 lines")):
         t.expect("staged plant: " + what, body, rid, want)
-    t.check("staged plant: a desk id and a refused address are real hits (exit 3)", rc == 3, str(rc))
+    t.check("staged plant: a refused address is a real hit (exit 3)", rc == 3, str(rc))
     t.g(W, "config", "--unset", "proxenos.checks.census")
     reset()
     rc, body, _ = t.stage(["range", "--repo", W, "--remote-url", os.path.join(t.tmp, "no-such-remote")])
@@ -2807,6 +2799,15 @@ def plants(t):
     t.g(W, "fetch", "-q", "origin")
     t.g(W, "checkout", "-q", "-B", "feature", t.main)
     del main2
+
+    # --- range: a uuid (P2) in a file and in a message is listed as a JUDGE line, never a stop
+    t.write(W, "docs/uuid.md", "attachment %s\n" % F_UUID)
+    t.g(W, "add", "-A")
+    t.g(W, "commit", "-q", "-m", "docs: a uuid line\n\nThe video is attachment %s.\n\n" % F_UUID + co)
+    rc, body, out = t.stage(["range", "--branch", "feature"] + R)
+    t.expect("range: a uuid in a file and in a message is a JUDGE line, not a stop", body, "r4", ("JUDGE",))
+    t.check("range: both uuid lines are listed", sum(1 for l in t.row_lines(body, "r4") if "P2-uuid" in l) == 2)
+    reset()
 
     # --- range: answered stops and waivers
     t.write(W, "docs/stop.md", "see %srules/absent.md\n" % F_CL)
@@ -3133,6 +3134,19 @@ def plants(t):
                              rhead, "--post"] + R, env)
     t.expect("post: a private address in the text fails the address check", body, "r14", ("FAIL",))
     t.check("post: and nothing is posted", not t.gh_calls())
+    uuidf = os.path.join(t.tmp, "uuid.md")
+    open(uuidf, "w").write("The demo video: attachment %s.\n" % F_UUID)
+    rc, body, out = t.stage(["post", "--pr", "1", "--file", uuidf, "--accepted-sha256", sha256_file(uuidf), "--head",
+                             rhead, "--post"] + R, env)
+    t.expect("post: a uuid in the text is a JUDGE line, not a stop", body, "r4", ("JUDGE",))
+    t.check("post: the uuid line is listed, and the text is posted",
+            any("P2-uuid" in l for l in t.row_lines(body, "r4")) and t.gh_calls() == ["POST edit"])
+    homef = os.path.join(t.tmp, "home.md")
+    open(homef, "w").write("Ran in %s today.\n" % F_HOME)
+    rc, body, out = t.stage(["post", "--pr", "1", "--file", homef, "--accepted-sha256", sha256_file(homef), "--head",
+                             rhead, "--post"] + R, env)
+    t.expect("post: a home path in the text fails the scan (the uuid cases' control)", body, "r4", ("FAIL",))
+    t.check("post: and the home-path text is not posted", not t.gh_calls())
     lead = os.path.join(t.tmp, "lead.md")
     open(lead, "w").write("**Fixed in `abc1234`.** done\n")
     rc, body, out = t.stage(["post", "--pr", "1", "--file", lead, "--accepted-sha256", sha256_file(lead), "--head",

@@ -13,7 +13,9 @@ third column:
                       --tree; else a stop
   nextest-transcript  ruled only when the WHOLE line is `Nextest run ID <uuid>
                       with nextest profile: <name>` and it is an added line of a
-                      file under a `results/transcripts/` folder; else a stop
+                      file under a `results/transcripts/` folder; else a JUDGE
+                      line, never a real hit (GitHub's attachment links carry a
+                      uuid)
   tracked-path        a home or scratch path is a stop; a `~/` path in an added
                       transcript line is a JUDGE line; a repository-relative
                       `.claude/` path that --tree tracks is ruled; else a stop
@@ -35,13 +37,15 @@ third column:
 A class with no rule, or an unknown one, is a stop on every match.
 
 A REAL HIT is a stop the writer fixes before committing, with no round to anyone:
-a home or scratch path; a uuid (a session id has that form) outside the ruled
-nextest line, in a message or text, or in an added line, path name or binary
-whose path is outside crates/, spikes/ and app/ (under those it is an advisory
-stop: test fixtures carry uuids); an address the address check refused; a desk
-id; and a secret's form. Each such line is marked `real`; scripts/checks.sh and
-the commit-msg hook refuse on it. Every other stop or JUDGE line is advisory at
-a commit.
+a home or scratch path; an address the address check refused; and a secret's
+form (the desk-id rule's match too, which no tracked class uses). Each such line
+is marked `real`; scripts/checks.sh and the commit-msg hook refuse on it. Every
+other stop or JUDGE line is advisory at a commit: it is listed, and the commit
+goes ahead. A stop line that is not a real hit (an address that is not reserved,
+P6; infrastructure state in a message or text, P11; tracked-path's last stop
+above, P4) fails scripts/checks.sh post, which reads no answered file, so the
+text is reworded; and it fails range until a maintainer's ruling answers it. A
+JUDGE line (a uuid, P2) is listed in both and fails nothing.
 
 Classes: the tracked class file (--classes, default disclosure-classes.tsv beside
 this script), then the contributor's private list, same three columns:
@@ -124,7 +128,6 @@ gitpath = _load_gitpath("check-disclosure")
 SELF_EXEMPT = "scripts/disclosure-classes.tsv"
 RULES = ("ruling-row", "nextest-transcript", "tracked-path", "address-lane", "noreply", "role-word", "judge",
          "stop", "desk-id", "secret", "change-text-stop")
-UUID_ADVISORY_UNDER = ("crates/", "spikes/", "app/")
 
 # Written with one-letter classes so this file holds no literal its own classes match.
 HOME_OR_SCRATCH = re.compile(r"(/U[s]ers/|/h[o]me/|[Cc]:\\[Uu]sers\\|/p[r]ivate/tmp|/t[m]p/claude|scratch[p]ad)")
@@ -525,17 +528,6 @@ def tracked(tree, rel):
         env=clean_env()).returncode == 0
 
 
-def uuid_is_real_hit(kind, path):
-    """Where a uuid outside the ruled nextest line is a real hit (a session id has that form): in a message or
-    text always; in an added line, a path name or a binary by its path, unless the path is under crates/, spikes/
-    or app/, where test fixtures carry uuids and the line is an advisory stop."""
-    if kind in ("msg", "text"):
-        return True
-    if "uuid-scope" in DISABLE:
-        return True
-    return not path.startswith(UUID_ADVISORY_UNDER)
-
-
 def judge_line(rule, kind, path, text, ctx):
     """-> (verdict ok|judge|stop, real bool, why with detail, why fit for public mode). path: the repository path
     the line belongs to (its key), or the message or text's own name."""
@@ -549,8 +541,10 @@ def judge_line(rule, kind, path, text, ctx):
     if rule == "nextest-transcript":
         if in_transcript and NEXTEST_RUN_ID.match(text):
             return "ok", False, "the nextest run id line in a transcript", "the nextest run id line in a transcript"
-        return "stop", uuid_is_real_hit(kind, path), "a uuid (a session id has this form) outside the ruled " \
-            "nextest line", "a uuid outside the ruled nextest line"
+        if "uuid-listed" in DISABLE:
+            return "stop", True, "a uuid outside the ruled nextest line", "a uuid outside the ruled nextest line"
+        return "judge", False, "a uuid outside the ruled nextest line: listed, never a real hit", \
+            "a uuid outside the ruled nextest line"
     if rule == "tracked-path":
         if HOME_OR_SCRATCH.search(text):
             return "stop", True, "a home or scratch path", "a home or scratch path"
@@ -982,8 +976,8 @@ def self_test():
             case("T3c tracked-path: a scratch path name is a real stop",
                  any("M stop real" in l and "(path name)" in l for l in p4))
             p2 = m_lines(body, "P2-uuid")
-            case("T4 nextest-transcript: the nextest line in a transcript is ruled, another uuid is a real stop",
-                 any(l.startswith("M ok") for l in p2) and any(l.startswith("M stop real") for l in p2))
+            case("T4 nextest-transcript: the nextest line in a transcript is ruled, another uuid is a JUDGE line",
+                 any(l.startswith("M ok") for l in p2) and any(l.startswith("M judge advisory") for l in p2))
             case("T4b tracked-path: a ~/ path in a transcript is a JUDGE line",
                  any(l.startswith("M judge") and "transcripts" in l for l in p4))
             case("T5 desk-id: a real stop", any(l.startswith("M stop real") for l in m_lines(body, "P10-desk-id")))
@@ -1064,18 +1058,18 @@ def self_test():
                  len(m_lines(body, "P10-desk-id")) == 2 and "side2.txt:3 " in body)
             rc, body, _ = run(["--commit", uc])
             p2 = m_lines(body, "P2-uuid")
-            case("T29 a uuid: a real stop in a docs line and in the message, advisory under crates/",
-                 any("M stop real" in l and "docs/u.md:" in l for l in p2) and
-                 any("M stop real" in l and "message of" in l for l in p2) and
-                 any("M stop advisory" in l and "crates/x/src/lib.rs:" in l for l in p2))
+            case("T29 a uuid is a JUDGE line, never a real hit: in a docs line, in the message and under crates/",
+                 any("M judge advisory" in l and "docs/u.md:" in l for l in p2) and
+                 any("M judge advisory" in l and "message of" in l for l in p2) and
+                 any("M judge advisory" in l and "crates/x/src/lib.rs:" in l for l in p2))
             case("T30 secret: a secret's form is a real stop",
                  any(l.startswith("M stop real") and "cfg.txt:" in l for l in m_lines(body, "P9-secret")))
             rc, body, _ = run(["--commit", pc])
             case("T31 a name holding ' b/' is read whole: its lines are scanned, not exempt by a borrowed path",
                  any("M stop real" in l and "docs/x b/" + SELF_EXEMPT + ":1 " in l for l in m_lines(body, "P4-path"))
                  and any("M stop real" in l for l in m_lines(body, "P9-secret")))
-            case("T32 a name holding ' b/crates/' is not under crates/: its uuid is a real hit",
-                 any("M stop real" in l and "docs/y b/crates/z.md:" in l for l in m_lines(body, "P2-uuid")))
+            case("T32 a name holding ' b/crates/' is read whole: its uuid line is placed at that name",
+                 any("M judge advisory" in l and "docs/y b/crates/z.md:" in l for l in m_lines(body, "P2-uuid")))
             case("T33 a quoted non-ASCII name: its path name and its lines are scanned",
                  any("M stop real" in l and "(path name)" in l for l in m_lines(body, "P4-path")) and
                  any("pad-\u00e9.md:2 " in l for l in m_lines(body, "P10-desk-id")))
@@ -1151,9 +1145,9 @@ def self_test():
                 f.write(b"diff --git " + qn.replace(b'"b/', b'"a/', 1) + b" " + qn + b"\nnew file mode 100644\n"
                         b"--- /dev/null\n+++ " + qn + b"\n@@ -0,0 +1 @@\n+id " + uuid.encode() + b"\n")
             rc, body, _ = run(["--patch", qp])
-            case("T45 a --patch quoted name: a quote after three backslashes is escaped (the uuid is not under "
-                 "crates/, a real hit)", any("M stop real" in l and ' docs/q\\" b/crates/z.md:1 ' in l
-                                             for l in m_lines(body, "P2-uuid")))
+            case("T45 a --patch quoted name: a quote after three backslashes is escaped (the uuid line is placed at "
+                 "the whole name)", any("M judge advisory" in l and ' docs/q\\" b/crates/z.md:1 ' in l
+                                        for l in m_lines(body, "P2-uuid")))
             # the TRACKED secret class: a prefix is a hit only with 20 key characters after it
             keys = os.path.join(tmp, "keys.txt")
             forms = [("sk" + "-ant-", "api03-" + "A" * 14), ("github" + "_pat_", "11A" + "b" * 17),
@@ -1171,14 +1165,23 @@ def self_test():
                      rc in (0, 1) and n0 not in hit and n0 + 1 not in hit)
                 case("T%d the tracked secret class: %s with 20 key characters is a real stop" % (48 + 2 * i, pre),
                      hit.get(n0 + 2) is True)
+            # the TRACKED class file: a uuid is listed, never a real hit; it has no rr- id, role word or desk id class
+            ids = os.path.join(tmp, "ids.txt")
+            with open(ids, "w") as f:
+                f.write("attachment %s\nper %sx-1, the operator, %s5\n" % (uuid, RR, DESK))
+            rc, body, _ = run(["--file", ids, "--classes", os.path.join(HERE, "disclosure-classes.tsv")])
+            case("T53 the tracked class file: a uuid in a text is a JUDGE line, never a real hit",
+                 any(l.startswith("M judge advisory") for l in m_lines(body, "P2-uuid")) and "M stop real" not in body)
+            case("T54 the tracked class file: an rr- id, a role word and a desk id match no class",
+                 not [l for l in body.splitlines() if l.startswith("M ") and "ids.txt line 2" in l])
             g("checkout", "-q", "main")
 
         cases()
         controls = [("empty-input", "T15"), ("name-clash", "T16"), ("required-list", "T17"),
                     ("public-mode", "T14"), ("self-exempt", "T10"), ("reserved", "T7"), ("utf16", "T26"),
-                    ("uuid-scope", "T29"), ("secret-real", "T30"), ("grep-a", "T34"), ("utf16-short", "T35"),
-                    ("public-path", "T37"), ("header-guess", "T38"), ("literal-pathspec", "T42"),
-                    ("literal-pathspec", "T43"), ("no-header", "T44")]
+                    ("uuid-listed", "T29"), ("uuid-listed", "T53"), ("secret-real", "T30"), ("grep-a", "T34"),
+                    ("utf16-short", "T35"), ("public-path", "T37"), ("header-guess", "T38"),
+                    ("literal-pathspec", "T42"), ("literal-pathspec", "T43"), ("no-header", "T44")]
         control_results = []
         for mech, cid in controls:
             DISABLE.clear()

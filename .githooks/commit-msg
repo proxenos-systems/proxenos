@@ -49,10 +49,10 @@
 #      call (no gh call, no fetch), and only this hook passes it; a hand run,
 #      range and CI fetch the base. With no local origin/main it judges the
 #      head with the staged patch. It REFUSES the commit on a real hit of its
-#      disclosure scan (exit 3: a home or scratch path, a session id's form,
-#      an address the address check refused, a desk id, a secret's form),
-#      naming each by class and place; on an input it cannot read (exit 2,
-#      such as a private pattern list this clone requires and lacks); and
+#      disclosure scan (exit 3: a home or scratch path, an address the address
+#      check refused, a secret's form), naming each by class and place; on
+#      an input it cannot read (exit 2, such as a private pattern list this
+#      clone requires and lacks); and
 #      when the command or its scanner crashes, saying nothing was scanned.
 #      Every other result passes, with one line naming the report. A line that is not a real hit passes
 #      once a maintainer's ruling answers it in docs/decisions/answered/
