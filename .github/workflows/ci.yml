@@ -1293,6 +1293,7 @@ jobs:
           [ "$got" = "$want" ] || fail "the access list of $w is not the one this step set"
           echo "dir=$w" >> "$GITHUB_OUTPUT"
       - name: nextest
+        id: nextest
         # The hermetic cfg(windows) tests (§5.1). The five real-OS
         # windows_seam assertions are hermetic and explicitly armed here. The
         # live suites' opt-in envs stay unset; privileged HCS automation
@@ -1320,6 +1321,9 @@ jobs:
               exit 1
             fi
           done
+          # An earlier run's report, on the persistent runner: a run that dies
+          # in the build must not upload it as its own.
+          rm -f target/nextest/ci/junit.xml
           cargo nextest run --workspace --features proxenos-prover/smt --profile ci --color never \
             --status-level none --final-status-level all 2>&1 \
             | tee "$RUNNER_TEMP/nextest-windows.log"
@@ -1398,6 +1402,18 @@ jobs:
           echo "windows_seam: 5/5 armed hermetic assertions passed"
           echo "live-gated inventory: 16/16 cases collected with live opt-ins unset"
           echo "note: nextest reports PASS for both assertions and in-test early returns; the live inventory does not claim those assertions ran"
+      - name: Upload nextest's JUnit report
+        # The log keeps no output of a try that failed and then passed on the
+        # retry; this file does (owed release-readiness/t9/150). Anyone signed
+        # in to GitHub can download it. Never fails the job.
+        if: always() && steps.nextest.outcome != 'skipped'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nextest-junit-${{ github.job }}-${{ github.run_attempt }}
+          path: target/nextest/ci/junit.xml
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Cache report
         # KEEP IN LOCKSTEP with nightly-cache-refresh.yml refresh-windows' copy.
         # Reports only (see the script header): between the nightly wipes

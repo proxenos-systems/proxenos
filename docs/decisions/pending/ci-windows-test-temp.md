@@ -1,6 +1,17 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-windows-test-temp-2 | 2026-12-21 | Operator: the Windows lane uploads nextest's JUnit report, downloadable from the public repository for 14 days (owed t9/150). [§](#rr-windows-test-temp-2--the-windows-lanes-junit-report-is-uploaded) |
 | rr-windows-test-temp-1 | 2026-12-21 | Operator: until owed t13/156 is fixed, the self-hosted Windows lane's tests keep their temp files in a folder inside the build folder that Defender skips, as a named mask. It ends rr-saga-stopgap-1's "no CI change". [§](#rr-windows-test-temp-1--the-windows-lanes-test-temp-files-as-a-named-mask) |
+
+### rr-windows-test-temp-2 — the Windows lane's JUnit report is uploaded
+
+- **Date:** 2026-12-21
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** When a Windows test fails its first try and passes the retry, the job log keeps nothing of the failure (owed t9/150). nextest's JUnit report does. Should the lane upload it, given that test output then becomes downloadable from a public repository?
+- **Decision:** Yes, kept for 14 days.
+- **Why:** The operator approved it as asked and gave no further reason. The plan's reason: without it, the mask of rr-windows-test-temp-1 could make that failure rarer and leave nothing to read when it returns.
+- **Supersedes:** none
 
 ### rr-windows-test-temp-1 — the Windows lane's test temp files, as a named mask
 
