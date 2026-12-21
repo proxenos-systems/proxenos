@@ -226,11 +226,13 @@ pub struct CapabilityEngineImpl {
     /// its seal check, its store insert and its audit row (`attenuate` from
     /// its parent load); both revoke paths hold the WRITE side across their
     /// walk and rows, the session close from its seal on. So a mint never
-    /// interleaves with a seal or a cascade, and while a revoke runs or
-    /// waits, every mint in every session waits for it. Never pruned: one id
-    /// per closed session for the life of the process. The insert takes the
-    /// check's [`MintPermit`], so those two cannot come apart and still compile
-    /// (`owed/release-readiness/t9/71`).
+    /// interleaves with a seal or a cascade, unless its future is dropped
+    /// mid-insert ([`CapabilityStore::insert_capability`]), and while a revoke
+    /// runs or waits, every mint in every session waits for it. Never pruned: one id
+    /// per closed session for the life of the process. The insert takes a
+    /// [`MintPermit`], so one with no permit, or after its permit is dropped,
+    /// does not compile (`owed/release-readiness/t9/71`); that the permit came
+    /// from this seal is held by reading.
     sealed: SessionSeal,
 }
 

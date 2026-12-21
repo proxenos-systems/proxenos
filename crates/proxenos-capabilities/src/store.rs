@@ -52,8 +52,11 @@ impl CapabilityStore {
     /// will own that policy.
     ///
     /// `_permit` is the mint's seal check, still holding the lock it was read
-    /// under: borrowed for the whole insert, so the row lands before a session
-    /// close can seal. It is not compared with `cap` ([`MintPermit`]).
+    /// under: borrowed for the whole insert, so when this returns `Ok` the row
+    /// landed before the permit's seal could take another session. A future
+    /// dropped mid-insert promises less: sqlx runs the statement on the
+    /// connection's own thread, so the row can still land after the permit is
+    /// gone. The permit is not compared with `cap` ([`MintPermit`]).
     ///
     /// Without one it does not compile ([`MintPermit`] has the version that
     /// does):

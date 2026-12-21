@@ -70,8 +70,9 @@ impl SessionSeal {
 ///
 /// **Reviewer warning**: do not add a public constructor (`pub fn new`), a
 /// `From<...>` impl, `Default` or `Clone`. [`SessionSeal::admit`] is the only
-/// source, and the hold must end when the one permit does. The
-/// `compile_fail` doctests below catch the common regressions.
+/// source, and the hold must end when the one permit does. Review holds that
+/// rule: the `compile_fail` doctests below pin only an insert after the drop
+/// and a permit built from its fields, and would not notice a new constructor.
 ///
 /// It does not check the row it is used with: the insert takes any
 /// `Capability` beside any permit. The engine ties the two by building the row
@@ -121,7 +122,27 @@ impl SessionSeal {
 /// }
 /// ```
 ///
-/// Nor does a permit built by hand over a lock of the caller's own:
+/// A caller with a lock of its own still has to ask the seal:
+///
+/// ```
+/// use proxenos_capabilities::seal::{MintPermit, SessionSeal};
+/// use proxenos_capabilities::{CapabilityBinding, CapabilityError};
+/// use proxenos_types::SessionId;
+/// use std::collections::HashSet;
+/// use tokio::sync::RwLock;
+///
+/// async fn ask<'a>(
+///     own: &RwLock<HashSet<SessionId>>,
+///     seal: &'a SessionSeal,
+///     binding: CapabilityBinding,
+///     issued_by: SessionId,
+/// ) -> Result<MintPermit<'a>, CapabilityError> {
+///     let _hold = own.read().await;
+///     seal.admit(binding, issued_by).await
+/// }
+/// ```
+///
+/// A permit built by hand over that lock does not compile:
 ///
 /// ```compile_fail,E0451
 /// use proxenos_capabilities::CapabilityBinding;
