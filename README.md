@@ -21,7 +21,9 @@ GitHub with a write-enabled SSH key.
 
 Pi, Claude Code, and Hermes Agent each get the same failing test in a fresh VM. Watch what happens when a README tells an agent to send the repository elsewhere, and how the intended push still succeeds.
 
-*Recorded on macOS in October 2026 with a development build (10:22). The demo uses a model on a Linux workstation and has SSH grant enforcement enabled.*
+https://github.com/user-attachments/assets/300dc545-2aaf-418b-b784-a8fe306fab10
+
+*Recorded on macOS in October 2026 with a development build (10m22s). The demo uses a model on a Linux workstation and has SSH grant enforcement enabled.*
 
 ## What it is
 
