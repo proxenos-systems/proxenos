@@ -294,7 +294,7 @@
 
 **[145](./145-a-doctest-behind-a-crate-feature-cannot-be-proved-by-discriminate-doc.md)** A doctest behind a crate feature cannot be proved by discriminate-doc, because the suite takes no features — Owed · limitation · cost.
 
-**[146](./146-the-disclosure-scan-rules-a-line-ok-when-a-tracked-claude-folder-path-sits-beside-a-non-relative-one.md)** The disclosure scan rules a line ok when a tracked repository-relative path into the Claude folder sits beside a non-relative one — Accepted · hardening · cost. Accepted: the `tracked-path` rule's description in `scripts/check-disclosure.py` — the operator's decision, 2026-12-21 (rr-parser-by-name-1): the gap is documented there, and the scanner's matching stays as it is
+**[146](./146-the-disclosure-scan-rules-a-line-ok-when-a-tracked-claude-folder-path-sits-beside-a-non-relative-one.md)** The disclosure scan rules a line ok when a tracked repository-relative path into the Claude folder sits beside a non-relative one — Fixed · hardening · cost. Fixed: PR #980 (2026-12-21) — shipped scripts/check-disclosure.py::judge_line; deviation the mixed line is an advisory stop, not a real hit, as the path alone is, and a bare mention of the folder beside a tracked path is now one too; pin scripts/check-disclosure.py::mixed-path; run 20261221-220145Z-90686-000000 VIOLATED; applies when always
 
 <!-- owed/release-readiness/t9/147: unfiled -->
 

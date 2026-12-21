@@ -17,8 +17,14 @@ profile's opt-level for curve25519-dalek; whether that bears on this test is not
 
 ## Bounds
 
-- One sighting: one Windows job. The same run's linux job 154665442215 passed it on its first attempt
-  (`PASS [0.011s]`).
+- One sighting of this test: one Windows job. The same run's linux job 154665442215 passed it on its
+  first attempt (`PASS [0.011s]`).
+- Two other join tests of the same crate passed only on their retry on 2026-12-21, each once:
+  `join::join_tests::leave_removes_a_snapshot_replaced_in_place_under_the_owned_root`
+  (`FLAKY 2/2 [0.431s]`, run 50900037267, windows job 157118055501, on #978) and
+  `join::install::tests::a_join_stopped_at_any_point_is_refused_again_and_cleaned_by_leave`
+  (`FLAKY 2/2 [1.948s]`, run 50901280622, windows job 157122317800, on #980). Neither PR changes this
+  crate. Neither log holds the failed attempt's output. Whether the three share a cause is not known.
 - The retry hides it: the job passed. Nothing shipped depends on the test.
 - Cause unknown. No retry setting, expected-flake mark, timeout or skip is added before a cause is named.
 

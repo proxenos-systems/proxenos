@@ -6,7 +6,7 @@
 > **Owed-because:** cost
 > **Blocking:** None. It was Gate RELEASE (REL-9; T13) on the premise corrected below.
 > **Filed:** 2026-10-19 — release-readiness sandbox-lifecycle builder (#692's delta review, finding 3; the operator ruled it owed in the coordinator tab the same day)
-> **Accepted:** this item (the gap and its bounds below) — the operator's decision, 2026-12-21
+> **Accepted:** the gap and the bounds this item states — the operator's decision, 2026-12-21
 > (rr-app-cap-cache-5): the app never sends that revoke, only a deliberate one from the
 > command-line client or another IPC client reaches the state, and a reconnect clears it
 
