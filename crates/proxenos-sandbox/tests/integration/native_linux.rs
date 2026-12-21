@@ -10,15 +10,17 @@
 //!
 //! Each test gates on a runtime probe ([`should_skip`]) that
 //! checks the kernel features the backend depends on (user
-//! namespaces, cgroup v2, a usable rootfs). When any prerequisite
-//! is missing — typically inside a toolbox container without
-//! nested user-namespaces, or on a host where AppArmor blocks
+//! namespaces, cgroup v2). When any prerequisite is missing —
+//! typically inside a toolbox container without nested
+//! user-namespaces, or on a host where AppArmor blocks
 //! unprivileged user-ns — the test prints a clear "skipping"
-//! reason and returns successfully.
+//! reason and returns successfully, or fails when
+//! `PROXENOS_REQUIRE_LIVE_SANDBOX` is set. A build that embeds no
+//! base image does the same.
 //!
 //! The fixture unpacks the base image embedded in this test binary into a
 //! TempDir, so each test runs against a private copy of the rootfs its own
-//! build made. `PROXENOS_PREBUILT_BASE_IMAGE` acts when the tests are BUILT:
+//! build embedded. `PROXENOS_PREBUILT_BASE_IMAGE` acts when the tests are BUILT:
 //! `build.rs` embeds the `proxenos-base-image.tar.zst` it names instead of
 //! building one (useful in environments without podman), and cargo rebuilds
 //! when the variable changes. Setting it for an already built test binary
@@ -96,7 +98,7 @@ fn should_skip() -> Option<&'static str> {
 
 /// Unpack the base image this test binary embeds into
 /// `<state_dir>/base-image` with proxd's own startup call, and return that
-/// rootfs. The image is therefore always the one this build made, never one
+/// rootfs. The image is therefore always the one this build embedded, never one
 /// an earlier build left under `target/` (owed/release-readiness/t7/17).
 ///
 /// `None` when the build embedded no image (its
@@ -405,7 +407,7 @@ async fn egress_policy_registered_on_create_unregistered_on_destroy() {
     let Some(harness) = build_egress_harness().await else {
         eprintln!(
             "skipping egress_policy_registered_on_create_unregistered_on_destroy: \
-             no prebuilt rootfs available"
+             this build embeds no base image"
         );
         return;
     };
@@ -489,7 +491,7 @@ async fn egress_policy_registered_on_create_unregistered_on_destroy() {
 /// drops the status line's phrase (measured), so nothing here reads it.
 ///
 /// Prerequisites (each skips with its reason): a host the container tier
-/// admits ([`should_skip`]), a prebuilt rootfs with curl
+/// admits ([`should_skip`]), and an embedded base image with curl
 /// (`assets/base-image/Containerfile`) and an entrypoint from this tree.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_refused_connect_writes_the_egress_refusal_file_in_the_container() {
@@ -504,7 +506,7 @@ async fn a_refused_connect_writes_the_egress_refusal_file_in_the_container() {
     let Some(harness) = build_egress_harness().await else {
         eprintln!(
             "skipping a_refused_connect_writes_the_egress_refusal_file_in_the_container: \
-             no prebuilt rootfs available"
+             this build embeds no base image"
         );
         return;
     };
@@ -761,7 +763,7 @@ async fn exec_in_echo_hello() {
         return;
     }
     let Some(harness) = build_harness().await else {
-        eprintln!("skipping exec_in_echo_hello: no prebuilt rootfs available");
+        eprintln!("skipping exec_in_echo_hello: this build embeds no base image");
         return;
     };
     let (user_id, session_id, pass) = issue_sandbox_lifecycle(&harness).await;
@@ -831,7 +833,7 @@ async fn signal_sent_audited() {
         return;
     }
     let Some(harness) = build_harness().await else {
-        eprintln!("skipping signal_sent_audited: no prebuilt rootfs available");
+        eprintln!("skipping signal_sent_audited: this build embeds no base image");
         return;
     };
     let (user_id, session_id, pass) = issue_sandbox_lifecycle(&harness).await;
@@ -1229,7 +1231,7 @@ async fn credential_injection_writes_env() {
         return;
     }
     let Some(harness) = build_harness().await else {
-        eprintln!("skipping credential_injection_writes_env: no rootfs");
+        eprintln!("skipping credential_injection_writes_env: this build embeds no base image");
         return;
     };
     let (user_id, session_id, _pass) = issue_sandbox_lifecycle(&harness).await;
@@ -1307,7 +1309,10 @@ async fn credential_bytes_not_added_to_daemon_heap_by_create() {
         return;
     }
     let Some(harness) = build_harness().await else {
-        eprintln!("skipping credential_bytes_not_added_to_daemon_heap_by_create: no rootfs");
+        eprintln!(
+            "skipping credential_bytes_not_added_to_daemon_heap_by_create: \
+             this build embeds no base image"
+        );
         return;
     };
     let (user_id, session_id, _pass) = issue_sandbox_lifecycle(&harness).await;
@@ -1991,7 +1996,10 @@ async fn an_ordinary_exit_leaves_no_container_state() {
         return;
     }
     let Some(harness) = build_harness().await else {
-        eprintln!("skipping an_ordinary_exit_leaves_no_container_state: no prebuilt rootfs");
+        eprintln!(
+            "skipping an_ordinary_exit_leaves_no_container_state: \
+             this build embeds no base image"
+        );
         return;
     };
     let (user_id, session_id, pass) = issue_sandbox_lifecycle(&harness).await;
@@ -2089,7 +2097,10 @@ async fn a_failed_created_append_tears_the_container_down() {
         return;
     }
     let Some(harness) = build_harness_with(true, None, true).await else {
-        eprintln!("skipping a_failed_created_append_tears_the_container_down: no prebuilt rootfs");
+        eprintln!(
+            "skipping a_failed_created_append_tears_the_container_down: \
+             this build embeds no base image"
+        );
         return;
     };
     let egress = harness
@@ -2207,7 +2218,10 @@ async fn a_failed_pidfd_open_tears_the_container_down() {
         return;
     }
     let Some(harness) = build_harness().await else {
-        eprintln!("skipping a_failed_pidfd_open_tears_the_container_down: no prebuilt rootfs");
+        eprintln!(
+            "skipping a_failed_pidfd_open_tears_the_container_down: \
+             this build embeds no base image"
+        );
         return;
     };
     let (owner, session_id, pass) = issue_sandbox_lifecycle(&harness).await;
@@ -2406,7 +2420,7 @@ async fn the_container_notice_is_per_sandbox_readable_and_guest_unwritable() {
     else {
         eprintln!(
             "skipping the_container_notice_is_per_sandbox_readable_and_guest_unwritable: \
-             no prebuilt rootfs available"
+             this build embeds no base image"
         );
         return;
     };
@@ -2526,7 +2540,7 @@ async fn the_container_init_reaps_orphans_and_has_no_swap() {
         return;
     }
     let Some(harness) = build_harness().await else {
-        eprintln!("skipping {TEST}: no prebuilt rootfs");
+        eprintln!("skipping {TEST}: this build embeds no base image");
         return;
     };
     let (user_id, session_id, pass) = issue_sandbox_lifecycle(&harness).await;
@@ -2649,7 +2663,7 @@ async fn a_sandbox_cannot_change_the_shared_rootfs() {
         return;
     }
     let Some(harness) = build_harness().await else {
-        eprintln!("skipping {TEST}: no prebuilt rootfs");
+        eprintln!("skipping {TEST}: this build embeds no base image");
         return;
     };
     let target = "/etc/debian_version";
@@ -2781,7 +2795,7 @@ async fn exec_per_exec_wall_clock() {
         return;
     }
     let Some(harness) = build_harness().await else {
-        eprintln!("skipping exec_per_exec_wall_clock: no prebuilt rootfs available");
+        eprintln!("skipping exec_per_exec_wall_clock: this build embeds no base image");
         return;
     };
     let (user_id, session_id, pass) = issue_sandbox_lifecycle(&harness).await;
@@ -2878,7 +2892,7 @@ async fn exec_caller_stop() {
         return;
     }
     let Some(harness) = build_harness().await else {
-        eprintln!("skipping exec_caller_stop: no prebuilt rootfs available");
+        eprintln!("skipping exec_caller_stop: this build embeds no base image");
         return;
     };
     let (user_id, session_id, pass) = issue_sandbox_lifecycle(&harness).await;
