@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/proxenos-systems/proxenos/security/policy
+    about: Report it privately, as the security policy says. Never in a public issue.

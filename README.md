@@ -882,3 +882,4 @@ commercial license — see [`COMMERCIAL-LICENSE.md`](./COMMERCIAL-LICENSE.md).
 [`CONTRIBUTING.md`](./CONTRIBUTING.md) (outside pull requests are not accepted
 yet). Third-party components retain their own licenses — see
 [`NOTICE`](./NOTICE).
+Everyone taking part follows the [code of conduct](./CODE_OF_CONDUCT.md).
