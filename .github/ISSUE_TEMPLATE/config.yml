@@ -1,5 +1,1 @@
 blank_issues_enabled: true
-contact_links:
-  - name: Report a security vulnerability
-    url: https://github.com/proxenos-systems/proxenos/security/advisories/new
-    about: Opens the private report form. Never report one in a public issue. The security policy also gives an email address.

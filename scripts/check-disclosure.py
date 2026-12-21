@@ -18,7 +18,11 @@ third column:
                       uuid)
   tracked-path        a home or scratch path is a stop; a `~/` path in an added
                       transcript line is a JUDGE line; a repository-relative
-                      `.claude/` path that --tree tracks is ruled; else a stop
+                      `.claude/` path that --tree tracks is ruled; else a stop.
+                      Known gap: when a `~/` path into the Claude folder shares
+                      its line with a tracked repository-relative one, the check
+                      does not see it and rules the line ok; alone on a line, it
+                      is a stop
   address-lane        ruled when the caller's address check passed
                       (--address-ok) and an address denylist is present; without
                       a denylist, a stop where it is required (git config

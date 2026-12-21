@@ -19,7 +19,7 @@
 
 <!-- owed/release-readiness/t13/08: unfiled -->
 
-**[09](./09-the-apps-cached-lifecycle-cap-can-be-a-launchs.md)** the app's cached lifecycle capability can be a launch's — Owed · defect · low · cost.
+**[09](./09-the-apps-cached-lifecycle-cap-can-be-a-launchs.md)** a revoked cached lifecycle capability blocks the app's Destroy until a reconnect — Accepted · defect · low · cost. Accepted: this item (the gap and its bounds below) — the operator's decision, 2026-12-21 (rr-app-cap-cache-5): the app never sends that revoke, only a deliberate one from the command-line client or another IPC client reaches the state, and a reconnect clears it
 
 **[10](./10-a-shutdown-abort-skips-the-session-teardown.md)** a shutdown abort skips the session teardown — Owed · defect · low · cost.
 

@@ -1,10 +1,11 @@
 # owed/release-readiness/t9/146 — The disclosure scan rules a line ok when a tracked repository-relative path into the Claude folder sits beside a non-relative one
 
-> **Status:** Owed
+> **Status:** Accepted
 > **Kind:** hardening
 > **Owed-because:** cost
 > **Blocking:** None
 > **Filed:** 2026-12-20 — #975's Fable review (finding 1, pre-existing), owed by the operator's pick; number assigned by the orchestrator
+> **Accepted:** the `tracked-path` rule's description in `scripts/check-disclosure.py` — the operator's decision, 2026-12-21 (rr-parser-by-name-1): the gap is documented there, and the scanner's matching stays as it is
 
 ## The gap
 
