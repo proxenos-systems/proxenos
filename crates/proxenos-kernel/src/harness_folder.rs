@@ -937,10 +937,17 @@ mod tests {
         assert!(image.parent().unwrap().parent().unwrap().is_dir());
 
         // Made by this launch but no longer empty: kept, its file untouched.
+        // The file stays open across the removal, as a backend may hold it;
+        // the caller tells this refusal from the others by its kind.
         let image = tmp.path().join("b/recipes/rid/harness_image");
         assert_eq!(prepare_image_dir(&image).unwrap(), made);
         std::fs::write(&image, b"image bytes").unwrap();
-        assert!(remove_created_recipe_dir(&image, made).is_err());
+        let held = std::fs::File::open(&image).unwrap();
+        assert_eq!(
+            remove_created_recipe_dir(&image, made).unwrap_err().kind(),
+            io::ErrorKind::DirectoryNotEmpty
+        );
+        drop(held);
         assert_eq!(std::fs::read(&image).unwrap(), b"image bytes");
 
         // Adopted (it existed before the launch) and empty: kept.

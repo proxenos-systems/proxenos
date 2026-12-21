@@ -3039,10 +3039,56 @@ async fn a_refused_vm_tier_create_keeps_a_recipe_dir_that_existed() {
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
     builder.create(&recipe_dir).unwrap();
-    recipe_launch(&h.kernel, h.user, h.session, id, params())
+    let err = recipe_launch(&h.kernel, h.user, h.session, id, params())
         .await
         .expect_err("the tier is unavailable");
+    assert!(
+        matches!(
+            &err,
+            RecipeLaunchError::Create(proxenos_kernel::CreateRefusal::Sandbox(
+                SandboxError::TierUnavailable(_)
+            ))
+        ),
+        "{err}"
+    );
     assert!(recipe_dir.is_dir(), "{}", recipe_dir.display());
+}
+
+/// owed release-readiness/t4/12, the create's other failure arm: a create
+/// that fails on the capability store, before the registry is asked, removes
+/// the recipe directory too. The trigger spoils the lifecycle capability's
+/// payload as it is minted, so the mint succeeds and the create's own read of
+/// that row fails to decode. A failure any earlier would leave the directory
+/// (owed t4/18) and fail this test.
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[tokio::test]
+async fn a_create_failing_on_the_capability_store_leaves_no_recipe_dir() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let (h, _home, collection) = managed_rig(fake.clone()).await;
+    let id = h
+        .recipes
+        .register_recipe(vm_two_roles("vm-store-error"), h.session)
+        .await
+        .unwrap();
+    sqlx::query(
+        "CREATE TRIGGER spoil_lifecycle AFTER INSERT ON capabilities \
+         WHEN NEW.grant_kind = 'sandbox_lifecycle' BEGIN \
+         UPDATE capabilities SET grant_payload = x'ff' WHERE id = NEW.id; END",
+    )
+    .execute(&h.pool)
+    .await
+    .unwrap();
+    let err = recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .expect_err("the lifecycle row does not decode");
+    assert!(matches!(&err, RecipeLaunchError::Capability(_)), "{err}");
+    assert!(
+        fake.creates.lock().unwrap().is_empty(),
+        "never reached the registry"
+    );
+    let recipe_dir = own_image(&collection, id).parent().unwrap().to_path_buf();
+    assert!(!recipe_dir.exists(), "{}", recipe_dir.display());
+    assert!(collection.is_dir(), "the collection stays");
 }
 
 /// H1: a failed setup leaves its sandbox running with the image attached,

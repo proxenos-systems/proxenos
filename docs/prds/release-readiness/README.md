@@ -3089,6 +3089,9 @@ two test cfgs and doc comments; the entrypoint source is identical.)*
   unpinned. Residual: a launch the registry refuses at create leaves an
   empty 0700 `<collection>/<recipe id>/` (owed `t4/12`, arbiter
   rr-hib-27).
+  *Note (2026-12-21): fixed by `t4/12`: a launch refused at create removes
+  that directory if it made it and it is still empty. The exits before the
+  create are owed `t4/18`.*
 - **D15 — MountProto tag 6, refused at the raw create door (D15)**
   Operator (2026-10-20). Shipped: `MountProto.harness_image = 6`
   (`HarnessImageMountProto { image, guest }`), so the persisted spec
