@@ -7,12 +7,16 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+# The SMT model and its tests. Off by default, so the workspace builds with
+# no libz3; scripts/gate.sh and CI turn it on (README.md).
+smt = ["dep:z3"]
+
 [dependencies]
 proxenos-capabilities.workspace = true
 proxenos-types.workspace = true
-# Links the SYSTEM libz3 (no `bundled` feature). System z3 is a build
-# prerequisite for this crate — see README.md and CLAUDE.md.
-z3.workspace = true
+# Links the SYSTEM libz3 (no `bundled` feature), only under `smt`.
+z3 = { workspace = true, optional = true }
 
 [dev-dependencies]
 proptest.workspace = true

@@ -78,7 +78,7 @@ jobs:
           touch "$img"
           echo "PROXENOS_PREBUILT_BASE_IMAGE=$img" >> "$GITHUB_ENV"
       - name: clippy (workspace, beta)
-        run: cargo +beta clippy --workspace --all-targets -- -D warnings
+        run: cargo +beta clippy --workspace --features proxenos-prover/smt --all-targets -- -D warnings
       - name: clippy (ee/, beta)
         # ee/ is a separate workspace that no root job covers, and it is where
         # the floating channel actually bit (#235). Runs even when the workspace

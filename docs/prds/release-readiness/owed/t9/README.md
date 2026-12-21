@@ -296,9 +296,9 @@
 
 **[146](./146-the-disclosure-scan-rules-a-line-ok-when-a-tracked-claude-folder-path-sits-beside-a-non-relative-one.md)** The disclosure scan rules a line ok when a tracked repository-relative path into the Claude folder sits beside a non-relative one — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t9/147: unfiled -->
+**[147](./147-ci-jobs-that-never-build-the-prover-still-install-z3.md)** CI jobs that never build the prover still install z3 — Owed · deferred-refinement · later-phase.
 
-<!-- owed/release-readiness/t9/148: unfiled -->
+**[148](./148-the-prover-s-chain-check-has-no-pin-on-its-read-and-write-monotonicity-edges.md)** The prover's chain check has no pin on its read and write monotonicity edges — Owed · hardening · later-phase.
 
 <!-- owed/release-readiness/t9/149: unfiled -->
 

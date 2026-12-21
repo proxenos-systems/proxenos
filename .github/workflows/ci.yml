@@ -30,9 +30,17 @@ permissions:
 # linux-app-build job's action step was hosted-only too, so the self-hosted
 # path never had these -- and its incremental artifacts land in the container's
 # own CARGO_TARGET_DIR cache, not the shared in-tree target/.
+#
+# PROXENOS_REQUIRE_SMT: the lanes that run the workspace tests build
+# proxenos-prover with its `smt` feature; with this set, the prover's guard
+# test fails a lane that drops the feature instead of passing with the SMT
+# tests unrun (§5.1.2: the prover's exclusion is never silent).
+# linux-hosted-cache.yml carries the same block (ci-gate-table.py:
+# linux-cache-same-env).
 env:
   CARGO_INCREMENTAL: "0"
   CARGO_TERM_COLOR: always
+  PROXENOS_REQUIRE_SMT: "1"
 
 # Per-ref concurrency: runs on different branches/PRs are independent
 # (parallel sessions don't cancel each other's CI); a newer push to the
@@ -436,8 +444,9 @@ jobs:
         # libdbus-1-dev is required by libdbus-sys, transitively
         # pulled in via secret-service -> keyring for the Linux
         # credential backend (proxenos-credentials Phase 3).
-        # libz3-dev provides the system Z3 that proxenos-prover links
-        # (the z3 crate's `bundled` feature is intentionally off).
+        # libz3-dev provides the system Z3 that proxenos-prover's `smt`
+        # feature links (the z3 crate's `bundled` feature is intentionally
+        # off); this lane turns `smt` on.
         # pkg-config is needed for both link probes.
         #
         # Hosted only: there is no apt on an rpm-ostree host. The self-hosted
@@ -565,7 +574,12 @@ jobs:
         # which the self-hosted pool does not carry; they build and test on
         # their own hosted job, `factor-helper` (operator ruling 2026-10-14).
         # Every `--workspace` step of this lane excludes both.
-        run: cargo clippy --workspace --exclude proxenos-factor --exclude proxenos-piv-card --all-targets -- -D warnings
+        run: cargo clippy --workspace --exclude proxenos-factor --exclude proxenos-piv-card --features proxenos-prover/smt --all-targets -- -D warnings
+      - name: clippy (proxenos-prover, default features)
+        # Every other step here builds the prover WITH `smt`; this builds it as
+        # the README's `cargo build --workspace` does (no libz3 needed), so a
+        # break of the default build fails here. Mirrors scripts/gate.sh.
+        run: cargo clippy -p proxenos-prover --all-targets -- -D warnings
       - name: spike check (the ceremony tools build)
         # `spikes/iroh-mesh` is its own workspace, so no `--workspace` step
         # compiles it — yet `mesh-root` and the three verifier examples are what
@@ -645,15 +659,15 @@ jobs:
             echo "::error::RLIMIT_NOFILE hard=$hard is below the daemon's NOFILE_TARGET (262144): the Firecracker 9p share budget is capped by it and writable Bind creates are refused; raise the runner's LimitNOFILE"
             exit 1
           fi
-          cargo nextest run --workspace --exclude proxenos-factor --exclude proxenos-piv-card --profile ci
+          cargo nextest run --workspace --exclude proxenos-factor --exclude proxenos-piv-card --profile ci --features proxenos-prover/smt
       - name: doctests
         # nextest does not run doctests; the workspace's executable doctests are
         # normative compile_fail structural guards (secret.rs, pass.rs).
-        run: cargo test --doc --workspace --exclude proxenos-factor --exclude proxenos-piv-card
+        run: cargo test --doc --workspace --exclude proxenos-factor --exclude proxenos-piv-card --features proxenos-prover/smt
       - name: doc
         env:
           RUSTDOCFLAGS: -D warnings
-        run: cargo doc --no-deps --workspace --exclude proxenos-factor --exclude proxenos-piv-card
+        run: cargo doc --no-deps --workspace --exclude proxenos-factor --exclude proxenos-piv-card --features proxenos-prover/smt
       - name: no-mesh opt-out check
         # 2026-08-07 (the ADR 0015 addendum): mesh is ON by default, so the
         # `--workspace` steps above ARE the mesh lane — workspace feature
@@ -837,9 +851,9 @@ jobs:
         with:
           tool: cargo-nextest
       - name: Install protoc + z3
-        # z3 provides the system libz3 that proxenos-prover links
-        # against (the z3 crate's `bundled` feature is intentionally
-        # off).
+        # z3 provides the system libz3 that proxenos-prover's `smt`
+        # feature links against (the z3 crate's `bundled` feature is
+        # intentionally off); this lane turns `smt` on.
         #
         # Hosted only: the self-hosted runner carries both permanently via
         # Homebrew (provisioning owns the package set; `brew install` from a
@@ -867,7 +881,7 @@ jobs:
       - name: rustfmt
         run: cargo fmt --all -- --check
       - name: clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --features proxenos-prover/smt --all-targets -- -D warnings
       - name: factor FFI rustfmt, clippy, tests (--locked)
         # gortyn/phase-7 decision 18: macos/proxenos-factor-ffi is its own
         # workspace (its `unsafe` stays outside the main workspace's
@@ -982,15 +996,15 @@ jobs:
         # non-macOS. See docs/future/0024 and the script header.
         run: scripts/warm-macos-test-binaries.sh ci
       - name: test (nextest, serial-sandboxes enforced)
-        run: cargo nextest run --workspace --profile ci
+        run: cargo nextest run --workspace --profile ci --features proxenos-prover/smt
       - name: doctests
         # nextest does not run doctests; the workspace's executable doctests are
         # normative compile_fail structural guards (secret.rs, pass.rs).
-        run: cargo test --doc --workspace
+        run: cargo test --doc --workspace --features proxenos-prover/smt
       - name: doc
         env:
           RUSTDOCFLAGS: -D warnings
-        run: cargo doc --no-deps --workspace
+        run: cargo doc --no-deps --workspace --features proxenos-prover/smt
       # v1.0/10.2: the Tauri runtime half moved from a `cfg(target_os =
       # "macos")` gate onto the `desktop` cargo feature, so the `--workspace`
       # build above (feature off) no longer compiles it. Restore the per-push
@@ -1161,13 +1175,13 @@ jobs:
         with:
           tool: protoc
       - name: Install z3
-        # proxenos-prover links the SYSTEM libz3 (the z3 crate's `bundled`
-        # feature is deliberately off), and the hosted image ships no z3 —
-        # the sole reason this lane once excluded the prover from clippy and
-        # could not run the gate at all. Same upstream release and SHA-256
-        # the self-hosted provisioner pins (the infra repo's
-        # scripts/provision-windows-runner.sh), so both arms link the same
-        # solver bytes and the two runs are comparable.
+        # proxenos-prover's `smt` feature, which this lane turns on, links the
+        # SYSTEM libz3 (the z3 crate's `bundled` feature is deliberately off),
+        # and the hosted image ships no z3 — the sole reason this lane once
+        # excluded the prover from clippy and could not run the gate at all.
+        # Same upstream release and SHA-256 the self-hosted provisioner pins
+        # (the infra repo's scripts/provision-windows-runner.sh), so both arms
+        # link the same solver bytes and the two runs are comparable.
         #
         # NOT a package manager: winget is absent from the hosted image and
         # has no z3 package; Chocolatey's z3 is a third-party repackage
@@ -1194,17 +1208,19 @@ jobs:
           echo "LIB=$(cygpath -w "$root/bin")" >> "$GITHUB_ENV"
           cygpath -w "$root/bin" >> "$GITHUB_PATH"
       - name: clippy (full workspace)
-        # proxenos-prover is IN on both arms — its exclusion anywhere is
-        # never silent (§5.1.2). Self-hosted, z3 comes from provisioning and
-        # the bootstrap assertions fail if it goes missing; hosted, from the
-        # pinned step above. No guest-image hatch is needed, unlike the macos
-        # job: on a Windows target proxenos-sandbox's build.rs short-circuits
-        # every image to an empty placeholder (env unset => empty placeholder;
+        # proxenos-prover is IN on both arms, with its `smt` feature — its
+        # exclusion anywhere is never silent (§5.1.2; a dropped feature fails
+        # the prover's guard test under PROXENOS_REQUIRE_SMT). Self-hosted, z3
+        # comes from provisioning and the bootstrap assertions fail if it goes
+        # missing; hosted, from the pinned step above. No guest-image hatch is
+        # needed, unlike the macos job: on a Windows target proxenos-sandbox's
+        # build.rs short-circuits every image to an empty placeholder (env
+        # unset => empty placeholder;
         # the real image is produced out-of-band and fed to the bundle
         # producer). Mesh coverage rides this same invocation since the
         # 2026-08-07 default flip (the ADR 0015 addendum).
         shell: bash
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --features proxenos-prover/smt --all-targets -- -D warnings
       - name: nextest
         # The hermetic cfg(windows) tests (§5.1). The five real-OS
         # windows_seam assertions are hermetic and explicitly armed here. The
@@ -1222,17 +1238,17 @@ jobs:
               exit 1
             fi
           done
-          cargo nextest run --workspace --profile ci --color never \
+          cargo nextest run --workspace --features proxenos-prover/smt --profile ci --color never \
             --status-level none --final-status-level all 2>&1 \
             | tee "$RUNNER_TEMP/nextest-windows.log"
       - name: doctests
         # nextest does not execute doctests; the workspace's compile_fail
         # doctests are normative structural guards.
         shell: bash
-        run: cargo test --doc --workspace
+        run: cargo test --doc --workspace --features proxenos-prover/smt
       - name: rustdoc
         shell: bash
-        run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace
+        run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --features proxenos-prover/smt
       - name: Windows test report
         # §5.1 acceptance: the five armed IPC-seam tests must execute, and
         # every known live-gated test must remain in the collected inventory.
@@ -3095,7 +3111,7 @@ jobs:
           touch "$img"
           echo "PROXENOS_PREBUILT_BASE_IMAGE=$img" >> "$GITHUB_ENV"
       - name: check at 1.91 (root workspace)
-        run: cargo +1.91.0 check --workspace --locked
+        run: cargo +1.91.0 check --workspace --features proxenos-prover/smt --locked
       - name: check at 1.91 (ee/)
         run: cargo +1.91.0 check --manifest-path ee/Cargo.toml --workspace --locked
 

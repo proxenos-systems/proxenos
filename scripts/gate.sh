@@ -101,7 +101,7 @@ if [ "$tier" = win ]; then
     echo "gate.sh win needs mingw-w64 (the C -sys crates compile for the target):  brew install mingw-w64  |  apt install mingw-w64  |  dnf install mingw64-gcc" >&2
     exit 2
   fi
-  run "win (clippy $win_target)" cargo clippy --target "$win_target" --workspace --all-targets -- -D warnings
+  run "win (clippy $win_target)" cargo clippy --target "$win_target" --workspace --features proxenos-prover/smt --all-targets -- -D warnings
   # CI's rustdoc step, as the linux, macos and windows jobs all run it. An
   # intra-doc link to an item behind cfg(windows), cfg(unix) or a test seam
   # resolves on one target and is a broken link on another, so it fails CI
@@ -111,8 +111,8 @@ if [ "$tier" = win ]; then
   # lane, as clippy does above. Measured on a Mac (2026-10-14): both together
   # add ~3 s after an edit to a leaf crate, ~15-18 s after an edit to
   # proxenos-types, ~27 s when no doc output exists yet.
-  run "win (doc host)" env RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace
-  run "win (doc $win_target)" env RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --target "$win_target"
+  run "win (doc host)" env RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --features proxenos-prover/smt
+  run "win (doc $win_target)" env RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --features proxenos-prover/smt --target "$win_target"
   if [ "$failed" -ne 0 ]; then echo "GATE: FAILED (win)"; exit 1; fi
   echo "GATE: PASSED (win)"; exit 0
 fi
@@ -285,9 +285,16 @@ fi
 # the workspace steps exclude those two crates, and a named SKIP says so
 # (CI's hosted `factor-helper` job builds and tests them).
 # Never automatic: a box that should carry pcsc-lite fails loudly instead.
-workspace=(--workspace)
+#
+# proxenos-prover's SMT model and its differential test sit behind its `smt`
+# feature, off by default, so a plain `cargo build --workspace` needs no
+# libz3. The gate turns it on (so it needs libz3) and sets
+# PROXENOS_REQUIRE_SMT=1 on its test step: if the feature ever drops out of
+# this array, the prover's guard test `smt_feature_is_on` fails the gate
+# instead of the SMT tests going unrun.
+workspace=(--workspace --features proxenos-prover/smt)
 if [ "${PROXENOS_GATE_NO_PCSC:-}" = 1 ]; then
-  workspace=(--workspace --exclude proxenos-factor --exclude proxenos-piv-card)
+  workspace=(--workspace --features proxenos-prover/smt --exclude proxenos-factor --exclude proxenos-piv-card)
   echo "SKIP  proxenos-factor, proxenos-piv-card: PROXENOS_GATE_NO_PCSC=1 (no pcsc-lite here; CI's factor-helper job covers them)"
 fi
 
@@ -299,6 +306,10 @@ fi
 run "lockfiles" scripts/check-lockfiles.sh
 run "fmt"    cargo fmt --all -- --check
 run "clippy" cargo clippy "${workspace[@]}" --all-targets -- -D warnings
+# Every other step builds the prover WITH `smt`; this one builds it as the
+# README's `cargo build --workspace` does, without it (no libz3), so a break
+# of the default build cannot pass the gate unseen. CI's linux lane runs the same.
+run "prover (default features: the README build)" cargo clippy -p proxenos-prover --all-targets -- -D warnings
 # The ceremony tools live in `spikes/iroh-mesh`, its own workspace, so nothing
 # above compiles them — and they path-depend on proxenos-ipc/-mesh. gortyn/4.1
 # changed `MeshStream` and the tools stayed broken for four milestones, found
@@ -325,7 +336,7 @@ run "spike pins (ceremony tools)" cargo test --manifest-path spikes/iroh-mesh/Ca
 # under nextest's concurrent `--list` enumeration (a multi-minute wedge
 # otherwise). No-op on every other host. See the script header for the why.
 scripts/warm-macos-test-binaries.sh default || true
-run "test (nextest)" cargo nextest run "${workspace[@]}"
+run "test (nextest)" env PROXENOS_REQUIRE_SMT=1 cargo nextest run "${workspace[@]}"
 if [ "$tier" = full ]; then
   run "doctests"     cargo test --doc "${workspace[@]}"
 fi

@@ -39,17 +39,24 @@
 //! `Unknown` to `Reachable` (potentially reachable). **Never read `Unknown`
 //! as "safe."**
 //!
-//! # Build prerequisite
+//! # The `smt` feature
 //!
-//! Links the **system** Z3 (`libz3`). Install it before building this
-//! crate or the workspace: `brew install z3` (macOS) /
-//! `apt install libz3-dev` (Debian/Ubuntu) / `dnf install z3-devel`
-//! (Fedora). See `README.md`.
+//! Every module sits behind the `smt` feature, off by default: without it
+//! this crate is empty and needs no Z3. With it, it links the **system** Z3
+//! (`libz3`): `brew install z3` (macOS) / `apt install libz3-dev`
+//! (Debian/Ubuntu) / `dnf install z3-devel` (Fedora). See `README.md`.
 
 #![deny(missing_docs)]
+// The links above name modules that exist only under `smt`; the gate and CI
+// build the docs with it, where every link is checked.
+#![cfg_attr(not(feature = "smt"), allow(rustdoc::broken_intra_doc_links))]
 
+#[cfg(feature = "smt")]
 pub mod chain;
+#[cfg(feature = "smt")]
 pub mod grant_lattice_smt;
+#[cfg(feature = "smt")]
 pub mod lattice_smt;
 
+#[cfg(feature = "smt")]
 pub use chain::{ExfilQuery, HostScope, Reachability, check_exfil_recombination};

@@ -352,7 +352,8 @@ timeout = "5m"
 description = "/flushcompact wiring (register.ts) on the engine's test kit"
 
 [suite.workspace-tests]
-cmd = ["cargo", "nextest", "run", "--workspace"]
+cmd = ["cargo", "nextest", "run", "--workspace", "--features", "proxenos-prover/smt"]
+env = { PROXENOS_REQUIRE_SMT = "1" }
 parser = "nextest"
 expect = "pass"
 timeout = "45m"
@@ -366,9 +367,21 @@ expect = "fail"
 timeout = "30m"
 description = "hand-splice proof: a selected test fails on weakened code"
 
+# A lane that drops proxenos-prover's `smt` feature: the gate's test step
+# with {features} as the weakening (spliced: "", control:
+# proxenos-prover/smt). The guard test smt_feature_is_on must fail the first.
+[suite.discriminate-smt-guard]
+cmd = ["cargo", "nextest", "run", "--workspace", "--features", "{features}", "-E", "{filter}"]
+env = { PROXENOS_REQUIRE_SMT = "1" }
+params = ["features", "filter"]
+parser = "nextest"
+expect = "fail"
+timeout = "30m"
+description = "discriminate for the prover's smt-feature guard"
+
 # A workspace run cannot see its tests (proxenos-app keeps every GUI module
-# behind `desktop`, proxenos-mesh everything behind `mesh`), so the plain
-# suite would select zero tests.
+# behind `desktop`, proxenos-mesh everything behind `mesh`, proxenos-prover
+# its SMT code behind `smt`), so the plain suite would select zero tests.
 [suite.discriminate-package]
 cmd = ["cargo", "nextest", "run", "-p", "{package}", "--features", "{features}", "-E", "{filter}"]
 params = ["package", "features", "filter"]
@@ -515,6 +528,7 @@ description = "table over discriminate-ios.sh + simulator-tests.sh"
 
 [suite.mutants-crate]
 cmd = ["cargo", "mutants", "-p", "{package}", "--test-tool=nextest"]
+env = { PROXENOS_REQUIRE_SMT = "1" }
 params = ["package"]
 parser = "mutants"
 expect = "all-caught"
@@ -525,6 +539,7 @@ description = "package-scoped mutation sweep"
 # {file} is a glob; a glob containing a slash matches the whole path.
 [suite.mutants-file]
 cmd = ["cargo", "mutants", "--file", "{file}", "--test-tool=nextest"]
+env = { PROXENOS_REQUIRE_SMT = "1" }
 params = ["file"]
 parser = "mutants"
 expect = "all-caught"
@@ -534,9 +549,15 @@ description = "file-scoped mutation sweep"
 
 # For feature-gated crates: proxenos-mesh keeps ALL code behind `mesh`
 # (default empty), so the plain file sweep's baseline runs zero tests and
-# instrument-errors with baseline_failed.
+# instrument-errors with baseline_failed. proxenos-prover keeps its SMT code
+# behind `smt`: sweep it HERE, with features = "smt". The package-scoped
+# mutants suites set PROXENOS_REQUIRE_SMT, so a prover sweep without the
+# feature fails its baseline on the guard test rather than reading the
+# compiled-out mutants as missed. The two --test-workspace suites set
+# neither (see mutants-file-workspace).
 [suite.mutants-file-features]
 cmd = ["cargo", "mutants", "--file", "{file}", "--features", "{features}", "--test-tool=nextest"]
+env = { PROXENOS_REQUIRE_SMT = "1" }
 params = ["file", "features"]
 parser = "mutants"
 expect = "all-caught"
@@ -547,6 +568,7 @@ description = "file-scoped mutation sweep with crate features passed through"
 # --in-diff is applied AFTER the other filters.
 [suite.mutants-diff]
 cmd = ["cargo", "mutants", "--in-diff", "{diff}", "--test-tool=nextest"]
+env = { PROXENOS_REQUIRE_SMT = "1" }
 params = ["diff"]
 parser = "mutants"
 expect = "all-caught"
@@ -559,6 +581,7 @@ description = "sweep only the mutants inside a diff file"
 # nothing fails the baseline rather than reporting survivors.
 [suite.mutants-binary]
 cmd = ["cargo", "mutants", "-p", "{package}", "--test-tool=nextest", "--", "-E", "binary({binary})"]
+env = { PROXENOS_REQUIRE_SMT = "1" }
 params = ["package", "binary"]
 parser = "mutants"
 expect = "all-caught"
@@ -566,6 +589,12 @@ timeout = "45m"
 artifact_budget = "2G"
 description = "per-test-binary diagnostic: which mutants THIS binary kills"
 
+# NOT for proxenos-prover's files: its SMT code sits behind `smt`, and a
+# prover file swept here reads its SMT mutants as MISSED (compiled out). Use
+# mutants-file-features with features = "smt". Neither the feature nor
+# PROXENOS_REQUIRE_SMT can go here: cargo-mutants builds the baseline with
+# --package=<the mutated crate>, which refuses another crate's feature, and
+# the variable would fail the guard in every mutant's workspace test run.
 [suite.mutants-file-workspace]
 cmd = ["cargo", "mutants", "--file", "{file}", "--test-tool=nextest", "--test-workspace=true"]
 params = ["file"]
@@ -579,6 +608,7 @@ description = "file sweep with the WHOLE workspace as the test scope"
 # by the serial-sandboxes nextest group for a reason.
 [suite.mutants-crate-parallel]
 cmd = ["cargo", "mutants", "-p", "{package}", "--test-tool=nextest", "--jobs", "{jobs}"]
+env = { PROXENOS_REQUIRE_SMT = "1" }
 params = ["package", "jobs"]
 parser = "mutants"
 expect = "all-caught"
@@ -590,6 +620,7 @@ description = "package sweep with {jobs} parallel scratch trees"
 # binary(integration) for an integration one. The single `--` is load-bearing.
 [suite.mutants-binary-parallel]
 cmd = ["cargo", "mutants", "-p", "{package}", "--test-tool=nextest", "--jobs", "{jobs}", "--", "-E", "{filter}"]
+env = { PROXENOS_REQUIRE_SMT = "1" }
 params = ["package", "jobs", "filter"]
 parser = "mutants"
 expect = "all-caught"
@@ -600,6 +631,12 @@ description = "per-binary attribution sweep with {jobs} parallel jobs"
 # Does some other crate's suite kill it? {mutant} is a regex, not a name: pass
 # ^<name>$ with the name escaped (scripts/mutants-attribution.py prints that
 # form); a bare name can match no mutant, or many.
+# NOT for proxenos-prover's files: its SMT code sits behind `smt`, and a
+# prover file swept here reads its SMT mutants as MISSED (compiled out). Use
+# mutants-file-features with features = "smt". Neither the feature nor
+# PROXENOS_REQUIRE_SMT can go here: cargo-mutants builds the baseline with
+# --package=<the mutated crate>, which refuses another crate's feature, and
+# the variable would fail the guard in every mutant's workspace test run.
 [suite.mutants-one-workspace]
 cmd = ["cargo", "mutants", "--file", "{file}", "--re", "{mutant}", "--test-workspace=true", "--test-tool=nextest", "--jobs", "{jobs}"]
 params = ["file", "mutant", "jobs"]

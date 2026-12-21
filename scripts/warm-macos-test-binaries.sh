@@ -40,9 +40,11 @@ jobs="${PROXENOS_WARM_JOBS:-2}"
 
 # Build the test binaries (if needed) and list their paths — exec-free.
 # Cargo's build progress flows to stderr (visible); only the JSON on stdout is
-# captured, so a slow clean build looks like a build, not a hang.
+# captured, so a slow clean build looks like a build, not a hang. The feature
+# set is the gate's and the macos lane's (proxenos-prover's `smt`), so the
+# binaries warmed here are the ones their nextest step runs.
 paths="$(
-  cargo nextest list --workspace --profile "$profile" \
+  cargo nextest list --workspace --features proxenos-prover/smt --profile "$profile" \
     --list-type binaries-only --message-format json \
   | python3 -c 'import sys, json
 try:
