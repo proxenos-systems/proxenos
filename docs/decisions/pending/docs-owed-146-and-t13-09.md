@@ -21,4 +21,4 @@
 - **Question:** owed/release-readiness/t13/09 said that a failed recipe launch leaves the app unable to destroy a sandbox. Reading the code showed that it does not; only a revoke of the session's own owner capability does. Is the small fix, already written, kept or dropped, and what becomes of the item?
 - **Decision:** The fix is dropped. The item's text is corrected, the item is Accepted, and it leaves the release gate.
 - **Why:** The app never sends that revoke; it takes a deliberate one from the command-line client or another IPC client, and a reconnect clears the state. The retry would add code for a case that rare.
-- **Supersedes:** none
+- **Supersedes:** rr-owed-gates-1117-1 (in part: t13/09's Gate RELEASE)

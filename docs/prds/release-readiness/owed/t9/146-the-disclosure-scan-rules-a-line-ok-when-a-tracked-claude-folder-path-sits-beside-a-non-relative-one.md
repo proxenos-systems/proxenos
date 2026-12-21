@@ -34,6 +34,8 @@ paths on one line, `M ok - P4-path tracked-path` on both; the home-relative path
 
 ## Candidate fix
 
+Not taken (rr-parser-by-name-1).
+
 A line holding a non-relative Claude-folder path is never ruled ok by the
 tracked-path rule; the fix decides stop or real hit. It changes the hand-written
 scanner's matching, so its plan asks the operator's approval first (CLAUDE.md,
