@@ -21,5 +21,5 @@ section. A FAIL also needs a `Re-verified: <record> <pin> — splice <run id> at
 - [ ] I have signed the project **CLA** (see [CONTRIBUTING.md](https://github.com/proxenos-systems/proxenos/blob/main/CONTRIBUTING.md)); the CLA bot will confirm.
 - [ ] Commits are `Signed-off-by` (DCO).
 - [ ] New `.rs` files under `crates/` carry the `// SPDX-License-Identifier: AGPL-3.0-only` header.
-- [ ] Acceptance gate green: `scripts/gate.sh` (`GATE: PASSED`; its core checks are fmt, clippy, `cargo nextest run --workspace --features proxenos-prover/smt`, `cargo test --doc --workspace --features proxenos-prover/smt` and `cargo doc`).
+- [ ] Acceptance gate green: `scripts/gate.sh` (`GATE: PASSED`; its core checks are fmt, clippy, `cargo nextest run --workspace --features proxenos-prover/smt`, `cargo test --doc --workspace --features proxenos-prover/smt` and `cargo doc --no-deps --workspace --features proxenos-prover/smt`).
 - [ ] New dependencies pass `cargo deny check licenses` (AGPL-outbound-compatible).

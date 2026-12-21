@@ -49,9 +49,10 @@ guarantee — install a [Z3 release](https://github.com/Z3Prover/z3/releases) th
 
 If Z3 is missing, an `smt` build fails at link time with an unresolved `libz3`.
 
-`scripts/gate.sh` and CI build it with `smt` and set `PROXENOS_REQUIRE_SMT=1`,
-so a lane that drops the feature fails on `smt_feature_is_on`
-(`tests/smt_feature_guard.rs`) instead of passing with the SMT tests unrun.
+`scripts/gate.sh` and CI build it with `smt` and set `PROXENOS_REQUIRE_SMT=1`
+(any value turns the check on), so a lane that drops the feature fails on
+`smt_feature_is_on` (`tests/smt_feature_guard.rs`) instead of passing with the
+SMT tests unrun.
 
 ## Safety-query discipline
 

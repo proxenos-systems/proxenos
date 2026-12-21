@@ -172,7 +172,7 @@ Exit codes: 0 met · 1 usage · 2 violated · 4 instrument error.
   second check on `proxenos-capabilities/src/grant.rs` and
   `proxenos-grants/src/binding.rs`: for a survivor there, run the mutant as a
   patch through `discriminate-package` (`package=proxenos-prover`,
-  `features=smt`).
+  `features=smt`, `filter=binary(lattice_differential)`).
 - **Proptest killed it, randomly.** Proptest suites are flaky mutant-killers
   (random seeds); the `*_table` twins are the reliable ones.
 - **A doctest pins it.** nextest runs no doctests, so behaviour pinned only by

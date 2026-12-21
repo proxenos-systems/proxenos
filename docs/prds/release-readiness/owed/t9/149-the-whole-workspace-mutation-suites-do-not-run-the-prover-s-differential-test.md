@@ -19,12 +19,13 @@ and cargo refuses another crate's feature there.
 
 ## Bounds
 
-Mutation sweeps, and splices run through the plain `discriminate` suite, which
-also builds without `smt`: the gate and CI run the differential. How many mutants
-only it kills is not measured; both crates have their own tests of these orders. One
-mutant at a time has a route: make it a patch and run `discriminate-package` with
-`package=proxenos-prover`, `features=smt`. `panoptest.toml` and the testing skill
-name it. It was tried on 2026-12-21 with one splice in each file (runs
+The gap is limited to mutation sweeps and to splices run through the plain
+`discriminate` suite, which also builds without `smt`; the gate and CI still run
+the differential. How many mutants only it kills is not measured; both crates
+have their own tests of these orders. One mutant at a time has a route: make it a
+patch and run `discriminate-package` with `package=proxenos-prover`,
+`features=smt`. `panoptest.toml` and the testing skill name it. It was tried
+on 2026-12-21 with one splice in each file (runs
 `20261221-204329Z-58675-000000` and `20261221-204341Z-60116-000000`, both MET, and
 the control `20261221-204344Z-60533-000000`, VIOLATED).
 

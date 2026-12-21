@@ -304,7 +304,7 @@
 
 <!-- owed/release-readiness/t9/150: unfiled -->
 
-<!-- owed/release-readiness/t9/151: unfiled -->
+**[151](./151-the-prover-s-build-script-does-not-run-again-when-libz3-is-installed-after-a-failed-build.md)** The prover's build script does not run again when libz3 is installed after a failed build — Owed · limitation · later-phase.
 
 <!-- owed/release-readiness/t9/152: unfiled -->
 
@@ -323,5 +323,25 @@
 <!-- owed/release-readiness/t9/159: unfiled -->
 
 <!-- owed/release-readiness/t9/160: unfiled -->
+
+<!-- owed/release-readiness/t9/161: unfiled -->
+
+<!-- owed/release-readiness/t9/162: unfiled -->
+
+<!-- owed/release-readiness/t9/163: unfiled -->
+
+<!-- owed/release-readiness/t9/164: unfiled -->
+
+<!-- owed/release-readiness/t9/165: unfiled -->
+
+<!-- owed/release-readiness/t9/166: unfiled -->
+
+<!-- owed/release-readiness/t9/167: unfiled -->
+
+<!-- owed/release-readiness/t9/168: unfiled -->
+
+<!-- owed/release-readiness/t9/169: unfiled -->
+
+<!-- owed/release-readiness/t9/170: unfiled -->
 
 <!-- tracker:index:end -->
