@@ -23,7 +23,7 @@ echo called >>"$d/../calls"
 r="$d/../report.txt"
 printf '%s\n' "r4   FAIL     disclosure scan" \
   "       real hit: fix before committing: P4-path docs/note.md:3 sha256 0123456789ab | a home or scratch path | the line" \
-  "       advisory: P8-operator docs/x.md:1 sha256 0123456789ab | a role word | the line" >"$r"
+  "       advisory: P2-uuid docs/x.md:1 sha256 0123456789ab | a uuid outside the ruled nextest line | the line" >"$r"
 echo "checks staged: report $r"
 [ -n "${FAKE_CRASH:-}" ] || echo "VERDICT: FAIL"
 [ -n "${FAKE_CRASH:-}" ] && echo "Traceback (most recent call last): planted" >&2
@@ -60,7 +60,7 @@ case_ "a real hit (exit 3) refuses the commit" 1 FAKE_RC=3
 expect_out "  the refusal names the class and the place" "P4-path docs/note.md:3 (a home or scratch path)" 1
 expect_out "  the refusal names the answered-stop way out" "docs/decisions/answered/README.md" 1
 expect_out "  the refusal never suggests --no-verify" "no-verify" 0
-expect_out "  the refusal lists no advisory line" "P8-operator" 0
+expect_out "  the refusal lists no advisory line" "P2-uuid" 0
 expect_out "  the refusal prints no matched text" "the line" 0
 case_ "an input it cannot read (exit 2) refuses the commit" 1 FAKE_RC=2
 expect_out "  and shows why" "private list is required" 1

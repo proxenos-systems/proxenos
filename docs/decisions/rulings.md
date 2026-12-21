@@ -3751,7 +3751,7 @@ Field meanings:
 
 - **Date:** 2026-12-04
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** superseded by rr-disclosure-cutback-1
 - **Question:** The plan makes a session id a real hit; the scan can only match it as a uuid outside the ruled nextest line. Of the 800 non-merge commits on `main` since 2026-11-01, 35 add such a uuid, 29 of them in test fixtures under `crates/` and `spikes/`, and none in a message. Refusing every one would hold about one commit in 23. Where is a uuid a real hit?
 - **Decision:** In a message or a text to be posted, always. In an added line, a path name or a binary, by its path: a real hit outside `crates/`, `spikes/` and `app/`, an advisory stop under them. The final-head range prints every such uuid as a stop either way.
 - **Why:** A session id leaks through pasted text and copied transcripts, not through Rust test fixtures.

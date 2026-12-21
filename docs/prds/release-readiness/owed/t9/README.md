@@ -294,7 +294,7 @@
 
 **[145](./145-a-doctest-behind-a-crate-feature-cannot-be-proved-by-discriminate-doc.md)** A doctest behind a crate feature cannot be proved by discriminate-doc, because the suite takes no features — Owed · limitation · cost.
 
-<!-- owed/release-readiness/t9/146: unfiled -->
+**[146](./146-the-disclosure-scan-rules-a-line-ok-when-a-tracked-claude-folder-path-sits-beside-a-non-relative-one.md)** The disclosure scan rules a line ok when a tracked repository-relative path into the Claude folder sits beside a non-relative one — Owed · hardening · cost.
 
 <!-- owed/release-readiness/t9/147: unfiled -->
 
