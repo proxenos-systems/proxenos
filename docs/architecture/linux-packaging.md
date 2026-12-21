@@ -438,13 +438,14 @@ non-optional post-build step** in `build-app-appimage-linux.sh`:
 
 1. `--appimage-extract` the freshly built AppImage,
 2. delete `usr/lib/libwayland-*.so*` + `usr/lib/libepoxy.so*` from the AppDir,
-3. make the AppDir readable by all (`chmod -R a+rX`): `--appimage-extract`
-   creates directories 0700, and appimagetool's `continuous` build 370 refuses
-   an AppDir other users cannot read,
-4. repack with the **same `appimagetool`** tauri downloaded (extracted from
-   `~/.cache/tauri/linuxdeploy-plugin-appimage.AppImage`), which downloads the
-   type-2 runtime from upstream's `continuous` release on each run,
-5. assert `--appimage-version` still reports a `type2-runtime` commit.
+3. make the AppDir readable by all (`chmod -R a+rX`). The pinned runtime extracts
+   at 0755; newer ones (since 2026-09-28) extract directories 0700, and newer
+   appimagetool builds refuse an AppDir other users cannot read, so this step
+   keeps a bump from breaking the repack,
+4. repack with the `appimagetool` inside the checked linuxdeploy plugin, and the
+   checked type-2 runtime ("The AppImage tooling" below),
+5. assert `--appimage-version` reports the same `type2-runtime` commit as the
+   checked runtime file. The same check runs on tauri's own bundle before step 1.
 
 Hard, not optional, *because* the worst case — newest Mesa against the oldest-
 glibc build userland — **is** the primary audience (immutable Atomic desktops).
@@ -459,10 +460,32 @@ Fedora Atomic dropped the FUSE2 (`libfuse.so.2`) packages in the F44 cycle, so a
 code runs. Proxenos's AppImage uses the **static type-2 runtime**
 (`AppImage/type2-runtime`), which carries no `libfuse2` dependency — confirmed by
 `--appimage-version` (a `type2-runtime` commit) and `ldd` (no `libfuse`). The
-exclusion repack embeds a type-2 runtime too (a fresh download of the same
-`continuous` release, not checked to be the same build), and the build
-**asserts** that it is one. Atomic users run the AppImage straight from
+exclusion repack embeds the same checked runtime file, and the build
+**asserts** that it did. Atomic users run the AppImage straight from
 `$HOME` — no `rpm-ostree` FUSE2 layer.
+
+### The AppImage tooling
+
+Left alone, tauri downloads AppRun, linuxdeploy and linuxdeploy's AppImage
+plugin, and the plugin downloads the type-2 runtime, all without a checksum.
+The runtime is part of every AppImage we ship. So each build first runs
+`scripts/fetch-appimage-tooling.sh`: it downloads the four files from fixed
+release URLs into a fresh directory and refuses unless each matches its sha256
+in `scripts/appimage-tooling.sha256`. tauri is pointed at that directory, and
+its own downloads at a host that does not exist.
+
+What the sums rest on: for AppRun, linuxdeploy and the runtime, the sum equals
+the one GitHub shows for the release asset. GitHub shows none for the plugin, so
+its sum is trust on first use (downloaded 2026-12-21). The runtime also carries
+a signature that verifies, but the key comes from the same release and nothing
+independent vouches for it. If upstream replaces or deletes a file, the build
+stops; it never takes other bytes.
+
+The runtime is upstream's dated release 20251108, the newest that is not the
+moving `continuous` build. It predates upstream's change to 0700 directories: if
+a user runs the AppImage in extract-and-run mode, the app's own files unpacked
+under `/tmp` are readable by that machine's other users. Moving to a newer dated
+release is a reviewed edit of one URL and one sum.
 
 ### The Critic pane (dogfooding)
 
@@ -490,7 +513,7 @@ right vehicle for *this* app even on a Flatpak-first distro.
   --features desktop --bundles appimage deb`. `externalBin` + the Linux
   `targets` are injected via `--config` (never the committed `tauri.conf.json`),
   matching the macOS discipline. It then runs the **EGL repack** (above —
-  exclude `libwayland-*`/`libepoxy`, repack, assert type-2) and sets
+  exclude `libwayland-*`/`libepoxy`, repack, assert the checked type-2 runtime) and sets
   `VITE_PROXENOS_CRITIC=1` (the dogfooding Critic pane).
   `CREATE_UPDATER_ARTIFACTS=1` emits the signed `.AppImage.tar.gz` + `.sig`
   (needs `TAURI_SIGNING_PRIVATE_KEY[_PASSWORD]`), tarred + signed **after** the

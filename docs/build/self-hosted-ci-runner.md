@@ -1021,9 +1021,9 @@ preserves the glibc floor, not a convenience.
   `~ghrunner/ci-app-cache/target-<instance>` (`CARGO_TARGET_DIR` — never the
   in-tree `target/`, which belongs to the host-side `linux` job; never shared
   across instances, because tauri's bundle phase writes outside any cargo
-  lock) plus one persistent `/root` mount (rustup, cargo registry, bun cache,
-  and `~/.cache/tauri` — the EGL repack reads the linuxdeploy plugin the
-  bundle step downloads there, so both must see the same `$HOME`).
+  lock) plus one persistent `/root` mount (rustup, cargo registry, bun cache).
+  The AppImage tooling is not cached there: each build fetches it afresh and
+  checks it (`scripts/fetch-appimage-tooling.sh`).
 - **Containment:** `--cgroup-parent=ci-app.slice` — rootless podman payloads
   otherwise land in user-manager scopes *outside* the runner unit's
   CPUQuota/MemoryHigh, and a release compile must not starve the inference
