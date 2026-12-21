@@ -1306,6 +1306,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # An earlier run's report, on the persistent runner: a run that stops
+          # at a check below or dies in the build must not upload it as its own.
+          rm -f target/nextest/ci/junit.xml
           if [ -n "$TEST_TEMP" ]; then
             export TEMP="$TEST_TEMP" TMP="$TEST_TEMP"
             seen="$(powershell.exe -NoProfile -NonInteractive -Command '[IO.Path]::GetTempPath()' | tr -d '\r')"
@@ -1321,9 +1324,6 @@ jobs:
               exit 1
             fi
           done
-          # An earlier run's report, on the persistent runner: a run that dies
-          # in the build must not upload it as its own.
-          rm -f target/nextest/ci/junit.xml
           cargo nextest run --workspace --features proxenos-prover/smt --profile ci --color never \
             --status-level none --final-status-level all 2>&1 \
             | tee "$RUNNER_TEMP/nextest-windows.log"
