@@ -5,7 +5,10 @@
 //! a failed attach kills and reaps its child before the error returns, and a
 //! child that exits during the wait fails the attach at once. A stand-in child
 //! (`sleep`, `sh`) takes proxd's place, so the timing is the test's own and no
-//! daemon start is involved.
+//! daemon start is involved. And pins for the rig's one macOS guest unpack
+//! ([`clone_shared_macos_guest`](crate::common::clone_shared_macos_guest)):
+//! each state dir gets its own whole copy, and a damaged shared unpack is made
+//! again.
 
 use crate::common::attach_spawned;
 use anyhow::{Context, Result, anyhow};
@@ -90,5 +93,81 @@ async fn a_child_that_exits_fails_the_attach_at_once() -> Result<()> {
         "unexpected error: {text}"
     );
     anyhow::ensure!(elapsed < PROMPT, "the attach took {elapsed:?}");
+    Ok(())
+}
+
+/// A macOS build with an empty embedded guest image (CI's) has nothing to
+/// share: the pins below say so and stop.
+#[cfg(target_os = "macos")]
+fn no_macos_guest_embedded(test: &str) -> bool {
+    let empty = proxenos_sandbox::macos_guest_image::MACOS_GUEST_IMAGE_TARBALL.is_empty();
+    if empty {
+        eprintln!("skipping {test}: this build embeds no macOS guest image");
+    }
+    empty
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_state_dir_gets_its_own_copy_of_the_shared_macos_guest() -> Result<()> {
+    use proxenos_sandbox::macos_guest_image as guest;
+    if no_macos_guest_embedded("a_state_dir_gets_its_own_copy_of_the_shared_macos_guest") {
+        return Ok(());
+    }
+    let state = TempDir::new()?;
+    crate::common::link_shared_images(state.path())?;
+    let paths = guest::guest_image_paths(state.path());
+    for path in [&paths.kernel, &paths.initrd, &paths.rootdisk] {
+        let meta = std::fs::symlink_metadata(path)
+            .with_context(|| format!("the rig left no {}", path.display()))?;
+        anyhow::ensure!(
+            meta.is_file() && meta.len() > 0,
+            "{} is not the state dir's own file",
+            path.display()
+        );
+    }
+    // What proxd asks at startup: with the rig's copy there it unpacks nothing.
+    let outcome = guest::unpack_if_needed(state.path())?;
+    anyhow::ensure!(
+        matches!(outcome, proxenos_sandbox::UnpackOutcome::AlreadyCurrent),
+        "proxd would unpack its own copy: {outcome:?}"
+    );
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_shared_macos_guest_missing_a_file_is_unpacked_again() -> Result<()> {
+    use crate::common::clone_shared_macos_guest_from;
+    use proxenos_sandbox::macos_guest_image as guest;
+    if no_macos_guest_embedded("a_shared_macos_guest_missing_a_file_is_unpacked_again") {
+        return Ok(());
+    }
+    // A base of this test's own: it damages the shared unpack.
+    let base = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
+    let copy_len = || -> Result<u64> {
+        let state = TempDir::new()?;
+        clone_shared_macos_guest_from(base.path().to_path_buf(), state.path())?;
+        let rootdisk = guest::guest_image_paths(state.path()).rootdisk;
+        Ok(std::fs::metadata(&rootdisk)
+            .with_context(|| format!("no {}", rootdisk.display()))?
+            .len())
+    };
+    let whole = copy_len()?;
+    let hash = proxenos_types::hex(&guest::embedded_hash());
+    let private = std::fs::read_dir(base.path())?
+        .next()
+        .context("the rig made no private directory in the base")??
+        .path();
+    let shared = guest::guest_image_paths(&private.join(hash)).rootdisk;
+
+    std::fs::remove_file(&shared).with_context(|| format!("remove {}", shared.display()))?;
+    anyhow::ensure!(copy_len()? == whole, "after a removed file");
+
+    std::fs::File::options()
+        .write(true)
+        .open(&shared)?
+        .set_len(whole / 2)?;
+    anyhow::ensure!(copy_len()? == whole, "after a file cut short");
     Ok(())
 }
