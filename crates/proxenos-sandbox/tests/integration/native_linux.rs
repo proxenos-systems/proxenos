@@ -16,11 +16,13 @@
 //! unprivileged user-ns — the test prints a clear "skipping"
 //! reason and returns successfully.
 //!
-//! Setting `PROXENOS_PREBUILT_BASE_IMAGE` to an existing
-//! `proxenos-base-image.tar.zst` lets the test fixture skip the
-//! `build.rs`-driven rootfs build (useful in environments without
-//! podman). The fixture inflates that tarball into a TempDir so
-//! each test runs against a private rootfs.
+//! The fixture unpacks the base image embedded in this test binary into a
+//! TempDir, so each test runs against a private copy of the rootfs its own
+//! build made. `PROXENOS_PREBUILT_BASE_IMAGE` acts when the tests are BUILT:
+//! `build.rs` embeds the `proxenos-base-image.tar.zst` it names instead of
+//! building one (useful in environments without podman), and cargo rebuilds
+//! when the variable changes. Setting it for an already built test binary
+//! changes nothing.
 
 #![cfg(target_os = "linux")]
 
@@ -92,36 +94,24 @@ fn should_skip() -> Option<&'static str> {
     reason
 }
 
-/// Locate a prebuilt rootfs tarball. Honors
-/// `PROXENOS_PREBUILT_BASE_IMAGE`; otherwise scans
-/// `target/{debug,release}/build/proxenos-sandbox-*/out` for an
-/// existing artifact (left over from a prior host build that had
-/// podman available). Returns `None` when nothing usable is found.
-fn locate_rootfs_tarball() -> Option<PathBuf> {
-    if let Ok(path) = std::env::var("PROXENOS_PREBUILT_BASE_IMAGE") {
-        let p = PathBuf::from(path);
-        if p.exists() {
-            return Some(p);
-        }
+/// Unpack the base image this test binary embeds into
+/// `<state_dir>/base-image` with proxd's own startup call, and return that
+/// rootfs. The image is therefore always the one this build made, never one
+/// an earlier build left under `target/` (owed/release-readiness/t7/17).
+///
+/// `None` when the build embedded no image (its
+/// `PROXENOS_PREBUILT_BASE_IMAGE` named an empty file); under
+/// `PROXENOS_REQUIRE_LIVE_SANDBOX` that fails the calling test instead.
+fn unpack_embedded_rootfs(state_dir: &Path) -> Option<PathBuf> {
+    if proxenos_sandbox::BASE_IMAGE_TARBALL.is_empty() {
+        assert!(
+            std::env::var_os("PROXENOS_REQUIRE_LIVE_SANDBOX").is_none(),
+            "PROXENOS_REQUIRE_LIVE_SANDBOX is set, but this build embeds no base image"
+        );
+        return None;
     }
-    // Walk the workspace's target/ directory looking for any
-    // `proxenos-base-image.tar.zst`. Cargo puts these under
-    // `target/<profile>/build/proxenos-sandbox-<hash>/out/`.
-    let workspace = workspace_root()?;
-    let target = workspace.join("target");
-    for profile in &["debug", "release"] {
-        let build = target.join(profile).join("build");
-        let Ok(read) = std::fs::read_dir(&build) else {
-            continue;
-        };
-        for entry in read.flatten() {
-            let candidate = entry.path().join("out").join("proxenos-base-image.tar.zst");
-            if candidate.exists() {
-                return Some(candidate);
-            }
-        }
-    }
-    None
+    proxenos_sandbox::unpack_if_needed(state_dir).expect("unpack the embedded base image");
+    Some(proxenos_sandbox::rootfs_path(state_dir))
 }
 
 fn workspace_root() -> Option<PathBuf> {
@@ -132,15 +122,6 @@ fn workspace_root() -> Option<PathBuf> {
         }
     }
     Some(here)
-}
-
-fn inflate_rootfs(tarball: &Path, dest: &Path) {
-    let zst = zstd::Decoder::new(std::fs::File::open(tarball).unwrap()).unwrap();
-    let mut archive = tar::Archive::new(zst);
-    archive.set_preserve_permissions(true);
-    archive.set_preserve_mtime(true);
-    std::fs::create_dir_all(dest).unwrap();
-    archive.unpack(dest).unwrap();
 }
 
 /// Bundle of dependencies the backend needs. Each test owns one;
@@ -187,11 +168,9 @@ async fn build_harness_with(
     agent: Option<Arc<dyn proxenos_sandbox::agent::AgentConnectionSink>>,
     refuse_created: bool,
 ) -> Option<Harness> {
-    let tarball = locate_rootfs_tarball()?;
     let tmp = TempDir::new().unwrap();
     let state_dir = tmp.path().to_path_buf();
-    let rootfs_path = state_dir.join("base-image");
-    inflate_rootfs(&tarball, &rootfs_path);
+    let rootfs_path = unpack_embedded_rootfs(&state_dir)?;
 
     let store = Store::open(&state_dir).await.unwrap();
     let pool = store.pool().clone();
@@ -271,6 +250,27 @@ async fn build_harness_with(
         backend,
         egress,
     })
+}
+
+/// The fixture's rootfs is the image THIS test binary embeds, not one an
+/// earlier build left under `target/` (owed/release-readiness/t7/17).
+/// `unpack_if_needed` writes `.hash` last, once the embedded image is
+/// unpacked. Starts no container, so it needs no [`should_skip`].
+#[tokio::test]
+async fn the_fixture_unpacks_the_image_this_build_embeds() {
+    let Some(harness) = build_harness().await else {
+        eprintln!(
+            "skipping the_fixture_unpacks_the_image_this_build_embeds: this build embeds no \
+             base image"
+        );
+        return;
+    };
+    let unpacked = std::fs::read_to_string(harness.rootfs_path.join(".hash"))
+        .expect("the fixture unpacked the embedded image, which records its hash");
+    assert_eq!(
+        unpacked.trim(),
+        proxenos_types::hex(&proxenos_sandbox::embedded_hash())
+    );
 }
 
 async fn issue_sandbox_lifecycle(
@@ -590,7 +590,7 @@ async fn a_refused_connect_writes_the_egress_refusal_file_in_the_container() {
         Err(e) => {
             eprintln!(
                 "skipping a_refused_connect_writes_the_egress_refusal_file_in_the_container: \
-                 exec_in failed (likely rootfs missing 4.4c-1 entrypoint): {e}"
+                 exec_in failed: {e}"
             );
             return;
         }
@@ -644,8 +644,8 @@ async fn create_destroy_round_trip() {
     let Some(harness) = build_harness().await else {
         crate::lifecycle_parity::parity_skip(
             "native_linux",
-            "no prebuilt rootfs available (set PROXENOS_PREBUILT_BASE_IMAGE or run a \
-             host build first)",
+            "this build embeds no base image (it was built with \
+             PROXENOS_PREBUILT_BASE_IMAGE naming an empty file)",
         );
         return;
     };
@@ -728,8 +728,7 @@ async fn create_destroy_round_trip() {
 /// Wait up to `timeout` for the entrypoint to complete its
 /// control-channel handshake, then run `op`. Returns `Some(result)`
 /// on handshake; `None` if the timeout elapsed first (test should
-/// skip gracefully — typically means the rootfs hasn't been
-/// rebuilt with the 4.4c-1 entrypoint).
+/// skip gracefully).
 async fn await_handshake_then<F, Fut, T>(
     backend: &proxenos_sandbox::backend::NativeLinuxBackend,
     sandbox_id: proxenos_types::SandboxId,
@@ -751,10 +750,8 @@ where
 
 /// Smoke test for [`NativeLinuxBackend::exec_in`]: long-lived
 /// sandbox + exec /bin/echo, assert stdout. Skips gracefully when
-/// the rootfs entrypoint hasn't been rebuilt with 4.4c-1's
-/// `--daemon` impl (current cached tarball still has the 4.3-era
-/// parking stub) — in that case, exec_in returns `NotFound`
-/// because no handshake ever installs a `LiveControlChannel`.
+/// `exec_in` fails: it returns `NotFound` when no handshake installed a
+/// `LiveControlChannel`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn exec_in_echo_hello() {
     let _serial = serial_guard().await;
@@ -818,9 +815,7 @@ async fn exec_in_echo_hello() {
             assert_eq!(&stdout[..], b"hello\n", "stdout was {:?}", stdout);
         }
         Err(e) => {
-            eprintln!(
-                "skipping exec_in_echo_hello: exec_in failed (likely rootfs missing 4.4c-1 entrypoint): {e}"
-            );
+            eprintln!("skipping exec_in_echo_hello: exec_in failed: {e}");
         }
     }
 }
@@ -864,9 +859,7 @@ async fn signal_sent_audited() {
     tokio::time::sleep(Duration::from_millis(500)).await;
     let result = backend.signal(sig_pass, sandbox.id, Signal::Term).await;
     if let Err(e) = result {
-        eprintln!(
-            "skipping signal_sent_audited: signal failed (likely rootfs missing 4.4c-1 entrypoint): {e}"
-        );
+        eprintln!("skipping signal_sent_audited: signal failed: {e}");
         return;
     }
     // Verify audit emitted. The test inspects the recent audit
@@ -1588,7 +1581,7 @@ async fn exec_probe(
     let probe = build_probe()?;
     let Some(harness) = build_harness().await else {
         defer_probe(&format!(
-            "probe ({subcommand}): no base-image tarball (PROXENOS_PREBUILT_BASE_IMAGE or target/*/build)"
+            "probe ({subcommand}): this build embeds no base image"
         ));
         return None;
     };
@@ -1641,9 +1634,7 @@ async fn exec_probe(
     match result {
         Ok(report) => Some(report),
         Err(e) => {
-            defer_probe(&format!(
-                "probe ({subcommand}): exec_in failed (likely rootfs missing 4.4c-1 entrypoint): {e}"
-            ));
+            defer_probe(&format!("probe ({subcommand}): exec_in failed: {e}"));
             None
         }
     }
@@ -1911,8 +1902,8 @@ async fn wall_clock_terminates() {
     }
     let Some(harness) = build_harness().await else {
         eprintln!(
-            "skipping wall_clock_terminates: no prebuilt rootfs available \
-             (set PROXENOS_PREBUILT_BASE_IMAGE or run a host build first)"
+            "skipping wall_clock_terminates: this build embeds no base image (it was built \
+             with PROXENOS_PREBUILT_BASE_IMAGE naming an empty file)"
         );
         return;
     };
