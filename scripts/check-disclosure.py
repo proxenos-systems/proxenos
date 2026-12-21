@@ -17,13 +17,9 @@ third column:
                       line, never a real hit (GitHub's attachment links carry a
                       uuid)
   tracked-path        a home or scratch path is a stop; a `~/` path in an added
-                      transcript line is a JUDGE line; a repository-relative
-                      `.claude/` path that --tree tracks is ruled; else a stop.
-                      Known gap: a path into the Claude folder that is not
-                      repository-relative (`$HOME/`, `../`, or `~/` outside an
-                      added transcript line) is not seen when its line also
-                      holds a tracked repository-relative one, and the line is
-                      ruled ok; alone on a line, it is a stop
+                      transcript line is a JUDGE line; a line is ruled when
+                      every `.claude/` path on it is repository-relative and
+                      tracked by --tree; else a stop
   address-lane        ruled when the caller's address check passed
                       (--address-ok) and an address denylist is present; without
                       a denylist, a stop where it is required (git config
@@ -558,7 +554,8 @@ def judge_line(rule, kind, path, text, ctx):
             return "judge", False, ("a ~/ path in a copied transcript: does the folder README name the file, the "
                                     "lines and both hashes?"), "a ~/ path in a copied transcript"
         toks = [re.sub(r":\d+(-\d+)?$", "", t.rstrip(".,:;)`'\"")) for t in CLAUDE_REL.findall(text)]
-        if toks and all(tracked(ctx["tree"], t) for t in toks):
+        if toks and ("mixed-path" in DISABLE or len(toks) == text.count(".claude/")) and \
+                all(tracked(ctx["tree"], t) for t in toks):
             return "ok", False, "a tracked repository-relative .claude/ path", "a tracked .claude/ path"
         return "stop", False, "a .claude/ path that is not tracked, or not repository-relative", \
             "an untracked .claude/ path"
@@ -1181,6 +1178,16 @@ def self_test():
             case("T54 the tracked class file: an rr- id, a role word and a desk id match no class",
                  any("ids.txt line 1" in l for l in m_lines(body, "P2-uuid")) and
                  not [l for l in body.splitlines() if l.startswith("M ") and "ids.txt line 2" in l])
+            # tracked-path judges every Claude-folder path on a line, not only the repository-relative ones
+            mixed = os.path.join(tmp, "mixed.txt")
+            with open(mixed, "w") as f:
+                f.write("see %srules/kept.md and ~/%sprojects/x\nsee %srules/kept.md and %srules/kept.md\n" % ((CL,) * 4))
+            rc, body, _ = run(["--file", mixed])
+            p4 = m_lines(body, "P4-path")
+            case("T55 tracked-path: a ~/ path beside a tracked one is an advisory stop",
+                 any(l.startswith("M stop advisory") and "mixed.txt line 1" in l for l in p4))
+            case("T56 tracked-path: a line with two tracked paths is ruled",
+                 any(l.startswith("M ok") and "mixed.txt line 2" in l for l in p4))
             g("checkout", "-q", "main")
 
         cases()
@@ -1188,7 +1195,8 @@ def self_test():
                     ("public-mode", "T14"), ("self-exempt", "T10"), ("reserved", "T7"), ("utf16", "T26"),
                     ("uuid-listed", "T29"), ("uuid-listed", "T53"), ("secret-real", "T30"), ("grep-a", "T34"),
                     ("utf16-short", "T35"), ("public-path", "T37"), ("header-guess", "T38"),
-                    ("literal-pathspec", "T42"), ("literal-pathspec", "T43"), ("no-header", "T44")]
+                    ("literal-pathspec", "T42"), ("literal-pathspec", "T43"), ("no-header", "T44"),
+                    ("mixed-path", "T55")]
         control_results = []
         for mech, cid in controls:
             DISABLE.clear()
