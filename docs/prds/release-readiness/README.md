@@ -6935,6 +6935,8 @@ The commits after eba288d0 up to this record's rev change docs only.)*
     before eba288d0 and in the pre-push hook of the first two pushes (8e493219, 5ae001c0). CI
     at eba288d0: run 48453052828 green, the Firecracker live tier 14 of 14 on a self-hosted
     runner.
+  - *Dated note (2026-12-22, #1019):* the live-tier step lost its no-guest arm, so splices G1,
+    G2, G4 and G6 to G10 apply to trees before it. The row holds the step's new text.
 
 *Close texts (2026-12-09, release-readiness/T13zc — the referenced form, as T13za's block above:
 the item below is indexed by `results/T13zc.jsonl`, registered in

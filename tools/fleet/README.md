@@ -134,14 +134,9 @@ tools/fleet/fleet-lock.sh --self-test    # prove the lock still engages
   for the same commit, the leg passed 31/31 (the record:
   `docs/prds/release-readiness/owed/t13/151-attach-stalls-on-a-1-mib-echo-in-the-daemon-s-control-channel.md`).
   - **The reliable way:** an image built from the exact commit you build
-    proxd at, or CI's `firecracker-guest-image` artifact for that commit (the
-    `guest-image-firecracker` job; `gh run download <run> -n
-    firecracker-guest-image`). CI keeps it for ONE day (`retention-days: 1`).
-    A push to main uploads none: for a commit on main, take the run the merge
-    queue made for it. A commit merged directly, with the queue off, has no such
-    run: rebuild the image. After that day, rebuild it with
-    `assets/firecracker-guest/build.sh`, or re-run the run that uploaded it. Put
-    it on its own path: never overwrite an image another run may be using. Then
+    proxd at, with `assets/firecracker-guest/build.sh`. CI uploads one
+    (`firecracker-guest-image`, kept for one day) only in a run that builds the
+    Linux bundle: a dispatched run, or a release tag's. Put it on its own path: never overwrite an image another run may be using. Then
     point the variable at it and rebuild proxd.
   - **A quick catch, one way only:** an image whose mtime
     (`ls -l --time-style=full-iso <image>`) is older than
