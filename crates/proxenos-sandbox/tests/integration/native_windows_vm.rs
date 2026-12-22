@@ -284,7 +284,7 @@ async fn issue_sandbox_lifecycle(
 
 fn minimal_spec() -> SandboxSpec {
     SandboxSpec {
-        kind_requested: SandboxKindRequest::Native,
+        kind_requested: SandboxKindRequest::NativeVm,
         limits: ResourceLimits {
             // The VHDX rootdisk is demand-paged over storvsc (no initramfs unpack),
             // so 1 GiB suffices — the memory dividend the fat-initramfs arm's 2 GiB
@@ -453,7 +453,7 @@ async fn vm_registry_create_exec_destroy_round_trip() {
 
     let (user, session, pass) = issue_sandbox_lifecycle(&harness).await;
 
-    // Create THROUGH THE REGISTRY (kind-resolves Native -> the backend).
+    // Create THROUGH THE REGISTRY (kind-resolves NativeVm -> the backend).
     let sandbox = harness
         .registry
         .create(
