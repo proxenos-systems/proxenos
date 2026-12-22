@@ -223,6 +223,10 @@ Every connection runs the same sequence; the audit log records the whole arc:
    502, by failure class (invariants.md §Mesh), the post-`allowed` 403 and a
    cut). A refusal before step 7, row 6f's 502
    included, writes `network.connection_denied` and no `closed` row.
+   The duration is wall-clock time from the attempt (step 4) to the close: it
+   counts time the host slept, on every platform, and a step of the wall clock
+   in between moves it, never below 0
+   (`owed/release-readiness/t13/16`).
 
 ## The policy type and its lattice
 
@@ -467,7 +471,7 @@ across a connection's life and sharing one `event_id`:
 | `network.connection_attempted` | target parsed | sandbox, recipe, destination host:port, protocol |
 | `network.connection_allowed` | every rung passes (rows 5–6, and 6a–6e for a `.mesh` seat) | the authorizing `policy_capability_id` |
 | `network.connection_denied` | a rung refuses | a `denial_reason` |
-| `network.connection_closed` | teardown | bytes up/down, duration, `clean_close` |
+| `network.connection_closed` | teardown | bytes up/down, duration (wall clock, from the attempt), `clean_close` |
 
 The **denial-reason strings** are an append-only set (`NETWORK_DENIAL_REASONS`):
 `destination_not_in_policy`, `protocol_not_allowed`, `capability_revoked`,
