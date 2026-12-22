@@ -35,6 +35,7 @@
 
 #![cfg(windows)]
 
+use crate::isolated::ReapOnDrop;
 use anyhow::{Context, Result, anyhow, bail};
 use prost::Message;
 use proxenos_capabilities::{
@@ -49,7 +50,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use tempfile::TempDir;
-use tokio::process::{Child, Command};
+use tokio::process::Command;
 use tokio::time::Instant;
 
 /// The opt-in: the test self-skips (green) unless explicitly enabled, because it
@@ -80,12 +81,15 @@ fn next_id() -> u64 {
 /// the test user's SID so proxd (same user) can connect. The helper binary is
 /// proxd's sibling in target/<profile>/; `cargo build -p proxenos-hcs-helper`
 /// must have run first (the Mjolnir runbook builds the whole chain).
+///
+/// Dropping it kills and waits for both children, proxd first, before the
+/// state dir goes ([`ReapOnDrop`]; there is no SIGTERM on Windows).
 struct DaemonProcs {
+    _proxd: ReapOnDrop,
     /// `None` when the run uses the installed `proxenos-hcs-helper` service
     /// (`PROXENOS_E2E_USE_INSTALLED_HELPER=1`), which already serves the
     /// default helper pipe.
-    helper: Option<Child>,
-    proxd: Child,
+    _helper: Option<ReapOnDrop>,
     _state_dir: TempDir,
     /// The early lock sits beside the state dir, so `_state_dir` is made
     /// inside this temp dir and the parent is kept alive: the lock lands here
@@ -94,18 +98,8 @@ struct DaemonProcs {
     _state_parent: TempDir,
 }
 
-impl DaemonProcs {
-    /// Force-terminate both children regardless of outcome (no SIGTERM on Windows).
-    async fn kill(mut self) {
-        let _ = self.proxd.kill().await;
-        if let Some(mut helper) = self.helper {
-            let _ = helper.kill().await;
-        }
-    }
-}
-
 /// The privileged helper as a console child, ACL'd to the test user's SID.
-async fn spawn_console_helper(helper_bin: &Path) -> Result<Child> {
+async fn spawn_console_helper(helper_bin: &Path) -> Result<ReapOnDrop> {
     let helper_sid =
         proxenos_hcs::current_user_sid().context("resolve current user SID for the helper ACL")?;
     let helper = Command::new(helper_bin)
@@ -121,6 +115,7 @@ async fn spawn_console_helper(helper_bin: &Path) -> Result<Child> {
                 helper_bin.display()
             )
         })?;
+    let helper = ReapOnDrop(helper);
     // Let the helper bind its pipe before proxd first delegates (at create()).
     tokio::time::sleep(Duration::from_secs(1)).await;
     Ok(helper)
@@ -167,8 +162,8 @@ async fn spawn_helper_and_proxd() -> Result<DaemonProcs> {
         .spawn()
         .context("spawn proxd")?;
     Ok(DaemonProcs {
-        helper,
-        proxd,
+        _proxd: ReapOnDrop(proxd),
+        _helper: helper,
         _state_dir: state_dir,
         _state_parent: state_parent,
     })
@@ -183,10 +178,8 @@ async fn windows_daemon_create_exec_destroy_with_dataplanes() -> Result<()> {
         );
         return Ok(());
     }
-    let procs = spawn_helper_and_proxd().await?;
-    let outcome = run().await;
-    procs.kill().await;
-    outcome
+    let _procs = spawn_helper_and_proxd().await?;
+    run().await
 }
 
 /// M12.6a: the seeded `claude-code` recipe launches into a real HCS UVM on the
@@ -211,10 +204,8 @@ async fn windows_daemon_recipe_launch_claude_code() -> Result<()> {
         );
         return Ok(());
     }
-    let procs = spawn_helper_and_proxd().await?;
-    let outcome = run_recipe_launch().await;
-    procs.kill().await;
-    outcome
+    let _procs = spawn_helper_and_proxd().await?;
+    run_recipe_launch().await
 }
 
 /// M12.6b — the recorded brokered LM Studio flagship (the `windows-native` MERGE
@@ -271,10 +262,8 @@ async fn windows_daemon_brokered_flagship_lmstudio() -> Result<()> {
     let base_url = std::env::var("PROXENOS_LIVE_LMSTUDIO_BASE_URL")
         .unwrap_or_else(|_| "http://127.0.0.1:1234/v1".to_string());
 
-    let procs = spawn_helper_and_proxd().await?;
-    let outcome = run_brokered_flagship(&model, &base_url).await;
-    procs.kill().await;
-    outcome
+    let _procs = spawn_helper_and_proxd().await?;
+    run_brokered_flagship(&model, &base_url).await
 }
 
 async fn run() -> Result<()> {
@@ -1276,10 +1265,8 @@ async fn windows_daemon_killed_cli_closes_its_session() -> Result<()> {
         );
         return Ok(());
     }
-    let procs = spawn_helper_and_proxd().await?;
-    let outcome = run_killed_cli().await;
-    procs.kill().await;
-    outcome
+    let _procs = spawn_helper_and_proxd().await?;
+    run_killed_cli().await
 }
 
 async fn run_killed_cli() -> Result<()> {

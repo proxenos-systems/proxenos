@@ -7,6 +7,7 @@
 //! `common`, which is unix-only; `common` re-exports `state_tempdir`.
 
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use tempfile::TempDir;
@@ -47,6 +48,44 @@ pub fn isolated_proxd(state_dir: &Path, scratch: &Path) -> std::process::Command
         cmd.env(proxenos_ipc::TEST_PIPE_NAME_ENV, pipe);
     }
     cmd
+}
+
+/// A spawned child that is killed AND reaped when this drops, a panicking
+/// test's unwind included. `kill_on_drop` kills without waiting, so proxd
+/// could still be running as the test's `TempDir`s are deleted
+/// (owed/release-readiness/t13/123, t9/40). Wrap the child at its spawn, and
+/// let it drop before the dirs it writes into: declared after them as a
+/// local, before them as a struct's field.
+pub struct ReapOnDrop(pub tokio::process::Child);
+
+impl std::ops::Deref for ReapOnDrop {
+    type Target = tokio::process::Child;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for ReapOnDrop {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl Drop for ReapOnDrop {
+    fn drop(&mut self) {
+        // Bounded, as `attach_spawned`'s kill; and it never panics, which
+        // during a test's own panic would abort the process.
+        const BOUND: Duration = Duration::from_secs(10);
+        let _ = self.0.start_kill();
+        let deadline = Instant::now() + BOUND;
+        while let Ok(None) = self.0.try_wait() {
+            if Instant::now() >= deadline {
+                eprintln!("a spawned child was not reaped within {BOUND:?} of its kill");
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
 }
 
 /// A state dir for a spawned daemon, made INSIDE its own temp dir (the pair

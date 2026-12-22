@@ -655,12 +655,14 @@ pub fn write_container_opt_in(state_dir: &Path) -> Result<()> {
         .with_context(|| format!("append the container opt-in to {}", path.display()))
 }
 
+use crate::isolated::ReapOnDrop;
 pub use crate::isolated::state_tempdir;
 
-/// A spawned `proxd` subprocess plus a connected client. `Drop` SIGKILLs the
-/// daemon so a panicking test never leaks it.
+/// A spawned `proxd` subprocess plus a connected client. Dropping it SIGKILLs
+/// and reaps the daemon ([`ReapOnDrop`]), so a panicking test never leaks it.
 pub struct LiveDaemon {
-    child: Child,
+    /// First, so it drops, and proxd is gone, before the dirs below.
+    child: ReapOnDrop,
     pid: u32,
     pub state_dir: TempDir,
     /// The temp dir `state_dir` is made INSIDE ([`state_tempdir`]): the
@@ -764,7 +766,7 @@ impl LiveDaemon {
         ensure_proxd_signed(Path::new(daemon_bin))?;
         link_shared_images(state_dir.path())?;
         let home = TempDir::new().context("create the daemon's home tempdir")?;
-        let mut child = Command::new(daemon_bin)
+        let child = Command::new(daemon_bin)
             .arg("--state-dir")
             .arg(state_dir.path())
             .arg("--log-level")
@@ -813,6 +815,7 @@ impl LiveDaemon {
             .stderr(Stdio::inherit())
             .spawn()
             .context("spawn proxd")?;
+        let mut child = ReapOnDrop(child);
         let pid = child.id().context("daemon child has no pid")?;
         let discovery = state_dir.path().join("socket-path");
         let conn = attach_spawned(&mut child, &discovery, Duration::from_secs(30)).await?;
@@ -887,7 +890,7 @@ impl LiveDaemon {
 
         let daemon_bin = env!("CARGO_BIN_EXE_proxd");
         link_shared_images(self.state_dir.path())?;
-        let mut child = Command::new(daemon_bin)
+        let child = Command::new(daemon_bin)
             .arg("--state-dir")
             .arg(self.state_dir.path())
             .arg("--log-level")
@@ -912,6 +915,7 @@ impl LiveDaemon {
             .stderr(Stdio::inherit())
             .spawn()
             .context("respawn proxd")?;
+        let mut child = ReapOnDrop(child);
         let pid = child.id().context("respawned proxd has no pid")?;
         let conn = attach_spawned(&mut child, &discovery, Duration::from_secs(30)).await?;
         self.child = child;
@@ -919,13 +923,6 @@ impl LiveDaemon {
         self.conn = conn;
         self.next_req = 1;
         Ok(())
-    }
-}
-
-impl Drop for LiveDaemon {
-    fn drop(&mut self) {
-        // Best-effort SIGKILL so a panicking test never leaks the daemon.
-        let _ = self.child.start_kill();
     }
 }
 
