@@ -84,7 +84,8 @@ log "[1/6] compiling proxenos-agent-entrypoint (x86_64-musl, release)"
 # Deterministic build (see assets/base-image/build.sh for the full rationale):
 # -Ccodegen-units=1 removes codegen-order nondeterminism; --remap-path-prefix
 # (literal + realpath form) scrubs absolute build paths; env -u of the outer
-# cargo's rustc-wrapper vars keeps the bytes identical under build/test/clippy.
+# cargo's rustc-wrapper vars keeps the bytes identical under build/test/clippy;
+# rust-lld (from the pinned toolchain) keeps the host's cc out of the layout.
 # +crt-static is belt-and-suspenders (musl defaults to static linking).
 ENTRYPOINT_RUSTFLAGS="-C target-feature=+crt-static -Ccodegen-units=1"
 _add_remap() {
@@ -101,6 +102,7 @@ _add_remap "$HOME/.cargo" /cargo-home
 _add_remap "$(rustc --print sysroot)" /rustc-sysroot
 _add_remap "$ENTRYPOINT_TARGET_DIR" /build
 env -u CARGO_ENCODED_RUSTFLAGS -u RUSTC_WORKSPACE_WRAPPER -u RUSTC_WRAPPER \
+    CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld \
     RUSTFLAGS="$ENTRYPOINT_RUSTFLAGS" cargo build \
     --manifest-path "$WORKSPACE_DIR/Cargo.toml" \
     -p proxenos-agent-entrypoint \
@@ -166,9 +168,10 @@ log "[4/6] packing read-only ext4 rootdisk (mkfs.ext4 -d) + qemu-img -> dynamic 
         set -euo pipefail
         rm -rf /stage && mkdir -p /stage
         tar -C /stage -xf /out/rootfs-raw.tar
-        # Scrub volatile artifacts (apt/ldconfig) so the ext4 is stable.
+        # Scrub volatile artifacts (apt/ldconfig) so the ext4 is stable, and
+        # the empty /etc/hosts some container engines add on export.
         find /stage/var/log -type f -delete 2>/dev/null || true
-        rm -f /stage/var/cache/ldconfig/aux-cache
+        rm -f /stage/var/cache/ldconfig/aux-cache /stage/etc/hosts
         # Normalize every mtime to SOURCE_DATE_EPOCH: mkfs.ext4 -d copies source
         # mtimes straight into the ext4 inodes, so the image would otherwise embed
         # wall-clock times (assets/macos-guest/build.sh step 3). -h covers symlinks.

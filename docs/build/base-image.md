@@ -222,7 +222,7 @@ hours gave one sha (§Reproducibility). What moves it: an image input; and,
 inferred rather than measured CI against CI, the trixie mirror between two cold
 CI builds (the apt layers are not snapshot-pinned; curl and libexpat differ
 between the 2026-10-07 CI build and a 2026-10-17 Odin build, a cross-host
-pair). A change in the hosted runner's own tools (`cc`, `tar`, `zstd`, podman)
+pair). A change in the hosted runner's own tools (`tar`, `zstd`, podman)
 is unmeasured (`owed/release-readiness/t9/03`).
 
 **By hand**, build it on a Linux host with `podman` (typically Odin), then
@@ -273,13 +273,17 @@ included, nothing is claimed.
 | Linux rootfs | Odin, layer cache warm | archive identical in three builds |
 | macOS AVF guest | thor (Docker Desktop, native arm64) | cache-warm pair identical; a `--no-cache` pair identical too since `owed/release-readiness/t9/02` (2026-12-21). Without that fix a cold pair differs in `/etc/machine-id` and the initrd's cpio inode numbers |
 
-Not reproducible across hosts, measured: an Odin build and a CI build of one
-commit differ in the entrypoint (the x86_64 musl link goes through the host
-`cc`, so the GOT and `.eh_frame` layout follow the host linker), in an empty
-`/etc/hosts` that the CI runner's podman export adds, and in whatever apt
-packages the mirror moved between the two builds. A build with an empty
-layer cache picks up the mirror's current packages, so two such builds days
-apart can differ (`owed/release-readiness/t9/03`).
+Across hosts, two causes are fixed and two are open
+(`owed/release-readiness/t9/03`). Measured 2026-12-21, one commit, before the
+fix: an Odin and a CI Firecracker rootdisk with equal package versions differed
+in the entrypoint alone, because the x86_64 musl link went through the host's
+`cc`. Linked with `rust-lld`, the entrypoint is one binary on Odin (GCC 16) and
+in a Debian container there (GCC 14). A CI build with the fix is not compared
+yet. An empty `/etc/hosts`, which some container engines add on export, is
+scrubbed. Two causes stay open. A build with an empty layer cache picks up the
+apt mirror's current packages, so two such builds days apart can differ. And a
+toolchain with the `rust-src` component puts other std source paths into the
+entrypoint (seen on a Mac; Odin and CI do not have the component).
 
 Reproducibility levers:
 
@@ -292,15 +296,17 @@ Reproducibility levers:
   RUSTC_WORKSPACE_WRAPPER RUSTC_WRAPPER`) so a wrapping `cargo clippy`/
   sccache can't change the binary. Without these the musl binary varies
   build-to-build (parallel-codegen ordering + leaked absolute paths) and
-  by itself defeats reproducibility. The comment block in `build.sh`
-  explains why each piece is needed.
+  by itself defeats reproducibility. It is linked with the pinned
+  toolchain's `rust-lld`, so the host's `cc` does not decide its layout.
+  The comment block in `build.sh` explains why each piece is needed.
 - **Artifact scrub** — `/var/log/**` and `/var/cache/ldconfig/aux-cache`
   are removed from the staged rootfs before the re-tar; they carry apt
   install timestamps and host-specific scan ordering. (The Containerfile's
   `/var/log/*.log` glob does not recurse into the `apt/` subdir, so those
   logs would otherwise leak through.) The macOS guest also loses
   `/etc/machine-id`, a random ID the systemd package writes when it is
-  installed.
+  installed. The Linux-built images also lose the empty `/etc/hosts` that
+  some container engines add on export.
 - **No copied xattrs** (the Firecracker and Windows rootdisks) —
   `mkfs.ext4 -E no_copy_xattrs`. On an SELinux host every file in the
   builder's `/stage` carries the container's label, whose MCS categories are
@@ -815,7 +821,7 @@ byte-reproducible on one host within one mirror state (§Reproducibility), so
 this value is a baseline future PRs can diff against: a same-host rebuild that
 differs means one of the inputs (Containerfile digest, entrypoint sources,
 package set, or a toolchain version) changed, or the mirror moved. A build on
-another host is expected to differ (`owed/release-readiness/t9/03`).
+another host can differ (`owed/release-readiness/t9/03`).
 
 ## Why this isn't committed to the repo
 

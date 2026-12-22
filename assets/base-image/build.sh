@@ -21,7 +21,8 @@
 # Reproducibility:
 #   - The base image is pinned by sha256 in Containerfile.
 #   - The entrypoint is built with -Ccodegen-units=1 + --remap-path-prefix
-#     so its bytes don't depend on codegen scheduling or build paths.
+#     so its bytes don't depend on codegen scheduling or build paths, and
+#     linked with the toolchain's rust-lld, not the host's cc.
 #   - Non-deterministic runtime artifacts (apt/dpkg/ldconfig logs and
 #     caches) are scrubbed from the rootfs before the re-tar.
 #   - SOURCE_DATE_EPOCH=1 fixes timestamps in the re-tar step.
@@ -36,9 +37,8 @@
 # release-readiness/T9; a cold-cache pair is unmeasured here). Two rebuilds
 # on DIFFERENT machines would additionally need the same rustc, musl-target,
 # tar and zstd versions, the same pinned Debian digest, the same
-# PROXENOS_BASE_IMAGE_ZSTD_LEVEL and the same host linker (the x86_64 musl
-# link goes through the host cc); that is not achieved today
-# (owed/release-readiness/t9/03).
+# PROXENOS_BASE_IMAGE_ZSTD_LEVEL and the same apt mirror state; that is not
+# claimed today (owed/release-readiness/t9/03).
 # Drift in the daemon's embedded hash means an input changed or the mirror
 # moved.
 #
@@ -70,7 +70,7 @@ echo "build-base-image: compiling proxenos-agent-entrypoint (musl, release)" >&2
 # Deterministic entrypoint build. Without this, two builds of the same
 # sources produce byte-different binaries (same size, ~86% of bytes differ
 # + a fresh GNU build-id), which alone makes the embedded image
-# non-reproducible. Three things are required:
+# non-reproducible. Four things are required:
 #
 #   1. -Ccodegen-units=1 -- removes parallel-codegen ordering nondeterminism.
 #   2. --remap-path-prefix -- scrub absolute build paths so the binary does
@@ -91,12 +91,14 @@ echo "build-base-image: compiling proxenos-agent-entrypoint (musl, release)" >&2
 #      binary. Clearing all three makes the entrypoint identical whether
 #      build.sh was invoked under `cargo build`, `cargo test`, or
 #      `cargo clippy`.
+#   4. linker=rust-lld -- it ships with the pinned toolchain. The target's
+#      default is the host's cc, and two hosts' linkers lay the same code
+#      out differently. Set here because cargo looks for .cargo/config.toml
+#      from the current directory, so the entrypoint crate's is not read.
 #
 # Verified: two builds to different fingerprint target dirs yield an
 # identical SHA-256 and build-id, with no host path or fingerprint leaking
-# into the binary. (Cross-machine reproducibility would additionally need the
-# same rustc/musl/zstd/tar versions, the same pinned Debian digest and the same
-# host linker; not achieved today: owed/release-readiness/t9/03.)
+# into the binary.
 ENTRYPOINT_RUSTFLAGS="-Ccodegen-units=1"
 _add_remap() {  # remap $1 -> $2 in both literal and realpath form
     ENTRYPOINT_RUSTFLAGS+=" --remap-path-prefix=$1=$2"
@@ -112,6 +114,7 @@ _add_remap "$HOME/.cargo" /cargo-home
 _add_remap "$(rustc --print sysroot)" /rustc-sysroot
 _add_remap "$ENTRYPOINT_TARGET_DIR" /build  # under the workspace; listed last so it wins
 env -u CARGO_ENCODED_RUSTFLAGS -u RUSTC_WORKSPACE_WRAPPER -u RUSTC_WRAPPER \
+    CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld \
     RUSTFLAGS="$ENTRYPOINT_RUSTFLAGS" cargo build \
     --manifest-path "$WORKSPACE_DIR/Cargo.toml" \
     -p proxenos-agent-entrypoint \
@@ -181,9 +184,11 @@ rm -f "$OUT_DIR/rootfs-raw.tar"
 #                            recreate them on first use in the sandbox.
 #   /var/cache/ldconfig/aux-cache -- ldconfig's cache encodes mtimes and
 #                            scan order; regenerated on demand at runtime.
+#   /etc/hosts            -- the pinned base has none; some container
+#                            engines add an empty one on export.
 echo "build-base-image: scrub non-deterministic artifacts" >&2
 find "$ROOTFS_STAGE/var/log" -type f -delete 2>/dev/null || true
-rm -f "$ROOTFS_STAGE/var/cache/ldconfig/aux-cache"
+rm -f "$ROOTFS_STAGE/var/cache/ldconfig/aux-cache" "$ROOTFS_STAGE/etc/hosts"
 
 echo "build-base-image: deterministic re-tar" >&2
 # `tar` flags chosen for byte-stable output:
