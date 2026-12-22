@@ -121,7 +121,10 @@ async fn build_harness_with(with_egress: bool) -> Harness {
         .try_init();
 
     let tmp = TempDir::new().unwrap();
-    let state_dir = tmp.path().to_path_buf();
+    // Not yet there, so `Store::open` creates it in custody, as it does for
+    // proxd, and the entries the TempDir inherits from its parent do not
+    // matter (owed release-readiness/t9/79).
+    let state_dir = tmp.path().join("state");
 
     let guest_kernel = required_guest_path("PROXENOS_WINDOWS_GUEST_KERNEL");
     // The guest boots from the read-only VHDX rootdisk (byzantion/9.9; the fat

@@ -1148,7 +1148,7 @@ async fn daemon_main() -> anyhow::Result<()> {
         {
             use proxenos_sandbox::backend::firecracker::{
                 FirecrackerBackend, FirecrackerBackendDeps, TierDecision, probe_binary_version,
-                probe_kvm, probe_pidfd, tier_decision,
+                probe_kvm, probe_pidfd, probe_socket_path, tier_decision,
             };
             // R3: an opened 9p fid can own two host fds. Admission derives a
             // daemon-wide share capacity from the ACTUAL post-raise soft
@@ -1180,6 +1180,7 @@ async fn daemon_main() -> anyhow::Result<()> {
                 probe_kvm(),
                 probe_binary_version(&fc_binary),
                 probe_pidfd(),
+                probe_socket_path(&state_dir),
                 image_ready,
             ) {
                 TierDecision::Offered => {

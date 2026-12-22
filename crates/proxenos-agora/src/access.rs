@@ -14,8 +14,8 @@
 //! config-native access modes are all connect-time-only): on a snapshot
 //! refresh, [`MeshAccessControl::sweep`] diffs the installed set against the
 //! LIVE connection registry (maintained via `on_connect`/`on_disconnect`)
-//! and proactively disconnects every connection whose endpoint left the set,
-//! via `Clients::disconnect` — the relay-side complement of H9's daemon-side
+//! and proactively disconnects every connection whose endpoint left the set
+//! or whose certificate lapsed in it, via `Clients::disconnect` — the relay-side complement of H9's daemon-side
 //! teardown that ADR 0015's Consequences require.
 //!
 //! The graduation adaptation (the ONE structural change from the spike): the
@@ -53,6 +53,7 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use iroh::EndpointId;
 use iroh_relay::server::clients::Clients;
 use iroh_relay::server::{Access, AccessControl, ClientRequest, ConnectionId};
+use proxenos_mesh::coord_server::member_at;
 use proxenos_mesh_cert::{AuthorizedSet, VoucherError, decode_token, verify_voucher};
 
 use crate::events::EventLog;
@@ -160,8 +161,8 @@ impl MeshAccessControl {
             .collect()
     }
 
-    /// Disconnect every live connection whose endpoint is not in the currently
-    /// installed set, returning `(endpoint, found_a_live_conn)` per kill.
+    /// Disconnect every live connection whose endpoint is not a member now,
+    /// returning `(endpoint, found_a_live_conn)` per kill.
     ///
     /// Idempotent and cheap when nothing is revoked-live. The relay MUST call
     /// this on every poll tick, not only when the snapshot file changes: iroh
@@ -195,20 +196,14 @@ impl MeshAccessControl {
         disconnected
     }
 
-    /// Live endpoints that are NOT in the installed set (the sweep's kill
-    /// list). Pure bookkeeping diff, unit-testable without a relay.
+    /// Live endpoints that are not members now (the sweep's kill list): all of
+    /// them if the set's lock is poisoned, as in the hosted sweep. Pure
+    /// bookkeeping diff, unit-testable without a relay.
     fn revoked_live(&self) -> Vec<[u8; 32]> {
-        let set = self
-            .authorized
-            .read()
-            .unwrap_or_else(PoisonError::into_inner);
-        self.live
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .keys()
-            .filter(|id| !set.contains(id))
-            .copied()
-            .collect()
+        let now = crate::boot::now_unix();
+        let mut live = self.live_endpoints();
+        live.retain(|id| !member_at(&self.authorized, id, now));
+        live
     }
 
     /// The hosted admission decision (byzantion/10.2): token → decode → offline
@@ -307,7 +302,7 @@ impl MeshAccessControl {
             let slot = ent.registry.get_or_create(verified.root_pub_sec1(), now);
             slot.ratchet(verified.expires_at_unix());
 
-            if slot.is_member(&id) {
+            if slot.is_member_at(&id, now) {
                 if !ent.registry.record_live(&slot, id, cid) {
                     if attempt < SEAT_ATTEMPTS {
                         continue; // detached: re-resolve
@@ -420,14 +415,9 @@ impl AccessControl for MeshAccessControl {
             // Hosted multi-tenant mode — everything synchronous, no await.
             return self.admit_entitlement(ent, id, request.connection_id(), request);
         }
-        // Single-mesh (entitlement absent) — byte-identical to pre-10.2.
-        // Fail closed on a poisoned lock, like the transport AdmissionHook.
-        let admitted = self
-            .authorized
-            .read()
-            .map(|s| s.contains(&id))
-            .unwrap_or(false);
-        if admitted {
+        // Single-mesh (entitlement absent). Judged at the clock and fail
+        // closed on a poisoned lock, like the transport AdmissionHook.
+        if member_at(&self.authorized, &id, crate::boot::now_unix()) {
             self.live
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
@@ -470,6 +460,8 @@ impl AccessControl for MeshAccessControl {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::LazyLock;
+
     use super::*;
     use prost::Message;
     use proxenos_mesh_cert::{
@@ -477,7 +469,9 @@ mod tests {
         VerifierPolicy, VoucherIssuerKey, encode_token, mint_voucher,
     };
 
-    const NOW: u64 = 1_800_000_000;
+    /// The real clock, sampled once per test process: membership is judged
+    /// against it, and one sample keeps the exact-second boundaries exact.
+    static NOW: LazyLock<u64> = LazyLock::new(crate::boot::now_unix);
     const WARMING: u64 = 120;
     const SLACK: u64 = 86_400;
 
@@ -489,7 +483,7 @@ mod tests {
             role: "member".to_string(),
             chain_depth: 1,
             allowed_routes: vec![],
-            not_after_unix: NOW + 3600,
+            not_after_unix: *NOW + 3600,
             format_version: 0, // stamped by mint
             capability_pubkey: vec![],
             transport_key_kind: 0, // stamped by mint
@@ -543,7 +537,7 @@ mod tests {
         AuthorizedSet::from_snapshot(
             &snapshot,
             &root.root_public_sec1(),
-            NOW,
+            *NOW,
             VerifierPolicy::AllowDevSoftware,
         )
         .unwrap()
@@ -632,6 +626,38 @@ mod tests {
             own_coord_id(),
         );
         (registry, gate)
+    }
+
+    /// A certificate of `root`'s for `id` whose last second is `not_after`.
+    fn cert_until(
+        root: &MeshRoot,
+        id: [u8; 32],
+        device: &str,
+        not_after: u64,
+    ) -> proxenos_mesh_cert::DeviceCert {
+        let mut p = payload(id, device);
+        p.not_after_unix = not_after;
+        root.mint(p).unwrap()
+    }
+
+    const LAPSED_DEVICE: &str = "00000000-0000-4000-8000-0000000000da";
+    const CURRENT_DEVICE: &str = "00000000-0000-4000-8000-0000000000db";
+
+    /// A set naming both, `lapsed`'s certificate a minute past its end.
+    fn set_with_a_lapse(root: &MeshRoot, lapsed: [u8; 32], current: [u8; 32]) -> AuthorizedSet {
+        let certs = [
+            cert_until(root, lapsed, LAPSED_DEVICE, *NOW - 60),
+            cert_until(root, current, CURRENT_DEVICE, *NOW + 3600),
+        ];
+        let set = AuthorizedSet::from_snapshot(
+            &root.sign_snapshot(2, &certs, &[]).expect("sign snapshot"),
+            &root.root_public_sec1(),
+            *NOW - 3600,
+            VerifierPolicy::AllowDevSoftware,
+        )
+        .unwrap();
+        assert!(set.contains(&lapsed), "installed while it was good");
+        set
     }
 
     fn deny_reason(access: Access) -> String {
@@ -1084,6 +1110,99 @@ mod tests {
             Access::Deny { .. }
         ));
         assert_eq!(gate.live_endpoints(), vec![member]);
+    }
+
+    #[tokio::test]
+    async fn a_lapsed_member_is_refused_like_a_non_member() {
+        let ids = test_ids(2);
+        let (lapsed, current) = (ids[0], ids[1]);
+        let gate = gate_for(set_with_a_lapse(&MeshRoot::generate(), lapsed, current));
+
+        assert_eq!(
+            deny_reason(gate.on_connect(&request_for(lapsed)).await),
+            "unauthorized: endpoint not in mesh membership"
+        );
+        assert!(matches!(
+            gate.on_connect(&request_for(current)).await,
+            Access::Allow
+        ));
+        assert_eq!(gate.live_endpoints(), vec![current]);
+    }
+
+    /// Both connect as members; then one certificate lapses with no install.
+    #[tokio::test]
+    async fn the_sweep_closes_a_lapsed_member_and_everyone_on_a_poisoned_set() {
+        let ids = test_ids(2);
+        let (lapsed, current) = (ids[0], ids[1]);
+        let root = MeshRoot::generate();
+        let members = [(lapsed, LAPSED_DEVICE), (current, CURRENT_DEVICE)];
+        let (shared, gate) = shared_gate_for(set_for(&root, 1, &members, &[]));
+        for id in [lapsed, current] {
+            assert!(matches!(
+                gate.on_connect(&request_for(id)).await,
+                Access::Allow
+            ));
+        }
+        assert!(gate.sweep(&Clients::default()).is_empty());
+
+        *shared.write().unwrap() = set_with_a_lapse(&root, lapsed, current);
+        assert_eq!(gate.sweep(&Clients::default()), vec![(lapsed, false)]);
+
+        let _ = std::thread::spawn(move || {
+            let _guard = shared.write().unwrap();
+            panic!("an install that dies in its write");
+        })
+        .join();
+        let mut swept = gate.sweep(&Clients::default());
+        swept.sort_unstable();
+        let mut everyone = vec![(lapsed, false), (current, false)];
+        everyone.sort_unstable();
+        assert_eq!(swept, everyone);
+    }
+
+    /// The door is used to install at a past instant: its clock is a
+    /// parameter, and the slot is an ordinary filled one afterwards.
+    #[tokio::test]
+    async fn a_good_voucher_does_not_admit_a_lapsed_member() {
+        let iss = issuer();
+        let (reg, gate) = hosted_gate(&[iss.public_sec1()]);
+        let ids = test_ids(3);
+        let (lapsed, current, stranger) = (ids[0], ids[1], ids[2]);
+        let root = MeshRoot::generate();
+        reg.seed_boot_slot(
+            &root.root_public_sec1(),
+            &snapshot_bytes(&root, 1, &[(current, CURRENT_DEVICE)]),
+            *NOW,
+        );
+        let slot = reg.get_or_create(&root.root_public_sec1(), *NOW);
+        let certs = [
+            cert_until(&root, lapsed, LAPSED_DEVICE, *NOW - 60),
+            cert_until(&root, current, CURRENT_DEVICE, *NOW + 3600),
+        ];
+        let bytes = root.sign_snapshot(2, &certs, &[]).unwrap().encode_to_vec();
+        assert_eq!(
+            slot.door_offer(&bytes, lapsed, *NOW - 3600),
+            crate::store::DoorDecision::Installed {
+                epoch: 2,
+                removed: vec![]
+            }
+        );
+
+        let token = token_for(&iss, &root, *NOW, 3600);
+        let refused = |id| {
+            let (gate, token) = (&gate, &token);
+            async move { deny_reason(gate.on_connect(&request_with_token(id, Some(token))).await) }
+        };
+        assert_eq!(
+            refused(lapsed).await,
+            "unauthorized: endpoint not in mesh membership"
+        );
+        assert_eq!(refused(lapsed).await, refused(stranger).await);
+        assert!(matches!(
+            gate.on_connect(&request_with_token(current, Some(&token)))
+                .await,
+            Access::Allow
+        ));
     }
 
     #[tokio::test]

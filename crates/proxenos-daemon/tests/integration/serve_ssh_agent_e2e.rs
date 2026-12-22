@@ -25,6 +25,7 @@
 
 #[cfg(target_os = "macos")]
 use crate::common::ensure_proxd_signed;
+use crate::isolated::ReapOnDrop;
 use anyhow::{Context as _, Result};
 use proxenos_mesh_cert::MeshRoot;
 use std::process::Stdio;
@@ -63,7 +64,7 @@ async fn boot_log(key: Option<bool>) -> Result<String> {
     crate::common::link_shared_images(state.path())?;
     let log_path = logs.path().join("proxd.log");
     let log = std::fs::File::create(&log_path)?;
-    let mut child = Command::new(proxd)
+    let child = Command::new(proxd)
         .arg("--state-dir")
         .arg(state.path())
         .arg("--log-level")
@@ -87,9 +88,9 @@ async fn boot_log(key: Option<bool>) -> Result<String> {
         .env_remove("PROXENOS_SSH_AGENT_FORWARD_SEAT")
         .stdout(Stdio::from(log.try_clone()?))
         .stderr(Stdio::from(log))
-        .kill_on_drop(true)
         .spawn()
         .context("spawn proxd")?;
+    let mut child = ReapOnDrop(child);
 
     let deadline = Instant::now() + Duration::from_secs(30);
     let printed = loop {

@@ -9,13 +9,12 @@
 //! ([`crate::slots`]).
 //!
 //! Every event ALSO goes to `tracing`, unconditionally and regardless of the
-//! sink — so "leave `events_jsonl` unset" is only half a mitigation. Every
-//! line names a device's endpoint id, and a slot-attributed one also names a
-//! paying tenant's `root_pub_hash`, so all of them emit at `debug`, below the
-//! `info` default filter (`future/0188`; [`crate::logging`] keeps span fields
-//! off every line). A strict-ZDR deployment therefore has to hold both halves:
-//! leave the sink unset (or ship it off-box) AND not widen the filter to
-//! `debug` on a persistent journal.
+//! sink. Every line names a device's endpoint id, and a slot-attributed one
+//! also names a paying tenant's `root_pub_hash`, so all of them emit at
+//! `debug`, below the `info` default filter (`future/0188`), and the journal's
+//! field allow-list ([`crate::logging`]) prints neither at any level. The sink
+//! records both, so a strict-ZDR deployment leaves it unset or ships it
+//! off-box.
 //!
 //! The `slot` attribution field (byzantion/10.2) is `skip_serializing_if =
 //! Option::is_none`, so the four single-mesh kinds (`allow`, `deny`,

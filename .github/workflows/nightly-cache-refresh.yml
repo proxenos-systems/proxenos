@@ -133,7 +133,7 @@ jobs:
         # relying on the scheduler to spread wipes over successive nights.
         # ci-app-exec.sh derives this path from $RUNNER_NAME, which is
         # per-runner by construction, so the two never collide. The persistent
-        # /root mount (rustup, cargo registry, bun and tauri caches) is
+        # /root mount (rustup, cargo registry, bun cache) is
         # deliberately kept — it is small and bounded; target-* is where the
         # growth lives.
         run: |

@@ -589,7 +589,7 @@ mod tests {
     /// chosen lifetime returns exactly that certificate's dates, and the
     /// connection ends cleanly: iroh-relay counts no errored connection (the
     /// counter it increments with its "failed to handle connection" error
-    /// line, which the journal admits).
+    /// line, which the journal leaves out).
     ///
     /// The test-only seam: the relay serves the certificate through
     /// iroh-relay's `CertConfig::Manual`, since ACME cannot run offline; the

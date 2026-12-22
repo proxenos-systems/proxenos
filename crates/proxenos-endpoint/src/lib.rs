@@ -21,6 +21,7 @@
 mod attribution;
 mod channel;
 mod dispatch;
+mod down_warned;
 mod egress_grant;
 mod error;
 mod handlers;
@@ -42,6 +43,7 @@ use tokio_util::sync::CancellationToken;
 
 pub use attribution::Attribution;
 pub use channel::{ChannelAddr, ChannelListener};
+pub use down_warned::DownWarned;
 // The hosted-egress authorization seam (gortyn/1.1): implemented daemon-side
 // over the seat's grant plane; `None` on every seat whose `[grants]` posture
 // does not evaluate.

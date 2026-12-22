@@ -696,6 +696,20 @@ impl Broker for BrokerImpl {
             .await
             .map_err(|_| CredentialError::NotAuthorized)?
             .ok_or(CredentialError::NotAuthorized)?;
+        // The capability can be revoked after the check that made this pass (a
+        // session that closes mid-launch, say): mint no handle from it. A
+        // revoke that lands between this read and the insert below still
+        // leaves a handle row, unusable because `use_handle` re-validates the
+        // capability on every call (owed/release-readiness/t13/19).
+        if cap.revoked_at.is_some() {
+            return Err(CredentialError::NotAuthorized);
+        }
+        // Or it can have expired since, judged as the engine's `check` does.
+        if let Some(exp) = cap.expires_at
+            && exp <= OffsetDateTime::now_utc()
+        {
+            return Err(CredentialError::NotAuthorized);
+        }
         if !pass_covers_credential_and_ops(&cap.grant, credential_id, &allowed_operations) {
             return Err(CredentialError::NotAuthorized);
         }

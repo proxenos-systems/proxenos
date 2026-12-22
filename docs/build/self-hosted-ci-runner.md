@@ -1012,8 +1012,9 @@ preserves the glibc floor, not a convenience.
   `gh run view --json jobs` decomposition directly comparable.
 - **The image** builds on demand from `scripts/ci-app-image/` (digest-pinned
   `ubuntu:22.04` base; the hosted job's apt list + compilers; pinned protoc;
-  bun pinned by `--build-arg` from `.bun-version`). Freshness is a content
-  hash over the build context + `.bun-version`, carried in an image **label**
+  bun pinned by `--build-arg` from `.bun-version` and checked against
+  `.bun-version.sha256`). Freshness is a content hash over the build context +
+  `.bun-version` + `.bun-version.sha256`, carried in an image **label**
   on the stable `:current` tag — a rebuild leaves the superseded image
   dangling for the existing TTL prune (hash-suffixed *tags* would accumulate
   ~2 GB per edit, unpruned).
@@ -1021,9 +1022,9 @@ preserves the glibc floor, not a convenience.
   `~ghrunner/ci-app-cache/target-<instance>` (`CARGO_TARGET_DIR` — never the
   in-tree `target/`, which belongs to the host-side `linux` job; never shared
   across instances, because tauri's bundle phase writes outside any cargo
-  lock) plus one persistent `/root` mount (rustup, cargo registry, bun cache,
-  and `~/.cache/tauri` — the EGL repack reads the linuxdeploy plugin the
-  bundle step downloads there, so both must see the same `$HOME`).
+  lock) plus one persistent `/root` mount (rustup, cargo registry, bun cache).
+  The AppImage tooling is not cached there: each build fetches it afresh and
+  checks it (`scripts/fetch-appimage-tooling.sh`).
 - **Containment:** `--cgroup-parent=ci-app.slice` — rootless podman payloads
   otherwise land in user-manager scopes *outside* the runner unit's
   CPUQuota/MemoryHigh, and a release compile must not starve the inference

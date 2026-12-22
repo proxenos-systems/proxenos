@@ -15,9 +15,11 @@
 
 #![deny(missing_docs)]
 
-use sqlx::SqlitePool;
 use sqlx::migrate::{Migration, MigrationSource, Migrator};
-use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
+use sqlx::sqlite::{
+    SqliteConnectOptions, SqliteConnection, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous,
+};
+use sqlx::{Connection, SqlitePool};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::future::Future;
@@ -63,10 +65,12 @@ pub enum StoreError {
          protected DACL whose two entries files and subfolders inherit; proxd sets that on \
          a directory it creates. Migrate this one by hand: make {account} its owner and \
          replace its DACL with a protected one granting {account} and SYSTEM full control, \
-         inherited by files and subfolders (icacls <dir> /setowner *{account}, then \
-         icacls <dir> /inheritance:r /grant:r *{account}:(OI)(CI)F *S-1-5-18:(OI)(CI)F), \
-         then check that state.db, its -wal, -shm and -journal files and config.toml carry \
-         no other entry. Refusing to start on a store another account could have written.",
+         inherited by files and subfolders (icacls \"<dir>\" /setowner *{account}, then \
+         icacls \"<dir>\" /inheritance:r /grant:r \"*{account}:(OI)(CI)F\" \
+         \"*S-1-5-18:(OI)(CI)F\"), \
+         then check that the directory, state.db, its -wal, -shm and -journal files and \
+         config.toml carry no other entry. Refusing to start on a store another account \
+         could have written.",
         path.display()
     )]
     Custody {
@@ -496,6 +500,7 @@ impl Store {
 
         let pool = SqlitePoolOptions::new()
             .max_connections(8)
+            .after_release(|conn, _| Box::pin(leaves_no_transaction(conn)))
             .connect_with(opts)
             .await?;
 
@@ -546,6 +551,37 @@ impl Store {
         self.pool.close().await;
         // `self._lock` (the StateLock) drops here, releasing flock(2).
     }
+}
+
+/// Whether a connection given back to the pool may stay in it: not while sqlx
+/// counts it as inside a transaction. One really open keeps the write lock and
+/// fails every other connection's writes until this one is closed: without this
+/// check, when sqlx retires the connection or proxd restarts.
+///
+/// How one stays open in sqlx 0.8: `begin_with` is dropped after its BEGIN was
+/// acknowledged and before it returns the `Transaction` whose drop would roll
+/// back. sqlx counts the depth before it acknowledges, so the first read here
+/// always sees it. An ordinary dropped `Transaction` can still read as open,
+/// because its rollback is only queued; the ping waits for that to run.
+///
+/// The count can also outlive the transaction: when SQLite itself rolls back
+/// on an error (a full disk), sqlx's ROLLBACK then fails and the count stays.
+/// Closing is right there too, since sqlx refuses every later `begin_with` on
+/// that connection. A BEGIN run as a plain query is never counted, so this
+/// does not see it.
+async fn leaves_no_transaction(conn: &mut SqliteConnection) -> Result<bool, sqlx::Error> {
+    if !conn.is_in_transaction() {
+        return Ok(true);
+    }
+    conn.ping().await?;
+    if !conn.is_in_transaction() {
+        return Ok(true);
+    }
+    tracing::warn!(
+        "a database connection came back to the pool counted as inside a transaction; closing \
+         it, which rolls back any transaction still open"
+    );
+    Ok(false)
 }
 
 /// The Windows state directory's custody (gortyn/phase-8 review W44): the
@@ -856,6 +892,26 @@ fn crlf_checksum(m: &Migration) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Owed release-readiness/t9/140: both commands the refusal prints quote
+    /// `<dir>`, which the reader replaces with a folder whose path can hold a
+    /// space. Each grant is quoted too: PowerShell runs a bare `(OI)` as a
+    /// command.
+    #[test]
+    fn the_custody_refusal_prints_commands_that_paste_whole() {
+        let text = StoreError::Custody {
+            path: PathBuf::from(r"D:\proxenos"),
+            found: "its DACL grants BUILTIN\\Administrators (S-1-5-32-544)".to_string(),
+            account: "S-1-5-21-1-2-3-1001".to_string(),
+        }
+        .to_string();
+        for command in [
+            r#"(icacls "<dir>" /setowner *S-1-5-21-1-2-3-1001, then"#,
+            r#"then icacls "<dir>" /inheritance:r /grant:r "*S-1-5-21-1-2-3-1001:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F")"#,
+        ] {
+            assert!(text.contains(command), "missing {command}: {text}");
+        }
+    }
 
     #[test]
     fn rfc3339_round_trips_with_z_suffix() {

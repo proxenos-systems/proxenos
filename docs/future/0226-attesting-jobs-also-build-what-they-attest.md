@@ -30,7 +30,8 @@ attests, so code runs there while an OIDC token can be minted:
 - `appimage-linux` also runs `scripts/build-app-appimage-linux.sh`. That means
   a bare `bun install` (not `--frozen-lockfile`, unlike ci.yml's `app` job),
   the npm/vite tree, the prebuilt `@tauri-apps/cli`, and the linuxdeploy /
-  appimagetool binaries tauri downloads into `~/.cache/tauri` at run time.
+  appimagetool binaries `scripts/fetch-appimage-tooling.sh` downloads and
+  checks by sha256.
   None of it is cargo-deny'd or in the SBOM.
 
 `branch-bundles.yml` holds no `id-token` by its drift contract and is out of

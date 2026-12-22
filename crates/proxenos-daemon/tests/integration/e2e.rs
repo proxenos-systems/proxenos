@@ -14,16 +14,17 @@
 //! `proxenos-kernel/tests/handshake.rs`; duplicating them via
 //! subprocess would only race over the per-UID default socket path.
 
+use crate::common::attach_spawned;
+use crate::isolated::ReapOnDrop;
 use anyhow::{Context, Result, anyhow};
 use proxenos_audit::{AuditLog, SqliteAuditLog};
 use proxenos_ipc::Connection;
 use proxenos_proto::ipc as proto;
 use proxenos_store::Store;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 use tokio::process::{Child, Command};
-use tokio::time::Instant;
 
 #[tokio::test]
 async fn full_session_lifecycle_and_clean_shutdown() -> Result<()> {
@@ -37,7 +38,7 @@ async fn full_session_lifecycle_and_clean_shutdown() -> Result<()> {
     // probe is a no-op (a put/get/delete on a fresh in-memory map). On a
     // headless host the default keyring backend's probe would fail and
     // the daemon would exit before writing its discovery file.
-    let mut child = Command::new(daemon_bin)
+    let child = Command::new(daemon_bin)
         .arg("--state-dir")
         .arg(state_dir.path())
         .arg("--log-level")
@@ -54,19 +55,10 @@ async fn full_session_lifecycle_and_clean_shutdown() -> Result<()> {
         .stderr(Stdio::inherit())
         .spawn()
         .context("spawn proxd")?;
+    let mut child = ReapOnDrop(child);
     let pid = child.id().context("daemon child has no pid")?;
 
-    // The whole test is wrapped in a result so the kill-on-drop guard
-    // below can clean up even if an assertion panics or returns Err.
-    let outcome = run_lifecycle(state_dir.path(), &mut child, pid).await;
-
-    if outcome.is_err() {
-        // Best-effort kill so a failing test doesn't leave a runaway daemon.
-        let _ = std::process::Command::new("kill")
-            .args(["-KILL", &pid.to_string()])
-            .status();
-    }
-    outcome
+    run_lifecycle(state_dir.path(), &mut child, pid).await
 }
 
 async fn run_lifecycle(state_dir: &Path, child: &mut Child, pid: u32) -> Result<()> {
@@ -75,13 +67,9 @@ async fn run_lifecycle(state_dir: &Path, child: &mut Child, pid: u32) -> Result<
     //    guest image — >5s on macOS since the image gained Node at
     //    v1.0/4.4).
     let discovery = state_dir.join("socket-path");
-    let socket_path = wait_for_discovery_file(&discovery, Duration::from_secs(30)).await?;
+    let mut conn = attach_spawned(child, &discovery, Duration::from_secs(30)).await?;
 
     // 2. Walk the lifecycle.
-    let mut conn = Connection::connect(&socket_path)
-        .await
-        .with_context(|| format!("connect to {}", socket_path.display()))?;
-
     let open_resp = send_open_session(&mut conn, 1).await?;
     assert!(!open_resp.session_id.is_empty(), "session_id empty");
     assert!(!open_resp.user_id.is_empty(), "user_id empty");
@@ -191,24 +179,6 @@ async fn run_lifecycle(state_dir: &Path, child: &mut Child, pid: u32) -> Result<
     store.close().await;
 
     Ok(())
-}
-
-async fn wait_for_discovery_file(path: &Path, timeout: Duration) -> Result<PathBuf> {
-    let deadline = Instant::now() + timeout;
-    loop {
-        if path.exists() {
-            let raw = std::fs::read_to_string(path)
-                .with_context(|| format!("read discovery file {}", path.display()))?;
-            return Ok(PathBuf::from(raw.trim()));
-        }
-        if Instant::now() >= deadline {
-            return Err(anyhow!(
-                "discovery file {} did not appear within {timeout:?}",
-                path.display()
-            ));
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
 }
 
 async fn send_open_session(

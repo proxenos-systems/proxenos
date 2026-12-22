@@ -270,7 +270,7 @@ async fn a_close_whose_snapshot_read_fails_still_seals_its_session() {
         .unwrap();
 
     // The session holds nothing, so the close's one `capabilities` query is
-    // its snapshot (`list_by_session`): this error is that read's.
+    // its snapshot (`list_live_for_close`): this error is that read's.
     assert!(
         matches!(
             &closed,

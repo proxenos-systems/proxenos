@@ -175,6 +175,34 @@ expect = "pass"
 timeout = "1m"
 description = "package-proxd-bundle.sh refuses a bundle missing its helper"
 
+[suite.appimage-tooling-table]
+cmd = ["scripts/test-appimage-tooling.sh"]
+parser = "declared"
+expect = "pass"
+timeout = "1m"
+description = "fetch-appimage-tooling.sh refuses a file off its sha256"
+
+[suite.discriminate-appimage-tooling]
+cmd = ["scripts/test-appimage-tooling.sh"]
+parser = "declared"
+expect = "fail"
+timeout = "1m"
+description = "discriminate for an appimage-tooling-table pin"
+
+[suite.install-bun-table]
+cmd = ["scripts/test-install-bun.sh"]
+parser = "declared"
+expect = "pass"
+timeout = "1m"
+description = "install-bun.sh refuses a zip off its sha256, before unzipping it"
+
+[suite.discriminate-install-bun]
+cmd = ["scripts/test-install-bun.sh"]
+parser = "declared"
+expect = "fail"
+timeout = "1m"
+description = "discriminate for an install-bun-table pin"
+
 [suite.selfhost-health-wait-table]
 cmd = ["tools/selfhost/test-selfhost-health-wait.sh"]
 parser = "generic"
@@ -491,9 +519,10 @@ expect = "pass"
 timeout = "10m"
 description = "mutation harness for assert-bounded-egress.sh checks 3-6"
 
-# {work} must be a FRESH directory (absent or empty). A relative path resolves
-# from the tree root, so pass one under the ignored target/ (e.g. target/ios-
-# simulator/<stamp>), never outside the tree. A box or build fault (no
+# {work} must be a path that does NOT exist yet (an existing directory, even
+# an empty one, is refused). A relative path resolves from the tree root, so
+# pass one under the ignored target/ (e.g. target/ios-simulator/<stamp>),
+# never outside the tree. A box or build fault (no
 # runtime, a refused CARGO_TARGET_DIR, the FFI or app build broke, no result
 # bundle) exits 1 with no counts, which the declared parser reads as
 # instrument_error. Counts come only from a complete bundle (the script's
@@ -527,6 +556,14 @@ parser = "generic"
 expect = "pass"
 timeout = "2m"
 description = "table over discriminate-ios.sh + simulator-tests.sh"
+
+# macOS only (plutil, ditto), and not in CI.
+[suite.archive-licences-table]
+cmd = ["ios/tools/test-archive-licences.sh"]
+parser = "generic"
+expect = "pass"
+timeout = "2m"
+description = "table over LLM Root's licence page and archive.sh's check"
 
 # --- mutation sweeps --------------------------------------------------------
 

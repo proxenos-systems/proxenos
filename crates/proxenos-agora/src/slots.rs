@@ -218,9 +218,14 @@ impl MeshSlot {
         self.horizon.load(Ordering::Acquire)
     }
 
-    /// Whether `id` is in this slot's verified membership set.
+    /// Whether `id` is a member of this slot's mesh now.
     pub fn is_member(&self, id: &[u8; 32]) -> bool {
         self.state.is_member(id)
+    }
+
+    /// [`is_member`](Self::is_member) at an instant the caller already holds.
+    pub fn is_member_at(&self, id: &[u8; 32], now: u64) -> bool {
+        self.state.is_member_at(id, now)
     }
 
     /// Whether [`SlotRegistry::prune`] has dropped this slot from the registry.
@@ -243,9 +248,14 @@ impl MeshSlot {
     /// The warming predicate: not boot-seeded, membership still empty, and
     /// inside the window. A boot-seeded slot is pre-filled ⇒ never empty ⇒ never
     /// warms; a poisoned membership lock reports non-empty (fail closed — a
-    /// corrupt slot never enters the relaxed admission).
+    /// corrupt slot never enters the relaxed admission). Nor does a slot warm
+    /// at `now == 0`, a clock that cannot be read: every window is open then.
+    ///
+    /// Empty is judged without the clock: a filled slot whose members have all
+    /// lapsed does not warm again.
     pub fn is_warming(&self, now: u64, warming_secs: u64) -> bool {
-        !self.boot_seeded
+        now != 0
+            && !self.boot_seeded
             && self.state.membership_is_empty()
             && now < self.created_at.saturating_add(warming_secs)
     }
@@ -319,7 +329,7 @@ impl MeshSlot {
     ) -> bool {
         !self.detached()
             && !self.entitlement_lapsed(now, slack_secs)
-            && (self.is_member(peer) || self.is_warming(now, warming_secs))
+            && (self.is_member_at(peer, now) || self.is_warming(now, warming_secs))
     }
 
     /// Per-slot install: the AgoraState gate wholesale (verify-against-pinned-
@@ -768,9 +778,10 @@ impl SlotRegistry {
     /// 2. else warming → keep (the provisional admits ride the window);
     /// 3. else empty (window lapsed still-empty) → disconnect all
     ///    (`warming_expired`);
-    /// 4. else filled → disconnect live connections whose endpoint is ∉ the set
-    ///    (`revocation_disconnect`; this is the fill-time squatter eviction and
-    ///    ordinary revocation, one pass).
+    /// 4. else filled → disconnect live connections whose endpoint is not a
+    ///    member at `now` (`revocation_disconnect`; this is the fill-time
+    ///    squatter eviction, ordinary revocation and a lapsed certificate, one
+    ///    pass).
     ///
     /// The unit is the CONNECTION, not the endpoint: each `(cid, endpoint)`
     /// pair in this slot's `live` map is disconnected by its exact
@@ -829,7 +840,7 @@ impl SlotRegistry {
                     "entitlement_disconnect"
                 } else if empty {
                     "warming_expired"
-                } else if slot.is_member(&endpoint) {
+                } else if slot.is_member_at(&endpoint, now) {
                     continue; // a current member of a filled slot stays
                 } else {
                     "revocation_disconnect"
@@ -970,11 +981,15 @@ impl MembershipView for SlotRegistry {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::LazyLock;
+
     use super::*;
     use prost::Message;
     use proxenos_mesh_cert::{CertPayload, MeshRoot};
 
-    const NOW: u64 = 1_800_000_000;
+    /// The real clock, sampled once per test process: membership is judged
+    /// against it, and one sample keeps the exact-second boundaries exact.
+    static NOW: LazyLock<u64> = LazyLock::new(crate::boot::now_unix);
     const WARMING: u64 = 120;
     const SLACK: u64 = 86_400;
 
@@ -1051,7 +1066,7 @@ mod tests {
     fn horizon_ratchet_is_monotonic_max() {
         let reg = registry();
         let root = MeshRoot::generate();
-        let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
+        let slot = reg.get_or_create(&root.root_public_sec1(), *NOW);
         let sequence = [100u64, 50, 300, 200];
         let expected = [100u64, 100, 300, 300];
         for (present, want) in sequence.into_iter().zip(expected) {
@@ -1069,8 +1084,8 @@ mod tests {
             0,
             "no slot exists until a voucher creates one"
         );
-        let a = reg.get_or_create(&root.root_public_sec1(), NOW);
-        let b = reg.get_or_create(&root.root_public_sec1(), NOW);
+        let a = reg.get_or_create(&root.root_public_sec1(), *NOW);
+        let b = reg.get_or_create(&root.root_public_sec1(), *NOW);
         assert!(Arc::ptr_eq(&a, &b), "same root ⇒ same slot");
         assert_eq!(reg.slot_count(), 1);
     }
@@ -1081,7 +1096,7 @@ mod tests {
         let root = MeshRoot::generate();
         let sec1 = root.root_public_sec1();
         assert_eq!(sec1.len(), 65, "uncompressed SEC1");
-        let slot = reg.get_or_create(&sec1, NOW);
+        let slot = reg.get_or_create(&sec1, *NOW);
         // The slot key is exactly the voucher's root_pub_hash recipe.
         assert_eq!(slot.root_pub_hash(), root_pub_hash(&sec1));
         assert!(reg.resolve_by_authority(&sec1).is_some());
@@ -1092,12 +1107,12 @@ mod tests {
     fn warming_predicate_empty_in_window_only_and_boot_never() {
         let reg = registry();
         let root = MeshRoot::generate();
-        let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
+        let slot = reg.get_or_create(&root.root_public_sec1(), *NOW);
         // Empty + inside the window ⇒ warming.
-        assert!(slot.is_warming(NOW, WARMING));
-        assert!(slot.is_warming(NOW + WARMING - 1, WARMING));
+        assert!(slot.is_warming(*NOW, WARMING));
+        assert!(slot.is_warming(*NOW + WARMING - 1, WARMING));
         // Window lapsed ⇒ not warming.
-        assert!(!slot.is_warming(NOW + WARMING, WARMING));
+        assert!(!slot.is_warming(*NOW + WARMING, WARMING));
         // Filled ⇒ not warming.
         let member = ids(1)[0];
         slot.install(
@@ -1109,7 +1124,7 @@ mod tests {
             ),
             IngestSource::Publish,
         );
-        assert!(!slot.is_warming(NOW, WARMING), "a filled slot never warms");
+        assert!(!slot.is_warming(*NOW, WARMING), "a filled slot never warms");
 
         // A boot-seeded slot is pre-filled ⇒ never warms.
         let boot = registry();
@@ -1121,10 +1136,10 @@ mod tests {
                 &[(member, "00000000-0000-4000-8000-0000000000da")],
                 &[],
             ),
-            NOW,
+            *NOW,
         );
         let boot_slot = boot.resolve_by_authority(&root.root_public_sec1()).unwrap();
-        assert!(!boot_slot.is_warming(NOW, WARMING));
+        assert!(!boot_slot.is_warming(*NOW, WARMING));
     }
 
     #[test]
@@ -1136,8 +1151,8 @@ mod tests {
         let root_b = MeshRoot::generate();
         let (a_id, b_id) = (ids(2)[0], ids(2)[1]);
 
-        let slot_a = reg.get_or_create(&root_a.root_public_sec1(), NOW);
-        let slot_b = reg.get_or_create(&root_b.root_public_sec1(), NOW);
+        let slot_a = reg.get_or_create(&root_a.root_public_sec1(), *NOW);
+        let slot_b = reg.get_or_create(&root_b.root_public_sec1(), *NOW);
 
         let a_snap = snapshot_bytes(
             &root_a,
@@ -1165,7 +1180,7 @@ mod tests {
         let reg = registry();
         let root = MeshRoot::generate();
         let member = ids(1)[0];
-        let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
+        let slot = reg.get_or_create(&root.root_public_sec1(), *NOW);
         // Fill it so membership admits the member, and register a live conn.
         slot.install(
             &snapshot_bytes(
@@ -1176,16 +1191,16 @@ mod tests {
             ),
             IngestSource::Publish,
         );
-        slot.ratchet(NOW + 1000); // horizon = NOW+1000
+        slot.ratchet(*NOW + 1000); // horizon = NOW+1000
         assert!(reg.record_live(&slot, member, conn(member)), "seated");
 
         // now == horizon + slack: NOT swept (strict `>`).
         assert!(
-            reg.sweep(&Clients::default(), NOW + 1000 + SLACK)
+            reg.sweep(&Clients::default(), *NOW + 1000 + SLACK)
                 .is_empty()
         );
         // now == horizon + slack + 1: entitlement_disconnect (kills the member).
-        let swept = reg.sweep(&Clients::default(), NOW + 1000 + SLACK + 1);
+        let swept = reg.sweep(&Clients::default(), *NOW + 1000 + SLACK + 1);
         assert_eq!(swept.len(), 1);
         assert_eq!(swept[0].endpoint, member);
         assert_eq!(swept[0].reason, "entitlement_disconnect");
@@ -1197,13 +1212,13 @@ mod tests {
         let root = MeshRoot::generate();
         let idv = ids(2);
         let (member, squatter) = (idv[0], idv[1]);
-        let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
-        slot.ratchet(NOW + 10 * SLACK); // not entitlement-expired
+        let slot = reg.get_or_create(&root.root_public_sec1(), *NOW);
+        slot.ratchet(*NOW + 10 * SLACK); // not entitlement-expired
         // Both admitted during warming (empty slot).
         assert!(reg.record_live(&slot, member, conn(member)), "seated");
         assert!(reg.record_live(&slot, squatter, conn(squatter)), "seated");
         // While warming, the sweep keeps both.
-        assert!(reg.sweep(&Clients::default(), NOW).is_empty());
+        assert!(reg.sweep(&Clients::default(), *NOW).is_empty());
 
         // The snapshot installs `member` only → fill.
         slot.install(
@@ -1215,7 +1230,7 @@ mod tests {
             ),
             IngestSource::Publish,
         );
-        let swept = reg.sweep(&Clients::default(), NOW);
+        let swept = reg.sweep(&Clients::default(), *NOW);
         assert_eq!(swept.len(), 1, "only the squatter is evicted");
         assert_eq!(swept[0].endpoint, squatter);
         assert_eq!(swept[0].reason, "revocation_disconnect");
@@ -1236,10 +1251,10 @@ mod tests {
         let root_b = MeshRoot::generate();
         let both = ids(1)[0];
 
-        let a = reg.get_or_create(&root_a.root_public_sec1(), NOW);
-        let b = reg.get_or_create(&root_b.root_public_sec1(), NOW);
-        a.ratchet(NOW + 10 * SLACK);
-        b.ratchet(NOW + 10 * SLACK);
+        let a = reg.get_or_create(&root_a.root_public_sec1(), *NOW);
+        let b = reg.get_or_create(&root_b.root_public_sec1(), *NOW);
+        a.ratchet(*NOW + 10 * SLACK);
+        b.ratchet(*NOW + 10 * SLACK);
         // B is filled and `both` is a member there; A stays empty (warming).
         b.install(
             &snapshot_bytes(
@@ -1256,7 +1271,7 @@ mod tests {
         assert!(reg.record_live(&b, both, cid_b), "seated");
 
         // A's window lapses while still empty ⇒ warming_expired on A ONLY.
-        let swept = reg.sweep(&Clients::default(), NOW + WARMING + 1);
+        let swept = reg.sweep(&Clients::default(), *NOW + WARMING + 1);
         assert_eq!(swept.len(), 1, "one connection, not one endpoint");
         assert_eq!(swept[0].slot, a.root_pub_hash());
         assert_eq!(swept[0].conn, cid_a, "A's connection, by id");
@@ -1275,8 +1290,8 @@ mod tests {
         let root = MeshRoot::generate();
         let idv = ids(2);
         let (member, squatter) = (idv[0], idv[1]);
-        let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
-        slot.ratchet(NOW + 10 * SLACK);
+        let slot = reg.get_or_create(&root.root_public_sec1(), *NOW);
+        slot.ratchet(*NOW + 10 * SLACK);
         assert!(reg.record_live(&slot, member, conn(member)), "seated");
         let s1 = conn(squatter);
         let s2 = conn(squatter);
@@ -1292,7 +1307,7 @@ mod tests {
             ),
             IngestSource::Publish,
         );
-        let swept = reg.sweep(&Clients::default(), NOW);
+        let swept = reg.sweep(&Clients::default(), *NOW);
         assert_eq!(swept.len(), 2, "both of the squatter's connections");
         assert!(swept.iter().all(|s| s.endpoint == squatter));
         assert!(swept.iter().all(|s| s.reason == "revocation_disconnect"));
@@ -1319,7 +1334,7 @@ mod tests {
         let root = MeshRoot::generate();
         let idv = ids(2);
         let (member, stranger) = (idv[0], idv[1]);
-        let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
+        let slot = reg.get_or_create(&root.root_public_sec1(), *NOW);
         let snap = snapshot_bytes(
             &root,
             1,
@@ -1335,7 +1350,7 @@ mod tests {
             "expected a publisher refusal, got {refused:?}"
         );
         assert!(
-            slot.is_warming(NOW, WARMING),
+            slot.is_warming(*NOW, WARMING),
             "a refused fill must leave the slot empty and still warming"
         );
 
@@ -1360,7 +1375,7 @@ mod tests {
         let root = MeshRoot::generate();
         let idv = ids(2);
         let (leaving, staying) = (idv[0], idv[1]);
-        let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
+        let slot = reg.get_or_create(&root.root_public_sec1(), *NOW);
 
         let epoch1 = snapshot_bytes(
             &root,
@@ -1414,7 +1429,7 @@ mod tests {
         let reg = registry();
         let root = MeshRoot::generate();
         let idv = ids(3);
-        let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
+        let slot = reg.get_or_create(&root.root_public_sec1(), *NOW);
 
         // Two endpoints take the two seats.
         for id in &idv[..2] {
@@ -1451,7 +1466,7 @@ mod tests {
         for round in 0..ROUNDS {
             let reg = Arc::new(registry());
             let root = MeshRoot::generate();
-            let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
+            let slot = reg.get_or_create(&root.root_public_sec1(), *NOW);
             let barrier = Arc::new(Barrier::new(RACERS));
 
             let seated: usize = std::thread::scope(|scope| {
@@ -1496,13 +1511,16 @@ mod tests {
         let reg = registry();
         let root = MeshRoot::generate();
         let stranger = ids(1)[0];
-        let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
-        slot.ratchet(NOW + 10 * SLACK);
+        let slot = reg.get_or_create(&root.root_public_sec1(), *NOW);
+        slot.ratchet(*NOW + 10 * SLACK);
         assert!(reg.record_live(&slot, stranger, conn(stranger)), "seated");
         // Inside the window: kept.
-        assert!(reg.sweep(&Clients::default(), NOW + WARMING - 1).is_empty());
+        assert!(
+            reg.sweep(&Clients::default(), *NOW + WARMING - 1)
+                .is_empty()
+        );
         // Window lapsed, still empty: the provisional admit is dropped.
-        let swept = reg.sweep(&Clients::default(), NOW + WARMING);
+        let swept = reg.sweep(&Clients::default(), *NOW + WARMING);
         assert_eq!(swept.len(), 1);
         assert_eq!(swept[0].endpoint, stranger);
         assert_eq!(swept[0].reason, "warming_expired");
@@ -1517,11 +1535,11 @@ mod tests {
         let member = ids(1)[0];
 
         // A: never-filled, warming window lapsed → pruned.
-        let a = reg.get_or_create(&root_a.root_public_sec1(), NOW);
-        a.ratchet(NOW + 10 * SLACK);
+        let a = reg.get_or_create(&root_a.root_public_sec1(), *NOW);
+        a.ratchet(*NOW + 10 * SLACK);
         // B: filled + valid entitlement, no live conns → kept (idle-but-active).
-        let b = reg.get_or_create(&root_b.root_public_sec1(), NOW);
-        b.ratchet(NOW + 10 * SLACK);
+        let b = reg.get_or_create(&root_b.root_public_sec1(), *NOW);
+        b.ratchet(*NOW + 10 * SLACK);
         b.install(
             &snapshot_bytes(
                 &root_b,
@@ -1540,10 +1558,10 @@ mod tests {
                 &[(member, "00000000-0000-4000-8000-0000000000d2")],
                 &[],
             ),
-            NOW,
+            *NOW,
         );
 
-        let pruned = reg.prune(NOW + WARMING);
+        let pruned = reg.prune(*NOW + WARMING);
         assert_eq!(
             pruned,
             vec![a.root_pub_hash()],
@@ -1572,8 +1590,8 @@ mod tests {
         ];
         let legit_only = [(legit, "00000000-0000-4000-8000-0000000000d1")];
 
-        let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
-        slot.ratchet(NOW + 1); // a short entitlement → prunable soon
+        let slot = reg.get_or_create(&root.root_public_sec1(), *NOW);
+        slot.ratchet(*NOW + 1); // a short entitlement → prunable soon
         assert!(matches!(
             slot.install(&snapshot_bytes(&root, 1, &both, &[]), IngestSource::Publish),
             InstallOutcome::Installed { epoch: 1, .. }
@@ -1587,7 +1605,7 @@ mod tests {
         ));
 
         // Idle past horizon + slack ⇒ pruned (no live conns).
-        let later = NOW + 1 + PRUNE_SLACK_SECS + 1;
+        let later = *NOW + 1 + PRUNE_SLACK_SECS + 1;
         assert_eq!(reg.prune(later), vec![slot.root_pub_hash()]);
         assert_eq!(reg.slot_count(), 0);
 
@@ -1641,8 +1659,8 @@ mod tests {
             (b, "00000000-0000-4000-8000-0000000000db"),
         ];
 
-        let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
-        slot.ratchet(NOW + 1);
+        let slot = reg.get_or_create(&root.root_public_sec1(), *NOW);
+        slot.ratchet(*NOW + 1);
         assert!(matches!(
             slot.install(
                 &snapshot_bytes(&root, 7, &members, &[]),
@@ -1651,7 +1669,7 @@ mod tests {
             InstallOutcome::Installed { epoch: 7, .. }
         ));
 
-        let later = NOW + 1 + PRUNE_SLACK_SECS + 1;
+        let later = *NOW + 1 + PRUNE_SLACK_SECS + 1;
         assert_eq!(reg.prune(later), vec![slot.root_pub_hash()]);
         assert_eq!(reg.slot_count(), 0);
 
@@ -1691,9 +1709,9 @@ mod tests {
         let root = MeshRoot::generate();
         let idv = ids(2);
         let (member, stranger) = (idv[0], idv[1]);
-        let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
+        let slot = reg.get_or_create(&root.root_public_sec1(), *NOW);
         // While warming, admits anyone (the coarse coord gate).
-        assert!(reg.any_admits(&stranger, NOW));
+        assert!(reg.any_admits(&stranger, *NOW));
         // After fill + window lapse, admits only the member.
         slot.install(
             &snapshot_bytes(
@@ -1704,8 +1722,72 @@ mod tests {
             ),
             IngestSource::Publish,
         );
-        assert!(reg.any_admits(&member, NOW + WARMING));
-        assert!(!reg.any_admits(&stranger, NOW + WARMING));
+        assert!(reg.any_admits(&member, *NOW + WARMING));
+        assert!(!reg.any_admits(&stranger, *NOW + WARMING));
+    }
+
+    /// A member's certificate can lapse with no install behind it. Both
+    /// instants are inside the slot's warming window, so the refusal is also
+    /// the proof that a filled slot whose members have all lapsed does not
+    /// warm again.
+    #[test]
+    fn a_lapsed_member_is_admitted_nowhere_and_reopens_no_window() {
+        let reg = registry();
+        let root = MeshRoot::generate();
+        let idv = ids(2);
+        let (member, stranger) = (idv[0], idv[1]);
+        let end = *NOW + 100;
+        assert!(end + 1 < *NOW + WARMING, "inside the window");
+        let slot = gate_pins::filled(&reg, &root, &[(member, gate_pins::OTHER, end)], *NOW);
+        slot.ratchet(*NOW + 10 * SLACK);
+
+        assert!(slot.admits_session(&member, end, WARMING, SLACK));
+        assert!(reg.any_admits(&member, end), "its last second");
+
+        assert!(!slot.admits_session(&member, end + 1, WARMING, SLACK));
+        assert!(!reg.any_admits(&member, end + 1));
+        assert!(!slot.is_warming(end + 1, WARMING));
+        assert!(!reg.any_admits(&stranger, end + 1));
+    }
+
+    #[test]
+    fn a_sweep_closes_a_lapsed_member_and_keeps_the_rest() {
+        let reg = registry();
+        let root = MeshRoot::generate();
+        let idv = ids(2);
+        let (lapsing, staying) = (idv[0], idv[1]);
+        let end = *NOW + 100;
+        let slot = gate_pins::filled(
+            &reg,
+            &root,
+            &[
+                (lapsing, "00000000-0000-4000-8000-0000000000a1", end),
+                (staying, gate_pins::OTHER, end + 1000),
+            ],
+            *NOW,
+        );
+        slot.ratchet(*NOW + 10 * SLACK);
+        let cid = conn(lapsing);
+        assert!(reg.record_live(&slot, lapsing, cid), "seated");
+        assert!(reg.record_live(&slot, staying, conn(staying)), "seated");
+
+        assert!(reg.sweep(&Clients::default(), end).is_empty());
+
+        let swept = reg.sweep(&Clients::default(), end + 1);
+        assert_eq!(swept.len(), 1, "{swept:?}");
+        assert_eq!((swept[0].endpoint, swept[0].conn), (lapsing, cid));
+        assert_eq!(swept[0].reason, "revocation_disconnect");
+    }
+
+    /// 0 is what the clock helper answers when it cannot read the clock.
+    #[test]
+    fn a_slot_does_not_warm_at_an_unreadable_clock() {
+        let reg = registry();
+        let root = MeshRoot::generate();
+        let slot = reg.get_or_create(&root.root_public_sec1(), *NOW);
+        assert!(slot.is_warming(*NOW, WARMING), "the control");
+        assert!(!slot.is_warming(0, WARMING));
+        assert!(!reg.any_admits(&ids(1)[0], 0));
     }
 
     #[test]
@@ -1720,8 +1802,8 @@ mod tests {
         let idv = ids(2);
         let (a, b) = (idv[0], idv[1]);
 
-        let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
-        slot.ratchet(NOW + 1);
+        let slot = reg.get_or_create(&root.root_public_sec1(), *NOW);
+        slot.ratchet(*NOW + 1);
         assert!(matches!(
             slot.install(
                 &snapshot_bytes(
@@ -1737,7 +1819,7 @@ mod tests {
             ),
             InstallOutcome::Installed { epoch: 9, .. }
         ));
-        let later = NOW + 1 + PRUNE_SLACK_SECS + 1;
+        let later = *NOW + 1 + PRUNE_SLACK_SECS + 1;
         assert_eq!(reg.prune(later), vec![slot.root_pub_hash()]);
 
         // The floor survives the prune, so anything below 9 is still refused.
@@ -1792,7 +1874,7 @@ mod tests {
         let reg = registry();
         let root = MeshRoot::generate();
         let member = ids(1)[0];
-        let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
+        let slot = reg.get_or_create(&root.root_public_sec1(), *NOW);
         slot.install(
             &snapshot_bytes(
                 &root,
@@ -1806,13 +1888,13 @@ mod tests {
         // No horizon yet ⇒ NOT lapsed. That is the boot-seeded operator slot
         // before its first voucher-bearing connect; only a horizon that once
         // advanced can expire.
-        assert!(!slot.entitlement_lapsed(NOW, SLACK));
-        assert!(slot.admits_session(&member, NOW, WARMING, SLACK));
-        assert!(reg.any_admits(&member, NOW));
+        assert!(!slot.entitlement_lapsed(*NOW, SLACK));
+        assert!(slot.admits_session(&member, *NOW, WARMING, SLACK));
+        assert!(reg.any_admits(&member, *NOW));
 
-        slot.ratchet(NOW + 1000);
+        slot.ratchet(*NOW + 1000);
         // Strictly `>`, the same boundary the sweep uses.
-        let boundary = NOW + 1000 + SLACK;
+        let boundary = *NOW + 1000 + SLACK;
         assert!(!slot.entitlement_lapsed(boundary, SLACK));
         assert!(slot.admits_session(&member, boundary, WARMING, SLACK));
 
@@ -1840,7 +1922,7 @@ mod tests {
         let reg = registry();
         let root = MeshRoot::generate();
         let member = ids(1)[0];
-        let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
+        let slot = reg.get_or_create(&root.root_public_sec1(), *NOW);
         slot.install(
             &snapshot_bytes(
                 &root,
@@ -1850,15 +1932,15 @@ mod tests {
             ),
             IngestSource::Publish,
         );
-        slot.ratchet(NOW + 10 * SLACK);
-        assert!(slot.admits_session(&member, NOW, WARMING, SLACK));
+        slot.ratchet(*NOW + 10 * SLACK);
+        assert!(slot.admits_session(&member, *NOW, WARMING, SLACK));
 
         // Idle past the horizon + prune slack with no live connections.
-        let later = NOW + 10 * SLACK + PRUNE_SLACK_SECS + 1;
+        let later = *NOW + 10 * SLACK + PRUNE_SLACK_SECS + 1;
         assert_eq!(reg.prune(later), vec![slot.root_pub_hash()]);
         assert!(slot.detached());
         assert!(
-            !slot.admits_session(&member, NOW, WARMING, SLACK),
+            !slot.admits_session(&member, *NOW, WARMING, SLACK),
             "an orphan admits nobody, paid or not"
         );
     }
@@ -1868,7 +1950,7 @@ mod tests {
         let reg = registry();
         let root = MeshRoot::generate();
         let member = ids(1)[0];
-        let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
+        let slot = reg.get_or_create(&root.root_public_sec1(), *NOW);
         let cid = conn(member);
         assert!(reg.record_live(&slot, member, cid), "seated");
         assert_eq!(
@@ -1894,12 +1976,12 @@ mod tests {
         let root = MeshRoot::generate();
         let idv = ids(2);
         let (a, b) = (idv[0], idv[1]);
-        let orphan = reg.get_or_create(&root.root_public_sec1(), NOW);
+        let orphan = reg.get_or_create(&root.root_public_sec1(), *NOW);
         assert!(!orphan.detached());
 
         // The window lapses while empty ⇒ pruned, and the Arc we still hold is
         // exactly what a racing admission would have.
-        assert_eq!(reg.prune(NOW + WARMING), vec![orphan.root_pub_hash()]);
+        assert_eq!(reg.prune(*NOW + WARMING), vec![orphan.root_pub_hash()]);
         assert_eq!(reg.slot_count(), 0);
         assert!(orphan.detached());
 
@@ -1929,7 +2011,7 @@ mod tests {
 
         // And the re-mint is clean: a fresh slot for the same root seats
         // normally and is NOT locked out by a floor the orphan advanced.
-        let fresh = reg.get_or_create(&root.root_public_sec1(), NOW + WARMING);
+        let fresh = reg.get_or_create(&root.root_public_sec1(), *NOW + WARMING);
         assert!(!fresh.detached());
         assert!(reg.record_live(&fresh, a, conn(a)));
         assert!(matches!(
@@ -1956,8 +2038,8 @@ mod tests {
     fn a_pruned_slot_refuses_unverifiable_bytes_before_verifying() {
         let reg = registry();
         let root = MeshRoot::generate();
-        let orphan = reg.get_or_create(&root.root_public_sec1(), NOW);
-        assert_eq!(reg.prune(NOW + WARMING), vec![orphan.root_pub_hash()]);
+        let orphan = reg.get_or_create(&root.root_public_sec1(), *NOW);
+        assert_eq!(reg.prune(*NOW + WARMING), vec![orphan.root_pub_hash()]);
         assert!(orphan.detached());
         match orphan.install(b"not a snapshot", IngestSource::Publish) {
             InstallOutcome::Invalid { reason } => assert_eq!(reason, SLOT_DETACHED_REASON),
@@ -1989,8 +2071,8 @@ mod tests {
                 1_000,
             )
         };
-        let a = reg.get_or_create(&root_a.root_public_sec1(), NOW);
-        let b = reg.get_or_create(&root_b.root_public_sec1(), NOW);
+        let a = reg.get_or_create(&root_a.root_public_sec1(), *NOW);
+        let b = reg.get_or_create(&root_b.root_public_sec1(), *NOW);
         assert!(matches!(
             offer_at_1970(&a, &root_a),
             InstallOutcome::Installed { members: 0, .. }
@@ -2133,7 +2215,7 @@ mod tests {
             once(&slot, Stage::InDecision, move || {
                 let (pruner, kept) = (pruner.clone(), kept.clone());
                 *out.lock().unwrap() = Some(off_thread(move || {
-                    let pruned = pruner.prune(NOW);
+                    let pruned = pruner.prune(*NOW);
                     (pruned, kept.detached())
                 }));
             });
@@ -2144,7 +2226,7 @@ mod tests {
                 "a prune during the decision returned, pruned nothing, and left the slot registered"
             );
             assert!(!slot.detached(), "the commit landed in a registered slot");
-            assert_eq!(reg.prune(NOW).len(), 1, "the next prune detaches it");
+            assert_eq!(reg.prune(*NOW).len(), 1, "the next prune detaches it");
             assert!(slot.detached());
         }
 
@@ -2161,7 +2243,7 @@ mod tests {
             prunable(&slot);
             let pruner = reg.clone();
             once(&slot, Stage::BeforeDecision, move || {
-                assert_eq!(pruner.prune(NOW).len(), 1);
+                assert_eq!(pruner.prune(*NOW).len(), 1);
             });
             let bytes = snap(&root, 2, &[(other, OTHER, until)]);
             match slot.install_by(
@@ -2314,7 +2396,7 @@ mod tests {
                 }
             );
             assert!(
-                slot.is_member(&sub),
+                slot.is_member_at(&sub, T0),
                 "the committed set names the submitter"
             );
             assert_eq!(floor(&reg, &slot), 2, "the commit advanced the floor");
@@ -2680,7 +2762,7 @@ mod tests {
                 InstallOutcome::Installed { epoch: 2, .. }
             ));
             assert!(
-                !slot.is_member(&sub),
+                !slot.is_member_at(&sub, early),
                 "ceiling-dropped at the install's clock"
             );
             assert_eq!(
@@ -2692,7 +2774,7 @@ mod tests {
                 slot.reevaluate(later),
                 InstallOutcome::Installed { epoch: 2, .. }
             ));
-            assert!(slot.is_member(&sub), "healed at the same epoch");
+            assert!(slot.is_member_at(&sub, later), "healed at the same epoch");
             assert_eq!(
                 slot.door_offer(&bytes, sub, later),
                 DoorDecision::AlreadyCurrent
@@ -2711,7 +2793,7 @@ mod tests {
             prunable(&slot);
             let pruner = reg.clone();
             once(&slot, Stage::BeforeDecision, move || {
-                assert_eq!(pruner.prune(NOW).len(), 1);
+                assert_eq!(pruner.prune(*NOW).len(), 1);
             });
             let bytes = snap(&root, 2, &[(sub, SUB, until), (other, OTHER, until)]);
             assert_eq!(
@@ -2732,7 +2814,7 @@ mod tests {
             let until = T0 + 30 * DAY;
             let slot = filled(&reg, &root, &[(other, OTHER, until)], T0);
             prunable(&slot);
-            assert_eq!(reg.prune(NOW).len(), 1);
+            assert_eq!(reg.prune(*NOW).len(), 1);
             let bytes = snap(&root, 2, &[(sub, SUB, until), (other, OTHER, until)]);
             assert_eq!(
                 slot.door_offer(&bytes, sub, T0),
@@ -2750,9 +2832,9 @@ mod tests {
             let root = MeshRoot::generate();
             let (sub, other) = (ids(2)[0], ids(2)[1]);
             let until = T0 + 30 * DAY;
-            let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
+            let slot = reg.get_or_create(&root.root_public_sec1(), *NOW);
             assert!(slot.state.membership_is_empty());
-            assert_eq!(reg.prune(NOW + WARMING), vec![slot.root_pub_hash()]);
+            assert_eq!(reg.prune(*NOW + WARMING), vec![slot.root_pub_hash()]);
             let bytes = snap(&root, 2, &[(sub, SUB, until), (other, OTHER, until)]);
             assert_eq!(
                 slot.door_offer(&bytes, sub, T0),
@@ -2797,7 +2879,7 @@ mod tests {
                 let ran_inside = ran.clone();
                 once(&slot, Stage::InDecision, move || {
                     let pruner = pruner.clone();
-                    off_thread(move || pruner.prune(NOW));
+                    off_thread(move || pruner.prune(*NOW));
                     ran_inside.store(true, Ordering::Release);
                 });
                 let bytes = snap(&root, epoch, &[(sub, SUB, until), (other, OTHER, until)]);
@@ -2805,7 +2887,7 @@ mod tests {
                 slot.state.set_stage_hook(None);
                 if !ran.load(Ordering::Acquire) {
                     // The intake took no decision: the tick runs on its own.
-                    reg.prune(NOW);
+                    reg.prune(*NOW);
                 }
             }
             assert!(
@@ -2838,7 +2920,7 @@ mod tests {
                 let ran_inside = ran.clone();
                 once(&slot, Stage::InDecision, move || {
                     let pruner = pruner.clone();
-                    off_thread(move || pruner.prune(NOW));
+                    off_thread(move || pruner.prune(*NOW));
                     ran_inside.store(true, Ordering::Release);
                 });
                 let bytes = snap(&root, epoch, &[(sub, SUB, until), (other, OTHER, until)]);
@@ -2853,7 +2935,7 @@ mod tests {
                 slot.state.set_stage_hook(None);
                 if !ran.load(Ordering::Acquire) {
                     // The publish took no decision: the tick runs on its own.
-                    reg.prune(NOW);
+                    reg.prune(*NOW);
                 }
             }
             assert!(
@@ -2914,7 +2996,7 @@ mod tests {
             let pruner = reg.clone();
             once(&slot, Stage::InDecision, move || {
                 let pruner = pruner.clone();
-                off_thread(move || pruner.prune(NOW));
+                off_thread(move || pruner.prune(*NOW));
             });
             let publish = snap(&root, 2, &[(other, OTHER, until)]);
             let published = slot.install_by(

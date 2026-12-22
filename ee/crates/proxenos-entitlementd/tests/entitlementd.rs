@@ -2602,6 +2602,177 @@ async fn a_delayed_renewal_cannot_revive_a_refunded_row() {
     assert_eq!(body["error"], "subscription_inactive");
 }
 
+/// A lapsed mesh pays again (t13/76). Apple signs the purchase notice, then a
+/// renewal-status change, and may deliver them in either order: both end on the
+/// same row, and the mesh mints from the first one that arrives.
+#[tokio::test]
+async fn a_resubscribe_entitles_in_either_delivery_order() {
+    let purchase = ("SUBSCRIBED", Some("RESUBSCRIBE"), EVENT_SIGNED_MS + 1_000);
+    let status_change = (
+        "DID_CHANGE_RENEWAL_STATUS",
+        Some("AUTO_RENEW_DISABLED"),
+        EVENT_SIGNED_MS + 2_000,
+    );
+    let paid_to = EXPIRES_MS + MONTH_MS;
+    for (first, second) in [(purchase, status_change), (status_change, purchase)] {
+        let h = rail_harness().await;
+        let txn = "2000000000000403";
+        let (root, root_hex) = subscribed(&h, 0xa2, txn).await;
+        let hash = encode_hex(&root_pub_hash(&root.verifying_key().to_sec1_bytes()));
+
+        let inner = transaction_jws(txn, EVENT_SIGNED_MS, EXPIRES_MS);
+        let expired = notification_jws("EXPIRED", None, EVENT_SIGNED_MS, Some(&inner));
+        let (_, body) = post_notification(&h.router, &expired).await;
+        assert_eq!(body["outcome"], "deactivated");
+        let (status, _) = post_voucher(&h.router, &root_hex).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+
+        for (kind, subtype, signed) in [first, second] {
+            let inner = transaction_jws(txn, signed, paid_to);
+            let event = notification_jws(kind, subtype, signed, Some(&inner));
+            let (status, _) = post_notification(&h.router, &event).await;
+            assert_eq!(status, StatusCode::OK);
+            let (status, body) = post_voucher(&h.router, &root_hex).await;
+            assert_eq!(
+                status,
+                StatusCode::OK,
+                "{} first, after {kind}: {body}",
+                first.0
+            );
+        }
+
+        let rows = h.repo.rows_for_root(&hash).await.expect("rows");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].current_period_end, Some(paid_to / 1000));
+        assert_eq!(
+            rows[0].last_event_signed_date,
+            Some(status_change.2),
+            "the newest stamp, whichever arrived last"
+        );
+    }
+}
+
+/// The revival moves the stamp, so the ordering guard holds on both sides of
+/// it: a `REFUND` signed before the status change is stale, and one signed
+/// after it deactivates.
+#[tokio::test]
+async fn a_refund_is_ordered_against_the_revival() {
+    let h = rail_harness().await;
+    let txn = "2000000000000404";
+    let (_root, root_hex) = subscribed(&h, 0xa3, txn).await;
+    let paid_to = EXPIRES_MS + MONTH_MS;
+    let revived_at = EVENT_SIGNED_MS + 2_000;
+
+    for (kind, signed, expires, outcome, voucher) in [
+        (
+            "EXPIRED",
+            EVENT_SIGNED_MS,
+            EXPIRES_MS,
+            "deactivated",
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            "DID_CHANGE_RENEWAL_STATUS",
+            revived_at,
+            paid_to,
+            "renewed",
+            StatusCode::OK,
+        ),
+        (
+            "REFUND",
+            revived_at - 1,
+            EXPIRES_MS,
+            "ignored",
+            StatusCode::OK,
+        ),
+        (
+            "REFUND",
+            revived_at + 1,
+            paid_to,
+            "deactivated",
+            StatusCode::FORBIDDEN,
+        ),
+    ] {
+        let inner = transaction_jws(txn, signed, expires);
+        let event = notification_jws(kind, None, signed, Some(&inner));
+        let (_, body) = post_notification(&h.router, &event).await;
+        assert_eq!(body["outcome"], outcome, "{kind} at {signed}: {body}");
+        let (status, _) = post_voucher(&h.router, &root_hex).await;
+        assert_eq!(status, voucher, "{kind} at {signed}");
+    }
+}
+
+/// The rebind budget refills once per paid period: not on a status change that
+/// advances nothing, once on the revival, and not again when the purchase it
+/// overtook arrives.
+#[tokio::test]
+async fn a_revival_refills_the_rebind_budget_once() {
+    let h = rail_harness().await;
+    let txn = "2000000000000405";
+    let _ = subscribed(&h, 0xa4, txn).await;
+    for i in 0..MAX_REBINDS_PER_PERIOD {
+        let root = mesh_root(0xa5 + u8::try_from(i).unwrap());
+        let jws = transaction_jws(txn, SIGNED_DATE_MS + 100 * (i + 1), EXPIRES_MS);
+        let (status, body) = post_subscribe(&h.router, &root, &jws).await;
+        assert_eq!(status, StatusCode::OK, "rebind {i}: {body}");
+    }
+    let hash_of =
+        |root: &SigningKey| encode_hex(&root_pub_hash(&root.verifying_key().to_sec1_bytes()));
+    let holder = hash_of(&mesh_root(
+        0xa5 + u8::try_from(MAX_REBINDS_PER_PERIOD - 1).unwrap(),
+    ));
+    let paid_to = EXPIRES_MS + MONTH_MS;
+    let status_change = "DID_CHANGE_RENEWAL_STATUS";
+
+    for (kind, signed, expires, outcome, rebinds) in [
+        (
+            "EXPIRED",
+            EVENT_SIGNED_MS,
+            EXPIRES_MS,
+            "deactivated",
+            MAX_REBINDS_PER_PERIOD,
+        ),
+        (
+            status_change,
+            EVENT_SIGNED_MS + 1_000,
+            EXPIRES_MS,
+            "touched",
+            MAX_REBINDS_PER_PERIOD,
+        ),
+        (
+            status_change,
+            EVENT_SIGNED_MS + 3_000,
+            paid_to,
+            "renewed",
+            0,
+        ),
+    ] {
+        let inner = transaction_jws(txn, signed, expires);
+        let event = notification_jws(kind, None, signed, Some(&inner));
+        let (_, body) = post_notification(&h.router, &event).await;
+        assert_eq!(body["outcome"], outcome, "{kind} at {signed}: {body}");
+        let rows = h.repo.rows_for_root(&holder).await.expect("rows");
+        assert_eq!(rows[0].rebind_count, rebinds, "{kind} at {signed}");
+    }
+
+    // The mesh re-roots, which spends one; then the overtaken purchase arrives.
+    let rerooted = mesh_root(0xaf);
+    let jws = transaction_jws(txn, EVENT_SIGNED_MS + 4_000, paid_to);
+    let (status, body) = post_subscribe(&h.router, &rerooted, &jws).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let late = EVENT_SIGNED_MS + 2_000;
+    let inner = transaction_jws(txn, late, paid_to);
+    let event = notification_jws("SUBSCRIBED", Some("RESUBSCRIBE"), late, Some(&inner));
+    let (_, body) = post_notification(&h.router, &event).await;
+    assert_eq!(body["reason"], "stale_event", "{body}");
+    let rows = h
+        .repo
+        .rows_for_root(&hash_of(&rerooted))
+        .await
+        .expect("rows");
+    assert_eq!(rows[0].rebind_count, 1, "the budget refills once");
+}
+
 // =============================================================================
 // Redemption scope (the phase-10 audit, P6). `AppStorePolicy::admits` enforces
 // the deployment's Apple environment at ADMISSION only; `active_at` was the

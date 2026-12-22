@@ -183,10 +183,25 @@ are not counted; the store filters with `WHERE revoked_at IS NULL`).
 
 Session close calls `revoke_session_capabilities`, which first SEALS the
 session (`owed/release-readiness/t13/11`), then finds the session-bound
-roots (caps whose `parent_id` is None or is bound to a different
-session/task) and cascades from each. The seal is an in-memory set of
-closed session ids behind one daemon-wide `tokio::sync::RwLock`
-(`CapabilityEngineImpl::sealed`). Every capability mint (`issue`,
+roots (live caps whose `parent_id` is None or unreadable, or names a cap
+that is bound to a different session/task, already revoked, or unreadable)
+and cascades from each once. Then it cascades from every other live cap of
+the session that no cascade has revoked: one in a loop of damaged parent
+ids, or below a root whose cascade failed. This second pass ends at the first
+storage error other than a column that cannot be decoded: with the database
+locked each try waits out the busy timeout while the seal holds every mint
+out. The close reads no grant, and it logs and skips a row whose id or owner it
+cannot read (`owed/release-readiness/t13/15`). What is revoked is what a
+cascade that succeeds reaches. A cascade starts only from a row that reads
+as live and bound to the session, with a readable owner and its id in the
+spelling proxd writes. It goes down by stored parent ids, matched as text.
+It can fail whole on one unreadable id below its start, or when the database
+fails. So damaged rows or a failing database can leave caps live, and not
+always with an error: a damaged `revoked_at`, session id or parent id can
+hide a row, and what is below it, from a close that returns `Ok`. The seal
+is an in-memory set of closed session ids behind one daemon-wide
+`tokio::sync::RwLock` (`CapabilityEngineImpl::sealed`).
+Every capability mint (`issue`,
 `issue_from_template`, `attenuate`) holds the read side across its seal
 check, its store insert and its audit row, and refuses a capability bound
 to, or issued by, a sealed session; both revoke paths (`revoke`, and the

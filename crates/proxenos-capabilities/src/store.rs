@@ -16,9 +16,10 @@ use crate::codec::{
     binding_kind_from_str, binding_kind_str, decode_grant, encode_grant, grant_kind_str,
 };
 use crate::error::CapabilityError;
+use crate::seal::MintPermit;
 use crate::{BindingKind, Capability, CapabilityTemplate};
 use proxenos_types::{CapabilityId, CapabilityTemplateId, SessionId, TaskId, UserId};
-use sqlx::{QueryBuilder, Sqlite, SqlitePool};
+use sqlx::{QueryBuilder, Row, Sqlite, SqlitePool};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -49,7 +50,30 @@ impl CapabilityStore {
     /// Insert a new capability row. The caller is responsible for
     /// generating the `id` (typically a UUID v4); the engine in 2.4
     /// will own that policy.
-    pub async fn insert_capability(&self, cap: &Capability) -> Result<(), CapabilityError> {
+    ///
+    /// `_permit` is the mint's seal check, still holding the lock it was read
+    /// under: borrowed for the whole insert, so when this returns `Ok` the row
+    /// landed before the permit's seal could take another session. A future
+    /// dropped mid-insert promises less: sqlx runs the statement on the
+    /// connection's own thread, so the row can still land after the permit is
+    /// gone. The permit is not compared with `cap` ([`MintPermit`]).
+    ///
+    /// Without one it does not compile ([`MintPermit`] has the version that
+    /// does):
+    ///
+    /// ```compile_fail,E0061
+    /// use proxenos_capabilities::store::CapabilityStore;
+    /// use proxenos_capabilities::{Capability, CapabilityError};
+    ///
+    /// async fn mint(store: &CapabilityStore, cap: &Capability) -> Result<(), CapabilityError> {
+    ///     store.insert_capability(cap).await
+    /// }
+    /// ```
+    pub async fn insert_capability(
+        &self,
+        _permit: &MintPermit<'_>,
+        cap: &Capability,
+    ) -> Result<(), CapabilityError> {
         validate_binding(cap.bound_to_task.is_some(), cap.bound_to_session.is_some())?;
         let payload = encode_grant(&cap.grant);
         let kind = grant_kind_str(&cap.grant);
@@ -110,6 +134,38 @@ impl CapabilityStore {
         rows.into_iter()
             .map(CapabilityRow::into_capability)
             .collect()
+    }
+
+    /// What a session close needs from each LIVE capability bound to
+    /// `session`, one entry per row (owed/release-readiness/t13/15).
+    ///
+    /// It never reads the grant, and a row whose id or owner it cannot read is
+    /// its own `Err`, with the id as stored (or `unreadable`).
+    /// [`Self::list_by_session`] decodes every row whole and stops at the first
+    /// it cannot, so one grant written by a newer daemon would leave every other
+    /// capability of a closing session live.
+    pub(crate) async fn list_live_for_close(
+        &self,
+        session: SessionId,
+    ) -> Result<Vec<Result<LiveCapability, (String, CapabilityError)>>, CapabilityError> {
+        let rows = sqlx::query(
+            "SELECT id, parent_id, owner_user FROM capabilities \
+             WHERE bound_to_session = ? AND revoked_at IS NULL",
+        )
+        .bind(session.0.to_string())
+        .fetch_all(&self.pool)
+        .await?;
+        // Each column is decoded here, not by `fetch_all` into a typed row: a
+        // column that is not text would fail the read of every row.
+        Ok(rows
+            .iter()
+            .map(|row| {
+                LiveCapability::read(row).map_err(|e| {
+                    let id = row.try_get("id");
+                    (id.unwrap_or_else(|_| "unreadable".to_string()), e)
+                })
+            })
+            .collect())
     }
 
     /// Capabilities currently bound to `task`.
@@ -214,10 +270,13 @@ impl CapabilityStore {
 
         let result = async {
             // Walk the parent_id chain to collect the subtree under `root`.
+            // `UNION`, not `UNION ALL`: a damaged parent id can make a loop
+            // of parents, and only dropping a row already seen ends the walk.
+            // One that never ends would hold the write lock for good.
             let rows: Vec<(String,)> = sqlx::query_as(
                 "WITH RECURSIVE subtree(id) AS ( \
                     SELECT id FROM capabilities WHERE id = ? \
-                    UNION ALL \
+                    UNION \
                     SELECT c.id FROM capabilities c \
                     JOIN subtree s ON c.parent_id = s.id \
                  ) \
@@ -448,6 +507,35 @@ impl TemplateRow {
             label_prefix: self.label_prefix,
             introduced_in_version: self.introduced_in_version,
         })
+    }
+}
+
+/// One live capability, as a session close reads it: enough to find the roots
+/// and to name each one's owner on its rows.
+pub(crate) struct LiveCapability {
+    pub(crate) id: CapabilityId,
+    /// Its own `Result`: a close can revoke the row without it.
+    pub(crate) parent_id: Result<Option<CapabilityId>, CapabilityError>,
+    pub(crate) owner_user: UserId,
+}
+
+impl LiveCapability {
+    fn read(row: &sqlx::sqlite::SqliteRow) -> Result<Self, CapabilityError> {
+        let id: String = row.try_get("id")?;
+        let owner_user: String = row.try_get("owner_user")?;
+        Ok(Self {
+            id: CapabilityId(parse_uuid(&id, "capability id")?),
+            parent_id: Self::read_parent(row),
+            owner_user: UserId(parse_uuid(&owner_user, "owner_user")?),
+        })
+    }
+
+    fn read_parent(row: &sqlx::sqlite::SqliteRow) -> Result<Option<CapabilityId>, CapabilityError> {
+        let parent_id: Option<String> = row.try_get("parent_id")?;
+        Ok(parent_id
+            .map(|s| parse_uuid(&s, "capability parent_id"))
+            .transpose()?
+            .map(CapabilityId))
     }
 }
 
