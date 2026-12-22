@@ -456,7 +456,7 @@ jobs:
     # the AppImage ship this very build, and licence-texts names the npm packages
     # it bundled, so the shipped texts cannot be another build's. Not in
     # licence-texts itself: that job runs crates.io build scripts outside our
-    # lockfile, and nothing built after them may reach a signed app.
+    # lockfile, and no code built after them may reach a signed app.
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

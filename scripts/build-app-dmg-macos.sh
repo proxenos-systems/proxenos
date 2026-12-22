@@ -131,7 +131,8 @@ cp "${REPO_ROOT}/target/release/proxd" \
 
 # 3. Build the .app (unsigned — Tauri has no signingIdentity configured;
 #    we sign manually below). `tauri build` runs beforeBuildCommand
-#    (bun run build → vite) itself. externalBin is injected HERE via
+#    (bun run build → vite) itself, unless PROXENOS_PREBUILT_APP_DIST
+#    names a built frontend. externalBin is injected HERE via
 #    --config rather than the committed tauri.conf.json: tauri-build
 #    validates externalBin existence at *compile* time, so keeping it out
 #    of the committed config lets `cargo build`/CI compile proxenos-app

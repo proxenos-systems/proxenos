@@ -142,7 +142,8 @@ cp "${TARGET_DIR}/release/proxd" \
    "${REPO_ROOT}/app/src-tauri/binaries/proxd-${TRIPLE}"
 
 # 3. Build the AppImage (+ deb convenience). `tauri build` runs
-#    beforeBuildCommand (bun run build → vite) itself. `--features desktop`
+#    beforeBuildCommand (bun run build → vite) itself, unless
+#    PROXENOS_PREBUILT_APP_DIST names a built frontend. `--features desktop`
 #    compiles the Tauri runtime half (the feature replaced the macOS target
 #    gate in v1.0/10.2; without it the app is the types-only stub).
 #

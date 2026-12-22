@@ -2252,7 +2252,7 @@ jobs:
         with:
           tool: protoc
       - name: Refuse an empty artifact id (it would download every artifact)
-        # Files pass between jobs by artifact id, one per download step: a name can
+        # The bundle jobs take files by artifact id, one per download step: a name can
         # be uploaded twice in a run, and a download by name can take the other file
         # (owed release-readiness t9/141). By id, such a duplicate can only fail the
         # download ("None of the provided artifact IDs were found").
