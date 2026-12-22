@@ -1141,18 +1141,21 @@ impl LanSource {
     }
 }
 
-/// A lookup whose answers lose every relay URL and keep the rest.
+/// A lookup whose answers and announcements lose every relay URL and keep the
+/// rest.
 ///
 /// An mDNS record is not signed, and iroh uses a relay that a lookup names
 /// whether or not it is in the endpoint's relay map. The seat's relay ceiling
 /// cannot see such a URL, so none reaches a dial, permitted or not. iroh's own
 /// `FilteredAddressLookup` filters what is announced, not what is answered.
+/// This seat's own relay is not announced: no seat that filters answers would
+/// use it, and it would only tell the LAN which relay this machine uses.
 #[derive(Debug)]
 struct DirectAddrsOnly(Box<dyn AddressLookup>);
 
 impl AddressLookup for DirectAddrsOnly {
     fn publish(&self, data: &EndpointData) {
-        self.0.publish(data);
+        self.0.publish(&data.apply_filter(&AddrFilter::ip_only()));
     }
 
     fn resolve(
@@ -1269,8 +1272,9 @@ impl IrohTransport {
     /// `Some(service_name)` adds mDNS address lookup under that name —
     /// link-local multicast by protocol, ADDRESSING ONLY (lookup feeds dial
     /// candidates, direct addresses and never a relay; `after_handshake`
-    /// admission still gates every connection, dial-side included). The name is wire-visible on the local segment
-    /// forever — callers pass a registry constant, never an ad-hoc string.
+    /// admission still gates every connection, dial-side included). The name
+    /// is wire-visible on the local segment forever — callers pass a registry
+    /// constant, never an ad-hoc string.
     /// [`bind_local`](Self::bind_local) never enables it (hermetic tests
     /// must not broadcast).
     ///
@@ -3230,8 +3234,9 @@ mod tests {
 
     /// What the wrapper changes and what it keeps: the relay URLs go; the
     /// direct addresses of both families, the id, the user data, the source's
-    /// name, the time stamp, an error and the end of the answers stay. What the
-    /// endpoint announces passes through.
+    /// name, the time stamp, an error and the end of the answers stay. An
+    /// announcement loses its relay URL and keeps its direct addresses and its
+    /// user data.
     #[tokio::test]
     async fn the_lan_wrapper_drops_relay_urls_and_keeps_the_rest() {
         let id = random_secret().public();
@@ -3262,13 +3267,13 @@ mod tests {
         let [Ok(both), Err(error), Ok(relay_only)] = answers.as_slice() else {
             panic!("the answers changed in number or order: {answers:?}");
         };
-        assert_eq!(both, &item(vec![v4.clone(), v6]));
+        assert_eq!(both, &item(vec![v4.clone(), v6.clone()]));
         assert_eq!(error.to_string(), "Service 'a source' failed");
         assert_eq!(relay_only, &item(vec![]));
 
-        let announced = EndpointData::new(vec![relay(1), v4]);
-        wrapped.publish(&announced);
-        assert_eq!(*source.announced.lock().unwrap(), [announced]);
+        wrapped.publish(&item(vec![relay(1), v4.clone(), v6.clone()]));
+        let announced = source.announced.lock().unwrap();
+        assert_eq!(*announced, [(*item(vec![v4, v6])).clone()]);
     }
 
     /// LIVE-gated (real mDNS multicast on the local segment — deliberately
