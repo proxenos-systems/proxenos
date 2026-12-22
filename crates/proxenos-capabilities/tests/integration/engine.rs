@@ -1944,6 +1944,125 @@ async fn a_session_close_revokes_past_a_row_it_cannot_read() {
     }
 }
 
+/// How long a walk over a parent loop may take before its test fails. A walk
+/// that ends takes milliseconds.
+const WALK_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Make `parent` the stored parent of `id`, as a damaged row could: no mint
+/// makes a loop, since a parent is always older than its child.
+async fn damage_parent(store: &Store, id: CapabilityId, parent: CapabilityId) {
+    sqlx::query("UPDATE capabilities SET parent_id = ? WHERE id = ?")
+        .bind(parent.0.to_string())
+        .bind(id.0.to_string())
+        .execute(store.pool())
+        .await
+        .unwrap();
+}
+
+/// A session close ends when a damaged parent id loops through a capability
+/// already revoked. The loop's live row has no live parent, so the close walks
+/// from it; a walk that never ended would hold the write lock and the seal.
+#[tokio::test]
+async fn a_session_close_ends_on_a_parent_loop_through_a_revoked_child() {
+    let (_tmp, store, engine) = open_engine().await;
+    let (user, session) = seed_user_session(store.pool()).await;
+    let parent = engine
+        .issue(
+            CapabilityGrant::SystemMetadata,
+            CapabilityBinding::Session(session),
+            user,
+            session,
+            None,
+            "parent".into(),
+        )
+        .await
+        .unwrap();
+    let child = engine
+        .attenuate(
+            parent.id,
+            CapabilityGrant::SystemMetadata,
+            CapabilityBinding::Session(session),
+            session,
+            None,
+            "child".into(),
+        )
+        .await
+        .unwrap();
+    engine
+        .revoke(child.id, "alone".into(), session)
+        .await
+        .unwrap();
+    damage_parent(&store, parent.id, child.id).await;
+
+    let count = tokio::time::timeout(
+        WALK_LIMIT,
+        engine.revoke_session_capabilities(session, "session close"),
+    )
+    .await
+    .expect("the close ends")
+    .unwrap();
+
+    assert_eq!(count, 1, "the live row alone");
+    assert_eq!(live_in_session(&store, session).await, Vec::<String>::new());
+    let reason = async |id| engine.get(id).await.unwrap().unwrap().revoke_reason;
+    assert_eq!(reason(parent.id).await.as_deref(), Some("session close"));
+    assert_eq!(reason(child.id).await.as_deref(), Some("alone"));
+}
+
+/// A direct revoke of a capability whose damaged row names itself as its
+/// parent ends, and revokes it and its child once each.
+#[tokio::test]
+async fn a_revoke_of_a_capability_that_is_its_own_parent_ends() {
+    let (_tmp, store, engine) = open_engine().await;
+    let (user, session) = seed_user_session(store.pool()).await;
+    let audit =
+        Arc::new(SqliteAuditLog::open(store.pool().clone()).await.unwrap()) as Arc<dyn AuditLog>;
+    let own_parent = engine
+        .issue(
+            CapabilityGrant::SystemMetadata,
+            CapabilityBinding::Session(session),
+            user,
+            session,
+            None,
+            "its own parent".into(),
+        )
+        .await
+        .unwrap();
+    let child = engine
+        .attenuate(
+            own_parent.id,
+            CapabilityGrant::SystemMetadata,
+            CapabilityBinding::Session(session),
+            session,
+            None,
+            "child".into(),
+        )
+        .await
+        .unwrap();
+    damage_parent(&store, own_parent.id, own_parent.id).await;
+
+    let count = tokio::time::timeout(
+        WALK_LIMIT,
+        engine.revoke(own_parent.id, "revoked".into(), session),
+    )
+    .await
+    .expect("the revoke ends")
+    .unwrap();
+
+    assert_eq!(count, 2);
+    assert_eq!(live_in_session(&store, session).await, Vec::<String>::new());
+    let rows: Vec<String> = revoked_rows(&audit)
+        .await
+        .into_iter()
+        .map(|r| r.0)
+        .collect();
+    assert_eq!(
+        rows,
+        [own_parent.id.0.to_string(), child.id.0.to_string()],
+        "one row each, the revoked capability first"
+    );
+}
+
 /// The labels of `session`'s live capabilities, read without decoding them.
 async fn live_in_session(store: &Store, session: SessionId) -> Vec<String> {
     sqlx::query_scalar(

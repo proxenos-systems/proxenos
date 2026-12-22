@@ -270,10 +270,13 @@ impl CapabilityStore {
 
         let result = async {
             // Walk the parent_id chain to collect the subtree under `root`.
+            // `UNION`, not `UNION ALL`: a damaged parent id can make a loop
+            // of parents, and only dropping a row already seen ends the walk.
+            // One that never ends would hold the write lock for good.
             let rows: Vec<(String,)> = sqlx::query_as(
                 "WITH RECURSIVE subtree(id) AS ( \
                     SELECT id FROM capabilities WHERE id = ? \
-                    UNION ALL \
+                    UNION \
                     SELECT c.id FROM capabilities c \
                     JOIN subtree s ON c.parent_id = s.id \
                  ) \
