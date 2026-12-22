@@ -53,13 +53,14 @@ message ResourceLimitsProto {
 }
 
 enum SandboxKindRequestProto {
-  SANDBOX_KIND_REQUEST_UNSPECIFIED = 0;  // proto3 default; treated as NATIVE on decode
+  // proto3 default; decodes as NATIVE on Linux and as NATIVE_VM on macOS and Windows
+  SANDBOX_KIND_REQUEST_UNSPECIFIED = 0;
   SANDBOX_KIND_REQUEST_NATIVE = 1;
   SANDBOX_KIND_REQUEST_WASM = 2;
   // The separate-kernel isolation floor (byzantion/8.1, ADR 0023):
-  // Linux resolves it to the Firecracker micro-VM tier; macOS/Windows
-  // resolve it identically to NATIVE (the VM is already the only
-  // primitive there, so the floor is met).
+  // Linux resolves it to the Firecracker micro-VM tier; macOS and Windows
+  // resolve it to the platform VM, their only primitive. NATIVE is the
+  // Linux container tier; macOS and Windows refuse it.
   SANDBOX_KIND_REQUEST_NATIVE_VM = 3;
 }
 

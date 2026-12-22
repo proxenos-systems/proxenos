@@ -47,8 +47,7 @@ use crate::backend::NativeMacOsVmBackend as NativeBackend;
 #[cfg(target_os = "windows")]
 use crate::backend::NativeWindowsVmBackend as NativeBackend;
 
-/// The concrete [`SandboxKind`] this daemon resolves
-/// [`SandboxKindRequest::Native`] to, used for the
+/// The concrete [`SandboxKind`] of this host's native backend, used for the
 /// [`SandboxError::KindMismatch`] `expected` field.
 #[cfg(target_os = "linux")]
 const HOST_NATIVE_KIND: SandboxKind = SandboxKind::NativeLinux;
@@ -295,10 +294,21 @@ pub struct ContainerOptIn {
 /// The key, spelled as the operator writes it.
 const OPT_IN_KEY: &str = "`allow_container = true` under `[sandbox]`";
 
-/// The `Native` create gate: `Ok` iff the opt-in is stated AND set. Pure, and
-/// compiled on every lane so its table runs everywhere; only Linux calls it
-/// (here, and `recipe_launch`'s pre-mint refusal, which reuses its text).
-pub fn container_gate(opt_in: Option<&ContainerOptIn>) -> Result<(), SandboxError> {
+/// What a container request is told on macOS and Windows (words the operator
+/// approved, 2026-12-22).
+const NO_CONTAINER_TIER: &str = "this computer has no container tier: on macOS and Windows \
+     every sandbox runs virtualized. For a recipe, turn on Require virtualized in the app's \
+     recipe editor and save, or register it again with `--tier virtualized`; for a raw create, \
+     use `--kind native-vm`. A recipe saved without a tier counts as a container recipe";
+
+/// The `Native` create gate, for the registry and for `recipe_launch`'s
+/// pre-mint refusal: on Linux `Ok` iff the opt-in is stated AND set, elsewhere
+/// never, since macOS and Windows have no container tier to opt into. Takes
+/// the platform as an argument, so its table runs on every lane.
+pub fn container_gate(linux: bool, opt_in: Option<&ContainerOptIn>) -> Result<(), SandboxError> {
+    if !linux {
+        return Err(SandboxError::TierUnavailable(NO_CONTAINER_TIER.into()));
+    }
     if opt_in.is_some_and(|o| o.allowed) {
         return Ok(());
     }
@@ -384,23 +394,26 @@ impl SandboxRegistry for SandboxRegistryImpl {
             return Err(refusal);
         }
         match spec.kind_requested {
-            // release-readiness T7f (ADR 0038): on Linux `Native` is the
-            // container tier, which shares the host kernel, and it is opt-in.
-            // Only create is gated — exec, attach, destroy and list on an
+            // release-readiness T7f (ADR 0038): `Native` is the Linux
+            // container tier, which shares the host kernel, and it is opt-in;
+            // macOS and Windows have none and refuse it (t7/13). Only create
+            // is gated — exec, attach, destroy and list on an
             // existing container row are untouched — and the refusal is never
             // a silent upgrade to the VM tier. The capability checks already
             // ran: the pass this create holds was built before the call.
             SandboxKindRequest::Native => {
                 #[cfg(target_os = "linux")]
-                container_gate(self.container_opt_in.as_ref())?;
+                let opt_in = self.container_opt_in.as_ref();
+                #[cfg(not(target_os = "linux"))]
+                let opt_in = None;
+                container_gate(cfg!(target_os = "linux"), opt_in)?;
                 self.native
                     .create(pass, spec, owner, owning_task, by_session, egress)
                     .await
             }
             // The separate-kernel floor (byzantion/8.1, ADR 0023). On
             // macOS/Windows the native backend IS a per-sandbox VM, so
-            // the floor is met and the request resolves exactly like
-            // `Native`. On Linux the floor requires the Firecracker
+            // the floor is met. On Linux the floor requires the Firecracker
             // backend; a tier-less daemon refuses with the typed
             // `TierUnavailable` naming the probe finding — never a
             // silent container downgrade.
@@ -662,7 +675,8 @@ mod tests {
     #[test]
     fn a_native_create_refuses_typed_without_the_opt_in() {
         for (case, gate) in [("key unset", Some(opt_in(false))), ("never stated", None)] {
-            let Err(SandboxError::TierUnavailable(text)) = container_gate(gate.as_ref()) else {
+            let Err(SandboxError::TierUnavailable(text)) = container_gate(true, gate.as_ref())
+            else {
                 panic!("{case}: the gate must refuse TierUnavailable");
             };
             for needle in [
@@ -690,7 +704,29 @@ mod tests {
 
     #[test]
     fn the_opt_in_restores_the_container_tier() {
-        assert!(container_gate(Some(&opt_in(true))).is_ok());
+        assert!(container_gate(true, Some(&opt_in(true))).is_ok());
+    }
+
+    /// owed/release-readiness/t7/13: off Linux the gate refuses whatever the
+    /// key says, in the approved words, and never names a key that would
+    /// change nothing.
+    #[test]
+    fn off_linux_a_native_create_refuses_whatever_the_key_says() {
+        for gate in [None, Some(opt_in(false)), Some(opt_in(true))] {
+            let Err(SandboxError::TierUnavailable(text)) = container_gate(false, gate.as_ref())
+            else {
+                panic!("{gate:?}: the gate must refuse TierUnavailable");
+            };
+            assert_eq!(
+                text,
+                "this computer has no container tier: on macOS and Windows every sandbox runs \
+                 virtualized. For a recipe, turn on Require virtualized in the app's recipe \
+                 editor and save, or register it again with `--tier virtualized`; for a raw \
+                 create, use `--kind native-vm`. A recipe saved without a tier counts as a \
+                 container recipe",
+                "{gate:?}"
+            );
+        }
     }
 
     /// A host without the VM tier names the opt-in when it is off, and the
