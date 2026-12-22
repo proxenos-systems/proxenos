@@ -28,6 +28,7 @@
 
 #[cfg(windows)]
 fn main() -> anyhow::Result<()> {
+    use anyhow::Context as _;
     use clap::{Parser, Subcommand};
 
     /// The narrow privileged HCS-lifecycle helper.
@@ -88,6 +89,11 @@ fn main() -> anyhow::Result<()> {
         /// Remove the per-user daemon logon scheduled task.
         UninstallDaemonTask,
     }
+
+    // First: every mode runs as an administrator or LocalSystem, or may (owed
+    // release-readiness/t9/156). No test sees this line go.
+    proxenos_hcs::load_dlls_from_system_dir_only()
+        .context("limit DLL loading to the Windows system folder")?;
 
     tracing_subscriber::fmt()
         .with_env_filter(

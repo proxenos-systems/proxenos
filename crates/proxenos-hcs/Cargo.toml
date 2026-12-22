@@ -50,6 +50,9 @@ windows-sys = { workspace = true, features = [
     # and the CoTaskMemFree of its result.
     "Win32_UI_Shell",
     "Win32_System_Com",
+    # `load_dlls_from_system_dir_only` (owed release-readiness/t9/156):
+    # SetDefaultDllDirectories.
+    "Win32_System_LibraryLoader",
 ] }
 # `rt`: `tokio::task::spawn_blocking` for the blocking WinSock accept (the per-UVM
 # control listener accepts ~once; tokio/IOCP integration of an AF_HYPERV socket is

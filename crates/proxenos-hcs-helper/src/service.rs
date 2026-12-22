@@ -351,10 +351,11 @@ fn prepare_service(
 /// ImagePath args.
 ///
 /// **Not covered:** this exe, its folder and the folders above it. Nothing checks
-/// them. The copy is read from this exe's path, not from the running image, and
-/// this elevated process can load DLLs from its own folder. So a user who can
-/// change any of these before or during the install can still decide what
-/// LocalSystem runs (owed release-readiness/t9/156).
+/// them, and the copy is read from this exe's path, not from the running image.
+/// So a user who can change any of these before or during the install can still
+/// decide what LocalSystem runs (owed release-readiness/t9/156). An `sc.exe` or
+/// a DLL put beside this exe is not used: Windows' own programs are started by
+/// their full path, and DLLs come from the system folder (`build.rs`, `main`).
 ///
 /// `account` defaults to `LocalSystem` at the CLI layer. **Privilege floor:** the
 /// helper only needs the HCS VM-lifecycle rights, which `LocalSystem` has; the
