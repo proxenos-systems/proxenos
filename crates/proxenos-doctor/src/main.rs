@@ -81,10 +81,11 @@ enum Command {
     /// (`/dev/kvm` + the pinned `firecracker`, resolved the way the daemon
     /// resolves it, including `<state_dir>/config.toml`).
     Virtualization {
-        /// The daemon's state directory, whose `config.toml` may set
-        /// `firecracker_binary` (Linux only). Default: the daemon's default
-        /// state dir. A selfhost seat passes its own
-        /// (`~/.proxenos/selfhost/state`).
+        /// The daemon's state directory (Linux only): its `config.toml` may set
+        /// `firecracker_binary`, and its path must be short enough for a
+        /// micro-VM's sockets. Default: the daemon's default state dir. For a
+        /// proxd started with `--state-dir`, pass the same one; a selfhost
+        /// seat's is `~/.proxenos/selfhost/state`.
         #[arg(long)]
         state_dir: Option<std::path::PathBuf>,
     },
