@@ -268,7 +268,10 @@ Use the by-hand procedure in
 in two cases: to delete only this root's rows while another root's row is still
 marked `active`, and on a host whose build is older than this. Such a build has
 no `root delete`, or one that misses the rows under other roots: its
-`root delete --help` does not list `--include-other-root-live`.
+`root delete --help` does not list `--include-other-root-live`. In the
+procedure's listing, `live` is 0 once a period has ended. Under another root, go
+by `status` instead: a row marked `active` there may be a paying mesh's, for the
+reason above, so its delete is your decision too.
 
 **What a delete leaves behind.** Every connection sets `secure_delete`, so
 SQLite zeroes a deleted row's bytes in the database file, indexes included,
