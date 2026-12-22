@@ -196,9 +196,10 @@ pub trait CapabilityEngine: Send + Sync {
     /// (`owed/release-readiness/t13/15`). Every root is tried once, then every
     /// other live capability of `session` that no walk has revoked: one in a
     /// loop of damaged parent ids, or below a root whose walk failed. This
-    /// second pass ends early if the database itself fails. The first error is
-    /// returned at the end; only a read that fails whole (the store does not
-    /// answer) returns before any root.
+    /// second pass ends at the first storage error other than a column that
+    /// cannot be decoded: with the database locked every try waits. The first
+    /// error is returned at the end; only a read that fails whole (the store
+    /// does not answer) returns before any root.
     ///
     /// What is revoked is what a walk that succeeds reaches. A walk starts only
     /// from a row that reads as live and bound to `session`, with a readable
@@ -680,11 +681,12 @@ impl CapabilityEngine for CapabilityEngineImpl {
             let _bump = self.revocation_bump();
             let revoked = match self.store.mark_descendants_revoked(id, now, reason).await {
                 Ok(revoked) => revoked,
-                // Past the roots, the close ends when the database fails. With
-                // it locked every walk waits out the busy timeout, and the
-                // seal's write side holds every mint out meanwhile. A column
-                // that cannot be decoded is a damaged row, not that: it ends
-                // its own walk alone.
+                // Past the roots, the close ends at the first storage error
+                // other than a column that cannot be decoded. With the
+                // database locked every walk waits out the busy timeout, and
+                // the seal's write side holds every mint out meanwhile. A
+                // refusal of one row alone, by a trigger for example, would
+                // end the pass too; no migration makes one.
                 Err(e @ CapabilityError::Storage(_))
                     if !is_root
                         && !matches!(

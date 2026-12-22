@@ -187,10 +187,10 @@ roots (live caps whose `parent_id` is None or unreadable, or names a cap
 that is bound to a different session/task, already revoked, or unreadable)
 and cascades from each once. Then it cascades from every other live cap of
 the session that no cascade has revoked: one in a loop of damaged parent
-ids, or below a root whose cascade failed. This second pass ends when the
-database itself fails, not when a row is damaged: with the database locked
-each try waits out the busy timeout while the seal holds every mint out. The
-close reads no grant, and it logs and skips a row whose id or owner it
+ids, or below a root whose cascade failed. This second pass ends at the first
+storage error other than a column that cannot be decoded: with the database
+locked each try waits out the busy timeout while the seal holds every mint
+out. The close reads no grant, and it logs and skips a row whose id or owner it
 cannot read (`owed/release-readiness/t13/15`). What is revoked is what a
 cascade that succeeds reaches. A cascade starts only from a row that reads
 as live and bound to the session, with a readable owner and its id in the
