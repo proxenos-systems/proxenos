@@ -100,7 +100,7 @@ impl Prompt {
     /// Ask for the PIN with `sheet` as the text, on `display`.
     pub(crate) fn ask(&self, display: &Display, sheet: &str) -> PinEntry {
         if self.pinentry {
-            self.pinentry(display, sheet)
+            self.pinentry(display, sheet, FINISH_GRACE)
         } else {
             self.askpass(display, sheet)
         }
@@ -143,7 +143,14 @@ impl Prompt {
         }
     }
 
-    fn pinentry(&self, display: &Display, sheet: &str) -> PinEntry {
+    /// `finish_grace` is [`FINISH_GRACE`], but for the tests, which pass their
+    /// own: a loaded machine can take longer to run a fake pinentry's exit.
+    fn pinentry(
+        &self,
+        display: &Display,
+        sheet: &str,
+        finish_grace: std::time::Duration,
+    ) -> PinEntry {
         let description = format!("SETDESC {}", escape(sheet));
         if description.len() > ASSUAN_MAX_LINE {
             return PinEntry::NoAnswer;
@@ -158,7 +165,7 @@ impl Prompt {
         };
         let mut session = Assuan::new(child);
         let entry = session.converse(&description);
-        session.finish();
+        session.finish(finish_grace);
         entry
     }
 }
@@ -328,12 +335,12 @@ impl Assuan {
     }
 
     /// Say goodbye and reap: a pinentry exiting cleanly is waited for, up to
-    /// [`FINISH_GRACE`], polled — no fixed delay, no kill of a clean exit
+    /// `grace`, polled — no fixed delay, no kill of a clean exit
     /// (#647's review, F9; D10); one that lingers past it is killed.
-    fn finish(mut self) {
+    fn finish(mut self, grace: std::time::Duration) {
         let _ = self.send("BYE");
         drop(self.child.stdin.take());
-        let deadline = std::time::Instant::now() + FINISH_GRACE;
+        let deadline = std::time::Instant::now() + grace;
         loop {
             match self.child.try_wait() {
                 Ok(Some(_)) => return,
