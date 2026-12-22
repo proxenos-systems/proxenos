@@ -17,10 +17,10 @@
 //! has handed out and not got back. Elsewhere it is the child's resident
 //! memory, which also holds freed pages the allocator has not given back.
 //!
-//! The dials are on loopback. The strangers ask no router for a port; the
-//! endpoint in the child, bound as an `IrohTransport`, does (owed
-//! release-readiness/t8/21). In the runs of 2026-12-22 on macOS every endpoint
-//! did.
+//! The dials are on loopback. The strangers ask no router for a port; an
+//! endpoint bound as an `IrohTransport` does (owed release-readiness/t8/21):
+//! the one in the child, and the member of the rebuild measurement. In the
+//! runs of 2026-12-22 on macOS every endpoint did.
 //!
 //! `STRANGERS_CYCLES` and `STRANGERS_IDLE_MINUTES` shorten a run of the rig;
 //! the defaults are the measurement's.
