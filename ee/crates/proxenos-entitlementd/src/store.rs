@@ -15,7 +15,7 @@
 use std::path::Path;
 
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteRow};
-use sqlx::{Row as _, SqlitePool};
+use sqlx::{Row as _, SqliteConnection, SqlitePool};
 
 use crate::appstore::fold::{NotificationEvent, RowMutation, fold};
 use crate::appstore::model::Environment;
@@ -537,24 +537,44 @@ pub struct CompDelete {
     pub wal_truncated: bool,
 }
 
+/// Which rows that may still entitle a mesh
+/// [`SqliteSubscriptionRepo::delete_root_rows`] may delete. Two permissions,
+/// because they end two different things: such a row under another root is
+/// another mesh's purchase, which a request for this root does not prove
+/// (rr-entitlement-delete-1). Neither covers the other's rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LiveRows {
+    /// The requested root's own rows that entitle right now.
+    pub this_root: bool,
+    /// Rows under other roots that hold the same Apple purchase and are still
+    /// marked active, whatever their period end. A renewal Apple has not told
+    /// us of yet looks just like an ended row, and once the row is gone its
+    /// notice finds nothing to renew (rr-entitlement-delete-2).
+    pub other_roots: bool,
+}
+
 /// What [`SqliteSubscriptionRepo::delete_root_rows`] did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RootDelete {
-    /// Every row of the root is gone.
+    /// Every row the request reaches is gone.
     Deleted {
-        /// How many rows were removed.
+        /// How many rows were removed, under any root.
         rows: u64,
         /// How many of them entitled at the time.
         live: u64,
+        /// How many of them were under other roots.
+        other_roots: u64,
         /// Whether the write-ahead log was emptied afterwards (see
         /// [`SweepOutcome::wal_truncated`]).
         wal_truncated: bool,
     },
-    /// Nothing was deleted: the root holds rows that entitle right now and the
-    /// caller did not ask to include them.
-    RefusedLive {
-        /// How many rows entitle right now.
-        live: u64,
+    /// Nothing was deleted: the [`LiveRows`] the caller gave do not cover every
+    /// row that needs one. The counts are of the rows not covered.
+    Refused {
+        /// Rows of the requested root that entitle right now.
+        this_root: u64,
+        /// Rows under other roots that are still marked active.
+        other_roots: u64,
     },
 }
 
@@ -1158,47 +1178,111 @@ impl SqliteSubscriptionRepo {
         Ok(outcome)
     }
 
-    /// Delete EVERY row of one root, on both rails, superseded rows included —
-    /// the operator's answer to a deletion request (`root delete`).
+    /// The rows a deletion request for one root reaches, that root's own first
+    /// (`root delete` without `--yes` lists them). See [`request_rows`].
+    pub async fn rows_for_deletion(
+        &self,
+        root_pub_hash: &str,
+    ) -> Result<Vec<Subscription>, StoreError> {
+        let mut conn = self.pool.acquire().await?;
+        request_rows(&mut conn, root_pub_hash).await
+    }
+
+    /// Delete every row a deletion request for one root reaches
+    /// ([`request_rows`]): the root's rows on both rails, and every row under
+    /// another root that holds the same Apple purchase — the operator's answer
+    /// to a deletion request (`root delete`).
     ///
-    /// A row that entitles at `now` ([`Subscription::active_at`]) is deleted
-    /// only with `include_live`; without it nothing is deleted at all. The
-    /// rows are judged and deleted in one transaction, so a bind that lands
-    /// in between cannot slip a live row past the refusal.
+    /// Two kinds of row are deleted only if `allow` covers them: this root's
+    /// that entitle at `now` ([`Subscription::active_at`]), and other roots'
+    /// that are still marked active. If one is not covered, nothing is deleted
+    /// at all. The rows are found, judged and deleted in one transaction, so a
+    /// bind that lands in between cannot slip such a row past the refusal.
     pub async fn delete_root_rows(
         &self,
         root_pub_hash: &str,
-        include_live: bool,
+        allow: LiveRows,
         now_unix: i64,
     ) -> Result<RootDelete, StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let rows = sqlx::query(&format!(
-            "SELECT {SUBSCRIPTION_COLUMNS} FROM subscriptions WHERE root_pub_hash = ?"
-        ))
-        .bind(root_pub_hash)
-        .fetch_all(&mut *tx)
-        .await?;
-        let mut live = 0;
+        let rows = request_rows(&mut tx, root_pub_hash).await?;
+        let (mut live, mut live_here) = (0, 0);
+        let (mut other_roots, mut active_elsewhere) = (0, 0);
         for row in &rows {
-            if row_to_subscription(row)?.active_at(now_unix) {
-                live += 1;
+            let live_now = row.active_at(now_unix);
+            live += u64::from(live_now);
+            if row.root_pub_hash == root_pub_hash {
+                live_here += u64::from(live_now);
+            } else {
+                other_roots += 1;
+                active_elsewhere += u64::from(row.status == SubscriptionStatus::Active);
             }
         }
-        if live > 0 && !include_live {
-            return Ok(RootDelete::RefusedLive { live });
+        let refused_here = if allow.this_root { 0 } else { live_here };
+        let refused_elsewhere = if allow.other_roots {
+            0
+        } else {
+            active_elsewhere
+        };
+        if refused_here + refused_elsewhere > 0 {
+            return Ok(RootDelete::Refused {
+                this_root: refused_here,
+                other_roots: refused_elsewhere,
+            });
         }
-        let deleted = sqlx::query("DELETE FROM subscriptions WHERE root_pub_hash = ?")
-            .bind(root_pub_hash)
-            .execute(&mut *tx)
-            .await?
-            .rows_affected();
+        let mut deleted = 0;
+        for row in &rows {
+            deleted += sqlx::query("DELETE FROM subscriptions WHERE id = ?")
+                .bind(row.id)
+                .execute(&mut *tx)
+                .await?
+                .rows_affected();
+        }
         tx.commit().await?;
         Ok(RootDelete::Deleted {
             rows: deleted,
             live,
+            other_roots,
             wal_truncated: self.truncate_wal().await,
         })
     }
+}
+
+/// The rows a deletion request for `root_pub_hash` reaches: the root's rows on
+/// both rails, then every `app_store` row under another root that holds an
+/// Apple id one of them holds (t13/80).
+///
+/// A purchase moved between meshes leaves a row under each root it was bound
+/// to, all holding its one Apple id: the current row in
+/// `rail_subscription_id`, the earlier ones in
+/// `superseded_rail_subscription_id`. A row holds exactly one of the two, so a
+/// row found by its id brings no second id, and one level of matching reaches
+/// the whole chain, from any root in it.
+///
+/// Not reached: another root's comp rows, which hold no Apple id, and another
+/// purchase bound to another root, which nothing here ties to the requester.
+async fn request_rows(
+    conn: &mut SqliteConnection,
+    root_pub_hash: &str,
+) -> Result<Vec<Subscription>, StoreError> {
+    let rows = sqlx::query(&format!(
+        "WITH held(apple_id) AS ( \
+           SELECT rail_subscription_id FROM subscriptions \
+            WHERE root_pub_hash = ?1 AND rail_subscription_id IS NOT NULL \
+           UNION \
+           SELECT superseded_rail_subscription_id FROM subscriptions \
+            WHERE root_pub_hash = ?1 AND superseded_rail_subscription_id IS NOT NULL) \
+         SELECT {SUBSCRIPTION_COLUMNS} FROM subscriptions \
+          WHERE root_pub_hash = ?1 \
+             OR (rail = 'app_store' \
+                 AND (rail_subscription_id IN (SELECT apple_id FROM held) \
+                      OR superseded_rail_subscription_id IN (SELECT apple_id FROM held))) \
+          ORDER BY root_pub_hash <> ?1, id"
+    ))
+    .bind(root_pub_hash)
+    .fetch_all(conn)
+    .await?;
+    rows.iter().map(row_to_subscription).collect()
 }
 
 #[async_trait::async_trait]
