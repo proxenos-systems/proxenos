@@ -39,10 +39,17 @@ identity-free names (counts, outcomes, agora's own configuration, its own
 `coordinator_id` and its own certificate's dates). A device or slot id
 (`peer`, `endpoint_id`, `slot`, …) is never listed, so no field carries one
 into the journal, nor does a field a future line adds until someone lists it
-(an id written into a message's text is not caught, `future/0188`). Access
-events also trace at `debug`. Changing any of this is a rebuild: there is no
-runtime override, by design (the identifying build for the operator's own
-relays is release-readiness T8.6's).
+(an id written into a message's text is not caught, `future/0188`). Of other
+crates' `error` lines, most of those a stranger can cause at will are dropped,
+since enough of them could push agora's own lines past the system journal's
+rate limit: iroh-relay's `failed to handle connection`, which it still counts,
+and iroh's lines about a mapped address it does not know. With the last goes one
+rare `RemoteStateActor panicked` line. An accept failure, such as running out of
+file descriptors, still prints. So does `Failed to serve connection` from a TLS
+relay's plain-HTTP port, which a stranger can also cause: the filter cannot
+tell it from a certificate order's error. Access events also trace at `debug`.
+Changing any of this is a rebuild: there is no runtime override, by design (the
+identifying build for the operator's own relays is release-readiness T8.6's).
 
 **The box clock must be synced before agora starts.** Every install verifies
 each member cert against this box's clock. That check refuses:
@@ -290,13 +297,14 @@ the relay's public name and port 443 at least daily and alerts at the same
 points. Without one of them the lines can only be read after the fact.
 
 A checker that disconnects right after the TLS handshake, without sending a
-request, can make iroh-relay write a `failed to handle connection` error line.
-A proof run of this change measured such a connection counted as errored:
-splice S7 in owed t8/16 drops the request, and under it iroh-relay's errored
-count read 1 (`20261127-003734Z-40278-000000`). The line itself is read in
-iroh-relay's source, not seen in a journal, and a checker that closes TLS
-cleanly was not tried. Run the checker once, read the relay's journal, and keep
-any alert on error lines from firing on it.
+request, can be counted by iroh-relay as an errored connection. One was
+measured: splice S7 in owed t8/16 drops the request, and under it that count
+read 1 (`20261127-003734Z-40278-000000`). A checker that closes TLS cleanly was
+not tried. The `failed to handle connection` line that goes with the count stays
+out of agora's journal, so an alert on error lines does not fire on such a
+checker. That is tested on a plain-HTTP listener. For a TLS one it is read in
+iroh-relay 1.7.0, which writes the line in one place for both, so run the
+checker once and read the journal.
 
 Once a relay a seat uses serves QUIC address discovery, which an agora relay
 does only after it is redeployed from this release with `[relay.tls]` set and

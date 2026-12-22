@@ -154,6 +154,34 @@ async fn the_plain_listener_serves_the_listed_pages_and_404s_the_rest() {
     server.shutdown().await.expect("relay stops");
 }
 
+/// Owed t9/104: a stranger's broken request is counted by iroh-relay as an
+/// errored connection and leaves no line in the journal. The relay is the real
+/// one, so an iroh-relay release that moves or renames the line turns this red.
+#[tokio::test]
+async fn a_strangers_broken_request_leaves_no_journal_line() {
+    let captured = crate::Captured::default();
+    let _guard = captured.install();
+    let server = plain_relay().await;
+    let addr = server.http_addr().expect("plain-HTTP listener");
+    let errored = || server.metrics().server.http_connections_errored.get();
+    assert_eq!(errored(), 0, "the control");
+
+    let mut tcp = tokio::net::TcpStream::connect(addr).await.expect("connect");
+    tcp.write_all(b"not a request\r\n\r\n").await.expect("send");
+    let start = std::time::Instant::now();
+    while errored() == 0 && start.elapsed() < PATIENCE {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(errored(), 1, "iroh-relay counts the broken request");
+    server.shutdown().await.expect("relay stops");
+    let journal = crate::relay_journal(&captured);
+    let errors: Vec<_> = journal.iter().filter(|l| l.contains("ERROR")).collect();
+    assert!(
+        errors.is_empty(),
+        "a stranger wrote to the journal: {errors:?}"
+    );
+}
+
 #[tokio::test]
 async fn the_tls_listener_serves_the_listed_pages_and_plain_http_only_the_portal_check() {
     let mut relay = testing::relay_config();

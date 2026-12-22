@@ -437,7 +437,7 @@ impl CarrierPolicy {
 /// byzantion/4.3 structural invariant, kept).
 ///
 /// Streams are request/response pairs (`handle_request`); a protocol
-/// violation (unreadable frame, absent body) drops the connection. The
+/// violation (unreadable frame, absent body) closes the connection. The
 /// epoch watch drives the per-conn epoch-advance arm: membership recheck →
 /// a server-opened [`Notify`] stream for a survivor, or
 /// `(CLOSE_REVOKED, b"revoked")` for a departed peer. The
@@ -446,9 +446,10 @@ impl CarrierPolicy {
 /// the initial membership check).
 ///
 /// Every wait on the peer inside an arm is under `REQUEST_EXCHANGE_DEADLINE`.
-/// One that runs out closes the connection here, where a refused carrier's
-/// stays the sweep's to close: on a seat the supervisor's registry also holds
-/// the connection, so a loop that only ended would leave it open, unserved.
+/// One that runs out closes the connection here, as a protocol violation or a
+/// failed answer does, where a refused carrier's stays the sweep's to close: on
+/// a seat the supervisor's registry also holds the connection, so a loop that
+/// only ended would leave it open, unserved.
 ///
 /// A caller whose connection teardown is externally owned (the supervisor
 /// registry: shutdown + sweeps close registered connections) may pass a
@@ -495,16 +496,16 @@ pub async fn serve_conn(
                     break;
                 }
                 let pushed = tokio::time::timeout(REQUEST_EXCHANGE_DEADLINE, async {
-                    if let Ok(mut stream) = conn.open_stream().await {
-                        // After the open, not before it: the open can wait, and
-                        // an install can land while it does. This matters on a
-                        // seat only; agora's policy always admits.
-                        let Some(by) = policy.admit(&gate, "coord notify") else {
-                            return false;
-                        };
-                        send_notify(&mut stream, by, &state, epoch).await;
-                    }
-                    true
+                    let Ok(mut stream) = conn.open_stream().await else {
+                        return false;
+                    };
+                    // After the open, not before it: the open can wait, and an
+                    // install can land while it does. This matters on a seat
+                    // only; agora's policy always admits.
+                    let Some(by) = policy.admit(&gate, "coord notify") else {
+                        return false;
+                    };
+                    send_notify(&mut stream, by, &state, epoch).await
                 })
                 .await;
                 match pushed {
@@ -530,6 +531,7 @@ pub async fn serve_conn(
                     Ok(Ok(r)) => r,
                     Ok(Err(e)) => {
                         tracing::debug!(target: "agora", peer = %hex(&peer), error = %e, "coord frame error");
+                        conn.close(CLOSE_PROTOCOL_ERROR, b"bad-frame");
                         break;
                     }
                     Err(_elapsed) => {
@@ -552,6 +554,7 @@ pub async fn serve_conn(
                 let Some(response) = dispatch(&state, sink.as_ref(), peer, by, request).await
                 else {
                     tracing::debug!(target: "agora", peer = %hex(&peer), "coord request without body");
+                    conn.close(CLOSE_PROTOCOL_ERROR, b"no-body");
                     break;
                 };
                 let written = tokio::time::timeout(
@@ -561,7 +564,10 @@ pub async fn serve_conn(
                 .await;
                 match written {
                     Ok(Ok(())) => {}
-                    Ok(Err(_)) => break,
+                    Ok(Err(_)) => {
+                        conn.close(CLOSE_PROTOCOL_ERROR, b"answer-failed");
+                        break;
+                    }
                     Err(_elapsed) => {
                         tracing::debug!(target: "agora", peer = %hex(&peer), "coord answer write timed out");
                         conn.close(CLOSE_PROTOCOL_ERROR, b"request-deadline");
@@ -823,21 +829,23 @@ pub async fn serve_conn_routed(
     tracing::info!(target: "agora", peer = %hex(&peer), "coord_conn_closed");
 }
 
-/// Push one epoch advance. Best effort: the peer polls the same path.
+/// Push one epoch advance, and say whether it was written. Best effort: the
+/// peer polls the same path.
 async fn send_notify(
     stream: &mut Box<dyn proxenos_ipc::MeshStream>,
     _by: SendAdmission,
     state: &CoordServerState,
     epoch: u64,
-) {
-    let _ = write_frame(
+) -> bool {
+    write_frame(
         stream,
         &Notify {
             authority_key_sec1: state.authority().to_vec(),
             epoch,
         },
     )
-    .await;
+    .await
+    .is_ok()
 }
 
 /// A `Publish`/directory request arrived before any successful fetch bound the
@@ -1322,6 +1330,45 @@ mod tests {
         }
     }
 
+    /// The three ends that are the peer's doing and not a deadline's. On a seat
+    /// the registry holds the connection too, so a loop that only ended would
+    /// leave it open with nobody serving it (owed t13/166).
+    #[tokio::test(start_paused = true)]
+    async fn a_single_mesh_session_that_cannot_go_on_closes_its_connection() {
+        let unreadable = vec![0xff; 4];
+        let mut bodiless = Vec::new();
+        write_frame(&mut bodiless, &CoordRequest { body: None })
+            .await
+            .unwrap();
+        // The peer drops the stream once its request is in, so the answer has
+        // nowhere to go.
+        let rows = [
+            ("bad-frame", unreadable, false),
+            ("no-body", bodiless, false),
+            ("answer-failed", fetch_frame().await, true),
+        ];
+        for policy in POLICIES {
+            for (reason, request, hangs_up) in &rows {
+                let (mut theirs, ours) = tokio::io::duplex(1024);
+                let conn = OneStreamConn::new(Some(ours), None);
+                tokio::io::AsyncWriteExt::write_all(&mut theirs, request)
+                    .await
+                    .unwrap();
+                let _held = (!hangs_up).then_some(theirs);
+
+                let took =
+                    serve_single(&conn, &one_member(), &CancellationToken::new(), policy).await;
+
+                assert_eq!(took, Duration::ZERO, "{policy:?}, {reason}: it waited");
+                assert_eq!(
+                    conn.closes(),
+                    [(CLOSE_PROTOCOL_ERROR, reason.as_bytes().to_vec())],
+                    "{policy:?}, {reason}"
+                );
+            }
+        }
+    }
+
     /// The install lands, and the epoch watch fires, while the loop is inside
     /// its read. The close alone would prove nothing: the epoch arm makes the
     /// same one a turn later. The empty answer is the claim.
@@ -1416,6 +1463,80 @@ mod tests {
                     [(CLOSE_PROTOCOL_ERROR, b"request-deadline".to_vec())],
                     "{row}"
                 );
+            }
+        }
+    }
+
+    /// Keeps the text of every event, whoever wrote it.
+    #[derive(Clone, Default)]
+    struct Lines(Arc<Mutex<Vec<String>>>);
+
+    impl tracing::field::Visit for Lines {
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            if field.name() == "message" {
+                self.0.lock().unwrap().push(format!("{value:?}"));
+            }
+        }
+    }
+
+    impl tracing::Subscriber for Lines {
+        fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+        fn event(&self, event: &tracing::Event<'_>) {
+            event.record(&mut self.clone());
+        }
+        fn enter(&self, _: &tracing::span::Id) {}
+        fn exit(&self, _: &tracing::span::Id) {}
+    }
+
+    /// The line says that a notice went out, so a person asking why a seat did
+    /// not fetch at once can trust it (owed t13/169). A notice that did not go
+    /// out leaves the session as it was: only the test's shutdown ends it.
+    #[tokio::test(start_paused = true)]
+    async fn a_single_mesh_notify_is_logged_as_pushed_only_when_it_was_written() {
+        for policy in POLICIES {
+            for (row, pushed) in [("no stream", 0), ("no reader", 0), ("written", 1)] {
+                let (theirs, ours) = tokio::io::duplex(1024);
+                let _reader = (row != "no reader").then_some(theirs);
+                let conn: Arc<dyn MeshConn> = match row {
+                    "no stream" => Arc::new(SilentConn {
+                        peer: PEER,
+                        closes: Mutex::new(Vec::new()),
+                    }),
+                    _ => OneStreamConn::new(None, Some(ours)),
+                };
+                let (state, done) = (one_member(), CancellationToken::new());
+                let lines = Lines::default();
+                let _logged = tracing::subscriber::set_default(lines.clone());
+
+                let install = async {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                    state.on_installed(2);
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                    done.cancel();
+                };
+                let serving = serve_conn(
+                    state.clone(),
+                    Arc::new(NoInstalls),
+                    conn,
+                    done.clone(),
+                    policy,
+                );
+                let (took, ()) = tokio::join!(ends(serving), install);
+
+                let said = lines.0.lock().unwrap().clone();
+                assert_eq!(
+                    said.iter().filter(|l| *l == "notify_pushed").count(),
+                    pushed,
+                    "{policy:?}, {row}: {said:?}"
+                );
+                assert_eq!(took, Duration::from_millis(2), "{policy:?}, {row}");
             }
         }
     }

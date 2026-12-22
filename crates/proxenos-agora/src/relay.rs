@@ -45,6 +45,20 @@ pub async fn spawn(
     Ok(relay::Server::spawn(server_config(section, gate)).await?)
 }
 
+/// Shuts down the relay of a start-up that failed after it, then hands back
+/// `error`, the reason: nothing else would end the clients it admitted. The
+/// library's shutdown is not a drain, so a client still registering as it runs
+/// can outlive it, in a caller that keeps its runtime (owed t9/108).
+pub(crate) async fn stopped_by(
+    server: Option<relay::Server>,
+    error: anyhow::Error,
+) -> anyhow::Error {
+    if let Some(server) = server {
+        let _ = server.shutdown().await;
+    }
+    error
+}
+
 /// The "agora relay up" journal line, for both relay modes; `tail` finishes
 /// the message with the admission the mode applies. Its `qad` field is the
 /// operator's journal evidence that QAD bound, so both sites share this one
@@ -186,6 +200,45 @@ mod tests {
                 https_bind.is_some()
             );
         }
+    }
+
+    /// Owed t9/108: a start-up that fails after the relay serves ends the
+    /// relay's clients and keeps its error. `run`'s one call of it goes
+    /// unobserved here.
+    #[tokio::test]
+    async fn a_failed_start_ends_the_relays_clients() {
+        use futures_util::StreamExt as _;
+
+        const PATIENCE: Duration = Duration::from_secs(15);
+        let mut config = relay::ServerConfig::default();
+        config.relay = Some(relay::RelayConfig::new(SocketAddr::from((
+            [127, 0, 0, 1],
+            0,
+        ))));
+        let server = relay::Server::spawn(config).await.expect("relay spawns");
+        let url: iroh::RelayUrl = format!("http://{}", server.http_addr().expect("listener"))
+            .parse()
+            .expect("relay url");
+        let tls = CaTlsConfig::insecure_skip_verify()
+            .client_config(Arc::new(rustls::crypto::ring::default_provider()))
+            .expect("client config");
+        let mut client = iroh_relay::client::ClientBuilder::new(
+            url,
+            iroh::SecretKey::from_bytes(&[0x51; 32]),
+            iroh::dns::DnsResolver::new(),
+        )
+        .tls_client_config(tls)
+        .connect()
+        .await
+        .expect("the relay admits the client");
+
+        let error = stopped_by(Some(server), anyhow::anyhow!("the bind failed")).await;
+        assert_eq!(error.to_string(), "the bind failed");
+        tokio::time::timeout(PATIENCE, async {
+            while let Some(Ok(_)) = client.next().await {}
+        })
+        .await
+        .expect("the client's connection was left open");
     }
 
     /// The in-process QAD round trip: the QUIC listener the helper configures
