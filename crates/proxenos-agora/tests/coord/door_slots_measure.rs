@@ -49,7 +49,7 @@ const DIALER_SEED: u8 = 0x30;
 const MOST_DIALS: u8 = 80;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Shape {
+pub(crate) enum Shape {
     Direct,
     Relay,
     Both,
@@ -232,7 +232,7 @@ async fn direct_forwarder(server: SocketAddr, arm: Arm) -> SocketAddr {
 }
 
 /// Forwards to the relay at `relay`, delaying what goes towards it.
-async fn relay_forwarder(relay: SocketAddr, delay: Duration) -> SocketAddr {
+pub(crate) async fn relay_forwarder(relay: SocketAddr, delay: Duration) -> SocketAddr {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
@@ -264,7 +264,7 @@ async fn relay_forwarder(relay: SocketAddr, delay: Duration) -> SocketAddr {
     addr
 }
 
-async fn on_relay(t: &IrohTransport) {
+pub(crate) async fn on_relay(t: &IrohTransport) {
     tokio::time::timeout(PATIENCE, async {
         while !t.home_relay_status().iter().any(|(_, up, _)| *up) {
             tokio::time::sleep(Duration::from_millis(10)).await;
