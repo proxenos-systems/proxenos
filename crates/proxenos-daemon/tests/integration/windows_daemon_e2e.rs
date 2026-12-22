@@ -119,9 +119,18 @@ async fn spawn_console_helper(helper_bin: &Path) -> Result<ReapOnDrop> {
                 helper_bin.display()
             )
         })?;
-    let helper = ReapOnDrop(helper);
+    let mut helper = ReapOnDrop(helper);
     // Let the helper bind its pipe before proxd first delegates (at create()).
     tokio::time::sleep(Duration::from_secs(1)).await;
+    // It cannot bind a pipe the installed service already serves. proxd would
+    // then use that service, and the test would pass without this helper.
+    if let Some(status) = helper.try_wait().context("poll the console helper")? {
+        anyhow::bail!(
+            "the console helper exited at once ({status}); if the installed \
+             helper service is running, set PROXENOS_E2E_USE_INSTALLED_HELPER=1 \
+             to use it"
+        );
+    }
     Ok(helper)
 }
 
