@@ -6070,7 +6070,7 @@ Field meanings:
 
 - **Date:** 2026-11-17
 - **Decided by:** operator, first-hand in the arbiter's tab
-- **Status:** in force
+- **Status:** partly superseded by rr-t13-10-gate-1
 - **Question:** Approve the owed triage's "after 1.0" and "None" proposals, and the kept lines that already hold those values?
 - **Decision:** Approved, with two changes. Owed t9/43 becomes Gate RELEASE, closed by the per-source connection cap in the relay door's build (rr-join-r2b). Owed t13/99 is fixed before the next tester disk image.
 - **Why:** None given beyond the decision.

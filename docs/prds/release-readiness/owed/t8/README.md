@@ -41,7 +41,7 @@
 
 **[19](./19-the-relay-and-the-seats-do-not-use-relay-protocol-v3.md)** The relay and the seats do not use relay protocol v3 — Owed · deferred-feature · minor · later-phase.
 
-<!-- owed/release-readiness/t8/20: unfiled -->
+**[20](./20-a-hosted-mesh-whose-members-have-all-lapsed-needs-a-relay-restart-to-come-back.md)** A hosted mesh whose members have all lapsed needs a relay restart to come back — Owed · limitation · cost.
 
 <!-- owed/release-readiness/t8/21: unfiled -->
 
@@ -62,5 +62,25 @@
 <!-- owed/release-readiness/t8/29: unfiled -->
 
 <!-- owed/release-readiness/t8/30: unfiled -->
+
+<!-- owed/release-readiness/t8/31: unfiled -->
+
+<!-- owed/release-readiness/t8/32: unfiled -->
+
+<!-- owed/release-readiness/t8/33: unfiled -->
+
+<!-- owed/release-readiness/t8/34: unfiled -->
+
+<!-- owed/release-readiness/t8/35: unfiled -->
+
+<!-- owed/release-readiness/t8/36: unfiled -->
+
+<!-- owed/release-readiness/t8/37: unfiled -->
+
+<!-- owed/release-readiness/t8/38: unfiled -->
+
+<!-- owed/release-readiness/t8/39: unfiled -->
+
+<!-- owed/release-readiness/t8/40: unfiled -->
 
 <!-- tracker:index:end -->

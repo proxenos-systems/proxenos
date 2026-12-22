@@ -23,12 +23,13 @@ the same shape in the macOS disk-image script (`scripts/build-app-dmg-macos.sh`,
 ## Bounds
 
 - In CI the script runs in the release path (`.github/workflows/release.yml`, the AppImage job),
-  after `oven-sh/setup-bun` with `bun-version-file: .bun-version`. There the bun is the pin, so the
-  gap is a local Linux build.
+  after `scripts/install-bun.sh`, which checks bun against `.bun-version.sha256` (t9/36). There the
+  bun is the pin, so the gap is a local Linux build.
 - A local build with an off-pin bun builds with a toolchain no CI lane uses. A `package.json` out
   of step with `bun.lock` lets the install rewrite the lockfile, unreviewed.
 - The script is the release path's. A change to it cannot be exercised short of a release build,
   so it needs its own release-path review, which the macOS script, local-only, did not.
+- `tools/selfhost/selfhost`'s `build_app` has the same gap: it builds with whatever bun is on `PATH`, and when `app/node_modules` is missing it runs a plain `bun install`, which may rewrite `app/bun.lock` (read 2026-12-21, in t9/36's review round).
 
 ## Candidate fix
 

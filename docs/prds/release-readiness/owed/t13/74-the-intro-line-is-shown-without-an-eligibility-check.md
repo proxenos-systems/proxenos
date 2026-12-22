@@ -1,10 +1,11 @@
 # owed/release-readiness/t13/74 — the introductory line is shown without an eligibility check
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** moderate
 > **Owed-because:** later-phase
 > **Gate:** before the first App Store release
 > **Filed:** 2026-11-09 — PR #828, a fresh read-only pre-check of its diff, by the operator ruling rr-ios-subscription-period-2 (arbiter tab, 14:02-14:03 PST); number assigned by proxenos-cf
+> **Fixed:** PR #995 (2026-12-21) — shipped ios/ProxenosRoot/ProxenosRoot/PeriodText.swift::introLine; deviation three lines that touch StoreKit have no test, that loadProducts asks, that handle clears the answers and that the view obeys them, nor has the modifier that hides the words from VoiceOver, and owed t14/04 carries the StoreKit three (rr-ios-t1374-close-1); pin ios/ProxenosRoot/ProxenosRootTests/PeriodTextTests.swift::theFreeTrialIsNotShownToABuyerWhoCannotGetIt; run 20261222-031827Z-14498-000000 MET 0/1; applies when always
 
 ## The gap
 
@@ -31,3 +32,5 @@ and a plausible App Review finding. It does not reach the daemon or a credential
   line, held in the view's state until it answers, showing nothing meanwhile. This adds an async
   StoreKit call and view state, which is why #828 does not carry it.
 - Drop the introductory line, leaving the price and the period.
+
+The other pins' runs are 20261222-031726Z-74289-000000, 20261222-031927Z-48061-000000, 20261222-032019Z-73001-000000 and 20261222-032111Z-85375-000000, each MET 0/1; the controls are 20261222-032200Z-94228-000000 VIOLATED 9/0 and 20261222-032256Z-5999-000000 VIOLATED 3/0.

@@ -37,7 +37,7 @@
 
 **[17](./17-no-avf-rig-drives-the-harness-image-flush-arms.md)** No AVF rig drives the harness-image flush arms — Owed · hardening · later-phase.
 
-**[18](./18-exits-before-create-leave-the-recipe-directory.md)** A launch that ends before create leaves the recipe's directory behind — Owed · defect · low · later-phase.
+**[18](./18-exits-before-create-leave-the-recipe-directory.md)** A launch that ends before create leaves the recipe's directory behind — Fixed · defect · low · later-phase. Fixed: PR #987 (2026-12-21) — shipped crates/proxenos-kernel/src/recipe_launch.rs::remove_image_dir_after_failed_create; deviation a launch dropped during the create or during the clean-up and a prepare that refuses its own directory still leave it, as the item says, and the second stop check and a failed mint have no folder test of their own because they reach the same clean-up as the tested exits; pin proxenos-kernel::a_failed_pre_issue_leaves_no_recipe_dir_it_created; run 20261222-013040Z-3675616-000000 MET 1/2; applies when the harness role is the recipe's image, on Linux Firecracker and Windows HCS
 
 <!-- owed/release-readiness/t4/19: unfiled -->
 

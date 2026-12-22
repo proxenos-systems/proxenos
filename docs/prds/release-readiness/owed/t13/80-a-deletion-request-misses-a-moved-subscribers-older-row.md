@@ -1,6 +1,6 @@
 # owed/release-readiness/t13/80 — a deletion request misses a moved subscriber's older row
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** medium
 > **Owed-because:** later-phase
@@ -9,6 +9,7 @@
 > Not a line before outside distribution: until the fix, a deletion request is done by hand
 > ("Until the fix" below).
 > **Filed:** 2026-11-09 — the rr-owed-t13-80 builder, from the operator's decision of 2026-11-09; number assigned by proxenos-cf
+> **Fixed:** PR #1003 (2026-12-21) — shipped ee/crates/proxenos-entitlementd/src/store.rs::request_rows; deviation one level of matching in place of repeating until nothing joins, because each row holds exactly one Apple id, and another root's row needs its own second flag for as long as it is marked active (rr-entitlement-delete-1, rr-entitlement-delete-2); pin ee/crates/proxenos-entitlementd/tests/retention.rs::a_deletion_request_takes_every_row_of_a_moved_purchase; run 20261222-045236Z-64988-000000 MET 0/1; applies when always, on a host whose build holds the change
 
 ## The gap
 
@@ -62,14 +63,16 @@ purchase's Apple id.
   relay entitlement, a root the request did not prove. The fix decides whether the chain is
   followed in both directions, and what the refusal tells the operator.
 
-## Until the fix: a deletion request by hand
+## Until the fix, and in one case after it: a deletion request by hand
 
-For an operator answering a deletion request on any entitlement host before the fix ships
-(operator ruling rr-owed-t13-80-2). The beta hosts run builds from `release-readiness/beta-2`,
-which has no `root delete` at all (at f83c5b85, its tip on 2026-11-09): its only delete is
-`comp remove`, comp rows only (`store.rs:910-912` there). So today every deletion request on a
-beta host uses this procedure. A host that has `root delete` uses it too, because `root delete`
-has this item's miss.
+For an operator answering a deletion request (operator ruling rr-owed-t13-80-2), in two cases:
+
+- The host's build is older than this item's fix. It has no `root delete`, or one that misses the
+  rows under other roots: its `root delete --help` does not list `--include-other-root-live`.
+- The build has the fix, and only the named root's rows are to go while another root's row is
+  still marked `active`. `root delete` deletes all the rows it lists or none.
+
+In every other case, use `root delete`.
 
 **Which rows.** The requested root's rows, plus every `app_store` row whose
 `rail_subscription_id` or `superseded_rail_subscription_id` equals an Apple id those rows hold.
@@ -96,13 +99,18 @@ SELECT id, root_pub_hash, rail, status, current_period_end,
                              OR superseded_rail_subscription_id IN (SELECT i FROM ids)));
 ```
 
-**Live rows are the operator's decision.** `live` is 1 for a row that entitles now (the store's
-`active_at`, the CLI's `LIVE`). Under another root hash, it is another mesh's current purchase:
-deleting it ends that mesh's paid relay entitlement, a root the request did not prove ("Bounds").
-Under the requested root, deleting an App Store row cancels nothing at Apple: Apple keeps
-billing, the mesh loses its relay entitlement, and the row comes back when the phone next
-presents the purchase; a comp row comes back only by `comp add`. These are `root delete`'s
-reasons for refusing a live row without `--include-live`.
+**Some rows are the operator's decision.** Two tests, as in `root delete`:
+
+- Under the requested root, go by `live`. It is 1 for a row that entitles now (the store's
+  `active_at`, the CLI's `LIVE`). Deleting an App Store row cancels nothing at Apple: Apple keeps
+  billing, the mesh loses its relay entitlement, and the row comes back when the phone next
+  presents the purchase. A comp row comes back only by `comp add`. `root delete` asks for
+  `--include-live` here.
+- Under another root, go by `status`, whatever `live` says. A row marked `active` there is another
+  mesh's purchase, which the request did not prove ("Bounds"). `live` is 0 once its period has
+  ended, but Apple may have renewed it with the notice still on its way, and that notice does
+  nothing once the row is gone. `root delete` asks for `--include-other-root-live` here (operator
+  ruling rr-entitlement-delete-2).
 
 **The delete names the ids the operator kept from the listing**, nothing else:
 
@@ -111,6 +119,11 @@ PRAGMA secure_delete = ON;
 DELETE FROM subscriptions WHERE id IN (<ids>);
 PRAGMA wal_checkpoint(TRUNCATE);
 ```
+
+**Deleting only the named root's rows hides the others.** The rows under other roots are found
+only through the Apple ids that the named root's own rows hold. Once those rows are gone, by hand
+or by the sweep, a later request for that root no longer finds the others. So decide on every
+listed row before the first delete.
 
 The checkpoint's first column must read 0; anything else means a reader still held the log,
 which may still hold the deleted rows' earlier bytes (the CLI's `WAL_NOT_EMPTIED` case,
@@ -154,3 +167,31 @@ which may still hold the deleted rows' earlier bytes (the CLI's `WAL_NOT_EMPTIED
 - The store doc's and the README's "superseded rows included" are corrected in the same PR.
 
 See also `owed/release-readiness/t13/67`'s Fixed text (the 180-day rule and `root delete`).
+
+## At the close (2026-12-21)
+
+- **What shipped.** `root delete <hash>` lists and deletes the root's rows and every `app_store` row under another root that holds the same Apple purchase, from any root in the chain. The rows are found, judged and deleted in one transaction. `--include-live` covers the named root's rows that entitle now. `--include-other-root-live` covers rows under other roots that are still marked active, whatever their end date. If a row needs a flag that was not given, nothing is deleted.
+- **The other pins,** all in `tests/retention.rs`, each run at 95d08a132dedf106842b8de12f3431d6319b8d33 with one splice, MET 0/1, beside a control of six tests (`20261222-045222Z-49404-000000`, VIOLATED 6/0):
+
+| What the splice breaks | Test | Run |
+|---|---|---|
+| another root's row is not matched on its superseded id | `a_deletion_request_takes_every_row_of_a_moved_purchase` | `20261222-045244Z-69775-000000` |
+| the named root's superseded ids are not followed | the same | `20261222-045250Z-75043-000000` |
+| another root's row is not matched on its current id | the same | `20261222-045255Z-79580-000000` |
+| the named root's current ids are not followed | the same | `20261222-045304Z-88817-000000` |
+| a move does not keep the id on the row it leaves | `a_moved_purchase_leaves_one_apple_id_on_each_row` | `20261222-045312Z-95725-000000` |
+| `--include-live` also covers other roots' rows | `each_permission_covers_only_its_own_rows` | `20261222-045319Z-2739-000000` |
+| `--include-other-root-live` also covers this root's rows | the same | `20261222-045325Z-8372-000000` |
+| other roots' active rows are never counted | the same | `20261222-045331Z-14237-000000` |
+| another root's row counts only while it entitles | the same | `20261222-045338Z-20972-000000` |
+| this root's ended row, still marked active, needs a flag | the same | `20261222-045345Z-28398-000000` |
+| another root's inactive row needs the flag | the same | `20261222-045351Z-36729-000000` |
+| the listing shows the named root's rows only | `the_root_delete_command_keeps_another_mesh_behind_its_own_flag` | `20261222-045357Z-47332-000000` |
+| the refusal names a flag that is not needed | the same | `20261222-045403Z-56325-000000` |
+| the refusal does not say how to delete only this root's rows | the same | `20261222-045407Z-59963-000000` |
+| the refusal does not say what that leaves behind | the same | `20261222-045410Z-63558-000000` |
+| the listing does not mark an ended row that is still active | `the_root_delete_command_asks_for_a_row_still_marked_active` | `20261222-045413Z-67958-000000` |
+
+- **What it changes of t13/67's close.** That close says that `root delete <hash>` deletes one root's rows, and that `--include-live` is the one flag a live row needs. It now also deletes the rows under other roots that hold the same Apple purchase, and such a row, while it is marked active, needs `--include-other-root-live`. The refusal for the named root's own live rows is unchanged. t13/67's test for it, `root_delete_refuses_a_live_row_without_the_flag`, is replaced by `each_permission_covers_only_its_own_rows`, and its splice E6 was cut again and turned both tests red (`20261222-045416Z-72744-000000` and, on `the_root_delete_command_lists_then_refuses_then_deletes`, `20261222-045421Z-79353-000000`, each MET 0/1).
+- **Accepted (operator, 2026-12-21).** Another root's inactive row goes without a flag, and the purchase's count of moves between meshes goes with it. If the purchase is presented again, Apple is asked whether it is live, and the count starts at zero. At most that is three more moves in one paid period.
+- **Not tested.** A deletion on a real host, and the by-hand procedure on one.

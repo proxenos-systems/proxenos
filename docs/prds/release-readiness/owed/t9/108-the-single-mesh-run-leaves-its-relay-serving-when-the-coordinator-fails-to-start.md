@@ -67,6 +67,13 @@ This section is a reading of the code. Nothing in it was measured.
 
 ## What closing it takes
 
+As of #1001 (2026-12-21), points 1 and 2 are done, and this item stays Owed for points 3 and 4, which are inside iroh-relay.
+
+- Point 1: `run` loads the coordinator's key before the relay starts, and a failed bind shuts the relay down before `run` returns (`stopped_by`, `crates/proxenos-agora/src/relay.rs`).
+- Point 2, the pins, each proved at 427e78fdd52fdabbc2e1964fbba0064cda2a1a74: `a_missing_coordinator_key_ends_run_before_the_relay_binds` (20261222-045613Z-97319-000000) and `a_failed_start_ends_the_relays_clients` (20261222-045549Z-86230-000000), both MET, 1 run, 1 failed. The second runs `stopped_by` against a real relay with a connected client. That `run` calls it when the bind fails is not tested.
+
+The first section, "The gap", describes `run` as it was before #1001.
+
 1. `run` shuts its relay down before it returns any error after the relay has started, the key
    load's included.
 2. A pin that fails when the shutdown is removed, as `run_hosted`'s does.

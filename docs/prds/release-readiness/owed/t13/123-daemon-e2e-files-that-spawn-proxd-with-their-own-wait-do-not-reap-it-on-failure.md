@@ -1,10 +1,11 @@
 # owed/release-readiness/t13/123 — Daemon e2e files that spawn proxd with their own wait do not reap it on failure
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** minor
 > **Owed-because:** cost
 > **Filed:** 2026-12-08 — the rig-determinism lane, from its plan's read-back; number assigned by the orchestrator
+> **Fixed:** PR #994 (2026-12-21) — shipped crates/proxenos-daemon/tests/integration/isolated.rs::ReapOnDrop; deviation serve_ssh_agent_e2e keeps its own wait because it waits for a log line, a child not reaped within 10 s is printed and does not fail the test, and windows_daemon_e2e was not run on Windows (t7/12); pin crates/proxenos-daemon/tests/integration/rig_discovery.rs::a_panicking_body_leaves_no_live_child; run 20261222-025036Z-75278-000000 MET 0/1; applies when always
 
 ## The gap
 

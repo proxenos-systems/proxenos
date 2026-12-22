@@ -997,11 +997,12 @@ links here rather than carrying the detail inline.
      unpack, and the functional proof above covers boot + exec — but **for a
      tagged release the byte-honesty half stays open**: the control has run
      (above), and `docs/build/base-image.md` now states the measured
-     same-host, cache-warm contract; before trusting a tag, fix the recipe
-     (`owed/release-readiness/t9/02`, as ruled) and build the tag under the
-     ruled mirror policy: a `snapshot.debian.org` pin for the tag's build,
-     or its shas published within the mirror window (2026-10-18; dev builds
-     stay unpinned). The control shows an arm64 runner would not remove
+     same-host, cache-warm contract; the recipe is fixed
+     (`owed/release-readiness/t9/02`, PR #990); before trusting a tag, build
+     the tag under the ruled mirror policy: a `snapshot.debian.org` pin for
+     the tag's build, or its shas published within the mirror window
+     (2026-10-18; dev builds stay unpinned). Also left is the
+     emulated-against-native comparison. The control shows an arm64 runner would not remove
      the variance by itself.
   Until (3)'s byte-honesty half is closed, treat a tagged release as
   unproven. (The DMG-skip observation below predates the fix: the `release`

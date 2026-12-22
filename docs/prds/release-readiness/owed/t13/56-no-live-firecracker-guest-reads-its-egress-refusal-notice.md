@@ -1,13 +1,10 @@
 # owed/release-readiness/t13/56 — no live Firecracker guest reads its egress refusal notice
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** limitation
 > **Owed-because:** cost
-> **Blocking:** Gate RELEASE (track T13's gate, future/0214; REL-9): Firecracker is Linux's
-> default tier, and no real Firecracker guest has been seen to write
-> `/run/proxenos/egress-refusal`; if the live path fails, a refused agent there is pointed at a
-> file that does not exist. The other three tiers each have a live pin (rr-owed-gates-1117-1).
 > **Filed:** 2026-11-04 — release-readiness refusal legibility (future/0214), the #812 wording brief's live-coverage review; the operator's ruling ("Owed + hermetic test"), relayed by proxenos-cf, who assigned the number
+> **Fixed:** PR #997 (2026-12-21) — shipped crates/proxenos-sandbox/tests/integration/firecracker.rs::live_a_refused_connect_writes_the_egress_refusal_file_in_the_firecracker_guest; deviation the test's name starts with live_, because CI's Firecracker step selects that prefix, and that step runs on the self-hosted lane only; pin crates/proxenos-sandbox::live_a_refused_connect_writes_the_egress_refusal_file_in_the_firecracker_guest; run 20261222-045258Z-658863-000000 MET 0/1; applies when PROXENOS_LIVE_FIRECRACKER_TESTS is set on a Linux host with KVM
 
 ## The gap
 
@@ -38,3 +35,5 @@ A live Firecracker test (`PROXENOS_LIVE_FIRECRACKER_TESTS=1`, the odin lane) nam
 - an odin window under fleet-lock with KVM.
 
 The 2026-11-04 estimate was 2–3 hours, mostly the window and the guest image.
+
+Its other pin, for the status line: run 20261222-045320Z-664962-000000, MET 0/1, with the pointer left out of the answer. Control: 20261222-045257Z-657681-000000, VIOLATED 1/0.

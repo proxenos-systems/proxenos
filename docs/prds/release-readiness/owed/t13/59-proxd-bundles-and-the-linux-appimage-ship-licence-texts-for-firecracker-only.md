@@ -1,6 +1,6 @@
 # owed/release-readiness/t13/59 — proxd bundles and the Linux AppImage ship licence texts for Firecracker only
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** medium
 > **Owed-because:** cost
@@ -9,6 +9,7 @@
 > whether an external TestFlight build of LLM Root or a desktop or proxd beta bundle for outside
 > testers. Internal testing is not gated.
 > **Filed:** 2026-11-05 — #816's `/review high opus` round (finding `NOTICE:15`), found while fixing it; number assigned by proxenos-cf
+> **Fixed:** PR #999 (2026-12-21) — shipped ios/tools/archive.sh::check_archive; deviation no real archive, export or device build was made, the check ran on made-up archives and an archive made in Xcode is checked only when a person runs --check-archive on it (rr-ios-licence-page-1); pin ios/tools/test-archive-licences.sh::FAKE_IPA_WITHOUT_TEXTS; run 20261222-043332Z-37806-000000 VIOLATED; applies when LLM Root is archived
 
 ## The gap
 
@@ -22,11 +23,7 @@ open is LLM Root's):
   packages, beside the repository's `NOTICE`, and refuse to build without them unless an internal
   build opts out: `scripts/package-proxd-bundle.sh` (:270-301), `scripts/build-app-appimage-linux.sh`
   (:198-225) and `scripts/build-app-dmg-macos.sh` (:161-186) (`684067dc`, `a00e693f`).
-- LLM Root is the open part: `ios/mesh-cert-ffi/build-ios.sh` (:19-33) generates the crate texts, but
-  LLM Root's acknowledgments page does not exist on `main`, and neither does its archive check:
-  neither a Settings bundle nor a licence file is under `ios/` (2026-12-12, after the beta branch
-  merged with #759). That script's comment (:21, :31-33) still places the Settings page and the
-  archive check on the beta branch; it is stale and is fixed with this item's own fix.
+- LLM Root (closed by #999): `ios/mesh-cert-ffi/build-ios.sh` writes the texts and `NOTICE` into the app's Settings page, and `ios/tools/archive.sh` refuses an archive or `.ipa` without them.
 - The bundle SBOM (`cargo-sbom`, SPDX 2.3) records each crate's licence id, not its text.
 - The repository's `NOTICE` was not copied into either artifact; it now ships in the proxd bundle, the
   AppImage and the DMG (corrected 2026-11-17 by the owed triage).
@@ -65,3 +62,5 @@ asserts the file is present. Picking the tool is a new-dependency decision for t
 Candidates, none chosen: `cargo about` (template-driven; it can reuse `deny.toml`'s licence
 allow-list), `cargo-bundle-licenses`, and for npm a `license-checker`-style collector or Tauri's
 own bundling hooks. The fix is not in #816.
+
+This closes LLM Root's part, the last one open. The proxd bundles, the AppImage and the DMG were done before (#836). The suite expects a pass, so VIOLATED is the caught splice, here an archive run that does not check its .ipa (2 checks fail). The control is run 20261222-043410Z-75788-000000 MET, 46 rows passed. PR #999's body lists the other 19 splices.

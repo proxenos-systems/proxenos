@@ -1,11 +1,12 @@
 # owed/release-readiness/t13/138 — t13/122 is closed Fixed with a discrimination run for one of its two pins
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** minor
 > **Owed-because:** cost
 > **Filed:** 2026-12-09 — #910's delta review (finding 5), on text merged from main by #908; routed by the
 > arbiter's triage (rr-910-delta-triage-1); number assigned by the orchestrator
+> **Fixed:** PR #994 (2026-12-21) — shipped crates/proxenos-daemon/tests/integration/rig_discovery.rs::a_child_that_exits_fails_the_attach_at_once; deviation no code was needed, the item asked for this run, and its id is noted in t13/122's Bounds because a close line holds one pin and one run; pin crates/proxenos-daemon/tests/integration/rig_discovery.rs::a_child_that_exits_fails_the_attach_at_once; run 20261222-025112Z-17915-000000 MET 0/1; applies when always
 
 ## The gap
 

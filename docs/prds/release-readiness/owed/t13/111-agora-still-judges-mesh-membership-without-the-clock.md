@@ -1,6 +1,6 @@
 # owed/release-readiness/t13/111 — Agora still judges mesh membership without the clock
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** medium
 > **Owed-because:** later-phase
@@ -10,6 +10,7 @@
 > **Filed:** 2026-11-29 — the mesh-revocation lane (K1), from its read of agora under `future/0120`'s
 > fix (read, not run) and the operator's ruling rr-agora-lapse-blocking-1; number assigned by the
 > orchestrator
+> **Fixed:** PR #984 (2026-12-21) — shipped crates/proxenos-mesh/src/coord_server.rs::member_at; deviation the directory listing filters by the clock too, which the item did not name, a hosted mesh whose members have all lapsed is shut out of the relay until one of the README's ways back is used (rr-agora-lapsed-mesh-1, with owed t8/20 for a way back that needs no restart), an idle single-mesh coordinator session of a lapsed member stays open and is served nothing until its next request or the next install (owed t13/176), the single-mesh handshake check in proxenos-ipc still admits a listed member when the clock cannot be read and the coordinator then closes that connection at its start, and no live relay was used; pin crates/proxenos-mesh/src/coord_server.rs::a_membership_ends_with_its_certificate_and_fails_closed; run 20261222-014854Z-36771-000000 MET 0/1; applies when always
 
 ## The gap
 
@@ -69,3 +70,5 @@ not refuse them once that time has passed.
   client stops at its coordinator's removal, the same class seen from the seat's side).
 - `owed/release-readiness/t13/110` (no warning before the certificates lapse).
 - ADR 0028 (the hosted relay's entitlement and RAM-only state).
+
+The other pins and their runs are in PR 984's body: ten pins, S1 to S13, for both of agora's modes and the coordinator code a seat shares, with two controls.

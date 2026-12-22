@@ -1,14 +1,17 @@
 # future/0299 — The sandbox crate's live-suite self-skips ignore PROXENOS_REQUIRE_LIVE_SANDBOX
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** limitation
-> **Blocking:** Nothing; not release-gating. It is a fail-open instrument on a
-> misprovisioned lane: `crates/proxenos-sandbox/tests/integration/native_linux.rs`
-> gives up on several live tests with a plain `eprintln!("skipping …")` and a
-> return, and none of those paths consults `PROXENOS_REQUIRE_LIVE_SANDBOX`, so
-> a CI host that cannot build or start a container passes those tests by
-> skipping. Filed from release-readiness T7d (number assigned by the
-> coordinator, 2026-10-15).
+> **Resolved:** release-readiness owed wave, PR #997 (2026-12-21) — every give-up of
+> `native_linux.rs` that this item lists, and a failed `signal`, goes through
+> `defer_live_sandbox`: a failure under `PROXENOS_REQUIRE_LIVE_SANDBOX`, else a
+> `skipping <test>: DEFERRED[live-sandbox]: <why>` line. Pinned by
+> `a_required_live_give_up_is_a_failure`: with the switch ignored it fails (run
+> 20261222-050742Z-734165-000000, MET 0/1; control 20261222-050741Z-733993-000000).
+> Two paths keep their own form: the probe tests go through `defer_probe` and its own
+> switch, and `create_destroy_round_trip` keeps its `PARITY-SKIP` line. Under their
+> switches both fail.
+> **Blocking:** Nothing: resolved.
 > **Trigger:** the next change to that suite, or a lane that should require it.
 > **Owner:** founder
 

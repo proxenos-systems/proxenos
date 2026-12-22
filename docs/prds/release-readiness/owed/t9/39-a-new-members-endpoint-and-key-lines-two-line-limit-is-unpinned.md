@@ -1,9 +1,10 @@
 # owed/release-readiness/t9/39 — a two-or-more-line limit on a new member's endpoint and key lines is unpinned
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** limitation
 > **Owed-because:** later-phase
 > **Blocking:** none
 > **Filed:** 2026-11-15 — rr-phone-compose-s2 (phone-side compose S2, PR 1), on the operator's ruling rr-keyless-row-pin-1 (an owed item, not a refactor in PR 1); number assigned by proxenos-cf
+> **Fixed:** PR #992 (2026-12-21) — shipped ios/ProxenosRoot/ProxenosRootTests/MembershipRowSnapshots.swift::eachNewMemberLineWrapsRatherThanCuts; deviation no refactor of the new-member row, because an existing check already fails for a two-line limit on either line, and only this test's comment changed (rr-ios-tests-1); pin ios/ProxenosRoot/ProxenosRootTests/ApprovalScreenGlyphs.swift::noRowShowsAGlyphItsValueDoesNotHold; run 20261222-023542Z-70788-000000 MET 0/1; applies when a line is cut at a width and text size the check draws (320 and 393 pt, at the default, accessibility1 and accessibility5 sizes)
 
 ## The gap
 
@@ -39,3 +40,5 @@ test; no guarded file.
 
 Closes when that pin lands and is proved through panoptest `discriminate-ios` (a two-line limit
 spliced onto each line, beside the control), cited by run id and counts.
+
+The same limit on the key line is run 20261222-023626Z-74060-000000 MET 0/1, and the control is run 20261222-023704Z-84482-000000 VIOLATED 1/0.
