@@ -444,8 +444,11 @@ non-optional post-build step** in `build-app-appimage-linux.sh`:
    keeps a bump from breaking the repack,
 4. repack with the `appimagetool` inside the checked linuxdeploy plugin, and the
    checked type-2 runtime ("The AppImage tooling" below),
-5. assert `--appimage-version` reports the same `type2-runtime` commit as the
-   checked runtime file. The same check runs on tauri's own bundle before step 1.
+5. assert the AppImage starts with the checked runtime file (at most 16 bytes may
+   differ: appimagetool writes a 16-byte digest into it), and that
+   `--appimage-version` reports that file's `type2-runtime` commit. Both checks
+   also run on tauri's own bundle before step 1, the bytes first, before the script
+   runs the AppImage.
 
 Hard, not optional, *because* the worst case — newest Mesa against the oldest-
 glibc build userland — **is** the primary audience (immutable Atomic desktops).
@@ -460,9 +463,9 @@ Fedora Atomic dropped the FUSE2 (`libfuse.so.2`) packages in the F44 cycle, so a
 code runs. Proxenos's AppImage uses the **static type-2 runtime**
 (`AppImage/type2-runtime`), which carries no `libfuse2` dependency — confirmed by
 `--appimage-version` (a `type2-runtime` commit) and `ldd` (no `libfuse`). The
-exclusion repack embeds the same checked runtime file, and the build
-**asserts** that it did. Atomic users run the AppImage straight from
-`$HOME` — no `rpm-ostree` FUSE2 layer.
+exclusion repack embeds the checked runtime file, and the build **asserts** it
+(step 5 above). Atomic users run the AppImage straight from `$HOME` — no
+`rpm-ostree` FUSE2 layer.
 
 ### The AppImage tooling
 
@@ -472,7 +475,8 @@ The runtime is part of every AppImage we ship. So each build first runs
 `scripts/fetch-appimage-tooling.sh`: it downloads the four files from fixed
 release URLs into a fresh directory and refuses unless each matches its sha256
 in `scripts/appimage-tooling.sha256`. tauri is pointed at that directory, and
-its own downloads at a host that does not exist.
+its GitHub release downloads, the only kind tauri-cli 2.12.3 uses for these
+tools, at a host that does not exist.
 
 What the sums rest on: for AppRun, linuxdeploy and the runtime, the sum equals
 the one GitHub shows for the release asset. GitHub shows none for the plugin, so

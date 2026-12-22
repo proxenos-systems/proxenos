@@ -72,20 +72,23 @@ names=()
 while IFS= read -r n; do names+=("$n"); done < "$FAKE_NAMES"
 [ "${#names[@]}" -ge 2 ] || { cat "$tmp/log" >&2; instrument "the script asked curl for ${#names[@]} file(s)"; }
 for n in "${names[@]}"; do printf 'fixture %s' "$n" > "$tmp/$n"; done
-( cd "$tmp" && sha256sum "${names[@]}" ) > "$SUMS" || instrument "sha256sum failed"
+( cd "$tmp" && sha256sum "${names[@]}" ) | LC_ALL=C sort -k2 > "$SUMS" || instrument "sha256sum failed"
 cp "$SUMS" "$tmp/full"
 
 row all-files-match pass
 for n in "${names[@]}"; do
-  WRONG="$n" row "wrong-byte $n" "$n: FAILED"
+  WRONG="$n" row "wrong-byte $n" "  $n"
   DOWN="$n" row "download-fails $n" "could not download $n"
 done
 sed 1d "$tmp/full" > "$SUMS"
-row fetched-file-not-in-the-list "fetched ${#names[@]} files, but"
-# GNU sha256sum refuses an empty list itself; the Mac's accepts it, and the
-# count refuses. Either refusal names the list.
+row fetched-file-not-in-the-list "do not match"
+# As many rows as files, but the first file's row is gone.
+sed '1d;2p' "$tmp/full" > "$SUMS"
+row one-row-twice-another-missing "do not match"
+sed '1s/^/# /' "$tmp/full" > "$SUMS"
+row commented-out-row "do not match"
 : > "$SUMS"
-row empty-list "appimage-tooling.sha256"
+row empty-list "do not match"
 cp "$tmp/full" "$SUMS"
 PLANT=1 row output-directory-not-empty "is not an empty directory"
 

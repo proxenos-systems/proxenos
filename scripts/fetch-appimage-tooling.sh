@@ -51,13 +51,13 @@ fetch linuxdeploy-plugin-appimage.AppImage \
 fetch runtime-x86_64 \
     AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
 
-( cd "${work}" && sha256sum --strict -c "${SUMS}" ) || refuse "a file does not match ${SUMS}"
-# sha256sum reads only the files the list names. Every one it names is here,
-# so equal counts mean no fetched file went unchecked.
-fetched="$(find "${work}" -type f | wc -l)"
-listed="$(wc -l < "${SUMS}")"
-(( fetched == listed )) || refuse "fetched $((fetched)) files, but ${SUMS} lists $((listed))"
+# The list must be, byte for byte, what sha256sum prints for the fetched files
+# in name order. `sha256sum -c` would check only the rows it reads: a missing
+# row, a `#` in front of one or a row given twice hides an unchecked file.
+( cd "${work}" && export LC_ALL=C && sha256sum -- * ) | diff "${SUMS}" - >&2 \
+    || refuse "the fetched files (>) do not match ${SUMS} (<)"
 
 chmod 0755 "${work}"/*
 mv "${work}"/* "${OUT_DIR}/"
-echo "fetch-appimage-tooling.sh: $((fetched)) files match ${SUMS}"
+echo "fetch-appimage-tooling.sh: the fetched files match ${SUMS}:"
+cat "${SUMS}"

@@ -11,9 +11,9 @@
 # libwayland-*/libepoxy (transitive GTK/WebKit deps): on a host with a newer
 # Mesa (Fedora/Atomic, Mesa 26+) the bundled copies make the webkit web process
 # abort with EGL_BAD_PARAMETER and the webview never paints, so the host's modern
-# copies must load instead. The repack also asserts the repacked AppImage
-# carries the checked type-2 runtime (no libfuse2 dep — runs on FUSE2-less Atomic
-# hosts). The AppImage tooling is fetched and checked by sha256 on every build
+# copies must load instead. The build also asserts the repacked AppImage carries
+# the checked type-2 runtime (no libfuse2 dep — runs on FUSE2-less Atomic hosts).
+# The AppImage tooling is fetched and checked by sha256 on every build
 # (scripts/fetch-appimage-tooling.sh), never taken from tauri's own downloads.
 # A HARD step, not optional: the target audience (Atomic, bleeding-edge Mesa)
 # is the worst case. See docs/architecture/linux-packaging.md.
@@ -148,9 +148,11 @@ fi
 TAURI_CFG="${TAURI_CFG}}"
 
 # tauri finds the checked tools in its cache and downloads nothing. The mirror
-# host does not exist, so a tool a later tauri-cli adds or renames fails to
-# download instead of arriving unchecked. LDAI_RUNTIME_FILE is the AppImage
-# plugin's own switch: without it the plugin downloads a runtime itself.
+# host does not exist, so a GitHub release file a later tauri-cli adds or renames
+# fails to download instead of arriving unchecked. The switch covers no other
+# URL; tauri-cli 2.12.3 fetches these tools from no other. LDAI_RUNTIME_FILE is
+# the AppImage plugin's own switch: without it the plugin downloads a runtime
+# itself.
 ( cd "${REPO_ROOT}/app" && bun install \
     && XDG_CACHE_HOME="${TOOLING}" LDAI_RUNTIME_FILE="${RUNTIME}" \
         TAURI_BUNDLER_TOOLS_GITHUB_MIRROR_TEMPLATE='https://unchecked-download.invalid/<owner>/<repo>/<version>/<asset>' \
@@ -163,16 +165,25 @@ if [[ -z "${APPIMAGE}" || ! -f "${APPIMAGE}" ]]; then
     exit 1
 fi
 
-# The AppImage must carry the checked type-2 runtime (the FUSE2-less guarantee),
-# read before this script first runs it and again after the repack. This catches
-# a setting above that stopped working, not a hostile runtime: it runs the file.
+# The AppImage must start with the checked type-2 runtime (the FUSE2-less
+# guarantee), before the repack and again after it. The bytes are compared
+# before the script runs the AppImage: appimagetool copies the runtime file to its
+# front and writes one 16-byte digest into it, so no more than 16 bytes differ.
 RUNTIME_VERSION="$("${RUNTIME}" --appimage-version 2>&1)"
 check_runtime() {
-    local got
+    local size differ got
+    size="$(stat -c %s "${RUNTIME}")"
+    # cmp exits 1 when bytes differ, as here; anything above 1 means it did not compare.
+    cmp -l -n "${size}" "${RUNTIME}" "${APPIMAGE}" >"${TOOLING}/differ" || [[ $? -eq 1 ]]
+    differ="$(wc -l <"${TOOLING}/differ")"
+    if (( $(stat -c %s "${APPIMAGE}") <= size || differ > 16 )); then
+        echo "build-app-appimage-linux.sh: the $1 AppImage does not start with the checked type-2 runtime (${differ} bytes differ)" >&2
+        exit 1
+    fi
     got="$("${APPIMAGE}" --appimage-version 2>&1)" || true
-    echo "    runtime of the $1 AppImage: ${got}"
+    echo "    runtime of the $1 AppImage: ${got} (${differ} bytes differ from the checked file)"
     if [[ "${got}" != *type2-runtime* || "${got}" != "${RUNTIME_VERSION}" ]]; then
-        echo "build-app-appimage-linux.sh: the $1 AppImage does not carry the checked type-2 runtime (${RUNTIME_VERSION})" >&2
+        echo "build-app-appimage-linux.sh: the $1 AppImage does not report the checked type-2 runtime (${RUNTIME_VERSION})" >&2
         exit 1
     fi
 }
