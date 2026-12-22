@@ -542,11 +542,14 @@ pub fn document_disk_attachments(document_json: &str) -> Result<Vec<DiskAttachme
     Ok(out)
 }
 
-/// Refuse a document that holds a key [`ComputeSystemDocument`] cannot write,
-/// by reading it into the builder's own types: an unknown key in any object, a
-/// missing one, or a value of another type is an `Err`. Two shapes the builder
+/// Refuse a document that holds a field [`ComputeSystemDocument`] cannot write,
+/// by reading it into the builder's own types: an unknown field in any object, a
+/// missing one, or a value of another type is an `Err`. Three shapes the builder
 /// never writes still pass: an object written as a JSON array of its values in
-/// field order, and a `null` optional field. Neither can carry an unknown key.
+/// field order, a `null` optional field, and an extra entry in a map keyed by an
+/// id (`ServiceTable`, `ComPorts`, `Scsi`, `Attachments`), such as a second COM
+/// port. None can carry an unknown field: an entry's value is still read into its
+/// own type.
 /// The LocalSystem helper calls this before HCS, because a key proxd never
 /// writes (`GuestState`, `Chipset.Uefi`, `HostingSystemId`) may name a host
 /// file HCS would open on the helper's authority (owed release-readiness/t6/02).

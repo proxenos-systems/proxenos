@@ -17,8 +17,8 @@ helper to stop it, up to three times. No row names the VM, so nothing asks after
 3. A stop that overtakes its VM's create in the helper gets `Ok`; the create then leaves a VM, not
    started, that nobody stops. proxd reaches this only when its create call fails midway.
 4. proxd's own end releases the image's lock, and its access entry then or at the next start, with no
-   confirmed stop. A create still in its stops (about 3 minutes when each times out) gets 30 s if it
-   runs on a connection and none if it runs as a job. The next startup pass does not know the VM.
+   confirmed stop. A create still in its stops (about 3 minutes when each times out) gets 30 s on a
+   connection and none as a job, and then no `sandbox.create_failed` row is written.
 
 Read from the code, not reproduced. The three and its pauses are the startup pass's, not measured here.
 
@@ -31,6 +31,8 @@ Read from the code, not reproduced. The three and its pauses are the startup pas
 - The VM worker's own exclusive open of the image blocks a second attach while it runs.
 - A create that fails after its row is written keeps the row, ACTIVE for the wall clock.
 - A client that disconnects, or a job whose session closes, does not drop a create already under way.
+- The stops end only if the helper answers: one that accepts and never answers holds the create, as it
+  holds a destroy (`future/0090`).
 
 ## Candidate fix
 
