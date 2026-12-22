@@ -6,7 +6,7 @@
 > **Blocking:** None: Nothing for a user: the pointer-bearing line is built by one function,
 > unit-pinned and scrape-guarded, and asserted live on the container and Firecracker tiers (PR #997).
 > A live AVF assertion would only catch a regression between that seam and a real curl
-> (rr-owed-bulk-1117-1).
+> (None: rr-owed-bulk-1117-1; reason updated 2026-12-21 for PR #997).
 > **Filed:** 2026-11-04 — release-readiness refusal legibility (future/0214), the #812 wording brief's live-coverage review; the operator's ruling ("Owed item"), relayed by proxenos-cf, who assigned the number
 
 ## The gap

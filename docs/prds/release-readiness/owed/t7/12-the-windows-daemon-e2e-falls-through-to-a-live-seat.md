@@ -6,7 +6,7 @@
 > **Blocking:** after 1.0: Nothing for a product user. The fix is in the tests (PR #994) and has not
 > run on Windows. Until it has, a developer who opts into the Windows daemon e2e
 > (`PROXENOS_RUN_WINDOWS_DAEMON_E2E=1`) on a host with a live seat has no run that shows the test
-> stays off that seat (rr-owed-bulk-1117-1).
+> stays off that seat (after 1.0: rr-owed-bulk-1117-1; reason updated 2026-12-21 for PR #994).
 > **Filed:** 2026-10-20 — release-readiness exec-lifecycle builder (the t13/03 Windows end to end on mjolnir; the coordinator routed it here as its own item the same day)
 
 ## The gap

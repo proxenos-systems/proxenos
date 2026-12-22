@@ -45,7 +45,9 @@ included. The operator accepted this half as checked by reading, for #865 only.
 
 The seal check returns a `MintPermit` that owns the read side of the seal, and the store's only
 insert takes one, so an insert after the permit is dropped, or with none, does not compile. The
-engine builds each row from the permit. Nothing changes at run time.
+engine builds each row from the permit. Nothing changes at run time. The permit cannot stop an insert
+that is already running when its caller is dropped. No path in proxd drops a mint without also dropping
+the close (owed/release-readiness/t13/10).
 
 The cited batch, at b47311c3 on macOS, predictions frozen first. Controls, each VIOLATED:
 `20261222-004121Z-75216-000000` (4 passed), `20261222-004124Z-75902-000000` (1) and

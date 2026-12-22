@@ -6,7 +6,7 @@
 > **Owed-because:** cost
 > **Blocking:** None (the arbiter's default; not an operator ruling, and the operator may set it)
 > **Filed:** 2026-11-20 — docs-lane-g, from PR #870's delta review (the workflow comment owed t9/76 named); number assigned by the orchestrator
-> **Fixed:** PR #1002 (2026-12-21) — merged 4aab038d; both comments name the self-hosted guest pool; pin none, comments. The text is under "Shipped" below.
+> **Fixed:** PR #1002 (2026-12-21) — merged 4aab038d; both comments name the self-hosted guest pool; pin none the change is to comments only; run none. The text is under "Shipped" below.
 
 ## The gap
 

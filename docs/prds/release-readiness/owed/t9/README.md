@@ -6,7 +6,7 @@
 
 **[01](./01-ci-guest-determinism-check.md)** A CI check that builds the Firecracker guest twice and compares — Owed · hardening · cost.
 
-**[02](./02-avf-guest-cold-build-variance.md)** The macOS AVF guest differs between two cold builds — Fixed · defect · low · later-phase. Fixed: PR #990 (2026-12-21) — shipped: the macOS guest's apt install runs with `SOURCE_DATE_EPOCH=1` (`assets/macos-guest/Containerfile`), and `assets/macos-guest/build.sh` takes `/etc/machine-id` out of the staged rootfs (c059d1e9). Two `--no-cache` builds on one Mac, within one apt mirror state (144 packages, equal versions), give one archive, `675e9b6d4378a1a024cbf711e374e364b3c61d5e90ced21633d7721876cec065`; the recipe without the change gives two, `3aca7724f1a605826671da5328811aff58750a400b36a3c1a5187a0093579a78` and `f7da6c5749be51faf066c0bc9ee639ebae3aa2baf5639c363fa656c3ad8a484d`. Beyond the item: the same setting takes the build day out of `/etc/shadow` (the systemd-network account's last-change field); deviation: `/etc/machine-id` is removed, where the item says emptied: nothing in the guest starts systemd, the only software in the image that reads it, and a program that looks for the file finds none, as in the Firecracker guest, and not an empty ID; not done: the Bounds ask for an emulated CI build compared with a native one after the fix, but CI builds this guest only on a dispatch on `main`, so that comparison stays open in `docs/release-engineering-followups.md`; a second Mac and builds on different days are not measured either; pin none: no CI lane builds this guest twice, and the check owed in t9/01 is for the Firecracker guest; run none
+**[02](./02-avf-guest-cold-build-variance.md)** The macOS AVF guest differs between two cold builds — Owed · defect · low · later-phase.
 
 **[03](./03-guest-images-differ-across-hosts.md)** The Linux-built guests differ between an Odin build and a CI build of one commit — Owed · limitation · later-phase.
 
@@ -38,7 +38,7 @@
 
 **[17](./17-bun-lock-ranges-and-platform-fields-are-not-verified.md)** the bun fix's in-range choice, placement and platform fields are not verified — Owed · hardening · second-opinion.
 
-**[18](./18-a-main-ref-job-running-package-code-can-poison-main-scope-caches.md)** a main-ref job that runs package code can poison main-scope Actions caches — Fixed · hardening · later-phase. Fixed: PR #1002 (2026-12-21) — merged 4aab038d; no job in `release.yml` restores a cache; `ci.yml`'s attested bundle jobs are owed t9/155; pin none, a workflow setting. The text is under "Shipped" below.
+**[18](./18-a-main-ref-job-running-package-code-can-poison-main-scope-caches.md)** a main-ref job that runs package code can poison main-scope Actions caches — Fixed · hardening · later-phase. Fixed: PR #1002 (2026-12-21) — merged 4aab038d; no job in `release.yml` restores a cache; `ci.yml`'s attested bundle jobs are owed t9/155; pin none a workflow setting, and the operator chose no automatic check for it (rr-release-wiring-no-check-1); run none. The text is under "Shipped" below.
 
 **[19](./19-the-hcs-helper-service-folder-sits-under-a-user-modifiable-parent.md)** the HCS helper service's folder sits under a user-modifiable parent — Owed · hardening · low · later-phase.
 
@@ -168,7 +168,7 @@
 
 **[82](./82-the-bounded-egress-guards-naming-and-p11s-pin-have-three-limits.md)** the bounded-egress guard's naming and P11's pin have three limits — Owed · hardening · cost.
 
-**[83](./83-ci-yml-comments-name-frigg-as-the-self-hosted-app-runner-while-ci-runners-md-names-the-guest-pool.md)** ci.yml's comments name frigg as the self-hosted app runner, while ci-runners.md names the guest pool — Fixed · defect · minor · cost. Fixed: PR #1002 (2026-12-21) — merged 4aab038d; both comments name the self-hosted guest pool; pin none, comments. The text is under "Shipped" below.
+**[83](./83-ci-yml-comments-name-frigg-as-the-self-hosted-app-runner-while-ci-runners-md-names-the-guest-pool.md)** ci.yml's comments name frigg as the self-hosted app runner, while ci-runners.md names the guest pool — Fixed · defect · minor · cost. Fixed: PR #1002 (2026-12-21) — merged 4aab038d; both comments name the self-hosted guest pool; pin none the change is to comments only; run none. The text is under "Shipped" below.
 
 **[84](./84-two-measured-cargo-update-forms-re-pick-unmoved-packages-dependencies.md)** Two measured cargo update forms re-pick unmoved packages' dependencies in the root lock — Owed · limitation · cost.
 
@@ -284,7 +284,7 @@
 
 **[140](./140-the-store-s-windows-custody-refusal-prints-its-icacls-commands-with-the-folder-unquoted.md)** The store's Windows custody refusal prints its icacls commands with the folder unquoted — Fixed · defect · low · second-opinion. Fixed: PR #996 (2026-12-21) — shipped crates/proxenos-store/src/lib.rs::Custody; deviation the commands still print the placeholder `<dir>` and not the real folder, so the pin holds no real path with a space, a `$` in the folder's path is expanded by PowerShell inside the quotes (from its quoting rules, not run, and the changelog says to put a backtick before it), each grant is quoted too because PowerShell runs a bare `(OI)` as a command, and the pin runs on every OS, not only on Windows; pin proxenos-store::the_custody_refusal_prints_commands_that_paste_whole; run 20261222-033604Z-95334-000000 MET 0/1; applies when proxd refuses a Windows state directory
 
-**[141](./141-the-release-jobs-take-each-other-s-files-by-artifact-name-and-a-name-can-be-uploaded-twice.md)** The release jobs take each other's files by artifact name, and a name can be uploaded twice — Fixed · hardening · medium · later-phase. Fixed: PR #1002 (2026-12-21) — shipped .github/workflows/release.yml::artifact-ids; deviation step 3's second measuring run was not made, because the one run held both forms, and two downloads that feed no bundle stay by name (ci.yml's linux job and advisories.yml's lockfile); pin none a check would be new rows in the hand-written scripts/ci-gate-table.py, which the operator declined to widen (2026-12-21); run none; applies when always
+**[141](./141-the-release-jobs-take-each-other-s-files-by-artifact-name-and-a-name-can-be-uploaded-twice.md)** The release jobs take each other's files by artifact name, and a name can be uploaded twice — Fixed · hardening · medium · later-phase. Fixed: PR #1002 (2026-12-21) — shipped .github/workflows/release.yml::artifact-ids; deviation step 3's second measuring run was not made, because the one run held both forms, and two downloads that feed no bundle stay by name (ci.yml's linux job and advisories.yml's lockfile); pin none a check would be new rows in the hand-written scripts/ci-gate-table.py, which the operator declined to widen (rr-release-wiring-no-check-1); run none; applies when always
 
 **[142](./142-ed25519-dalek-2-keeps-a-curve25519-dalek-with-an-open-advisory.md)** ed25519-dalek 2 keeps a curve25519-dalek with an open advisory — Owed · limitation · later-phase.
 

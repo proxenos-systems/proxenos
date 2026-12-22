@@ -5591,6 +5591,14 @@ mac-dev, suite `discriminate-ee`, on the review re-run's fix.)*
   - **Merged is not deployed:** a host deletes nothing until it runs this build; its
     `retention_sweep` line at start shows it. Production: the future/0325 redeploy.
 
+*Later (2026-12-21, PRs #991 and #1003): parts of this block no longer hold. `root delete <hash>` now
+also deletes the `app_store` rows under other roots that hold the same Apple purchase, and
+`--include-live` covers the named root's own rows only: another root's row that is still marked active
+needs `--include-other-root-live` (owed t13/80, which also names the test that replaced splice E6's). A
+renewal-status notice that names a later period, one still running when Apple signed the notice, can now
+make a lapsed row active again. So splice E8's rule, and the third byzantion/phase-10 bound above, hold
+for every other such notice only (owed t13/76). The runs stand as run, at their own heads.*
+
 *Close texts (2026-11-17, release-readiness/T13r — the referenced form, as T13q's block above:
 the item below is indexed by `results/T13r.jsonl`, registered in
 `results/evidence-registry.json` with its own `id_pattern`. Branch `feat/relay-inputs-one-rule`

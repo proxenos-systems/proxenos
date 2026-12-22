@@ -28,8 +28,8 @@ Keep the row ACTIVE on a failed shutdown and retry (the `destroy()` shape), WARN
 
 ## Fixed in code (2026-10-21), proved 2026-12-21
 
-Re-read at main 024850cb by the owed triage's verify lane. The item stays Owed, and its proof joins
-the next mjolnir batch (the arbiter, 2026-11-17).
+Re-read at main 024850cb by the owed triage's verify lane, which kept the item Owed on 2026-11-17
+until its proof had run on mjolnir (the arbiter). That proof is below.
 
 - **The fix:** 2bdee031 (2026-10-21), which also resolved future/0118.
   - `crates/proxenos-sandbox/src/backend/windows_uvm_supervisor_task.rs`: a failed `shutdown_uvm`

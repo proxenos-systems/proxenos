@@ -5,6 +5,7 @@
 | rr-ios-storekit-check-1 | 2026-12-21 | Operator: one check by hand in Apple's sandbox, on a real device, is required before LLM Root's first App Store release: a new buyer sees the free-period words and a buyer who has used the free period does not (owed t14/04, line 2). [§](#rr-ios-storekit-check-1--one-check-by-hand-in-apples-sandbox) |
 | rr-t13-10-gate-1 | 2026-12-21 | Operator: owed t13/10, a shutdown abort that skips the session teardown, stays after 1.0, with its sentence on what is still reachable corrected: a user-bound grant whose mint the abort interrupted stays usable by its owner. [§](#rr-t13-10-gate-1--t1310-stays-after-10-with-its-sentence-corrected) |
 | rr-ci-bundle-caches-1 | 2026-12-21 | Operator: the caches restored by the jobs that feed `ci.yml`'s attested bundles are fixed after 1.0 (owed t9/155). [§](#rr-ci-bundle-caches-1--ciymls-attested-bundles-and-their-caches) |
+| rr-release-wiring-no-check-1 | 2026-12-21 | Operator: owed t9/18 and t9/141 close as Fixed with no automatic check on the workflow edits; each item says that a later edit could undo its fix. [§](#rr-release-wiring-no-check-1--two-workflow-fixes-close-without-a-check) |
 | rr-997-delta1-triage-1 | 2026-12-21 | Spent. Arbiter: the four findings of the pull request's delta review are declined there. Three are true, are test code only and cannot make a wrong result pass, so they join the owed item on the fixed sleeps (t13/177); the fourth is not true. |
 | rr-997-review1-triage-1 | 2026-12-21 | Spent. Arbiter: of the pull request's first review, the live tests' wait for the guest's handshake becomes a poll with one deadline, the new Firecracker test reports a missing handshake as a result, and the tracker texts it names are corrected in the docs change; the other fixed 3 s sleeps go into one owed item (t13/177). |
 | rr-fc-cgroup-flake-1 | 2026-12-21 | Spent. Arbiter: the timeout while systemd places a micro-VM's process in its cgroup, seen once in CI, gets one owed item (t11/13), written by reading first, with no longer wait and no retry proposed as the fix. |
@@ -58,4 +59,14 @@
 - **Question:** The release workflow restores no cache since #1002. In `ci.yml`, the three jobs that build and attest the proxd bundles, and the jobs that feed them, still restore caches (owed t9/155). `selfhost update --from latest` installs those bundles on seats. When must that be fixed?
 - **Decision:** After 1.0.
 - **Why:** The operator picked the recommended option and gave no reasons of their own. The reason on record is the arbiter's: planting a cache entry takes code that already ran in a job on `main`, and these bundles are not the release files. The operator was first asked without the fact that seats install them, was then told it, and kept the answer.
+- **Supersedes:** none
+
+### rr-release-wiring-no-check-1 — two workflow fixes close without a check
+
+- **Date:** 2026-12-21
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** #1002 stopped the release jobs from restoring caches (owed t9/18) and made them take each other's files by artifact id (owed t9/141). A check could guard both edits, as new rows in the hand-written `scripts/ci-gate-table.py` or through an outside workflow linter, which would be a new CI dependency. The tracker's rule keeps an item Owed when a test could pin its fix and none does. Add a check, keep the items Owed, or close them without one?
+- **Decision:** Close them without one, and say in each item that a later edit could undo the fix. This departs from the tracker's rule for these two items only.
+- **Why:** The operator picked the recommended option and gave no reasons of their own. The reason on record is the arbiter's: the check would widen a hand-written reader of workflow text, and what the edits do was read in the files or measured in a run.
 - **Supersedes:** none

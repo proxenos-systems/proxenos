@@ -8,7 +8,7 @@
 > that is not part of the shipped build could reach a signed DMG or AppImage. This reading goes
 > past the item's text, which names `ci.yml`; the gate was approved on it (rr-owed-gates-1117-1).
 > **Filed:** 2026-10-21 — rr-advisories builder (advisories signed-autofix PR), from #717's delta review, by the operator ruling of 2026-10-21
-> **Fixed:** PR #1002 (2026-12-21) — merged 4aab038d; no job in `release.yml` restores a cache; `ci.yml`'s attested bundle jobs are owed t9/155; pin none, a workflow setting. The text is under "Shipped" below.
+> **Fixed:** PR #1002 (2026-12-21) — merged 4aab038d; no job in `release.yml` restores a cache; `ci.yml`'s attested bundle jobs are owed t9/155; pin none a workflow setting, and the operator chose no automatic check for it (rr-release-wiring-no-check-1); run none. The text is under "Shipped" below.
 
 ## The gap
 

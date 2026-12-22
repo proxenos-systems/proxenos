@@ -18,6 +18,11 @@ at their own heads. On the new code the same two weakenings are `admit` without 
 (`20261222-004146Z-82951-000000` MET, 0/1) and a permit that holds no lock
 (`20261222-004140Z-81899-000000` MET, 0/4), both at b47311c3.
 
+**One case the engine alone does not cover (2026-12-21).** If the caller drops a mint while its insert
+runs, the insert can still finish after the seal's hold is gone. So "landed before the snapshot or is
+refused" holds for proxd's own call paths, none of which does this, and not for every possible caller of
+the engine. The trace is in owed/release-readiness/t13/10.
+
 ## The gap
 
 A recipe launch submitted through the async door (`SubmitLaunchRecipe`, tag
