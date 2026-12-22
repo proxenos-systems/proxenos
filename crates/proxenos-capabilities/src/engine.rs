@@ -194,8 +194,17 @@ pub trait CapabilityEngine: Send + Sync {
     /// cannot be read, does not stop the rest
     /// (`owed/release-readiness/t13/15`): every root is tried, and the first
     /// error is returned after the last. Only a read that fails whole (the
-    /// store does not answer) returns before any root. Rows name the root's
-    /// owner and `session`, as [`CapabilityEngine::revoke`]'s do.
+    /// store does not answer) returns before any root. After an error these can
+    /// still be live: a capability whose row could not be read, its descendants
+    /// not bound to `session` (only a walk from it would reach them), and the
+    /// whole subtree of a root whose walk failed (one unreadable id below the
+    /// root is enough). A damaged row that still reads as a sound one is not
+    /// noticed, and the close returns `Ok`: a `revoked_at` that holds anything
+    /// counts as revoked, so no walk starts from that row, and a row whose
+    /// parent is its own id, or another id no walk reaches it from, stays live
+    /// with its descendants. A damaged session id hides the row from the close.
+    /// Rows name the root's owner and `session`, as
+    /// [`CapabilityEngine::revoke`]'s do.
     async fn revoke_session_capabilities(
         &self,
         session: SessionId,

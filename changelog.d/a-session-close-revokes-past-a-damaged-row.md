@@ -1,5 +1,5 @@
 section: Fixed
 
-- **Closing a session now revokes its capabilities even when one of their
-  stored rows is damaged.** Before, one row proxd could not read left all of
-  that session's capabilities live.
+- **One damaged stored row no longer stops a closing session from revoking its
+  other capabilities.** The capability with the damaged row, and some linked to
+  it, can still stay live.

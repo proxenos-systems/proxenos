@@ -183,9 +183,17 @@ are not counted; the store filters with `WHERE revoked_at IS NULL`).
 
 Session close calls `revoke_session_capabilities`, which first SEALS the
 session (`owed/release-readiness/t13/11`), then finds the session-bound
-roots (caps whose `parent_id` is None or is bound to a different
-session/task) and cascades from each. The seal is an in-memory set of
-closed session ids behind one daemon-wide `tokio::sync::RwLock`
+roots (live caps whose `parent_id` is None, or names a cap that is bound to
+a different session/task, already revoked, or unreadable) and cascades from
+each. It reads no grant, and it logs and skips a row whose id, parent or
+owner it cannot read (`owed/release-readiness/t13/15`): that cap, and its
+descendants not bound to the session, can stay live, as can the whole
+subtree of a root with an unreadable id below it. A damaged row that still
+reads as a sound one is not noticed: a `revoked_at` that holds anything
+counts as revoked, a cap whose parent is its own id, or another id no walk
+reaches it from, stays live with its descendants, and a damaged session id
+hides the row from the close. The seal is an in-memory set of closed session
+ids behind one daemon-wide `tokio::sync::RwLock`
 (`CapabilityEngineImpl::sealed`). Every capability mint (`issue`,
 `issue_from_template`, `attenuate`) holds the read side across its seal
 check, its store insert and its audit row, and refuses a capability bound
