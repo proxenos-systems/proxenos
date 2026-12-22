@@ -14,6 +14,9 @@ before the runs. One run on each host, none repeated.
   its own thread and starts one fetch every 200 ms, 100 in an arm, each from a fresh endpoint, with
   a bound of 5 s a fetch. All 100 dial from one address, `::1`. 128 strangers on 127.0.0.1 dial the
   coordinator directly for 20 s.
+- What the members send towards the relay is delayed by 50 ms, so that the direct copy of a first
+  flight arrives first, as it does where the direct path is the shorter one. The times by relay
+  include that delay.
 - odin (a fleet box, not a relay box): Linux 7.3.7, 32 threads, a network namespace of its own that
   has only loopback. The Mac: macOS 27.2.1, 18 cores, nothing else heavy running.
 - On the Mac the endpoints also asked the local router for a port when they bound (owed t8/21). The

@@ -100,6 +100,8 @@ What stays, and is accepted:
   one source's share of the coordinator's 64 slots;
 - a stranger that comes by relay is not covered by the closed port, nor would the cap have counted
   it;
+- a flood from many source addresses was not run, and the cap would not have stopped it; only the
+  closed port keeps its direct dials out;
 - the rule holds only on a box that follows it.
 
 ## Related
