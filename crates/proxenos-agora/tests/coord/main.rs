@@ -35,6 +35,7 @@ use tokio_util::sync::CancellationToken;
 mod door;
 mod door_measure;
 mod door_run;
+mod door_slots_measure;
 mod local_twin;
 mod nonmember_candidates;
 mod path_open_spin;
