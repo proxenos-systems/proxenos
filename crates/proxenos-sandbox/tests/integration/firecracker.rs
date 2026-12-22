@@ -1243,8 +1243,9 @@ async fn egress_mux_serves_connect_allow_and_deny() {
 /// or a reworded line fails it.
 ///
 /// The hermetic half of the Firecracker leg: the fake VMM, no KVM, no
-/// guest. The live leg (a real guest reading the file) is owed as
-/// `owed/release-readiness/t13/56`. Prerequisites: Linux (the file's
+/// guest. The live leg (a real guest reading the file) is
+/// [`live_a_refused_connect_writes_the_egress_refusal_file_in_the_firecracker_guest`].
+/// Prerequisites: Linux (the file's
 /// `#![cfg(target_os = "linux")]`) and the crate's `fc-fake-vmm` binary.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_refused_connect_on_firecracker_points_at_the_notice_and_fills_its_slot() {
@@ -4201,6 +4202,110 @@ async fn live_guest_init_reaps_drops_caps_and_bounds_exec_pids() {
     )
     .await;
     assert_eq!(out(&after).trim(), "forked-ok", "stderr {}", err(&after));
+
+    fx.backend
+        .destroy(fx.mint_pass().await, sandbox.id, "live test done".into())
+        .await
+        .expect("destroy");
+}
+
+/// future/0214 clause-1 evidence, LIVE on the Firecracker tier
+/// (owed/release-readiness/t13/56): a CONNECT the sandbox's policy refuses
+/// answers the guest's curl with the exact status line that names the reason
+/// and the file, and the guest entrypoint writes that file,
+/// `/run/proxenos/egress-refusal`, from the tag-21 frame: one notice line,
+/// `group=unlisted reason=destination_not_in_policy` with its gloss, that
+/// never names the refused host.
+///
+/// The host is a valid name outside the policy, so the proxy refuses it on
+/// POLICY, never on DNS. curl reaches the proxy through the `HTTPS_PROXY` the
+/// backend injects and the per-VM `_52001` mux. Tag 21 may follow the 403, so
+/// the read polls for up to 5 s.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_a_refused_connect_writes_the_egress_refusal_file_in_the_firecracker_guest() {
+    let Some(fx) = build_live_fixture().await else {
+        return;
+    };
+    let policy = localhost_policy(443);
+    let np_cap = issue_network_policy_cap(&fx, &policy).await;
+    let spec = SandboxSpec {
+        networking: NetworkingMode::DnsAllowList(policy),
+        ..live_vm_spec()
+    };
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            spec,
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities {
+                network_policy: Some(np_cap),
+                ssh_dial: None,
+            },
+        )
+        .await
+        .expect("create a real Firecracker sandbox");
+    wait_for_handshake(&fx, sandbox.id).await;
+
+    let path = format!(
+        "/run/proxenos/{}",
+        proxenos_sandbox::egress::EGRESS_REFUSAL_FILENAME
+    );
+    let absent = exec_sh(&fx, sandbox.id, &format!("test ! -e {path}")).await;
+    assert_eq!(
+        absent.exit_code,
+        Some(0),
+        "no notice before the first refusal"
+    );
+
+    let curl = exec_sh(
+        &fx,
+        sandbox.id,
+        "curl -sv --max-time 10 -o /dev/null https://not-in-policy.example/",
+    )
+    .await;
+    assert!(
+        err(&curl).lines().any(|l| l.trim_end()
+            == "< HTTP/1.1 403 Forbidden (proxenos: destination_not_in_policy; \
+                why: /run/proxenos/egress-refusal)"),
+        "the refusal names its reason and the file, got exit {:?}, stderr:\n{}",
+        curl.exit_code,
+        err(&curl)
+    );
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let notice = loop {
+        let read = exec_sh(&fx, sandbox.id, &format!("cat {path}")).await;
+        if read.exit_code == Some(0) {
+            break out(&read);
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{path} absent 5 s after the refusal (exit {:?}, stderr {:?})",
+            read.exit_code,
+            err(&read)
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    assert_eq!(
+        notice.lines().count(),
+        1,
+        "exactly one notice line, got {notice:?}"
+    );
+    assert!(
+        notice.starts_with("proxenos-egress-refusal/1 at="),
+        "notice grammar, got {notice:?}"
+    );
+    assert!(
+        notice.contains(" group=unlisted reason=destination_not_in_policy meaning=\""),
+        "notice names the group and reason, got {notice:?}"
+    );
+    assert!(
+        !notice.contains("not-in-policy"),
+        "the notice must never name the refused host, got {notice:?}"
+    );
 
     fx.backend
         .destroy(fx.mint_pass().await, sandbox.id, "live test done".into())
