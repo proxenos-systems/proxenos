@@ -52,6 +52,31 @@ private struct GlyphCounting: TextRenderer {
     }
 }
 
+/// Counts as `GlyphCounting` does, and paints nothing: for a test that draws
+/// hundreds of whole screens in windows. The counts come from the layout, which
+/// is there whether or not its lines are painted; painting them was a third or
+/// more of that test's time (t13/206).
+private struct LayoutCounting: TextRenderer {
+    let tally: GlyphTally
+
+    func draw(layout: Text.Layout, in _: inout GraphicsContext) {
+        var glyphs = 0
+        var indices: [Text.Layout.CharacterIndex] = []
+        for line in layout {
+            for run in line {
+                glyphs += run.count
+                indices += run.characterIndices
+            }
+        }
+        tally.draws += 1
+        tally.added += glyphs - Set(indices).count
+        if layout.isTruncated {
+            tally.truncated += 1
+            tally.cut.append(Set(indices).count)
+        }
+    }
+}
+
 /// The Form row's text column (the phone's width less the row's insets, as
 /// the other layout checks), on the narrowest phone this screen is laid out
 /// for and on a common wide one, at the default text size and the two large
@@ -780,8 +805,16 @@ struct ApprovalFormLayout {
             }
             #expect(tallies.map(\.draws) == last, "still drawing after 4 s")
         }
-        /// The screen at every width, each in its own window.
-        func drawn(_ screen: some View, _ size: DynamicTypeSize) async throws -> [GlyphTally] {
+        /// The screen at each of `widths`, each in its own window; the windows
+        /// left over are empty.
+        func drawn(
+            _ screen: some View, _ size: DynamicTypeSize, _ widths: [CGFloat]
+        ) async throws -> [GlyphTally] {
+            for window in windows.dropFirst(widths.count) {
+                window.isHidden = true
+                window.rootViewController = nil
+            }
+            let windows = windows.prefix(widths.count)
             let tallies = widths.map { _ in GlyphTally() }
             for (index, window) in windows.enumerated() {
                 window.overrideUserInterfaceStyle = .light
@@ -792,7 +825,7 @@ struct ApprovalFormLayout {
                     height: size == .accessibility5 ? 60_000 : 20_000)
                 window.rootViewController = UIHostingController(
                     rootView: NavigationStack { screen }
-                        .textRenderer(GlyphCounting(tally: tallies[index]))
+                        .textRenderer(LayoutCounting(tally: tallies[index]))
                         .environment(\.dynamicTypeSize, size))
                 window.isHidden = false
             }
@@ -807,24 +840,34 @@ struct ApprovalFormLayout {
             try await settle(tallies)
             return tallies
         }
-        func expectWhole(_ name: String, _ screen: some View) async throws {
+        /// `tall` draws one width at a time: five windows of a review many
+        /// screens long take several times as long together as one by one
+        /// (t13/206). For the short screens it is the other way round.
+        func expectWhole(_ name: String, _ screen: some View, tall: Bool = false) async throws {
             for size in [DynamicTypeSize.large, .xxxLarge, .accessibility1, .accessibility5] {
-                for (window, tally) in zip(windows, try await drawn(screen, size)) {
-                    let at = "\(name), \(Int(window.frame.width)) pt, \(size)"
-                    #expect(tally.draws > 0, "\(at): nothing was drawn")
-                    #expect(
-                        tally.truncated == 0,
-                        "\(at): of \(tally.draws) texts, cut to these lengths: \(tally.cut)")
-                    #expect(tally.added == 0, "\(at): \(tally.added) glyphs not in the text")
-                    // A Form draws only the rows inside the window: one
-                    // that does not fit has rows this never judged.
-                    let list = try #require(scrollView(in: window), "\(at): no list")
-                    let needed = list.contentSize.height + list.adjustedContentInset.top
-                        + list.adjustedContentInset.bottom
-                    #expect(
-                        needed <= window.frame.height,
-                        "\(at): needs \(needed) pt of \(window.frame.height), rows not drawn")
+                for shown in tall ? widths.map({ [$0] }) : [widths] {
+                    try await judge(name, screen, size, shown)
                 }
+            }
+        }
+        func judge(
+            _ name: String, _ screen: some View, _ size: DynamicTypeSize, _ shown: [CGFloat]
+        ) async throws {
+            for (window, tally) in zip(windows, try await drawn(screen, size, shown)) {
+                let at = "\(name), \(Int(window.frame.width)) pt, \(size)"
+                #expect(tally.draws > 0, "\(at): nothing was drawn")
+                #expect(
+                    tally.truncated == 0,
+                    "\(at): of \(tally.draws) texts, cut to these lengths: \(tally.cut)")
+                #expect(tally.added == 0, "\(at): \(tally.added) glyphs not in the text")
+                // A Form draws only the rows inside the window: one
+                // that does not fit has rows this never judged.
+                let list = try #require(scrollView(in: window), "\(at): no list")
+                let needed = list.contentSize.height + list.adjustedContentInset.top
+                    + list.adjustedContentInset.bottom
+                #expect(
+                    needed <= window.frame.height,
+                    "\(at): needs \(needed) pt of \(window.frame.height), rows not drawn")
             }
         }
         let every = try everyChange().0
@@ -836,7 +879,9 @@ struct ApprovalFormLayout {
         // Between them the cases show every kind of row ApprovalRows has.
         // The states of this phone's own records follow them.
         for (name, model, _) in cases() {
-            try await expectWhole(name, ReviewView(model: model, close: {}))
+            // A review that lists grants is the tall one.
+            try await expectWhole(
+                name, ReviewView(model: model, close: {}), tall: model.grantDiff?.change != nil)
             if model.diff?.unchanged.isEmpty == false {
                 try await expectWhole(
                     "\(name), unchanged members", UnchangedMembersView(model: model))
