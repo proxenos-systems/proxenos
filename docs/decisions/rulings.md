@@ -8639,7 +8639,7 @@ Field meanings:
 
 - **Date:** 2026-11-09
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-source-archives-gate-1
 - **Question:** rr-licence-texts-4's new owed item, t13/72, needed a line in the PRD's list of what must be done before outside distribution. As drafted, it gated every outside distribution, an external TestFlight build of LLM Root included, though that app carries no guest image. The question was re-posed with a scoped line: which artifacts does it gate, and how is it cleared?
 - **Decision:** t13/72 gates only the proxd bundles, the AppImage and the DMG, not an external TestFlight build of LLM Root. It must be cleared before any of them goes outside the PBC: the guest images and the AppImage's bundled host libraries ship their licence texts, and each bundle's source for them is published beside it. Counsel reviews the result under t13/71. DIST-10 says so. The later session:
   - measures first: the AppImage's bundled libraries, whether the build can fetch the exact source versions, and the archive size;

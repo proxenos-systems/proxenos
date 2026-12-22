@@ -3639,6 +3639,11 @@ jobs:
         # committed sha256 list. A real build downloads the right files, so the
         # refusals fire only here. Hermetic: a fake curl, no network.
         run: scripts/test-appimage-tooling.sh
+      - name: AppImage licence record refusal table (scripts/test-appimage-licences.sh)
+        # The record of the AppImage's bundled libraries is made only at a release
+        # tag. This also fails a bump of the AppImage tooling that leaves
+        # tools/licences/components.json behind. Hermetic: a made-up AppDir and host.
+        run: scripts/test-appimage-licences.sh
       - name: bun install refusal table (scripts/test-install-bun.sh)
         # The same for the bun this workflow and release.yml install. Hermetic: a
         # fake curl, unzip and uname, no network.

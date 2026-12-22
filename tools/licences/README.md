@@ -58,6 +58,21 @@ and `LICENSES/exceptions/Linux-syscall-note` of Linux 6.6.87; musl 1.2.5's `COPY
 Rust 1.98.0 builds its musl targets with (`src/ci/docker/scripts/musl.sh` in rust-lang/rust). Node.js's
 `LICENSE` is read from the pinned donor image.
 
-`stage-guest-licences.sh` puts those texts and package lists into what we ship: `GUEST-LICENSES.txt`
+**The AppImage's libraries.** `appimage-licences.py` records what tauri and linuxdeploy bundle from the
+Ubuntu build host: `appimage-packages.jsonl` names each package with its files, and every package's
+copyright file is under `usr/share/doc/` in the AppImage. `APPIMAGE-LICENSES.txt` holds the texts of the
+parts no package carries, and the common licences that Ubuntu's copyright files point to. The parts are
+the entries of `components.json` with an `appimage` list, the files each one accounts for; the AppImage
+runtime and what is linked into it have none. A file that nothing accounts for fails the build. So does
+a `sha256` that `scripts/appimage-tooling.sha256` does not name: when that tooling is bumped, read the
+new file's licences and update its entry.
+Upstream's texts, unchanged: type2-runtime's `LICENSE` at `20251108`; libfuse's `LICENSE` and
+`LGPL2.txt` at `fuse-3.15.0` and squashfuse's `LICENSE` at `0.5.2`, the versions that release builds
+with (`scripts/common/install-dependencies.sh`); zstd 1.5.6's, zlib 1.3.1's and mimalloc 2.1.7's
+`LICENSE`, the versions Alpine 3.21 had on 2025-11-08, when it was built (musl's entry is the guests').
+AppImageKit's `LICENSE` at `5735cc5b`; linuxdeploy's `LICENSE.txt` at `07333c6`; linuxdeploy-plugin-gtk's
+`LICENSE.txt` at `87d45fbe`, and tauri's `LICENSE-MIT` at `tauri-cli-v2.12.3`, which changed that script.
+
+`stage-guest-licences.sh` puts the guests' texts and package lists into what we ship: `GUEST-LICENSES.txt`
 and `guest-packages/`, beside `THIRD-PARTY-LICENSES.txt`. `package-proxd-bundle.sh` and the DMG and
 AppImage scripts call it, and refuse without them under the same rules as for the crates' texts.

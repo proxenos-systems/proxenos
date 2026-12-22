@@ -632,11 +632,13 @@ jobs:
         # `optional` (byzantion/9.11 needs >= 3.15) and fails on
         # capabilities.proto. The 22.04 pin is the AppImage's GLIBC floor, not a
         # host-tool floor. Same split ci.yml's linux-app-build already makes.
+        # python3-apt is for tools/licences/appimage-licences.py; the runner has
+        # it already, and naming it keeps it there.
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev \
             librsvg2-dev patchelf libseccomp-dev libdbus-1-dev \
-            libz3-dev libpcsclite-dev pkg-config zstd
+            libz3-dev libpcsclite-dev pkg-config zstd python3-apt
       - name: Install protoc (>= 3.15; apt's 22.04 protoc is 3.12)
         uses: taiki-e/install-action@a2a5f6e99e1a31540baa0468acfa302cff0f359f # v2
         with:

@@ -249,6 +249,24 @@ if compgen -G "${APPDIR}/usr/lib/libwayland-*.so*" >/dev/null \
     exit 1
 fi
 
+# What tauri and linuxdeploy took from the build host (owed release-readiness
+# t13/72): each library's package, the copyright files linuxdeploy left out, and
+# the texts of the parts that come from no package. Before our own files go in
+# below, so that it sees only theirs. It reads the host's package database
+# through python3-apt, so it needs Ubuntu or Debian. The same opt-out as the
+# licence texts further down.
+LICENCES_DIR="${APPDIR}/usr/share/licenses/proxenos"
+install -d "${LICENCES_DIR}"
+if [[ "${PROXENOS_ALLOW_NO_LICENCES:-}" == "1" && "${PROXENOS_REQUIRE_LICENCES:-}" != "1" ]]; then
+    echo "build-app-appimage-linux.sh: WARNING: PROXENOS_ALLOW_NO_LICENCES=1: no record of the bundled libraries; this AppImage must not leave the PBC (t13/72)" >&2
+else
+    echo "==> recording the bundled libraries' packages and licence texts"
+    /usr/bin/python3 -I "${REPO_ROOT}/tools/licences/appimage-licences.py" "${APPDIR}" "${LICENCES_DIR}" || {
+        echo "build-app-appimage-linux.sh: an AppImage ships the record and licence texts of its bundled libraries: build it on Ubuntu 22.04 with python3-apt installed (PROXENOS_ALLOW_NO_LICENCES=1 for an internal build only)" >&2
+        exit 1
+    }
+fi
+
 # The pinned Firecracker VMM (ADR 0023 decision 7, as built 2026-10-01), added
 # to the AppDir here rather than as a Tauri externalBin so the `deb`
 # convenience target does not install a /usr/bin/firecracker. It sits beside

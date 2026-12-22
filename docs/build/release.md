@@ -26,14 +26,17 @@ A notarized DMG (`NOTARIZE=1`) and every AppImage refuse to build without it. Th
 without the licence texts of the guest images in `proxd`. Each guest's `build.sh` writes those beside
 its archive, so build the guest first (`OUT_DIR=<dir> WORKSPACE_DIR=<repo> assets/<guest>/build.sh`)
 and name the archive: `PROXENOS_PREBUILT_MACOS_GUEST_IMAGE` for the DMG,
-`PROXENOS_PREBUILT_BASE_IMAGE` and `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE` for the AppImage.
+`PROXENOS_PREBUILT_BASE_IMAGE` and `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE` for the AppImage. An
+AppImage also records which Ubuntu package each bundled library came from, so it needs Ubuntu 22.04
+with `python3-apt`.
 
 The first `vX.Y.Z-rc.N` tag is the first run of three things in release.yml: its licence wiring
 (the `licence-texts` job, and the DMG and AppImage jobs that download its files), its one frontend
 build (the `app-frontend` job, whose files both signing jobs ship), and its downloads by artifact id. Before publishing
 that draft, check that `Proxenos.app/Contents/Resources/THIRD-PARTY-LICENSES.txt` and the
 AppImage's `usr/share/licenses/proxenos/THIRD-PARTY-LICENSES.txt` are present and non-empty, and
-that `GUEST-LICENSES.txt` is beside each.
+that `GUEST-LICENSES.txt` is beside each. In the AppImage, `APPIMAGE-LICENSES.txt` and
+`appimage-packages.jsonl` are there too.
 If that run fails partway, its re-run is the first try of §3's steps: note what happened.
 
 At every tag, read the `licence-texts` job's summary. A "Lapsed licence clarifications" table

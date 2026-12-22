@@ -189,6 +189,20 @@ expect = "fail"
 timeout = "1m"
 description = "discriminate for an appimage-tooling-table pin"
 
+[suite.appimage-licences-table]
+cmd = ["scripts/test-appimage-licences.sh"]
+parser = "declared"
+expect = "pass"
+timeout = "1m"
+description = "appimage-licences.py refuses a bundled file nothing accounts for"
+
+[suite.discriminate-appimage-licences]
+cmd = ["scripts/test-appimage-licences.sh"]
+parser = "declared"
+expect = "fail"
+timeout = "1m"
+description = "discriminate for an appimage-licences-table pin"
+
 [suite.install-bun-table]
 cmd = ["scripts/test-install-bun.sh"]
 parser = "declared"
