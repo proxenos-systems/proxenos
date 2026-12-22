@@ -1221,15 +1221,13 @@ jobs:
         # 2026-08-07 default flip (the ADR 0015 addendum).
         shell: bash
         run: cargo clippy --workspace --features proxenos-prover/smt --all-targets -- -D warnings
-      - name: Test temp folder inside target/ (self-hosted; a mask, owed t13/156)
-        # A NAMED MASK, not a fix. Defender skips the runner's target/ and
-        # scans the service account's temp folder. While it scans, Windows can
-        # refuse the rename `proxd join` makes over its hard-linked install
-        # record (owed release-readiness/t13/156, still open: users can hit
-        # it), and the join tests then fail a try. With the tests' temp files
-        # in here, CI no longer shows that, and may no longer show
-        # any_mix_heals' failure either (t9/150, cause unknown). What tests
-        # write here goes unscanned. This step goes when t13/156 is fixed.
+      - name: Test temp folder (self-hosted)
+        # nextest's temp files go in a folder of their own that the next run
+        # empties: the tests leave hundreds behind (owed release-readiness/
+        # t9/38), and nothing empties the service account's temp folder. Never
+        # inside target/, which Defender skips: scanned, as on a user's
+        # machine, the tests can show a failure that scanning causes
+        # (t13/156 was hidden there for a while).
         #
         # The folder gets its own access list and inherits none: the store
         # takes an empty folder as its state directory only if the folder
@@ -1252,14 +1250,19 @@ jobs:
               'if ((Get-Item -LiteralPath $env:DIR -Force -ErrorAction Stop).Attributes -band [IO.FileAttributes]::ReparsePoint) { exit 3 }' \
               || fail "$1 is a reparse point (a symlink, junction or mount point), or could not be read"
           }
-          mkdir -p target
-          real_dir target
-          d=target/test-tmp
+          t="$(cygpath -u "$RUNNER_TEMP")"
+          real_dir "$t"
+          d="$t/test-tmp"
+          w="$(cygpath -aw "$d")"
+          skipped="$(cygpath -aw target)"
+          case "${w,,}" in
+            "${skipped,,}" | "${skipped,,}\\"*) fail "$w is inside $skipped, which Defender does not scan" ;;
+          esac
           if [ -e "$d" ] || [ -L "$d" ]; then
             real_dir "$d"
             # The nightly wipe's form: by design, rm removes a link or junction
             # inside the tree without descending into it.
-            if ! kept="$(rm -rf -- "$PWD/${d:?}" 2>&1)"; then
+            if ! kept="$(rm -rf -- "${d:?}" 2>&1)"; then
               n="$({ find "$d" -mindepth 1 -maxdepth 1 2> /dev/null || true; } | wc -l | tr -d ' ')"
               echo "::warning title=test temp folder::$n entries an earlier run left in $d could not be deleted; this step's log has the first ten messages"
               head -n 10 <<< "$kept"
@@ -1267,7 +1270,6 @@ jobs:
           fi
           mkdir -p "$d"
           real_dir "$d"
-          w="$(cygpath -aw "$d")"
           # NETWORK SERVICE (this job's account, which the bootstrap assertions
           # require), SYSTEM and Administrators: full control, inherited by
           # files and folders. MSYS_NO_PATHCONV: /inheritance is no path.
