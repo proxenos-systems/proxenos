@@ -29,6 +29,8 @@ from debian.deb822 import Dsc, PkgRelation, Sources
 # Who made the packages of each archive. source-runtimes holds none.
 DISTRIBUTION = {"source-linux-guests": "debian", "source-macos-guest": "debian", "source-appimage": "ubuntu"}
 LAUNCHPAD = "https://api.launchpad.net/1.0/ubuntu/+archive/primary"
+# GitHub refuses a release file of 2 GiB. Well below it, so that we hear of it early.
+LARGEST = 2_000_000_000
 README = """Sources of third-party software in Proxenos's release files.
 
 packages/   each Debian or Ubuntu source package, as its distribution published it
@@ -274,6 +276,8 @@ def image_packages(image):
 
 
 def check(archive, folder, tar_path):
+    if os.path.getsize(tar_path) > LARGEST:
+        raise Failed(f"{archive}: {os.path.getsize(tar_path)} bytes, more than {LARGEST}")
     work = tempfile.mkdtemp()
     run("tar", "-xf", tar_path, "-C", work)
     tree = os.path.join(work, archive)

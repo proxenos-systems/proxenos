@@ -6,16 +6,27 @@
 # notarized DMG with the REAL embedded AVF guest image, the AppImage, the
 # proxd bundle and latest.json, all on a DRAFT Release.
 #
-# STRUCTURAL: the Linux job builds the guest image (the same
+# STRUCTURAL: guest-image, on Linux, builds the macOS guest image (the same
 # assets/macos-guest/build.sh that build.rs runs, but standalone — Linux
 # runners have native Docker) and hands it to the macOS job via artifact;
 # the macOS job points PROXENOS_PREBUILT_MACOS_GUEST_IMAGE at it, so the
 # released proxd embeds the real image. The Linux twin: guest-image-firecracker
-# builds the Firecracker guest and appimage-linux points
-# PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE at it, so the AppImage's proxd and
-# the standalone Linux proxd bundle offer the micro-VM tier; both also carry
-# the pinned firecracker VMM beside proxd (assets/firecracker-vmm/fetch.sh). The empty-file
-# escape hatch in ci.yml is CI-TEST-ONLY and is never used here.
+# builds the Firecracker guest and the base image and appimage-linux points
+# PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE and PROXENOS_PREBUILT_BASE_IMAGE at
+# them, so the AppImage's proxd and the standalone Linux proxd bundle offer the
+# micro-VM tier; both also carry the pinned firecracker VMM beside proxd
+# (assets/firecracker-vmm/fetch.sh). The empty-file escape hatch in ci.yml is
+# CI-TEST-ONLY and is never used here.
+#
+# ── Sources first (rr-source-archives-gate-1; owed release-readiness t13/72) ──
+# Every Release carries the source of the third-party software in its files, in
+# four archives that tools/licences/source-archive.sh makes and checks. The run of
+# a public repository is public: whoever is signed in to GitHub can download an
+# artifact as soon as it is up, also when a later job fails. So the job that makes
+# a thing also packs its sources and uploads them first, and what several files
+# share (Bun, Node.js, the crates) goes up in source-runtimes, before any guest.
+# No sources, no build: a failed fetch ends its job before the upload, and the
+# jobs after it do not start.
 #
 # ── Signing secrets: `desktop-release` ENVIRONMENT secrets, never repo secrets ──
 # Operator ruling rr-w1-2 (2026-11-05). A repo secret is readable by any pushed
@@ -139,13 +150,54 @@ jobs:
             exit 1
           fi
 
+  source-runtimes:
+    # The sources that every file of the release shares: Bun, Node.js and the
+    # MPL-2.0 crates. First of all, so that no guest image is public before them.
+    needs: [tag-policy, licence-texts]
+    name: Pack the runtimes' sources
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      artifact-id: ${{ steps.sources.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          # Needs no git after the checkout, so its token does not stay behind.
+          persist-credentials: false
+      - name: Refuse an empty artifact id (it would download every artifact)
+        env:
+          LICENCES: ${{ needs.licence-texts.outputs.artifact-id }}
+        run: ': "${LICENCES:?}"'
+      - name: Fetch the list of the crates whose source we publish (made by licence-texts)
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.licence-texts.outputs.artifact-id }}
+          path: ${{ runner.temp }}/licence-texts
+      - name: Fetch, pack and check the sources
+        run: |
+          mkdir "${RUNNER_TEMP}/sources"
+          tools/licences/source-archive.sh source-runtimes "${RUNNER_TEMP}/sources" \
+            --manifest "${RUNNER_TEMP}/licence-texts/mpl-crates.jsonl"
+      - name: Upload the sources, before anything built from them
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: sources
+        with:
+          name: source-runtimes
+          path: ${{ runner.temp }}/sources/source-runtimes.tar
+          if-no-files-found: error
+          # A tar of compressed files.
+          compression-level: 0
+
   guest-image:
     # Every job waits on the tag policy, so a refused tag fails in seconds.
-    needs: tag-policy
+    needs: [tag-policy, source-runtimes]
     name: Build AVF guest image (Linux)
     runs-on: ubuntu-latest
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      sources-artifact-id: ${{ steps.sources.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Rust toolchain (rust-toolchain.toml)
@@ -205,6 +257,22 @@ jobs:
         run: |
           mkdir -p "$OUT_DIR"
           assets/macos-guest/build.sh
+      - name: Fetch, pack and check the sources of its packages
+        timeout-minutes: 30
+        run: |
+          mkdir "${RUNNER_TEMP}/sources"
+          tools/licences/source-archive.sh source-macos-guest "${RUNNER_TEMP}/sources" \
+            --manifest "${RUNNER_TEMP}/guest/proxenos-macos-guest-packages.jsonl" \
+            --image "${RUNNER_TEMP}/guest/proxenos-macos-guest.tar.zst"
+      - name: Upload the sources, before anything built from them
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: sources
+        with:
+          name: source-macos-guest
+          path: ${{ runner.temp }}/sources/source-macos-guest.tar
+          if-no-files-found: error
+          # A tar of compressed files.
+          compression-level: 0
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: upload
         with:
@@ -218,11 +286,14 @@ jobs:
 
   guest-image-firecracker:
     # Every job waits on the tag policy, so a refused tag fails in seconds.
-    needs: tag-policy
-    name: Build Firecracker guest image (Linux)
-    # The Linux twin of `guest-image`: appimage-linux embeds it, so the
+    needs: [tag-policy, source-runtimes]
+    name: Build Firecracker guest image + base image (Linux)
+    # The Linux twin of `guest-image`: appimage-linux embeds both images, so the
     # released AppImage's proxd and the standalone proxd bundle offer the
-    # micro-VM tier (ci.yml's guest-image-firecracker carries the full WHY).
+    # micro-VM tier (ci.yml's guest-image-firecracker carries the full WHY) and
+    # the container tier. One job for the two, because one archive holds the
+    # sources of both; and not in appimage-linux, so that no image build runs in a
+    # job that holds the updater key.
     # Unlike there, the kernel is always built, never restored ("No build
     # cache" above).
     runs-on: ubuntu-latest
@@ -235,6 +306,7 @@ jobs:
       FCGUEST_VMLINUX_SHA256: d3ecb779914f2dedc5a90929ceaf77da3aab691cb240a861437fabdefccf2fd8
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      sources-artifact-id: ${{ steps.sources.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Rust toolchain (rust-toolchain.toml)
@@ -266,14 +338,59 @@ jobs:
           else
             echo "::warning::built vmlinux does not match FCGUEST_VMLINUX_SHA256 (reconcile the pin with docs/build/base-image.md)"
           fi
+      - name: Build the base image
+        # Not in build.rs: its licence texts and package list then lie beside the
+        # archive at a known path, and the bundle carries them (owed
+        # release-readiness t13/72). build.rs copies the archive through the
+        # hatch. -s, not -f: an empty archive would ship a proxd with no
+        # container image.
+        env:
+          OUT_DIR: ${{ runner.temp }}/base-image
+          WORKSPACE_DIR: ${{ github.workspace }}
+          # Max-compression base image for SHIPPED artifacts only. build.sh
+          # defaults to level 12 (~7s) because that cost is paid on every cold
+          # dev + CI build; 22 costs ~4 min more but is paid once per release
+          # and keeps user-facing downloads at their current size — the tar is
+          # include_bytes!'d into proxd, so it rides in the AppImage and in
+          # every signed updater package built from it.
+          PROXENOS_BASE_IMAGE_ZSTD_LEVEL: "22"
+        run: |
+          mkdir -p "$OUT_DIR"
+          assets/base-image/build.sh
+          img="${OUT_DIR}/proxenos-base-image.tar.zst"
+          [ -s "$img" ] || { echo "base image missing or empty: $img"; exit 1; }
+      - name: Fetch, pack and check the sources of both images
+        timeout-minutes: 30
+        run: |
+          mkdir "${RUNNER_TEMP}/sources"
+          tools/licences/source-archive.sh source-linux-guests "${RUNNER_TEMP}/sources" \
+            --manifest "${RUNNER_TEMP}/base-image/proxenos-base-image-packages.jsonl" \
+            --image "${RUNNER_TEMP}/base-image/proxenos-base-image.tar.zst" \
+            --manifest "${RUNNER_TEMP}/guest/proxenos-firecracker-guest-packages.jsonl" \
+            --image "${RUNNER_TEMP}/guest/proxenos-firecracker-guest.tar.zst" \
+            --build assets/firecracker-guest/build-kernel.sh \
+            --build "${RUNNER_TEMP}/guest/vmlinux.config"
+      - name: Upload the sources, before anything built from them
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: sources
+        with:
+          name: source-linux-guests
+          path: ${{ runner.temp }}/sources/source-linux-guests.tar
+          if-no-files-found: error
+          # A tar of compressed files.
+          compression-level: 0
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: upload
         with:
-          name: firecracker-guest-image
+          name: linux-guest-images
+          # In the artifact: guest/ and base-image/.
           path: |
             ${{ runner.temp }}/guest/proxenos-firecracker-guest.tar.zst
             ${{ runner.temp }}/guest/proxenos-firecracker-guest-LICENSES.txt
             ${{ runner.temp }}/guest/proxenos-firecracker-guest-packages.jsonl
+            ${{ runner.temp }}/base-image/proxenos-base-image.tar.zst
+            ${{ runner.temp }}/base-image/proxenos-base-image-LICENSES.txt
+            ${{ runner.temp }}/base-image/proxenos-base-image-packages.jsonl
           retention-days: 1
           if-no-files-found: error
 
@@ -569,12 +686,17 @@ jobs:
       - name: Generate the shipped artifacts' licence texts
         run: |
           out="${RUNNER_TEMP}/licence-texts"
-          mkdir -p "$out"
-          node tools/licences/licences.mjs generate --artifact proxd-linux --out "$out/proxd-linux.txt"
+          crates="${RUNNER_TEMP}/crates"
+          mkdir -p "$out" "$crates"
+          node tools/licences/licences.mjs generate --artifact proxd-linux --out "$out/proxd-linux.txt" \
+            --crates "$crates/proxd-linux"
           for artifact in dmg appimage; do
             node tools/licences/licences.mjs generate --artifact "$artifact" \
-              --js-packages "${RUNNER_TEMP}/app-frontend/app-js-packages.json" --out "$out/${artifact}.txt"
+              --js-packages "${RUNNER_TEMP}/app-frontend/app-js-packages.json" --out "$out/${artifact}.txt" \
+              --crates "$crates/$artifact"
           done
+          # For source-runtimes: the crates whose source we publish, each once.
+          LC_ALL=C sort -u "$crates"/* >"$out/mpl-crates.jsonl"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: upload
         with:
@@ -583,6 +705,7 @@ jobs:
             ${{ runner.temp }}/licence-texts/proxd-linux.txt
             ${{ runner.temp }}/licence-texts/dmg.txt
             ${{ runner.temp }}/licence-texts/appimage.txt
+            ${{ runner.temp }}/licence-texts/mpl-crates.jsonl
           if-no-files-found: error
           # Consumed by this run's producers only.
           retention-days: 1
@@ -601,6 +724,7 @@ jobs:
       id-token: write
       attestations: write
     outputs:
+      sources-artifact-id: ${{ steps.sources.outputs.artifact-id }}
       proxd-artifact-id: ${{ steps.proxd-upload.outputs.artifact-id }}
       appimage-artifact-id: ${{ steps.appimage-upload.outputs.artifact-id }}
     steps:
@@ -652,11 +776,11 @@ jobs:
           FRONTEND: ${{ needs.app-frontend.outputs.artifact-id }}
           SBOM: ${{ needs.bundle-sbom.outputs.artifact-id }}
         run: ': "${GUEST:?}" "${LICENCES:?}" "${FRONTEND:?}" "${SBOM:?}"'
-      - name: Fetch the real Firecracker guest image
+      - name: Fetch the real Firecracker guest image and the base image
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.guest-image-firecracker.outputs.artifact-id }}
-          path: ${{ runner.temp }}/guest
+          path: ${{ runner.temp }}/guests
       - name: Point the prebuilt hatch at the image
         # -s, not -f: an empty file would embed the placeholder and ship a
         # proxd whose micro-VM tier is ABSENT. Exported job-wide so the AppImage
@@ -664,9 +788,13 @@ jobs:
         # flip between them reruns proxenos-sandbox's build script); this job
         # runs no tests, so the ENOSPC trap is out of reach.
         run: |
-          img="${RUNNER_TEMP}/guest/proxenos-firecracker-guest.tar.zst"
-          [ -s "$img" ] || { echo "guest image artifact missing or empty: $img"; exit 1; }
-          echo "PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE=$img" >> "$GITHUB_ENV"
+          guest="${RUNNER_TEMP}/guests/guest/proxenos-firecracker-guest.tar.zst"
+          base="${RUNNER_TEMP}/guests/base-image/proxenos-base-image.tar.zst"
+          for img in "$guest" "$base"; do
+            [ -s "$img" ] || { echo "guest image artifact missing or empty: $img"; exit 1; }
+          done
+          echo "PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE=$guest" >> "$GITHUB_ENV"
+          echo "PROXENOS_PREBUILT_BASE_IMAGE=$base" >> "$GITHUB_ENV"
       - name: Fetch the pinned Firecracker VMM
         # The AppImage carries it beside proxd (usr/bin/firecracker) and so
         # does the standalone bundle (ADR 0023 decision 7, as built
@@ -686,34 +814,11 @@ jobs:
         with:
           artifact-ids: ${{ needs.app-frontend.outputs.artifact-id }}
           path: ${{ runner.temp }}/app-frontend
-      - name: Build the base image
-        # In a step of its own, not in build.rs: its licence texts and package
-        # list then lie beside the archive at a known path, and the bundle
-        # carries them (owed release-readiness t13/72). build.rs copies the
-        # archive through the hatch. Docker is preinstalled here. Run as
-        # build.rs runs it: without cargo's two target variables. -s, not -f:
-        # an empty archive would ship a proxd with no container image.
-        env:
-          OUT_DIR: ${{ runner.temp }}/base-image
-          WORKSPACE_DIR: ${{ github.workspace }}
-          # Max-compression base image for SHIPPED artifacts only. build.sh
-          # defaults to level 12 (~7s) because that cost is paid on every cold
-          # dev + CI build; 22 costs ~4 min more but is paid once per release
-          # and keeps user-facing downloads at their current size — the tar is
-          # include_bytes!'d into proxd, so it rides in the AppImage and in
-          # every signed updater package built from it.
-          PROXENOS_BASE_IMAGE_ZSTD_LEVEL: "22"
-        run: |
-          mkdir -p "$OUT_DIR"
-          env -u CARGO_TARGET_DIR -u CARGO_BUILD_TARGET assets/base-image/build.sh
-          img="${OUT_DIR}/proxenos-base-image.tar.zst"
-          [ -s "$img" ] || { echo "base image missing or empty: $img"; exit 1; }
-          echo "PROXENOS_PREBUILT_BASE_IMAGE=$img" >> "$GITHUB_ENV"
       - name: Build + sign the AppImage (real embedded base image + Firecracker guest)
         # CREATE_UPDATER_ARTIFACTS emits the signed .AppImage.tar.gz + .sig (the
         # Linux half of latest.json); tauri auto-signs via the env key. The
-        # step above built the real base image, so the bundled proxd can create
-        # sandboxes.
+        # base image is the real one, from guest-image-firecracker, so the
+        # bundled proxd can create sandboxes.
         env:
           CREATE_UPDATER_ARTIFACTS: "1"
           # The AppImage's third-party licence texts, from licence-texts (no
@@ -729,6 +834,27 @@ jobs:
           # the build script turns it on unless this says 0.
           VITE_PROXENOS_CRITIC: "0"
         run: scripts/build-app-appimage-linux.sh
+      - name: Fetch, pack and check the sources of the AppImage's libraries
+        # Here, because the list exists only once the AppImage is built, and before
+        # the first upload, so that nothing of this job is public without its
+        # sources. The updater key is in the env of the step above alone; this one
+        # names no secret, runs after the signing, and makes nothing that goes into
+        # a signed file. The fetching runs in a container that gets one fresh folder
+        # and no environment (tools/licences/source-archive.sh).
+        timeout-minutes: 60
+        run: |
+          mkdir "${RUNNER_TEMP}/sources"
+          tools/licences/source-archive.sh source-appimage "${RUNNER_TEMP}/sources" \
+            --manifest target/licences/appimage-packages.jsonl
+      - name: Upload the sources, before anything built from them
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: sources
+        with:
+          name: source-appimage
+          path: ${{ runner.temp }}/sources/source-appimage.tar
+          if-no-files-found: error
+          # A tar of compressed files.
+          compression-level: 0
       - name: Fetch this commit's SBOM (made by bundle-sbom, which holds no id-token)
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -815,7 +941,7 @@ jobs:
     # environment. The operator checks the draft and publishes it by hand
     # (docs/build/release.md); until then no client sees latest.json.
     name: Assemble latest.json + create the draft Release
-    needs: [release, appimage-linux]
+    needs: [release, appimage-linux, source-runtimes, guest-image, guest-image-firecracker]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     permissions:
@@ -828,7 +954,39 @@ jobs:
           PROXD: ${{ needs.appimage-linux.outputs.proxd-artifact-id }}
           UPDATER: ${{ needs.release.outputs.updater-artifact-id }}
           APPIMAGE: ${{ needs.appimage-linux.outputs.appimage-artifact-id }}
-        run: ': "${DMG:?}" "${PROXD:?}" "${UPDATER:?}" "${APPIMAGE:?}"'
+          RUNTIMES: ${{ needs.source-runtimes.outputs.artifact-id }}
+          MACOS_GUEST: ${{ needs.guest-image.outputs.sources-artifact-id }}
+          LINUX_GUESTS: ${{ needs.guest-image-firecracker.outputs.sources-artifact-id }}
+          LIBRARIES: ${{ needs.appimage-linux.outputs.sources-artifact-id }}
+        run: |
+          : "${DMG:?}" "${PROXD:?}" "${UPDATER:?}" "${APPIMAGE:?}"
+          : "${RUNTIMES:?}" "${MACOS_GUEST:?}" "${LINUX_GUESTS:?}" "${LIBRARIES:?}"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.source-runtimes.outputs.artifact-id }}
+          path: dist/sources
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.guest-image.outputs.sources-artifact-id }}
+          path: dist/sources
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.guest-image-firecracker.outputs.sources-artifact-id }}
+          path: dist/sources
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.appimage-linux.outputs.sources-artifact-id }}
+          path: dist/sources
+      - name: Refuse a Release without its four source archives, and name them after it
+        run: |
+          set -euo pipefail
+          # tag-policy let only v<version> through.
+          version="${GITHUB_REF_NAME#v}"
+          for archive in source-linux-guests source-macos-guest source-runtimes source-appimage; do
+            [ -s "dist/sources/${archive}.tar" ] || { echo "::error::no ${archive}.tar: no Release without the sources of what it carries"; exit 1; }
+            mv "dist/sources/${archive}.tar" "dist/sources/${archive}-${version}.tar"
+          done
+          ls -l dist/sources
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.release.outputs.dmg-artifact-id }}
@@ -869,6 +1027,8 @@ jobs:
         with:
           draft: true
           fail_on_unmatched_files: true
+          body: |
+            **Source code of the third-party software in these files.** The macOS app: `source-macos-guest` and `source-runtimes`. The Linux proxd bundle: `source-linux-guests` and `source-runtimes`. The AppImage: those two and `source-appimage`. Proxenos's own source is this repository at the release's tag.
           files: |
             dist/dmg/Proxenos.dmg
             dist/macos/Proxenos.app.tar.gz
@@ -878,4 +1038,8 @@ jobs:
             dist/linux/*.AppImage.tar.gz.sig
             dist/proxd/*.tar.zst
             dist/proxd/*.tar.zst.sha256
+            dist/sources/source-linux-guests-*.tar
+            dist/sources/source-macos-guest-*.tar
+            dist/sources/source-runtimes-*.tar
+            dist/sources/source-appimage-*.tar
             latest.json

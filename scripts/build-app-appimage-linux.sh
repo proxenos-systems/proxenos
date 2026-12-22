@@ -265,6 +265,8 @@ else
         echo "build-app-appimage-linux.sh: an AppImage ships the record and licence texts of its bundled libraries: build it on Ubuntu 22.04 with python3-apt installed (PROXENOS_ALLOW_NO_LICENCES=1 for an internal build only)" >&2
         exit 1
     }
+    # For release.yml, which packs these packages' sources next.
+    install -D -m 0644 "${LICENCES_DIR}/appimage-packages.jsonl" "${REPO_ROOT}/target/licences/appimage-packages.jsonl"
 fi
 
 # The pinned Firecracker VMM (ADR 0023 decision 7, as built 2026-10-01), added

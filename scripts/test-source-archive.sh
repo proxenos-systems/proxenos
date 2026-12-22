@@ -178,6 +178,9 @@ packed; damage 'rm crates/*; resum'
 row a-crate-missing 1 'mplcrate 1.0.0: no crate file' archive check "$TAR"
 packed; damage 'sed -i.bak /sqv/d manifests/guest-packages.jsonl; rm manifests/*.bak; resum'
 row another-manifest 1 'guest-packages.jsonl in the archive is another manifest' archive check "$TAR"
+# Grown past the limit; the file takes no room on the disk.
+packed; perl -e 'truncate($ARGV[0], 2000000001) or die' "$TAR" || instrument "could not grow the archive"
+row too-large-for-a-release 1 'source-linux-guests: 2000000001 bytes, more than 2000000000' archive check "$TAR"
 # The manifest and the archive agree, and the image holds one package more.
 fresh; package libc6 glibc 1:2.41-1 >"$in/manifests/guest-packages.jsonl"
 archive pack "$out" >"$tmp/log" 2>&1 || instrument "could not pack"

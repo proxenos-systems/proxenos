@@ -28,7 +28,8 @@
 # (and build.sh): everything that decides the kernel's bytes is pinned HERE.
 #
 # Inputs (env, optional):
-#   OUT_DIR         -- where to drop vmlinux            (default: $SCRIPT_DIR/out)
+#   OUT_DIR         -- where to drop vmlinux and        (default: $SCRIPT_DIR/out)
+#                      vmlinux.config
 #   KERNEL_VERSION  -- linux-X.Y.Z to build             (default: 6.6.87, the LTS
 #                      series the ADR 0023 spike + the AVF/HCS guests validated)
 #   KERNEL_TARBALL_SHA256 -- sha256 of linux-$KERNEL_VERSION.tar.xz. Pinned for
@@ -174,6 +175,8 @@ log "[1/2] building linux-$KERNEL_VERSION vmlinux (virtio + MAC delta) in $ENGIN
         log "compiling vmlinux (-j$(nproc))"
         make -j"$(nproc)" vmlinux >/dev/null
         cp vmlinux /out/vmlinux
+        # For the archive of its sources: the configuration it was built with.
+        cp .config /out/vmlinux.config
         log "done"
     ' >&2
 
