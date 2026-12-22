@@ -341,6 +341,12 @@ pub const CONTAINER_OPT_IN_RULE: &str = "off unless enabled — the container ti
      set `allow_container = true` under `[sandbox]` in the daemon's \
      `<state_dir>/config.toml` and restart proxd";
 
+/// What the micro-VM tier's pidfd check ([`probe::vmm_pidfd`]) requires of
+/// the host, shared verbatim by proxd's startup line and `proxenos-doctor
+/// virtualization`.
+pub const VMM_PIDFD_REQUIREMENT: &str = "the micro-VM tier needs Linux 5.10 or later and a \
+     seccomp profile that allows pidfd_open, waitid and pidfd_send_signal";
+
 /// The startup line's shape (release-readiness T7f).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StartupLine {
@@ -598,6 +604,31 @@ pub mod probe {
                 .inspect_err(|e| tracing::debug!(error = %e, "no pidfd on this host"))
                 .is_ok(),
         }
+    }
+
+    /// Every pidfd call the micro-VM tier's stop path makes on its VMM, made
+    /// harmlessly on this process: open one ([`own_pidfd`]), wait on it
+    /// without reaping (`waitid(P_PIDFD)`, Linux 5.4), and signal through it.
+    /// The error names the call that failed.
+    ///
+    /// The stop path also waits for the pidfd to turn readable. That is not
+    /// probed: the call is `epoll_ctl`, which tokio itself needs, so a host
+    /// that blocks it cannot run proxd at all.
+    pub fn vmm_pidfd() -> Result<(), String> {
+        use rustix::process::{Signal, WaitId, WaitIdOptions, pidfd_send_signal, waitid};
+        let pidfd = own_pidfd()?;
+        // A process is never its own child, so a kernel that knows `P_PIDFD`
+        // answers `ECHILD`; one that does not answers `EINVAL`.
+        match waitid(
+            WaitId::PidFd(std::os::fd::AsFd::as_fd(&pidfd)),
+            WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT,
+        ) {
+            Ok(_) | Err(rustix::io::Errno::CHILD) => {}
+            Err(e) => return Err(format!("waitid(P_PIDFD): {e}")),
+        }
+        // SIGURG is ignored by default, and nothing in proxd or the doctor
+        // handles it. (rustix takes no signal 0, the usual existence check.)
+        pidfd_send_signal(&pidfd, Signal::URG).map_err(|e| format!("pidfd_send_signal: {e}"))
     }
 
     /// A non-blocking pidfd on this process: `pidfd_open` with

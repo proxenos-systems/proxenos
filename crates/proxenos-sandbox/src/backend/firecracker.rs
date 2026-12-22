@@ -60,6 +60,7 @@ use crate::backend::control_host::{
 };
 use crate::backend::fc_api::FcApiClient;
 use crate::backend::gate::ExitGate;
+use crate::backend::host_posture::{self, VMM_PIDFD_REQUIREMENT};
 use crate::backend::kernel_features::{LandlockSupport, probe_landlock_support};
 use crate::backend::native_linux::DESTROY_KILL_BOUND;
 use crate::backend::supervisor_task::read_proc_stat;
@@ -143,12 +144,10 @@ pub enum FirecrackerProbeError {
         /// The underlying spawn error.
         detail: String,
     },
-    /// The host cannot open or wait on a pidfd, which `destroy` signals and
-    /// observes the VMM through (owed/release-readiness/t11/01).
-    #[error(
-        "pidfd unavailable: {detail} (the micro-VM tier needs Linux 5.10 or later and a \
-         seccomp profile that allows pidfd_open and waitid)"
-    )]
+    /// The host cannot open, wait on or signal through a pidfd, which
+    /// `destroy` signals and observes the VMM through
+    /// (owed/release-readiness/t11/01).
+    #[error("pidfd unavailable: {detail} ({VMM_PIDFD_REQUIREMENT})")]
     Pidfd {
         /// The failing call and its error.
         detail: String,
@@ -233,29 +232,13 @@ pub fn probe_kvm() -> Result<(), FirecrackerProbeError> {
     }
 }
 
-/// The host lets proxd open a non-blocking pidfd (`pidfd_open` with
-/// `PIDFD_NONBLOCK`, Linux 5.10, the flag spawn opens the VMM's with) and
-/// wait on one without reaping (`waitid(P_PIDFD)`, 5.4). `destroy` signals
-/// and observes the VMM only through its pidfd, so a host without them gets
-/// no tier. Neither `pidfd_send_signal` nor the pidfd's readability is
-/// probed (`owed/release-readiness/t11/04`).
+/// The host allows the pidfd calls `destroy` stops a VMM with: open one
+/// (non-blocking, the flag spawn opens the VMM's with), wait on it without
+/// reaping, and signal through it. `destroy` reaches the VMM only that way,
+/// so a host without them gets no tier. Readability is not probed
+/// ([`host_posture::probe::vmm_pidfd`] says why).
 pub fn probe_pidfd() -> Result<(), FirecrackerProbeError> {
-    use rustix::process::{PidfdFlags, WaitId, WaitIdOptions, getpid, pidfd_open, waitid};
-    let pidfd =
-        pidfd_open(getpid(), PidfdFlags::NONBLOCK).map_err(|e| FirecrackerProbeError::Pidfd {
-            detail: format!("pidfd_open: {e}"),
-        })?;
-    // proxd is never its own child, so a kernel that knows `P_PIDFD`
-    // answers `ECHILD`; one that does not answers `EINVAL`.
-    match waitid(
-        WaitId::PidFd(std::os::fd::AsFd::as_fd(&pidfd)),
-        WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT,
-    ) {
-        Ok(_) | Err(rustix::io::Errno::CHILD) => Ok(()),
-        Err(e) => Err(FirecrackerProbeError::Pidfd {
-            detail: format!("waitid(P_PIDFD): {e}"),
-        }),
-    }
+    host_posture::probe::vmm_pidfd().map_err(|detail| FirecrackerProbeError::Pidfd { detail })
 }
 
 /// The pinned `firecracker` binary runs and reports a version the floor
@@ -2194,7 +2177,6 @@ fn spawn_console_drainers(child: &mut tokio::process::Child, sandbox_id: Sandbox
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::backend::host_posture;
 
     /// `future/0185`: the decision names EVERY missing prerequisite, in
     /// check order, over all eight (kvm × binary × image) combinations. The
@@ -2995,6 +2977,42 @@ mod tests {
         })
         .join()
         .expect("the probe thread")
+    }
+
+    /// owed/release-readiness/t11/03 and t11/04: each pidfd call a tier
+    /// depends on fails its probe when the host blocks it, and the error
+    /// names that call.
+    #[test]
+    fn the_pidfd_probes_name_the_blocked_call() {
+        // (the blocked call, the container probe fails, the VMM probe fails)
+        let rows = [
+            ("none", None, false, false),
+            ("pidfd_open", Some(libc::SYS_pidfd_open), true, true),
+            ("waitid", Some(libc::SYS_waitid), false, true),
+            (
+                "pidfd_send_signal",
+                Some(libc::SYS_pidfd_send_signal),
+                false,
+                true,
+            ),
+        ];
+        for (name, blocked, container_fails, vmm_fails) in rows {
+            let (own, vmm) = with_blocked_call(blocked, || {
+                (
+                    host_posture::probe::own_pidfd().map(drop),
+                    host_posture::probe::vmm_pidfd(),
+                )
+            });
+            for (probe, got, fails) in [("own", own, container_fails), ("vmm", vmm, vmm_fails)] {
+                match got {
+                    Ok(()) => assert!(!fails, "{name} blocked: the {probe} probe passed"),
+                    Err(e) => assert!(
+                        fails && e.starts_with(name),
+                        "{name} blocked: the {probe} probe said {e:?}"
+                    ),
+                }
+            }
+        }
     }
 
     /// owed/release-readiness/t11/03: the container tier's facts carry what
