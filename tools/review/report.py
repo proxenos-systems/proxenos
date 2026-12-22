@@ -1142,6 +1142,8 @@ def main(argv=None, run=None):
         found = "findings withheld"
     elif problem and (has_record or damaged or concluded):
         found = "findings not read"
+    elif stated > MAX_FINDINGS:
+        found = f"{stated} findings reported, inline findings for the first {MAX_FINDINGS} at most"
     elif unanchorable and not posted:
         found = "no inline findings"
     else:

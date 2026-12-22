@@ -974,6 +974,12 @@ class Source(unittest.TestCase):
         self.assertEqual((rc, len(posted)), (0, report.MAX_FINDINGS))
         self.assertIn(f"The session reported 40 findings; the first {report.MAX_FINDINGS} are handled here", out)
         self.assertIn("the rest are only in its final message below.", out)
+        # The rest have no thread: a count here would let close-round pass them.
+        line = out.split("\n")[0]
+        self.assertIn(f" · 40 findings reported, inline findings for the first {report.MAX_FINDINGS} at most · ", line)
+        self.assertIsNone(re.search("[0-9]+ inline finding", line))
+        exact = self.main(fenced([entry(line=1 + i % 2) for i in range(report.MAX_FINDINGS)]))[2]
+        self.assertIn(f" · {report.MAX_FINDINGS} inline finding(s) · ", exact)
         self.assertNotIn("The session reported", self.main(fenced([entry()]))[3])
         out = self.main(fenced([entry(line=1 + i % 2) for i in range(40)]), result="")[3]
         self.assertIn("the rest are not shown: it left no final message.", out)
@@ -1697,6 +1703,37 @@ class WriteDiffs(unittest.TestCase):
             report.git_bytes = real
         # Nothing was removed or written: the check runs first.
         self.assertIn("+fake", open(os.path.join(self.ws, report.DIFF_DIR, "0001-1.diff")).read())
+
+
+class CountsFile(unittest.TestCase):
+    """The counts file the declared parser reads, written by a child run of
+    this file that selects one test by name (a name that does not resolve is
+    a loader error, which counts as failed)."""
+
+    def child(self, test, counts):
+        env = {k: v for k, v in os.environ.items() if k != "PANOPTEST_COUNTS_FILE"}
+        if counts:
+            env["PANOPTEST_COUNTS_FILE"] = counts
+        return subprocess.run([sys.executable, "-I", os.path.abspath(__file__), test], env=env,
+                              capture_output=True, text=True, check=False).returncode
+
+    def test_a_passing_run_writes_its_counts_and_exits_0(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "counts.json")
+            self.assertEqual(self.child("Findings.test_only_an_explicit_empty_list_is_no_findings", path), 0)
+            with open(path, encoding="utf-8") as f:
+                self.assertEqual(json.load(f), {"run": 1, "failed": 0})
+
+    def test_a_failing_run_writes_its_counts_and_exits_1(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "counts.json")
+            self.assertEqual(self.child("Findings.test_no_such_case", path), 1)
+            with open(path, encoding="utf-8") as f:
+                self.assertEqual(json.load(f), {"run": 1, "failed": 1})
+
+    def test_without_the_variable_the_exit_still_follows_the_result(self):
+        self.assertEqual(self.child("Findings.test_only_an_explicit_empty_list_is_no_findings", ""), 0)
+        self.assertEqual(self.child("Findings.test_no_such_case", ""), 1)
 
 
 if __name__ == "__main__":
