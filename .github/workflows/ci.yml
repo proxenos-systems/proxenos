@@ -1929,8 +1929,8 @@ jobs:
     # The Vite build runs with VITE_PROXENOS_CRITIC=1, the dev AppImage's
     # default (scripts/build-app-appimage-linux.sh): the dev-only Critic pane
     # bundles marked and dompurify, which a build without it leaves out, so the
-    # check covers the larger set. release.yml's twin builds with the
-    # releases' "0".
+    # check covers the larger set. The releases' frontend build (release.yml's
+    # app-frontend) sets "0".
     if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30

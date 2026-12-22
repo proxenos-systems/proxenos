@@ -29,6 +29,7 @@ The first `vX.Y.Z-rc.N` tag is the first run of three things in release.yml: its
 build (the `app-frontend` job, whose files both signing jobs ship), and its downloads by artifact id. Before publishing
 that draft, check that `Proxenos.app/Contents/Resources/THIRD-PARTY-LICENSES.txt` and the
 AppImage's `usr/share/licenses/proxenos/THIRD-PARTY-LICENSES.txt` are present and non-empty.
+If that run fails partway, its re-run is the first try of §3's steps: note what happened.
 
 At every tag, read the `licence-texts` job's summary. A "Lapsed licence clarifications" table
 lists the crates whose pinned licence file changed, so each shipped what cargo-about found unaided,
@@ -155,6 +156,10 @@ worked out from the download action's source and not tried yet:
   and delete each with `! gh api -X DELETE repos/<owner>/<repo>/actions/artifacts/<id>`.
 - Before **Re-run failed jobs**, delete none: the jobs that passed do not run again, and their files are
   still needed.
+
+The files the build jobs hand to the signing jobs are kept for one day (`retention-days: 1`). If you
+approve the deployment, or re-run the failed jobs, later than that, the signing jobs stop at a
+download: use **Re-run all jobs**, as above.
 
 If a job still stops at a download with "None of the provided artifact IDs were found", list the run's
 artifacts and find out which job and attempt uploaded each of the two of that name. If an earlier

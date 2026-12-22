@@ -520,7 +520,7 @@ links here rather than carrying the detail inline.
   kernel's among them, only on a dispatch on `main`); `linux-hosted-cache.yml`
   writes the `linux` lane's rust-cache entry, and `fuzz-explore.yml` its own,
   `cargo-fuzz` included, on its schedule. `branch-bundles.yml` only restores,
-  `release.yml`'s entries are scoped to its tag, and no other workflow saves a
+  `release.yml` neither restores nor saves one, and no other workflow saves a
   cache.
 - **Merge queue on `main` — ENABLED 2026-10-09 (the S3 drill record)**: the
   queue is ruleset `24759463` ("main — merge queue", `~DEFAULT_BRANCH`, no

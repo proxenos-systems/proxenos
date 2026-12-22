@@ -53,10 +53,10 @@
 # those steps from them.
 #
 # ── No build cache ──
-# No job here restores a Rust or bun cache: other workflows' jobs on main write
-# those entries, and what a signing job restores ends up in a signed artifact
-# (owed release-readiness t9/18). The one cache left, the guest kernel's, is
-# checked against a committed sha256.
+# No job here restores any cache: other workflows' jobs on main write those
+# entries, a restore can write any file the job can, and what a job here builds
+# ends up in a signed artifact (owed release-readiness t9/18). So every tag
+# builds the Firecracker guest's kernel from source, about 16 minutes more.
 #
 # NOTE: no tag run yet. The workflow ran as branch dispatches on 2026-08-20/21
 # (docs/release-engineering-followups.md); those can no longer read the
@@ -187,6 +187,10 @@ jobs:
         # bundle, but the byte-honesty half of the followups item stays OPEN
         # for a tagged release.
         uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
+        with:
+          # On by default: the binfmt image that runs every arm64 step of the
+          # rootfs build could come from a cache (see "No build cache" above).
+          cache-image: false
       - name: Build the guest image
         # The same script build.rs invokes on macOS; run standalone here
         # with its two documented inputs. Docker is preinstalled on the
@@ -213,39 +217,20 @@ jobs:
     # The Linux twin of `guest-image`: appimage-linux embeds it, so the
     # released AppImage's proxd and the standalone proxd bundle offer the
     # micro-VM tier (ci.yml's guest-image-firecracker carries the full WHY).
-    # The kernel cache is READ-ONLY here: a tag run restores main's entry
-    # and never saves (an entry saved under a tag ref serves nobody).
+    # Unlike there, the kernel is always built, never restored ("No build
+    # cache" above).
     runs-on: ubuntu-latest
     permissions:
       contents: read
     env:
-      # The doc-baseline vmlinux sha-256 (docs/build/base-image.md), part of
-      # the cache key. A kernel repin updates this constant, ci.yml's and
+      # The doc-baseline vmlinux sha-256 (docs/build/base-image.md), compared
+      # after the build. A kernel repin updates this constant, ci.yml's and
       # branch-bundles.yml's copies, and the doc baseline in the same commit.
       FCGUEST_VMLINUX_SHA256: d3ecb779914f2dedc5a90929ceaf77da3aab691cb240a861437fabdefccf2fd8
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - name: Restore the kernel cache (vmlinux)
-        # Same key as ci.yml's producer. build.sh phase [5/6] skips the
-        # kernel build whenever $OUT_DIR/vmlinux exists.
-        id: kernel-cache
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ${{ runner.temp }}/guest/vmlinux
-          key: fcguest-kernel-${{ runner.os }}-${{ env.FCGUEST_VMLINUX_SHA256 }}-${{ hashFiles('assets/firecracker-guest/build-kernel.sh', 'assets/firecracker-guest/build.sh') }}
-      - name: Verify the restored vmlinux against the doc baseline
-        if: steps.kernel-cache.outputs.cache-hit == 'true'
-        env:
-          OUT_DIR: ${{ runner.temp }}/guest
-        run: |
-          if echo "${FCGUEST_VMLINUX_SHA256}  ${OUT_DIR}/vmlinux" | sha256sum -c; then
-            echo "restored vmlinux matches the doc-baseline sha"
-          else
-            echo "::warning::restored vmlinux does not match FCGUEST_VMLINUX_SHA256; rebuilding from source"
-            rm -f "${OUT_DIR}/vmlinux"
-          fi
       - name: Rust toolchain (rust-toolchain.toml)
         shell: bash
         run: |
@@ -264,6 +249,17 @@ jobs:
         run: |
           mkdir -p "$OUT_DIR"
           assets/firecracker-guest/build.sh
+      - name: Compare the built vmlinux with the doc baseline
+        # A warning, as in ci.yml's producer: the build's apt toolchain is not
+        # pinned, so a kernel that drifted ships, but never unseen.
+        env:
+          OUT_DIR: ${{ runner.temp }}/guest
+        run: |
+          if echo "${FCGUEST_VMLINUX_SHA256}  ${OUT_DIR}/vmlinux" | sha256sum -c; then
+            echo "built vmlinux matches the doc-baseline sha"
+          else
+            echo "::warning::built vmlinux does not match FCGUEST_VMLINUX_SHA256 (reconcile the pin with docs/build/base-image.md)"
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: upload
         with:
@@ -495,8 +491,8 @@ jobs:
     needs: [tag-policy, app-frontend]
     # The third-party licence texts the DMG, the AppImage and the standalone
     # proxd bundle ship (owed release-readiness t13/59; rulings
-    # rr-licence-texts-1 and -34), made HERE and nowhere else: the same
-    # steps as ci.yml's licence-texts. A separate job for bundle-sbom's
+    # rr-licence-texts-1 and -34), made HERE and nowhere else, with the
+    # generator ci.yml's licence-texts checks. A separate job for bundle-sbom's
     # reason: `cargo install` builds cargo-about and its dependency tree from
     # crates.io and runs their build scripts, and `release` and
     # `appimage-linux` hold the signing secrets (and appimage-linux an

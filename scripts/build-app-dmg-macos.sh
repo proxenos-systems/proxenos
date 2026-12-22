@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Proxenos Systems PBC
+#
 # Build the Proxenos control-plane app into a macOS DMG (v1.0/8.6).
 #
 # Bundles the daemon (`proxd`) inside the .app as a Tauri externalBin
@@ -148,8 +151,11 @@ if [[ -n "${UPDATER_ENDPOINT:-}" ]]; then
 fi
 if [[ -n "${PROXENOS_PREBUILT_APP_DIST:-}" ]]; then
     echo "    frontend: ${PROXENOS_PREBUILT_APP_DIST} (tauri builds none)"
-    rm -rf "${REPO_ROOT}/app/dist"
-    cp -R "${PROXENOS_PREBUILT_APP_DIST}" "${REPO_ROOT}/app/dist"
+    # app/dist itself is used as it is: the copy below would delete it first.
+    if [[ ! "${PROXENOS_PREBUILT_APP_DIST}" -ef "${REPO_ROOT}/app/dist" ]]; then
+        rm -rf "${REPO_ROOT}/app/dist"
+        cp -R "${PROXENOS_PREBUILT_APP_DIST}" "${REPO_ROOT}/app/dist"
+    fi
     # tauri-cli skips an empty hook.
     TAURI_CFG="${TAURI_CFG},\"build\":{\"beforeBuildCommand\":\"\"}"
 fi
