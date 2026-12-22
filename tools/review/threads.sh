@@ -203,7 +203,7 @@ cmd_close_round() {
   # is a run from before the markers, bar "0 inline finding(s)". Only --legacy
   # closes either.
   if [ "$legacy" = 0 ] && [ "$inline" = - ]; then
-    echo "threads.sh: a status comment of run $run gives no inline count (its findings could not be read or were withheld, or none got a thread (all outside the diff, or refused by GitHub); or it is from before the markers, or its Report step failed before counting); --legacy closes it without checking" >&2
+    echo "threads.sh: a status comment of run $run gives no inline count (its findings could not be read or were withheld, or none got a thread (all outside the diff, or refused by GitHub), or more were reported than are handled and the rest are only in its final message; or it is from before the markers, or its Report step failed before counting); --legacy closes it without checking" >&2
     exit 2
   fi
   if [ "$legacy" = 0 ] && [ "$marked" = 0 ] && [ "$inline" != 0 ]; then

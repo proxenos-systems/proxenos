@@ -216,7 +216,9 @@ which only the Report step's `report.py` writes (S1, #573). A run from before
 it that posted inline findings needs `--legacy`, which checks nothing and only
 collapses, and so does a run with a status comment (a re-run on GitHub posts
 another) that gives no inline count: its findings were not read, were withheld,
-none of them got a thread, or its Report step crashed. A run that
+none of them got a thread, more than 32 were reported, or its Report step
+crashed. Of more than 32, the Report step handles the first 32; the rest are
+only in the final message and are answered by number. A run that
 says `0 inline finding(s)` had none, or did not complete and left no session
 record, and needs no flag; a run from the gap under "Metrics" says 0 whatever
 it found, so its findings are answered by number from its status comment.

@@ -19,7 +19,8 @@
 # are resolved — `-` for a run from before the markers. A last table gives
 # each PR's rounds by state. A field the status comment does not carry (a
 # Report step that failed before it knew the model; the inline count of a run
-# whose findings were not read, were withheld or got no thread) is `-`.
+# whose findings were not read, were withheld or got no thread, or that
+# reported more than are handled) is `-`.
 # `listed` changed meaning with report.py: before it, the count of findings
 # in the summary's JSON, which carried every finding (so it was the run's
 # total); after it,

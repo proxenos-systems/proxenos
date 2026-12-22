@@ -248,7 +248,8 @@ links here rather than carrying the detail inline.
   sanitized as the action's inline tool would, each ending in a hidden
   `<!-- claude-review finding=<run>/<n> -->` marker; findings it cannot
   anchor are listed in the status comment, whose header counts both (it gives
-  no inline count when none of the findings has a thread). No
+  no inline count when none of the findings has a thread, or when more than 32
+  were reported). No
   session- or PR-derived text in a comment BODY it posts (a finding's
   `file`, the model id, an unread changed file's NAME) can contain `<!--`
   (comments stripped to a fixed point, a surviving opener escaped), so

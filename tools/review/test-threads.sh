@@ -310,7 +310,16 @@ for flag in '' ' --legacy'; do
   fi
 done
 
-# report.py's three first lines for findings that have no thread.
+# More findings than report.py handles: every thread is answered, and the rest
+# are only in the final message.
+scenario close-over-cap
+put close-over-cap perm.op 'write'
+thread close-over-cap PRRT_a 101 77/1 src/a.rs 12 12 false false op:fixed github-actions 'Finding one'
+status close-over-cap 901 'github-actions[bot]' 77 '40 findings reported, inline findings for the first 32 at most'
+row close-over-cap 2 'close-round 1 77' 'a status comment of run 77 gives no inline count' \
+  'or more were reported than are handled and the rest are only in its final message' '--legacy closes it'
+
+# report.py's three first lines for findings that have no thread at all.
 for words in 'findings not read' 'findings withheld' 'no inline findings · 3 listed in the summary'; do
   name="close-${words%% ·*}"; name="${name// /-}"
   scenario "$name"
