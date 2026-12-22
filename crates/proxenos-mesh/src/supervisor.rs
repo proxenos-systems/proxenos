@@ -4911,6 +4911,24 @@ impl SupervisorCore {
 pub(crate) const DIAL_BOUND: Duration = Duration::from_secs(30);
 const _: () = assert!(DIAL_BOUND.as_nanos() <= proxenos_ipc::INBOUND_HANDSHAKE_DEADLINE.as_nanos());
 
+/// How long a stopping seat's leaf tasks have to end before they are aborted.
+const STOP_DRAIN_BOUND: Duration = Duration::from_secs(5);
+
+/// How long, at most, a stopping seat waits for its endpoint's close. Shorter
+/// than agora's 3 s: the wait falls inside [`STOP_DRAIN_BOUND`], and the
+/// daemon closes its store only after this loop has ended. Provisional and
+/// unmeasured.
+const STOP_CLOSE_BOUND: Duration = Duration::from_secs(1);
+
+/// Awaits a stopping seat's endpoint `close` for at most [`STOP_CLOSE_BOUND`]
+/// and never past `drain_ends`, then returns whether or not it finished: the
+/// library's own wait for its peers has no bound. With no time left the close
+/// is still polled once, which starts it.
+async fn close_by(drain_ends: tokio::time::Instant, close: impl std::future::Future<Output = ()>) {
+    let by = drain_ends.min(tokio::time::Instant::now() + STOP_CLOSE_BOUND);
+    let _ = tokio::time::timeout_at(by, close).await;
+}
+
 /// Exponential redial backoff: attempt 0 dials immediately; failures back off
 /// 1 s → 60 s (capped), jittered by up to +25% so a fleet of dialers does not
 /// synchronize.
@@ -5609,7 +5627,8 @@ impl MeshSupervisor {
     }
 
     /// The supervisor loop. Runs until `shutdown` cancels, then closes every
-    /// supervised connection `(0, b"shutdown")` and drains its leaf tasks.
+    /// supervised connection `(0, b"shutdown")`, drains its leaf tasks and
+    /// closes the endpoint (`close_by`).
     pub async fn run(self, shutdown: CancellationToken) {
         let MeshSupervisor {
             mut core,
@@ -5805,7 +5824,8 @@ impl MeshSupervisor {
         // The closed connections unblock the per-conn tasks; abort stragglers
         // (parked dial backoffs) after a short grace (the daemon JoinSet
         // drain pattern).
-        let drained = tokio::time::timeout(Duration::from_secs(5), async {
+        let drain_ends = tokio::time::Instant::now() + STOP_DRAIN_BOUND;
+        let drained = tokio::time::timeout_at(drain_ends, async {
             while core.tasks.join_next().await.is_some() {}
         })
         .await;
@@ -5813,6 +5833,9 @@ impl MeshSupervisor {
             core.tasks.abort_all();
             while core.tasks.join_next().await.is_some() {}
         }
+        // Closed, not left to drop: a dropped endpoint is aborted, and the
+        // closes queued above can be lost with it (owed t9/109).
+        close_by(drain_ends, core.transport.close()).await;
         tracing::debug!(target: "mesh", "mesh supervisor stopped");
     }
 }
@@ -7237,6 +7260,67 @@ mod tests {
 
         token.cancel();
         run.await.unwrap();
+    }
+
+    /// Owed t9/109: a stopping seat closes its endpoint before `run` returns.
+    /// The test's own handle keeps the endpoint alive, so what a dropped one
+    /// loses is not observed here.
+    #[tokio::test]
+    async fn a_stopping_seat_closes_its_endpoint() {
+        let dir = custody_tempdir();
+        let key = dir.path().join("mesh/transport.key");
+        let id = load_or_create_transport_key(&key).unwrap().endpoint_id();
+        let root = MeshRoot::generate();
+        let snap = snapshot_bytes(
+            &root,
+            1,
+            &[(id, "00000000-0000-4000-8000-0000000000da")],
+            &[],
+        );
+        let paths = write_paths(dir.path(), &root, &snap);
+        let (_tap, sup) = start_tapped(config(&paths, inert_keepalive(), vec![])).await;
+        let transport = sup.core.transport.clone();
+        let token = CancellationToken::new();
+        let run = tokio::spawn(sup.run(token.clone()));
+        assert!(!transport.is_closed(), "the control");
+        token.cancel();
+        tokio::time::timeout(PATIENCE, run)
+            .await
+            .expect("the loop ends")
+            .unwrap();
+        assert!(transport.is_closed(), "the endpoint was left open");
+    }
+
+    /// The close never makes a stop longer than the drain's own bound, and
+    /// takes at most its own. `run`'s one call of it goes unobserved here.
+    #[tokio::test(start_paused = true)]
+    async fn a_seats_close_that_never_finishes_returns_at_the_lesser_bound() {
+        let ms = Duration::from_millis;
+        for (at, left, waits) in [
+            (
+                "the drain ended at once",
+                STOP_DRAIN_BOUND,
+                STOP_CLOSE_BOUND,
+            ),
+            (
+                "the drain left less than the close's bound",
+                ms(300),
+                ms(300),
+            ),
+            ("the drain used it all", ms(0), ms(0)),
+        ] {
+            let started = tokio::time::Instant::now();
+            let mut polled = false;
+            let close = std::future::poll_fn(|_| {
+                polled = true;
+                std::task::Poll::<()>::Pending
+            });
+            let bounded =
+                tokio::time::timeout(STOP_DRAIN_BOUND * 2, close_by(started + left, close)).await;
+            assert!(bounded.is_ok(), "{at}: the close outlived its bound");
+            assert_eq!(started.elapsed(), waits, "{at}");
+            assert!(polled, "{at}: the close was never started");
+        }
     }
 
     #[tokio::test]
