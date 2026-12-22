@@ -1738,6 +1738,10 @@ async fn a_request_dropped_as_its_write_begins_leaves_the_service_writable() {
             // cannot be taken, that BEGIN has run, and the first wake since the
             // lock was given back is its acknowledgement: the poll after it
             // goes on to the second wait, which never ends in the same poll.
+            // Rarely that wake is instead a late one from the pool's ping, whose
+            // answer the poll before had already read: the drop can then fall in
+            // the first wait, which sqlx cleans up, and that run passes even
+            // without the fix.
             let taken = sqlx::query("BEGIN IMMEDIATE").execute(&mut other).await;
             if let Err(error) = &taken {
                 assert!(error.to_string().contains("database is locked"), "{error}");
