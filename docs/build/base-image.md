@@ -181,9 +181,12 @@ consumers:
   against this commit's guest, and its Firecracker live step unpacks it once
   into `RUNNER_TEMP` and boots its two files.
 
-The job caches `vmlinux` under a key made of the doc-baseline sha below plus
-the hashes of `build-kernel.sh` and `build.sh`; it verifies every restore, and
-only `main` saves, only a kernel whose sha matches the baseline. With a real
+In `ci.yml` and `branch-bundles.yml` the job caches `vmlinux` under a key made
+of the doc-baseline sha below plus the hashes of `build-kernel.sh` and
+`build.sh`; it verifies every restore, and only `main`'s `ci.yml` run saves,
+only a kernel whose sha matches the baseline. `release.yml` restores nothing:
+it builds the kernel on every tag, and a sha that differs from the baseline is
+a warning. With a real
 guest embedded, every proxd-spawning test would unpack ~540 MB into its own
 state dir, which produced 24 ENOSPC failures on a 16 GiB `/tmp` at
 byzantion/8.5. The daemon tests' fixture therefore unpacks once per guest hash

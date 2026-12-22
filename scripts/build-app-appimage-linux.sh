@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Proxenos Systems PBC
+#
 # Build the Proxenos control-plane app into a Linux AppImage (v1.0/phase-10).
 #
 # The Linux counterpart of build-app-dmg-macos.sh: bundles the daemon (`proxd`)
@@ -47,6 +50,11 @@
 #                                the AppImage ships without it (warned): the
 #                                micro-VM tier then needs a host-installed VMM.
 #
+#   PROXENOS_PREBUILT_APP_DIST   a built app/dist to ship instead of building the
+#                                frontend here; set together with
+#                                PROXENOS_THIRD_PARTY_LICENCES: either one
+#                                alone is refused
+#
 # Output: the .AppImage under <target>/release/bundle/appimage/.
 
 set -euo pipefail
@@ -61,6 +69,21 @@ TRIPLE="$(rustc -vV | sed -n 's/host: //p')"
 TARGET_DIR="${CARGO_TARGET_DIR:-${REPO_ROOT}/target}"
 
 echo "build-app-appimage-linux.sh: triple=${TRIPLE} target_dir=${TARGET_DIR}"
+
+# PROXENOS_PREBUILT_APP_DIST: a frontend built elsewhere (release.yml's
+# app-frontend job, owed release-readiness t13/78). It needs licence texts made
+# from that same build, because this host's package list describes another one.
+if [[ -n "${PROXENOS_PREBUILT_APP_DIST:-}" ]] \
+    && [[ ! -s "${PROXENOS_PREBUILT_APP_DIST}/index.html" || -z "${PROXENOS_THIRD_PARTY_LICENCES:-}" ]]; then
+    echo "build-app-appimage-linux.sh: PROXENOS_PREBUILT_APP_DIST=${PROXENOS_PREBUILT_APP_DIST} needs an index.html there and PROXENOS_THIRD_PARTY_LICENCES set" >&2
+    exit 1
+fi
+# The other way round: licence texts made elsewhere describe a frontend built
+# elsewhere, not the one tauri would build here.
+if [[ -n "${PROXENOS_THIRD_PARTY_LICENCES:-}" && -z "${PROXENOS_PREBUILT_APP_DIST:-}" ]]; then
+    echo "build-app-appimage-linux.sh: PROXENOS_THIRD_PARTY_LICENCES is set and PROXENOS_PREBUILT_APP_DIST is not: those licence texts are not for a frontend built here" >&2
+    exit 1
+fi
 
 # The AppImage tooling (owed release-readiness t13/121), first so that a refusal
 # costs seconds, not a release compile. A fresh directory on every build:
@@ -126,7 +149,8 @@ cp "${TARGET_DIR}/release/proxd" \
    "${REPO_ROOT}/app/src-tauri/binaries/proxd-${TRIPLE}"
 
 # 3. Build the AppImage (+ deb convenience). `tauri build` runs
-#    beforeBuildCommand (bun run build → vite) itself. `--features desktop`
+#    beforeBuildCommand (bun run build → vite) itself, unless
+#    PROXENOS_PREBUILT_APP_DIST names a built frontend. `--features desktop`
 #    compiles the Tauri runtime half (the feature replaced the macOS target
 #    gate in v1.0/10.2; without it the app is the types-only stub).
 #
@@ -144,6 +168,16 @@ if [[ -n "${UPDATER_ENDPOINT:-}" ]]; then
     # dangerousInsecureTransportProtocol allows a non-https (local) endpoint —
     # release builds otherwise hard-error on http. Test-only.
     TAURI_CFG="${TAURI_CFG},\"plugins\":{\"updater\":{\"endpoints\":[\"${UPDATER_ENDPOINT}\"],\"dangerousInsecureTransportProtocol\":true}}"
+fi
+if [[ -n "${PROXENOS_PREBUILT_APP_DIST:-}" ]]; then
+    echo "    frontend: ${PROXENOS_PREBUILT_APP_DIST} (tauri builds none)"
+    # app/dist itself is used as it is: the copy below would delete it first.
+    if [[ ! "${PROXENOS_PREBUILT_APP_DIST}" -ef "${REPO_ROOT}/app/dist" ]]; then
+        rm -rf "${REPO_ROOT}/app/dist"
+        cp -R "${PROXENOS_PREBUILT_APP_DIST}" "${REPO_ROOT}/app/dist"
+    fi
+    # tauri-cli skips an empty hook.
+    TAURI_CFG="${TAURI_CFG},\"build\":{\"beforeBuildCommand\":\"\"}"
 fi
 TAURI_CFG="${TAURI_CFG}}"
 

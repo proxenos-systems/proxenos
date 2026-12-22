@@ -1243,8 +1243,9 @@ async fn egress_mux_serves_connect_allow_and_deny() {
 /// or a reworded line fails it.
 ///
 /// The hermetic half of the Firecracker leg: the fake VMM, no KVM, no
-/// guest. The live leg (a real guest reading the file) is owed as
-/// `owed/release-readiness/t13/56`. Prerequisites: Linux (the file's
+/// guest. The live leg (a real guest reading the file) is
+/// [`live_a_refused_connect_writes_the_egress_refusal_file_in_the_firecracker_guest`].
+/// Prerequisites: Linux (the file's
 /// `#![cfg(target_os = "linux")]`) and the crate's `fc-fake-vmm` binary.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_refused_connect_on_firecracker_points_at_the_notice_and_fills_its_slot() {
@@ -3661,8 +3662,8 @@ ls -la /scratch/bunapp/node_modules/.bin/ 2>&1 | head -5
     // ABSENT pin was also seen on 1.4.2 in PR #865's CI) — but NOT because of
     // the symlink policy (its `.bin` target is relative-contained too, per
     // the mechanism arm); that cause was bun-specific and undiagnosed. On
-    // bun 1.4.4 bun reports the install complete and `-x` finds the `.bin`
-    // (the bin is not run through the share). Recorded, not chased.
+    // bun 1.4.4 bun reports the install complete and its `.bin` runs. Recorded,
+    // not chased.
     let outcome = r#"
 export HOME=/scratch/home; export TMPDIR=/scratch/tmp
 export PATH=/usr/local/bin:/usr/bin:/bin
@@ -3672,7 +3673,7 @@ echo "NPM-ON-SHARE rc=$?"
 tail -4 /scratch/npm.log
 ls -la node_modules/.bin/ 2>&1 | head -3
 [ -L node_modules/.bin/probe-tool ] && echo "NPM-SHARE-BIN: SYMLINK" || echo "NPM-SHARE-BIN: $([ -e node_modules/.bin/probe-tool ] && echo OTHER || echo ABSENT)"
-[ -x node_modules/.bin/probe-tool ] && node_modules/.bin/probe-tool 2>&1 | head -2
+echo "NPM-SHARE-RUN: $(node_modules/.bin/probe-tool 2>&1 | head -2)"
 
 mkdir -p /workspace/bunapp && cd /workspace/bunapp && echo '{"name":"b","version":"1.0.0"}' > package.json
 # Redirect to a log so $? is BUN's own rc, not a pipeline tail's.
@@ -3681,6 +3682,7 @@ echo "BUN-ON-SHARE rc=$?"
 tail -6 /scratch/bun.log
 ls -la node_modules/.bin/ 2>&1 | head -3
 [ -x node_modules/.bin/probe-tool ] && echo "BUN-SHARE-BIN: USABLE" || echo "BUN-SHARE-BIN: ABSENT"
+echo "BUN-SHARE-RUN: $(/workspace/bunapp/node_modules/.bin/probe-tool 2>&1 | head -2)"
 "#;
     let o = exec_with_wall(&fx, sandbox.id, &["sh", "-c", outcome], vec![], long).await;
     eprintln!(
@@ -3803,7 +3805,7 @@ echo "SHADOW-HOSTVIEW: source visible to host, node_modules is guest-private"
          outcome was:\n{oo}"
     );
     assert!(
-        oo.contains("probe-tool ok"),
+        oo.contains("NPM-SHARE-RUN: probe-tool ok"),
         "npm's .bin must execute through the share; outcome was:\n{oo}"
     );
     // The registry-shaped path is proven independently by the (a0) tarball
@@ -3819,13 +3821,17 @@ echo "SHADOW-HOSTVIEW: source visible to host, node_modules is guest-private"
     // `-x` finds the `.bin` (USABLE), so this record flipped, as it said a
     // future bun would (CI run 44504943005, job 135497235716; the control,
     // where the ABSENT pin passed, is job 135254340056). USABLE is the `-x`
-    // test only: the bin is NOT run through the share here, and why 1.4.4
-    // differs is not diagnosed.
+    // test; BUN-SHARE-RUN runs the bin through the share. Why 1.4.4 differs is
+    // not diagnosed.
     assert!(
         oo.contains("BUN-SHARE-BIN: USABLE"),
         "recorded: bun 1.4.4's file:-dep install leaves a .bin that passes -x \
          on the share (ABSENT on bun 1.3.14 (2026-07-21) and on 1.4.2 (PR \
          #865's CI)); outcome was:\n{oo}"
+    );
+    assert!(
+        oo.contains("BUN-SHARE-RUN: probe-tool ok"),
+        "bun's .bin must execute through the share; outcome was:\n{oo}"
     );
 
     fx.backend
@@ -4206,6 +4212,127 @@ async fn live_guest_init_reaps_drops_caps_and_bounds_exec_pids() {
         .destroy(fx.mint_pass().await, sandbox.id, "live test done".into())
         .await
         .expect("destroy");
+}
+
+/// future/0214 clause-1 evidence, LIVE on the Firecracker tier
+/// (owed/release-readiness/t13/56): a CONNECT the sandbox's policy refuses
+/// answers the guest's curl with the exact status line that names the reason
+/// and the file, and the guest entrypoint writes that file,
+/// `/run/proxenos/egress-refusal`, from the tag-21 frame: one notice line,
+/// `group=unlisted reason=destination_not_in_policy` with its gloss, that
+/// never names the refused host.
+///
+/// The host is a valid name outside the policy, so the proxy refuses it on
+/// POLICY, never on DNS. curl reaches the proxy through the `HTTPS_PROXY` the
+/// backend injects and the per-VM `_52001` mux. Tag 21 may follow the 403, so
+/// the read polls for up to 5 s.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_a_refused_connect_writes_the_egress_refusal_file_in_the_firecracker_guest() {
+    let Some(fx) = build_live_fixture().await else {
+        return;
+    };
+    let policy = localhost_policy(443);
+    let np_cap = issue_network_policy_cap(&fx, &policy).await;
+    let spec = SandboxSpec {
+        networking: NetworkingMode::DnsAllowList(policy),
+        ..live_vm_spec()
+    };
+    // Every pass is minted before create, and every failing check is a value, so
+    // nothing panics before destroy: a red leaves no VM running.
+    let absent_pass = fx.mint_pass().await;
+    let curl_pass = fx.mint_pass().await;
+    let read_pass = fx.mint_pass().await;
+    let destroy_pass = fx.mint_pass().await;
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            spec,
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities {
+                network_policy: Some(np_cap),
+                ssh_dial: None,
+            },
+        )
+        .await
+        .expect("create a real Firecracker sandbox");
+    let probe: Result<(), String> = async {
+        try_wait_for_handshake(&fx, sandbox.id).await?;
+        let sh = async |pass: CapabilityCheckPass, script: &str| {
+            let argv = ["sh", "-c", script];
+            let wall = Duration::from_secs(15);
+            try_exec_with_wall(&fx, pass, sandbox.id, &argv, vec![], wall).await
+        };
+        let path = format!(
+            "/run/proxenos/{}",
+            proxenos_sandbox::egress::EGRESS_REFUSAL_FILENAME
+        );
+        let absent = sh(absent_pass, &format!("test ! -e {path}")).await?;
+        if absent.exit_code != Some(0) {
+            return Err("a notice exists before the first refusal".into());
+        }
+
+        let curl = sh(
+            curl_pass,
+            "curl -sv --max-time 10 -o /dev/null https://not-in-policy.example/",
+        )
+        .await?;
+        if !err(&curl).lines().any(|l| {
+            l.trim_end()
+                == "< HTTP/1.1 403 Forbidden (proxenos: destination_not_in_policy; \
+                    why: /run/proxenos/egress-refusal)"
+        }) {
+            return Err(format!(
+                "the refusal must name its reason and the file, got exit {:?}, stderr:\n{}",
+                curl.exit_code,
+                err(&curl)
+            ));
+        }
+
+        let poll = format!(
+            "for _ in $(seq 50); do test -e {path} && exec cat {path}; sleep 0.1; done; exit 1"
+        );
+        let read = sh(read_pass, &poll).await?;
+        if read.exit_code != Some(0) {
+            return Err(format!(
+                "{path} absent 5 s after the refusal (exit {:?}, stderr {:?})",
+                read.exit_code,
+                err(&read)
+            ));
+        }
+        let notice = out(&read);
+        for (what, holds) in [
+            ("exactly one line", notice.lines().count() == 1),
+            (
+                "the grammar's version",
+                notice.starts_with("proxenos-egress-refusal/1 at="),
+            ),
+            (
+                "the group and the reason",
+                notice.contains(" group=unlisted reason=destination_not_in_policy meaning=\""),
+            ),
+            (
+                "no name of the refused host",
+                !notice.contains("not-in-policy"),
+            ),
+        ] {
+            if !holds {
+                return Err(format!("the notice must hold {what}, got {notice:?}"));
+            }
+        }
+        Ok(())
+    }
+    .await;
+
+    fx.backend
+        .destroy(destroy_pass, sandbox.id, "live test done".into())
+        .await
+        .expect("destroy");
+    if let Err(e) = probe {
+        panic!("{e}");
+    }
 }
 
 /// future/0195: a recipe without `pids_max` still gets the exec cgroup's

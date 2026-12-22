@@ -16,7 +16,7 @@
 //! `crate::`/`super::` paths and of dependencies beyond `std`, `landlock` and
 //! `rustix` (both Linux) and `tracing`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// How far this host's Landlock reaches, as the LSM itself answers (never a
 /// kernel-version parse).
@@ -300,29 +300,41 @@ impl Posture {
     pub fn log(&self, container_allowed: bool) {
         let residuals: Vec<&str> = self.residuals.iter().map(|r| r.describe()).collect();
         let refusals: Vec<&str> = self.refusals.iter().map(|r| r.describe()).collect();
-        match self.startup_line(container_allowed) {
+        let line = self.startup_line(container_allowed);
+        // `tracing` fixes an event's level at compile time, so the tabled
+        // [`StartupLine::level`] picks between two events.
+        macro_rules! at_its_level {
+            ($($event:tt)*) => {
+                if line.level() == tracing::Level::WARN {
+                    tracing::warn!($($event)*)
+                } else {
+                    tracing::info!($($event)*)
+                }
+            };
+        }
+        match line {
             StartupLine::Off {
                 root_unsupported: false,
-            } => tracing::info!(
+            } => at_its_level!(
                 container_tier = "off (opt-in)",
                 "native-Linux container tier: {CONTAINER_OPT_IN_RULE}; `proxenos-doctor \
                  sandbox` reports this host's container prerequisites"
             ),
             StartupLine::Off {
                 root_unsupported: true,
-            } => tracing::warn!(
+            } => at_its_level!(
                 container_tier = "off (opt-in)",
                 mode = self.mode.as_str(),
                 residual = Residual::RootModeUnsupported.describe(),
                 "native-Linux container tier: {CONTAINER_OPT_IN_RULE}; this daemon runs as root"
             ),
-            StartupLine::Clean => tracing::info!(
+            StartupLine::Clean => at_its_level!(
                 container_tier = "on",
                 mode = self.mode.as_str(),
                 guarantee = self.guarantee.describe(),
                 "native-Linux sandbox posture"
             ),
-            StartupLine::Degraded => tracing::warn!(
+            StartupLine::Degraded => at_its_level!(
                 container_tier = "on",
                 mode = self.mode.as_str(),
                 guarantee = self.guarantee.describe(),
@@ -340,6 +352,43 @@ impl Posture {
 pub const CONTAINER_OPT_IN_RULE: &str = "off unless enabled — the container tier is opt-in: \
      set `allow_container = true` under `[sandbox]` in the daemon's \
      `<state_dir>/config.toml` and restart proxd";
+
+/// The longest path, in bytes, Linux binds a Unix socket at: `sun_path` holds
+/// 108, the terminating NUL included.
+pub const MAX_SOCKET_PATH_BYTES: usize = 107;
+
+/// Why a sandbox whose longest socket is at `longest` cannot be created, with
+/// the fix; `None` when the path fits. Both Linux tiers refuse with it.
+pub fn socket_path_refusal(longest: &Path) -> Option<String> {
+    let bytes = longest.as_os_str().len();
+    (bytes > MAX_SOCKET_PATH_BYTES).then(|| {
+        format!(
+            "the state directory's path is too long for this sandbox's control socket: {} is \
+             {bytes} bytes and Linux accepts at most {MAX_SOCKET_PATH_BYTES}. Fix: start proxd \
+             with a shorter --state-dir.",
+            longest.display()
+        )
+    })
+}
+
+/// The highest mux port a micro-VM sandbox binds; it names that sandbox's
+/// longest socket. `firecracker.rs` asserts at compile time that this is its
+/// `MAX_MUX_PORT`.
+pub const MICRO_VM_MAX_MUX_PORT: u32 = 52007;
+
+/// A micro-VM sandbox's socket directory: `<state_dir>/fc/<sandbox_id>`.
+pub fn micro_vm_socket_dir(state_dir: &Path, sandbox_id: &str) -> PathBuf {
+    state_dir.join("fc").join(sandbox_id)
+}
+
+/// [`socket_path_refusal`] for the longest socket the micro-VM sandbox
+/// `sandbox_id` binds under `state_dir`. Every id is as long as the nil one,
+/// which proxd's startup probe and `proxenos-doctor virtualization` ask with.
+pub fn micro_vm_socket_refusal(state_dir: &Path, sandbox_id: &str) -> Option<String> {
+    socket_path_refusal(
+        &micro_vm_socket_dir(state_dir, sandbox_id).join(format!("v.sock_{MICRO_VM_MAX_MUX_PORT}")),
+    )
+}
 
 /// What the micro-VM tier's pidfd check (`probe::vmm_pidfd`) requires of
 /// the host, shared verbatim by proxd's startup line and `proxenos-doctor
@@ -360,6 +409,22 @@ pub enum StartupLine {
         /// The root-mode residual is present.
         root_unsupported: bool,
     },
+}
+
+impl StartupLine {
+    /// The level [`Posture::log`] writes this line at.
+    pub fn level(self) -> tracing::Level {
+        match self {
+            StartupLine::Clean
+            | StartupLine::Off {
+                root_unsupported: false,
+            } => tracing::Level::INFO,
+            StartupLine::Degraded
+            | StartupLine::Off {
+                root_unsupported: true,
+            } => tracing::Level::WARN,
+        }
+    }
 }
 
 /// The `unavailable` text for a rootless create that failed inside
@@ -794,6 +859,44 @@ mod tests {
             ("root, on", &root, true, StartupLine::Degraded),
         ] {
             assert_eq!(posture.startup_line(allowed), want, "{label}");
+        }
+    }
+
+    /// owed/release-readiness/t7/10: a line that carries a caveat WARNs, and
+    /// no other does.
+    #[test]
+    fn the_startup_level_follows_the_line() {
+        use tracing::Level;
+        let off = |root_unsupported| StartupLine::Off { root_unsupported };
+        for (line, want) in [
+            (StartupLine::Clean, Level::INFO),
+            (StartupLine::Degraded, Level::WARN),
+            (off(false), Level::INFO),
+            (off(true), Level::WARN),
+        ] {
+            assert_eq!(line.level(), want, "{line:?}");
+        }
+    }
+
+    /// owed/release-readiness/t7/07: the last path that fits and the first
+    /// that does not, with the operator's text. The limit is bytes, not
+    /// characters.
+    #[test]
+    fn a_socket_path_over_the_limit_is_refused_with_the_fix() {
+        let fits = format!("/{}", "a".repeat(106));
+        let over = format!("/{}", "a".repeat(107));
+        let two_byte = format!("/{}", "é".repeat(54));
+        assert_eq!((fits.len(), over.len(), two_byte.len()), (107, 108, 109));
+        assert_eq!(socket_path_refusal(Path::new(&fits)), None);
+        for (path, bytes) in [(&over, 108), (&two_byte, 109)] {
+            assert_eq!(
+                socket_path_refusal(Path::new(path)),
+                Some(format!(
+                    "the state directory's path is too long for this sandbox's control socket: \
+                     {path} is {bytes} bytes and Linux accepts at most 107. Fix: start proxd \
+                     with a shorter --state-dir."
+                ))
+            );
         }
     }
 

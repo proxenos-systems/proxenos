@@ -9,6 +9,8 @@
 
 #![allow(dead_code)] // each test binary uses a different subset.
 
+pub mod failing_pools;
+
 use std::sync::Arc;
 
 use proxenos_audit::{AuditLog, SqliteAuditLog};

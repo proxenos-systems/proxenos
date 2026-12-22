@@ -20,6 +20,7 @@ use proxenos_routing::{AliasTarget, CapabilityClass, PolicyPreset};
 use tokio_util::sync::CancellationToken;
 
 use crate::common::Harness;
+use crate::common::failing_pools::FailingListPools;
 
 const MODEL: &str = "qwen3.8-flash-next-vllm";
 const PEER: &str = "6f1c2a9e-0d4b-4c1a-9f2e-3b7d5a8c1e42";
@@ -140,6 +141,36 @@ async fn a_local_backend_restarting_answers_503_with_retry_after_in_both_flavors
     assert_eq!(outcomes(&h).await, ["unresolved", "unresolved"]);
     // Pre-forward: the in-flight counter was never entered.
     assert_eq!(h.router_state.in_flight(&b), 0);
+    s.stop().await;
+}
+
+/// owed release-readiness/t13/28: a refusal records the outage it warned
+/// about, a retry adds nothing, and the first request after the backend
+/// answers again forgets it, so the next outage warns. Which refusals warn is
+/// `down_warned`'s own table; this pins that dispatch feeds it.
+#[tokio::test]
+async fn a_warned_outage_is_forgotten_once_the_backend_answers() {
+    let h = Harness::new().await;
+    let b = h
+        .register_backend(NOWHERE, BackendKind::Vllm, MODEL, (0.0, 0.0))
+        .await;
+    let state = h.state(PolicyPreset::PreferCheapest);
+    let warned = state.down_warned.clone();
+    let holds = || format!("{warned:?}").matches(&b.to_string()).count();
+    let s = Served::new(state).await;
+    for _outage in 0..2 {
+        mark_down(&h, &b).await;
+        for _retry in 0..2 {
+            assert_eq!(s.ask(true, MODEL).await.0, 503);
+            assert_eq!(holds(), 1, "one pair for the outage");
+        }
+        h.pools
+            .record_backend_probe(&b, true, None, None)
+            .await
+            .unwrap();
+        assert_eq!(s.ask(true, "no-such-model").await.0, 404);
+        assert_eq!(holds(), 0, "the backend answers again");
+    }
     s.stop().await;
 }
 
@@ -451,6 +482,42 @@ async fn a_down_backend_on_an_absent_peer_answers_the_peer_unreachable_503() {
     s.stop().await;
 }
 
+/// owed release-readiness/t13/28, for the peers: a refusal over a down backend
+/// on a present peer, and on an absent one, each records the pair it warned
+/// about, and a retry adds nothing.
+#[tokio::test]
+async fn a_peers_down_backend_is_recorded_once_whether_the_peer_is_present_or_absent() {
+    for present in [true, false] {
+        let peer = Peer::new().await;
+        let fleet = Arc::new(FleetView::new(POLL));
+        peer.pull_into(&fleet).await;
+        mark_down(&peer.h, &peer.backend).await;
+        peer.pull_into(&fleet).await;
+        if !present {
+            fleet.sync_presence(&HashMap::new());
+        }
+
+        let h = Harness::new().await;
+        let state = h.state_with_fleet(PolicyPreset::PreferCheapest, fleet);
+        let warned = state.down_warned.clone();
+        let holds = || {
+            format!("{warned:?}")
+                .matches(&peer.backend.to_string())
+                .count()
+        };
+        let s = Served::new(state).await;
+        assert_eq!(holds(), 0, "present={present}: nothing refused yet");
+        for _retry in 0..2 {
+            let (status, retry_after, body) = s.ask(true, MODEL).await;
+            // Only the present peer's refusal carries `Retry-After`.
+            assert_eq!(status, 503, "present={present}: {body}");
+            assert_eq!(retry_after.is_some(), present, "{body}");
+            assert_eq!(holds(), 1, "present={present}: one pair for the outage");
+        }
+        s.stop().await;
+    }
+}
+
 #[tokio::test]
 async fn a_down_peer_view_the_merge_refuses_answers_404() {
     // A peer view whose backend id collides with a LOCAL backend (a cloned
@@ -593,6 +660,61 @@ async fn a_present_peers_down_backend_does_not_hide_the_asleep_peer() {
     assert!(!msg.contains("(b20d7c55)"), "does not swap in B: {msg}");
     assert_eq!(outcomes(&h).await, ["no_eligible"]);
     s.stop().await;
+}
+
+// --- the down check cannot read the pools ------------------------------------
+
+/// owed release-readiness/t13/35: the engine already answered a `503` naming
+/// the asleep peer the model resolved through. The down check then cannot read
+/// the pools, and that `503` stands: a failed read is no news of a restart.
+#[tokio::test]
+async fn a_failed_pool_read_keeps_the_503_naming_the_asleep_peer() {
+    let h = Harness::new().await;
+    let local = h
+        .register_backend(NOWHERE, BackendKind::Vllm, MODEL, (0.0, 0.0))
+        .await;
+    mark_down(&h, &local).await;
+    let peer = Peer::new().await;
+    let fleet = Arc::new(FleetView::new(POLL));
+    peer.pull_into(&fleet).await;
+    fleet.sync_presence(&HashMap::new());
+    let mut state = h.state_with_fleet(PolicyPreset::PreferCheapest, fleet);
+    let pools = FailingListPools::over(h.pools.clone());
+    state.pool_registry = pools.clone();
+    let s = Served::new(state).await;
+    let (status, retry_after, body) = s.ask(true, MODEL).await;
+    assert_eq!((status, retry_after), (503, None), "{body}");
+    assert!(message(true, &body).contains("(6f1c2a9e)"), "{body}");
+    assert_eq!(pools.failed(), 1, "the down check tried to read");
+    assert_eq!(outcomes(&h).await, ["no_eligible"]);
+    s.stop().await;
+}
+
+/// owed release-readiness/t13/35: where the answer would be a `404`, a failed
+/// read is a `500`. It cannot tell "never existed" from "restarting", and a
+/// client retries a `5xx`. Both paths to that `404`: a model that resolves to
+/// nothing (`unresolved`), and an alias whose model has no pool to route to
+/// (`no_eligible`).
+#[tokio::test]
+async fn a_failed_pool_read_answers_500_where_the_answer_would_be_404() {
+    for (model, outcome) in [(MODEL, "unresolved"), ("hermes-main", "no_eligible")] {
+        let h = Harness::new().await;
+        let b = h
+            .register_backend(NOWHERE, BackendKind::Vllm, MODEL, (0.0, 0.0))
+            .await;
+        mark_down(&h, &b).await;
+        h.set_model_alias("hermes-main", MODEL).await;
+        let mut state = h.state(PolicyPreset::PreferCheapest);
+        let pools = FailingListPools::over(h.pools.clone());
+        state.pool_registry = pools.clone();
+        let s = Served::new(state).await;
+        let (status, retry_after, body) = s.ask(true, model).await;
+        assert_eq!((status, retry_after), (500, None), "{outcome}: {body}");
+        assert_eq!(message(true, &body), "registry read failed", "{outcome}");
+        assert_eq!(pools.failed(), 1, "{outcome}: the down check tried to read");
+        assert_eq!(outcomes(&h).await, [outcome]);
+        s.stop().await;
+    }
 }
 
 // --- Any and class aliases ----------------------------------------------------

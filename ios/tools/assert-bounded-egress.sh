@@ -296,14 +296,14 @@ ats_hits="$(
       --exclude-dir=build --exclude-dir=xcuserdata 2>/dev/null || true
   } | sort -u
 )"
-# Reported, not hidden: the count is 0 today, and a reader who sees "0 committed
-# plist(s)" knows the pbxproj arm is the whole check rather than assuming a
-# plist somewhere was also cleared.
-plists_scanned="$(find ios/ProxenosRoot -name '*.plist' \
-  -not -path '*/build/*' -not -path '*/xcuserdata/*' | grep -c . || true)"
+# Reported, not hidden: how many plists git tracks, beside the pbxproj. It is 1
+# today, the Settings bundle's Root.plist. Counted from git and not from disk,
+# because build-ios.sh generates one more there, which is not committed. The
+# grep above reads that one too.
+plists_committed="$(git ls-files 'ios/ProxenosRoot/*.plist' | grep -c . || true)"
 
 if [ -z "$ats_hits" ]; then
-  pass "no App Transport Security exception (pbxproj + ${plists_scanned} committed plist(s))"
+  pass "no App Transport Security exception (pbxproj + ${plists_committed} committed plist(s))"
 else
   bad "App Transport Security exception present"
   printf '%s\n' "$ats_hits" | while read -r m; do [ -n "$m" ] && note "$m"; done

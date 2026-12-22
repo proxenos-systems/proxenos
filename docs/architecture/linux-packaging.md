@@ -380,6 +380,15 @@ probed:
 - rootless: no Landlock, systemd not booted, no session bus, no `busctl` on
   PATH, or `unprivileged_userns_clone=0`.
 
+A state directory too long for a sandbox's sockets is refused the same way.
+Linux binds a Unix socket at a path of at most 107 bytes, so a container create
+is refused when the state directory's path is over 42 bytes (over 39 for a
+sandbox with the inference channel), and over 54 the micro-VM tier is absent.
+This is computed from the path, not probed. proxd WARNs of it at startup when the
+container tier is on, and over 54 also in the line that says why the micro-VM
+tier is absent. `proxenos-doctor virtualization` checks the micro-VM tier's
+limit; `proxenos-doctor sandbox` does not check the container tier's.
+
 A rootless host on Landlock ABI 1–2, or under the AppArmor userns restriction
 without the shipped profile, still runs, with the caveat WARNed once at startup.
 Under the restriction without it, a create that then fails inside libcontainer
