@@ -505,9 +505,10 @@ expect = "pass"
 timeout = "10m"
 description = "mutation harness for assert-bounded-egress.sh checks 3-6"
 
-# {work} must be a FRESH directory (absent or empty). A relative path resolves
-# from the tree root, so pass one under the ignored target/ (e.g. target/ios-
-# simulator/<stamp>), never outside the tree. A box or build fault (no
+# {work} must be a path that does NOT exist yet (an existing directory, even
+# an empty one, is refused). A relative path resolves from the tree root, so
+# pass one under the ignored target/ (e.g. target/ios-simulator/<stamp>),
+# never outside the tree. A box or build fault (no
 # runtime, a refused CARGO_TARGET_DIR, the FFI or app build broke, no result
 # bundle) exits 1 with no counts, which the declared parser reads as
 # instrument_error. Counts come only from a complete bundle (the script's
