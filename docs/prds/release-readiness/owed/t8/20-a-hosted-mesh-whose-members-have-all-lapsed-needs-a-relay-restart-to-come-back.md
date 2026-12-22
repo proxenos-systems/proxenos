@@ -3,6 +3,7 @@
 > **Status:** Owed
 > **Kind:** limitation
 > **Owed-because:** cost
+> **Blocking:** After 1.0 (operator, 2026-12-21).
 > **Filed:** 2026-12-21 — the relay-server lane (owed wave 1), from t13/111's plan; the operator accepted the limitation and asked for this item (rr-agora-lapsed-mesh-1)
 
 ## The gap

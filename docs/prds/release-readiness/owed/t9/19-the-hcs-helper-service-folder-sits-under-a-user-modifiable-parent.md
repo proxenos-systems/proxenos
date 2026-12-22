@@ -32,6 +32,8 @@ Hyper-V guests, which reach host files only through the shares a launch declares
 
 ## Fix
 
-Reinstall mjolnir's helper under an admin-only root, such as `C:\ProgramData\proxenos\` with the
-ACL `svc\` already has, set at the root so that nothing above it is user-modifiable. The Defender
-exclusion follows the new path.
+Reinstall mjolnir's helper with a build that holds `t9/20`'s fix: `uninstall-service`, then
+`install-service` from the new build, run from a folder that no other account can change
+(`owed/release-readiness/t9/156`). It puts the helper in `C:\Program Files\Proxenos`, where by
+default only administrators can write; ProgramData is not used, because ordinary users may create
+folders in it. The Defender exclusion follows the new path.

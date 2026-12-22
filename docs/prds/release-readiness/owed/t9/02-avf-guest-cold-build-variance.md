@@ -4,10 +4,9 @@
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** later-phase
-> **Blocking:** Gate RELEASE (REL-5): the recipe is fixed (PR #990): two cold builds on one Mac give
-> one archive. Two things are left. Nothing in CI would notice if the builds began to differ again, and
-> the comparison of an emulated CI build with a native one, which the Bounds ask for, has not run
-> (rr-owed-gates-1117-1; reason updated 2026-12-21 for PR #990).
+> **Blocking:** Gate RELEASE (REL-5): the recipe is fixed (PR #990): cold builds on one Mac give
+> one archive. One thing is left: nothing in CI would notice if the builds began to differ again
+> (rr-owed-gates-1117-1; reason updated 2026-12-22).
 > **Filed:** 2026-10-18 — release-readiness/T9 (the AVF `--no-cache` control)
 
 ## Shipped so far (2026-12-21, PR #990)
@@ -21,13 +20,12 @@ change gives two, `3aca7724f1a605826671da5328811aff58750a400b36a3c1a5187a0093579
 setting takes the build day out of `/etc/shadow` (the systemd-network account's last-change field);
 deviation: `/etc/machine-id` is removed, where the item says emptied: nothing in the guest starts
 systemd, the only software in the image that reads it, and a program that looks for the file finds
-none, as in the Firecracker guest, and not an empty ID; not done: the Bounds ask for an emulated CI
-build compared with a native one after the fix, but CI builds this guest only on a dispatch on
-`main`, so that comparison stays open in `docs/release-engineering-followups.md`; a second Mac and
-builds on different days are not measured either.
+none, as in the Firecracker guest, and not an empty ID. The comparison of an emulated CI build with
+a native one ran on 2026-12-22 (the note in the Bounds). A second Mac, and a build after the package
+mirror has moved, are not measured.
 
 Still owed: a check that builds this guest twice with `--no-cache` and compares the two archives (owed
-t9/01 asks the same for the Firecracker guest), and the emulated build against a native one.
+t9/01 asks the same for the Firecracker guest).
 
 ## The gap
 
@@ -55,6 +53,30 @@ same way. After the fix, re-run the control and compare an emulated CI build
 with a native one; if they still differ, the runner question returns with
 that measurement. The per-merge bundles are unaffected in function: each
 image is SHA-256-validated at unpack.
+
+**2026-12-22: the comparison has run.** At
+b4fb577cae7114d4e1d6d35cb7806c2d0e316ce8, with the same 144 packages, CI's
+emulated build (run 50997787774) and a `--no-cache` build on thor have
+byte-identical `vmlinuz` and `initrd.img`. In the rootdisk one file differs,
+`/usr/sbin/proxenos-agent-entrypoint`:
+- CI: `d5c1cbc2dbc7a72b518a8033601ad810ea2bf960b14a86e8212e9e816e5f9ee7`
+- thor: `77871e29fb3919d916621cd00c7f7b4d9682ee488f3d705cc8e6ba377247311e`
+
+Each side compiles that file outside the container, so emulation does not
+touch it. The compile hosts differ (x86_64 Linux, a Mac); that they are the
+cause is not shown. thor's archive is `675e9b6d…` again, so three cold native
+builds agree.
+
+**For anyone who checks an image:** an archive CI builds and one built on a
+Mac cannot be compared by one hash. Compare their files, and expect the
+entrypoint to differ.
+
+Not shown: that two emulated builds agree (CI built one), the own times of
+1,835 symlinks, extended attributes, hard links, special files and the ext4
+layout.
+
+The archives still differ, so the runner question is back with the operator,
+with this measurement.
 
 ## Candidate fixes
 

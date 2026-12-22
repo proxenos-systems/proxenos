@@ -1,10 +1,11 @@
 # owed/release-readiness/t13/167 — a coordinator client on a slow link redials at the same short delay
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** hardening
 > **Owed-because:** fix-optimization
 > **Blocking:** None
 > **Filed:** 2026-12-17 — agora-deadline, the local review round of t13/165's fix; read in the code and computed, not run
+> **Fixed:** PR #1015 (2026-12-22) — shipped crates/proxenos-mesh/src/coordinator.rs::lengthens_the_wait; deviation the same change as owed t13/164, whose close line has its limits, and the cause of the close is a field on every coordinator_disconnected line at the default level, not a line once for each change of reason, and a client too slow for its frame still starts that frame again, only less often, and the tests run on a stand-in connection; pin crates/proxenos-mesh/src/coordinator.rs::a_session_cut_after_its_fetch_is_redialed_with_a_growing_wait; run 20261222-121721Z-43743-000000 MET 0/1; applies when always
 
 ## The gap
 

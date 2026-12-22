@@ -56,8 +56,11 @@ Within `0.x`:
   concurrency group per event, and a dispatch never cancels another, so neither a
   later merge nor a second dispatch can cancel a bump's producers — a merge did
   before (2026-09-25: merging #396 cancelled 0.27.1's merge run, closed by re-running
-  its producers). The point is that every version the ledger names has installable,
-  attested bundles behind it.
+  its producers). The point is that, since this rule, every version is built into
+  attested bundles on all three platforms before its close is claimed. CI keeps
+  them for 3 days. A tagged release keeps the Linux bundle and the two apps; today
+  it holds no Windows bundle and no separate macOS `proxd` bundle, so those two
+  have no lasting copy.
 - **A phase close triages its owed items first** (rule added 2026-10-17): before
   the capstone's evidence collection, `node tools/tracker/tracker.mjs triage
   <track>/<phase>` lists them and the operator rules each fate (Fixed ·
