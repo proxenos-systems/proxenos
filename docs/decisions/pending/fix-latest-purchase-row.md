@@ -1,5 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-invariants-first-bind-1 | 2026-12-21 | Spent. Operator: approved the wording of one phrase in invariants.md's first-bind rule, which named a function that no longer exists; the rule is unchanged. |
 | rr-op-answers-1221-5 | 2026-12-21 | Operator: a renewal-status notice for a later, running purchase restores a lapsed row also when a word on an earlier purchase was signed after it; and a purchase that ends before a refunded one is dealt with before the first offer shorter than a year. [§](#rr-op-answers-1221-5--a-renewal-status-notice-and-a-shorter-purchase) |
 | rr-entitlement-refund-1 | 2026-12-21 | Operator: the defect that let a refunded subscription's row become active again is fixed now, in its own PR, and is required before the first paid public App Store release. [§](#rr-entitlement-refund-1--when-the-refunded-row-defect-is-fixed) |
 

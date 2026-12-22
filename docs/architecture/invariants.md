@@ -4521,7 +4521,7 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
     `BindError::FirstBindNeedsRailConfirmation` unless handed
     `FirstBindLiveness::Confirmed`. The caller cannot know it is a create
     until the store's SELECT says so, and a second copy of that predicate in
-    the handler is precisely the drift `period_advances` exists to prevent.
+    the handler is precisely the drift this placement prevents.
     The whole finding was a guard placed in the other arm.
   - **The rail call is OUTSIDE the store transaction.** The bind opens
     `BEGIN IMMEDIATE` (audit P29), so a lookup threaded into it would hold
