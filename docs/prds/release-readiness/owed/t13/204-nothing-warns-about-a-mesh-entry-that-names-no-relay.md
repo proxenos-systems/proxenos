@@ -11,8 +11,9 @@
 `relay_url` is optional in a `[[mesh.peers]]` and a `[[mesh.coordinators]]` entry (`crates/proxenos-daemon/src/config.rs`).
 On a mesh that has a relay, a machine whose entry leaves it out, and that answers on no direct address, is not reached.
 LAN discovery no longer supplies a relay (t13/118), and nothing tells the user the cause. For a coordinator the log says
-`coordinator dial timed out` at the normal level, or `coordinator dial failed` at debug level; for another machine,
-`mesh dial failed`, at debug level only.
+`coordinator dial timed out` at the normal level, or `coordinator dial failed` at debug level. For another machine, the
+seat's own redial says `mesh dial failed`, at debug level only. A sandbox's `.mesh` connection to it logs
+`egress mesh dial failed` as a warning, which does not name the missing relay either.
 
 An entry can stop fitting without an edit. For a mesh with no relay, `proxd join` prints `[[mesh.peers]]` entries without
 one. If that mesh gets a relay later, the old entries stay, and they win over the coordinator's directory, which would
