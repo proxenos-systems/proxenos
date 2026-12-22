@@ -52,6 +52,12 @@
 # operator's GitHub login, so .claude/hooks/git-destructive-guard.py refuses
 # those steps from them.
 #
+# ── No build cache ──
+# No job here restores a Rust or bun cache: other workflows' jobs on main write
+# those entries, and what a signing job restores ends up in a signed artifact
+# (owed release-readiness t9/18). The one cache left, the guest kernel's, is
+# checked against a committed sha256.
+#
 # NOTE: no tag run yet. The workflow ran as branch dispatches on 2026-08-20/21
 # (docs/release-engineering-followups.md); those can no longer read the
 # secrets, and the dispatch trigger is gone. The DMG used for acceptance #7
@@ -278,10 +284,10 @@ jobs:
           rustup show active-toolchain || rustup toolchain install
           rustup show active-toolchain
           rustc -vV
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version-file: .bun-version
+          no-cache: true
       - name: Install protoc + z3
         run: brew install protobuf z3
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -473,6 +479,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version-file: .bun-version
+          no-cache: true
       - name: Install cargo-about
         run: cargo install --locked cargo-about --version "$CARGO_ABOUT_VERSION" --features cli
       - name: Fetch the crates every artifact links
@@ -540,10 +547,10 @@ jobs:
           rustup show active-toolchain || rustup toolchain install
           rustup show active-toolchain
           rustc -vV
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version-file: .bun-version
+          no-cache: true
       - name: Install webkit2gtk-4.1 + build deps
         # protobuf-compiler deliberately NOT in this list, unlike the sibling
         # deps: 22.04's apt protoc is 3.12, which predates standard proto3
