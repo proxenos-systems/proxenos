@@ -112,9 +112,10 @@ pub struct Subscription {
     /// Apple's environment for this row; `None` for comp (migration 0002).
     pub environment: Option<String>,
     /// `signedDate` of the newest Apple artifact about the purchase this row
-    /// holds, in Apple's MILLISECONDS. It is compared only against words on that
-    /// same purchase, and a later purchase replaces it, even with an earlier
-    /// time ([`crate::appstore::order`]).
+    /// holds, in Apple's MILLISECONDS. It orders only the words on that same
+    /// purchase, and a later purchase replaces it, even with an earlier time
+    /// ([`crate::appstore::order`]). One other check reads it: a copy of an
+    /// earlier purchase moves the row to another mesh only if it is newer.
     pub last_event_signed_date: Option<i64>,
     /// The transaction id this row used to hold before being rebound away.
     pub superseded_rail_subscription_id: Option<String>,
@@ -768,7 +769,7 @@ impl SqliteSubscriptionRepo {
 
         let existing = sqlx::query(
             "SELECT id, root_pub_hash, status, rebind_count, last_event_signed_date, \
-             current_period_end \
+             current_period_end, plan \
              FROM subscriptions WHERE rail = 'app_store' AND rail_subscription_id = ?",
         )
         .bind(rail_subscription_id)
@@ -827,6 +828,7 @@ impl SqliteSubscriptionRepo {
                 let prior_period: Option<i64> = row
                     .try_get("current_period_end")
                     .map_err(StoreError::from)?;
+                let prior_plan: Option<String> = row.try_get("plan").map_err(StoreError::from)?;
 
                 // Judged ONCE, above the root-identity branch: where the
                 // artifact stands is a property of the ARTIFACT, not of which
@@ -917,8 +919,15 @@ impl SqliteSubscriptionRepo {
                         });
                     }
                     // A copy of an earlier purchase moves the row and nothing
-                    // else: the new row keeps the period and the signing time.
+                    // else: the new row keeps the period, the signing time and
+                    // the plan. The environment is the copy's, and the same one:
+                    // the policy admits only this deployment's.
                     let moved = next.unwrap_or(held);
+                    let moved_plan = if next.is_some() {
+                        Some(plan)
+                    } else {
+                        prior_plan.as_deref()
+                    };
                     // Free the UNIQUE(rail, rail_subscription_id) slot by moving
                     // the id aside — NULL is distinct in SQL, so any number of
                     // superseded rows may coexist.
@@ -950,7 +959,7 @@ impl SqliteSubscriptionRepo {
                     .bind(root_pub_hash)
                     .bind(rail_subscription_id)
                     .bind(moved.end)
-                    .bind(plan)
+                    .bind(moved_plan)
                     .bind(environment)
                     .bind(moved.signed_ms)
                     .bind(rebind_count)
@@ -1014,14 +1023,19 @@ impl SqliteSubscriptionRepo {
 
         let (mutation, next) = decide(event, existing.as_ref());
         if let (Some(row), Some(next)) = (existing.as_ref(), next) {
-            // Only a renewal names what was bought; every other event leaves
-            // the plan alone. `rail_subscription_id` is deliberately left in
-            // place on a deactivation too: only a REBIND moves it aside, and a
-            // lapsed row keeps answering `subscription_inactive` rather than
-            // `unknown_root` for as long as it exists (the retention sweep
-            // deletes it 180 days after its period ended).
+            // The plan is the held purchase's: an event that brings a later
+            // purchase brings its plan, also when that purchase is off, and
+            // every other event leaves the plan alone. `rail_subscription_id`
+            // is deliberately left in place on a deactivation too: only a
+            // REBIND moves it aside, and a lapsed row keeps answering
+            // `subscription_inactive` rather than `unknown_root` for as long
+            // as it exists (the retention sweep deletes it 180 days after its
+            // period ended).
             let plan = match &mutation {
-                RowMutation::Renew { plan, .. } => Some(plan),
+                RowMutation::Renew { plan, .. } => Some(plan.as_str()),
+                RowMutation::DeactivateLater { .. } => {
+                    event.transaction.map(|t| t.product_id.as_str())
+                }
                 _ => None,
             };
             let status = if next.active {
@@ -1634,6 +1648,81 @@ mod tests {
         .await
         .expect("a confirmed first bind creates");
         assert_eq!(repo.list_all().await.expect("rows").len(), 1);
+    }
+
+    /// The plan belongs to the purchase the row holds, like its period and its
+    /// signing time: a later purchase brings it, also one that arrives refunded,
+    /// and an earlier purchase's copy from another mesh does not.
+    #[tokio::test]
+    async fn the_plan_is_the_held_purchases() {
+        use crate::appstore::model::{NotificationPayload, TransactionPayload};
+
+        let (_dir, repo) = temp_repo().await;
+        let txn = "2000000000000001";
+        let (first, second) = (2_000_000_000, 2_100_000_000);
+        let bind = async |root: &str, signed_ms, liveness| {
+            repo.bind_app_store_transaction(
+                &root.repeat(64),
+                txn,
+                "plan.first",
+                "Sandbox",
+                Some(first),
+                signed_ms,
+                1_000,
+                liveness,
+            )
+            .await
+            .expect("bind")
+        };
+        let notice = async |kind: &str, signed_ms, revocation_date| {
+            let notification = NotificationPayload {
+                notification_type: kind.to_string(),
+                subtype: None,
+                signed_date: signed_ms,
+                data: None,
+            };
+            let transaction = TransactionPayload {
+                bundle_id: "systems.proxenos.Example".to_string(),
+                product_id: "plan.second".to_string(),
+                original_transaction_id: txn.to_string(),
+                transaction_id: "2000000000000002".to_string(),
+                environment: "Sandbox".to_string(),
+                signed_date: signed_ms,
+                expires_date: Some(second * 1000),
+                revocation_date,
+            };
+            let event = NotificationEvent {
+                notification: &notification,
+                transaction: Some(&transaction),
+            };
+            repo.apply_notification(&event, 1_000).await.expect("fold");
+        };
+        let holder = async || {
+            let rows = repo.list_all().await.expect("rows");
+            rows.into_iter()
+                .find(|row| row.rail_subscription_id.as_deref() == Some(txn))
+                .expect("one row holds the purchase")
+        };
+
+        bind("a", 1_000, FirstBindLiveness::Confirmed).await;
+        // The second purchase's refund arrives first, then its reversal.
+        notice("REFUND", 2_000, Some(2_000)).await;
+        let row = holder().await;
+        assert_eq!(row.status, SubscriptionStatus::Inactive);
+        assert_eq!(row.plan.as_deref(), Some("plan.second"));
+        notice("DID_RENEW", 3_000, None).await;
+        let row = holder().await;
+        assert_eq!(row.status, SubscriptionStatus::Active);
+        assert_eq!(row.plan.as_deref(), Some("plan.second"));
+
+        // The first purchase's copy moves the row and changes nothing it holds.
+        let moved = bind("b", 4_000, FirstBindLiveness::NotConsulted).await;
+        assert!(matches!(moved, BindOutcome::Rebound { .. }));
+        let row = holder().await;
+        assert_eq!(row.root_pub_hash, "b".repeat(64));
+        assert_eq!(row.current_period_end, Some(second));
+        assert_eq!(row.last_event_signed_date, Some(3_000));
+        assert_eq!(row.plan.as_deref(), Some("plan.second"));
     }
 
     /// Smoke: concurrent binds on distinct transactions serialize rather than

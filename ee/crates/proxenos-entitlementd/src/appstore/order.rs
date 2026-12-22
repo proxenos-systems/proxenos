@@ -16,8 +16,27 @@
 //! the new one look stale, which left refunded rows on and paid rows off.
 //!
 //! A purchase is told by its period's end. That is Apple's `expiresDate`, which
-//! every renewal moves forward. Its limit: a purchase made later that ENDS
-//! sooner counts as an older one.
+//! every renewal moves forward.
+//!
+//! Where a row does not end on the newest word about its latest purchase:
+//!
+//! - A purchase made later that ENDS sooner counts as an older one.
+//! - A renewal-status notice signed after a reversed refund switches the row on
+//!   if it arrives before the refund, and not if it arrives after. On a row
+//!   that is off it still moves the signing time, so the reversed purchase's
+//!   copy counts only if Apple signed that copy after the notice.
+//! - A copy from ANOTHER mesh is refused if it names no later purchase and the
+//!   row is off, or if the row has no moves left
+//!   ([`crate::store::MAX_REBINDS_PER_PERIOD`]).
+//! - Some words never get here: a notice for a purchase no row holds, a word
+//!   whose app, product or environment this deployment does not admit, a
+//!   purchase notice or a phone's copy without a period, an unrevoked notice of
+//!   a type [`crate::appstore::fold`] does not handle (`REFUND_REVERSED` is
+//!   one), and a revoked copy that a phone presents.
+//! - A row written before this rule may hold a time from another purchase.
+//!
+//! Which mesh holds the row is the bind's own decision, not this rule's
+//! ([`crate::store::SqliteSubscriptionRepo::bind_app_store_transaction`]).
 
 /// What the rule reads of a row, and what it says the row holds next.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,9 +111,10 @@ pub fn place(row: &Held, word: &Word) -> Place {
 /// calls it inside the `BEGIN IMMEDIATE` transaction that read the row, so
 /// `row` is still what the store holds when the answer is written.
 ///
-/// The rebind count belongs to the purchase: a later one starts at zero. A
-/// refund or an expiry of a later purchase starts it too, and gives nothing
-/// away, because a row that is off cannot be moved.
+/// The rebind count belongs to the purchase: a later one starts at zero, except
+/// that one brought by another mesh is itself a move, which the bind counts on
+/// from the old number. A refund or an expiry of a later purchase starts it too,
+/// and gives nothing away, because a row that is off cannot be moved.
 pub fn next(row: &Held, word: &Word) -> Option<Held> {
     let active = match (place(row, word), word.says) {
         (Place::Stale | Place::Earlier, _) => return None,
@@ -275,7 +295,7 @@ mod tests {
         assert_eq!(place(&unstamped, &word(Says::On, FIRST, -1)), Place::Newer);
     }
 
-    /// Two limits, stated so that a change to either is seen.
+    /// Limits, stated so that a change to one is seen.
     #[test]
     fn known_limits() {
         // A purchase made later that ends sooner counts as an older one.
@@ -293,5 +313,8 @@ mod tests {
         assert!(first.active && next(&first, &refund).is_none());
         let second = next(&refunded, &status).expect("newer");
         assert!(!second.active);
+        // The time has moved: the reversal's copy, signed before the notice, is
+        // stale now.
+        assert_eq!(next(&second, &word(Says::On, SECOND, 40)), None);
     }
 }
