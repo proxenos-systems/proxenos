@@ -165,6 +165,16 @@ mod run_loop {
             anyhow::bail!("config enables no role: add a [relay] and/or [coordinator] section");
         }
 
+        // The coordinator's key, before the relay serves, as in `run_hosted`:
+        // a missing or refused key then ends the start-up with nothing to stop.
+        let coordinator = match &config.coordinator {
+            Some(section) => Some((
+                section,
+                proxenos_mesh::load_transport_key(&section.transport_key)?,
+            )),
+            None => None,
+        };
+
         // On Unix, the signals first, before anything binds, as in
         // `run_hosted`: a SIGHUP, SIGINT or SIGTERM sent once the relay or the
         // coordinator says it is up reaches its arm in the loop below, not the
@@ -212,17 +222,22 @@ mod run_loop {
         let shutdown = CancellationToken::new();
         let sweep_interval = Duration::from_secs(config.sweep_secs.max(1));
         let mut coord_task = None;
-        if let Some(section) = &config.coordinator {
-            let key = proxenos_mesh::load_transport_key(&section.transport_key)?;
+        if let Some((section, key)) = coordinator {
             let endpoint_id = key.endpoint_id();
-            let transport = crate::coord::bind_single_mesh(
+            let transport = match crate::coord::bind_single_mesh(
                 &key,
                 &section.relay_urls,
                 shared.clone(),
                 false,
                 section.lan_discovery.unwrap_or(true),
             )
-            .await?;
+            .await
+            {
+                Ok(transport) => transport,
+                // The relay serves already: a client it admitted would
+                // outlive this error without its shutdown (owed t9/108).
+                Err(e) => return Err(crate::relay::stopped_by(server, e.into()).await),
+            };
             tracing::info!(
                 coordinator_id = %hex(&endpoint_id),
                 epoch = state.epoch(),
@@ -1070,6 +1085,44 @@ mod run_loop {
                     "{what} comes after something serves"
                 );
             }
+        }
+
+        /// Owed t9/108: a coordinator key that cannot be loaded ends `run`
+        /// before its relay binds. The relay's port is taken here, so a relay
+        /// started first would end `run` with its own error instead.
+        #[tokio::test]
+        async fn a_missing_coordinator_key_ends_run_before_the_relay_binds() {
+            use prost::Message as _;
+
+            let dir = tempfile::tempdir().unwrap();
+            let root = proxenos_mesh_cert::MeshRoot::generate();
+            std::fs::write(dir.path().join("root.pub"), root.root_public_sec1()).unwrap();
+            let snapshot = root.sign_snapshot(1, &[], &[]).unwrap().encode_to_vec();
+            std::fs::write(dir.path().join("boot.snapshot"), snapshot).unwrap();
+            let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let config = |coordinator: bool| {
+                let at = |name: &str| toml::Value::from(dir.path().join(name).to_str().unwrap());
+                let mut text = format!(
+                    "root_pub = {}\nboot_snapshot = {}\nverifier_policy = \"allow-dev-software\"\n\
+                     [relay]\nhttp_bind = \"{}\"\n",
+                    at("root.pub"),
+                    at("boot.snapshot"),
+                    taken.local_addr().unwrap(),
+                );
+                if coordinator {
+                    text += &format!("[coordinator]\ntransport_key = {}\n", at("no.key"));
+                }
+                toml::from_str::<crate::config::Config>(&text).unwrap()
+            };
+            let is_key_error =
+                |e: &anyhow::Error| e.downcast_ref::<proxenos_mesh::KeyfileError>().is_some();
+
+            let relay_alone = super::run(config(false))
+                .await
+                .expect_err("the port is taken");
+            assert!(!is_key_error(&relay_alone), "the control: {relay_alone:#}");
+            let both = super::run(config(true)).await.expect_err("no key");
+            assert!(is_key_error(&both), "the relay came first: {both:#}");
         }
 
         /// A service manager's stop (SIGTERM) ends both run loops as an
