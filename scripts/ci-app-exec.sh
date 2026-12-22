@@ -87,10 +87,9 @@ done
 # - Workspace + target mounted at their IDENTICAL host paths: one APPIMAGE_OUT
 #   expression is valid in both environments and diagnostics stay
 #   host-meaningful.
-# - One persistent /root mount covers ~/.cargo, ~/.rustup, ~/.bun AND
-#   ~/.cache/tauri — the EGL repack hard-requires the linuxdeploy plugin that
-#   tauri downloads there during the bundle step, so bundle + repack must
-#   share $HOME.
+# - One persistent /root mount covers ~/.cargo, ~/.rustup and ~/.bun. The
+#   AppImage tooling is not among them: each build fetches it afresh and checks
+#   it (scripts/fetch-appimage-tooling.sh).
 # - Container root == host ghrunner under the rootless userns mapping, so all
 #   cache writes land runner-owned (and git's dubious-ownership check is moot:
 #   file-owner uid == euid inside; --userns=keep-id would reintroduce it).

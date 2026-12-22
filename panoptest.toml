@@ -175,6 +175,20 @@ expect = "pass"
 timeout = "1m"
 description = "package-proxd-bundle.sh refuses a bundle missing its helper"
 
+[suite.appimage-tooling-table]
+cmd = ["scripts/test-appimage-tooling.sh"]
+parser = "declared"
+expect = "pass"
+timeout = "1m"
+description = "fetch-appimage-tooling.sh refuses a file off its sha256"
+
+[suite.discriminate-appimage-tooling]
+cmd = ["scripts/test-appimage-tooling.sh"]
+parser = "declared"
+expect = "fail"
+timeout = "1m"
+description = "discriminate for an appimage-tooling-table pin"
+
 [suite.selfhost-health-wait-table]
 cmd = ["tools/selfhost/test-selfhost-health-wait.sh"]
 parser = "generic"

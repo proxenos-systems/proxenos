@@ -1652,8 +1652,9 @@ See also `docs/architecture/sandboxing.md`,
     ACTIVE row for a sub-100 ms window; the row converges without operator
     action. The tier probes for pidfd
     support at startup (`probe_pidfd`: `pidfd_open` with `PIDFD_NONBLOCK`,
-    Linux 5.10, and a non-reaping `waitid(P_PIDFD)`); a host without it has no
-    micro-VM tier, named in the posture line.
+    Linux 5.10, a non-reaping `waitid(P_PIDFD)` and a harmless signal through
+    the pidfd); a host without it has no micro-VM tier, named in the posture
+    line.
   The `Arc::ptr_eq` "same gate" recheck under the mutex is belt-and-braces,
   not the guard against a replaced sandbox: a `SandboxId` is a fresh v4 UUID
   and every supervisor removes by id, so the entry cannot have been replaced
@@ -2630,14 +2631,14 @@ See also `docs/architecture/sandboxing.md`,
   sandbox's name (the ADR-0007 scoped-minting pattern: a surface gate authorizing issuance
   of declared grants, never an unbounded capability factory). The v2 refinement for
   non-owner launchers (`attenuate`-from-held-parent) is recorded in the phase-4 PRD, not
-  built. `recipe.launched` is emitted ONLY on a fully-provisioned launch. A failed create
-  REVOKES every pre-issue before the error returns — best effort: a revocation that
-  fails is logged and the rest still run, and session close is the backstop (the
+  built. `recipe.launched` is emitted ONLY on a fully-provisioned launch. A launch that
+  returns an error before it holds a sandbox (a pre-issue that fails, a caller gone before
+  the create, or a failed create) first REVOKES every pre-issue it had made — best effort: a
+  revocation that fails is logged and the rest still run, and session close is the backstop (the
   gortyn/5.3 security review's U2, the operator's ruling; each row names the
   capability's owner and the launching session; a revocation is unrecorded only
-  under an audit-store fault, which the ERROR log names, `future/0156`) — while a
-  failure before the create leaves the pre-issues to cascade at
-  session close. A failed setup leaves the created sandbox + an error carrying its id —
+  under an audit-store fault, which the ERROR log names, `future/0156`). A failed setup
+  leaves the created sandbox + an error carrying its id —
   evidence over tidiness.
   (`proxenos-kernel/src/recipe_launch.rs`; pinned by the `recipe_launch` kernel tests,
   `a_failed_create_revokes_the_launchs_pre_issues` and
@@ -3523,7 +3524,8 @@ decisions in `docs/prds/v1.0/phase-10-design-notes.md`.
   Wayland — and unaffected by `WEBKIT_DISABLE_DMABUF_RENDERER`/compositing/sw-GL).
   `build-app-appimage-linux.sh` repacks the AppImage as a **HARD, non-optional**
   post-build step — extract → delete `usr/lib/libwayland-*.so*` + `libepoxy.so*` →
-  repack with the tauri-downloaded `appimagetool` — so the host's modern copies
+  repack with the sha256-checked `appimagetool` and type-2 runtime the build
+  fetches — so the host's modern copies
   load (the standard AppImage posture for driver/display-server libs; the
   libEGL/libGL/libgbm/libdrm *vendor* libs are already excluded, only the glue is
   the problem). The repack also **asserts the type-2 runtime** (`--appimage-version`

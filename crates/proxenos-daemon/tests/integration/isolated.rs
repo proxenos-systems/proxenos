@@ -6,7 +6,9 @@
 //! nested state dir every proxd-starting test uses (`state_tempdir`). Not in
 //! `common`, which is unix-only; `common` re-exports `state_tempdir`.
 
+use std::io::Write as _;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use tempfile::TempDir;
@@ -36,17 +38,77 @@ pub fn isolated_proxd(state_dir: &Path, scratch: &Path) -> std::process::Command
         .env("PROXENOS_SKIP_BACKEND_DOCTOR", "1")
         .env("NO_COLOR", "1");
     #[cfg(windows)]
-    {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let pipe = format!(
-            r"\\.\pipe\proxenos-test-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        );
-        cmd.env(proxenos_ipc::TEST_PIPE_NAME_ENV, pipe);
-    }
+    cmd.env(proxenos_ipc::TEST_PIPE_NAME_ENV, test_pipe_name());
     cmd
+}
+
+/// A daemon pipe name of the caller's own, for `TEST_PIPE_NAME_ENV`: no other
+/// test's daemon and no live seat serves it.
+#[cfg(windows)]
+pub fn test_pipe_name() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    format!(
+        r"\\.\pipe\proxenos-test-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
+/// A spawned child that is killed AND reaped when this drops, a panicking
+/// test's unwind included. `kill_on_drop` kills without waiting, so proxd
+/// could still be running as the test's `TempDir`s are deleted
+/// (owed/release-readiness/t13/123, t9/40). Wrap the child at its spawn, and
+/// let it drop before the dirs it writes into: declared after them as a
+/// local, before them as a struct's field.
+pub struct ReapOnDrop(pub tokio::process::Child);
+
+impl std::ops::Deref for ReapOnDrop {
+    type Target = tokio::process::Child;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for ReapOnDrop {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl Drop for ReapOnDrop {
+    fn drop(&mut self) {
+        // Bounded, as `attach_spawned`'s kill; and it never panics, which
+        // during a test's own panic would abort the process: `eprintln!`
+        // panics when stderr cannot be written, so the words go by `writeln!`.
+        const BOUND: Duration = Duration::from_secs(10);
+        // Printed only beside a wait that failed: a child that is reaped needs no
+        // word about its kill.
+        let killed = self.0.start_kill();
+        let deadline = Instant::now() + BOUND;
+        loop {
+            match self.0.try_wait() {
+                Ok(Some(_)) => return,
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Ok(None) => {
+                    let _ = writeln!(
+                        std::io::stderr(),
+                        "a spawned child was not reaped within {BOUND:?} (kill: {killed:?})"
+                    );
+                    return;
+                }
+                Err(e) => {
+                    let _ = writeln!(
+                        std::io::stderr(),
+                        "a spawned child may still run: wait: {e} (kill: {killed:?})"
+                    );
+                    return;
+                }
+            }
+        }
+    }
 }
 
 /// A state dir for a spawned daemon, made INSIDE its own temp dir (the pair

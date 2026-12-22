@@ -28,6 +28,7 @@
 //! not exercised here. The request row is committed before the door writes
 //! its reply (`forward.rs`), so a kill after the reply cannot lose it.
 
+use crate::isolated::ReapOnDrop;
 use anyhow::{Context as _, Result, ensure};
 use prost::Message as _;
 use proxenos_audit::{AuditLog as _, AuditQuery, SqliteAuditLog};
@@ -117,7 +118,7 @@ async fn the_pipe_door_binds_as_the_daemon_pipes_twin_and_refuses_unarmed() -> R
     )?;
     let log_path = state_path.join("proxd-e2e.log");
     let log = std::fs::File::create(&log_path)?;
-    let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_proxd"))
+    let child = tokio::process::Command::new(env!("CARGO_BIN_EXE_proxd"))
         .arg("--state-dir")
         .arg(&state_path)
         .arg("--log-level")
@@ -131,9 +132,9 @@ async fn the_pipe_door_binds_as_the_daemon_pipes_twin_and_refuses_unarmed() -> R
         .env("NO_COLOR", "1")
         .stdout(Stdio::from(log.try_clone()?))
         .stderr(Stdio::from(log))
-        .kill_on_drop(true)
         .spawn()
         .context("spawn proxd")?;
+    let mut child = ReapOnDrop(child);
     let read_log = |path: &Path| plain(&std::fs::read_to_string(path).unwrap_or_default());
 
     // The door binds late — after the mesh supervisor starts, before
