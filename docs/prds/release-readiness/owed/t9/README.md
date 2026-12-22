@@ -42,7 +42,7 @@
 
 **[19](./19-the-hcs-helper-service-folder-sits-under-a-user-modifiable-parent.md)** the HCS helper service's folder sits under a user-modifiable parent — Owed · hardening · low · later-phase.
 
-**[20](./20-install-service-registers-the-helper-wherever-its-exe-sits.md)** `install-service` registers the HCS helper wherever its exe sits — Owed · hardening · medium · later-phase.
+**[20](./20-install-service-registers-the-helper-wherever-its-exe-sits.md)** `install-service` registers the HCS helper wherever its exe sits — Fixed · hardening · medium · later-phase. Fixed: PR #1010 (2026-12-22) — shipped crates/proxenos-hcs-helper/src/service.rs::place_helper; deviation the copy goes to Program Files and not ProgramData, where ordinary users may create folders, no access list is set or read because the new folder and the new copy take what Program Files hands down, the guard of fix 2 was not built and the folder that install-service is run from is still unchecked (owed t9/156), an install folder that is already there is refused and an administrator deletes it by hand before each later install, an older install keeps its old path until it is installed again, and the pin runs without admin rights in a test folder, so the real install is shown only by the elevated test, run once by hand; pin proxenos-hcs-helper::the_service_runs_a_new_copy_in_a_new_folder; run 20261222-082313Z-30848-000000 MET 0/1; applies when an administrator runs install-service on Windows
 
 **[21](./21-a-plumbing-rewrite-skips-commit-signing-and-the-commit-msg-hook.md)** a plumbing rewrite skips commit signing and the commit-msg hook — Owed · hardening · later-phase.
 
@@ -336,12 +336,32 @@
 
 <!-- owed/release-readiness/t9/166: unfiled -->
 
-<!-- owed/release-readiness/t9/167: unfiled -->
+**[167](./167-the-windows-binaries-may-not-start-on-a-clean-windows-the-c-runtime-is-not-shipped.md)** the Windows binaries may not start on a clean Windows: the C runtime is not shipped — Owed · defect · medium · later-phase.
 
 <!-- owed/release-readiness/t9/168: unfiled -->
 
 <!-- owed/release-readiness/t9/169: unfiled -->
 
 <!-- owed/release-readiness/t9/170: unfiled -->
+
+<!-- owed/release-readiness/t9/171: unfiled -->
+
+<!-- owed/release-readiness/t9/172: unfiled -->
+
+<!-- owed/release-readiness/t9/173: unfiled -->
+
+<!-- owed/release-readiness/t9/174: unfiled -->
+
+<!-- owed/release-readiness/t9/175: unfiled -->
+
+<!-- owed/release-readiness/t9/176: unfiled -->
+
+<!-- owed/release-readiness/t9/177: unfiled -->
+
+<!-- owed/release-readiness/t9/178: unfiled -->
+
+<!-- owed/release-readiness/t9/179: unfiled -->
+
+<!-- owed/release-readiness/t9/180: unfiled -->
 
 <!-- tracker:index:end -->
