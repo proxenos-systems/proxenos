@@ -520,16 +520,17 @@ pub fn link_shared_base_image(state_dir: &Path) -> Result<()> {
 }
 
 /// Give a test daemon's state dir its OWN copy of the embedded macOS guest,
-/// from one shared unpack in this worktree's `target/tmp` (see
+/// from one shared unpack in this target dir's `tmp` (see
 /// [`shared_unpack`]), so the daemon does not unpack the ~670 MB itself. With
 /// 17 daemons starting at once those unpacks were nearly all of each start
 /// (owed/release-readiness/t9/144).
 ///
-/// A copy, not a link: `std::fs::copy` clones the file on APFS (no data is
-/// written), and a run with another image can then evict the shared unpack
-/// without harming a running daemon. `target/tmp`, not the temp dir: worktrees
-/// share neither the lock nor the image, and macOS's daily cleaner of old
-/// temp files does not reach it.
+/// A copy, not a link: `std::fs::copy` clones the file when both paths are on
+/// one APFS volume (no data is written; otherwise it is a full copy), and a
+/// run with another image can then evict the shared unpack without harming a
+/// running daemon. `target/tmp`, not the temp dir: each target dir has its own
+/// lock and image, and macOS's daily cleaner of old temp files does not reach
+/// it.
 ///
 /// The unpack runs here, in the test process, BEFORE the daemon's discovery
 /// wait starts; only nextest's slow-timeout bounds it and the wait for the lock.
