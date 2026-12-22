@@ -1033,13 +1033,19 @@ pub fn ensure_proxd_signed(proxd: &Path) -> Result<()> {
 /// `TempDir`s, and a proxd still running under them would go on writing into
 /// deleted paths (owed/release-readiness/t13/122). A child that exits during
 /// the wait fails the attach at once with its status, not at the deadline.
+///
+/// A wait that times out also says how long it really waited, the free space
+/// beside the discovery file, and which images were in place there (a folder
+/// with a `.hash`): most of these daemons log at `warn`, so their own output
+/// does not show how far the start got (owed/release-readiness/t9/144).
 pub async fn attach_spawned(
     child: &mut Child,
     discovery: &Path,
     timeout: Duration,
 ) -> Result<Connection> {
     let attached = async {
-        let deadline = Instant::now() + timeout;
+        let started = Instant::now();
+        let deadline = started + timeout;
         let socket_path = loop {
             if let Some(status) = child.try_wait().context("poll proxd")? {
                 return Err(anyhow!(
@@ -1050,7 +1056,29 @@ pub async fn attach_spawned(
                 break PathBuf::from(std::fs::read_to_string(discovery)?.trim());
             }
             if Instant::now() >= deadline {
-                return Err(anyhow!("discovery file did not appear in {timeout:?}"));
+                let waited = started.elapsed();
+                // Nothing below may fail in place of the timeout itself.
+                let state_dir = discovery.parent().unwrap_or(discovery);
+                let free = match rustix::fs::statvfs(state_dir) {
+                    Ok(v) => format!("{} MiB", v.f_bavail * v.f_frsize / (1024 * 1024)),
+                    Err(e) => format!("unknown ({e})"),
+                };
+                let images = match std::fs::read_dir(state_dir) {
+                    Ok(entries) => {
+                        let mut names: Vec<_> = entries
+                            .flatten()
+                            .filter(|entry| entry.path().join(".hash").exists())
+                            .map(|entry| entry.file_name())
+                            .collect();
+                        names.sort();
+                        format!("{names:?}")
+                    }
+                    Err(e) => format!("unknown ({e})"),
+                };
+                return Err(anyhow!(
+                    "discovery file did not appear in {timeout:?} (waited {waited:?}; \
+                     free space: {free}; images in place: {images})"
+                ));
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         };

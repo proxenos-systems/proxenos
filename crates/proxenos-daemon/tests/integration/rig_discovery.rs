@@ -3,7 +3,8 @@
 
 //! Pins for the shared rig's [`attach_spawned`] (owed/release-readiness/t13/122):
 //! a failed attach kills and reaps its child before the error returns, and a
-//! child that exits during the wait fails the attach at once. A stand-in child
+//! child that exits during the wait fails the attach at once. A wait that times
+//! out says what it found (owed/release-readiness/t9/144). A stand-in child
 //! (`sleep`, `sh`) takes proxd's place, so the timing is the test's own and no
 //! daemon start is involved. And pins for the rig's one macOS guest unpack
 //! ([`clone_shared_macos_guest`](crate::common::clone_shared_macos_guest)):
@@ -64,6 +65,38 @@ async fn a_timed_out_attach_kills_and_reaps_the_child() -> Result<()> {
         "the child was still running, or unreaped, after the failed attach returned"
     );
     anyhow::ensure!(elapsed < PROMPT, "the attach took {elapsed:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_timed_out_wait_says_what_it_found() -> Result<()> {
+    let dir = TempDir::new()?;
+    // One image unpacked to the end, one that was not.
+    std::fs::create_dir(dir.path().join("macos-guest"))?;
+    std::fs::write(dir.path().join("macos-guest").join(".hash"), "00")?;
+    std::fs::create_dir(dir.path().join("base-image"))?;
+    let mut child = Command::new("sleep")
+        .arg("60")
+        .stdin(Stdio::null())
+        .spawn()?;
+    let err = match attach_spawned(
+        &mut child,
+        &dir.path().join("socket-path"),
+        Duration::from_millis(300),
+    )
+    .await
+    {
+        Ok(_) => return Err(anyhow!("attached to a child that wrote no discovery file")),
+        Err(e) => e,
+    };
+    let text = format!("{err:#}");
+    for part in [
+        "discovery file did not appear in 300ms (waited ",
+        "; free space: ",
+        " MiB; images in place: [\"macos-guest\"])",
+    ] {
+        anyhow::ensure!(text.contains(part), "no {part:?} in: {text}");
+    }
     Ok(())
 }
 
