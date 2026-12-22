@@ -9,14 +9,17 @@
 > never runs it, and nothing at startup sweeps the rows of sessions left
 > open, so they stay unrevoked forever. They cannot be USED again (a later
 > session has a new id, and `check_binding` refuses a session binding that
-> is not the caller's), but `AttenuateCapability` checks only that the
-> parent belongs to the calling user and is unrevoked and unexpired
+> is not the caller's), except through a credential handle that has not
+> expired: its use is checked under the session that made it
+> (owed/release-readiness/t13/183). But `AttenuateCapability` checks only
+> that the parent belongs to the calling user and is unrevoked and unexpired
 > (`handle_attenuate_capability` in `dispatch/capabilities.rs`, then
-> `CapabilityEngineImpl::attenuate`) — never the parent's BINDING. So a later
-> session of the same user can turn an orphaned session-bound capability
-> into a user-bound child that outlives every session. Attenuating needs the
-> owner's `CapabilityIssue`, which is unbounded in v1 (ADR 0007 D2) and can
-> mint the same child directly, so the path adds no authority today.
+> `CapabilityEngineImpl::attenuate`) — never the parent's BINDING. So a
+> later session of the same user can turn an orphaned session-bound
+> capability into a user-bound child that outlives every session.
+> Attenuating needs the owner's `CapabilityIssue`, which is unbounded in v1
+> (ADR 0007 D2) and can mint the same child directly, so the path adds no
+> authority today.
 > **Trigger:** a bounded `CapabilityIssue` (a delegated or attenuated issue
 > right, the first non-owner seat), or any consumer that treats "unrevoked"
 > as "live" (`cap list --scope user`, the app's Grants pane).

@@ -90,7 +90,9 @@ What can still stay live:
   the session, and nothing retries. This and the next line are owed/release-readiness/t13/193;
 - after a storage error past the roots, whatever was not tried yet;
 - a damaged row the close cannot start from, and what only it leads to. A damaged `revoked_at`,
-  session id or parent id can hide a row from a close that returns `Ok`.
+  session id or parent id can hide a row from a close that returns `Ok`;
+- a capability with a row below it whose id cannot be read. Its walk fails whole and is rolled back,
+  so it stays live, and so does what only such a walk reaches.
 
 A direct revoke of a capability whose grant cannot be decoded still fails: that is its own item.
 

@@ -41,4 +41,4 @@ Unverified:
 
 - At a raw create, load each handle the spec names and refuse one whose session is not the caller's, before anything is created. A handle bound to a task needs its own rule. A recipe launch passes, since it makes its handles in the caller's session.
 - Or give the broker the using session, and check the capability with that. It covers every later door too, and the record is then right. It changes `use_handle`'s signature and touches a check order that is load-bearing.
-- Separately, let a session's close revoke its handles too. That also ends the handles that rest on a user-bound capability. It does not help when the close itself fails; the startup sweep (`owed/release-readiness/t13/10`) would cover that half, and only that half.
+- Separately, let a session's close revoke its handles too. That also ends the handles that rest on a user-bound capability. It does not help when the close fails or never runs. The startup sweeps would cover that half, and only that half: `owed/release-readiness/t13/10`'s for a session still recorded open, `owed/release-readiness/t13/193`'s for one recorded closed.

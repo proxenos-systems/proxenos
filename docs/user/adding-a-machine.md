@@ -124,15 +124,17 @@ It installs nothing, and changes nothing, when:
 - a root key is already installed: a machine belongs to one mesh at a time.
   To move to another mesh, run `proxd leave`, then change the `[mesh]` table
   in `config.toml` before you join: remove the old mesh's `[[mesh.peers]]` and
-  `[[mesh.coordinators]]` entries, its `relay_urls` and `lan_discovery`
-  (`proxd join` prints that line again if the new mesh needs it), and remove
-  `relay_selection` unless it names relays of the new mesh. With only the old
-  mesh's relay names in it, `proxd join` prints no coordinator entry, the
-  machine uses no relay, and it doesn't learn of later membership changes.
-  Check that `verifier_policy` and `[mesh.entitlement]` suit the new mesh too.
-  If `ssh_agent_forward_seat`, at the top of the file, names a machine of the
-  old mesh, change or remove it. Joining the same mesh again also needs a
-  `proxd leave` first, for now;
+  `[[mesh.coordinators]]` entries, its `relay_urls`, and
+  `lan_discovery = true` if it is there (`proxd join` prints that line again
+  if the new mesh needs it). Keep `lan_discovery = false`, unless `proxd join`
+  then prints `lan_discovery = true`: in that case, replace it with the
+  printed line. Remove `relay_selection` unless it names relays of the new
+  mesh. With only the old mesh's relay names in it, `proxd join` prints no
+  coordinator entry, the machine uses no relay, and it doesn't learn of later
+  membership changes. Check that `verifier_policy` and `[mesh.entitlement]`
+  suit the new mesh too. If `ssh_agent_forward_seat`, at the top of the file,
+  names a machine of the old mesh, change or remove it. Joining the same mesh
+  again also needs a `proxd leave` first, for now;
 - `config.toml` sets `root_pub_path` or `snapshot_path` to anything other
   than the default under the state directory's `mesh` folder;
 - a root key or member list is already in place that `proxd join` didn't
