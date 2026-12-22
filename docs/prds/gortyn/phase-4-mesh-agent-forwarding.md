@@ -3175,9 +3175,10 @@ and records the plan's own mid-flight amendment:*
   longer only at a failed stream open. These are misses too: nothing heard from
   the peer within 10 s of the exchange's start, before or after the open frame;
   heard, but no stream open at 30 s; and an exchange that fails unheard, or on
-  a closed connection. The open frame is then sent again on the fresh
-  connection; no agent message has crossed by then. Proved again: runs
-  `20261222-105522Z-21360-000000` and `20261222-105529Z-27472-000000`.
+  a closed connection. An open frame that had already gone out is then sent
+  again on the fresh connection; no agent message has crossed by then. Proved
+  again: runs `20261222-105522Z-21360-000000` and
+  `20261222-105529Z-27472-000000`.
 - **P4-44d — a revoked peer's fresh connection is torn down at register.**
   Pinned at both halves: the supervisor's
   `an_agent_outbound_conn_from_a_revoked_peer_is_torn_down_at_register`

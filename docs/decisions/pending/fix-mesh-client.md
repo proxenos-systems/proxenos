@@ -30,6 +30,6 @@
 - **Decided by:** arbiter
 - **Status:** in force
 - **Question:** The review of #1015 found that a cached SSH-agent connection which still receives packets, but on which no stream can be opened, was no longer replaced, so every later request on it waited 30 seconds and failed. Should the rule "a connection that was heard is never replaced" hold for the stream's open?
-- **Decision:** No. On the agent leg, a stream still not open 30 seconds after the start counts as no answer, heard or not, and the request goes back for a fresh dial, as before #1015. Once the stream is open the rule holds: a connection that was heard is waited for and not replaced. The ssh leg keeps its behaviour; its own case is recorded as owed.
-- **Why:** Opening a stream waits only for the peer to allow one more, never for a slow link. That the connection is alive does not show that it can carry another stream.
+- **Decision:** No. On the agent leg, a stream still not open 30 seconds after the start counts as no answer, heard or not, and the request goes back for a fresh dial, as before #1015. Once the stream is open the rule holds: a connection that was heard is waited for and not replaced. The ssh leg keeps its behaviour; its own case goes into an owed item.
+- **Why:** Opening a stream waits only for the peer to allow one more. That the connection is alive does not show that it can carry another stream. Accepted with it: that permission crosses the link too, so with every stream in use on a slow link it can come after the 30 seconds, and replacing the connection then ends the streams still running, as before #1015.
 - **Supersedes:** rr-mesh-client-plan-1 (in part: the silence test on the agent leg's stream open)

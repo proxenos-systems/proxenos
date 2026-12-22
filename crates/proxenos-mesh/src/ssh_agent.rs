@@ -2092,9 +2092,11 @@ fn settle(
 ///
 /// The open step differs from the ssh leg's: heard does not save the connection
 /// there (rr-1015-review1-triage-1). An open waits only for the peer to grant
-/// stream credit, never for a slow link, so one still waiting at the deadline
-/// says that this connection carries no new stream, however alive it is. Kept,
-/// it would fail every later request the same way (gortyn/4.6 review F-56).
+/// stream credit, so one still waiting at the deadline says that this connection
+/// carries no new stream, however alive it is. Kept, it could fail every later
+/// request the same way (gortyn/4.6 review F-56). A third limit, accepted with
+/// that: the grant crosses the link too, so with all credit in use on a slow
+/// one, it can come after the deadline, and the streams still running are lost.
 ///
 /// No agent message has crossed yet, so nothing is sent twice but the open.
 /// The leg is not given the peer's other connections, so the silence test's

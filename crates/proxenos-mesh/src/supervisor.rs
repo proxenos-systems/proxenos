@@ -713,11 +713,11 @@ pub(crate) enum Event {
 /// (`agent-connection-limit`) — WARNing about an honest peer, and failing
 /// a step whenever the canonical this seat kept is one it refused.
 ///
-/// A dial that found the cached connection silent or dead joins the same
-/// flight: N requests waiting on one dead connection all miss at the same
-/// moment, which is the same burst. Each keeps that connection as its `stale`
-/// while it is parked, through both ways out: re-run onto the canonical the
-/// flight registered, or released to dial by itself when the flight failed.
+/// A dial that missed on the cached connection joins the same flight: N
+/// requests waiting on one that is silent, dead or opens no stream all miss at
+/// the same moment, which is the same burst. Each keeps that connection as its
+/// `stale` while it is parked, through both ways out: re-run onto the canonical
+/// the flight registered, or released to dial by itself when the flight failed.
 #[derive(Default)]
 struct AgentDialFlights {
     next: u64,
@@ -4175,10 +4175,12 @@ impl SupervisorCore {
     /// connection replaces it.
     ///
     /// So a request that arrives while that fresh dial is under way is still
-    /// handed the old connection, and can wait the silence test's 10 s on it
-    /// before it joins the dial. Accepted: parking it at once would keep it off
-    /// a connection that may have recovered, and would lengthen its longest
-    /// wait when the dial fails.
+    /// handed the old connection, and can wait on it before it joins the dial:
+    /// 10 s if nothing is heard on it, up to 30 s if it is heard but opens no
+    /// stream. A fresh connection that registers meanwhile closes the old one,
+    /// which ends that wait. Accepted: parking it at once would keep it off a
+    /// connection that may have recovered, and would lengthen its longest wait
+    /// when the dial fails.
     fn reusable_agent(
         &self,
         peer: MeshId,
