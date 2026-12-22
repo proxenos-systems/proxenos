@@ -365,6 +365,7 @@ impl CoordServerState {
 
     /// The advisory directory listing (current members' entries). Filtered
     /// here too, because a certificate can lapse with no install to prune it.
+    /// Takes the set's lock under the directory's, so a caller holds neither.
     pub fn directory_list(&self) -> Vec<NodeAddr> {
         let now = now_unix();
         self.directory

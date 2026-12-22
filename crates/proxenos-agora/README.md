@@ -77,7 +77,7 @@ of the certificate still counts. A lapsed member is refused as a non-member,
 its relay connections close at the next sweep, and the directory stops listing
 it. So a clock that jumps ahead after an install closes members at once. They
 are admitted again when the clock is right, unless a list was installed in
-between. A clock that cannot be read admits nobody.
+between. On a clock that cannot be read, no member is served.
 
 **When every member of a hosted mesh has lapsed, the relay is closed to that
 mesh,** the renewed list included: no member is left to publish it, and a
