@@ -341,7 +341,7 @@ pub const CONTAINER_OPT_IN_RULE: &str = "off unless enabled — the container ti
      set `allow_container = true` under `[sandbox]` in the daemon's \
      `<state_dir>/config.toml` and restart proxd";
 
-/// What the micro-VM tier's pidfd check ([`probe::vmm_pidfd`]) requires of
+/// What the micro-VM tier's pidfd check (`probe::vmm_pidfd`) requires of
 /// the host, shared verbatim by proxd's startup line and `proxenos-doctor
 /// virtualization`.
 pub const VMM_PIDFD_REQUIREMENT: &str = "the micro-VM tier needs Linux 5.10 or later and a \

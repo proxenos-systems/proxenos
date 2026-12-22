@@ -440,8 +440,9 @@ fn pidfd_report(probe: Result<(), String>) -> (String, Option<String>) {
 /// resolves and reports a version at or above the pinned line's floor, AND the
 /// host allows the pidfd calls the daemon stops a VMM with. On a
 /// capable host it prints `OK:` and exits 0; otherwise `FAIL:` with the
-/// remediation and exits 1. Self-contained (`std::fs` + a `--version`
-/// shell-out); no `proxenos-sandbox` dependency.
+/// remediation and exits 1. Self-contained (`std::fs`, a `--version`
+/// shell-out and `host_posture.rs`, compiled in); no `proxenos-sandbox`
+/// dependency.
 #[cfg(target_os = "linux")]
 fn virtualization_linux(state_dir: Option<std::path::PathBuf>) -> Result<()> {
     use std::process::Command as ProcCommand;
