@@ -24,6 +24,7 @@
 //! the door's authority is the owner's STORED pair across a restart (P4-49).
 
 use crate::common::*;
+use crate::isolated::ReapOnDrop;
 use anyhow::{Context as _, Result, ensure};
 use prost::Message as _;
 use proxenos_audit::{AuditLog as _, AuditQuery};
@@ -199,6 +200,8 @@ const EXPLICIT_SOURCE: &str =
 /// a relay-less, discovery-less `[mesh]` table with no snapshot, so the local
 /// seat is unresolvable and the door starts.
 struct DoorDaemon {
+    /// First, so it drops, and proxd is gone, before the dirs below.
+    child: Option<ReapOnDrop>,
     state: TempDir,
     /// The early lock sits beside the state dir, so `state` is made inside
     /// this temp dir and the parent is kept alive: the lock lands here and
@@ -207,7 +210,6 @@ struct DoorDaemon {
     _state_parent: TempDir,
     runtime: TempDir,
     logs: TempDir,
-    child: Option<tokio::process::Child>,
     boots: usize,
 }
 
@@ -266,16 +268,17 @@ impl DoorDaemon {
             .env("NO_COLOR", "1")
             .stdout(Stdio::from(out.try_clone()?))
             .stderr(Stdio::from(out))
-            .kill_on_drop(true)
             .spawn()
             .context("spawn proxd")?;
-        self.child = Some(child);
-        let ipc_socket = wait_for_discovery_file(
-            &self.state.path().join("socket-path"),
-            Duration::from_secs(30),
-        )
-        .await
-        .with_context(|| format!("proxd's log:\n{}", read_log(&log)))?;
+        let child = self.child.insert(ReapOnDrop(child));
+        let discovery = self.state.path().join("socket-path");
+        // The connection only proves proxd answers; each test makes its own.
+        drop(
+            attach_spawned(child, &discovery, Duration::from_secs(30))
+                .await
+                .with_context(|| format!("proxd's log:\n{}", read_log(&log)))?,
+        );
+        let ipc_socket = PathBuf::from(std::fs::read_to_string(&discovery)?.trim());
         let door = proxenos_ipc::agent_door_socket_path(&ipc_socket).context("a door path")?;
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {

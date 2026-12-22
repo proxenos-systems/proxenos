@@ -312,8 +312,8 @@ pub struct NativeLinuxBackend {
     /// The host facts as probed once at construction, for the startup line
     /// (ADR 0008 decision 3). `create` re-probes the runtime-writable ones
     /// (the three userns sysctls, the session bus, `busctl`); Landlock, the
-    /// cgroup hierarchy, systemd-as-init and the process's own user
-    /// namespace are taken from here.
+    /// cgroup hierarchy, systemd-as-init, the process's own user namespace
+    /// and whether a pidfd opens are taken from here.
     boot_facts: HostFacts,
     /// Tests pin every fact so a hermetic create does not depend on the
     /// host it runs on; `None` in production.
@@ -2110,6 +2110,7 @@ mod tests {
             max_user_namespaces_zero: false,
             systemd_booted: true,
             root_in_user_namespace: false,
+            pidfd: true,
         }
     }
 
@@ -2118,7 +2119,7 @@ mod tests {
     /// directory).
     #[tokio::test]
     async fn a_degraded_host_refuses_create_typed_before_allocating() {
-        let rows: [(&str, HostFacts, &str); 8] = [
+        let rows: [(&str, HostFacts, &str); 9] = [
             (
                 "R4 no Landlock",
                 HostFacts {
@@ -2174,6 +2175,14 @@ mod tests {
                     ..capable_host()
                 },
                 "systemd is not",
+            ),
+            (
+                "no pidfd",
+                HostFacts {
+                    pidfd: false,
+                    ..capable_host()
+                },
+                "proxd cannot open a pidfd",
             ),
             (
                 "cgroup v1, root",

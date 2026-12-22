@@ -418,12 +418,31 @@ fn firecracker_binary_from_config(body: &str) -> Result<Option<String>> {
     }
 }
 
-/// The Linux probe body (byzantion/8.1): the two capability checks that gate the
-/// micro-VM tier — `/dev/kvm` opens read-write AND the pinned `firecracker` binary
-/// resolves and reports a version at or above the pinned line's floor. On a
+/// The pidfd line of the micro-VM report and, for a failed check, the reason
+/// the tier is absent, in the daemon's own words. Pure, so the wording is
+/// testable.
+#[cfg(target_os = "linux")]
+fn pidfd_report(probe: Result<(), String>) -> (String, Option<String>) {
+    match probe {
+        Ok(()) => ("  pidfd: opens, waits and signals (OK)".to_string(), None),
+        Err(detail) => (
+            format!("  pidfd: NOT usable ({detail})"),
+            Some(format!(
+                "pidfd unavailable: {detail} ({})",
+                sandbox::host_posture::VMM_PIDFD_REQUIREMENT
+            )),
+        ),
+    }
+}
+
+/// The Linux probe body (byzantion/8.1): the three capability checks that gate the
+/// micro-VM tier — `/dev/kvm` opens read-write, the pinned `firecracker` binary
+/// resolves and reports a version at or above the pinned line's floor, AND the
+/// host allows the pidfd calls the daemon stops a VMM with. On a
 /// capable host it prints `OK:` and exits 0; otherwise `FAIL:` with the
-/// remediation and exits 1. Self-contained (`std::fs` + a `--version`
-/// shell-out); no `proxenos-sandbox` dependency.
+/// remediation and exits 1. Self-contained (`std::fs`, a `--version`
+/// shell-out and `host_posture.rs`, compiled in); no `proxenos-sandbox`
+/// dependency.
 #[cfg(target_os = "linux")]
 fn virtualization_linux(state_dir: Option<std::path::PathBuf>) -> Result<()> {
     use std::process::Command as ProcCommand;
@@ -517,7 +536,12 @@ fn virtualization_linux(state_dir: Option<std::path::PathBuf>) -> Result<()> {
         }
     }
 
-    // (3) Landlock — ADVISORY, deliberately not a gate. The tier runs fine
+    // (3) the pidfd calls, through the daemon's own probe.
+    let (line, failure) = pidfd_report(sandbox::host_posture::probe::vmm_pidfd());
+    println!("{line}");
+    failures.extend(failure);
+
+    // (4) Landlock — ADVISORY, deliberately not a gate. The tier runs fine
     // without it; what it gates is writable host `Bind` shares, which the
     // daemon refuses at create on a host that cannot arm a ruleset (the 9p
     // share server's per-thread landlock is that plane's SOLE filesystem
@@ -535,7 +559,7 @@ fn virtualization_linux(state_dir: Option<std::path::PathBuf>) -> Result<()> {
 
     if failures.is_empty() {
         println!("OK: the Linux micro-VM (Firecracker) sandbox tier is available on this host.");
-        // The third prerequisite, the guest image, is embedded in proxd and
+        // The remaining prerequisite, the guest image, is embedded in proxd and
         // this binary cannot see it (`future/0185`); say so rather than imply it.
         println!(
             "  (the guest image is embedded in proxd, which this probe cannot read; proxd's \
@@ -919,6 +943,29 @@ mod tests {
                 "{name} drifted from the daemon's copy"
             );
         }
+    }
+
+    /// owed/release-readiness/t11/05: a failed pidfd check is a reason the
+    /// tier is absent, and names the call.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_pidfd_check_reports_its_line_and_its_failure() {
+        assert_eq!(
+            pidfd_report(Ok(())),
+            ("  pidfd: opens, waits and signals (OK)".to_string(), None)
+        );
+        let detail = "pidfd_send_signal: Function not implemented (os error 38)";
+        assert_eq!(
+            pidfd_report(Err(detail.to_string())),
+            (
+                format!("  pidfd: NOT usable ({detail})"),
+                Some(format!(
+                    "pidfd unavailable: {detail} (the micro-VM tier needs Linux 5.10 or \
+                     later and a seccomp profile that allows pidfd_open, waitid and \
+                     pidfd_send_signal)"
+                ))
+            )
+        );
     }
 
     /// The floor's table, shared with the sandbox crate's
