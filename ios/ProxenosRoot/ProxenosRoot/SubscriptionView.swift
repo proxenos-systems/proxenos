@@ -187,8 +187,12 @@ struct SubscriptionView: View {
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                         // A reserved slot, as the status row is: hidden words
-                        // keep their space.
-                        if line.shown { words } else { words.hidden() }
+                        // keep their space, and VoiceOver must not read them.
+                        if line.shown {
+                            words
+                        } else {
+                            words.hidden().accessibilityHidden(true)
+                        }
                     }
                 }
                 Spacer()
