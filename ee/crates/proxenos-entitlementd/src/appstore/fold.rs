@@ -29,11 +29,12 @@
 //!    keeps what they paid for until `current_period_end`. "Cancellation stops
 //!    minting" is realized by the `EXPIRED` that follows (≈5 minutes later under
 //!    accelerated sandbox renewals, a month later in production). It CAN
-//!    advance the period of an ACTIVE row: its transaction is the
-//!    subscription's latest, and when that names a later period than the row
-//!    holds, the period is folded
-//!    with the stamp (a stamp that would advance the row is never stored
-//!    without its period).
+//!    advance the period: its transaction is the subscription's latest, and
+//!    when that names a later period than an ACTIVE row holds, the period is
+//!    folded with the stamp (a stamp that would advance an active row is never
+//!    stored without its period). On an INACTIVE row the same holds only while
+//!    that later period was still running when Apple signed it: the subscriber
+//!    lapsed and paid again, and the purchase notice has not arrived yet.
 //! 3. **Ordering is by the transaction's own `signedDate`, and it governs what
 //!    TAKES entitlement away — not what extends it.** Apple retries for days
 //!    and does not guarantee order, so an `EXPIRED` delivered after a
@@ -277,25 +278,33 @@ pub fn fold(event: &NotificationEvent, row: Option<&Subscription>) -> RowMutatio
         // advance an active row is stored without the period its artifact
         // carries.
         //
-        // An INACTIVE row is only touched, as before. This type says nothing
-        // about whether a subscription Apple ended has started again, so it
-        // must not revive one (and refill its rebind budget): that takes a
-        // `SUBSCRIBED`, a `DID_RENEW` or the phone presenting the purchase.
+        // An INACTIVE row is switched on only by a later period that was still
+        // running when Apple signed the event: the subscriber paid again, and
+        // the `SUBSCRIBED` that says so was overtaken (t13/76). Touching the
+        // row instead would stamp it past that `SUBSCRIBED`, which would then
+        // be stale, and the paid period would never be folded. "Running" is
+        // judged by the event's own stamp, so no host clock decides it. A
+        // refund cannot come back this way: a revoked transaction returned
+        // above, and one signed before the refund is not fresher than the row.
         kind::DID_CHANGE_RENEWAL_STATUS => {
             let carried_later = transaction
                 .expires_date
                 .map(|expires_ms| expires_ms.div_euclid(1000))
                 .filter(|end| advances_past(row, *end));
-            match (fresher, carried_later, row.status) {
-                (true, Some(current_period_end), SubscriptionStatus::Active) => {
+            let signed_at = transaction.signed_date.div_euclid(1000);
+            match (fresher, carried_later) {
+                (true, Some(current_period_end))
+                    if row.status == SubscriptionStatus::Active
+                        || signed_at < current_period_end =>
+                {
                     RowMutation::Renew {
                         current_period_end,
                         plan: transaction.product_id.clone(),
                         last_event_signed_date: stamp,
                     }
                 }
-                (true, _, _) => RowMutation::Touch,
-                (false, _, _) => stale(),
+                (true, _) => RowMutation::Touch,
+                (false, _) => stale(),
             }
         }
         _ => RowMutation::None {
@@ -447,12 +456,6 @@ mod tests {
         assert!(behind.current_period_end < Some(EXPIRES_MS / 1000));
         assert_eq!(decide(&behind), folded);
 
-        // An INACTIVE row is only touched: this type never revives a row
-        // Apple ended, whatever period its transaction names.
-        let mut lapsed = row(Some(SIGNED_MS - 1));
-        lapsed.status = SubscriptionStatus::Inactive;
-        assert_eq!(decide(&lapsed), RowMutation::Touch);
-
         // Not newer than what the row folded: nothing is written, no stamp.
         assert_eq!(
             decide(&row(Some(SIGNED_MS))),
@@ -465,6 +468,122 @@ mod tests {
         let mut level = row(Some(SIGNED_MS - 1));
         level.current_period_end = Some(EXPIRES_MS / 1000);
         assert_eq!(decide(&level), RowMutation::Touch);
+    }
+
+    /// An INACTIVE row: a status change switches it on only for a later period
+    /// that was still running when Apple signed the event (t13/76). The bound
+    /// is exclusive, as everywhere: a period ending in the signing second has
+    /// ended.
+    #[test]
+    fn a_status_change_revives_a_lapsed_row_only_for_a_running_later_period() {
+        let n = notification("DID_CHANGE_RENEWAL_STATUS", Some("AUTO_RENEW_DISABLED"));
+        let signed_s = SIGNED_MS / 1000;
+        let held = signed_s - 1_000;
+        let renewed_to = |end: i64| RowMutation::Renew {
+            current_period_end: end,
+            plan: "relay.monthly".to_string(),
+            last_event_signed_date: SIGNED_MS,
+        };
+        let stale = RowMutation::None {
+            reason: "stale_event",
+        };
+        for (what, row_stamp, end, expected) in [
+            (
+                "a later period, running",
+                SIGNED_MS - 1,
+                EXPIRES_MS / 1000,
+                renewed_to(EXPIRES_MS / 1000),
+            ),
+            (
+                "a later period with one second left",
+                SIGNED_MS - 1,
+                signed_s + 1,
+                renewed_to(signed_s + 1),
+            ),
+            (
+                "a later period ending in the signing second",
+                SIGNED_MS - 1,
+                signed_s,
+                RowMutation::Touch,
+            ),
+            (
+                "a later period already over",
+                SIGNED_MS - 1,
+                held + 1,
+                RowMutation::Touch,
+            ),
+            (
+                "the period the row holds",
+                SIGNED_MS - 1,
+                held,
+                RowMutation::Touch,
+            ),
+            (
+                "a running period, but not fresher",
+                SIGNED_MS,
+                EXPIRES_MS / 1000,
+                stale,
+            ),
+        ] {
+            let mut lapsed = row(Some(row_stamp));
+            lapsed.status = SubscriptionStatus::Inactive;
+            lapsed.current_period_end = Some(held);
+            let mut txn = transaction(SIGNED_MS);
+            txn.expires_date = Some(end * 1000);
+            assert_eq!(
+                fold(
+                    &NotificationEvent {
+                        notification: &n,
+                        transaction: Some(&txn),
+                    },
+                    Some(&lapsed),
+                ),
+                expected,
+                "{what}"
+            );
+        }
+    }
+
+    /// A status change does not undo a refund. It carries the revoked
+    /// transaction, or was signed before the refund, or names no later period
+    /// than the refunded one. Only a new purchase, a later period Apple signed
+    /// after the refund, switches the row on.
+    #[test]
+    fn a_status_change_does_not_undo_a_refund() {
+        let n = notification("DID_CHANGE_RENEWAL_STATUS", Some("AUTO_RENEW_DISABLED"));
+        let mut refunded = row(Some(SIGNED_MS));
+        refunded.status = SubscriptionStatus::Inactive;
+        let held = refunded.current_period_end.expect("period");
+        let decide = |txn: &TransactionPayload| {
+            fold(
+                &NotificationEvent {
+                    notification: &n,
+                    transaction: Some(txn),
+                },
+                Some(&refunded),
+            )
+        };
+
+        let mut revoked = transaction(SIGNED_MS + 1);
+        revoked.revocation_date = Some(SIGNED_MS);
+        assert_eq!(decide(&revoked), RowMutation::Deactivate);
+
+        assert_eq!(
+            decide(&transaction(SIGNED_MS - 1)),
+            RowMutation::None {
+                reason: "stale_event"
+            }
+        );
+
+        let mut same_period = transaction(SIGNED_MS + 1);
+        same_period.expires_date = Some(held * 1000);
+        assert!(SIGNED_MS / 1000 < held, "the refunded period still runs");
+        assert_eq!(decide(&same_period), RowMutation::Touch);
+
+        assert!(matches!(
+            decide(&transaction(SIGNED_MS + 1)),
+            RowMutation::Renew { .. }
+        ));
     }
 
     /// A refund is immediate — unlike a cancellation, there is no paid-for
