@@ -1088,17 +1088,31 @@ impl NativeWindowsVmBackend {
         Ok(sandbox)
     }
 
-    /// A create failure after `create_uvm`: ask the helper to stop the UVM
-    /// (its result otherwise ignored, as before the harness image) and
-    /// release the image only if the helper confirmed the stop.
+    /// A create failure after `create_uvm`, with no row written: ask the
+    /// helper to stop the UVM, up to [`RECONCILE_SHUTDOWN_ATTEMPTS`] times,
+    /// and release the image only if the helper confirmed the stop. After that
+    /// nothing asks again: no row names this UVM (owed
+    /// release-readiness/t6/06).
+    ///
+    /// The create's error waits for this. One stop takes the helper up to 60 s,
+    /// so three that all time out take about 3 minutes; stops that fail at once
+    /// add about 3 s. There is no overall ceiling: reconcile's
+    /// [`RECONCILE_SHUTDOWN_DEADLINE`] is shorter than one slow stop.
     async fn stop_after_failed_create(
         &self,
         vm_id: Guid,
         sandbox_id: SandboxId,
         image: Option<HarnessImageHold>,
     ) {
-        let stopped = self.helper.shutdown_uvm(vm_id).await.is_ok();
-        settle_harness_image(image, stopped, &self.stranded_images, sandbox_id);
+        let failures = self
+            .shut_down_uvms("windows create", vec![(sandbox_id, vm_id)])
+            .await;
+        settle_harness_image(
+            image,
+            failures.is_empty(),
+            &self.stranded_images,
+            sandbox_id,
+        );
     }
 
     async fn audit_create_failed(
@@ -1503,7 +1517,7 @@ impl NativeWindowsVmBackend {
         let targets = uvm_shutdown_targets(&active);
         let shutdown_failures = match tokio::time::timeout(
             RECONCILE_SHUTDOWN_DEADLINE,
-            self.shutdown_survivors(targets.clone()),
+            self.shut_down_uvms("windows reconcile", targets.clone()),
         )
         .await
         {
@@ -1589,10 +1603,15 @@ impl NativeWindowsVmBackend {
         }
     }
 
-    /// Ask the helper to shut down each surviving UVM, retrying the whole pass
+    /// Ask the helper to shut down each target UVM, retrying the whole pass
     /// over only the still-failing targets. Returns one description per target
-    /// that never succeeded (empty ⇒ every addressable survivor is down).
-    async fn shutdown_survivors(&self, mut targets: Vec<(SandboxId, Guid)>) -> Vec<String> {
+    /// that never succeeded (empty ⇒ every target is down). `during` opens the
+    /// log lines: startup reconcile, or a failed create.
+    async fn shut_down_uvms(
+        &self,
+        during: &str,
+        mut targets: Vec<(SandboxId, Guid)>,
+    ) -> Vec<String> {
         let mut backoff = RECONCILE_SHUTDOWN_BACKOFF;
         let mut failures = Vec::new();
         for attempt in 1..=RECONCILE_SHUTDOWN_ATTEMPTS {
@@ -1603,7 +1622,7 @@ impl NativeWindowsVmBackend {
                     sandbox_id = %sandbox_id,
                     vm_id = %vm_id,
                     attempt,
-                    "windows reconcile: asking the helper to shut down a surviving UVM"
+                    "{during}: asking the helper to shut down a UVM"
                 );
                 if let Err(e) = self.helper.shutdown_uvm(vm_id).await {
                     tracing::warn!(
@@ -1611,7 +1630,7 @@ impl NativeWindowsVmBackend {
                         vm_id = %vm_id,
                         attempt,
                         error = format!("{e:#}"),
-                        "windows reconcile: helper shutdown failed"
+                        "{during}: helper shutdown failed"
                     );
                     failures.push(format!("{sandbox_id} ({vm_id}): {e:#}"));
                     still_failing.push((sandbox_id, vm_id));
@@ -1632,7 +1651,8 @@ impl NativeWindowsVmBackend {
 
 /// How many times startup reconcile asks the helper to shut a surviving UVM
 /// down before starting degraded. The helper is an AutoStart service and proxd
-/// starts at login, so the first attempt can lose a benign race.
+/// starts at login, so the first attempt can lose a benign race. A failed
+/// create's stop takes the same number, which is not measured for it.
 const RECONCILE_SHUTDOWN_ATTEMPTS: u32 = 3;
 
 /// Pause after a failed reconcile shutdown pass, doubled each attempt.
@@ -3723,6 +3743,73 @@ mod tests {
             std::process::id(),
             Uuid::new_v4()
         )
+    }
+
+    /// Run `stop_after_failed_create` on a harness image this launch created,
+    /// with the helper answering `replies` in turn, and then no request more.
+    /// Until the last answer the image is held. Returns the temp dir that keeps
+    /// the file, the image's path and the backend. The temp dir is first so that
+    /// a caller drops it last: the backend holds the store open, and an image
+    /// whose stop was not confirmed.
+    async fn failed_create_stop(
+        replies: &[FakeReply],
+    ) -> (TempDir, PathBuf, Arc<NativeWindowsVmBackend>) {
+        let tmp = TempDir::new().unwrap();
+        let pipe = scripted_helper_pipe("failed-create");
+        let mut helper = ScriptedHelper::serve(&pipe);
+        let env = test_env_with_helper(&tmp, HelperClient::new(pipe)).await;
+        let image = tmp.path().join("harness_image.vhdx");
+        let owner_sid = proxenos_hcs::current_user_sid().unwrap();
+        let vm_id = Guid::from_bytes(*Uuid::new_v4().as_bytes());
+        let (hold, _) = HarnessImageHold::open(&image, &owner_sid, vm_id).unwrap();
+
+        let stop = tokio::spawn({
+            let backend = Arc::clone(&env.backend);
+            async move {
+                backend
+                    .stop_after_failed_create(vm_id, SandboxId(Uuid::new_v4()), Some(hold))
+                    .await;
+            }
+        });
+        for (n, reply) in replies.iter().enumerate() {
+            let what = format!("stop {} of {}", n + 1, replies.len());
+            let answer = helper.hold_next(vm_id, &what).await;
+            assert!(image.exists(), "{what}: the image is held until the answer");
+            answer.send(*reply).unwrap();
+        }
+        tokio::time::timeout(Duration::from_secs(20), stop)
+            .await
+            .expect("the failed create returns")
+            .unwrap();
+        helper.assert_no_request(Duration::from_millis(200)).await;
+        (tmp, image, Arc::clone(&env.backend))
+    }
+
+    /// A create that failed before its row was written has only this stop to
+    /// end its UVM (owed release-readiness/t6/04, t6/06): refused twice, it is
+    /// asked a third time, and that confirmation releases the image. The
+    /// release deletes the file, since no UVM started on it.
+    #[tokio::test]
+    async fn a_failed_creates_stop_is_asked_until_it_is_confirmed() {
+        use FakeReply::{Confirm, Refuse};
+        let (_tmp, image, backend) = failed_create_stop(&[Refuse, Refuse, Confirm]).await;
+        assert!(!image.exists(), "a confirmed stop releases the image");
+        assert!(backend.stranded_images.lock().unwrap().is_empty());
+    }
+
+    /// Refused three times, it is not asked again, and the image stays locked:
+    /// the UVM may still be running on it.
+    #[tokio::test]
+    async fn a_failed_creates_unconfirmed_stop_keeps_the_image_held() {
+        let (_tmp, image, backend) = failed_create_stop(&[FakeReply::Refuse; 3]).await;
+        assert!(image.exists());
+        assert_eq!(backend.stranded_images.lock().unwrap().len(), 1);
+        let owner_sid = proxenos_hcs::current_user_sid().unwrap();
+        let other = Guid::from_bytes(*Uuid::new_v4().as_bytes());
+        assert!(
+            HarnessImageHold::open(&image, &owner_sid, other).is_err(),
+            "the image is still locked"
+        );
     }
 
     /// The retry schedules the hermetic wall-clock tests hand the supervisor.

@@ -48,7 +48,7 @@ mod service;
 
 pub use document::{
     ComputeSystemDocument, DiskAttachment, PLAN9_PORT, SID_LOCAL_SYSTEM, SID_VIRTUAL_MACHINES,
-    document_disk_attachments, scoped_dacl,
+    check_document_keys, document_disk_attachments, scoped_dacl,
 };
 pub use error::HcsError;
 pub use image::{
