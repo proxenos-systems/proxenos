@@ -360,38 +360,60 @@ async fn a_mesh_dial_waiting_at_the_stop_leaves_a_whole_close() {
     assert_eq!(answer_to(client).await, "", "the upstream did not fail");
 }
 
+/// One mesh dial that fails with `failure` once the stop has begun, and what the
+/// client was sent. The stop's own arm and the failed dial are ready together,
+/// and either can win: a test of the failed dial needs many rounds.
+async fn a_dial_that_fails_at_the_stop(round: usize, failure: MeshDialFailure) -> String {
+    let (rig, held) = held_rig(true, Hold::BeforeAllowed).await;
+    rig.seam.script_dial(DialScript::Fail(failure));
+    let a = arm(&rig, None).await;
+    let (client, task) = ask(&rig, a.sandbox, &format!("{SEAT}.mesh"), 22).await;
+    tokio::time::timeout(PATIENCE, held.parked.notified())
+        .await
+        .expect("the allowed event reaches the log");
+    rig.shutdown.cancel();
+    held.release.notify_one();
+
+    let dir = stop(rig).await;
+    task.abort();
+    let left = left_behind(dir.path(), a.sandbox).await;
+    assert_eq!(
+        left,
+        (1, true),
+        "round {round}: (close events, the row has an end)"
+    );
+    answer_to(client).await
+}
+
 /// The stop fails the dial itself: it closes the mesh too. That is not reported
-/// as a failed dial either. The stop's own arm and the failed dial are ready
-/// together, and one round sees the failed dial only when it wins, about every
-/// second time.
+/// as a failed dial either.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_dial_the_stop_fails_is_not_reported_as_failed() {
     for round in 0..20 {
-        let (rig, held) = held_rig(true, Hold::BeforeAllowed).await;
-        rig.seam
-            .script_dial(DialScript::Fail(MeshDialFailure::Dial("closed".into())));
-        let a = arm(&rig, None).await;
-        let (client, task) = ask(&rig, a.sandbox, &format!("{SEAT}.mesh"), 22).await;
-        tokio::time::timeout(PATIENCE, held.parked.notified())
-            .await
-            .expect("the allowed event reaches the log");
-        rig.shutdown.cancel();
-        held.release.notify_one();
-
-        let dir = stop(rig).await;
-        task.abort();
-        let left = left_behind(dir.path(), a.sandbox).await;
+        let failure = MeshDialFailure::Dial("closed".into());
         assert_eq!(
-            left,
-            (1, true),
-            "round {round}: (close events, the row has an end)"
-        );
-        assert_eq!(
-            answer_to(client).await,
+            a_dial_that_fails_at_the_stop(round, failure).await,
             "",
             "round {round}: the dial did not fail"
         );
     }
+}
+
+/// The stop cannot make a seat's host key wrong, so that failure is still
+/// reported during the stop. At least one round, not each: the stop's own arm
+/// wins the others, and they are sent nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_host_key_failure_during_the_stop_is_still_reported() {
+    let mut answers = Vec::new();
+    for round in 0..20 {
+        let failure = MeshDialFailure::HostKey("host key pin mismatch".into());
+        answers.push(a_dial_that_fails_at_the_stop(round, failure).await);
+    }
+    assert!(
+        answers.iter().any(|answer| answer
+            .starts_with("HTTP/1.1 403 Forbidden (proxenos: mesh_host_key_unverified)")),
+        "no round reported the host key: {answers:?}"
+    );
 }
 
 /// The stop ends a connection whose client stops reading inside its status

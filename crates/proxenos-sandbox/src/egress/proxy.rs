@@ -497,10 +497,12 @@ pub(super) async fn serve<S>(
                     )
                     .await;
                 }
-                // proxd's stop closes the mesh too, so a dial that fails after
-                // the stop began did not fail by itself. Asked here, with the
-                // failure in hand, because the stop always comes before it.
-                Err(_) if proxy.shutdown.is_cancelled() => {
+                // proxd's stop closes the mesh too, so it can fail the dial
+                // itself. Asked here, with the failure in hand, because the
+                // stop always comes before it. Only this class can come from
+                // the stop: a refusal is the target's own answer, and the host
+                // key is judged once the dial has succeeded.
+                Err(MeshDialFailure::Dial(_)) if proxy.shutdown.is_cancelled() => {
                     stopped_while_opening(proxy, sandbox_id, &reg, &event_id, client, started)
                         .await;
                 }
