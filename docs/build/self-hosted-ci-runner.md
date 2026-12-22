@@ -1032,10 +1032,11 @@ preserves the glibc floor, not a convenience.
   unbounded (degraded, never failing). `--security-opt label=disable` because
   FCOS SELinux is enforcing and `:Z` would relabel a ~20 GB target per run.
 - **Artifact staging:** the build script's optional `APPIMAGE_OUT` copies the
-  final AppImage to a workspace-relative dir, giving the upload step one path
-  valid on both environments (the container's target dir is not host-visible
-  at `target/...`). Optional so `release.yml` — which uploads updater
-  artifacts straight from the target dir, and stays hosted — is untouched.
+  final AppImage to a workspace-relative dir, a path valid on both
+  environments (the container's target dir is not host-visible at
+  `target/...`). CI set it for its AppImage upload; the job no longer uploads
+  one, so nothing in CI sets it. Optional so `release.yml` — which uploads
+  updater artifacts straight from the target dir, and stays hosted — is untouched.
 - **Checkout keeps the `linux` job's `clean:` guard** (milestone-8 row): the
   two jobs share a `_work` checkout, and a default clean here would wipe the
   other job's warm target on every run.

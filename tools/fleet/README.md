@@ -137,8 +137,9 @@ tools/fleet/fleet-lock.sh --self-test    # prove the lock still engages
     proxd at, or CI's `firecracker-guest-image` artifact for that commit (the
     `guest-image-firecracker` job; `gh run download <run> -n
     firecracker-guest-image`). CI keeps it for ONE day (`retention-days: 1`).
-    After that, rebuild it with `assets/firecracker-guest/build.sh` or re-run
-    CI for the commit. Put it on its own path: never overwrite an image
+    A push to main uploads none: for a commit on main, take the run the merge
+    queue made for it. After that day, rebuild it with
+    `assets/firecracker-guest/build.sh` or re-run CI for the commit. Put it on its own path: never overwrite an image
     another run may be using. Then point the variable at it and rebuild proxd.
   - **A quick catch, one way only:** an image whose mtime
     (`ls -l --time-style=full-iso <image>`) is older than

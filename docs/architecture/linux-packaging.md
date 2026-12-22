@@ -536,7 +536,7 @@ right vehicle for *this* app even on a Flatpak-first distro.
   glibc floor; one job until 2026-10-08, split so the checks run beside the
   bundle build rather than in front of it): both install webkit2gtk-4.1 + the
   link deps; `linux-app-check` runs the desktop clippy/test/doc gates and
-  `linux-app-build` builds + uploads the AppImage. Both use the documented
+  `linux-app-build` builds the AppImage and uploads none. Both use the documented
   **empty base-image hatch** (`PROXENOS_PREBUILT_BASE_IMAGE` → an empty file)
   so `proxd` links without podman/musl — the jobs prove the desktop compile +
   the bundle structure, not the sandbox runtime (the real base image is a
@@ -544,11 +544,9 @@ right vehicle for *this* app even on a Flatpak-first distro.
   every run but a push to main (PRs, the merge queue) the AppImage is built
   **unoptimized**: the workspace crates at opt-level 0, every dependency as
   optimized as main builds it (`PROXENOS_APPIMAGE_UNOPTIMIZED=1`; the script
-  carries the measurements). The artifact is then
-  `proxenos-appimage-unoptimized` (kept 3 days) and the run summary says so.
-  A push to main builds it fully optimized as `proxenos-appimage` (kept 14
-  days), once per merged tree, and `release.yml` ships its own. The trade:
-  under the merge queue, a failure only the optimized build hits (a cold
+  carries the measurements), and the run summary says so. A push to main builds
+  it fully optimized, once per merged tree, and `release.yml` ships its own.
+  The trade: under the merge queue, a failure only the optimized build hits (a cold
   build past the timeout, disk, a link error) first shows on main's push
   run, after the merge, and turns main's `ci-gate` red; the queue run no
   longer catches it. Accepted (operator, 2026-10-08) over building the

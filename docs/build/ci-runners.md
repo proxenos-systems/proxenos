@@ -217,10 +217,9 @@ a runner is added or relabelled (2026-12-11: none of the 7 does).
   A second dispatch of the same commit waits for the first rather than
   cancelling it. `selfhost update --from latest` resolves the newest main
   commit with a ci.yml `workflow_dispatch` run, or failing that a `push` run
-  (the producers rode every push until 2026-10-14; those bundles stay
-  installable for their 14 days), whose `proxd-artifact-<os>` job succeeded
-  — per-platform, exact job-name match. Commits whose runs built no bundle
-  cost the walk no budget. Producers are hosted-only by trust design.
+  (the producers rode every push until 2026-10-14), whose
+  `proxd-artifact-<os>` job succeeded — per-platform, exact job-name match.
+  Commits whose runs built no bundle cost the walk no budget. Producers are hosted-only by trust design.
   `--from run:<id>` / `branch:<name>` install a pre-merge branch bundle
   instead — UNATTESTED by design, so every invocation requires the explicit
   `--accept-unattested` ack; checksums, os/arch, and the manifest commit
