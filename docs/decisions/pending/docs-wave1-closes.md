@@ -25,9 +25,9 @@
 - **Date:** 2026-12-21
 - **Decided by:** operator
 - **Status:** in force
-- **Question:** The security posture statement names every open item of its kind that is accepted rather than fixed. When a create on Windows fails and the stops asked for after it fail too, the VM may keep running untracked until the helper restarts, and if the daemon ends before such a VM is confirmed stopped, its harness image is released (owed t6/06, read from the code and not reproduced). Fix it first, or accept it and name it?
+- **Question:** The security posture statement names every open item of its kind that is accepted rather than fixed. When a create on Windows fails and the stops asked for after it fail too, the VM may keep running untracked until the helper restarts, and if the daemon ends before such a VM is confirmed stopped, its harness image is released (owed t6/06, read from the code and not reproduced). A failed create alone can also leave a VM that was made and never started. Fix it first, or accept it and name it?
 - **Decision:** Accept it and name it, in place of the t6/04 row, which goes because that item is fixed. The item stays open.
-- **Why:** The operator picked the recommended option and gave no reasons of their own. The reason on record is the arbiter's: it takes a failed create and a failed stop together, no exec reaches such a VM, and its worker's own exclusive open of the image still blocks a second attach.
+- **Why:** The operator picked the recommended option and gave no reasons of their own. The reason on record is the arbiter's: a VM is left running only when a create fails and its stops fail or are cut short as well, no exec reaches a VM that a failed create left, and a running one's worker still blocks a second attach by its own exclusive open of the image.
 - **Supersedes:** none
 
 ### rr-ios-storekit-check-1 — one check by hand in Apple's sandbox
@@ -55,7 +55,7 @@
 - **Date:** 2026-12-21
 - **Decided by:** operator
 - **Status:** in force
-- **Question:** The release workflow restores no cache since #1002. In `ci.yml`, the three jobs that build and attest the proxd bundles, and the jobs that feed them, still restore caches (owed t9/155). When must that be fixed?
+- **Question:** The release workflow restores no cache since #1002. In `ci.yml`, the three jobs that build and attest the proxd bundles, and the jobs that feed them, still restore caches (owed t9/155). `selfhost update --from latest` installs those bundles on seats. When must that be fixed?
 - **Decision:** After 1.0.
-- **Why:** The operator picked the recommended option and gave no reasons of their own. The reason on record is the arbiter's: the bundles `ci.yml` makes are not the release files.
+- **Why:** The operator picked the recommended option and gave no reasons of their own. The reason on record is the arbiter's: planting a cache entry takes code that already ran in a job on `main`, and these bundles are not the release files. The operator was first asked without the fact that seats install them, was then told it, and kept the answer.
 - **Supersedes:** none
