@@ -371,11 +371,16 @@ impl AgoraState {
             .epoch()
     }
 
-    /// Whether `id` is in the installed set (the sweeps' membership probe).
-    /// Fail closed on a poisoned lock, like every other consumer of the
-    /// shared set.
+    /// Whether `id` is a member now: in the installed set, its certificate not
+    /// lapsed. Fail closed on a poisoned lock, like every other consumer of
+    /// the shared set.
     pub fn is_member(&self, id: &[u8; 32]) -> bool {
         self.coord.is_member(id)
+    }
+
+    /// [`is_member`](Self::is_member) at an instant the caller already holds.
+    pub fn is_member_at(&self, id: &[u8; 32], now: u64) -> bool {
+        self.coord.is_member_at(id, now)
     }
 
     /// Whether the installed membership set is empty — the input to a hosted

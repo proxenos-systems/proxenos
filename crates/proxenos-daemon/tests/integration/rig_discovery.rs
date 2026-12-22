@@ -4,7 +4,8 @@
 //! Pins for the shared rig's [`attach_spawned`] (owed/release-readiness/t13/122):
 //! a failed attach kills and reaps its child before the error returns, and a
 //! child that exits during the wait fails the attach at once. A wait that times
-//! out says what it found (owed/release-readiness/t9/144). A stand-in child
+//! out says what it found (owed/release-readiness/t9/144), and a test body that
+//! panics leaves no child behind ([`ReapOnDrop`], t13/123). A stand-in child
 //! (`sleep`, `sh`) takes proxd's place, so the timing is the test's own and no
 //! daemon start is involved. And pins for the rig's one macOS guest unpack
 //! ([`clone_shared_macos_guest`](crate::common::clone_shared_macos_guest)):
@@ -12,6 +13,7 @@
 //! again.
 
 use crate::common::attach_spawned;
+use crate::isolated::ReapOnDrop;
 use anyhow::{Context, Result, anyhow};
 use std::process::Stdio;
 use std::time::Duration;
@@ -100,6 +102,44 @@ async fn a_timed_out_wait_says_what_it_found() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn a_panicking_body_leaves_no_live_child() -> Result<()> {
+    // Entered, never driven: a running tokio runtime reaps the children that
+    // were dropped unreaped, which would hide a guard that does not wait.
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let _entered = runtime.enter();
+    let child = Command::new("sleep")
+        .arg("60")
+        .stdin(Stdio::null())
+        .spawn()?;
+    let child = ReapOnDrop(child);
+    let pid = child.id().context("the child has no pid")?.to_string();
+    let body = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+        let _child = child;
+        panic!("a test body's failed assertion");
+    }));
+    // As above: an unreaped zombie still answers `kill -0`.
+    let signal = |signal: &str| {
+        std::process::Command::new("kill")
+            .args([signal, &pid])
+            .stderr(Stdio::null())
+            .status()
+    };
+    let still_there = signal("-0")?.success();
+    if still_there {
+        // Leave nothing behind whatever the verdict.
+        let _ = signal("-KILL");
+    }
+    anyhow::ensure!(body.is_err(), "the body did not panic");
+    anyhow::ensure!(
+        !still_there,
+        "the child was still running, or unreaped, after the body's panic"
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_child_that_exits_fails_the_attach_at_once() -> Result<()> {
     let dir = TempDir::new()?;
@@ -124,6 +164,11 @@ async fn a_child_that_exits_fails_the_attach_at_once() -> Result<()> {
         text.contains("exited before its discovery file appeared")
             && text.contains("exit status: 7"),
         "unexpected error: {text}"
+    );
+    // The child ended by itself: the kill that follows must not be blamed.
+    anyhow::ensure!(
+        !text.contains("killing or reaping proxd failed"),
+        "a failed kill that never happened: {text}"
     );
     anyhow::ensure!(elapsed < PROMPT, "the attach took {elapsed:?}");
     Ok(())

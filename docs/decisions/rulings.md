@@ -8736,7 +8736,7 @@ Field meanings:
 
 - **Date:** 2026-11-09
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-entitlement-notice-1
 - **Question:** The local pre-check found that rr-rust-privacy-14's hold compares Apple's stamp with the row's stored period end, and the stored period can lag: a renewal-status notification was folded as a touch, storing its stamp without the later period it carried. A renewed, paid subscription whose renewal notice was not folded yet could then be deleted. Change the fold, weaken the stated promise, or leave such an event unstamped?
 - **Decision:** Change the fold: a fresher renewal-status notification carrying a later period is folded as a renewal, on an active row only. The fold change was one commit before the first push; the active-row limit came from this PR's review and was approved under rr-rust-privacy-17. An inactive row is only touched, as before: this type never revives a row Apple ended. The README's wording of the hold was approved with it: the promise is stated for a subscription the service knows to be running, and two cases it cannot protect are named (a resume no Apple event has reported, and a row judged by a stale stored period).
 - **Why:** The operator approved the commit without adding reasons. The reasons on record are the builder's: it removes the cause (a stamp stored without its period), and a lost renewal notice then heals at the next renewal-status change too, not only at the next renewal or when the phone presents the purchase.

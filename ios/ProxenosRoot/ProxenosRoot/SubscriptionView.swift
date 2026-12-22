@@ -180,11 +180,19 @@ struct SubscriptionView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(product.displayName)
                     if let offer = product.subscription?.introductoryOffer,
-                        let line = introductoryDescription(offer)
+                        let line = introductoryDescription(
+                            offer, eligible: store.introEligible[product.id])
                     {
-                        Text(line)
+                        let words = Text(line.words)
                             .font(.footnote)
                             .foregroundStyle(.secondary)
+                        // A reserved slot, as the status row is: hidden words
+                        // keep their space, and VoiceOver must not read them.
+                        if line.shown {
+                            words
+                        } else {
+                            words.hidden().accessibilityHidden(true)
+                        }
                     }
                 }
                 Spacer()
@@ -201,8 +209,8 @@ struct SubscriptionView: View {
     }
 
     private func introductoryDescription(
-        _ offer: Product.SubscriptionOffer
-    ) -> String? {
+        _ offer: Product.SubscriptionOffer, eligible: Bool?
+    ) -> PeriodText.IntroLine? {
         guard let unit = offer.period.unit.text else { return nil }
         let mode: PeriodText.OfferMode
         switch offer.paymentMode {
@@ -211,7 +219,8 @@ struct SubscriptionView: View {
         case .payUpFront: mode = .payUpFront
         default: return nil
         }
-        return PeriodText.introLine(mode: mode, unit: unit, value: offer.period.value)
+        return PeriodText.introLine(
+            mode: mode, unit: unit, value: offer.period.value, eligible: eligible)
     }
 }
 

@@ -1652,8 +1652,9 @@ See also `docs/architecture/sandboxing.md`,
     ACTIVE row for a sub-100 ms window; the row converges without operator
     action. The tier probes for pidfd
     support at startup (`probe_pidfd`: `pidfd_open` with `PIDFD_NONBLOCK`,
-    Linux 5.10, and a non-reaping `waitid(P_PIDFD)`); a host without it has no
-    micro-VM tier, named in the posture line.
+    Linux 5.10, a non-reaping `waitid(P_PIDFD)` and a harmless signal through
+    the pidfd); a host without it has no micro-VM tier, named in the posture
+    line.
   The `Arc::ptr_eq` "same gate" recheck under the mutex is belt-and-braces,
   not the guard against a replaced sandbox: a `SandboxId` is a fresh v4 UUID
   and every supervisor removes by id, so the entry cannot have been replaced
@@ -3523,7 +3524,8 @@ decisions in `docs/prds/v1.0/phase-10-design-notes.md`.
   Wayland — and unaffected by `WEBKIT_DISABLE_DMABUF_RENDERER`/compositing/sw-GL).
   `build-app-appimage-linux.sh` repacks the AppImage as a **HARD, non-optional**
   post-build step — extract → delete `usr/lib/libwayland-*.so*` + `libepoxy.so*` →
-  repack with the tauri-downloaded `appimagetool` — so the host's modern copies
+  repack with the sha256-checked `appimagetool` and type-2 runtime the build
+  fetches — so the host's modern copies
   load (the standard AppImage posture for driver/display-server libs; the
   libEGL/libGL/libgbm/libdrm *vendor* libs are already excluded, only the glue is
   the problem). The repack also **asserts the type-2 runtime** (`--appimage-version`

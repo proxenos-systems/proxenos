@@ -69,7 +69,36 @@ never warms. Recovery from a clock that was ahead is one of two things:
 - deploy a boot file with a GREATER epoch, then SIGHUP.
 
 A SIGHUP of the same file does nothing: identical bytes are already current.
-The box contract that prevents both:
+
+**A membership also ends between installs, when its certificate does.** Agora
+judges every member against this box's clock at each new connection, at each
+coordinator request and on each sweep, with no skew allowance; the last second
+of the certificate still counts. A lapsed member is refused as a non-member,
+its relay connections close at the next sweep, and the directory stops listing
+it. A single-mesh coordinator session that is idle at the lapse stays open,
+served nothing, until its next request or the next install. So a clock that
+jumps ahead after an install closes members at once. They are admitted again
+when the clock is right, unless a list was installed or a pending ceiling heal
+ran in between. On a clock that cannot be read, no member is served.
+
+**When every member of a hosted mesh has lapsed, the relay is closed to that
+mesh,** the renewed list included: no member is left to publish it, and a
+filled slot does not warm again. While one member is still current, that member
+can publish. The ways back (read from the code, not run):
+- for any mesh but the boot-seeded one, restart agora: that mesh's slot starts
+  empty, so a machine with a current voucher and the renewed list, which must
+  name it, can publish the list during the warming window. Every other mesh's
+  connections drop too, and every epoch floor is cleared;
+- for the boot-seeded mesh, deploy the renewed list as the boot file, then
+  SIGHUP (which clears the epoch floors as well). A restart alone does not help:
+  its slot never warms;
+- if the snapshot door below is on, submit the renewed list there from a
+  machine that list names, with a current voucher.
+
+Each machine of such a mesh needs the renewed list copied onto it in any case:
+the machines refuse one another too.
+
+The box contract that prevents a wrong clock:
 - agora's system unit orders `After=` and `Wants=time-sync.target`;
 - a wait unit is enabled, so that the target means "synced":
   `systemd-time-wait-sync.service` for systemd-timesyncd, or

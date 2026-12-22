@@ -11,8 +11,10 @@
 # libwayland-*/libepoxy (transitive GTK/WebKit deps): on a host with a newer
 # Mesa (Fedora/Atomic, Mesa 26+) the bundled copies make the webkit web process
 # abort with EGL_BAD_PARAMETER and the webview never paints, so the host's modern
-# copies must load instead. The repack also asserts the repacked AppImage
-# carries a type-2 runtime (no libfuse2 dep — runs on FUSE2-less Atomic hosts).
+# copies must load instead. The build also asserts the repacked AppImage carries
+# the checked type-2 runtime (no libfuse2 dep — runs on FUSE2-less Atomic hosts).
+# The AppImage tooling is fetched and checked by sha256 on every build
+# (scripts/fetch-appimage-tooling.sh), never taken from tauri's own downloads.
 # A HARD step, not optional: the target audience (Atomic, bleeding-edge Mesa)
 # is the worst case. See docs/architecture/linux-packaging.md.
 #
@@ -59,6 +61,17 @@ TRIPLE="$(rustc -vV | sed -n 's/host: //p')"
 TARGET_DIR="${CARGO_TARGET_DIR:-${REPO_ROOT}/target}"
 
 echo "build-app-appimage-linux.sh: triple=${TRIPLE} target_dir=${TARGET_DIR}"
+
+# The AppImage tooling (owed release-readiness t13/121), first so that a refusal
+# costs seconds, not a release compile. A fresh directory on every build:
+# whatever ~/.cache/tauri holds is never used. `tauri` is the folder tauri-cli
+# looks in under XDG_CACHE_HOME.
+echo "==> fetching the checked AppImage tooling"
+TOOLING="$(mktemp -d)"
+trap 'rm -rf "${TOOLING}"' EXIT
+mkdir "${TOOLING}/tauri"
+"${REPO_ROOT}/scripts/fetch-appimage-tooling.sh" "${TOOLING}/tauri"
+RUNTIME="${TOOLING}/tauri/runtime-x86_64"
 
 # A check build (PRs, the merge queue) needs to know the app compiles, bundles
 # and repacks, not that its code is fast. Unoptimized, our crates compile ~8x
@@ -134,15 +147,53 @@ if [[ -n "${UPDATER_ENDPOINT:-}" ]]; then
 fi
 TAURI_CFG="${TAURI_CFG}}"
 
+# tauri finds the checked tools in its cache and downloads nothing. The mirror
+# host does not exist, so a GitHub release file a later tauri-cli adds or renames
+# fails to download instead of arriving unchecked. The switch covers no other
+# URL; tauri-cli 2.12.3 fetches these tools from no other. LDAI_RUNTIME_FILE is
+# the AppImage plugin's own switch: without it the plugin downloads a runtime
+# itself.
 ( cd "${REPO_ROOT}/app" && bun install \
-    && bun tauri build --features desktop --bundles appimage deb --config "${TAURI_CFG}" \
+    && XDG_CACHE_HOME="${TOOLING}" LDAI_RUNTIME_FILE="${RUNTIME}" \
+        TAURI_BUNDLER_TOOLS_GITHUB_MIRROR_TEMPLATE='https://unchecked-download.invalid/<owner>/<repo>/<version>/<asset>' \
+        bun tauri build --features desktop --bundles appimage deb --config "${TAURI_CFG}" \
         "${TAURI_RUNNER_ARGS[@]}" )
 
-APPIMAGE="$(find "${TARGET_DIR}" -type f -name '*.AppImage' -path '*bundle/appimage*' 2>/dev/null | head -1)"
+# Only this build's folder, which tauri empties before it bundles: an AppImage
+# left elsewhere in the target dir was not made with the files checked here.
+BUNDLE_DIR="${TARGET_DIR}/release/bundle/appimage"
+APPIMAGE="$(find "${BUNDLE_DIR}" -maxdepth 1 -type f -name '*.AppImage' 2>/dev/null | head -1)" || true
 if [[ -z "${APPIMAGE}" || ! -f "${APPIMAGE}" ]]; then
-    echo "build-app-appimage-linux.sh: could not locate the .AppImage under ${TARGET_DIR}" >&2
+    echo "build-app-appimage-linux.sh: could not locate the .AppImage under ${BUNDLE_DIR}" >&2
     exit 1
 fi
+
+# The AppImage must start with the checked type-2 runtime (the FUSE2-less
+# guarantee), before the repack and again after it. The bytes are compared
+# before the script runs the AppImage: appimagetool copies the runtime file to its
+# front and writes one 16-byte digest into it, so no more than 16 bytes differ.
+RUNTIME_VERSION="$("${RUNTIME}" --appimage-version 2>&1)" || {
+    echo "build-app-appimage-linux.sh: the checked runtime does not report its version: ${RUNTIME_VERSION}" >&2
+    exit 1
+}
+check_runtime() {
+    local size differ got
+    size="$(stat -c %s "${RUNTIME}")"
+    # cmp exits 1 when bytes differ, as here; anything above 1 means it did not compare.
+    cmp -l -n "${size}" "${RUNTIME}" "${APPIMAGE}" >"${TOOLING}/differ" || [[ $? -eq 1 ]]
+    differ="$(wc -l <"${TOOLING}/differ")"
+    if (( $(stat -c %s "${APPIMAGE}") <= size || differ > 16 )); then
+        echo "build-app-appimage-linux.sh: the $1 AppImage does not start with the checked type-2 runtime (${differ} bytes differ)" >&2
+        exit 1
+    fi
+    got="$("${APPIMAGE}" --appimage-version 2>&1)" || true
+    echo "    runtime of the $1 AppImage: ${got} (${differ} bytes differ from the checked file)"
+    if [[ "${got}" != *type2-runtime* || "${got}" != "${RUNTIME_VERSION}" ]]; then
+        echo "build-app-appimage-linux.sh: the $1 AppImage does not report the checked type-2 runtime (${RUNTIME_VERSION})" >&2
+        exit 1
+    fi
+}
+check_runtime "tauri-built"
 
 # 4. EGL fix (v1.0/10.4) — the load-bearing repack. tauri/linuxdeploy pull the
 #    build host's (Ubuntu 22.04) libwayland-*/libepoxy as transitive GTK/WebKit
@@ -150,12 +201,11 @@ fi
 #    "Could not create default EGL display: EGL_BAD_PARAMETER" and the webview
 #    never paints. Strip those host-coupled libs so the host's modern copies load
 #    (the standard AppImage posture for driver/display-server libs), then repack.
-#    The repack embeds a type-2 runtime again (no libfuse2 dep; a fresh
-#    download, see the appimagetool note below). See
+#    The repack embeds the same checked type-2 runtime (no libfuse2 dep). See
 #    docs/architecture/linux-packaging.md.
 echo "==> EGL fix: excluding host-coupled libs (libwayland-*/libepoxy) + repacking"
 WORK="$(mktemp -d)"
-trap 'rm -rf "${WORK}"' EXIT
+trap 'rm -rf "${TOOLING}" "${WORK}"' EXIT
 ( cd "${WORK}" && "${APPIMAGE}" --appimage-extract >/dev/null )
 APPDIR="${WORK}/squashfs-root"
 rm -f "${APPDIR}"/usr/lib/libwayland-*.so* "${APPDIR}"/usr/lib/libepoxy.so*
@@ -233,37 +283,24 @@ echo "==> adding the AppArmor profile template for proxd"
 install -d "${APPDIR}/usr/share/proxenos/apparmor"
 install -m 0644 "${REPO_ROOT}/assets/apparmor/proxd" "${APPDIR}/usr/share/proxenos/apparmor/proxd"
 
-# appimagetool: reuse the one tauri already downloaded. It fetches the type-2
-# runtime from upstream's continuous release on each run (owed
-# release-readiness t13/121), so nothing checks that the repack embeds the
-# runtime the original was built with; the assertion below checks only that it
-# is a type-2 runtime. appimagetool ships inside
-# linuxdeploy-plugin-appimage.AppImage; extract it (--appimage-extract needs
-# no FUSE, unlike a normal run).
-PLUGIN="${HOME}/.cache/tauri/linuxdeploy-plugin-appimage.AppImage"
-if [[ ! -f "${PLUGIN}" ]]; then
-    echo "build-app-appimage-linux.sh: appimagetool source not found at ${PLUGIN}" >&2
-    exit 1
-fi
+# appimagetool ships inside the checked linuxdeploy-plugin-appimage.AppImage;
+# extract it (--appimage-extract needs no FUSE, unlike a normal run).
+# --runtime-file below: without it appimagetool downloads a runtime itself.
+PLUGIN="${TOOLING}/tauri/linuxdeploy-plugin-appimage.AppImage"
 ( cd "${WORK}" && mkdir -p tool && cd tool && "${PLUGIN}" --appimage-extract >/dev/null )
 APPIMAGETOOL="${WORK}/tool/squashfs-root/usr/bin/appimagetool"
 
-# --appimage-extract creates every directory 0700 since upstream type2-runtime
-# 8f39b89e (2026-09-28), whatever mode the archive holds, and appimagetool
-# refuses an AppDir that other users cannot read (continuous build 370 does;
-# build 295 did not).
-# Make the whole AppDir readable and traversable by all before the repack.
-# The tooling is taken unpinned from upstream: owed release-readiness t13/121.
+# Make the whole AppDir readable and traversable by all before the repack. The
+# pinned runtime extracts at 0755, so today this changes little; it is kept for
+# the next bump. Runtimes since upstream type2-runtime 8f39b89e (2026-09-28)
+# extract every directory 0700, and appimagetool build 370 refuses an AppDir
+# that other users cannot read.
 chmod -R a+rX "${APPDIR}"
 
 rm -f "${APPIMAGE}"
-ARCH=x86_64 NO_STRIP=1 "${APPIMAGETOOL}" --no-appstream "${APPDIR}" "${APPIMAGE}"
+ARCH=x86_64 NO_STRIP=1 "${APPIMAGETOOL}" --no-appstream --runtime-file "${RUNTIME}" "${APPDIR}" "${APPIMAGE}"
 
-# Assert the type-2 runtime survived the repack (the FUSE2-less guarantee).
-if ! "${APPIMAGE}" --appimage-version 2>&1 | grep -q 'type2-runtime'; then
-    echo "build-app-appimage-linux.sh: repacked AppImage is not a type-2 runtime" >&2
-    exit 1
-fi
+check_runtime "repacked"
 
 # 5. Updater artifacts (release path). Tar + minisign-sign the REPACKED AppImage,
 #    mirroring the macOS .app.tar.gz step in release.yml. Signing AFTER the repack
