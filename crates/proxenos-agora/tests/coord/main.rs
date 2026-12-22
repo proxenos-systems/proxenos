@@ -41,6 +41,7 @@ mod nonmember_candidates;
 mod path_open_spin;
 mod relay_liveness;
 mod relay_pages;
+mod seat_slots;
 mod starvation_measure;
 mod stranger_memory_measure;
 

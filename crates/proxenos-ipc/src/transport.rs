@@ -855,7 +855,10 @@ impl EndpointHooks for BoundAdmissionHook {
 /// if a caller drops that future and keeps the transport, a handshake that
 /// then fails keeps its source charged until `accept` is polled again or the
 /// transport is dropped. Every agora accept loop polls until its shutdown
-/// and then drops its transport. Seats bind with [`SourceCap::off`].
+/// and then drops its transport. Seats bind with [`SourceCap::off`]: their limit
+/// is on handshakes in flight, not on connections (`HandshakeShares`), and
+/// what it turns away is counted in [`retried`](Self::retried) and
+/// [`refused`](Self::refused) too.
 ///
 /// A dial's first flight can span two datagrams (iroh 1.7's post-quantum
 /// ClientHello does), and each datagram that finds no attempt starts one. If
@@ -877,7 +880,8 @@ struct SourceCapInner {
     retried: AtomicU64,
 }
 
-/// What the cap decides for one incoming attempt.
+/// What the cap, or a seat's [`HandshakeShares`], decides for one incoming
+/// attempt.
 enum SourceGate {
     /// Handshake it; `Some` holds the source's share until the connection
     /// ends.
@@ -999,6 +1003,134 @@ fn source_of(ip: IpAddr) -> IpAddr {
     }
 }
 
+/// How a seat shares out its [`MAX_INFLIGHT_HANDSHAKES`] slots by source (owed
+/// release-readiness/t13/109), so that one network address cannot hold them
+/// all, not even with forged addresses beside it.
+///
+/// It counts handshakes in flight, never connections. A relayed dial is not
+/// counted by address: it has none, and the relay's word for who dials is not
+/// verified before the handshake. A dial's first flight spans two datagrams
+/// (see [`SourceCap`]), so the second can be taken alone when a place frees
+/// between them; that half hello then holds a place until its deadline. Like
+/// the slot itself, a place comes back when `accept` next polls the ended
+/// handshake, or when the transport is dropped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct HandshakeShares {
+    /// Slots for direct dialers whose address is not proven. Past it, a direct
+    /// dialer proves its address (QUIC Retry) before it takes a slot.
+    unproven: usize,
+    /// Slots one proven source may hold; past it, it is refused.
+    per_source: usize,
+}
+
+/// A seat's shares. Both numbers are choices, not measurements: half of the
+/// slots, and just above the six mesh protocols one peer can dial at once.
+///
+/// `unproven` is not 0, though that would leave forged addresses no slot: a
+/// member that dials by relay and directly at once, and is asked for the
+/// proof, leaves a slot held until [`INBOUND_HANDSHAKE_DEADLINE`] each time
+/// (measured at iroh 1.7.0 by agora's `door_slots_measure`).
+const SEAT_HANDSHAKE_SHARES: HandshakeShares = HandshakeShares {
+    unproven: 32,
+    per_source: 8,
+};
+
+/// Where an inbound dial comes from, as far as is known before its handshake.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DialedFrom {
+    /// Directly, from an address that may be forged.
+    Unproven,
+    /// Directly, from an address the dialer receives at.
+    Proven(IpAddr),
+    /// Over a relay. A custom transport's address falls here too, as it is no
+    /// IP address; no endpoint of ours has such a transport.
+    Relayed,
+}
+
+impl DialedFrom {
+    fn of(addr: &IncomingAddr, validated: bool) -> Self {
+        match addr {
+            IncomingAddr::Ip(addr) if validated => Self::Proven(handshake_source_of(addr.ip())),
+            IncomingAddr::Ip(_) => Self::Unproven,
+            _ => Self::Relayed,
+        }
+    }
+}
+
+/// The unit a seat's handshakes are counted in: [`source_of`]'s, but an IPv6
+/// /48, since one home line often has 256 networks of /64.
+fn handshake_source_of(ip: IpAddr) -> IpAddr {
+    match source_of(ip) {
+        IpAddr::V6(v6) => IpAddr::V6((u128::from(v6) & !((1u128 << 80) - 1)).into()),
+        v4 => v4,
+    }
+}
+
+/// The handshakes in flight, by where they came from.
+#[derive(Debug, Default)]
+struct HandshakeCounts {
+    unproven: usize,
+    proven: HashMap<IpAddr, usize>,
+    relayed: usize,
+}
+
+/// One handshake's place in the counts; released on drop, with the future that
+/// holds it.
+struct HandshakePlace {
+    counts: Arc<Mutex<HandshakeCounts>>,
+    from: DialedFrom,
+}
+
+impl HandshakePlace {
+    /// Counts a dial from `from`, or says why `shares` turns it away.
+    fn take(
+        counts: &Arc<Mutex<HandshakeCounts>>,
+        from: DialedFrom,
+        shares: Option<HandshakeShares>,
+    ) -> Result<Self, SourceGate> {
+        let mut held = counts.lock().unwrap_or_else(PoisonError::into_inner);
+        let share = |of: fn(HandshakeShares) -> usize| shares.map_or(usize::MAX, of);
+        match from {
+            DialedFrom::Unproven => {
+                if held.unproven >= share(|s| s.unproven) {
+                    return Err(SourceGate::Retry);
+                }
+                held.unproven += 1;
+            }
+            DialedFrom::Proven(source) => {
+                let n = held.proven.get(&source).copied().unwrap_or(0);
+                if n >= share(|s| s.per_source) {
+                    return Err(SourceGate::Refuse);
+                }
+                held.proven.insert(source, n + 1);
+            }
+            DialedFrom::Relayed => held.relayed += 1,
+        }
+        Ok(Self {
+            counts: counts.clone(),
+            from,
+        })
+    }
+}
+
+impl Drop for HandshakePlace {
+    fn drop(&mut self) {
+        let mut held = self.counts.lock().unwrap_or_else(PoisonError::into_inner);
+        match self.from {
+            DialedFrom::Unproven => held.unproven -= 1,
+            DialedFrom::Proven(source) => {
+                if let Some(n) = held.proven.get_mut(&source) {
+                    *n -= 1;
+                    if *n == 0 {
+                        held.proven.remove(&source);
+                    }
+                }
+            }
+            DialedFrom::Relayed => held.relayed -= 1,
+        }
+    }
+}
+
 /// Where an endpoint's IP sockets bind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BindAddr {
@@ -1014,8 +1146,8 @@ pub enum BindAddr {
 
 /// Upper bound on concurrently-driven inbound handshakes. Bounds the memory a
 /// handshake flood can pin while still preventing a single stalled peer from
-/// head-of-line-blocking admissions (a real rate limit is a mesh-phase
-/// concern; this only keeps the accept path un-wedgeable and bounded).
+/// head-of-line-blocking admissions. A seat shares the slots out by source
+/// ([`SEAT_HANDSHAKE_SHARES`]); nothing here limits the rate of dials.
 const MAX_INFLIGHT_HANDSHAKES: usize = 64;
 
 /// How long one inbound handshake may hold its slot before the accept loop
@@ -1032,7 +1164,8 @@ const MAX_INFLIGHT_HANDSHAKES: usize = 64;
 /// ssh-agent, inference), is not above this.
 ///
 /// It bounds how long ONE handshake holds a slot, not how many new handshakes a
-/// peer opens: a per-source cap or a rate limit is what bounds that.
+/// peer opens: a seat's `HandshakeShares` or a relay box's [`SourceCap`] bounds
+/// how many one source has at once.
 pub const INBOUND_HANDSHAKE_DEADLINE: Duration = Duration::from_secs(30);
 
 /// The least time between two of one endpoint's lines that every handshake
@@ -1050,23 +1183,6 @@ fn full_slots_line_due(last: Option<Instant>, now: Instant) -> bool {
 struct Inflight {
     handshakes: FuturesUnordered<InflightHandshake>,
     full_line_at: Option<Instant>,
-}
-
-/// Counts one relayed handshake while it is in flight; released on drop, with
-/// the future that holds it.
-struct RelayedInflight(Arc<AtomicUsize>);
-
-impl RelayedInflight {
-    fn new(count: &Arc<AtomicUsize>) -> Self {
-        count.fetch_add(1, Ordering::Relaxed);
-        Self(count.clone())
-    }
-}
-
-impl Drop for RelayedInflight {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::Relaxed);
-    }
 }
 
 /// What the accept loop does with an `Incoming` before its handshake.
@@ -1222,6 +1338,9 @@ struct BindRecipe {
     bind_addr: BindAddr,
     lan_source: Option<LanSource>,
     source_cap: SourceCap,
+    /// `Some` on a seat's endpoint only; a relay's endpoints have
+    /// `source_cap`.
+    handshake_shares: Option<HandshakeShares>,
     /// The door's request cap: `Some` only for the snapshot door's
     /// endpoint, which gets QUIC limits of its own ([`door_transport_config`])
     /// and no port mapping.
@@ -1263,8 +1382,9 @@ pub struct IrohTransport {
     // frees its slot. Behind a tokio Mutex: concurrent `accept` callers
     // serialize, which matches the one-accept-loop usage.
     inflight: tokio::sync::Mutex<Inflight>,
-    // How many of those came over a relay, for the line that every slot is held.
-    relayed_inflight: Arc<AtomicUsize>,
+    // Where those came from: what `handshake_shares` limits, and what the line
+    // that every slot is held reports. Never held across an await.
+    handshake_counts: Arc<Mutex<HandshakeCounts>>,
     // Serializes rebinds. The supervisor's ordered relay-op executor is the
     // one production caller, so this is belt-and-suspenders — but two
     // concurrent rebinds interleaving build/swap/close would leak a live
@@ -1356,6 +1476,7 @@ impl IrohTransport {
             bind_addr,
             lan_discovery,
             SourceCap::off(),
+            Some(SEAT_HANDSHAKE_SHARES),
         )
         .await?;
         let registrar = Registrar {
@@ -1395,6 +1516,7 @@ impl IrohTransport {
             bind_addr,
             lan_discovery,
             source_cap,
+            None,
         )
         .await?;
         Ok(ExemptTransport {
@@ -1405,6 +1527,7 @@ impl IrohTransport {
     /// The bind behind [`bind`](Self::bind) and
     /// [`bind_exempt`](Self::bind_exempt). It returns no [`Registrar`] and no
     /// [`ExemptTransport`]: those two each add their own.
+    #[allow(clippy::too_many_arguments)]
     async fn bind_at(
         secret: SecretKey,
         alpns: Vec<Vec<u8>>,
@@ -1413,6 +1536,7 @@ impl IrohTransport {
         bind_addr: BindAddr,
         lan_discovery: Option<&str>,
         source_cap: SourceCap,
+        handshake_shares: Option<HandshakeShares>,
     ) -> Result<Self, MeshError> {
         let recipe = BindRecipe {
             alpns: alpns.clone(),
@@ -1420,6 +1544,7 @@ impl IrohTransport {
             bind_addr,
             lan_source: lan_discovery.map(|name| LanSource::Mdns(name.to_string())),
             source_cap,
+            handshake_shares,
             door_request_cap: None,
         };
         Self::bind_recipe(secret, relay, recipe).await
@@ -1449,6 +1574,7 @@ impl IrohTransport {
             bind_addr: BindAddr::Exactly(addr),
             lan_source: None,
             source_cap,
+            handshake_shares: None,
             door_request_cap: Some(request_cap),
         };
         let transport = Self::bind_recipe(secret, RelayMode::Disabled, recipe).await?;
@@ -1477,7 +1603,7 @@ impl IrohTransport {
             recipe,
             bind: BindMark::default(),
             inflight: tokio::sync::Mutex::default(),
-            relayed_inflight: Arc::default(),
+            handshake_counts: Arc::default(),
             rebind_serial: tokio::sync::Mutex::new(()),
             #[cfg(test)]
             handshake_deadline: INBOUND_HANDSHAKE_DEADLINE,
@@ -1486,6 +1612,20 @@ impl IrohTransport {
             #[cfg(test)]
             handshakes_expired: std::sync::atomic::AtomicUsize::new(0),
         })
+    }
+
+    /// What a seat's shares, then the per-source cap, say to one dial; with
+    /// `Take`, its place in the counts.
+    fn gate(
+        &self,
+        addr: &IncomingAddr,
+        incoming: &Incoming,
+    ) -> (Option<HandshakePlace>, SourceGate) {
+        let from = DialedFrom::of(addr, incoming.remote_addr_validated());
+        match HandshakePlace::take(&self.handshake_counts, from, self.recipe.handshake_shares) {
+            Ok(place) => (Some(place), self.recipe.source_cap.gate(incoming)),
+            Err(turned_away) => (None, turned_away),
+        }
     }
 
     #[cfg(test)]
@@ -1832,10 +1972,11 @@ impl MeshTransport for IrohTransport {
                     match maybe {
                         Some(incoming) => {
                             // The order is safe: the check ignores only relay
-                            // dials and the cap counts only direct ones
-                            // (pinned by agora's
-                            // `a_relayed_coordinator_connection_is_not_counted_and_a_direct_one_is`),
-                            // so neither decides a dial the other would.
+                            // dials, and the cap and a seat's shares turn away
+                            // only direct ones (pinned by agora's
+                            // `a_relayed_coordinator_connection_is_not_counted_and_a_direct_one_is`
+                            // and by `a_seats_shares_by_source` here),
+                            // so none decides a dial another would.
                             let addr = incoming.remote_addr();
                             match early_admission(&addr, &self.recipe.admission) {
                                 Early::Ignore => {
@@ -1851,21 +1992,20 @@ impl MeshTransport for IrohTransport {
                                     // which would tell the dialer the seat is up.
                                     incoming.ignore();
                                 }
-                                Early::Handshake => match self.recipe.source_cap.gate(&incoming) {
-                                    SourceGate::Take(slot) => {
+                                Early::Handshake => match self.gate(&addr, &incoming) {
+                                    (place, SourceGate::Take(slot)) => {
                                         #[cfg(test)]
                                         self.handshakes_started.fetch_add(1, Ordering::Relaxed);
                                         let handshake = tokio::time::timeout(
                                             self.handshake_deadline(),
                                             incoming.into_future(),
                                         );
-                                        let relayed = matches!(addr, IncomingAddr::Relay { .. })
-                                            .then(|| RelayedInflight::new(&self.relayed_inflight));
-                                        // The slot lives in this block, so it is
-                                        // dropped when the block ends: on the
-                                        // deadline's expiry as on a failed handshake.
+                                        // The slot and the place live in this
+                                        // block, so they are dropped when the
+                                        // block ends: on the deadline's expiry as
+                                        // on a failed handshake.
                                         inflight.push(Box::pin(async move {
-                                            let _relayed = relayed;
+                                            let _place = place;
                                             handshake.await.map(|h| h.map(|conn| (conn, slot)))
                                         }));
                                         let now = Instant::now();
@@ -1873,25 +2013,37 @@ impl MeshTransport for IrohTransport {
                                             && full_slots_line_due(*full_line_at, now)
                                         {
                                             *full_line_at = Some(now);
-                                            let relayed =
-                                                self.relayed_inflight.load(Ordering::Relaxed);
+                                            let (unproven, proven, relayed) = {
+                                                let held = self
+                                                    .handshake_counts
+                                                    .lock()
+                                                    .unwrap_or_else(PoisonError::into_inner);
+                                                (
+                                                    held.unproven,
+                                                    held.proven.values().sum::<usize>(),
+                                                    held.relayed,
+                                                )
+                                            };
                                             // Counts only: no address and no peer id.
                                             tracing::warn!(
                                                 target: "mesh",
-                                                direct = MAX_INFLIGHT_HANDSHAKES - relayed,
+                                                unproven,
+                                                proven,
                                                 relayed,
                                                 "every inbound mesh handshake slot is held; new connections wait until one frees"
                                             );
                                         }
                                     }
-                                    SourceGate::Retry => {
+                                    (_, SourceGate::Retry) => {
                                         self.recipe.source_cap.inner.retried.fetch_add(1, Ordering::Relaxed);
+                                        tracing::debug!("mesh inbound dial asked to prove its address");
                                         if let Err(e) = incoming.retry() {
                                             tracing::debug!(error = %e, "mesh inbound retry failed");
                                         }
                                     }
-                                    SourceGate::Refuse => {
+                                    (_, SourceGate::Refuse) => {
                                         self.recipe.source_cap.inner.refused.fetch_add(1, Ordering::Relaxed);
+                                        tracing::debug!("mesh inbound dial refused: its source is at its limit");
                                         incoming.refuse();
                                     }
                                 },
@@ -3168,6 +3320,7 @@ mod tests {
             bind_addr: BindAddr::LoopbackOnly,
             lan_source: Some(LanSource::Fixed(Arc::new(source))),
             source_cap: SourceCap::off(),
+            handshake_shares: Some(SEAT_HANDSHAKE_SHARES),
             door_request_cap: None,
         };
         IrohTransport::bind_recipe(secret, relay, recipe)
@@ -4179,6 +4332,11 @@ mod tests {
 
     impl CapRig {
         async fn start(cap: SourceCap) -> Self {
+            Self::start_sharing(cap, None).await
+        }
+
+        /// [`start`](Self::start), its handshake slots shared out by `shares`.
+        async fn start_sharing(cap: SourceCap, shares: Option<HandshakeShares>) -> Self {
             let view = Arc::new(CountingView::default());
             let server = Arc::new(
                 IrohTransport::bind_at(
@@ -4189,6 +4347,7 @@ mod tests {
                     BindAddr::Exactly(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))),
                     None,
                     cap,
+                    shares,
                 )
                 .await
                 .unwrap(),
@@ -4503,6 +4662,7 @@ mod tests {
             BindAddr::Exactly(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))),
             None,
             cap.clone(),
+            None,
         )
         .await
         .unwrap();
@@ -4704,6 +4864,7 @@ mod tests {
             BindAddr::Exactly(fixed),
             None,
             SourceCap::new(1),
+            None,
         )
         .await
         .unwrap();
@@ -4735,10 +4896,14 @@ mod tests {
 
     /// Starts `count` dialers of `server`, each through a forwarder that
     /// passes its first datagram and drops the rest, so its handshake can
-    /// start and never completes. The channel yields one `()` per datagram
-    /// passed; the dialers run until the set is dropped.
+    /// start and never completes. If the dialer `proves` its address, the
+    /// forwarder also passes the server's first answer (its Retry) and all the
+    /// dialer sends. The channel yields one `()` per dialer, once its first
+    /// datagram (or, if it proves, its first after that answer) is passed; the
+    /// dialers run until the set is dropped.
     async fn stalled_dialers(
         count: usize,
+        proves: bool,
         server: MeshId,
         server_v4: SocketAddr,
     ) -> (
@@ -4756,10 +4921,27 @@ mod tests {
             let passed = passed_tx.clone();
             rig.spawn(async move {
                 let mut buf = vec![0u8; 65_535];
-                let (n, _) = forwarder.recv_from(&mut buf).await.unwrap();
+                let (n, dialer) = forwarder.recv_from(&mut buf).await.unwrap();
                 forwarder.send_to(&buf[..n], server_v4).await.unwrap();
-                let _ = passed.send(());
-                while forwarder.recv_from(&mut buf).await.is_ok() {}
+                let (mut answered, mut told) = (false, !proves);
+                if told {
+                    let _ = passed.send(());
+                }
+                while let Ok((n, from)) = forwarder.recv_from(&mut buf).await {
+                    if !proves {
+                        continue;
+                    }
+                    if from != server_v4 {
+                        let _ = forwarder.send_to(&buf[..n], server_v4).await;
+                        if answered && !told {
+                            told = true;
+                            let _ = passed.send(());
+                        }
+                    } else if !answered {
+                        answered = true;
+                        let _ = forwarder.send_to(&buf[..n], dialer).await;
+                    }
+                }
             });
             let stalled = raw_stranger_endpoint(random_secret()).await;
             let target = EndpointAddr::new(server).with_ip_addr(forwarder_addr);
@@ -4779,7 +4961,8 @@ mod tests {
     /// deadline is shortened through the test-only field; the one time bound
     /// asserted is the honest dial's patience, well under the QUIC idle
     /// timeout, so without the deadline the honest dial is what fails, not a
-    /// slot freeing itself. The abandoned connection's release on expiry is
+    /// slot freeing itself. The endpoint shares out no slots by source, as a
+    /// relay's does not: a seat's shares keep one address from holding them all. The abandoned connection's release on expiry is
     /// read from the library's source at the pinned version and is NOT pinned
     /// by this test, so a library bump must re-read it.
     #[tokio::test]
@@ -4787,14 +4970,18 @@ mod tests {
         const PATIENCE: Duration = Duration::from_secs(10);
         let (sk_a, sk_b) = (random_secret(), random_secret());
         let (id_a, id_b) = (*sk_a.public().as_bytes(), *sk_b.public().as_bytes());
-        let mut a = IrohTransport::bind_local(
+        let mut a = IrohTransport::bind_at(
             sk_a,
             vec![ALPN.to_vec()],
+            RelayMode::Disabled,
             AdmissionHook::with_view(Arc::new(AdmitsOnly(id_b))),
+            BindAddr::LoopbackOnly,
+            None,
+            SourceCap::off(),
+            None,
         )
         .await
-        .unwrap()
-        .0;
+        .unwrap();
         a.handshake_deadline = Duration::from_millis(500);
         let b = IrohTransport::bind_local(
             sk_b,
@@ -4809,7 +4996,8 @@ mod tests {
             .iter()
             .find(|addr| addr.is_ipv4())
             .expect("a loopback v4 socket");
-        let (mut rig, mut passed_rx) = stalled_dialers(MAX_INFLIGHT_HANDSHAKES, id_a, a_v4).await;
+        let (mut rig, mut passed_rx) =
+            stalled_dialers(MAX_INFLIGHT_HANDSHAKES, false, id_a, a_v4).await;
 
         let server = tokio::spawn(async move {
             let peer = a.accept().await.map(|conn| conn.peer_id());
@@ -4850,7 +5038,8 @@ mod tests {
     /// it again when they fill again within the minute. Twice as many stalled
     /// dials as slots wait before the first accept; a shortened deadline then
     /// ends the first ones, so the rest fill the slots a second time. The
-    /// relayed count is not exercised here: this crate's tests have no relay.
+    /// endpoint shares out no slots by source, so that one address can hold them
+    /// all. The proven and relayed counts are not exercised here.
     #[tokio::test]
     async fn an_endpoint_whose_handshake_slots_are_all_held_says_so() {
         #[derive(Clone, Default)]
@@ -4884,14 +5073,18 @@ mod tests {
 
         let secret = random_secret();
         let id = *secret.public().as_bytes();
-        let mut server = IrohTransport::bind_local(
+        let mut server = IrohTransport::bind_at(
             secret,
             vec![ALPN.to_vec()],
+            RelayMode::Disabled,
             AdmissionHook::with_view(Arc::new(CountingView::default())),
+            BindAddr::LoopbackOnly,
+            None,
+            SourceCap::off(),
+            None,
         )
         .await
-        .unwrap()
-        .0;
+        .unwrap();
         let v4 = *server
             .bound_sockets()
             .iter()
@@ -4899,7 +5092,7 @@ mod tests {
             .expect("a loopback v4 socket");
         server.handshake_deadline = Duration::from_secs(2);
         let dials = 2 * MAX_INFLIGHT_HANDSHAKES;
-        let (_rig, mut passed) = stalled_dialers(dials, id, v4).await;
+        let (_rig, mut passed) = stalled_dialers(dials, false, id, v4).await;
         for _ in 0..dials {
             tokio::time::timeout(Duration::from_secs(10), passed.recv())
                 .await
@@ -4918,20 +5111,306 @@ mod tests {
         let said = said();
         assert_eq!(said.len(), 1, "one line for two fillings: {said:?}");
         assert!(said[0].contains(" WARN "), "{said:?}");
-        assert!(said[0].contains("direct=64 relayed=0"), "{said:?}");
+        assert!(
+            said[0].contains("unproven=64 proven=0 relayed=0"),
+            "{said:?}"
+        );
         assert!(!said[0].contains("127.0.0.1"), "{said:?}");
         accept_loop.abort();
     }
 
+    /// The handshakes in flight: unproven, proven, relayed.
+    fn in_flight(counts: &Mutex<HandshakeCounts>) -> (usize, usize, usize) {
+        let held = counts.lock().unwrap();
+        (held.unproven, held.proven.values().sum(), held.relayed)
+    }
+
     #[test]
-    fn a_relayed_handshake_is_counted_until_it_is_dropped() {
-        let count = Arc::new(AtomicUsize::new(0));
-        let (first, second) = (RelayedInflight::new(&count), RelayedInflight::new(&count));
-        assert_eq!(count.load(Ordering::Relaxed), 2);
+    fn a_handshake_is_counted_by_where_it_came_from_until_it_is_dropped() {
+        let counts = Arc::default();
+        let source = DialedFrom::Proven("203.0.113.7".parse().unwrap());
+        let take = |from| HandshakePlace::take(&counts, from, None).ok().unwrap();
+        let unproven = [take(DialedFrom::Unproven), take(DialedFrom::Unproven)];
+        let proven = [take(source), take(source)];
+        let relayed = [take(DialedFrom::Relayed), take(DialedFrom::Relayed)];
+        assert_eq!(in_flight(&counts), (2, 2, 2));
+        let [first, second] = unproven;
         drop(first);
-        assert_eq!(count.load(Ordering::Relaxed), 1);
+        assert_eq!(in_flight(&counts), (1, 2, 2));
         drop(second);
-        assert_eq!(count.load(Ordering::Relaxed), 0);
+        let [first, second] = proven;
+        drop(first);
+        assert_eq!(in_flight(&counts), (0, 1, 2));
+        drop(second);
+        let [first, second] = relayed;
+        drop(first);
+        assert_eq!(in_flight(&counts), (0, 0, 1));
+        drop(second);
+        assert_eq!(in_flight(&counts), (0, 0, 0));
+        assert!(
+            counts.lock().unwrap().proven.is_empty(),
+            "a source with no handshake in flight is forgotten"
+        );
+    }
+
+    /// Owed release-readiness/t13/109: what counts as one source, and what a
+    /// seat's shares turn away, each at its limit and one past it.
+    #[test]
+    fn a_seats_shares_by_source() {
+        let ip = |ip: &str, validated| {
+            let addr = SocketAddr::new(ip.parse().unwrap(), 4433);
+            DialedFrom::of(&IncomingAddr::Ip(addr), validated)
+        };
+        for (one, other, same) in [
+            ("203.0.113.7", "203.0.113.7", true),
+            ("203.0.113.7", "203.0.113.8", false),
+            ("::ffff:203.0.113.7", "203.0.113.7", true),
+            ("2001:db8:1:2::1", "2001:db8:1:ffff:ffff::1", true),
+            ("2001:db8:1::1", "2001:db8:2::1", false),
+        ] {
+            assert_eq!(ip(one, true) == ip(other, true), same, "{one} and {other}");
+        }
+        assert_eq!(ip("203.0.113.7", false), DialedFrom::Unproven);
+        let relayed = IncomingAddr::Relay {
+            url: "https://relay.example.test".parse().unwrap(),
+            endpoint_id: random_secret().public(),
+        };
+        for validated in [false, true] {
+            assert_eq!(DialedFrom::of(&relayed, validated), DialedFrom::Relayed);
+        }
+
+        let counts = Arc::default();
+        let take = |from| HandshakePlace::take(&counts, from, Some(SEAT_HANDSHAKE_SHARES));
+        let mut held = Vec::new();
+        for n in 1..=32 {
+            let place = take(DialedFrom::Unproven);
+            held.push(place.unwrap_or_else(|_| panic!("unproven dial {n}")));
+        }
+        assert!(matches!(take(DialedFrom::Unproven), Err(SourceGate::Retry)));
+        for n in 1..=8 {
+            let place = take(ip(&format!("2001:db8:1:{n}::1"), true));
+            held.push(place.unwrap_or_else(|_| panic!("dial {n} of one source")));
+        }
+        let ninth = take(ip("2001:db8:1:9::1", true));
+        assert!(matches!(ninth, Err(SourceGate::Refuse)));
+        assert!(
+            take(ip("2001:db8:2::1", true)).is_ok(),
+            "another source gets in"
+        );
+        for n in 1..=MAX_INFLIGHT_HANDSHAKES {
+            let place = take(DialedFrom::Relayed);
+            held.push(place.unwrap_or_else(|_| panic!("relayed dial {n}")));
+        }
+        assert_eq!(in_flight(&counts), (32, 8, MAX_INFLIGHT_HANDSHAKES));
+    }
+
+    /// Owed release-readiness/t13/109: on a seat's endpoint the 32nd dial that
+    /// proves nothing is taken as it always was, and from the 33rd on such a
+    /// dial takes no slot. An honest dialer still connects: it answers the Retry.
+    #[tokio::test]
+    async fn the_33rd_unproven_dial_is_asked_to_prove_its_address_and_the_32nd_is_not() {
+        let rig = CapRig::start_seat().await;
+        let (server, cap) = (&rig.server, &rig.server.recipe.source_cap);
+        let started = || server.handshakes_started.load(Ordering::Relaxed);
+        let v4 = rig.server.bound_sockets()[0];
+        let (_first, _passed) = stalled_dialers(32, false, server.local_id(), v4).await;
+        until("32 dials decided", || {
+            started() + cap.retried() as usize >= 32
+        })
+        .await;
+        assert_eq!((started(), cap.retried()), (32, 0));
+        let (_more, _passed) = stalled_dialers(32, false, server.local_id(), v4).await;
+        until("64 dials decided", || {
+            started() + cap.retried() as usize >= 64
+        })
+        .await;
+        assert_eq!((started(), cap.retried()), (32, 32));
+
+        let _honest = rig.dial().await.expect("an honest dial proves its address");
+        assert_eq!(started(), 33);
+        assert_eq!(cap.refused(), 0);
+    }
+
+    /// Owed release-readiness/t13/109: a stranger with one address, and forged
+    /// ones beside it, cannot hold every slot of a seat. 32 dialers that prove
+    /// nothing hold the unproven share, 40 more from 127.0.0.1 prove their
+    /// address and stall, and a dialer from another source still connects, well
+    /// within the handshake deadline.
+    #[tokio::test]
+    async fn one_proven_source_cannot_hold_the_last_slot() {
+        let rig = CapRig::start_seat().await;
+        let (server, cap) = (&rig.server, &rig.server.recipe.source_cap);
+        let started = || server.handshakes_started.load(Ordering::Relaxed);
+        let bound = server.bound_sockets();
+        let v4 = *bound.iter().find(|a| a.is_ipv4()).expect("a v4 socket");
+        let v6 = bound.iter().find(|a| a.is_ipv6()).expect("a v6 socket");
+        let (_forged, _passed) = stalled_dialers(32, false, server.local_id(), v4).await;
+        until("the unproven share is held", || started() == 32).await;
+        let (_proven, mut proved) = stalled_dialers(40, true, server.local_id(), v4).await;
+        for _ in 0..40 {
+            tokio::time::timeout(Duration::from_secs(10), proved.recv())
+                .await
+                .expect("rig: every dialer proves its address")
+                .expect("rig: a forwarder ended early");
+        }
+        until("the proven dials decided", || {
+            started() + cap.refused() as usize >= MAX_INFLIGHT_HANDSHAKES
+        })
+        .await;
+
+        let member = raw_stranger_endpoint(random_secret()).await;
+        let addr = EndpointAddr::new(iroh::PublicKey::from_bytes(&server.local_id()).unwrap())
+            .with_ip_addr((std::net::Ipv6Addr::LOCALHOST, v6.port()).into());
+        let _conn = tokio::time::timeout(Duration::from_secs(10), member.connect(addr, ALPN))
+            .await
+            .expect("a dial from another source finds a slot")
+            .expect("a dial from another source is admitted");
+        assert_eq!(started(), 32 + 8 + 1);
+        assert_eq!(server.handshakes_expired.load(Ordering::Relaxed), 0);
+    }
+
+    /// Every direct dial proves its address, and a source holds one handshake.
+    const ONE_PER_SOURCE: Option<HandshakeShares> = Some(HandshakeShares {
+        unproven: 0,
+        per_source: 1,
+    });
+
+    /// A handshake that completes, that the admission hook refuses or that
+    /// fails gives its source's place back: the address's next dial is taken.
+    /// The first connection stays open throughout, so the count is of
+    /// handshakes, not of connections.
+    #[tokio::test]
+    async fn a_finished_a_refused_and_a_failed_handshake_each_give_the_place_back() {
+        let rig = CapRig::start_sharing(SourceCap::off(), ONE_PER_SOURCE).await;
+        let freed = || in_flight(&rig.server.handshake_counts) == (0, 0, 0);
+        let _first = rig.dial().await.expect("the first dial");
+        rig.until_held(1).await;
+        until("the finished handshake's place given back", freed).await;
+        let _second = rig.dial().await.expect("after a finished handshake");
+        rig.until_held(2).await;
+
+        let asked = rig.asked();
+        rig.view.refuse_first.store(asked + 1, Ordering::Relaxed);
+        // The client's side can finish before the server's hook refuses it.
+        if let Ok((_client, conn)) = rig.dial().await {
+            tokio::time::timeout(Duration::from_secs(10), conn.closed())
+                .await
+                .expect("the hook's refusal closes the connection");
+        }
+        assert_eq!(rig.asked(), asked + 1, "the attempt reached the hook");
+        until("the refused handshake's place given back", freed).await;
+        let _third = rig.dial().await.expect("after a refused handshake");
+        rig.until_held(3).await;
+
+        assert!(rig.dial_alpn(b"proxenos/not-served/1").await.is_err());
+        until("the failed handshake's place given back", freed).await;
+        let _fourth = rig.dial().await.expect("after a failed handshake");
+        rig.until_held(4).await;
+        assert_eq!(rig.server.recipe.source_cap.refused(), 0);
+    }
+
+    /// A stalled handshake holds its source's one place, so the address's next
+    /// dial is refused; the deadline ends it and gives the place back.
+    #[tokio::test]
+    async fn a_handshake_the_deadline_ends_gives_its_place_back() {
+        let mut server = IrohTransport::bind_at(
+            random_secret(),
+            vec![ALPN.to_vec()],
+            RelayMode::Disabled,
+            AdmissionHook::with_view(Arc::new(CountingView::default())),
+            BindAddr::Exactly(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))),
+            None,
+            SourceCap::off(),
+            ONE_PER_SOURCE,
+        )
+        .await
+        .unwrap();
+        server.handshake_deadline = Duration::from_secs(3);
+        let rig = CapRig::around(Arc::new(server), Arc::default());
+        let stalled = stall_one(&rig).await;
+        assert!(
+            rig.dial().await.is_err(),
+            "a second handshake of a source at its limit was taken"
+        );
+        assert!(rig.server.recipe.source_cap.refused() >= 1);
+        // Its dialer would re-send, and could take the place again.
+        drop(stalled);
+        until("the deadline gave the place back", || {
+            in_flight(&rig.server.handshake_counts) == (0, 0, 0)
+        })
+        .await;
+        assert_eq!(rig.server.handshakes_expired.load(Ordering::Relaxed), 1);
+        let _next = rig.dial().await.expect("after the deadline");
+    }
+
+    /// A rebind ends the old endpoint's handshakes, and dropping the transport
+    /// ends the rest: both long before the deadline, and both give the places
+    /// back.
+    #[tokio::test]
+    async fn a_rebind_and_a_dropped_transport_give_every_place_back() {
+        let rig = CapRig::start_sharing(SourceCap::off(), ONE_PER_SOURCE).await;
+        drop(stall_one(&rig).await);
+        rig.server
+            .rebind(RelayMode::Disabled)
+            .await
+            .expect("an OS-chosen port rebinds");
+        let counts = rig.server.handshake_counts.clone();
+        until("the rebind gave the place back", || {
+            in_flight(&counts) == (0, 0, 0)
+        })
+        .await;
+        let _next = rig.dial().await.expect("the successor takes the address");
+        rig.until_held(1).await;
+
+        drop(stall_one(&rig).await);
+        assert_eq!(rig.server.handshakes_expired.load(Ordering::Relaxed), 0);
+        drop(rig);
+        until("the dropped transport gave the place back", || {
+            in_flight(&counts) == (0, 0, 0)
+        })
+        .await;
+    }
+
+    /// Starts one dialer that proves its address and stalls, and waits until
+    /// its handshake holds a place.
+    async fn stall_one(rig: &CapRig) -> tokio::task::JoinSet<()> {
+        let v4 = rig.server.bound_sockets()[0];
+        let (stalled, _passed) = stalled_dialers(1, true, rig.server.local_id(), v4).await;
+        until("the stalled handshake holds its place", || {
+            in_flight(&rig.server.handshake_counts) == (0, 1, 0)
+        })
+        .await;
+        stalled
+    }
+
+    /// The operator's ruling rr-t13-109-slots-1: seats only. A relay's two
+    /// endpoints keep the per-source cap they are given and share out no slots.
+    #[tokio::test]
+    async fn only_a_seats_endpoint_shares_out_its_handshake_slots() {
+        let seat = CapRig::start_seat().await;
+        assert_eq!(
+            seat.server.recipe.handshake_shares,
+            Some(HandshakeShares {
+                unproven: 32,
+                per_source: 8
+            })
+        );
+        let view = || Arc::new(CountingView::default());
+        let coordinator = IrohTransport::bind_exempt(
+            RegistrationExemption::HostedCoordinator,
+            random_secret(),
+            RelayMode::Disabled,
+            view(),
+            BindAddr::LoopbackOnly,
+            None,
+            SourceCap::off(),
+        );
+        let any_port = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+        let door =
+            IrohTransport::bind_door(random_secret(), view(), any_port, SourceCap::off(), 16);
+        for relays in [coordinator.await.unwrap(), door.await.unwrap()] {
+            assert_eq!(relays.transport().recipe.handshake_shares, None);
+        }
     }
 
     #[test]
