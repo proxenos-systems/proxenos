@@ -502,8 +502,9 @@ fn uninstall_service_named(name: &str) -> anyhow::Result<()> {
 
 /// Resolve the `proxd` path for the daemon logon task: an explicit `--proxd`
 /// argument wins (and must exist); otherwise a sibling `proxd.exe` next to the
-/// helper exe (the expected co-located install layout). No deeper search — the
-/// installer knows where it put `proxd`.
+/// helper exe that runs, as in a build's folder. The installed copy in Program
+/// Files has none beside it, so from there `--proxd` is needed. No deeper
+/// search — the installer knows where it put `proxd`.
 fn resolve_proxd_path(explicit: Option<&str>) -> anyhow::Result<PathBuf> {
     if let Some(p) = explicit {
         let path = PathBuf::from(p);
@@ -745,14 +746,27 @@ mod tests {
     }
 
     /// A copy that fails leaves no service description, so nothing is
-    /// registered: here the folder's name is taken by a file.
+    /// registered. The source opens and the folder is made; then the read
+    /// fails, because another handle holds the source locked.
     #[test]
     fn a_failed_copy_describes_no_service() {
-        let root = Folder::new("proxenos-t9-20-blocked");
-        let blocked = root.0.join("Proxenos");
-        std::fs::write(&blocked, b"").unwrap();
-        let source = std::env::current_exe().unwrap();
-        prepare(&source, &blocked).expect_err("no folder, no service");
+        let (_downloads, source) = download("proxenos-t9-20-locked-source");
+        let root = Folder::new("proxenos-t9-20-locked");
+        let folder = root.0.join("Proxenos");
+        let held = File::open(&source).unwrap();
+        held.lock().expect("INSTRUMENT: the source is locked");
+
+        let failure = prepare(&source, &folder)
+            .expect_err("no copy, no service")
+            .to_string();
+        assert_eq!(
+            failure,
+            format!(
+                "copy {} to {}",
+                source.display(),
+                folder.join(INSTALLED_EXE).display()
+            )
+        );
     }
 
     /// The real install, under a test name and a test folder in Program
@@ -771,14 +785,16 @@ mod tests {
                 .join("Proxenos-test-t9-20"),
         );
         assert!(!folder.0.exists(), "INSTRUMENT: a previous run's folder");
-        let installed = install_service_in(NAME, &folder.0, "S-1-5-18", "LocalSystem", None)
-            .expect("installed");
+        let installed = install_service_in(NAME, &folder.0, "S-1-5-18", "LocalSystem", None);
         let registered =
             ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
                 .and_then(|manager| manager.open_service(NAME, ServiceAccess::QUERY_CONFIG))
                 .and_then(|service| service.query_config());
-        // Before any assertion, so a failing one leaves no service behind.
-        uninstall_service_named(NAME).expect("the test service is removed");
+        // Before anything is unwrapped or asserted, so that a failure, the
+        // install's own included, leaves no service behind.
+        let removed = uninstall_service_named(NAME);
+        let installed = installed.expect("installed");
+        removed.expect("the test service is removed");
 
         // The registered command line: the copy's path, then its arguments.
         let command = registered.unwrap().executable_path;
