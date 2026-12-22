@@ -95,5 +95,5 @@ The texts above name `list_by_session` as the close's snapshot. The close now
 reads its live rows with a query of its own (t13/15). The seal still comes
 before that read. Splices 11-A and 11-J name the replaced line, so their
 patches no longer apply; both were cut again for this code and repeated, and
-the runs are in t13/15's close line. The residual on `issue_handle` (t13/19) is
-closed by the same PR.
+the runs are in t13/15, "Shipped (the snapshot exit)". The residual on
+`issue_handle` (t13/19) is closed by the same PR.

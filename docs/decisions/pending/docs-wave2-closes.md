@@ -4,6 +4,7 @@
 | rr-agent-leg-fallthrough-1 | 2026-12-22 | Operator: accepted the wider form of a claim that gortyn 4.3 closed (P4-44c): an SSH-agent request also leaves its cached connection for a new one when nothing is heard on it for 10 seconds, or when it fails unheard or closes while the request waits for its answer. [§](#rr-agent-leg-fallthrough-1--when-an-ssh-agent-request-leaves-its-cached-connection) |
 | rr-t13-183-184-gate-1 | 2026-12-22 | Operator: owed t13/183 (a credential handle used under another session of the same owner) and t13/184 (a denied record lost while proxd stops) stay until after 1.0, each with a row on the security page; t13/10 stays after 1.0 with a second exception named. [§](#rr-t13-183-184-gate-1--two-gaps-that-wait-until-after-10) |
 | rr-owed-t9-03-1 | 2026-12-21 | Arbiter: neither of the two new causes in owed t9/03, a toolchain with `rust-src` and a docker export, blocks the public release on its own, as long as what the release publishes for a rebuild names podman and a toolchain without `rust-src`. [§](#rr-owed-t9-03-1--the-two-new-causes-of-guest-image-differences) |
+| rr-close-read-skips-rows-1 | 2026-12-21 | Arbiter: a session close reads its live capabilities with a query of its own that skips a row it cannot read; every other listing still fails whole. [§](#rr-close-read-skips-rows-1--the-session-close-skips-a-row-it-cannot-read) |
 
 ### rr-version-close-copies-1 — what a version close leaves behind
 
@@ -43,4 +44,14 @@
 - **Question:** #1005 fixed two of the causes that make a guest image differ between build hosts (owed t9/03). Its work found two more: a Rust toolchain with the `rust-src` component puts other source paths into the entrypoint, and an image exported with docker instead of podman holds other files. Does either hold the public release?
 - **Decision:** No, on the terms the first two causes had: the release claims equal bytes on the same host only. One condition: what the release publishes for a rebuild names podman and a toolchain without `rust-src`. The item stays open, and the package mirror still gates the release.
 - **Why:** The build scripts prefer podman, the pinned toolchain does not ask for `rust-src`, and the images work the same. Someone outside who rebuilds may well have docker, so the condition is needed.
+- **Supersedes:** none
+
+### rr-close-read-skips-rows-1 — the session close skips a row it cannot read
+
+- **Date:** 2026-12-21
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** Gortyn/phase-5 closed with "no row-skipping listing or migration is introduced" (P5-2): one capability row that cannot be decoded makes a whole listing fail, the session close's too, and that session's other capabilities then stay live (owed release-readiness/t13/15). May the close read past such a row?
+- **Decision:** Yes, the close alone. It reads only the id, parent and owner of each live row, never a grant, skips a row whose id or owner it cannot read, revokes the rest, and still returns the error at the end. `list_recipes`, `list_by_session` and `list_by_user` still fail whole, and stored rows are still not migrated.
+- **Why:** Failing whole is right where a caller would act on a list with a gap in it. A close only takes authority away, so a gap must not keep the rest of the session's authority alive. Shipped in #998, which the operator let merge; written down here because a closed text said the opposite.
 - **Supersedes:** none

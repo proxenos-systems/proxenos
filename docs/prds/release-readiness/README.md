@@ -3723,8 +3723,10 @@ records what shipped and the evidence.)*
     before any root only when that read fails whole, because the store does
     not answer; a row it cannot read is skipped. After the roots it now also
     tries every other live row of the session that no walk has revoked, until
-    a storage error other than an undecodable column ends that pass. S3 and S6 were cut again for
-    this code and repeated: the runs are in t13/15's close line.*
+    a storage error other than an undecodable column ends that pass. The
+    recorded patches of S3 and S6 no longer apply; both were cut again for
+    this code and repeated, and the runs are in t13/15, "Shipped (the snapshot
+    exit)".*
 
 *Close texts (2026-10-30, release-readiness/T13f — the referenced form, as
 T9's block above: the item below is indexed by `results/T13f.jsonl`,

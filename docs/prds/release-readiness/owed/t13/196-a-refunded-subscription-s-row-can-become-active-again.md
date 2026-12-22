@@ -19,7 +19,7 @@ The entitlement service kept one signing time for each subscription, for words o
 - It was found by reading and shown in tests, never on a live service. No paid release was out.
 - **What stays:** a mesh set up just after a renewal is refused until the phone has fetched that renewal. A later purchase that ends sooner counts as an older one (t13/197), and a reversed refund is not read from Apple's notice.
 - **What it changes of t13/67's close:** a renewal-status notice for an earlier period now stores nothing, where that close has it store its signing time, and one that names a later period already over writes nothing on a row that is off. The pin was broken again under the new rule: `a_status_change_carrying_a_later_period_folds_the_period`, run `20261222-093007Z-74301-000000`, MET 0/1.
-- **What it changes of byzantion/10.4:** a late renewal of a later period switches a row on, and an expiry or a refund of a later period counts although it was signed before the row's last word. The pins are `a_late_renewal_revives_a_row_only_for_a_later_period` (run `20261222-092435Z-48919-000000`) and `an_older_event_counts_only_for_a_later_period` (run `20261222-092439Z-52612-000000`), each MET 0/1.
+- **What it changes of byzantion/10.4:** a late renewal of a later period switches a row on, and an expiry or a refund of a later period counts although it was signed before the row's last word. The pins are `a_late_renewal_revives_a_row_only_for_a_later_period` (run `20261222-092435Z-48919-000000`) and `an_older_event_counts_only_for_a_later_period` (run `20261222-092439Z-52612-000000`), each MET 0/1. The change was made under rr-entitlement-refund-1 and rr-op-answers-1221-5.
 - **Not tested:** real delivery by Apple.
 
 ## Candidate fix

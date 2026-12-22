@@ -742,8 +742,9 @@ Every "Pin" below is an intent; its exact shape is the build session's.
       and owner, never a grant, and skips a row whose id or owner it cannot
       read, so one undecodable row no longer leaves the session's
       other capabilities unrevoked. That read is a row-skipping listing, for the
-      close alone. The three listings named above still fail whole, and that
-      is still a reason to keep the check out of `new`. In the pin
+      close alone (rr-close-read-skips-rows-1). The three listings named above
+      still fail whole, and that is still a reason to keep the check out of
+      `new`. In the pin
       `a_pre_rule_mesh_policy_row_lists_and_its_session_close_revokes_everything`,
       the listing half still guards the decode; the close half no longer
       depends on it.*

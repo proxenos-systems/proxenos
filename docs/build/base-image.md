@@ -272,8 +272,9 @@ date's blocks under "Verifying a rebuild": the macOS guest is stable cold on one
 Mac; and on Odin a pair of each Linux-built image matched although every build
 ran its own package install.
 Across hosts, two pairs are measured: a Firecracker guest's (after the table),
-and a macOS guest's, where a CI build and a Mac's differ in the entrypoint alone
-(`owed/release-readiness/t9/02`). Nothing more is claimed, two Macs included.
+and a macOS guest's, where the entrypoint is the only file whose content differs
+between a CI build and a Mac's (`owed/release-readiness/t9/02` lists what was not
+compared). Nothing more is claimed, two Macs included.
 
 | Image | Host | Result |
 |---|---|---|

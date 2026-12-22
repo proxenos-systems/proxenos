@@ -1003,8 +1003,8 @@ links here rather than carrying the detail inline.
      the tag under the ruled mirror policy: a `snapshot.debian.org` pin for
      the tag's build, or its shas published within the mirror window
      (2026-10-18; dev builds stay unpinned). The
-     emulated-against-native comparison ran on 2026-12-22: one file differs, the
-     entrypoint, which is compiled outside the container
+     emulated-against-native comparison ran on 2026-12-22: the content of
+     one file differs, the entrypoint, which is compiled outside the container
      (`owed/release-readiness/t9/02`, its Bounds). The control shows an arm64 runner
      would not remove the variance by itself.
   Until (3)'s byte-honesty half is closed, treat a tagged release as
