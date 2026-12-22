@@ -217,6 +217,9 @@ final class SubscriptionStore {
     /// Bind one verified transaction to this phone's mesh root, unless a newer
     /// transaction of the same subscription supersedes it.
     private func handle(_ result: VerificationResult<Transaction>) async {
+        // Cleared, not asked again: a wait on StoreKit here would hold up
+        // binding a purchase already paid for.
+        clearIntroEligibility()
         // StoreKit's own verification is a local check against the device's
         // trust store; the entitlement service re-verifies the same JWS
         // against pinned Apple anchors, which is the check that actually
@@ -227,9 +230,6 @@ final class SubscriptionStore {
             recordFailure("The App Store returned a transaction that failed verification.")
             return
         }
-        // Cleared, not asked again: a wait on StoreKit here would hold up
-        // binding a purchase already paid for.
-        clearIntroEligibility()
         // future/0061: renewals that arrived while the app was closed are all
         // re-delivered at the next launch, and binding each one cost a Face ID
         // prompt for a row it could not change. Only the newest of a lineage
