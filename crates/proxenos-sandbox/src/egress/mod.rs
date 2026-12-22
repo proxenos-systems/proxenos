@@ -37,6 +37,8 @@ pub mod notice;
 mod notice_tests;
 pub mod policy_registry;
 mod proxy;
+#[cfg(test)]
+mod stop_tests;
 
 /// The egress refusal notice's file name inside a sandbox's `/run/proxenos`
 /// (`future/0214`): the container tier's control directory holds it on the
@@ -73,6 +75,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 #[cfg(unix)]
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
+use tokio_util::task::TaskTracker;
 
 use crate::attribution::Attribution;
 use crate::registry::EgressCapabilities;
@@ -164,6 +167,34 @@ const RESOLVE_DEADLINE: Duration = Duration::from_secs(30);
 /// the transport holds at most what this gate can admit at once.
 pub(crate) const MAX_INFLIGHT_EGRESS: usize = 256;
 
+/// How long proxd's stop waits for its egress connections' closing records.
+///
+/// The writes take milliseconds once the stop has ended the tunnels. The bound
+/// is for one that hangs, and is short because it comes on top of the stop's
+/// 30 s drain, inside the 50 s that proxd's launchd plists allow for the whole
+/// stop (`ExitTimeOut`).
+pub const CLOSING_RECORDS_WAIT: Duration = Duration::from_secs(2);
+
+/// proxd's stop, before it closes the store: wait until every connection
+/// counted on `work` has written its closing records (the
+/// `network.connection_closed` event and the end of its `network_connections`
+/// row), at most `within`. Records still unwritten then are lost, and the WARN
+/// says of how many connections.
+///
+/// Cancel the proxies' shutdown token first. It ends the tunnels, and a
+/// connection that sees it is never allowed, so none starts behind this wait.
+pub async fn wait_for_closing_records(work: &TaskTracker, within: Duration) {
+    work.close();
+    if tokio::time::timeout(within, work.wait()).await.is_err() {
+        tracing::warn!(
+            connections = work.len(),
+            waited_ms = within.as_millis() as u64,
+            "egress connections did not write their closing records before proxd's stop went on; \
+             those records may be lost"
+        );
+    }
+}
+
 /// Errors from binding or running the egress proxy.
 #[derive(Debug, thiserror::Error)]
 pub enum EgressError {
@@ -217,12 +248,17 @@ pub struct EgressProxy {
     /// until the daemon's mesh dialer exists, and forever on a seat without
     /// mesh — row 6b's `mesh_unavailable`.
     pub(super) mesh_dial: MeshDialSlot,
-    /// Ends every live `.mesh` tunnel when cancelled. A branch stream's
-    /// dialed guard is a producer on the daemon's flow-audit pump, which
-    /// shutdown drains only once every producer is gone; these tunnels run on
-    /// detached per-connection tasks nothing else stops, so without this an
-    /// open ssh session from a sandbox would hold proxd's exit forever.
-    pub(super) mesh_shutdown: CancellationToken,
+    /// Ends every live tunnel, and every connect or dial still in progress,
+    /// when cancelled: proxd's stop. They run on detached per-connection tasks
+    /// nothing else stops. Without it a plain tunnel would never write its
+    /// close, and an open ssh session from a sandbox would hold proxd's exit
+    /// forever: a `.mesh` stream's dialed guard is a producer on the daemon's
+    /// flow-audit pump, which shutdown drains only once every producer is gone.
+    pub(super) shutdown: CancellationToken,
+    /// Counts each connection from just before its `allowed` row until its
+    /// closing records are written, so proxd's stop can wait for them
+    /// ([`wait_for_closing_records`]).
+    pub(super) work: TaskTracker,
     /// Lets a resolved LOOPBACK address past the address floor
     /// (future/0158) — and nothing else the floor forbids. `false` in every
     /// production proxy; only [`with_loopback_upstream_for_tests`](Self::with_loopback_upstream_for_tests)
@@ -272,7 +308,8 @@ impl EgressProxy {
             resolve_deadline: RESOLVE_DEADLINE,
             inflight: Arc::new(Semaphore::new(MAX_INFLIGHT_EGRESS)),
             mesh_dial: MeshDialSlot::default(),
-            mesh_shutdown: CancellationToken::new(),
+            shutdown: CancellationToken::new(),
+            work: TaskTracker::new(),
             loopback_upstream: false,
             resolver: None,
         }
@@ -281,11 +318,19 @@ impl EgressProxy {
     /// Share `slot` as this proxy's `.mesh` dial seam (gortyn/5.3 P5-2c). The
     /// daemon builds its proxies before the mesh supervisor starts, hands each
     /// the same slot here, and fills it once the dialer exists. `shutdown`
-    /// ends every live `.mesh` tunnel (see `mesh_shutdown`). Call immediately
-    /// after [`new`](Self::new), before the proxy is shared.
+    /// ends every live tunnel, `.mesh` or not and with mesh on or off. Call
+    /// immediately after [`new`](Self::new), before the proxy is shared.
     pub fn with_mesh_dial(mut self, slot: MeshDialSlot, shutdown: CancellationToken) -> Self {
         self.mesh_dial = slot;
-        self.mesh_shutdown = shutdown;
+        self.shutdown = shutdown;
+        self
+    }
+
+    /// Count this proxy's connections on `work`, the tracker proxd's stop
+    /// hands to [`wait_for_closing_records`]. Call immediately after
+    /// [`new`](Self::new), before the proxy is shared.
+    pub fn with_connection_tracker(mut self, work: TaskTracker) -> Self {
+        self.work = work;
         self
     }
 

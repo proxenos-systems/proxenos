@@ -40,7 +40,6 @@ use tokio::net::TcpStream;
 #[cfg(unix)]
 use tokio::net::UnixStream;
 use tokio::sync::{OwnedSemaphorePermit, watch};
-use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use super::EgressProxy;
@@ -442,6 +441,19 @@ pub(super) async fn serve<S>(
         expires_at,
     };
 
+    // Counted first, then the stop is looked at. The accept loops still serve
+    // while proxd stops: a connection its wait does not see has seen the stop,
+    // and ends here with no `allowed` row that nothing would close. Held until
+    // the closing records are written.
+    let _work = proxy.work.token();
+    if proxy.shutdown.is_cancelled() {
+        tracing::info!(
+            sandbox_id = %sandbox_id.0,
+            "egress connection ended before it was allowed: proxd is stopping"
+        );
+        return;
+    }
+
     // 7. Allowed.
     emit_allowed(
         proxy,
@@ -470,11 +482,16 @@ pub(super) async fn serve<S>(
                 sandbox: sandbox_id,
             };
             // The slot moves into the dial: its work, then the stream, hold it.
-            match leg.seam.dial(&leg.seat, actor, leg.slot).await {
+            let dialed = tokio::select! {
+                dialed = leg.seam.dial(&leg.seat, actor, leg.slot) => dialed,
+                () = proxy.shutdown.cancelled() => {
+                    Err(MeshDialFailure::Dial("proxd is stopping".into()))
+                }
+            };
+            match dialed {
                 Ok(upstream) => {
-                    let stop = Some(&proxy.mesh_shutdown);
                     splice(
-                        proxy, sandbox_id, &reg, &event_id, client, upstream, started, stop, judge,
+                        proxy, sandbox_id, &reg, &event_id, client, upstream, started, judge,
                     )
                     .await;
                 }
@@ -499,32 +516,42 @@ pub(super) async fn serve<S>(
                 }
             }
         }
-        None => match TcpStream::connect(upstream.as_deref().unwrap_or_default()).await {
-            Ok(upstream) => {
-                splice(
-                    proxy, sandbox_id, &reg, &event_id, client, upstream, started, None, judge,
-                )
-                .await;
+        None => {
+            let connected = tokio::select! {
+                connected = TcpStream::connect(upstream.as_deref().unwrap_or_default()) => {
+                    connected
+                }
+                () = proxy.shutdown.cancelled() => {
+                    Err(std::io::Error::other("proxd is stopping"))
+                }
+            };
+            match connected {
+                Ok(upstream) => {
+                    splice(
+                        proxy, sandbox_id, &reg, &event_id, client, upstream, started, judge,
+                    )
+                    .await;
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        error = %e,
+                        host = %target.host,
+                        port = target.port,
+                        "egress upstream connect failed"
+                    );
+                    upstream_failed(
+                        proxy,
+                        sandbox_id,
+                        &reg,
+                        &event_id,
+                        client,
+                        started,
+                        UPSTREAM_CONNECT_FAILED,
+                    )
+                    .await;
+                }
             }
-            Err(e) => {
-                tracing::warn!(
-                    error = %e,
-                    host = %target.host,
-                    port = target.port,
-                    "egress upstream connect failed"
-                );
-                upstream_failed(
-                    proxy,
-                    sandbox_id,
-                    &reg,
-                    &event_id,
-                    client,
-                    started,
-                    UPSTREAM_CONNECT_FAILED,
-                )
-                .await;
-            }
-        },
+        }
     }
 }
 
@@ -784,11 +811,11 @@ async fn upstream_failed<C>(
 /// 9. Tell the client the tunnel is up, then splice the two streams until
 ///    both directions end. `copy_bidirectional` shuts each half on EOF, so a
 ///    half-close crosses in either direction (P5-8 for the mesh branch: the
-///    dialed stream's guard forwards it as a QUIC FIN). `stop`, when given,
-///    ends the tunnel early as an unclean close — the mesh branch passes the
-///    proxy's `mesh_shutdown` so the dialed stream drops at daemon shutdown.
-///    `judge` ends it the same way once the authority it was admitted under
-///    is refused (owed/release-readiness/t13/04), the cut that the
+///    dialed stream's guard forwards it as a QUIC FIN). The proxy's
+///    `shutdown` ends the tunnel early as an unclean close, and drops the
+///    upstream, when proxd stops. `judge` ends it the same way once the
+///    authority it was admitted under is refused
+///    (owed/release-readiness/t13/04), the cut that the
 ///    `MAX_INFLIGHT_EGRESS` permit and the mesh slot are released on.
 #[allow(clippy::too_many_arguments)]
 async fn splice<C, U>(
@@ -799,7 +826,6 @@ async fn splice<C, U>(
     mut client: C,
     mut upstream: U,
     started: Instant,
-    stop: Option<&CancellationToken>,
     mut judge: Rejudge<'_>,
 ) where
     C: AsyncRead + AsyncWrite + Unpin,
@@ -852,15 +878,9 @@ async fn splice<C, U>(
         // primitive, nor when the shutdown or the cut drops the copy; each
         // reports a non-clean close with zeroed counters
         // (owed/release-readiness/t13/13).
-        let shutdown = async {
-            match stop {
-                Some(stop) => stop.cancelled().await,
-                None => std::future::pending().await,
-            }
-        };
         tokio::select! {
             copied = copy_bidirectional(&mut client, &mut upstream) => Ending::Copied(copied),
-            () = shutdown => Ending::Shutdown,
+            () = proxy.shutdown.cancelled() => Ending::Shutdown,
             refusal = tunnel_refusal(proxy, sandbox_id, reg, judge) => Ending::Cut(refusal),
         }
     };
@@ -877,7 +897,7 @@ async fn splice<C, U>(
         Ending::Shutdown => {
             tracing::info!(
                 sandbox_id = %sandbox_id.0,
-                "egress mesh tunnel ended at daemon shutdown"
+                "egress tunnel ended at daemon shutdown"
             );
             (0, 0, false)
         }

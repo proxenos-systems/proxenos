@@ -57,7 +57,7 @@ enum DialScript {
 
 /// A dial seam whose pre-check and dial answers are set by the test, and
 /// which records every call.
-struct ScriptedSeam {
+pub(super) struct ScriptedSeam {
     precheck: Mutex<Result<(), MeshPrecheckRefusal>>,
     dial: Mutex<DialScript>,
     prechecks: Mutex<Vec<String>>,
@@ -80,7 +80,7 @@ impl ScriptedSeam {
     }
 
     /// Make the next dials wait for the returned notify.
-    fn hold_dials(&self) -> Arc<tokio::sync::Notify> {
+    pub(super) fn hold_dials(&self) -> Arc<tokio::sync::Notify> {
         let notify = Arc::new(tokio::sync::Notify::new());
         *self.hold.lock().unwrap() = Some(notify.clone());
         notify
@@ -186,16 +186,16 @@ impl MeshDialSeam for ScriptedSeam {
 // =============================================================================
 
 pub(super) struct Rig {
-    _tmp: TempDir,
-    store: Store,
+    pub(super) tmp: TempDir,
+    pub(super) store: Store,
     pub(super) audit: Arc<dyn AuditLog>,
     engine: Arc<dyn CapabilityEngine>,
     pub(super) proxy: Arc<EgressProxy>,
-    seam: Arc<ScriptedSeam>,
+    pub(super) seam: Arc<ScriptedSeam>,
     /// The proxy's own slot (a clone): production fills it after the proxy
     /// is built, and a test can do the same.
     slot: MeshDialSlot,
-    shutdown: tokio_util::sync::CancellationToken,
+    pub(super) shutdown: tokio_util::sync::CancellationToken,
 }
 
 /// A proxy whose seam slot holds the scripted seam (`with_seam`) or stays
@@ -205,7 +205,10 @@ pub(super) async fn rig(with_seam: bool) -> Rig {
 }
 
 /// [`rig`], with `seams` applied to the proxy before it is shared.
-async fn rig_with(with_seam: bool, seams: impl FnOnce(EgressProxy) -> EgressProxy) -> Rig {
+pub(super) async fn rig_with(
+    with_seam: bool,
+    seams: impl FnOnce(EgressProxy) -> EgressProxy,
+) -> Rig {
     let tmp = TempDir::new().unwrap();
     let store = Store::open(tmp.path()).await.unwrap();
     let audit =
@@ -232,7 +235,7 @@ async fn rig_with(with_seam: bool, seams: impl FnOnce(EgressProxy) -> EgressProx
         .with_loopback_upstream_for_tests(),
     ));
     Rig {
-        _tmp: tmp,
+        tmp,
         store,
         audit,
         engine,
@@ -327,7 +330,7 @@ pub(super) struct Armed {
     session: SessionId,
 }
 
-async fn arm(rig: &Rig, echo_port: Option<u16>) -> Armed {
+pub(super) async fn arm(rig: &Rig, echo_port: Option<u16>) -> Armed {
     arm_dialing(rig, echo_port, &[SEAT]).await
 }
 
@@ -985,7 +988,7 @@ async fn a_destroyed_sandbox_with_a_live_stream_leaks_no_slot() {
 }
 
 /// A live `.mesh` tunnel ends when the daemon shuts down (the proxy's
-/// `mesh_shutdown`): its dialed stream drops — the far end reads EOF, and in
+/// `shutdown`): its dialed stream drops — the far end reads EOF, and in
 /// production the guard lands its flow row — so an idle ssh session from a
 /// sandbox cannot hold proxd's flow-audit drain, and so its exit, open. The
 /// close is recorded unclean.
@@ -1213,7 +1216,7 @@ fn every_branch_denial_reason_is_registered() {
 // =============================================================================
 
 /// A loopback echo server; its port.
-async fn echo_server() -> u16 {
+pub(super) async fn echo_server() -> u16 {
     let echo = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = echo.local_addr().unwrap().port();
     tokio::spawn(async move {
@@ -1228,7 +1231,7 @@ async fn echo_server() -> u16 {
 }
 
 /// One round trip through a live TCP tunnel to the echo server.
-async fn echoes(client: &mut DuplexStream) {
+pub(super) async fn echoes(client: &mut DuplexStream) {
     client.write_all(b"ping").await.unwrap();
     let mut back = [0u8; 4];
     tokio::time::timeout(PATIENCE, client.read_exact(&mut back))
