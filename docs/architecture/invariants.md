@@ -4763,13 +4763,20 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   client's config-sourced hint (the third dial site, discovered and covered
   at the 5.3 close) — outside the ceiling are STRIPPED at dial time, never
   dial-refused (no DoS lever; `relay_hint_stripped` once per (peer,
-  epoch)); the seat's self-published `relay_url` derives from the effective
+  epoch)). A relay URL that LAN discovery returns never reaches a dial: the
+  endpoint drops every one, permitted or not, because the mDNS record is not
+  signed, and keeps the direct addresses. A LAN peer that answers on no direct
+  address is therefore reached only through a relay that the directory or the
+  config names; the seat's self-published `relay_url` derives from the effective
   set per publish (first entry; none ⇒ absent). Within-posture ceiling
   changes apply LIVE (`insert_relay`/`remove_relay`, executed on ONE
   ordered task so an add/remove pair can never reorder across installs);
   the 0→n posture flip is stage-until-rebind (the recorded floor —
   `RelayMode::Disabled` constructs no relay transport), while n→0 removals
-  land live with the idle relay transport as the WARN-logged rebind remnant
+  land live and leave the relay transport behind as the WARN-logged rebind
+  remnant: the seat has no home relay then, but that transport still uses a
+  relay that a dial names, which is why hints are stripped, and one that iroh
+  remembers for a peer (`owed/release-readiness/t13/203`)
   (an as-built recast of the staged symmetric "0↔n stages" reading).
   De-authorized relays are sweep-covered within one poll tick on LIVE-PATH
   attribution (the shipped ledger-6 shape; the map-removal fallback stays
@@ -5010,7 +5017,8 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   always-running system `mDNSResponder` and breaks all Bonjour (fix/macos-mdns;
   `LAN_DISCOVERY_DEFAULT`); `lan_discovery = false` disables it anywhere and
   `lan_discovery = true` opts back in on macOS — a stated local-segment
-  broadcast concession, admission-gated; a mesh with a relay never depends on
+  broadcast concession, admission-gated; the announcement carries direct
+  addresses and no relay; a mesh with a relay never depends on
   it (peers are found via the relay + coordinator); a mesh with NO relay finds
   a peer only by it or by the `direct_hints` on that peer's `[[mesh.peers]]`
   entry, which hold only until that peer restarts (proxd binds no fixed port),

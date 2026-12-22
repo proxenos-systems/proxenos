@@ -226,8 +226,9 @@ pub struct MeshFileConfig {
     /// where the private 5353 socket collides with the system `mDNSResponder`
     /// and breaks all Bonjour. `lan_discovery = false` disables the
     /// local-segment announce/resolve (a stated broadcast concession,
-    /// admission-gated so safety-neutral); `lan_discovery = true` opts back in
-    /// on macOS. See `mesh::LAN_DISCOVERY_DEFAULT` for the rationale.
+    /// admission-gated; it adds direct addresses only, and a relay URL in an
+    /// answer is dropped); `lan_discovery = true` opts back in on macOS. See
+    /// `mesh::LAN_DISCOVERY_DEFAULT` for the rationale.
     pub lan_discovery: Option<bool>,
     /// Serve fleet inference (byzantion/4.2). **Absent = OFF** (the
     /// byte-identical-daemon default): `true` serves the `query_pools` stoa

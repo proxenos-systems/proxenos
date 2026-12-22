@@ -517,7 +517,7 @@ pub fn relay_homed(path_kind: &str, relay_url: &str, expect_url: &str) -> bool {
 /// ANSI-stripping — supervisor.rs's "stage until rebind" arm).
 pub const REBIND_FLOOR_WARN: &str = "relays authorized but this endpoint is bound relay-less";
 
-/// The n→0 live-removal remnant WARN (the idle transport left behind when a
+/// The n→0 live-removal remnant WARN (the relay transport left behind when a
 /// ceiling empties — frigg's `{hel1} → {}` moment in the de-auth arm).
 pub const CEILING_EMPTIED_WARN: &str = "relay ceiling emptied";
 
