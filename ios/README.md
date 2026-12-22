@@ -138,7 +138,8 @@ that shows them after `NOTICE` in the phone's Settings (three files in the app's
 to generate them (`cargo install --locked cargo-about --version 0.9.3 --features cli`).
 `PROXENOS_ALLOW_NO_LICENCES=1` lets a build that stays inside the PBC skip them
 (rr-licence-texts-36). A build made that way may have no texts and an empty page (it still
-generates them when cargo-about and node are present); `ios/tools/archive.sh` refuses it.
+generates them when cargo-about and node are present); `ios/tools/archive.sh` refuses an archive
+without them.
 Settings reads the page's text as Markdown and drops its marks, and no check sees what that
 loses: on 2026-12-21 `NOTICE` showed without its four backticks. The exact files ship in the app
 beside the page. `archive.sh` compares those and the page's own text, not what Settings draws.

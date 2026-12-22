@@ -79,12 +79,12 @@ case " $* " in
   *) echo "fake xcodebuild: $*" >&2; exit 64 ;;
 esac
 EOF
-printf '#!/bin/sh\nexit 0\n' >"$T/bin/cargo"
-cp "$T/bin/cargo" "$T/bin/rustup"
-cp "$T/bin/cargo" "$T/bin/cargo-about"
+printf '#!/bin/sh\nexit 0\n' >"$T/bin/cargo-about"
+printf '#!/bin/sh\nexit "${FAKE_RUSTUP_RC:-0}"\n' >"$T/bin/rustup"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>"$FAKE_CARGO_LOG"\n' >"$T/bin/cargo"
 chmod +x "$T"/bin/*
-export PATH="$T/bin:$PATH" TMPDIR="$T/tmp"
-unset CARGO_ABOUT PROXENOS_ALLOW_NO_LICENCES PROXENOS_REQUIRE_LICENCES GITHUB_ACTIONS
+export PATH="$T/bin:$PATH" TMPDIR="$T/tmp" FAKE_CARGO_LOG="$T/cargo.log"
+unset CARGO_TARGET_DIR CARGO_ABOUT PROXENOS_ALLOW_NO_LICENCES PROXENOS_REQUIRE_LICENCES GITHUB_ACTIONS
 
 fails=0 rows=0
 # row <name> <want exit> <want last line, a pattern> <command...>
@@ -109,6 +109,9 @@ build() { "$R/ios/mesh-cert-ffi/build-ios.sh"; }
 judge() { "$R/ios/tools/archive.sh" --check-archive "$1"; }
 footer_is() { plutil -extract "PreferenceSpecifiers.$1.FooterText" raw -n -o - "$BUNDLE/Licences.plist" | cmp - "$2"; }
 none_left() { [ ! -e "$TEXTS" ] && [ "$(ls "$BUNDLE")" = Root.plist ]; }
+no_framework() { [ ! -e "$R/ios/mesh-cert-ffi/target/ProxenosMeshCertFFI.xcframework" ]; }
+# Both cargo builds, and each names the script's own target dir.
+builds_into_target() { [ "$(wc -l <"$FAKE_CARGO_LOG")" -eq 2 ] && [ "$(grep -c -- ' --target-dir target ' "$FAKE_CARGO_LOG")" -eq 2 ]; }
 
 # --- what build-ios.sh leaves ------------------------------------------------
 
@@ -126,6 +129,13 @@ CARGO_ABOUT=no-such-tool row "no tools and no opt-out: refused" 1 "build-ios.sh:
 is "that refusal leaves no texts and no page" none_left
 FAKE_NODE_RC=1 row "a failed generation: refused" 1 "build-ios.sh: generating LLM Root's licence texts or their page failed; *" build
 is "that failure leaves no texts and no page" none_left
+build >/dev/null 2>&1
+FAKE_RUSTUP_RC=1 row "a failed rustup: refused" 1 "*" build
+is "that failure leaves no texts and no page either" none_left
+is "and no XCFramework for Xcode to link" no_framework
+: >"$FAKE_CARGO_LOG"
+CARGO_TARGET_DIR="$T/elsewhere" row "a CARGO_TARGET_DIR set elsewhere: builds" 0 "built target/ProxenosMeshCertFFI.xcframework" build
+is "both cargo builds go to the target dir the XCFramework is made from" builds_into_target
 
 # --- what --check-archive refuses --------------------------------------------
 

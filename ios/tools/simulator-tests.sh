@@ -95,12 +95,13 @@ case "${1:-}" in
     *) WORK="${1:-}" ;;
 esac
 
-# build-ios.sh builds with a plain `cargo build` and links the XCFramework
-# from the literal target/aarch64-apple-ios*/release/ under ios/mesh-cert-ffi,
-# so a CARGO_TARGET_DIR anywhere else links a stale library or none, and the
-# verdict below would judge the Swift against an old FFI. Refused before any
-# probe or build. A relative value is resolved from ios/mesh-cert-ffi, as
-# cargo will resolve it (build-ios.sh cds there before it builds), never from
+# build-ios.sh builds into and links from the literal target/ under
+# ios/mesh-cert-ffi, whatever CARGO_TARGET_DIR says. A value that names
+# another dir would be ignored without a word, so it is refused here, before
+# any probe or build: the caller learns that it has no effect, and if
+# build-ios.sh ever followed it again, the verdict below could not judge the
+# Swift against an old FFI. A relative value is resolved from
+# ios/mesh-cert-ffi, as cargo would resolve it there, never from
 # this script's working directory. The comparison takes the parent's physical
 # path (`cd -P`: a `..` after a symlink is resolved through the link, as the
 # OS and cargo resolve it, never folded away as text) plus the last component

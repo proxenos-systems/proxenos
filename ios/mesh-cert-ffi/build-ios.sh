@@ -12,10 +12,6 @@
 set -eu
 cd "$(dirname "$0")"
 
-# The iOS targets come first: rust-toolchain.toml doesn't list them, and a Mac
-# building the app by hand gets them here, licence texts or not.
-rustup target add aarch64-apple-ios aarch64-apple-ios-sim
-
 # LLM Root's third-party licence texts (owed release-readiness t13/59): the
 # crates this staticlib links, and the app's Settings page that shows them
 # (Settings.bundle, rr-licence-texts-3). Every run first removes the
@@ -56,6 +52,12 @@ write_page() {
 }
 rm -rf "$OUT"
 remove_licences
+
+# After the removals, so a failure here leaves nothing old for Xcode to link.
+# rust-toolchain.toml doesn't list the iOS targets, and a Mac building the app
+# by hand gets them here, licence texts or not.
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+
 ALLOW=0
 if [ "${PROXENOS_ALLOW_NO_LICENCES:-}" = "1" ] && [ "${PROXENOS_REQUIRE_LICENCES:-}" != "1" ]; then ALLOW=1; fi
 if command -v node >/dev/null 2>&1 && command -v "${CARGO_ABOUT:-cargo-about}" >/dev/null 2>&1; then
@@ -80,8 +82,11 @@ fi
 # --locked: scripts/check-lockfiles.sh keeps Cargo.lock current, so a build
 # that would rewrite it is building something no gate has checked. Without
 # it this script quietly restamped a stale lock (the 0.24.1 ceremony).
-cargo build --locked --release --target aarch64-apple-ios
-cargo build --locked --release --target aarch64-apple-ios-sim
+# --target-dir: the XCFramework is made from target/ below, so a
+# CARGO_TARGET_DIR that names another dir would package an older build's
+# library, beside texts generated from today's lock.
+cargo build --locked --release --target-dir target --target aarch64-apple-ios
+cargo build --locked --release --target-dir target --target aarch64-apple-ios-sim
 
 xcodebuild -create-xcframework \
     -library target/aarch64-apple-ios/release/libproxenos_mesh_cert_ffi.a \
