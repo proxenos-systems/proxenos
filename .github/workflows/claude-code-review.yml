@@ -532,7 +532,8 @@ jobs:
       #   so it never sees this line. report.py withholds a review unless every
       #   init message in the session's record says `default`: a wrong mode is
       #   caught after the session ran, not before.
-      # tools/review/probe-permissions.py asserts every other line of this against
+      # tools/review/probe-permissions.py asserts every other line of this, bar
+      # the `--forward-subagent-text` one (it does not pass that flag), against
       # the CLI the pin bundles — half of it is that CLI's own vetting, which
       # moves with the pin — and ci.yml's review-probe lane runs it on every
       # PR that touches this file, tools/review/, or the config the action

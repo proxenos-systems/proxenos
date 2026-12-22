@@ -268,7 +268,47 @@ row close-no-markers 2 'close-round 1 79' 'run 79 posted 3 inline finding(s) and
 
 scenario close-no-markers-no-count
 status close-no-markers-no-count 905 'github-actions[bot]' 82
-row close-no-markers-no-count 2 'close-round 1 82' 'run 82 posted an unknown number of inline finding(s)'
+row close-no-markers-no-count 2 'close-round 1 82' 'a status comment of run 82 gives no inline count'
+
+# A re-run keeps the run id: every status comment of it counts, in either order.
+scenario close-rerun-not-read
+status close-rerun-not-read 905 'github-actions[bot]' 82 0
+status close-rerun-not-read 906 'github-actions[bot]' 82 'findings not read'
+row close-rerun-not-read 2 'close-round 1 82' 'a status comment of run 82 gives no inline count' '--legacy closes it'
+
+scenario close-rerun-read-later
+status close-rerun-read-later 905 'github-actions[bot]' 82 'findings not read'
+status close-rerun-read-later 906 'github-actions[bot]' 82 0
+row close-rerun-read-later 2 'close-round 1 82' 'a status comment of run 82 gives no inline count'
+
+scenario close-rerun-unmarked
+status close-rerun-unmarked 905 'github-actions[bot]' 82 0
+status close-rerun-unmarked 906 'github-actions[bot]' 82 3
+status close-rerun-unmarked 907 'github-actions[bot]' 82 0
+row close-rerun-unmarked 2 'close-round 1 82' 'run 82 posted 3 inline finding(s) and none carries its finding marker'
+
+scenario close-rerun-zero
+status close-rerun-zero 905 'github-actions[bot]' 82 0
+status close-rerun-zero 906 'github-actions[bot]' 82 0
+put close-rerun-zero want_minimized '905\n906\n'
+row close-rerun-zero 0 'close-round 1 82' 'round 82 closed: 0 marked finding(s) answered'
+
+# The Report step crashed after it had posted: both threads are answered, and
+# findings that had none are lost.
+for flag in '' ' --legacy'; do
+  name="close-crashed-report${flag// --/-}"
+  scenario "$name"
+  put "$name" perm.op 'write'
+  thread "$name" PRRT_a 101 77/1 src/a.rs 12 12 false false op:fixed github-actions 'Finding one'
+  thread "$name" PRRT_b 102 77/2 src/b.rs null 40 true false op:not github-actions 'Finding two'
+  status "$name" 901 'github-actions[bot]' 77
+  if [ -z "$flag" ]; then
+    row "$name" 2 'close-round 1 77' 'a status comment of run 77 gives no inline count' '--legacy closes it'
+  else
+    put "$name" want_minimized '901\n'
+    row "$name" 0 "close-round 1 77$flag" 'round 77 closed: 2 marked finding(s) answered'
+  fi
+done
 
 # report.py's three first lines for findings that have no thread.
 for words in 'findings not read' 'findings withheld' 'no inline findings · 3 listed in the summary'; do

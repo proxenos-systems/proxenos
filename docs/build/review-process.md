@@ -112,12 +112,13 @@ its findings stand.
 
 **A red review without a readable list.** When the Report step could not read
 the findings list, the run is red, writes no `reviewed=` marker and shows the
-session's final message. It does not count as the PR's review. Answer the
-findings its final message states, by number, in one reply, then ask for
-`/review` once more at the same range; that repeat is not an earned `delta`. A
-second red of this kind is a stop: ask the coordinating session. `close-round`
-needs `--legacy` for such a run, for a withheld one, and for a run whose
-findings all lie outside the diff, because no thread holds their answers.
+session's final message, if there is one. It does not count as the PR's
+review. Answer the findings its final message states, by number, in one reply,
+then ask for `/review` once more at the same range; that repeat is not an
+earned `delta`. A second red of this kind is a stop: ask the coordinating
+session. `close-round` needs `--legacy` for such a run, for a withheld one,
+and for a run none of whose findings got a thread, because no thread holds
+their answers.
 
 ## A lane's order
 
@@ -212,8 +213,9 @@ asked to work on, and never as a backfill of PRs from before this process.
 **Limits.** `close-round` checks only threads that carry the finding marker,
 which only the Report step's `report.py` writes (S1, #573). A run from before
 it that posted inline findings needs `--legacy`, which checks nothing and only
-collapses, and so does a run whose status comment gives no inline count: its
-findings were not read, were withheld, or none of them got a thread. A run that
+collapses, and so does a run with a status comment (a re-run on GitHub posts
+another) that gives no inline count: its findings were not read, were withheld,
+none of them got a thread, or its Report step crashed. A run that
 says `0 inline finding(s)` had none, or did not complete and left no session
 record, and needs no flag; a run from the gap under "Metrics" says 0 whatever
 it found, so its findings are answered by number from its status comment.

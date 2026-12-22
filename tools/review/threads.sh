@@ -24,10 +24,12 @@
 #       Refuses, naming them, while a finding is unanswered or awaits a ruling.
 #       A run that posted inline findings none of which carries its marker is
 #       from before the markers: --legacy minimizes anyway (it checks nothing);
-#       a run whose status line gives no inline count needs --legacy too,
-#       because no thread holds its answers: its findings could not be read
-#       or were withheld, or none got a thread (all outside the diff, or
-#       refused by GitHub). A run with "0 inline finding(s)" needs no flag.
+#       a run with a status comment that gives no inline count needs --legacy
+#       too (a re-run on GitHub posts another; each one is read), because no
+#       thread holds its answers: its findings could not be read or were
+#       withheld, or none got a thread (all outside the diff, or refused by
+#       GitHub), or its Report step failed before counting, even if it had
+#       posted some. A run with "0 inline finding(s)" needs no flag.
 #       Findings listed only in the status comment have no thread: answer
 #       them in a summary-reply comment and pass its id; nothing checks those
 #       answers.
@@ -162,7 +164,7 @@ minimize() { # <issue comment id> <node id> <RESOLVED|unminimize>
 
 cmd_close_round() {
   local pr="$1" run="$2"; shift 2
-  local legacy=0 marked=0 extra=() targets="" open=() rows status inline why me a id node url who tid cid r path line outdated resolved replies answer first
+  local legacy=0 marked=0 extra=() targets="" open=() rows status inline n me a id node url who tid cid r path line outdated resolved replies answer first
   for a in "$@"; do
     if [ "$a" = --legacy ]; then legacy=1; else number "summary comment id" "$a"; extra+=("$a"); fi
   done
@@ -190,14 +192,22 @@ cmd_close_round() {
         and (.body | split("\n")[0] | test("/actions/runs/" + $run + "([^0-9]|$)")))
         | "\(.id) \(.node_id) \((.body | split("\n")[0] | capture("(?<n>[0-9]+) inline finding") | .n) // "-")"')
   [ -n "$status" ] || die "no status comment of run $run on #$pr"
-  read -r _ _ inline <<<"$status"
-  # No marked thread is fine for a run that says "0 inline finding(s)". Any
-  # other is a run from before the markers, or one whose findings have no
-  # thread (report.py then writes no count), and only --legacy closes it.
-  if [ "$marked" = 0 ] && [ "$legacy" = 0 ] && [ "$inline" != 0 ]; then
-    why="a run from before the markers"
-    [ "$inline" != - ] || why="its findings could not be read or were withheld, or none got a thread (all outside the diff, or refused by GitHub); or it is from before the markers, or its Report step failed before counting"
-    echo "threads.sh: run $run posted ${inline/#-/an unknown number of} inline finding(s) and none carries its finding marker ($why); --legacy closes it without checking" >&2
+  # A re-run on GitHub keeps the run id and posts another status comment: a
+  # missing count in any of them stands, else any count that is not 0.
+  inline=0
+  while read -r _ _ n; do
+    case "$n" in 0) ;; -) inline=-; break ;; *) inline=$n ;; esac
+  done <<<"$status"
+  # report.py writes no count when findings may have no thread, so answered
+  # threads do not show that all were answered. A count with no marked thread
+  # is a run from before the markers, bar "0 inline finding(s)". Only --legacy
+  # closes either.
+  if [ "$legacy" = 0 ] && [ "$inline" = - ]; then
+    echo "threads.sh: a status comment of run $run gives no inline count (its findings could not be read or were withheld, or none got a thread (all outside the diff, or refused by GitHub); or it is from before the markers, or its Report step failed before counting); --legacy closes it without checking" >&2
+    exit 2
+  fi
+  if [ "$legacy" = 0 ] && [ "$marked" = 0 ] && [ "$inline" != 0 ]; then
+    echo "threads.sh: run $run posted $inline inline finding(s) and none carries its finding marker (a run from before the markers); --legacy closes it without checking" >&2
     exit 2
   fi
   targets=$(cut -d' ' -f1,2 <<<"$status")

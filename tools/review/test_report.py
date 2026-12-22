@@ -63,7 +63,7 @@
 #     a nested agent's candidates are posted) or a second fork's (drop the
 #     count → one of two lists is taken);
 #   - the first line of the status comment gives an inline count only when
-#     every finding has a thread or there is none, or a session that did not
+#     a finding has a thread, the list is empty, or a session that did not
 #     succeed left no file (write
 #     "0 inline finding(s)" otherwise → threads.sh close-round passes a round
 #     nobody answered); a record that is there but cannot be read is not
@@ -790,6 +790,11 @@ class Status(unittest.TestCase):
         whole = dict(entry("a.rs", 9, "S" * 800, "F" * 400), reason="r")
         self.assertIn("S" * 800 + " " + "F" * 400 + " _(r)_", self.render(unanchorable=[whole]))
 
+    def test_a_cut_final_message_says_so(self):
+        note = "cut here: the rest of the session's final message is not shown."
+        self.assertIn(note, self.render(prose="p" * (report.MAX_PROSE + 1)))
+        self.assertNotIn(note, self.render(prose="p" * report.MAX_PROSE))
+
     def test_did_not_complete(self):
         self.assertIn("No session record was written", self.render(ok=False, concluded=False, has_record=False))
         damaged = self.render(ok=False, concluded=False, has_record=False, damaged=True)
@@ -935,7 +940,7 @@ class Source(unittest.TestCase):
         self.assertIn("The session's final message is below: ", self.main("no list")[3])
         out = self.main("no list", result="")[3]
         self.assertNotIn("is below", out)
-        self.assertIn("The session left no final message: ask for `/review` again.", out)
+        self.assertIn("There is no final message to show: ask for `/review` again.", out)
 
     def test_half_a_character_in_a_finding_does_not_lose_the_status(self):
         rc, posted, line, out = self.main(fenced([entry(line=2, summary="a \ud800 b"), entry(line=9, summary="c \ud800 d")]))
@@ -968,7 +973,11 @@ class Source(unittest.TestCase):
         rc, posted, _, out = self.main(fenced([entry(line=1 + i % 2, summary=f"s{i}") for i in range(40)]))
         self.assertEqual((rc, len(posted)), (0, report.MAX_FINDINGS))
         self.assertIn(f"The session reported 40 findings; the first {report.MAX_FINDINGS} are handled here", out)
+        self.assertIn("the rest are only in its final message below.", out)
         self.assertNotIn("The session reported", self.main(fenced([entry()]))[3])
+        out = self.main(fenced([entry(line=1 + i % 2) for i in range(40)]), result="")[3]
+        self.assertIn("the rest are not shown: it left no final message.", out)
+        self.assertNotIn("message below", out)
 
 
 class PermissionMode(unittest.TestCase):
@@ -1041,8 +1050,11 @@ class PermissionMode(unittest.TestCase):
             cut, out = os.path.join(tmp, "cut.json"), os.path.join(tmp, "s.md")
             with open(cut, "w") as f:
                 f.write('[{"type": "system"')
-            for record, conclusion, head in ((os.path.join(tmp, "missing.json"), "success", "incomplete"),
-                                             (cut, "success", "incomplete"), (cut, "failure", "did not complete")):
+            missing, unread = os.path.join(tmp, "missing.json"), "the session's record is empty or cannot be read"
+            for record, conclusion, head, why in (
+                    (missing, "success", "incomplete", "could not be read: the session left no record. "),
+                    (cut, "success", "incomplete", f"could not be read: {unread}. "),
+                    (cut, "failure", "did not complete", "The session's record could not be read")):
                 with contextlib.redirect_stdout(io.StringIO()):
                     rc = report.main(["--exec-file", record, "--kind", "full",
                                       "--sha", "b" * 40, "--conclusion", conclusion, "--status-out", out])
@@ -1052,6 +1064,10 @@ class PermissionMode(unittest.TestCase):
                 self.assertIn(" · findings not read · ", text.split("\n")[0])
                 self.assertNotIn("claude-review reviewed=", text)
                 self.assertNotIn("No session record was written", text)
+                # What such a record held is not known, so nothing is said of it.
+                self.assertIn(why, text)
+                self.assertNotIn("holds no message", text)
+                self.assertNotIn("left no final message", text)
 
     def test_init_modes_reads_every_init_in_order(self):
         self.assertEqual(report.init_modes([{"type": "system", "subtype": "init", "permissionMode": "default"},

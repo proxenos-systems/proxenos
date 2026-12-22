@@ -960,7 +960,7 @@ def render_status(*, ok, concluded, has_record, what, total, unseen, sha, kind, 
             out += [f"The findings could not be read: {problem}. None is posted inline, this review certifies nothing "
                     "and a later `/review delta` will not skip these commits. "
                     + ("The session's final message is below: answer the findings it states by number, then ask for "
-                       "`/review` again." if prose else "The session left no final message: ask for `/review` again.")]
+                       "`/review` again." if prose else "There is no final message to show: ask for `/review` again.")]
         if problem and unseen:
             out.append("")
         if unseen:
@@ -991,14 +991,19 @@ def render_status(*, ok, concluded, has_record, what, total, unseen, sha, kind, 
         out += ["", "`delta` had no certified review on this PR to start from, so this reviewed the whole PR."]
     if stated > MAX_FINDINGS:
         out += ["", f"The session reported {stated} findings; the first {MAX_FINDINGS} are handled here, the rest are "
-                    "only in its final message below."]
+                    + ("only in its final message below." if prose else
+                       "not shown: it left no final message.")]
     if unanchorable:
         out += ["", "Not posted inline (the line is outside the reviewed diff, or posting failed):"]
         for f in unanchorable:
             text = f"- `{sanitize(f['file'])}:{f['line']}` — **[{f['severity']}]** {f['summary']} {f['failure_scenario']}"
             out.append(text[:MAX_LISTED] + (" … (cut)" if len(text) > MAX_LISTED else "") + f" _({f['reason']})_")
     if prose:
-        out += ["", sanitize(prose)[:MAX_PROSE]]
+        # It can be the only place a finding is shown, so a cut says so.
+        shown = sanitize(prose)
+        out += ["", shown[:MAX_PROSE]]
+        if len(shown) > MAX_PROSE:
+            out += ["", "_… cut here: the rest of the session's final message is not shown._"]
     body = "\n".join(out) + "\n"
     details = ""
     if findings:
@@ -1093,6 +1098,8 @@ def main(argv=None, run=None):
     # The job token too: it is the one in .git/config, and an injection can
     # ask for it without its `ghs_` prefix, which the shape check needs.
     agent, problem = agent_message(messages)
+    if not has_record:
+        problem = "the session's record is empty or cannot be read" if damaged else "the session left no record"
     withheld = any(holds_credential(text, token, os.environ.get("GH_TOKEN", "")) for text in (result, agent))
     findings, stated = [], 0
     if not problem:
