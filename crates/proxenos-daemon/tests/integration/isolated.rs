@@ -6,6 +6,7 @@
 //! nested state dir every proxd-starting test uses (`state_tempdir`). Not in
 //! `common`, which is unix-only; `common` re-exports `state_tempdir`.
 
+use std::io::Write as _;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -78,16 +79,34 @@ impl std::ops::DerefMut for ReapOnDrop {
 impl Drop for ReapOnDrop {
     fn drop(&mut self) {
         // Bounded, as `attach_spawned`'s kill; and it never panics, which
-        // during a test's own panic would abort the process.
+        // during a test's own panic would abort the process: `eprintln!`
+        // panics when stderr cannot be written, so the words go by `writeln!`.
         const BOUND: Duration = Duration::from_secs(10);
-        let _ = self.0.start_kill();
+        // Printed only beside a wait that failed: a child that is reaped needs no
+        // word about its kill.
+        let killed = self.0.start_kill();
         let deadline = Instant::now() + BOUND;
-        while let Ok(None) = self.0.try_wait() {
-            if Instant::now() >= deadline {
-                eprintln!("a spawned child was not reaped within {BOUND:?} of its kill");
-                return;
+        loop {
+            match self.0.try_wait() {
+                Ok(Some(_)) => return,
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Ok(None) => {
+                    let _ = writeln!(
+                        std::io::stderr(),
+                        "a spawned child was not reaped within {BOUND:?} (kill: {killed:?})"
+                    );
+                    return;
+                }
+                Err(e) => {
+                    let _ = writeln!(
+                        std::io::stderr(),
+                        "a spawned child may still run: wait: {e} (kill: {killed:?})"
+                    );
+                    return;
+                }
             }
-            std::thread::sleep(Duration::from_millis(20));
         }
     }
 }
