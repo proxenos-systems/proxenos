@@ -124,12 +124,17 @@ upload is W2's.
 ios/mesh-cert-ffi/build-ios.sh    # → ios/mesh-cert-ffi/target/ProxenosMeshCertFFI.xcframework
 ```
 
-It also writes `target/THIRD-PARTY-LICENSES.txt`, the licence texts Root ships, and refuses
-before building without cargo-about and node to generate them (`cargo install --locked
-cargo-about --version 0.9.3 --features cli`). `PROXENOS_ALLOW_NO_LICENCES=1` lets a build that
-stays inside the PBC skip them (rr-licence-texts-36). A build made that way may have no texts
-beside its XCFramework (it still generates them when cargo-about and node are present), so it
-must not be archived for testers outside the PBC.
+It also writes `target/THIRD-PARTY-LICENSES.txt`, the licence texts Root ships, and the page
+that shows them after `NOTICE` in the phone's Settings (three files in the app's
+`Settings.bundle`, which git ignores). It refuses before building without cargo-about and node
+to generate them (`cargo install --locked cargo-about --version 0.9.3 --features cli`).
+`PROXENOS_ALLOW_NO_LICENCES=1` lets a build that stays inside the PBC skip them
+(rr-licence-texts-36). A build made that way may have no texts and an empty page (it still
+generates them when cargo-about and node are present), so it must not be archived for testers
+outside the PBC.
+Settings reads the page's text as Markdown and drops its marks, and no check sees what that
+loses: on 2026-12-21 `NOTICE` showed without its four backticks. The exact files ship in the app
+beside the page.
 
 The project links a **static file reference** —
 `../mesh-cert-ffi/target/ProxenosMeshCertFFI.xcframework` in

@@ -17,35 +17,57 @@ cd "$(dirname "$0")"
 rustup target add aarch64-apple-ios aarch64-apple-ios-sim
 
 # LLM Root's third-party licence texts (owed release-readiness t13/59): the
-# crates this staticlib links, for the app's Settings.bundle acknowledgments
-# page (rr-licence-texts-3; wired on the beta branch, where Root's project
-# lives). Every run first removes the XCFramework and texts an earlier run
-# left, then generates the texts BEFORE building (rr-licence-texts-36). So a
-# run that cannot produce them (no cargo-about or node, or a failed
-# generation) refuses with nothing left in target/ for Xcode to link.
+# crates this staticlib links, and the app's Settings page that shows them
+# (Settings.bundle, rr-licence-texts-3). Every run first removes the
+# XCFramework, the texts and the page an earlier run left, then generates the
+# texts and the page BEFORE building (rr-licence-texts-36). So a run that
+# cannot produce them (no cargo-about or node, or a failed generation) refuses
+# with nothing left in target/ for Xcode to link.
 # PROXENOS_ALLOW_NO_LICENCES=1 opts out for a build that stays inside the PBC
 # (CI's ios lane, the simulator tests, a ceremony build for the operator's
 # phone): the texts are then generated if possible, and their absence or
 # failure only warns. PROXENOS_REQUIRE_LICENCES=1 overrides the opt-out. An
-# opt-out build's XCFramework has no texts beside it, and Xcode links whatever
-# sits in target/. Nothing checks an archive for the texts file yet: the
-# beta-branch Settings-page PR adds that check, and until it lands the first
-# external TestFlight cut is checked by hand.
+# opt-out build may have no texts and an empty page, and Xcode links whatever
+# sits in target/. Nothing checks an archive for them yet.
 OUT=target/ProxenosMeshCertFFI.xcframework
 LICENCES=target/THIRD-PARTY-LICENSES.txt
+# Generated into the app's folder, which Xcode copies whole; git ignores the
+# three files. Root.plist, the row that opens the page, is committed.
+PAGE=../ProxenosRoot/ProxenosRoot/Settings.bundle
+remove_licences() {
+    rm -f "$LICENCES" "$PAGE/THIRD-PARTY-LICENSES.txt" "$PAGE/NOTICE" "$PAGE/Licences.plist"
+}
+# The page: NOTICE, which the texts point to, then the texts, each as one
+# group's footer. A command substitution drops a file's last newlines, so each
+# text is read with an x after it, which is then cut.
+write_page() {
+    cp "$LICENCES" "$PAGE/THIRD-PARTY-LICENSES.txt" && cp ../../NOTICE "$PAGE/NOTICE" || return 1
+    plutil -create xml1 "$PAGE/Licences.plist" \
+        && plutil -insert PreferenceSpecifiers -array "$PAGE/Licences.plist" || return 1
+    i=0
+    for f in "$PAGE/NOTICE" "$PAGE/THIRD-PARTY-LICENSES.txt"; do
+        text="$(cat "$f" && printf x)" || return 1
+        plutil -insert "PreferenceSpecifiers.$i" -dictionary "$PAGE/Licences.plist" \
+            && plutil -insert "PreferenceSpecifiers.$i.Type" -string PSGroupSpecifier "$PAGE/Licences.plist" \
+            && plutil -insert "PreferenceSpecifiers.$i.FooterText" -string "${text%x}" "$PAGE/Licences.plist" \
+            || return 1
+        i=$((i + 1))
+    done
+}
 rm -rf "$OUT"
-rm -f "$LICENCES"
+remove_licences
 ALLOW=0
 if [ "${PROXENOS_ALLOW_NO_LICENCES:-}" = "1" ] && [ "${PROXENOS_REQUIRE_LICENCES:-}" != "1" ]; then ALLOW=1; fi
 if command -v node >/dev/null 2>&1 && command -v "${CARGO_ABOUT:-cargo-about}" >/dev/null 2>&1; then
     mkdir -p target
-    if node ../../tools/licences/licences.mjs generate --artifact root --out "$LICENCES"; then
-        echo "built $LICENCES"
+    if node ../../tools/licences/licences.mjs generate --artifact root --out "$LICENCES" && write_page; then
+        echo "built $LICENCES and the app's Settings page"
     elif [ "$ALLOW" = "1" ]; then
-        rm -f "$LICENCES"
-        echo "build-ios.sh: WARNING: PROXENOS_ALLOW_NO_LICENCES=1: generating the licence texts failed; this build must not leave the PBC (t13/59)" >&2
+        remove_licences
+        echo "build-ios.sh: WARNING: PROXENOS_ALLOW_NO_LICENCES=1: generating the licence texts or their page failed; this build must not leave the PBC (t13/59)" >&2
     else
-        echo "build-ios.sh: generating LLM Root's licence texts failed; nothing was built (PROXENOS_ALLOW_NO_LICENCES=1 for a build that stays inside the PBC)" >&2
+        remove_licences
+        echo "build-ios.sh: generating LLM Root's licence texts or their page failed; nothing was built (PROXENOS_ALLOW_NO_LICENCES=1 for a build that stays inside the PBC)" >&2
         exit 1
     fi
 elif [ "$ALLOW" = "1" ]; then
