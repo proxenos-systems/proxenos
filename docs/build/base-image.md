@@ -261,9 +261,9 @@ baseline check is what notices a toolchain that moved the kernel's bytes.
 
 What is measured (release-readiness/T9, 2026-10-16/17) is the claim: same
 host, same commit, same toolchain, within one mirror state, with a warm layer
-cache — except hosted CI's Firecracker guest and the macOS guest on one Mac,
-which were measured stable cold. Across hosts, two Macs included, nothing is
-claimed.
+cache — except hosted CI's Firecracker guest and the macOS guest on one Mac
+(2026-12-21), which were measured stable cold. Across hosts, two Macs
+included, nothing is claimed.
 
 | Image | Host | Result |
 |---|---|---|

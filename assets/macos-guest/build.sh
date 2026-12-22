@@ -48,7 +48,8 @@
 #     or whether build.sh ran under cargo build/test/clippy (mirrors
 #     assets/base-image/build.sh).
 #   - The Containerfile's apt install runs with SOURCE_DATE_EPOCH=1,
-#     so the initrd it generates does not vary from build to build.
+#     so the initrd it generates does not carry the build's inode
+#     numbers.
 #   - Non-deterministic runtime artifacts (apt/dpkg/ldconfig logs +
 #     caches, /etc/machine-id) are scrubbed and every rootfs mtime is
 #     normalized to SOURCE_DATE_EPOCH before mkfs, so the ext4 inodes
