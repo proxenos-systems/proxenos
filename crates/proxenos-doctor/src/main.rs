@@ -435,10 +435,11 @@ fn pidfd_report(probe: Result<(), String>) -> (String, Option<String>) {
     }
 }
 
-/// The Linux probe body (byzantion/8.1): the three capability checks that gate the
+/// The Linux probe body (byzantion/8.1): the four checks that gate the
 /// micro-VM tier — `/dev/kvm` opens read-write, the pinned `firecracker` binary
-/// resolves and reports a version at or above the pinned line's floor, AND the
-/// host allows the pidfd calls the daemon stops a VMM with. On a
+/// resolves and reports a version at or above the pinned line's floor, the
+/// host allows the pidfd calls the daemon stops a VMM with, AND the state
+/// directory's path is short enough for a micro-VM's sockets. On a
 /// capable host it prints `OK:` and exits 0; otherwise `FAIL:` with the
 /// remediation and exits 1. Self-contained (`std::fs`, a `--version`
 /// shell-out and `host_posture.rs`, compiled in); no `proxenos-sandbox`
@@ -473,7 +474,8 @@ fn virtualization_linux(state_dir: Option<std::path::PathBuf>) -> Result<()> {
 
     // (2) the pinned firecracker binary, resolved as the daemon resolves it:
     // env ▸ config.toml ▸ beside this executable ▸ PATH.
-    let config_value = match state_dir.or_else(default_state_dir_linux) {
+    let state_dir = state_dir.or_else(default_state_dir_linux);
+    let config_value = match &state_dir {
         Some(dir) => {
             let path = dir.join("config.toml");
             match std::fs::read_to_string(&path) {
@@ -541,7 +543,22 @@ fn virtualization_linux(state_dir: Option<std::path::PathBuf>) -> Result<()> {
     println!("{line}");
     failures.extend(failure);
 
-    // (4) Landlock — ADVISORY, deliberately not a gate. The tier runs fine
+    // (4) the state directory's length, through the daemon's own check. With no
+    // directory known there is nothing to measure, and proxd would not start.
+    let refusal = state_dir.as_deref().map(|dir| {
+        sandbox::host_posture::micro_vm_socket_refusal(dir, &uuid::Uuid::nil().to_string())
+    });
+    println!(
+        "  state directory: {}",
+        match &refusal {
+            None => "not known, so the length of its path is not checked",
+            Some(None) => "its path is short enough for a micro-VM's sockets (OK)",
+            Some(Some(_)) => "NOT usable (its path is too long for a micro-VM's sockets)",
+        }
+    );
+    failures.extend(refusal.flatten());
+
+    // (5) Landlock — ADVISORY, deliberately not a gate. The tier runs fine
     // without it; what it gates is writable host `Bind` shares, which the
     // daemon refuses at create on a host that cannot arm a ruleset (the 9p
     // share server's per-thread landlock is that plane's SOLE filesystem

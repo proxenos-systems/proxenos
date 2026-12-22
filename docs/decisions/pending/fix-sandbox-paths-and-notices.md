@@ -1,6 +1,7 @@
 | Id | Date | Decision |
 |---|---|---|
 | rr-sandbox-path-refusal-1 | 2026-12-21 | Operator: a Linux sandbox whose control-socket path is too long is refused up front with the fix, `unavailable` on both tiers, and the micro-VM tier is absent at startup on such a host. [§](#rr-sandbox-path-refusal-1--a-state-directory-too-long-for-a-sandboxs-sockets) |
+| rr-doctor-state-dir-lines-1 | 2026-12-21 | Spent. Operator: approved the three forms of the state-directory line that `proxenos-doctor virtualization` prints. |
 
 ### rr-sandbox-path-refusal-1 — a state directory too long for a sandbox's sockets
 

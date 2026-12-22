@@ -16,7 +16,7 @@
 //! `crate::`/`super::` paths and of dependencies beyond `std`, `landlock` and
 //! `rustix` (both Linux) and `tracing`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// How far this host's Landlock reaches, as the LSM itself answers (never a
 /// kernel-version parse).
@@ -369,6 +369,25 @@ pub fn socket_path_refusal(longest: &Path) -> Option<String> {
             longest.display()
         )
     })
+}
+
+/// The highest mux port a micro-VM sandbox binds; it names that sandbox's
+/// longest socket. `firecracker.rs` asserts at compile time that this is its
+/// `MAX_MUX_PORT`.
+pub const MICRO_VM_MAX_MUX_PORT: u32 = 52007;
+
+/// A micro-VM sandbox's socket directory: `<state_dir>/fc/<sandbox_id>`.
+pub fn micro_vm_socket_dir(state_dir: &Path, sandbox_id: &str) -> PathBuf {
+    state_dir.join("fc").join(sandbox_id)
+}
+
+/// [`socket_path_refusal`] for the longest socket the micro-VM sandbox
+/// `sandbox_id` binds under `state_dir`. Every id is as long as the nil one,
+/// which proxd's startup probe and `proxenos-doctor virtualization` ask with.
+pub fn micro_vm_socket_refusal(state_dir: &Path, sandbox_id: &str) -> Option<String> {
+    socket_path_refusal(
+        &micro_vm_socket_dir(state_dir, sandbox_id).join(format!("v.sock_{MICRO_VM_MAX_MUX_PORT}")),
+    )
 }
 
 /// What the micro-VM tier's pidfd check (`probe::vmm_pidfd`) requires of

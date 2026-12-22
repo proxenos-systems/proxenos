@@ -253,26 +253,16 @@ pub fn probe_pidfd() -> Result<(), FirecrackerProbeError> {
 /// Every socket a sandbox under `state_dir` binds fits Linux's limit. The nil
 /// id stands in for a sandbox's.
 pub fn probe_socket_path(state_dir: &Path) -> Result<(), FirecrackerProbeError> {
-    match host_posture::socket_path_refusal(&longest_socket_path(state_dir, SandboxId(Uuid::nil())))
-    {
+    match host_posture::micro_vm_socket_refusal(state_dir, &Uuid::nil().to_string()) {
         None => Ok(()),
         Some(refusal) => Err(FirecrackerProbeError::SocketPath { refusal }),
     }
 }
 
-/// The per-sandbox socket dir: `${state_dir}/fc/<sandbox_id>`.
-fn sandbox_dir_under(state_dir: &Path, sandbox_id: SandboxId) -> PathBuf {
-    state_dir.join("fc").join(sandbox_id.to_string())
-}
-
-/// The longest socket path `sandbox_id` binds: the mux socket of the highest
-/// port ever bound, `MAX_MUX_PORT` (`v.sock_52007`, the agent mux, above the
-/// 9p plane's 52006 since gortyn/3.3). Every mux port is 5 digits, so the
-/// trio's names are as long.
-fn longest_socket_path(state_dir: &Path, sandbox_id: SandboxId) -> PathBuf {
-    sandbox_dir_under(state_dir, sandbox_id)
-        .join(format!("v.sock_{}", FirecrackerBackend::MAX_MUX_PORT))
-}
+/// The socket path the state-directory check measures is the longest one: the
+/// mux socket of the highest port this backend binds. Every mux port is 5
+/// digits, so the other muxes' names are as long.
+const _: () = assert!(FirecrackerBackend::MAX_MUX_PORT == host_posture::MICRO_VM_MAX_MUX_PORT);
 
 /// The pinned `firecracker` binary runs and reports a version the floor
 /// accepts ([`version_line_matches_pin`]).
@@ -697,7 +687,7 @@ impl FirecrackerBackend {
     }
 
     fn sandbox_dir(&self, sandbox_id: SandboxId) -> PathBuf {
-        sandbox_dir_under(&self.state_dir, sandbox_id)
+        host_posture::micro_vm_socket_dir(&self.state_dir, &sandbox_id.to_string())
     }
 
     /// Create a Firecracker micro-VM sandbox. Byte-for-byte the VM
@@ -906,7 +896,7 @@ impl FirecrackerBackend {
         let api_sock = dir.join("api.sock");
         let vsock_uds = dir.join("v.sock");
         if let Some(reason) =
-            host_posture::socket_path_refusal(&longest_socket_path(&self.state_dir, sandbox_id))
+            host_posture::micro_vm_socket_refusal(&self.state_dir, &sandbox_id.to_string())
         {
             return Err(SandboxError::TierUnavailable(reason));
         }
