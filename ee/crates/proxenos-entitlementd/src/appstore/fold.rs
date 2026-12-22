@@ -282,8 +282,8 @@ pub fn fold(event: &NotificationEvent, row: Option<&Subscription>) -> RowMutatio
         // running when Apple signed the event: the subscriber paid again, and
         // the `SUBSCRIBED` that says so was overtaken (t13/76). Touching the
         // row instead would stamp it past that `SUBSCRIBED`, which would then
-        // be stale, and the paid period would never be folded. "Running" is
-        // judged by the event's own stamp, so no host clock decides it. A
+        // be stale and write nothing when it arrived. "Running" is judged by
+        // the event's own stamp, so no host clock decides it. A
         // refund cannot come back this way: a revoked transaction returned
         // above, and one signed before the refund is not fresher than the row.
         kind::DID_CHANGE_RENEWAL_STATUS => {
@@ -546,8 +546,8 @@ mod tests {
 
     /// A status change does not undo a refund. It carries the revoked
     /// transaction, or was signed before the refund, or names no later period
-    /// than the refunded one. Only a new purchase, a later period Apple signed
-    /// after the refund, switches the row on.
+    /// than the row holds. Only a later period than that, signed after the
+    /// refund, switches the row on.
     #[test]
     fn a_status_change_does_not_undo_a_refund() {
         let n = notification("DID_CHANGE_RENEWAL_STATUS", Some("AUTO_RENEW_DISABLED"));
