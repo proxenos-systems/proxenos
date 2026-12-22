@@ -103,8 +103,8 @@ decides it **per role** (byzantion/9.5 and 9.10, ADR 0026 decision 6 as
 amended); the kernel's launch and the desktop app's launch plan both call it,
 so the dialog cannot promise a different realization (#642). Only
 the requested KIND and the host platform decide, never the backend's name:
-Windows `Native` and `NativeVm` run on the same HCS backend but take different
-rows.
+Windows `Native` and `NativeVm` take different rows, though only `NativeVm`
+launches there (below).
 
 | platform × tier | role | path supplied | realization | vehicle |
 |---|---|---|---|---|
@@ -131,6 +131,11 @@ a **read-only bind** is the common case: the micro-VM tier serves read-write
 binds only, so on Linux it needs the key (and `--tier container`) or a
 read-write bind (read-only serving is owed:
 [`owed/release-readiness/t7/06`](../prds/release-readiness/owed/t7/06-the-micro-vm-tier-refuses-read-only-binds.md)).
+
+**On macOS and Windows `Native` is refused.** They have no container tier, so a
+`Native` launch refuses `unavailable`, whatever `allow_container` says. The
+`Native` rows for them in the table above describe a recipe stored that way,
+which does not launch until it is changed to virtualized.
 
 **Why the harness role never shares on the micro-VM tier.** Historically this
 was forced: provisioning writes symlinks — npm and bun both realize
@@ -304,7 +309,8 @@ e2e — the fake-registry kernel tests are ready instantly — and is pinned by
   every pre-issue it had made (the gortyn/5.3 security review's U2 for the
   failed create, `rr-core-plan-2` for the rest; both the operator's rulings).
   This is best effort: a revocation that fails is logged and the rest still
-  run, and session close is the backstop. Pinned by
+  run, a mint whose own `capability.issued` append failed gives the launch no
+  id to revoke, and session close is the backstop for both. Pinned by
   `a_failed_create_revokes_the_launchs_pre_issues`,
   `a_failed_create_revokes_every_kind_of_pre_issue`,
   `a_refused_credential_handle_revokes_the_launchs_pre_issues` and
@@ -860,10 +866,10 @@ depends on how the tier realizes the `harness` role:
 
 Since release-readiness T7f (2026-10-19, ADR 0038) `recipe register --interactive` defaults to
 `--tier virtualized` like every other shape; since the harness image (2026-10-20) the login
-persists there on Linux and Windows. On Windows there is no container tier: a `--tier container`
-request runs the same HCS VM and takes the harness image too (a typed refusal is a separate
-follow-up). On Linux, `--tier container` (with `allow_container = true` under
-`[sandbox]`) uses the recipe's managed folder instead.
+persists there on Linux and Windows. macOS and Windows have no container tier: a
+`--tier container` recipe registers there, but its launch is refused. On Linux,
+`--tier container` (with `allow_container = true` under `[sandbox]`) uses the
+recipe's managed folder instead.
 
 **The dev-sandbox recipe** (validated live on mac-dev AVF, 2026-09-25 — the
 recorded run below):

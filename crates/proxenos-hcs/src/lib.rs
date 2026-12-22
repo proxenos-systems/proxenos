@@ -27,6 +27,8 @@
 //!   **scoped** (never World) HvSocket service security descriptors.
 //! - [`service_guid_for_port`] — the Hyper-V VSOCK service-GUID template
 //!   (`52000 -> 0000cb20-facb-11e6-bd58-64006a7986d3`).
+//! - `program_files_dir` (Windows only) — the Program Files folder, where the
+//!   helper service is installed.
 //! - [`HcsError`] — the crate error type (HRESULT + result document).
 //! - The recipe's harness image (release-readiness harness image): the pure
 //!   [`vm_account_sid`], [`image_sddl`], [`image_sweep_candidates`] and
@@ -64,6 +66,8 @@ mod hvsocket;
 #[cfg(target_os = "windows")]
 mod identity;
 #[cfg(target_os = "windows")]
+mod program_files;
+#[cfg(target_os = "windows")]
 mod virtual_disk;
 
 #[cfg(target_os = "windows")]
@@ -72,5 +76,7 @@ pub use compute_system::ComputeSystem;
 pub use hvsocket::{AcceptFault, HvSocketListener, OwnedHvSocket, classify_accept_error};
 #[cfg(target_os = "windows")]
 pub use identity::current_user_sid;
+#[cfg(target_os = "windows")]
+pub use program_files::program_files_dir;
 #[cfg(target_os = "windows")]
 pub use virtual_disk::{ImageLock, create_virtual_disk, file_owner_sid};

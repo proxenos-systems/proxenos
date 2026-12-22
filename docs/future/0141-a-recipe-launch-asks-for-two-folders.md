@@ -42,12 +42,13 @@ the desktop app's launch plan both call (#642):
 | Linux Firecracker (`NativeVm`) | optional — shared if given, VM scratch if not | the recipe's harness image (kept across launches); a supplied path is REFUSED |
 | Windows HCS (`NativeVm`) | same as Firecracker (byzantion/9.10) | the recipe's harness image (kept across launches); a supplied path is REFUSED |
 | Linux container (`Native`) | required | managed folder |
-| Windows HCS (`Native`) | required | the recipe's harness image (kept across launches); a supplied path is REFUSED |
-| macOS AVF (`Native` or `NativeVm`) | required | managed folder |
+| macOS AVF (`NativeVm`) | required | managed folder |
+| Windows or macOS (`Native`) | refused at launch | refused at launch |
 
-The requested kind matters: Windows `Native` and `NativeVm` dispatch to
-the same HCS backend, but only `NativeVm` takes the scratch branch in
-`launch_realization`. Backend names alone cannot drive this table.
+The requested kind matters. macOS and Windows have no container tier and
+refuse `Native` at launch (`owed/release-readiness/t7/13`), so only a
+`NativeVm` recipe reaches their VMs. Backend names alone cannot drive this
+table.
 
 A missing required path is refused as `bad_request` "no host path supplied
 for a mount role the recipe uses" (`crates/proxenos-recipes/src/launch.rs`).
@@ -122,7 +123,8 @@ dirs, though custom paths can still overlap. The CLI's explicit mount path
 is the override. B retains a deferred decision:
 whether the harness role should also bind for Linux/Windows `NativeVm`
 recipes (today those requests always use VM scratch, so the harness home
-and subscription login do not persist). Windows `Native` already binds.
+and subscription login do not persist). Windows `Native`, which bound it
+then, is refused since `owed/release-readiness/t7/13`.
 B is tentatively a parallel wave-3 item; the operator accepted the Hermes
 race during the app-core stopgap (2026-10-13 morning). Matching directory
 layout alone does not settle the client transition from explicit paths to

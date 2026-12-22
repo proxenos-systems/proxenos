@@ -1,6 +1,6 @@
 # owed/release-readiness/t13/91 — two direct simulator runs can share one fresh work dir
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** cost
@@ -8,6 +8,7 @@
 > is not exposed, and it does not block Gate BETA or public release. (kept by rr-owed-bulk-1117-1)
 > **Filed:** 2026-11-15 — rr-docs-lane-e, from a finding of #851's third review round (run
 > 43558520072), answered there as not changed; number assigned by proxenos-cf
+> **Fixed:** PR #992 (2026-12-21) — shipped ios/tools/simulator-tests.sh::claim_err; deviation the table pins the losing side, a run given a dir that already exists, and the race between two runs is not run (rr-ios-plan-2); pin scripts/discriminate-ios-table.sh::EMPTY; run 20261222-023744Z-3151-000000 VIOLATED; applies when a work dir is given
 
 *Severity low is the filer's proposal; the severity is the operator's call, pending.*
 
@@ -47,3 +48,5 @@ discriminate.
 ## Related
 
 - #851 (the discriminate-ios suite, whose third review round found this).
+
+This suite expects a pass, so VIOLATED is the caught splice, here the old "absent or empty" check put back (2 rows fail); the control is run 20261222-023919Z-98791-000000 MET, 76 rows passed. CI's own path needed no change.

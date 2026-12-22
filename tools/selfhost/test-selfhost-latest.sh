@@ -243,7 +243,7 @@ run none-green head1 7001 completed failure; job none-green 7001 macos failure
 run none-green prev1 7002 completed failure; job none-green 7002 macos failure
 # A green commit immediately OUTSIDE the cap makes deleting the cap go red.
 run none-green old1 7003 completed success; job none-green 7003 macos success
-resolve none-green macos 1 - 'expire after 14 days' 'LATEST_WALK_MAX=2'
+resolve none-green macos 1 - 'expire after 3 days' 'LATEST_WALK_MAX=2'
 
 # 8. main's HEAD unreadable: fatal, and not a fallback to the listing.
 scenario head-unreadable
@@ -721,7 +721,7 @@ bbrun bb-other-platform prev1 7602 completed success; job bb-other-platform 7602
 bbresolve bb-other-platform macos 0 7601/head1
 bbresolve bb-other-platform linux 0 7602/prev1 "HEAD head1 has no bundle"
 
-# Branch bundles live 7 days: a green job whose artifact expired is "no bundle".
+# Branch bundles are kept 3 days: a green job whose artifact expired is "no bundle".
 bbscenario bb-artifact-expired head1 head1 prev1
 bbrun bb-artifact-expired head1 7701 completed success; job bb-artifact-expired 7701 macos success; bbartifact bb-artifact-expired 7701 expired macos
 bbrun bb-artifact-expired prev1 7702 completed success; job bb-artifact-expired 7702 macos success

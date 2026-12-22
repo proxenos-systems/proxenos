@@ -274,7 +274,12 @@ so a clone and a source build is the way in. Roughly:
    `firecracker` binary, `/dev/kvm` and a Firecracker guest image you build yourself
    ([below](#sandbox-images)). On Windows, install the helper service once from an
    elevated prompt (`proxenos-hcs-helper install-service --allow-sid <your user's SID>`)
-   and supply a guest image built on a Linux machine.
+   and supply a guest image built on a Linux machine. The command copies the helper to
+   `C:\Program Files\Proxenos` and the service runs that copy. Before you run it,
+   make sure that other users cannot change the helper you run, its folder or any folder
+   above it: the command does not check that. To update the helper, run
+   `uninstall-service`, delete that `Proxenos` folder by hand, then run `install-service`
+   from the new build: it refuses while the folder is there.
 3. **Run `proxd`** as your own user. `proxenos-doctor` checks the host
    (`proxenos-doctor virtualization`, `proxenos-doctor sandbox`).
 4. **Add a backend:** register a local engine with `proxenos-test-client backend

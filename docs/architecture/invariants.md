@@ -1246,6 +1246,9 @@ See also `docs/architecture/sandboxing.md`,
   shared registry door, after the capability checks, naming the key, the file and
   `--tier virtualized`. Only create is gated: exec, attach, destroy and list on an existing
   container row are untouched, and the refusal is never a silent upgrade to the VM tier.
+  Off Linux there is no container tier: a `Native` create or recipe launch refuses
+  `unavailable` whatever the key says, and an UNSPECIFIED kind decodes to `NativeVm` (on
+  Linux, to `Native`).
   With the key off the startup posture line is ONE line naming the opt-in (INFO; WARN when
   the daemon runs as root, since root mode is unsupported whatever the tier), and the
   container caveats move to `proxenos-doctor sandbox`, which prints the rule without
@@ -2640,15 +2643,19 @@ See also `docs/architecture/sandboxing.md`,
   built. `recipe.launched` is emitted ONLY on a fully-provisioned launch. A launch that
   returns an error before it holds a sandbox (a pre-issue that fails, a caller gone before
   the create, or a failed create) first REVOKES every pre-issue it had made — best effort: a
-  revocation that fails is logged and the rest still run, and session close is the backstop (the
-  gortyn/5.3 security review's U2, the operator's ruling; each row names the
+  revocation that fails is logged and the rest still run, a mint whose own `capability.issued`
+  append failed gives the launch no id to revoke, and session close is the backstop for both (the
+  gortyn/5.3 security review's U2 for a failed create, `rr-core-plan-2` for the exits
+  before it, both the operator's rulings; each row names the
   capability's owner and the launching session; a revocation is unrecorded only
   under an audit-store fault, which the ERROR log names, `future/0156`). A failed setup
   leaves the created sandbox + an error carrying its id —
   evidence over tidiness.
   (`proxenos-kernel/src/recipe_launch.rs`; pinned by the `recipe_launch` kernel tests,
-  `a_failed_create_revokes_the_launchs_pre_issues` and
-  `a_failed_create_revokes_every_kind_of_pre_issue` among them, + the
+  `a_failed_create_revokes_the_launchs_pre_issues`,
+  `a_failed_create_revokes_every_kind_of_pre_issue`,
+  `a_refused_credential_handle_revokes_the_launchs_pre_issues` and
+  `a_mint_that_fails_revokes_the_pre_issues_before_it` among them, + the
   `recipes_live_e2e{,_macos}` daemon suites.)
 - **Role-mount realization is decided PER ROLE; on the read-only-root VM tiers the harness role is
   the recipe's harness image (release-readiness harness image, 2026-10-20; ADR 0026 D6 as amended;
@@ -2766,7 +2773,8 @@ See also `docs/architecture/sandboxing.md`,
   seeds, the interactive-broker variant and the `recipe register` shape all set
   `kind_requested: NativeVm` (`every_builder_requests_the_vm_floor`), and the CLI's `--tier`
   defaults to `virtualized`; `--tier container` is the explicit choice of the container tier,
-  which a Linux daemon refuses without `[sandbox] allow_container`. (History: the two variants
+  which a Linux daemon refuses without `[sandbox] allow_container` and a macOS or Windows
+  daemon always refuses. (History: the two variants
   pinned `Native` from byzantion/8.3 until T7f, 2026-10-19. The Bind-mount runbook was recorded
   container-only and `--interactive --tier virtualized` refused until **2026-09-24**, when the
   operator widened the subscription runbook to the VM tier as its own decision
@@ -3706,7 +3714,9 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   tmpfs when the lifecycle lacks `allow_writable_binds`), and the WORKSPACE role
   is a vp9fs share when a path is supplied (the Plan9 bullet above) and guest
   tmpfs when not on `NativeVm` (required on `Native`); macOS AVF stays HostBind
-  throughout until its own harness-image build. The pre-9.9 fat-initramfs boot
+  throughout until its own harness-image build. Only a `NativeVm` create
+  reaches HCS or AVF: `Native` is refused there, so its cells describe
+  `launch_realization` alone. The pre-9.9 fat-initramfs boot
   arm is REMOVED (9.10 — VHDX-only; `.initrd()` survives in `proxenos-hcs` as
   a general chainable builder for the control-only M12.2 smoke test, and the
   sandbox backend never calls it). The `.vhdx` artifact is per-capture
@@ -3805,9 +3815,9 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
 - **Floor semantics; no silent tier movement, either direction.**
   `SandboxKindRequest::NativeVm` names a *minimum isolation strength*
   (separate kernel), not a VMM: each platform maps it to its cheapest
-  primitive meeting the floor (Linux: Firecracker; macOS: AVF; Windows: HCS —
-  the latter two identically to `Native`); `Native` names the platform
-  default and never implies the floor on Linux. A `NativeVm` request on a
+  primitive meeting the floor (Linux: Firecracker; macOS: AVF; Windows: HCS);
+  `Native` names the Linux container tier, never implies the floor, and is
+  refused on macOS and Windows. A `NativeVm` request on a
   host without the tier (no KVM / no pinned binary / empty embedded guest) is
   the typed `unavailable` refusal naming the probe finding and the remedy —
   never a container launch; a `Native` request never silently upgrades (the
@@ -4529,7 +4539,7 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
     `BindError::FirstBindNeedsRailConfirmation` unless handed
     `FirstBindLiveness::Confirmed`. The caller cannot know it is a create
     until the store's SELECT says so, and a second copy of that predicate in
-    the handler is precisely the drift `period_advances` exists to prevent.
+    the handler is precisely the drift this placement prevents.
     The whole finding was a guard placed in the other arm.
   - **The rail call is OUTSIDE the store transaction.** The bind opens
     `BEGIN IMMEDIATE` (audit P29), so a lookup threaded into it would hold
@@ -4753,13 +4763,20 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   client's config-sourced hint (the third dial site, discovered and covered
   at the 5.3 close) — outside the ceiling are STRIPPED at dial time, never
   dial-refused (no DoS lever; `relay_hint_stripped` once per (peer,
-  epoch)); the seat's self-published `relay_url` derives from the effective
+  epoch)). A relay URL that LAN discovery returns never reaches a dial: the
+  endpoint drops every one, permitted or not, because the mDNS record is not
+  signed, and keeps the direct addresses. A LAN peer that answers on no direct
+  address is therefore reached only through a relay that the directory or the
+  config names; the seat's self-published `relay_url` derives from the effective
   set per publish (first entry; none ⇒ absent). Within-posture ceiling
   changes apply LIVE (`insert_relay`/`remove_relay`, executed on ONE
   ordered task so an add/remove pair can never reorder across installs);
   the 0→n posture flip is stage-until-rebind (the recorded floor —
   `RelayMode::Disabled` constructs no relay transport), while n→0 removals
-  land live with the idle relay transport as the WARN-logged rebind remnant
+  land live and leave the relay transport behind as the WARN-logged rebind
+  remnant: the seat has no home relay then, but that transport still uses a
+  relay that a dial names, which is why hints are stripped, and one that iroh
+  remembers for a peer (`owed/release-readiness/t13/203`)
   (an as-built recast of the staged symmetric "0↔n stages" reading).
   De-authorized relays are sweep-covered within one poll tick on LIVE-PATH
   attribution (the shipped ledger-6 shape; the map-removal fallback stays
@@ -5000,7 +5017,8 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   always-running system `mDNSResponder` and breaks all Bonjour (fix/macos-mdns;
   `LAN_DISCOVERY_DEFAULT`); `lan_discovery = false` disables it anywhere and
   `lan_discovery = true` opts back in on macOS — a stated local-segment
-  broadcast concession, admission-gated; a mesh with a relay never depends on
+  broadcast concession, admission-gated; the announcement carries direct
+  addresses and no relay; a mesh with a relay never depends on
   it (peers are found via the relay + coordinator); a mesh with NO relay finds
   a peer only by it or by the `direct_hints` on that peer's `[[mesh.peers]]`
   entry, which hold only until that peer restarts (proxd binds no fixed port),

@@ -83,7 +83,7 @@ const PHASE1_BIND_DEADLINE: Duration = Duration::from_secs(30);
 /// The limit covers the whole frame, not progress on it: a frame at
 /// `MAX_FRAME_LEN` needs about 1.1 Mbit/s to arrive in time. A slower peer is
 /// dropped, redials, and starts that frame again.
-const REQUEST_EXCHANGE_DEADLINE: Duration = Duration::from_secs(30);
+pub(crate) const REQUEST_EXCHANGE_DEADLINE: Duration = Duration::from_secs(30);
 
 /// How often a BOUND hosted coord session re-evaluates its admission
 /// ([`serve_conn_routed`] Phase 2).

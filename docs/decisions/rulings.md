@@ -6070,7 +6070,7 @@ Field meanings:
 
 - **Date:** 2026-11-17
 - **Decided by:** operator, first-hand in the arbiter's tab
-- **Status:** in force
+- **Status:** partly superseded by rr-t13-10-gate-1
 - **Question:** Approve the owed triage's "after 1.0" and "None" proposals, and the kept lines that already hold those values?
 - **Decision:** Approved, with two changes. Owed t9/43 becomes Gate RELEASE, closed by the per-source connection cap in the relay door's build (rr-join-r2b). Owed t13/99 is fixed before the next tester disk image.
 - **Why:** None given beyond the decision.
@@ -11934,7 +11934,7 @@ Field meanings:
 
 - **Date:** 2026-10-20
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-container-tier-linux-only-1
 - **Question:** Making new recipes request the virtualized tier by default also changes Windows. There it buys no isolation, since both kinds run the same HCS VM, but it trades the persistent managed harness folder for a scratch one, so a subscription login is lost on each launch. Make the defaults Linux-only, keep them everywhere and document the cost, or have Windows treat both kinds alike?
 - **Decision:** Keep the defaults everywhere and document the Windows cost in ADR 0038's cost section, the changelog, harness-recipes.md and the CLI help. On Windows a new interactive or app recipe gets a scratch harness and logs in on each launch until harness images land, and `--tier container` restores the managed folder there. No checklist or invariant line changes.
 - **Why:** The arbiter's grounds: the per-recipe harness image, the next planned work, removes that login cost, so per-platform defaults would add conditional code and reword a normative line for a temporary cost.

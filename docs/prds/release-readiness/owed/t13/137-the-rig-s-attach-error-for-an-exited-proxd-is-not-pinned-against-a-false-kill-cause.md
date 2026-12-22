@@ -1,12 +1,13 @@
 # owed/release-readiness/t13/137 — The rig's attach error for an exited proxd is not pinned against a false kill cause
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** trivial
 > **Owed-because:** cost
 > **Filed:** 2026-12-09 — #910's delta review (finding 2), on code merged from main by #908; routed by the
 > arbiter's triage (rr-910-delta-triage-1), filed in this form by rr-owed-910-delta-1; number assigned by the
 > orchestrator
+> **Fixed:** PR #994 (2026-12-21) — shipped crates/proxenos-daemon/tests/integration/common/mod.rs::attach_spawned; deviation the error now says that killing or reaping proxd failed, on the arm where try_wait itself fails too, and no pin drives that arm; pin crates/proxenos-daemon/tests/integration/rig_discovery.rs::a_child_that_exits_fails_the_attach_at_once; run 20261222-025105Z-5224-000000 MET 0/1; applies when always
 
 ## The gap
 

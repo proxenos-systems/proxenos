@@ -19,9 +19,7 @@ before expiry. So the first live run of the new client is that relay's first ren
 redeploy. A failed order is retried with a doubling wait, capped at 2^16 s
 (`src/state.rs:424-425`), while the relay keeps serving the old certificate. iroh-relay 1.5.0 logs
 a failed ACME event at error level and a successful one at debug (its `src/server.rs:776-778`).
-Agora's journal admits a target other than its own only at error
-(`crates/proxenos-agora/src/logging.rs:98-105`, `journal_admits`), so a failed order reaches the
-relay's journal and a successful order or renewal does not. Besides that line, a failure shows
+Agora's journal admits a target other than its own only at error, and since #1001 not the error lines a stranger can cause (`crates/proxenos-agora/src/logging.rs`, `journal_admits` and `stranger_driven`). A failed order's line is not one of those, so it still reaches the relay's journal, and a successful order or renewal does not. Besides that line, a failure shows
 only in the served certificate's validity dates, which do not move past the renewal point, and
 then in the lapse.
 

@@ -101,7 +101,9 @@ The inherited flagship is the integration truth (devbox, env-gated, recorded). T
   verified healthy: `eglinfo` GBM/Wayland/X11 on radeonsi, Mesa 26.1.3; display
   scale 1, so no XWayland blur). `build-app-appimage-linux.sh` now repacks the
   AppImage as a hard post-build step (extract → exclude `libwayland-*`/`libepoxy` →
-  repack with the tauri-downloaded `appimagetool` → assert type-2). Verified on the
+  repack with the tauri-downloaded `appimagetool` → assert type-2).
+  (Since PR #986 the build uses its own sha256-checked tooling: owed/release-readiness/t13/121.)
+  Verified on the
   x86_64 Fedora-Atomic devbox: the repacked AppImage launches and renders the
   **unchanged phase-8 webview** in a native KDE window (server-side decorations,
   the Proxenos bundle icon) — operator-confirmed. Artifact: 188 MB, `proxd` 123 MB

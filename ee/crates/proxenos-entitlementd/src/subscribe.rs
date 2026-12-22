@@ -464,7 +464,8 @@ pub async fn subscribe(
             tracing::warn!(
                 signed_date_ms,
                 row_signed_date_ms,
-                "refusing rebind: the artifact is not newer than the binding it would move"
+                "refusing rebind: the artifact is not newer than the binding it would move, \
+                 or names an earlier purchase"
             );
             refusal(StatusCode::CONFLICT, "rebind_stale_artifact")
         }

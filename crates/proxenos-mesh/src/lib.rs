@@ -83,7 +83,7 @@
 //! `conn_closed{peer, direction, reason}`,
 //! `presence_changed{peer, from, to, reason}`,
 //! `coordinator_connected{coordinator}` /
-//! `coordinator_disconnected{coordinator}` (byzantion/2.1 — the `source`
+//! `coordinator_disconnected{coordinator, cause}` (byzantion/2.1 — the `source`
 //! field on the three snapshot events is byzantion/2.1's appended field,
 //! `source ∈ {file, coordinator, publish}` append-only (`publish` joined at
 //! byzantion/5.4 — an inbound publish that installs is the seat's OWN
@@ -340,7 +340,8 @@ pub const CLOSE_KEEPALIVE_TIMEOUT: u32 = 3;
 /// limit (reason `request-deadline`), for a request it cannot read
 /// (`bad-frame`) or that has no body (`no-body`), and for an answer it could
 /// not write (`answer-failed`). The hosted loop drops the connection there
-/// without this code.
+/// without this code. A coordinator's client closes with it too
+/// (`request-deadline`), on a coordinator that leaves an exchange unfinished.
 #[cfg(feature = "mesh")]
 pub const CLOSE_PROTOCOL_ERROR: u32 = 4;
 /// Application close code: the connection's selected path transits a relay

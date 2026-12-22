@@ -13,9 +13,13 @@
 //! - `run-service [--allow-sid <sid>] [--pipe <p>]` — entered by the SCM (the
 //!   installed service's ImagePath); connects to the service control manager and
 //!   serves under the service account. Not meant to be run by hand.
-//! - `install-service --allow-sid <sid> [--account <acct>] [--pipe <p>]` — register
-//!   the helper as an auto-start service (needs elevation).
-//! - `uninstall-service` — stop + remove the service (needs elevation).
+//! - `install-service --allow-sid <sid> [--account <acct>] [--pipe <p>]` — copy
+//!   this exe to `Program Files\Proxenos` and register the copy as an auto-start
+//!   service (needs elevation). It refuses if that folder is already there. To
+//!   update: `uninstall-service`, delete the folder by hand, then this again from
+//!   the new build.
+//! - `uninstall-service` — stop + remove the service (needs elevation); the copy
+//!   stays.
 //! - `install-daemon-task [--proxd <path>]` / `uninstall-daemon-task` — register /
 //!   remove the per-user daemon (`proxd`) logon scheduled task (LIMITED run level).
 //!

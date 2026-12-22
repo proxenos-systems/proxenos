@@ -1,5 +1,5 @@
 # owed/release-readiness/t6/04 — An unconfirmed HCS stop is reported as stopped
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** minor
 > **Owed-because:** fix-optimization
@@ -8,6 +8,7 @@
 > row closes. The VM worker's own exclusive open still blocks a second attach. Not observed
 > (terminate succeeded on every running VM measured) (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-20 — the harness-image build (PR A), its local review round 2; filed on the release-readiness arbiter's away-mode ruling the same day, not the operator's (paraphrased: keep the forced terminate, reply stopped when it fails too, and owe the classification; its code is the operator's call)
+> **Fixed:** PR #989 (2026-12-21) — shipped crates/proxenos-hcs-helper/src/stop_policy.rs::stop_uvm; deviation no real HCS stop failure was reproduced, so the rule is tested with injected results, and HCS's answers for a VM it no longer knows or a lost service connection are not counted as a stop and are not measured (owed t6/08), a VM left by a failed create is asked to stop three times and then forgotten (owed t6/06), and one VM that cannot be stopped keeps every daemon start degraded (owed t6/07); pin proxenos-hcs-helper::a_failed_terminate_keeps_the_handle_and_is_an_error; run 20261222-025121Z-31299-000000 MET 0/1; applies when the Windows helper is asked to stop a VM it holds
 
 ## The gap
 
@@ -50,3 +51,16 @@ Classify HCS's results: measure on mjolnir the HRESULTs `HcsShutDownComputeSyste
 `HcsTerminateComputeSystem` return for (i) a VM that stopped on its own and (ii) a created,
 never-started VM; reply `Ok` for exactly those (or for a properties query reporting `Stopped`), and
 `Err` with the handle kept for anything else.
+
+## Proof (2026-12-21, PR #989's cited batch)
+
+At `f312e4f144784df0c20c8c14f3d36cca469d4c22`, predictions frozen before the run. Each splice is MET, 1 run,
+1 failed, on its predicted line; the control of each test passed.
+
+- Any error counts as a stop: `20261222-025121Z-31299-000000` (macOS).
+- The handle is dropped on an error: `20261222-025123Z-35014-000000` (macOS).
+- "Already stopped" counts as an error: `20261222-025125Z-37885-000000` (macOS).
+- A late stop drops a new VM of the same id: `20261222-025127Z-40729-000000` (macOS).
+- A failed create asks for its stop once only: `20261222-025040Z-5936-000000` (a Windows 11 box, without admin
+  rights).
+- A failed create releases the image without a confirmed stop: `20261222-025116Z-17436-000000` (the same box).

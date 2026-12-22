@@ -90,7 +90,8 @@ only cross-cutting rules.
   by presence; the grant-seq floor refuse-never-skip-ahead); Proxenos Root
   accepts v5 ONLY.
 - The relay ceiling is seat-side: effective = authorized ∩ `relay_selection`,
-  never widens; out-of-ceiling dial hints STRIP, never refuse.
+  never widens; out-of-ceiling dial hints STRIP, never refuse; a relay URL from
+  LAN discovery is dropped, always.
 - The coordinator serving half is EMBEDDED in proxd (ADR 0020),
   `serve_coordinator` default-false; served traffic never audited; the RELAY
   half never enters proxd. `mesh.snapshot_rejected` emission is bounded

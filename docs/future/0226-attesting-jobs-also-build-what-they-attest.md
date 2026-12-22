@@ -70,7 +70,10 @@ tranche.
 ## Sub-items
 
 - `--frozen-lockfile` for the AppImage script's `bun install`.
-- Whether tauri's bundler verifies the linuxdeploy / appimagetool downloads.
+- Settled 2026-12-21: tauri's bundler verifies none of its linuxdeploy
+  downloads (read in tauri-bundler at tag tauri-cli-v2.12.3). The AppImage
+  build no longer uses them: it checks its own copies by sha256
+  (owed/release-readiness/t13/121).
 
 ## Out of scope
 

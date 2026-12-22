@@ -5,8 +5,10 @@
 > **Severity:** low
 > **Owed-because:** cost
 > **Blocking:** after 1.0: After a shutdown that aborts a request still running past the 30 s
-> drain, the audit log shows a session that never closed and grants never revoked. No authority is
-> reachable through them after the restart; only the record is wrong (rr-owed-bulk-1117-1).
+> drain, the audit log shows a session that never closed and grants never revoked. A
+> session-bound grant left this way cannot be used after the restart. A user-bound
+> grant whose mint the abort interrupted can be, by the owner who asked for it, until it expires or
+> is revoked, and the audit log never shows it being issued (rr-t13-10-gate-1).
 > **Filed:** 2026-10-20 — release-readiness exec-lifecycle builder (the adversarial plan read for t13/03, finding 3; the coordinator routed it here as its own item the same day)
 
 ## The gap
@@ -33,13 +35,59 @@ outlasts the drain (the create is not interrupted).
 No startup path repairs it: nothing closes sessions left open by a previous
 run, and nothing revokes their session-bound grants.
 
+## A grant the abort interrupts (found 2026-12-21, t9/71's local review)
+
+The same abort can drop a capability mint (`issue`, `issue_from_template` or `attenuate` in
+`crates/proxenos-capabilities/src/engine.rs`) while its insert runs. The insert can still finish:
+sqlx runs the statement on the connection's own thread, and steps it before it notices that the
+caller is gone (sqlx-sqlite 0.8.6, `src/connection/worker.rs`). The mint's next step, its
+`capability.issued` or `capability.attenuated` row, never runs. The store then holds a live grant
+that the audit log never mentions.
+
+Whether that grant can be used after the restart depends on its binding:
+
+- Session-bound: no. `check_binding` wants the calling session to be the bound one, and that
+  session's connection is gone.
+- User-bound: yes. Nothing revokes it, `check_binding` passes a row with no session and no task,
+  and `list_live_user_bound` returns it. It works for its owner until it expires or is revoked.
+  Each use still writes `capability.checked` with the grant's id, so the log would show uses of a
+  grant it never shows being issued.
+- Task-bound: no path traced.
+
+It gives nobody new authority: the owner asked for that grant, through a session that held
+`CapabilityIssue`, and only never got the reply. What is missing is the audit row.
+
+The seal is not defeated. A mint dropped while its session's close still ran could land a live row
+under a closed session, and the engine's API allows that; the code comments say so since t9/71's
+PR (#983). No path in proxd does it (traced by reading, 2026-12-21, by the builder and the arbiter):
+
+- `revoke_session_capabilities` has one production caller, the session's own connection task
+  (`crates/proxenos-kernel/src/dispatch/mod.rs`).
+- Production mints run in two places: that same task, and a detached launch job.
+- A mint in the connection task is awaited in place. The abort is the only thing found that drops
+  it, and it drops the close with it.
+- Nothing aborts a launch job. While it mints it holds the lock the close waits for, and after the
+  close its mints are refused. Only the end of the runtime drops it, after the connection tasks.
+
+So the rule in `docs/architecture/invariants.md` ("A closed session mints no capability") and in
+`docs/architecture/capabilities.md` stays true of proxd and needs no exception. A change that adds
+a second caller of the close, or anything that aborts a mint alone, would reopen this.
+
+Read in the source, not run. The abort is the only place found that drops a mint, and it needs a
+mint still inside its insert 30 s after shutdown began.
+
+Candidate fix (unverified): run the insert and its audit row in a task that owns the seal's
+permit, so that dropping the caller cannot stop between them, and have shutdown wait for that task
+before it closes the store.
+
 ## Bounds
 
-- No authority is reachable through the left-over grants after the restart:
+- No authority is reachable through the left-over SESSION-BOUND grants after the restart:
   a session id is only ever held by its live connection, and the sandboxes
   that could present the grants do not survive the daemon (Linux reconcile
   orphans every survivor; Windows reconcile shuts helper-owned UVMs down; an
-  AVF VM dies with proxd, `docs/future/0201`).
+  AVF VM dies with proxd, `docs/future/0201`). A user-bound grant whose mint
+  the abort interrupted is the exception, above.
 - What is wrong is the record: the audit log shows a session that never
   closed and grants that were never revoked, and the store agrees.
 - Needs a request in flight past the 30 s drain.

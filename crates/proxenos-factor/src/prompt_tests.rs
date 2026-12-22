@@ -5,6 +5,7 @@
 //! prompt programs (shell scripts) that record what they were given.
 
 use std::path::Path;
+use std::time::Duration;
 
 use super::*;
 use crate::rig::script;
@@ -178,13 +179,17 @@ while IFS= read -r line; do
         twod) echo "D 1"; echo "D 2"; echo "OK" ;;
         timeout) echo "ERR 83886142 Timeout <Pinentry>" ;;
         eof) exit 0 ;;
+        never) echo "D 123456"; echo "OK" ;;
         longest) printf 'S %0999d\n' 0; echo "D 123456"; echo "OK" ;;
         overlong) printf 'S %01000d\n' 0; echo "D 123456"; echo "OK" ;;
         flood) i=0; while [ $i -lt 20 ]; do printf '# %0998d\n' 0; i=$((i+1)); done; echo "D 123456"; echo "OK" ;;
       esac ;;
     SETDESC*) case {mode} in refuse) echo "ERR 536871187 Line passed to IPC too long" ;; *) echo OK ;; esac ;;
     BYE) echo "OK closing connection"
-         case {mode} in good) sleep 0.03; : > "$d/bye-clean-{mode}" ;; esac
+         case {mode} in
+           good) sleep 0.03; : > "$d/bye-clean-{mode}" ;;
+           never) kill -STOP $$; : > "$d/bye-clean-{mode}" ;;
+         esac
          exit 0 ;;
     *) echo OK ;;
   esac
@@ -216,7 +221,13 @@ fn pinentry_is_driven_over_assuan_and_only_a_d_line_is_a_pin() {
         ("eof", "no answer"),
     ];
     for (mode, expected) in table {
-        let prompt = resolve(&[pinentry(d, mode)]).unwrap();
+        let mut prompt = resolve(&[pinentry(d, mode)]).unwrap();
+        // The shipped grace stays above the slowest pinentry run measured
+        // (42 ms, at FINISH_GRACE).
+        assert!(prompt.finish_grace > Duration::from_millis(42));
+        // Far more than that here: this pins that a clean exit is waited
+        // for, not how fast this machine runs one.
+        prompt.finish_grace = Duration::from_secs(10);
         let entry = prompt.ask(&display(), SHEET);
         assert_eq!(kind(&entry), expected, "{mode}");
         if mode == "good" {
@@ -247,6 +258,22 @@ fn pinentry_is_driven_over_assuan_and_only_a_d_line_is_a_pin() {
             );
         }
     }
+}
+
+/// A pinentry that never exits (it stops itself at `BYE`) is killed once the
+/// grace is over, and its PIN still counts. Without the kill, the reap never
+/// returns and this test hangs. A marker says that it went on by itself.
+#[test]
+fn a_pinentry_that_never_exits_is_killed_after_the_grace() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut prompt = resolve(&[pinentry(dir.path(), "never")]).unwrap();
+    prompt.finish_grace = Duration::from_millis(50);
+    let entry = prompt.ask(&display(), SHEET);
+    assert_eq!(entered(entry).as_deref(), Some(&b"123456"[..]));
+    assert!(
+        !dir.path().join("bye-clean-never").exists(),
+        "it exited by itself: no kill was needed"
+    );
 }
 
 /// The fit, at the measured limit: `SETDESC ` + 993 bytes is the longest

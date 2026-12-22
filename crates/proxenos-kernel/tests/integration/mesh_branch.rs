@@ -255,7 +255,11 @@ pub(crate) async fn branch_rig(
             attribution.clone(),
             Arc::new(SandboxStore::new(store.pool().clone())),
         )
-        .with_mesh_dial(slot, tokio_util::sync::CancellationToken::new()),
+        .with_mesh_dial(
+            slot,
+            tokio_util::sync::CancellationToken::new(),
+            tokio_util::task::TaskTracker::new(),
+        ),
     );
     attribution
         .register_pid(std::process::id() as i32, sandbox)

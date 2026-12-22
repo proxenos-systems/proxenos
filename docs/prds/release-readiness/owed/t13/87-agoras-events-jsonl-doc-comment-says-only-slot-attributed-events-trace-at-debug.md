@@ -1,6 +1,6 @@
 # owed/release-readiness/t13/87 — agora's `events_jsonl` doc comment says only slot-attributed events trace at debug
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** cost
@@ -8,6 +8,7 @@
 > `release-readiness/beta-2`, else before beta-2 merges into `main`.
 > **Filed:** 2026-11-15 — proxenos-cf, from rr-arbiter-session's reading during W2's relay-journal
 > measurement (2026-11-12); number assigned by proxenos-cf
+> **Fixed:** PR #1001 (2026-12-21) — shipped crates/proxenos-agora/src/config.rs::events_jsonl; deviation the module comment of events.rs, which did not mention the journal's field allow-list, is corrected too; pin none the change is to comments only, so no test can tell the old text from the new; run none; applies when always
 
 ## The gap
 

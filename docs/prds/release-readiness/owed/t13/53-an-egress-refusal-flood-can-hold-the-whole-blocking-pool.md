@@ -1,12 +1,10 @@
 # owed/release-readiness/t13/53 — an egress refusal flood can hold the whole blocking pool
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** limitation
 > **Owed-because:** fix-optimization
-> **Blocking:** after 1.0: A flood of CONNECTs to stalling names can briefly hold all 512 blocking
-> threads, so the VM backends' helper calls queue behind it; bounded, short, and no refusal's
-> answer changes (rr-owed-bulk-1117-1).
 > **Filed:** 2026-11-04 — release-readiness refusal legibility (future/0214), local review round 2's pre-check (the review cap); fixed as a doc correction at the cap, the structural bound owed (rule B: no new mechanism inside a fix); number claimed from proxenos-cf
+> **Fixed:** PR #1000 (2026-12-21) — shipped crates/proxenos-sandbox/src/egress/notice.rs::refused: the notice lock is taken before a blocking thread is, so one sandbox holds one thread for its notice, and 257 at most with its name lookups; deviation the bound is per sandbox, so 256 container sandboxes that flood at once can still hold the whole pool, and a refusal cancelled while it waits for the lock now writes no notice; pin crates/proxenos-sandbox::refusals_waiting_for_the_writer_hold_no_blocking_thread, run 20261222-054205Z-994340-000000 MET 0/1; applies when a container sandbox's egress is refused
 
 ## The gap
 

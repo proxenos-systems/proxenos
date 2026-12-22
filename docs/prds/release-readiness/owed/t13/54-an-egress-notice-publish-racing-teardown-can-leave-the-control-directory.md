@@ -1,11 +1,10 @@
 # owed/release-readiness/t13/54 — an egress notice publish racing teardown can leave the control directory
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** limitation
 > **Owed-because:** fix-optimization
-> **Blocking:** None: Nothing a user sees: a torn-down sandbox's control directory, holding only
-> notice text, can stay until the next daemon start's reconcile removes it (rr-owed-bulk-1117-1).
 > **Filed:** 2026-11-04 — release-readiness refusal legibility (future/0214), local review round 2's pre-check (the review cap); ruled owed rather than a residual line by the arbiter; number claimed from proxenos-cf
+> **Fixed:** PR #1000 (2026-12-21) — shipped crates/proxenos-sandbox/src/egress/notice.rs::close: unregistering a sandbox closes its notice, and no write of it starts after that; deviation teardown waits 5 s at most, then WARNs: a write that had already started may still land after it, and the control directory may then stay until the next start, as before; pin crates/proxenos-sandbox::unregistering_waits_for_a_running_notice_and_ends_the_rest, runs 20261222-054418Z-1030253-000000 MET 0/1, 20261222-054434Z-1036169-000000 MET 0/1 and 20261222-054455Z-1042091-000000 MET 0/1; pin crates/proxenos-sandbox::close_stops_waiting_for_a_queued_write_and_the_write_writes_nothing, runs 20261222-054306Z-1009349-000000 MET 0/1 and 20261222-054323Z-1015253-000000 MET 0/1; applies when a container sandbox is torn down
 
 ## The gap
 

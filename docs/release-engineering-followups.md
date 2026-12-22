@@ -487,8 +487,9 @@ links here rather than carrying the detail inline.
   merges. `push: main` stays because it carried the bundle producers, whose
   push run `tools/release/verify-close.sh` judged (since 2026-10-14 the
   producers run on a `workflow_dispatch` on `main` instead, and the push run
-  keeps the optimized AppImage and main's cache saves). `preflight` stays so that
-  push does not re-run the lanes: it skips them when a `merge_group` run's
+  builds the optimized AppImage, uploads none, and saves main's caches).
+  `preflight` stays so that push does not re-run the lanes: it skips them
+  when a `merge_group` run's
   latest `ci-gate` passed for that exact commit, or, failing that (no queue,
   or the API cannot say), when the merge tree equals the PR head's; anything
   else runs. It also refuses a `[skip ci]`-style directive in anything about
@@ -997,11 +998,12 @@ links here rather than carrying the detail inline.
      unpack, and the functional proof above covers boot + exec — but **for a
      tagged release the byte-honesty half stays open**: the control has run
      (above), and `docs/build/base-image.md` now states the measured
-     same-host, cache-warm contract; before trusting a tag, fix the recipe
-     (`owed/release-readiness/t9/02`, as ruled) and build the tag under the
-     ruled mirror policy: a `snapshot.debian.org` pin for the tag's build,
-     or its shas published within the mirror window (2026-10-18; dev builds
-     stay unpinned). The control shows an arm64 runner would not remove
+     same-host, cache-warm contract; the recipe is fixed
+     (`owed/release-readiness/t9/02`, PR #990); before trusting a tag, build
+     the tag under the ruled mirror policy: a `snapshot.debian.org` pin for
+     the tag's build, or its shas published within the mirror window
+     (2026-10-18; dev builds stay unpinned). Also left is the
+     emulated-against-native comparison. The control shows an arm64 runner would not remove
      the variance by itself.
   Until (3)'s byte-honesty half is closed, treat a tagged release as
   unproven. (The DMG-skip observation below predates the fix: the `release`

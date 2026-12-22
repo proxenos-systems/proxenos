@@ -47,6 +47,8 @@ chosen from the QUIC library's own comment, which puts its probe timeout at "usu
 it is unmeasured. The library's own wait for its peers has no bound. The bound equals the library's
 usual probe timeout, so it has no headroom over a close that needs the whole of it.
 
+Since #1001 (2026-12-21) `ENDPOINT_CLOSE_BOUND` is shared inside the crate, and agora's two coordinator loops wait on it too when they stop. The measurement asked for below covers their peers as well: members of a mesh, not only submitters at the door. A stopping seat has a bound of its own, `STOP_CLOSE_BOUND`, 1 s (`crates/proxenos-mesh/src/supervisor.rs`), also chosen and unmeasured.
+
 The answer linger holds the door's permit, so whether another submitter's attempt was answered or
 refused shows in the door's capacity while its linger runs. That is one bit about an attempt the
 observer must already be able to attribute; the refusing step, the epoch and the slot stay hidden.

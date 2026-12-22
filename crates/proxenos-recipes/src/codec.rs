@@ -386,6 +386,32 @@ mod tests {
         assert_eq!(roundtrip(&r), r);
     }
 
+    /// owed/release-readiness/t7/13: a descriptor with no kind is the
+    /// platform's own sandbox and is stored as that; one stored as NATIVE
+    /// stays the container request it says it is.
+    #[test]
+    fn a_recipe_with_no_kind_is_stored_as_the_platforms_own() {
+        use proxenos_proto::sandbox::SandboxKindRequestProto as P;
+        let own = if cfg!(target_os = "linux") {
+            P::SandboxKindRequestNative
+        } else {
+            P::SandboxKindRequestNativeVm
+        };
+        for (sent, stored) in [
+            (P::SandboxKindRequestUnspecified, own),
+            (P::SandboxKindRequestNative, P::SandboxKindRequestNative),
+        ] {
+            let mut wire = recipe_to_proto(&sample());
+            wire.kind_requested = sent as i32;
+            let decoded = proto_to_recipe(wire).unwrap();
+            assert_eq!(
+                recipe_to_proto(&decoded).kind_requested,
+                stored as i32,
+                "{sent:?}"
+            );
+        }
+    }
+
     #[test]
     fn minimal_recipe_roundtrips() {
         let r = HarnessRecipe {
