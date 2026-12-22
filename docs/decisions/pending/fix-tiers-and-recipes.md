@@ -17,7 +17,7 @@
   3. A recipe stored earlier with no kind was stored as a container recipe. Both are refused at launch until the recipe is changed in the app or registered again; proxd converts nothing.
   4. Four `.proto` comments say so. No field, number or value changes.
 - **Why:** The operator approved it as asked and gave no further reason. The question's reason: a request for a container ran the VM and was shown as a container.
-- **Supersedes:** rr-t7f-4 (in part: that `--tier container` restores the managed folder on Windows)
+- **Supersedes:** rr-t7f-4 (in part: that `--tier container` can be used on Windows)
 
 ### rr-virtualized-box-1 — the Require virtualized box where there is no container tier
 
@@ -45,6 +45,6 @@
 - **Decided by:** operator
 - **Status:** in force
 - **Question:** The review of the change found that the refusal's last sentence is wrong for a recipe saved from now on, that no document says what a capability limited to the container tier covers off Linux, and that closed texts still state the old behaviour. Which words correct them?
-- **Decision:** The three sets of words are approved as proposed. The refusal says that a recipe saved without a tier by an earlier version counts as a container recipe. ADR 0038's amendment says that off Linux a capability limited to the container tier no longer covers a request that names no kind. Six dated notes go after the old text, which stays: two in byzantion phase 8, three in release-readiness (the T4b, T7f and harness-image closes) and one in gortyn phase 4.
+- **Decision:** The three sets of words are approved as proposed. The refusal says that a recipe saved without a tier by an earlier version counts as a container recipe. ADR 0038's amendment says that off Linux a capability limited to the container tier no longer covers a request that names no kind. Six dated notes go after the old text, which stays: two in byzantion phase 8, three in release-readiness (the T4b, T7f and harness-image closes) and one in gortyn phase 4. The first words of the T7f note named the wrong cause for the end of the managed folder on Windows; corrected words were approved the same day.
 - **Why:** The operator approved it as asked and gave no further reason.
 - **Supersedes:** rr-container-tier-linux-only-1 (in part: the last sentence of the refusal's words)

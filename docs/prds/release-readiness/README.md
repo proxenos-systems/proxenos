@@ -2386,9 +2386,10 @@ registered in `results/evidence-registry.json`.)*
     cost). The config key, the gate and the test
     rigs' per-test opt-in landed as one commit, since a key-only commit
     fails Linux clippy and a gate-only commit reds every container e2e.
-    Superseded in part by t7/13, 2026-12-22: macOS and Windows refuse
-    `--tier container`, with or without the key, so it no longer restores
-    the managed folder on Windows.
+    Superseded in part: since the harness image (2026-10-20)
+    `--tier container` no longer restores the managed folder on Windows,
+    and since t7/13 (2026-12-22) macOS and Windows refuse to launch a
+    container recipe, with or without the key.
   - **Pinned by** `a_native_create_refuses_typed_without_the_opt_in`,
     `a_tierless_refusal_names_the_opt_in`,
     `the_registry_gates_native_create_on_the_opt_in`,
