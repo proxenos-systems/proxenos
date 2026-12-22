@@ -22,6 +22,8 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+#[cfg(unix)]
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use proxenos_audit::{
     NETWORK_DENIAL_GLOSS_MAX_BYTES, NETWORK_DENIAL_REASONS, network_denial_gloss,
@@ -190,6 +192,8 @@ enum Target {
     ControlDir {
         dir: std::path::PathBuf,
         state: Arc<tokio::sync::Mutex<FileState>>,
+        /// Set by [`EgressNotice::close`], read under the lock.
+        closed: AtomicBool,
     },
     /// The VM tiers: the latest-value slot the control channel's owner task
     /// drains as tag 21. The lock covers the key map, the render and the
@@ -223,6 +227,7 @@ impl EgressNotice {
         Self(Arc::new(Target::ControlDir {
             dir,
             state: Arc::default(),
+            closed: AtomicBool::new(false),
         }))
     }
 
@@ -256,8 +261,9 @@ impl EgressNotice {
     /// now, and publish the whole file — returning once it is where the guest
     /// reads it: renamed into the control directory (container), or set in
     /// the slot (VM). The host is read only to find its group. `Ok(None)`:
-    /// the reason has no gloss, so nothing is written (unreachable for a
-    /// reason the proxy emits; logged at ERROR). An error leaves the previous
+    /// nothing is written, because the notice is undeliverable or closed, or
+    /// the reason has no gloss (unreachable for a reason the proxy emits;
+    /// logged at ERROR). An error leaves the previous
     /// file in place, and it is the caller's to log: the notice is
     /// legibility, never a control, so a failed write never changes an
     /// answer.
@@ -302,19 +308,36 @@ impl EgressNotice {
                 }))
             }
             #[cfg(unix)]
-            Target::ControlDir { dir, state } => {
+            Target::ControlDir { dir, state, closed } => {
                 // The blocking half owns the lock for its whole body — the
                 // record, the render, the compare, the write and the rename:
                 // a caller cancelled mid-publish cannot leave a half-published
                 // file, and no file is rendered outside the lock that orders
                 // its write.
                 let mut state = Arc::clone(state).lock_owned().await;
+                if closed.load(Ordering::Acquire) {
+                    return Ok(None);
+                }
                 let dir = dir.clone();
                 tokio::task::spawn_blocking(move || state.publish(&dir, key))
                     .await
                     .map_err(std::io::Error::other)?
                     .map(Some)
             }
+        }
+    }
+
+    /// End a CONTAINER notice: once this returns, no publish is writing to the
+    /// control directory and none will again, so its owner can remove it
+    /// (owed/release-readiness/t13/54). A VM slot needs no closing: its
+    /// content goes nowhere once the control channel is gone.
+    pub(crate) async fn close(&self) {
+        #[cfg(unix)]
+        if let Target::ControlDir { state, closed, .. } = &*self.0 {
+            // Before the lock, so refusals already waiting for it write
+            // nothing and this waits for one running write at most.
+            closed.store(true, Ordering::Release);
+            drop(state.lock().await);
         }
     }
 

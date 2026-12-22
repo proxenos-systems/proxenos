@@ -90,9 +90,10 @@ impl PolicyRegistry {
         self.inner.write().await.insert(sandbox, entry);
     }
 
-    /// Drop the policy for `sandbox`. Idempotent on absent entries.
-    pub async fn unregister(&self, sandbox: SandboxId) {
-        self.inner.write().await.remove(&sandbox);
+    /// Drop the policy for `sandbox` and return it. Idempotent on absent
+    /// entries.
+    pub async fn unregister(&self, sandbox: SandboxId) -> Option<RegisteredPolicy> {
+        self.inner.write().await.remove(&sandbox)
     }
 
     /// Fetch a clone of the policy for `sandbox`, or `None` if the
