@@ -139,6 +139,7 @@ mod tests {
             max_user_namespaces_zero: false,
             systemd_booted: true,
             root_in_user_namespace: false,
+            pidfd: true,
         }
     }
 

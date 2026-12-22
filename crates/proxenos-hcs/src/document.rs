@@ -11,7 +11,7 @@
 use std::collections::BTreeMap;
 
 use proxenos_types::Guid;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// SDDL alias for `LocalSystem`.
 pub const SID_LOCAL_SYSTEM: &str = "SY";
@@ -64,16 +64,19 @@ const PLAN9_FLAG_CASE_SENSITIVE: i32 = 0x8;
 // Field idents are snake_case; `rename_all = "PascalCase"` renders the HCS names.
 // Only `SizeInMB` needs an explicit rename (an all-caps acronym PascalCase would
 // otherwise mangle to `SizeInMb`).
+//
+// `deny_unknown_fields` on every struct is the helper's allow-list
+// ([`check_document_keys`]): a struct without it lets its object carry any key.
 
-#[derive(Serialize)]
-#[serde(rename_all = "PascalCase")]
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
 struct SchemaVersion {
     major: u32,
     minor: u32,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "PascalCase")]
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
 struct LinuxKernelDirect {
     kernel_file_path: String,
     // Omitted from the wire when `None` (a VHDX/rootdisk boot is initrd-less off
@@ -84,57 +87,57 @@ struct LinuxKernelDirect {
     kernel_cmd_line: String,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "PascalCase")]
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
 struct Chipset {
     linux_kernel_direct: LinuxKernelDirect,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "PascalCase")]
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
 struct Memory {
     #[serde(rename = "SizeInMB")]
     size_in_mb: u32,
     allow_overcommit: bool,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "PascalCase")]
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
 struct Processor {
     count: u32,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "PascalCase")]
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
 struct ComputeTopology {
     memory: Memory,
     processor: Processor,
 }
 
-#[derive(Serialize, Clone)]
-#[serde(rename_all = "PascalCase")]
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
 struct ServiceConfig {
     allow_wildcard_binds: bool,
     bind_security_descriptor: String,
     connect_security_descriptor: String,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "PascalCase")]
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
 struct HvSocketConfig {
     default_bind_security_descriptor: String,
     default_connect_security_descriptor: String,
     service_table: BTreeMap<String, ServiceConfig>,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "PascalCase")]
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
 struct HvSocket {
     hv_socket_config: HvSocketConfig,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "PascalCase")]
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
 struct ComPort {
     named_pipe: String,
 }
@@ -142,8 +145,8 @@ struct ComPort {
 /// A single `vp9fs` Plan9 share in the compute-system document. All shares mux on
 /// [`PLAN9_PORT`]; `access_name` is the guest's 9p `aname` (and the `proxenos.mount9p`
 /// token's aname). The recorded S1 probe shape: `{Name, AccessName, Path, Port, Flags}`.
-#[derive(Serialize, Clone)]
-#[serde(rename_all = "PascalCase")]
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
 struct Plan9Share {
     name: String,
     access_name: String,
@@ -152,8 +155,8 @@ struct Plan9Share {
     flags: i32,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "PascalCase")]
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
 struct Plan9 {
     shares: Vec<Plan9Share>,
 }
@@ -162,8 +165,8 @@ struct Plan9 {
 /// `{ Type: "VirtualDisk", Path: "...rootdisk.vhdx", ReadOnly: true }` — HCS
 /// attaches it read-only so the guest enumerates it as `/dev/sda` and boots
 /// `root=/dev/sda ro`.
-#[derive(Serialize, Clone)]
-#[serde(rename_all = "PascalCase")]
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
 struct Attachment {
     // `Type` would PascalCase-mangle from a renamed ident (and `type` is a
     // keyword), so pin the wire name explicitly.
@@ -175,14 +178,14 @@ struct Attachment {
 
 /// A SCSI controller with LUN-indexed attachments (the hcsshim shape:
 /// `Devices.Scsi["0"].Attachments["0"] = Attachment`).
-#[derive(Serialize, Clone)]
-#[serde(rename_all = "PascalCase")]
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
 struct Scsi {
     attachments: BTreeMap<String, Attachment>,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "PascalCase")]
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
 struct Devices {
     hv_socket: HvSocket,
     com_ports: BTreeMap<String, ComPort>,
@@ -203,8 +206,8 @@ struct Devices {
 /// test pins this against a builder document with every device present.
 const DEVICE_KEYS: [&str; 4] = ["HvSocket", "ComPorts", "Plan9", "Scsi"];
 
-#[derive(Serialize)]
-#[serde(rename_all = "PascalCase")]
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
 struct VirtualMachine {
     stop_on_reset: bool,
     chipset: Chipset,
@@ -212,8 +215,8 @@ struct VirtualMachine {
     devices: Devices,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "PascalCase")]
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
 struct Document {
     schema_version: SchemaVersion,
     owner: String,
@@ -537,6 +540,27 @@ pub fn document_disk_attachments(document_json: &str) -> Result<Vec<DiskAttachme
         }
     }
     Ok(out)
+}
+
+/// Refuse a document that holds a field [`ComputeSystemDocument`] cannot write,
+/// by reading it into the builder's own types: an unknown field in any object, a
+/// missing one, or a value of another type is an `Err`. Three shapes the builder
+/// never writes still pass: an object written as a JSON array of its values in
+/// field order, a `null` optional field, and an extra entry in a map keyed by an
+/// id (`ServiceTable`, `ComPorts`, `Scsi`, `Attachments`), such as a second COM
+/// port. None can carry an unknown field: an entry's value is still read into its
+/// own type.
+/// The LocalSystem helper calls this before HCS, because a key proxd never
+/// writes (`GuestState`, `Chipset.Uefi`, `HostingSystemId`) may name a host
+/// file HCS would open on the helper's authority (owed release-readiness/t6/02).
+///
+/// It checks keys and types, not values. It keeps the last of two equal keys
+/// in a map, so the caller also runs [`document_disk_attachments`], which
+/// refuses a repeated key anywhere.
+pub fn check_document_keys(document_json: &str) -> Result<(), String> {
+    serde_json::from_str::<Document>(document_json)
+        .map(drop)
+        .map_err(|e| format!("refusing a document proxd does not write: {e}"))
 }
 
 /// `value[name]`, refusing a key that matches `name` only ignoring ASCII case:
@@ -921,6 +945,90 @@ mod tests {
         let err = document_disk_attachments(&with_device(&every_device_json(), "scsi", SMUGGLED))
             .unwrap_err();
         assert!(err.contains(r#"duplicate key "scsi""#), "{err}");
+    }
+
+    /// A builder document with every optional field present, the initrd too
+    /// (no real boot sets both it and a rootdisk).
+    fn every_field_json() -> String {
+        ComputeSystemDocument::new("proxenos")
+            .kernel(r"C:\k", "console=ttyS0")
+            .initrd(r"C:\i")
+            .com0_named_pipe(r"\\.\pipe\proxenos-com0")
+            .service(
+                &crate::service_guid_for_port(52000),
+                true,
+                &[SID_LOCAL_SYSTEM],
+            )
+            .plan9_share("proxenos_mount_0", r"C:\host\ws", false)
+            .scsi_rootdisk(r"C:\g\rootdisk.vhdx")
+            .scsi_harness_image(r"C:\r\id\harness_image.vhdx")
+            .to_json()
+    }
+
+    /// The JSON pointer of every object in `value`, itself included.
+    fn object_pointers(value: &Value, at: &str, out: &mut Vec<String>) {
+        match value {
+            Value::Object(map) => {
+                out.push(at.to_string());
+                for (key, child) in map {
+                    object_pointers(child, &format!("{at}/{key}"), out);
+                }
+            }
+            Value::Array(items) => {
+                for (i, child) in items.iter().enumerate() {
+                    object_pointers(child, &format!("{at}/{i}"), out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Owed release-readiness/t6/02: every object of the document is closed.
+    /// The four maps keyed by an id (a service GUID, a port, a controller, a
+    /// LUN) admit a new key, so there the new entry's own shape refuses it.
+    #[test]
+    fn an_unknown_key_in_any_object_is_refused() {
+        let doc: Value = serde_json::from_str(&every_field_json()).unwrap();
+        let mut pointers = Vec::new();
+        object_pointers(&doc, "", &mut pointers);
+        assert_eq!(pointers.len(), 22, "{pointers:?}");
+        let mut keyed_by_id = Vec::new();
+        for pointer in &pointers {
+            let mut bad = doc.clone();
+            bad.pointer_mut(pointer).unwrap()["Unrecognized"] = serde_json::json!({});
+            let err = check_document_keys(&bad.to_string())
+                .expect_err(&format!("an unknown key at {pointer:?} is refused"));
+            if !err.contains("unknown field `Unrecognized`") {
+                assert!(err.contains("missing field"), "{pointer}: {err}");
+                keyed_by_id.push(pointer.rsplit('/').next().unwrap());
+            }
+        }
+        keyed_by_id.sort_unstable();
+        assert_eq!(
+            keyed_by_id,
+            ["Attachments", "ComPorts", "Scsi", "ServiceTable"]
+        );
+
+        // The item's own examples, by name.
+        for (pointer, key) in [
+            ("", "HostingSystemId"),
+            ("/VirtualMachine", "GuestState"),
+            ("/VirtualMachine/Chipset", "Uefi"),
+        ] {
+            let mut bad = doc.clone();
+            bad.pointer_mut(pointer).unwrap()[key] = serde_json::json!({});
+            let err = check_document_keys(&bad.to_string()).unwrap_err();
+            assert!(err.contains(&format!("unknown field `{key}`")), "{err}");
+        }
+    }
+
+    /// The other way: no document the builder writes is refused, with every
+    /// optional field, with an initrd alone, or with disks and no initrd.
+    #[test]
+    fn every_builder_document_passes_the_key_check() {
+        for json in [every_field_json(), sample_json(), every_device_json()] {
+            check_document_keys(&json).unwrap();
+        }
     }
 
     /// serde_json keeps the last of two equal keys, so without the strict

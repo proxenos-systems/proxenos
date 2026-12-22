@@ -9,10 +9,11 @@
 //! audit log we don't otherwise need here.
 
 use proxenos_capabilities::grant::HttpMethod;
+use proxenos_capabilities::seal::SessionSeal;
 use proxenos_capabilities::store::CapabilityStore;
 use proxenos_capabilities::{
-    BindingKind, Capability, CapabilityError, CapabilityGrant, CapabilityTemplate,
-    CredentialOperation, HostPattern, HttpMethodSet, PathGlob,
+    BindingKind, Capability, CapabilityBinding, CapabilityError, CapabilityGrant,
+    CapabilityTemplate, CredentialOperation, HostPattern, HttpMethodSet, PathGlob,
 };
 use proxenos_store::Store;
 use proxenos_types::{
@@ -118,6 +119,17 @@ fn make_cap(
     }
 }
 
+/// Insert `cap` under a permit from an empty seal of its own: these tests are
+/// about the row, and `session_seal_table.rs` is about the seal.
+async fn insert(store: &CapabilityStore, cap: &Capability) -> Result<(), CapabilityError> {
+    let seal = SessionSeal::new();
+    let issued_by = cap.issued_by_session;
+    let permit = seal
+        .admit(CapabilityBinding::Session(issued_by), issued_by)
+        .await?;
+    store.insert_capability(&permit, cap).await
+}
+
 // =============================================================================
 // Round-trip every grant variant through encode → store → fetch → decode.
 // =============================================================================
@@ -196,7 +208,7 @@ async fn roundtrip_every_grant_variant() {
     for grant in grants {
         let id = cap_id();
         let cap = make_cap(id, None, grant.clone(), user, session, "roundtrip");
-        cap_store.insert_capability(&cap).await.unwrap();
+        insert(&cap_store, &cap).await.unwrap();
         let fetched = cap_store.get_capability(id).await.unwrap().expect("row");
         assert_eq!(fetched.grant, grant, "grant mismatch for {grant:?}");
         assert_eq!(fetched.id, id);
@@ -261,28 +273,32 @@ async fn list_by_session_excludes_other_sessions() {
 
     let id_a = cap_id();
     let id_b = cap_id();
-    cap_store
-        .insert_capability(&make_cap(
+    insert(
+        &cap_store,
+        &make_cap(
             id_a,
             None,
             CapabilityGrant::SystemMetadata,
             user,
             session_a,
             "a",
-        ))
-        .await
-        .unwrap();
-    cap_store
-        .insert_capability(&make_cap(
+        ),
+    )
+    .await
+    .unwrap();
+    insert(
+        &cap_store,
+        &make_cap(
             id_b,
             None,
             CapabilityGrant::SystemMetadata,
             user,
             session_b,
             "b",
-        ))
-        .await
-        .unwrap();
+        ),
+    )
+    .await
+    .unwrap();
 
     let only_a = cap_store.list_by_session(session_a).await.unwrap();
     assert_eq!(only_a.len(), 1);
@@ -321,7 +337,7 @@ async fn list_live_user_bound_filters_kinds_before_decoding_anything() {
     ] {
         let mut cap = make_cap(id, None, grant, user, session, "armed");
         cap.bound_to_session = None; // User-bound: the door's only shape
-        cap_store.insert_capability(&cap).await.unwrap();
+        insert(&cap_store, &cap).await.unwrap();
     }
 
     // The poison row: a kind this build has never heard of, and a payload
@@ -390,7 +406,7 @@ async fn list_live_user_bound_excludes_task_and_session_bound_rows() {
         );
         cap.bound_to_task = task;
         cap.bound_to_session = bound_session;
-        cap_store.insert_capability(&cap).await.unwrap();
+        insert(&cap_store, &cap).await.unwrap();
     }
 
     let live = cap_store
@@ -418,39 +434,45 @@ async fn revocation_cascades_through_parent_chain() {
     let root = cap_id();
     let mid = cap_id();
     let leaf = cap_id();
-    cap_store
-        .insert_capability(&make_cap(
+    insert(
+        &cap_store,
+        &make_cap(
             root,
             None,
             CapabilityGrant::SystemMetadata,
             user,
             session,
             "root",
-        ))
-        .await
-        .unwrap();
-    cap_store
-        .insert_capability(&make_cap(
+        ),
+    )
+    .await
+    .unwrap();
+    insert(
+        &cap_store,
+        &make_cap(
             mid,
             Some(root),
             CapabilityGrant::SystemMetadata,
             user,
             session,
             "mid",
-        ))
-        .await
-        .unwrap();
-    cap_store
-        .insert_capability(&make_cap(
+        ),
+    )
+    .await
+    .unwrap();
+    insert(
+        &cap_store,
+        &make_cap(
             leaf,
             Some(mid),
             CapabilityGrant::SystemMetadata,
             user,
             session,
             "leaf",
-        ))
-        .await
-        .unwrap();
+        ),
+    )
+    .await
+    .unwrap();
 
     let revoked_ids = cap_store
         .mark_descendants_revoked(root, now(), "test cascade")
@@ -497,28 +519,32 @@ async fn mark_revoked_marks_a_single_row_without_cascading() {
 
     let root = cap_id();
     let child = cap_id();
-    cap_store
-        .insert_capability(&make_cap(
+    insert(
+        &cap_store,
+        &make_cap(
             root,
             None,
             CapabilityGrant::SystemMetadata,
             user,
             session,
             "root",
-        ))
-        .await
-        .unwrap();
-    cap_store
-        .insert_capability(&make_cap(
+        ),
+    )
+    .await
+    .unwrap();
+    insert(
+        &cap_store,
+        &make_cap(
             child,
             Some(root),
             CapabilityGrant::SystemMetadata,
             user,
             session,
             "child",
-        ))
-        .await
-        .unwrap();
+        ),
+    )
+    .await
+    .unwrap();
 
     cap_store.mark_revoked(root, now(), "solo").await.unwrap();
 
@@ -575,7 +601,7 @@ async fn malformed_uuid_columns_report_their_own_context() {
             cap.bound_to_task = Some(proxenos_types::TaskId(Uuid::new_v4()));
             cap.bound_to_session = None;
         }
-        cap_store.insert_capability(&cap).await.unwrap();
+        insert(&cap_store, &cap).await.unwrap();
 
         // `parent_id`, `owner_user`, `bound_to_session` and
         // `issued_by_session` all carry a real SQLite FOREIGN KEY, so an
@@ -661,7 +687,7 @@ async fn insert_rejects_both_bindings_set() {
         revoke_reason: None,
         label: "bad".into(),
     };
-    let result = cap_store.insert_capability(&bad).await;
+    let result = insert(&cap_store, &bad).await;
     assert!(
         matches!(result, Err(CapabilityError::InvalidBinding(_))),
         "should reject double-bound cap; got {result:?}"

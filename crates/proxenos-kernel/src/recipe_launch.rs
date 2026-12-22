@@ -40,18 +40,21 @@
 //! non-owner launchers (`attenuate`-from-held-parent) is recorded in the
 //! PRD, not built.
 //!
-//! A failed create after the pre-issues REVOKES them before the error
-//! returns (the gortyn/5.3 security review's U2, the operator's ruling of
+//! A launch that returns an error before it holds a sandbox first REVOKES
+//! the pre-issues it made: a pre-issue that fails, a caller gone before the
+//! create, or a failed create. The failed create came first (the
+//! gortyn/5.3 security review's U2, the operator's ruling of
 //! 2026-09-28; `docs/prds/gortyn/phase-5-code-security-review.md`). They were once left to cascade at session close as
 //! harmless, but a backend can fail AFTER registering the sandbox's egress
 //! entry (its `sandbox.created` append, say) and return the error with the
 //! sandbox still running — holding a live `NetworkPolicy`, and a recipe's
 //! `SshDial`, for a sandbox the caller was told does not exist. Revoking at
 //! the one site every backend returns through cuts that authority on every
-//! backend; the orphaned sandbox itself is `future/0155`'s. A failure
-//! before create (a credential mint, say) leaves the pre-issues to cascade
-//! at session close: no sandbox exists to hold them. A failed setup
-//! command leaves the CREATED SANDBOX behind too: the error
+//! backend; the orphaned sandbox itself is `future/0155`'s. Before the
+//! create no sandbox exists to hold them, but the launch's session can stay
+//! open for a long time and they would stay live with it
+//! (`owed/release-readiness/t13/25`). A failed setup
+//! command leaves the CREATED SANDBOX behind: the error
 //! carries its id, the caller holds the lifecycle capability to destroy
 //! it, and the evidence is worth more than the tidiness. `recipe.launched`
 //! is emitted only on a fully-provisioned launch.
@@ -67,8 +70,8 @@ use proxenos_capabilities::{CapabilityBinding, CapabilityError, CapabilityGrant,
 use proxenos_credentials::CredentialError;
 use proxenos_proto::audit as audit_proto;
 use proxenos_recipes::{
-    HarnessRecipe, LaunchParams, MountRealization, MountRole, RecipeError, launch_realization,
-    resolve_launch,
+    HarnessRecipe, LaunchParams, MountRealization, MountRole, RecipeError, ResolvedLaunch,
+    launch_realization, resolve_launch,
 };
 use proxenos_sandbox::{
     EnvEntry, EnvValue, ExecCommand, ExecStop, ExecutionReport, Mount, Sandbox, SandboxError,
@@ -178,15 +181,16 @@ pub enum RecipeLaunchError {
     Recipe(#[from] RecipeError),
 
     /// A capability engine operation failed (pre-issue, the exec check,
-    /// or a storage-level failure inside the create core's checks). The
-    /// last of these is a failed create, so it too attempts to revoke the
-    /// pre-issues first (the gortyn/5.3 security review's U2).
+    /// or a storage-level failure inside the create core's checks). Unless
+    /// the sandbox already exists (the exec capability's mint and check),
+    /// revoking the pre-issues was attempted first, as for [`Self::Create`].
     #[error("capability operation failed: {0}")]
     Capability(#[from] CapabilityError),
 
     /// A credential handle the recipe declares could not be issued — the
     /// credential is missing, revoked, or not owned by the launching user.
-    /// Enroll it first (`credential enroll`), then re-launch.
+    /// Enroll it first (`credential enroll`), then re-launch. Revoking the
+    /// pre-issues made before it was attempted first, as for [`Self::Create`].
     #[error(
         "recipe credential handle could not be issued \
          (enroll the credential first via `credential enroll`): {0}"
@@ -230,9 +234,9 @@ pub enum RecipeLaunchError {
     /// The launch's caller went away (its client disconnected, or the daemon
     /// began shutting down) before the launch minted its pre-issues or before
     /// it began the create (`owed/release-readiness/t13/22`). Either stop
-    /// leaves a prepared harness folder or image directory on disk (owed
-    /// t4/18: only a create refusal removes the image directory the launch
-    /// made). A stop before the pre-issues minted nothing; a
+    /// removes the image directory this launch made, while it is empty (owed
+    /// t4/18), and leaves a managed harness folder, as a failed create does.
+    /// A stop before the pre-issues minted nothing; a
     /// stop before the create revoked the pre-issues first, and any credential
     /// handle rows stay, disarmed because each use re-validates its revoked
     /// capability. A create already under way is never interrupted; it runs to
@@ -424,7 +428,218 @@ pub async fn recipe_launch_until(
         }
     }
 
-    // ---- pre-issuance (see the module doc for the authority model) ------
+    // ---- pre-issuance and create ----------------------------------------
+    // Every failure from here until a sandbox exists leaves through the one
+    // clean-up below, so no exit forgets a pre-issue or the image directory
+    // (owed t13/25 and t4/18).
+    let mut preissued = Vec::new();
+    let attempt = match preissue(
+        kernel,
+        user_id,
+        session_id,
+        &recipe,
+        &mut resolved,
+        &stop,
+        &mut preissued,
+    )
+    .await
+    {
+        // The shared gate validates the lifecycle and network-policy grants.
+        Ok(ids) => match create_sandbox_in_process(
+            kernel,
+            user_id,
+            session_id,
+            resolved.spec,
+            resolved.owning_task,
+            &ids.lifecycle.0.to_string(),
+            &ids.network_policy.0.to_string(),
+            CreateOrigin::Recipe {
+                ssh_dial: ids.ssh_dial,
+            },
+        )
+        .await
+        {
+            Ok(Ok(sandbox)) => Ok((sandbox, ids)),
+            Ok(Err(refusal)) => Err((
+                RecipeLaunchError::Create(refusal),
+                REVOKE_REASON_CREATE_FAILED,
+            )),
+            Err(e) => Err((e.into(), REVOKE_REASON_CREATE_FAILED)),
+        },
+        Err(e @ RecipeLaunchError::Stopped) => Err((e, REVOKE_REASON_CALLER_GONE)),
+        Err(e) => Err((e, REVOKE_REASON_PREISSUE_FAILED)),
+    };
+    let (sandbox, ids) = match attempt {
+        Ok(created) => created,
+        // Every error drops the reservation, freeing the folder. A backend
+        // that fails AFTER starting the sandbox (an audit append, say) leaves
+        // it unheld here: B-lite cannot name a holder it was never told of
+        // (`future/0250` carries the durable lease that would).
+        Err((error, reason)) => {
+            revoke_after_failed_create(kernel, &preissued, session_id, reason).await;
+            remove_image_dir_after_failed_create(image_dir, harness_reservation).await;
+            // The stop marks itself as what ended the launch, as the ready
+            // wait's does, so the sync door's shutdown arm answers it.
+            if matches!(error, RecipeLaunchError::Stopped) {
+                stop.mark_ended();
+            }
+            return Err(error);
+        }
+    };
+
+    // From here every exit leaves the sandbox running, so it holds the
+    // folder until its row is terminated.
+    if let Some(reservation) = harness_reservation {
+        reservation.commit(sandbox.id);
+    }
+
+    // ---- the per-sandbox exec capability ---------------------------------
+    // Exec capabilities are scoped to sandbox NAMES (glob patterns), so
+    // the grant names the just-created sandbox exactly.
+    let exec = kernel
+        .capabilities
+        .issue(
+            CapabilityGrant::SandboxExec {
+                sandbox_patterns: vec![sandbox.name.clone()],
+            },
+            CapabilityBinding::Session(session_id),
+            user_id,
+            session_id,
+            None,
+            format!("recipe_launch.{}.exec", recipe.name),
+        )
+        .await?;
+
+    // ---- setup command (env inherits the sandbox's spec env) -------------
+    let mut setup_report = None;
+    if let Some(argv) = &recipe.setup_command {
+        let pass = kernel
+            .capabilities
+            .check(
+                exec.id,
+                &CapabilityGrant::SandboxExec {
+                    sandbox_patterns: vec![sandbox.name.clone()],
+                },
+                CheckContext {
+                    calling_task: None,
+                    calling_session: Some(session_id),
+                    calling_sandbox: None,
+                    operation_summary: "recipe_launch_setup".to_string(),
+                },
+            )
+            .await?;
+        let Some(registry) = kernel.sandbox_registry.as_ref() else {
+            // Unreachable (checked above; the registry handle is fixed at
+            // construction) — kept as a refusal rather than a panic.
+            return Err(RecipeLaunchError::SandboxBackendUnavailable);
+        };
+        let command = ExecCommand {
+            argv: argv.clone(),
+            // Empty: the exec child inherits the entrypoint's
+            // process env, which carries the spec env (the
+            // injected endpoint vars) — verified against the
+            // agent-entrypoint's ExecRequest handling.
+            env: Vec::new(),
+            cwd: None,
+            stdin: None,
+            capture_stdout: true,
+            capture_stderr: true,
+            wall_time: SETUP_COMMAND_WALL_TIME,
+        };
+        // A live backend's exec resolves through the in-sandbox control
+        // channel, which reports `NotFound` until the entrypoint completes
+        // its handshake (a VM boot on AVF, a container start on Linux).
+        // Right after a successful create the id is known-good, so
+        // `NotFound` here means "not ready yet" — poll bounded. (Found by
+        // the 4.7 live AVF e2e; the fake-registry kernel tests are ready
+        // instantly, which is why 4.3 never saw it.)
+        let deadline = tokio::time::Instant::now() + SETUP_READY_WAIT;
+        let report = loop {
+            match registry
+                .exec_in_until(pass.clone(), sandbox.id, command.clone(), stop.clone())
+                .await
+            {
+                // The stop ends the wait at once, not a poll later, and
+                // never tries the exec again: no command starts, no row.
+                Err(SandboxError::NotFound) if stop.is_stopped() => {
+                    stop.mark_ended();
+                    break Err(SandboxError::NotFound);
+                }
+                Err(SandboxError::NotFound) if tokio::time::Instant::now() < deadline => {
+                    tokio::select! {
+                        biased;
+                        _ = stop.stopped() => {
+                            stop.mark_ended();
+                            break Err(SandboxError::NotFound);
+                        }
+                        _ = tokio::time::sleep(SETUP_READY_POLL) => {}
+                    }
+                }
+                other => break other,
+            }
+        }?;
+        if report.exit_code != Some(0) {
+            return Err(RecipeLaunchError::SetupCommandFailed {
+                sandbox_id: sandbox.id,
+                exit_code: report.exit_code,
+                termination: report
+                    .termination
+                    .as_ref()
+                    .map(sandbox_codec::termination_reason_str),
+                stderr_tail: stderr_tail(&report),
+            });
+        }
+        setup_report = Some(report);
+    }
+
+    // ---- recipe.launched --------------------------------------------------
+    let payload = audit_proto::RecipeLaunchedPayload {
+        recipe_content_hash: proxenos_recipes::content_hash(&recipe)?,
+        kind_requested: sandbox_codec::kind_request_str(recipe.kind_requested).to_string(),
+        recipe_id: recipe_id.0.to_string(),
+        name: recipe.name.clone(),
+        sandbox_id: sandbox.id.0.to_string(),
+        lifecycle_capability_id: ids.lifecycle.0.to_string(),
+        network_policy_capability_id: ids.network_policy.0.to_string(),
+        exec_capability_id: exec.id.0.to_string(),
+        mounts: launch_mounts,
+    };
+    kernel
+        .audit
+        .append(build_event(payload, None, Some(session_id), None, None))
+        .await?;
+
+    Ok(LaunchOutcome {
+        sandbox,
+        lifecycle_capability_id: ids.lifecycle,
+        network_policy_capability_id: ids.network_policy,
+        exec_capability_id: exec.id,
+        entrypoint: recipe.entrypoint.clone(),
+        setup_report,
+    })
+}
+
+/// What [`preissue`] minted that the create names.
+struct PreIssued {
+    lifecycle: CapabilityId,
+    network_policy: CapabilityId,
+    ssh_dial: Option<CapabilityId>,
+}
+
+/// Mint the launch's pre-issues (the module doc has the authority model) and
+/// put their ids into `resolved`'s spec. Each id goes into `preissued` as soon
+/// as it is minted, so on an error the caller still has every one to revoke.
+/// The exception is a mint whose own `capability.issued` append failed: the
+/// engine returns no id for it, and session close revokes it.
+async fn preissue(
+    kernel: &Kernel,
+    user_id: UserId,
+    session_id: SessionId,
+    recipe: &HarnessRecipe,
+    resolved: &mut ResolvedLaunch,
+    stop: &ExecStop,
+    preissued: &mut Vec<CapabilityId>,
+) -> Result<PreIssued, RecipeLaunchError> {
     // byzantion/8.3: the lifecycle grant is DIRECT-SCOPED to the recipe's
     // declared tier — exactly as NetworkPolicy is direct-scoped below,
     // not issued from the owner template. A VM-floor recipe's holder is
@@ -445,13 +660,8 @@ pub async fn recipe_launch_until(
             }
         )
     });
-    // A caller already gone gets nothing minted (t13/22). Any harness folder
-    // or image directory prepared above stays (owed t4/18: only a create
-    // refusal removes the image directory this launch made). The stop marks
-    // itself as what ended the launch, as the ready wait's does, so the sync
-    // door's shutdown arm answers it.
+    // A caller already gone gets nothing minted (t13/22).
     if stop.is_stopped() {
-        stop.mark_ended();
         return Err(RecipeLaunchError::Stopped);
     }
     let lifecycle = kernel
@@ -467,7 +677,9 @@ pub async fn recipe_launch_until(
             None,
             format!("recipe_launch.{}.sandbox_lifecycle", recipe.name),
         )
-        .await?;
+        .await?
+        .id;
+    preissued.push(lifecycle);
     let network_policy = kernel
         .capabilities
         .issue(
@@ -478,7 +690,9 @@ pub async fn recipe_launch_until(
             None,
             format!("recipe_launch.{}.network_policy", recipe.name),
         )
-        .await?;
+        .await?
+        .id;
+    preissued.push(network_policy);
 
     // gortyn/5.1 P5-1b (decision 3): a recipe declaring fleet seats gets ONE
     // `SshDial` scoped to exactly those seats — canonical and deduplicated
@@ -487,9 +701,6 @@ pub async fn recipe_launch_until(
     // declared grants, never a factory. The id reaches the sandbox's egress
     // entry in-process (`CreateOrigin::Recipe`), never a spec or wire field;
     // `capability.issued` records the mint and `recipe.launched` is unchanged.
-    // Every pre-issue, for the revocation a failed create owes (the
-    // gortyn/5.3 security review's U2).
-    let mut preissued = vec![lifecycle.id, network_policy.id];
     let ssh_dial = if resolved.fleet_seats.is_empty() {
         None
     } else {
@@ -633,177 +844,15 @@ pub async fn recipe_launch_until(
         });
     }
 
-    // ---- create (the shared gate validates the two pre-issues) ----------
     // Nor does a caller gone during the pre-issues start a create no one will
-    // hold (t13/22): its pre-issues are revoked first, as a failed create's are
-    // (with their own reason).
+    // hold (t13/22).
     if stop.is_stopped() {
-        revoke_after_failed_create(kernel, &preissued, session_id, REVOKE_REASON_CALLER_GONE).await;
-        stop.mark_ended();
         return Err(RecipeLaunchError::Stopped);
     }
-    let lifecycle_id_str = lifecycle.id.0.to_string();
-    let network_policy_id_str = network_policy.id.0.to_string();
-    let sandbox = match create_sandbox_in_process(
-        kernel,
-        user_id,
-        session_id,
-        resolved.spec,
-        resolved.owning_task,
-        &lifecycle_id_str,
-        &network_policy_id_str,
-        CreateOrigin::Recipe { ssh_dial },
-    )
-    .await
-    {
-        Ok(Ok(s)) => s,
-        // Every error drops the reservation, freeing the folder. A backend
-        // that fails AFTER starting the sandbox (an audit append, say) leaves
-        // it unheld here: B-lite cannot name a holder it was never told of
-        // (`future/0250` carries the durable lease that would).
-        Ok(Err(refusal)) => {
-            revoke_after_failed_create(kernel, &preissued, session_id, REVOKE_REASON_CREATE_FAILED)
-                .await;
-            remove_image_dir_after_failed_create(image_dir, harness_reservation).await;
-            return Err(RecipeLaunchError::Create(refusal));
-        }
-        Err(e) => {
-            revoke_after_failed_create(kernel, &preissued, session_id, REVOKE_REASON_CREATE_FAILED)
-                .await;
-            remove_image_dir_after_failed_create(image_dir, harness_reservation).await;
-            return Err(e.into());
-        }
-    };
-
-    // From here every exit leaves the sandbox running, so it holds the
-    // folder until its row is terminated.
-    if let Some(reservation) = harness_reservation {
-        reservation.commit(sandbox.id);
-    }
-
-    // ---- the per-sandbox exec capability ---------------------------------
-    // Exec capabilities are scoped to sandbox NAMES (glob patterns), so
-    // the grant names the just-created sandbox exactly.
-    let exec = kernel
-        .capabilities
-        .issue(
-            CapabilityGrant::SandboxExec {
-                sandbox_patterns: vec![sandbox.name.clone()],
-            },
-            CapabilityBinding::Session(session_id),
-            user_id,
-            session_id,
-            None,
-            format!("recipe_launch.{}.exec", recipe.name),
-        )
-        .await?;
-
-    // ---- setup command (env inherits the sandbox's spec env) -------------
-    let mut setup_report = None;
-    if let Some(argv) = &recipe.setup_command {
-        let pass = kernel
-            .capabilities
-            .check(
-                exec.id,
-                &CapabilityGrant::SandboxExec {
-                    sandbox_patterns: vec![sandbox.name.clone()],
-                },
-                CheckContext {
-                    calling_task: None,
-                    calling_session: Some(session_id),
-                    calling_sandbox: None,
-                    operation_summary: "recipe_launch_setup".to_string(),
-                },
-            )
-            .await?;
-        let Some(registry) = kernel.sandbox_registry.as_ref() else {
-            // Unreachable (checked above; the registry handle is fixed at
-            // construction) — kept as a refusal rather than a panic.
-            return Err(RecipeLaunchError::SandboxBackendUnavailable);
-        };
-        let command = ExecCommand {
-            argv: argv.clone(),
-            // Empty: the exec child inherits the entrypoint's
-            // process env, which carries the spec env (the
-            // injected endpoint vars) — verified against the
-            // agent-entrypoint's ExecRequest handling.
-            env: Vec::new(),
-            cwd: None,
-            stdin: None,
-            capture_stdout: true,
-            capture_stderr: true,
-            wall_time: SETUP_COMMAND_WALL_TIME,
-        };
-        // A live backend's exec resolves through the in-sandbox control
-        // channel, which reports `NotFound` until the entrypoint completes
-        // its handshake (a VM boot on AVF, a container start on Linux).
-        // Right after a successful create the id is known-good, so
-        // `NotFound` here means "not ready yet" — poll bounded. (Found by
-        // the 4.7 live AVF e2e; the fake-registry kernel tests are ready
-        // instantly, which is why 4.3 never saw it.)
-        let deadline = tokio::time::Instant::now() + SETUP_READY_WAIT;
-        let report = loop {
-            match registry
-                .exec_in_until(pass.clone(), sandbox.id, command.clone(), stop.clone())
-                .await
-            {
-                // The stop ends the wait at once, not a poll later, and
-                // never tries the exec again: no command starts, no row.
-                Err(SandboxError::NotFound) if stop.is_stopped() => {
-                    stop.mark_ended();
-                    break Err(SandboxError::NotFound);
-                }
-                Err(SandboxError::NotFound) if tokio::time::Instant::now() < deadline => {
-                    tokio::select! {
-                        biased;
-                        _ = stop.stopped() => {
-                            stop.mark_ended();
-                            break Err(SandboxError::NotFound);
-                        }
-                        _ = tokio::time::sleep(SETUP_READY_POLL) => {}
-                    }
-                }
-                other => break other,
-            }
-        }?;
-        if report.exit_code != Some(0) {
-            return Err(RecipeLaunchError::SetupCommandFailed {
-                sandbox_id: sandbox.id,
-                exit_code: report.exit_code,
-                termination: report
-                    .termination
-                    .as_ref()
-                    .map(sandbox_codec::termination_reason_str),
-                stderr_tail: stderr_tail(&report),
-            });
-        }
-        setup_report = Some(report);
-    }
-
-    // ---- recipe.launched --------------------------------------------------
-    let payload = audit_proto::RecipeLaunchedPayload {
-        recipe_content_hash: proxenos_recipes::content_hash(&recipe)?,
-        kind_requested: sandbox_codec::kind_request_str(recipe.kind_requested).to_string(),
-        recipe_id: recipe_id.0.to_string(),
-        name: recipe.name.clone(),
-        sandbox_id: sandbox.id.0.to_string(),
-        lifecycle_capability_id: lifecycle.id.0.to_string(),
-        network_policy_capability_id: network_policy.id.0.to_string(),
-        exec_capability_id: exec.id.0.to_string(),
-        mounts: launch_mounts,
-    };
-    kernel
-        .audit
-        .append(build_event(payload, None, Some(session_id), None, None))
-        .await?;
-
-    Ok(LaunchOutcome {
-        sandbox,
-        lifecycle_capability_id: lifecycle.id,
-        network_policy_capability_id: network_policy.id,
-        exec_capability_id: exec.id,
-        entrypoint: recipe.entrypoint.clone(),
-        setup_report,
+    Ok(PreIssued {
+        lifecycle,
+        network_policy,
+        ssh_dial,
     })
 }
 
@@ -921,9 +970,9 @@ async fn managed_image(
 /// Create or adopt the reserved image's directory — after every refusal made
 /// before create and before the first mint, with the reservation travelling
 /// into the blocking task exactly as [`prepare_managed_harness`]'s does.
-/// Returns the levels it created, so a refusal AT create (a VM tier this host
-/// lacks) removes the recipe directory this launch made
-/// ([`remove_image_dir_after_failed_create`]).
+/// Returns the levels it created, so a launch that then returns an error before
+/// it holds a sandbox (a VM tier this host lacks, say) removes the recipe
+/// directory it made ([`remove_image_dir_after_failed_create`]).
 async fn prepare_harness_image_dir(
     recipe: &HarnessRecipe,
     image: PathBuf,
@@ -957,7 +1006,8 @@ async fn prepare_harness_image_dir(
     Ok((reservation, created))
 }
 
-/// After a refused create, remove the recipe directory this launch made for
+/// When a launch returns an error before it holds a sandbox (a failed create, a
+/// failed pre-issue, a caller gone), remove the recipe directory it made for
 /// the harness image, while it is empty
 /// ([`harness_folder::remove_created_recipe_dir`] has the rule and its
 /// bound). The reservation travels into the blocking task, so the image stays
@@ -982,7 +1032,7 @@ async fn remove_image_dir_after_failed_create(
             tracing::info!(
                 path = %at.display(),
                 removed,
-                "the refused launch's harness image folder"
+                "the failed launch's harness image folder"
             );
             return;
         }
@@ -992,7 +1042,7 @@ async fn remove_image_dir_after_failed_create(
             tracing::info!(
                 path = %at.display(),
                 removed = false,
-                "the refused launch's harness image folder is not empty; it stays"
+                "the failed launch's harness image folder is not empty; it stays"
             );
             return;
         }
@@ -1002,7 +1052,7 @@ async fn remove_image_dir_after_failed_create(
     tracing::warn!(
         path = %at.display(),
         %error,
-        "the refused launch's harness image folder could not be removed; it stays"
+        "the failed launch's harness image folder could not be removed; it stays"
     );
 }
 
@@ -1073,13 +1123,18 @@ async fn blocking<T: Send + 'static>(
 /// The `capability.revoked` reason for a failed create's pre-issues.
 const REVOKE_REASON_CREATE_FAILED: &str = "recipe_launch: the sandbox create failed";
 
+/// The `capability.revoked` reason for the earlier pre-issues of a launch that
+/// failed on a later one (`owed/release-readiness/t13/25`).
+const REVOKE_REASON_PREISSUE_FAILED: &str = "recipe_launch: a pre-issue failed";
+
 /// The `capability.revoked` reason for a stopped launch's pre-issues
 /// (`owed/release-readiness/t13/22`): its caller went away before the create.
 const REVOKE_REASON_CALLER_GONE: &str = "recipe_launch: its caller is gone";
 
 /// Revoke a launch's pre-issues when it ends before holding a sandbox: a
-/// failed create (the gortyn/5.3 security review's U2; the module docs), or a
-/// stop before the create (t13/22). `reason` says which. Best effort: a
+/// failed create (the gortyn/5.3 security review's U2; the module docs), a
+/// pre-issue that failed after others were made (t13/25), or a stop before
+/// the create (t13/22). `reason` says which. Best effort: a
 /// revocation that fails is logged and the rest still run, and the launch's
 /// own error is what the caller gets. Each `capability.revoked` row names the
 /// capability's owner (this launch's user) and `session_id`. The engine

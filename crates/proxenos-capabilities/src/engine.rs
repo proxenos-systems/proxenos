@@ -16,6 +16,7 @@ use crate::codec::{binding_kind_str, encode_grant, grant_kind_str};
 use crate::error::CapabilityError;
 use crate::grant::{Attenuable, CapabilityGrant};
 use crate::pass::CapabilityCheckPass;
+use crate::seal::{MintPermit, SessionSeal};
 use crate::store::CapabilityStore;
 use crate::{BindingKind, Capability, CapabilityBinding, CapabilityTemplate, CheckContext};
 use async_trait::async_trait;
@@ -23,7 +24,6 @@ use proxenos_audit::{AuditLog, build_event};
 use proxenos_proto::audit as audit_proto;
 use proxenos_types::{CapabilityId, CapabilityTemplateId, SessionId, TaskId, UserId};
 use sqlx::SqlitePool;
-use std::collections::HashSet;
 use std::sync::Arc;
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -226,10 +226,14 @@ pub struct CapabilityEngineImpl {
     /// its seal check, its store insert and its audit row (`attenuate` from
     /// its parent load); both revoke paths hold the WRITE side across their
     /// walk and rows, the session close from its seal on. So a mint never
-    /// interleaves with a seal or a cascade, and while a revoke runs or
-    /// waits, every mint in every session waits for it. Never pruned: one id
-    /// per closed session for the life of the process.
-    sealed: tokio::sync::RwLock<HashSet<SessionId>>,
+    /// interleaves with a seal or a cascade, unless its future is dropped
+    /// mid-insert ([`CapabilityStore::insert_capability`]), and while a revoke
+    /// runs or waits, every mint in every session waits for it. Never pruned: one id
+    /// per closed session for the life of the process. The insert takes a
+    /// [`MintPermit`], so one with no permit, or after its permit is dropped,
+    /// does not compile (`owed/release-readiness/t9/71`); that the permit came
+    /// from this seal is held by reading.
+    sealed: SessionSeal,
 }
 
 impl CapabilityEngineImpl {
@@ -239,7 +243,7 @@ impl CapabilityEngineImpl {
             store: CapabilityStore::new(pool),
             audit,
             revocations: tokio::sync::watch::Sender::new(0),
-            sealed: tokio::sync::RwLock::new(HashSet::new()),
+            sealed: SessionSeal::new(),
         }
     }
 
@@ -320,12 +324,11 @@ impl CapabilityEngine for CapabilityEngineImpl {
         expires_at: Option<OffsetDateTime>,
         label: String,
     ) -> Result<Capability, CapabilityError> {
-        let sealed = self.sealed.read().await;
-        refuse_sealed(&sealed, &binding, issued_by)?;
-        let cap = build_capability(grant, None, binding, owner, issued_by, expires_at, label)?;
-        self.store.insert_capability(&cap).await?;
+        let permit = self.sealed.admit(binding, issued_by).await?;
+        let cap = build_capability(&permit, grant, None, owner, expires_at, label)?;
+        self.store.insert_capability(&permit, &cap).await?;
         self.emit_issued(&cap).await?;
-        drop(sealed);
+        drop(permit);
         Ok(cap)
     }
 
@@ -336,31 +339,33 @@ impl CapabilityEngine for CapabilityEngineImpl {
         owner: UserId,
         issued_by: SessionId,
     ) -> Result<Capability, CapabilityError> {
-        let sealed = self.sealed.read().await;
-        refuse_sealed(&sealed, &binding, issued_by)?;
+        let permit = self.sealed.admit(binding, issued_by).await?;
         let template = self
             .store
             .get_template(template_id)
             .await?
             .ok_or(CapabilityError::TemplateNotFound)?;
-        if !binding_matches_template_kind(&binding, template.binding_kind) {
+        if !binding_matches_template_kind(permit.binding(), template.binding_kind) {
             return Err(CapabilityError::InvalidBinding(
                 "binding kind does not match template binding kind",
             ));
         }
-        let label = format!("{}{}", template.label_prefix, label_uniquifier(&binding));
+        let label = format!(
+            "{}{}",
+            template.label_prefix,
+            label_uniquifier(permit.binding())
+        );
         let cap = build_capability(
+            &permit,
             template.grant,
             None,
-            binding,
             owner,
-            issued_by,
             /* expires_at */ None,
             label,
         )?;
-        self.store.insert_capability(&cap).await?;
+        self.store.insert_capability(&permit, &cap).await?;
         self.emit_issued(&cap).await?;
-        drop(sealed);
+        drop(permit);
         Ok(cap)
     }
 
@@ -373,8 +378,7 @@ impl CapabilityEngine for CapabilityEngineImpl {
         expires_at: Option<OffsetDateTime>,
         label: String,
     ) -> Result<Capability, CapabilityError> {
-        let sealed = self.sealed.read().await;
-        refuse_sealed(&sealed, &binding, issued_by)?;
+        let permit = self.sealed.admit(binding, issued_by).await?;
         let parent = self
             .store
             .get_capability(parent_id)
@@ -392,17 +396,16 @@ impl CapabilityEngine for CapabilityEngineImpl {
             return Err(CapabilityError::AttenuationOverreach);
         }
         let cap = build_capability(
+            &permit,
             child_grant,
             Some(parent_id),
-            binding,
             parent.owner_user,
-            issued_by,
             expires_at,
             label,
         )?;
-        self.store.insert_capability(&cap).await?;
+        self.store.insert_capability(&permit, &cap).await?;
         self.emit_attenuated(&cap).await?;
-        drop(sealed);
+        drop(permit);
         Ok(cap)
     }
 
@@ -855,16 +858,16 @@ impl CapabilityEngineImpl {
 // Helpers
 // =============================================================================
 
+/// The row for a mint, bound and issued as its `permit` was checked.
 fn build_capability(
+    permit: &MintPermit<'_>,
     grant: CapabilityGrant,
     parent_id: Option<CapabilityId>,
-    binding: CapabilityBinding,
     owner: UserId,
-    issued_by: SessionId,
     expires_at: Option<OffsetDateTime>,
     label: String,
 ) -> Result<Capability, CapabilityError> {
-    let (bound_to_task, bound_to_session) = split_binding(&binding);
+    let (bound_to_task, bound_to_session) = split_binding(permit.binding());
     Ok(Capability {
         id: CapabilityId(Uuid::new_v4()),
         parent_id,
@@ -872,7 +875,7 @@ fn build_capability(
         bound_to_task,
         bound_to_session,
         owner_user: owner,
-        issued_by_session: issued_by,
+        issued_by_session: permit.issued_by(),
         issued_at: OffsetDateTime::now_utc(),
         expires_at,
         revoked_at: None,
@@ -915,20 +918,6 @@ fn label_uniquifier(binding: &CapabilityBinding) -> String {
         CapabilityBinding::Session(s) => s.0.to_string(),
         CapabilityBinding::User(u) => u.0.to_string(),
     }
-}
-
-/// Refuse a mint bound to, or issued by, a sealed session
-/// ([`CapabilityEngine::revoke_session_capabilities`]).
-fn refuse_sealed(
-    sealed: &HashSet<SessionId>,
-    binding: &CapabilityBinding,
-    issued_by: SessionId,
-) -> Result<(), CapabilityError> {
-    let bound_to_sealed = matches!(binding, CapabilityBinding::Session(s) if sealed.contains(s));
-    if bound_to_sealed || sealed.contains(&issued_by) {
-        return Err(CapabilityError::NotAuthorized);
-    }
-    Ok(())
 }
 
 /// Returns `Ok(())` if the capability's binding matches the caller's
