@@ -295,11 +295,12 @@ the relay's public name and port 443 at least daily and alerts at the same
 points. Without one of them the lines can only be read after the fact.
 
 A checker that disconnects right after the TLS handshake, without sending a
-request, is counted by iroh-relay as an errored connection: splice S7 in owed
-t8/16 drops the request, and under it that count read 1
-(`20261127-003734Z-40278-000000`). The `failed to handle connection` line that
-goes with it stays out of agora's journal, so an alert on error lines does not
-fire on such a checker.
+request, can be counted by iroh-relay as an errored connection. One was
+measured: splice S7 in owed t8/16 drops the request, and under it that count
+read 1 (`20261127-003734Z-40278-000000`). A checker that closes TLS cleanly was
+not tried. The `failed to handle connection` line that goes with the count stays
+out of agora's journal, so an alert on error lines does not fire on such a
+checker.
 
 Once a relay a seat uses serves QUIC address discovery, which an agora relay
 does only after it is redeployed from this release with `[relay.tls]` set and
