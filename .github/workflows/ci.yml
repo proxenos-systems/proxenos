@@ -1869,6 +1869,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -1886,6 +1888,7 @@ jobs:
           cargo sbom --output-format spdx_json_2_3 >"${RUNNER_TEMP}/bundle-sbom/cargo-sbom.spdx.json"
           jq -e '.spdxVersion == "SPDX-2.3"' "${RUNNER_TEMP}/bundle-sbom/cargo-sbom.spdx.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
         with:
           name: bundle-sbom
           path: ${{ runner.temp }}/bundle-sbom/cargo-sbom.spdx.json
@@ -1937,6 +1940,8 @@ jobs:
       # The "Fetch the crates every artifact links" step fills the registry, so
       # licences.mjs skips its own per-lock `cargo fetch --locked`.
       PROXENOS_LICENCES_OFFLINE: "1"
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -1989,6 +1994,7 @@ jobs:
               --out "${RUNNER_TEMP}/licence-texts/${artifact}.txt"
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
         if: github.event_name == 'workflow_dispatch'
         with:
           name: licence-texts
@@ -2048,6 +2054,8 @@ jobs:
       # this constant, branch-bundles.yml's and release.yml's copies, and the
       # doc baseline in the same commit.
       FCGUEST_VMLINUX_SHA256: d3ecb779914f2dedc5a90929ceaf77da3aab691cb240a861437fabdefccf2fd8
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Pull Docker Hub images through the GHCR mirror (hosted)
@@ -2129,6 +2137,7 @@ jobs:
           path: ${{ runner.temp }}/guest/vmlinux
           key: ${{ steps.kernel-cache.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
         with:
           name: firecracker-guest-image
           path: ${{ runner.temp }}/guest/proxenos-firecracker-guest.tar.zst
@@ -2240,13 +2249,23 @@ jobs:
         uses: taiki-e/install-action@a2a5f6e99e1a31540baa0468acfa302cff0f359f # v2
         with:
           tool: protoc
+      - name: Refuse an empty artifact id (it would download every artifact)
+        # Files pass between jobs by artifact id, one per download step: a name can
+        # be uploaded twice in a run, and a download by name can take the other file
+        # (owed release-readiness t9/141). By id, such a duplicate can only fail the
+        # download ("None of the provided artifact IDs were found").
+        env:
+          GUEST: ${{ needs.guest-image-firecracker.outputs.artifact-id }}
+          SBOM: ${{ needs.bundle-sbom.outputs.artifact-id }}
+          LICENCES: ${{ needs.licence-texts.outputs.artifact-id }}
+        run: ': "${GUEST:?}" "${SBOM:?}" "${LICENCES:?}"'
       - name: Fetch the real Firecracker guest image
         # Without it build.rs embeds the empty placeholder and every seat
         # installing this bundle comes up with the micro-VM tier ABSENT — the
         # silent capability downgrade the macOS/Windows producers refuse.
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: firecracker-guest-image
+          artifact-ids: ${{ needs.guest-image-firecracker.outputs.artifact-id }}
           path: ${{ runner.temp }}/guest
       - name: Point the prebuilt hatch at the image
         # -s, not -f: an EMPTY file is exactly the degraded hatch this step
@@ -2290,12 +2309,12 @@ jobs:
       - name: Fetch this commit's SBOM (made by bundle-sbom, which holds no id-token)
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: bundle-sbom
+          artifact-ids: ${{ needs.bundle-sbom.outputs.artifact-id }}
           path: ${{ runner.temp }}/bundle-sbom
       - name: Fetch this commit's licence texts (made by licence-texts, which holds no id-token)
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: licence-texts
+          artifact-ids: ${{ needs.licence-texts.outputs.artifact-id }}
           path: ${{ runner.temp }}/licence-texts
       - name: Package the bundle
         # Into RUNNER_TEMP, never a path inside the checkout. dist/ is
@@ -2380,6 +2399,8 @@ jobs:
     if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Rust toolchain (rust-toolchain.toml)
@@ -2410,6 +2431,7 @@ jobs:
           mkdir -p "$OUT_DIR"
           assets/macos-guest/build.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
         with:
           name: macos-guest-image
           path: ${{ runner.temp }}/guest/proxenos-macos-guest.tar.zst
@@ -2464,6 +2486,12 @@ jobs:
         # package-proxd-bundle.sh shells out to it — do not rely on the
         # runner image having it.
         run: brew install protobuf z3 zstd
+      - name: Refuse an empty artifact id (it would download every artifact)
+        env:
+          GUEST: ${{ needs.guest-image-macos.outputs.artifact-id }}
+          SBOM: ${{ needs.bundle-sbom.outputs.artifact-id }}
+          LICENCES: ${{ needs.licence-texts.outputs.artifact-id }}
+        run: ': "${GUEST:?}" "${SBOM:?}" "${LICENCES:?}"'
       - name: Fetch the real guest image
         # Hosted macOS has no container engine, so proxenos-sandbox's
         # build.rs cannot build the AVF guest image here. guest-image-macos
@@ -2473,7 +2501,7 @@ jobs:
         # downgrade for every seat installing the bundle.
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: macos-guest-image
+          artifact-ids: ${{ needs.guest-image-macos.outputs.artifact-id }}
           path: ${{ runner.temp }}/guest
       - name: Point the prebuilt hatch at the image
         # -s, not -f: an EMPTY file is exactly the degraded hatch this job
@@ -2496,12 +2524,12 @@ jobs:
       - name: Fetch this commit's SBOM (made by bundle-sbom, which holds no id-token)
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: bundle-sbom
+          artifact-ids: ${{ needs.bundle-sbom.outputs.artifact-id }}
           path: ${{ runner.temp }}/bundle-sbom
       - name: Fetch this commit's licence texts (made by licence-texts, which holds no id-token)
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: licence-texts
+          artifact-ids: ${{ needs.licence-texts.outputs.artifact-id }}
           path: ${{ runner.temp }}/licence-texts
       - name: Package the bundle
         # Into RUNNER_TEMP, never a path inside the checkout (see the linux
@@ -2584,6 +2612,8 @@ jobs:
       # constant, branch-bundles.yml's copy, and the doc baseline in the
       # same commit.
       WINGUEST_BZIMAGE_SHA256: e224dcfb02e50c3ce23c186dea69bc37ed41ab4f21b27cc69e754d57fbf6a8fc
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Pull Docker Hub images through the GHCR mirror (hosted)
@@ -2674,6 +2704,7 @@ jobs:
           path: ${{ runner.temp }}/guest/bzImage
           key: ${{ steps.kernel-cache.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
         with:
           name: windows-guest-image
           path: ${{ runner.temp }}/guest/proxenos-windows-guest.tar.zst
@@ -2730,13 +2761,20 @@ jobs:
         # rather than assuming.
         shell: bash
         run: command -v zstd || choco install zstd -y --no-progress
+      - name: Refuse an empty artifact id (it would download every artifact)
+        shell: bash
+        env:
+          GUEST: ${{ needs.guest-image-windows.outputs.artifact-id }}
+          SBOM: ${{ needs.bundle-sbom.outputs.artifact-id }}
+          LICENCES: ${{ needs.licence-texts.outputs.artifact-id }}
+        run: ': "${GUEST:?}" "${SBOM:?}" "${LICENCES:?}"'
       - name: Fetch the real guest image
         # The gate lanes run with the empty-placeholder hatch; a BUNDLE
         # embedding an empty guest would be a silent capability downgrade
         # for every seat installing it (the macOS producer's rationale).
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: windows-guest-image
+          artifact-ids: ${{ needs.guest-image-windows.outputs.artifact-id }}
           path: ${{ runner.temp }}/guest
       - name: Point the prebuilt hatch at the image
         # -s, not -f: an EMPTY file is exactly the degraded hatch this job
@@ -2752,12 +2790,12 @@ jobs:
       - name: Fetch this commit's SBOM (made by bundle-sbom, which holds no id-token)
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: bundle-sbom
+          artifact-ids: ${{ needs.bundle-sbom.outputs.artifact-id }}
           path: ${{ runner.temp }}/bundle-sbom
       - name: Fetch this commit's licence texts (made by licence-texts, which holds no id-token)
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: licence-texts
+          artifact-ids: ${{ needs.licence-texts.outputs.artifact-id }}
           path: ${{ runner.temp }}/licence-texts
       - name: Package the bundle
         # Git-Bash supplies GNU tar + sha256sum, so the packaging script's

@@ -24,9 +24,9 @@ A DMG or AppImage built by hand with the local scripts (`scripts/build-app-dmg-m
 
 A notarized DMG (`NOTARIZE=1`) and every AppImage refuse to build without it.
 
-The first `vX.Y.Z-rc.N` tag is the first run of two things in release.yml: its licence wiring
-(the `licence-texts` job, and the DMG and AppImage jobs that download its files) and its one frontend
-build (the `app-frontend` job, whose files both signing jobs ship). Before publishing
+The first `vX.Y.Z-rc.N` tag is the first run of three things in release.yml: its licence wiring
+(the `licence-texts` job, and the DMG and AppImage jobs that download its files), its one frontend
+build (the `app-frontend` job, whose files both signing jobs ship), and its downloads by artifact id. Before publishing
 that draft, check that `Proxenos.app/Contents/Resources/THIRD-PARTY-LICENSES.txt` and the
 AppImage's `usr/share/licenses/proxenos/THIRD-PARTY-LICENSES.txt` are present and non-empty.
 
@@ -145,3 +145,19 @@ Nobody has seen a draft, so it can be deleted and the tag's run re-run. Delete e
 the tag: repeat `! gh release delete v<X.Y.Z> --yes` until `gh release list --limit 1000 --json tagName,isDraft --jq '.[]|select(.tagName=="v<X.Y.Z>")'`
 prints nothing, then Re-run jobs. The re-run waits for the `desktop-release` approval again:
 repeat §1's checks before approving it. `release.yml` has no manual dispatch.
+
+Jobs hand files over by artifact id, and a download stops when the run holds another artifact of the
+same name with a higher id. A re-run adds second copies, and ids do not follow the order of upload. So,
+worked out from the download action's source and not tried yet:
+
+- Before **Re-run all jobs**, delete the run's artifacts. List them with
+  `gh api --paginate repos/<owner>/<repo>/actions/runs/<run-id>/artifacts --jq '.artifacts[]|[.id,.name,.created_at]|@tsv'`
+  and delete each with `! gh api -X DELETE repos/<owner>/<repo>/actions/artifacts/<id>`.
+- Before **Re-run failed jobs**, delete none: the jobs that passed do not run again, and their files are
+  still needed.
+
+If a job still stops at a download with "None of the provided artifact IDs were found", list the run's
+artifacts and find out which job and attempt uploaded each of the two of that name. If an earlier
+attempt uploaded the other one, delete that one and re-run the failed jobs. In a run's first attempt
+there is no ordinary cause: a second upload nobody can explain is a reason to stop the release, not to
+re-run it.

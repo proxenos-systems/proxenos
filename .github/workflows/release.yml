@@ -144,6 +144,8 @@ jobs:
     needs: tag-policy
     name: Build AVF guest image (Linux)
     runs-on: ubuntu-latest
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Rust toolchain (rust-toolchain.toml)
@@ -197,6 +199,7 @@ jobs:
           mkdir -p "$OUT_DIR"
           assets/macos-guest/build.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
         with:
           name: macos-guest-image
           path: ${{ runner.temp }}/guest/proxenos-macos-guest.tar.zst
@@ -220,6 +223,8 @@ jobs:
       # the cache key. A kernel repin updates this constant, ci.yml's and
       # branch-bundles.yml's copies, and the doc baseline in the same commit.
       FCGUEST_VMLINUX_SHA256: d3ecb779914f2dedc5a90929ceaf77da3aab691cb240a861437fabdefccf2fd8
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Restore the kernel cache (vmlinux)
@@ -260,6 +265,7 @@ jobs:
           mkdir -p "$OUT_DIR"
           assets/firecracker-guest/build.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
         with:
           name: firecracker-guest-image
           path: ${{ runner.temp }}/guest/proxenos-firecracker-guest.tar.zst
@@ -275,6 +281,9 @@ jobs:
     # The signing secrets live only in this environment (v* tags, operator
     # review): see the header.
     environment: desktop-release
+    outputs:
+      dmg-artifact-id: ${{ steps.dmg.outputs.artifact-id }}
+      updater-artifact-id: ${{ steps.updater.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Rust toolchain (rust-toolchain.toml)
@@ -290,19 +299,29 @@ jobs:
           no-cache: true
       - name: Install protoc + z3
         run: brew install protobuf z3
+      - name: Refuse an empty artifact id (it would download every artifact)
+        # Files pass between jobs by artifact id, one per download step: a name can
+        # be uploaded twice in a run, and a download by name can take the other file
+        # (owed release-readiness t9/141). By id, such a duplicate can only fail the
+        # download ("None of the provided artifact IDs were found").
+        env:
+          GUEST: ${{ needs.guest-image.outputs.artifact-id }}
+          LICENCES: ${{ needs.licence-texts.outputs.artifact-id }}
+          FRONTEND: ${{ needs.app-frontend.outputs.artifact-id }}
+        run: ': "${GUEST:?}" "${LICENCES:?}" "${FRONTEND:?}"'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: macos-guest-image
+          artifact-ids: ${{ needs.guest-image.outputs.artifact-id }}
           path: ${{ runner.temp }}/guest
       - name: Fetch this commit's licence texts (made by licence-texts, which holds no secret)
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: licence-texts
+          artifact-ids: ${{ needs.licence-texts.outputs.artifact-id }}
           path: ${{ runner.temp }}/licence-texts
       - name: Fetch this commit's frontend build (made by app-frontend, which holds no secret)
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: app-frontend
+          artifact-ids: ${{ needs.app-frontend.outputs.artifact-id }}
           path: ${{ runner.temp }}/app-frontend
       - name: Import Developer ID signing certificate
         env:
@@ -351,6 +370,7 @@ jobs:
         run: scripts/build-app-dmg-macos.sh
       - name: Upload the DMG as a build artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: dmg
         with:
           name: Proxenos-dmg
           path: target/dmg/Proxenos.dmg
@@ -379,6 +399,7 @@ jobs:
           rm -f "$RUNNER_TEMP/updater.key"
       - name: Upload the macOS updater artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: updater
         with:
           name: Proxenos-macos-updater
           path: |
@@ -402,6 +423,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -419,6 +442,7 @@ jobs:
           cargo sbom --output-format spdx_json_2_3 >"${RUNNER_TEMP}/bundle-sbom/cargo-sbom.spdx.json"
           jq -e '.spdxVersion == "SPDX-2.3"' "${RUNNER_TEMP}/bundle-sbom/cargo-sbom.spdx.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
         with:
           name: bundle-sbom
           path: ${{ runner.temp }}/bundle-sbom/cargo-sbom.spdx.json
@@ -438,6 +462,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -457,6 +483,7 @@ jobs:
           mkdir "${RUNNER_TEMP}/app-frontend"
           cp -R app/dist target/licences/app-js-packages.json "${RUNNER_TEMP}/app-frontend/"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
         with:
           name: app-frontend
           path: ${{ runner.temp }}/app-frontend
@@ -493,6 +520,8 @@ jobs:
       # The "Fetch the crates every artifact links" step fills the registry, so
       # licences.mjs skips its own per-lock `cargo fetch --locked`.
       PROXENOS_LICENCES_OFFLINE: "1"
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -518,10 +547,14 @@ jobs:
           cargo fetch --locked --manifest-path ios/mesh-cert-ffi/Cargo.toml
       - name: Install the npm packages (their licence files are read below)
         run: (cd app && bun install --frozen-lockfile)
+      - name: Refuse an empty artifact id (it would download every artifact)
+        env:
+          FRONTEND: ${{ needs.app-frontend.outputs.artifact-id }}
+        run: ': "${FRONTEND:?}"'
       - name: Fetch this commit's frontend build (made by app-frontend)
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: app-frontend
+          artifact-ids: ${{ needs.app-frontend.outputs.artifact-id }}
           path: ${{ runner.temp }}/app-frontend
       - name: Generate the shipped artifacts' licence texts
         run: |
@@ -533,6 +566,7 @@ jobs:
               --js-packages "${RUNNER_TEMP}/app-frontend/app-js-packages.json" --out "$out/${artifact}.txt"
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
         with:
           name: licence-texts
           path: |
@@ -556,6 +590,9 @@ jobs:
       contents: read
       id-token: write
       attestations: write
+    outputs:
+      proxd-artifact-id: ${{ steps.proxd-upload.outputs.artifact-id }}
+      appimage-artifact-id: ${{ steps.appimage-upload.outputs.artifact-id }}
     steps:
       - name: Free up runner disk
         run: |
@@ -595,10 +632,17 @@ jobs:
           tool: protoc
       - name: Allow unprivileged user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Refuse an empty artifact id (it would download every artifact)
+        env:
+          GUEST: ${{ needs.guest-image-firecracker.outputs.artifact-id }}
+          LICENCES: ${{ needs.licence-texts.outputs.artifact-id }}
+          FRONTEND: ${{ needs.app-frontend.outputs.artifact-id }}
+          SBOM: ${{ needs.bundle-sbom.outputs.artifact-id }}
+        run: ': "${GUEST:?}" "${LICENCES:?}" "${FRONTEND:?}" "${SBOM:?}"'
       - name: Fetch the real Firecracker guest image
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: firecracker-guest-image
+          artifact-ids: ${{ needs.guest-image-firecracker.outputs.artifact-id }}
           path: ${{ runner.temp }}/guest
       - name: Point the prebuilt hatch at the image
         # -s, not -f: an empty file would embed the placeholder and ship a
@@ -622,12 +666,12 @@ jobs:
       - name: Fetch this commit's licence texts (made by licence-texts, which holds no secret)
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: licence-texts
+          artifact-ids: ${{ needs.licence-texts.outputs.artifact-id }}
           path: ${{ runner.temp }}/licence-texts
       - name: Fetch this commit's frontend build (made by app-frontend, which holds no secret)
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: app-frontend
+          artifact-ids: ${{ needs.app-frontend.outputs.artifact-id }}
           path: ${{ runner.temp }}/app-frontend
       - name: Build + sign the AppImage (real embedded base image + Firecracker guest)
         # CREATE_UPDATER_ARTIFACTS emits the signed .AppImage.tar.gz + .sig (the
@@ -656,7 +700,7 @@ jobs:
       - name: Fetch this commit's SBOM (made by bundle-sbom, which holds no id-token)
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: bundle-sbom
+          artifact-ids: ${{ needs.bundle-sbom.outputs.artifact-id }}
           path: ${{ runner.temp }}/bundle-sbom
       - name: Package the standalone proxd bundle
         # The AppImage build already produced a release-profile proxd with the
@@ -707,6 +751,7 @@ jobs:
           subject-path: ${{ env.PROXD_BUNDLE }}
       - name: Upload the proxd bundle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: proxd-upload
         with:
           name: proxd-bundle-linux
           path: |
@@ -715,6 +760,7 @@ jobs:
           if-no-files-found: error
       - name: Upload the AppImage + updater artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: appimage-upload
         with:
           name: Proxenos-appimage
           path: |
@@ -742,21 +788,28 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Refuse an empty artifact id (it would download every artifact)
+        env:
+          DMG: ${{ needs.release.outputs.dmg-artifact-id }}
+          PROXD: ${{ needs.appimage-linux.outputs.proxd-artifact-id }}
+          UPDATER: ${{ needs.release.outputs.updater-artifact-id }}
+          APPIMAGE: ${{ needs.appimage-linux.outputs.appimage-artifact-id }}
+        run: ': "${DMG:?}" "${PROXD:?}" "${UPDATER:?}" "${APPIMAGE:?}"'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: Proxenos-dmg
+          artifact-ids: ${{ needs.release.outputs.dmg-artifact-id }}
           path: dist/dmg
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: proxd-bundle-linux
+          artifact-ids: ${{ needs.appimage-linux.outputs.proxd-artifact-id }}
           path: dist/proxd
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: Proxenos-macos-updater
+          artifact-ids: ${{ needs.release.outputs.updater-artifact-id }}
           path: dist/macos
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: Proxenos-appimage
+          artifact-ids: ${{ needs.appimage-linux.outputs.appimage-artifact-id }}
           path: dist/linux
       - name: Build latest.json (both platforms, one signed endpoint)
         # The single signed latest.json tauri-plugin-updater fetches; the pinned
