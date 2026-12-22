@@ -654,7 +654,7 @@ const _: () =
 /// 100 ms. 10 s covers the 125 kB/s case and keeps a wedged connection's
 /// recovery (the bound plus one fresh dial) inside the client's 30 s.
 ///
-/// The agent leg (`ssh_agent::dial`) runs its cached exchange under the same
+/// The agent leg (`ssh_agent::reuse`) runs its cached exchange under the same
 /// test and the same bound (owed/release-readiness/t13/23).
 pub(crate) const CACHED_ANSWER_TIMEOUT: Duration = Duration::from_secs(10);
 

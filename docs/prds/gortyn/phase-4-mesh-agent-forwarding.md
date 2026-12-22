@@ -3153,6 +3153,10 @@ and records the plan's own mid-flight amendment:*
   `AgentOutbound` arm reds the supervisor pin (run
   `20260919-015624Z-45130-000000`, 2 failed — with P4-44d's). 1 failed each
   otherwise.
+  *Moved 2026-12-22 (release-readiness, owed t13/23):* the reuse is now
+  `ssh_agent::reuse`, which has nothing to dial with, so the pin has no
+  unreachable peer id any more: the leg answers from the cached connection or
+  sends the request back to the loop.
 - **P4-44c — falls through a stale one ONLY at that stream open.** Over a real
   loopback iroh pair: a dead cached conn is a cache miss in the SAME request,
   the failed Arc rides `AgentOutbound.stale` as exact replacement evidence,
@@ -3164,6 +3168,9 @@ and records the plan's own mid-flight amendment:*
   DISCRIMINATED twice: dropping the stale evidence (run
   `20260919-015603Z-44543-000000`); reporting the fall-through as a reuse (run
   `20260919-015610Z-44741-000000`). 1 failed each.
+  *Moved 2026-12-22 (release-readiness, owed t13/23):* the fall-through now
+  lives in `ssh_agent::reuse`, which sends the request back to the loop; the
+  loop's fresh dial carries the failed connection.
 - **P4-44d — a revoked peer's fresh connection is torn down at register.**
   Pinned at both halves: the supervisor's
   `an_agent_outbound_conn_from_a_revoked_peer_is_torn_down_at_register`
