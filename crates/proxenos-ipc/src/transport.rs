@@ -32,7 +32,7 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::task::{Context, Poll};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use futures_util::StreamExt;
@@ -1031,6 +1031,40 @@ const MAX_INFLIGHT_HANDSHAKES: usize = 64;
 /// peer opens: a per-source cap or a rate limit is what bounds that.
 pub const INBOUND_HANDSHAKE_DEADLINE: Duration = Duration::from_secs(30);
 
+/// The least time between two of one endpoint's lines that every handshake
+/// slot is held: whoever fills the slots must not choose how fast the log grows.
+const FULL_SLOTS_LINE_EVERY: Duration = Duration::from_secs(60);
+
+/// Whether that line is due at `now`, the previous one written at `last`.
+fn full_slots_line_due(last: Option<Instant>, now: Instant) -> bool {
+    last.is_none_or(|last| now.duration_since(last) >= FULL_SLOTS_LINE_EVERY)
+}
+
+/// The handshakes in flight, and when the line that every slot is held was
+/// last written.
+#[derive(Default)]
+struct Inflight {
+    handshakes: FuturesUnordered<InflightHandshake>,
+    full_line_at: Option<Instant>,
+}
+
+/// Counts one relayed handshake while it is in flight; released on drop, with
+/// the future that holds it.
+struct RelayedInflight(Arc<AtomicUsize>);
+
+impl RelayedInflight {
+    fn new(count: &Arc<AtomicUsize>) -> Self {
+        count.fetch_add(1, Ordering::Relaxed);
+        Self(count.clone())
+    }
+}
+
+impl Drop for RelayedInflight {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
 /// What the accept loop does with an `Incoming` before its handshake.
 #[derive(Debug, PartialEq, Eq)]
 enum Early {
@@ -1159,7 +1193,9 @@ pub struct IrohTransport {
     // completing; each one ends by `INBOUND_HANDSHAKE_DEADLINE` instead, which
     // frees its slot. Behind a tokio Mutex: concurrent `accept` callers
     // serialize, which matches the one-accept-loop usage.
-    inflight: tokio::sync::Mutex<FuturesUnordered<InflightHandshake>>,
+    inflight: tokio::sync::Mutex<Inflight>,
+    // How many of those came over a relay, for the line that every slot is held.
+    relayed_inflight: Arc<AtomicUsize>,
     // Serializes rebinds. The supervisor's ordered relay-op executor is the
     // one production caller, so this is belt-and-suspenders — but two
     // concurrent rebinds interleaving build/swap/close would leak a live
@@ -1370,7 +1406,8 @@ impl IrohTransport {
             endpoint: RwLock::new((endpoint, 0)),
             recipe,
             bind: BindMark::default(),
-            inflight: tokio::sync::Mutex::new(FuturesUnordered::new()),
+            inflight: tokio::sync::Mutex::default(),
+            relayed_inflight: Arc::default(),
             rebind_serial: tokio::sync::Mutex::new(()),
             #[cfg(test)]
             handshake_deadline: INBOUND_HANDSHAKE_DEADLINE,
@@ -1713,6 +1750,10 @@ impl MeshTransport for IrohTransport {
         // and each handshake that has not completed by its deadline fails and
         // frees its slot. Dropping the abandoned future closes the connection.
         let mut inflight = self.inflight.lock().await;
+        let Inflight {
+            handshakes: inflight,
+            full_line_at,
+        } = &mut *inflight;
         let (mut endpoint, mut generation) = self.current_with_generation();
         loop {
             tokio::select! {
@@ -1747,12 +1788,30 @@ impl MeshTransport for IrohTransport {
                                             self.handshake_deadline(),
                                             incoming.into_future(),
                                         );
+                                        let relayed = matches!(addr, IncomingAddr::Relay { .. })
+                                            .then(|| RelayedInflight::new(&self.relayed_inflight));
                                         // The slot lives in this block, so it is
                                         // dropped when the block ends: on the
                                         // deadline's expiry as on a failed handshake.
                                         inflight.push(Box::pin(async move {
+                                            let _relayed = relayed;
                                             handshake.await.map(|h| h.map(|conn| (conn, slot)))
-                                        }))
+                                        }));
+                                        let now = Instant::now();
+                                        if inflight.len() == MAX_INFLIGHT_HANDSHAKES
+                                            && full_slots_line_due(*full_line_at, now)
+                                        {
+                                            *full_line_at = Some(now);
+                                            let relayed =
+                                                self.relayed_inflight.load(Ordering::Relaxed);
+                                            // Counts only: no address and no peer id.
+                                            tracing::warn!(
+                                                target: "mesh",
+                                                direct = MAX_INFLIGHT_HANDSHAKES - relayed,
+                                                relayed,
+                                                "every inbound mesh handshake slot is held; new connections wait until one frees"
+                                            );
+                                        }
                                     }
                                     SourceGate::Retry => {
                                         self.recipe.source_cap.inner.retried.fetch_add(1, Ordering::Relaxed);
@@ -4390,6 +4449,44 @@ mod tests {
         assert_ne!(source_of(a), source_of(other));
     }
 
+    /// Starts `count` dialers of `server`, each through a forwarder that
+    /// passes its first datagram and drops the rest, so its handshake can
+    /// start and never completes. The channel yields one `()` per datagram
+    /// passed; the dialers run until the set is dropped.
+    async fn stalled_dialers(
+        count: usize,
+        server: MeshId,
+        server_v4: SocketAddr,
+    ) -> (
+        tokio::task::JoinSet<()>,
+        tokio::sync::mpsc::UnboundedReceiver<()>,
+    ) {
+        let server = iroh::PublicKey::from_bytes(&server).unwrap();
+        let mut rig = tokio::task::JoinSet::new();
+        let (passed_tx, passed_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
+        for _ in 0..count {
+            let forwarder = tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
+                .await
+                .unwrap();
+            let forwarder_addr = forwarder.local_addr().unwrap();
+            let passed = passed_tx.clone();
+            rig.spawn(async move {
+                let mut buf = vec![0u8; 65_535];
+                let (n, _) = forwarder.recv_from(&mut buf).await.unwrap();
+                forwarder.send_to(&buf[..n], server_v4).await.unwrap();
+                let _ = passed.send(());
+                while forwarder.recv_from(&mut buf).await.is_ok() {}
+            });
+            let stalled = raw_stranger_endpoint(random_secret()).await;
+            let target = EndpointAddr::new(server).with_ip_addr(forwarder_addr);
+            rig.spawn(async move {
+                let _ = stalled.connect(target, ALPN).await;
+                std::future::pending::<()>().await;
+            });
+        }
+        (rig, passed_rx)
+    }
+
     /// Owed release-readiness/t13/108: an inbound handshake that never
     /// completes gives its slot back by the deadline, so after as many such
     /// handshakes have started as there are slots, an honest member's dial is
@@ -4428,31 +4525,7 @@ mod tests {
             .iter()
             .find(|addr| addr.is_ipv4())
             .expect("a loopback v4 socket");
-        let a_key = iroh::PublicKey::from_bytes(&id_a).unwrap();
-
-        let mut rig = tokio::task::JoinSet::new();
-        let (passed_tx, mut passed_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
-        for _ in 0..MAX_INFLIGHT_HANDSHAKES {
-            let forwarder = tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
-                .await
-                .unwrap();
-            let forwarder_addr = forwarder.local_addr().unwrap();
-            let passed = passed_tx.clone();
-            rig.spawn(async move {
-                let mut buf = vec![0u8; 65_535];
-                let (n, _) = forwarder.recv_from(&mut buf).await.unwrap();
-                forwarder.send_to(&buf[..n], a_v4).await.unwrap();
-                let _ = passed.send(());
-                while forwarder.recv_from(&mut buf).await.is_ok() {}
-            });
-            let stalled = raw_stranger_endpoint(random_secret()).await;
-            let target = EndpointAddr::new(a_key).with_ip_addr(forwarder_addr);
-            rig.spawn(async move {
-                let _ = stalled.connect(target, ALPN).await;
-                std::future::pending::<()>().await;
-            });
-        }
-        drop(passed_tx);
+        let (mut rig, mut passed_rx) = stalled_dialers(MAX_INFLIGHT_HANDSHAKES, id_a, a_v4).await;
 
         let server = tokio::spawn(async move {
             let peer = a.accept().await.map(|conn| conn.peer_id());
@@ -4486,6 +4559,109 @@ mod tests {
         );
         assert!(expired >= 1, "a stalled handshake ended by the deadline");
         rig.abort_all();
+    }
+
+    /// Owed release-readiness/t13/109: an endpoint whose handshake slots are
+    /// all held says so at WARN, with counts and no address, and does not say
+    /// it again when they fill again within the minute. Twice as many stalled
+    /// dials as slots wait before the first accept; a shortened deadline then
+    /// ends the first ones, so the rest fill the slots a second time. The
+    /// relayed count is not exercised here: this crate's tests have no relay.
+    #[tokio::test]
+    async fn an_endpoint_whose_handshake_slots_are_all_held_says_so() {
+        #[derive(Clone, Default)]
+        struct Lines(Arc<Mutex<Vec<u8>>>);
+        impl std::io::Write for Lines {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let lines = Lines::default();
+        let writer = lines.clone();
+        let _guard = tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .with_max_level(tracing::Level::WARN)
+                .with_ansi(false)
+                .with_writer(move || writer.clone())
+                .finish(),
+        );
+        let said = || -> Vec<String> {
+            String::from_utf8(lines.0.lock().unwrap().clone())
+                .unwrap()
+                .lines()
+                .filter(|l| l.contains("every inbound mesh handshake slot is held"))
+                .map(str::to_string)
+                .collect()
+        };
+
+        let secret = random_secret();
+        let id = *secret.public().as_bytes();
+        let mut server = IrohTransport::bind_local(
+            secret,
+            vec![ALPN.to_vec()],
+            AdmissionHook::with_view(Arc::new(CountingView::default())),
+        )
+        .await
+        .unwrap()
+        .0;
+        let v4 = *server
+            .bound_sockets()
+            .iter()
+            .find(|addr| addr.is_ipv4())
+            .expect("a loopback v4 socket");
+        server.handshake_deadline = Duration::from_secs(2);
+        let dials = 2 * MAX_INFLIGHT_HANDSHAKES;
+        let (_rig, mut passed) = stalled_dialers(dials, id, v4).await;
+        for _ in 0..dials {
+            tokio::time::timeout(Duration::from_secs(10), passed.recv())
+                .await
+                .expect("rig: every forwarder passes a first datagram")
+                .expect("rig: a forwarder ended early");
+        }
+        let server = Arc::new(server);
+        let accept_loop = {
+            let server = server.clone();
+            tokio::spawn(async move { while server.accept().await.is_ok() {} })
+        };
+        until("the slots filled a second time", || {
+            server.handshakes_started.load(Ordering::Relaxed) >= dials
+        })
+        .await;
+        let said = said();
+        assert_eq!(said.len(), 1, "one line for two fillings: {said:?}");
+        assert!(said[0].contains(" WARN "), "{said:?}");
+        assert!(said[0].contains("direct=64 relayed=0"), "{said:?}");
+        assert!(!said[0].contains("127.0.0.1"), "{said:?}");
+        accept_loop.abort();
+    }
+
+    #[test]
+    fn a_relayed_handshake_is_counted_until_it_is_dropped() {
+        let count = Arc::new(AtomicUsize::new(0));
+        let (first, second) = (RelayedInflight::new(&count), RelayedInflight::new(&count));
+        assert_eq!(count.load(Ordering::Relaxed), 2);
+        drop(first);
+        assert_eq!(count.load(Ordering::Relaxed), 1);
+        drop(second);
+        assert_eq!(count.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn the_full_slots_line_is_due_at_once_and_then_once_a_minute() {
+        let last = Instant::now();
+        for (what, last, after, due) in [
+            ("never written", None, 0, true),
+            ("just written", Some(last), 0, false),
+            ("a second short", Some(last), 59, false),
+            ("a minute on", Some(last), 60, true),
+        ] {
+            let now = last.unwrap_or_else(Instant::now) + Duration::from_secs(after);
+            assert_eq!(full_slots_line_due(last, now), due, "{what}");
+        }
     }
 
     /// The door's window is `request_cap + 1`, which overflows at the
