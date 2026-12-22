@@ -17,7 +17,7 @@
   3. A recipe stored earlier with no kind was stored as a container recipe. Both are refused at launch until the recipe is changed in the app or registered again; proxd converts nothing.
   4. Four `.proto` comments say so. No field, number or value changes.
 - **Why:** The operator approved it as asked and gave no further reason. The question's reason: a request for a container ran the VM and was shown as a container.
-- **Supersedes:** rr-t7f-4 (in part: that `--tier container` can be used on Windows)
+- **Supersedes:** rr-t7f-4 (in part: that on Windows `--tier container` can be used and restores the managed folder)
 
 ### rr-virtualized-box-1 — the Require virtualized box where there is no container tier
 
