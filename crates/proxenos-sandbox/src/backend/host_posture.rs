@@ -341,6 +341,24 @@ pub const CONTAINER_OPT_IN_RULE: &str = "off unless enabled — the container ti
      set `allow_container = true` under `[sandbox]` in the daemon's \
      `<state_dir>/config.toml` and restart proxd";
 
+/// The longest path, in bytes, Linux binds a Unix socket at: `sun_path` holds
+/// 108, the terminating NUL included.
+pub const MAX_SOCKET_PATH_BYTES: usize = 107;
+
+/// Why a sandbox whose longest socket is at `longest` cannot be created, with
+/// the fix; `None` when the path fits. Both Linux tiers refuse with it.
+pub fn socket_path_refusal(longest: &Path) -> Option<String> {
+    let bytes = longest.as_os_str().len();
+    (bytes > MAX_SOCKET_PATH_BYTES).then(|| {
+        format!(
+            "the state directory's path is too long for this sandbox's control socket: {} is \
+             {bytes} bytes and Linux accepts at most {MAX_SOCKET_PATH_BYTES}. Fix: start proxd \
+             with a shorter --state-dir.",
+            longest.display()
+        )
+    })
+}
+
 /// What the micro-VM tier's pidfd check (`probe::vmm_pidfd`) requires of
 /// the host, shared verbatim by proxd's startup line and `proxenos-doctor
 /// virtualization`.
@@ -794,6 +812,28 @@ mod tests {
             ("root, on", &root, true, StartupLine::Degraded),
         ] {
             assert_eq!(posture.startup_line(allowed), want, "{label}");
+        }
+    }
+
+    /// owed/release-readiness/t7/07: the last path that fits and the first
+    /// that does not, with the operator's text. The limit is bytes, not
+    /// characters.
+    #[test]
+    fn a_socket_path_over_the_limit_is_refused_with_the_fix() {
+        let fits = format!("/{}", "a".repeat(106));
+        let over = format!("/{}", "a".repeat(107));
+        let two_byte = format!("/{}", "é".repeat(54));
+        assert_eq!((fits.len(), over.len(), two_byte.len()), (107, 108, 109));
+        assert_eq!(socket_path_refusal(Path::new(&fits)), None);
+        for (path, bytes) in [(&over, 108), (&two_byte, 109)] {
+            assert_eq!(
+                socket_path_refusal(Path::new(path)),
+                Some(format!(
+                    "the state directory's path is too long for this sandbox's control socket: \
+                     {path} is {bytes} bytes and Linux accepts at most 107. Fix: start proxd \
+                     with a shorter --state-dir."
+                ))
+            );
         }
     }
 
