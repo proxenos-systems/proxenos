@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 
-//! No connection stays in the store's pool with a transaction open. One that
-//! did would hold the write lock, and every other write would fail until a
-//! restart.
+//! No connection stays in the store's pool with a sqlx transaction open. One
+//! that did would hold the write lock, and every other connection's writes
+//! would fail until it was closed.
 
 use std::future::Future;
 use std::pin::pin;

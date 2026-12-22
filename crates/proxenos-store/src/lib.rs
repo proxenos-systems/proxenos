@@ -551,15 +551,22 @@ impl Store {
     }
 }
 
-/// Whether a connection given back to the pool may stay in it: not while it is
-/// inside a transaction, which would keep the write lock and fail every other
-/// write until a restart.
+/// Whether a connection given back to the pool may stay in it: not while sqlx
+/// counts it as inside a transaction. One really open keeps the write lock and
+/// fails every other connection's writes until this one is closed: without this
+/// check, when sqlx retires the connection or proxd restarts.
 ///
-/// The way it happens in sqlx 0.8: `begin_with` is dropped after its BEGIN was
+/// How one stays open in sqlx 0.8: `begin_with` is dropped after its BEGIN was
 /// acknowledged and before it returns the `Transaction` whose drop would roll
 /// back. sqlx counts the depth before it acknowledges, so the first read here
 /// always sees it. An ordinary dropped `Transaction` can still read as open,
 /// because its rollback is only queued; the ping waits for that to run.
+///
+/// The count can also outlive the transaction: when SQLite itself rolls back
+/// on an error (a full disk), sqlx's ROLLBACK then fails and the count stays.
+/// Closing is right there too, since sqlx refuses every later `begin_with` on
+/// that connection. A BEGIN run as a plain query is never counted, so this
+/// does not see it.
 async fn leaves_no_transaction(conn: &mut SqliteConnection) -> Result<bool, sqlx::Error> {
     if !conn.is_in_transaction() {
         return Ok(true);
@@ -569,8 +576,8 @@ async fn leaves_no_transaction(conn: &mut SqliteConnection) -> Result<bool, sqlx
         return Ok(true);
     }
     tracing::warn!(
-        "a database connection came back to the pool inside a transaction; closing it, which \
-         rolls the transaction back"
+        "a database connection came back to the pool counted as inside a transaction; closing \
+         it, which rolls back any transaction still open"
     );
     Ok(false)
 }
