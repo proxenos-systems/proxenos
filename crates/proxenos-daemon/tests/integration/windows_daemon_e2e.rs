@@ -851,7 +851,7 @@ fn allow_example_policy() -> NetworkPolicy {
 /// on the mount) per-UVM HvSocket listeners in `create()`.
 fn build_dns_inference_spec(policy: &NetworkPolicy, name_hint: &str) -> Vec<u8> {
     sbx::SandboxSpecProto {
-        kind_requested: sbx::SandboxKindRequestProto::SandboxKindRequestNative as i32,
+        kind_requested: sbx::SandboxKindRequestProto::SandboxKindRequestNativeVm as i32,
         limits: Some(minimal_limits()),
         mounts: vec![sbx::MountProto {
             mount: Some(sbx::mount_proto::Mount::InferenceSocket(
@@ -1287,7 +1287,7 @@ async fn run_killed_cli(pipe: &str) -> Result<()> {
     let caps = send_list_capabilities(&mut conn, "session").await?;
     let lifecycle_cap = find_cap(&caps, "sandbox_lifecycle")?;
     let spec = sbx::SandboxSpecProto {
-        kind_requested: sbx::SandboxKindRequestProto::SandboxKindRequestNative as i32,
+        kind_requested: sbx::SandboxKindRequestProto::SandboxKindRequestNativeVm as i32,
         limits: Some(minimal_limits()),
         mounts: vec![],
         env: vec![],

@@ -1,53 +1,55 @@
-# owed/release-readiness/t13/118 — A coordinator connection's path at connect is unmeasured, and the relay check runs on it
+# owed/release-readiness/t13/118 — The relay ceiling is not applied to a relay that LAN discovery returns
 
 > **Status:** Owed
-> **Kind:** hardening
+> **Kind:** defect
 > **Severity:** medium
 > **Owed-because:** later-phase
-> **Blocking:** Gate RELEASE (T13: the item names T13's lane as owner; its fate under REL-9): A seat
-> checks a coordinator connection against its relay ceiling before the session's first request,
-> right after connect, and what the connection's path reads at that instant was never measured. If
-> a connection that would settle on a direct path first reads as transiting a relay outside the
-> ceiling, every dial is closed relay-deauthorized and that coordinator never holds a session.
-> **Filed:** 2026-11-29 — the mesh-revocation lane (K1), from PR #891's first review (its finding on the relay check before the first request; read, not run) and the operator's pick; number assigned by the orchestrator
+> **Blocking:** Gate RELEASE (T13: the item names T13's lane as owner; its fate under REL-9): a seat
+> can connect to a relay that its signed ceiling leaves out, and can then close a good connection to
+> its coordinator for that reason, again and again.
+> **Filed:** 2026-11-29 — the mesh-revocation lane (K1), from PR #891's first review, as "a coordinator connection's path at connect is unmeasured"; measured and widened 2026-12-22 by mesh-client
 
 ## The gap
 
-Everything below is READ at a40abc57 on the mesh-revocation branch; nothing was RUN.
+A seat holds the relay hints it composes to its relay ceiling. LAN discovery also returns a relay address, from the
+other machine's mDNS record, and that one went to the connection library unchecked
+(`crates/proxenos-ipc/src/transport.rs`, `build_endpoint`). The library uses a relay whether or not it is in the seat's
+own relay list.
 
-Since `owed/release-readiness/t13/92`'s fix, a coordinator client checks its gate before every
-request, the relay ceiling included: a session whose connection's path is Relay or Mixed through a
-relay the ceiling does not permit closes relay-deauthorized (5) (`crates/proxenos-mesh/src/coordinator.rs`,
-`Gate::refusal`). The session's first request goes out right after connect, because its poll
-interval's first tick fires at once, so the first check reads the path as the connection reports it
-then.
+The seat then reads its connection as going through a relay outside the ceiling. `Gate::refusal`
+(`crates/proxenos-mesh/src/coordinator.rs`) closes a coordinator connection for that, and the registry sweep closes the
+others.
 
-What is read: once a snapshot installs, the seat's endpoint relay map is the effective ceiling
-(`crates/proxenos-mesh/src/endpoint.rs`, the supervisor passes it; out-of-ceiling entries are
-dropped), so the seat's own home relay is always one the ceiling permits, and the signed LAN-only
-posture leaves it none. The dial's relay hint is ceiling-filtered too. A path through an
-out-of-ceiling relay therefore needs the endpoint to learn the coordinator's relay some other way.
+The mDNS record is not signed. Anyone on the same LAN can name a relay in it for a machine whose id they know.
 
-What is NOT known: whether iroh does learn it some other way, and what the connection's path reads
-in its first moments on a LAN, while direct paths are still being tried. If it can read as an
-out-of-ceiling relay then, the check above closes a connection that would have moved to a direct
-path, the backoff grows to its cap, and that coordinator never holds a session. Before t13/92's fix
-there was no relay check on coordinator connections, so such a session survived. The registry
-sweep applies the same predicate to presence connections, with no grace, at its next tick.
+## Measured
 
-No test shows a session reaching a direct path under such a ceiling: the fix's relay pin drives a
-stub's path report.
+2026-12-22, on one Mac, with local relays and the lookup's answer injected; 50 seats per case, a first dial and a redial:
+
+- Dialed by id alone, as every coordinator is once its excluded hint is stripped: 9 of 50 first dials and 20 of 50
+  redials read as the excluded relay before the first request.
+- A first dial left that relay within 8 ms. A redial was still on it 2 seconds later, when the reading stopped.
+- The excluded relay got a connection from every seat that had a relay of its own, also where the path read direct.
+- A seat bound without any relay: none seen in 300 dials, and no connection to the excluded relay.
+- A seat that lost that relay from its list while it ran: 35 of 100 dials went through it. The control, where the lookup
+  gave only the direct address: none in 100.
+- With the relay addresses dropped from the lookup's answers: none in 700 dials, the cases above included.
+
+## Bounds
+
+- Who meets it: a seat that uses LAN discovery (on by default on Linux and Windows, off on macOS), with at least one relay
+  in its ceiling, on one LAN with a machine that announces another relay.
+- What the relay learns: the seat's network address and endpoint id. It cannot read the traffic or stand in for a peer.
+- A seat that loses a relay from its ceiling while it runs is exposed too, because the relay transport stays until the
+  next start. Run with one of two relays removed; the loss of the last one is read, not run.
 
 ## What is owed
 
-On a real mesh (two seats, or a seat and a coordinator, on one LAN), measure what a coordinator
-connection's path reads from connect through its first requests, under a ceiling that excludes the
-coordinator's relay, with the coordinator's relay reachable. If the path can read as an
-out-of-ceiling relay before a direct path settles, fix the check so it does not end such a session
-(the plan states how), with a pin; otherwise record the measurement and close this item with it.
-The same measurement tells whether the registry sweep's first tick has the same exposure.
+Drop every relay address that LAN discovery returns, keep the direct addresses, and pin it for a bind and a rebind. The
+gate and the sweep stay as the backstop.
 
 ## Related
 
-- `owed/release-readiness/t13/92` (the relay check this item measures).
+- `owed/release-readiness/t13/203` (the relay addresses that iroh remembers of a peer: the same relay, another way).
+- `owed/release-readiness/t13/92` (the relay check on coordinator connections).
 - `future/0120` and `owed/release-readiness/t13/116` (the same coordinator client).

@@ -49,6 +49,16 @@ past its per-peer bound refused `agent-connection-limit`. It is rare,
 because it needs a cold dial, concurrent first crossings, and a transient
 failure that recovers within one dial timeout.
 
+*Since 2026-12-22 (release-readiness, owed t13/23):* the two legs share the
+silence test on a cached connection (`ssh::wait_heard`), and differ in a second
+way. On the agent leg the `dial` row above is two functions. `reuse` holds the
+cache reuse, and after a miss it sends the request back to the supervisor, which
+reads the address again and dials under the peer's single flight. `dial` only
+dials fresh. On the ssh leg `dial` still does all three, so after a miss it dials
+from the leg: at the address it was given at the start, once per waiting
+request, and also while proxd stops. A leg generic over the kind has to decide
+that too.
+
 ## Why it matters
 
 The review found two defects in exactly this code, and fixing them took

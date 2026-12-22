@@ -144,6 +144,24 @@ async fn run(state_dir: &Path, child: &mut Child, pid: u32) -> Result<()> {
             "the refusal names the key, the file and the VM alternative: {err:?}"
         );
     }
+    // Off Linux there is no container tier (t7/13): the same create refuses
+    // `unavailable` in its own words. It runs only on a Mac whose proxd embeds
+    // a real guest image, never in CI: this module is unix-only, and CI's macOS
+    // job embeds an empty image, so its proxd has no registry to ask.
+    #[cfg(not(target_os = "linux"))]
+    if registry_available {
+        let err =
+            sandbox_create_expect_error(&mut conn, 5_000, &native_spec, "", &lifecycle_cap, "")
+                .await?;
+        assert_eq!(
+            err.code, "unavailable",
+            "container create off Linux: {err:?}"
+        );
+        assert!(
+            err.message.contains("this computer has no container tier"),
+            "the refusal says that there is no container tier: {err:?}"
+        );
+    }
 
     // ---- v1.0/3.7 network-policy gate (host-independent: all reject in
     // the gate, before the backend-availability guard) -------------------

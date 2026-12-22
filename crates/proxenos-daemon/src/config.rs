@@ -95,7 +95,7 @@ pub struct FileConfig {
     /// The sandbox table (release-readiness T7f, ADR 0038). FILE-only, and
     /// table presence is not enablement: only `allow_container = true` opts in.
     /// Parsed on EVERY platform so one config can be shared across seats; the
-    /// key is inert off Linux, where every sandbox is already a VM.
+    /// key is inert off Linux, where there is no container tier to allow.
     pub sandbox: Option<SandboxFileConfig>,
 }
 
@@ -107,6 +107,8 @@ pub struct SandboxFileConfig {
     /// **Absent = false**: a container create — `--tier container`, `--kind
     /// native`, a stored container-tier recipe, or a request naming no tier —
     /// refuses `unavailable` naming this key. The virtualized tier needs no key.
+    /// macOS and Windows refuse the first three whatever this says, and give a
+    /// request naming no tier their VM.
     /// Only CREATE is gated; existing container sandboxes keep working.
     pub allow_container: Option<bool>,
 }
@@ -224,8 +226,9 @@ pub struct MeshFileConfig {
     /// where the private 5353 socket collides with the system `mDNSResponder`
     /// and breaks all Bonjour. `lan_discovery = false` disables the
     /// local-segment announce/resolve (a stated broadcast concession,
-    /// admission-gated so safety-neutral); `lan_discovery = true` opts back in
-    /// on macOS. See `mesh::LAN_DISCOVERY_DEFAULT` for the rationale.
+    /// admission-gated; it adds direct addresses only, and a relay URL in an
+    /// answer is dropped); `lan_discovery = true` opts back in on macOS. See
+    /// `mesh::LAN_DISCOVERY_DEFAULT` for the rationale.
     pub lan_discovery: Option<bool>,
     /// Serve fleet inference (byzantion/4.2). **Absent = OFF** (the
     /// byte-identical-daemon default): `true` serves the `query_pools` stoa

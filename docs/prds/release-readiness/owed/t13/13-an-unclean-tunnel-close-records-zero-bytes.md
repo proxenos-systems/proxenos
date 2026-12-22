@@ -27,6 +27,9 @@ Three paths write 0/0:
   fix records, the log can't say how much the revoked authority moved before
   the cut.
 - **The daemon-shutdown arm** of a `.mesh` tunnel (`mesh_shutdown`).
+  *Later (2026-12-22, PR #1009): the stop now ends plain tunnels too, so they
+  also record 0/0 when proxd stops. Before, a plain tunnel still open at the
+  stop got no close row. The field is now `shutdown`.*
 - **A mid-stream copy error** on either branch.
 
 ## Bounds

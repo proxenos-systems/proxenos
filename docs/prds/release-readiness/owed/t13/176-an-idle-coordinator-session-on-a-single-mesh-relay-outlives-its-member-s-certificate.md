@@ -3,6 +3,7 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** second-opinion
+> **Blocking:** After 1.0 (operator, 2026-12-21).
 > **Filed:** 2026-12-21 — the relay-server lane (owed wave 1), from the first review of PR #984 (finding 1)
 
 ## The gap

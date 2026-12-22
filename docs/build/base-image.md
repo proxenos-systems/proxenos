@@ -267,10 +267,14 @@ baseline check is what notices a toolchain that moved the kernel's bytes.
 What is measured (release-readiness/T9, 2026-10-16/17) is the claim: same
 host, same commit, same toolchain, within one mirror state, with a warm layer
 cache — except hosted CI's Firecracker guest, which was measured stable cold.
-One result is newer than T9: the macOS guest is stable cold on one Mac
-(2026-12-21; the hashes are in that date's block under "Verifying a rebuild").
-Across hosts, one pair is measured (after the table); nothing more is claimed,
-two Macs included.
+Two results are newer than T9, both of 2026-12-21, with their hashes in that
+date's blocks under "Verifying a rebuild": the macOS guest is stable cold on one
+Mac; and on Odin a pair of each Linux-built image matched although every build
+ran its own package install.
+Across hosts, two pairs are measured: a Firecracker guest's (after the table),
+and a macOS guest's, where the entrypoint is the only file whose content differs
+between a CI build and a Mac's (`owed/release-readiness/t9/02` lists what was not
+compared). Nothing more is claimed, two Macs included.
 
 | Image | Host | Result |
 |---|---|---|
@@ -364,8 +368,9 @@ change):
 # Linux-built images linked with rust-lld (2026-12-21) — the recipe of
 # `1a057c92` (owed/release-readiness/t9/03). Each image was built twice on Odin
 # by build.sh (podman 6.2.1, rustc 1.98.0); the second build had an empty
-# /etc/hosts planted in its podman export. The state of the layer cache is not
-# recorded here. Both builds of a pair gave:
+# /etc/hosts planted in its podman export. Every build ran its own package
+# install; the layer cache gave at most the `ENV` step before it. Both builds of
+# a pair gave:
 #
 #   * Firecracker guest (proxenos-firecracker-guest.tar.zst):
 #       archive        e1f1ae3a22be52e269c5fcd5847a31dd6b192adbde797a9e122a9e3b456774f1
@@ -405,6 +410,9 @@ change):
 #     f7da6c5749be51faf066c0bc9ee639ebae3aa2baf5639c363fa656c3ad8a484d
 # All four builds hold the same 144 packages at the same versions. NOT shown:
 # another Mac, builds on different days, or a CI build.
+# (2026-12-22: this Mac gave the same archive again, and a CI build was
+# compared: one file of the rootdisk differs, the entrypoint;
+# owed/release-readiness/t9/02.)
 #
 # release-readiness Bun 1.4.4 (2026-11-19) — the guest images at
 # `ad9a6a9a`: the Bun donor oven/bun:1.4.4-debian (`93d5032f…`), and no

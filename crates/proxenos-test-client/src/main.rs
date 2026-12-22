@@ -4435,11 +4435,17 @@ fn recipe_summary_json(r: &recipesproto::HarnessRecipeProto) -> Value {
     });
     // byzantion/8.3: the tier is a first-class recipe property (the seeds
     // request the VM floor) — surfaced so `recipe list`/`get` show it. The
-    // UNSPECIFIED zero decodes as native (the documented decode default);
-    // an unknown future value renders a placeholder, never a wrong tier.
+    // UNSPECIFIED zero is the platform's own sandbox (sandbox.proto's decode
+    // rule); an unknown future value renders a placeholder, never a wrong
+    // tier.
     let kind_requested = match sbx::SandboxKindRequestProto::try_from(r.kind_requested) {
         Ok(sbx::SandboxKindRequestProto::SandboxKindRequestWasm) => "wasm",
         Ok(sbx::SandboxKindRequestProto::SandboxKindRequestNativeVm) => "native_vm",
+        Ok(sbx::SandboxKindRequestProto::SandboxKindRequestUnspecified)
+            if !cfg!(target_os = "linux") =>
+        {
+            "native_vm"
+        }
         Ok(sbx::SandboxKindRequestProto::SandboxKindRequestNative)
         | Ok(sbx::SandboxKindRequestProto::SandboxKindRequestUnspecified) => "native",
         Err(_) => "<unknown kind>",
@@ -5320,6 +5326,24 @@ mod register_approval_tests {
             recipe_summary_json(&proto_with(7))["agent_approval"],
             "<unknown rung>"
         );
+    }
+
+    /// owed/release-readiness/t7/13: a recipe with no kind is shown as what
+    /// this host's daemon decodes it to.
+    #[test]
+    fn recipe_json_shows_a_kind_left_out_as_the_platforms_own() {
+        let own = if cfg!(target_os = "linux") {
+            "native"
+        } else {
+            "native_vm"
+        };
+        for (wire, shown) in [(0, own), (1, "native"), (99, "<unknown kind>")] {
+            let r = recipesproto::HarnessRecipeProto {
+                kind_requested: wire,
+                ..Default::default()
+            };
+            assert_eq!(recipe_summary_json(&r)["kind_requested"], shown, "{wire}");
+        }
     }
 }
 

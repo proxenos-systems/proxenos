@@ -30,3 +30,6 @@ both workspaces, move `sqlx` to 0.9.1 or later and port `proxenos-store`, the cr
 entitlementd's store. `sqlx` 0.9.1 still admits `libsqlite3-sys` from 0.30.1 up, so check that the
 locks hold 0.39.0 or later. The port re-proves that existing migration checksums still match. Then
 remove both ignores and the table row.
+
+`sqlx` 0.9 also makes a cancelled `begin_with` roll back by itself (read in 0.9.0, not run). After the port,
+check whether the pool check of `owed/release-readiness/t13/181` is still needed.

@@ -377,10 +377,10 @@ pub enum SandboxCommand {
         /// Requested kind: "native-vm" (the default) | "native" | "wasm".
         /// `native-vm` requests the virtualized floor (byzantion/8.3 —
         /// Linux: Firecracker, or `unavailable` on a KVM-less host;
-        /// macOS/Windows: resolves to the platform VM). `native` is the
-        /// platform primitive — on Linux the container tier, which is opt-in
-        /// (`[sandbox] allow_container` in the daemon's config.toml) and
-        /// refused `unavailable` without it (release-readiness T7f). (wasm is
+        /// macOS/Windows: resolves to the platform VM). `native` is the Linux
+        /// container tier, which is opt-in (`[sandbox] allow_container` in the
+        /// daemon's config.toml) and refused `unavailable` without it; macOS
+        /// and Windows have no container tier and always refuse it. (wasm is
         /// rejected until milestone 4.6 — useful for exercising the
         /// FeatureUnsupported path.)
         #[arg(long, default_value = "native-vm")]
@@ -780,13 +780,10 @@ pub enum RecipeCommand {
         /// unless `--workspace` supplies a host path at launch, and the
         /// harness always is — byzantion/9.5, so an `--interactive`
         /// subscription login lasts one launch). `container` is the
-        /// platform's default primitive — on Linux the youki container, which
-        /// is opt-in (`[sandbox] allow_container` in the daemon's
-        /// config.toml) and refused `unavailable` at launch without it. On
-        /// macOS/Windows the platform sandbox is already a VM, so both values
-        /// run the same VM there; on Windows `virtualized` makes the harness
-        /// VM scratch (an `--interactive` login lasts one launch) while
-        /// `container` binds the recipe's managed harness folder.
+        /// Linux container tier: opt-in there (`[sandbox] allow_container` in
+        /// the daemon's config.toml), and refused `unavailable` at launch
+        /// without it. macOS and Windows have no container tier, so a launch
+        /// there always refuses it.
         #[arg(long, value_enum, default_value = "virtualized")]
         tier: TierArg,
         /// Broker the operator's SSH agent into this recipe's sandbox (every
@@ -864,16 +861,14 @@ pub enum RecipeCommand {
     /// is OPTIONAL (omit it for VM-private tmpfs scratch, supply it to share
     /// the directory in) and `--harness` is REFUSED: that role is always
     /// VM-private there (byzantion/9.5, 9.10). Everywhere else — the Linux
-    /// container tier, macOS (either tier), Windows `container` —
-    /// `--workspace` is required when the recipe declares it, and an omitted
-    /// `--harness` uses the recipe's harness folder, which proxd creates on
-    /// first launch and keeps: `~/.proxenos/recipes/<recipe id>/harness`
-    /// (`%LOCALAPPDATA%\proxenos-recipes\<recipe id>\harness` on Windows),
-    /// kept across edits of the recipe. One sandbox at a time uses it on this
-    /// daemon; `--harness` with a folder outside that collection is the
-    /// override. Any path inside the collection other than the recipe's own
-    /// harness folder, or one CONTAINING the collection (such as `~` as the
-    /// workspace), is refused.
+    /// container tier, macOS — `--workspace` is required when the recipe
+    /// declares it, and an omitted `--harness` uses the recipe's harness
+    /// folder, which proxd creates on first launch and keeps:
+    /// `~/.proxenos/recipes/<recipe id>/harness`, kept across edits of the
+    /// recipe. One sandbox at a time uses it on this daemon; `--harness` with
+    /// a folder outside that collection is the override. Any path inside the
+    /// collection other than the recipe's own harness folder, or one
+    /// CONTAINING the collection (such as `~` as the workspace), is refused.
     Launch {
         /// The recipe id to launch.
         recipe_id: String,
@@ -926,8 +921,8 @@ pub enum RecipeCommand {
 /// value is refused (see the CHANGELOG).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum TierArg {
-    /// The platform's default sandbox primitive (Linux: the youki
-    /// container, opt-in via `[sandbox] allow_container`).
+    /// The Linux container tier (youki), opt-in via `[sandbox]
+    /// allow_container`. Refused on macOS and Windows, which have none.
     Container,
     /// The VM floor ("at least a separate kernel"; Linux: a Firecracker
     /// micro-VM — refused `unavailable` on a KVM-less host) — the register
