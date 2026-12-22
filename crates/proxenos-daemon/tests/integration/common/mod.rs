@@ -1094,7 +1094,7 @@ pub async fn attach_spawned(
     const KILL_REAP_BOUND: Duration = Duration::from_secs(10);
     match tokio::time::timeout(KILL_REAP_BOUND, child.kill()).await {
         Ok(Ok(())) => Err(e),
-        Ok(Err(kill)) => Err(e.context(format!("and killing proxd failed: {kill}"))),
+        Ok(Err(kill)) => Err(e.context(format!("and killing or reaping proxd failed: {kill}"))),
         Err(_) => Err(e.context(format!(
             "and proxd was not reaped within {KILL_REAP_BOUND:?} of its SIGKILL"
         ))),

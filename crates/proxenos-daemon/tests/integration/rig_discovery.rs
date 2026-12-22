@@ -165,6 +165,11 @@ async fn a_child_that_exits_fails_the_attach_at_once() -> Result<()> {
             && text.contains("exit status: 7"),
         "unexpected error: {text}"
     );
+    // The child ended by itself: the kill that follows must not be blamed.
+    anyhow::ensure!(
+        !text.contains("killing or reaping proxd failed"),
+        "a failed kill that never happened: {text}"
+    );
     anyhow::ensure!(elapsed < PROMPT, "the attach took {elapsed:?}");
     Ok(())
 }
