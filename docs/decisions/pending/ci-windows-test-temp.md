@@ -17,7 +17,7 @@
 
 - **Date:** 2026-12-21
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-join-record-place-1
 - **Question:** On the self-hosted Windows runner, join tests fail a try now and then. A probe there showed the rename over a freshly hard-linked file being refused only while Defender scanned the folder; that the tests fail for the same reason is inferred. Should CI move its tests' temp files into the build folder, which Defender already skips, before the product is fixed?
 - **Decision:** Yes, as a mask named as one, until the fix for owed t13/156 lands. The item stays open. The step empties the folder before each run; nothing on the machine changes and no exclusion is added.
 - **Why:** The operator approved it as asked and gave no further reason. The question said what it widens: files that tests write go unscanned too, on a runner whose repository is now public, and the runner document's older condition for the exclusion no longer holds. Four of the fourteen Windows lanes counted late that day had passed only on a retry, some of them on join tests.

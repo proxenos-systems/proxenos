@@ -315,15 +315,14 @@ distinguished the two.
   runner-writable, so PR code could replace an excluded binary. The
   measurements live in the infra repo's provisioner header, beside the day-0
   steps.
-- **The tests' temp files go unscanned too, as a named mask** (since
-  2026-12-21, rr-windows-test-temp-1). The self-hosted lane points nextest's
-  `TEMP` and `TMP` at `target\test-tmp`, emptied before each run, because
-  scanning can make Windows refuse a rename that `proxd join` makes (owed
-  release-readiness/t13/156). The mask hides that failure from CI; it does not
-  fix it, and it ends with the item's fix. The folder has an access list of
-  its own (NETWORK SERVICE, SYSTEM, Administrators), since the store takes an
-  empty folder as its state directory only if it grants no other account or
-  group.
+- **The tests' temp files are scanned** (rr-join-record-place-1). The
+  self-hosted lane points nextest's `TEMP` and `TMP` at `test-tmp` in the
+  runner's own temp folder, emptied before each run; the step refuses a folder
+  under `target\`. For a short time in December 2026 the folder was inside
+  `target\`, as a named mask for owed release-readiness/t13/156. The folder has
+  an access list of its own (NETWORK SERVICE, SYSTEM, Administrators), since
+  the store takes an empty folder as its state directory only if it grants no
+  other account or group.
 - **Who can run code there.** The exclusion was first accepted while PRs came
   only from the operator and the autofix App. The repository is public now and
   saga still serves the lane, so that condition no longer holds. `ci.yml`
