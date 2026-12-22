@@ -2184,6 +2184,66 @@ async fn a_container_recipe_without_the_opt_in_refuses_before_any_mint() {
     assert_eq!(fake.creates.lock().unwrap().len(), 1);
 }
 
+/// owed/release-readiness/t7/13: macOS and Windows have no container tier, so
+/// a stored container recipe refuses there before any mint, whatever
+/// `allow_container` says. The same recipe, updated in place to the VM,
+/// launches.
+#[cfg(not(target_os = "linux"))]
+#[tokio::test]
+async fn a_container_recipe_off_linux_refuses_before_any_mint_until_it_is_changed() {
+    for allowed in [false, true] {
+        let fake = Arc::new(FakeSandboxRegistry::new(0));
+        let h = harness(Some(fake.clone())).await;
+        h.kernel
+            .container_opt_in
+            .set(proxenos_sandbox::ContainerOptIn {
+                allowed,
+                config_path: PathBuf::from("/state/config.toml"),
+            })
+            .unwrap();
+        let id = h
+            .recipes
+            .register_recipe(recipe("container"), h.session)
+            .await
+            .unwrap();
+        let before = count_kind(&h.audit, "capability.issued").await;
+        let err = recipe_launch(&h.kernel, h.user, h.session, id, params())
+            .await
+            .expect_err("no container tier here");
+        assert!(
+            matches!(
+                &err,
+                RecipeLaunchError::Create(proxenos_kernel::CreateRefusal::Sandbox(
+                    SandboxError::TierUnavailable(m)
+                )) if m.starts_with("this computer has no container tier")
+            ),
+            "allow_container {allowed}: {err}"
+        );
+        assert_eq!(
+            count_kind(&h.audit, "capability.issued").await,
+            before,
+            "allow_container {allowed}: refused before any mint"
+        );
+        assert!(fake.creates.lock().unwrap().is_empty(), "no create");
+
+        let stored = h.recipes.get_recipe(&id).await.unwrap().unwrap();
+        let mut changed = stored.clone();
+        changed.kind_requested = SandboxKindRequest::NativeVm;
+        h.recipes
+            .update_recipe(
+                changed,
+                &proxenos_recipes::content_hash(&stored).unwrap(),
+                h.session,
+            )
+            .await
+            .unwrap();
+        recipe_launch(&h.kernel, h.user, h.session, id, params())
+            .await
+            .expect("the changed recipe launches");
+        assert_eq!(fake.creates.lock().unwrap().len(), 1);
+    }
+}
+
 // =============================================================================
 // release-readiness future/0141 B-lite: the managed harness folder
 // =============================================================================

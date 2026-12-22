@@ -95,7 +95,7 @@ pub struct FileConfig {
     /// The sandbox table (release-readiness T7f, ADR 0038). FILE-only, and
     /// table presence is not enablement: only `allow_container = true` opts in.
     /// Parsed on EVERY platform so one config can be shared across seats; the
-    /// key is inert off Linux, where every sandbox is already a VM.
+    /// key is inert off Linux, where there is no container tier to allow.
     pub sandbox: Option<SandboxFileConfig>,
 }
 
@@ -107,6 +107,8 @@ pub struct SandboxFileConfig {
     /// **Absent = false**: a container create — `--tier container`, `--kind
     /// native`, a stored container-tier recipe, or a request naming no tier —
     /// refuses `unavailable` naming this key. The virtualized tier needs no key.
+    /// macOS and Windows refuse the first three whatever this says, and give a
+    /// request naming no tier their VM.
     /// Only CREATE is gated; existing container sandboxes keep working.
     pub allow_container: Option<bool>,
 }

@@ -1246,6 +1246,9 @@ See also `docs/architecture/sandboxing.md`,
   shared registry door, after the capability checks, naming the key, the file and
   `--tier virtualized`. Only create is gated: exec, attach, destroy and list on an existing
   container row are untouched, and the refusal is never a silent upgrade to the VM tier.
+  Off Linux there is no container tier: a `Native` create or recipe launch refuses
+  `unavailable` whatever the key says, and an UNSPECIFIED kind decodes to `NativeVm` (on
+  Linux, to `Native`).
   With the key off the startup posture line is ONE line naming the opt-in (INFO; WARN when
   the daemon runs as root, since root mode is unsupported whatever the tier), and the
   container caveats move to `proxenos-doctor sandbox`, which prints the rule without
@@ -2770,7 +2773,8 @@ See also `docs/architecture/sandboxing.md`,
   seeds, the interactive-broker variant and the `recipe register` shape all set
   `kind_requested: NativeVm` (`every_builder_requests_the_vm_floor`), and the CLI's `--tier`
   defaults to `virtualized`; `--tier container` is the explicit choice of the container tier,
-  which a Linux daemon refuses without `[sandbox] allow_container`. (History: the two variants
+  which a Linux daemon refuses without `[sandbox] allow_container` and a macOS or Windows
+  daemon always refuses. (History: the two variants
   pinned `Native` from byzantion/8.3 until T7f, 2026-10-19. The Bind-mount runbook was recorded
   container-only and `--interactive --tier virtualized` refused until **2026-09-24**, when the
   operator widened the subscription runbook to the VM tier as its own decision
@@ -3710,7 +3714,9 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   tmpfs when the lifecycle lacks `allow_writable_binds`), and the WORKSPACE role
   is a vp9fs share when a path is supplied (the Plan9 bullet above) and guest
   tmpfs when not on `NativeVm` (required on `Native`); macOS AVF stays HostBind
-  throughout until its own harness-image build. The pre-9.9 fat-initramfs boot
+  throughout until its own harness-image build. Only a `NativeVm` create
+  reaches HCS or AVF: `Native` is refused there, so its cells describe
+  `launch_realization` alone. The pre-9.9 fat-initramfs boot
   arm is REMOVED (9.10 — VHDX-only; `.initrd()` survives in `proxenos-hcs` as
   a general chainable builder for the control-only M12.2 smoke test, and the
   sandbox backend never calls it). The `.vhdx` artifact is per-capture
@@ -3809,9 +3815,9 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
 - **Floor semantics; no silent tier movement, either direction.**
   `SandboxKindRequest::NativeVm` names a *minimum isolation strength*
   (separate kernel), not a VMM: each platform maps it to its cheapest
-  primitive meeting the floor (Linux: Firecracker; macOS: AVF; Windows: HCS —
-  the latter two identically to `Native`); `Native` names the platform
-  default and never implies the floor on Linux. A `NativeVm` request on a
+  primitive meeting the floor (Linux: Firecracker; macOS: AVF; Windows: HCS);
+  `Native` names the Linux container tier, never implies the floor, and is
+  refused on macOS and Windows. A `NativeVm` request on a
   host without the tier (no KVM / no pinned binary / empty embedded guest) is
   the typed `unavailable` refusal naming the probe finding and the remedy —
   never a container launch; a `Native` request never silently upgrades (the

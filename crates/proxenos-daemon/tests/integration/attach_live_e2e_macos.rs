@@ -78,7 +78,7 @@ async fn live_macos_tmux_session_survives_a_dropped_attach() -> Result<()> {
         return Ok(());
     }
     drive_live_tmux_reattach(
-        sbx::SandboxKindRequestProto::SandboxKindRequestNative,
+        sbx::SandboxKindRequestProto::SandboxKindRequestNativeVm,
         "native_macos_vm",
         ["-S", "/run/proxenos-tmux-t.sock"],
         test_name,

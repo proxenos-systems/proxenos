@@ -1650,6 +1650,32 @@ mod tests {
         assert!(after.is_empty(), "{:?}", patterns(&after));
     }
 
+    /// A row's private-address opt-in changes nothing the host groups read
+    /// (owed t13/27): the same counts, tags and notes as without it, no
+    /// second row on an add, and the group's remove drops the row.
+    #[test]
+    fn a_group_row_with_the_private_opt_in_reads_as_the_same_row() {
+        let plain: Vec<_> = EgressGroup::Python
+            .hosts()
+            .iter()
+            .map(|h| https_443_row(h))
+            .collect();
+        let mut opted = plain.clone();
+        opted[0].allow_private_addresses = Some(true);
+        let read = |dests: &[AllowedDestinationView]| {
+            let view = egress_group_presence(dests.to_vec(), false);
+            serde_json::to_value((view.presence, view.wildcard_notes, view.row_membership)).unwrap()
+        };
+        assert_eq!(read(&opted), read(&plain));
+        assert_eq!(presence(&opted, "python"), (4, 4));
+        assert_eq!(
+            patterns(&add(&opted, "python").unwrap()),
+            patterns(&plain),
+            "no second row for a host the draft already has"
+        );
+        assert!(remove(&opted, false, "python").unwrap().is_empty());
+    }
+
     /// Removing drops only the group's own plain HTTPS:443 rows: an SSH row
     /// for the same host, and other groups' rows, stay.
     #[test]

@@ -223,9 +223,14 @@ fn kind_request_proto_round_trips_and_pins_tags() {
         assert_eq!(kind_request_to_proto(k) as i32, tag, "tag pin {k:?}");
         assert_eq!(proto_to_kind_request(tag), k, "round-trip {k:?}");
     }
-    // UNSPECIFIED and unknown future values both decode to Native
-    // per the proto comment.
-    assert_eq!(proto_to_kind_request(0), SandboxKindRequest::Native);
+    // UNSPECIFIED is this host's own sandbox per the proto comment; an
+    // unknown future value is Native, never a VM nobody named.
+    let own = if cfg!(target_os = "linux") {
+        SandboxKindRequest::Native
+    } else {
+        SandboxKindRequest::NativeVm
+    };
+    assert_eq!(proto_to_kind_request(0), own);
     assert_eq!(proto_to_kind_request(99), SandboxKindRequest::Native);
 }
 

@@ -452,6 +452,8 @@ app behavior checks; 0045's live reload remains deferred.
   The dialog's title (i) describes only that recipe's realized roles: the
   persistent path where bound; otherwise tools/logins are not kept. It
   must not say only the workspace is visible when the harness is bound too.
+  *Superseded in part 2026-12-22 by owed t7/13: macOS and Windows refuse a
+  `native` recipe at launch, so their `native` rows describe the plan alone.*
 
   A reserved warn line names an active sandbox of the same recipe NAME,
   correlated through the launch history and sandbox reads already loaded;
@@ -888,6 +890,7 @@ reviewable independently of those local artifacts.
   the harness home (and a subscription login) can persist there. Windows
   `native` already binds its harness through HCS; backend names alone do
   not identify the realization.
+  *Superseded in part 2026-12-22 by owed t7/13: Windows refuses `native`.*
 - 0224 and 0225 (F2's follow-ups) stay Not blocking and are not T4's.
 
 ## Size and sessions

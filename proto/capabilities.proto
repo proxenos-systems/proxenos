@@ -146,7 +146,7 @@ message SandboxLifecycleGrant {
 // SEPARATE_KERNEL, `Native` to CONTAINER (see the kernel's `tier_of`).
 enum IsolationTierProto {
   ISOLATION_TIER_UNSPECIFIED = 0;      // proto3 default; rejected on decode
-  ISOLATION_TIER_CONTAINER = 1;        // the platform's default primitive
+  ISOLATION_TIER_CONTAINER = 1;        // the Linux container tier
   ISOLATION_TIER_SEPARATE_KERNEL = 2;  // at least a separate kernel (micro-VM)
 }
 
