@@ -36,12 +36,16 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use futures_util::StreamExt;
-use futures_util::stream::FuturesUnordered;
+use futures_util::stream::{BoxStream, FuturesUnordered};
+use iroh::address_lookup::{
+    AddrFilter, AddressLookup, AddressLookupBuilderError, EndpointData, EndpointInfo,
+    Error as LookupError, Item as LookupItem,
+};
 use iroh::endpoint::{
     AfterHandshakeOutcome, BeforeConnectOutcome, ConnectingError, Connection, ConnectionError,
     EndpointHooks, Incoming, IncomingAddr, RelayMode,
 };
-use iroh::{Endpoint, EndpointAddr, RelayUrl, SecretKey, TransportAddr};
+use iroh::{Endpoint, EndpointAddr, EndpointId, RelayUrl, SecretKey, TransportAddr};
 use proxenos_mesh_cert::AuthorizedSet;
 use tokio::io::{AsyncRead, AsyncWrite};
 
@@ -1109,6 +1113,68 @@ type InflightHandshake = std::pin::Pin<
     >,
 >;
 
+/// Where an endpoint's LAN discovery gets its answers. Kept in the recipe, so a
+/// rebind starts the same one again.
+#[derive(Clone)]
+enum LanSource {
+    /// mDNS under this service name.
+    Mdns(String),
+    /// Answers a test wrote down: no multicast.
+    #[cfg(test)]
+    Fixed(Arc<tests::FixedLookup>),
+}
+
+impl LanSource {
+    /// Start the lookup for the endpoint `id`, not yet held to
+    /// [`DirectAddrsOnly`].
+    fn start(&self, id: EndpointId) -> Result<Box<dyn AddressLookup>, AddressLookupBuilderError> {
+        match self {
+            Self::Mdns(service_name) => {
+                let lookup = iroh_mdns_address_lookup::MdnsAddressLookup::builder()
+                    .service_name(service_name.clone())
+                    .build(id)?;
+                Ok(Box::new(lookup))
+            }
+            #[cfg(test)]
+            Self::Fixed(lookup) => Ok(Box::new(lookup.clone())),
+        }
+    }
+}
+
+/// A lookup whose answers lose every relay URL and keep the rest.
+///
+/// An mDNS record is not signed, and iroh uses a relay that a lookup names
+/// whether or not it is in the endpoint's relay map. The seat's relay ceiling
+/// cannot see such a URL, so none reaches a dial, permitted or not. iroh's own
+/// `FilteredAddressLookup` filters what is announced, not what is answered.
+#[derive(Debug)]
+struct DirectAddrsOnly(Box<dyn AddressLookup>);
+
+impl AddressLookup for DirectAddrsOnly {
+    fn publish(&self, data: &EndpointData) {
+        self.0.publish(data);
+    }
+
+    fn resolve(
+        &self,
+        id: EndpointId,
+    ) -> Option<BoxStream<'static, Result<LookupItem, LookupError>>> {
+        let answers = self.0.resolve(id)?;
+        Some(answers.map(|answer| answer.map(without_relays)).boxed())
+    }
+}
+
+/// `item` with its relay URLs gone. One that named only relays stays, with no
+/// address: iroh then ends the dial for want of one when the lookup ends.
+fn without_relays(item: LookupItem) -> LookupItem {
+    let data = item.apply_filter(&AddrFilter::ip_only()).into_owned();
+    LookupItem::new(
+        EndpointInfo::from_parts(item.endpoint_id(), data),
+        item.provenance(),
+        item.last_updated(),
+    )
+}
+
 /// The bind inputs [`IrohTransport::rebind`] must reproduce (byzantion/10.5a):
 /// everything the original bind consumed EXCEPT the relay posture (supplied
 /// per rebind — it is the thing that changed) and the secret key (read back
@@ -1117,7 +1183,7 @@ struct BindRecipe {
     alpns: Vec<Vec<u8>>,
     admission: AdmissionHook,
     bind_addr: BindAddr,
-    lan_service: Option<String>,
+    lan_source: Option<LanSource>,
     source_cap: SourceCap,
     /// The door's request cap: `Some` only for the snapshot door's
     /// endpoint, which gets QUIC limits of its own ([`door_transport_config`])
@@ -1202,8 +1268,8 @@ impl IrohTransport {
     /// `lan_discovery` (byzantion/2.1, the ratified mDNS rider): a
     /// `Some(service_name)` adds mDNS address lookup under that name —
     /// link-local multicast by protocol, ADDRESSING ONLY (lookup feeds dial
-    /// candidates; `after_handshake` admission still gates every connection,
-    /// dial-side included). The name is wire-visible on the local segment
+    /// candidates, direct addresses and never a relay; `after_handshake`
+    /// admission still gates every connection, dial-side included). The name is wire-visible on the local segment
     /// forever — callers pass a registry constant, never an ad-hoc string.
     /// [`bind_local`](Self::bind_local) never enables it (hermetic tests
     /// must not broadcast).
@@ -1312,7 +1378,7 @@ impl IrohTransport {
             alpns: alpns.clone(),
             admission: admission.clone(),
             bind_addr,
-            lan_service: lan_discovery.map(str::to_string),
+            lan_source: lan_discovery.map(|name| LanSource::Mdns(name.to_string())),
             source_cap,
             door_request_cap: None,
         };
@@ -1341,7 +1407,7 @@ impl IrohTransport {
             alpns: vec![RegistrationExemption::SnapshotDoor.alpn().to_vec()],
             admission: AdmissionHook::with_view(view),
             bind_addr: BindAddr::Exactly(addr),
-            lan_service: None,
+            lan_source: None,
             source_cap,
             door_request_cap: Some(request_cap),
         };
@@ -1362,7 +1428,7 @@ impl IrohTransport {
             relay,
             recipe.admission.clone(),
             recipe.bind_addr,
-            recipe.lan_service.as_deref(),
+            recipe.lan_source.as_ref(),
             recipe.door_request_cap,
         )
         .await?;
@@ -1400,12 +1466,13 @@ impl IrohTransport {
         relay: RelayMode,
         admission: AdmissionHook,
         bind_addr: BindAddr,
-        lan_discovery: Option<&str>,
+        lan_source: Option<&LanSource>,
         door_request_cap: Option<usize>,
     ) -> Result<Endpoint, MeshError> {
         // The hook is bound to this key's id: the keyless rule's local half.
         // A rebind passes the same key, so the successor answers identically.
-        let local = *secret.public().as_bytes();
+        let id = secret.public();
+        let local = *id.as_bytes();
         let mut builder = Endpoint::builder(iroh::endpoint::presets::Minimal)
             .secret_key(secret)
             .alpns(alpns)
@@ -1429,11 +1496,11 @@ impl IrohTransport {
                 .transport_config(door_transport_config(request_cap))
                 .portmapper_config(iroh::endpoint::PortmapperConfig::Disabled);
         }
-        if let Some(service_name) = lan_discovery {
-            builder = builder.address_lookup(
-                iroh_mdns_address_lookup::MdnsAddressLookup::builder()
-                    .service_name(service_name.to_string()),
-            );
+        if let Some(source) = lan_source {
+            let lookup = source
+                .start(id)
+                .map_err(|e| MeshError::Bind(format!("LAN discovery: {e}")))?;
+            builder = builder.address_lookup(DirectAddrsOnly(lookup));
         }
         match bind_addr {
             BindAddr::Default => {}
@@ -1509,7 +1576,7 @@ impl IrohTransport {
             relay,
             self.recipe.admission.clone(),
             self.recipe.bind_addr,
-            self.recipe.lan_service.as_deref(),
+            self.recipe.lan_source.as_ref(),
             self.recipe.door_request_cap,
         )
         .await?;
@@ -2990,6 +3057,218 @@ mod tests {
             "a rebind must never read as transport shutdown to an accept loop"
         );
         accept_task.abort();
+    }
+
+    /// A LAN source with fixed answers. It also keeps what it is told to
+    /// announce.
+    #[derive(Debug, Default)]
+    pub(super) struct FixedLookup {
+        answers: Vec<Result<LookupItem, LookupError>>,
+        announced: Mutex<Vec<EndpointData>>,
+    }
+
+    impl AddressLookup for FixedLookup {
+        fn publish(&self, data: &EndpointData) {
+            self.announced.lock().unwrap().push(data.clone());
+        }
+
+        fn resolve(
+            &self,
+            _id: EndpointId,
+        ) -> Option<BoxStream<'static, Result<LookupItem, LookupError>>> {
+            Some(futures_util::stream::iter(self.answers.clone()).boxed())
+        }
+    }
+
+    /// One answer about `id`, as the mDNS lookup gives it.
+    fn lan_answer(id: MeshId, addrs: Vec<TransportAddr>) -> LookupItem {
+        let id = iroh::PublicKey::from_bytes(&id).unwrap();
+        let info = EndpointInfo::from_parts(id, EndpointData::new(addrs));
+        LookupItem::new(info, "mdns", None)
+    }
+
+    /// A seat's bind with a relay in its map and `answer` as all that its LAN
+    /// discovery says.
+    async fn bind_with_lan_answer(
+        secret: SecretKey,
+        relay: RelayMode,
+        admission: AdmissionHook,
+        answer: LookupItem,
+    ) -> IrohTransport {
+        let source = FixedLookup {
+            answers: vec![Ok(answer)],
+            ..FixedLookup::default()
+        };
+        let recipe = BindRecipe {
+            alpns: vec![ALPN.to_vec()],
+            admission,
+            bind_addr: BindAddr::LoopbackOnly,
+            lan_source: Some(LanSource::Fixed(Arc::new(source))),
+            source_cap: SourceCap::off(),
+            door_request_cap: None,
+        };
+        IrohTransport::bind_recipe(secret, relay, recipe)
+            .await
+            .unwrap()
+    }
+
+    /// A stand-in for a relay that counts the connections it gets, with its URL.
+    async fn counted_relay() -> (RelayUrl, Arc<AtomicUsize>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let count = Arc::new(AtomicUsize::new(0));
+        let counted = count.clone();
+        tokio::spawn(async move {
+            while listener.accept().await.is_ok() {
+                counted.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+        (url.parse().unwrap(), count)
+    }
+
+    /// The addresses `t` holds for `peer`, whatever told it: (direct, relay).
+    async fn held_addrs(t: &IrohTransport, peer: MeshId) -> (Vec<SocketAddr>, Vec<RelayUrl>) {
+        let (mut direct, mut relays) = (vec![], vec![]);
+        let info = t.remote_info(peer).await.expect("the peer was dialled");
+        for held in info.addrs() {
+            match held.addr() {
+                TransportAddr::Ip(addr) => direct.push(*addr),
+                TransportAddr::Relay(url) => relays.push(url.clone()),
+                other => panic!("an address of another kind: {other:?}"),
+            }
+        }
+        (direct, relays)
+    }
+
+    /// A LAN answer that names a direct address and a relay: a dial by id alone
+    /// connects on the direct address, and the endpoint never holds the relay.
+    /// The same after a rebind.
+    #[tokio::test]
+    async fn a_lan_answer_gives_a_dial_its_direct_address_and_no_relay() {
+        let (sk_a, sk_b) = (random_secret(), random_secret());
+        let (id_a, id_b) = (id_of(&sk_a), id_of(&sk_b));
+        let set = rule_set(&[(id_a, true), (id_b, true)]);
+        let b =
+            IrohTransport::bind_local(sk_b, vec![ALPN.to_vec()], AdmissionHook::new(set.clone()))
+                .await
+                .unwrap()
+                .0;
+        let direct = b.bound_sockets()[0];
+        let accept_task = tokio::spawn(async move {
+            while let Ok(Candidate { conn, .. }) = b.accept().await {
+                let stream = conn.accept_stream().await.unwrap();
+                let mut framed = IpcConnection::from_iroh_stream(stream, conn.peer_id());
+                let msg: PingResponse = framed.recv().await.unwrap().unwrap();
+                framed.send(&msg).await.unwrap();
+                let _ = framed.recv::<PingResponse>().await; // client close
+            }
+        });
+
+        let (named, contacts) = counted_relay().await;
+        let own =
+            || RelayMode::Custom(iroh::RelayMap::try_from_iter(["https://127.0.0.1:1"]).unwrap());
+        let answer = lan_answer(
+            id_b,
+            vec![TransportAddr::Ip(direct), TransportAddr::Relay(named)],
+        );
+        let a = bind_with_lan_answer(sk_a, own(), AdmissionHook::new(set), answer).await;
+        for rebound in [false, true] {
+            if rebound {
+                a.rebind(own()).await.unwrap();
+            }
+            try_roundtrip(&a, id_b, &[])
+                .await
+                .unwrap_or_else(|e| panic!("rebound {rebound}: the dial by id failed: {e}"));
+            let (held, relays) = held_addrs(&a, id_b).await;
+            assert!(
+                held.contains(&direct),
+                "rebound {rebound}: the direct address is gone: {held:?}"
+            );
+            assert!(
+                relays.is_empty(),
+                "rebound {rebound}: the endpoint holds a relay the LAN named: {relays:?}"
+            );
+        }
+        assert_eq!(
+            contacts.load(Ordering::SeqCst),
+            0,
+            "the relay was contacted"
+        );
+        accept_task.abort();
+    }
+
+    /// A LAN answer that names only a relay leaves nothing to dial: the dial
+    /// ends as one with no address, and the relay gets no connection.
+    #[tokio::test]
+    async fn a_lan_answer_with_only_a_relay_ends_the_dial() {
+        let (sk_a, id_b) = (random_secret(), id_of(&random_secret()));
+        let set = rule_set(&[(id_of(&sk_a), true), (id_b, true)]);
+        let (named, contacts) = counted_relay().await;
+        let own = iroh::RelayMap::try_from_iter(["https://127.0.0.1:1"]).unwrap();
+        let answer = lan_answer(id_b, vec![TransportAddr::Relay(named)]);
+        let a = bind_with_lan_answer(
+            sk_a,
+            RelayMode::Custom(own),
+            AdmissionHook::new(set),
+            answer,
+        )
+        .await;
+
+        let dialed = tokio::time::timeout(Duration::from_secs(10), a.dial(id_b, &[], ALPN)).await;
+        let contacts = contacts.load(Ordering::SeqCst);
+        assert_eq!(contacts, 0, "the relay was contacted");
+        let error = dialed
+            .expect("the dial ends when the lookup does")
+            .err()
+            .expect("there is no address to reach the peer on")
+            .to_string();
+        assert!(
+            error.contains("No addressing information available"),
+            "the dial failed for another reason: {error}"
+        );
+    }
+
+    /// What the wrapper changes and what it keeps: the relay URLs go; the
+    /// direct addresses of both families, the id, the user data, the source's
+    /// name, the time stamp, an error and the end of the answers stay. What the
+    /// endpoint announces passes through.
+    #[tokio::test]
+    async fn the_lan_wrapper_drops_relay_urls_and_keeps_the_rest() {
+        let id = random_secret().public();
+        let relay = |n: u8| TransportAddr::Relay(format!("https://127.0.0.1:{n}").parse().unwrap());
+        let v4 = TransportAddr::Ip("192.0.2.7:4433".parse().unwrap());
+        let v6 = TransportAddr::Ip("[2001:db8::7]:4433".parse().unwrap());
+        let item = |addrs: Vec<TransportAddr>| {
+            let data = EndpointData::new(addrs).with_user_data("note".parse().unwrap());
+            LookupItem::new(EndpointInfo::from_parts(id, data), "a source", Some(1_234))
+        };
+        let source = Arc::new(FixedLookup {
+            answers: vec![
+                Ok(item(vec![relay(1), v4.clone(), relay(2), v6.clone()])),
+                Err(LookupError::from_err(
+                    "a source",
+                    std::io::Error::other("no answer"),
+                )),
+                Ok(item(vec![relay(1)])),
+            ],
+            ..FixedLookup::default()
+        });
+        let wrapped = DirectAddrsOnly(Box::new(source.clone()));
+
+        let answers = wrapped.resolve(id).unwrap().collect::<Vec<_>>();
+        let answers = tokio::time::timeout(Duration::from_secs(10), answers)
+            .await
+            .expect("the answers end when the source's do");
+        let [Ok(both), Err(error), Ok(relay_only)] = answers.as_slice() else {
+            panic!("the answers changed in number or order: {answers:?}");
+        };
+        assert_eq!(both, &item(vec![v4.clone(), v6]));
+        assert_eq!(error.to_string(), "Service 'a source' failed");
+        assert_eq!(relay_only, &item(vec![]));
+
+        let announced = EndpointData::new(vec![relay(1), v4]);
+        wrapped.publish(&announced);
+        assert_eq!(*source.announced.lock().unwrap(), [announced]);
     }
 
     /// LIVE-gated (real mDNS multicast on the local segment — deliberately
