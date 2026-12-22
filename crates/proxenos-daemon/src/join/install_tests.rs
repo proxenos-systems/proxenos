@@ -228,7 +228,7 @@ fn no_hard_links_refuses_by_name_and_never_copies() {
 /// Its record and the root key's temp are all it leaves, no trust file is
 /// placed by other means, and leave removes both. The link's failure is
 /// injected. By reading, not measured, FAT and exFAT are refused earlier on
-/// Windows, when the record's temp cannot be given its access list.
+/// Windows, when the join checks the state directory's owner and access list.
 #[cfg(windows)]
 #[test]
 fn no_hard_links_on_windows_refuses_at_the_root_key_and_leave_cleans() {
