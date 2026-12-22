@@ -34,13 +34,26 @@ enum PeriodText {
         return "\(displayPrice) / \(per(unit: unit, value: value))"
     }
 
+    /// The introductory line's words, and whether this buyer sees them. The
+    /// words are kept when they are not shown, so the screen can hold their
+    /// space and nothing on it moves when the answer arrives.
+    nonisolated struct IntroLine: Equatable {
+        let words: String
+        let shown: Bool
+    }
+
     /// The introductory line: "free" is said only for a free-trial OFFER, and
     /// the two paid modes get no line, so the screen never calls a paid offer
-    /// free. It does not know whether this buyer is still eligible for the
-    /// offer; the caller does not ask StoreKit either.
-    static func introLine(mode: OfferMode, unit: Unit, value: Int) -> String? {
+    /// free. `eligible` is StoreKit's answer for this buyer, nil while there
+    /// is none: the words are shown only on a yes, so a buyer who has used
+    /// the offer is never promised it again (owed t13/74).
+    static func introLine(
+        mode: OfferMode, unit: Unit, value: Int, eligible: Bool?
+    ) -> IntroLine? {
         guard mode == .freeTrial else { return nil }
-        return "\(count(unit: unit, value: value)) free, then renews"
+        return IntroLine(
+            words: "\(count(unit: unit, value: value)) free, then renews",
+            shown: eligible == true)
     }
 
     private static func name(_ unit: Unit) -> String {
