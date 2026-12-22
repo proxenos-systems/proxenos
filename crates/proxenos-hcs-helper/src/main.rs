@@ -83,6 +83,8 @@ fn main() -> anyhow::Result<()> {
         /// LIMITED (medium-integrity) run level.
         InstallDaemonTask {
             /// Path to `proxd`; defaults to a sibling `proxd.exe` next to this exe.
+            /// The installed copy in Program Files has none beside it, so from
+            /// there this is needed.
             #[arg(long)]
             proxd: Option<String>,
         },

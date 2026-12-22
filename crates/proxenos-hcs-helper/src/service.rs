@@ -772,8 +772,9 @@ mod tests {
     }
 
     /// A copy that fails leaves no service description, so nothing is
-    /// registered. The source opens and the folder is made; then the read
-    /// fails, because another handle holds the source locked.
+    /// registered. The source opens, the folder and the new file are made; then
+    /// the read fails, because another handle holds the source locked. The new
+    /// file is there and empty: a failure to make it would say the same.
     #[test]
     fn a_failed_copy_describes_no_service() {
         let (_downloads, source) = download("proxenos-t9-20-locked-source");
@@ -793,6 +794,7 @@ mod tests {
                 folder.join(INSTALLED_EXE).display()
             )
         );
+        assert_eq!(std::fs::read(folder.join(INSTALLED_EXE)).unwrap(), b"");
     }
 
     /// The real install, under a test name and a test folder in Program
