@@ -1434,7 +1434,8 @@ jobs:
     #
     # Second failover lever, same shape as the linux job's LINUX_RUNNER
     # (independent — the two jobs flip separately). On the self-hosted runner
-    # (frigg, FCOS — modern glibc) the gate + build commands run inside an
+    # (the self-hosted guest pool, docs/build/ci-runners.md; a newer glibc)
+    # the gate + build commands run inside an
     # ubuntu-22.04 container via scripts/ci-app-exec.sh, because the glibc
     # floor is a property of the ARTIFACT, not the host; on hosted the shim is
     # a transparent exec, so the commands below stay byte-identical on both.
@@ -1639,7 +1640,8 @@ jobs:
     #
     # Second failover lever, same shape as the linux job's LINUX_RUNNER
     # (independent — the two jobs flip separately). On the self-hosted runner
-    # (frigg, FCOS — modern glibc) the gate + build commands run inside an
+    # (the self-hosted guest pool, docs/build/ci-runners.md; a newer glibc)
+    # the gate + build commands run inside an
     # ubuntu-22.04 container via scripts/ci-app-exec.sh, because the glibc
     # floor is a property of the ARTIFACT, not the host; on hosted the shim is
     # a transparent exec, so the commands below stay byte-identical on both.
@@ -3491,6 +3493,11 @@ jobs:
         # without proxenos-factor (or a macOS one without proxenos-approval)
         # fires only here. Hermetic: nothing is built or packaged.
         run: scripts/test-package-bundle-helpers.sh
+      - name: AppImage tooling refusal table (scripts/test-appimage-tooling.sh)
+        # The AppImage build downloads its tooling and refuses a file off the
+        # committed sha256 list. A real build downloads the right files, so the
+        # refusals fire only here. Hermetic: a fake curl, no network.
+        run: scripts/test-appimage-tooling.sh
       - name: discriminate-doc table (scripts/discriminate-doc-table.sh)
         # The doctest discriminate suite's endings, against a fake cargo: an
         # instrument fault exits 3 with no counts file (panoptest's declared
