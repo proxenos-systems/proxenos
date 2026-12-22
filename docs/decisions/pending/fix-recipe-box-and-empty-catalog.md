@@ -2,6 +2,8 @@
 |---|---|---|
 | rr-empty-model-list-1 | 2026-12-22 | Operator: an empty model list from LM Studio or oMLX is a failed check, as it already is for the other engines. [§](#rr-empty-model-list-1--an-empty-model-list-is-a-failed-check) |
 | rr-empty-model-list-2 | 2026-12-22 | Operator: approved the two places in invariants.md that name LM Studio and oMLX in the empty-list rule. [§](#rr-empty-model-list-2--the-invariants-text-on-the-empty-list) |
+| rr-private-address-box-1 | 2026-12-22 | Operator: approved the copy of the recipe editor's private-address box: its label, its help, and the warning shown while it is on. [§](#rr-private-address-box-1--the-copy-of-the-private-address-box) |
+| rr-agent-brokering-help-1 | 2026-12-22 | Operator: the help beside Allow SSH-agent brokering has one text for each platform. [§](#rr-agent-brokering-help-1--the-help-beside-ssh-agent-brokering) |
 
 ### rr-empty-model-list-1 — an empty model list is a failed check
 
@@ -21,4 +23,24 @@
 - **Question:** With an empty list refused by every adapter (rr-empty-model-list-1), which words in invariants.md describe the rule for LM Studio and oMLX?
 - **Decision:** Both texts are approved as proposed. The LM Studio paragraph names an empty model list beside a failed status and an unparseable body; the rule's own paragraph names both adapters, and says that a list of only non-generative models is a complete answer, so it still removes pools. CLAUDE.md stays as it is.
 - **Why:** The operator approved it as asked and gave no further reason. The question named one more effect: an engine that runs with no model yet reads as unreachable until it has one.
+- **Supersedes:** none
+
+### rr-private-address-box-1 — the copy of the private-address box
+
+- **Date:** 2026-12-22
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** rr-owed-t13-27-1117-1 fixed the shape of the control: opt-in, with a warning icon while it is on. What do its label, help and warning say, and does a `.mesh` row have one?
+- **Decision:** The three texts are approved; the help also says that a row which is itself a private address is refused while the box is off, and gives its two examples as patterns, not as addresses, because the repository takes no new private address. The editor's window goes from 660 to 800 px wide, so that a row still shows a whole host name. A `.mesh` row has no box, unless it already carries the setting, so that it can be turned off.
+- **Why:** The operator approved it as asked and gave no further reason.
+- **Supersedes:** none
+
+### rr-agent-brokering-help-1 — the help beside SSH-agent brokering
+
+- **Date:** 2026-12-22
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The recipe editor's help named the container tier on every computer. macOS and Windows refuse that tier, and the Windows backend refuses a sandbox with brokering on. One text for each platform, one shorter text for all, or no change?
+- **Decision:** One text for each platform: Linux keeps its words, a Mac's names no tier, and Windows says that a recipe with brokering on will not launch there. What proxd refuses does not change.
+- **Why:** The operator approved it as recommended and gave no further reason.
 - **Supersedes:** none

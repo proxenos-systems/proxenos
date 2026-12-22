@@ -350,8 +350,8 @@ host, which never resolves.
   `AttenuateCapability`'s child, never at decode: a stored row still lists
   and revokes, and the floor refuses it at dial. A private address, literal or
   resolved from a name, is judged at dial, not at write: the opt-in is set on
-  the stored row (`recipe allow-private`) whatever the row type. An update
-  judges the destinations it
+  the stored row (the app's recipe editor or `recipe allow-private`) whatever
+  the row type. An update judges the destinations it
   adds or changes; a stored row it leaves unchanged is kept, still lists, and
   is refused at dial. An attenuation judges the same way beside its parent
   (the #786 review's F10, 2026-11-03): a legacy row the child carries through

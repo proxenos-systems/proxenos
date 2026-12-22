@@ -108,8 +108,7 @@ fn recipe_view(r: &HarnessRecipe) -> Result<RecipeView, AppError> {
                     .iter()
                     .map(|p| protocol_label(*p).map(str::to_string))
                     .collect::<Result<_, _>>()?,
-                // future/0158: carried through so a save keeps it; no
-                // control edits it (owed/release-readiness/t13/27).
+                // future/0158: carried through so a save keeps it.
                 allow_private_addresses: d.allow_private_addresses.then_some(true),
             })
         })
@@ -1465,6 +1464,16 @@ fn row_membership_of(destinations: &[AllowedDestinationView]) -> Vec<RowMembersh
         .collect()
 }
 
+/// Per row, whether a private-address opt-in can mean anything there (owed
+/// t13/27): not on a `.mesh` row, whose name is never resolved. A row still
+/// being typed reads `true`.
+fn private_opt_in_applies_to(destinations: &[AllowedDestinationView]) -> Vec<bool> {
+    destinations
+        .iter()
+        .map(|d| !destination_from_view(d).is_ok_and(|dest| dest.host_pattern.is_mesh()))
+        .collect()
+}
+
 /// A hand-edited draft's read: how much of each group it reaches, under the
 /// picker's reading (see [`picker_policy`]) plus what only `http` rows add
 /// under the draft's real `allow_http`, and each row's wildcard warning. The
@@ -1478,6 +1487,7 @@ pub fn egress_group_presence(
         presence: presence_of(&destinations, allow_http),
         wildcard_notes: wildcard_notes_of(&destinations, allow_http),
         row_membership: row_membership_of(&destinations),
+        private_opt_in_applies: private_opt_in_applies_to(&destinations),
         destinations,
     }
 }
@@ -1503,6 +1513,7 @@ fn toggled(
         presence: presence_of(&next, allow_http),
         wildcard_notes: wildcard_notes_of(&next, allow_http),
         row_membership: row_membership_of(&next),
+        private_opt_in_applies: private_opt_in_applies_to(&next),
         destinations: next,
     })
 }
@@ -1648,6 +1659,28 @@ mod tests {
         assert_eq!(presence(&before, "python"), (4, 4));
         let after = remove(&before, false, "python").unwrap();
         assert!(after.is_empty(), "{:?}", patterns(&after));
+    }
+
+    /// owed t13/27: the editor offers the opt-in on every row but a `.mesh`
+    /// one, in either spelling, and on a row that does not parse yet.
+    #[test]
+    fn the_private_opt_in_applies_to_every_row_but_a_mesh_one() {
+        let ssh = |host: &str| AllowedDestinationView {
+            ports: vec![22],
+            protocols: vec!["ssh".into()],
+            ..https_443_row(host)
+        };
+        let rows = vec![
+            https_443_row("nas.lan.example"),
+            https_443_row("*.lan.example"),
+            https_443_row("192.0.2.20"),
+            https_443_row(""),
+            ssh("some-seat.mesh"),
+            ssh("*.mesh"),
+            ssh("git.lan.example"),
+        ];
+        let read = egress_group_presence(rows, false).private_opt_in_applies;
+        assert_eq!(read, [true, true, true, true, false, false, true]);
     }
 
     /// A row's private-address opt-in changes nothing the host groups read
@@ -2160,7 +2193,7 @@ mod tests {
     }
 
     /// future/0158: an app-side save must not CLEAR a destination's
-    /// private-address opt-in the editor has no control for (owed t13/27).
+    /// private-address opt-in the operator did not touch.
     /// The content hash is the pin, as for the forwarding target below; the
     /// JSON the frontend receives carries the field only where it is set.
     #[test]
