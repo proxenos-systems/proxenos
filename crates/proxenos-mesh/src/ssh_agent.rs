@@ -126,6 +126,7 @@ use zeroize::{Zeroize as _, Zeroizing};
 
 use crate::MeshCallError;
 use crate::carrier::{Admission, CarrierGate, Gated, GatedSession, SendAdmission};
+use crate::ssh::{self, Heard, is_closed, wait_heard};
 #[cfg(test)]
 use crate::supervisor::path_kind_str;
 use crate::supervisor::{ConnKey, Event, hex};
@@ -1991,8 +1992,10 @@ impl AgentClientStream {
     }
 }
 
-/// The dialer's half of the one-frame handshake: write [`AgentOpenFrame`],
-/// read [`AgentDecision`] under the first-frame timeout.
+/// The dialer's half of the one-frame handshake on a FRESH connection: write
+/// [`AgentOpenFrame`], read [`AgentDecision`] under the first-frame timeout.
+/// The cached path runs the same exchange under its own bound
+/// ([`cached_exchange`]).
 ///
 /// Every refusal outcome leaves the CONNECTION standing (the serving side's
 /// own doctrine — teardown authority is the sweep's). An absent decision body
@@ -2007,6 +2010,23 @@ async fn handshake(
     reused: bool,
 ) -> AgentDialReply {
     let mut wire = AgentWire::new(stream);
+    // ONE deadline over the open's write AND the decision's read: a
+    // key-holding seat that stops reading parks the write (flow control)
+    // exactly as one that never answers parks the read, and either would
+    // otherwise hold the local client with no bound.
+    match tokio::time::timeout(FIRST_FRAME_TIMEOUT, exchange(&mut wire, open)).await {
+        Ok(exchanged) => settle(conn, wire, exchanged, reused),
+        Err(_) => Err(MeshCallError::Unreachable(
+            "agent decision timed out".into(),
+        )),
+    }
+}
+
+/// The handshake's two frames, with no bound of their own.
+async fn exchange(
+    wire: &mut AgentWire,
+    open: &AgentOpen,
+) -> Result<AgentDecision, AgentFrameError> {
     let frame = AgentOpenFrame {
         correlation_id: open.correlation_id.clone(),
         principal: open.principal.as_ref().map(|p| AttestedPrincipalProto {
@@ -2014,32 +2034,30 @@ async fn handshake(
             recipe_content_hash: p.recipe_content_hash.clone(),
         }),
     };
-    // ONE deadline over the open's write AND the decision's read: a
-    // key-holding seat that stops reading parks the write (flow control)
-    // exactly as one that never answers parks the read, and either would
-    // otherwise hold the local client with no bound.
-    let exchanged = tokio::time::timeout(FIRST_FRAME_TIMEOUT, async {
-        wire.write_frame(&frame).await?;
-        wire.read_frame::<AgentDecision>(AGENT_OPEN_MAX_LEN).await
-    })
-    .await;
-    let decision: AgentDecision = match exchanged {
-        Ok(Ok(d)) => d,
+    wire.write_frame(&frame).await?;
+    wire.read_frame::<AgentDecision>(AGENT_OPEN_MAX_LEN).await
+}
+
+/// Map a finished exchange to the leg's reply, on both paths, so a cached
+/// decision is exactly as final as a fresh one.
+fn settle(
+    conn: &dyn MeshConn,
+    mut wire: AgentWire,
+    exchanged: Result<AgentDecision, AgentFrameError>,
+    reused: bool,
+) -> AgentDialReply {
+    let decision = match exchanged {
+        Ok(d) => d,
         // A wire violation on the decision frame is the key-holding seat's
         // fault, not the path's: `Protocol`, after the reset, so the door
         // closes its local connection `framing` (PRD: "a wire violation
         // closes under the existing `framing`"). A plain read fault is the
         // path's.
-        Ok(Err(e)) if e.is_violation() => {
+        Err(e) if e.is_violation() => {
             wire.reset();
             return Err(MeshCallError::Protocol(e.to_string()));
         }
-        Ok(Err(e)) => return Err(MeshCallError::Unreachable(e.to_string())),
-        Err(_) => {
-            return Err(MeshCallError::Unreachable(
-                "agent decision timed out".into(),
-            ));
-        }
+        Err(e) => return Err(MeshCallError::Unreachable(e.to_string())),
     };
     match decision.body {
         None => {
@@ -2052,6 +2070,67 @@ async fn handshake(
             stream: AgentClientStream::accepted(wire),
             reused,
         }),
+    }
+}
+
+/// The cached path's exchange, under the ssh leg's silence test
+/// ([`wait_heard`]; owed/release-readiness/t13/23): the stream's open and the
+/// two frames share one start. `None` is a cache miss: the open failed, or the
+/// connection received nothing from its peer by
+/// [`ssh::CACHED_ANSWER_TIMEOUT`], or
+/// ended the exchange while still silent or already closed. `Some` is the
+/// caller's answer, a wire violation included: that one is the key-holding
+/// seat's own frame, so it is final whatever became of the connection since.
+///
+/// A miss is dialed fresh, and the stale connection is closed with every agent
+/// stream riding it. So a connection that was heard, and that the peer has not
+/// closed, is never a miss. Two limits carry over from the ssh leg: a dead path
+/// that still receives datagrams reads as heard, and waits
+/// `FIRST_FRAME_TIMEOUT`; and on a throttled relay a live connection can stay
+/// silent past the bound (owed/release-readiness/t13/20).
+///
+/// No agent message has crossed yet, so nothing is sent twice but the open.
+/// The leg is not given the peer's other connections, so the silence test's
+/// log lines leave them out.
+pub(crate) async fn cached_exchange(
+    conn: &dyn MeshConn,
+    open: &AgentOpen,
+) -> Option<AgentDialReply> {
+    let started = tokio::time::Instant::now();
+    let heard = Heard::now(conn, None);
+    let opened = wait_heard("agent", conn, None, heard, started, conn.open_stream()).await;
+    let mut wire = match opened {
+        ssh::Waited::Done(Ok(stream)) => AgentWire::new(stream),
+        ssh::Waited::Done(Err(_)) | ssh::Waited::Silent => return None,
+        ssh::Waited::Unanswered => {
+            return Some(Err(MeshCallError::Unreachable(
+                "agent stream open timed out".into(),
+            )));
+        }
+    };
+    let step = exchange(&mut wire, open);
+    match wait_heard("agent", conn, None, heard, started, step).await {
+        ssh::Waited::Done(Ok(decision)) => Some(settle(conn, wire, Ok(decision), true)),
+        ssh::Waited::Done(Err(e)) if e.is_violation() => Some(settle(conn, wire, Err(e), true)),
+        // As on the ssh leg: a stream error from a connection that has heard
+        // from its peer is that stream's failure, unless the peer closed the
+        // connection, whose close is itself a received datagram.
+        ssh::Waited::Done(Err(e))
+            if conn.rx_datagrams() != heard.this && !is_closed(conn).await =>
+        {
+            wire.reset();
+            Some(Err(MeshCallError::Unreachable(e.to_string())))
+        }
+        ssh::Waited::Done(Err(_)) | ssh::Waited::Silent => {
+            wire.reset();
+            None
+        }
+        ssh::Waited::Unanswered => {
+            wire.reset();
+            Some(Err(MeshCallError::Unreachable(
+                "agent decision timed out".into(),
+            )))
+        }
     }
 }
 
@@ -2077,16 +2156,12 @@ pub(crate) async fn dial(
     reply: oneshot::Sender<AgentDialReply>,
 ) {
     let stale = if let Some(conn) = cached {
-        // Bounded: a connection whose peer grants no stream credit would
-        // otherwise park the caller here with no deadline at all. A cached
-        // connection that cannot open a stream in time is treated as the
-        // stale one it is.
-        match tokio::time::timeout(FIRST_FRAME_TIMEOUT, conn.open_stream()).await {
-            Ok(Ok(stream)) => {
-                let _ = reply.send(handshake(&*conn, stream, &open, true).await);
+        match cached_exchange(&*conn, &open).await {
+            Some(answer) => {
+                let _ = reply.send(answer);
                 return;
             }
-            Ok(Err(_)) | Err(_) => Some(conn),
+            None => Some(conn),
         }
     } else {
         None
@@ -2173,7 +2248,9 @@ pub(crate) async fn open_registered_stream(
             ));
         };
 
-        // Bounded like every other step of the leg: see `dial`'s cached arm.
+        // Bounded like every other step of the leg: a connection whose peer
+        // grants no stream credit would otherwise park the caller here with
+        // no deadline at all.
         let opened = tokio::select! {
             opened = tokio::time::timeout(FIRST_FRAME_TIMEOUT, selected.open_stream()) => {
                 opened.unwrap_or_else(|_| {
@@ -7069,6 +7146,12 @@ mod tests {
     struct DialerConn {
         streams: Mutex<Vec<Box<dyn MeshStream>>>,
         closes: Closes,
+        /// What `rx_datagrams` reports; a test bumps it to say "heard".
+        rx: std::sync::atomic::AtomicU64,
+        /// Once set, `closed()` resolves at once (the peer closed the conn).
+        peer_closed: std::sync::atomic::AtomicBool,
+        /// How long `open_stream` takes, in milliseconds.
+        open_ms: std::sync::atomic::AtomicU64,
     }
 
     impl DialerConn {
@@ -7078,6 +7161,9 @@ mod tests {
                 Arc::new(Self {
                     streams: Mutex::new(streams),
                     closes: closes.clone(),
+                    rx: Default::default(),
+                    peer_closed: Default::default(),
+                    open_ms: Default::default(),
                 }),
                 closes,
             )
@@ -7096,9 +7182,13 @@ mod tests {
             proxenos_ipc::PathMetrics::default()
         }
         fn rx_datagrams(&self) -> u64 {
-            0
+            self.rx.load(Ordering::SeqCst)
         }
         async fn open_stream(&self) -> Result<Box<dyn MeshStream>, proxenos_ipc::MeshError> {
+            let takes = self.open_ms.load(Ordering::SeqCst);
+            if takes > 0 {
+                tokio::time::sleep(Duration::from_millis(takes)).await;
+            }
             // Guard dropped before any await (Send-future discipline).
             let next = self.streams.lock().unwrap().pop();
             next.ok_or_else(|| proxenos_ipc::MeshError::Stream("seeded streams exhausted".into()))
@@ -7110,6 +7200,12 @@ mod tests {
             self.closes.lock().unwrap().push((code, reason.to_vec()));
         }
         async fn closed(&self) -> proxenos_ipc::CloseCause {
+            if self.peer_closed.load(Ordering::SeqCst) {
+                return proxenos_ipc::CloseCause::Peer {
+                    code: 0,
+                    reason: b"closed".to_vec(),
+                };
+            }
             std::future::pending().await
         }
     }
@@ -7301,7 +7397,7 @@ mod tests {
     }
 
     /// gortyn/4.6 review F-56: a CACHED connection whose `open_stream`
-    /// never completes is treated as stale at the first-frame deadline, and
+    /// never completes is treated as stale at the cached bound, and
     /// the leg falls through to a fresh dial (here into a transport that
     /// cannot reach the peer) — it answers, rather than parking the caller.
     #[tokio::test(start_paused = true)]
@@ -7334,6 +7430,209 @@ mod tests {
             answer.map(|_| ())
         );
         leg.abort();
+    }
+
+    /// One dial over a cached connection, on paused time: the leg's answer,
+    /// when it came, and whether it registered a fresh connection.
+    async fn dial_cached(
+        conn: Arc<DialerConn>,
+    ) -> (Duration, Result<AgentDialed, MeshCallError>, bool) {
+        let (loop_tx, mut loop_rx) = mpsc::channel(8);
+        let (reply, rx) = oneshot::channel();
+        let transport = inert_transport().await;
+        let started = tokio::time::Instant::now();
+        let leg = tokio::spawn(dial(
+            transport,
+            [7u8; 32],
+            None,
+            vec![],
+            Some(conn),
+            agent_open(),
+            loop_tx,
+            reply,
+        ));
+        let answer = tokio::time::timeout(FIRST_FRAME_TIMEOUT * 3, rx)
+            .await
+            .expect("the leg answers")
+            .unwrap();
+        let took = started.elapsed();
+        leg.await.unwrap();
+        (took, answer, loop_rx.try_recv().is_ok())
+    }
+
+    /// The far end of a cached stream: bump the connection's receive count
+    /// `heard_after`, then, where there is one, write `answer` after its own
+    /// delay. The stream stays open until the returned task is dropped.
+    fn far_end(
+        conn: Arc<DialerConn>,
+        mut theirs: tokio::io::DuplexStream,
+        heard_after: Option<Duration>,
+        answer: Option<(Duration, Vec<u8>)>,
+    ) -> tokio::task::JoinHandle<()> {
+        tokio::spawn(async move {
+            if let Some(after) = heard_after {
+                tokio::time::sleep(after).await;
+                conn.rx.fetch_add(1, Ordering::SeqCst);
+            }
+            if let Some((after, bytes)) = answer {
+                tokio::time::sleep(after).await;
+                theirs.write_all(&bytes).await.unwrap();
+            }
+            std::future::pending::<()>().await;
+        })
+    }
+
+    const HEARD_AT: Duration = Duration::from_secs(1);
+
+    /// owed/release-readiness/t13/23: a cached connection that hears NOTHING
+    /// from its peer is given up at exactly 10 s, whichever step it is in, and
+    /// the answer is the fresh dial's error (the inert transport's `mesh dial`
+    /// failure), never the cached step's own timeout. The open and the frames
+    /// share one start: a slow open does not buy a second 10 s. The bound is
+    /// written out, so a longer one fails here.
+    #[tokio::test(start_paused = true)]
+    async fn a_silent_cached_agent_conn_is_given_up_at_ten_seconds() {
+        const NEVER: u64 = 3_600_000;
+        for (step, open_ms) in [("open", NEVER), ("decision", 0), ("a slow open", 6_000)] {
+            let (theirs, ours) = tokio::io::duplex(1 << 16);
+            let ours = PlainMeshStream::new(ours);
+            let reset = ours.reset_observer();
+            let (conn, closes) = DialerConn::new(vec![Box::new(ours) as Box<dyn MeshStream>]);
+            conn.open_ms.store(open_ms, Ordering::SeqCst);
+            let far = far_end(conn.clone(), theirs, None, None);
+            let (took, answer, _) = dial_cached(conn).await;
+            assert_eq!(took, Duration::from_secs(10), "{step}");
+            assert!(
+                matches!(&answer, Err(MeshCallError::Unreachable(m)) if m.starts_with("mesh dial")),
+                "{step}: got {:?}",
+                answer.map(|_| ())
+            );
+            assert_eq!(
+                reset.load(Ordering::SeqCst),
+                open_ms != NEVER,
+                "{step}: a stream that was opened is reset"
+            );
+            assert!(
+                closes.lock().unwrap().is_empty(),
+                "{step}: the leg never closes it"
+            );
+            far.abort();
+        }
+    }
+
+    /// The other half: a connection that HAS heard from its peer is alive,
+    /// however slow, so it is never replaced. Unanswered, it ends the request
+    /// at the first-frame deadline with that step's own error; answered at
+    /// 12 s, past the cached bound, it is reused.
+    #[tokio::test(start_paused = true)]
+    async fn a_heard_cached_agent_conn_is_waited_for_and_never_replaced() {
+        let accepted = framed(&AgentDecision {
+            body: Some(agent_decision::Body::Accepted(AgentAccepted {})),
+        });
+        for (row, open_ms, answer, want) in [
+            ("open", 3_600_000, None, Err("agent stream open timed out")),
+            ("decision", 0, None, Err("agent decision timed out")),
+            (
+                "answered late",
+                0,
+                Some((Duration::from_secs(11), accepted)),
+                Ok(()),
+            ),
+        ] {
+            let (theirs, ours) = tokio::io::duplex(1 << 16);
+            let (conn, closes) = DialerConn::new(vec![
+                Box::new(PlainMeshStream::new(ours)) as Box<dyn MeshStream>
+            ]);
+            conn.open_ms.store(open_ms, Ordering::SeqCst);
+            let far = far_end(conn.clone(), theirs, Some(HEARD_AT), answer);
+            let (took, answer, registered) = dial_cached(conn).await;
+            match want {
+                Ok(()) => {
+                    assert_eq!(took, Duration::from_secs(12), "{row}");
+                    assert!(
+                        answer.unwrap_or_else(|e| panic!("{row}: {e}")).reused,
+                        "{row}"
+                    );
+                }
+                Err(message) => {
+                    assert_eq!(took, FIRST_FRAME_TIMEOUT, "{row}");
+                    assert!(
+                        matches!(&answer, Err(MeshCallError::Unreachable(m)) if m == message),
+                        "{row}: got {:?}",
+                        answer.map(|_| ())
+                    );
+                }
+            }
+            assert!(!registered, "{row}: no fresh dial");
+            assert!(closes.lock().unwrap().is_empty(), "{row}: not closed");
+            far.abort();
+        }
+    }
+
+    /// A stream that ends with no decision, on a connection that was heard:
+    /// the stream's own failure while the connection is open, and a cache miss
+    /// once the peer has closed it, whose close is itself a datagram heard.
+    #[tokio::test(start_paused = true)]
+    async fn an_ended_cached_agent_stream_is_a_miss_only_on_a_closed_conn() {
+        for (peer_closed, fresh) in [(false, false), (true, true)] {
+            let (theirs, ours) = tokio::io::duplex(1 << 16);
+            let (conn, _closes) = DialerConn::new(vec![
+                Box::new(PlainMeshStream::new(ours)) as Box<dyn MeshStream>
+            ]);
+            conn.peer_closed.store(peer_closed, Ordering::SeqCst);
+            let far = far_end(conn.clone(), theirs, Some(HEARD_AT), None);
+            tokio::spawn(async move {
+                tokio::time::sleep(HEARD_AT * 2).await;
+                far.abort();
+            });
+            let (took, answer, _) = dial_cached(conn).await;
+            assert_eq!(took, HEARD_AT * 2, "peer_closed={peer_closed}");
+            let Err(MeshCallError::Unreachable(m)) = answer else {
+                panic!("peer_closed={peer_closed}: a path fault is Unreachable");
+            };
+            assert_eq!(
+                m.starts_with("mesh dial"),
+                fresh,
+                "peer_closed={peer_closed}: {m}"
+            );
+        }
+    }
+
+    /// What the key-holding seat wrote is final, even when it closed the
+    /// connection right after: a wire violation is `Protocol` and resets, a
+    /// refusal is the refusal, and neither is dialed again.
+    #[tokio::test(start_paused = true)]
+    async fn a_cached_agent_conns_own_frame_is_final_even_if_it_then_closed() {
+        let refused = framed(&AgentDecision {
+            body: Some(agent_decision::Body::Refused(AgentRefused {
+                reason: "peer_stream_limit".into(),
+            })),
+        });
+        for (row, frame) in [
+            ("a violation", framed_claim(AGENT_OPEN_MAX_LEN + 1, b"x")),
+            ("a refusal", refused),
+        ] {
+            let (theirs, ours) = tokio::io::duplex(1 << 16);
+            let ours = PlainMeshStream::new(ours);
+            let reset = ours.reset_observer();
+            let (conn, _closes) = DialerConn::new(vec![Box::new(ours) as Box<dyn MeshStream>]);
+            conn.peer_closed.store(true, Ordering::SeqCst);
+            let answer = Some((Duration::ZERO, frame));
+            let far = far_end(conn.clone(), theirs, Some(HEARD_AT), answer);
+            let (took, answer, _) = dial_cached(conn).await;
+            assert_eq!(took, HEARD_AT, "{row}");
+            match answer {
+                Err(MeshCallError::Protocol(_)) => {
+                    assert_eq!(row, "a violation");
+                    assert!(reset.load(Ordering::SeqCst), "{row}: the stream is reset");
+                }
+                Err(MeshCallError::Refused(reason)) => {
+                    assert_eq!((row, reason.as_str()), ("a refusal", "peer_stream_limit"));
+                }
+                other => panic!("{row}: got {:?}", other.map(|_| ())),
+            }
+            far.abort();
+        }
     }
 
     /// gortyn/4.6 review F-57: the agent dial leg's twin of the ssh leg's

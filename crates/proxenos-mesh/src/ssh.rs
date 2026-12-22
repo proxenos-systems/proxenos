@@ -653,7 +653,10 @@ const _: () =
 /// `relay_liveness` rig in `proxenos-agora`, 2026-10-29); idle, under
 /// 100 ms. 10 s covers the 125 kB/s case and keeps a wedged connection's
 /// recovery (the bound plus one fresh dial) inside the client's 30 s.
-const CACHED_ANSWER_TIMEOUT: Duration = Duration::from_secs(10);
+///
+/// The agent leg (`ssh_agent::dial`) runs its cached exchange under the same
+/// test and the same bound (owed/release-readiness/t13/23).
+pub(crate) const CACHED_ANSWER_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The dial leg's success payload: the RAW admitted stream (raw from byte 0
 /// past the decision frame — proxd never terminates SSH, the caller pumps),
@@ -906,8 +909,10 @@ async fn cached_exchange(
     target_service: &str,
 ) -> Option<SshDialReply> {
     let started = tokio::time::Instant::now();
+    let others = Some(others);
     let heard = Heard::now(conn, others);
-    let mut stream = match wait_heard(conn, others, heard, started, conn.open_stream()).await {
+    let opened = wait_heard("ssh", conn, others, heard, started, conn.open_stream()).await;
+    let mut stream = match opened {
         Waited::Done(Ok(stream)) => stream,
         Waited::Done(Err(_)) | Waited::Silent => return None,
         Waited::Unanswered => {
@@ -919,7 +924,7 @@ async fn cached_exchange(
     let open = SshOpenFrame {
         target_service: target_service.to_owned(),
     };
-    let exchanged = wait_heard(conn, others, heard, started, async {
+    let exchanged = wait_heard("ssh", conn, others, heard, started, async {
         write_frame(&mut *stream, &open).await?;
         read_frame::<_, SshDecision>(&mut *stream).await
     })
@@ -952,31 +957,31 @@ async fn cached_exchange(
 
 /// Whether `conn` has already closed — one poll of [`MeshConn::closed`],
 /// never a wait (`timeout` polls the inner future before its deadline).
-async fn is_closed(conn: &dyn MeshConn) -> bool {
+pub(crate) async fn is_closed(conn: &dyn MeshConn) -> bool {
     tokio::time::timeout(Duration::ZERO, conn.closed())
         .await
         .is_ok()
 }
 
 /// Receive counts at one moment: the cached connection's own, and the sum
-/// over the peer's other registered connections.
+/// over the peer's other registered connections, where the leg was given them.
 #[derive(Clone, Copy)]
-struct Heard {
-    this: u64,
-    others: u64,
+pub(crate) struct Heard {
+    pub(crate) this: u64,
+    others: Option<u64>,
 }
 
 impl Heard {
-    fn now(conn: &dyn MeshConn, others: &[Arc<dyn MeshConn>]) -> Self {
+    pub(crate) fn now(conn: &dyn MeshConn, others: Option<&[Arc<dyn MeshConn>]>) -> Self {
         Self {
             this: conn.rx_datagrams(),
-            others: others.iter().map(|c| c.rx_datagrams()).sum(),
+            others: others.map(|o| o.iter().map(|c| c.rx_datagrams()).sum()),
         }
     }
 }
 
 /// How a cached-path step ended under [`wait_heard`].
-enum Waited<T> {
+pub(crate) enum Waited<T> {
     Done(T),
     /// Nothing arrived from the peer by [`CACHED_ANSWER_TIMEOUT`]: dead.
     Silent,
@@ -990,9 +995,14 @@ enum Waited<T> {
 /// read — on to `FIRST_FRAME_TIMEOUT` from `started`. The step's future is
 /// kept across the two waits, never dropped and restarted, so a frame half
 /// read at the first deadline is not lost.
-async fn wait_heard<F: std::future::Future>(
+///
+/// `leg` names the caller in the two log lines. `others` is `None` for a leg
+/// that was not given the peer's other connections: the lines then leave those
+/// fields out, rather than print a count nobody took.
+pub(crate) async fn wait_heard<F: std::future::Future>(
+    leg: &str,
     conn: &dyn MeshConn,
-    others: &[Arc<dyn MeshConn>],
+    others: Option<&[Arc<dyn MeshConn>]>,
     heard: Heard,
     started: tokio::time::Instant,
     step: F,
@@ -1008,11 +1018,11 @@ async fn wait_heard<F: std::future::Future>(
             target: "mesh",
             peer = %hex(&conn.peer_id()),
             rx_datagrams = now.this,
-            others = others.len(),
+            others = others.map(<[_]>::len),
             others_rx_before = heard.others,
             others_rx = now.others,
             path_kind,
-            "ssh cached connection silent at the cached bound; dialing fresh"
+            "{leg} cached connection silent at the cached bound; dialing fresh"
         );
         return Waited::Silent;
     }
@@ -1021,11 +1031,11 @@ async fn wait_heard<F: std::future::Future>(
         peer = %hex(&conn.peer_id()),
         rx_datagrams_before = heard.this,
         rx_datagrams = now.this,
-        others = others.len(),
+        others = others.map(<[_]>::len),
         others_rx_before = heard.others,
         others_rx = now.others,
         path_kind,
-        "ssh cached connection slow but heard from its peer; waiting on it"
+        "{leg} cached connection slow but heard from its peer; waiting on it"
     );
     match tokio::time::timeout_at(started + FIRST_FRAME_TIMEOUT, &mut step).await {
         Ok(out) => Waited::Done(out),
@@ -2680,6 +2690,92 @@ mod dial_tests {
             );
             drop(held);
             leg.abort();
+        }
+    }
+
+    /// One event's message and the names of the other fields it recorded.
+    type Seen = (String, Vec<String>);
+
+    #[derive(Clone, Default)]
+    struct Events(Arc<Mutex<Vec<Seen>>>);
+
+    struct Fields<'a>(&'a mut Seen);
+
+    impl tracing::field::Visit for Fields<'_> {
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            match field.name() {
+                "message" => self.0.0 = format!("{value:?}"),
+                name => self.0.1.push(name.to_string()),
+            }
+        }
+    }
+
+    impl tracing::Subscriber for Events {
+        fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+        fn event(&self, event: &tracing::Event<'_>) {
+            let mut seen = (String::new(), Vec::new());
+            event.record(&mut Fields(&mut seen));
+            self.0.lock().unwrap().push(seen);
+        }
+        fn enter(&self, _: &tracing::span::Id) {}
+        fn exit(&self, _: &tracing::span::Id) {}
+    }
+
+    /// The silence test's two lines name the leg that waited. A leg that was
+    /// not given the peer's other connections leaves their fields out; one
+    /// that was, and found none, logs the zero it counted.
+    #[tokio::test(start_paused = true)]
+    async fn the_silence_lines_name_the_leg_and_only_the_counts_it_took() {
+        const COUNTS: [&str; 3] = ["others", "others_rx_before", "others_rx"];
+        let agent_open = crate::ssh_agent::AgentOpen {
+            correlation_id: "a-test".into(),
+            principal: None,
+        };
+        for (leg, counted) in [("ssh", true), ("agent", false)] {
+            for (heard, line) in [
+                (
+                    false,
+                    "cached connection silent at the cached bound; dialing fresh",
+                ),
+                (
+                    true,
+                    "cached connection slow but heard from its peer; waiting on it",
+                ),
+            ] {
+                let events = Events::default();
+                let _logged = tracing::subscriber::set_default(events.clone());
+                let conn = WedgedConn::default();
+                let hears = async {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    conn.rx.fetch_add(u64::from(heard), Ordering::SeqCst);
+                };
+                let waits = async {
+                    match leg {
+                        "ssh" => drop(cached_exchange(&conn, &[], "ssh").await),
+                        _ => drop(crate::ssh_agent::cached_exchange(&conn, &agent_open).await),
+                    }
+                };
+                tokio::join!(hears, waits);
+                let events = events.0.lock().unwrap().clone();
+                let (_, fields) = events
+                    .iter()
+                    .find(|(message, _)| *message == format!("{leg} {line}"))
+                    .unwrap_or_else(|| panic!("{leg}, heard={heard}: got {events:?}"));
+                for count in COUNTS {
+                    assert_eq!(
+                        fields.iter().any(|f| f == count),
+                        counted,
+                        "{leg}, heard={heard}: {count} in {fields:?}"
+                    );
+                }
+            }
         }
     }
 

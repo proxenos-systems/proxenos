@@ -4156,7 +4156,7 @@ impl SupervisorCore {
             {
                 self.terminate(
                     key,
-                    Input::TransportError("agent cached open_stream failed".into()),
+                    Input::TransportError("agent cached connection did not answer".into()),
                     Some((CLOSE_SHUTDOWN, b"agent-cache-stale")),
                 );
             } else {
