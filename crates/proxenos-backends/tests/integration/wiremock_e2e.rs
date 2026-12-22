@@ -256,3 +256,84 @@ async fn malformed_status_marks_unreachable_and_preserves_known_state() {
     assert_eq!(b.memory_ceiling_bytes, Some(115_448_725_504));
     assert_eq!(registry.list_pools(true).await.unwrap().len(), 11);
 }
+
+/// Serve `WARM` to the first probe and `second` to every later one, run two
+/// reconcile passes, and return the second pass's report with the reachability
+/// and the pool count it left. `/health` passes throughout.
+async fn second_pass_after_warm(
+    second: &str,
+) -> (proxenos_backends::ReconcileReport, Reachability, usize) {
+    let server = MockServer::start().await;
+    mount_liveness_and_version(&server).await;
+    Mock::given(method("GET"))
+        .and(path("/v1/models/status"))
+        .respond_with(json_200(WARM))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v1/models/status"))
+        .respond_with(json_200(second))
+        .with_priority(2)
+        .mount(&server)
+        .await;
+
+    let (_tmp, _store, _audit, reg, actor) = open_registry().await;
+    let ch = cred_harness().await;
+    let id = reg
+        .register_backend(
+            backend_config("local", &format!("{}/v1", server.uri())),
+            actor,
+        )
+        .await
+        .unwrap();
+    let registry: Arc<dyn PoolRegistry> = Arc::new(reg);
+    let adapters = mlx_adapters();
+
+    let first = reconcile_pools(&registry, &adapters, &ch.resolver)
+        .await
+        .unwrap();
+    assert_eq!(first.pools_upserted, 11, "the first pass seeds the pools");
+    let report = reconcile_pools(&registry, &adapters, &ch.resolver)
+        .await
+        .unwrap();
+    let reachability = registry
+        .get_backend(&id)
+        .await
+        .unwrap()
+        .unwrap()
+        .reachability;
+    let pools = registry.list_pools(true).await.unwrap().len();
+    (report, reachability, pools)
+}
+
+/// owed t13/29: `models` is `#[serde(default)]`, so each of these 200 bodies
+/// parses to no models. That is a fault, never zero pools.
+#[tokio::test]
+async fn an_empty_model_list_marks_unreachable_and_keeps_pools() {
+    for body in [
+        r#"{"models":[]}"#,
+        "{}",
+        r#"{"error":{"message":"server is starting"}}"#,
+    ] {
+        let (report, reachability, pools) = second_pass_after_warm(body).await;
+        assert_eq!(pools, 11, "{body}: the pools stay");
+        assert_eq!(report.pools_removed, 0, "{body}");
+        assert_eq!(report.backends_unreachable, 1, "{body}");
+        assert_eq!(report.backend_errors, 0, "{body}");
+        assert_eq!(reachability, Reachability::Unreachable, "{body}");
+    }
+}
+
+/// The rule reads the RAW list: one that names only an embedding model is a
+/// complete answer, so the generative pools it no longer names go.
+#[tokio::test]
+async fn a_list_of_only_embedding_models_is_reachable_and_removes_pools() {
+    let (report, reachability, pools) =
+        second_pass_after_warm(r#"{"models":[{"id":"embed","model_type":"embedding"}]}"#).await;
+    assert_eq!(reachability, Reachability::Reachable);
+    assert_eq!(report.backends_unreachable, 0);
+    assert_eq!(report.pools_removed, 11);
+    assert_eq!(pools, 0);
+}

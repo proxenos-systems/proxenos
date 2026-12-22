@@ -117,13 +117,15 @@ name, for your alias to one, and for an alias with no size floor, such as
 but the answer stays `503` until the engine is back, or until you fix its
 credential or remove it.
 
+An engine that answers with an empty model list counts as down too. If you
+deleted its last model, requests for it get the `503` until you add a model or
+remove the engine.
+
 These return a `404` instead:
 
 - a size-floor alias such as `proxenos/mid`, while its engine is down;
 - an alias to a hosted provider's model, while that provider is down or
   refuses its key;
-- a model on LM Studio or oMLX, while that engine answers with an empty model
-  list;
 - a model on another seat, if its engine was already down when this seat
   started or first reached that seat, until the engine is back;
 - a model that was removed, disabled here, or never registered.
