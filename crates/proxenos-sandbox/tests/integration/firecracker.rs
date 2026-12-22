@@ -3662,8 +3662,8 @@ ls -la /scratch/bunapp/node_modules/.bin/ 2>&1 | head -5
     // ABSENT pin was also seen on 1.4.2 in PR #865's CI) — but NOT because of
     // the symlink policy (its `.bin` target is relative-contained too, per
     // the mechanism arm); that cause was bun-specific and undiagnosed. On
-    // bun 1.4.4 bun reports the install complete and `-x` finds the `.bin`
-    // (the bin is not run through the share). Recorded, not chased.
+    // bun 1.4.4 bun reports the install complete and its `.bin` runs. Recorded,
+    // not chased.
     let outcome = r#"
 export HOME=/scratch/home; export TMPDIR=/scratch/tmp
 export PATH=/usr/local/bin:/usr/bin:/bin
@@ -3673,7 +3673,7 @@ echo "NPM-ON-SHARE rc=$?"
 tail -4 /scratch/npm.log
 ls -la node_modules/.bin/ 2>&1 | head -3
 [ -L node_modules/.bin/probe-tool ] && echo "NPM-SHARE-BIN: SYMLINK" || echo "NPM-SHARE-BIN: $([ -e node_modules/.bin/probe-tool ] && echo OTHER || echo ABSENT)"
-[ -x node_modules/.bin/probe-tool ] && node_modules/.bin/probe-tool 2>&1 | head -2
+echo "NPM-SHARE-RUN: $(node_modules/.bin/probe-tool 2>&1 | head -2)"
 
 mkdir -p /workspace/bunapp && cd /workspace/bunapp && echo '{"name":"b","version":"1.0.0"}' > package.json
 # Redirect to a log so $? is BUN's own rc, not a pipeline tail's.
@@ -3682,6 +3682,7 @@ echo "BUN-ON-SHARE rc=$?"
 tail -6 /scratch/bun.log
 ls -la node_modules/.bin/ 2>&1 | head -3
 [ -x node_modules/.bin/probe-tool ] && echo "BUN-SHARE-BIN: USABLE" || echo "BUN-SHARE-BIN: ABSENT"
+echo "BUN-SHARE-RUN: $(node_modules/.bin/probe-tool 2>&1 | head -2)"
 "#;
     let o = exec_with_wall(&fx, sandbox.id, &["sh", "-c", outcome], vec![], long).await;
     eprintln!(
@@ -3804,7 +3805,7 @@ echo "SHADOW-HOSTVIEW: source visible to host, node_modules is guest-private"
          outcome was:\n{oo}"
     );
     assert!(
-        oo.contains("probe-tool ok"),
+        oo.contains("NPM-SHARE-RUN: probe-tool ok"),
         "npm's .bin must execute through the share; outcome was:\n{oo}"
     );
     // The registry-shaped path is proven independently by the (a0) tarball
@@ -3820,13 +3821,17 @@ echo "SHADOW-HOSTVIEW: source visible to host, node_modules is guest-private"
     // `-x` finds the `.bin` (USABLE), so this record flipped, as it said a
     // future bun would (CI run 44504943005, job 135497235716; the control,
     // where the ABSENT pin passed, is job 135254340056). USABLE is the `-x`
-    // test only: the bin is NOT run through the share here, and why 1.4.4
-    // differs is not diagnosed.
+    // test; BUN-SHARE-RUN runs the bin through the share. Why 1.4.4 differs is
+    // not diagnosed.
     assert!(
         oo.contains("BUN-SHARE-BIN: USABLE"),
         "recorded: bun 1.4.4's file:-dep install leaves a .bin that passes -x \
          on the share (ABSENT on bun 1.3.14 (2026-07-21) and on 1.4.2 (PR \
          #865's CI)); outcome was:\n{oo}"
+    );
+    assert!(
+        oo.contains("BUN-SHARE-RUN: probe-tool ok"),
+        "bun's .bin must execute through the share; outcome was:\n{oo}"
     );
 
     fx.backend
