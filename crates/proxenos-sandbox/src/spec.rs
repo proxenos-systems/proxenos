@@ -25,9 +25,8 @@ use std::time::Duration;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SandboxKindRequest {
-    /// Let the registry pick `NativeLinux` on Linux/WSL or
-    /// `NativeMacOsVm` on macOS, based on host OS and available
-    /// features.
+    /// The Linux container tier (`NativeLinux`), opt-in there (ADR 0038).
+    /// macOS and Windows have no container tier and refuse it.
     Native,
     /// Reserved for the WASM component host (`docs/future/0017`) — a sibling
     /// execution primitive sharing the management plane, not a process-trait
@@ -37,10 +36,8 @@ pub enum SandboxKindRequest {
     /// 0023): "at least a separate kernel", not a specific VMM. Linux
     /// requires the Firecracker micro-VM tier (a typed refusal when
     /// the tier is absent — never a silent container downgrade);
-    /// macOS/Windows resolve it identically to [`Native`] (the VM is
-    /// already the only primitive there, so the floor is met).
-    ///
-    /// [`Native`]: SandboxKindRequest::Native
+    /// macOS and Windows resolve it to the platform VM, their only
+    /// primitive.
     NativeVm,
 }
 

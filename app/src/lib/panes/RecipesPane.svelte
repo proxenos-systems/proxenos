@@ -181,6 +181,11 @@
    * cannot change under a running app). */
   let hostPlatform = $state("");
   void hostOs().then((os) => (hostPlatform = os));
+  /** macOS and Windows have no container tier: proxd refuses a recipe that
+   * asks for one there, so the editor never writes one (t7/13). */
+  const noContainerTier = $derived(
+    hostPlatform === "macos" || hostPlatform === "windows",
+  );
 
   const sandboxRecipeName = $derived(
     new Map(launches.map((l) => [l.sandbox_id, l.recipe_name])),
@@ -948,6 +953,19 @@
     return bytes / 1024 ** 3;
   }
 
+  /** The (i) of Require virtualized: what the stored request means here. */
+  function virtualizedHelp(kind: string): string {
+    if (kind === "wasm") {
+      return "This recipe requests the WASM host, which was set outside this editor and is kept as stored.";
+    }
+    if (!noContainerTier) {
+      return "Requests a virtualized sandbox, the default for new recipes. When off, the recipe asks for a container, which this seat refuses unless its operator has enabled containers. This is a request; it does not name the backend.";
+    }
+    return kind === "native_vm"
+      ? "Every sandbox on this computer runs virtualized, so this is always on."
+      : "This recipe asks for a container, which this computer does not have, so it will not launch. It may have been saved without a choice. Turn this on and save to fix it.";
+  }
+
   /** Dropdown options for a numeric field: the realistic ladder plus
    * the current value (so an off-ladder recipe renders honestly). */
   function withCurrent(ladder: number[], current: number): number[] {
@@ -1382,22 +1400,26 @@
 
     <!-- PRD ux.md W-A (0142, the CLI-only controls). Both ALWAYS mounted;
          an unavailable combination is disabled and explained in its (i),
-         never silently rewritten. -->
+         never silently rewritten: with no container tier here, the box locks
+         once on, and a stored container recipe shows it off, with a warning,
+         until the operator turns it on. -->
     <div class="grid2 request-row">
       <label class="check">
         <input
           type="checkbox"
           checked={editing.kind_requested === "native_vm"}
-          disabled={editing.kind_requested === "wasm"}
+          disabled={editing.kind_requested === "wasm" ||
+            (noContainerTier && editing.kind_requested === "native_vm")}
           onchange={(e) => {
             if (editing && editing.kind_requested !== "wasm")
               editing.kind_requested = e.currentTarget.checked ? "native_vm" : "native";
           }}
         />
         Require virtualized<Info
-          text={editing.kind_requested === "wasm"
-            ? "This recipe requests the WASM host, which was set outside this editor and is kept as stored."
-            : "Requests a virtualized sandbox, the default for new recipes. When off, the seat's default applies: on macOS and Windows that is virtualized too, and on Windows it also keeps the harness home's tools and logins between launches; on Linux it is a container, which the seat refuses unless its operator has enabled containers. This is a request; it does not name the backend."}
+          text={virtualizedHelp(editing.kind_requested)}
+          glyph={noContainerTier && editing.kind_requested === "native"
+            ? "warning"
+            : "info"}
         />
       </label>
       <label>

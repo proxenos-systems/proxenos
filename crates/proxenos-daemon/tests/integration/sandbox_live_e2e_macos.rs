@@ -73,7 +73,7 @@ fn macos_skip_reason() -> Option<&'static str> {
 /// RO reads AND the credential-ordering fix in a single create→exec.
 fn macos_workspace_credential_spec(workspace: &std::path::Path, handle_id: &str) -> Vec<u8> {
     sbx::SandboxSpecProto {
-        kind_requested: sbx::SandboxKindRequestProto::SandboxKindRequestNative as i32,
+        kind_requested: sbx::SandboxKindRequestProto::SandboxKindRequestNativeVm as i32,
         limits: Some(minimal_limits()),
         mounts: vec![bind_mount(workspace, "/workspace", true)],
         env: vec![sbx::EnvEntryProto {
@@ -855,7 +855,7 @@ async fn live_macos_dns_allow_list_egress_denies() -> Result<()> {
         // No daemon-socket mount: the AVF guest reaches the daemon (and the
         // egress proxy) over vsock, never a bind-mounted socket.
         let spec = sbx::SandboxSpecProto {
-            kind_requested: sbx::SandboxKindRequestProto::SandboxKindRequestNative as i32,
+            kind_requested: sbx::SandboxKindRequestProto::SandboxKindRequestNativeVm as i32,
             limits: Some(minimal_limits()),
             mounts: vec![],
             env: vec![],
@@ -995,7 +995,7 @@ async fn live_macos_dns_allow_list_egress_allows() -> Result<()> {
         np_cap = issue_network_policy(&mut d, policy, "live-macos-egress-allow-np").await?;
 
         let spec = sbx::SandboxSpecProto {
-            kind_requested: sbx::SandboxKindRequestProto::SandboxKindRequestNative as i32,
+            kind_requested: sbx::SandboxKindRequestProto::SandboxKindRequestNativeVm as i32,
             limits: Some(minimal_limits()),
             mounts: vec![],
             env: vec![],
@@ -1153,7 +1153,7 @@ async fn live_macos_real_internet_git_clone_allows() -> Result<()> {
         // vsock); a tmpfs at the pre-baked `/scratch` mountpoint gives git a
         // writable clone destination on the read-only rootdisk.
         let spec = sbx::SandboxSpecProto {
-            kind_requested: sbx::SandboxKindRequestProto::SandboxKindRequestNative as i32,
+            kind_requested: sbx::SandboxKindRequestProto::SandboxKindRequestNativeVm as i32,
             limits: Some(minimal_limits()),
             mounts: vec![tmpfs_mount("/scratch", 64 * 1024 * 1024)],
             env: vec![],
@@ -1315,7 +1315,7 @@ async fn live_macos_real_internet_git_clone_denies() -> Result<()> {
         let np_cap = issue_network_policy(&mut d, policy, "live-macos-git-deny-np").await?;
 
         let spec = sbx::SandboxSpecProto {
-            kind_requested: sbx::SandboxKindRequestProto::SandboxKindRequestNative as i32,
+            kind_requested: sbx::SandboxKindRequestProto::SandboxKindRequestNativeVm as i32,
             limits: Some(minimal_limits()),
             mounts: vec![tmpfs_mount("/scratch", 64 * 1024 * 1024)],
             env: vec![],
@@ -1569,7 +1569,7 @@ async fn live_macos_egress_group_smoke() -> Result<()> {
         let policy_proto = proxenos_capabilities::network_policy_to_proto(&policy);
         let np_cap = issue_network_policy(&mut d, policy.clone(), case.id).await?;
         let spec = sbx::SandboxSpecProto {
-            kind_requested: sbx::SandboxKindRequestProto::SandboxKindRequestNative as i32,
+            kind_requested: sbx::SandboxKindRequestProto::SandboxKindRequestNativeVm as i32,
             limits: Some(sbx::ResourceLimitsProto {
                 memory_bytes: 6 << 30,
                 cpu_millicores: 2000,

@@ -3983,6 +3983,10 @@ its `state.db`: the same mesh identity and config with a fresh store
   Windows: `agent_socket_platform_door_refuses_on_windows_only` and
   `translate_windows_mounts_refuses_the_agent_socket_directive_verbatim`
   (splice: P4-33j's). No new splice.
+  Superseded in part by release-readiness t7/13, 2026-12-22: a container
+  recipe on Windows is now refused `unavailable` at launch, before this
+  refusal is reached. The separate-kernel leg, a raw create and both pins
+  are unchanged.
 - **P4-54e — `enable` writes no `IdentityAgent` line and refuses the flag.**
   OBSERVED at `25358370`.
   - With `HOME` set to an empty directory, `proxenos-ssh enable` exits 0. The

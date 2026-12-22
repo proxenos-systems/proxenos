@@ -237,7 +237,7 @@
 
 **[117](./117-an-attenuated-capabilitys-expiry-and-binding-are-not-bounded-by-its-parents.md)** an attenuated capability's expiry and binding are not bounded by its parent's — Owed · defect · low · second-opinion.
 
-**[118](./118-a-coordinator-connections-path-at-connect-is-unmeasured.md)** A coordinator connection's path at connect is unmeasured, and the relay check runs on it — Owed · hardening · medium · later-phase.
+**[118](./118-a-coordinator-connections-path-at-connect-is-unmeasured.md)** The relay ceiling is not applied to a relay that LAN discovery returns — Owed · defect · medium · later-phase.
 
 **[119](./119-a-utf-16-file-with-no-bom-is-read-as-a-binary-by-the-address-check.md)** A UTF-16 file with no BOM is read as a binary by the address check — Owed · defect · low · fix-optimization.
 
@@ -412,6 +412,66 @@
 <!-- owed/release-readiness/t13/204: unfiled -->
 
 **[205](./205-no-test-covers-a-silent-ssh-agent-connection-whose-stream-ends-while-it-is-open.md)** no test covers a silent SSH-agent connection whose stream ends while it is open — Owed · hardening · cost.
+
+<!-- owed/release-readiness/t13/206: unfiled -->
+
+<!-- owed/release-readiness/t13/207: unfiled -->
+
+<!-- owed/release-readiness/t13/208: unfiled -->
+
+<!-- owed/release-readiness/t13/209: unfiled -->
+
+<!-- owed/release-readiness/t13/210: unfiled -->
+
+<!-- owed/release-readiness/t13/211: unfiled -->
+
+<!-- owed/release-readiness/t13/212: unfiled -->
+
+<!-- owed/release-readiness/t13/213: unfiled -->
+
+<!-- owed/release-readiness/t13/214: unfiled -->
+
+<!-- owed/release-readiness/t13/215: unfiled -->
+
+<!-- owed/release-readiness/t13/216: unfiled -->
+
+<!-- owed/release-readiness/t13/217: unfiled -->
+
+<!-- owed/release-readiness/t13/218: unfiled -->
+
+<!-- owed/release-readiness/t13/219: unfiled -->
+
+<!-- owed/release-readiness/t13/220: unfiled -->
+
+<!-- owed/release-readiness/t13/191: unfiled -->
+
+<!-- owed/release-readiness/t13/192: unfiled -->
+
+<!-- owed/release-readiness/t13/193: unfiled -->
+
+<!-- owed/release-readiness/t13/194: unfiled -->
+
+<!-- owed/release-readiness/t13/195: unfiled -->
+
+<!-- owed/release-readiness/t13/196: unfiled -->
+
+<!-- owed/release-readiness/t13/197: unfiled -->
+
+<!-- owed/release-readiness/t13/198: unfiled -->
+
+<!-- owed/release-readiness/t13/199: unfiled -->
+
+<!-- owed/release-readiness/t13/200: unfiled -->
+
+<!-- owed/release-readiness/t13/201: unfiled -->
+
+<!-- owed/release-readiness/t13/202: unfiled -->
+
+**[203](./203-a-seat-can-go-back-to-a-relay-that-its-ceiling-no-longer-permits.md)** a seat can go back to a relay that its ceiling no longer permits — Owed · defect · minor · later-phase.
+
+**[204](./204-nothing-warns-about-a-mesh-entry-that-names-no-relay.md)** nothing warns about a mesh entry that names no relay — Owed · hardening · cost.
+
+<!-- owed/release-readiness/t13/205: unfiled -->
 
 <!-- owed/release-readiness/t13/206: unfiled -->
 

@@ -1769,9 +1769,16 @@ pub async fn wait_pid_gone(pid: i64, timeout: Duration) -> bool {
 }
 
 // =============================================================================
-// Spec builders (kind_requested = Native is platform-dispatched to the
-// backend the daemon composes — libcontainer on Linux, AVF on macOS).
+// Spec builders
 // =============================================================================
+
+/// The kind that names this host's own live tier: the container on Linux,
+/// the VM on macOS and Windows, which have no container tier.
+const HOST_KIND: sbx::SandboxKindRequestProto = if cfg!(target_os = "linux") {
+    sbx::SandboxKindRequestProto::SandboxKindRequestNative
+} else {
+    sbx::SandboxKindRequestProto::SandboxKindRequestNativeVm
+};
 
 pub fn minimal_limits() -> sbx::ResourceLimitsProto {
     sbx::ResourceLimitsProto {
@@ -1882,7 +1889,7 @@ pub async fn create_live(
     test_name: &str,
 ) -> Result<Option<(String, String)>> {
     let spec = sbx::SandboxSpecProto {
-        kind_requested: sbx::SandboxKindRequestProto::SandboxKindRequestNative as i32,
+        kind_requested: HOST_KIND as i32,
         limits: Some(limits),
         mounts,
         env,
@@ -2046,10 +2053,13 @@ pub fn no_internet_launch_recipe_proto(name: &str) -> recipes_proto::HarnessReci
     let mut r = proxenos_recipes::claude_code_variant(name, Some(NO_INTERNET_BASE_URL), None, None)
         .expect("the no-internet launch recipe must build");
     r.setup_command = Some(vec!["node".into(), "--version".into()]);
-    // The CONTAINER-tier launch recipe (its VM twin is below): pinned, since
-    // the builder now requests the VM floor (release-readiness T7f). A daemon
-    // launching it on Linux needs the opt-in (`spawn_with_container_opt_in`).
-    r.kind_requested = proxenos_recipes::SandboxKindRequest::Native;
+    // On Linux the CONTAINER-tier launch recipe (its VM twin is below): pinned,
+    // since the builder requests the VM floor (release-readiness T7f), and a
+    // daemon launching it needs the opt-in (`spawn_with_container_opt_in`).
+    // Elsewhere the builder's VM floor stands.
+    if cfg!(target_os = "linux") {
+        r.kind_requested = proxenos_recipes::SandboxKindRequest::Native;
+    }
     proxenos_recipes::codec::recipe_to_proto(&r)
 }
 
@@ -2725,9 +2735,12 @@ pub async fn drive_live_claude_code_api_flagship(
         Some(proxenos_recipes::CredentialId(cred_uuid)),
     )
     .context("build the claude-code-api variant")?;
-    // A container-tier drive: pinned, since the builder now requests the VM
-    // floor (release-readiness T7f); the daemon above holds the opt-in.
-    recipe.kind_requested = proxenos_recipes::SandboxKindRequest::Native;
+    // On Linux a container-tier drive: pinned, since the builder requests the
+    // VM floor (release-readiness T7f); the daemon above holds the opt-in.
+    // Elsewhere the builder's VM floor stands.
+    if cfg!(target_os = "linux") {
+        recipe.kind_requested = proxenos_recipes::SandboxKindRequest::Native;
+    }
     let recipe_id = recipe_register(
         &mut d,
         &recipe_cap,
@@ -4276,9 +4289,12 @@ pub async fn drive_live_claude_code_broker_hosted(
         None,
     )
     .context("build the brokered hosted variant")?;
-    // A container-tier drive: pinned, since the builder now requests the VM
-    // floor (release-readiness T7f); the daemon above holds the opt-in.
-    recipe.kind_requested = proxenos_recipes::SandboxKindRequest::Native;
+    // On Linux a container-tier drive: pinned, since the builder requests the
+    // VM floor (release-readiness T7f); the daemon above holds the opt-in.
+    // Elsewhere the builder's VM floor stands.
+    if cfg!(target_os = "linux") {
+        recipe.kind_requested = proxenos_recipes::SandboxKindRequest::Native;
+    }
     let recipe_id = recipe_register(
         &mut d,
         &recipe_cap,

@@ -2135,6 +2135,9 @@ registered in `results/evidence-registry.json`.)*
   its own build. `launch_realization`'s rows for a launcher without the
   writable-binds axis stay guest tmpfs on the VM tiers; no such launcher
   exists yet (`recipe_launch` always holds the axis).
+  Superseded in part by t7/13, 2026-12-22: macOS and Windows refuse a
+  container recipe. The live proof on Windows `Native` above stands as a
+  record of what ran then; it cannot be run again.
 
 *Close texts (2026-10-15, release-readiness/T7d — the referenced form, as
 T9's block above: the item below is indexed by `results/T7d.jsonl`,
@@ -2391,6 +2394,10 @@ registered in `results/evidence-registry.json`.)*
     cost). The config key, the gate and the test
     rigs' per-test opt-in landed as one commit, since a key-only commit
     fails Linux clippy and a gate-only commit reds every container e2e.
+    Superseded in part: since the harness image (2026-10-20)
+    `--tier container` no longer restores the managed folder on Windows,
+    and since t7/13 (2026-12-22) macOS and Windows refuse to launch a
+    container recipe, with or without the key.
   - **Pinned by** `a_native_create_refuses_typed_without_the_opt_in`,
     `a_tierless_refusal_names_the_opt_in`,
     `the_registry_gates_native_create_on_the_opt_in`,
@@ -2803,6 +2810,8 @@ two test cfgs and doc comments; the entrypoint source is identical.)*
   kind × role × path × axis table) and
   `harness_image_platform_door_admits_firecracker_and_hcs_only`; no splice
   ran on either.
+  Superseded in part by t7/13, 2026-12-22: Windows refuses a `Native`
+  launch, so only a `NativeVm` recipe gets the image there.
 - **H1 — a failed setup keeps its sandbox and image, and the relaunch
   refusal names the holder and the destroy command (design ruling H1)**
   Shipped with D11's text; the image is reserved in `HarnessFolderHolds`,
