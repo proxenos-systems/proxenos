@@ -96,10 +96,55 @@ fn should_skip() -> Option<&'static str> {
     reason
 }
 
+/// A live test gives up here: a failure under `PROXENOS_REQUIRE_LIVE_SANDBOX`
+/// (ci.yml's `linux` job), else a `skipping <test>: DEFERRED[live-sandbox]:
+/// <why>` line. The daemon suites' `common::defer_live_sandbox` shape, so a
+/// host that cannot create or exec in a container never passes by skipping
+/// (`future/0299`). The probe tests give up through [`defer_probe`] instead.
+#[track_caller]
+fn defer_live_sandbox(test: &str, why: &str) {
+    let required = std::env::var_os("PROXENOS_REQUIRE_LIVE_SANDBOX").is_some();
+    match live_give_up(required, test, why) {
+        Ok(line) => eprintln!("{line}"),
+        Err(refusal) => panic!("{refusal}"),
+    }
+}
+
+/// [`defer_live_sandbox`]'s decision: the skip line, or the failure where a
+/// live run is `required`.
+fn live_give_up(required: bool, test: &str, why: &str) -> Result<String, String> {
+    if required {
+        Err(format!(
+            "PROXENOS_REQUIRE_LIVE_SANDBOX is set, but {test} gave up: {why}"
+        ))
+    } else {
+        Ok(format!("skipping {test}: DEFERRED[live-sandbox]: {why}"))
+    }
+}
+
+/// `future/0299`: a give-up fails the test where live runs are required, and
+/// is a greppable deferral elsewhere.
+#[test]
+fn a_required_live_give_up_is_a_failure() {
+    assert_eq!(
+        live_give_up(false, "a_test", "create failed: no"),
+        Ok("skipping a_test: DEFERRED[live-sandbox]: create failed: no".to_string())
+    );
+    assert_eq!(
+        live_give_up(true, "a_test", "create failed: no"),
+        Err(
+            "PROXENOS_REQUIRE_LIVE_SANDBOX is set, but a_test gave up: create failed: no"
+                .to_string()
+        )
+    );
+}
+
 /// Unpack the base image this test binary embeds into
 /// `<state_dir>/base-image` with proxd's own startup call, and return that
-/// rootfs. The image is therefore always the one this build embedded, never one
-/// an earlier build left under `target/` (owed/release-readiness/t7/17).
+/// rootfs. The image is therefore the one this binary embeds, not the first one
+/// found under `target/` (owed/release-readiness/t7/17). In a kept `target/` it
+/// can still predate a change to `proto/`, `crates/proxenos-proto` or
+/// `Cargo.lock` alone: `build.rs` watches none of them.
 ///
 /// `None` when the build embedded no image (its
 /// `PROXENOS_PREBUILT_BASE_IMAGE` named an empty file); under
@@ -254,16 +299,16 @@ async fn build_harness_with(
     })
 }
 
-/// The fixture's rootfs is the image THIS test binary embeds, not one an
-/// earlier build left under `target/` (owed/release-readiness/t7/17).
+/// The fixture's rootfs is the image THIS test binary embeds, not the first one
+/// found under `target/` (owed/release-readiness/t7/17).
 /// `unpack_if_needed` writes `.hash` last, once the embedded image is
 /// unpacked. Starts no container, so it needs no [`should_skip`].
 #[tokio::test]
 async fn the_fixture_unpacks_the_image_this_build_embeds() {
     let Some(harness) = build_harness().await else {
-        eprintln!(
-            "skipping the_fixture_unpacks_the_image_this_build_embeds: this build embeds no \
-             base image"
+        defer_live_sandbox(
+            "the_fixture_unpacks_the_image_this_build_embeds",
+            "this build embeds no base image",
         );
         return;
     };
@@ -401,13 +446,16 @@ fn dns_policy() -> NetworkPolicy {
 async fn egress_policy_registered_on_create_unregistered_on_destroy() {
     let _serial = serial_guard().await;
     if let Some(reason) = should_skip() {
-        eprintln!("skipping egress_policy_registered_on_create_unregistered_on_destroy: {reason}");
+        defer_live_sandbox(
+            "egress_policy_registered_on_create_unregistered_on_destroy",
+            reason,
+        );
         return;
     }
     let Some(harness) = build_egress_harness().await else {
-        eprintln!(
-            "skipping egress_policy_registered_on_create_unregistered_on_destroy: \
-             this build embeds no base image"
+        defer_live_sandbox(
+            "egress_policy_registered_on_create_unregistered_on_destroy",
+            "this build embeds no base image",
         );
         return;
     };
@@ -453,9 +501,9 @@ async fn egress_policy_registered_on_create_unregistered_on_destroy() {
     {
         Ok(s) => s,
         Err(e) => {
-            eprintln!(
-                "skipping egress_policy_registered_on_create_unregistered_on_destroy: \
-                 backend.create failed: {e}"
+            defer_live_sandbox(
+                "egress_policy_registered_on_create_unregistered_on_destroy",
+                &format!("backend.create failed: {e}"),
             );
             return;
         }
@@ -498,15 +546,16 @@ async fn a_refused_connect_writes_the_egress_refusal_file_in_the_container() {
     let _serial = serial_guard().await;
     use proxenos_sandbox::ExecCommand;
     if let Some(reason) = should_skip() {
-        eprintln!(
-            "skipping a_refused_connect_writes_the_egress_refusal_file_in_the_container: {reason}"
+        defer_live_sandbox(
+            "a_refused_connect_writes_the_egress_refusal_file_in_the_container",
+            reason,
         );
         return;
     }
     let Some(harness) = build_egress_harness().await else {
-        eprintln!(
-            "skipping a_refused_connect_writes_the_egress_refusal_file_in_the_container: \
-             this build embeds no base image"
+        defer_live_sandbox(
+            "a_refused_connect_writes_the_egress_refusal_file_in_the_container",
+            "this build embeds no base image",
         );
         return;
     };
@@ -544,9 +593,9 @@ async fn a_refused_connect_writes_the_egress_refusal_file_in_the_container() {
     {
         Ok(s) => s,
         Err(e) => {
-            eprintln!(
-                "skipping a_refused_connect_writes_the_egress_refusal_file_in_the_container: \
-                 backend.create failed: {e}"
+            defer_live_sandbox(
+                "a_refused_connect_writes_the_egress_refusal_file_in_the_container",
+                &format!("backend.create failed: {e}"),
             );
             return;
         }
@@ -581,18 +630,18 @@ async fn a_refused_connect_writes_the_egress_refusal_file_in_the_container() {
     })
     .await;
     let Some(result) = result else {
-        eprintln!(
-            "skipping a_refused_connect_writes_the_egress_refusal_file_in_the_container: \
-             handshake timeout"
+        defer_live_sandbox(
+            "a_refused_connect_writes_the_egress_refusal_file_in_the_container",
+            "handshake timeout",
         );
         return;
     };
     let report = match result {
         Ok(report) => report,
         Err(e) => {
-            eprintln!(
-                "skipping a_refused_connect_writes_the_egress_refusal_file_in_the_container: \
-                 exec_in failed: {e}"
+            defer_live_sandbox(
+                "a_refused_connect_writes_the_egress_refusal_file_in_the_container",
+                &format!("exec_in failed: {e}"),
             );
             return;
         }
@@ -673,9 +722,9 @@ async fn create_destroy_round_trip() {
     let sandbox = match create_result {
         Ok(s) => s,
         Err(e) => {
-            eprintln!(
-                "skipping create_destroy_round_trip: backend.create failed \
-                 (likely a kernel-feature mismatch in this environment): {e}"
+            defer_live_sandbox(
+                "create_destroy_round_trip",
+                &format!("backend.create failed (likely a kernel-feature mismatch): {e}"),
             );
             return;
         }
@@ -731,8 +780,8 @@ async fn create_destroy_round_trip() {
 
 /// Wait up to `timeout` for the entrypoint to complete its
 /// control-channel handshake, then run `op`. Returns `Some(result)`
-/// on handshake; `None` if the timeout elapsed first (test should
-/// skip gracefully).
+/// on handshake; `None` if the timeout elapsed first (the test then
+/// gives up through [`defer_live_sandbox`]).
 async fn await_handshake_then<F, Fut, T>(
     backend: &proxenos_sandbox::backend::NativeLinuxBackend,
     sandbox_id: proxenos_types::SandboxId,
@@ -753,19 +802,20 @@ where
 }
 
 /// Smoke test for [`NativeLinuxBackend::exec_in`]: long-lived
-/// sandbox + exec /bin/echo, assert stdout. Skips gracefully when
-/// `exec_in` fails: it returns `NotFound` when no handshake installed a
+/// sandbox + exec /bin/echo, assert stdout. Gives up
+/// ([`defer_live_sandbox`]) when `exec_in` fails: it returns `NotFound`
+/// when no handshake installed a
 /// `LiveControlChannel`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn exec_in_echo_hello() {
     let _serial = serial_guard().await;
     use proxenos_sandbox::ExecCommand;
     if let Some(reason) = should_skip() {
-        eprintln!("skipping exec_in_echo_hello: {reason}");
+        defer_live_sandbox("exec_in_echo_hello", reason);
         return;
     }
     let Some(harness) = build_harness().await else {
-        eprintln!("skipping exec_in_echo_hello: this build embeds no base image");
+        defer_live_sandbox("exec_in_echo_hello", "this build embeds no base image");
         return;
     };
     let (user_id, session_id, pass) = issue_sandbox_lifecycle(&harness).await;
@@ -784,7 +834,7 @@ async fn exec_in_echo_hello() {
     {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("skipping exec_in_echo_hello: backend.create failed: {e}");
+            defer_live_sandbox("exec_in_echo_hello", &format!("backend.create failed: {e}"));
             return;
         }
     };
@@ -809,7 +859,7 @@ async fn exec_in_echo_hello() {
     })
     .await;
     let Some(result) = result else {
-        eprintln!("skipping exec_in_echo_hello: handshake timeout");
+        defer_live_sandbox("exec_in_echo_hello", "handshake timeout");
         return;
     };
     match result {
@@ -819,7 +869,7 @@ async fn exec_in_echo_hello() {
             assert_eq!(&stdout[..], b"hello\n", "stdout was {:?}", stdout);
         }
         Err(e) => {
-            eprintln!("skipping exec_in_echo_hello: exec_in failed: {e}");
+            defer_live_sandbox("exec_in_echo_hello", &format!("exec_in failed: {e}"));
         }
     }
 }
@@ -831,11 +881,11 @@ async fn signal_sent_audited() {
     let _serial = serial_guard().await;
     use proxenos_sandbox::Signal;
     if let Some(reason) = should_skip() {
-        eprintln!("skipping signal_sent_audited: {reason}");
+        defer_live_sandbox("signal_sent_audited", reason);
         return;
     }
     let Some(harness) = build_harness().await else {
-        eprintln!("skipping signal_sent_audited: this build embeds no base image");
+        defer_live_sandbox("signal_sent_audited", "this build embeds no base image");
         return;
     };
     let (user_id, session_id, pass) = issue_sandbox_lifecycle(&harness).await;
@@ -854,7 +904,10 @@ async fn signal_sent_audited() {
     {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("skipping signal_sent_audited: backend.create failed: {e}");
+            defer_live_sandbox(
+                "signal_sent_audited",
+                &format!("backend.create failed: {e}"),
+            );
             return;
         }
     };
@@ -863,7 +916,7 @@ async fn signal_sent_audited() {
     tokio::time::sleep(Duration::from_millis(500)).await;
     let result = backend.signal(sig_pass, sandbox.id, Signal::Term).await;
     if let Err(e) = result {
-        eprintln!("skipping signal_sent_audited: signal failed: {e}");
+        defer_live_sandbox("signal_sent_audited", &format!("signal failed: {e}"));
         return;
     }
     // Verify audit emitted. The test inspects the recent audit
@@ -1214,8 +1267,8 @@ async fn issue_env_inject_handle(
 /// 4.4d: replaces the no-op `credential_injection_smoke` from
 /// 4.4c-1. Walks the full broker enrollment + handle issuance +
 /// sandbox creation path with `EnvValue::Credential` and verifies
-/// the create() call completes (or skips gracefully on
-/// kernel-feature mismatch).
+/// the create() call completes (or gives up through
+/// [`defer_live_sandbox`]).
 ///
 /// Does NOT verify the H.3 create-time invariant (credential bytes
 /// never reach the OCI spec / cmdline) — that is enforced
@@ -1229,11 +1282,14 @@ async fn credential_injection_writes_env() {
     use proxenos_sandbox::spec::{EnvEntry, EnvValue};
 
     if let Some(reason) = should_skip() {
-        eprintln!("skipping credential_injection_writes_env: {reason}");
+        defer_live_sandbox("credential_injection_writes_env", reason);
         return;
     }
     let Some(harness) = build_harness().await else {
-        eprintln!("skipping credential_injection_writes_env: this build embeds no base image");
+        defer_live_sandbox(
+            "credential_injection_writes_env",
+            "this build embeds no base image",
+        );
         return;
     };
     let (user_id, session_id, _pass) = issue_sandbox_lifecycle(&harness).await;
@@ -1268,9 +1324,9 @@ async fn credential_injection_writes_env() {
             // scrub assertion deferred per CLAUDE.md.
         }
         Err(e) => {
-            eprintln!(
-                "skipping credential_injection_writes_env: \
-                 backend.create failed (likely kernel-feature mismatch): {e}"
+            defer_live_sandbox(
+                "credential_injection_writes_env",
+                &format!("backend.create failed (likely kernel-feature mismatch): {e}"),
             );
         }
     }
@@ -1307,13 +1363,16 @@ async fn credential_bytes_not_added_to_daemon_heap_by_create() {
     use std::time::Duration as StdDuration;
 
     if let Some(reason) = should_skip() {
-        eprintln!("skipping credential_bytes_not_added_to_daemon_heap_by_create: {reason}");
+        defer_live_sandbox(
+            "credential_bytes_not_added_to_daemon_heap_by_create",
+            reason,
+        );
         return;
     }
     let Some(harness) = build_harness().await else {
-        eprintln!(
-            "skipping credential_bytes_not_added_to_daemon_heap_by_create: \
-             this build embeds no base image"
+        defer_live_sandbox(
+            "credential_bytes_not_added_to_daemon_heap_by_create",
+            "this build embeds no base image",
         );
         return;
     };
@@ -1456,9 +1515,9 @@ async fn credential_bytes_not_added_to_daemon_heap_by_create() {
     {
         Ok(s) => s,
         Err(e) => {
-            eprintln!(
-                "skipping credential_bytes_not_added_to_daemon_heap_by_create: \
-                 backend.create failed (likely kernel-feature mismatch): {e}"
+            defer_live_sandbox(
+                "credential_bytes_not_added_to_daemon_heap_by_create",
+                &format!("backend.create failed (likely kernel-feature mismatch): {e}"),
             );
             return;
         }
@@ -1904,14 +1963,11 @@ async fn memory_limit_terminates() {
 async fn wall_clock_terminates() {
     let _serial = serial_guard().await;
     if let Some(reason) = should_skip() {
-        eprintln!("skipping wall_clock_terminates: {reason}");
+        defer_live_sandbox("wall_clock_terminates", reason);
         return;
     }
     let Some(harness) = build_harness().await else {
-        eprintln!(
-            "skipping wall_clock_terminates: this build embeds no base image (it was built \
-             with PROXENOS_PREBUILT_BASE_IMAGE naming an empty file)"
-        );
+        defer_live_sandbox("wall_clock_terminates", "this build embeds no base image");
         return;
     };
     let (user_id, session_id, pass) = issue_sandbox_lifecycle(&harness).await;
@@ -1932,9 +1988,9 @@ async fn wall_clock_terminates() {
     let sandbox = match create_result {
         Ok(s) => s,
         Err(e) => {
-            eprintln!(
-                "skipping wall_clock_terminates: backend.create failed \
-                 (likely a kernel-feature mismatch in this environment): {e}"
+            defer_live_sandbox(
+                "wall_clock_terminates",
+                &format!("backend.create failed (likely a kernel-feature mismatch): {e}"),
             );
             return;
         }
@@ -1994,13 +2050,13 @@ async fn an_ordinary_exit_leaves_no_container_state() {
     let _serial = serial_guard().await;
     use proxenos_sandbox::Signal;
     if let Some(reason) = should_skip() {
-        eprintln!("skipping an_ordinary_exit_leaves_no_container_state: {reason}");
+        defer_live_sandbox("an_ordinary_exit_leaves_no_container_state", reason);
         return;
     }
     let Some(harness) = build_harness().await else {
-        eprintln!(
-            "skipping an_ordinary_exit_leaves_no_container_state: \
-             this build embeds no base image"
+        defer_live_sandbox(
+            "an_ordinary_exit_leaves_no_container_state",
+            "this build embeds no base image",
         );
         return;
     };
@@ -2019,7 +2075,10 @@ async fn an_ordinary_exit_leaves_no_container_state() {
     {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("skipping an_ordinary_exit_leaves_no_container_state: create failed: {e}");
+            defer_live_sandbox(
+                "an_ordinary_exit_leaves_no_container_state",
+                &format!("create failed: {e}"),
+            );
             return;
         }
     };
@@ -2095,13 +2154,13 @@ fn proc_alive(pid: i32) -> bool {
 async fn a_failed_created_append_tears_the_container_down() {
     let _serial = serial_guard().await;
     if let Some(reason) = should_skip() {
-        eprintln!("skipping a_failed_created_append_tears_the_container_down: {reason}");
+        defer_live_sandbox("a_failed_created_append_tears_the_container_down", reason);
         return;
     }
     let Some(harness) = build_harness_with(true, None, true).await else {
-        eprintln!(
-            "skipping a_failed_created_append_tears_the_container_down: \
-             this build embeds no base image"
+        defer_live_sandbox(
+            "a_failed_created_append_tears_the_container_down",
+            "this build embeds no base image",
         );
         return;
     };
@@ -2144,9 +2203,11 @@ async fn a_failed_created_append_tears_the_container_down() {
         .await
         .unwrap();
     let Some(record) = rows.first() else {
-        eprintln!(
-            "skipping a_failed_created_append_tears_the_container_down: create failed \
-             before the row existed (a kernel-feature mismatch here): {result:?}"
+        defer_live_sandbox(
+            "a_failed_created_append_tears_the_container_down",
+            &format!(
+                "create failed before the row existed (a kernel-feature mismatch): {result:?}"
+            ),
         );
         return;
     };
@@ -2216,13 +2277,13 @@ async fn a_failed_pidfd_open_tears_the_container_down() {
 
     let _serial = serial_guard().await;
     if let Some(reason) = should_skip() {
-        eprintln!("skipping a_failed_pidfd_open_tears_the_container_down: {reason}");
+        defer_live_sandbox("a_failed_pidfd_open_tears_the_container_down", reason);
         return;
     }
     let Some(harness) = build_harness().await else {
-        eprintln!(
-            "skipping a_failed_pidfd_open_tears_the_container_down: \
-             this build embeds no base image"
+        defer_live_sandbox(
+            "a_failed_pidfd_open_tears_the_container_down",
+            "this build embeds no base image",
         );
         return;
     };
@@ -2256,16 +2317,11 @@ async fn a_failed_pidfd_open_tears_the_container_down() {
         .await
         .unwrap();
     let Some(record) = rows.first() else {
-        // Under the live-gate switch a create that never reached the seam is
-        // a failure, never a skip: the pin would stop guarding the arm.
-        assert!(
-            std::env::var_os("PROXENOS_REQUIRE_LIVE_SANDBOX").is_none(),
-            "PROXENOS_REQUIRE_LIVE_SANDBOX is set, but create failed before the row \
-             existed, so the pidfd arm was never reached: {result:?}"
-        );
-        eprintln!(
-            "skipping a_failed_pidfd_open_tears_the_container_down: create failed before \
-             the row existed (a kernel-feature mismatch here): {result:?}"
+        defer_live_sandbox(
+            "a_failed_pidfd_open_tears_the_container_down",
+            &format!(
+                "create failed before the row existed (a kernel-feature mismatch): {result:?}"
+            ),
         );
         return;
     };
@@ -2407,8 +2463,9 @@ async fn sh_in(harness: &Harness, sandbox: SandboxId, script: &str) -> (Option<i
 async fn the_container_notice_is_per_sandbox_readable_and_guest_unwritable() {
     let _serial = serial_guard().await;
     if let Some(reason) = should_skip() {
-        eprintln!(
-            "skipping the_container_notice_is_per_sandbox_readable_and_guest_unwritable: {reason}"
+        defer_live_sandbox(
+            "the_container_notice_is_per_sandbox_readable_and_guest_unwritable",
+            reason,
         );
         return;
     }
@@ -2420,9 +2477,9 @@ async fn the_container_notice_is_per_sandbox_readable_and_guest_unwritable() {
     )
     .await
     else {
-        eprintln!(
-            "skipping the_container_notice_is_per_sandbox_readable_and_guest_unwritable: \
-             this build embeds no base image"
+        defer_live_sandbox(
+            "the_container_notice_is_per_sandbox_readable_and_guest_unwritable",
+            "this build embeds no base image",
         );
         return;
     };
@@ -2538,11 +2595,11 @@ async fn the_container_init_reaps_orphans_and_has_no_swap() {
     let _serial = serial_guard().await;
     const TEST: &str = "the_container_init_reaps_orphans_and_has_no_swap";
     if let Some(reason) = should_skip() {
-        eprintln!("skipping {TEST}: {reason}");
+        defer_live_sandbox(TEST, reason);
         return;
     }
     let Some(harness) = build_harness().await else {
-        eprintln!("skipping {TEST}: this build embeds no base image");
+        defer_live_sandbox(TEST, "this build embeds no base image");
         return;
     };
     let (user_id, session_id, pass) = issue_sandbox_lifecycle(&harness).await;
@@ -2560,7 +2617,7 @@ async fn the_container_init_reaps_orphans_and_has_no_swap() {
     {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("skipping {TEST}: create failed: {e}");
+            defer_live_sandbox(TEST, &format!("create failed: {e}"));
             return;
         }
     };
@@ -2661,11 +2718,11 @@ async fn a_sandbox_cannot_change_the_shared_rootfs() {
     let _serial = serial_guard().await;
     const TEST: &str = "a_sandbox_cannot_change_the_shared_rootfs";
     if let Some(reason) = should_skip() {
-        eprintln!("skipping {TEST}: {reason}");
+        defer_live_sandbox(TEST, reason);
         return;
     }
     let Some(harness) = build_harness().await else {
-        eprintln!("skipping {TEST}: this build embeds no base image");
+        defer_live_sandbox(TEST, "this build embeds no base image");
         return;
     };
     let target = "/etc/debian_version";
@@ -2793,11 +2850,14 @@ async fn exec_per_exec_wall_clock() {
     let _serial = serial_guard().await;
     use proxenos_sandbox::ExecCommand;
     if let Some(reason) = should_skip() {
-        eprintln!("skipping exec_per_exec_wall_clock: {reason}");
+        defer_live_sandbox("exec_per_exec_wall_clock", reason);
         return;
     }
     let Some(harness) = build_harness().await else {
-        eprintln!("skipping exec_per_exec_wall_clock: this build embeds no base image");
+        defer_live_sandbox(
+            "exec_per_exec_wall_clock",
+            "this build embeds no base image",
+        );
         return;
     };
     let (user_id, session_id, pass) = issue_sandbox_lifecycle(&harness).await;
@@ -2890,11 +2950,11 @@ async fn exec_caller_stop() {
     let _serial = serial_guard().await;
     use proxenos_sandbox::ExecCommand;
     if let Some(reason) = should_skip() {
-        eprintln!("skipping exec_caller_stop: {reason}");
+        defer_live_sandbox("exec_caller_stop", reason);
         return;
     }
     let Some(harness) = build_harness().await else {
-        eprintln!("skipping exec_caller_stop: this build embeds no base image");
+        defer_live_sandbox("exec_caller_stop", "this build embeds no base image");
         return;
     };
     let (user_id, session_id, pass) = issue_sandbox_lifecycle(&harness).await;
