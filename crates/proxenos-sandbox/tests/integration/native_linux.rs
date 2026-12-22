@@ -487,8 +487,8 @@ async fn egress_policy_registered_on_create_unregistered_on_destroy() {
 ///
 /// The host is a syntactically valid name outside the policy, so the proxy
 /// refuses it on POLICY (step 5), never on DNS. The guest's curl reaches the
-/// proxy through the `HTTPS_PROXY` the backend injects; curl's own message
-/// drops the status line's phrase (measured), so nothing here reads it.
+/// proxy through the `HTTPS_PROXY` the backend injects, and prints the exact
+/// status line under `-v` (its own error message drops the line's phrase).
 ///
 /// Prerequisites (each skips with its reason): a host the container tier
 /// admits ([`should_skip`]), and an embedded base image with curl
@@ -567,7 +567,7 @@ async fn a_refused_connect_writes_the_egress_refusal_file_in_the_container() {
                     argv: vec![
                         "/bin/sh".into(),
                         "-c".into(),
-                        "curl -sS --max-time 20 -o /dev/null https://not-in-policy.example/".into(),
+                        "curl -sv --max-time 20 -o /dev/null https://not-in-policy.example/".into(),
                     ],
                     env: vec![],
                     cwd: None,
@@ -597,11 +597,13 @@ async fn a_refused_connect_writes_the_egress_refusal_file_in_the_container() {
             return;
         }
     };
-    // Logged, never asserted: curl's message is not the notice.
-    eprintln!(
-        "egress refusal (container): curl → exit {:?}, stderr {:?}",
-        report.exit_code,
-        String::from_utf8_lossy(report.stderr.as_deref().unwrap_or_default())
+    let stderr = String::from_utf8_lossy(report.stderr.as_deref().unwrap_or_default());
+    assert!(
+        stderr.lines().any(|l| l.trim_end()
+            == "< HTTP/1.1 403 Forbidden (proxenos: destination_not_in_policy; \
+                why: /run/proxenos/egress-refusal)"),
+        "the refusal names its reason and the file, got exit {:?}, stderr:\n{stderr}",
+        report.exit_code
     );
 
     // The proxy publishes the line before it answers, so it is there now.
