@@ -15,9 +15,11 @@
 
 #![deny(missing_docs)]
 
-use sqlx::SqlitePool;
 use sqlx::migrate::{Migration, MigrationSource, Migrator};
-use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
+use sqlx::sqlite::{
+    SqliteConnectOptions, SqliteConnection, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous,
+};
+use sqlx::{Connection, SqlitePool};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::future::Future;
@@ -496,6 +498,7 @@ impl Store {
 
         let pool = SqlitePoolOptions::new()
             .max_connections(8)
+            .after_release(|conn, _| Box::pin(leaves_no_transaction(conn)))
             .connect_with(opts)
             .await?;
 
@@ -546,6 +549,30 @@ impl Store {
         self.pool.close().await;
         // `self._lock` (the StateLock) drops here, releasing flock(2).
     }
+}
+
+/// Whether a connection given back to the pool may stay in it: not while it is
+/// inside a transaction, which would keep the write lock and fail every other
+/// write until a restart.
+///
+/// The way it happens in sqlx 0.8: `begin_with` is dropped after its BEGIN was
+/// acknowledged and before it returns the `Transaction` whose drop would roll
+/// back. sqlx counts the depth before it acknowledges, so the first read here
+/// always sees it. An ordinary dropped `Transaction` can still read as open,
+/// because its rollback is only queued; the ping waits for that to run.
+async fn leaves_no_transaction(conn: &mut SqliteConnection) -> Result<bool, sqlx::Error> {
+    if !conn.is_in_transaction() {
+        return Ok(true);
+    }
+    conn.ping().await?;
+    if !conn.is_in_transaction() {
+        return Ok(true);
+    }
+    tracing::warn!(
+        "a database connection came back to the pool inside a transaction; closing it, which \
+         rolls the transaction back"
+    );
+    Ok(false)
 }
 
 /// The Windows state directory's custody (gortyn/phase-8 review W44): the
