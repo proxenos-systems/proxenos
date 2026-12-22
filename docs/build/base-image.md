@@ -360,9 +360,9 @@ change):
 ```
 # Linux-built images linked with rust-lld (2026-12-21) — the recipe of
 # `1a057c92` (owed/release-readiness/t9/03). Each image was built twice on Odin
-# by build.sh, with a warm layer cache (podman 6.2.1, rustc 1.98.0); the second
-# build had an empty /etc/hosts planted in its podman export. Both builds of a
-# pair gave:
+# by build.sh (podman 6.2.1, rustc 1.98.0); the second build had an empty
+# /etc/hosts planted in its podman export. The state of the layer cache is not
+# recorded here. Both builds of a pair gave:
 #
 #   * Firecracker guest (proxenos-firecracker-guest.tar.zst):
 #       archive        e1f1ae3a22be52e269c5fcd5847a31dd6b192adbde797a9e122a9e3b456774f1
@@ -371,7 +371,8 @@ change):
 #     So did CI's artifact for PR #1005 (`guest-image-firecracker`, run
 #     50979139074) and an Odin build of the commit that run checked out,
 #     591b9ddf05ab42ec919c8e41888583da071df437 (`ed3fcfef` merged into main at
-#     `3806e903`). vmlinux d3ecb779… = FCGUEST_VMLINUX_SHA256, the pin:
+#     `3806e903`). Each of the two ran its own package install.
+#     vmlinux d3ecb779… = FCGUEST_VMLINUX_SHA256, the pin:
 #     CI compiled it, Odin's builds packed a copy of an earlier CI artifact's.
 #
 #   * Windows HCS guest: rootdisk.raw (ext4), the anchor, NOT shipped:
