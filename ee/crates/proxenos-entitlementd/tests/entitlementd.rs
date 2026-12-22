@@ -1516,12 +1516,14 @@ async fn only_a_period_advance_moves_the_period_or_resets_the_rebind_count() {
                 "{label}: the budget must not refill without an advance"
             );
         }
-        // Either way the event stamp advances — ordering is still recorded.
-        assert_eq!(
-            rows[0].last_event_signed_date,
-            Some(EVENT_SIGNED_MS),
-            "{label}: the newer artifact is stamped"
-        );
+        // The stamp is about the period the row holds, so an artifact for an
+        // earlier one leaves it alone.
+        let stamped = if label == "shorter" {
+            SIGNED_DATE_MS + 500
+        } else {
+            EVENT_SIGNED_MS
+        };
+        assert_eq!(rows[0].last_event_signed_date, Some(stamped), "{label}");
     }
 }
 
@@ -2553,9 +2555,8 @@ async fn a_delayed_renewal_still_advances_the_period() {
     );
     assert_eq!(
         rows[0].last_event_signed_date,
-        Some(s2),
-        "and the stamp did NOT rewind — writing S1 here would re-admit the \
-         deactivation the row has already refused"
+        Some(s1),
+        "and the stamp is the renewal's own: S2 was about the period before"
     );
     let (status, _) = post_voucher(&h.router, &root_hex).await;
     assert_eq!(status, StatusCode::OK);
@@ -2570,8 +2571,10 @@ async fn a_delayed_renewal_cannot_revive_a_refunded_row() {
     let txn = "2000000000000402";
     let (_root, root_hex) = subscribed(&h, 0xa1, txn).await;
 
+    // Apple refunds the RENEWED period, and that notice arrives first.
     let s2 = EVENT_SIGNED_MS + 2_000;
-    let inner = transaction_jws(txn, s2, EXPIRES_MS);
+    let renewed_to = EXPIRES_MS + MONTH_MS;
+    let inner = revoked_transaction_jws(txn, s2, renewed_to);
     let (status, body) = post_notification(
         &h.router,
         &notification_jws("REFUND", None, s2, Some(&inner)),
@@ -2582,12 +2585,8 @@ async fn a_delayed_renewal_cannot_revive_a_refunded_row() {
     let (status, _) = post_voucher(&h.router, &root_hex).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
-    // A renewal that predates the refund, carrying a LATER period.
-    let inner = transaction_jws(
-        txn,
-        EVENT_SIGNED_MS + 1_000,
-        EXPIRES_MS + 30 * 24 * 3600 * 1000,
-    );
+    // The renewal it refunds, late.
+    let inner = transaction_jws(txn, EVENT_SIGNED_MS + 1_000, renewed_to);
     let (status, body) = post_notification(
         &h.router,
         &notification_jws("DID_RENEW", None, EVENT_SIGNED_MS + 1_000, Some(&inner)),
@@ -2771,6 +2770,175 @@ async fn a_revival_refills_the_rebind_budget_once() {
         .await
         .expect("rows");
     assert_eq!(rows[0].rebind_count, 1, "the budget refills once");
+}
+
+/// A transaction as Apple signs it once it is refunded.
+fn revoked_transaction_jws(
+    original_transaction_id: &str,
+    signed_date_ms: i64,
+    expires_ms: i64,
+) -> String {
+    sign_jws(
+        &good_header(),
+        &serde_json::json!({
+            "bundleId": BUNDLE_ID,
+            "productId": PRODUCT_ID,
+            "originalTransactionId": original_transaction_id,
+            "transactionId": format!("{original_transaction_id}-2"),
+            "environment": "Sandbox",
+            "signedDate": signed_date_ms,
+            "expiresDate": expires_ms,
+            "revocationDate": signed_date_ms,
+        }),
+    )
+}
+
+/// What Apple says about one subscription, signed in this order except for
+/// `OldCopy`, which is signed last of all.
+#[derive(Clone, Copy, Debug)]
+enum Said {
+    /// `DID_RENEW` into the second period.
+    Renewal,
+    /// `REFUND` of the second period.
+    Refund,
+    /// The second period's copy, once Apple has reversed that refund.
+    Reversal,
+    /// The same, from a mesh that does not hold the row.
+    ReversalElsewhere,
+    /// `REFUND` of the first period.
+    OldRefund,
+    /// `SUBSCRIBED` into a third period.
+    Resubscribe,
+    /// The first period's copy.
+    OldCopy,
+    /// The same, from another mesh, which takes the row with it.
+    OldCopyElsewhere,
+}
+
+/// The end depends on what Apple signed, never on the order of arrival. Each
+/// row is an order that once ended wrong, beside one that did not. The pure
+/// rule is run over every order in `appstore::order`; this is the same rule
+/// through both routes and the store.
+#[tokio::test]
+async fn the_order_of_arrival_does_not_decide_who_is_entitled() {
+    use Said::*;
+    let (first, second, third) = (EXPIRES_MS, EXPIRES_MS + MONTH_MS, EXPIRES_MS + 2 * MONTH_MS);
+    let at = |n: i64| EVENT_SIGNED_MS + n * 1_000;
+    let rows: [(&[Said], Option<i64>); 17] = [
+        // The second period is refunded, whatever comes with it.
+        (&[Renewal, Refund, OldCopy], None),
+        (&[Refund, OldCopy, Renewal], None),
+        (&[Renewal, OldCopy, Refund], None),
+        (&[Renewal, OldCopyElsewhere, Refund], None),
+        (&[OldCopy, Renewal, Refund], None),
+        (&[OldCopy, Refund, Renewal], None),
+        // Paid again.
+        (&[Refund, Resubscribe], Some(third)),
+        (&[OldCopy, Refund, Resubscribe], Some(third)),
+        (&[Resubscribe, Refund, OldCopy], Some(third)),
+        // Refunded, and the refund reversed.
+        (&[Refund, Reversal], Some(second)),
+        (&[OldCopy, Refund, Reversal, Renewal], Some(second)),
+        (&[Reversal, Refund], Some(second)),
+        // Only the first period is refunded.
+        (&[Renewal, OldRefund], Some(second)),
+        (&[OldRefund, Renewal], Some(second)),
+        (&[OldRefund], None),
+        // The one known exception: a mesh that does not hold the row cannot
+        // switch it on, so here the order does decide.
+        (&[ReversalElsewhere, Refund], Some(second)),
+        (&[Refund, ReversalElsewhere], None),
+    ];
+    for (order, entitled_to) in rows {
+        let h = rail_harness().await;
+        let txn = "2000000000000406";
+        let (home, _) = subscribed(&h, 0xb0, txn).await;
+        let elsewhere = mesh_root(0xb1);
+        for said in order {
+            let copy = |signed, end| transaction_jws(txn, signed, end);
+            let revoked = |signed, end| revoked_transaction_jws(txn, signed, end);
+            let notice = |kind, signed, inner: String| {
+                let event = notification_jws(kind, None, signed, Some(&inner));
+                let router = h.router.clone();
+                async move { post_notification(&router, &event).await.0 }
+            };
+            let status = match said {
+                Renewal => notice("DID_RENEW", at(1), copy(at(1), second)).await,
+                Refund => notice("REFUND", at(2), revoked(at(2), second)).await,
+                OldRefund => notice("REFUND", at(4), revoked(at(4), first)).await,
+                Resubscribe => notice("SUBSCRIBED", at(5), copy(at(5), third)).await,
+                Reversal => {
+                    post_subscribe(&h.router, &home, &copy(at(3), second))
+                        .await
+                        .0
+                }
+                ReversalElsewhere => {
+                    post_subscribe(&h.router, &elsewhere, &copy(at(3), second))
+                        .await
+                        .0
+                }
+                OldCopy => {
+                    post_subscribe(&h.router, &home, &copy(at(6), first))
+                        .await
+                        .0
+                }
+                OldCopyElsewhere => {
+                    post_subscribe(&h.router, &elsewhere, &copy(at(6), first))
+                        .await
+                        .0
+                }
+            };
+            assert_ne!(status, StatusCode::INTERNAL_SERVER_ERROR, "{order:?}");
+        }
+
+        let rows = h.repo.list_all().await.expect("rows");
+        let row = rows
+            .iter()
+            .find(|row| row.rail_subscription_id.as_deref() == Some(txn))
+            .expect("one row holds the purchase");
+        let holder = [&home, &elsewhere]
+            .map(|root| root.verifying_key().to_sec1_bytes())
+            .into_iter()
+            .find(|root_pub| encode_hex(&root_pub_hash(root_pub)) == row.root_pub_hash)
+            .expect("one of the two meshes");
+        let (status, _) = post_voucher(&h.router, &encode_hex(&holder)).await;
+        let (expected, end) = match entitled_to {
+            Some(end) => (StatusCode::OK, Some(end / 1000)),
+            None => (StatusCode::FORBIDDEN, row.current_period_end),
+        };
+        assert_eq!(status, expected, "{order:?}");
+        assert_eq!(row.current_period_end, end, "{order:?}");
+    }
+}
+
+/// An earlier period's copy moves an active row to another mesh and changes
+/// nothing it holds. It is not used up by that, so the budget is what bounds it:
+/// the same copy, replayed, is refused at the fourth move.
+#[tokio::test]
+async fn an_earlier_periods_copy_moves_a_row_only_within_the_budget() {
+    let h = rail_harness().await;
+    let txn = "2000000000000407";
+    let _ = subscribed(&h, 0xb2, txn).await;
+    let renewed_to = EXPIRES_MS + MONTH_MS;
+    let inner = transaction_jws(txn, EVENT_SIGNED_MS, renewed_to);
+    let renewal = notification_jws("DID_RENEW", None, EVENT_SIGNED_MS, Some(&inner));
+    let (_, body) = post_notification(&h.router, &renewal).await;
+    assert_eq!(body["outcome"], "renewed");
+
+    let copy = transaction_jws(txn, EVENT_SIGNED_MS + 1_000, EXPIRES_MS);
+    for i in 0..MAX_REBINDS_PER_PERIOD {
+        let root = mesh_root(0xb3 + u8::try_from(i).unwrap());
+        let (_, body) = post_subscribe(&h.router, &root, &copy).await;
+        assert_eq!(body["outcome"], "rebound", "move {i}: {body}");
+        assert_eq!(body["current_period_end"], renewed_to / 1000);
+        let hash = encode_hex(&root_pub_hash(&root.verifying_key().to_sec1_bytes()));
+        let row = h.repo.rows_for_root(&hash).await.expect("rows").remove(0);
+        assert_eq!(row.last_event_signed_date, Some(EVENT_SIGNED_MS));
+        assert_eq!(row.rebind_count, i + 1);
+    }
+    let (status, body) = post_subscribe(&h.router, &mesh_root(0xbf), &copy).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["error"], "rebind_rate_exceeded");
 }
 
 // =============================================================================

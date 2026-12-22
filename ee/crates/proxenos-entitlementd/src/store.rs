@@ -17,8 +17,9 @@ use std::path::Path;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteRow};
 use sqlx::{Row as _, SqliteConnection, SqlitePool};
 
-use crate::appstore::fold::{NotificationEvent, RowMutation, fold};
+use crate::appstore::fold::{NotificationEvent, RowMutation, decide};
 use crate::appstore::model::Environment;
+use crate::appstore::order::{self, Held, Place, Says, Word};
 
 /// Every column [`row_to_subscription`] reads, in one place — four queries
 /// select the same set, and a list that drifts between them fails at runtime
@@ -110,8 +111,10 @@ pub struct Subscription {
     pub plan: Option<String>,
     /// Apple's environment for this row; `None` for comp (migration 0002).
     pub environment: Option<String>,
-    /// `signedDate` of the newest Apple artifact folded here, in Apple's
-    /// MILLISECONDS — the replay/ordering guard (migration 0002).
+    /// `signedDate` of the newest Apple artifact about the purchase this row
+    /// holds, in Apple's MILLISECONDS. It is compared only against words on that
+    /// same purchase, and a later purchase replaces it, even with an earlier
+    /// time ([`crate::appstore::order`]).
     pub last_event_signed_date: Option<i64>,
     /// The transaction id this row used to hold before being rebound away.
     pub superseded_rail_subscription_id: Option<String>,
@@ -188,6 +191,16 @@ impl RedemptionPolicy {
 }
 
 impl Subscription {
+    /// What the ordering rule reads of this row ([`crate::appstore::order`]).
+    pub(crate) fn held(&self) -> Held {
+        Held {
+            end: self.current_period_end,
+            signed_ms: self.last_event_signed_date,
+            active: self.status == SubscriptionStatus::Active,
+            rebinds: self.rebind_count,
+        }
+    }
+
     /// The TEMPORAL half of the gate: active status AND (`current_period_end`
     /// absent OR strictly in the future — the exclusive bound, matching the
     /// voucher payload's grain).
@@ -260,10 +273,10 @@ pub enum BindOutcome {
         /// The period the row now holds.
         current_period_end: Option<i64>,
     },
-    /// Same mesh, newer artifact. The period advances only if the artifact
-    /// carries a later one (byzantion/10.4a) — a newer non-advancing event
-    /// still lands here, having refreshed plan/environment and the event
-    /// stamp while leaving the period and the rebind counter alone.
+    /// Same mesh, and the artifact counts: it names a later purchase, or it is
+    /// a newer word on the one the row holds. The latter refreshes
+    /// plan/environment and the signing time, and leaves the period and the
+    /// rebind counter alone (byzantion/10.4a).
     Updated {
         /// The row updated.
         id: i64,
@@ -271,9 +284,10 @@ pub enum BindOutcome {
         /// advanced it.
         current_period_end: Option<i64>,
     },
-    /// Same mesh, artifact not newer than what the row already folded — a
-    /// replay or an out-of-order delivery. Deliberately a success: the caller
-    /// asked for a state that already holds.
+    /// Same mesh, and nothing was written: the artifact is no newer than the
+    /// row's word on that purchase (a replay or an out-of-order delivery), or it
+    /// names an earlier purchase than the row holds. Deliberately a success:
+    /// neither is the caller's fault, and neither may move the row.
     Unchanged {
         /// The untouched row.
         id: i64,
@@ -311,8 +325,9 @@ pub enum BindError {
         /// The count already recorded (the attempt would have exceeded it).
         rebind_count: i64,
     },
-    /// The presented artifact is not strictly newer than the one the row has
-    /// already folded, AND it names a DIFFERENT mesh root.
+    /// The presented artifact names no later purchase and is not strictly newer
+    /// than the one the row has already folded, AND it names a DIFFERENT mesh
+    /// root.
     ///
     /// A stale artifact may RECONFIRM a binding — that is the same-root
     /// `Unchanged` arm, deliberately a success — but it may never MOVE one. An
@@ -349,7 +364,7 @@ pub enum BindError {
     /// [`FirstBindLiveness`] exists as a parameter rather than the caller
     /// deciding for itself whether a row is there. The existence predicate
     /// lives here, in the transaction that acts on it; a second copy in the
-    /// handler is the drift [`period_advances`] warns about.
+    /// handler would drift from it.
     #[error("a first bind needs the rail's confirmation that the subscription is live")]
     FirstBindNeedsRailConfirmation,
     /// An underlying store fault.
@@ -374,26 +389,6 @@ pub enum FirstBindLiveness {
     /// The rail was not asked. A create is refused; every other arm is
     /// unaffected.
     NotConsulted,
-}
-
-/// Does `presented` advance past `prior`?
-///
-/// The ONE definition, shared by the same-root arm (where it decides whether
-/// the period and the rebind budget move at all) and the rebind arm (where it
-/// decides which of the two periods the new row carries). Two copies of this
-/// rule would drift, and the drift would be a revenue drift.
-///
-/// `None` prior means "never expires": a dated artifact advances past it (the
-/// byzantion/10.4a convention, preserved verbatim). Unreachable on the
-/// app_store rail — `/v1/subscribe` refuses `missing_expires_date` — but stated
-/// rather than assumed. [`crate::appstore::fold::fold`] applies the same rule
-/// and must agree with it.
-fn period_advances(presented: Option<i64>, prior: Option<i64>) -> bool {
-    match (presented, prior) {
-        (Some(new), Some(prior)) => new > prior,
-        (Some(_), None) => true,
-        (None, _) => false,
-    }
 }
 
 /// How long a row is kept after its paid period ended: 180 days
@@ -722,13 +717,12 @@ impl SqliteSubscriptionRepo {
     ///    to consult the rail and call again. See that type for why the
     ///    artifact cannot answer this on its own.
     /// 2. **A row exists for the SAME root** ⇒ a renewal or a re-submission of
-    ///    the same purchase; advance the period. Not a rebind, so the counter
-    ///    does not move — and a period ADVANCE, and only an advance, RESETS it,
-    ///    which is what makes "≈3 per period" mean per period without a fourth
-    ///    bookkeeping column. An event that is newer but does not advance the
-    ///    period leaves both the period and the counter where they are
-    ///    (byzantion/10.4a): otherwise every renewal-status flip refills the
-    ///    rebind budget, and a shorter period walks the expiry backwards.
+    ///    the same purchase, judged by [`crate::appstore::order::next`]. Not a
+    ///    rebind, so the counter does not move — and a LATER purchase, and only
+    ///    that, RESETS it, which is what makes "≈3 per period" mean per period
+    ///    without a fourth bookkeeping column. A copy of an earlier purchase
+    ///    changes nothing: it would otherwise walk the expiry backwards, or
+    ///    switch a refunded row on again.
     /// 3. **A row exists for a DIFFERENT root** ⇒ a REBIND. One Apple
     ///    transaction must entitle at most one mesh, so the prior row is
     ///    deactivated in the same transaction, its `rail_subscription_id` moved
@@ -740,11 +734,10 @@ impl SqliteSubscriptionRepo {
     /// it is also exactly how one $0 trial would be farmed across N meshes, so
     /// it is capped at [`MAX_REBINDS_PER_PERIOD`].
     ///
-    /// `signed_date_ms` is Apple's own millisecond stamp and acts as the
-    /// ordering guard: an artifact not strictly newer than the row's last one
-    /// is accepted as a no-op rather than allowed to move the period backwards
-    /// (Apple retries out of order, and an old JWS can be re-presented with a
-    /// fresh proof-of-possession).
+    /// `signed_date_ms` is Apple's own millisecond stamp. It orders the words on
+    /// ONE purchase; the period's end orders the purchases (Apple retries out of
+    /// order, and an old JWS can be re-presented with a fresh
+    /// proof-of-possession).
     #[allow(clippy::too_many_arguments)]
     pub async fn bind_app_store_transaction(
         &self,
@@ -835,54 +828,41 @@ impl SqliteSubscriptionRepo {
                     .try_get("current_period_end")
                     .map_err(StoreError::from)?;
 
-                // Both guards are properties of the ARTIFACT, not of which root
-                // presented it, so they are computed ONCE above the
-                // root-identity branch. The staleness guard used to live inside
+                // Judged ONCE, above the root-identity branch: where the
+                // artifact stands is a property of the ARTIFACT, not of which
+                // root presented it. The staleness guard used to live inside
                 // the same-root arm alone, and the rebind arm read neither it
                 // nor `status` — which is what let an archived pre-refund JWS
                 // walk one paid subscription across unboundedly many meshes.
-                let stale = prior_signed.is_some_and(|prior| signed_date_ms <= prior);
-                // The ONE period rule, both arms: a bind may raise the period,
-                // never lower it. On the rebind arm this also closes the
-                // exploit's second half — a rebind that wrote the stale
-                // artifact's EARLIER period made the next same-root bind look
-                // like an advance, and an advance resets `rebind_count`.
-                let advances = period_advances(current_period_end, prior_period);
-                let period = if advances {
-                    current_period_end
-                } else {
-                    prior_period
+                let held = Held {
+                    end: prior_period,
+                    signed_ms: prior_signed,
+                    active: prior_status == SubscriptionStatus::Active,
+                    rebinds: prior_rebinds,
                 };
+                let word = Word {
+                    says: Says::On,
+                    end: current_period_end,
+                    signed_ms: signed_date_ms,
+                };
+                let next = order::next(&held, &word);
 
                 if prior_root == root_pub_hash {
-                    // Same mesh: a renewal or a replayed purchase. Stale
-                    // artifacts are a no-op, never a backwards period move.
-                    if stale {
-                        BindOutcome::Unchanged {
-                            id: prior_id,
-                            current_period_end: prior_period,
-                        }
-                    } else {
-                        // byzantion/10.4a: `signed_date_ms` orders EVENTS, but
-                        // only a period ADVANCE may move the period or reset
-                        // the rebind budget. A newer artifact that does not
-                        // advance the period — a renewal-status flip, a
-                        // downgrade, a re-presented purchase — otherwise
-                        // bought three more rebinds and could walk
-                        // `current_period_end` backwards, which is the whole
-                        // thing MAX_REBINDS_PER_PERIOD exists to bound.
-                        let rebind_count = if advances { 0 } else { prior_rebinds };
+                    // Same mesh: a renewal or a replayed purchase. An artifact
+                    // that does not count is a no-op, never a backwards period
+                    // move.
+                    if let Some(next) = next {
                         sqlx::query(
                             "UPDATE subscriptions SET status = 'active', \
                              current_period_end = ?, plan = ?, environment = ?, \
                              last_event_signed_date = ?, rebind_count = ?, updated_at = ? \
                              WHERE id = ?",
                         )
-                        .bind(period)
+                        .bind(next.end)
                         .bind(plan)
                         .bind(environment)
-                        .bind(signed_date_ms)
-                        .bind(rebind_count)
+                        .bind(next.signed_ms)
+                        .bind(next.rebinds)
                         .bind(now_unix)
                         .bind(prior_id)
                         .execute(&mut *tx)
@@ -890,7 +870,12 @@ impl SqliteSubscriptionRepo {
                         .map_err(StoreError::from)?;
                         BindOutcome::Updated {
                             id: prior_id,
-                            current_period_end: period,
+                            current_period_end: next.end,
+                        }
+                    } else {
+                        BindOutcome::Unchanged {
+                            id: prior_id,
+                            current_period_end: prior_period,
                         }
                     }
                 } else {
@@ -898,6 +883,7 @@ impl SqliteSubscriptionRepo {
                     // mesh. Three refusals, most specific first; every one of
                     // them writes NOTHING, because the transaction rolls back
                     // on drop.
+                    let later = order::place(&held, &word) == Place::Later;
 
                     // (1) A stale artifact may reconfirm a binding but never
                     //     move one. The refunded-artifact replay dies here:
@@ -905,16 +891,19 @@ impl SqliteSubscriptionRepo {
                     //     `apply_notification`) and stamps the row with the
                     //     refund's own, later signedDate, so an archived
                     //     pre-refund JWS is stale by construction.
-                    if stale {
+                    if let Some(prior) = prior_signed
+                        && !later
+                        && signed_date_ms <= prior
+                    {
                         return Err(BindError::RebindStaleArtifact {
                             signed_date_ms,
-                            row_signed_date_ms: prior_signed.unwrap_or(i64::MIN),
+                            row_signed_date_ms: prior,
                         });
                     }
                     // (2) A dead subscription has nothing to move. See the
-                    //     variant's docs for why this is "inactive AND not
-                    //     advancing" rather than a blanket refusal.
-                    if prior_status == SubscriptionStatus::Inactive && !advances {
+                    //     variant's docs for why this is "inactive AND no later
+                    //     purchase" rather than a blanket refusal.
+                    if !held.active && !later {
                         return Err(BindError::RebindSubscriptionInactive { row_id: prior_id });
                     }
                     // (3) The H5(a) rate bound. LAST, so a replay is diagnosed
@@ -927,6 +916,9 @@ impl SqliteSubscriptionRepo {
                             rebind_count: prior_rebinds,
                         });
                     }
+                    // A copy of an earlier purchase moves the row and nothing
+                    // else: the new row keeps the period and the signing time.
+                    let moved = next.unwrap_or(held);
                     // Free the UNIQUE(rail, rail_subscription_id) slot by moving
                     // the id aside — NULL is distinct in SQL, so any number of
                     // superseded rows may coexist.
@@ -943,12 +935,11 @@ impl SqliteSubscriptionRepo {
                     .await
                     .map_err(StoreError::from)?;
 
-                    // `period` is max(prior, presented), never the presented
-                    // value alone. `rebind_count` is NOT reset even on an
-                    // advancing rebind: resetting would let one artifact both
+                    // `rebind_count` is NOT reset even when the artifact names a
+                    // later purchase: resetting would let one artifact both
                     // spend and refund a rebind in a single call. The budget
-                    // still refills per period — via `apply_notification`'s
-                    // Renew arm, which fires only on a genuine advance.
+                    // still refills per purchase, when a notice or the mesh's
+                    // own copy brings a later one.
                     let id = sqlx::query(
                         "INSERT INTO subscriptions \
                          (root_pub_hash, rail, rail_subscription_id, status, current_period_end, \
@@ -958,10 +949,10 @@ impl SqliteSubscriptionRepo {
                     )
                     .bind(root_pub_hash)
                     .bind(rail_subscription_id)
-                    .bind(period)
+                    .bind(moved.end)
                     .bind(plan)
                     .bind(environment)
-                    .bind(signed_date_ms)
+                    .bind(moved.signed_ms)
                     .bind(rebind_count)
                     .bind(now_unix)
                     .bind(now_unix)
@@ -974,7 +965,7 @@ impl SqliteSubscriptionRepo {
                     BindOutcome::Rebound {
                         id,
                         rebind_count,
-                        current_period_end: period,
+                        current_period_end: moved.end,
                     }
                 }
             }
@@ -1021,72 +1012,37 @@ impl SqliteSubscriptionRepo {
             None => None,
         };
 
-        let mutation = fold(event, existing.as_ref());
-        let row_id = existing.as_ref().map(|row| row.id);
-        // Every writing arm stamps the artifact that caused it, which is what
-        // makes the replay guard cover deactivations as well as renewals. Safe
-        // for `Deactivate` and `Touch` because the fold emits those two ONLY for
-        // a strictly-newer artifact, so this stamp already IS the max. `Renew`
-        // is the exception and carries its own — it may legitimately arrive
-        // late, and writing an older stamp there would rewind the guard.
-        let stamp = event.transaction.map(|t| t.signed_date);
-
-        if let (Some(id), Some(stamp)) = (row_id, stamp) {
-            match &mutation {
-                RowMutation::Renew {
-                    current_period_end,
-                    plan,
-                    last_event_signed_date,
-                } => {
-                    // `rebind_count = 0` is correct HERE because `fold` emits
-                    // Renew only on a period ADVANCE — the same condition
-                    // `bind_app_store_transaction` requires before resetting.
-                    // Do not re-derive the advance test in this SQL: two copies
-                    // would drift, and the drift is money. The stamp is the
-                    // fold's `max(stored, incoming)`, not the ambient one, so a
-                    // late-but-advancing renewal cannot rewind the guard.
-                    sqlx::query(
-                        "UPDATE subscriptions SET status = 'active', current_period_end = ?, \
-                         plan = ?, last_event_signed_date = ?, rebind_count = 0, updated_at = ? \
-                         WHERE id = ?",
-                    )
-                    .bind(current_period_end)
-                    .bind(plan)
-                    .bind(last_event_signed_date)
-                    .bind(now_unix)
-                    .bind(id)
-                    .execute(&mut *tx)
-                    .await?;
-                }
-                RowMutation::Deactivate => {
-                    // `rail_subscription_id` is deliberately left in place: only
-                    // a REBIND moves it aside, and a lapsed row keeps answering
-                    // `subscription_inactive` rather than `unknown_root` for as
-                    // long as it exists (the retention sweep deletes it 180
-                    // days after its period ended).
-                    sqlx::query(
-                        "UPDATE subscriptions SET status = 'inactive', \
-                         last_event_signed_date = ?, updated_at = ? WHERE id = ?",
-                    )
-                    .bind(stamp)
-                    .bind(now_unix)
-                    .bind(id)
-                    .execute(&mut *tx)
-                    .await?;
-                }
-                RowMutation::Touch => {
-                    sqlx::query(
-                        "UPDATE subscriptions SET last_event_signed_date = ?, updated_at = ? \
-                         WHERE id = ?",
-                    )
-                    .bind(stamp)
-                    .bind(now_unix)
-                    .bind(id)
-                    .execute(&mut *tx)
-                    .await?;
-                }
-                RowMutation::None { .. } => {}
-            }
+        let (mutation, next) = decide(event, existing.as_ref());
+        if let (Some(row), Some(next)) = (existing.as_ref(), next) {
+            // Only a renewal names what was bought; every other event leaves
+            // the plan alone. `rail_subscription_id` is deliberately left in
+            // place on a deactivation too: only a REBIND moves it aside, and a
+            // lapsed row keeps answering `subscription_inactive` rather than
+            // `unknown_root` for as long as it exists (the retention sweep
+            // deletes it 180 days after its period ended).
+            let plan = match &mutation {
+                RowMutation::Renew { plan, .. } => Some(plan),
+                _ => None,
+            };
+            let status = if next.active {
+                SubscriptionStatus::Active
+            } else {
+                SubscriptionStatus::Inactive
+            };
+            sqlx::query(
+                "UPDATE subscriptions SET status = ?, current_period_end = ?, \
+                 plan = COALESCE(?, plan), last_event_signed_date = ?, rebind_count = ?, \
+                 updated_at = ? WHERE id = ?",
+            )
+            .bind(status.as_str())
+            .bind(next.end)
+            .bind(plan)
+            .bind(next.signed_ms)
+            .bind(next.rebinds)
+            .bind(now_unix)
+            .bind(row.id)
+            .execute(&mut *tx)
+            .await?;
         }
 
         tx.commit().await?;
