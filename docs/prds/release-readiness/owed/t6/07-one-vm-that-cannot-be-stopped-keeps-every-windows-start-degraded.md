@@ -10,13 +10,14 @@
 
 `reconcile_at_startup` (`crates/proxenos-sandbox/src/backend/native_windows_vm.rs`) asks the helper to
 stop every Windows VM that an active row names. It is all or nothing: if one stop still fails after
-three tries, every Windows row stays ACTIVE, none is orphaned, and the sweep that removes stale access
-entries from harness images is skipped.
+three tries, or the whole pass takes over 20 s, every Windows row stays ACTIVE, none is orphaned, and the
+sweep that removes stale access entries from harness images is skipped.
 
-That rule was made for a helper that is not up yet, which the next start repairs. Since PR #989 the
-helper answers a stop that HCS does not confirm with an error, so one VM whose terminate keeps failing
-reaches the same path at every proxd start until the helper restarts. Before, the helper answered that
-such a VM had stopped, and the start was not degraded.
+Keeping rows ACTIVE protects a VM that may still run. Starting anyway, after a few tries, was made for a
+helper that is not up yet, which a later start repairs. Since PR #989 the helper answers a stop that HCS
+does not confirm with an error, so one VM whose terminate keeps failing degrades every proxd start until
+the helper restarts, and keeps the rows of VMs that did stop. Before, the helper answered that such a VM
+had stopped, and the start was not degraded.
 
 Read from the code, not reproduced.
 

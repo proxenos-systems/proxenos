@@ -8,9 +8,9 @@
 
 ## The gap
 
-Since PR #989 the Windows helper reports a VM stopped only when a stop call succeeds or the terminate
-answers `0x80370110`, already stopped (`crates/proxenos-hcs-helper/src/stop_policy.rs`). Every other
-answer is an error, and the VM's handle is kept.
+Since PR #989 the Windows helper reports a VM it holds stopped only when a stop call succeeds or the
+terminate answers `0x80370110`, already stopped (`crates/proxenos-hcs-helper/src/stop_policy.rs`). Every
+other answer is an error, and the VM's handle is kept.
 
 HCS also has answers for a VM it no longer knows and for a lost connection to its service, such as
 `HCS_E_SYSTEM_NOT_FOUND` and `HCS_E_SERVICE_DISCONNECT`. What the two stop calls answer after a VM's
