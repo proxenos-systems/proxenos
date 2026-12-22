@@ -127,9 +127,10 @@ impl<'de> Deserialize<'de> for CapSetting {
     }
 }
 
-/// What an ABSENT `coordinator_per_source_live_conns` means: off, today's
-/// accept behaviour, until the starvation run of owed
-/// release-readiness/t9/43 is done (ADR 0028's door amendment).
+/// What an ABSENT `coordinator_per_source_live_conns` means: off. A hosted
+/// box's firewall keeps the coordinator's port closed, and the starvation run
+/// of owed release-readiness/t9/43 did not support a share (ADR 0028's door
+/// amendment, rule 7).
 pub const COORDINATOR_CAP_WHEN_ABSENT: CapSetting = CapSetting::Off;
 
 /// What an ABSENT `door_per_source_live_conns` means: on at 4

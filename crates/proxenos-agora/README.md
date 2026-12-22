@@ -15,6 +15,15 @@ standalone persona remains sufficient for every deployment shape, and the
 RELAY half stays here permanently (the public box runs a component with no
 credentials, no sandboxes, no capability engine).
 
+**A relay that serves only one local network is not a supported setup.** Seats
+there connect directly and find each other by LAN discovery (`lan_discovery`,
+off by default on a Mac). For a mesh that stays on one local network, run
+agora with no `[relay]` section, or let a seat serve the member list
+(`serve_coordinator`). Run a relay where seats outside that network can reach
+it. That includes a second network that only routes to the first: LAN
+discovery does not cross to it, and an address in a static peer list holds
+only until that machine restarts.
+
 **Distribution + naming, never enforcement, never a signer.** Agora holds no
 root key and no device keys (only its own transport key). It verifies ingest
 against its pinned anchor as *hygiene* — every consumer re-verifies every
@@ -135,9 +144,10 @@ door_per_source_live_conns = 4   # the door's; absent means 4
   by a re-read counts only the connections accepted after it.
 - **`coordinator_per_source_live_conns`**: absent, the coordinator is
   uncapped (`COORDINATOR_CAP_WHEN_ABSENT` in `src/config.rs`), as ADR 0028's
-  door amendment records, until owed t9/43's starvation run is done. Set it
-  only with a measured basis: a seat over its address's share is refused
-  outright, not queued.
+  door amendment records: the box's firewall keeps its port closed. The runs
+  of 2026-12-22 measured a share of 16 or 4 turning away members that dial by
+  relay and directly at once. Set it only with a measured basis: a seat over
+  its address's share is refused outright, not queued.
 - **A source is one IPv4 address, or one IPv6 /64.** Every machine behind one
   address (one NAT, one household, one office, one prefix) SHARES that
   endpoint's allowance. A machine there that floods also refuses its
@@ -261,6 +271,14 @@ port 7842 at `https_bind`'s IP address; with `0.0.0.0` that is IPv4 only. The
 box's firewall must allow UDP 7842 inbound, with a per-source limit on new
 flows. agora does not start if it cannot bind UDP 7842 on that address. A
 plain-HTTP relay serves no address discovery.
+
+**Keep the coordinator's port closed.** A hosted relay box admits no inbound
+UDP but port 7842, and the snapshot door's port while a door runs. Its config
+sets `lan_discovery = false` under `[coordinator]`. The coordinator listens on
+a UDP port that changes at each start, and no seat is given that port: a
+seat's first dial comes by relay. Before another UDP port is opened, or LAN
+discovery is turned on, the coordinator needs a measured bound on direct
+dials.
 
 **A TLS relay checks the certificate it serves.** With `[relay.tls]` set,
 iroh-relay orders and renews the certificate itself: a failed order writes an
