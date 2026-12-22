@@ -874,20 +874,15 @@ def directive_rows(all_jobs, root):
 
 
 EMBED = "      - name: Embed this commit's Firecracker guest (self-hosted only)\n"
-FETCH = "      - name: Fetch this commit's Firecracker guest image (self-hosted only)\n"
-GUEST_GUARD = "runner.environment == 'self-hosted' && needs.guest-image-firecracker.result == 'success'"
+BUILD = "      - name: Build this commit's Firecracker guest image (self-hosted only)\n"
+GUEST_GUARD = "runner.environment == 'self-hosted'"
 FC_LIVE_STEP = """      - name: test (firecracker live tier, self-hosted only)
         if: runner.environment == 'self-hosted'
         env:
           PROXENOS_LIVE_FIRECRACKER_TESTS: "1"
           PROXENOS_REQUIRE_LIVE_SANDBOX: "1"
-          FC_GUEST_RESULT: ${{ needs.guest-image-firecracker.result }}
         run: |
           set -euo pipefail
-          if [ "$FC_GUEST_RESULT" != success ]; then
-            echo "::notice::no Firecracker guest from this commit (guest-image-firecracker: ${FC_GUEST_RESULT}); the live tier cannot run. The 'Require this commit's Firecracker guest image' step fails the lane."
-            exit 0
-          fi
           if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
             echo "::error::/dev/kvm is not read-write on this runner: the live micro-VM tier cannot run."
             exit 1
@@ -934,19 +929,19 @@ def firecracker_embed_rows(text, all_jobs, root):
     linux = all_jobs["linux"]
     steps = steps_of(linux)
     index = {marker: next((i for i, st in enumerate(steps) if st.startswith(marker)), None)
-             for marker in (FETCH, EMBED)}
+             for marker in (BUILD, EMBED)}
     if None in index.values():
         check("linux-fc-embed-steps-exist", False, f"missing: {[m.strip() for m, i in index.items() if i is None]}")
         return
-    embed, fetch = steps[index[EMBED]], steps[index[FETCH]]
-    for label, found in (("fetch", fetch), ("embed", embed)):
+    embed, build = steps[index[EMBED]], steps[index[BUILD]]
+    for label, found in (("build", build), ("embed", embed)):
         guard = re.search(r"^        if: (.*)$", found, re.M)
-        check(f"linux-fc-{label}-self-hosted-with-guest", guard is not None and guard.group(1) == GUEST_GUARD,
+        check(f"linux-fc-{label}-self-hosted", guard is not None and guard.group(1) == GUEST_GUARD,
               guard.group(1) if guard else "no if:")
     first_cargo = next((i for i, st in enumerate(steps) if runs_cargo(st)), None)
     check("linux-fc-embed-before-first-cargo-step",
-          first_cargo is not None and index[FETCH] < index[EMBED] < first_cargo,
-          f"fetch {index[FETCH]}, embed {index[EMBED]}, first cargo step {first_cargo}: "
+          first_cargo is not None and index[BUILD] < index[EMBED] < first_cargo,
+          f"build {index[BUILD]}, embed {index[EMBED]}, first cargo step {first_cargo}: "
           f"{steps[first_cargo].splitlines()[0] if first_cargo is not None else None}")
     # PREBUILT is also set by the bundle producers, so its scope is the
     # workflow-level env plus the linux job; REQUIRE's is the whole file.

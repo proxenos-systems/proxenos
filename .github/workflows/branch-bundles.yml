@@ -30,7 +30,7 @@ name: Branch bundles
 #      (so no `actions: write`) — a branch dispatch must not write shared
 #      cache state main's runs depend on;
 #   4. guest-image-firecracker's upload has no event condition: this workflow
-#      never runs on a push;
+#      only runs on a dispatch;
 #   5. the summary names the branch and prints the
 #      `--from run:<id> --accept-unattested` install command instead of
 #      `--from latest`;
@@ -168,10 +168,9 @@ jobs:
           retention-days: 1
 
   guest-image-firecracker:
-    # Copy of ci.yml's guest-image-firecracker (see its header for the two
-    # consumers and the kernel-cache design). Branch-lane deltas are in the
-    # DRIFT CONTRACT at the top of this file — here specifically: the kernel
-    # cache is READ-ONLY (restore + verify from main's default-branch entry;
+    # Copy of ci.yml's guest-image-firecracker (see its header for the
+    # kernel-cache design). Branch-lane deltas are in the DRIFT CONTRACT at the
+    # top of this file — here specifically: the kernel cache is READ-ONLY (restore + verify from main's default-branch entry;
     # no save), which ci.yml's copy already is on every non-main ref.
     runs-on: ubuntu-latest
     timeout-minutes: 60
