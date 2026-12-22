@@ -15,8 +15,9 @@
 //!   serves under the service account. Not meant to be run by hand.
 //! - `install-service --allow-sid <sid> [--account <acct>] [--pipe <p>]` — copy
 //!   this exe to `Program Files\Proxenos` and register the copy as an auto-start
-//!   service (needs elevation). To update: `uninstall-service`, then this again
-//!   from the new build.
+//!   service (needs elevation). It refuses if that folder is already there. To
+//!   update: `uninstall-service`, delete the folder by hand, then this again from
+//!   the new build.
 //! - `uninstall-service` — stop + remove the service (needs elevation); the copy
 //!   stays.
 //! - `install-daemon-task [--proxd <path>]` / `uninstall-daemon-task` — register /
