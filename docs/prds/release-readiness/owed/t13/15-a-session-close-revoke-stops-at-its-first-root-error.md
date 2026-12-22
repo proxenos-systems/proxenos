@@ -1,12 +1,13 @@
 # owed/release-readiness/t13/15 — a session-close revoke stops at its first root error
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** cost
 > **Filed:** 2026-10-25 — the adversarial read of owed/release-readiness/t13/04's fix (finding F7, pre-existing); filed on the arbiter's ruling rr-t13-04-7 the same day
+> **Fixed:** PR #998 (2026-12-21) — shipped crates/proxenos-capabilities/src/store.rs::list_live_for_close; deviation neither filed candidate but a read of its own for the close, and a second pass over the live rows no root reached, and a revoke that ends on a loop of damaged parent ids, and a live capability whose parent was already revoked in the same session is now revoked too, and if the store does not answer the read at all nothing is revoked, as before; pin crates/proxenos-capabilities::a_session_close_revokes_past_a_grant_it_cannot_decode; run 20261222-052929Z-42294-000000 MET 1/2; applies when always
 
-## Shipped (the item stays Owed)
+## Shipped first (2026-10-29; the snapshot exit is at the end)
 
 The release-readiness audit-attribution branch (`release-readiness/audit-attribution`,
 2026-10-29, with future/0156; the operator's ruling rr-audit-attribution-5 folded it in)
@@ -69,3 +70,48 @@ snapshot exit.
 - Either way, the session close could refuse to report the session closed
   while live grants remain. That is a decision for the follow-up, since it
   touches `session.closed`'s ordering.
+
+## Shipped (the snapshot exit)
+
+The close no longer lists the session's capabilities whole. It reads only the live rows, and only
+each one's id, parent and owner. A row whose id or owner it cannot read is logged and skipped, the
+rest are revoked, and the error is returned at the end. A row whose parent id alone cannot be read is
+revoked as a root.
+
+After the roots, the close tries every other live row of the session that no walk has revoked: one in
+a loop of damaged parent ids, or a sound row below a root whose walk failed. This pass ends at the
+first storage error other than a column that cannot be decoded, because with the database locked each
+try waits while the close holds every mint out. The walk itself now drops a row it has already seen,
+so a close or a direct revoke ends on a loop of damaged parent ids.
+
+What can still stay live:
+
+- everything, if the store does not answer the close's read. The kernel still logs a WARN and closes
+  the session, and nothing retries. This and the next line are owed/release-readiness/t13/193;
+- after a storage error past the roots, whatever was not tried yet;
+- a damaged row the close cannot start from, and what only it leads to. A damaged `revoked_at`,
+  session id or parent id can hide a row from a close that returns `Ok`.
+
+A direct revoke of a capability whose grant cannot be decoded still fails: that is its own item.
+
+The cited runs, at 5fa718f6 on macOS, predictions frozen first. Controls, each VIOLATED:
+`20261222-052921Z-38636-000000` (3 passed), `20261222-053001Z-49031-000000` (4),
+`20261222-053027Z-50649-000000` (2), `20261222-053045Z-51324-000000` (2) and
+`20261222-053058Z-52027-000000` (2). Splices, each MET at the predicted assertion:
+
+- the close decodes every row whole: `20261222-052929Z-42294-000000`, 1 passed, 2 failed;
+- the first unreadable row ends the close: `20261222-052936Z-44179-000000`, 2 passed, 1 failed;
+- the close reads revoked rows too: `20261222-052946Z-46534-000000`, 2 passed, 1 failed;
+- its columns are decoded for all rows at once: `20261222-052953Z-48382-000000`, 2 passed, 1 failed;
+- there is no second pass: `20261222-053007Z-49337-000000`, 1 passed, 3 failed;
+- a row with an unreadable parent id is skipped: `20261222-053012Z-49578-000000`, 3 passed, 1 failed;
+- the second pass goes on after a storage error: `20261222-053017Z-49843-000000`, 3 passed, 1 failed;
+- a column that cannot be decoded ends the second pass: `20261222-053022Z-50156-000000`, 3 passed,
+  1 failed;
+- the walk keeps rows it has already seen: `20261222-053031Z-50877-000000`, 0 passed, 2 failed;
+- S3 cut again, a root's failed row ends the close: `20261222-053049Z-51603-000000`, 1 passed,
+  1 failed;
+- S6 cut again, a root's failed walk ends the close: `20261222-053054Z-51793-000000`, 1 passed,
+  1 failed;
+- 11-A cut again, the close never seals: `20261222-053103Z-52210-000000`, 0 passed, 2 failed;
+- 11-J cut again, the close seals after its read: `20261222-053108Z-52452-000000`, 1 passed, 1 failed.

@@ -3652,6 +3652,10 @@ records what shipped and the evidence.)*
     adds each root's owner beside its session. A failed row append is logged
     at ERROR, the cascade's other rows are still appended, and the first
     error is returned.
+    *Later (2026-12-21, PR #998): a session close now also walks from live
+    rows that are not roots (one in a loop of damaged parent ids, or below a
+    root whose walk failed). Their `capability.revoked` rows name the owner of
+    the capability the walk started from.*
   - **Rulings.** rr-audit-attribution-3 (the operator's pick of the fetch;
     no signature change). rr-audit-attribution-7 (the arbiter's PROCEED
     while the operator was away, confirmed by the operator on 2026-10-29):
@@ -3705,6 +3709,13 @@ records what shipped and the evidence.)*
       byte-identical through 07e22049.
   - **Residual.** A failing `list_by_session` snapshot still returns before
     any root.
+  - *Later (2026-12-21, PR #998): the residual is narrower. The close reads
+    its live rows with a query of its own, not `list_by_session`. It returns
+    before any root only when that read fails whole, because the store does
+    not answer; a row it cannot read is skipped. After the roots it now also
+    tries every other live row of the session that no walk has revoked, until
+    a storage error other than an undecodable column ends that pass. S3 and S6 were cut again for
+    this code and repeated: the runs are in t13/15's close line.*
 
 *Close texts (2026-10-30, release-readiness/T13f — the referenced form, as
 T9's block above: the item below is indexed by `results/T13f.jsonl`,
@@ -5598,6 +5609,10 @@ needs `--include-other-root-live` (owed t13/80, which also names the test that r
 renewal-status notice that names a later period, one still running when Apple signed the notice, can now
 make a lapsed row active again. So splice E8's rule, and the third byzantion/phase-10 bound above, hold
 for every other such notice only (owed t13/76). The runs stand as run, at their own heads.*
+
+*Later (2026-12-22, PR #1011): that is narrower again. A renewal-status notice for an earlier period
+than the row's now stores nothing, its signing time included, and one that names a later period already
+over writes nothing on a row that is off (owed t13/195 and t13/196).*
 
 *Close texts (2026-11-17, release-readiness/T13r — the referenced form, as T13q's block above:
 the item below is indexed by `results/T13r.jsonl`, registered in

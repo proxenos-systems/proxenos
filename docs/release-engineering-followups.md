@@ -1002,9 +1002,11 @@ links here rather than carrying the detail inline.
      (`owed/release-readiness/t9/02`, PR #990); before trusting a tag, build
      the tag under the ruled mirror policy: a `snapshot.debian.org` pin for
      the tag's build, or its shas published within the mirror window
-     (2026-10-18; dev builds stay unpinned). Also left is the
-     emulated-against-native comparison. The control shows an arm64 runner would not remove
-     the variance by itself.
+     (2026-10-18; dev builds stay unpinned). The
+     emulated-against-native comparison ran on 2026-12-22: one file differs, the
+     entrypoint, which is compiled outside the container
+     (`owed/release-readiness/t9/02`, its Bounds). The control shows an arm64 runner
+     would not remove the variance by itself.
   Until (3)'s byte-honesty half is closed, treat a tagged release as
   unproven. (The DMG-skip observation below predates the fix: the `release`
   job `needs: guest-image`, and while guest-image failed, a dispatch skipped
@@ -1678,8 +1680,11 @@ links here rather than carrying the detail inline.
      an image input; and, inferred rather than measured CI against CI, the
      trixie mirror between two CI builds (curl and libexpat differ between
      the 2026-10-07 CI build and a 2026-10-17 Odin build, a cross-host
-     pair). A change in the hosted runner's own tools (`cc`, `tar`, `zstd`,
-     podman) is unmeasured (`owed/release-readiness/t9/03`). This is the Firecracker half of the
+     pair). A change in the hosted runner's own tools (`tar`, `zstd`,
+     podman) is unmeasured (`owed/release-readiness/t9/03`). What a release publishes for
+     rebuilding these guests must name podman and a toolchain without the
+     `rust-src` component (the condition of rr-owed-t9-03-1; not written yet).
+     This is the Firecracker half of the
      open byte-honesty question in the `release.yml` item above.
   3. **Size.** The guest adds ~115 MB to the Linux bundle, because the
      archive is already `zstd -19` and the bundle's own compression gains

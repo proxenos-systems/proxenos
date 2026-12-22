@@ -1170,6 +1170,9 @@ dischargeable.
 > did NOT succeed on this carrier pairing (a finding — the relay carried
 > those pairs correctly); nothing under `Production` policy (M1.5's
 > Secure-Enclave root is the first).
+>
+> *Later (2026-12-22): this run cannot tell NAT behaviour from missing address discovery, so its two
+> CGNAT↔NAT pairs at 0.0 direct do not show a hard pair. Owed release-readiness t8/09 has the reason.*
 
 **M1.5 — iOS Secure-Enclave root (hardware-gated, discrete; the LAST milestone —
 its close IS the phase close, `0.13.0`).** H6: the `mesh-root`

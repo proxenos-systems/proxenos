@@ -3179,6 +3179,35 @@ and records the plan's own mid-flight amendment:*
   again on the fresh connection; no agent message has crossed by then. Proved
   again: runs `20261222-105522Z-21360-000000` and
   `20261222-105529Z-27472-000000`.
+  *Accepted 2026-12-22 (rr-agent-leg-fallthrough-1):* the operator accepted the
+  wider claim. It takes the place of this item's headline: a request falls
+  through a cached connection to a fresh dial when (a) the stream open fails, or
+  is still not done at 30 s although the connection was heard; (b) nothing at all
+  is heard from the peer for 10 s from the exchange's start; or (c) the exchange
+  fails while the connection is still unheard, or on a closed connection.
+  Otherwise it stays: a connection that was heard, is open and has its stream
+  open is waited for, and the peer's own frame is final. A request falls through
+  once; a second connection that does not answer ends it.
+  `results/M4.3.jsonl` is unchanged: it was true for the code it names.
+  Pinned by, in `ssh_agent.rs`:
+  (a) `a_dead_cached_agent_conn_falls_through_to_a_fresh_dial_in_the_same_request`
+  (runs `20261222-122206Z-51230-000000`, `20261222-122214Z-51419-000000`) and
+  `a_heard_cached_agent_conn_that_opens_no_stream_is_given_up_at_thirty_seconds`
+  (runs `20261222-122118Z-50181-000000`, `20261222-122126Z-50393-000000`);
+  (b) `a_silent_cached_agent_conn_is_given_up_at_ten_seconds` (runs
+  `20261222-121836Z-46006-000000`, `20261222-121904Z-46812-000000`);
+  (c) `an_ended_cached_agent_stream_is_a_miss_only_on_a_closed_conn` (runs
+  `20261222-121848Z-46402-000000`, `20261222-121912Z-47015-000000`), which
+  covers the closed connection; the test for an unheard, open one is owed
+  (`owed/release-readiness/t13/205`);
+  what stays: `a_heard_cached_agent_conn_is_waited_for_and_never_replaced` (run
+  `20261222-121840Z-46204-000000`) and
+  `a_cached_agent_conns_own_frame_is_final_even_if_it_then_closed` (run
+  `20261222-121855Z-46593-000000`). In `supervisor.rs`, once only:
+  `a_second_silent_agent_conn_is_the_requests_answer` (run
+  `20261222-122047Z-49370-000000`). DISCRIMINATED at
+  1ca46ba398d1a0fbf99326d47194a44450d8a8cd, 1 failed each; the unbroken code
+  passed 168 of 168 (run `20261222-122229Z-51817-000000`).
 - **P4-44d — a revoked peer's fresh connection is torn down at register.**
   Pinned at both halves: the supervisor's
   `an_agent_outbound_conn_from_a_revoked_peer_is_torn_down_at_register`

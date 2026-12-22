@@ -3,6 +3,7 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** cost
+> **Blocking:** None (operator, 2026-12-21).
 > **Filed:** 2026-12-21 — packaging, from PR #986's delta review; number assigned by the orchestrator
 
 ## The gap

@@ -735,6 +735,18 @@ Every "Pin" below is an intent; its exact shape is the build session's.
       such rows since gortyn/3.4) still lists and still revokes. It is refused
       at launch and at CONNECT. Existing structural decode failures remain
       failures; no row-skipping listing or migration is introduced.
+    - *Later (2026-12-21, PR #998, owed release-readiness/t13/15): two
+      statements above no longer hold for the session close.
+      `revoke_session_capabilities` no longer reads through
+      `list_by_session`. Its own read takes only each live row's id, parent
+      and owner, never a grant, and skips a row whose id or owner it cannot
+      read, so one undecodable row no longer leaves the session's
+      other capabilities unrevoked. That read is a row-skipping listing, for the
+      close alone. The three listings named above still fail whole, and that
+      is still a reason to keep the check out of `new`. In the pin
+      `a_pre_rule_mesh_policy_row_lists_and_its_session_close_revokes_everything`,
+      the listing half still guards the decode; the close half no longer
+      depends on it.*
   - **Not here:** the own-seat uuid. The capabilities crate has no notion of
     the local seat, so that refusal is P5-2c's runtime rung.
   - *Pin:* a table + proptest over the shape.
@@ -1672,6 +1684,11 @@ each run failed exactly the tests it selected. The splices are scripted in
     reference outliving the kernel — "proxd did not exit within 45s" (run
     `20260928-025104Z-8800-000000`); the tunnel not ended (run
     `20260928-025047Z-8583-000000`).
+    *Later (2026-12-22, PR #1009): the field is now `shutdown`, and it is no
+    longer the mesh leg's only. It ends every tunnel, plain or `.mesh`, and a
+    connect, a dial or a status line still in progress. The test
+    `a_live_mesh_tunnel_ends_at_daemon_shutdown` changed in its doc comment
+    only.*
 - **P5-4 — attribution.** Shipped (`557d2704`): `SshDialer::open_ssh` takes
   one `SshDialActor { user, session, sandbox }`; the branch passes (owner,
   registered session, sandbox) and the host door no sandbox, so the dialer's

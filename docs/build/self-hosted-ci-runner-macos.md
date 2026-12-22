@@ -9,6 +9,10 @@ the hardening-spec references (§3.x principles, §4.1 labels, §4.3
 containment, §4.4 bootstrap assertions) are to the operator's runner
 hardening spec.
 
+> **Since 2026-12-21 both lanes run on GitHub's Macs.** The operator unset `vars.MACOS_RUNNER` and
+> `vars.IOS_RUNNER`. fulla is still registered and takes no gate job until a lever is set again. The rest of
+> this page describes the runner as it was built.
+
 ## Decision
 
 - **Two gate jobs run here: `macos`, and since 2026-10-08 `ios`** (Proxenos
