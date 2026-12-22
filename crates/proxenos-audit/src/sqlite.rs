@@ -139,8 +139,10 @@ impl AuditLog for SqliteAuditLog {
 
         // A `Transaction` guard (not a raw BEGIN on a pooled connection): if
         // this future is dropped mid-append — task abort, select! losing arm —
-        // Drop queues a ROLLBACK, so the connection never returns to the pool
-        // with an open transaction poisoning the next borrower.
+        // Drop queues a ROLLBACK, so the next borrower finds no transaction.
+        // Dropped inside `begin_with` itself, before there is a guard, the
+        // transaction can stay open: the store's pool then closes the
+        // connection (`Store::open`'s `after_release`).
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
 
         // Keep append_inner's Err path distinct from commit/rollback so we
@@ -727,11 +729,12 @@ mod tests {
     }
 
     /// The cancellation-safety property `append`'s `begin_with` port relies
-    /// on: a `Transaction` dropped uncommitted — the state a cancelled append
-    /// future leaves behind — queues a ROLLBACK, so the write vanishes and the
-    /// pooled connection stays usable. Under the old raw `BEGIN IMMEDIATE`
-    /// idiom the next borrower of this 1-connection pool failed with
-    /// "cannot start a transaction within a transaction".
+    /// on: a `Transaction` dropped uncommitted — the state an append future
+    /// cancelled after its `begin_with` returned leaves behind — queues a
+    /// ROLLBACK, so the write vanishes and the pooled connection stays usable.
+    /// Under the old raw `BEGIN IMMEDIATE` idiom the next borrower of this
+    /// 1-connection pool failed with "cannot start a transaction within a
+    /// transaction".
     #[tokio::test]
     async fn dropped_uncommitted_transaction_rolls_back_and_frees_the_connection() {
         let (log, _store, tmp) = fresh_log().await;
@@ -773,6 +776,81 @@ mod tests {
 
         // The real log (its own pool, same file) still appends and chains.
         log.append(sample_event("post.drop")).await.unwrap();
+        let v = log.verify_chain(false).await.unwrap();
+        assert!(v.valid, "chain must remain valid: {v:?}");
+    }
+
+    /// The other place a cancelled append can stop: inside `begin_with`, its
+    /// BEGIN run and acknowledged but no `Transaction` returned yet, so nothing
+    /// rolls it back on drop. The store's pool must not keep that connection:
+    /// left there, it holds the write lock and every later append fails.
+    /// `proxenos-store`'s `pool_transaction` tests pin the pool itself, and say
+    /// why the last poll below always stops there.
+    #[tokio::test]
+    async fn an_append_dropped_inside_its_begin_leaves_the_log_writable() {
+        use sqlx::Connection;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::task::{Context, Poll, Wake, Waker};
+        use std::time::Duration;
+
+        #[derive(Default)]
+        struct Wakes(AtomicUsize);
+        impl Wake for Wakes {
+            fn wake(self: std::sync::Arc<Self>) {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+
+        let (log, _store, tmp) = fresh_log().await;
+        // Outside the pool, and never waits for a lock.
+        let opts = sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(tmp.path().join("state.db"))
+            .busy_timeout(Duration::ZERO);
+        let mut probe = sqlx::SqliteConnection::connect_with(&opts).await.unwrap();
+
+        {
+            let wakes = std::sync::Arc::new(Wakes::default());
+            let waker = Waker::from(wakes.clone());
+            let mut cx = Context::from_waker(&waker);
+            let mut append = std::pin::pin!(log.append(sample_event("dropped")));
+            let mut seen = 0;
+            loop {
+                // The BEGIN has run once the probe cannot take the write lock.
+                let begun = match sqlx::query("BEGIN IMMEDIATE").execute(&mut probe).await {
+                    Ok(_) => {
+                        sqlx::query("ROLLBACK").execute(&mut probe).await.unwrap();
+                        false
+                    }
+                    Err(e) => {
+                        assert!(e.to_string().contains("database is locked"), "{e}");
+                        true
+                    }
+                };
+                assert!(matches!(append.as_mut().poll(&mut cx), Poll::Pending));
+                if begun {
+                    break;
+                }
+                tokio::time::timeout(Duration::from_secs(10), async {
+                    while wakes.0.load(Ordering::SeqCst) == seen {
+                        tokio::time::sleep(Duration::from_millis(1)).await;
+                    }
+                })
+                .await
+                .expect("the append makes progress");
+                seen = wakes.0.load(Ordering::SeqCst);
+            }
+        }
+
+        log.append(sample_event("after")).await.unwrap();
+        let kinds: Vec<String> = log
+            .query(AuditQuery::default())
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|e| e.event_kind)
+            .collect();
+        assert_eq!(kinds.last().map(String::as_str), Some("after"));
+        assert!(!kinds.iter().any(|k| k == "dropped"), "{kinds:?}");
         let v = log.verify_chain(false).await.unwrap();
         assert!(v.valid, "chain must remain valid: {v:?}");
     }
