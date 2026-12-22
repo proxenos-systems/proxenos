@@ -57,6 +57,12 @@ if [[ "${BUN_HAVE}" != "${BUN_PIN}" ]]; then
     echo "build-app-dmg-macos.sh: bun on PATH is ${BUN_HAVE:-missing}; .bun-version pins ${BUN_PIN}: install bun ${BUN_PIN} first on PATH" >&2
     exit 1
 fi
+# A version says nothing about the bytes: every step below runs a fresh copy
+# checked against .bun-version.sha256 (owed release-readiness t9/36).
+CHECKED_DIR="$(mktemp -d)"
+trap 'rm -rf "${CHECKED_DIR}"' EXIT
+"${REPO_ROOT}/scripts/install-bun.sh" "${CHECKED_DIR}"
+export PATH="${CHECKED_DIR}:${PATH}"
 echo "==> installing the app's packages (bun ${BUN_HAVE}, frozen lockfile)"
 ( cd "${REPO_ROOT}/app" && bun install --frozen-lockfile ) || {
     echo "build-app-dmg-macos.sh: bun install --frozen-lockfile failed; bun's reason is above: if it says the lockfile would change, update app/bun.lock in a reviewed change; otherwise fix what it names, then build" >&2
@@ -236,7 +242,7 @@ notarize_app
 #    symlink (the conventional drag-to-install layout).
 echo "==> building DMG"
 STAGING="$(mktemp -d)"
-trap 'rm -rf "${STAGING}"' EXIT
+trap 'rm -rf "${STAGING}" "${CHECKED_DIR}"' EXIT
 cp -R "${APP}" "${STAGING}/"
 ln -s /Applications "${STAGING}/Applications"
 mkdir -p "${OUT_DIR}"

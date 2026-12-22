@@ -11,6 +11,8 @@ FROM docker.io/library/ubuntu:22.04@sha256:3b06811b2afd352be909dd088a004166d665d
 # Pinned by the repo's .bun-version via ci-app-exec.sh; the image-freshness
 # hash there covers .bun-version, so a bump rebuilds this image automatically.
 ARG BUN_VERSION
+# The lines of .bun-version.sha256; ci-app-exec.sh passes and hashes them too.
+ARG BUN_SHA256SUMS
 # >= 3.15 for standard proto3 `optional` (byzantion/9.11). apt's 22.04 protoc
 # is 3.12 — the 22.04 pin is the AppImage's GLIBC floor, not a host-tool floor
 # (the same reasoning as the hosted job's taiki-e protoc install).
@@ -35,11 +37,14 @@ RUN curl -fsSLo /tmp/protoc.zip \
     && unzip -o /tmp/protoc.zip -d /usr/local bin/protoc 'include/*' \
     && rm /tmp/protoc.zip
 
-RUN curl -fsSLo /tmp/bun.zip \
+# The check is scripts/install-bun.sh's: what sha256sum prints must be one line
+# of the list.
+RUN cd /tmp && curl -fsSLO \
       "https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/bun-linux-x64.zip" \
-    && unzip /tmp/bun.zip -d /tmp \
-    && install -m755 /tmp/bun-linux-x64/bun /usr/local/bin/bun \
-    && rm -rf /tmp/bun.zip /tmp/bun-linux-x64
+    && printf '%s\n' "${BUN_SHA256SUMS}" | grep -Fx -- "$(sha256sum bun-linux-x64.zip)" \
+    && unzip bun-linux-x64.zip \
+    && install -m755 bun-linux-x64/bun /usr/local/bin/bun \
+    && rm -rf bun-linux-x64.zip bun-linux-x64
 
 RUN curl -fsSL "https://get.nexte.st/${NEXTEST_VERSION}/linux" \
     | tar zxf - -C /usr/local/bin

@@ -78,7 +78,7 @@ make_tree() {
   mkdir -p "$tree/scripts" "$tree/app/src/lib/bindings"
   cp "$src/scripts/gate.sh" "$src/scripts/ci-app-exec.sh" "$tree/scripts/"
   cp -R "$src/scripts/ci-app-image" "$tree/scripts/"
-  cp "$src/.bun-version" "$tree/"
+  cp "$src/.bun-version" "$src/.bun-version.sha256" "$tree/"
   echo 'export type A = { id: string };' >"$tree/app/src/lib/bindings/A.ts"
   echo 'export type B = { n: number };' >"$tree/app/src/lib/bindings/B.ts"
   if [ "$2" = git ]; then
