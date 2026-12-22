@@ -37,17 +37,21 @@ pub fn isolated_proxd(state_dir: &Path, scratch: &Path) -> std::process::Command
         .env("PROXENOS_SKIP_BACKEND_DOCTOR", "1")
         .env("NO_COLOR", "1");
     #[cfg(windows)]
-    {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let pipe = format!(
-            r"\\.\pipe\proxenos-test-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        );
-        cmd.env(proxenos_ipc::TEST_PIPE_NAME_ENV, pipe);
-    }
+    cmd.env(proxenos_ipc::TEST_PIPE_NAME_ENV, test_pipe_name());
     cmd
+}
+
+/// A daemon pipe name of the caller's own, for `TEST_PIPE_NAME_ENV`: no other
+/// test's daemon and no live seat serves it.
+#[cfg(windows)]
+pub fn test_pipe_name() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    format!(
+        r"\\.\pipe\proxenos-test-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    )
 }
 
 /// A spawned child that is killed AND reaped when this drops, a panicking

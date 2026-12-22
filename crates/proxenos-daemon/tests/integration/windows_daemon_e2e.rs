@@ -3,7 +3,7 @@
 
 //! v1.0/phase-12 M12.5a/M12.5b — the daemon-mediated Windows proof.
 //!
-//! A real `proxd` child, driven over the Windows named pipe (`\\.\pipe\proxenos`),
+//! A real `proxd` child, driven over a Windows named pipe of the run's own,
 //! creates a per-UVM HCS sandbox through the frozen `SandboxRegistry` + dispatch
 //! (NOT the M12.4 direct-`NativeWindowsVmBackend::new` construction test), execs
 //! inside it, exercises BOTH per-UVM data-planes, and tears down.
@@ -35,13 +35,13 @@
 
 #![cfg(windows)]
 
-use crate::isolated::ReapOnDrop;
+use crate::isolated::{ReapOnDrop, test_pipe_name};
 use anyhow::{Context, Result, anyhow, bail};
 use prost::Message;
 use proxenos_capabilities::{
     AllowedDestination, CapabilityGrant, DnsHostPattern, NetworkPolicy, Protocol, encode_grant,
 };
-use proxenos_ipc::{Connection, default_pipe_name};
+use proxenos_ipc::Connection;
 use proxenos_proto::audit as audit_proto;
 use proxenos_proto::ipc as proto;
 use proxenos_proto::recipes as recipes_proto;
@@ -86,6 +86,10 @@ fn next_id() -> u64 {
 /// state dir goes ([`ReapOnDrop`]; there is no SIGTERM on Windows).
 struct DaemonProcs {
     _proxd: ReapOnDrop,
+    /// The pipe this proxd serves, never the default one: a live seat may be
+    /// serving that, and the test would write into its store
+    /// (owed/release-readiness/t7/12).
+    pipe: String,
     /// `None` when the run uses the installed `proxenos-hcs-helper` service
     /// (`PROXENOS_E2E_USE_INSTALLED_HELPER=1`), which already serves the
     /// default helper pipe.
@@ -140,6 +144,7 @@ async fn spawn_helper_and_proxd() -> Result<DaemonProcs> {
     // stronger, not weaker: a state dir seeded by another account now refuses
     // rather than silently sharing one owner record.
     let (state_parent, state_dir) = crate::isolated::state_tempdir().context("create tempdir")?;
+    let pipe = test_pipe_name();
     let proxd = Command::new(daemon_bin)
         .arg("--state-dir")
         .arg(state_dir.path())
@@ -157,12 +162,14 @@ async fn spawn_helper_and_proxd() -> Result<DaemonProcs> {
         // only discovered on a later periodic tick. 2s keeps the wait_for_pool wait
         // tight. Harmless to the no-backend lifecycle tests (reconcile is a no-op).
         .env("PROXENOS_POOL_PROBE_INTERVAL", "2")
+        .env(proxenos_ipc::TEST_PIPE_NAME_ENV, &pipe)
         .stdout(std::process::Stdio::inherit())
         .stderr(std::process::Stdio::inherit())
         .spawn()
         .context("spawn proxd")?;
     Ok(DaemonProcs {
         _proxd: ReapOnDrop(proxd),
+        pipe,
         _helper: helper,
         _state_dir: state_dir,
         _state_parent: state_parent,
@@ -178,8 +185,8 @@ async fn windows_daemon_create_exec_destroy_with_dataplanes() -> Result<()> {
         );
         return Ok(());
     }
-    let _procs = spawn_helper_and_proxd().await?;
-    run().await
+    let procs = spawn_helper_and_proxd().await?;
+    run(&procs.pipe).await
 }
 
 /// M12.6a: the seeded `claude-code` recipe launches into a real HCS UVM on the
@@ -204,8 +211,8 @@ async fn windows_daemon_recipe_launch_claude_code() -> Result<()> {
         );
         return Ok(());
     }
-    let _procs = spawn_helper_and_proxd().await?;
-    run_recipe_launch().await
+    let procs = spawn_helper_and_proxd().await?;
+    run_recipe_launch(&procs.pipe).await
 }
 
 /// M12.6b — the recorded brokered LM Studio flagship (the `windows-native` MERGE
@@ -262,14 +269,14 @@ async fn windows_daemon_brokered_flagship_lmstudio() -> Result<()> {
     let base_url = std::env::var("PROXENOS_LIVE_LMSTUDIO_BASE_URL")
         .unwrap_or_else(|_| "http://127.0.0.1:1234/v1".to_string());
 
-    let _procs = spawn_helper_and_proxd().await?;
-    run_brokered_flagship(&model, &base_url).await
+    let procs = spawn_helper_and_proxd().await?;
+    run_brokered_flagship(&procs.pipe, &model, &base_url).await
 }
 
-async fn run() -> Result<()> {
-    // No discovery file on Windows — the pipe name is well-known. Poll connect
+async fn run(pipe: &str) -> Result<()> {
+    // No discovery file on Windows — the rig named the pipe. Poll connect
     // until proxd has bound the pipe (it retries ERROR_PIPE_BUSY internally).
-    let mut conn = connect_with_retry(Duration::from_secs(30)).await?;
+    let mut conn = connect_with_retry(pipe, Duration::from_secs(30)).await?;
 
     // ---- Open session: the uid-0 pipe peer is the seeded owner --------------
     let open = send_open_session(&mut conn).await?;
@@ -399,8 +406,8 @@ async fn run() -> Result<()> {
 // M12.6a — the recipe-launch proof
 // =============================================================================
 
-async fn run_recipe_launch() -> Result<()> {
-    let mut conn = connect_with_retry(Duration::from_secs(30)).await?;
+async fn run_recipe_launch(pipe: &str) -> Result<()> {
+    let mut conn = connect_with_retry(pipe, Duration::from_secs(30)).await?;
 
     // ---- Open session: the uid-0 pipe peer is the seeded owner --------------
     let open = send_open_session(&mut conn).await?;
@@ -500,8 +507,8 @@ async fn run_recipe_launch() -> Result<()> {
 // M12.6b — the brokered LM Studio flagship (the merge gate)
 // =============================================================================
 
-async fn run_brokered_flagship(model: &str, base_url: &str) -> Result<()> {
-    let mut conn = connect_with_retry(Duration::from_secs(30)).await?;
+async fn run_brokered_flagship(pipe: &str, model: &str, base_url: &str) -> Result<()> {
+    let mut conn = connect_with_retry(pipe, Duration::from_secs(30)).await?;
 
     // ---- Open session: the uid-0 pipe peer is the seeded owner --------------
     let open = send_open_session(&mut conn).await?;
@@ -901,11 +908,7 @@ fn minimal_limits() -> sbx::ResourceLimitsProto {
 // IPC helpers (named-pipe twin of sandbox_e2e's UDS helpers)
 // =============================================================================
 
-async fn connect_with_retry(timeout: Duration) -> Result<Connection> {
-    let name = default_pipe_name();
-    let name = name
-        .to_str()
-        .ok_or_else(|| anyhow!("default pipe name is not UTF-8"))?;
+async fn connect_with_retry(name: &str, timeout: Duration) -> Result<Connection> {
     let deadline = Instant::now() + timeout;
     loop {
         match Connection::connect_pipe(name).await {
@@ -1265,12 +1268,12 @@ async fn windows_daemon_killed_cli_closes_its_session() -> Result<()> {
         );
         return Ok(());
     }
-    let _procs = spawn_helper_and_proxd().await?;
-    run_killed_cli().await
+    let procs = spawn_helper_and_proxd().await?;
+    run_killed_cli(&procs.pipe).await
 }
 
-async fn run_killed_cli() -> Result<()> {
-    let mut conn = connect_with_retry(Duration::from_secs(30)).await?;
+async fn run_killed_cli(pipe: &str) -> Result<()> {
+    let mut conn = connect_with_retry(pipe, Duration::from_secs(30)).await?;
     send_open_session(&mut conn).await?;
     let caps = send_list_capabilities(&mut conn, "session").await?;
     let lifecycle_cap = find_cap(&caps, "sandbox_lifecycle")?;
@@ -1320,6 +1323,8 @@ async fn run_killed_cli() -> Result<()> {
         .join("proxenos-test-client.exe");
     let mut child = Command::new(&cli)
         .args([
+            "--pipe",
+            pipe,
             "sandbox",
             "exec",
             &sandbox_id,
