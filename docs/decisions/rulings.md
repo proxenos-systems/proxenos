@@ -7075,7 +7075,7 @@ Field meanings:
 
 - **Date:** 2026-11-15
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-windows-test-temp-1
 - **Question:** The Windows CI runner's temp folder (owed t9/38) will refill its disk. Which stopgap should run until the cause is fixed: a scheduled cleanup on the runner, a CI-side temp folder, both, or none?
 - **Decision:** None. No scheduled cleanup and no CI change, as long as the cause is tracked and investigated.
 - **Why:** The disk had taken a long time to fill, so tracking and investigating the cause was enough.

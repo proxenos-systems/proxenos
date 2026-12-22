@@ -1232,10 +1232,12 @@ jobs:
         # write here goes unscanned. This step goes when t13/156 is fixed.
         #
         # The folder gets its own access list and inherits none: the store
-        # refuses a state directory that grants anyone else, and many tests
-        # use a temp folder as one. It is set and read back before any test
-        # writes. Emptied first, each run: a file still held is named in a
-        # warning and does not fail the lane; a link or reparse point does.
+        # takes an empty folder as its state directory only if the folder
+        # grants no other account or group than this account, SYSTEM and
+        # Administrators, and many tests hand it a temp folder. It is set and
+        # read back before any test writes. Emptied first, each run: a file
+        # still held is named in a warning and does not fail the lane; a link
+        # or reparse point does.
         id: test_temp
         if: runner.environment == 'self-hosted'
         shell: bash
@@ -1405,8 +1407,9 @@ jobs:
       - name: Upload nextest's JUnit report
         # The log keeps no output of a try that failed and then passed on the
         # retry; this file does (owed release-readiness/t9/150). Anyone signed
-        # in to GitHub can download it. Never fails the job.
-        if: always() && steps.nextest.outcome != 'skipped'
+        # in to GitHub can download it. Never fails the job. Skipped on a
+        # cancelled job, as the cache report below is.
+        if: ${{ !cancelled() && steps.nextest.outcome != 'skipped' }}
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

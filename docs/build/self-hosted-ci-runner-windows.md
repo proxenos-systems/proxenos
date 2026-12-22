@@ -321,8 +321,9 @@ distinguished the two.
   scanning can make Windows refuse a rename that `proxd join` makes (owed
   release-readiness/t13/156). The mask hides that failure from CI; it does not
   fix it, and it ends with the item's fix. The folder has an access list of
-  its own (NETWORK SERVICE, SYSTEM, Administrators), since the store refuses a
-  state directory that grants anyone else.
+  its own (NETWORK SERVICE, SYSTEM, Administrators), since the store takes an
+  empty folder as its state directory only if it grants no other account or
+  group.
 - **Who can run code there.** The exclusion was first accepted while PRs came
   only from the operator and the autofix App. The repository is public now and
   saga still serves the lane, so that condition no longer holds. `ci.yml`
