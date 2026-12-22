@@ -98,6 +98,10 @@ Approve only if the last two lines print, and:
 
 Otherwise reject the deployment in the run's "Review deployments" panel.
 
+Before you approve for `appimage-linux`, open the run's `guest-image-firecracker` job. A warning
+there means the Firecracker kernel differs from the committed sha256: reject the deployment, or
+approve it knowing the kernel is not the baseline.
+
 ## 2. Before publishing the draft
 
 In a new, empty directory:
