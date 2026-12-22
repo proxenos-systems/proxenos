@@ -35,6 +35,15 @@ fi
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
+# PROXENOS_PREBUILT_APP_DIST: a frontend built elsewhere (release.yml's
+# app-frontend job, owed release-readiness t13/78). It needs licence texts made
+# from that same build, because this host's package list describes another one.
+if [[ -n "${PROXENOS_PREBUILT_APP_DIST:-}" ]] \
+    && [[ ! -s "${PROXENOS_PREBUILT_APP_DIST}/index.html" || -z "${PROXENOS_THIRD_PARTY_LICENCES:-}" ]]; then
+    echo "build-app-dmg-macos.sh: PROXENOS_PREBUILT_APP_DIST=${PROXENOS_PREBUILT_APP_DIST} needs an index.html there and PROXENOS_THIRD_PARTY_LICENCES set" >&2
+    exit 1
+fi
+
 # 0. The app is built with the bun CI pins and the lockfile as committed
 #    (owed release-readiness t13/99), checked before any build starts.
 #    Every line here and in step 3 that reaches bun is pinned, line for line,
@@ -136,6 +145,13 @@ if [[ -n "${UPDATER_ENDPOINT:-}" ]]; then
     # — release builds otherwise hard-error on http. Test-only: the
     # committed config has neither the override nor this flag.
     TAURI_CFG="${TAURI_CFG},\"plugins\":{\"updater\":{\"endpoints\":[\"${UPDATER_ENDPOINT}\"],\"dangerousInsecureTransportProtocol\":true}}"
+fi
+if [[ -n "${PROXENOS_PREBUILT_APP_DIST:-}" ]]; then
+    echo "    frontend: ${PROXENOS_PREBUILT_APP_DIST} (tauri builds none)"
+    rm -rf "${REPO_ROOT}/app/dist"
+    cp -R "${PROXENOS_PREBUILT_APP_DIST}" "${REPO_ROOT}/app/dist"
+    # tauri-cli skips an empty hook.
+    TAURI_CFG="${TAURI_CFG},\"build\":{\"beforeBuildCommand\":\"\"}"
 fi
 TAURI_CFG="${TAURI_CFG}}"
 # `--features desktop`: v1.0/10.2 moved the Tauri runtime half from a

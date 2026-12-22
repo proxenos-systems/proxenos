@@ -268,7 +268,7 @@ jobs:
 
   release:
     name: Build + sign + notarize DMG (macOS)
-    needs: [tag-policy, guest-image, licence-texts]
+    needs: [tag-policy, guest-image, app-frontend, licence-texts]
     # macos-15, not 14: build-app-dmg-macos.sh builds the approval helper,
     # which needs Swift 6 and the macOS 15 SDK.
     runs-on: macos-15
@@ -299,6 +299,11 @@ jobs:
         with:
           name: licence-texts
           path: ${{ runner.temp }}/licence-texts
+      - name: Fetch this commit's frontend build (made by app-frontend, which holds no secret)
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: app-frontend
+          path: ${{ runner.temp }}/app-frontend
       - name: Import Developer ID signing certificate
         env:
           APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
@@ -341,21 +346,9 @@ jobs:
           # (assets/macos-guest/build.sh has its own zstd invocation, built in
           # the separate `guest-image` job).
           PROXENOS_BASE_IMAGE_ZSTD_LEVEL: "22"
-          # Parity with the AppImage job + fail-safe: pin the dev-only Critic
-          # pane off so an ambient VITE_PROXENOS_CRITIC=1 (e.g. a dogfood shell)
-          # can't leak it into a signed, notarized DMG. (The macOS build script,
-          # unlike the Linux one, doesn't default it on — this keeps the two
-          # release paths symmetric.)
-          VITE_PROXENOS_CRITIC: "0"
+          # app-frontend's build, so tauri builds none of its own.
+          PROXENOS_PREBUILT_APP_DIST: ${{ runner.temp }}/app-frontend/dist
         run: scripts/build-app-dmg-macos.sh
-      - name: Same npm packages as the licence texts' list
-        # licence-texts made the JS half of the texts from its own Vite build;
-        # this job's build (build-app-dmg-macos.sh's beforeBuildCommand) must
-        # have bundled the same packages, or the shipped texts are wrong.
-        run: |
-          names() { jq -r '.[] | sub("^.*/node_modules/"; "")' "$1" | sort; }
-          diff <(names "${RUNNER_TEMP}/licence-texts/app-js-packages.json") \
-            <(names target/licences/app-js-packages.json)
       - name: Upload the DMG as a build artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -433,9 +426,46 @@ jobs:
           # Consumed by this run's producers only.
           retention-days: 1
 
-  licence-texts:
+  app-frontend:
     # Every job waits on the tag policy, so a refused tag fails in seconds.
     needs: tag-policy
+    # The app's one frontend build (owed release-readiness t13/78). The DMG and
+    # the AppImage ship this very build, and licence-texts names the npm packages
+    # it bundled, so the shipped texts cannot be another build's. Not in
+    # licence-texts itself: that job runs crates.io build scripts outside our
+    # lockfile, and nothing built after them may reach a signed app.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          # The build runs npm packages' code: leave no token in .git/config.
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: .bun-version
+          no-cache: true
+      - name: Build the app frontend (writes target/licences/app-js-packages.json)
+        env:
+          # Ship WITHOUT the dev-only Critic pane (PR #41 review: a dev pane must
+          # not ship in a tag). It also decides whether marked and dompurify ship.
+          VITE_PROXENOS_CRITIC: "0"
+        run: |
+          (cd app && bun install --frozen-lockfile && bunx vite build)
+          mkdir "${RUNNER_TEMP}/app-frontend"
+          cp -R app/dist target/licences/app-js-packages.json "${RUNNER_TEMP}/app-frontend/"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-frontend
+          path: ${{ runner.temp }}/app-frontend
+          if-no-files-found: error
+          # Consumed by this run's jobs only.
+          retention-days: 1
+
+  licence-texts:
+    needs: [tag-policy, app-frontend]
     # The third-party licence texts the DMG, the AppImage and the standalone
     # proxd bundle ship (owed release-readiness t13/59; rulings
     # rr-licence-texts-1 and -34), made HERE and nowhere else: the same
@@ -448,14 +478,11 @@ jobs:
     # (PROXENOS_THIRD_PARTY_LICENCES, package-proxd-bundle.sh --licences).
     # cargo-about is installed fresh, never restored from a cache.
     #
-    # THE JS HALF: the texts for dmg and appimage name the npm packages THIS
-    # job's Vite build bundled, not the signing jobs' own builds (tauri's
-    # beforeBuildCommand). Both build the same commit with the same lockfile,
-    # so they bundle the same packages ONLY while the build environment
-    # matches: VITE_PROXENOS_CRITIC decides whether the Critic pane, and with
-    # it marked and dompurify, ships. So this build pins the "0" both signing
-    # jobs pin, and each of them compares its own build's package list with
-    # this one's and fails on any difference.
+    # THE JS HALF: the texts for dmg and appimage name the npm packages
+    # app-frontend's Vite build bundled, the build both signing jobs ship. The
+    # list holds absolute paths into app/node_modules, so this job installs the
+    # same lockfile at the same path (both run on hosted ubuntu-latest); a path
+    # that is not there fails the generator.
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -489,11 +516,13 @@ jobs:
           cargo fetch --locked --manifest-path Cargo.toml
           cargo fetch --locked --manifest-path macos/proxenos-factor-ffi/Cargo.toml
           cargo fetch --locked --manifest-path ios/mesh-cert-ffi/Cargo.toml
-      - name: Build the app frontend (writes target/licences/app-js-packages.json)
-        env:
-          # The signing jobs' value (THE JS HALF in this job's header).
-          VITE_PROXENOS_CRITIC: "0"
-        run: (cd app && bun install --frozen-lockfile && bunx vite build)
+      - name: Install the npm packages (their licence files are read below)
+        run: (cd app && bun install --frozen-lockfile)
+      - name: Fetch this commit's frontend build (made by app-frontend)
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: app-frontend
+          path: ${{ runner.temp }}/app-frontend
       - name: Generate the shipped artifacts' licence texts
         run: |
           out="${RUNNER_TEMP}/licence-texts"
@@ -501,9 +530,8 @@ jobs:
           node tools/licences/licences.mjs generate --artifact proxd-linux --out "$out/proxd-linux.txt"
           for artifact in dmg appimage; do
             node tools/licences/licences.mjs generate --artifact "$artifact" \
-              --js-packages target/licences/app-js-packages.json --out "$out/${artifact}.txt"
+              --js-packages "${RUNNER_TEMP}/app-frontend/app-js-packages.json" --out "$out/${artifact}.txt"
           done
-          cp target/licences/app-js-packages.json "$out/app-js-packages.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: licence-texts
@@ -511,14 +539,13 @@ jobs:
             ${{ runner.temp }}/licence-texts/proxd-linux.txt
             ${{ runner.temp }}/licence-texts/dmg.txt
             ${{ runner.temp }}/licence-texts/appimage.txt
-            ${{ runner.temp }}/licence-texts/app-js-packages.json
           if-no-files-found: error
           # Consumed by this run's producers only.
           retention-days: 1
 
   appimage-linux:
     name: Build + sign AppImage (Linux)
-    needs: [tag-policy, guest-image-firecracker, bundle-sbom, licence-texts]
+    needs: [tag-policy, guest-image-firecracker, bundle-sbom, app-frontend, licence-texts]
     runs-on: ubuntu-22.04
     environment: desktop-release
     # Job-scoped: attesting the proxd bundle needs the two OIDC/attestation
@@ -597,6 +624,11 @@ jobs:
         with:
           name: licence-texts
           path: ${{ runner.temp }}/licence-texts
+      - name: Fetch this commit's frontend build (made by app-frontend, which holds no secret)
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: app-frontend
+          path: ${{ runner.temp }}/app-frontend
       - name: Build + sign the AppImage (real embedded base image + Firecracker guest)
         # CREATE_UPDATER_ARTIFACTS emits the signed .AppImage.tar.gz + .sig (the
         # Linux half of latest.json); tauri auto-signs via the env key. No
@@ -618,19 +650,9 @@ jobs:
           # include_bytes!'d into proxd, so it rides in this AppImage and in
           # every signed updater package built from it.
           PROXENOS_BASE_IMAGE_ZSTD_LEVEL: "22"
-          # Ship WITHOUT the dev-only Critic pane: the build script defaults
-          # VITE_PROXENOS_CRITIC to 1 (dogfooding), so a real release must pin it
-          # to 0 explicitly (PR #41 review — a dev pane must not ship in a tag).
-          VITE_PROXENOS_CRITIC: "0"
+          # app-frontend's build, so tauri builds none of its own.
+          PROXENOS_PREBUILT_APP_DIST: ${{ runner.temp }}/app-frontend/dist
         run: scripts/build-app-appimage-linux.sh
-      - name: Same npm packages as the licence texts' list
-        # licence-texts made the JS half of the texts from its own Vite build;
-        # this job's build (build-app-appimage-linux.sh's beforeBuildCommand) must
-        # have bundled the same packages, or the shipped texts are wrong.
-        run: |
-          names() { jq -r '.[] | sub("^.*/node_modules/"; "")' "$1" | sort; }
-          diff <(names "${RUNNER_TEMP}/licence-texts/app-js-packages.json") \
-            <(names target/licences/app-js-packages.json)
       - name: Fetch this commit's SBOM (made by bundle-sbom, which holds no id-token)
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

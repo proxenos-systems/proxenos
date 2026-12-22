@@ -47,6 +47,10 @@
 #                                the AppImage ships without it (warned): the
 #                                micro-VM tier then needs a host-installed VMM.
 #
+#   PROXENOS_PREBUILT_APP_DIST   a built app/dist to ship instead of building the
+#                                frontend here; refused without
+#                                PROXENOS_THIRD_PARTY_LICENCES
+#
 # Output: the .AppImage under <target>/release/bundle/appimage/.
 
 set -euo pipefail
@@ -61,6 +65,15 @@ TRIPLE="$(rustc -vV | sed -n 's/host: //p')"
 TARGET_DIR="${CARGO_TARGET_DIR:-${REPO_ROOT}/target}"
 
 echo "build-app-appimage-linux.sh: triple=${TRIPLE} target_dir=${TARGET_DIR}"
+
+# PROXENOS_PREBUILT_APP_DIST: a frontend built elsewhere (release.yml's
+# app-frontend job, owed release-readiness t13/78). It needs licence texts made
+# from that same build, because this host's package list describes another one.
+if [[ -n "${PROXENOS_PREBUILT_APP_DIST:-}" ]] \
+    && [[ ! -s "${PROXENOS_PREBUILT_APP_DIST}/index.html" || -z "${PROXENOS_THIRD_PARTY_LICENCES:-}" ]]; then
+    echo "build-app-appimage-linux.sh: PROXENOS_PREBUILT_APP_DIST=${PROXENOS_PREBUILT_APP_DIST} needs an index.html there and PROXENOS_THIRD_PARTY_LICENCES set" >&2
+    exit 1
+fi
 
 # The AppImage tooling (owed release-readiness t13/121), first so that a refusal
 # costs seconds, not a release compile. A fresh directory on every build:
@@ -144,6 +157,13 @@ if [[ -n "${UPDATER_ENDPOINT:-}" ]]; then
     # dangerousInsecureTransportProtocol allows a non-https (local) endpoint —
     # release builds otherwise hard-error on http. Test-only.
     TAURI_CFG="${TAURI_CFG},\"plugins\":{\"updater\":{\"endpoints\":[\"${UPDATER_ENDPOINT}\"],\"dangerousInsecureTransportProtocol\":true}}"
+fi
+if [[ -n "${PROXENOS_PREBUILT_APP_DIST:-}" ]]; then
+    echo "    frontend: ${PROXENOS_PREBUILT_APP_DIST} (tauri builds none)"
+    rm -rf "${REPO_ROOT}/app/dist"
+    cp -R "${PROXENOS_PREBUILT_APP_DIST}" "${REPO_ROOT}/app/dist"
+    # tauri-cli skips an empty hook.
+    TAURI_CFG="${TAURI_CFG},\"build\":{\"beforeBuildCommand\":\"\"}"
 fi
 TAURI_CFG="${TAURI_CFG}}"
 
