@@ -2224,7 +2224,7 @@ jobs:
         # drop above): caching a drifted build (the unpinned apt toolchain
         # moved) would enshrine the wrong expectation — a loud every-run
         # rebuild is the honest state until the pin is reconciled. The
-        # artifact ships either way.
+        # job goes on either way, and a dispatch still uploads the image.
         id: kernel-fresh
         if: github.ref == 'refs/heads/main' && steps.build.outputs.kernel_cached != 'true'
         env:

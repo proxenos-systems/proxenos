@@ -1137,10 +1137,9 @@ Three things worth knowing about the shape:
 Same idiom as milestone 5: ≥5 warm runs, `gh run view --json jobs`, per-step
 against the frozen baseline (hosted app-build warm 695–903s; wall 710–919s,
 mean 813s; cold ~35 min). Track separately: the app-build steps vs the hosted
-band; the **artifact-upload step** (~100–150 MB over the home uplink — if
-upload dominates and erases the win, that is a kill input, not tuning); the
-serialized handoff wait; `systemd-cgls` placement under `ci-app.slice`; the
-slice's `memory.peak`; the quota plateau after one cold + five warm runs.
+band; the serialized handoff wait; `systemd-cgls` placement under
+`ci-app.slice`; the slice's `memory.peak`; the quota plateau after one cold +
+five warm runs.
 **Kill criteria:** frigg warm app-build persistently ≥ the hosted warm band;
 quota steady-state >80% with no lever left; any `future/0009`-class wedge —
 unset `LINUX_APP_RUNNER`, frigg keeps serving `linux` alone. The hosted

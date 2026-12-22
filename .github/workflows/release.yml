@@ -715,7 +715,7 @@ jobs:
         # REAL level-22 base image embedded, at target/release/proxd, and then
         # swallowed it into the bundle. Packaging it costs an archive write and
         # gives docs/future/0028 its durable half — the copy that outlives the
-        # 14-day dev artifact ci.yml publishes per merge.
+        # short-lived dev bundle ci.yml publishes on demand.
         #
         # Unsigned like the dev bundle: there is no Linux codesigning story,
         # and reusing the Tauri updater key for a different artifact class is a

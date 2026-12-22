@@ -172,8 +172,8 @@ cargo time** (the kernel compile is minutes); `build.rs` supplies it via the
 
 **In CI** the `guest-image-firecracker` job (`ci.yml`, copied in
 `branch-bundles.yml` and `release.yml`) builds it from the same commit on a
-hosted runner and uploads it as the `firecracker-guest-image` artifact. Two
-consumers:
+hosted runner and uploads it as the `firecracker-guest-image` artifact, except
+on a push to `main`, where nothing reads it. Two consumers:
 
 - the Linux bundle producers (`proxd-artifact-linux`, and `appimage-linux` in
   `release.yml`) point the hatch at it, so every Linux proxd bundle — and the
