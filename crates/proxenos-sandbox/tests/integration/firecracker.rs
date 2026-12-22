@@ -4237,6 +4237,12 @@ async fn live_a_refused_connect_writes_the_egress_refusal_file_in_the_firecracke
         networking: NetworkingMode::DnsAllowList(policy),
         ..live_vm_spec()
     };
+    // Every pass is minted before create, and every failing check is a value, so
+    // nothing panics before destroy: a red leaves no VM running.
+    let absent_pass = fx.mint_pass().await;
+    let curl_pass = fx.mint_pass().await;
+    let read_pass = fx.mint_pass().await;
+    let destroy_pass = fx.mint_pass().await;
     let sandbox = fx
         .backend
         .create(
@@ -4252,70 +4258,81 @@ async fn live_a_refused_connect_writes_the_egress_refusal_file_in_the_firecracke
         )
         .await
         .expect("create a real Firecracker sandbox");
-    wait_for_handshake(&fx, sandbox.id).await;
-
-    let path = format!(
-        "/run/proxenos/{}",
-        proxenos_sandbox::egress::EGRESS_REFUSAL_FILENAME
-    );
-    let absent = exec_sh(&fx, sandbox.id, &format!("test ! -e {path}")).await;
-    assert_eq!(
-        absent.exit_code,
-        Some(0),
-        "no notice before the first refusal"
-    );
-
-    let curl = exec_sh(
-        &fx,
-        sandbox.id,
-        "curl -sv --max-time 10 -o /dev/null https://not-in-policy.example/",
-    )
-    .await;
-    assert!(
-        err(&curl).lines().any(|l| l.trim_end()
-            == "< HTTP/1.1 403 Forbidden (proxenos: destination_not_in_policy; \
-                why: /run/proxenos/egress-refusal)"),
-        "the refusal names its reason and the file, got exit {:?}, stderr:\n{}",
-        curl.exit_code,
-        err(&curl)
-    );
-
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    let notice = loop {
-        let read = exec_sh(&fx, sandbox.id, &format!("cat {path}")).await;
-        if read.exit_code == Some(0) {
-            break out(&read);
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "{path} absent 5 s after the refusal (exit {:?}, stderr {:?})",
-            read.exit_code,
-            err(&read)
+    let probe: Result<(), String> = async {
+        try_wait_for_handshake(&fx, sandbox.id).await?;
+        let sh = async |pass: CapabilityCheckPass, script: &str| {
+            let argv = ["sh", "-c", script];
+            let wall = Duration::from_secs(15);
+            try_exec_with_wall(&fx, pass, sandbox.id, &argv, vec![], wall).await
+        };
+        let path = format!(
+            "/run/proxenos/{}",
+            proxenos_sandbox::egress::EGRESS_REFUSAL_FILENAME
         );
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    };
-    assert_eq!(
-        notice.lines().count(),
-        1,
-        "exactly one notice line, got {notice:?}"
-    );
-    assert!(
-        notice.starts_with("proxenos-egress-refusal/1 at="),
-        "notice grammar, got {notice:?}"
-    );
-    assert!(
-        notice.contains(" group=unlisted reason=destination_not_in_policy meaning=\""),
-        "notice names the group and reason, got {notice:?}"
-    );
-    assert!(
-        !notice.contains("not-in-policy"),
-        "the notice must never name the refused host, got {notice:?}"
-    );
+        let absent = sh(absent_pass, &format!("test ! -e {path}")).await?;
+        if absent.exit_code != Some(0) {
+            return Err("a notice exists before the first refusal".into());
+        }
+
+        let curl = sh(
+            curl_pass,
+            "curl -sv --max-time 10 -o /dev/null https://not-in-policy.example/",
+        )
+        .await?;
+        if !err(&curl).lines().any(|l| {
+            l.trim_end()
+                == "< HTTP/1.1 403 Forbidden (proxenos: destination_not_in_policy; \
+                    why: /run/proxenos/egress-refusal)"
+        }) {
+            return Err(format!(
+                "the refusal must name its reason and the file, got exit {:?}, stderr:\n{}",
+                curl.exit_code,
+                err(&curl)
+            ));
+        }
+
+        let poll = format!(
+            "for _ in $(seq 50); do test -e {path} && exec cat {path}; sleep 0.1; done; exit 1"
+        );
+        let read = sh(read_pass, &poll).await?;
+        if read.exit_code != Some(0) {
+            return Err(format!(
+                "{path} absent 5 s after the refusal (exit {:?}, stderr {:?})",
+                read.exit_code,
+                err(&read)
+            ));
+        }
+        let notice = out(&read);
+        for (what, holds) in [
+            ("exactly one line", notice.lines().count() == 1),
+            (
+                "the grammar's version",
+                notice.starts_with("proxenos-egress-refusal/1 at="),
+            ),
+            (
+                "the group and the reason",
+                notice.contains(" group=unlisted reason=destination_not_in_policy meaning=\""),
+            ),
+            (
+                "no name of the refused host",
+                !notice.contains("not-in-policy"),
+            ),
+        ] {
+            if !holds {
+                return Err(format!("the notice must hold {what}, got {notice:?}"));
+            }
+        }
+        Ok(())
+    }
+    .await;
 
     fx.backend
-        .destroy(fx.mint_pass().await, sandbox.id, "live test done".into())
+        .destroy(destroy_pass, sandbox.id, "live test done".into())
         .await
         .expect("destroy");
+    if let Err(e) = probe {
+        panic!("{e}");
+    }
 }
 
 /// future/0195: a recipe without `pids_max` still gets the exec cgroup's

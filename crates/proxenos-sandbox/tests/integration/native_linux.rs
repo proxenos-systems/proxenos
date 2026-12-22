@@ -38,8 +38,8 @@ use proxenos_credentials::backend::MemoryBackend;
 use proxenos_identity::{ClientInfo, IdentityStore, OsUserInfo, SqliteIdentityStore};
 use proxenos_sandbox::SandboxStore;
 use proxenos_sandbox::attribution::Attribution;
-use proxenos_sandbox::backend::NativeLinuxBackend;
 use proxenos_sandbox::backend::native_linux::NativeLinuxBackendDeps;
+use proxenos_sandbox::backend::{NativeLinuxBackend, NativeSandboxBackend};
 use proxenos_sandbox::egress::EgressProxy;
 use proxenos_sandbox::record::SandboxRecord;
 use proxenos_sandbox::sandbox::{Sandbox, SandboxKind};
@@ -538,8 +538,9 @@ async fn egress_policy_registered_on_create_unregistered_on_destroy() {
 /// proxy through the `HTTPS_PROXY` the backend injects, and prints the exact
 /// status line under `-v` (its own error message drops the line's phrase).
 ///
-/// Prerequisites (each skips with its reason): a host the container tier
-/// admits ([`should_skip`]), and an embedded base image with curl
+/// Prerequisites (without one, the test gives up through
+/// [`defer_live_sandbox`]: a failure under its switch): a host the container
+/// tier admits ([`should_skip`]), and an embedded base image with curl
 /// (`assets/base-image/Containerfile`) and an entrypoint from this tree.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_refused_connect_writes_the_egress_refusal_file_in_the_container() {
@@ -607,7 +608,7 @@ async fn a_refused_connect_writes_the_egress_refusal_file_in_the_container() {
     );
     let backend = harness.backend.clone();
     let (_u2, _s2, exec_pass) = issue_sandbox_lifecycle(&harness).await;
-    let result = await_handshake_then(&backend, sandbox.id, Duration::from_secs(3), || async {
+    let result = await_handshake_then(&backend, sandbox.id, Duration::from_secs(10), || async {
         backend
             .exec_in(
                 exec_pass,
@@ -778,7 +779,7 @@ async fn create_destroy_round_trip() {
 }
 
 /// Wait up to `timeout` for the entrypoint to complete its
-/// control-channel handshake, then run `op`. Returns `Some(result)`
+/// control-channel handshake, then run `op` at once. Returns `Some(result)`
 /// on handshake; `None` if the timeout elapsed first (the test then
 /// gives up through [`defer_live_sandbox`]).
 async fn await_handshake_then<F, Fut, T>(
@@ -791,12 +792,19 @@ where
     F: FnOnce() -> Fut,
     Fut: std::future::Future<Output = T>,
 {
-    let _ = backend; // currently no method to check, so we just sleep+try
-    let _ = sandbox_id;
-    // Sleep once for `timeout` to give the entrypoint a chance to
-    // handshake; then run `op`. The op itself detects handshake
-    // completion via exec_in returning anything other than NotFound.
-    tokio::time::sleep(timeout).await;
+    let deadline = std::time::Instant::now() + timeout;
+    // The handshake installs the channel; until then `exec_in` and `signal`
+    // answer `NotFound`.
+    while !backend
+        .teardown_snapshot(sandbox_id)
+        .await
+        .live_control_channel
+    {
+        if std::time::Instant::now() >= deadline {
+            return None;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
     Some(op().await)
 }
 
@@ -839,7 +847,7 @@ async fn exec_in_echo_hello() {
     };
     let backend = harness.backend.clone();
     let (_u2, _s2, exec_pass) = issue_sandbox_lifecycle(&harness).await;
-    let result = await_handshake_then(&backend, sandbox.id, Duration::from_secs(3), || async {
+    let result = await_handshake_then(&backend, sandbox.id, Duration::from_secs(10), || async {
         backend
             .exec_in(
                 exec_pass,
@@ -874,7 +882,7 @@ async fn exec_in_echo_hello() {
 }
 
 /// Smoke test for [`NativeLinuxBackend::signal`]: create + signal
-/// + assert audit row. Same skip semantics as exec_in_echo_hello.
+/// + assert audit row. Gives up as exec_in_echo_hello does.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn signal_sent_audited() {
     let _serial = serial_guard().await;
@@ -912,10 +920,14 @@ async fn signal_sent_audited() {
     };
     let backend = harness.backend.clone();
     let (_u2, _s2, sig_pass) = issue_sandbox_lifecycle(&harness).await;
-    // `signal` answers `NotFound` until the entrypoint's handshake, a failure
-    // under the switch, so wait as long as the exec tests do.
-    tokio::time::sleep(Duration::from_secs(3)).await;
-    let result = backend.signal(sig_pass, sandbox.id, Signal::Term).await;
+    let result = await_handshake_then(&backend, sandbox.id, Duration::from_secs(10), || {
+        backend.signal(sig_pass, sandbox.id, Signal::Term)
+    })
+    .await;
+    let Some(result) = result else {
+        defer_live_sandbox("signal_sent_audited", "handshake timeout");
+        return;
+    };
     if let Err(e) = result {
         defer_live_sandbox("signal_sent_audited", &format!("signal failed: {e}"));
         return;
