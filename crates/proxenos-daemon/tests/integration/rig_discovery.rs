@@ -144,6 +144,7 @@ fn no_macos_guest_embedded(test: &str) -> bool {
 #[test]
 fn a_state_dir_gets_its_own_copy_of_the_shared_macos_guest() -> Result<()> {
     use proxenos_sandbox::macos_guest_image as guest;
+    use std::os::unix::fs::MetadataExt as _;
     if no_macos_guest_embedded("a_state_dir_gets_its_own_copy_of_the_shared_macos_guest") {
         return Ok(());
     }
@@ -153,8 +154,10 @@ fn a_state_dir_gets_its_own_copy_of_the_shared_macos_guest() -> Result<()> {
     for path in [&paths.kernel, &paths.initrd, &paths.rootdisk] {
         let meta = std::fs::symlink_metadata(path)
             .with_context(|| format!("the rig left no {}", path.display()))?;
+        // One link: a hard link into the shared unpack would pass as a file,
+        // and a write through it would reach every other test's copy.
         anyhow::ensure!(
-            meta.is_file() && meta.len() > 0,
+            meta.is_file() && meta.len() > 0 && meta.nlink() == 1,
             "{} is not the state dir's own file",
             path.display()
         );
