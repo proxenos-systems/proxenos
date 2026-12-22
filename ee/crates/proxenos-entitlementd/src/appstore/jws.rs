@@ -174,9 +174,9 @@ impl VerifiedJws {
     }
 
     /// Apple's `signedDate`, in MILLISECONDS as Apple sends it. Kept in Apple's
-    /// unit deliberately: the fold's monotonic replay guard compares these
-    /// values directly, and a seconds conversion would collapse the ordering of
-    /// events Apple emits within the same second.
+    /// unit deliberately: [`crate::appstore::order`] compares these values for
+    /// two words on one purchase, and a seconds conversion would collapse the
+    /// ordering of words Apple signs within the same second.
     pub fn signed_date_ms(&self) -> i64 {
         self.signed_date_ms
     }

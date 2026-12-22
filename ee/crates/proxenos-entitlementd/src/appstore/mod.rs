@@ -11,6 +11,8 @@
 //! - [`model`] — the partial decoded payload shapes the rail actually reads;
 //! - [`fold`] — the pure decision turning a verified notification into a row
 //!   mutation (the rail's whole event vocabulary, as a table);
+//! - [`order`] — which of Apple's words counts when they arrive out of order,
+//!   for the fold and the bind alike;
 //! - [`client`] — the outbound App Store Server API client, whose responses go
 //!   back through [`jws`] like everything else Apple signs;
 //! - [`liveness`] — the one question the artifact cannot answer ("is this
@@ -29,6 +31,7 @@ pub mod fold;
 pub mod jws;
 pub mod liveness;
 pub mod model;
+pub mod order;
 
 use model::{Environment, TransactionPayload};
 

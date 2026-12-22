@@ -258,7 +258,8 @@ async fn a_swept_row_leaves_no_bytes_in_the_store_files() {
 }
 
 /// Move `txn` to `root`: a rebind on a copy signed at `signed_ms` that names no
-/// later period, so the new row holds the period the purchase already had.
+/// period, which the store reads as the held purchase's, so the new row holds the
+/// period the purchase already had.
 async fn rebind(repo: &SqliteSubscriptionRepo, root: &str, txn: &str, signed_ms: i64) -> i64 {
     match repo
         .bind_app_store_transaction(
@@ -266,7 +267,7 @@ async fn rebind(repo: &SqliteSubscriptionRepo, root: &str, txn: &str, signed_ms:
             txn,
             "systems.proxenos.relay.yearly",
             "Production",
-            Some(1),
+            None,
             signed_ms,
             signed_ms,
             FirstBindLiveness::NotConsulted,
