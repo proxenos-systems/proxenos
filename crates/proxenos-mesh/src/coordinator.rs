@@ -43,7 +43,7 @@ use std::pin::Pin;
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
-use proxenos_ipc::{IrohTransport, MeshConn, MeshError, MeshId, MeshTransport};
+use proxenos_ipc::{CloseCause, IrohTransport, MeshConn, MeshError, MeshId, MeshTransport};
 use proxenos_mesh_cert::AuthorizedSet;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -114,6 +114,85 @@ impl Refusal {
         }
     }
 }
+
+/// How long a session that ended without a refusal waits to learn why. The
+/// connection stays open when only a stream failed, so the wait needs a bound;
+/// and a coordinator that drops the connection ends the stream first, so one
+/// look is not enough. Both leave the coordinator back to back, so what
+/// separates them here is the link's jitter. Half a second is a chosen
+/// allowance for that, not a measured one, and it is short beside the redial's
+/// own delay of a second or more.
+const CAUSE_WAIT: Duration = Duration::from_millis(500);
+
+/// How a session ended, as the redial delay and the log need it.
+#[derive(Debug, PartialEq, Eq)]
+enum SessionEnd {
+    /// This client closed it.
+    Refused(Refusal),
+    /// The coordinator closed it, or dropped the connection (code 0, no
+    /// reason).
+    ClosedByCoordinator { code: u64, reason: Vec<u8> },
+    /// Anything else: the connection was lost, its close did not arrive within
+    /// [`CAUSE_WAIT`], or an answer could not be read.
+    Lost,
+}
+
+impl SessionEnd {
+    fn new(refusal: Ended, cause: Option<CloseCause>) -> Self {
+        match (refusal, cause) {
+            (Some(refusal), _) => Self::Refused(refusal),
+            (None, Some(CloseCause::Peer { code, reason })) => {
+                Self::ClosedByCoordinator { code, reason }
+            }
+            (None, _) => Self::Lost,
+        }
+    }
+
+    /// Whether the next redial waits longer than the last one did, instead of
+    /// starting again at the first step. `passed` = the session had one whole
+    /// pass answered.
+    ///
+    /// - A relay refusal always: a coordinator reachable only over a
+    ///   de-authorized relay would otherwise be redialed and closed every
+    ///   second or so for good. The refusal that closed the session decides,
+    ///   never a fresh read of a path or ceiling that may have moved since.
+    /// - A session the coordinator closed, or left unanswered, before one whole
+    ///   pass: a keyless seat refused after the handshake (t13/164), or a link
+    ///   too slow for its snapshot (t13/167), meets the same end every time.
+    /// - Never a plain loss: a seat whose network blinked is back at once.
+    fn lengthens_the_wait(&self, passed: bool) -> bool {
+        match self {
+            Self::Refused(Refusal::RelayDeauthorized) => true,
+            Self::Refused(Refusal::Unanswered) | Self::ClosedByCoordinator { .. } => !passed,
+            Self::Refused(Refusal::NotMember) | Self::Lost => false,
+        }
+    }
+}
+
+/// The `cause` of the `coordinator_disconnected` line. A coordinator's reason
+/// is its own bytes: escaped, and only the first [`REASON_SHOWN`] of them.
+impl std::fmt::Display for SessionEnd {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Refused(refusal) => {
+                let (code, reason) = refusal.close();
+                write!(f, "closed by this seat ({code}, {})", reason.escape_ascii())
+            }
+            Self::ClosedByCoordinator { code, reason } => {
+                let shown = &reason[..reason.len().min(REASON_SHOWN)];
+                write!(
+                    f,
+                    "closed by the coordinator ({code}, {})",
+                    shown.escape_ascii()
+                )
+            }
+            Self::Lost => f.write_str("lost"),
+        }
+    }
+}
+
+/// How many bytes of a coordinator's close reason reach the log.
+const REASON_SHOWN: usize = 64;
 
 /// The checks one coordinator client runs before every dial and request:
 /// the shared state they read, written only by the ONE install gate and
@@ -321,13 +400,18 @@ async fn run(
                 connected: true,
             })
             .await;
-        let ended_by = session(&conn, &gate, &authority, &self_addr, poll, &tx, &shutdown).await;
-        // A session the relay ceiling ended escalates the backoff instead of
-        // resetting it: a coordinator reachable only over a de-authorized
-        // relay would otherwise be redialed and closed every ~second forever.
-        // The refusal that closed the session decides, never a fresh read of
-        // a path or ceiling that may have moved since.
-        let relay_refused = ended_by == Some(Refusal::RelayDeauthorized);
+        let mut passed = false;
+        let ended_by = session(
+            &conn,
+            &gate,
+            &authority,
+            &self_addr,
+            poll,
+            &tx,
+            &shutdown,
+            &mut passed,
+        )
+        .await;
         let _ = tx
             .send(Event::CoordinatorSession {
                 id: target.id,
@@ -337,7 +421,7 @@ async fn run(
         if shutdown.is_cancelled() {
             // A refusal that ended the session already closed it with its
             // own code; a second close would name a reason chosen from a
-            // fresh read, the rule the backoff above keeps too.
+            // fresh read, the rule the redial delay below keeps too.
             if ended_by.is_some() {
                 return;
             }
@@ -353,9 +437,22 @@ async fn run(
             conn.close(code, reason);
             return;
         }
-        tracing::info!(target: "mesh", coordinator = %hex(&target.id), "coordinator_disconnected");
+        // Past the block above, so a shutdown that lands in this wait finds a
+        // session that had already ended by itself: nothing is left to close
+        // with a reason, and the drop closes what is still open.
+        let cause = if ended_by.is_some() {
+            None
+        } else {
+            tokio::select! {
+                biased;
+                _ = shutdown.cancelled() => return,
+                closed = tokio::time::timeout(CAUSE_WAIT, conn.closed()) => closed.ok(),
+            }
+        };
+        let end = SessionEnd::new(ended_by, cause);
+        tracing::info!(target: "mesh", coordinator = %hex(&target.id), cause = %end, "coordinator_disconnected");
         // Reconnect after loss with backoff (never a tight loop).
-        attempt = if relay_refused {
+        attempt = if end.lengthens_the_wait(passed) {
             attempt.saturating_add(1).clamp(1, 16)
         } else {
             1
@@ -372,7 +469,10 @@ type Ended = Option<Refusal>;
 
 /// One connected session: poll + notify until the connection dies or shutdown
 /// cancels, self-publishing once the first fetch has bound the session.
-/// Returns the refusal that closed it, if one did.
+/// Returns the refusal that closed it, if one did. Sets `passed` once the
+/// first whole pass (fetch, directory query, self-publish) was ANSWERED; a
+/// refusal is an answer: the hosted router refuses a seat whose slot is not
+/// ready yet and closes it later, and that seat keeps the short redial delay.
 #[allow(clippy::too_many_arguments)]
 async fn session(
     conn: &Arc<dyn MeshConn>,
@@ -382,6 +482,7 @@ async fn session(
     poll: Duration,
     tx: &mpsc::Sender<Event>,
     shutdown: &CancellationToken,
+    passed: &mut bool,
 ) -> Ended {
     // The self-publish follows the FIRST successful fetch, never precedes it:
     // the hosted router (byzantion/10.2) refuses every directory op until a
@@ -391,7 +492,8 @@ async fn session(
     // dial targets come from. A directory nobody is in means no seat ever
     // redials another, so seat-to-seat presence cannot re-form after any
     // disruption. Single-mesh accepts the publish in either order.
-    let mut published = false;
+    // The publish is the pass's last request, so `passed` also says that it
+    // was made.
 
     // The first tick fires immediately (the startup fetch).
     let mut tick = tokio::time::interval(poll);
@@ -406,9 +508,9 @@ async fn session(
                 biased;
                 _ = tick.tick() => {
                     poll_once(conn, gate, authority, tx).await?;
-                    if !published {
+                    if !*passed {
                         publish_self(conn, gate, self_addr).await?;
-                        published = true;
+                        *passed = true;
                     }
                     Ok(())
                 }
@@ -622,7 +724,7 @@ async fn request(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use proxenos_ipc::{CloseCause, MeshStream, PathKind, PathMetrics};
+    use proxenos_ipc::{MeshStream, PathKind, PathMetrics};
     use proxenos_mesh_cert::{CertPayload, MeshRoot, VerifierPolicy};
 
     const PATIENCE: Duration = Duration::from_secs(15);
@@ -1696,6 +1798,386 @@ mod tests {
             conn.closes.lock().unwrap().is_empty(),
             "no session was refused"
         );
+    }
+
+    /// A coordinator that answers a session's first requests from a script and
+    /// then ends the next stream unanswered. The connection's own end follows
+    /// `end_after` that stream's, with the cause given; with no end, the
+    /// connection stays open.
+    #[derive(Clone)]
+    struct EndingConn {
+        answers: Arc<std::sync::Mutex<std::collections::VecDeque<coord_response::Body>>>,
+        end: Option<(Duration, CloseCause)>,
+        stream_ended: CancellationToken,
+        closes: Arc<std::sync::Mutex<CloseRecord>>,
+    }
+
+    impl EndingConn {
+        fn new(answers: &[coord_response::Body], end: Option<(Duration, CloseCause)>) -> Self {
+            Self {
+                answers: Arc::new(std::sync::Mutex::new(answers.iter().cloned().collect())),
+                end,
+                stream_ended: CancellationToken::new(),
+                closes: Arc::default(),
+            }
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl MeshConn for EndingConn {
+        fn peer_id(&self) -> MeshId {
+            [7; 32]
+        }
+        fn alpn(&self) -> Vec<u8> {
+            COORD_ALPN.to_vec()
+        }
+        fn path(&self) -> PathMetrics {
+            PathMetrics::default()
+        }
+        fn rx_datagrams(&self) -> u64 {
+            0
+        }
+        async fn open_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
+            let (near, mut far) = tokio::io::duplex(64 * 1024);
+            let answer = self.answers.lock().unwrap().pop_front();
+            let stream_ended = self.stream_ended.clone();
+            tokio::spawn(async move {
+                let _ = read_frame::<_, CoordRequest>(&mut far).await;
+                match answer {
+                    Some(body) => {
+                        let _ = write_frame(&mut far, &CoordResponse { body: Some(body) }).await;
+                    }
+                    None => stream_ended.cancel(),
+                }
+            });
+            Ok(Box::new(proxenos_ipc::PlainMeshStream::new(near)))
+        }
+        async fn accept_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
+            std::future::pending().await
+        }
+        fn close(&self, code: u32, reason: &[u8]) {
+            self.closes.lock().unwrap().push((code, reason.to_vec()));
+        }
+        async fn closed(&self) -> CloseCause {
+            let Some((after, cause)) = &self.end else {
+                return std::future::pending().await;
+            };
+            self.stream_ended.cancelled().await;
+            tokio::time::sleep(*after).await;
+            cause.clone()
+        }
+    }
+
+    /// A client polling every second, over whatever `next` hands back per dial.
+    fn client_over(
+        next: impl Fn() -> Box<dyn MeshConn> + Send + Sync + 'static,
+    ) -> (
+        mpsc::UnboundedReceiver<tokio::time::Instant>,
+        mpsc::Receiver<Event>,
+        CancellationToken,
+        tokio::task::JoinHandle<()>,
+    ) {
+        let target = [7u8; 32];
+        let (dials_tx, dials_rx) = mpsc::unbounded_channel();
+        let dial: Dial = Box::new(move |_, _, _| {
+            let _ = dials_tx.send(tokio::time::Instant::now());
+            let conn = next();
+            Box::pin(async move { Ok(conn) })
+        });
+        let (tx, events) = mpsc::channel(256);
+        let shutdown = CancellationToken::new();
+        let task = tokio::spawn(run(
+            dial,
+            Duration::from_millis(50),
+            CoordinatorPeer {
+                id: target,
+                relay_url: None,
+                hints: vec![],
+            },
+            vec![],
+            NodeAddr::default(),
+            installed_at(1),
+            Arc::new(RwLock::new(set_naming(target))),
+            Arc::default(),
+            Duration::from_secs(1),
+            tx,
+            shutdown.clone(),
+        ));
+        (dials_rx, events, shutdown, task)
+    }
+
+    /// Dials in 70 s of paused time against a coordinator that ends every
+    /// session the same way. A wait that grows leaves room for at most 7; one
+    /// that starts again each time makes 20 or more, the session's own second
+    /// of polling included.
+    async fn dials_with_every_session_ending(
+        answers: Vec<coord_response::Body>,
+        end: Option<(Duration, CloseCause)>,
+    ) -> usize {
+        let (mut dials, mut events, shutdown, task) =
+            client_over(move || Box::new(EndingConn::new(&answers, end.clone())));
+        // Drained, so that a full channel never slows the client down.
+        let drain = tokio::spawn(async move { while events.recv().await.is_some() {} });
+        tokio::time::sleep(Duration::from_secs(70)).await;
+        shutdown.cancel();
+        tokio::time::timeout(PATIENCE, task)
+            .await
+            .expect("the loop honours shutdown")
+            .unwrap();
+        drain.await.unwrap();
+        std::iter::from_fn(|| dials.try_recv().ok()).count()
+    }
+
+    fn peer_close(code: u64, reason: &[u8]) -> CloseCause {
+        CloseCause::Peer {
+            code,
+            reason: reason.to_vec(),
+        }
+    }
+
+    fn nothing_newer() -> coord_response::Body {
+        coord_response::Body::NotNewer(crate::coord::FetchNotNewer {})
+    }
+
+    /// owed/release-readiness/t13/164: a coordinator that closes every session
+    /// before its first answer, as a seat refusing a keyless member does, is
+    /// redialed with a growing wait.
+    #[tokio::test(start_paused = true)]
+    async fn a_coordinator_that_closes_before_any_answer_is_redialed_with_a_growing_wait() {
+        let end = Some((Duration::ZERO, peer_close(2, b"revoked")));
+        let n = dials_with_every_session_ending(vec![], end).await;
+        assert!((2..=7).contains(&n), "{n} dials in 70 s");
+    }
+
+    /// owed/release-readiness/t13/167: so is one whose sessions answer the
+    /// fetch and are then cut at the publish. A completed request is not a
+    /// completed pass.
+    #[tokio::test(start_paused = true)]
+    async fn a_session_cut_after_its_fetch_is_redialed_with_a_growing_wait() {
+        let end = Some((Duration::ZERO, peer_close(4, b"request-deadline")));
+        let answers = vec![nothing_newer(), nothing_newer()];
+        let n = dials_with_every_session_ending(answers, end).await;
+        assert!((2..=7).contains(&n), "{n} dials in 70 s");
+    }
+
+    /// The hosted coordinator drops the connection with no code of its own:
+    /// the stream ends first and the close (0, no reason) arrives a little
+    /// later. That still counts as the coordinator's close.
+    #[tokio::test(start_paused = true)]
+    async fn a_close_that_arrives_after_the_stream_ended_still_lengthens_the_wait() {
+        let end = Some((Duration::from_millis(100), peer_close(0, b"")));
+        let n = dials_with_every_session_ending(vec![], end).await;
+        assert!((2..=7).contains(&n), "{n} dials in 70 s");
+    }
+
+    /// A stream that fails on a connection that stays open tells no cause. The
+    /// client stops waiting for one and redials at the short delay.
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_stream_on_an_open_connection_is_redialed_soon() {
+        let n = dials_with_every_session_ending(vec![], None).await;
+        assert!(n >= 20, "{n} dials in 70 s");
+    }
+
+    /// A connection lost before any answer, with its cause at hand, keeps the
+    /// short delay: nobody refused anything.
+    #[tokio::test(start_paused = true)]
+    async fn a_connection_lost_before_any_answer_is_redialed_soon() {
+        let end = Some((Duration::ZERO, CloseCause::Transport("timed out".into())));
+        let n = dials_with_every_session_ending(vec![], end).await;
+        assert!(n >= 20, "{n} dials in 70 s");
+    }
+
+    /// A coordinator that answered one whole pass and then closes, a restart
+    /// say, is dialed again at the short delay. A refusal is an answer: the
+    /// hosted router refuses a seat whose slot is not ready and closes later.
+    #[tokio::test(start_paused = true)]
+    async fn a_session_with_one_whole_pass_answered_is_redialed_soon() {
+        let refused = vec![
+            coord_response::Body::FetchRefused(crate::coord::FetchRefused {
+                reason: "unknown authority".into(),
+            }),
+            coord_response::Body::DirRefused(crate::coord::DirectoryRefused {
+                reason: "directory before fetch".into(),
+            }),
+            coord_response::Body::DirRefused(crate::coord::DirectoryRefused {
+                reason: "directory before fetch".into(),
+            }),
+        ];
+        for (row, answers) in [("answered", vec![nothing_newer(); 3]), ("refused", refused)] {
+            let end = Some((Duration::ZERO, peer_close(0, b"shutdown")));
+            let n = dials_with_every_session_ending(answers, end).await;
+            assert!(n >= 20, "{row}: {n} dials in 70 s");
+        }
+    }
+
+    /// A coordinator that never answers is redialed with a growing wait too:
+    /// each session costs `ANSWER_LIMIT`, and the wait after the third is the
+    /// third step (4 s), not the first.
+    #[tokio::test(start_paused = true)]
+    async fn an_unanswered_coordinator_is_redialed_with_a_growing_wait() {
+        let mut rig = PipeRig::start(Duration::from_secs(5));
+        let mut at = Vec::new();
+        for _ in 0..4 {
+            tokio::time::timeout(ANSWER_LIMIT * 2, rig.calls_rx.recv())
+                .await
+                .expect("the client dials again")
+                .expect("dial closure alive");
+            at.push(tokio::time::Instant::now());
+        }
+        let third_wait = at[3] - at[2] - ANSWER_LIMIT;
+        assert!(third_wait >= Duration::from_secs(4), "{third_wait:?}");
+        rig.stop().await;
+    }
+
+    /// A shutdown does not wait for a cause: the client is gone at once. The
+    /// session had ended by itself, so it gets no close naming the shutdown.
+    #[tokio::test(start_paused = true)]
+    async fn a_shutdown_ends_the_wait_for_a_cause() {
+        let conn = EndingConn::new(&[], None);
+        let closes = conn.closes.clone();
+        let (_dials, mut events, shutdown, task) = client_over(move || Box::new(conn.clone()));
+        while !matches!(
+            events.recv().await.expect("the client runs"),
+            Event::CoordinatorSession {
+                connected: false,
+                ..
+            }
+        ) {}
+        let started = tokio::time::Instant::now();
+        shutdown.cancel();
+        tokio::time::timeout(PATIENCE, task)
+            .await
+            .expect("the loop honours shutdown")
+            .unwrap();
+        assert_eq!(started.elapsed(), Duration::ZERO);
+        assert_eq!(closes.lock().unwrap().clone(), CloseRecord::new());
+    }
+
+    /// What the log says of an end. A coordinator's reason is its own bytes:
+    /// control bytes are escaped and a long one is cut.
+    #[test]
+    fn the_logged_cause_names_who_closed_and_escapes_the_reason() {
+        let cases = [
+            (
+                Some(Refusal::Unanswered),
+                None,
+                "closed by this seat (4, request-deadline)".to_string(),
+            ),
+            (
+                None,
+                Some(peer_close(2, b"revoked")),
+                "closed by the coordinator (2, revoked)".to_string(),
+            ),
+            (
+                None,
+                Some(peer_close(0, b"")),
+                "closed by the coordinator (0, )".to_string(),
+            ),
+            (
+                None,
+                Some(peer_close(9, b"a\nb\x1b[31m\xff")),
+                r"closed by the coordinator (9, a\nb\x1b[31m\xff)".to_string(),
+            ),
+            (
+                None,
+                Some(peer_close(9, &[b'x'; 65])),
+                format!("closed by the coordinator (9, {})", "x".repeat(64)),
+            ),
+            (
+                None,
+                Some(CloseCause::Transport("timed out".into())),
+                "lost".to_string(),
+            ),
+            (None, None, "lost".to_string()),
+        ];
+        for (refusal, cause, want) in cases {
+            assert_eq!(SessionEnd::new(refusal, cause).to_string(), want);
+        }
+    }
+
+    /// On the real transport, a coordinator that closes with a code and one
+    /// that only drops its connection both read as the coordinator's close:
+    /// the rule above rests on the second, which the hosted router does.
+    #[tokio::test]
+    async fn a_closed_and_a_dropped_connection_both_read_as_the_peers_close() {
+        let secret = || {
+            let mut seed = [0u8; 32];
+            rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut seed);
+            iroh::SecretKey::from_bytes(&seed)
+        };
+        let (near_key, far_key) = (secret(), secret());
+        let far_id = *far_key.public().as_bytes();
+        let both = Arc::new(RwLock::new(set_of_keyed_members(&[
+            *near_key.public().as_bytes(),
+            far_id,
+        ])));
+        let bind = |key: iroh::SecretKey| {
+            let hook = proxenos_ipc::AdmissionHook::new(both.clone());
+            async move {
+                IrohTransport::bind_local(key, vec![COORD_ALPN.to_vec()], hook)
+                    .await
+                    .unwrap()
+                    .0
+            }
+        };
+        let (near, far) = (bind(near_key).await, bind(far_key).await);
+        for (row, close, want) in [
+            ("closed", true, peer_close(4, b"request-deadline")),
+            ("dropped", false, peer_close(0, b"")),
+        ] {
+            let hints = far.bound_sockets();
+            let (dialed, accepted) = tokio::time::timeout(PATIENCE, async {
+                tokio::try_join!(near.dial(far_id, &hints, COORD_ALPN), far.accept())
+            })
+            .await
+            .unwrap_or_else(|_| panic!("{row}: the pair connects"))
+            .unwrap_or_else(|e| panic!("{row}: {e}"));
+            let accepted = accepted.into_conn_for_test();
+            if close {
+                accepted.close(crate::CLOSE_PROTOCOL_ERROR, b"request-deadline");
+            }
+            drop(accepted);
+            let cause = tokio::time::timeout(PATIENCE, dialed.closed())
+                .await
+                .unwrap_or_else(|_| panic!("{row}: the close arrives"));
+            assert_eq!(cause, want, "{row}");
+            assert!(
+                SessionEnd::new(None, Some(cause)).lengthens_the_wait(false),
+                "{row}: before a whole pass, the next redial waits longer"
+            );
+        }
+    }
+
+    /// An installed set naming every id as a member with a capability key: a
+    /// seat refuses a keyless one on every protocol it serves.
+    fn set_of_keyed_members(ids: &[MeshId]) -> AuthorizedSet {
+        let root = MeshRoot::generate();
+        let certs: Vec<_> = ids
+            .iter()
+            .enumerate()
+            .map(|(i, id)| {
+                root.mint(CertPayload {
+                    endpoint_id: id.to_vec(),
+                    device_uuid: format!("00000000-0000-4000-8000-0000000000c{i}"),
+                    user_id: "u".to_string(),
+                    role: "member".to_string(),
+                    chain_depth: 1,
+                    not_after_unix: now_unix() + 30 * 86_400,
+                    capability_pubkey: proxenos_mesh_cert::CapabilityKey::generate()
+                        .public_bytes()
+                        .to_vec(),
+                    ..Default::default()
+                })
+                .unwrap()
+            })
+            .collect();
+        AuthorizedSet::from_snapshot(
+            &root.sign_snapshot(1, &certs, &[]).unwrap(),
+            &root.root_public_sec1(),
+            now_unix(),
+            VerifierPolicy::AllowDevSoftware,
+        )
+        .unwrap()
     }
 
     /// Reports its own drop: a timed-out attempt must be DROPPED (its

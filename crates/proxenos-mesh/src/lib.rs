@@ -83,7 +83,7 @@
 //! `conn_closed{peer, direction, reason}`,
 //! `presence_changed{peer, from, to, reason}`,
 //! `coordinator_connected{coordinator}` /
-//! `coordinator_disconnected{coordinator}` (byzantion/2.1 — the `source`
+//! `coordinator_disconnected{coordinator, cause}` (byzantion/2.1 — the `source`
 //! field on the three snapshot events is byzantion/2.1's appended field,
 //! `source ∈ {file, coordinator, publish}` append-only (`publish` joined at
 //! byzantion/5.4 — an inbound publish that installs is the seat's OWN
