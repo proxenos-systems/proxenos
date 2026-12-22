@@ -80,7 +80,7 @@ fn names_in(dir: &Path) -> Vec<String> {
 /// After a stop at each point: a new join refuses before any change, and
 /// leave removes everything the join placed, record last; from the point the
 /// record exists on. A stop before the record exists (its temp written, not
-/// yet linked) leaves only that temp, holding the join's own first record:
+/// yet placed) leaves only that temp, holding the join's own first record:
 /// join refuses naming it and sends the person to leave, which removes it. A stop
 /// between a destination's link and its mark leaves a file the record does
 /// not show as the join's: leave refuses, removes nothing, names the by-hand
@@ -195,11 +195,12 @@ fn a_destination_that_appears_at_the_link_is_never_replaced() {
 }
 
 /// c3: a file system with no hard links refuses the join by name at its
-/// FIRST link (the install record's) and never falls back to a rename or a
-/// copy: nothing is left, so there is nothing for leave to clean. The link's
-/// failure is injected: no test lane mounts a FAT or exFAT volume
+/// FIRST link (on Unix, the install record's) and never falls back to a rename
+/// or a copy: nothing is left, so there is nothing for leave to clean. The
+/// link's failure is injected: no test lane mounts a FAT or exFAT volume
 /// unprivileged, so the real file system's error arm is the same code with
 /// a different `ErrorKind`.
+#[cfg(unix)]
 #[test]
 fn no_hard_links_refuses_by_name_and_never_copies() {
     let rig = Rig::new();
@@ -220,6 +221,71 @@ fn no_hard_links_refuses_by_name_and_never_copies() {
     assert!(!rig.path(ROOT_FILE).exists());
     assert!(!rig.path(SNAPSHOT_FILE).exists());
     assert_eq!(tree(&rig.state_dir), before, "the refused join left a file");
+}
+
+/// c3 on Windows: the first record goes in by a rename, not a link (owed
+/// t13/156), so with every link failing the join is refused at the root key's.
+/// Its record and the root key's temp are all it leaves, no trust file is
+/// placed by other means, and leave removes both.
+#[cfg(windows)]
+#[test]
+fn no_hard_links_on_windows_refuses_at_the_root_key_and_leave_cleans() {
+    let rig = Rig::new();
+    let clean = names_in(&rig.mesh());
+    let mut link = |_: &Path, _: &Path| -> std::io::Result<()> {
+        Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
+    };
+    let err = format!("{:#}", install_stopping(&rig, None, &mut link).unwrap_err());
+    assert!(err.contains("needs a file system with hard links"), "{err}");
+    assert!(
+        err.contains(ROOT_TEMP),
+        "not refused at the root key: {err}"
+    );
+    assert!(err.contains("run `proxd leave`"), "{err}");
+    let mut left = clean.clone();
+    left.extend([RECORD_FILE.to_string(), ROOT_TEMP.to_string()]);
+    left.sort();
+    assert_eq!(names_in(&rig.mesh()), left);
+
+    leave_here(&Paths::new(&rig.state_dir)).expect("leave after the refused link");
+    assert_eq!(names_in(&rig.mesh()), clean, "leave left files behind");
+}
+
+/// The first record's rename, failing other than on a taken name (here its
+/// temp is gone), names the rename and never blames hard links.
+#[cfg(windows)]
+#[test]
+fn a_first_record_that_cannot_be_renamed_says_so() {
+    let rig = Rig::new();
+    let paths = Paths::new(&rig.state_dir);
+    let clean = names_in(&rig.mesh());
+    let mut after = |p: Point| {
+        if p == Point::RecordTempWritten {
+            std::fs::remove_file(&paths.record_temp)?;
+        }
+        Ok(())
+    };
+    let err = install(
+        &paths,
+        &rig.root_pub(),
+        &rig.plain_snapshot(),
+        &rig.me.endpoint_id,
+        &mut Seams {
+            link: &mut real_link,
+            write: &mut write_and_sync,
+            after: &mut after,
+        },
+    )
+    .unwrap_err();
+    let err = format!("{err:#}");
+    let step = format!(
+        "rename {} to {}",
+        paths.record_temp.display(),
+        paths.record.display()
+    );
+    assert!(err.contains(&step), "{err}");
+    assert!(!err.contains("hard links"), "{err}");
+    assert_eq!(names_in(&rig.mesh()), clean, "the refused join left a file");
 }
 
 /// Custody from creation: every file the join writes is owner-only (Unix
@@ -417,7 +483,7 @@ fn a_record_without_marks_claims_no_destination() {
     assert_eq!(tree(&rig.state_dir), before);
 }
 
-/// #6: a join stopped before its first record was linked left only that
+/// #6: a join stopped before its first record was placed left only that
 /// record's temp, holding the join's own first record (this build's format,
 /// "installing", nothing marked): leave removes it and nothing else, and a
 /// join runs again.

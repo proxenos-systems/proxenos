@@ -6946,7 +6946,7 @@ Field meanings:
 
 - **Date:** 2026-11-15
 - **Decided by:** arbiter
-- **Status:** partly superseded by rr-join-j2-identity-1
+- **Status:** partly superseded by rr-join-j2-identity-1; rr-join-record-place-1
 - **Question:** The plan of the join base part (the first build of the join design: the daemon's join, leave and identity commands) beyond the early lock and the three
   phone contracts (the join code, the pasted block, the identity file): the install record's form and custody; what the join command
   prints about a coordinator and its relay; whether `identity` takes the early
