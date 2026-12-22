@@ -39,3 +39,13 @@ This is read from the code, not measured.
 - Then bound it; the shape is this item's to propose. The fix keeps every
   re-check that can refuse: it never lets a revocation that reaches a live
   relay's or tunnel's capability go unjudged.
+- *Added 2026-12-21:* run each re-check in a task of its own. Today a relay's or a tunnel's re-check
+  is one arm of a `select!` (`run_ssh_relay` in `crates/proxenos-kernel/src/dispatch/ssh.rs`, and the
+  splice in `crates/proxenos-sandbox/src/egress/proxy.rs`), so when a byte direction ends, or proxd
+  stops, at the same moment, the re-check is dropped wherever it stands, and its `capability.checked` or
+  `capability.denied` row can be lost. Dropped inside the start of that write, it could also leave a
+  database connection inside a transaction, which kept every other write out until that connection was
+  closed. PR #1004 closes such a connection when it comes back to the pool, so what is left here is the
+  lost row. That a dropped re-check caused the lockups seen on 2026-12-21 is likely from the code and
+  the logs, and not proved. The task must still end the relay or the tunnel on a refusal, and must not
+  outlive the daemon's drain.

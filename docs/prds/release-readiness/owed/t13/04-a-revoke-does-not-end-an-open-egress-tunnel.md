@@ -21,6 +21,9 @@ but leaves every open one running:
   `with_mesh_dial` sets once to the daemon's shutdown token
   (`egress/mod.rs` ~225-229). An SSH session into another fleet seat that
   was opened under a live `SshDial` outlives that grant's revocation.
+  *Later (2026-12-22, PR #1009): the field is now `shutdown`, and a plain
+  tunnel sees it too. The text above describes the code before this item's
+  fix.*
 
 Neither the revocation's audit rows nor option 3's WARN
 (`warn_if_revoked`, proxy.rs ~570) says a tunnel is still open; the WARN

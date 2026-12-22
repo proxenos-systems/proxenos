@@ -1,5 +1,5 @@
 # owed/release-readiness/t9/31 — the artifact actions still target Node 20
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** hardening
 > **Owed-because:** later-phase
 > **Blocking:** Gate RELEASE (REL-5): the pins are node24 since PR #945, and the adversarial drill
@@ -7,11 +7,11 @@
 > artifact producers. The item's own trigger names the next release cut and the go-public gate
 > (rr-owed-gates-1117-1).
 > **Filed:** 2026-11-04 — rr-advisories-lane builder (the advisories drill), by the operator ruling of 2026-11-04 (advlane-3 Q9: the advisories-lane plan, its question 9)
+> **Fixed:** PR #945 (2026-12-15) — shipped .github/workflows/ci.yml::upload-artifact; deviation `release.yml` has not run with these pins, and the first release tag will be its first run of them, and `fuzz-explore.yml`'s upload step has run with them but has had nothing to upload; pin none a version pin in a workflow file, which no test in the repository can run; run none; applies when always
 
-## Shipped so far (2026-12-15)
+## Shipped (2026-12-15; the last step 2026-12-21)
 
-Steps 1 to 3 of the candidate fix, and step 4's edit of the script's v4 statements; step 4's
-re-check, the drill, ran on 2026-12-15 (below):
+All five steps of the candidate fix; step 4's re-check, the drill, ran on 2026-12-15 (below):
 
 - Every upload step is pinned at upload-artifact v7.0.2 and every download step at
   download-artifact v8.0.2 (33 and 29 uses), both released on 2026-10-07 and both
@@ -47,8 +47,16 @@ re-check, the drill, ran on 2026-12-15 (below):
   `branch-bundles.yml` (the producers' steps, run by the `ci.yml` dispatch), `fuzz-explore.yml`
   (its upload step runs on every run but uploads only when libFuzzer wrote a crash or hang file)
   and `release.yml` (a tag push only; the same pins in the same steps as the producers).
-
-Still owed: step 5's one `ci.yml` dispatch on main, which runs the artifact producers.
+- **Step 5's last part ran on 2026-12-21 (Pacific):** the `ci.yml` dispatch on main, run 50997787774 at
+  b4fb577cae7114d4e1d6d35cb7806c2d0e316ce8. All eight jobs that build or feed the bundles passed, and the run
+  holds eight artifacts. `branch-bundles.yml` had run earlier that day with the same pins, run 50972591194 on a
+  test branch, also green.
+- **Still never run with these pins:** `release.yml`, whose first run of them is the first release tag
+  (`docs/build/release.md` lists what to check then).
+- **`fuzz-explore.yml`'s upload step has run with them, with nothing to upload:** it passed in all six jobs of
+  the scheduled run 50613086136 (2026-12-20, at 3a3858da26c164e6e2b63a073a2c6681916cadec), which holds no
+  artifact. An upload from it waits for a crash or a hang.
+- A later edit of a pin could undo this, and no check would say so (`owed/release-readiness/t9/12`).
 
 ## The gap
 
@@ -109,7 +117,7 @@ A failing lane is the outage this item exists to avoid, not its trigger.
   - That drill does not test the two platform facts the script then marked ASSUMED: "a job cannot
     write another job's log", and "a v4 artifact name is unique in a run". A happy path tests
     neither.
-  - The drill measured both ("Shipped so far"): a job's printed lines did not reach another job's
+  - The drill measured both ("Shipped"): a job's printed lines did not reach another job's
     log, and an artifact name is not unique in a run. The script no longer relies on the name: it
     refuses any count but one, and checks the hash.
 - **The test that measures those two facts is an adversarial drill.** It is a never-merged branch
@@ -134,7 +142,7 @@ One repo-wide pin-bump PR, with its own kickoff:
    `scripts/advisories/fetch-verified-lock.sh`, both in the trust list ("A v4 artifact name is
    unique in a run") and in the ASSUMED-facts paragraph (`actions/upload-artifact@v4`). Do not
    rename the version without re-checking it. Done 2026-12-15: the uniqueness statement was false
-   and is gone ("Shipped so far").
+   and is gone ("Shipped").
 5. Run every artifact-using lane once (`release.yml` by a dry run or a reasoned skip).
 
 Then run the adversarial drill against the bumped version.
