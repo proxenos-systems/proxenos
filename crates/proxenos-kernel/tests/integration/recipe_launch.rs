@@ -1928,6 +1928,117 @@ async fn a_failed_create_revokes_every_kind_of_pre_issue() {
     );
 }
 
+/// The launch's own capabilities (labelled `recipe_launch.<name>.*`) are
+/// exactly `kinds`, each revoked with `reason`.
+async fn assert_launch_caps_revoked(h: &Harness, name: &str, kinds: &[&str], reason: &str) {
+    let prefix = format!("recipe_launch.{name}.");
+    let minted: Vec<_> = h
+        .kernel
+        .capabilities
+        .list_for_session(h.session)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|c| c.label.starts_with(&prefix))
+        .collect();
+    let mut found: Vec<_> = minted.iter().map(|c| &c.label[prefix.len()..]).collect();
+    found.sort_unstable();
+    assert_eq!(found, kinds, "the pre-issues that were minted");
+    for cap in &minted {
+        assert!(cap.revoked_at.is_some(), "{}: revoked", cap.label);
+        assert_eq!(cap.revoke_reason.as_deref(), Some(reason), "{}", cap.label);
+    }
+}
+
+/// owed/release-readiness/t13/25: a launch whose credential handle is refused
+/// (no such credential) revokes every pre-issue it had made, the refused
+/// handle's own `credential_use` included, with one row each. The caller gets
+/// the credential's error, and nothing is created.
+#[tokio::test]
+async fn a_refused_credential_handle_revokes_the_launchs_pre_issues() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = harness_at(Some(fake.clone()), Some(EnforcePosture::On)).await;
+    let mut r = two_seat_recipe("no-such-credential");
+    r.agent_brokering = true;
+    r.endpoint_config.base_url = "https://api.anthropic.com".into();
+    r.credential_handles.push(CredentialHandleRef {
+        credential_id: CredentialId(Uuid::new_v4()),
+        operation: CredentialOperation::EnvInject("ANTHROPIC_API_KEY".into()),
+        env_name: "ANTHROPIC_API_KEY".into(),
+    });
+    let id = h.recipes.register_recipe(r, h.session).await.unwrap();
+    let revoked_before = count_kind(&h.audit, "capability.revoked").await;
+
+    let err = recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            RecipeLaunchError::Credential(proxenos_credentials::CredentialError::NotFound)
+        ),
+        "the credential's own error: {err}"
+    );
+    assert!(fake.creates.lock().unwrap().is_empty(), "nothing created");
+    let kinds = [
+        "agent_brokering",
+        "credential_use",
+        "network_policy",
+        "sandbox_lifecycle",
+        "ssh_dial",
+    ];
+    assert_launch_caps_revoked(
+        &h,
+        "no-such-credential",
+        &kinds,
+        "recipe_launch: a pre-issue failed",
+    )
+    .await;
+    assert_eq!(
+        count_kind(&h.audit, "capability.revoked").await - revoked_before,
+        kinds.len(),
+        "one capability.revoked row per pre-issue"
+    );
+}
+
+/// owed/release-readiness/t13/25, a store fault: when a later mint fails, the
+/// ones before it are revoked. The trigger refuses only the `ssh_dial` row,
+/// the third mint, so two pre-issues exist when the launch fails.
+#[tokio::test]
+async fn a_mint_that_fails_revokes_the_pre_issues_before_it() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = harness_at(Some(fake.clone()), Some(EnforcePosture::On)).await;
+    let id = h
+        .recipes
+        .register_recipe(two_seat_recipe("dial-mint-fails"), h.session)
+        .await
+        .unwrap();
+    sqlx::query(
+        "CREATE TRIGGER refuse_dial BEFORE INSERT ON capabilities \
+         WHEN NEW.grant_kind = 'ssh_dial' BEGIN \
+         SELECT RAISE(ABORT, 'refused by the test'); END",
+    )
+    .execute(&h.pool)
+    .await
+    .unwrap();
+    let err = recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&err, RecipeLaunchError::Capability(_))
+            && err.to_string().contains("refused by the test"),
+        "the store's own error: {err}"
+    );
+    assert!(fake.creates.lock().unwrap().is_empty(), "nothing created");
+    assert_launch_caps_revoked(
+        &h,
+        "dial-mint-fails",
+        &["network_policy", "sandbox_lifecycle"],
+        "recipe_launch: a pre-issue failed",
+    )
+    .await;
+}
+
 /// Re-check `dial` against `SshDial{seats}` as the launching session.
 async fn check_dial(
     h: &Harness,
@@ -3095,6 +3206,92 @@ async fn a_create_failing_on_the_capability_store_leaves_no_recipe_dir() {
     let recipe_dir = own_image(&collection, id).parent().unwrap().to_path_buf();
     assert!(!recipe_dir.exists(), "{}", recipe_dir.display());
     assert!(collection.is_dir(), "the collection stays");
+}
+
+/// A VM-tier recipe whose launch fails in its pre-issues: it declares a
+/// credential that does not exist.
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+fn vm_missing_credential(name: &str) -> HarnessRecipe {
+    let mut r = vm_two_roles(name);
+    r.endpoint_config.base_url = "https://api.anthropic.com".into();
+    r.credential_handles.push(CredentialHandleRef {
+        credential_id: CredentialId(Uuid::new_v4()),
+        operation: CredentialOperation::EnvInject("ANTHROPIC_API_KEY".into()),
+        env_name: "ANTHROPIC_API_KEY".into(),
+    });
+    r
+}
+
+/// owed release-readiness/t4/18: a launch that fails in its pre-issues
+/// removes the recipe directory it made for the image, as a refused create
+/// does, and leaves the collection.
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[tokio::test]
+async fn a_failed_pre_issue_leaves_no_recipe_dir_it_created() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let (h, _home, collection) = managed_rig(fake.clone()).await;
+    let id = h
+        .recipes
+        .register_recipe(vm_missing_credential("vm-no-credential"), h.session)
+        .await
+        .unwrap();
+    let err = recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .expect_err("the credential does not exist");
+    assert!(matches!(err, RecipeLaunchError::Credential(_)), "{err}");
+    let recipe_dir = own_image(&collection, id).parent().unwrap().to_path_buf();
+    assert!(!recipe_dir.exists(), "{}", recipe_dir.display());
+    assert!(collection.is_dir(), "the launch prepared its folder first");
+}
+
+/// owed release-readiness/t4/18, the control: a recipe directory that existed
+/// before the failed launch is not the launch's to remove.
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[tokio::test]
+async fn a_failed_pre_issue_keeps_a_recipe_dir_that_existed() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let (h, _home, collection) = managed_rig(fake.clone()).await;
+    let id = h
+        .recipes
+        .register_recipe(vm_missing_credential("vm-kept-pre-issue"), h.session)
+        .await
+        .unwrap();
+    let recipe_dir = own_image(&collection, id).parent().unwrap().to_path_buf();
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(&recipe_dir).unwrap();
+    let err = recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .expect_err("the credential does not exist");
+    assert!(matches!(err, RecipeLaunchError::Credential(_)), "{err}");
+    assert!(recipe_dir.is_dir(), "{}", recipe_dir.display());
+}
+
+/// owed release-readiness/t4/18, the stop: a launch whose caller is already
+/// gone removes the recipe directory it made, and the stop still records that
+/// it ended the launch.
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[tokio::test]
+async fn a_launch_whose_caller_is_already_gone_leaves_no_recipe_dir() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let (h, _home, collection) = managed_rig(fake.clone()).await;
+    let id = h
+        .recipes
+        .register_recipe(vm_two_roles("vm-gone"), h.session)
+        .await
+        .unwrap();
+    let stop = proxenos_sandbox::ExecStop::new();
+    stop.stop(proxenos_sandbox::ExecStopCause::ClientDisconnected);
+    let err = recipe_launch_until(&h.kernel, h.user, h.session, id, params(), stop.clone())
+        .await
+        .expect_err("its caller is gone");
+    assert!(matches!(err, RecipeLaunchError::Stopped), "{err}");
+    assert!(stop.ended(), "the stop ended the launch");
+    let recipe_dir = own_image(&collection, id).parent().unwrap().to_path_buf();
+    assert!(!recipe_dir.exists(), "{}", recipe_dir.display());
+    assert!(collection.is_dir(), "the launch prepared its folder first");
 }
 
 /// H1: a failed setup leaves its sandbox running with the image attached,

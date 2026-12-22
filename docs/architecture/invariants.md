@@ -2630,14 +2630,14 @@ See also `docs/architecture/sandboxing.md`,
   sandbox's name (the ADR-0007 scoped-minting pattern: a surface gate authorizing issuance
   of declared grants, never an unbounded capability factory). The v2 refinement for
   non-owner launchers (`attenuate`-from-held-parent) is recorded in the phase-4 PRD, not
-  built. `recipe.launched` is emitted ONLY on a fully-provisioned launch. A failed create
-  REVOKES every pre-issue before the error returns — best effort: a revocation that
-  fails is logged and the rest still run, and session close is the backstop (the
+  built. `recipe.launched` is emitted ONLY on a fully-provisioned launch. A launch that
+  returns an error before it holds a sandbox (a pre-issue that fails, a caller gone before
+  the create, or a failed create) first REVOKES every pre-issue it had made — best effort: a
+  revocation that fails is logged and the rest still run, and session close is the backstop (the
   gortyn/5.3 security review's U2, the operator's ruling; each row names the
   capability's owner and the launching session; a revocation is unrecorded only
-  under an audit-store fault, which the ERROR log names, `future/0156`) — while a
-  failure before the create leaves the pre-issues to cascade at
-  session close. A failed setup leaves the created sandbox + an error carrying its id —
+  under an audit-store fault, which the ERROR log names, `future/0156`). A failed setup
+  leaves the created sandbox + an error carrying its id —
   evidence over tidiness.
   (`proxenos-kernel/src/recipe_launch.rs`; pinned by the `recipe_launch` kernel tests,
   `a_failed_create_revokes_the_launchs_pre_issues` and

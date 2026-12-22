@@ -299,23 +299,26 @@ e2e — the fake-registry kernel tests are ready instantly — and is pinned by
 
 **Failure semantics** (deliberate, documented in the module):
 
-- A failed create REVOKES every pre-issue before the error returns (the
-  gortyn/5.3 security review's U2, the operator's ruling). This is best
-  effort: a revocation that fails is logged and the rest still run, and
-  session close is the backstop. A failure BEFORE the create (a credential
-  handle, say) leaves what was already pre-issued to cascade at session
-  close. Pinned by `a_failed_create_revokes_the_launchs_pre_issues` and
-  `a_failed_create_revokes_every_kind_of_pre_issue`.
+- A launch that returns an error before it holds a sandbox (a pre-issue that
+  fails, a caller gone before the create, or a failed create) first REVOKES
+  every pre-issue it had made (the gortyn/5.3 security review's U2 for the
+  failed create, `rr-core-plan-2` for the rest; both the operator's rulings).
+  This is best effort: a revocation that fails is logged and the rest still
+  run, and session close is the backstop. Pinned by
+  `a_failed_create_revokes_the_launchs_pre_issues`,
+  `a_failed_create_revokes_every_kind_of_pre_issue`,
+  `a_refused_credential_handle_revokes_the_launchs_pre_issues` and
+  `a_mint_that_fails_revokes_the_pre_issues_before_it`.
 - A failed setup command leaves the CREATED sandbox behind: the error carries
   its id, the caller holds the lifecycle capability to destroy it, and the
   evidence is worth more than the tidiness.
 - `recipe.launched` is emitted ONLY on a fully-provisioned launch. The failure
   record is the returned error plus the partial trail:
   - the `capability.issued` rows for the grants minted so far;
-  - for a failed create, up to N `capability.revoked` rows for N pre-issues
-    (best effort, attributed to the owner and the launching session; a
-    revocation can fail, and its row is lost only under an audit-store
-    fault (`future/0156`));
+  - for a launch that failed before it held a sandbox, up to N
+    `capability.revoked` rows for N pre-issues (best effort, attributed to
+    the owner and the launching session; a revocation can fail, and its row
+    is lost only under an audit-store fault (`future/0156`));
   - for a failed setup, `sandbox.created` and whichever later capability
     and exec rows were appended before the failure.
 
