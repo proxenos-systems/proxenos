@@ -102,11 +102,13 @@ jobs:
         working-directory: app
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version-file: .bun-version
-          # No cache restore, and no package code below: see frontend-autofix.
-          no-cache: true
+      - name: Install bun (the .bun-version pin, checked against its sha256)
+        # No cache restore, and no package code below: see frontend-autofix.
+        working-directory: .
+        run: |
+          mkdir "${RUNNER_TEMP}/bun"
+          scripts/install-bun.sh "${RUNNER_TEMP}/bun"
+          echo "${RUNNER_TEMP}/bun" >> "$GITHUB_PATH"
       - name: Install frontend dependencies
         run: bun install --frozen-lockfile --ignore-scripts
       - name: bun audit
@@ -161,7 +163,7 @@ jobs:
     # there is no svelte-check or build here (the PR that commits the lock
     # runs both). Code running in a main-ref job could take the Actions
     # runtime token and save main-scope cache entries other jobs restore, so
-    # none runs. setup-bun's cache is off in both jobs for the same reason.
+    # none runs, and neither job restores bun from a cache.
     # Its lockfile is still re-checked by frontend-autofix-verify below, and
     # only that job's artifact is offered to a person to commit.
     needs: frontend
@@ -178,10 +180,12 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version-file: .bun-version
-          no-cache: true
+      - name: Install bun (the .bun-version pin, checked against its sha256)
+        working-directory: .
+        run: |
+          mkdir "${RUNNER_TEMP}/bun"
+          scripts/install-bun.sh "${RUNNER_TEMP}/bun"
+          echo "${RUNNER_TEMP}/bun" >> "$GITHUB_PATH"
       - name: Attempt the mechanical fix (narrow, lockfile-only)
         id: fix
         env:
@@ -287,11 +291,12 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version-file: .bun-version
-          # A cached bun could have been saved by code in another job.
-          no-cache: true
+      - name: Install bun (the .bun-version pin, checked against its sha256)
+        # Never from a cache: code in another job could have saved it.
+        run: |
+          mkdir "${RUNNER_TEMP}/bun"
+          scripts/install-bun.sh "${RUNNER_TEMP}/bun"
+          echo "${RUNNER_TEMP}/bun" >> "$GITHUB_PATH"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: bun-autofix

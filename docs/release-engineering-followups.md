@@ -1173,7 +1173,7 @@ links here rather than carrying the detail inline.
   Code running in a main-ref job could take the Actions runtime token and
   save main-scope cache entries that other jobs, self-hosted ones
   included, restore (`owed/release-readiness/t9/18` for jobs outside this
-  lane), so setup-bun's cache is off here too. A second job,
+  lane), so bun is not restored from a cache here either. A second job,
   `frontend-autofix-verify`, re-checks the fix job's lockfile from its own
   checkout: the advisory delta; the
   closure guard (every change inside the advisory packages' own dependency
