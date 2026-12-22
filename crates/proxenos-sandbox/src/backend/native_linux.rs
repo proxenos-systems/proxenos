@@ -341,8 +341,45 @@ impl NativeLinuxBackend {
     /// what it guarantees, once per start — or, with the tier off, that it is
     /// off and how to opt in (release-readiness T7f). The daemon calls this
     /// beside the registry wiring, where the opt-in is known.
+    ///
+    /// With the tier on, a state directory too long for a sandbox's sockets
+    /// WARNs too; the nil id stands in for a sandbox's.
     pub fn log_posture(&self, container_allowed: bool) {
         host_posture::classify(&self.boot_facts).log(container_allowed);
+        if container_allowed
+            && let Some(refusal) =
+                self.socket_path_refusal(SandboxId(Uuid::nil()), self.inference.is_some())
+        {
+            tracing::warn!(
+                refusal,
+                "native-Linux container tier: a sandbox that needs this socket is refused"
+            );
+        }
+    }
+
+    /// Whether the state directory leaves room for the socket every container
+    /// binds, `daemon.sock`. If not, every create on this tier is refused.
+    pub(crate) fn state_dir_fits_sockets(&self) -> bool {
+        self.socket_path_refusal(SandboxId(Uuid::nil()), false)
+            .is_none()
+    }
+
+    /// Why `sandbox_id`'s sockets cannot be bound under this state
+    /// directory. The longest name a create binds is `inference.sock`, and
+    /// only when the sandbox gets that channel; without it, `daemon.sock`
+    /// (`agent.sock` is shorter, and `egress.sock` is a link, not a bind).
+    fn socket_path_refusal(&self, sandbox_id: SandboxId, inference: bool) -> Option<String> {
+        let longest = if inference {
+            crate::inference::INFERENCE_SOCKET_FILENAME
+        } else {
+            "daemon.sock"
+        };
+        host_posture::socket_path_refusal(
+            &self
+                .sandbox_socket_dir
+                .join(sandbox_id.to_string())
+                .join(longest),
+        )
     }
 
     /// Construct a new backend rooted at `state_dir`. The
@@ -490,6 +527,11 @@ impl NativeLinuxBackend {
         }
 
         let sandbox_id = SandboxId(Uuid::new_v4());
+        let inference_wired =
+            self.inference.is_some() && spec.mounts.contains(&Mount::InferenceSocket);
+        if let Some(reason) = self.socket_path_refusal(sandbox_id, inference_wired) {
+            return Err(SandboxError::TierUnavailable(reason));
+        }
         let bundle_path = self.bundle_path(sandbox_id);
         let container_root = self.container_root(sandbox_id);
         // ADR 0007: this sandbox's dedicated control-channel socket. It
@@ -617,22 +659,21 @@ impl NativeLinuxBackend {
         // start_container so the socket exists when libcontainer performs
         // the directory bind. The accept loop is spawned further down,
         // after the sink handle is opened.
-        let inference_listener =
-            if self.inference.is_some() && spec.mounts.contains(&Mount::InferenceSocket) {
-                let inference_socket_path =
-                    control_socket_dir.join(crate::inference::INFERENCE_SOCKET_FILENAME);
-                match bind_control_socket(&control_socket_dir, &inference_socket_path) {
-                    Ok(l) => Some(l),
-                    Err(err) => {
-                        let _ = std::fs::remove_dir_all(&bundle_path);
-                        let _ = std::fs::remove_dir_all(&container_root);
-                        let _ = std::fs::remove_dir_all(&control_socket_dir);
-                        return Err(err);
-                    }
+        let inference_listener = if inference_wired {
+            let inference_socket_path =
+                control_socket_dir.join(crate::inference::INFERENCE_SOCKET_FILENAME);
+            match bind_control_socket(&control_socket_dir, &inference_socket_path) {
+                Ok(l) => Some(l),
+                Err(err) => {
+                    let _ = std::fs::remove_dir_all(&bundle_path);
+                    let _ = std::fs::remove_dir_all(&container_root);
+                    let _ = std::fs::remove_dir_all(&control_socket_dir);
+                    return Err(err);
                 }
-            } else {
-                None
-            };
+            }
+        } else {
+            None
+        };
 
         let agent_listener = if agent_channel.is_some() {
             match bind_control_socket(
@@ -2277,6 +2318,109 @@ mod tests {
         }
     }
 
+    /// owed/release-readiness/t7/07: a state directory too long for a socket
+    /// this create binds refuses `TierUnavailable` with the fix before
+    /// anything is allocated, and one that fits exactly is not refused.
+    /// `inference.sock` counts only for a sandbox that gets it.
+    #[tokio::test]
+    async fn a_state_dir_too_long_for_a_socket_refuses_create_before_allocating() {
+        // (the socket whose path is measured, its length, the inference mount, refused)
+        let rows = [
+            ("daemon.sock", 107, false, false),
+            ("daemon.sock", 108, false, true),
+            ("inference.sock", 107, true, false),
+            ("inference.sock", 108, true, true),
+            ("inference.sock", 108, false, false),
+        ];
+        for (socket, bytes, mount_inference, refused) in rows {
+            let row = format!("{socket} at {bytes}, inference mount {mount_inference}");
+            let (mut backend, tmp, _store, pass, user, session, _cap) = teardown_fixture().await;
+            // `<tmp>/<padding>/<36-byte id>/<socket>`
+            let fixed = tmp.path().as_os_str().len() + 1 + 1 + 36 + 1 + socket.len();
+            let socket_dir = tmp.path().join("p".repeat(bytes - fixed));
+            let b = Arc::get_mut(&mut backend).expect("sole owner");
+            b.sandbox_socket_dir = socket_dir.clone();
+            b.inference = Some(Arc::new(NullInferenceSink));
+            let mounts = if mount_inference {
+                vec![Mount::InferenceSocket]
+            } else {
+                vec![]
+            };
+            let err = backend
+                .create(
+                    pass,
+                    gate_spec(mounts),
+                    user,
+                    None,
+                    session,
+                    crate::EgressCapabilities::default(),
+                )
+                .await
+                .expect_err("no base image: no create succeeds here");
+            if refused {
+                assert!(
+                    matches!(&err, SandboxError::TierUnavailable(m)
+                        if m.contains(&format!("/{socket} is {bytes} bytes"))
+                            && m.ends_with("Fix: start proxd with a shorter --state-dir.")),
+                    "{row}: {err:?}"
+                );
+                for (what, dir) in [
+                    ("bundle", tmp.path().join("sandboxes")),
+                    ("container state", tmp.path().join("sandbox-state")),
+                    ("control socket", socket_dir),
+                ] {
+                    assert!(!dir.exists(), "{row}: no {what} directory allocated");
+                }
+            } else {
+                // It got past every bind, to libcontainer and the missing image.
+                assert!(
+                    matches!(&err, SandboxError::Backend(m) if !m.contains("control socket")),
+                    "{row}: {err:?}"
+                );
+            }
+        }
+    }
+
+    /// The registry's micro-VM refusal recommends the container tier only
+    /// while the state directory leaves room for a container's `daemon.sock`.
+    #[tokio::test]
+    async fn a_tierless_refusal_offers_a_container_only_where_one_fits() {
+        use crate::SandboxRegistry as _;
+        for (bytes, offered) in [(107, true), (108, false)] {
+            let (mut backend, tmp, store, pass, user, session, _cap) = teardown_fixture().await;
+            // `<tmp>/<padding>/<36-byte id>/daemon.sock`
+            let fixed = tmp.path().as_os_str().len() + 1 + 1 + 36 + 1 + "daemon.sock".len();
+            let b = Arc::get_mut(&mut backend).expect("sole owner");
+            b.sandbox_socket_dir = tmp.path().join("p".repeat(bytes - fixed));
+            let store = SandboxStore::new(store.pool().clone());
+            let registry =
+                crate::SandboxRegistryImpl::new(backend, store, Arc::new(Attribution::new()))
+                    .with_vm_tier_absent_reason("no /dev/kvm".into())
+                    .with_container_tier(crate::ContainerOptIn {
+                        allowed: true,
+                        config_path: "/state/config.toml".into(),
+                    });
+            let mut spec = gate_spec(vec![]);
+            spec.kind_requested = SandboxKindRequest::NativeVm;
+            let err = registry
+                .create(
+                    pass,
+                    spec,
+                    user,
+                    None,
+                    session,
+                    crate::EgressCapabilities::default(),
+                )
+                .await
+                .expect_err("no micro-VM tier");
+            assert!(
+                matches!(&err, SandboxError::TierUnavailable(m)
+                    if m.contains("no /dev/kvm") && m.contains("--tier container") == offered),
+                "daemon.sock at {bytes}: {err:?}"
+            );
+        }
+    }
+
     /// Row R6a, option B: the posture does not refuse, but when the create then
     /// fails inside libcontainer (here: the fixture has no base image), the
     /// client gets `unavailable` with the hedged AppArmor cause, not
@@ -3112,6 +3256,16 @@ mod tests {
             _forward: crate::agent::AgentForwardScope,
         ) -> crate::agent::AgentChannelHandle {
             unreachable!("this table never reaches an admission")
+        }
+    }
+
+    /// A no-op inference sink: a create only asks whether one is wired.
+    struct NullInferenceSink;
+
+    impl crate::inference::InferenceConnectionSink for NullInferenceSink {
+        fn open(&self, _sandbox_id: SandboxId) -> crate::inference::InferenceChannelHandle {
+            let (tx, _rx) = tokio::sync::mpsc::channel(1);
+            crate::inference::InferenceChannelHandle::new(tx)
         }
     }
 
