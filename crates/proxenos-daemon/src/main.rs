@@ -981,6 +981,9 @@ async fn daemon_main() -> anyhow::Result<()> {
     // counts its detached row writers here, and the shutdown drain below
     // waits on them before the pool closes.
     let agent_work = tokio_util::task::TaskTracker::new();
+    // Every platform's egress proxy counts its connections here, and the stop
+    // below waits for their closing records before the pool closes.
+    let egress_work = tokio_util::task::TaskTracker::new();
     // gortyn/4.4: the HOST door serves through this same value, so it is built
     // concretely and then erased into the sink. `AgentDoors` gains no field for
     // it — the host door is an ASKER the caller supplies per connection, not a
@@ -1069,7 +1072,11 @@ async fn daemon_main() -> anyhow::Result<()> {
                 attribution.clone(),
                 sandbox_store.clone(),
             )
-            .with_mesh_dial(mesh_dial_slot.clone(), shutdown.clone()),
+            .with_mesh_dial(
+                mesh_dial_slot.clone(),
+                shutdown.clone(),
+                egress_work.clone(),
+            ),
         );
         egress
             .bind_uds(&egress_socket_path)
@@ -1293,7 +1300,11 @@ async fn daemon_main() -> anyhow::Result<()> {
                     attribution.clone(),
                     sandbox_store.clone(),
                 )
-                .with_mesh_dial(mesh_dial_slot.clone(), shutdown.clone()),
+                .with_mesh_dial(
+                    mesh_dial_slot.clone(),
+                    shutdown.clone(),
+                    egress_work.clone(),
+                ),
             );
             let backend = Arc::new(NativeMacOsVmBackend::new(NativeMacOsVmBackendDeps {
                 state_dir: state_dir.clone(),
@@ -1383,7 +1394,11 @@ async fn daemon_main() -> anyhow::Result<()> {
                     attribution.clone(),
                     sandbox_store.clone(),
                 )
-                .with_mesh_dial(mesh_dial_slot.clone(), shutdown.clone()),
+                .with_mesh_dial(
+                    mesh_dial_slot.clone(),
+                    shutdown.clone(),
+                    egress_work.clone(),
+                ),
             );
             // M12.5b: the control-service bind SDDL is finalized. The backend
             // appends the daemon's OWN user SID at create() time (the slice-A E1
@@ -2337,10 +2352,12 @@ async fn daemon_main() -> anyhow::Result<()> {
     }
 
     // D9 (the AVF build of the release-readiness harness image): AVF VMs die
-    // with this process, and launchd SIGKILLs it 5 s after its SIGTERM, so
-    // the harness images are flushed FIRST, bounded, while every control
-    // channel is still up. A no-op when no VM carries an image. Ahead of the
-    // shutdown segment below, which takes no platform gate
+    // with this process, and launchd SIGKILLs it 50 s after its SIGTERM
+    // (`ExitTimeOut` in both plists), or 5 s after it on an install registered
+    // before that, until it is registered again. So the harness images are
+    // flushed FIRST, bounded, while every control channel is still up. A no-op
+    // when no VM carries an image. Ahead of the shutdown segment below, which
+    // takes no platform gate
     // (`main_drains_agent_producers_and_writers_before_closing_the_store_on_every_platform`).
     #[cfg(target_os = "macos")]
     if let Some(backend) = &avf_backend {
@@ -2367,6 +2384,14 @@ async fn daemon_main() -> anyhow::Result<()> {
     }
 
     drop(kernel);
+    // The cancel above ended every egress tunnel, each on a task of its own
+    // that `tasks` does not hold. Bounded, and so ahead of the wait below,
+    // which is not.
+    proxenos_sandbox::egress::wait_for_closing_records(
+        &egress_work,
+        proxenos_sandbox::egress::CLOSING_RECORDS_WAIT,
+    )
+    .await;
     // A cancelled agent request may leave a spent verdict or judged row in
     // a detached worker. Door tasks and the serving handler's lifetime guard
     // also count here, so a producer cannot spawn a writer after this drain.
