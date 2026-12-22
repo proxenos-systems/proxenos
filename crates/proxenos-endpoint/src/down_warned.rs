@@ -22,6 +22,9 @@ use proxenos_routing::RegistrySnapshot;
 /// its registry or an entry of the fleet view's down set, and leaves once its
 /// backend is not down in a request's snapshot. A name a client typed is never
 /// a key.
+///
+/// An outage is the backend's, not its peer's: a peer that leaves or returns
+/// during one outage does not warn again.
 #[derive(Debug, Default)]
 pub struct DownWarned {
     pairs: Mutex<HashSet<(BackendInstanceId, String)>>,

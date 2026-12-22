@@ -482,6 +482,42 @@ async fn a_down_backend_on_an_absent_peer_answers_the_peer_unreachable_503() {
     s.stop().await;
 }
 
+/// owed release-readiness/t13/28, for the peers: a refusal over a down backend
+/// on a present peer, and on an absent one, each records the pair it warned
+/// about, and a retry adds nothing.
+#[tokio::test]
+async fn a_peers_down_backend_is_recorded_once_whether_the_peer_is_present_or_absent() {
+    for present in [true, false] {
+        let peer = Peer::new().await;
+        let fleet = Arc::new(FleetView::new(POLL));
+        peer.pull_into(&fleet).await;
+        mark_down(&peer.h, &peer.backend).await;
+        peer.pull_into(&fleet).await;
+        if !present {
+            fleet.sync_presence(&HashMap::new());
+        }
+
+        let h = Harness::new().await;
+        let state = h.state_with_fleet(PolicyPreset::PreferCheapest, fleet);
+        let warned = state.down_warned.clone();
+        let holds = || {
+            format!("{warned:?}")
+                .matches(&peer.backend.to_string())
+                .count()
+        };
+        let s = Served::new(state).await;
+        assert_eq!(holds(), 0, "present={present}: nothing refused yet");
+        for _retry in 0..2 {
+            let (status, retry_after, body) = s.ask(true, MODEL).await;
+            // Only the present peer's refusal carries `Retry-After`.
+            assert_eq!(status, 503, "present={present}: {body}");
+            assert_eq!(retry_after.is_some(), present, "{body}");
+            assert_eq!(holds(), 1, "present={present}: one pair for the outage");
+        }
+        s.stop().await;
+    }
+}
+
 #[tokio::test]
 async fn a_down_peer_view_the_merge_refuses_answers_404() {
     // A peer view whose backend id collides with a LOCAL backend (a cloned
