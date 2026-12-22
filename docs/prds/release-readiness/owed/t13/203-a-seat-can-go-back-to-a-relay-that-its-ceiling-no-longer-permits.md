@@ -26,6 +26,8 @@ none in 100 dials.
 - Read, not run: a restart of the seat clears the memory. So do 60 seconds with no connection to that peer and no dial.
   The first redials come sooner, so it can outlast several closes, and any other open connection to that peer keeps it.
 - The relay was permitted before. It learns that the seat still dials, and whom. It cannot read the traffic.
+- A coordinator connection can be hit too: a session on that relay is closed, and until a dial takes another path the
+  seat gets no newer member list from that coordinator. Read in the code; how long it lasts was not measured.
 - It counted no new connection: the seats most likely used the one they still had. Whether the library would open a new
   one from memory was not seen.
 - One of two relays was removed. The loss of the last one is read, not run.
