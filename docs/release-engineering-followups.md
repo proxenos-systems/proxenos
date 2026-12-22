@@ -1587,7 +1587,7 @@ links here rather than carrying the detail inline.
      brew on macOS, choco on Windows when zstd is absent), `rustup`, the
      Linux jobs' Firecracker fetch, and on release.yml's `appimage-linux` also
      `bun install` and `bun tauri build` (the npm tree, the prebuilt tauri
-     CLI, and the linuxdeploy tools tauri downloads). Splitting build from
+     CLI, and the sha256-checked linuxdeploy tools). Splitting build from
      attest in all four jobs is
      [future/0226](future/0226-attesting-jobs-also-build-what-they-attest.md).
      cargo-sbom reads unfiltered `cargo metadata`, so one document per commit

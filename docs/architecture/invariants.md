@@ -3524,7 +3524,8 @@ decisions in `docs/prds/v1.0/phase-10-design-notes.md`.
   Wayland — and unaffected by `WEBKIT_DISABLE_DMABUF_RENDERER`/compositing/sw-GL).
   `build-app-appimage-linux.sh` repacks the AppImage as a **HARD, non-optional**
   post-build step — extract → delete `usr/lib/libwayland-*.so*` + `libepoxy.so*` →
-  repack with the tauri-downloaded `appimagetool` — so the host's modern copies
+  repack with the sha256-checked `appimagetool` and type-2 runtime the build
+  fetches — so the host's modern copies
   load (the standard AppImage posture for driver/display-server libs; the
   libEGL/libGL/libgbm/libdrm *vendor* libs are already excluded, only the glue is
   the problem). The repack also **asserts the type-2 runtime** (`--appimage-version`
