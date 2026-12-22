@@ -54,8 +54,9 @@ private struct GlyphCounting: TextRenderer {
 
 /// Counts as `GlyphCounting` does, and paints nothing: for a test that draws
 /// hundreds of whole screens in windows. The counts come from the layout, which
-/// is there whether or not its lines are painted; painting them was a third or
-/// more of that test's time (t13/206).
+/// is there whether or not its lines are painted. With the tall reviews drawn one
+/// width at a time, that test took 143 s on a local Mac when it painted, and 95
+/// and 90 s when it did not (t13/206).
 private struct LayoutCounting: TextRenderer {
     let tally: GlyphTally
 
@@ -846,28 +847,23 @@ struct ApprovalFormLayout {
         func expectWhole(_ name: String, _ screen: some View, tall: Bool = false) async throws {
             for size in [DynamicTypeSize.large, .xxxLarge, .accessibility1, .accessibility5] {
                 for shown in tall ? widths.map({ [$0] }) : [widths] {
-                    try await judge(name, screen, size, shown)
+                    for (window, tally) in zip(windows, try await drawn(screen, size, shown)) {
+                        let at = "\(name), \(Int(window.frame.width)) pt, \(size)"
+                        #expect(tally.draws > 0, "\(at): nothing was drawn")
+                        #expect(
+                            tally.truncated == 0,
+                            "\(at): of \(tally.draws) texts, cut to these lengths: \(tally.cut)")
+                        #expect(tally.added == 0, "\(at): \(tally.added) glyphs not in the text")
+                        // A Form draws only the rows inside the window: one
+                        // that does not fit has rows this never judged.
+                        let list = try #require(scrollView(in: window), "\(at): no list")
+                        let needed = list.contentSize.height + list.adjustedContentInset.top
+                            + list.adjustedContentInset.bottom
+                        #expect(
+                            needed <= window.frame.height,
+                            "\(at): needs \(needed) pt of \(window.frame.height), rows not drawn")
+                    }
                 }
-            }
-        }
-        func judge(
-            _ name: String, _ screen: some View, _ size: DynamicTypeSize, _ shown: [CGFloat]
-        ) async throws {
-            for (window, tally) in zip(windows, try await drawn(screen, size, shown)) {
-                let at = "\(name), \(Int(window.frame.width)) pt, \(size)"
-                #expect(tally.draws > 0, "\(at): nothing was drawn")
-                #expect(
-                    tally.truncated == 0,
-                    "\(at): of \(tally.draws) texts, cut to these lengths: \(tally.cut)")
-                #expect(tally.added == 0, "\(at): \(tally.added) glyphs not in the text")
-                // A Form draws only the rows inside the window: one
-                // that does not fit has rows this never judged.
-                let list = try #require(scrollView(in: window), "\(at): no list")
-                let needed = list.contentSize.height + list.adjustedContentInset.top
-                    + list.adjustedContentInset.bottom
-                #expect(
-                    needed <= window.frame.height,
-                    "\(at): needs \(needed) pt of \(window.frame.height), rows not drawn")
             }
         }
         let every = try everyChange().0
