@@ -29,9 +29,11 @@
 # A dir another run shares would hold that run's device.udid, and the cleanup
 # here would delete that run's simulator. simulator-tests.sh claims its own
 # work dir the same way, so it is handed WORK_DIR/run, which does not exist
-# yet and lies inside a dir only this run owns; the derived data, the result
-# bundle, the counts and device.udid are there. WORK_DIR defaults to
-# target/discriminate-ios/<UTC stamp>-<pid> in this tree, which git ignores.
+# yet; the derived data, the result bundle, the counts and device.udid are
+# there. The bound: a run started by hand on exactly WORK_DIR/run, in the
+# seconds before this run claims it, would lose its simulator to this script's
+# cleanup. WORK_DIR defaults to target/discriminate-ios/<UTC stamp>-<pid> in
+# this tree, which git ignores.
 # The FFI's cargo build stays in ios/mesh-cert-ffi/target: build-ios.sh links
 # from that literal path, so simulator-tests.sh refuses a CARGO_TARGET_DIR set
 # anywhere else, before any probe or build (here, an instrument fault).
@@ -119,7 +121,8 @@ esac
 # for exactly one run, so a dir another run made (live, or timed out with its
 # device surviving) is refused before the cleanup below could read its
 # device.udid. A check-then-use emptiness test would race a second run
-# handed the same fresh path. Past this point, any device.udid is this run's.
+# handed the same fresh path. Past this point, a device.udid under the work
+# dir is this run's, but for the bound in the header.
 work="${2:-$REPO/target/discriminate-ios/$(date -u +%Y%m%dT%H%M%SZ)-$$}"
 # The parent's own failure shows up as the claim's error below.
 mkdir -p -- "$(dirname -- "$work")" 2>/dev/null
