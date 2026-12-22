@@ -704,6 +704,12 @@ impl Broker for BrokerImpl {
         if cap.revoked_at.is_some() {
             return Err(CredentialError::NotAuthorized);
         }
+        // Or it can have expired since, judged as the engine's `check` does.
+        if let Some(exp) = cap.expires_at
+            && exp <= OffsetDateTime::now_utc()
+        {
+            return Err(CredentialError::NotAuthorized);
+        }
         if !pass_covers_credential_and_ops(&cap.grant, credential_id, &allowed_operations) {
             return Err(CredentialError::NotAuthorized);
         }

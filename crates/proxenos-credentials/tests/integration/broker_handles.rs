@@ -351,6 +351,45 @@ async fn issue_handle_with_manage_pass_is_rejected() {
     assert!(matches!(err, CredentialError::NotAuthorized), "got {err:?}");
 }
 
+/// owed/release-readiness/t13/19: a pass made before its capability expired
+/// mints no handle, and leaves no row and no `handle.issued`.
+#[tokio::test]
+async fn issue_handle_with_a_pass_whose_capability_has_expired_is_rejected() {
+    let h = open_harness().await;
+    let cred = enroll_test_credential(&h, "expired-pass", b"x").await;
+    let (pass, cap_id) = use_pass(&h, cred.id, vec![CredentialOperation::HttpAuthBearer]).await;
+    // Its expiry passes between the check and the mint.
+    sqlx::query("UPDATE capabilities SET expires_at = ? WHERE id = ?")
+        .bind(OffsetDateTime::now_utc().format(&Rfc3339).unwrap())
+        .bind(cap_id.0.to_string())
+        .execute(&h.pool)
+        .await
+        .unwrap();
+
+    let err = h
+        .broker
+        .issue_handle(
+            pass,
+            cred.id,
+            None,
+            Some(h.session),
+            vec![CredentialOperation::HttpAuthBearer],
+            Duration::from_secs(60),
+            None,
+            h.session,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(err, CredentialError::NotAuthorized), "got {err:?}");
+    let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM credential_handles")
+        .fetch_one(&h.pool)
+        .await
+        .unwrap();
+    assert_eq!(rows, 0, "no handle row");
+    let kinds = audit_kinds(&h.audit).await;
+    assert!(!kinds.iter().any(|k| k == "handle.issued"), "{kinds:?}");
+}
+
 /// owed/release-readiness/t13/19: a pass made before its capability was revoked
 /// mints no handle, and leaves no row and no `handle.issued`.
 #[tokio::test]
