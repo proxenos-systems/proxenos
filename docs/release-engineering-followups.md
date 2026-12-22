@@ -514,7 +514,7 @@ links here rather than carrying the detail inline.
   costs a fork's run time, not coverage. Anyone who can open a pull request
   can read `main`'s caches (the same page), so they hold only what a public
   tree builds. `main`'s entries are rust-cache's `~/.cargo/bin`, cargo
-  registry, git dependencies and target dirs; setup-bun's Bun binary; a
+  registry, git dependencies and target dirs; a
   `cargo-about` binary; and the Firecracker and Windows guest kernels.
   `ci.yml` writes them on pushes to `main` (its bundle jobs, the Windows guest
   kernel's among them, only on a dispatch on `main`); `linux-hosted-cache.yml`

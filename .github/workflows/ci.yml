@@ -1351,9 +1351,12 @@ jobs:
         working-directory: app
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version-file: .bun-version
+      - name: Install bun (the .bun-version pin, checked against its sha256)
+        working-directory: .
+        run: |
+          mkdir "${RUNNER_TEMP}/bun"
+          scripts/install-bun.sh "${RUNNER_TEMP}/bun"
+          echo "${RUNNER_TEMP}/bun" >> "$GITHUB_PATH"
       - name: Rust toolchain (rust-toolchain.toml)
         shell: bash
         run: |
@@ -1723,10 +1726,6 @@ jobs:
         if: runner.environment == 'github-hosted'
         with:
           save-if: ${{ github.event_name != 'merge_group' }} # see linux's rust-cache step
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        if: runner.environment == 'github-hosted'
-        with:
-          bun-version-file: .bun-version
       - name: Install webkit2gtk-4.1 + build deps
         # webkit2gtk-4.1 is the Tauri-2 Linux runtime (bundled into the
         # AppImage); the rest are proxenos's link-time deps (proxenos-app pulls
@@ -1788,6 +1787,12 @@ jobs:
           rc="$(cat "$RUNNER_TEMP/free-disk.rc")"
           [ "$rc" = 0 ] || echo "::error::the background disk cleanup failed (exit $rc); its output is above"
           exit "$rc"
+      - name: Install bun (the .bun-version pin, checked against its sha256)
+        if: runner.environment == 'github-hosted'
+        run: |
+          mkdir "${RUNNER_TEMP}/bun"
+          scripts/install-bun.sh "${RUNNER_TEMP}/bun"
+          echo "${RUNNER_TEMP}/bun" >> "$GITHUB_PATH"
       - name: Build the AppImage
         # appimagetool is run extract-and-run so it needs no FUSE on the runner.
         # APPIMAGE_OUT stages the artifact at a workspace-relative path valid on
@@ -1954,9 +1959,11 @@ jobs:
         run: |
           rustup show active-toolchain || rustup toolchain install
           rustc -vV
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version-file: .bun-version
+      - name: Install bun (the .bun-version pin, checked against its sha256)
+        run: |
+          mkdir "${RUNNER_TEMP}/bun"
+          scripts/install-bun.sh "${RUNNER_TEMP}/bun"
+          echo "${RUNNER_TEMP}/bun" >> "$GITHUB_PATH"
       - name: Restore cargo-about
         id: cargo-about-cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -3476,9 +3483,11 @@ jobs:
       # context; a guard that wrongly passes loses state silently. Its two
       # decisions run here; the engine wiring needs `claude plugin test`,
       # which this runner lacks (run locally, .agents/README.md).
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version-file: .bun-version
+      - name: Install bun (the .bun-version pin, checked against its sha256)
+        run: |
+          mkdir "${RUNNER_TEMP}/bun"
+          scripts/install-bun.sh "${RUNNER_TEMP}/bun"
+          echo "${RUNNER_TEMP}/bun" >> "$GITHUB_PATH"
       - name: flushcompact guard decisions (bun test)
         run: bun test ./.claude/hooks/flushcompact-guard.test.ts
       - name: Codex guard adapter and shared skill discovery
@@ -3534,9 +3543,6 @@ jobs:
         # writes {0,0}, a control writes its counts and exits 0, a caught
         # splice 1. Hermetic: bash and a temp dir, no toolchain.
         run: scripts/discriminate-shim-table.sh
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version-file: .bun-version
       - name: discriminate-vitest table (scripts/discriminate-vitest-table.sh)
         # The frontend discriminate suite's endings, against a fake bunx in a
         # scratch tree (no app/node_modules needed): zero selected, a report

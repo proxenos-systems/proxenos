@@ -292,10 +292,11 @@ jobs:
           rustup show active-toolchain || rustup toolchain install
           rustup show active-toolchain
           rustc -vV
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version-file: .bun-version
-          no-cache: true
+      - name: Install bun (the .bun-version pin, checked against its sha256)
+        run: |
+          mkdir "${RUNNER_TEMP}/bun"
+          scripts/install-bun.sh "${RUNNER_TEMP}/bun"
+          echo "${RUNNER_TEMP}/bun" >> "$GITHUB_PATH"
       - name: Install protoc + z3
         run: brew install protobuf z3
       - name: Refuse an empty artifact id (it would download every artifact)
@@ -468,10 +469,11 @@ jobs:
         with:
           # The build runs npm packages' code: leave no token in .git/config.
           persist-credentials: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version-file: .bun-version
-          no-cache: true
+      - name: Install bun (the .bun-version pin, checked against its sha256)
+        run: |
+          mkdir "${RUNNER_TEMP}/bun"
+          scripts/install-bun.sh "${RUNNER_TEMP}/bun"
+          echo "${RUNNER_TEMP}/bun" >> "$GITHUB_PATH"
       - name: Build the app frontend (writes target/licences/app-js-packages.json)
         env:
           # Ship WITHOUT the dev-only Critic pane (PR #41 review: a dev pane must
@@ -531,10 +533,11 @@ jobs:
         run: |
           rustup show active-toolchain || rustup toolchain install
           rustc -vV
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version-file: .bun-version
-          no-cache: true
+      - name: Install bun (the .bun-version pin, checked against its sha256)
+        run: |
+          mkdir "${RUNNER_TEMP}/bun"
+          scripts/install-bun.sh "${RUNNER_TEMP}/bun"
+          echo "${RUNNER_TEMP}/bun" >> "$GITHUB_PATH"
       - name: Install cargo-about
         run: cargo install --locked cargo-about --version "$CARGO_ABOUT_VERSION" --features cli
       - name: Fetch the crates every artifact links
@@ -610,10 +613,11 @@ jobs:
           rustup show active-toolchain || rustup toolchain install
           rustup show active-toolchain
           rustc -vV
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version-file: .bun-version
-          no-cache: true
+      - name: Install bun (the .bun-version pin, checked against its sha256)
+        run: |
+          mkdir "${RUNNER_TEMP}/bun"
+          scripts/install-bun.sh "${RUNNER_TEMP}/bun"
+          echo "${RUNNER_TEMP}/bun" >> "$GITHUB_PATH"
       - name: Install webkit2gtk-4.1 + build deps
         # protobuf-compiler deliberately NOT in this list, unlike the sibling
         # deps: 22.04's apt protoc is 3.12, which predates standard proto3
