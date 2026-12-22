@@ -1,13 +1,15 @@
 # owed/release-readiness/t9/43 — the relay's coordinator endpoint completes a stranger's handshake before it refuses it
 
-> **Status:** Owed
+> **Status:** Accepted
 > **Kind:** hardening
 > **Owed-because:** later-phase
-> **Blocking:** Gate RELEASE (REL-9): closed by the per-source connection cap in the relay door's
-> build (rr-join-r2b), the transport cap the operator ruled in rr-join-r2-flood-1, which covers
-> this endpoint too (rr-owed-bulk-1117-1).
+> **Blocking:** None. It was Gate RELEASE (REL-9), closed by the per-source connection cap
+> (rr-owed-bulk-1117-1); the operator's ruling below puts a written rule in the cap's place.
 > **Filed:** 2026-11-16 — rr-docs-lane-f, from the relay-door builder's reading of the transport
 > at `184dd739`, routed by the arbiter; number assigned by proxenos-cf
+> **Accepted:** "The close" below, with its bounds — the operator's decision, 2026-12-22
+> (rr-t9-43-coordinator-cap-1): the coordinator's cap stays off, and the protection is that a
+> hosted box's firewall keeps the coordinator's port closed
 
 Anchors: origin/main `79b62f7e`.
 
@@ -75,6 +77,30 @@ flood from many source addresses still defeats it.
   a coordinator restart, say) could fill the accept path's in-flight handshakes for that long. It is
   not measured, and it is one more thing the re-run's instrument looks for.
 - This item does not claim the starvation fixed.
+
+## The close (2026-12-22)
+
+The run with the changed instrument is done, on odin and on a Mac, valid by the reading frozen
+before it (`../../results/transcripts/T9d/starvation-2026-12-22.md`). It supports no share:
+
+- a share of 16 starves members that dial by relay and directly at once, with no flood at all: 36 of
+  100 fetches failed on both hosts, because each dial left one of the 64 handshake slots held;
+- with the cap off, a flood from one address starves a member that dials directly, and a member that
+  dials by relay is served;
+- a peer that vanishes keeps its address's share for 30 s.
+
+So the cap is not switched on. A hosted relay box admits no inbound UDP to its coordinator, and that
+is now a written rule (`crates/proxenos-agora/README.md`, "Keep the coordinator's port closed"; ADR
+0028's door amendment, rule 7). Before that port is opened, or LAN discovery is turned on, the
+coordinator needs a measured bound on direct dials.
+
+What stays, and is accepted:
+
+- a stranger's handshake is still completed before the coordinator refuses it, and nothing limits
+  one source's share of the coordinator's 64 slots;
+- a stranger that comes by relay is not covered by the closed port, nor would the cap have counted
+  it;
+- the rule holds only on a box that follows it.
 
 ## Related
 
