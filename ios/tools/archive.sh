@@ -120,8 +120,9 @@ check_archive() { # <.xcarchive or .ipa> <what to do about a refusal>
 
 if [ "${1:-}" = --check-archive ]; then
     [ $# -eq 2 ] || usage
-    check_archive "$2" "it must not leave the PBC"
-    echo "archive.sh: $2 carries NOTICE and the licence texts, in its Settings page too (compared with what $TEXTS holds now)"
+    path="${2%/}" # tab completion ends an .xcarchive, a directory, in a slash
+    check_archive "$path" "it must not leave the PBC"
+    echo "archive.sh: $path carries NOTICE and the licence texts, in its Settings page too (compared with what $TEXTS holds now)"
     exit 0
 fi
 
@@ -284,7 +285,7 @@ export_cmd=(xcodebuild -exportArchive -archivePath "$archive"
 
 if $PRINT_ONLY; then
     echo
-    echo "would run (after ios/mesh-cert-ffi/build-ios.sh):"
+    echo "would run (after ios/mesh-cert-ffi/build-ios.sh, which must make the licence texts; the archive, then the .ipa, is checked for them):"
     printf '  '; printf '%q ' "${archive_cmd[@]}"; echo
     printf '  '; printf '%q ' "${export_cmd[@]}"; echo
     exit 0

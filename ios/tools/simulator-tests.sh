@@ -98,9 +98,9 @@ esac
 # build-ios.sh builds into and links from the literal target/ under
 # ios/mesh-cert-ffi, whatever CARGO_TARGET_DIR says. A value that names
 # another dir would be ignored without a word, so it is refused here, before
-# any probe or build: the caller learns that it has no effect, and if
-# build-ios.sh ever followed it again, the verdict below could not judge the
-# Swift against an old FFI. A relative value is resolved from
+# any probe or build: the caller learns that it has no effect. And if
+# build-ios.sh ever followed it again without this guard, the verdict below
+# would judge the Swift against an old FFI. A relative value is resolved from
 # ios/mesh-cert-ffi, as cargo would resolve it there, never from
 # this script's working directory. The comparison takes the parent's physical
 # path (`cd -P`: a `..` after a symlink is resolved through the link, as the

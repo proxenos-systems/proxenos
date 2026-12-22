@@ -158,6 +158,7 @@ ipa() {
 }
 archive
 row "a complete archive passes, and says what it was compared with" 0 "archive.sh: $A carries NOTICE and the licence texts, *\\(compared with what $TEXTS holds now\\)" judge "$A"
+row "the same archive with a trailing slash, as tab completion leaves it: passes" 0 "archive.sh: $A carries NOTICE and the licence texts, *" judge "$A/"
 ipa
 row "a complete .ipa passes" 0 "archive.sh: $I carries NOTICE and the licence texts, *" judge "$I"
 archive; rm -r "$APP/Settings.bundle"
@@ -196,7 +197,7 @@ row "empty texts on both sides: refused" 1 "FAIL: no licence texts at $TEXTS to 
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 git -C "$R" init -q --template= && git -C "$R" add -A \
   && git -C "$R" -c user.name=table -c user.email=table@example.invalid commit -q -m fixture \
-  || { echo "INSTRUMENT: no scratch repository"; kill -KILL $$; exit 3; }
+  || { echo "INSTRUMENT: no scratch repository"; rm -rf "$T"; kill -KILL $$; exit 3; } # a kill skips the trap
 is "of the built bundle, git takes Root.plist and none of the generated files" \
   test "$(git -C "$R" ls-files '*Settings.bundle/*')" = ios/ProxenosRoot/ProxenosRoot/Settings.bundle/Root.plist
 whole() { "$R/ios/tools/archive.sh" production --out "$T/$1"; }
