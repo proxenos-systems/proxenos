@@ -264,8 +264,10 @@ impl CapabilityStore {
         reason: &str,
     ) -> Result<Vec<CapabilityId>, CapabilityError> {
         // A `Transaction` guard (not a raw BEGIN on a pooled connection): if
-        // this future is dropped mid-walk, Drop queues a ROLLBACK, so the
-        // connection never returns to the pool with an open transaction.
+        // this future is dropped mid-walk, Drop queues a ROLLBACK, so the next
+        // borrower finds no transaction. Dropped inside `begin_with` itself,
+        // before there is a guard, the transaction can stay open: the store's
+        // pool then closes the connection (`Store::open`'s `after_release`).
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
 
         let result = async {
