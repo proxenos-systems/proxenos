@@ -24,6 +24,7 @@ use proxenos_audit::{AuditLog, build_event};
 use proxenos_proto::audit as audit_proto;
 use proxenos_types::{CapabilityId, CapabilityTemplateId, SessionId, TaskId, UserId};
 use sqlx::SqlitePool;
+use std::collections::HashSet;
 use std::sync::Arc;
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -190,10 +191,27 @@ pub trait CapabilityEngine: Send + Sync {
     /// `bound_to_session`) unless its parent is. A task that outlives its
     /// session (an async launch job) can mint nothing after the close.
     ///
-    /// A root whose revocation or rows fail does not stop the rest
-    /// (`owed/release-readiness/t13/15`): every root is tried, and the first
-    /// error is returned after the last. Rows name the root's owner and
-    /// `session`, as [`CapabilityEngine::revoke`]'s do.
+    /// A root whose revocation or rows fail, or a capability whose stored row
+    /// cannot be read, does not stop the rest
+    /// (`owed/release-readiness/t13/15`). Every root is tried once, then every
+    /// other live capability of `session` that no walk has revoked: one in a
+    /// loop of damaged parent ids, or below a root whose walk failed. This
+    /// second pass ends at the first storage error other than a column that
+    /// cannot be decoded: with the database locked every try waits. The first
+    /// error is returned at the end; only a read that fails whole (the store
+    /// does not answer) returns before any root.
+    ///
+    /// What is revoked is what a walk that succeeds reaches. A walk starts only
+    /// from a row that reads as live and bound to `session`, with a readable
+    /// owner and its id in the spelling proxd writes. It goes down by stored
+    /// parent ids, matched as text. It can fail whole on one unreadable id
+    /// below its start, or when the database fails. So damaged rows or a
+    /// failing database can leave capabilities live, and not always with an
+    /// error: a damaged `revoked_at`, session id or parent id can hide a row,
+    /// and what is below it, from a close that returns `Ok`.
+    ///
+    /// Rows name `session` and the owner of the capability their walk started
+    /// from, as [`CapabilityEngine::revoke`]'s do.
     async fn revoke_session_capabilities(
         &self,
         session: SessionId,
@@ -201,7 +219,7 @@ pub trait CapabilityEngine: Send + Sync {
     ) -> Result<u32, CapabilityError>;
 
     /// A receiver for the engine's revocation GENERATION: a counter that
-    /// moves after each revocation ([`Self::revoke`], and each root of
+    /// moves after each revocation ([`Self::revoke`], and each walk of
     /// [`Self::revoke_session_capabilities`], descendants included), after its
     /// store write and its `capability.revoked` rows, on every exit.
     ///
@@ -607,47 +625,98 @@ impl CapabilityEngine for CapabilityEngineImpl {
         // before the walk or wholly after it (as in `revoke`).
         let mut sealed = self.sealed.write().await;
         sealed.insert(session);
-        let session_caps = self.store.list_by_session(session).await?;
-        // Filter to "roots" within the session: caps whose parent is
-        // either absent or bound to a different session/task. Cascading
-        // from each root sweeps through any descendants (including
-        // task-bound children of session-bound parents).
-        let session_cap_ids: std::collections::HashSet<CapabilityId> =
-            session_caps.iter().map(|c| c.id).collect();
-        let roots: Vec<(CapabilityId, UserId)> = session_caps
-            .iter()
-            .filter(|c| {
-                c.revoked_at.is_none()
-                    && match c.parent_id {
-                        None => true,
-                        Some(parent) => !session_cap_ids.contains(&parent),
-                    }
-            })
-            .map(|c| (c.id, c.owner_user))
-            .collect();
+        let mut first_err: Option<CapabilityError> = None;
+        let mut live = Vec::new();
+        for row in self.store.list_live_for_close(session).await? {
+            match row {
+                Ok(cap) => {
+                    let parent = cap.parent_id.unwrap_or_else(|e| {
+                        tracing::error!(
+                            capability_id = %cap.id.0,
+                            error = %e,
+                            "session close: a capability's parent id cannot be read; the \
+                             capability is revoked as one with no parent"
+                        );
+                        first_err.get_or_insert(e);
+                        None
+                    });
+                    live.push((cap.id, parent, cap.owner_user));
+                }
+                Err((id, e)) => {
+                    // As for a root that fails below: the rest must not stay
+                    // live because this row is damaged (t13/15).
+                    tracing::error!(
+                        capability_id = %id,
+                        error = %e,
+                        "session close: a capability's row cannot be read; it may still be \
+                         live, the others are still tried"
+                    );
+                    first_err.get_or_insert(e);
+                }
+            }
+        }
+        // The "roots" within the session first: live caps whose parent is
+        // absent, unreadable, bound to a different session/task, already
+        // revoked, or skipped above. Cascading from each root sweeps through
+        // any descendants (including task-bound children of session-bound
+        // parents), so for sound rows the second pass finds nothing left.
+        let live_ids: HashSet<CapabilityId> = live.iter().map(|(id, _, _)| *id).collect();
+        let (roots, others): (Vec<_>, Vec<_>) = live
+            .into_iter()
+            .partition(|(_, parent, _)| parent.is_none_or(|parent| !live_ids.contains(&parent)));
+        let walks = roots
+            .into_iter()
+            .map(|cap| (cap, true))
+            .chain(others.into_iter().map(|cap| (cap, false)));
 
         let now = OffsetDateTime::now_utc();
         let mut total: u32 = 0;
-        let mut first_err: Option<CapabilityError> = None;
-        for (root, owner) in roots {
-            // One move per root, after that root's rows: a tunnel under an
-            // early root is cut without waiting for the rest of the cascade.
+        let mut done: HashSet<CapabilityId> = HashSet::new();
+        for ((id, _, owner), is_root) in walks {
+            if done.contains(&id) {
+                continue;
+            }
+            // One move per walk, after its rows: a tunnel under an early root
+            // is cut without waiting for the rest of the cascade.
             let _bump = self.revocation_bump();
-            let revoked = match self.store.mark_descendants_revoked(root, now, reason).await {
+            let revoked = match self.store.mark_descendants_revoked(id, now, reason).await {
                 Ok(revoked) => revoked,
+                // Past the roots, the close ends at the first storage error
+                // other than a column that cannot be decoded. With the
+                // database locked every walk waits out the busy timeout, and
+                // the seal's write side holds every mint out meanwhile. A
+                // refusal of one row alone, by a trigger for example, would
+                // end the pass too; no migration makes one.
+                Err(e @ CapabilityError::Storage(_))
+                    if !is_root
+                        && !matches!(
+                            e,
+                            CapabilityError::Storage(sqlx::Error::ColumnDecode { .. })
+                        ) =>
+                {
+                    tracing::error!(
+                        capability_id = %id.0,
+                        error = %e,
+                        "session close: the database failed a revoke past the session's roots; \
+                         this capability and those not tried yet may still be live"
+                    );
+                    first_err.get_or_insert(e);
+                    break;
+                }
                 Err(e) => {
-                    // A later root must not stay live under a closed session
+                    // A later one must not stay live under a closed session
                     // because this one failed (t13/15).
                     tracing::error!(
-                        capability_id = %root.0,
+                        capability_id = %id.0,
                         error = %e,
-                        "session close: revoking a root failed; it may still be live, the \
-                         rest are still revoked"
+                        "session close: revoking a capability failed; it may still be live, \
+                         the others are still tried"
                     );
                     first_err.get_or_insert(e);
                     continue;
                 }
             };
+            done.extend(&revoked);
             total += revoked.len() as u32;
             if let Err(e) = self
                 .append_revoked_rows(&revoked, reason, owner, session)
