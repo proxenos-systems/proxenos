@@ -6,7 +6,8 @@ design, trust reasoning, and rollout ledgers live in the deep-dives:
 pool), [`self-hosted-ci-runner-macos.md`](self-hosted-ci-runner-macos.md)
 (the Mac), and
 [`self-hosted-ci-runner-windows.md`](self-hosted-ci-runner-windows.md)
-(the Windows lane: saga now, baldur before it). This page only answers: which lane runs where, which lever moves
+(the Windows runner: saga, baldur before it; the lane has been hosted since
+2026-12-21). This page only answers: which lane runs where, which lever moves
 it, and what to check when something queues.
 
 ## Lanes and levers
@@ -15,9 +16,9 @@ it, and what to check when something queues.
 |---|---|---|---|
 | `linux` | guest pool on frigg (eir/gna/hlin/syn) for `pull_request` and merge-queue runs (queue runs since 2026-12-09; hosted 2026-10-08 → 12-09); main-push runs are always hosted | `vars.LINUX_RUNNER` (pull requests and queue runs) | `ubuntu-latest` |
 | `linux-app-check`, `linux-app-build` (one lever for both) | the lane the lever names when set: the guest pool's ubuntu-22.04 container when it points there (`gh variable list` shows its value); hosted `ubuntu-22.04` when unset | `vars.LINUX_APP_RUNNER` | `ubuntu-22.04` |
-| `macos` | fulla | `vars.MACOS_RUNNER` (JSON label ARRAY) | `macos-15` |
-| `ios` | fulla (one runner: it and `macos` serialize) | `vars.IOS_RUNNER` (JSON label ARRAY) | `macos-26` (macos-15 has no iOS 26.5 simulator SDK) |
-| `windows` | saga (the FULL hermetic gate on either arm since #321; hosted is a neutral failover, not a downgrade) | `vars.WINDOWS_RUNNER` (JSON label ARRAY) | `windows-latest` |
+| `macos` | hosted since 2026-12-21, when the lever was unset; fulla when it is set | `vars.MACOS_RUNNER` (JSON label ARRAY) | `macos-15` |
+| `ios` | hosted since 2026-12-21, when the lever was unset; fulla when it is set (one runner: it and `macos` serialize there) | `vars.IOS_RUNNER` (JSON label ARRAY) | `macos-26` (macos-15 has no iOS 26.5 simulator SDK) |
+| `windows` | hosted since 2026-12-21, when the lever was unset; saga when it is set (the FULL hermetic gate on either arm since #321; hosted is a neutral failover, not a downgrade) | `vars.WINDOWS_RUNNER` (JSON label ARRAY) | `windows-latest` |
 | `preflight`, `app`, `license`, `ee`, `docs-tracker`, `agent-hooks` | hosted always | — | — |
 | `guest-image-macos`, `guest-image-windows`, `proxd-artifact-linux`, `proxd-artifact-macos`, `proxd-artifact-windows` (with `bundle-sbom`) | HOSTED permanently (trust tier: bundle producers never run on PR-touched hardware); ON DEMAND since 2026-10-14: only a `workflow_dispatch` of `ci.yml` on `main` runs them, never a push; that run skips the test lanes, a dispatch off `main` fails in `preflight`, and dispatches never cancel each other | — | — |
 | `guest-image-firecracker` | HOSTED permanently (its image ends up in the attested Linux bundle); runs on every pull request, queue entry and push to `main` (the push run saves main's kernel cache, about 4 hosted minutes per merge) and on a `ci.yml` dispatch on `main`, the only run that uploads the image; the self-hosted `linux` lane builds its own copy for its tests; skips a dispatch off `main` | — | — |
@@ -147,10 +148,10 @@ a runner is added or relabelled (2026-12-11: none of the 7 does).
   redesigned. A dispatch that sits QUEUED means no online runner carries the
   label set — the runner is offline or mislabeled; cancel and look there
   (GitHub queues forever rather than failing an unsatisfiable runs-on).
-- **Windows:** saga. Mjolnir is a separate Windows artifact-consumer
-  seat, never a runner; its missing install/update/rollback/promote support
-  remains an independent follow-up. Live HCS remains manual on Mjolnir and
-  `hcs` remains unclaimed.
+- **Windows:** hosted since 2026-12-21; saga when the lever is set. Mjolnir is
+  a separate Windows artifact-consumer seat, never a runner; its missing
+  install/update/rollback/promote support remains an independent follow-up.
+  Live HCS remains manual on Mjolnir and `hcs` remains unclaimed.
 - **Actions cache budget:** 10 GB per repository, LRU-evicted, each entry
   scoped to the ref that wrote it. `cache-cleanup.yml` deletes a pull
   request's entries when it closes, since a closed PR's cache can never be

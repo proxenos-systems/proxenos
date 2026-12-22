@@ -131,3 +131,4 @@ folders one CI run left before the fix.
 - **Two CI runs' counts, which this item lacked:** #981's windows jobs left 785 entries behind (run 50930889606) and then 783 (run 50938335921); 3580
   tests passed in each. The second run emptied the folder first, without a warning, so the two did not add up.
 - The leftovers themselves are not fixed: the test rigs still leave them, in another folder.
+- Since #1006 the folder is `test-tmp` in the runner's own temp folder, no longer inside `target\`. It is still emptied before each self-hosted run.

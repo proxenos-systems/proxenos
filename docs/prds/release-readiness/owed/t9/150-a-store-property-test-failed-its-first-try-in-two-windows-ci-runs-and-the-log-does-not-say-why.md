@@ -40,3 +40,4 @@ names. More retries, a longer timeout or fewer cases would hide it.
 
 - Since #981 the Windows lane uploads nextest's JUnit report for 14 days (rr-windows-test-temp-2). It holds the output of a try that failed and then passed on the retry, so the next occurrence can be read. The same PR's mask for t13/156 may also make the failure rarer.
 - The test was run 40 times by hand on the same runner, 4 at a time, with Defender scanning: 40 passed. The build was for the windows-gnu target and the account was not CI's. With 2 failures in 24 lanes the true rate may be as low as about 1 in 100, and then 40 clean runs are likely, so this does not tell a different environment from a rarer failure. The cause is still not known.
+- #1006 ended the mask, so it can no longer make this failure rarer. That shows only once Windows CI is back on a self-hosted runner.

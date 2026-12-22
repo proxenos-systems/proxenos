@@ -4,6 +4,7 @@
 > **Kind:** defect
 > **Severity:** medium
 > **Owed-because:** cost
+> **Blocking:** Before the first release tag (operator, 2026-12-21).
 > **Filed:** 2026-12-21 — linux-sandbox, found while fixing `owed/release-readiness/t7/17`; number assigned by the orchestrator
 
 ## The gap

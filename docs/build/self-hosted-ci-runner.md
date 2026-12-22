@@ -337,7 +337,8 @@ been enough: release-readiness/T9 (2026-10-17) measured an Odin build and a CI
 build of one commit differing in the entrypoint's link layout (the host `cc`),
 an empty `/etc/hosts` from the runner's podman, the apt mirror state, and on
 Odin the SELinux label `mkfs.ext4 -d` copied (`owed/release-readiness/t9/03`,
-`future/0183`).
+`future/0183`). The label, the link layout and the hosts file have been fixed in
+the recipe since; the mirror state has not.
 
 ### The daemon's Firecracker tests (2026-10-09)
 

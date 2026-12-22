@@ -1,10 +1,11 @@
 # owed/release-readiness/t13/179 — a proxd stop can lose the record of an egress connection's close
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** medium
 > **Owed-because:** second-opinion
 > **Blocking:** Before 1.0 (operator, 2026-12-21).
 > **Filed:** 2026-12-21 — the pre-push hook of PR #989, red on `live_macos_dns_allow_list_egress_allows`; number assigned by the orchestrator
+> **Fixed:** PR #1009 (2026-12-22) — shipped crates/proxenos-sandbox/src/egress/mod.rs::wait_for_closing_records; deviation the stop waits at most 2 seconds and then warns with the number left, and it also ends a connect, a mesh dial and a status line still in progress, and a connection that reaches its decision after the stop began is never allowed, and no run shows that the stop caused the two red live tests, and no test pins where the wait stands in main.rs; pin proxenos-sandbox::a_close_held_between_its_two_writes_is_whole_after_the_stop; run 20261222-085533Z-11954-000000 MET 2/8; applies when always
 
 ## The gap
 
@@ -40,3 +41,10 @@ both, there is no close event at all. If it reads otherwise, this item's cause i
 Then make the stop wait, within a bound, for the egress tasks before `store.close()`, as it does for
 `agent_work`, and tell a plain tunnel to end at the stop, or an open one spends the whole bound. A wait
 added to the live test alone would hide the gap.
+
+**Built in PR #1009**, both parts; its body lists the cited runs. When the stop does not wait, the two tests read as
+predicted here. The stop also ends a connect, a mesh dial and a status line still in progress.
+
+Left: a write that takes longer than the 2 seconds; a crash or a kill, which can come early on a macOS install
+registered before the plists said 50 seconds; and a connection refused while proxd stops, which is
+`owed/release-readiness/t13/184`.
