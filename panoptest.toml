@@ -239,7 +239,7 @@ cmd = ["python3", "-I", "tools/review/test_probe_record.py"]
 parser = "declared"
 expect = "pass"
 timeout = "2m"
-description = "probe-permissions.py's redacted record line for a failed probe"
+description = "probe-permissions.py's redacted record line for a failed probe; the /review parse script"
 
 # The splice proof for a probe-record-table pin: the same run, MET when a
 # test failed (the counts format: the file's header).

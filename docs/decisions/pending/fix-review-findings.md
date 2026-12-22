@@ -4,6 +4,7 @@
 | rr-review-findings-round-1 | 2026-12-22 | Operator: the review agent's last message must hold exactly one JSON block and no other code fence; anything else makes the review red. [§](#rr-review-findings-round-1--one-block-and-no-other-code-fence) |
 | rr-review-findings-round-2 | 2026-12-22 | Operator: `threads.sh close-round` looks at every status comment of a run, not only the first; the paragraph on a red review is made exact in two places. [§](#rr-review-findings-round-2--every-status-comment-of-a-run) |
 | rr-1021-default-model-1 | 2026-12-22 | Operator: `/review` runs on `claude-opus-5-6` by default, named by its full id, once measured to work with the pinned tool. [§](#rr-1021-default-model-1--the-default-model-of-review) |
+| rr-1021-low-1 | 2026-12-22 | Operator: `/review` refuses the effort `low` with a reply, and runs nothing. [§](#rr-1021-low-1--review-low-is-refused) |
 
 ### rr-review-findings-plan-1 — where the review's findings are read from
 
@@ -43,4 +44,14 @@
 - **Question:** `/review` ran on `claude-opus-5-5` when its request named no model. Should the default move to `claude-opus-5-6`?
 - **Decision:** Yes, if it works with the CLI that the pinned action bundles. The default stays a full model id, not an alias.
 - **Why:** CLI 2.1.345 does not name this model in its program, so it was measured first, outside GitHub, with the workflow's own flags. Six reviews at medium and high, on a planted fault, a clean change and a past pull request, each ended in a list that the Report step can read, an explicit empty one on the clean change. The alias `opus` resolves in that CLI and would move with the pin.
+- **Supersedes:** none
+
+### rr-1021-low-1 — /review low is refused
+
+- **Date:** 2026-12-22
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** At effort `low` the pinned tool ends in plain lines, or in `(none)`, not in a JSON list, so every such review is red. That held in all eleven measured runs, on five models. Should the workflow refuse the request?
+- **Decision:** Yes. The parse job answers that `low` is not available and names the levels that work, before a review job starts. Nothing else about how a request is read changes.
+- **Why:** A review that can only end red costs a run and gives no threads. Reading the plain lines would need a new hand-written reader.
 - **Supersedes:** none

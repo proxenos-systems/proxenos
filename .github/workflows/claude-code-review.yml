@@ -190,8 +190,8 @@ jobs:
           - refused when the base branch already has that commit (it is not one of this PR's): name a later commit, or run a whole-PR \`/review\`
 
           **effort** — default \`${DEFAULT_EFFORT}\`
-          - \`low\`: only the findings it is most confident in
           - \`medium\`, \`high\`, \`xhigh\`, \`max\`: progressively broader coverage, each slower and costlier than the last
+          - \`low\` is not available: its findings cannot be posted inline
 
           **model** — default \`${DEFAULT_MODEL}\` (the repo variable \`CLAUDE_REVIEW_MODEL\` when set)
           - an alias: \`opus\`, \`sonnet\`, \`haiku\`, \`fable\`, \`best\` — resolved by the Claude Code CLI bundled with claude-code-action ${REVIEW_ACTION_VERSION}
@@ -215,6 +215,13 @@ jobs:
             usage > "$RUNNER_TEMP/reply.md"
             gh pr comment "$PR" --repo "$REPO" --body-file "$RUNNER_TEMP/reply.md"
             echo "mode=help" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # At this pin the skill's low effort ends in plain lines, not in the
+          # JSON list the Report step reads, so every such review would be red.
+          if [ "$effort" = low ]; then
+            reply "\`/review low\` is not available: at that level the review writes its findings as plain text, which cannot be posted inline. Nothing was run. The levels that work are \`medium\`, \`high\`, \`xhigh\` and \`max\`."
+            echo "mode=none" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
