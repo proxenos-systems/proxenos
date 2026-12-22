@@ -1,6 +1,7 @@
 | Id | Date | Decision |
 |---|---|---|
 | rr-container-tier-linux-only-1 | 2026-12-22 | Operator: macOS and Windows refuse the container tier, a recipe already stored with it included; a request that names no kind gets the platform's own sandbox. [§](#rr-container-tier-linux-only-1--the-container-tier-exists-on-linux-only) |
+| rr-virtualized-box-1 | 2026-12-22 | Operator: on a Mac or Windows the app's Require virtualized box is on and cannot be turned off; a stored container recipe shows it off, with a warning, until it is turned on. [§](#rr-virtualized-box-1--the-require-virtualized-box-where-there-is-no-container-tier) |
 
 ### rr-container-tier-linux-only-1 — the container tier exists on Linux only
 
@@ -14,4 +15,14 @@
   3. A recipe stored earlier with no kind was stored as a container recipe. Both are refused at launch until the recipe is changed in the app or registered again; proxd converts nothing.
   4. Four `.proto` comments say so. No field, number or value changes.
 - **Why:** The operator approved it as asked and gave no further reason. The question's reason: a request for a container ran the VM and was shown as a container.
+- **Supersedes:** none
+
+### rr-virtualized-box-1 — the Require virtualized box where there is no container tier
+
+- **Date:** 2026-12-22
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** With the container tier refused on macOS and Windows (rr-container-tier-linux-only-1), what does the recipe editor's Require virtualized box do there: stay but locked on, disappear, or keep only a new help text?
+- **Decision:** It stays, is on and cannot be turned off. A stored container recipe shows it off, with a warning, and saving with it turned on fixes the recipe in place. The help texts for a Mac or Windows and for Linux are approved. The launch dialog adds no check of its own.
+- **Why:** The operator approved it as asked and gave no further reason. The question's reason: without the box, a stored container recipe has no fix in the app.
 - **Supersedes:** none
