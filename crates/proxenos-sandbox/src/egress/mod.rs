@@ -172,7 +172,8 @@ pub(crate) const MAX_INFLIGHT_EGRESS: usize = 256;
 /// The writes take milliseconds once the stop has ended the tunnels. The bound
 /// is for one that hangs, and is short because it comes on top of the stop's
 /// 30 s drain, inside the 50 s that proxd's launchd plists allow for the whole
-/// stop (`ExitTimeOut`).
+/// stop (`ExitTimeOut`). An install registered before that has 5 s, until it is
+/// registered again: there launchd can kill proxd before this wait is reached.
 pub const CLOSING_RECORDS_WAIT: Duration = Duration::from_secs(2);
 
 /// proxd's stop, before it closes the store: wait until every connection
@@ -319,18 +320,19 @@ impl EgressProxy {
     /// Share `slot` as this proxy's `.mesh` dial seam (gortyn/5.3 P5-2c). The
     /// daemon builds its proxies before the mesh supervisor starts, hands each
     /// the same slot here, and fills it once the dialer exists. `shutdown`
-    /// ends every live tunnel, `.mesh` or not and with mesh on or off. Call
-    /// immediately after [`new`](Self::new), before the proxy is shared.
-    pub fn with_mesh_dial(mut self, slot: MeshDialSlot, shutdown: CancellationToken) -> Self {
+    /// ends every live tunnel, `.mesh` or not and with mesh on or off. `work`
+    /// counts this proxy's connections, for proxd's stop to hand to
+    /// [`wait_for_closing_records`]; it comes with `shutdown` so that no proxy
+    /// gets the one without the other. Call immediately after
+    /// [`new`](Self::new), before the proxy is shared.
+    pub fn with_mesh_dial(
+        mut self,
+        slot: MeshDialSlot,
+        shutdown: CancellationToken,
+        work: TaskTracker,
+    ) -> Self {
         self.mesh_dial = slot;
         self.shutdown = shutdown;
-        self
-    }
-
-    /// Count this proxy's connections on `work`, the tracker proxd's stop
-    /// hands to [`wait_for_closing_records`]. Call immediately after
-    /// [`new`](Self::new), before the proxy is shared.
-    pub fn with_connection_tracker(mut self, work: TaskTracker) -> Self {
         self.work = work;
         self
     }

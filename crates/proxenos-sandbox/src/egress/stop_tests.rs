@@ -261,6 +261,16 @@ async fn ask_with_room(
     (client, task)
 }
 
+/// Everything the client was sent before its connection ended.
+async fn answer_to(mut client: DuplexStream) -> String {
+    let mut sent = String::new();
+    tokio::time::timeout(PATIENCE, client.read_to_string(&mut sent))
+        .await
+        .expect("the connection ends")
+        .unwrap();
+    sent
+}
+
 /// Wait until `sandbox`'s one connection is allowed: only its upstream is
 /// still to come.
 async fn allowed(rig: &Rig, sandbox: SandboxId) {
@@ -306,7 +316,7 @@ async fn a_silent_address() -> (
 }
 
 /// The stop ends a connection that still waits for its upstream to answer the
-/// TCP connect.
+/// TCP connect, and does not say that the upstream failed.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_connect_waiting_at_the_stop_leaves_a_whole_close() {
@@ -316,28 +326,31 @@ async fn a_connect_waiting_at_the_stop_leaves_a_whole_close() {
     })
     .await;
     let a = arm(&rig, Some(silent.port())).await;
-    let (_client, task) = ask(&rig, a.sandbox, "localhost", silent.port()).await;
+    let (client, task) = ask(&rig, a.sandbox, "localhost", silent.port()).await;
     allowed(&rig, a.sandbox).await;
 
     let dir = stop(rig).await;
     task.abort();
     let left = left_behind(dir.path(), a.sandbox).await;
     assert_eq!(left, (1, true), "(close events, the row has an end)");
+    assert_eq!(answer_to(client).await, "", "the upstream did not fail");
 }
 
-/// The stop ends a connection that still waits for its mesh dial.
+/// The stop ends a connection that still waits for its mesh dial, and does not
+/// say that the dial failed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_mesh_dial_waiting_at_the_stop_leaves_a_whole_close() {
     let rig = rig_with(true, |proxy| proxy).await;
     let _never = rig.seam.hold_dials();
     let a = arm(&rig, None).await;
-    let (_client, task) = ask(&rig, a.sandbox, &format!("{SEAT}.mesh"), 22).await;
+    let (client, task) = ask(&rig, a.sandbox, &format!("{SEAT}.mesh"), 22).await;
     allowed(&rig, a.sandbox).await;
 
     let dir = stop(rig).await;
     task.abort();
     let left = left_behind(dir.path(), a.sandbox).await;
     assert_eq!(left, (1, true), "(close events, the row has an end)");
+    assert_eq!(answer_to(client).await, "", "the upstream did not fail");
 }
 
 /// The stop ends a connection whose client stops reading inside its status

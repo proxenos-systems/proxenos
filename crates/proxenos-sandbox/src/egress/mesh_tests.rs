@@ -29,6 +29,7 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, DuplexStream};
 use tokio::sync::OwnedSemaphorePermit;
+use tokio_util::task::TaskTracker;
 use uuid::Uuid;
 
 use super::mesh::{
@@ -230,7 +231,7 @@ pub(super) async fn rig_with(
             Arc::new(Attribution::new()),
             Arc::new(SandboxStore::new(store.pool().clone())),
         )
-        .with_mesh_dial(slot.clone(), shutdown.clone())
+        .with_mesh_dial(slot.clone(), shutdown.clone(), TaskTracker::new())
         // The TCP tunnels here end at a `127.0.0.1` echo (future/0158).
         .with_loopback_upstream_for_tests(),
     ));

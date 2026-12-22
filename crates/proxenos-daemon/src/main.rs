@@ -1072,8 +1072,11 @@ async fn daemon_main() -> anyhow::Result<()> {
                 attribution.clone(),
                 sandbox_store.clone(),
             )
-            .with_mesh_dial(mesh_dial_slot.clone(), shutdown.clone())
-            .with_connection_tracker(egress_work.clone()),
+            .with_mesh_dial(
+                mesh_dial_slot.clone(),
+                shutdown.clone(),
+                egress_work.clone(),
+            ),
         );
         egress
             .bind_uds(&egress_socket_path)
@@ -1297,8 +1300,11 @@ async fn daemon_main() -> anyhow::Result<()> {
                     attribution.clone(),
                     sandbox_store.clone(),
                 )
-                .with_mesh_dial(mesh_dial_slot.clone(), shutdown.clone())
-                .with_connection_tracker(egress_work.clone()),
+                .with_mesh_dial(
+                    mesh_dial_slot.clone(),
+                    shutdown.clone(),
+                    egress_work.clone(),
+                ),
             );
             let backend = Arc::new(NativeMacOsVmBackend::new(NativeMacOsVmBackendDeps {
                 state_dir: state_dir.clone(),
@@ -1388,8 +1394,11 @@ async fn daemon_main() -> anyhow::Result<()> {
                     attribution.clone(),
                     sandbox_store.clone(),
                 )
-                .with_mesh_dial(mesh_dial_slot.clone(), shutdown.clone())
-                .with_connection_tracker(egress_work.clone()),
+                .with_mesh_dial(
+                    mesh_dial_slot.clone(),
+                    shutdown.clone(),
+                    egress_work.clone(),
+                ),
             );
             // M12.5b: the control-service bind SDDL is finalized. The backend
             // appends the daemon's OWN user SID at create() time (the slice-A E1
@@ -2344,9 +2353,10 @@ async fn daemon_main() -> anyhow::Result<()> {
 
     // D9 (the AVF build of the release-readiness harness image): AVF VMs die
     // with this process, and launchd SIGKILLs it 50 s after its SIGTERM
-    // (`ExitTimeOut` in both plists), so the harness images are flushed
-    // FIRST, bounded, while every control channel is still up. A no-op when
-    // no VM carries an image. Ahead of the shutdown segment below, which
+    // (`ExitTimeOut` in both plists), or 5 s after it on an install registered
+    // before that, until it is registered again. So the harness images are
+    // flushed FIRST, bounded, while every control channel is still up. A no-op
+    // when no VM carries an image. Ahead of the shutdown segment below, which
     // takes no platform gate
     // (`main_drains_agent_producers_and_writers_before_closing_the_store_on_every_platform`).
     #[cfg(target_os = "macos")]

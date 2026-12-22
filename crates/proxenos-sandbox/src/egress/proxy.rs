@@ -485,7 +485,9 @@ pub(super) async fn serve<S>(
             let dialed = tokio::select! {
                 dialed = leg.seam.dial(&leg.seat, actor, leg.slot) => dialed,
                 () = proxy.shutdown.cancelled() => {
-                    Err(MeshDialFailure::Dial("proxd is stopping".into()))
+                    stopped_while_opening(proxy, sandbox_id, &reg, &event_id, client, started)
+                        .await;
+                    return;
                 }
             };
             match dialed {
@@ -522,7 +524,9 @@ pub(super) async fn serve<S>(
                     connected
                 }
                 () = proxy.shutdown.cancelled() => {
-                    Err(std::io::Error::other("proxd is stopping"))
+                    stopped_while_opening(proxy, sandbox_id, &reg, &event_id, client, started)
+                        .await;
+                    return;
                 }
             };
             match connected {
@@ -793,6 +797,48 @@ where
     }
 }
 
+/// proxd's stop while step 8 opens the upstream, one for both upstreams: the
+/// close of a failed upstream, but no status line and no WARN, because the
+/// upstream did not fail.
+async fn stopped_while_opening<C>(
+    proxy: &EgressProxy,
+    sandbox_id: SandboxId,
+    reg: &RegisteredPolicy,
+    event_id: &str,
+    client: C,
+    started: Instant,
+) {
+    tracing::info!(
+        sandbox_id = %sandbox_id.0,
+        "egress connection ended at daemon shutdown, before its upstream was open"
+    );
+    close_unopened(proxy, sandbox_id, reg, event_id, client, started).await;
+}
+
+/// End an allowed connection whose upstream never opened: the client's end
+/// first, then the unclean, zero-byte close.
+async fn close_unopened<C>(
+    proxy: &EgressProxy,
+    sandbox_id: SandboxId,
+    reg: &RegisteredPolicy,
+    event_id: &str,
+    client: C,
+    started: Instant,
+) {
+    drop(client);
+    emit_closed(
+        proxy,
+        sandbox_id,
+        reg,
+        event_id,
+        0,
+        0,
+        started.elapsed(),
+        false,
+    )
+    .await;
+}
+
 /// Step 8's failure shape, one for both upstreams: `status` after the
 /// `allowed` row, then an unclean, zero-byte close. The mirror table has no
 /// clean-close column, so there the row reads allowed, 0 bytes, ended; only
@@ -809,18 +855,7 @@ async fn upstream_failed<C>(
     C: AsyncWrite + Unpin,
 {
     answer(proxy, &mut client, status).await;
-    drop(client);
-    emit_closed(
-        proxy,
-        sandbox_id,
-        reg,
-        event_id,
-        0,
-        0,
-        started.elapsed(),
-        false,
-    )
-    .await;
+    close_unopened(proxy, sandbox_id, reg, event_id, client, started).await;
 }
 
 /// 9. Tell the client the tunnel is up, then splice the two streams until
