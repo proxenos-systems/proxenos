@@ -2082,9 +2082,10 @@ fn settle(
 /// caller's answer, a wire violation included: that one is the key-holding
 /// seat's own frame, so it is final whatever became of the connection since.
 ///
-/// A miss is dialed fresh, and the stale connection is closed with every agent
-/// stream riding it. So a connection that was heard, and that the peer has not
-/// closed, is never a miss. Two limits carry over from the ssh leg: a dead path
+/// A miss goes back to the supervisor for a fresh dial ([`reuse`]), and once
+/// that registers, the stale connection is closed with every agent stream
+/// riding it. So a connection that was heard, and that has not closed, is never
+/// a miss. Two limits carry over from the ssh leg: a dead path
 /// that still receives datagrams reads as heard, and waits
 /// `FIRST_FRAME_TIMEOUT`; and on a throttled relay a live connection can stay
 /// silent past the bound (owed/release-readiness/t13/20).
@@ -2134,38 +2135,68 @@ pub(crate) async fn cached_exchange(
     }
 }
 
-/// The outbound dial leg — spawned by the supervisor loop (which resolved
+/// The leg of a request that was handed the loop's cached live `WeDialed`
+/// conn. It answers the request, or on a miss sends it back to the loop as
+/// `Event::AgentDial` with that connection as `stale`. It never dials: only
+/// the loop can put the dial in the peer's single flight, read the address and
+/// the relay ceiling as they are now, and refuse it because the seat is
+/// stopping (the send then fails, or the event is never read, and the dropped
+/// `reply` tells the caller `SupervisorStopped`).
+///
+/// `returned` says the request has been sent back once already. A second miss
+/// is its answer, so every request ends.
+///
+/// **The stale-cache fall-through applies only when opening a stream for a NEW
+/// local connection** — never to re-stream a dead one.
+pub(crate) async fn reuse(
+    conn: Arc<dyn MeshConn>,
+    returned: bool,
+    peer_device_uuid: String,
+    open: AgentOpen,
+    loop_tx: mpsc::Sender<Event>,
+    reply: oneshot::Sender<AgentDialReply>,
+) {
+    if let Some(answer) = cached_exchange(&*conn, &open).await {
+        let _ = reply.send(answer);
+        return;
+    }
+    if returned {
+        let _ = reply.send(Err(MeshCallError::Unreachable(
+            "a second cached agent connection did not answer".into(),
+        )));
+        return;
+    }
+    let _ = loop_tx
+        .send(Event::AgentDial {
+            peer_device_uuid,
+            open,
+            stale: Some(conn),
+            reply,
+        })
+        .await;
+}
+
+/// The fresh dial leg — spawned by the supervisor loop (which resolved
 /// membership and the dial address; NO mint, and no grant verdict: authority
 /// lives at the key-holding seat).
 ///
-/// Reuses the loop's cached live `WeDialed` conn when one was handed over;
-/// otherwise dials `proxenos/ssh-agent/1` fresh and funnels that physical
-/// candidate back into the loop for canonical selection (the
-/// `proxenos/ssh/1` discipline, verbatim). **The stale-cache fall-through
-/// applies only when opening a stream for a NEW local connection** — never
-/// to re-stream a dead one.
+/// Dials `proxenos/ssh-agent/1` and funnels that physical candidate back into
+/// the loop for canonical selection (the `proxenos/ssh/1` discipline,
+/// verbatim). A live cached connection never reaches this leg: [`reuse`] takes
+/// it. `stale` is the connection this request already missed on, if any. It is
+/// handed on to the registration, which alone retires it, so a dial that fails
+/// leaves it standing.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn dial(
     transport: Arc<IrohTransport>,
     peer: MeshId,
     relay_url: Option<String>,
     hints: Vec<std::net::SocketAddr>,
-    cached: Option<Arc<dyn MeshConn>>,
+    stale: Option<Arc<dyn MeshConn>>,
     open: AgentOpen,
     loop_tx: mpsc::Sender<Event>,
     reply: oneshot::Sender<AgentDialReply>,
 ) {
-    let stale = if let Some(conn) = cached {
-        match cached_exchange(&*conn, &open).await {
-            Some(answer) => {
-                let _ = reply.send(answer);
-                return;
-            }
-            None => Some(conn),
-        }
-    } else {
-        None
-    };
     let dial = async {
         match &relay_url {
             Some(url) => {
@@ -2323,6 +2354,7 @@ impl AgentClient {
             .send(Event::AgentDial {
                 peer_device_uuid,
                 open,
+                stale: None,
                 reply,
             })
             .await
@@ -7124,22 +7156,6 @@ mod tests {
         .unwrap()
     }
 
-    /// A transport the cached-path tests never dial through. `dial()` needs
-    /// one; a mutant that fresh-dials through it wedges into
-    /// `FIRST_FRAME_TIMEOUT` and fails the test's bound.
-    async fn inert_transport() -> Arc<IrohTransport> {
-        Arc::new(
-            IrohTransport::bind_local(
-                random_secret(),
-                vec![SSH_AGENT_ALPN.to_vec()],
-                proxenos_ipc::AdmissionHook::new(Arc::new(RwLock::new(AuthorizedSet::default()))),
-            )
-            .await
-            .unwrap()
-            .0,
-        )
-    }
-
     /// A `MeshConn` whose `open_stream` hands out pre-seeded in-memory
     /// streams — the cached connection from the DIALER's side. Empty = a
     /// dying conn: `open_stream` errs, the fall-through trigger.
@@ -7397,67 +7413,59 @@ mod tests {
     }
 
     /// gortyn/4.6 review F-56: a CACHED connection whose `open_stream`
-    /// never completes is treated as stale at the cached bound, and
-    /// the leg falls through to a fresh dial (here into a transport that
-    /// cannot reach the peer) — it answers, rather than parking the caller.
+    /// never completes is treated as stale at the cached bound, and the
+    /// request goes back for a fresh dial — the leg ends, rather than parking
+    /// the caller.
     #[tokio::test(start_paused = true)]
     async fn a_wedged_cached_connection_falls_through_instead_of_parking() {
-        let transport = inert_transport().await;
-        let (loop_tx, _loop_rx) = mpsc::channel(8);
-        let (reply, rx) = oneshot::channel();
-        let leg = tokio::spawn(dial(
-            transport,
-            [9u8; 32],
-            None,
-            vec![],
-            Some(Arc::new(WedgedConn)),
-            agent_open(),
-            loop_tx,
-            reply,
-        ));
-        let answer = tokio::time::timeout(FIRST_FRAME_TIMEOUT * 3, rx)
-            .await
-            .expect("the leg must answer: a wedged cached open is bounded")
-            .unwrap();
-        // The FRESH dial's error (the transport's `mesh dial:` failure: no
-        // address for the peer), not the cached open's timeout — a leg that
-        // answered the timeout instead of falling through would say
-        // "timed out" here.
+        let (_, outcome) = reuse_cached(Arc::new(WedgedConn)).await;
         assert!(
-            matches!(&answer, Err(MeshCallError::Unreachable(m)) if m.starts_with("mesh dial")),
-            "the wedged cached connection must be treated as stale and the leg fall \
-             through to a fresh dial, got {:?}",
-            answer.map(|_| ())
+            outcome.is_none(),
+            "the wedged cached connection must be treated as stale, got {:?}",
+            outcome.map(|answer| answer.map(|_| ()))
         );
-        leg.abort();
     }
 
-    /// One dial over a cached connection, on paused time: the leg's answer,
-    /// when it came, and whether it registered a fresh connection.
-    async fn dial_cached(
-        conn: Arc<DialerConn>,
-    ) -> (Duration, Result<AgentDialed, MeshCallError>, bool) {
+    /// One request over a cached connection, on paused time: when its leg
+    /// ended, and the leg's answer. `None` is a miss: the leg left the request
+    /// unanswered and sent it back whole, naming that exact connection.
+    async fn reuse_cached(conn: Arc<dyn MeshConn>) -> (Duration, Option<AgentDialReply>) {
+        const PEER: &str = "the-peer";
         let (loop_tx, mut loop_rx) = mpsc::channel(8);
-        let (reply, rx) = oneshot::channel();
-        let transport = inert_transport().await;
+        let (reply, mut rx) = oneshot::channel();
         let started = tokio::time::Instant::now();
-        let leg = tokio::spawn(dial(
-            transport,
-            [7u8; 32],
-            None,
-            vec![],
-            Some(conn),
+        let leg = reuse(
+            conn.clone(),
+            false,
+            PEER.into(),
             agent_open(),
             loop_tx,
             reply,
-        ));
-        let answer = tokio::time::timeout(FIRST_FRAME_TIMEOUT * 3, rx)
+        );
+        tokio::time::timeout(FIRST_FRAME_TIMEOUT * 3, leg)
             .await
-            .expect("the leg answers")
-            .unwrap();
+            .expect("the leg ends: a cached exchange is bounded");
         let took = started.elapsed();
-        leg.await.unwrap();
-        (took, answer, loop_rx.try_recv().is_ok())
+        let Some(sent) = loop_rx.recv().await else {
+            return (took, Some(rx.await.expect("the leg answered")));
+        };
+        let Event::AgentDial {
+            peer_device_uuid,
+            open,
+            stale: Some(stale),
+            reply: _reply,
+        } = sent
+        else {
+            panic!("the leg sends nothing but the request itself");
+        };
+        assert_eq!(peer_device_uuid, PEER);
+        assert_eq!(open.correlation_id, CORRELATION);
+        assert!(Arc::ptr_eq(&stale, &conn), "it names the exact connection");
+        assert!(
+            matches!(rx.try_recv(), Err(oneshot::error::TryRecvError::Empty)),
+            "the reply travels with the request"
+        );
+        (took, None)
     }
 
     /// The far end of a cached stream: bump the connection's receive count
@@ -7486,10 +7494,10 @@ mod tests {
 
     /// owed/release-readiness/t13/23: a cached connection that hears NOTHING
     /// from its peer is given up at exactly 10 s, whichever step it is in, and
-    /// the answer is the fresh dial's error (the inert transport's `mesh dial`
-    /// failure), never the cached step's own timeout. The open and the frames
-    /// share one start: a slow open does not buy a second 10 s. The bound is
-    /// written out, so a longer one fails here.
+    /// the request goes back for a fresh dial, never answered with the cached
+    /// step's own timeout. The open and the frames share one start: a slow open
+    /// does not buy a second 10 s. The bound is written out, so a longer one
+    /// fails here.
     #[tokio::test(start_paused = true)]
     async fn a_silent_cached_agent_conn_is_given_up_at_ten_seconds() {
         const NEVER: u64 = 3_600_000;
@@ -7500,12 +7508,12 @@ mod tests {
             let (conn, closes) = DialerConn::new(vec![Box::new(ours) as Box<dyn MeshStream>]);
             conn.open_ms.store(open_ms, Ordering::SeqCst);
             let far = far_end(conn.clone(), theirs, None, None);
-            let (took, answer, _) = dial_cached(conn).await;
+            let (took, answer) = reuse_cached(conn).await;
             assert_eq!(took, Duration::from_secs(10), "{step}");
             assert!(
-                matches!(&answer, Err(MeshCallError::Unreachable(m)) if m.starts_with("mesh dial")),
+                answer.is_none(),
                 "{step}: got {:?}",
-                answer.map(|_| ())
+                answer.map(|answer| answer.map(|_| ()))
             );
             assert_eq!(
                 reset.load(Ordering::SeqCst),
@@ -7545,7 +7553,8 @@ mod tests {
             ]);
             conn.open_ms.store(open_ms, Ordering::SeqCst);
             let far = far_end(conn.clone(), theirs, Some(HEARD_AT), answer);
-            let (took, answer, registered) = dial_cached(conn).await;
+            let (took, answer) = reuse_cached(conn).await;
+            let answer = answer.unwrap_or_else(|| panic!("{row}: sent back for a fresh dial"));
             match want {
                 Ok(()) => {
                     assert_eq!(took, Duration::from_secs(12), "{row}");
@@ -7563,7 +7572,6 @@ mod tests {
                     );
                 }
             }
-            assert!(!registered, "{row}: no fresh dial");
             assert!(closes.lock().unwrap().is_empty(), "{row}: not closed");
             far.abort();
         }
@@ -7574,7 +7582,7 @@ mod tests {
     /// once the peer has closed it, whose close is itself a datagram heard.
     #[tokio::test(start_paused = true)]
     async fn an_ended_cached_agent_stream_is_a_miss_only_on_a_closed_conn() {
-        for (peer_closed, fresh) in [(false, false), (true, true)] {
+        for (peer_closed, miss) in [(false, false), (true, true)] {
             let (theirs, ours) = tokio::io::duplex(1 << 16);
             let (conn, _closes) = DialerConn::new(vec![
                 Box::new(PlainMeshStream::new(ours)) as Box<dyn MeshStream>
@@ -7585,15 +7593,12 @@ mod tests {
                 tokio::time::sleep(HEARD_AT * 2).await;
                 far.abort();
             });
-            let (took, answer, _) = dial_cached(conn).await;
+            let (took, answer) = reuse_cached(conn).await;
             assert_eq!(took, HEARD_AT * 2, "peer_closed={peer_closed}");
-            let Err(MeshCallError::Unreachable(m)) = answer else {
-                panic!("peer_closed={peer_closed}: a path fault is Unreachable");
-            };
-            assert_eq!(
-                m.starts_with("mesh dial"),
-                fresh,
-                "peer_closed={peer_closed}: {m}"
+            assert_eq!(answer.is_none(), miss, "peer_closed={peer_closed}");
+            assert!(
+                matches!(answer, None | Some(Err(MeshCallError::Unreachable(_)))),
+                "peer_closed={peer_closed}: a path fault is Unreachable"
             );
         }
     }
@@ -7619,9 +7624,9 @@ mod tests {
             conn.peer_closed.store(true, Ordering::SeqCst);
             let answer = Some((Duration::ZERO, frame));
             let far = far_end(conn.clone(), theirs, Some(HEARD_AT), answer);
-            let (took, answer, _) = dial_cached(conn).await;
+            let (took, answer) = reuse_cached(conn).await;
             assert_eq!(took, HEARD_AT, "{row}");
-            match answer {
+            match answer.unwrap_or_else(|| panic!("{row}: sent back for a fresh dial")) {
                 Err(MeshCallError::Protocol(_)) => {
                     assert_eq!(row, "a violation");
                     assert!(reset.load(Ordering::SeqCst), "{row}: the stream is reset");
@@ -7777,10 +7782,10 @@ mod tests {
     }
 
     /// P4-44b: a live cached connection is REUSED for a new local
-    /// connection's stream. The leg's peer id is unreachable, so a
-    /// cache-missing mutant wedges into `FIRST_FRAME_TIMEOUT` and fails the
-    /// bound; no registration event is sent, because the conn already is; and
-    /// `reused` says so — the observable G5 labels warm and cold by.
+    /// connection's stream. The leg has nothing to dial with, and it sends the
+    /// loop no event: neither a registration, because the conn already is, nor
+    /// the request back; and `reused` says so — the observable G5 labels warm
+    /// and cold by.
     #[tokio::test]
     async fn the_agent_dial_leg_reuses_a_live_cached_conn_without_a_fresh_dial() {
         let (theirs, ours) = tokio::io::duplex(64 * 1024);
@@ -7792,17 +7797,7 @@ mod tests {
         ))));
         let (loop_tx, mut loop_rx) = mpsc::channel(8);
         let (reply, rx) = oneshot::channel();
-        dial(
-            inert_transport().await,
-            [7u8; 32], // unreachable: only the cached path can answer in bound
-            None,
-            vec![],
-            Some(conn),
-            agent_open(),
-            loop_tx,
-            reply,
-        )
-        .await;
+        reuse(conn, false, "the-peer".into(), agent_open(), loop_tx, reply).await;
         let mut dialed = tokio::time::timeout(PATIENCE, rx)
             .await
             .expect("the cached path answers within the bound")
@@ -7833,16 +7828,17 @@ mod tests {
         assert!(closes.lock().unwrap().is_empty());
         assert!(
             loop_rx.try_recv().is_err(),
-            "a cache hit sends no AgentOutbound"
+            "a cache hit sends the loop nothing"
         );
     }
 
     /// P4-44c: a DEAD cached connection is a cache miss in the SAME request —
-    /// and only there. The leg falls through to a fresh dial, carries the
-    /// failed Arc as exact replacement evidence, registers BEFORE opening its
-    /// first stream, and reports `reused = false` because it dialed. The
-    /// fall-through lives in `dial` alone: an `AgentClientStream` has no way
-    /// to reach it, so a dead STREAM is never re-streamed.
+    /// and only there. The request goes back to the loop, and the fresh dial
+    /// the loop then spawns carries the failed Arc as exact replacement
+    /// evidence, registers BEFORE opening its first stream, and reports
+    /// `reused = false` because it dialed. The fall-through lives in `reuse`
+    /// alone: an `AgentClientStream` has no way to reach it, so a dead STREAM
+    /// is never re-streamed.
     #[tokio::test]
     async fn a_dead_cached_agent_conn_falls_through_to_a_fresh_dial_in_the_same_request() {
         let sk_dialer = random_secret();
@@ -7886,14 +7882,30 @@ mod tests {
         let dead_for_assert: Arc<dyn MeshConn> = dead.clone();
         let (loop_tx, mut loop_rx) = mpsc::channel(8);
         let (reply, rx) = oneshot::channel();
+        reuse(
+            dead,
+            false,
+            "the-peer".into(),
+            agent_open(),
+            loop_tx.clone(),
+            reply,
+        )
+        .await;
+        let Some(Event::AgentDial {
+            open, stale, reply, ..
+        }) = loop_rx.recv().await
+        else {
+            panic!("a dead cached connection sends the request back");
+        };
+        // The loop's part, by hand: resolve the peer, spawn its fresh dial.
         let dial_task = tokio::spawn(dial(
             // The clone keeps the endpoint driver alive past the leg's return.
             dialer_transport.clone(),
             id_target,
             None,
             hints,
-            Some(dead),
-            agent_open(),
+            stale,
+            open,
             loop_tx,
             reply,
         ));
