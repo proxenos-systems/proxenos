@@ -822,7 +822,7 @@ change):
 #     kernel.org's signed sha256sums.asc). The toolchain that day was gcc
 #     (Debian 14.2.0-19) and GNU ld 2.44. CI's guest-image-firecracker keys its
 #     kernel cache on this sha and refuses to cache a kernel that does not
-#     match it. A repin updates FCGUEST_VMLINUX_SHA256 in ci.yml,
+#     match it. A repin updates FCGUEST_VMLINUX_SHA256 in ci.yml (two copies),
 #     branch-bundles.yml and release.yml in the same commit as this baseline.
 #
 #   * Firecracker guest rootdisk (rootdisk.ext4) — RE-CAPTURED 2026-07-21 on

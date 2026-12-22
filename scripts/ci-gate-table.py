@@ -470,9 +470,9 @@ def structure(text, all_jobs):
 
     # The Firecracker live tier (t13/139) is pinned whole, comments aside: its
     # `if:`, its env (the require switch among it), no other key (no
-    # continue-on-error), and its script, whose one exit 0 is the no-guest
-    # arm, whose /dev/kvm arm then fails the step, and whose nextest line
-    # swallows nothing. Any edit to the step fails this row until FC_LIVE_STEP
+    # continue-on-error), and its script, which has no exit 0, whose
+    # /dev/kvm arm fails the step, and whose nextest line swallows nothing.
+    # Any edit to the step fails this row until FC_LIVE_STEP
     # is updated on purpose in the same change. A comment line holding `${{`
     # fails it too: GitHub expands an expression in `run:` text before the
     # shell sees it, comment lines included, so it could add a command.

@@ -465,8 +465,12 @@ jobs:
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Build this commit's Firecracker guest image (self-hosted only)
         # For this job's tests only: a bundle embeds the hosted job's image.
-        # build.sh removes its images when it ends, their package layers with
-        # them, so every job installs the Debian packages of its day.
+        # Every job installs the Debian packages of its day: BUILDAH_LAYERS
+        # keeps podman from taking a layer an earlier build left. build.sh
+        # removes its images when it ends, but a cancelled job can be killed
+        # first, and no sweep collects a tagged image: the step removes those,
+        # for the disk. That is safe only because each guest has one runner,
+        # which runs one job at a time.
         #
         # The kernel takes minutes to compile, so the runner keeps one in its
         # persistent tool cache, named after the pin and the two scripts that
@@ -483,8 +487,12 @@ jobs:
           OUT_DIR: ${{ runner.temp }}/fc-guest
           WORKSPACE_DIR: ${{ github.workspace }}
           SOURCE_DATE_EPOCH: "1"
+          BUILDAH_LAYERS: "false"
         run: |
           set -euo pipefail
+          podman images --quiet --filter 'reference=localhost/proxenos-firecracker-guest-*' | sort -u \
+            | xargs --no-run-if-empty podman rmi --force \
+            || echo "::warning::could not remove the guest images a cancelled job left"
           pinned() { echo "${FCGUEST_VMLINUX_SHA256}  ${OUT_DIR}/vmlinux" | sha256sum --check --status -; }
           mkdir -p "$OUT_DIR"
           kernels="${RUNNER_TOOL_CACHE}/proxenos-fc-kernel"
@@ -2138,7 +2146,7 @@ jobs:
     # macOS and Windows producers already have with their guests. Before this
     # job every Linux bundle embedded the empty placeholder and the tier came
     # up ABSENT on bundle-installed seats. On every other event nothing reads
-    # the image: the run shows that it builds, fresh, and nothing is uploaded.
+    # the image: the run shows that it builds, and nothing is uploaded.
     # The self-hosted `linux` lane builds its own for its tests.
     #
     # Unlike the dispatch-only guest-image-{macos,windows}, this runs on

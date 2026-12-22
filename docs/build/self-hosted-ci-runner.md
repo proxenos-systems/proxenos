@@ -368,8 +368,9 @@ Now, on the guests only:
   one sha (`237e1bac…`). `future/0183` (Resolved) traced Odin's per-build
   difference to the SELinux label `mkfs.ext4 -d` copied, fixed by
   `no_copy_xattrs`; hosted runners have no SELinux. Every job installs the
-  guest's Debian packages afresh, so the archive changes when Debian publishes a
-  new version of one, and the next job on each runner rebuilds once. If it stops
+  guest's Debian packages afresh, since the build takes no layer from an earlier
+  one (`BUILDAH_LAYERS`), so the archive changes when Debian publishes a new
+  version of one, and the next job on each runner rebuilds once. If it stops
   reproducing, every job re-embeds and rebuilds those dependents; the disk stays
   bounded.
 - **One unpack, shared.** Before every proxd spawn, the daemon tests'
