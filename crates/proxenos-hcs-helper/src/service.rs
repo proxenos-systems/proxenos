@@ -352,10 +352,9 @@ fn prepare_service(
 ///
 /// **Not covered:** this exe, its folder and the folders above it. Nothing checks
 /// them. The copy is read from this exe's path, not from the running image, and
-/// this elevated process can load DLLs, and an `sc.exe`
-/// (`ensure_vmcompute_autostart`), from its own folder. So a user who can change
-/// any of these before or during the install can still decide what LocalSystem
-/// runs.
+/// this elevated process can load DLLs from its own folder. So a user who can
+/// change any of these before or during the install can still decide what
+/// LocalSystem runs (owed release-readiness/t9/156).
 ///
 /// `account` defaults to `LocalSystem` at the CLI layer. **Privilege floor:** the
 /// helper only needs the HCS VM-lifecycle rights, which `LocalSystem` has; the
@@ -430,10 +429,7 @@ fn install_service_in(
 /// `sc config vmcompute start= auto`, and `proxenos-doctor virtualization` reports a
 /// stopped HCS.
 fn ensure_vmcompute_autostart() {
-    match std::process::Command::new("sc")
-        .args(["config", "vmcompute", "start=", "auto"])
-        .output()
-    {
+    match vmcompute_autostart_command().and_then(|mut sc| Ok(sc.output()?)) {
         Ok(out) if out.status.success() => {
             tracing::info!("set vmcompute (Host Compute Service) to auto-start");
         }
@@ -446,9 +442,26 @@ fn ensure_vmcompute_autostart() {
             );
         }
         Err(e) => {
-            tracing::warn!(error = %e, "could not invoke sc.exe to set vmcompute auto-start");
+            tracing::warn!(
+                error = format!("{e:#}"),
+                "could not invoke sc.exe to set vmcompute auto-start"
+            );
         }
     }
+}
+
+fn vmcompute_autostart_command() -> anyhow::Result<Command> {
+    let mut sc = windows_program("sc.exe")?;
+    sc.args(["config", "vmcompute", "start=", "auto"]);
+    Ok(sc)
+}
+
+/// One of Windows' own programs, by its full path. For a bare name Rust looks in
+/// this exe's own folder first, and whoever can write there would choose what an
+/// administrator runs (owed release-readiness/t9/156).
+fn windows_program(name: &str) -> anyhow::Result<Command> {
+    let folder = proxenos_hcs::system_dir().context("find the Windows system folder")?;
+    Ok(Command::new(folder.join(name)))
 }
 
 /// Stop (best-effort) + delete the helper Windows service (requires elevation).
@@ -540,24 +553,9 @@ fn resolve_proxd_path(explicit: Option<&str>) -> anyhow::Result<PathBuf> {
 /// convenience path, not the only one.
 pub fn install_daemon_task(proxd: Option<&str>) -> anyhow::Result<()> {
     let proxd_path = resolve_proxd_path(proxd)?;
-    // `/tr` is a single quoted token so a space-bearing install path parses inside
-    // schtasks (we pass args without a shell, so the quotes must be literal in the
-    // value); `/rl LIMITED` keeps the daemon at medium integrity; `/f` overwrites
-    // an existing task (idempotent re-install).
-    let tr = format!("\"{}\"", proxd_path.display());
-    let status = Command::new("schtasks")
-        .arg("/create")
-        .arg("/tn")
-        .arg(DAEMON_TASK_NAME)
-        .arg("/tr")
-        .arg(&tr)
-        .arg("/sc")
-        .arg("onlogon")
-        .arg("/rl")
-        .arg("LIMITED")
-        .arg("/f")
+    let status = create_daemon_task_command(&proxd_path)?
         .status()
-        .context("spawn `schtasks /create` (is it on PATH?)")?;
+        .context("spawn `schtasks /create`")?;
     if !status.success() {
         anyhow::bail!("schtasks /create exited with {status}");
     }
@@ -569,15 +567,32 @@ pub fn install_daemon_task(proxd: Option<&str>) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Remove the per-user daemon logon scheduled task ([`install_daemon_task`]).
-pub fn uninstall_daemon_task() -> anyhow::Result<()> {
-    let status = Command::new("schtasks")
-        .arg("/delete")
+fn create_daemon_task_command(proxd: &Path) -> anyhow::Result<Command> {
+    // `/tr` is a single quoted token so a space-bearing install path parses inside
+    // schtasks (we pass args without a shell, so the quotes must be literal in the
+    // value); `/rl LIMITED` keeps the daemon at medium integrity; `/f` overwrites
+    // an existing task (idempotent re-install).
+    let tr = format!("\"{}\"", proxd.display());
+    let mut schtasks = windows_program("schtasks.exe")?;
+    schtasks
+        .arg("/create")
         .arg("/tn")
         .arg(DAEMON_TASK_NAME)
-        .arg("/f")
+        .arg("/tr")
+        .arg(&tr)
+        .arg("/sc")
+        .arg("onlogon")
+        .arg("/rl")
+        .arg("LIMITED")
+        .arg("/f");
+    Ok(schtasks)
+}
+
+/// Remove the per-user daemon logon scheduled task ([`install_daemon_task`]).
+pub fn uninstall_daemon_task() -> anyhow::Result<()> {
+    let status = delete_daemon_task_command()?
         .status()
-        .context("spawn `schtasks /delete` (is it on PATH?)")?;
+        .context("spawn `schtasks /delete`")?;
     if !status.success() {
         anyhow::bail!("schtasks /delete exited with {status}");
     }
@@ -586,6 +601,16 @@ pub fn uninstall_daemon_task() -> anyhow::Result<()> {
         "removed per-user daemon logon task"
     );
     Ok(())
+}
+
+fn delete_daemon_task_command() -> anyhow::Result<Command> {
+    let mut schtasks = windows_program("schtasks.exe")?;
+    schtasks
+        .arg("/delete")
+        .arg("/tn")
+        .arg(DAEMON_TASK_NAME)
+        .arg("/f");
+    Ok(schtasks)
 }
 
 #[cfg(test)]
@@ -832,6 +857,27 @@ mod tests {
                     path.display()
                 );
             }
+        }
+    }
+
+    /// Owed release-readiness/t9/156: every Windows program the helper starts is
+    /// named by its full path in the system folder. A bare name is looked for
+    /// beside this exe first.
+    #[test]
+    fn windows_programs_are_started_from_the_system_folder() {
+        let system = proxenos_hcs::system_dir().unwrap();
+        for (command, exe) in [
+            (vmcompute_autostart_command(), "sc.exe"),
+            (
+                create_daemon_task_command(Path::new("proxd.exe")),
+                "schtasks.exe",
+            ),
+            (delete_daemon_task_command(), "schtasks.exe"),
+        ] {
+            let command = command.unwrap();
+            let program = Path::new(command.get_program());
+            assert_eq!(program, system.join(exe));
+            assert!(program.is_file(), "{program:?}");
         }
     }
 
