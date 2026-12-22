@@ -58,7 +58,7 @@
 //! | 1 | `CLOSE_ADMISSION_REJECT` — the admission hook's reject (emitted in proxenos-ipc) |
 //! | 2 | `CLOSE_REVOKED` — epoch sweep teardown |
 //! | 3 | `CLOSE_KEEPALIVE_TIMEOUT` — presence verdict |
-//! | 4 | `CLOSE_PROTOCOL_ERROR` — keepalive protocol violation (a recorded M1.3 addition: the spec's table assigned no code for it); also the hosted coord router's Phase-1 bind deadline (byzantion/10, reason `bind-deadline`) — a connection that never named a slot has not followed the protocol; and the single-mesh coordinator's serving loop, agora's or a seat's (reason `request-deadline`) — a peer that keeps a read, a write or a notice waiting past its limit; the hosted loop drops the connection there without this code |
+//! | 4 | `CLOSE_PROTOCOL_ERROR` — keepalive protocol violation (a recorded M1.3 addition: the spec's table assigned no code for it); also the hosted coord router's Phase-1 bind deadline (byzantion/10, reason `bind-deadline`) — a connection that never named a slot has not followed the protocol; and the single-mesh coordinator's serving loop, agora's or a seat's: a peer that keeps a read, a write or a notice waiting past its limit (reason `request-deadline`), a request it cannot read (`bad-frame`), one with no body (`no-body`), or an answer it could not write (`answer-failed`); the hosted loop drops the connection there without this code |
 //! | 5 | `CLOSE_RELAY_DEAUTHORIZED` — the ceiling sweep clause (byzantion/5.3): the connection's selected path transits a relay outside the effective set |
 //!
 //! # Observability contract (tracing + the MeshEvent feed)
@@ -336,8 +336,10 @@ pub const CLOSE_KEEPALIVE_TIMEOUT: u32 = 3;
 /// its own would tell a prober that this relay runs the hosted router.
 ///
 /// Reused too by the single-mesh coordinator's serving loop, agora's or a
-/// seat's (reason `request-deadline`), for a peer that keeps a read, a write or
-/// a notice waiting past its limit. The hosted loop drops the connection there
+/// seat's: for a peer that keeps a read, a write or a notice waiting past its
+/// limit (reason `request-deadline`), for a request it cannot read
+/// (`bad-frame`) or that has no body (`no-body`), and for an answer it could
+/// not write (`answer-failed`). The hosted loop drops the connection there
 /// without this code.
 #[cfg(feature = "mesh")]
 pub const CLOSE_PROTOCOL_ERROR: u32 = 4;

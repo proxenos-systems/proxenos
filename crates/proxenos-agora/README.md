@@ -302,7 +302,9 @@ measured: splice S7 in owed t8/16 drops the request, and under it that count
 read 1 (`20261127-003734Z-40278-000000`). A checker that closes TLS cleanly was
 not tried. The `failed to handle connection` line that goes with the count stays
 out of agora's journal, so an alert on error lines does not fire on such a
-checker.
+checker. That is tested on a plain-HTTP listener. For a TLS one it is read in
+iroh-relay 1.7.0, which writes the line in one place for both, so run the
+checker once and read the journal.
 
 Once a relay a seat uses serves QUIC address discovery, which an agora relay
 does only after it is redeployed from this release with `[relay.tls]` set and
