@@ -520,16 +520,17 @@ pub fn link_shared_base_image(state_dir: &Path) -> Result<()> {
 }
 
 /// Give a test daemon's state dir its OWN copy of the embedded macOS guest,
-/// from one shared unpack in this worktree's `target/tmp` (see
+/// from one shared unpack in this target dir's `tmp` (see
 /// [`shared_unpack`]), so the daemon does not unpack the ~670 MB itself. With
 /// 17 daemons starting at once those unpacks were nearly all of each start
 /// (owed/release-readiness/t9/144).
 ///
-/// A copy, not a link: `std::fs::copy` clones the file on APFS (no data is
-/// written), and a run with another image can then evict the shared unpack
-/// without harming a running daemon. `target/tmp`, not the temp dir: worktrees
-/// share neither the lock nor the image, and macOS's daily cleaner of old
-/// temp files does not reach it.
+/// A copy, not a link: `std::fs::copy` clones the file when both paths are on
+/// one APFS volume (no data is written; otherwise it is a full copy), and a
+/// run with another image can then evict the shared unpack without harming a
+/// running daemon. `target/tmp`, not the temp dir: each target dir has its own
+/// lock and image, and macOS's daily cleaner of old temp files does not reach
+/// it.
 ///
 /// The unpack runs here, in the test process, BEFORE the daemon's discovery
 /// wait starts; only nextest's slow-timeout bounds it and the wait for the lock.
@@ -655,12 +656,14 @@ pub fn write_container_opt_in(state_dir: &Path) -> Result<()> {
         .with_context(|| format!("append the container opt-in to {}", path.display()))
 }
 
+use crate::isolated::ReapOnDrop;
 pub use crate::isolated::state_tempdir;
 
-/// A spawned `proxd` subprocess plus a connected client. `Drop` SIGKILLs the
-/// daemon so a panicking test never leaks it.
+/// A spawned `proxd` subprocess plus a connected client. Dropping it SIGKILLs
+/// and reaps the daemon ([`ReapOnDrop`]), so a panicking test never leaks it.
 pub struct LiveDaemon {
-    child: Child,
+    /// First, so it drops, and proxd is gone, before the dirs below.
+    child: ReapOnDrop,
     pid: u32,
     pub state_dir: TempDir,
     /// The temp dir `state_dir` is made INSIDE ([`state_tempdir`]): the
@@ -764,7 +767,7 @@ impl LiveDaemon {
         ensure_proxd_signed(Path::new(daemon_bin))?;
         link_shared_images(state_dir.path())?;
         let home = TempDir::new().context("create the daemon's home tempdir")?;
-        let mut child = Command::new(daemon_bin)
+        let child = Command::new(daemon_bin)
             .arg("--state-dir")
             .arg(state_dir.path())
             .arg("--log-level")
@@ -813,6 +816,7 @@ impl LiveDaemon {
             .stderr(Stdio::inherit())
             .spawn()
             .context("spawn proxd")?;
+        let mut child = ReapOnDrop(child);
         let pid = child.id().context("daemon child has no pid")?;
         let discovery = state_dir.path().join("socket-path");
         let conn = attach_spawned(&mut child, &discovery, Duration::from_secs(30)).await?;
@@ -887,7 +891,7 @@ impl LiveDaemon {
 
         let daemon_bin = env!("CARGO_BIN_EXE_proxd");
         link_shared_images(self.state_dir.path())?;
-        let mut child = Command::new(daemon_bin)
+        let child = Command::new(daemon_bin)
             .arg("--state-dir")
             .arg(self.state_dir.path())
             .arg("--log-level")
@@ -912,6 +916,7 @@ impl LiveDaemon {
             .stderr(Stdio::inherit())
             .spawn()
             .context("respawn proxd")?;
+        let mut child = ReapOnDrop(child);
         let pid = child.id().context("respawned proxd has no pid")?;
         let conn = attach_spawned(&mut child, &discovery, Duration::from_secs(30)).await?;
         self.child = child;
@@ -919,13 +924,6 @@ impl LiveDaemon {
         self.conn = conn;
         self.next_req = 1;
         Ok(())
-    }
-}
-
-impl Drop for LiveDaemon {
-    fn drop(&mut self) {
-        // Best-effort SIGKILL so a panicking test never leaks the daemon.
-        let _ = self.child.start_kill();
     }
 }
 
@@ -1097,7 +1095,7 @@ pub async fn attach_spawned(
     const KILL_REAP_BOUND: Duration = Duration::from_secs(10);
     match tokio::time::timeout(KILL_REAP_BOUND, child.kill()).await {
         Ok(Ok(())) => Err(e),
-        Ok(Err(kill)) => Err(e.context(format!("and killing proxd failed: {kill}"))),
+        Ok(Err(kill)) => Err(e.context(format!("and killing or reaping proxd failed: {kill}"))),
         Err(_) => Err(e.context(format!(
             "and proxd was not reaped within {KILL_REAP_BOUND:?} of its SIGKILL"
         ))),
