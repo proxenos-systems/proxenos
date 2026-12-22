@@ -30,8 +30,13 @@ pub struct DownWarned {
 impl DownWarned {
     /// Drop every pair whose backend does not read `Unreachable` in
     /// `snapshot` (it answers again, or it is gone), so its next outage warns.
-    /// Only a request brings a snapshot: a backend that recovers and fails
-    /// again between two requests stays in the same outage here.
+    ///
+    /// Two limits, both only in the level a line gets. Only a request brings a
+    /// snapshot, so a backend that recovers and fails again between two
+    /// requests stays in the same outage here. And requests overlap: one still
+    /// on an older snapshot can put a pair back after a recovery, which leaves
+    /// the next outage at `debug` if no request sees the backend up before it,
+    /// or drop a pair after a new failure, which warns a second time.
     pub(crate) fn forget_recovered(&self, snapshot: &RegistrySnapshot) {
         self.lock().retain(|(id, _)| {
             let local = snapshot.backends.get(id).map(|b| b.reachability);
