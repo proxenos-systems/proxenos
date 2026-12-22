@@ -3644,6 +3644,11 @@ jobs:
         # tag. This also fails a bump of the AppImage tooling that leaves
         # tools/licences/components.json behind. Hermetic: a made-up AppDir and host.
         run: scripts/test-appimage-licences.sh
+      - name: source archive refusal table (scripts/test-source-archive.sh)
+        # An archive of third-party sources is made only for a bundle or a
+        # release. A real one is whole, so the refusals fire only here. Hermetic:
+        # fakes for the servers and the download tools, no container.
+        run: scripts/test-source-archive.sh
       - name: bun install refusal table (scripts/test-install-bun.sh)
         # The same for the bun this workflow and release.yml install. Hermetic: a
         # fake curl, unzip and uname, no network.

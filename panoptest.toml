@@ -203,6 +203,20 @@ expect = "fail"
 timeout = "1m"
 description = "discriminate for an appimage-licences-table pin"
 
+[suite.source-archive-table]
+cmd = ["scripts/test-source-archive.sh"]
+parser = "declared"
+expect = "pass"
+timeout = "2m"
+description = "source-archive.py refuses an archive that lacks a source"
+
+[suite.discriminate-source-archive]
+cmd = ["scripts/test-source-archive.sh"]
+parser = "declared"
+expect = "fail"
+timeout = "2m"
+description = "discriminate for a source-archive-table pin"
+
 [suite.install-bun-table]
 cmd = ["scripts/test-install-bun.sh"]
 parser = "declared"
