@@ -4,19 +4,24 @@
 //! Owed release-readiness/t9/43: can a flood of strangers from one address
 //! keep a member at another address from the relay's coordinator, with its
 //! per-source cap off and on; and how long does a peer that vanishes keep its
-//! address's share? Observations, not pins: `#[ignore]`d, loopback only, they
-//! print `STARVE|...` rows and assert only their rig. The first runs past
-//! nextest's cap, so run the test binary itself, one test per invocation:
+//! address's share? Observations, not pins: `#[ignore]`d, they print
+//! `STARVE|...` rows and assert only their rig. The first runs past nextest's
+//! cap, so run the test binary itself, one test per invocation:
 //!
 //! ```text
 //! <coord test binary> starvation_measure::<name> --exact --ignored --nocapture
 //! ```
 //!
 //! The coordinator and its relay run in a CHILD process with two runtime
-//! workers (a small relay box's shape). The member starts one fetch every
-//! 200 ms whatever the earlier ones do, so a starved arm makes as many
-//! attempts as a served one; T9d's run was inconclusive because its member
-//! waited. Every fetch is a fresh endpoint's, so none knows a path that works.
+//! workers. The member starts one fetch every 200 ms whatever the earlier ones
+//! do, so a starved arm makes as many attempts as a served one; T9d's run was
+//! inconclusive because its member waited. Every fetch is a fresh endpoint's,
+//! so none knows a path that works.
+//!
+//! The dials are on loopback. The flooders ask no router for a port; an
+//! endpoint bound as an `IrohTransport` with an IPv4 socket does (owed
+//! release-readiness/t8/21). In the runs of 2026-12-22 on macOS the flooders
+//! did too.
 
 use std::io::{BufRead as _, Write as _};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -321,6 +326,7 @@ async fn flood(coordinator: SocketAddr, stop: Instant) -> [u64; 3] {
             let ep = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
                 .secret_key(iroh::SecretKey::from_bytes(&seed))
                 .relay_mode(iroh::RelayMode::Disabled)
+                .portmapper_config(iroh::endpoint::PortmapperConfig::Disabled)
                 .bind_addr((Ipv4Addr::LOCALHOST, 0))
                 .unwrap()
                 .bind()

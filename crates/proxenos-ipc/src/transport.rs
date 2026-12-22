@@ -1164,8 +1164,8 @@ const MAX_INFLIGHT_HANDSHAKES: usize = 64;
 /// ssh-agent, inference), is not above this.
 ///
 /// It bounds how long ONE handshake holds a slot, not how many new handshakes a
-/// peer opens: a seat's `HandshakeShares` or a relay box's [`SourceCap`] bounds
-/// how many one source has at once.
+/// peer opens: a seat's `HandshakeShares`, or a [`SourceCap`] that is not off,
+/// bounds how many one direct source has at once.
 pub const INBOUND_HANDSHAKE_DEADLINE: Duration = Duration::from_secs(30);
 
 /// The least time between two of one endpoint's lines that every handshake
@@ -5275,12 +5275,12 @@ mod tests {
         per_source: 1,
     });
 
-    /// A handshake that completes, that the admission hook refuses or that
-    /// fails gives its source's place back: the address's next dial is taken.
-    /// The first connection stays open throughout, so the count is of
-    /// handshakes, not of connections.
+    /// A handshake that completes, or that the admission hook refuses, gives its
+    /// source's place back: the address's next dial is taken. The first
+    /// connection stays open throughout, so the count is of handshakes, not of
+    /// connections.
     #[tokio::test]
-    async fn a_finished_a_refused_and_a_failed_handshake_each_give_the_place_back() {
+    async fn a_finished_and_a_refused_handshake_each_give_the_place_back() {
         let rig = CapRig::start_sharing(SourceCap::off(), ONE_PER_SOURCE).await;
         let freed = || in_flight(&rig.server.handshake_counts) == (0, 0, 0);
         let _first = rig.dial().await.expect("the first dial");
@@ -5301,11 +5301,23 @@ mod tests {
         until("the refused handshake's place given back", freed).await;
         let _third = rig.dial().await.expect("after a refused handshake");
         rig.until_held(3).await;
+        assert_eq!(rig.server.recipe.source_cap.refused(), 0);
+    }
 
+    /// A handshake that fails by itself, for a protocol the endpoint does not
+    /// serve, gives its source's place back.
+    #[tokio::test]
+    async fn a_handshake_that_fails_by_itself_gives_its_place_back() {
+        let rig = CapRig::start_sharing(SourceCap::off(), ONE_PER_SOURCE).await;
         assert!(rig.dial_alpn(b"proxenos/not-served/1").await.is_err());
-        until("the failed handshake's place given back", freed).await;
-        let _fourth = rig.dial().await.expect("after a failed handshake");
-        rig.until_held(4).await;
+        assert_eq!(rig.server.handshakes_started.load(Ordering::Relaxed), 1);
+        until("the failed handshake's place given back", || {
+            in_flight(&rig.server.handshake_counts) == (0, 0, 0)
+        })
+        .await;
+        assert_eq!(rig.asked(), 0, "the attempt never reached the hook");
+        let _next = rig.dial().await.expect("after a failed handshake");
+        rig.until_held(1).await;
         assert_eq!(rig.server.recipe.source_cap.refused(), 0);
     }
 
@@ -5313,20 +5325,7 @@ mod tests {
     /// dial is refused; the deadline ends it and gives the place back.
     #[tokio::test]
     async fn a_handshake_the_deadline_ends_gives_its_place_back() {
-        let mut server = IrohTransport::bind_at(
-            random_secret(),
-            vec![ALPN.to_vec()],
-            RelayMode::Disabled,
-            AdmissionHook::with_view(Arc::new(CountingView::default())),
-            BindAddr::Exactly(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))),
-            None,
-            SourceCap::off(),
-            ONE_PER_SOURCE,
-        )
-        .await
-        .unwrap();
-        server.handshake_deadline = Duration::from_secs(3);
-        let rig = CapRig::around(Arc::new(server), Arc::default());
+        let rig = one_per_source_until(Duration::from_secs(3)).await;
         let stalled = stall_one(&rig).await;
         assert!(
             rig.dial().await.is_err(),
@@ -5343,32 +5342,74 @@ mod tests {
         let _next = rig.dial().await.expect("after the deadline");
     }
 
-    /// A rebind ends the old endpoint's handshakes, and dropping the transport
-    /// ends the rest: both long before the deadline, and both give the places
-    /// back.
+    /// A caller that drops the `accept` future loses no place: the transport
+    /// keeps the handshake, and the next `accept` ends it by its deadline.
     #[tokio::test]
-    async fn a_rebind_and_a_dropped_transport_give_every_place_back() {
+    async fn a_dropped_accept_future_loses_no_place() {
+        let mut rig = one_per_source_until(Duration::from_secs(3)).await;
+        drop(stall_one(&rig).await);
+        rig.task.abort();
+        let _ = (&mut rig.task).await;
+        assert_eq!(in_flight(&rig.server.handshake_counts), (0, 1, 0));
+        let accepting = rig.server.clone();
+        rig.task = tokio::spawn(async move { while accepting.accept().await.is_ok() {} });
+        until("the next accept gave the place back", || {
+            in_flight(&rig.server.handshake_counts) == (0, 0, 0)
+        })
+        .await;
+        assert_eq!(rig.server.handshakes_expired.load(Ordering::Relaxed), 1);
+    }
+
+    /// A rebind ends the old endpoint's handshakes, long before their deadline,
+    /// and gives their places back.
+    #[tokio::test]
+    async fn a_rebind_gives_every_place_back() {
         let rig = CapRig::start_sharing(SourceCap::off(), ONE_PER_SOURCE).await;
         drop(stall_one(&rig).await);
         rig.server
             .rebind(RelayMode::Disabled)
             .await
             .expect("an OS-chosen port rebinds");
-        let counts = rig.server.handshake_counts.clone();
         until("the rebind gave the place back", || {
-            in_flight(&counts) == (0, 0, 0)
+            in_flight(&rig.server.handshake_counts) == (0, 0, 0)
         })
         .await;
         let _next = rig.dial().await.expect("the successor takes the address");
         rig.until_held(1).await;
-
-        drop(stall_one(&rig).await);
         assert_eq!(rig.server.handshakes_expired.load(Ordering::Relaxed), 0);
+    }
+
+    /// Dropping the transport ends its handshakes, long before their deadline,
+    /// and gives their places back.
+    #[tokio::test]
+    async fn a_dropped_transport_gives_every_place_back() {
+        let rig = CapRig::start_sharing(SourceCap::off(), ONE_PER_SOURCE).await;
+        let counts = rig.server.handshake_counts.clone();
+        drop(stall_one(&rig).await);
         drop(rig);
         until("the dropped transport gave the place back", || {
             in_flight(&counts) == (0, 0, 0)
         })
         .await;
+    }
+
+    /// An accepting endpoint with one place for each source, whose handshakes
+    /// end after `deadline`.
+    async fn one_per_source_until(deadline: Duration) -> CapRig {
+        let mut server = IrohTransport::bind_at(
+            random_secret(),
+            vec![ALPN.to_vec()],
+            RelayMode::Disabled,
+            AdmissionHook::with_view(Arc::new(CountingView::default())),
+            BindAddr::Exactly(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))),
+            None,
+            SourceCap::off(),
+            ONE_PER_SOURCE,
+        )
+        .await
+        .unwrap();
+        server.handshake_deadline = deadline;
+        CapRig::around(Arc::new(server), Arc::default())
     }
 
     /// Starts one dialer that proves its address and stalls, and waits until

@@ -3,8 +3,8 @@
 
 //! What a QUIC Retry does to an honest dial that offers a relay and a direct
 //! address at once (owed release-readiness/t13/109 and t9/43). An
-//! observation, not a pin: `#[ignore]`d, loopback only, it prints
-//! `DOORSLOTS|...` rows and asserts nothing about them.
+//! observation, not a pin: `#[ignore]`d, it prints `DOORSLOTS|...` rows and
+//! asserts nothing about them.
 //!
 //! ```text
 //! cargo nextest run -p proxenos-agora --test coord door_slots_measure:: --run-ignored only --no-capture
@@ -20,6 +20,10 @@
 //! Each arm has a coordinator of its own, on its own thread, so one arm's
 //! abandoned attempts never hold another's handshake slots. The arms dial one
 //! after another; only their closing waits overlap.
+//!
+//! The dials are on loopback. Every endpoint here is bound as an
+//! `IrohTransport` and asks the local router for a port (owed
+//! release-readiness/t8/21), as in the run of 2026-12-22 on macOS.
 
 use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, SocketAddr};
