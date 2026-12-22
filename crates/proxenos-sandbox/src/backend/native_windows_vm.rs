@@ -3747,11 +3747,13 @@ mod tests {
 
     /// Run `stop_after_failed_create` on a harness image this launch created,
     /// with the helper answering `replies` in turn, and then no request more.
-    /// Until the last answer the image is held. Returns the image's path, the
-    /// backend, and the temp dir that keeps the file.
+    /// Until the last answer the image is held. Returns the temp dir that keeps
+    /// the file, the image's path and the backend. The temp dir is first so that
+    /// a caller drops it last: the backend holds the store open, and an image
+    /// whose stop was not confirmed.
     async fn failed_create_stop(
         replies: &[FakeReply],
-    ) -> (PathBuf, Arc<NativeWindowsVmBackend>, TempDir) {
+    ) -> (TempDir, PathBuf, Arc<NativeWindowsVmBackend>) {
         let tmp = TempDir::new().unwrap();
         let pipe = scripted_helper_pipe("failed-create");
         let mut helper = ScriptedHelper::serve(&pipe);
@@ -3780,7 +3782,7 @@ mod tests {
             .expect("the failed create returns")
             .unwrap();
         helper.assert_no_request(Duration::from_millis(200)).await;
-        (image, Arc::clone(&env.backend), tmp)
+        (tmp, image, Arc::clone(&env.backend))
     }
 
     /// A create that failed before its row was written has only this stop to
@@ -3790,7 +3792,7 @@ mod tests {
     #[tokio::test]
     async fn a_failed_creates_stop_is_asked_until_it_is_confirmed() {
         use FakeReply::{Confirm, Refuse};
-        let (image, backend, _tmp) = failed_create_stop(&[Refuse, Refuse, Confirm]).await;
+        let (_tmp, image, backend) = failed_create_stop(&[Refuse, Refuse, Confirm]).await;
         assert!(!image.exists(), "a confirmed stop releases the image");
         assert!(backend.stranded_images.lock().unwrap().is_empty());
     }
@@ -3799,7 +3801,7 @@ mod tests {
     /// the UVM may still be running on it.
     #[tokio::test]
     async fn a_failed_creates_unconfirmed_stop_keeps_the_image_held() {
-        let (image, backend, _tmp) = failed_create_stop(&[FakeReply::Refuse; 3]).await;
+        let (_tmp, image, backend) = failed_create_stop(&[FakeReply::Refuse; 3]).await;
         assert!(image.exists());
         assert_eq!(backend.stranded_images.lock().unwrap().len(), 1);
         let owner_sid = proxenos_hcs::current_user_sid().unwrap();

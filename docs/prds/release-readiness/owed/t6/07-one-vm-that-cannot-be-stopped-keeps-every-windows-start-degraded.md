@@ -1,0 +1,36 @@
+# owed/release-readiness/t6/07 — One VM that cannot be stopped keeps every Windows start degraded
+> **Status:** Owed
+> **Kind:** defect
+> **Severity:** minor
+> **Owed-because:** second-opinion
+> **Blocking:** After 1.0 (operator ruling rr-t6-07-gate-1).
+> **Filed:** 2026-12-21 — the review of PR #989, finding 3; number assigned by the orchestrator
+
+## The gap
+
+`reconcile_at_startup` (`crates/proxenos-sandbox/src/backend/native_windows_vm.rs`) asks the helper to
+stop every Windows VM that an active row names. It is all or nothing: if one stop still fails after
+three tries, every Windows row stays ACTIVE, none is orphaned, and the sweep that removes stale access
+entries from harness images is skipped.
+
+That rule was made for a helper that is not up yet, which the next start repairs. Since PR #989 the
+helper answers a stop that HCS does not confirm with an error, so one VM whose terminate keeps failing
+reaches the same path at every proxd start until the helper restarts. Before, the helper answered that
+such a VM had stopped, and the start was not degraded.
+
+Read from the code, not reproduced.
+
+## Bounds
+
+- proxd starts, with one WARN that names every row it kept.
+- A destroy of a kept sandbox asks for its stop again. One whose VM the pass did stop then closes,
+  since the helper no longer holds that VM.
+- No terminate failing on a running VM is on record (t6/04). `owed/release-readiness/t6/08` is one way
+  such a failure could last.
+- `owed/release-readiness/t6/06` is the same VM without a row: this pass never sees it.
+
+## Candidate fix
+
+Orphan the rows whose own stop was confirmed, and keep only the rest ACTIVE and in the degraded set. The
+image sweep then runs for every image but those of the kept rows. The rule is deliberate and has its own
+tests, so this is a design change to rule on first, not a patch.

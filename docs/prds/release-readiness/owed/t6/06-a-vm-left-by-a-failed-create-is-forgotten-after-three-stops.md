@@ -12,7 +12,8 @@ On Windows, a sandbox create can fail after the helper has made the VM and befor
 helper to stop it, up to three times. No row names the VM, so nothing asks after that. What is left:
 
 1. Three failed stops: the VM may run, untracked, until the helper restarts. If the row's own write
-   was what failed, the guest has already booted.
+   was what failed, the guest has already booted. Before PR #989 the helper closed the VM's handle here,
+   which starts a teardown; nobody has measured whether that works on a VM whose terminate fails.
 2. A create call that fails without a harness image asks for no stop, though a VM may have been made.
 3. A stop that overtakes its VM's create in the helper gets `Ok`; the create then leaves a VM, not
    started, that nobody stops. proxd reaches this only when its create call fails midway.
@@ -20,10 +21,9 @@ helper to stop it, up to three times. No row names the VM, so nothing asks after
    confirmed stop. A create still in its stops (about 3 minutes when each times out) gets 30 s on a
    connection and none as a job, and then no `sandbox.create_failed` row is written.
 
-Read from the code, not reproduced. The three and its pauses are the startup pass's, not measured here.
-
 ## Bounds
 
+- Read from the code, not reproduced. The three and its pauses are the startup pass's, not measured here.
 - Part 1 needs three stops that all fail. No run on record shows a terminate failing on a running VM
   (t6/04). What it returns while a start is still in progress, as after a start that times out, is
   not measured.
@@ -38,4 +38,6 @@ Read from the code, not reproduced. The three and its pauses are the startup pas
 
 At startup, before the sweep, ask the helper for the VMs it holds and stop those that no active row
 names. That stops the VM of all four parts at the next proxd start. It needs a new helper request.
-Also ask for the stop when a create call fails without an image (part 2).
+Also ask for the stop when a create call fails without an image (part 2), and let the helper drop the
+handle on request after the last try (part 1): the image stays locked, and a teardown at least starts.
+Related: `owed/release-readiness/t6/07` (a VM that does have a row) and `owed/release-readiness/t6/08`.

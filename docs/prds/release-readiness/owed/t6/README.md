@@ -16,9 +16,9 @@
 
 **[06](./06-a-vm-left-by-a-failed-create-is-forgotten-after-three-stops.md)** A VM left by a failed create is forgotten after three stops — Owed · defect · minor · second-opinion.
 
-<!-- owed/release-readiness/t6/07: unfiled -->
+**[07](./07-one-vm-that-cannot-be-stopped-keeps-every-windows-start-degraded.md)** One VM that cannot be stopped keeps every Windows start degraded — Owed · defect · minor · second-opinion.
 
-<!-- owed/release-readiness/t6/08: unfiled -->
+**[08](./08-hcss-not-found-and-disconnected-answers-are-not-counted-as-a-stop.md)** HCS's "not found" and "disconnected" answers are not counted as a stop — Owed · defect · minor · cost.
 
 <!-- owed/release-readiness/t6/09: unfiled -->
 
