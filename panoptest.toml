@@ -250,13 +250,23 @@ expect = "fail"
 timeout = "2m"
 description = "discriminate for a probe-record-table pin"
 
-# CI runs it unfiltered in agent-hooks.
+# CI runs it unfiltered in agent-hooks; a splice proof runs the
+# discriminate-report-step twin below.
 [suite.report-step-table]
 cmd = ["python3", "-I", "tools/review/test_report.py"]
-parser = "generic"
+parser = "declared"
 expect = "pass"
 timeout = "2m"
 description = "the review workflow's Report step (tools/review/report.py)"
+
+# The splice proof for a report-step-table pin: the same run, MET when a test
+# failed (the counts format: the file's header).
+[suite.discriminate-report-step]
+cmd = ["python3", "-I", "tools/review/test_report.py"]
+parser = "declared"
+expect = "fail"
+timeout = "2m"
+description = "discriminate for a report-step-table pin"
 
 [suite.changelog-table]
 cmd = ["node", "--test", "tools/release/changelog.test.mjs"]

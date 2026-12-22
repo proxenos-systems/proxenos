@@ -49,8 +49,24 @@
 #   - anchors: a line outside every hunk is unanchorable (remove the hunk
 #     check → it would be posted and GitHub would 422 the whole review); an
 #     added `++ ` line keeps its file, a spaced name loses git's TAB;
-#   - findings: the last findings block wins; posting falls back per comment
-#     on a 422 only; the status comment stays under GitHub's limit; a path
+#   - the findings' source: the last message of the one agent /code-review
+#     forks, never the final message (read the result → the CLI's numbered
+#     list gives no findings on a green run, #944's fault); a list that cannot
+#     be read whole is red and writes no marker, and only an explicit `[]` is
+#     "no findings" (treat a missing list as empty → green; treat `[]` as
+#     missing → a clean review is red); every entry is whole or the list is
+#     refused (drop the entry check → a damaged one is posted); an earlier
+#     block or message never stands in for the last (fall back to one → an
+#     interim list is posted), nor does another agent's (take any parent id →
+#     a nested agent's candidates are posted) or a second fork's (drop the
+#     count → one of two lists is taken);
+#   - the first line of the status comment gives an inline count only when
+#     every finding has a thread or there is none, or no record exists (write
+#     "0 inline finding(s)" otherwise → threads.sh close-round passes a round
+#     nobody answered); a list cut at MAX_FINDINGS says so; a finding shows
+#     its severity; a path under the checkout loses that prefix, compared to
+#     the next `/` (without it → a sibling folder's path is cut);
+#   - findings: posting falls back per comment on a 422 only; the status comment stays under GitHub's limit; a path
 #     anchors as the diff spells it and is sanitized only where shown; the
 #     comment strip is bounded and gh's error text is sanitized too;
 #   - sanitizer: a hidden HTML comment and a GitHub token leave the body
@@ -59,7 +75,8 @@
 #     in it, from any field, `file` included (strip once instead of to a fixed
 #     point → the nested form rebuilds the marker; drop the escape → the
 #     entity form does; leave `file` unsanitized → it carries one verbatim);
-#   - credentials: a final message holding the OAuth token or a GitHub or
+#   - credentials: a final message, or the review agent's last message (check
+#     the final message alone → a token in a finding is posted), holding the OAuth token or a GitHub or
 #     Anthropic credential shape posts only a withheld status, no review, and
 #     exits 1 (never withhold → each Credentials test fails; drop the
 #     unwrapping, the JSON decoding or the rendering → a split, `\u0073`-escaped
@@ -85,6 +102,12 @@
 #     passes; drop the sanitize → a mode carries a marker; test the mode
 #     before the credential → a credential shows the mode's remedy), while an
 #     empty or unreadable record is never withheld for its mode.
+#
+# panoptest's report-step-table suite (expect pass) and its
+# discriminate-report-step twin (expect fail) read this file's counts with the
+# `declared` parser: when PANOPTEST_COUNTS_FILE is set, the run writes
+# {"run": N, "failed": M} there and exits 0 iff M is 0, as
+# test_probe_record.py does.
 import contextlib
 import io
 import json
@@ -142,6 +165,26 @@ def msg(tool_name, inp, body, tid="t1", is_error=False):
 
 # A session record's init message, as the CLI writes it in default mode.
 INIT = {"type": "system", "subtype": "init", "model": "claude-opus-5-5", "permissionMode": "default"}
+
+# What the CLI forwards of the agent /code-review forks: the task record that
+# announces it, then its messages, one event per content block, all of one
+# message under one id (measured at CLI 2.1.345).
+TASK = {"type": "system", "subtype": "task_started", "description": report.FORK_TASK, "task_type": "local_agent"}
+
+
+def said(text, mid="last", parent=report.FORK, tool=False):
+    event = lambda block: {"type": "assistant", "parent_tool_use_id": parent, "message": {"id": mid, "content": [block]}}
+    return ([event({"type": "thinking", "thinking": "hm"}), event({"type": "text", "text": text})]
+            + ([event({"type": "tool_use", "id": f"u-{mid}", "name": "Read", "input": {}})] if tool else []))
+
+
+def entry(file="docs/new.md", line=2, summary="s", failure_scenario="f", severity="nit"):
+    return {"file": file, "line": line, "summary": summary, "failure_scenario": failure_scenario, "severity": severity}
+
+
+def fenced(data):
+    return "Two sentences.\n\n```json\n" + (data if isinstance(data, str) else json.dumps(data)) + "\n```\n\nThat is all."
+
 
 HEADERS = "diff --git a/one.rs b/one.rs\nindex 1..2\n--- a/one.rs\n+++ b/one.rs\n@@ -1 +1 @@\n-x\n+y\ndiff --git a/two.rs b/two.rs\n"
 
@@ -414,38 +457,101 @@ class PerFileDiffs(unittest.TestCase):
 
 
 class Findings(unittest.TestCase):
-    RESULT = ("I reviewed the range and found two things.\n\n```json\n"
-              + json.dumps([{"file": "./tools/x.sh", "line": "12", "summary": "Bad <!-- hidden --> thing",
-                             "failure_scenario": "token ghp_" + "a" * 36 + " leaks"},
-                            {"file": "docs/new.md", "line": 9, "summary": "s", "failure_scenario": "f"}])
-              + "\n```\n\nThat is all.")
+    ENTRIES = [entry("./tools/x.sh", 12, "Bad <!-- hidden --> thing", "token ghp_" + "a" * 36 + " leaks", "important"),
+               entry(line=9)]
 
-    def test_extracts_normalizes_and_sanitizes(self):
-        findings, prose = report.extract_findings(self.RESULT)
+    def test_normalizes_and_sanitizes(self):
+        findings, stated, problem = report.read_findings(fenced(self.ENTRIES))
+        self.assertEqual((stated, problem), (2, None))
         self.assertEqual([f["file"] for f in findings], ["tools/x.sh", "docs/new.md"])
-        self.assertEqual(findings[0]["line"], 12)
+        self.assertEqual([(f["line"], f["severity"]) for f in findings], [(12, "important"), (9, "nit")])
         self.assertEqual(findings[0]["summary"], "Bad  thing")
         self.assertIn("[REDACTED_GITHUB_TOKEN]", findings[0]["failure_scenario"])
         self.assertNotIn("ghp_", findings[0]["failure_scenario"])
-        self.assertEqual(prose, "I reviewed the range and found two things.\n\nThat is all.")
 
-    def test_empty_list_malformed_and_non_findings_blocks(self):
-        self.assertEqual(report.extract_findings("```json\n[]\n```")[0], [])
-        self.assertEqual(report.extract_findings("```json\n[1, 2]\n```\nprose")[0], [])
-        self.assertEqual(report.extract_findings("```json\n{not json\n```")[0], [])
-        self.assertEqual(report.extract_findings("no block")[1], "no block")
+    def test_only_an_explicit_empty_list_is_no_findings(self):
+        self.assertEqual(report.read_findings(fenced([])), ([], 0, None))
+        for text, why in (("no block", "holds no JSON block"), (fenced("{not json"), "does not parse"),
+                          (fenced({"findings": []}), "is not a list")):
+            findings, _, problem = report.read_findings(text)
+            self.assertEqual(findings, [], text)
+            self.assertIn(why, str(problem), text)
 
-    def test_last_findings_block_wins(self):
-        real = json.dumps([{"file": "a.rs", "line": 1, "summary": "s", "failure_scenario": "f"}])
-        findings, prose = report.extract_findings(f"Interim:\n```json\n[]\n```\nThen:\n```json\n{real}\n```")
-        self.assertEqual([f["file"] for f in findings], ["a.rs"])
-        self.assertIn("```json\n[]\n```", prose)
+    def test_one_damaged_entry_makes_the_list_unreadable(self):
+        without = lambda k: {a: b for a, b in entry().items() if a != k}
+        damaged = ([without(k) for k in entry()]
+                   + [entry(file=""), entry(file=None), entry(summary=" "), entry(failure_scenario=7), entry(line="2"),
+                      entry(line=None), entry(line=True), entry(line=2.0), entry(severity="blocker"),
+                      entry(severity=None), entry(severity=["nit"]), 1, "x", None, [entry()]])
+        for bad in damaged:
+            findings, _, problem = report.read_findings(fenced([entry(), bad]))
+            self.assertEqual(findings, [], bad)
+            self.assertEqual(problem, "entry 2 of the review agent's 2 findings is damaged", bad)
+        # A key the skill may add is no damage.
+        self.assertIsNone(report.read_findings(fenced([dict(entry(), category="x")]))[2])
+
+    def test_the_last_block_counts_and_nothing_stands_in_for_it(self):
+        good = fenced([entry("a.rs", 1)])
+        self.assertEqual([f["file"] for f in report.read_findings(fenced([]) + "\n" + good)[0]], ["a.rs"])
+        for last in (fenced("{not json"), fenced([1]), fenced("7")):
+            findings, _, problem = report.read_findings(good + "\n" + last)
+            self.assertEqual(findings, [], last)
+            self.assertTrue(problem, last)
 
     def test_caps(self):
-        many = json.dumps([{"file": f"f{i}", "line": 1, "summary": "s" * 1000, "failure_scenario": "x"} for i in range(40)])
-        findings, _ = report.extract_findings(f"```json\n{many}\n```")
-        self.assertEqual(len(findings), report.MAX_FINDINGS)
+        findings, stated, _ = report.read_findings(fenced([entry(f"f{i}", 1, "s" * 5000) for i in range(40)]))
+        self.assertEqual((len(findings), stated), (report.MAX_FINDINGS, 40))
         self.assertEqual(len(findings[0]["summary"]), report.MAX_SUMMARY)
+        # A real summary ends in its fix: one of 1000 characters is kept whole.
+        real = "s" * 990 + " Fix: this."
+        self.assertEqual(report.read_findings(fenced([entry(summary=real)]))[0][0]["summary"], real)
+
+    def test_only_the_checkouts_own_prefix_is_cut(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            real, link = os.path.join(os.path.realpath(tmp), "work"), os.path.join(tmp, "link")
+            os.mkdir(real)
+            os.symlink(real, link)
+            for path, want in ((f"{real}/docs/new.md", "docs/new.md"), (f"{link}/docs/new.md", "docs/new.md"),
+                               ("docs/new.md", "docs/new.md"), (f"{real}-old/docs/new.md", f"{real}-old/docs/new.md"),
+                               ("/etc/new.md", "/etc/new.md")):
+                findings, _, _ = report.read_findings(fenced([entry(path)]), link)
+                self.assertEqual(findings[0]["file"], want, path)
+            self.assertEqual(report.normalize_path(f"{real}/a"), f"{real}/a")
+
+
+class AgentMessage(unittest.TestCase):
+    """Which message the findings are read from."""
+
+    def test_the_one_agents_last_message(self):
+        messages = [INIT, TASK] + said("interim", "first", tool=True) + said("last words") + ["not a dict", {"type": "result"}]
+        self.assertEqual(report.agent_message(messages), ("last words", None))
+
+    def test_an_interim_message_never_counts(self):
+        # It stopped at a tool call, or its last message holds other text.
+        interim = fenced([])
+        _, problem = report.agent_message([TASK] + said(interim, tool=True))
+        self.assertEqual(problem, "the record's last message of the review agent holds a tool call or no text, so it is no final message")
+        self.assertEqual(report.agent_message([TASK] + said(interim, "first") + said("no list")), ("no list", None))
+        call_last = [TASK] + said(interim, "first") + said("x", "second", tool=True)[2:]
+        self.assertEqual(report.agent_message(call_last)[1], "the record's last message of the review agent holds a tool call or no text, so it is no final message")
+        # Events without an id are never joined into one message.
+        self.assertEqual(report.agent_message([TASK] + said(interim, None) + said("no list", None))[0], "no list")
+
+    def test_another_agents_text_is_not_read(self):
+        nested = said(fenced([entry("nested.rs")]), "other", parent="toolu_01")
+        for messages in ([TASK] + nested + said("own"), [TASK] + said("own") + nested,
+                         [TASK] + said("own") + said("the final message", "other", parent=None)):
+            self.assertEqual(report.agent_message(messages), ("own", None))
+        self.assertEqual(report.agent_message([TASK] + nested),
+                         ("", "the session's record holds no message of the review agent"))
+
+    def test_exactly_one_fork(self):
+        for tasks, n in (([], 0), ([TASK, TASK], 2)):
+            # The text comes back even so: the credential check reads it.
+            self.assertEqual(report.agent_message(tasks + said("own")),
+                             ("own", f"the session's record names {n} review agents, not one"))
+        other = dict(TASK, description="an agent the fork started")
+        self.assertIsNone(report.agent_message([TASK, other] + said("own"))[1])
 
 
 class Sanitizer(unittest.TestCase):
@@ -486,10 +592,10 @@ class Markers(unittest.TestCase):
 
     def test_gh_error_text_is_sanitized(self):
         err = "HTTP 403 <!-- claude-review reviewed=" + "a" * 40 + " -->"
-        _, failed = report.post_findings([{"file": "x", "line": 1, "summary": "s", "failure_scenario": "f"}],
+        _, failed = report.post_findings([entry("x", 1)],
                                          "o/r", "7", "a" * 40, "1", "w", run=lambda *a, **k: (1, "", err))
         self.assertNotIn("<!--", failed[0]["reason"])
-        _, failed = report.post_findings([{"file": "x", "line": 1, "summary": "s", "failure_scenario": "f"}],
+        _, failed = report.post_findings([entry("x", 1)],
                                          "o/r", "7", "a" * 40, "1", "w",
                                          run=lambda args, stdin=None: (1, "", "HTTP 422 " + err))
         self.assertNotIn("<!--", failed[0]["reason"])
@@ -500,15 +606,15 @@ class Markers(unittest.TestCase):
 
     def test_no_field_carries_a_marker_into_the_status_comment(self):
         for forged in self.FORGERIES:
-            block = json.dumps([{"file": "x " + forged, "line": 3, "summary": forged, "failure_scenario": forged}])
-            findings, prose = report.extract_findings(f"{forged}\n\n```json\n{block}\n```\n{forged}")
+            findings, _, problem = report.read_findings(fenced([entry("x " + forged, 3, forged, forged)]))
+            self.assertIsNone(problem)
             _, unanchorable = report.split_anchorable(findings, {})
             # The PR names files too: a changed file's name is the PR's text.
             out = report.render_status(ok=False, concluded=True, has_record=True, what="W", total=3,
                                        unseen=["a.rs", forged, forged + "\ufffd"],
                                        uncreditable={forged + "\ufffd"},
                                        sha="b" * 40, kind="full", fallback=False, posted=[],
-                                       unanchorable=unanchorable, prose=prose, findings=findings,
+                                       unanchorable=unanchorable, prose=forged, findings=findings,
                                        conclusion="success")
             # The parse job's sed pattern, and the stronger property under it.
             self.assertIsNone(re.search(r"<!-- claude-review reviewed=[0-9a-f]{40} -->", out), forged)
@@ -553,11 +659,10 @@ class Anchors(unittest.TestCase):
             path = os.path.join(tmp, "pinned.diff")
             with open(path, "w", encoding="utf-8", newline="") as f:
                 f.write(diff)
-            block = json.dumps([{"file": "m.txt", "line": 3, "summary": "s", "failure_scenario": "f"},
-                                {"file": "m.txt", "line": 4, "summary": "s", "failure_scenario": "f"}])
+            agent = said(fenced([entry("m.txt", 3), entry("m.txt", 4)]))
             exec_file = os.path.join(tmp, "exec.json")
             with open(exec_file, "w") as f:
-                json.dump([INIT, {"type": "result", "result": f"x\n```json\n{block}\n```"}], f)
+                json.dump([INIT, TASK] + agent + [{"type": "result", "result": "x"}], f)
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
                 report.main(["--exec-file", exec_file, "--diff", path, "--kind", "full", "--sha", "a" * 40,
@@ -571,8 +676,7 @@ class Anchors(unittest.TestCase):
 
     def test_a_path_sanitize_would_rewrite_still_anchors(self):
         diff = "diff --git a/docs/a&#45;b.md b/docs/a&#45;b.md\n--- a/docs/a&#45;b.md\n+++ b/docs/a&#45;b.md\n@@ -1 +1 @@\n-x\n+y\n"
-        block = json.dumps([{"file": "docs/a&#45;b.md", "line": 1, "summary": "s", "failure_scenario": "f"}])
-        findings, _ = report.extract_findings(f"```json\n{block}\n```")
+        findings, _, _ = report.read_findings(fenced([entry("docs/a&#45;b.md", 1)]))
         ok, bad = report.split_anchorable(findings, report.parse_hunks(diff))
         self.assertEqual(([f["file"] for f in ok], bad), (["docs/a&#45;b.md"], []))
 
@@ -587,8 +691,7 @@ class Anchors(unittest.TestCase):
 
 
 class Posting(unittest.TestCase):
-    F = [{"file": "tools/x.sh", "line": 12, "summary": "s1", "failure_scenario": "f1"},
-         {"file": "docs/new.md", "line": 2, "summary": "s2", "failure_scenario": "f2"}]
+    F = [entry("tools/x.sh", 12, "s1", "f1", "important"), entry("docs/new.md", 2, "s2", "f2", "pre_existing")]
 
     def test_one_review_with_markers(self):
         calls = []
@@ -605,7 +708,7 @@ class Posting(unittest.TestCase):
         self.assertTrue(all(c["side"] == "RIGHT" for c in payload["comments"]))
         self.assertIn("<!-- claude-review finding=999/1 -->", payload["comments"][0]["body"])
         self.assertIn("<!-- claude-review finding=999/2 -->", payload["comments"][1]["body"])
-        self.assertTrue(payload["comments"][0]["body"].startswith("**s1**\n\nf1"))
+        self.assertTrue(payload["comments"][0]["body"].startswith("**[important]** s1\n\nf1"))
 
     def test_refused_review_falls_back_per_comment(self):
         def run(args, stdin=None):
@@ -649,7 +752,7 @@ class Status(unittest.TestCase):
         self.assertNotIn("claude-review reviewed=", out)
 
     def test_bounded_below_githubs_limit(self):
-        f = {"file": "x", "line": 9, "summary": "S" * 400, "failure_scenario": "F" * 4000}
+        f = entry("x", 9, "S" * 400, "F" * 4000)
         many = [dict(f, reason="line outside the reviewed diff")] * 10
         out = self.render(unanchorable=many, prose="p" * 60000, findings=[f] * 10)
         self.assertLessEqual(len(out), report.MAX_STATUS)
@@ -663,11 +766,11 @@ class Status(unittest.TestCase):
         self.assertIn("conclusion `failure`", self.render(ok=False, concluded=False, conclusion="failure"))
 
     def test_fallback_unanchorable_prose_and_details(self):
-        f = {"file": "x", "line": 9, "summary": "S", "failure_scenario": "F", "reason": "line outside the reviewed diff"}
+        f = dict(entry("x", 9, "S", "F"), reason="line outside the reviewed diff")
         out = self.render(fallback=True, unanchorable=[f], prose="hello <!-- hide --> world",
-                          findings=[{"file": "x", "line": 9, "summary": "S", "failure_scenario": "F"}])
+                          findings=[entry("x", 9, "S", "F")])
         self.assertIn("`delta` had no certified review", out)
-        self.assertIn("- `x:9` — **S** F _(line outside the reviewed diff)_", out)
+        self.assertIn("- `x:9` — **[nit]** S F _(line outside the reviewed diff)_", out)
         self.assertIn("hello  world", out)
         self.assertIn("<details>", out)
         self.assertIn("<summary>Findings as JSON (1)</summary>", out)
@@ -676,27 +779,36 @@ class Status(unittest.TestCase):
 class Guarded(unittest.TestCase):
     def test_crash_still_posts_a_record(self):
         calls = []
-        real = report.extract_findings
-        report.extract_findings = lambda result: (_ for _ in ()).throw(RuntimeError("boom"))
+        real = report.agent_message
+        report.agent_message = lambda messages: (_ for _ in ()).throw(RuntimeError("boom"))
         try:
             rc = report.guarded(["--exec-file", "", "--post", "--repo", "o/r", "--pr", "7", "--sha", "c" * 40,
                                  "--run-url", "http://run"],
                                 run=lambda args, stdin=None: calls.append(args) or (0, "", ""))
         finally:
-            report.extract_findings = real
+            report.agent_message = real
         self.assertEqual(rc, 1)
         self.assertEqual(calls[0][:4], ["pr", "comment", "7", "--repo"])
         self.assertIn("**Claude review did not complete** for `ccccccc`", calls[0][-1])
 
 
-def run_files(tmp, result, modes=("default",)):
+# A review's two texts, neither with a credential: the final message, where the
+# CLI has made a numbered list of the findings, and the review agent's own.
+CLEAN_RESULT = ("I reviewed the range and found two things.\n\n2 findings (1 Important, 1 Nit):\n\n"
+                "1. Important `tools/x.sh:12`: Bad thing\n\n2. Nit `docs/new.md:9`: s\n")
+CLEAN_AGENT = fenced([entry("./tools/x.sh", 12, "Bad thing", "it leaks", "important"), entry(line=9)])
+
+
+def run_files(tmp, result, modes=("default",), agent=CLEAN_AGENT):
     """The files the workflow hands main(), for a session whose final message
-    is `result` and whose init messages name `modes` (None: no mode named);
-    returns main()'s arguments without --post."""
+    is `result`, whose init messages name `modes` (None: no mode named) and
+    whose review agent ends in `agent` (a list: the record's messages about it
+    as they are); returns main()'s arguments without --post."""
     exec_file = os.path.join(tmp, "exec.json")
     messages = [dict({"type": "system", "subtype": "init", "model": "claude-opus-5-5"},
                      **({} if mode is None else {"permissionMode": mode})) for mode in modes]
     messages += msg("Bash", {"command": "git diff a..b"}, DIFF)
+    messages += [TASK] + said(agent) if isinstance(agent, str) else agent
     messages.append({"type": "result", "result": result, "permission_denials": []})
     json.dump(messages, open(exec_file, "w"))
     expected = os.path.join(tmp, "expected.txt")
@@ -707,10 +819,6 @@ def run_files(tmp, result, modes=("default",)):
             "--sha", "b" * 40, "--base", "a" * 40, "--kind", "full", "--model", "m", "--effort", "medium",
             "--conclusion", "success", "--run-url", "http://run", "--run-id", "42",
             "--status-out", os.path.join(tmp, "status.md")]
-
-
-# Findings.RESULT without its GitHub token: a credential withholds the review.
-CLEAN_RESULT = Findings.RESULT.replace("ghp_" + "a" * 36, "a token")
 
 
 class Main(unittest.TestCase):
@@ -733,6 +841,89 @@ class Main(unittest.TestCase):
             open(expected, "a").write("unread.rs\n")
             self.assertEqual(report.main(args, run=run), 1)
             self.assertIn("- `unread.rs`", open(status).read())
+
+
+class Source(unittest.TestCase):
+    """main() on whole records: what is posted, the exit, the marker and the
+    status comment's first line, which threads.sh and yield.sh read."""
+    MARKER = "claude-review reviewed="
+
+    def main(self, agent, post_fails=False, result=CLEAN_RESULT, **kw):
+        with tempfile.TemporaryDirectory() as tmp:
+            args, posted = run_files(tmp, result, agent=agent, **kw), []
+            def run(args, stdin=None):
+                if args[0] == "api":
+                    if post_fails:
+                        return 1, "", "HTTP 502"
+                    posted.extend(json.loads(stdin)["comments"])
+                return 0, "", ""
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = report.main(args + ["--post"], run=run)
+            out = open(args[-1]).read()
+        return rc, posted, out.split("\n")[0], out
+
+    def test_the_findings_come_from_the_agent_with_their_severity(self):
+        rc, posted, line, out = self.main(CLEAN_AGENT)
+        self.assertEqual((rc, [(c["path"], c["line"]) for c in posted]), (0, [("tools/x.sh", 12)]))
+        self.assertEqual(posted[0]["body"], "**[important]** Bad thing\n\nit leaks\n\n<!-- claude-review finding=42/1 -->")
+        self.assertIn(" · 1 inline finding(s) · 1 listed in the summary · ", line)
+        self.assertIn("- `docs/new.md:9` — **[nit]** s f _(", out)
+        self.assertIn(self.MARKER, out)
+        # The prose is the final message, whole.
+        self.assertIn(CLEAN_RESULT.strip(), out)
+
+    def test_an_explicit_empty_list_is_green(self):
+        rc, posted, line, out = self.main(fenced([]), result="Code review found no issues.")
+        self.assertEqual((rc, posted), (0, []))
+        self.assertIn(" · 0 inline finding(s) · ", line)
+        self.assertIn(self.MARKER, out)
+
+    def test_a_list_that_cannot_be_read_is_red_and_shows_the_final_message(self):
+        one = fenced([entry()])
+        nested = said(one, "other", parent="toolu_01")
+        for agent, why in (([], "holds no message of the review agent"), (nested, "holds no message of the review agent"),
+                           ("no list", "holds no JSON block"), ([TASK] + said(" "), "holds a tool call or no text"),
+                           (fenced([entry(), entry(line="2")]), "entry 2 of the review agent's 2 findings is damaged"),
+                           (one + "\n" + fenced("{"), "does not parse"),
+                           ([TASK] + said(fenced([]), "first", tool=True), "holds a tool call or no text"),
+                           ([TASK] + said(one, "first") + said("no list"), "holds no JSON block"),
+                           ([TASK, TASK] + said(one), "names 2 review agents, not one")):
+            rc, posted, line, out = self.main(agent)
+            self.assertEqual((rc, posted), (1, []), why)
+            self.assertTrue(line.startswith("**Claude review incomplete** for "), why)
+            self.assertIn(" · findings not read · ", line)
+            self.assertNotIn("inline finding", line)
+            self.assertIn(why, out)
+            self.assertNotIn(self.MARKER, out)
+            self.assertNotIn("never read the diff", out)
+            self.assertIn(CLEAN_RESULT.strip(), out)
+
+    def test_findings_without_a_thread_give_no_inline_count(self):
+        outside = fenced([entry(line=9), entry(line=0)])
+        for kw in (dict(agent=outside), dict(agent=fenced([entry(line=1), entry(line=2)]), post_fails=True)):
+            rc, posted, line, _ = self.main(**kw)
+            self.assertEqual((rc, posted), (0, []))
+            self.assertIn(" · no inline findings · 2 listed in the summary · ", line)
+            self.assertIsNone(re.search("[0-9]+ inline finding", line))
+
+    def test_a_whole_number_that_is_no_line_is_listed_beside_a_posted_one(self):
+        rc, posted, line, out = self.main(fenced([entry(line=0), entry(line=2)]))
+        self.assertEqual((rc, [c["line"] for c in posted]), (0, [2]))
+        self.assertIn("- `docs/new.md:0` — ", out)
+
+    def test_a_withheld_run_gives_no_inline_count(self):
+        for kw in (dict(agent=fenced([entry(summary="ghp_" + "a" * 36)])), dict(agent=fenced([]), modes=("auto",))):
+            rc, posted, line, _ = self.main(**kw)
+            self.assertEqual((rc, posted), (1, []))
+            self.assertTrue(line.startswith("**Claude review withheld** for "))
+            self.assertIn(" · findings withheld · ", line)
+            self.assertNotIn("inline finding", line)
+
+    def test_a_longer_list_says_what_was_cut(self):
+        rc, posted, _, out = self.main(fenced([entry(line=1 + i % 2, summary=f"s{i}") for i in range(40)]))
+        self.assertEqual((rc, len(posted)), (0, report.MAX_FINDINGS))
+        self.assertIn(f"The session reported 40 findings; the first {report.MAX_FINDINGS} are handled here", out)
+        self.assertNotIn("The session reported", self.main(fenced([entry()]))[3])
 
 
 class PermissionMode(unittest.TestCase):
@@ -796,6 +987,8 @@ class PermissionMode(unittest.TestCase):
             self.assertEqual(rc, 1)
             self.assertIn("**Claude review did not complete**", open(out).read())
             self.assertNotIn("withheld", open(out).read())
+            # It shows no finding anyone could answer: close-round needs no --legacy.
+            self.assertIn(" · 0 inline finding(s) · ", open(out).read().split("\n")[0])
 
     def test_init_modes_reads_every_init_in_order(self):
         self.assertEqual(report.init_modes([{"type": "system", "subtype": "init", "permissionMode": "default"},
@@ -968,7 +1161,7 @@ class Credentials(unittest.TestCase):
         self.assertFalse(report.holds_credential(result, self.TOKEN))
         self.assertTrue(report.holds_credential(result, self.TOKEN, job))
         with tempfile.TemporaryDirectory() as tmp:
-            args = run_files(tmp, Findings.RESULT.replace("ghp_" + "a" * 36, job[4:]))
+            args = run_files(tmp, CLEAN_RESULT + job[4:])
             with mock.patch.dict(os.environ, {"GH_TOKEN": job}):
                 rc = report.main(args, run=lambda *a, **k: (0, "", ""))
             self.assertEqual(rc, 1)
@@ -1000,7 +1193,7 @@ class Credentials(unittest.TestCase):
             self.assertTrue(report.holds_credential(result, self.TOKEN), result)
 
     def test_main_withholds_inline_and_summary_and_fails(self):
-        result = Findings.RESULT.replace("ghp_" + "a" * 36, self.TOKEN)
+        result = CLEAN_RESULT + "It holds " + self.TOKEN
         self.assertIn(self.TOKEN, result)
         with tempfile.TemporaryDirectory() as tmp:
             args = run_files(tmp, result)
@@ -1017,14 +1210,37 @@ class Credentials(unittest.TestCase):
             self.assertEqual(env_seen, [None])
             out = open(args[-1]).read()
             self.assertIn("**Claude review withheld**", out)
-            self.assertIn("0 inline finding(s)", out)
+            self.assertIn("The session's final message, or its review agent's last message, holds", out)
             for absent in (self.TOKEN, "QQQQ", "claude-review reviewed=", "<details>", "I reviewed the range",
                            "Bad", "docs/new.md:9"):
                 self.assertNotIn(absent, out)
 
+    def test_a_credential_only_in_the_review_agents_message_withholds(self):
+        # In each typed field that is posted, as written and as a JSON escape
+        # (which only decoding the block exposes); the final message is clean.
+        # The last form also sits in a message no finding is read from.
+        escaped = json.dumps(self.TOKEN).replace("QQQQ", (chr(92) + "u0051") * 4)
+        forms = [fenced([entry(**{k: "x " + self.TOKEN})]) for k in ("file", "summary", "failure_scenario")]
+        forms += [fenced([entry(summary="TOKEN")]).replace('"TOKEN"', escaped), [TASK, TASK] + said("x " + self.TOKEN)]
+        for agent in forms:
+            with tempfile.TemporaryDirectory() as tmp:
+                args, calls = run_files(tmp, CLEAN_RESULT, agent=agent), []
+                def run(args, stdin=None):
+                    calls.append(args[:2])
+                    return 0, "", ""
+                with mock.patch.dict(os.environ, {"REVIEW_OAUTH_TOKEN": self.TOKEN}), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    rc = report.main(args + ["--post"], run=run)
+                out = open(args[-1]).read()
+            self.assertEqual((rc, calls), (1, [["pr", "comment"]]), agent)
+            self.assertIn("**Claude review withheld**", out, agent)
+            for absent in ("QQQQ", "I reviewed the range", "claude-review reviewed="):
+                self.assertNotIn(absent, out, agent)
+
     def test_a_credential_shape_withholds_a_certified_review(self):
         with tempfile.TemporaryDirectory() as tmp:
-            args = run_files(tmp, Findings.RESULT)  # its ghp_ token, which redaction alone would hide
+            # A ghp_ token, which redaction alone would hide.
+            args = run_files(tmp, CLEAN_RESULT + "token ghp_" + "a" * 36 + " leaks")
             self.assertEqual(report.main(args, run=lambda *a, **k: (0, "", "")), 1)
             out = open(args[-1]).read()
             self.assertIn("**Claude review withheld**", out)
@@ -1259,7 +1475,8 @@ class WriteDiffs(unittest.TestCase):
                 f.write(b"".join(n + b"\n" for n in names))
             exec_file = os.path.join(self.tmp.name, "exec.json")
             with open(exec_file, "w") as f:
-                json.dump([INIT] + msg("Bash", {"command": "git diff a..b"}, f"diff --git a/{header} b/{header}\n+x\n"), f)
+                json.dump([INIT, TASK] + msg("Bash", {"command": "git diff a..b"}, f"diff --git a/{header} b/{header}\n+x\n")
+                          + said(fenced([])), f)
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
                 report.main(["--exec-file", exec_file, "--expected", expected, "--kind", "full", "--pr", "5",
@@ -1404,4 +1621,13 @@ class WriteDiffs(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main(verbosity=1)
+    outcome = unittest.main(verbosity=1, exit=False).result
+    failed = len(outcome.failures) + len(outcome.errors) + len(outcome.unexpectedSuccesses)
+    # A fixture fault (setUpClass, a module's) is an error with no TestCase: no
+    # counts are written, and panoptest reads instrument_error.
+    fixture_fault = any(not isinstance(test, unittest.TestCase) for test, _ in outcome.errors)
+    counts = os.environ.get("PANOPTEST_COUNTS_FILE")
+    if counts and not fixture_fault:
+        with open(counts, "w", encoding="utf-8") as f:
+            json.dump({"run": outcome.testsRun - len(outcome.skipped), "failed": failed}, f)
+    sys.exit(0 if failed == 0 else 1)

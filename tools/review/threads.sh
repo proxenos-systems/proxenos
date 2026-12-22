@@ -24,9 +24,12 @@
 #       Refuses, naming them, while a finding is unanswered or awaits a ruling.
 #       A run that posted inline findings none of which carries its marker is
 #       from before the markers: --legacy minimizes anyway (it checks nothing);
-#       a run that posted nothing inline needs no flag. Findings listed only in
-#       the status comment have no thread: answer them in a summary-reply
-#       comment and pass its id; nothing checks those answers.
+#       a run whose status line gives no inline count needs --legacy too,
+#       because no thread holds its answers: its findings could not be read
+#       or were withheld, or all lie outside the diff. A run with "0 inline
+#       finding(s)" needs no flag. Findings listed only in the status comment
+#       have no thread: answer them in a summary-reply comment and pass its
+#       id; nothing checks those answers.
 #   tools/review/threads.sh unminimize <issue-comment-id>
 #
 # The answer of a finding is its LATEST reply that starts with one of the three
@@ -187,12 +190,12 @@ cmd_close_round() {
         | "\(.id) \(.node_id) \((.body | split("\n")[0] | capture("(?<n>[0-9]+) inline finding") | .n) // "-")"')
   [ -n "$status" ] || die "no status comment of run $run on #$pr"
   read -r _ _ inline <<<"$status"
-  # No marked thread is fine for a run that posted nothing inline (its listed
-  # findings are answered in the summary comment); otherwise it is a run from
-  # before the markers, and only --legacy closes it.
+  # No marked thread is fine for a run that says "0 inline finding(s)". Any
+  # other is a run from before the markers, or one whose findings have no
+  # thread (report.py then writes no count), and only --legacy closes it.
   if [ "$marked" = 0 ] && [ "$legacy" = 0 ] && [ "$inline" != 0 ]; then
     why="a run from before the markers"
-    [ "$inline" != - ] || why="a run from before the markers, or one whose Report step failed before counting"
+    [ "$inline" != - ] || why="its findings could not be read or were withheld, or all lie outside the diff; or it is from before the markers, or its Report step failed before counting"
     echo "threads.sh: run $run posted ${inline/#-/an unknown number of} inline finding(s) and none carries its finding marker ($why); --legacy closes it without checking" >&2
     exit 2
   fi

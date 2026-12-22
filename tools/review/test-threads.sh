@@ -139,10 +139,15 @@ thread() {
 }
 # status <scenario> <comment id> <login> <run id> [inline count|-] [run the
 # body's prose links]: an issue comment naming that run on its first line, as
-# the Report step's do; `-` (the default) leaves the inline count out.
+# the Report step's do; `-` (the default) leaves the inline count out, and
+# words stand as they are.
 status() {
   local prose="Summary." count=""
-  [ "${5:--}" = - ] || count=" · $5 inline finding(s)"
+  case "${5:--}" in
+    -) ;;
+    *[!0-9]*) count=" · $5" ;;
+    *) count=" · $5 inline finding(s)" ;;
+  esac
   [ -z "${6:-}" ] || prose="Summary; see the earlier [run](https://github.com/o/r/actions/runs/$6)."
   jq --argjson id "$2" --arg who "$3" --arg run "$4" --arg count "$count" --arg prose "$prose" \
     '. + [{id: $id, node_id: ("IC_" + ($id|tostring)), user: {login: $who},
@@ -264,6 +269,18 @@ row close-no-markers 2 'close-round 1 79' 'run 79 posted 3 inline finding(s) and
 scenario close-no-markers-no-count
 status close-no-markers-no-count 905 'github-actions[bot]' 82
 row close-no-markers-no-count 2 'close-round 1 82' 'run 82 posted an unknown number of inline finding(s)'
+
+# report.py's three first lines for findings that have no thread.
+for words in 'findings not read' 'findings withheld' 'no inline findings · 3 listed in the summary'; do
+  name="close-${words%% ·*}"; name="${name// /-}"
+  scenario "$name"
+  status "$name" 905 'github-actions[bot]' 82 "$words"
+  row "$name" 2 'close-round 1 82' 'its findings could not be read or were withheld, or all lie outside the diff' '--legacy closes it'
+  scenario "$name-legacy"
+  status "$name-legacy" 905 'github-actions[bot]' 82 "$words"
+  put "$name-legacy" want_minimized '905\n558\n'
+  row "$name-legacy" 0 'close-round 1 82 558 --legacy' 'round 82 closed'
+done
 
 scenario close-zero-inline
 status close-zero-inline 906 'github-actions[bot]' 81 0
