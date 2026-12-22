@@ -20,6 +20,7 @@ use proxenos_routing::{AliasTarget, CapabilityClass, PolicyPreset};
 use tokio_util::sync::CancellationToken;
 
 use crate::common::Harness;
+use crate::common::failing_pools::FailingListPools;
 
 const MODEL: &str = "qwen3.8-flash-next-vllm";
 const PEER: &str = "6f1c2a9e-0d4b-4c1a-9f2e-3b7d5a8c1e42";
@@ -623,6 +624,61 @@ async fn a_present_peers_down_backend_does_not_hide_the_asleep_peer() {
     assert!(!msg.contains("(b20d7c55)"), "does not swap in B: {msg}");
     assert_eq!(outcomes(&h).await, ["no_eligible"]);
     s.stop().await;
+}
+
+// --- the down check cannot read the pools ------------------------------------
+
+/// owed release-readiness/t13/35: the engine already answered a `503` naming
+/// the asleep peer the model resolved through. The down check then cannot read
+/// the pools, and that `503` stands: a failed read is no news of a restart.
+#[tokio::test]
+async fn a_failed_pool_read_keeps_the_503_naming_the_asleep_peer() {
+    let h = Harness::new().await;
+    let local = h
+        .register_backend(NOWHERE, BackendKind::Vllm, MODEL, (0.0, 0.0))
+        .await;
+    mark_down(&h, &local).await;
+    let peer = Peer::new().await;
+    let fleet = Arc::new(FleetView::new(POLL));
+    peer.pull_into(&fleet).await;
+    fleet.sync_presence(&HashMap::new());
+    let mut state = h.state_with_fleet(PolicyPreset::PreferCheapest, fleet);
+    let pools = FailingListPools::over(h.pools.clone());
+    state.pool_registry = pools.clone();
+    let s = Served::new(state).await;
+    let (status, retry_after, body) = s.ask(true, MODEL).await;
+    assert_eq!((status, retry_after), (503, None), "{body}");
+    assert!(message(true, &body).contains("(6f1c2a9e)"), "{body}");
+    assert_eq!(pools.failed(), 1, "the down check tried to read");
+    assert_eq!(outcomes(&h).await, ["no_eligible"]);
+    s.stop().await;
+}
+
+/// owed release-readiness/t13/35: where the answer would be a `404`, a failed
+/// read is a `500`. It cannot tell "never existed" from "restarting", and a
+/// client retries a `5xx`. Both paths to that `404`: a model that resolves to
+/// nothing (`unresolved`), and an alias whose model has no pool to route to
+/// (`no_eligible`).
+#[tokio::test]
+async fn a_failed_pool_read_answers_500_where_the_answer_would_be_404() {
+    for (model, outcome) in [(MODEL, "unresolved"), ("hermes-main", "no_eligible")] {
+        let h = Harness::new().await;
+        let b = h
+            .register_backend(NOWHERE, BackendKind::Vllm, MODEL, (0.0, 0.0))
+            .await;
+        mark_down(&h, &b).await;
+        h.set_model_alias("hermes-main", MODEL).await;
+        let mut state = h.state(PolicyPreset::PreferCheapest);
+        let pools = FailingListPools::over(h.pools.clone());
+        state.pool_registry = pools.clone();
+        let s = Served::new(state).await;
+        let (status, retry_after, body) = s.ask(true, model).await;
+        assert_eq!((status, retry_after), (500, None), "{outcome}: {body}");
+        assert_eq!(message(true, &body), "registry read failed", "{outcome}");
+        assert_eq!(pools.failed(), 1, "{outcome}: the down check tried to read");
+        assert_eq!(outcomes(&h).await, [outcome]);
+        s.stop().await;
+    }
 }
 
 // --- Any and class aliases ----------------------------------------------------
