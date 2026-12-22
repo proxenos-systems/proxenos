@@ -46,6 +46,10 @@ windows-sys = { workspace = true, features = [
     "Win32_Storage_Vhd",
     "Win32_Storage_FileSystem",
     "Win32_System_IO",
+    # `program_files_dir` (owed release-readiness/t9/20): SHGetKnownFolderPath
+    # and the CoTaskMemFree of its result.
+    "Win32_UI_Shell",
+    "Win32_System_Com",
 ] }
 # `rt`: `tokio::task::spawn_blocking` for the blocking WinSock accept (the per-UVM
 # control listener accepts ~once; tokio/IOCP integration of an AF_HYPERV socket is
