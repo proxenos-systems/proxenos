@@ -139,11 +139,11 @@ impl CapabilityStore {
     /// What a session close needs from each LIVE capability bound to
     /// `session`, one entry per row (owed/release-readiness/t13/15).
     ///
-    /// It never reads the grant, and a row it cannot read is its own `Err`,
-    /// with the id as stored (or `unreadable`). [`Self::list_by_session`]
-    /// decodes every row whole and stops at the first it cannot, so one grant
-    /// written by a newer daemon would leave every other capability of a closing
-    /// session live.
+    /// It never reads the grant, and a row whose id or owner it cannot read is
+    /// its own `Err`, with the id as stored (or `unreadable`).
+    /// [`Self::list_by_session`] decodes every row whole and stops at the first
+    /// it cannot, so one grant written by a newer daemon would leave every other
+    /// capability of a closing session live.
     pub(crate) async fn list_live_for_close(
         &self,
         session: SessionId,
@@ -514,23 +514,28 @@ impl TemplateRow {
 /// and to name each one's owner on its rows.
 pub(crate) struct LiveCapability {
     pub(crate) id: CapabilityId,
-    pub(crate) parent_id: Option<CapabilityId>,
+    /// Its own `Result`: a close can revoke the row without it.
+    pub(crate) parent_id: Result<Option<CapabilityId>, CapabilityError>,
     pub(crate) owner_user: UserId,
 }
 
 impl LiveCapability {
     fn read(row: &sqlx::sqlite::SqliteRow) -> Result<Self, CapabilityError> {
         let id: String = row.try_get("id")?;
-        let parent_id: Option<String> = row.try_get("parent_id")?;
         let owner_user: String = row.try_get("owner_user")?;
         Ok(Self {
             id: CapabilityId(parse_uuid(&id, "capability id")?),
-            parent_id: parent_id
-                .map(|s| parse_uuid(&s, "capability parent_id"))
-                .transpose()?
-                .map(CapabilityId),
+            parent_id: Self::read_parent(row),
             owner_user: UserId(parse_uuid(&owner_user, "owner_user")?),
         })
+    }
+
+    fn read_parent(row: &sqlx::sqlite::SqliteRow) -> Result<Option<CapabilityId>, CapabilityError> {
+        let parent_id: Option<String> = row.try_get("parent_id")?;
+        Ok(parent_id
+            .map(|s| parse_uuid(&s, "capability parent_id"))
+            .transpose()?
+            .map(CapabilityId))
     }
 }
 

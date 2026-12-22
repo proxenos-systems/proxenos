@@ -1911,22 +1911,7 @@ async fn a_session_close_revokes_past_a_row_it_cannot_read() {
             .await
             .unwrap();
         issue("after").await.unwrap();
-        // The column has a foreign key, so only a connection with enforcement
-        // off can store this (as in
-        // `malformed_uuid_columns_report_their_own_context`).
-        let mut conn = store.pool().acquire().await.unwrap();
-        sqlx::query("PRAGMA foreign_keys = OFF")
-            .execute(&mut *conn)
-            .await
-            .unwrap();
-        sqlx::query(&format!(
-            "UPDATE capabilities SET owner_user = {stored} WHERE id = ?"
-        ))
-        .bind(damaged.id.0.to_string())
-        .execute(&mut *conn)
-        .await
-        .unwrap();
-        drop(conn);
+        damage(&store, damaged.id, "owner_user", stored).await;
 
         let closed = engine
             .revoke_session_capabilities(session, "session close")
@@ -1942,6 +1927,219 @@ async fn a_session_close_revokes_past_a_row_it_cannot_read() {
             "{stored}: every other row is revoked"
         );
     }
+}
+
+/// Store `stored`, a SQL literal, in `column` of `id`'s row, as damage could.
+/// These columns have foreign keys, so only a connection with enforcement off
+/// can (as in `malformed_uuid_columns_report_their_own_context`); it goes back
+/// to the pool with enforcement on again.
+async fn damage(store: &Store, id: CapabilityId, column: &str, stored: &str) {
+    let mut conn = store.pool().acquire().await.unwrap();
+    for sql in [
+        "PRAGMA foreign_keys = OFF".to_string(),
+        format!(
+            "UPDATE capabilities SET {column} = {stored} WHERE id = '{}'",
+            id.0
+        ),
+        "PRAGMA foreign_keys = ON".to_string(),
+    ] {
+        sqlx::query(&sql).execute(&mut *conn).await.unwrap();
+    }
+}
+
+/// owed/release-readiness/t13/15: a row whose parent id alone cannot be read
+/// is walked as a root, so the close revokes it and its child in another
+/// session, which no other walk reaches. The error is still returned.
+#[tokio::test]
+async fn a_session_close_revokes_a_row_whose_parent_id_it_cannot_read() {
+    for (stored, error) in [
+        ("'not-a-uuid'", "stored capability parent_id is not a UUID"),
+        ("X'FF'", "error occurred while decoding column"),
+    ] {
+        let (_tmp, store, engine) = open_engine().await;
+        let (user, session) = seed_user_session(store.pool()).await;
+        let (_, other_session) = seed_user_session(store.pool()).await;
+        let damaged = close_fixture_cap(&engine, user, session, "damaged").await;
+        close_fixture_child(&engine, damaged, session, other_session, "child").await;
+        damage(&store, damaged, "parent_id", stored).await;
+
+        let closed = engine
+            .revoke_session_capabilities(session, "session close")
+            .await
+            .unwrap_err();
+
+        assert!(
+            closed.to_string().contains(error),
+            "{stored}: the damaged column's own error, got {closed:?}"
+        );
+        for session in [session, other_session] {
+            assert_eq!(
+                live_in_session(&store, session).await,
+                Vec::<String>::new(),
+                "{stored}"
+            );
+        }
+    }
+}
+
+/// owed/release-readiness/t13/15: damaged parent ids can leave a live row with
+/// no root above it: one that is its own parent, or two that name each other.
+/// The close revokes them, and a child in another session, all the same.
+#[tokio::test]
+async fn a_session_close_revokes_a_parent_loop_that_has_no_root() {
+    for looped in [1, 2] {
+        let (_tmp, store, engine) = open_engine().await;
+        let (user, session) = seed_user_session(store.pool()).await;
+        let (_, other_session) = seed_user_session(store.pool()).await;
+        let mut ids = Vec::new();
+        for _ in 0..looped {
+            ids.push(close_fixture_cap(&engine, user, session, "in the loop").await);
+        }
+        close_fixture_child(&engine, ids[0], session, other_session, "child").await;
+        for (i, id) in ids.iter().enumerate() {
+            damage_parent(&store, *id, ids[(i + 1) % looped]).await;
+        }
+
+        let count = engine
+            .revoke_session_capabilities(session, "session close")
+            .await
+            .unwrap();
+
+        assert_eq!(count as usize, looped + 1, "a loop of {looped}");
+        for session in [session, other_session] {
+            assert_eq!(
+                live_in_session(&store, session).await,
+                Vec::<String>::new(),
+                "a loop of {looped}"
+            );
+        }
+    }
+}
+
+/// owed/release-readiness/t13/15: one unreadable id fails the walk from every
+/// row above it. The close then tries the rows below the root one by one, so a
+/// sound child does not stay live with the root, whether it is tried before or
+/// after the row whose own walk fails, and whether the id is text that is not a
+/// UUID or no text at all.
+#[tokio::test]
+async fn a_session_close_revokes_the_sound_child_of_a_root_it_cannot_revoke() {
+    for (stored, error) in [
+        ("'not-a-uuid'", "stored capability id is not a UUID"),
+        ("X'FF'", "error occurred while decoding column"),
+    ] {
+        for order in [["middle", "sound"], ["sound", "middle"]] {
+            let (_tmp, store, engine) = open_engine().await;
+            let (user, session) = seed_user_session(store.pool()).await;
+            let root = close_fixture_cap(&engine, user, session, "root").await;
+            let mut middle = root;
+            for label in order {
+                let id = close_fixture_child(&engine, root, session, session, label).await;
+                if label == "middle" {
+                    middle = id;
+                }
+            }
+            let unreadable =
+                close_fixture_child(&engine, middle, session, session, "unreadable").await;
+            damage(&store, unreadable, "id", stored).await;
+
+            let closed = engine
+                .revoke_session_capabilities(session, "session close")
+                .await
+                .unwrap_err();
+
+            assert!(closed.to_string().contains(error), "{stored}: {closed:?}");
+            let mut live = live_in_session(&store, session).await;
+            live.sort();
+            assert_eq!(
+                live,
+                ["middle", "root", "unreadable"],
+                "{stored}, {order:?}: the sound child is revoked"
+            );
+        }
+    }
+}
+
+/// Past the roots, the close stops at the first walk the database fails: with
+/// the database locked, each try waits out the busy timeout while the close
+/// holds every mint out. (A damaged row does not stop it: the test above.)
+/// Three rows that are their own parents have no root, and a trigger refuses
+/// one of them, each in turn. The close's read declares no order; what each
+/// run leaves live says how far it got, and together they must be one row, two
+/// and three, whichever order it is.
+#[tokio::test]
+async fn a_session_close_stops_past_the_roots_when_the_database_fails() {
+    let mut left = Vec::new();
+    for refused in 0..3 {
+        let (_tmp, store, engine) = open_engine().await;
+        let (user, session) = seed_user_session(store.pool()).await;
+        let mut ids = Vec::new();
+        for _ in 0..3 {
+            let id = close_fixture_cap(&engine, user, session, "its own parent").await;
+            damage_parent(&store, id, id).await;
+            ids.push(id);
+        }
+        sqlx::query(&format!(
+            "CREATE TRIGGER refuse_one_revoke BEFORE UPDATE OF revoked_at ON capabilities \
+             WHEN OLD.id = '{}' BEGIN SELECT RAISE(ABORT, 'refused'); END",
+            ids[refused].0
+        ))
+        .execute(store.pool())
+        .await
+        .unwrap();
+
+        let closed = engine
+            .revoke_session_capabilities(session, "session close")
+            .await
+            .unwrap_err();
+
+        assert!(closed.to_string().contains("refused"), "{closed:?}");
+        left.push(live_in_session(&store, session).await.len());
+    }
+    left.sort();
+    assert_eq!(left, [1, 2, 3], "nothing is tried after the refused walk");
+}
+
+/// A live capability bound to `session`.
+async fn close_fixture_cap(
+    engine: &CapabilityEngineImpl,
+    user: UserId,
+    session: SessionId,
+    label: &str,
+) -> CapabilityId {
+    engine
+        .issue(
+            CapabilityGrant::SystemMetadata,
+            CapabilityBinding::Session(session),
+            user,
+            session,
+            None,
+            label.into(),
+        )
+        .await
+        .unwrap()
+        .id
+}
+
+/// A live child of `parent`, attenuated in `session` and bound to `bound_to`.
+async fn close_fixture_child(
+    engine: &CapabilityEngineImpl,
+    parent: CapabilityId,
+    session: SessionId,
+    bound_to: SessionId,
+    label: &str,
+) -> CapabilityId {
+    engine
+        .attenuate(
+            parent,
+            CapabilityGrant::SystemMetadata,
+            CapabilityBinding::Session(bound_to),
+            session,
+            None,
+            label.into(),
+        )
+        .await
+        .unwrap()
+        .id
 }
 
 /// How long a walk over a parent loop may take before its test fails. A walk
