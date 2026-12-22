@@ -300,29 +300,41 @@ impl Posture {
     pub fn log(&self, container_allowed: bool) {
         let residuals: Vec<&str> = self.residuals.iter().map(|r| r.describe()).collect();
         let refusals: Vec<&str> = self.refusals.iter().map(|r| r.describe()).collect();
-        match self.startup_line(container_allowed) {
+        let line = self.startup_line(container_allowed);
+        // `tracing` fixes an event's level at compile time, so the tabled
+        // [`StartupLine::level`] picks between two events.
+        macro_rules! at_its_level {
+            ($($event:tt)*) => {
+                if line.level() == tracing::Level::WARN {
+                    tracing::warn!($($event)*)
+                } else {
+                    tracing::info!($($event)*)
+                }
+            };
+        }
+        match line {
             StartupLine::Off {
                 root_unsupported: false,
-            } => tracing::info!(
+            } => at_its_level!(
                 container_tier = "off (opt-in)",
                 "native-Linux container tier: {CONTAINER_OPT_IN_RULE}; `proxenos-doctor \
                  sandbox` reports this host's container prerequisites"
             ),
             StartupLine::Off {
                 root_unsupported: true,
-            } => tracing::warn!(
+            } => at_its_level!(
                 container_tier = "off (opt-in)",
                 mode = self.mode.as_str(),
                 residual = Residual::RootModeUnsupported.describe(),
                 "native-Linux container tier: {CONTAINER_OPT_IN_RULE}; this daemon runs as root"
             ),
-            StartupLine::Clean => tracing::info!(
+            StartupLine::Clean => at_its_level!(
                 container_tier = "on",
                 mode = self.mode.as_str(),
                 guarantee = self.guarantee.describe(),
                 "native-Linux sandbox posture"
             ),
-            StartupLine::Degraded => tracing::warn!(
+            StartupLine::Degraded => at_its_level!(
                 container_tier = "on",
                 mode = self.mode.as_str(),
                 guarantee = self.guarantee.describe(),
@@ -378,6 +390,22 @@ pub enum StartupLine {
         /// The root-mode residual is present.
         root_unsupported: bool,
     },
+}
+
+impl StartupLine {
+    /// The level [`Posture::log`] writes this line at.
+    pub fn level(self) -> tracing::Level {
+        match self {
+            StartupLine::Clean
+            | StartupLine::Off {
+                root_unsupported: false,
+            } => tracing::Level::INFO,
+            StartupLine::Degraded
+            | StartupLine::Off {
+                root_unsupported: true,
+            } => tracing::Level::WARN,
+        }
+    }
 }
 
 /// The `unavailable` text for a rootless create that failed inside
@@ -812,6 +840,22 @@ mod tests {
             ("root, on", &root, true, StartupLine::Degraded),
         ] {
             assert_eq!(posture.startup_line(allowed), want, "{label}");
+        }
+    }
+
+    /// owed/release-readiness/t7/10: a line that carries a caveat WARNs, and
+    /// no other does.
+    #[test]
+    fn the_startup_level_follows_the_line() {
+        use tracing::Level;
+        let off = |root_unsupported| StartupLine::Off { root_unsupported };
+        for (line, want) in [
+            (StartupLine::Clean, Level::INFO),
+            (StartupLine::Degraded, Level::WARN),
+            (off(false), Level::INFO),
+            (off(true), Level::WARN),
+        ] {
+            assert_eq!(line.level(), want, "{line:?}");
         }
     }
 
