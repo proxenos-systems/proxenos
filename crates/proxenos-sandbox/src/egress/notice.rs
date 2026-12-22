@@ -182,11 +182,14 @@ enum Target {
     /// The container tier: the file in the sandbox's control directory,
     /// `<state_dir>/sandbox-sockets/<id>`, which the guest sees read-only at
     /// `/run/proxenos`. The lock covers the key map, the render, the compare
-    /// and the write of every publish.
+    /// and the write of every publish. It is an async lock, taken BEFORE the
+    /// blocking thread that writes, so one sandbox's refusals hold at most one
+    /// such thread between them, however many wait
+    /// (owed/release-readiness/t13/53).
     #[cfg(unix)]
     ControlDir {
         dir: std::path::PathBuf,
-        state: std::sync::Mutex<FileState>,
+        state: Arc<tokio::sync::Mutex<FileState>>,
     },
     /// The VM tiers: the latest-value slot the control channel's owner task
     /// drains as tag 21. The lock covers the key map, the render and the
@@ -219,7 +222,7 @@ impl EgressNotice {
     pub fn control_dir(dir: std::path::PathBuf) -> Self {
         Self(Arc::new(Target::ControlDir {
             dir,
-            state: std::sync::Mutex::new(FileState::default()),
+            state: Arc::default(),
         }))
     }
 
@@ -299,14 +302,15 @@ impl EgressNotice {
                 }))
             }
             #[cfg(unix)]
-            Target::ControlDir { .. } => {
+            Target::ControlDir { dir, state } => {
                 // The blocking half owns the lock for its whole body — the
                 // record, the render, the compare, the write and the rename:
                 // a caller cancelled mid-publish cannot leave a half-published
                 // file, and no file is rendered outside the lock that orders
                 // its write.
-                let target = Arc::clone(&self.0);
-                tokio::task::spawn_blocking(move || target.write_control_dir(key))
+                let mut state = Arc::clone(state).lock_owned().await;
+                let dir = dir.clone();
+                tokio::task::spawn_blocking(move || state.publish(&dir, key))
                     .await
                     .map_err(std::io::Error::other)?
                     .map(Some)
@@ -320,39 +324,31 @@ impl EgressNotice {
     /// publish to a CONTAINER notice blocks, before its staging file even
     /// exists, until the hold drops — for the pin that a refusal is not
     /// answered while its notice is still being written. `None` for a VM
-    /// slot, which has no writer to hold.
+    /// slot, which has no writer to hold. Panics if a publish is running.
     #[cfg(all(unix, any(test, feature = "test-seams")))]
     pub fn hold_writer(&self) -> Option<EgressNoticeWriterHold<'_>> {
         match &*self.0 {
             Target::ControlDir { state, .. } => Some(EgressNoticeWriterHold(
-                state
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+                state.try_lock().expect("no publish is running"),
             )),
             Target::Slot { .. } | Target::Undeliverable => None,
         }
     }
 }
 
-impl Target {
+#[cfg(unix)]
+impl FileState {
     /// The container tier's write, under the one lock: record `key` at now,
     /// render the whole file, coalesce a byte-identical render, else publish
     /// it through the control directory's shared writer.
-    #[cfg(unix)]
-    fn write_control_dir(&self, key: NoticeKey) -> std::io::Result<Published> {
-        let Self::ControlDir { dir, state } = self else {
-            unreachable!("only a ControlDir notice is written to a directory");
-        };
-        let mut state = state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        record(&mut state.keys, key, OffsetDateTime::now_utc());
-        let content = render(&state.keys);
-        if state.last.as_deref() == Some(content.as_str()) {
+    fn publish(&mut self, dir: &std::path::Path, key: NoticeKey) -> std::io::Result<Published> {
+        record(&mut self.keys, key, OffsetDateTime::now_utc());
+        let content = render(&self.keys);
+        if self.last.as_deref() == Some(content.as_str()) {
             return Ok(Published::Coalesced);
         }
         crate::agent::write_control_dir_file(dir, super::EGRESS_REFUSAL_FILENAME, &content)?;
-        state.last = Some(content);
+        self.last = Some(content);
         Ok(Published::Replaced)
     }
 }
@@ -361,7 +357,7 @@ impl Target {
 #[cfg(all(unix, any(test, feature = "test-seams")))]
 pub struct EgressNoticeWriterHold<'a>(
     #[allow(dead_code, reason = "held for its Drop, never read")]
-    std::sync::MutexGuard<'a, FileState>,
+    tokio::sync::MutexGuard<'a, FileState>,
 );
 
 #[cfg(all(unix, any(test, feature = "test-seams")))]
@@ -922,6 +918,55 @@ mod control_dir_tests {
                 .collect();
             assert_eq!(groups, ["group=python", "group=rust"], "{content}");
         }
+    }
+
+    /// owed/release-readiness/t13/53: refusals that wait for their sandbox's
+    /// notice take no blocking thread while they wait. The pool here has ONE,
+    /// so with the lock taken on that thread the first refusal would hold it
+    /// and the unrelated task would never run.
+    #[test]
+    fn refusals_waiting_for_the_writer_hold_no_blocking_thread() {
+        const REFUSALS: usize = 32;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .max_blocking_threads(1)
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let dir = tempfile::tempdir().unwrap();
+            let notice = EgressNotice::control_dir(dir.path().to_path_buf());
+            let hold = notice.hold_writer().expect("a container notice");
+            let started = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let publishes: Vec<_> = (0..REFUSALS)
+                .map(|_| {
+                    let (notice, started) = (notice.clone(), started.clone());
+                    tokio::spawn(async move {
+                        started.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        notice.refused("pypi.org", 443, "internal").await
+                    })
+                })
+                .collect();
+            // On this one-thread runtime a started refusal has run to its
+            // first wait by the time this task runs again.
+            while started.load(std::sync::atomic::Ordering::SeqCst) < REFUSALS {
+                tokio::task::yield_now().await;
+            }
+            let other = tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                tokio::task::spawn_blocking(|| ()),
+            )
+            .await;
+            // Released before the assert: a red must not leave the pool's
+            // thread blocked, or dropping the runtime would hang.
+            drop(hold);
+            for publish in publishes {
+                assert!(publish.await.unwrap().unwrap().is_some());
+            }
+            assert!(
+                other.is_ok(),
+                "a refusal held the only blocking thread while it waited"
+            );
+        });
     }
 
     /// A held writer stalls a publish before its staging file exists;

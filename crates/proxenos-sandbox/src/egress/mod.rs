@@ -132,11 +132,10 @@ const HEAD_READ_DEADLINE: Duration = Duration::from_secs(30);
 /// `MAX_INFLIGHT_EGRESS` permit until the OS resolver gives up, so the
 /// lookups in flight never exceed that cap. They are not the pool's only
 /// tenant on this path: since `future/0214` a container-tier refusal also
-/// takes one blocking thread to publish its notice line while it holds the
-/// same permit, so a flood of stalled names can briefly hold up to
-/// 2 × `MAX_INFLIGHT_EGRESS` = 512 blocking threads — the runtime's whole
-/// pool, shared with the VM backends (owed/release-readiness/t13/53). The
-/// value is
+/// takes a blocking thread to publish its notice line, but only ONE at a time
+/// for each sandbox (the notice's lock is taken first), so one sandbox's flood
+/// of stalled names holds at most `MAX_INFLIGHT_EGRESS` + 1 = 257 of the
+/// runtime's 512 blocking threads, which the VM backends share. The value is
 /// `HEAD_READ_DEADLINE`'s (the #786 review's F6; the operator's ruling
 /// rr-main-findings-2).
 const RESOLVE_DEADLINE: Duration = Duration::from_secs(30);
