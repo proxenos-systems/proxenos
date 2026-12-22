@@ -36,9 +36,9 @@
 # warm layer cache, produce byte-identical output (measured on Odin,
 # release-readiness/T9; a cold-cache pair is unmeasured here). Two rebuilds
 # on DIFFERENT machines would additionally need the same rustc, musl-target,
-# tar and zstd versions, the same pinned Debian digest, the same
-# PROXENOS_BASE_IMAGE_ZSTD_LEVEL and the same apt mirror state; that is not
-# claimed today (owed/release-readiness/t9/03).
+# tar and zstd versions, the same container engine, the same pinned Debian
+# digest, the same PROXENOS_BASE_IMAGE_ZSTD_LEVEL and the same apt mirror
+# state; that is not claimed today (owed/release-readiness/t9/03).
 # Drift in the daemon's embedded hash means an input changed or the mirror
 # moved.
 #
@@ -96,9 +96,9 @@ echo "build-base-image: compiling proxenos-agent-entrypoint (musl, release)" >&2
 #      out differently. Set here because cargo looks for .cargo/config.toml
 #      from the current directory, so the entrypoint crate's is not read.
 #
-# Verified: two builds to different fingerprint target dirs yield an
-# identical SHA-256 and build-id, with no host path or fingerprint leaking
-# into the binary.
+# Verified: two builds to different target dirs yield an identical SHA-256,
+# with no host path or fingerprint leaking into the binary. (Linked with
+# rust-lld, it carries no GNU build-id.)
 ENTRYPOINT_RUSTFLAGS="-Ccodegen-units=1"
 _add_remap() {  # remap $1 -> $2 in both literal and realpath form
     ENTRYPOINT_RUSTFLAGS+=" --remap-path-prefix=$1=$2"

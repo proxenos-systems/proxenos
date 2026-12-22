@@ -276,14 +276,21 @@ included, nothing is claimed.
 Across hosts, two causes are fixed and two are open
 (`owed/release-readiness/t9/03`). Measured 2026-12-21, one commit, before the
 fix: an Odin and a CI Firecracker rootdisk with equal package versions differed
-in the entrypoint alone, because the x86_64 musl link went through the host's
-`cc`. Linked with `rust-lld`, the entrypoint is one binary on Odin (GCC 16) and
-in a Debian container there (GCC 14). A CI build with the fix is not compared
-yet. An empty `/etc/hosts`, which some container engines add on export, is
-scrubbed. Two causes stay open. A build with an empty layer cache picks up the
-apt mirror's current packages, so two such builds days apart can differ. And a
-toolchain with the `rust-src` component puts other std source paths into the
-entrypoint (seen on a Mac; Odin and CI do not have the component).
+in the entrypoint alone (paths and file contents compared), because the x86_64
+musl link went through the host's `cc`. Linked with `rust-lld`, the entrypoint
+is one binary on Odin (GCC 16) and in a Debian container there (GCC 14). A CI
+build with the fix is not compared yet. An empty `/etc/hosts`, which some
+container engines add on export, is scrubbed. Two known causes stay open. A
+build with an empty layer cache picks up the apt mirror's current packages, so
+two such builds days apart can differ. And a toolchain with the `rust-src`
+component puts other std source paths into the entrypoint (seen on a Mac, not
+in Odin's or CI's binary).
+
+Compare images built with the same container engine. Odin and CI use podman;
+the scripts fall back to docker where podman is absent, and a docker export
+changes more than the scrub covers: it also adds `/.dockerenv`, an `/etc/mtab`
+link and entries under `/dev`, and empties `/etc/hostname` and
+`/etc/resolv.conf` (measured with Docker 29.10.2 on the pinned base image).
 
 Reproducibility levers:
 
