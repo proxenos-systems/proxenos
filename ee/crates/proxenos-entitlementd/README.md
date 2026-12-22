@@ -226,10 +226,11 @@ clock. Each sweep logs one `retention_sweep` line with counts per rail and
 nothing that names a root. A host deletes nothing until it runs a build with
 the sweep; that line at start is how to tell.
 
-**Rows the sweep holds.** An `app_store` row past its 180 days is kept and counted (`held_still_active`), and the line is a WARN, when it is still marked `active` and the newest Apple-signed event stored on it is dated before its period end. Apple never told this service that such a row ended. While a period is really running, everything Apple has signed about it is dated inside it, and whenever this service stores an Apple event on a row it leaves active, it stores any later period that event carries. So no host clock, however wrong, deletes the row of a subscription this service knows to be running. A held row is one whose `EXPIRED` never reached this service. Check it, then delete it by hand:
+**Rows the sweep holds.** An `app_store` row past its 180 days is kept and counted (`held_still_active`), and the line is a WARN, when it is still marked `active` and the newest Apple-signed event stored on it is dated before its period end. Apple never told this service that such a row ended. While a period is really running, everything Apple has signed about it is dated inside it, and whenever this service stores an Apple event on a row it leaves active, it stores any later period that event carries. So no host clock, however wrong, deletes the row of a subscription this service knows to be running. A held row is one whose `EXPIRED` never reached this service. Check it, then delete it by hand. `root delete` deletes every row it lists, not the held row alone, so read its listing (the command without `--yes`) first:
 
 ```
 docker compose exec entitlementd proxenos-entitlementd comp list
+docker compose exec entitlementd proxenos-entitlementd root delete <hash>
 docker compose exec entitlementd proxenos-entitlementd root delete <hash> --yes
 ```
 
@@ -238,16 +239,39 @@ A row is not held once this service has stored anything Apple signed about it at
 A dated `comp` grant has no `inactive` state and is not protected this way: a
 clock 180 days ahead deletes it, and `comp add` restores it.
 
-**Deleting a root's rows on request.** `root delete <hash>` lists the root's
-rows on both rails and deletes nothing. `--yes` deletes them all, this root's
-superseded rows included. If one of them entitles right now the command refuses and says
-why: deleting a live row cancels nothing at Apple, the mesh loses its relay
-entitlement, and the row returns when the phone next presents the purchase.
-`--yes --include-live` deletes it anyway. There is no HTTP route for any of
-this. It misses one case: a subscriber who moved their purchase from an earlier
-root keeps that root's row, which holds the purchase's Apple id. Until that is
-fixed, answer a deletion request with the by-hand procedure in
-`docs/prds/release-readiness/owed/t13/80-a-deletion-request-misses-a-moved-subscribers-older-row.md`.
+**Deleting a root's rows on request.** `root delete <hash>` lists the rows the
+request reaches and deletes nothing: the root's rows on both rails, and every
+row under another root that holds the same Apple purchase. A subscriber who
+moved their purchase between meshes has one under each root it was bound to.
+`--yes` deletes them all, or, if one of them needs a flag below, refuses,
+deletes nothing and says why: deleting a live row cancels nothing at Apple, the
+mesh loses its relay entitlement, and the row returns when the phone next
+presents the purchase. Neither flag covers the other's rows:
+
+- `--include-live`: this root's own rows that entitle right now;
+- `--include-other-root-live`: rows under other roots that are still marked
+  `active`, whatever their end date. Such a row is another mesh's purchase,
+  which a request for this root does not prove. A period that has just ended may
+  already be renewed, with Apple's notice still on its way, and that notice does
+  nothing once the row is gone. The flag also deletes a row that really ended but
+  whose `EXPIRED` never came.
+
+It does not reach another root's `comp` rows, which hold no Apple id, or a
+different purchase bound to another root, which nothing here ties to the
+requester. And it finds the rows under other roots only through the Apple ids
+that this root's own rows hold: once those rows are gone, by the sweep or by
+hand, a request for this root no longer finds the others. There is no HTTP route
+for any of this.
+
+Use the by-hand procedure in
+`docs/prds/release-readiness/owed/t13/80-a-deletion-request-misses-a-moved-subscribers-older-row.md`
+in two cases: to delete only this root's rows while another root's row is still
+marked `active`, and on a host whose build is older than this. Such a build has
+no `root delete`, or one that misses the rows under other roots: its
+`root delete --help` does not list `--include-other-root-live`. In the
+procedure's listing, `live` is 0 once a period has ended. Under another root, go
+by `status` instead: a row marked `active` there may be a paying mesh's, for the
+reason above, so its delete is your decision too.
 
 **What a delete leaves behind.** Every connection sets `secure_delete`, so
 SQLite zeroes a deleted row's bytes in the database file, indexes included,

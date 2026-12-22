@@ -543,6 +543,14 @@ expect = "pass"
 timeout = "2m"
 description = "table over discriminate-ios.sh + simulator-tests.sh"
 
+# macOS only (plutil, ditto), and not in CI.
+[suite.archive-licences-table]
+cmd = ["ios/tools/test-archive-licences.sh"]
+parser = "generic"
+expect = "pass"
+timeout = "2m"
+description = "table over LLM Root's licence page and archive.sh's check"
+
 # --- mutation sweeps --------------------------------------------------------
 
 [suite.mutants-crate]

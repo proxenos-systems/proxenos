@@ -59,6 +59,10 @@ pub struct EndpointState {
     /// [`EndpointState::with_mesh_dialer`] builder twin — the constructor stays
     /// authorizer-free, so every pre-gortyn call site is untouched).
     pub egress_authorizer: Option<Arc<dyn crate::egress_grant::EgressAuthorizer>>,
+    /// Which down backends have already been warned about in their current
+    /// outage (owed/release-readiness/t13/28). Every clone shares it, so an
+    /// outage warns once across the host listener and every sandbox channel.
+    pub down_warned: Arc<crate::down_warned::DownWarned>,
 }
 
 /// Build the HTTP client dispatch forwards with: a short connect timeout so a
@@ -116,6 +120,7 @@ impl EndpointState {
             fleet_view,
             mesh_dialer: None,
             egress_authorizer: None,
+            down_warned: Arc::default(),
         }
     }
 

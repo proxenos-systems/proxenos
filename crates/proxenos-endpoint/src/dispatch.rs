@@ -181,6 +181,9 @@ async fn dispatch_inner(
         tracing::warn!(error = %e, "endpoint dispatch: registry snapshot read failed");
         EndpointError::internal(flavor, "registry read failed")
     })?;
+    // On every request, not only a refused one: a served request is what shows
+    // that an outage ended.
+    state.down_warned.forget_recovered(&snapshot);
     let scorer = DefaultScorer;
     let outcome = decide(
         &route_request,
@@ -555,6 +558,19 @@ async fn emit_route_decided(
 /// also the longest wait the common SDKs honour.
 pub const BACKEND_DOWN_RETRY_AFTER_SECS: u32 = 60;
 
+/// A backend-down refusal's log line: a WARN when the refusal is news
+/// ([`DownWarned::is_news`](crate::DownWarned)), `debug` for every repeat in
+/// the same outage (owed/release-readiness/t13/28).
+macro_rules! log_down_refusal {
+    ($news:expr, $($line:tt)+) => {
+        if $news {
+            tracing::warn!($($line)+)
+        } else {
+            tracing::debug!($($line)+)
+        }
+    };
+}
+
 /// What a refusal's down check looks for.
 enum DownTarget {
     /// One exact model: the requested id, or an alias's `AliasTarget::Model`.
@@ -658,7 +674,7 @@ async fn local_down_error(
         tracing::warn!(error = %e, "endpoint dispatch: registry pool read failed");
         EndpointError::internal(flavor, "registry read failed")
     })?;
-    let local_down: Vec<String> = pools
+    let local_down: Vec<_> = pools
         .iter()
         .filter(|p| {
             target.admits(&p.model_variant_id)
@@ -667,17 +683,18 @@ async fn local_down_error(
                     .get(&p.backend_instance)
                     .is_some_and(qualifies)
         })
-        .map(|p| format!("{}/{}", p.backend_instance, p.model_variant_id))
+        .map(|p| (p.backend_instance, p.model_variant_id.as_str()))
         .collect();
     if !local_down.is_empty() {
         // `down` names each backend and model: under an `Any` target the
         // requested name says neither, and a backend down for good is found
         // only from here.
-        tracing::warn!(
+        log_down_refusal!(
+            state.down_warned.is_news(local_down.iter().copied()),
             model = %requested,
             target = %target,
             seat = "local",
-            down = %local_down.join(", "),
+            down = %down_list(&local_down),
             last_probe = "unreachable",
             "endpoint dispatch: refused a model whose backend is known but down (503)"
         );
@@ -744,16 +761,17 @@ fn peer_down_error(
             ("mesh peers", "whose backends are")
         };
         let peers = peer_list(&present);
-        let down: Vec<String> = entries
+        let down: Vec<_> = entries
             .iter()
             .filter(|e| e.peer_present)
-            .map(|e| format!("{}/{}", e.backend, e.model_variant_id))
+            .map(|e| (e.backend, e.model_variant_id.as_str()))
             .collect();
-        tracing::warn!(
+        log_down_refusal!(
+            state.down_warned.is_news(down.iter().copied()),
             model = %requested,
             target = %target,
             peers = %peers,
-            down = %down.join(", "),
+            down = %down_list(&down),
             last_probe = "unreachable",
             "endpoint dispatch: refused a model whose peer backend is known but down (503)"
         );
@@ -782,19 +800,28 @@ fn peer_down_error(
     if absent.is_empty() {
         return None;
     }
-    let down: Vec<String> = entries
+    let down: Vec<_> = entries
         .iter()
-        .map(|e| format!("{}/{}", e.backend, e.model_variant_id))
+        .map(|e| (e.backend, e.model_variant_id.as_str()))
         .collect();
-    tracing::warn!(
+    log_down_refusal!(
+        state.down_warned.is_news(down.iter().copied()),
         model = %requested,
         target = %target,
         peers = %peer_list(&absent),
-        down = %down.join(", "),
+        down = %down_list(&down),
         last_probe = "unreachable",
         "endpoint dispatch: refused a model whose backend on an absent peer was last seen down (503)"
     );
     Some(peer_unreachable_error(flavor, requested, &absent))
+}
+
+/// `backend/model, …` — how a refusal's log line names what is down.
+fn down_list(down: &[(BackendInstanceId, &str)]) -> String {
+    down.iter()
+        .map(|(backend, model)| format!("{backend}/{model}"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// `node (uuid8), …` — the display form both peer `503`s name peers in.

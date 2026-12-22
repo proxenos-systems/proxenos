@@ -18,7 +18,9 @@
 //!   into WARN messages themselves, and no list of crates to deny stays
 //!   complete. The filter sits on the journal layer, so no directive (a more
 //!   specific target, or a span-scoped one such as `[conn]=warn`) widens it.
-//!   Widening it is a rebuild, deliberately.
+//!   Widening it is a rebuild, deliberately. Of the `error` lines, most of
+//!   those a stranger can cause at will are left out too (`stranger_driven`,
+//!   which names the one that stays).
 //! - **No span context, and only listed fields.** [`SpanlessFormat`] writes
 //!   the time, level, target, the message, and of the event's OWN fields only
 //!   those named in [`JOURNAL_FIELDS`]: identity-free names, taken from the
@@ -100,12 +102,48 @@ pub const JOURNAL_FIELDS: &[&str] = &[
 ];
 
 /// Whether the journal layer may write `meta`: agora's own targets at
-/// whatever `RUST_LOG` enables, and every other target only at `error`.
+/// whatever `RUST_LOG` enables, and every other target only at `error` and
+/// only when no stranger drives the line ([`stranger_driven`]).
 /// `agora` is the target agora's coordinator half logs under (its store,
 /// and the shared `coord_server`).
 fn journal_admits(meta: &Metadata<'_>) -> bool {
     let target = meta.target();
-    target == "agora" || target.starts_with("proxenos_agora") || *meta.level() <= Level::ERROR
+    target == "agora"
+        || target.starts_with("proxenos_agora")
+        || (*meta.level() <= Level::ERROR && !stranger_driven(meta))
+}
+
+/// Library `error` lines anyone who can reach the box can cause at will, with
+/// no admission: enough of them could meet the system journal's rate limit and
+/// drop agora's own lines with them (owed t9/104, ruling
+/// rr-agora-journal-lines-1). Told apart by target and field NAME, never by
+/// message text; read in iroh and iroh-relay 1.7.0, so a version move re-reads
+/// them:
+/// - the relay listener's `failed to handle connection`, which has an `error`
+///   field. Its `failed to accept connection` (out of file descriptors, say)
+///   has none, and stays;
+/// - `invalid mapped address`, from the socket and from an incoming connection
+///   whose address is asked for, as accepting one does. Both have a
+///   `mapped_addr` field;
+/// - the socket's address map, whose lines have no field to go by. With them
+///   goes the one other line of that target, `RemoteStateActor panicked`;
+/// - the socket's sender, whose only error lines are the three `unknown …
+///   MappedAddr, dropped transmit`: a stateless reply to a datagram whose
+///   source is in iroh's mapped range. Its relay half logs under a target of
+///   its own, and stays.
+///
+/// One such line stays: `Failed to serve connection` under
+/// `iroh_relay::server`, from a TLS relay's plain-HTTP port. It has no field,
+/// and a failed certificate order's error has the same target and none either,
+/// so only the text tells them apart.
+fn stranger_driven(meta: &Metadata<'_>) -> bool {
+    let has = |field: &str| meta.fields().field(field).is_some();
+    match meta.target() {
+        "iroh_relay::server::http_server" => has("error"),
+        "iroh::socket" | "iroh::endpoint::connection" => has("mapped_addr"),
+        "iroh::socket::remote_map" | "iroh::socket::transports" => true,
+        _ => false,
+    }
 }
 
 /// The subscriber `main` installs. `rust_log` is `RUST_LOG`'s value, passed in
@@ -308,6 +346,45 @@ mod tests {
             out.contains("a coordinator info line"),
             "`agora` is agora's: {out}"
         );
+    }
+
+    /// Owed t9/104: each line a stranger can cause is dropped, whatever
+    /// `RUST_LOG` asks for, and the lines beside it that tell an operator
+    /// something stay. The events have the libraries' shapes; that the first
+    /// is the real one is `relay_pages`'s to show.
+    #[test]
+    fn stranger_driven_error_lines_stay_out_of_the_journal() {
+        for rust_log in [None, Some("trace")] {
+            let out = written(rust_log, || {
+                tracing::error!(
+                    target: "iroh_relay::server::http_server",
+                    error = "bad handshake",
+                    "dropped: a failed connection"
+                );
+                tracing::error!(
+                    target: "iroh::socket",
+                    mapped_addr = "[2001:db8::1]:12345",
+                    "dropped: an invalid mapped address"
+                );
+                tracing::error!(
+                    target: "iroh::endpoint::connection",
+                    mapped_addr = "[2001:db8::1]:12345",
+                    "dropped: an incoming connection's invalid mapped address"
+                );
+                tracing::error!(target: "iroh::socket::remote_map", "dropped: an unknown address");
+                tracing::error!(target: "iroh::socket::transports", "dropped: an unsent reply");
+
+                tracing::error!(target: "iroh_relay::server::http_server", "kept: accept failed");
+                tracing::error!(target: "iroh::socket", "kept: another socket error");
+                tracing::error!(target: "iroh::endpoint::connection", "kept: another connection error");
+                tracing::error!(target: "iroh::socket::transports::relay", "kept: channel closed");
+                tracing::error!(target: "iroh_relay::server", "kept: a renewal error");
+                tracing::error!(target: "log", { log.target = "rustls::conn" }, "kept: rustls");
+                tracing::error!(target: "proxenos_agora", error = "x", "kept: agora's own");
+            });
+            assert!(!out.contains("dropped:"), "{rust_log:?}: {out}");
+            assert_eq!(out.matches("kept:").count(), 7, "{rust_log:?}: {out}");
+        }
     }
 
     /// Only [`JOURNAL_FIELDS`] print, on agora's own lines or the shared

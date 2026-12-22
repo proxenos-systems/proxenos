@@ -165,6 +165,16 @@ mod run_loop {
             anyhow::bail!("config enables no role: add a [relay] and/or [coordinator] section");
         }
 
+        // The coordinator's key, before the relay serves, as in `run_hosted`:
+        // a missing or refused key then ends the start-up with nothing to stop.
+        let coordinator = match &config.coordinator {
+            Some(section) => Some((
+                section,
+                proxenos_mesh::load_transport_key(&section.transport_key)?,
+            )),
+            None => None,
+        };
+
         // On Unix, the signals first, before anything binds, as in
         // `run_hosted`: a SIGHUP, SIGINT or SIGTERM sent once the relay or the
         // coordinator says it is up reaches its arm in the loop below, not the
@@ -212,17 +222,22 @@ mod run_loop {
         let shutdown = CancellationToken::new();
         let sweep_interval = Duration::from_secs(config.sweep_secs.max(1));
         let mut coord_task = None;
-        if let Some(section) = &config.coordinator {
-            let key = proxenos_mesh::load_transport_key(&section.transport_key)?;
+        if let Some((section, key)) = coordinator {
             let endpoint_id = key.endpoint_id();
-            let transport = crate::coord::bind_single_mesh(
+            let transport = match crate::coord::bind_single_mesh(
                 &key,
                 &section.relay_urls,
                 shared.clone(),
                 false,
                 section.lan_discovery.unwrap_or(true),
             )
-            .await?;
+            .await
+            {
+                Ok(transport) => transport,
+                // The relay serves already: a client it admitted would
+                // outlive this error without its shutdown (owed t9/108).
+                Err(e) => return Err(crate::relay::stopped_by(server, e.into()).await),
+            };
             tracing::info!(
                 coordinator_id = %hex(&endpoint_id),
                 epoch = state.epoch(),
@@ -427,6 +442,28 @@ mod run_loop {
                 door_per_source_live_conns = caps.door.share(),
                 "SIGUSR1: config re-read failed; the per-source caps are unchanged (0 = off)"
             ),
+        }
+    }
+
+    /// What the hosted loop serves next, by [`tick_or_install`].
+    #[derive(Debug, PartialEq, Eq)]
+    enum Due {
+        /// The periodic tick: the ceiling heal, the sweep and the prune.
+        Tick,
+        /// An install to sweep after.
+        Install,
+    }
+
+    /// Waits for the hosted loop's tick or an install's wake, and serves a due
+    /// tick first: installs that keep the wake ready would otherwise hold the
+    /// tick back for as long as they come (owed t9/102). The tick is due at
+    /// most once per interval, so it cannot hold an install back in turn, and
+    /// a wake it goes ahead of is kept for the next call.
+    async fn tick_or_install(tick: &mut tokio::time::Interval, wake: &tokio::sync::Notify) -> Due {
+        tokio::select! {
+            biased;
+            _ = tick.tick() => Due::Tick,
+            () = wake.notified() => Due::Install,
         }
     }
 
@@ -687,13 +724,7 @@ mod run_loop {
                     let forgotten = registry.clear_epoch_floors();
                     tracing::info!(forgotten, "SIGHUP: epoch floors cleared");
                 }
-                _ = wake.notified() => {
-                    let swept = registry.sweep(relay_service.clients(), crate::boot::now_unix());
-                    if swept.iter().any(|s| s.found) {
-                        tracing::info!(count = swept.len(), "install sweep disconnected connection(s)");
-                    }
-                }
-                _ = tick.tick() => {
+                due = tick_or_install(&mut tick, &wake) => if due == Due::Tick {
                     let now = crate::boot::now_unix();
                     // The ceiling heal first, per slot, so a member it removes
                     // is swept by this tick (release-readiness T8 D2(b)).
@@ -719,6 +750,11 @@ mod run_loop {
                                 "door counts"
                             );
                         }
+                    }
+                } else {
+                    let swept = registry.sweep(relay_service.clients(), crate::boot::now_unix());
+                    if swept.iter().any(|s| s.found) {
+                        tracing::info!(count = swept.len(), "install sweep disconnected connection(s)");
                     }
                 }
             }
@@ -753,17 +789,15 @@ mod run_loop {
                 .filter(|line| !line.trim_start().starts_with("//"))
                 .collect::<Vec<_>>()
                 .join("\n");
-            let arms: Vec<&str> = code
-                .split(concat!("_ = tick", ".tick() => {"))
-                .skip(1)
-                .map(|arm| &arm[..arm.find("sweep(").expect("each tick arm sweeps")])
-                .collect();
-            let [single, hosted] = arms.as_slice() else {
-                panic!(
-                    "the single-mesh and the hosted tick arm, got {}",
-                    arms.len()
-                );
-            };
+            let [single, hosted] = [
+                concat!("_ = tick", ".tick() => {"),
+                concat!("if due == Due::", "Tick {"),
+            ]
+            .map(|start| {
+                let arms: Vec<&str> = code.split(start).skip(1).collect();
+                assert_eq!(arms.len(), 1, "`{start}` starts one loop's tick arm");
+                &arms[0][..arms[0].find("sweep(").expect("each tick arm sweeps")]
+            });
             assert!(
                 single.contains(concat!("state.reevaluate(crate::boot::", "now_unix());")),
                 "the single-mesh tick sweeps without re-evaluating at the real clock:{single}"
@@ -773,6 +807,35 @@ mod run_loop {
                     && hosted.contains(concat!("registry.reevaluate(", "now);")),
                 "the hosted tick sweeps without re-evaluating at the real clock:{hosted}"
             );
+        }
+
+        /// Owed t9/102: a due tick goes before a waiting install, and the
+        /// install it goes ahead of is served next. With no tick due, the
+        /// install is served at once. The hosted loop's one call of it goes
+        /// unobserved here.
+        #[tokio::test(start_paused = true)]
+        async fn a_due_tick_is_served_before_a_waiting_install() {
+            let every = std::time::Duration::from_secs(60);
+            let mut tick = tokio::time::interval(every);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            let wake = tokio::sync::Notify::new();
+            for round in ["the first tick", "a later tick"] {
+                wake.notify_one();
+                let mut served = vec![];
+                for _ in 0..2 {
+                    served.push(tick_or_install(&mut tick, &wake).await);
+                }
+                assert_eq!(served, [Due::Tick, Due::Install], "{round}");
+                let started = tokio::time::Instant::now();
+                wake.notify_one();
+                assert_eq!(
+                    tick_or_install(&mut tick, &wake).await,
+                    Due::Install,
+                    "{round}: an install with no tick due"
+                );
+                assert_eq!(started.elapsed(), std::time::Duration::ZERO, "{round}");
+                tokio::time::advance(every).await;
+            }
         }
 
         /// SIGUSR1 re-reads the per-source cap and touches nothing else
@@ -817,7 +880,7 @@ mod run_loop {
                 .expect("the hosted loop's SIGHUP arm");
             let hup = &code[hup_start..];
             let hup = &hup[..hup
-                .find(concat!("_ = wake", ".notified()"))
+                .find(concat!("due = tick_or_", "install("))
                 .expect("the next arm")];
             assert!(
                 !hup.contains(concat!("reread_source", "_caps")),
@@ -1022,6 +1085,44 @@ mod run_loop {
                     "{what} comes after something serves"
                 );
             }
+        }
+
+        /// Owed t9/108: a coordinator key that cannot be loaded ends `run`
+        /// before its relay binds. The relay's port is taken here, so a relay
+        /// started first would end `run` with its own error instead.
+        #[tokio::test]
+        async fn a_missing_coordinator_key_ends_run_before_the_relay_binds() {
+            use prost::Message as _;
+
+            let dir = tempfile::tempdir().unwrap();
+            let root = proxenos_mesh_cert::MeshRoot::generate();
+            std::fs::write(dir.path().join("root.pub"), root.root_public_sec1()).unwrap();
+            let snapshot = root.sign_snapshot(1, &[], &[]).unwrap().encode_to_vec();
+            std::fs::write(dir.path().join("boot.snapshot"), snapshot).unwrap();
+            let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let config = |coordinator: bool| {
+                let at = |name: &str| toml::Value::from(dir.path().join(name).to_str().unwrap());
+                let mut text = format!(
+                    "root_pub = {}\nboot_snapshot = {}\nverifier_policy = \"allow-dev-software\"\n\
+                     [relay]\nhttp_bind = \"{}\"\n",
+                    at("root.pub"),
+                    at("boot.snapshot"),
+                    taken.local_addr().unwrap(),
+                );
+                if coordinator {
+                    text += &format!("[coordinator]\ntransport_key = {}\n", at("no.key"));
+                }
+                toml::from_str::<crate::config::Config>(&text).unwrap()
+            };
+            let is_key_error =
+                |e: &anyhow::Error| e.downcast_ref::<proxenos_mesh::KeyfileError>().is_some();
+
+            let relay_alone = super::run(config(false))
+                .await
+                .expect_err("the port is taken");
+            assert!(!is_key_error(&relay_alone), "the control: {relay_alone:#}");
+            let both = super::run(config(true)).await.expect_err("no key");
+            assert!(is_key_error(&both), "the relay came first: {both:#}");
         }
 
         /// A service manager's stop (SIGTERM) ends both run loops as an
@@ -1279,7 +1380,7 @@ mod run_loop {
 
         use proxenos_mesh_cert::{VoucherIssuerKey, issuer_key_id_of};
 
-        use super::load_issuer_pins;
+        use super::{Due, load_issuer_pins, tick_or_install};
 
         /// Write `bytes` into `dir` as `name` and return the path.
         fn pin_file(dir: &tempfile::TempDir, name: &str, bytes: &[u8]) -> PathBuf {
