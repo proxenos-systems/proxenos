@@ -226,7 +226,9 @@ fn no_hard_links_refuses_by_name_and_never_copies() {
 /// c3 on Windows: the first record goes in by a rename, not a link (owed
 /// t13/156), so with every link failing the join is refused at the root key's.
 /// Its record and the root key's temp are all it leaves, no trust file is
-/// placed by other means, and leave removes both.
+/// placed by other means, and leave removes both. The link's failure is
+/// injected. By reading, not measured, FAT and exFAT are refused earlier on
+/// Windows, when the record's temp cannot be given its access list.
 #[cfg(windows)]
 #[test]
 fn no_hard_links_on_windows_refuses_at_the_root_key_and_leave_cleans() {
