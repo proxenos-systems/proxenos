@@ -121,11 +121,9 @@ async fn build_harness_with(with_egress: bool) -> Harness {
         .try_init();
 
     let tmp = TempDir::new().unwrap();
-    // Not yet there, so `Store::open` creates it in custody (this account and
-    // SYSTEM only), wherever the TempDir sits. The TempDir itself inherits its
-    // parent's entries, and the open adopts it only if they name no one but
-    // this account, SYSTEM, Administrators and CREATOR OWNER; under the public
-    // profile it refuses (owed release-readiness/t9/79).
+    // Not yet there, so `Store::open` creates it in custody, as it does for
+    // proxd, and the entries the TempDir inherits from its parent do not
+    // matter (owed release-readiness/t9/79).
     let state_dir = tmp.path().join("state");
 
     let guest_kernel = required_guest_path("PROXENOS_WINDOWS_GUEST_KERNEL");

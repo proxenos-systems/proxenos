@@ -859,13 +859,14 @@ fn crlf_checksum(m: &Migration) -> Vec<u8> {
 mod tests {
     use super::*;
 
-    /// Owed release-readiness/t9/140: a state directory's path can hold a
-    /// space, so both commands the refusal prints quote the folder. Each grant
-    /// is quoted too: PowerShell runs a bare `(OI)` as a command.
+    /// Owed release-readiness/t9/140: both commands the refusal prints quote
+    /// `<dir>`, which the reader replaces with a folder whose path can hold a
+    /// space. Each grant is quoted too: PowerShell runs a bare `(OI)` as a
+    /// command.
     #[test]
     fn the_custody_refusal_prints_commands_that_paste_whole() {
         let text = StoreError::Custody {
-            path: PathBuf::from(r"D:\proxenos state"),
+            path: PathBuf::from(r"D:\proxenos"),
             found: "its DACL grants BUILTIN\\Administrators (S-1-5-32-544)".to_string(),
             account: "S-1-5-21-1-2-3-1001".to_string(),
         }
