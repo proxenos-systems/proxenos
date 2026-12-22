@@ -329,8 +329,9 @@ pub(crate) struct CreatedLevels {
     pub(crate) recipe_dir: bool,
 }
 
-/// Undo [`prepare_image_dir`] after the registry refused the create (owed
-/// release-readiness/t4/12): remove `<collection>/<recipe id>/` only when
+/// Undo [`prepare_image_dir`] for a launch that ended before it held a sandbox
+/// (owed release-readiness/t4/12 and t4/18): remove
+/// `<collection>/<recipe id>/` only when
 /// `created` says this launch made it, and only while it is empty —
 /// `remove_dir`, never a recursive removal, so a directory that holds
 /// anything (the backend's image file included) stays as it is. Returns
