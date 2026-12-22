@@ -2342,10 +2342,11 @@ async fn daemon_main() -> anyhow::Result<()> {
     }
 
     // D9 (the AVF build of the release-readiness harness image): AVF VMs die
-    // with this process, and launchd SIGKILLs it 5 s after its SIGTERM, so
-    // the harness images are flushed FIRST, bounded, while every control
-    // channel is still up. A no-op when no VM carries an image. Ahead of the
-    // shutdown segment below, which takes no platform gate
+    // with this process, and launchd SIGKILLs it 50 s after its SIGTERM
+    // (`ExitTimeOut` in both plists), so the harness images are flushed
+    // FIRST, bounded, while every control channel is still up. A no-op when
+    // no VM carries an image. Ahead of the shutdown segment below, which
+    // takes no platform gate
     // (`main_drains_agent_producers_and_writers_before_closing_the_store_on_every_platform`).
     #[cfg(target_os = "macos")]
     if let Some(backend) = &avf_backend {

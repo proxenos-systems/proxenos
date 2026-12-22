@@ -778,6 +778,21 @@ fn mesh_dial_status_line(failure: &MeshDialFailure) -> String {
     refusal_status_line(answer, failure.phrase_token(), false)
 }
 
+/// Write `status` to the client of an allowed connection; `true` once all of
+/// it is written. proxd's stop gives up on a client that does not read, so the
+/// closing records behind this write are not held; a line the client has room
+/// for is still written during the stop (`biased`).
+async fn answer<C>(proxy: &EgressProxy, client: &mut C, status: &[u8]) -> bool
+where
+    C: AsyncWrite + Unpin,
+{
+    tokio::select! {
+        biased;
+        written = client.write_all(status) => written.is_ok(),
+        () = proxy.shutdown.cancelled() => false,
+    }
+}
+
 /// Step 8's failure shape, one for both upstreams: `status` after the
 /// `allowed` row, then an unclean, zero-byte close. The mirror table has no
 /// clean-close column, so there the row reads allowed, 0 bytes, ended; only
@@ -793,7 +808,7 @@ async fn upstream_failed<C>(
 ) where
     C: AsyncWrite + Unpin,
 {
-    let _ = client.write_all(status).await;
+    answer(proxy, &mut client, status).await;
     drop(client);
     emit_closed(
         proxy,
@@ -846,15 +861,16 @@ async fn splice<C, U>(
     let ending = if let Some(refusal) = early {
         // After `allowed`, so no denied row and no notice line: the phrase
         // names the reason but points at no file (`future/0214`, Q9).
-        let _ = client
-            .write_all(refusal_status_line(Refused::Final, refusal.reason, false).as_bytes())
-            .await;
+        let status = refusal_status_line(Refused::Final, refusal.reason, false);
+        answer(proxy, &mut client, status.as_bytes()).await;
         Ending::Cut(refusal)
     } else {
-        if client
-            .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
-            .await
-            .is_err()
+        if !answer(
+            proxy,
+            &mut client,
+            b"HTTP/1.1 200 Connection established\r\n\r\n",
+        )
+        .await
         {
             drop(client);
             drop(upstream);

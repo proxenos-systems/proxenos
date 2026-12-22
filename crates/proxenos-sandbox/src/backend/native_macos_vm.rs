@@ -1827,8 +1827,9 @@ impl NativeMacOsVmBackend {
 
     /// D9 (the AVF build of the release-readiness harness image): flush every
     /// running VM's harness image before the daemon exits. AVF VMs die with
-    /// proxd, and launchd SIGKILLs a stopping daemon 5 s after its SIGTERM,
-    /// so the daemon calls this FIRST on a shutdown signal. The flushes run
+    /// proxd, and launchd SIGKILLs a stopping daemon 50 s after its SIGTERM
+    /// (`ExitTimeOut` in both plists), so the daemon calls this FIRST on a
+    /// shutdown signal. The flushes run
     /// concurrently, each under the one flush deadline, and the whole set
     /// under [`Self::EXIT_FLUSH_BOUND`]; a flush that does not complete is
     /// one WARN (the shared helper's) and the exit goes on. A VM without an
@@ -1884,8 +1885,8 @@ impl NativeMacOsVmBackend {
 
     /// The bound on [`Self::flush_harness_images_before_exit`]: the one
     /// flush deadline (2 s, every flush runs concurrently) plus a second for
-    /// the set's scheduling, inside launchd's measured 5 s between a
-    /// stopping daemon's SIGTERM and its SIGKILL.
+    /// the set's scheduling, inside launchd's 50 s between a stopping
+    /// daemon's SIGTERM and its SIGKILL (`ExitTimeOut` in both plists).
     pub const EXIT_FLUSH_BOUND: Duration = Duration::from_secs(3);
 }
 

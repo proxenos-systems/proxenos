@@ -248,12 +248,13 @@ pub struct EgressProxy {
     /// until the daemon's mesh dialer exists, and forever on a seat without
     /// mesh — row 6b's `mesh_unavailable`.
     pub(super) mesh_dial: MeshDialSlot,
-    /// Ends every live tunnel, and every connect or dial still in progress,
-    /// when cancelled: proxd's stop. They run on detached per-connection tasks
-    /// nothing else stops. Without it a plain tunnel would never write its
-    /// close, and an open ssh session from a sandbox would hold proxd's exit
-    /// forever: a `.mesh` stream's dialed guard is a producer on the daemon's
-    /// flow-audit pump, which shutdown drains only once every producer is gone.
+    /// Ends every live tunnel, and every connect, dial or status line still in
+    /// progress, when cancelled: proxd's stop. They run on detached
+    /// per-connection tasks nothing else stops. Without it a plain tunnel would
+    /// never write its close, and an open ssh session from a sandbox would hold
+    /// proxd's exit forever: a `.mesh` stream's dialed guard is a producer on
+    /// the daemon's flow-audit pump, which shutdown drains only once every
+    /// producer is gone.
     pub(super) shutdown: CancellationToken,
     /// Counts each connection from just before its `allowed` row until its
     /// closing records are written, so proxd's stop can wait for them

@@ -17,7 +17,7 @@ use proxenos_audit::{
 use proxenos_store::Store;
 use proxenos_types::SandboxId;
 use tempfile::TempDir;
-use tokio::io::{AsyncWriteExt as _, DuplexStream};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, DuplexStream};
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
@@ -237,7 +237,18 @@ async fn ask(
     host: &str,
     port: u16,
 ) -> (DuplexStream, JoinHandle<()>) {
-    let (mut client, server) = tokio::io::duplex(64 * 1024);
+    ask_with_room(rig, sandbox, host, port, 64 * 1024).await
+}
+
+/// [`ask`], where the client holds at most `room` bytes it has not read.
+async fn ask_with_room(
+    rig: &Rig,
+    sandbox: SandboxId,
+    host: &str,
+    port: u16,
+    room: usize,
+) -> (DuplexStream, JoinHandle<()>) {
+    let (mut client, server) = tokio::io::duplex(room);
     let permit = rig.proxy.try_acquire_connection().expect("under the cap");
     let proxy = rig.proxy.clone();
     let task = tokio::spawn(async move {
@@ -322,6 +333,28 @@ async fn a_mesh_dial_waiting_at_the_stop_leaves_a_whole_close() {
     let a = arm(&rig, None).await;
     let (_client, task) = ask(&rig, a.sandbox, &format!("{SEAT}.mesh"), 22).await;
     allowed(&rig, a.sandbox).await;
+
+    let dir = stop(rig).await;
+    task.abort();
+    let left = left_behind(dir.path(), a.sandbox).await;
+    assert_eq!(left, (1, true), "(close events, the row has an end)");
+}
+
+/// The stop ends a connection whose client stops reading inside its status
+/// line.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_status_line_nobody_reads_at_the_stop_leaves_a_whole_close() {
+    let rig = rig_with(false, |proxy| proxy).await;
+    let port = echo_server().await;
+    let a = arm(&rig, Some(port)).await;
+    // Less room than the rest of the line needs, once its start is read.
+    let (mut client, task) = ask_with_room(&rig, a.sandbox, "localhost", port, 16).await;
+    let mut start = [0; 12];
+    tokio::time::timeout(PATIENCE, client.read_exact(&mut start))
+        .await
+        .expect("the status line begins")
+        .unwrap();
+    assert_eq!(&start, b"HTTP/1.1 200");
 
     let dir = stop(rig).await;
     task.abort();
