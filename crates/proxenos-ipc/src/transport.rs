@@ -857,8 +857,7 @@ impl EndpointHooks for BoundAdmissionHook {
 /// transport is dropped. Every agora accept loop polls until its shutdown
 /// and then drops its transport. Seats bind with [`SourceCap::off`]: their limit
 /// is on handshakes in flight, not on connections (`HandshakeShares`), and
-/// what it turns away is counted in [`retried`](Self::retried) and
-/// [`refused`](Self::refused) too.
+/// what it turns away shows only at debug level.
 ///
 /// A dial's first flight can span two datagrams (iroh 1.7's post-quantum
 /// ClientHello does), and each datagram that finds no attempt starts one. If

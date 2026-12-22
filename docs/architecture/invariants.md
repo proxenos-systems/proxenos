@@ -4712,10 +4712,11 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   dialer proves its address (QUIC Retry) before it takes a slot. One proven
   source, an IPv4 address or an IPv6 /48, holds at most 8; a machine with several
   sources holds more. The count is of handshakes, not connections, and each is
-  released when its handshake ends, however it ends. A relayed dial is not counted
-  by address. Not every dialer is asked for the proof: a member that dials by
-  relay and directly at once would leave a slot held until the handshake deadline
-  each time (measured at iroh 1.7.0).
+  released when the accept loop sees its handshake end, however it ends, or when
+  the transport is dropped. A relayed dial is not counted by address. Not every
+  dialer is asked for the proof: a member that dials by relay and directly at once
+  would leave a slot held until the handshake deadline each time (measured at iroh
+  1.7.0).
 - **`iroh` resolves from crates.io at a floor of `1.7.0`.** 1.4.0 is the first
   release carrying the path-open fix (future/0121 part A); 1.4.1 adds the
   rustls-webpki update (#4624); 1.4.2 and 1.5.0 add relay-actor and relay-server

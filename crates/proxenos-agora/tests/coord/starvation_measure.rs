@@ -18,6 +18,11 @@
 //! inconclusive because its member waited. Every fetch is a fresh endpoint's,
 //! so none knows a path that works.
 //!
+//! All members dial from one address, `::1`. With no flood, a fetch that fails
+//! while the cap refused nobody met full handshake slots, not the address's
+//! share. Under the flood the rows do not tell the two apart, and a share of 4
+//! runs only there.
+//!
 //! The dials are on loopback. The flooders ask no router for a port; an
 //! endpoint bound as an `IrohTransport` with an IPv4 socket does (owed
 //! release-readiness/t8/21). In the runs of 2026-12-22 on macOS the flooders
@@ -354,6 +359,10 @@ async fn flood(coordinator: SocketAddr, stop: Instant) -> [u64; 3] {
 #[ignore = "owed t9/43 measurement, run on demand"]
 async fn a_member_beside_a_flood_from_another_address() {
     let arm = std::env::var(ARM_SECS_ENV).map_or(ARM, |s| Duration::from_secs(s.parse().unwrap()));
+    assert!(
+        arm <= EVERY * u32::from(FETCHES),
+        "rig: an arm outlasts its members"
+    );
     for shape in [Shape::Direct, Shape::Relay, Shape::Both] {
         // No flood with the cap off (the control) and on (what the cap does by
         // itself), then the flood with the cap off and on.

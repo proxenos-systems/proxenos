@@ -624,7 +624,7 @@ mod run_loop {
             &coord_section.relay_urls,
             view,
             false,
-            coord_section.lan_discovery.unwrap_or(true),
+            coord_section.lan_discovery.unwrap_or(false),
             caps.coordinator.clone(),
         )
         .await
@@ -999,6 +999,36 @@ mod run_loop {
                 1,
                 "run_hosted builds its counts once"
             );
+        }
+
+        /// An absent `lan_discovery` is off on a hosted relay, whose
+        /// coordinator's port stays closed, and on for a single mesh. Scraped,
+        /// as above.
+        #[test]
+        fn only_a_single_mesh_coordinator_defaults_to_lan_discovery() {
+            let code: String = include_str!("lib.rs")
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("//"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            for (run, bind, default) in [
+                (
+                    concat!("async fn run_", "hosted("),
+                    concat!("bind_endpoint", "_view("),
+                    "lan_discovery.unwrap_or(false),",
+                ),
+                (
+                    concat!("pub async fn ", "run("),
+                    concat!("bind_single", "_mesh("),
+                    "lan_discovery.unwrap_or(true),",
+                ),
+            ] {
+                let f = &code[code.find(run).expect(run)..];
+                let f = &f[..f.find("\n    }\n").expect("the fn closes")];
+                let bind = &f[f.find(bind).expect(bind)..];
+                let bind = &bind[..bind.find(".await").expect("the bind's await")];
+                assert!(bind.contains(default), "{run} no `{default}`:{bind}");
+            }
         }
 
         /// `run_hosted`'s start-up order (#867's first review round and its

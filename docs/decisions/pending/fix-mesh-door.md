@@ -2,6 +2,7 @@
 |---|---|---|
 | rr-t13-109-slots-1 | 2026-12-22 | Operator: a seat shares out its 64 handshake slots by source. Up to 32 go to direct dialers whose address is not proven; past that a direct dialer proves its address first; one proven IPv4 address or IPv6 /48 holds at most 8 and is refused above that; relayed dials are not counted by address; seats only. [§](#rr-t13-109-slots-1--how-a-seat-shares-out-its-handshake-slots) |
 | rr-t9-43-coordinator-cap-1 | 2026-12-22 | Operator: the per-source cap on a hosted relay's coordinator stays off. The protection is that the box's firewall keeps the coordinator's port closed, and that is now a written rule. [§](#rr-t9-43-coordinator-cap-1--the-coordinators-port-stays-closed-and-its-cap-off) |
+| rr-hosted-lan-default-1 | 2026-12-22 | Operator: LAN discovery is off by default for a hosted relay's coordinator. An explicit `lan_discovery = true` still turns it on, and a single mesh keeps its default, on. [§](#rr-hosted-lan-default-1--lan-discovery-is-off-by-default-on-a-hosted-relay) |
 | rr-lan-relay-readme-2 | 2026-12-22 | Operator: a relay that serves only one local network is not a supported setup, and the agora README says so. A relay belongs where seats outside that network can reach it, a second network that only routes to the first included. [§](#rr-lan-relay-readme-2--a-relay-inside-one-local-network) |
 
 ### rr-t13-109-slots-1 — how a seat shares out its handshake slots
@@ -21,7 +22,17 @@
 - **Status:** in force
 - **Question:** Owed t9/43: the coordinator of a hosted relay can cap the connections of one source address, and the cap is off until a starvation run gives it a basis. The run is done. Does the cap go on, or is the closed port the protection?
 - **Decision:** The cap stays off. A hosted relay box admits no inbound UDP but port 7842, and the snapshot door's port while a door runs, and its coordinator does not use LAN discovery. Before another UDP port is opened, or LAN discovery is turned on, the coordinator needs a measured bound on direct dials. t9/43 closes with this rule in place of the cap. The texts for `crates/proxenos-agora/README.md` and ADR 0028's door amendment, rule 7, were approved word for word.
-- **Why:** The operator accepted the recommendation. The reasons shown with it: the cap guards a way in that the firewall already closes, and it can turn away a relay's own members. In the runs of 2026-12-22, on loopback, a share of 16 failed 36 of 100 fetches by a member that dialed by relay and directly at once, with no flood at all. Members that dial by relay only were served in every arm.
+- **Why:** The operator accepted the recommendation. The reasons shown with it: the cap guards a way in that the firewall already closes, and it can turn away a relay's own members. In the runs of 2026-12-22, on loopback, 100 members at one address each fetched once, by relay and directly at once, from a fresh endpoint: with a share of 16, 36 of the 100 failed, with no flood at all. Members that dial by relay only were served in every arm.
+- **Supersedes:** none
+
+### rr-hosted-lan-default-1 — LAN discovery is off by default on a hosted relay
+
+- **Date:** 2026-12-22
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The rule of rr-t9-43-coordinator-cap-1 needs LAN discovery off on a hosted relay's coordinator, but a config that did not name `lan_discovery` turned it on. Does the default change, or does only the text say so?
+- **Decision:** On a hosted relay an absent `lan_discovery` means off. An explicit `true` still turns it on. A single mesh keeps its default, on. The sentence for `crates/proxenos-agora/README.md` was approved word for word.
+- **Why:** The operator accepted the recommendation. The reasons shown with it: the default was made for a coordinator with no relay, which members must find without an address, and a hosted one always has a relay. A rule that rests on a setting should not have the opposite default.
 - **Supersedes:** none
 
 ### rr-lan-relay-readme-2 — a relay inside one local network
