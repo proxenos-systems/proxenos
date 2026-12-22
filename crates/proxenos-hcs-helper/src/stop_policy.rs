@@ -58,7 +58,15 @@ pub fn stop_uvm<H>(
         }) => {}
         Err(e) => return Err(e),
     }
-    vms.lock().expect("vm map poisoned").remove(&vm_id);
+    // Only the VM just stopped: when another stop of it finished first, a
+    // create may already have put a new VM under this id.
+    let mut map = vms.lock().expect("vm map poisoned");
+    if map
+        .get(&vm_id)
+        .is_some_and(|current| Arc::ptr_eq(current, &vm))
+    {
+        map.remove(&vm_id);
+    }
     Ok(Stop::Confirmed)
 }
 
@@ -109,6 +117,25 @@ mod tests {
         let stop = stop_uvm(&vms, VM, |_| failed(0x8037_0110), |_| failed(0x8037_0110));
         assert_eq!(stop.unwrap(), Stop::Confirmed);
         assert!(!held(&vms));
+    }
+
+    /// Two stops of one VM: the first removed the entry and a create reused the
+    /// id before the second finished. The second leaves the new VM's entry.
+    #[test]
+    fn a_late_stop_keeps_a_new_vm_of_the_same_id() {
+        let vms = one_vm();
+        let new = Arc::new(());
+        let stop = stop_uvm(
+            &vms,
+            VM,
+            |_| failed(0x8037_0110),
+            |_| {
+                vms.lock().unwrap().insert(VM, Arc::clone(&new));
+                failed(0x8037_0110)
+            },
+        );
+        assert_eq!(stop.unwrap(), Stop::Confirmed);
+        assert!(Arc::ptr_eq(&vms.lock().unwrap()[&VM], &new));
     }
 
     /// An id the helper does not hold is already gone, and HCS is not called.

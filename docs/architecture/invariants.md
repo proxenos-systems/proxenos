@@ -1548,7 +1548,10 @@ See also `docs/architecture/sandboxing.md`,
     when a stop call succeeded, when the terminate reports the VM already stopped
     (`0x80370110`), or when it holds no such VM; any other failure is an `Err`, and
     it keeps the VM's handle for the retry. A VM whose terminate keeps failing
-    another way stays ACTIVE, its harness image locked, until the helper restarts.
+    another way may run until the helper restarts. Its sandbox stays ACTIVE and its
+    harness image locked, but that lock is proxd's own: a proxd restart drops it. A VM
+    left by a create that failed before its row was written has no sandbox to stay
+    ACTIVE: its stop is asked at most three times and never again.
   - HCS: a crashed helper's handle close only starts the teardown, so a retry's
     "unknown vm_id ⇒ `Ok`" may release the image while the teardown still runs.
     The window is about the retry delay plus the helper's restart; it is
@@ -3639,8 +3642,8 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   synchronous-blocking → each runs under `spawn_blocking`. The hypervisor-stamped
   `VmId` (from `getpeername` on the control channel) is the `SandboxId` attribution;
   the retained `SandboxControlHello` nonce is verified and a mismatch is rejected.
-  `HcsShutDownComputeSystem` returning `hr=0x80070032` (`ERROR_NOT_SUPPORTED`) is the
-  documented fallback to last-handle-drop termination.
+  `HcsShutDownComputeSystem` returns `hr=0x80070032` (`ERROR_NOT_SUPPORTED`) for a
+  running guest; the helper then calls `HcsTerminateComputeSystem`.
 
 - **Privilege split: the per-user daemon never runs as SYSTEM/elevated for HCS.**
   The elevated HCS lifecycle is confined to a narrow privileged helper
