@@ -722,10 +722,9 @@ async fn create_destroy_round_trip() {
     let sandbox = match create_result {
         Ok(s) => s,
         Err(e) => {
-            defer_live_sandbox(
-                "create_destroy_round_trip",
-                &format!("backend.create failed (likely a kernel-feature mismatch): {e}"),
-            );
+            let why = format!("backend.create failed (likely a kernel-feature mismatch): {e}");
+            crate::lifecycle_parity::parity_skip("native_linux", &why);
+            defer_live_sandbox("create_destroy_round_trip", &why);
             return;
         }
     };
@@ -913,16 +912,33 @@ async fn signal_sent_audited() {
     };
     let backend = harness.backend.clone();
     let (_u2, _s2, sig_pass) = issue_sandbox_lifecycle(&harness).await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    // `signal` answers `NotFound` until the entrypoint's handshake, a failure
+    // under the switch, so wait as long as the exec tests do.
+    tokio::time::sleep(Duration::from_secs(3)).await;
     let result = backend.signal(sig_pass, sandbox.id, Signal::Term).await;
     if let Err(e) = result {
         defer_live_sandbox("signal_sent_audited", &format!("signal failed: {e}"));
         return;
     }
-    // Verify audit emitted. The test inspects the recent audit
-    // entries; the exact assertion depends on the audit query
-    // surface — for v1 just verify the call succeeded.
-    let _ = harness.audit.clone();
+    use prost::Message;
+    let entries = harness
+        .audit
+        .query(AuditQuery {
+            event_kind: Some("sandbox.signal_sent".to_string()),
+            actor_sandbox: Some(sandbox.id),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let signals: Vec<String> = entries
+        .iter()
+        .map(|e| {
+            proxenos_proto::audit::SandboxSignalSentPayload::decode(e.payload.as_slice())
+                .unwrap()
+                .signal
+        })
+        .collect();
+    assert_eq!(signals, ["term"], "one audit row for the one signal sent");
 }
 
 /// Shared harness for the reconcile tests: real store + audit +

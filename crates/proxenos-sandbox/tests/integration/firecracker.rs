@@ -3682,7 +3682,7 @@ echo "BUN-ON-SHARE rc=$?"
 tail -6 /scratch/bun.log
 ls -la node_modules/.bin/ 2>&1 | head -3
 [ -x node_modules/.bin/probe-tool ] && echo "BUN-SHARE-BIN: USABLE" || echo "BUN-SHARE-BIN: ABSENT"
-echo "BUN-SHARE-RUN: $(node_modules/.bin/probe-tool 2>&1 | head -2)"
+echo "BUN-SHARE-RUN: $(/workspace/bunapp/node_modules/.bin/probe-tool 2>&1 | head -2)"
 "#;
     let o = exec_with_wall(&fx, sandbox.id, &["sh", "-c", outcome], vec![], long).await;
     eprintln!(
