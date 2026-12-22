@@ -191,13 +191,16 @@ root whose cascade failed. This second pass ends when the database itself
 fails, not when a row is damaged: with the database locked each try waits
 out the busy timeout while the seal holds every mint out. The close reads no
 grant, and it logs and skips a row whose id or owner it cannot read
-(`owed/release-readiness/t13/15`). What can stay live: that cap, and its
-descendants not bound to the session; every cap above an unreadable id,
-whose cascades fail, and its descendants not bound to the session; and what
-the second pass did not try. A damaged row that still reads as a sound one
-is not noticed: a `revoked_at` that holds anything counts as revoked, and a
-damaged session id hides the row from the close. The seal is an in-memory
-set of closed session ids behind one daemon-wide `tokio::sync::RwLock`
+(`owed/release-readiness/t13/15`). What can stay live: that cap; a cap whose
+id is stored in another spelling than proxd writes; every cap above an
+unreadable id, whose cascades fail; the descendants of any of these not
+bound to the session; and what the second pass did not try. A damaged row
+that still reads as a sound one is not noticed: a `revoked_at` that holds
+anything counts as revoked, and a damaged session id hides the row from the
+close. A cap not bound to the session is found only through stored parent
+ids, so one is missed when its own is damaged or its parent's id is stored
+in another spelling. The seal is an in-memory set of closed session ids
+behind one daemon-wide `tokio::sync::RwLock`
 (`CapabilityEngineImpl::sealed`). Every capability mint (`issue`,
 `issue_from_template`, `attenuate`) holds the read side across its seal
 check, its store insert and its audit row, and refuses a capability bound

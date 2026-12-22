@@ -193,19 +193,26 @@ pub trait CapabilityEngine: Send + Sync {
     ///
     /// A root whose revocation or rows fail, or a capability whose stored row
     /// cannot be read, does not stop the rest
-    /// (`owed/release-readiness/t13/15`): every root is tried, and the first
-    /// error is returned after the last. Only a read that fails whole (the
-    /// store does not answer) returns before any root. After an error these can
-    /// still be live: a capability whose row could not be read, its descendants
-    /// not bound to `session` (only a walk from it would reach them), and the
-    /// whole subtree of a root whose walk failed (one unreadable id below the
-    /// root is enough). A damaged row that still reads as a sound one is not
-    /// noticed, and the close returns `Ok`: a `revoked_at` that holds anything
-    /// counts as revoked, so no walk starts from that row, and a row whose
-    /// parent is its own id, or another id no walk reaches it from, stays live
-    /// with its descendants. A damaged session id hides the row from the close.
-    /// Rows name the root's owner and `session`, as
-    /// [`CapabilityEngine::revoke`]'s do.
+    /// (`owed/release-readiness/t13/15`). Every root is tried, then every live
+    /// capability of `session` that no walk has revoked: one in a loop of
+    /// damaged parent ids, or below a root whose walk failed. This second pass
+    /// ends early if the database itself fails. The first error is returned at
+    /// the end; only a read that fails whole (the store does not answer)
+    /// returns before any root.
+    ///
+    /// After an error these can still be live: a capability whose id or owner
+    /// cannot be read, or whose id is stored in another spelling than proxd
+    /// writes; every capability above an unreadable id, since its walk fails;
+    /// the descendants of any of these that are not bound to `session`; and
+    /// what the second pass did not try. A damaged row that still reads as a
+    /// sound one is not noticed, and the close returns `Ok`: a `revoked_at`
+    /// that holds anything counts as revoked, and a damaged session id hides
+    /// the row from the close. A capability not bound to `session` is found
+    /// only through stored parent ids, so one is missed when its own is damaged
+    /// or its parent's id is stored in another spelling.
+    ///
+    /// Rows name `session` and the owner of the capability their walk started
+    /// from, as [`CapabilityEngine::revoke`]'s do.
     async fn revoke_session_capabilities(
         &self,
         session: SessionId,
@@ -213,7 +220,7 @@ pub trait CapabilityEngine: Send + Sync {
     ) -> Result<u32, CapabilityError>;
 
     /// A receiver for the engine's revocation GENERATION: a counter that
-    /// moves after each revocation ([`Self::revoke`], and each root of
+    /// moves after each revocation ([`Self::revoke`], and each walk of
     /// [`Self::revoke_session_capabilities`], descendants included), after its
     /// store write and its `capability.revoked` rows, on every exit.
     ///
