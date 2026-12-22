@@ -42,6 +42,7 @@ mod path_open_spin;
 mod relay_liveness;
 mod relay_pages;
 mod starvation_measure;
+mod stranger_memory_measure;
 
 /// Everything the production log subscriber writes, for the journal tests
 /// (`future/0188`).
