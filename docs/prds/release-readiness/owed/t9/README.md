@@ -330,7 +330,7 @@
 
 <!-- owed/release-readiness/t9/163: unfiled -->
 
-<!-- owed/release-readiness/t9/164: unfiled -->
+**[164](./164-nobody-boots-the-firecracker-guest-that-a-release-or-a-dispatched-bundle-ships.md)** Nobody boots the Firecracker guest that a release or a dispatched bundle ships — Owed · hardening · low · cost.
 
 <!-- owed/release-readiness/t9/165: unfiled -->
 
@@ -343,5 +343,25 @@
 <!-- owed/release-readiness/t9/169: unfiled -->
 
 <!-- owed/release-readiness/t9/170: unfiled -->
+
+<!-- owed/release-readiness/t9/171: unfiled -->
+
+<!-- owed/release-readiness/t9/172: unfiled -->
+
+<!-- owed/release-readiness/t9/173: unfiled -->
+
+<!-- owed/release-readiness/t9/174: unfiled -->
+
+<!-- owed/release-readiness/t9/175: unfiled -->
+
+<!-- owed/release-readiness/t9/176: unfiled -->
+
+<!-- owed/release-readiness/t9/177: unfiled -->
+
+<!-- owed/release-readiness/t9/178: unfiled -->
+
+<!-- owed/release-readiness/t9/179: unfiled -->
+
+<!-- owed/release-readiness/t9/180: unfiled -->
 
 <!-- tracker:index:end -->
