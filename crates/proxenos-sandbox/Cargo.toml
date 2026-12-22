@@ -159,6 +159,12 @@ tokio = { workspace = true, features = [
 tokio-util.workspace = true
 tracing-subscriber.workspace = true
 
+# owed/release-readiness/t11/03 and t11/04: the pidfd probes' test blocks one
+# syscall at a time on its own thread. Already in the workspace (the agent
+# entrypoint arms its filters with it); Linux-only, and test-only here.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+seccompiler.workspace = true
+
 [features]
 # gortyn/6.2: test seams a DEPENDENT crate's tests need, never a production
 # build — the broker's `generators` idiom. Today two: holding a container

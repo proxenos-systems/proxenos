@@ -375,7 +375,8 @@ group, not root. Nothing found lets an exec skip the entrypoint's Landlock:
 confined sandbox, a container create refuses `unavailable`, naming the missing
 prerequisite and its fix, before anything is allocated. Exactly these facts are
 probed:
-- either mode: no cgroup v2, or `user.max_user_namespaces=0`;
+- either mode: no cgroup v2, `user.max_user_namespaces=0`, or `pidfd_open` with
+  `PIDFD_NONBLOCK` refused (Linux below 5.10, or a seccomp profile);
 - rootless: no Landlock, systemd not booted, no session bus, no `busctl` on
   PATH, or `unprivileged_userns_clone=0`.
 

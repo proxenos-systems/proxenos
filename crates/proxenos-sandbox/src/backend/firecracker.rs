@@ -2194,6 +2194,7 @@ fn spawn_console_drainers(child: &mut tokio::process::Child, sandbox_id: Sandbox
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backend::host_posture;
 
     /// `future/0185`: the decision names EVERY missing prerequisite, in
     /// check order, over all eight (kvm × binary × image) combinations. The
@@ -2967,6 +2968,42 @@ mod tests {
     fn probe_pidfd_passes_on_this_host() {
         if let Err(e) = probe_pidfd() {
             panic!("pidfd probe failed on a supported host: {e}");
+        }
+    }
+
+    /// Run `f` on its own thread, under a seccomp filter that answers
+    /// `ENOSYS` to the `blocked` call, as a kernel without it does. The
+    /// filter binds that thread alone and ends with it.
+    fn with_blocked_call<T: Send + 'static>(
+        blocked: Option<i64>,
+        f: impl FnOnce() -> T + Send + 'static,
+    ) -> T {
+        use seccompiler::{BpfProgram, SeccompAction, SeccompFilter};
+        std::thread::spawn(move || {
+            if let Some(call) = blocked {
+                let program: BpfProgram = SeccompFilter::new(
+                    [(call, vec![])].into(),
+                    SeccompAction::Allow,
+                    SeccompAction::Errno(libc::ENOSYS as u32),
+                    std::env::consts::ARCH.try_into().expect("a known arch"),
+                )
+                .and_then(TryInto::try_into)
+                .expect("the filter assembles");
+                seccompiler::apply_filter(&program).expect("the filter arms");
+            }
+            f()
+        })
+        .join()
+        .expect("the probe thread")
+    }
+
+    /// owed/release-readiness/t11/03: the container tier's facts carry what
+    /// the probe found, so a host that blocks `pidfd_open` is refused.
+    #[test]
+    fn host_facts_reads_the_pidfd_probe() {
+        for (blocked, want) in [(None, true), (Some(libc::SYS_pidfd_open), false)] {
+            let facts = with_blocked_call(blocked, || host_posture::probe::host_facts(false));
+            assert_eq!(facts.pidfd, want, "blocked: {blocked:?}");
         }
     }
 
