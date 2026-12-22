@@ -1,6 +1,17 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-entitlement-delete-2 | 2026-12-21 | Operator: for `root delete`, another mesh's row needs the second flag for as long as it is still marked active, whatever its end date. [§](#rr-entitlement-delete-2--what-counts-as-live-for-another-roots-row) |
 | rr-entitlement-delete-1 | 2026-12-21 | Operator: `root delete` follows a moved Apple purchase to every root's row, and another mesh's live row is deleted only with its own second flag. [§](#rr-entitlement-delete-1--how-far-a-deletion-request-reaches) |
+
+### rr-entitlement-delete-2 — what counts as live for another root's row
+
+- **Date:** 2026-12-21
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** rr-entitlement-delete-1 puts another mesh's live row behind a second flag. A row whose period has just ended does not entitle at that moment, although Apple may have renewed it and the renewal notice has not arrived yet. Without the flag the command would delete such a row, and the late notice would then find nothing to renew. Does the row need the flag until it is no longer marked active, or only while it entitles, with the gap documented?
+- **Decision:** For as long as it is still marked active, whatever its end date. The flag then deletes it, also when the subscription really ended and Apple's end notice never came. This settles what counts as live for another root's row. The named root's own rows keep the test they had: they need their flag only while they entitle.
+- **Why:** The operator picked the recommended option and gave no reasons of their own. The reason on record is the arbiter's: a paying mesh must not lose its row to a request that did not prove it, and a refusal too many costs one more flag.
+- **Supersedes:** none
 
 ### rr-entitlement-delete-1 — how far a deletion request reaches
 

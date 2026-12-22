@@ -24,7 +24,9 @@ use proxenos_entitlementd::routes::{AppState, AppStoreConfig, RateLimitConfig, r
 use proxenos_entitlementd::signer::{
     SoftwareVoucherSigner, VoucherSigner as _, generate_key_file, write_public_key_file,
 };
-use proxenos_entitlementd::store::{LiveRows, RootDelete, SqliteSubscriptionRepo};
+use proxenos_entitlementd::store::{
+    LiveRows, RootDelete, SqliteSubscriptionRepo, SubscriptionStatus,
+};
 use proxenos_entitlementd::{comp, encode_hex, store};
 
 /// The Proxenos entitlement service (the ee/ commercial tier,
@@ -254,8 +256,9 @@ enum RootCmd {
         #[arg(long, requires = "yes")]
         include_live: bool,
         /// Also delete rows under other roots that hold the same Apple
-        /// purchase and entitle right now. That ends another mesh's relay
-        /// entitlement: see the refusal's text.
+        /// purchase and are still marked active, even if their period has
+        /// ended: a renewal may still be on its way. That can end another
+        /// mesh's relay entitlement: see the refusal's text.
         #[arg(long, requires = "yes")]
         include_other_root_live: bool,
     },
@@ -636,24 +639,27 @@ const WAL_NOT_EMPTIED: &str = "note: the write-ahead log could not be emptied (a
      service tries again at its next daily sweep; with no service running, run this command \
      again";
 
-/// Why `root delete` refused: `this_root` and `other_roots` count the live rows
-/// that `allow` does not cover. It names every flag the delete needs, those
-/// already given included, so the line can be typed as shown.
-fn refused_live_text(this_root: u64, other_roots: u64, allow: LiveRows) -> String {
+/// Why `root delete` refused: `this_root` and `other_roots` count the rows that
+/// `allow` does not cover ([`RootDelete::Refused`]). It names every flag the
+/// delete needs, those already given included, so the line can be typed as
+/// shown.
+fn refusal_text(this_root: u64, other_roots: u64, allow: LiveRows) -> String {
     let mut counts = Vec::new();
     let mut other_mesh = "";
     if this_root > 0 {
-        counts.push(format!("{this_root} row(s) of this root"));
+        counts.push(format!("{this_root} row(s) of this root entitle right now"));
     }
     if other_roots > 0 {
         counts.push(format!(
-            "{other_roots} row(s) under other roots that hold the same Apple purchase"
+            "{other_roots} row(s) under other roots that hold the same Apple purchase are still \
+             marked active"
         ));
         other_mesh = " Another root is another mesh, which a request for this root does not \
-             prove: check that the request covers it. To delete only this root's rows, use the \
-             by-hand procedure that the README names under \"Deleting a root's rows on request\". \
-             Once no row under another root is live, this command deletes them all without \
-             --include-other-root-live.";
+             prove: check that the request covers it. That mesh may still be paying even if the \
+             row's period has ended, because Apple's renewal notice can still be on its way. To \
+             delete only this root's rows, use the by-hand procedure that the README names under \
+             \"Deleting a root's rows on request\"; the rows under other roots then keep the Apple \
+             id, and this command no longer finds them from this root.";
     }
     let mut flags = "--yes".to_string();
     if allow.this_root || this_root > 0 {
@@ -663,7 +669,7 @@ fn refused_live_text(this_root: u64, other_roots: u64, allow: LiveRows) -> Strin
         flags.push_str(" --include-other-root-live");
     }
     format!(
-        "nothing deleted: {} entitle right now.{other_mesh} Deleting a live \
+        "nothing deleted: {}.{other_mesh} Deleting a live \
          row cancels nothing: for an App Store subscription Apple keeps billing, the \
          mesh loses its relay entitlement, and the row comes back when the phone next \
          presents the purchase. To delete them anyway, re-run with {flags}",
@@ -697,13 +703,21 @@ async fn run_root(db: PathBuf, cmd: RootCmd) -> anyhow::Result<()> {
         }
         for row in &rows {
             println!(
-                "id={}  rail={}  status={}  until={}{}{}",
+                "id={}  rail={}  status={}  until={}{}{}{}",
                 row.id,
                 row.rail.as_str(),
                 row.status.as_str(),
                 row.current_period_end
                     .map_or_else(|| "never".to_string(), format_rfc3339),
                 if row.active_at(now) { "  LIVE" } else { "" },
+                if row.root_pub_hash != root
+                    && row.status == SubscriptionStatus::Active
+                    && !row.active_at(now)
+                {
+                    "  PERIOD ENDED, STILL MARKED ACTIVE"
+                } else {
+                    ""
+                },
                 if row.root_pub_hash == root {
                     String::new()
                 } else {
@@ -741,10 +755,10 @@ async fn run_root(db: PathBuf, cmd: RootCmd) -> anyhow::Result<()> {
             }
             Ok(())
         }
-        RootDelete::RefusedLive {
+        RootDelete::Refused {
             this_root,
             other_roots,
-        } => anyhow::bail!(refused_live_text(this_root, other_roots, allow)),
+        } => anyhow::bail!(refusal_text(this_root, other_roots, allow)),
     }
 }
 

@@ -257,7 +257,8 @@ async fn a_swept_row_leaves_no_bytes_in_the_store_files() {
     );
 }
 
-/// Move `txn` to `root`: a rebind on a copy signed at `signed_ms`.
+/// Move `txn` to `root`: a rebind on a copy signed at `signed_ms` that names no
+/// later period, so the new row holds the period the purchase already had.
 async fn rebind(repo: &SqliteSubscriptionRepo, root: &str, txn: &str, signed_ms: i64) -> i64 {
     match repo
         .bind_app_store_transaction(
@@ -265,7 +266,7 @@ async fn rebind(repo: &SqliteSubscriptionRepo, root: &str, txn: &str, signed_ms:
             txn,
             "systems.proxenos.relay.yearly",
             "Production",
-            Some(END),
+            Some(1),
             signed_ms,
             signed_ms,
             FirstBindLiveness::NotConsulted,
@@ -300,7 +301,8 @@ async fn a_deletion_request_takes_every_row_of_a_moved_purchase() {
         };
         bind(&repo, &root('a'), moved, END).await;
         rebind(&repo, &root('b'), moved, 2_000).await;
-        rebind(&repo, &root('c'), moved, 3_000).await;
+        let current = rebind(&repo, &root('c'), moved, 3_000).await;
+        set_inactive(&repo, current).await; // as Apple's EXPIRED does
         let a_other = bind(&repo, &root('a'), "txn-a-other", END).await;
         let c_other = bind(&repo, &root('c'), "txn-c-other", END).await;
         let d_own = bind(&repo, &root('d'), "txn-d", END).await;
@@ -346,7 +348,8 @@ async fn a_moved_purchase_leaves_one_apple_id_on_each_row() {
         bind(&repo, &root('a'), "txn-1", END).await;
         rebind(&repo, &root('b'), "txn-1", 2_000).await;
         rebind(&repo, &root('c'), "txn-1", 3_000).await;
-        rebind(&repo, &root('a'), "txn-1", 4_000).await;
+        let current = rebind(&repo, &root('a'), "txn-1", 4_000).await;
+        set_inactive(&repo, current).await;
 
         let rows = repo.list_all().await.expect("rows");
         assert_eq!(rows.len(), 4);
@@ -370,40 +373,64 @@ async fn a_moved_purchase_leaves_one_apple_id_on_each_row() {
     }
 }
 
-/// Which live rows each permission covers (rr-entitlement-delete-1): this
-/// root's and other roots' are separate, and neither permission reaches the
-/// other's. One row not covered refuses the whole request, and the refusal
-/// counts only the rows not covered.
+/// What the row under the other root is when the request comes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Elsewhere {
+    /// Apple ended it.
+    Inactive,
+    /// It entitles right now.
+    Live,
+    /// Its period has ended, but nothing Apple signed says it did: the renewal
+    /// may still be on its way.
+    EndedButActive,
+}
+
+/// Which rows each permission covers (rr-entitlement-delete-1 and -2): this
+/// root's live rows and other roots' active rows are separate, and neither
+/// permission reaches the other's. One row not covered refuses the whole
+/// request, and the refusal counts only the rows not covered.
+///
+/// This root also holds a `comp` row. When it is not live it is still marked
+/// active, so every case shows that a row of this root's own in that state
+/// needs no permission.
 #[tokio::test]
-async fn each_permission_covers_only_its_own_live_rows() {
-    let now = END - 10;
-    // (this root live, another root live), then the refusal for each
+async fn each_permission_covers_only_its_own_rows() {
+    use Elsewhere::{EndedButActive, Inactive, Live};
+    // This root live, the other root's row, then the refusal for each
     // permission: none, this root's, other roots', both.
     type Refusal = Option<(u64, u64)>;
-    let table: [((bool, bool), [Refusal; 4]); 4] = [
-        ((false, false), [None, None, None, None]),
-        ((true, false), [Some((1, 0)), None, Some((1, 0)), None]),
-        ((false, true), [Some((0, 1)), Some((0, 1)), None, None]),
+    let table: [(bool, Elsewhere, [Refusal; 4]); 6] = [
+        (false, Inactive, [None, None, None, None]),
+        (true, Inactive, [Some((1, 0)), None, Some((1, 0)), None]),
+        (false, Live, [Some((0, 1)), Some((0, 1)), None, None]),
         (
-            (true, true),
+            false,
+            EndedButActive,
+            [Some((0, 1)), Some((0, 1)), None, None],
+        ),
+        (true, Live, [Some((1, 1)), Some((0, 1)), Some((1, 0)), None]),
+        (
+            true,
+            EndedButActive,
             [Some((1, 1)), Some((0, 1)), Some((1, 0)), None],
         ),
     ];
-    for ((live_here, live_elsewhere), refusals) in table {
+    for (live_here, elsewhere, refusals) in table {
+        let now = if elsewhere == Live { END - 1 } else { END };
         for (i, refusal) in refusals.into_iter().enumerate() {
             let allow = LiveRows {
                 this_root: i & 1 != 0,
                 other_roots: i & 2 != 0,
             };
-            let case = format!("live here {live_here}, elsewhere {live_elsewhere}, {allow:?}");
+            let case = format!("live here {live_here}, elsewhere {elsewhere:?}, {allow:?}");
             let (_dir, repo) = temp_repo().await;
             bind(&repo, &root('a'), "txn-1", END).await;
-            let elsewhere = rebind(&repo, &root('b'), "txn-1", 2_000).await;
-            if !live_elsewhere {
-                set_inactive(&repo, elsewhere).await;
+            let moved = rebind(&repo, &root('b'), "txn-1", 2_000).await;
+            if elsewhere == Inactive {
+                set_inactive(&repo, moved).await;
             }
-            let until = if live_here { END } else { now };
-            repo.insert_comp(&root('a'), Some(until), 1_000)
+            let until = (!live_here).then_some(now);
+            repo.insert_comp(&root('a'), until, 1_000)
                 .await
                 .expect("comp");
 
@@ -413,7 +440,7 @@ async fn each_permission_covers_only_its_own_live_rows() {
                 .expect("delete");
             let (expected, left) = match refusal {
                 Some((this_root, other_roots)) => (
-                    RootDelete::RefusedLive {
+                    RootDelete::Refused {
                         this_root,
                         other_roots,
                     },
@@ -422,7 +449,7 @@ async fn each_permission_covers_only_its_own_live_rows() {
                 None => (
                     RootDelete::Deleted {
                         rows: 3,
-                        live: u64::from(live_here) + u64::from(live_elsewhere),
+                        live: u64::from(live_here) + u64::from(elsewhere == Live),
                         other_roots: 1,
                         wal_truncated: true,
                     },
@@ -609,12 +636,14 @@ async fn the_root_delete_command_keeps_another_mesh_behind_its_own_flag() {
         let (ok, _, refused) = run(&[&[root('a').as_str()], args].concat());
         assert!(!ok);
         for expected in [
-            "nothing deleted: 1 row(s) under other roots that hold the same Apple purchase \
-             entitle right now.",
+            "nothing deleted: 1 row(s) under other roots that hold the same Apple purchase are \
+             still marked active.",
+            "even if the row's period has ended, because Apple's renewal notice can still be on \
+             its way",
             "Another root is another mesh, which a request for this root does not prove",
             "To delete only this root's rows, use the by-hand procedure",
-            "Once no row under another root is live, this command deletes them all without \
-             --include-other-root-live.",
+            "the rows under other roots then keep the Apple id, and this command no longer \
+             finds them from this root.",
         ] {
             assert!(
                 refused.contains(expected),
@@ -641,6 +670,41 @@ async fn the_root_delete_command_keeps_another_mesh_behind_its_own_flag() {
         deleted.contains("deleted 2 row(s) (1 were live), 1 of them under other roots"),
         "{deleted}"
     );
+    assert!(ids(&repo).await.is_empty());
+}
+
+/// The same row once its period has ended: still marked active, so the listing
+/// says so, `--yes` alone still refuses, and the flag deletes it.
+#[tokio::test]
+async fn the_root_delete_command_asks_for_a_row_still_marked_active() {
+    let (dir, repo) = temp_repo().await;
+    let db = dir.path().join("test.db");
+    let ended = 1_000_000_000; // 2001: ended by any real clock
+    bind(&repo, &root('a'), "txn-1", ended).await;
+    rebind(&repo, &root('b'), "txn-1", 2_000).await;
+
+    let listed = root_delete(&db, &[&root('a')]);
+    let stdout = String::from_utf8_lossy(&listed.stdout);
+    assert!(
+        stdout.contains("PERIOD ENDED, STILL MARKED ACTIVE  same Apple purchase, under root=")
+            && !stdout.contains("LIVE"),
+        "{stdout}"
+    );
+
+    let refused = root_delete(&db, &[&root('a'), "--yes"]);
+    assert!(!refused.status.success());
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        stderr.contains("are still marked active")
+            && stderr
+                .trim_end()
+                .ends_with("--yes --include-other-root-live"),
+        "{stderr}"
+    );
+    assert_eq!(ids(&repo).await.len(), 2);
+
+    let deleted = root_delete(&db, &[&root('a'), "--yes", "--include-other-root-live"]);
+    assert!(deleted.status.success());
     assert!(ids(&repo).await.is_empty());
 }
 

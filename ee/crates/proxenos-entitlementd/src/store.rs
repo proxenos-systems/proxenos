@@ -537,16 +537,19 @@ pub struct CompDelete {
     pub wal_truncated: bool,
 }
 
-/// Which rows that entitle right now
+/// Which rows that may still entitle a mesh
 /// [`SqliteSubscriptionRepo::delete_root_rows`] may delete. Two permissions,
-/// because they end two different things: a live row under another root is
-/// another mesh's current purchase, which a request for this root does not
-/// prove (rr-entitlement-delete-1). Neither covers the other's rows.
+/// because they end two different things: such a row under another root is
+/// another mesh's purchase, which a request for this root does not prove
+/// (rr-entitlement-delete-1). Neither covers the other's rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LiveRows {
-    /// The requested root's own live rows.
+    /// The requested root's own rows that entitle right now.
     pub this_root: bool,
-    /// Live rows under other roots that hold the same Apple purchase.
+    /// Rows under other roots that hold the same Apple purchase and are still
+    /// marked active, whatever their period end. A renewal Apple has not told
+    /// us of yet looks just like an ended row, and once the row is gone its
+    /// notice finds nothing to renew (rr-entitlement-delete-2).
     pub other_roots: bool,
 }
 
@@ -565,12 +568,12 @@ pub enum RootDelete {
         /// [`SweepOutcome::wal_truncated`]).
         wal_truncated: bool,
     },
-    /// Nothing was deleted: rows that entitle right now are not covered by the
-    /// [`LiveRows`] the caller gave. The counts are of those rows only.
-    RefusedLive {
-        /// Live rows of the requested root, not permitted.
+    /// Nothing was deleted: the [`LiveRows`] the caller gave do not cover every
+    /// row that needs one. The counts are of the rows not covered.
+    Refused {
+        /// Rows of the requested root that entitle right now.
         this_root: u64,
-        /// Live rows under other roots, not permitted.
+        /// Rows under other roots that are still marked active.
         other_roots: u64,
     },
 }
@@ -1190,10 +1193,11 @@ impl SqliteSubscriptionRepo {
     /// another root that holds the same Apple purchase — the operator's answer
     /// to a deletion request (`root delete`).
     ///
-    /// A row that entitles at `now` ([`Subscription::active_at`]) is deleted
-    /// only if `allow` covers it; if one is not covered, nothing is deleted at
-    /// all. The rows are found, judged and deleted in one transaction, so a
-    /// bind that lands in between cannot slip a live row past the refusal.
+    /// Two kinds of row are deleted only if `allow` covers them: this root's
+    /// that entitle at `now` ([`Subscription::active_at`]), and other roots'
+    /// that are still marked active. If one is not covered, nothing is deleted
+    /// at all. The rows are found, judged and deleted in one transaction, so a
+    /// bind that lands in between cannot slip such a row past the refusal.
     pub async fn delete_root_rows(
         &self,
         root_pub_hash: &str,
@@ -1202,22 +1206,26 @@ impl SqliteSubscriptionRepo {
     ) -> Result<RootDelete, StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let rows = request_rows(&mut tx, root_pub_hash).await?;
-        let (mut live_here, mut live_elsewhere, mut other_roots) = (0, 0, 0);
+        let (mut live, mut live_here) = (0, 0);
+        let (mut other_roots, mut active_elsewhere) = (0, 0);
         for row in &rows {
-            let here = row.root_pub_hash == root_pub_hash;
-            if !here {
+            let live_now = row.active_at(now_unix);
+            live += u64::from(live_now);
+            if row.root_pub_hash == root_pub_hash {
+                live_here += u64::from(live_now);
+            } else {
                 other_roots += 1;
-            }
-            match (row.active_at(now_unix), here) {
-                (true, true) => live_here += 1,
-                (true, false) => live_elsewhere += 1,
-                (false, _) => {}
+                active_elsewhere += u64::from(row.status == SubscriptionStatus::Active);
             }
         }
         let refused_here = if allow.this_root { 0 } else { live_here };
-        let refused_elsewhere = if allow.other_roots { 0 } else { live_elsewhere };
+        let refused_elsewhere = if allow.other_roots {
+            0
+        } else {
+            active_elsewhere
+        };
         if refused_here + refused_elsewhere > 0 {
-            return Ok(RootDelete::RefusedLive {
+            return Ok(RootDelete::Refused {
                 this_root: refused_here,
                 other_roots: refused_elsewhere,
             });
@@ -1233,7 +1241,7 @@ impl SqliteSubscriptionRepo {
         tx.commit().await?;
         Ok(RootDelete::Deleted {
             rows: deleted,
-            live: live_here + live_elsewhere,
+            live,
             other_roots,
             wal_truncated: self.truncate_wal().await,
         })
