@@ -1215,7 +1215,7 @@ def release_rows():
 
 def local_build_rows():
     """scripts/build-app-dmg-macos.sh, the local tester build (owed t13/99):
-    the package manager is reached only by five known lines, so a new way of
+    the package manager is reached only by six known lines, so a new way of
     reaching it fails a row until a reviewed change updates this table; the
     bun version is refused before any of them runs; and a failed install
     stops the build. Lines are compared stripped; comments are not read. An
@@ -1243,7 +1243,8 @@ def local_build_rows():
     test = 'if [[ "${BUN_HAVE}" != "${BUN_PIN}" ]]; then'
     frozen = '( cd "${REPO_ROOT}/app" && bun install --frozen-lockfile ) || {'
     build = '( cd "${REPO_ROOT}/app" && bun tauri build --features desktop --bundles app --config "${TAURI_CFG}" )'
-    known = (pin, have, test, frozen, build)
+    checked = '"${REPO_ROOT}/scripts/install-bun.sh" "${CHECKED_DIR}"'
+    known = (pin, have, test, checked, frozen, build)
 
     def arm_stops(i, close):
         # After the line at i: output lines only, then `exit 1`, then the arm's close.

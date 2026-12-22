@@ -1012,8 +1012,9 @@ preserves the glibc floor, not a convenience.
   `gh run view --json jobs` decomposition directly comparable.
 - **The image** builds on demand from `scripts/ci-app-image/` (digest-pinned
   `ubuntu:22.04` base; the hosted job's apt list + compilers; pinned protoc;
-  bun pinned by `--build-arg` from `.bun-version`). Freshness is a content
-  hash over the build context + `.bun-version`, carried in an image **label**
+  bun pinned by `--build-arg` from `.bun-version` and checked against
+  `.bun-version.sha256`). Freshness is a content hash over the build context +
+  `.bun-version` + `.bun-version.sha256`, carried in an image **label**
   on the stable `:current` tag — a rebuild leaves the superseded image
   dangling for the existing TTL prune (hash-suffixed *tags* would accumulate
   ~2 GB per edit, unpruned).

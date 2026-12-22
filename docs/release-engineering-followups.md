@@ -514,13 +514,13 @@ links here rather than carrying the detail inline.
   costs a fork's run time, not coverage. Anyone who can open a pull request
   can read `main`'s caches (the same page), so they hold only what a public
   tree builds. `main`'s entries are rust-cache's `~/.cargo/bin`, cargo
-  registry, git dependencies and target dirs; setup-bun's Bun binary; a
+  registry, git dependencies and target dirs; a
   `cargo-about` binary; and the Firecracker and Windows guest kernels.
   `ci.yml` writes them on pushes to `main` (its bundle jobs, the Windows guest
   kernel's among them, only on a dispatch on `main`); `linux-hosted-cache.yml`
   writes the `linux` lane's rust-cache entry, and `fuzz-explore.yml` its own,
   `cargo-fuzz` included, on its schedule. `branch-bundles.yml` only restores,
-  `release.yml`'s entries are scoped to its tag, and no other workflow saves a
+  `release.yml` neither restores nor saves one, and no other workflow saves a
   cache.
 - **Merge queue on `main` — ENABLED 2026-10-09 (the S3 drill record)**: the
   queue is ruleset `24759463` ("main — merge queue", `~DEFAULT_BRANCH`, no
@@ -1173,7 +1173,7 @@ links here rather than carrying the detail inline.
   Code running in a main-ref job could take the Actions runtime token and
   save main-scope cache entries that other jobs, self-hosted ones
   included, restore (`owed/release-readiness/t9/18` for jobs outside this
-  lane), so setup-bun's cache is off here too. A second job,
+  lane), so bun is not restored from a cache here either. A second job,
   `frontend-autofix-verify`, re-checks the fix job's lockfile from its own
   checkout: the advisory delta; the
   closure guard (every change inside the advisory packages' own dependency

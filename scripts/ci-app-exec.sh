@@ -41,11 +41,11 @@ IMAGE=localhost/proxenos-ci-app:current
 CTX="${REPO_ROOT}/scripts/ci-app-image"
 HASH_LABEL=systems.proxenos.ci-app-hash
 
-# The hash covers every context file AND .bun-version, so a Containerfile edit
+# The hash covers every context file, .bun-version and its sums, so a Containerfile edit
 # or a bun bump rebuilds automatically; nothing else ever pulls at job time
 # (--pull=never below — the base is digest-pinned in the Containerfile).
 want="$( (find "${CTX}" -type f -print0 | LC_ALL=C sort -z | xargs -0 cat; \
-          cat "${REPO_ROOT}/.bun-version") | sha256sum | cut -c1-12)"
+          cat "${REPO_ROOT}/.bun-version" "${REPO_ROOT}/.bun-version.sha256") | sha256sum | cut -c1-12)"
 have="$(podman image inspect \
           --format "{{index .Config.Labels \"${HASH_LABEL}\"}}" \
           "${IMAGE}" 2>/dev/null || true)"
@@ -54,6 +54,7 @@ if [[ "${have}" != "${want}" ]]; then
     podman build \
         --label "${HASH_LABEL}=${want}" \
         --build-arg "BUN_VERSION=$(cat "${REPO_ROOT}/.bun-version")" \
+        --build-arg "BUN_SHA256SUMS=$(cat "${REPO_ROOT}/.bun-version.sha256")" \
         -t "${IMAGE}" "${CTX}"
 fi
 
@@ -78,7 +79,7 @@ envargs=(
     -e "CARGO_TARGET_DIR=${TARGET}"
     -e PROXENOS_PREBUILT_BASE_IMAGE=/opt/proxenos/empty-base-image.tar.zst
 )
-for v in RUSTDOCFLAGS APPIMAGE_EXTRACT_AND_RUN APPIMAGE_OUT VITE_PROXENOS_CRITIC PROXENOS_APPIMAGE_UNOPTIMIZED PROXENOS_ALLOW_NO_LICENCES PROXENOS_THIRD_PARTY_LICENCES PROXENOS_REQUIRE_LICENCES; do
+for v in RUSTDOCFLAGS APPIMAGE_EXTRACT_AND_RUN APPIMAGE_OUT VITE_PROXENOS_CRITIC PROXENOS_APPIMAGE_UNOPTIMIZED PROXENOS_ALLOW_NO_LICENCES PROXENOS_THIRD_PARTY_LICENCES PROXENOS_REQUIRE_LICENCES PROXENOS_PREBUILT_APP_DIST; do
     if [[ -n "${!v:-}" ]]; then
         envargs+=(-e "${v}=${!v}")
     fi

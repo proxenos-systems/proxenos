@@ -189,6 +189,20 @@ expect = "fail"
 timeout = "1m"
 description = "discriminate for an appimage-tooling-table pin"
 
+[suite.install-bun-table]
+cmd = ["scripts/test-install-bun.sh"]
+parser = "declared"
+expect = "pass"
+timeout = "1m"
+description = "install-bun.sh refuses a zip off its sha256, before unzipping it"
+
+[suite.discriminate-install-bun]
+cmd = ["scripts/test-install-bun.sh"]
+parser = "declared"
+expect = "fail"
+timeout = "1m"
+description = "discriminate for an install-bun-table pin"
+
 [suite.selfhost-health-wait-table]
 cmd = ["tools/selfhost/test-selfhost-health-wait.sh"]
 parser = "generic"
