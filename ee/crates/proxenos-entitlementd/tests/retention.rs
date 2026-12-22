@@ -10,8 +10,8 @@ use std::path::Path;
 use proxenos_entitlementd::appstore::fold::{NotificationEvent, RowMutation};
 use proxenos_entitlementd::appstore::model::{NotificationPayload, TransactionPayload};
 use proxenos_entitlementd::store::{
-    self, FirstBindLiveness, RETENTION_AFTER_PERIOD_END_SECS, Rail, Retention, RootDelete,
-    SqliteSubscriptionRepo, SubscriptionStatus, SweepOutcome, retention,
+    self, FirstBindLiveness, LiveRows, RETENTION_AFTER_PERIOD_END_SECS, Rail, Retention,
+    RootDelete, SqliteSubscriptionRepo, SubscriptionStatus, SweepOutcome, retention,
 };
 
 const END: i64 = 1_800_000_000;
@@ -257,60 +257,182 @@ async fn a_swept_row_leaves_no_bytes_in_the_store_files() {
     );
 }
 
-/// `root delete` semantics: a live row refuses without the second flag and
-/// nothing is deleted; with it, every row of the root goes, superseded rows
-/// included, and another root's rows are untouched.
+/// Move `txn` to `root`: a rebind on a copy signed at `signed_ms`.
+async fn rebind(repo: &SqliteSubscriptionRepo, root: &str, txn: &str, signed_ms: i64) -> i64 {
+    match repo
+        .bind_app_store_transaction(
+            root,
+            txn,
+            "systems.proxenos.relay.yearly",
+            "Production",
+            Some(END),
+            signed_ms,
+            signed_ms,
+            FirstBindLiveness::NotConsulted,
+        )
+        .await
+        .expect("rebind")
+    {
+        store::BindOutcome::Rebound { id, .. } => id,
+        other => panic!("expected a rebind, got {other:?}"),
+    }
+}
+
+const NO_LIVE: LiveRows = LiveRows {
+    this_root: false,
+    other_roots: false,
+};
+
+/// A moved purchase leaves a row under each root it was bound to, all holding
+/// its one Apple id. A deletion request on any of those roots takes them all,
+/// and nothing else: not another root's comp grant, another purchase of a root
+/// in the chain, or an unrelated root (t13/80).
 #[tokio::test]
-async fn root_delete_refuses_a_live_row_without_the_flag() {
-    let (_dir, repo) = temp_repo().await;
-    let now = END - 10;
-    // `txn-1` moves from root a to root b: a keeps a superseded row.
-    bind(&repo, &root('a'), "txn-1", END).await;
-    repo.bind_app_store_transaction(
-        &root('b'),
-        "txn-1",
-        "systems.proxenos.relay.yearly",
-        "Production",
-        Some(END),
-        2_000,
-        2_000,
-        FirstBindLiveness::NotConsulted,
-    )
-    .await
-    .expect("rebind");
-    // Root a also holds a live row of its own, and an expired comp grant.
-    bind(&repo, &root('a'), "txn-2", END).await;
-    repo.insert_comp(&root('a'), Some(now - 1), 1_000)
-        .await
-        .expect("comp");
-    assert_eq!(repo.rows_for_root(&root('a')).await.expect("rows").len(), 3);
+async fn a_deletion_request_takes_every_row_of_a_moved_purchase() {
+    let moved = "7300000000000080";
+    for requested in ['a', 'b', 'c'] {
+        let (dir, repo) = temp_repo().await;
+        let db = dir.path().join("test.db");
+        let comp = async |tag: char| {
+            repo.insert_comp(&root(tag), Some(END), 1_000)
+                .await
+                .expect("comp")
+        };
+        bind(&repo, &root('a'), moved, END).await;
+        rebind(&repo, &root('b'), moved, 2_000).await;
+        rebind(&repo, &root('c'), moved, 3_000).await;
+        let a_other = bind(&repo, &root('a'), "txn-a-other", END).await;
+        let c_other = bind(&repo, &root('c'), "txn-c-other", END).await;
+        let d_own = bind(&repo, &root('d'), "txn-d", END).await;
+        let (a_comp, c_comp, d_comp) = (comp('a').await, comp('c').await, comp('d').await);
+        assert!(contains(&store_bytes(&db), moved), "instrument");
 
-    let refused = repo
-        .delete_root_rows(&root('a'), false, now)
-        .await
-        .expect("delete");
-    assert_eq!(refused, RootDelete::RefusedLive { live: 1 });
-    assert_eq!(repo.rows_for_root(&root('a')).await.expect("rows").len(), 3);
-
-    let deleted = repo
-        .delete_root_rows(&root('a'), true, now)
-        .await
-        .expect("delete");
-    assert_eq!(
-        deleted,
-        RootDelete::Deleted {
-            rows: 3,
-            live: 1,
-            wal_truncated: true
-        }
-    );
-    assert!(
-        repo.rows_for_root(&root('a'))
+        let mut survivors = match requested {
+            'a' => vec![c_other, c_comp, d_own, d_comp],
+            'b' => vec![a_other, a_comp, c_other, c_comp, d_own, d_comp],
+            _ => vec![a_other, a_comp, d_own, d_comp],
+        };
+        let outcome = repo
+            .delete_root_rows(&root(requested), NO_LIVE, END)
             .await
-            .expect("rows")
-            .is_empty()
-    );
-    assert_eq!(repo.rows_for_root(&root('b')).await.expect("rows").len(), 1);
+            .expect("delete");
+        assert_eq!(
+            outcome,
+            RootDelete::Deleted {
+                rows: 9 - survivors.len() as u64,
+                live: 0,
+                other_roots: 2,
+                wal_truncated: true
+            },
+            "requested root {requested}"
+        );
+        let mut left = ids(&repo).await;
+        left.sort_unstable();
+        survivors.sort_unstable();
+        assert_eq!(left, survivors, "requested root {requested}");
+        assert!(
+            !contains(&store_bytes(&db), moved),
+            "requested root {requested}: the purchase's Apple id is still in the files"
+        );
+    }
+}
+
+/// Why one level of matching is enough: however often a purchase moves, back
+/// to an earlier root included, each of its rows holds exactly one Apple id.
+#[tokio::test]
+async fn a_moved_purchase_leaves_one_apple_id_on_each_row() {
+    for requested in ['a', 'b', 'c'] {
+        let (_dir, repo) = temp_repo().await;
+        bind(&repo, &root('a'), "txn-1", END).await;
+        rebind(&repo, &root('b'), "txn-1", 2_000).await;
+        rebind(&repo, &root('c'), "txn-1", 3_000).await;
+        rebind(&repo, &root('a'), "txn-1", 4_000).await;
+
+        let rows = repo.list_all().await.expect("rows");
+        assert_eq!(rows.len(), 4);
+        for row in &rows {
+            let held = [
+                row.rail_subscription_id.as_deref(),
+                row.superseded_rail_subscription_id.as_deref(),
+            ];
+            assert_eq!(
+                held.into_iter().flatten().collect::<Vec<_>>(),
+                ["txn-1"],
+                "row {}",
+                row.id
+            );
+        }
+
+        repo.delete_root_rows(&root(requested), NO_LIVE, END)
+            .await
+            .expect("delete");
+        assert!(ids(&repo).await.is_empty(), "requested root {requested}");
+    }
+}
+
+/// Which live rows each permission covers (rr-entitlement-delete-1): this
+/// root's and other roots' are separate, and neither permission reaches the
+/// other's. One row not covered refuses the whole request, and the refusal
+/// counts only the rows not covered.
+#[tokio::test]
+async fn each_permission_covers_only_its_own_live_rows() {
+    let now = END - 10;
+    // (this root live, another root live), then the refusal for each
+    // permission: none, this root's, other roots', both.
+    type Refusal = Option<(u64, u64)>;
+    let table: [((bool, bool), [Refusal; 4]); 4] = [
+        ((false, false), [None, None, None, None]),
+        ((true, false), [Some((1, 0)), None, Some((1, 0)), None]),
+        ((false, true), [Some((0, 1)), Some((0, 1)), None, None]),
+        (
+            (true, true),
+            [Some((1, 1)), Some((0, 1)), Some((1, 0)), None],
+        ),
+    ];
+    for ((live_here, live_elsewhere), refusals) in table {
+        for (i, refusal) in refusals.into_iter().enumerate() {
+            let allow = LiveRows {
+                this_root: i & 1 != 0,
+                other_roots: i & 2 != 0,
+            };
+            let case = format!("live here {live_here}, elsewhere {live_elsewhere}, {allow:?}");
+            let (_dir, repo) = temp_repo().await;
+            bind(&repo, &root('a'), "txn-1", END).await;
+            let elsewhere = rebind(&repo, &root('b'), "txn-1", 2_000).await;
+            if !live_elsewhere {
+                set_inactive(&repo, elsewhere).await;
+            }
+            let until = if live_here { END } else { now };
+            repo.insert_comp(&root('a'), Some(until), 1_000)
+                .await
+                .expect("comp");
+
+            let outcome = repo
+                .delete_root_rows(&root('a'), allow, now)
+                .await
+                .expect("delete");
+            let (expected, left) = match refusal {
+                Some((this_root, other_roots)) => (
+                    RootDelete::RefusedLive {
+                        this_root,
+                        other_roots,
+                    },
+                    3,
+                ),
+                None => (
+                    RootDelete::Deleted {
+                        rows: 3,
+                        live: u64::from(live_here) + u64::from(live_elsewhere),
+                        other_roots: 1,
+                        wal_truncated: true,
+                    },
+                    0,
+                ),
+            };
+            assert_eq!(outcome, expected, "{case}");
+            assert_eq!(ids(&repo).await.len(), left, "{case}");
+        }
+    }
 }
 
 /// Once nothing of the root entitles, the first flag alone deletes: an ended
@@ -321,7 +443,7 @@ async fn root_delete_takes_ended_rows_without_the_second_flag() {
     bind(&repo, &root('a'), "txn-1", END).await;
 
     let deleted = repo
-        .delete_root_rows(&root('a'), false, END)
+        .delete_root_rows(&root('a'), NO_LIVE, END)
         .await
         .expect("delete");
     assert_eq!(
@@ -329,12 +451,13 @@ async fn root_delete_takes_ended_rows_without_the_second_flag() {
         RootDelete::Deleted {
             rows: 1,
             live: 0,
+            other_roots: 0,
             wal_truncated: true
         }
     );
 
     let nothing = repo
-        .delete_root_rows(&root('a'), false, END)
+        .delete_root_rows(&root('a'), NO_LIVE, END)
         .await
         .expect("delete");
     assert_eq!(
@@ -342,6 +465,7 @@ async fn root_delete_takes_ended_rows_without_the_second_flag() {
         RootDelete::Deleted {
             rows: 0,
             live: 0,
+            other_roots: 0,
             wal_truncated: true
         }
     );
@@ -441,6 +565,83 @@ async fn the_root_delete_command_lists_then_refuses_then_deletes() {
     let malformed = root_delete(&db, &["not-a-hash", "--yes"]);
     assert!(!malformed.status.success());
     assert!(String::from_utf8_lossy(&malformed.stderr).contains("64 hex characters"));
+}
+
+/// The command when the live row is another mesh's: the listing marks it, each
+/// refusal names exactly the flags the delete needs and the way to delete only
+/// the named root's rows, and no output holds the Apple id.
+#[tokio::test]
+async fn the_root_delete_command_keeps_another_mesh_behind_its_own_flag() {
+    let (dir, repo) = temp_repo().await;
+    let db = dir.path().join("test.db");
+    let far_future = 32_503_680_000; // year 3000: live by any real clock
+    let apple_id = "7300000000000081";
+    bind(&repo, &root('a'), apple_id, far_future).await;
+    rebind(&repo, &root('b'), apple_id, 2_000).await;
+    let run = |args: &[&str]| {
+        let output = root_delete(&db, args);
+        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(!stdout.contains(apple_id) && !stderr.contains(apple_id));
+        (output.status.success(), stdout, stderr)
+    };
+
+    let (ok, listed, _) = run(&[&root('a')]);
+    assert!(!ok);
+    let lines: Vec<&str> = listed.lines().collect();
+    assert_eq!(lines.len(), 2, "{listed}");
+    assert!(!lines[0].contains("LIVE") && !lines[0].contains("root="));
+    assert!(
+        lines[1].ends_with(&format!(
+            "LIVE  same Apple purchase, under root={}",
+            root('b')
+        )),
+        "{listed}"
+    );
+
+    for (args, flags) in [
+        (&["--yes"][..], "--yes --include-other-root-live"),
+        (
+            &["--yes", "--include-live"][..],
+            "--yes --include-live --include-other-root-live",
+        ),
+    ] {
+        let (ok, _, refused) = run(&[&[root('a').as_str()], args].concat());
+        assert!(!ok);
+        for expected in [
+            "nothing deleted: 1 row(s) under other roots that hold the same Apple purchase \
+             entitle right now.",
+            "Another root is another mesh, which a request for this root does not prove",
+            "To delete only this root's rows, use the by-hand procedure",
+            "Once no row under another root is live, this command deletes them all without \
+             --include-other-root-live.",
+        ] {
+            assert!(
+                refused.contains(expected),
+                "missing {expected:?} in: {refused}"
+            );
+        }
+        assert!(
+            refused
+                .trim_end()
+                .ends_with(&format!("re-run with {flags}")),
+            "{refused}"
+        );
+        assert_eq!(ids(&repo).await.len(), 2);
+    }
+
+    // The new flag without --yes is a usage error, not a delete.
+    let (ok, _, _) = run(&[&root('a'), "--include-other-root-live"]);
+    assert!(!ok);
+    assert_eq!(ids(&repo).await.len(), 2);
+
+    let (ok, deleted, _) = run(&[&root('a'), "--yes", "--include-other-root-live"]);
+    assert!(ok);
+    assert!(
+        deleted.contains("deleted 2 row(s) (1 were live), 1 of them under other roots"),
+        "{deleted}"
+    );
+    assert!(ids(&repo).await.is_empty());
 }
 
 fn notification(kind: &str) -> NotificationPayload {
@@ -604,7 +805,14 @@ async fn an_operator_delete_leaves_no_bytes_in_the_store_files() {
 
     // `root delete`: nothing else truncates the log before the bytes are read.
     let outcome = repo
-        .delete_root_rows(&deleted_root, true, END - 1)
+        .delete_root_rows(
+            &deleted_root,
+            LiveRows {
+                this_root: true,
+                other_roots: false,
+            },
+            END - 1,
+        )
         .await
         .expect("delete");
     assert_eq!(
@@ -612,6 +820,7 @@ async fn an_operator_delete_leaves_no_bytes_in_the_store_files() {
         RootDelete::Deleted {
             rows: 1,
             live: 1,
+            other_roots: 0,
             wal_truncated: true
         }
     );

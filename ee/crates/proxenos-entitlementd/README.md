@@ -238,16 +238,29 @@ A row is not held once this service has stored anything Apple signed about it at
 A dated `comp` grant has no `inactive` state and is not protected this way: a
 clock 180 days ahead deletes it, and `comp add` restores it.
 
-**Deleting a root's rows on request.** `root delete <hash>` lists the root's
-rows on both rails and deletes nothing. `--yes` deletes them all, this root's
-superseded rows included. If one of them entitles right now the command refuses and says
-why: deleting a live row cancels nothing at Apple, the mesh loses its relay
-entitlement, and the row returns when the phone next presents the purchase.
-`--yes --include-live` deletes it anyway. There is no HTTP route for any of
-this. It misses one case: a subscriber who moved their purchase from an earlier
-root keeps that root's row, which holds the purchase's Apple id. Until that is
-fixed, answer a deletion request with the by-hand procedure in
-`docs/prds/release-readiness/owed/t13/80-a-deletion-request-misses-a-moved-subscribers-older-row.md`.
+**Deleting a root's rows on request.** `root delete <hash>` lists the rows the
+request reaches and deletes nothing: the root's rows on both rails, and every
+row under another root that holds the same Apple purchase. A subscriber who
+moved their purchase between meshes has one under each root it was bound to.
+`--yes` deletes them all, or, if one of them entitles right now, refuses and
+says why: deleting a live row cancels nothing at Apple, the mesh loses its relay
+entitlement, and the row returns when the phone next presents the purchase. Two
+flags beside `--yes` delete live rows anyway, and neither covers the other's:
+
+- `--include-live`: this root's own;
+- `--include-other-root-live`: those under other roots. Such a row is another
+  mesh's current purchase, which a request for this root does not prove.
+
+It does not reach another root's `comp` rows, which hold no Apple id, or a
+different purchase bound to another root, which nothing here ties to the
+requester. There is no HTTP route for any of this.
+
+Use the by-hand procedure in
+`docs/prds/release-readiness/owed/t13/80-a-deletion-request-misses-a-moved-subscribers-older-row.md`
+in two cases: to delete only this root's rows while another root's row is live,
+and on a host whose build is older than this. Such a build has no `root delete`,
+or one that misses the rows under other roots: its `root delete --help` does not
+list `--include-other-root-live`.
 
 **What a delete leaves behind.** Every connection sets `secure_delete`, so
 SQLite zeroes a deleted row's bytes in the database file, indexes included,
