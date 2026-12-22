@@ -437,7 +437,7 @@ impl CarrierPolicy {
 /// byzantion/4.3 structural invariant, kept).
 ///
 /// Streams are request/response pairs (`handle_request`); a protocol
-/// violation (unreadable frame, absent body) drops the connection. The
+/// violation (unreadable frame, absent body) closes the connection. The
 /// epoch watch drives the per-conn epoch-advance arm: membership recheck →
 /// a server-opened [`Notify`] stream for a survivor, or
 /// `(CLOSE_REVOKED, b"revoked")` for a departed peer. The
@@ -446,9 +446,10 @@ impl CarrierPolicy {
 /// the initial membership check).
 ///
 /// Every wait on the peer inside an arm is under `REQUEST_EXCHANGE_DEADLINE`.
-/// One that runs out closes the connection here, where a refused carrier's
-/// stays the sweep's to close: on a seat the supervisor's registry also holds
-/// the connection, so a loop that only ended would leave it open, unserved.
+/// One that runs out closes the connection here, as a protocol violation or a
+/// failed answer does, where a refused carrier's stays the sweep's to close: on
+/// a seat the supervisor's registry also holds the connection, so a loop that
+/// only ended would leave it open, unserved.
 ///
 /// A caller whose connection teardown is externally owned (the supervisor
 /// registry: shutdown + sweeps close registered connections) may pass a
@@ -530,6 +531,7 @@ pub async fn serve_conn(
                     Ok(Ok(r)) => r,
                     Ok(Err(e)) => {
                         tracing::debug!(target: "agora", peer = %hex(&peer), error = %e, "coord frame error");
+                        conn.close(CLOSE_PROTOCOL_ERROR, b"bad-frame");
                         break;
                     }
                     Err(_elapsed) => {
@@ -552,6 +554,7 @@ pub async fn serve_conn(
                 let Some(response) = dispatch(&state, sink.as_ref(), peer, by, request).await
                 else {
                     tracing::debug!(target: "agora", peer = %hex(&peer), "coord request without body");
+                    conn.close(CLOSE_PROTOCOL_ERROR, b"no-body");
                     break;
                 };
                 let written = tokio::time::timeout(
@@ -561,7 +564,10 @@ pub async fn serve_conn(
                 .await;
                 match written {
                     Ok(Ok(())) => {}
-                    Ok(Err(_)) => break,
+                    Ok(Err(_)) => {
+                        conn.close(CLOSE_PROTOCOL_ERROR, b"answer-failed");
+                        break;
+                    }
                     Err(_elapsed) => {
                         tracing::debug!(target: "agora", peer = %hex(&peer), "coord answer write timed out");
                         conn.close(CLOSE_PROTOCOL_ERROR, b"request-deadline");
@@ -1319,6 +1325,45 @@ mod tests {
                 [(CLOSE_PROTOCOL_ERROR, b"request-deadline".to_vec())],
                 "{policy:?}"
             );
+        }
+    }
+
+    /// The three ends that are the peer's doing and not a deadline's. On a seat
+    /// the registry holds the connection too, so a loop that only ended would
+    /// leave it open with nobody serving it (owed t13/166).
+    #[tokio::test(start_paused = true)]
+    async fn a_single_mesh_session_that_cannot_go_on_closes_its_connection() {
+        let unreadable = vec![0xff; 4];
+        let mut bodiless = Vec::new();
+        write_frame(&mut bodiless, &CoordRequest { body: None })
+            .await
+            .unwrap();
+        // The peer drops the stream once its request is in, so the answer has
+        // nowhere to go.
+        let rows = [
+            ("bad-frame", unreadable, false),
+            ("no-body", bodiless, false),
+            ("answer-failed", fetch_frame().await, true),
+        ];
+        for policy in POLICIES {
+            for (reason, request, hangs_up) in &rows {
+                let (mut theirs, ours) = tokio::io::duplex(1024);
+                let conn = OneStreamConn::new(Some(ours), None);
+                tokio::io::AsyncWriteExt::write_all(&mut theirs, request)
+                    .await
+                    .unwrap();
+                let _held = (!hangs_up).then_some(theirs);
+
+                let took =
+                    serve_single(&conn, &one_member(), &CancellationToken::new(), policy).await;
+
+                assert_eq!(took, Duration::ZERO, "{policy:?}, {reason}: it waited");
+                assert_eq!(
+                    conn.closes(),
+                    [(CLOSE_PROTOCOL_ERROR, reason.as_bytes().to_vec())],
+                    "{policy:?}, {reason}"
+                );
+            }
         }
     }
 
