@@ -185,23 +185,23 @@ Session close calls `revoke_session_capabilities`, which first SEALS the
 session (`owed/release-readiness/t13/11`), then finds the session-bound
 roots (live caps whose `parent_id` is None or unreadable, or names a cap
 that is bound to a different session/task, already revoked, or unreadable)
-and cascades from each. Then it cascades from every live cap of the session
-that no cascade has revoked: one in a loop of damaged parent ids, or below a
-root whose cascade failed. This second pass ends when the database itself
-fails, not when a row is damaged: with the database locked each try waits
-out the busy timeout while the seal holds every mint out. The close reads no
-grant, and it logs and skips a row whose id or owner it cannot read
-(`owed/release-readiness/t13/15`). What can stay live: that cap; a cap whose
-id is stored in another spelling than proxd writes; every cap above an
-unreadable id, whose cascades fail; the descendants of any of these not
-bound to the session; and what the second pass did not try. A damaged row
-that still reads as a sound one is not noticed: a `revoked_at` that holds
-anything counts as revoked, and a damaged session id hides the row from the
-close. A cap not bound to the session is found only through stored parent
-ids, so one is missed when its own is damaged or its parent's id is stored
-in another spelling. The seal is an in-memory set of closed session ids
-behind one daemon-wide `tokio::sync::RwLock`
-(`CapabilityEngineImpl::sealed`). Every capability mint (`issue`,
+and cascades from each once. Then it cascades from every other live cap of
+the session that no cascade has revoked: one in a loop of damaged parent
+ids, or below a root whose cascade failed. This second pass ends when the
+database itself fails, not when a row is damaged: with the database locked
+each try waits out the busy timeout while the seal holds every mint out. The
+close reads no grant, and it logs and skips a row whose id or owner it
+cannot read (`owed/release-readiness/t13/15`). What is revoked is what a
+cascade that succeeds reaches. A cascade starts only from a row that reads
+as live and bound to the session, with a readable owner and its id in the
+spelling proxd writes. It goes down by stored parent ids, matched as text.
+It can fail whole on one unreadable id below its start, or when the database
+fails. So damaged rows or a failing database can leave caps live, and not
+always with an error: a damaged `revoked_at`, session id or parent id can
+hide a row, and what is below it, from a close that returns `Ok`. The seal
+is an in-memory set of closed session ids behind one daemon-wide
+`tokio::sync::RwLock` (`CapabilityEngineImpl::sealed`).
+Every capability mint (`issue`,
 `issue_from_template`, `attenuate`) holds the read side across its seal
 check, its store insert and its audit row, and refuses a capability bound
 to, or issued by, a sealed session; both revoke paths (`revoke`, and the

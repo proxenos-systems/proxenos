@@ -193,23 +193,21 @@ pub trait CapabilityEngine: Send + Sync {
     ///
     /// A root whose revocation or rows fail, or a capability whose stored row
     /// cannot be read, does not stop the rest
-    /// (`owed/release-readiness/t13/15`). Every root is tried, then every live
-    /// capability of `session` that no walk has revoked: one in a loop of
-    /// damaged parent ids, or below a root whose walk failed. This second pass
-    /// ends early if the database itself fails. The first error is returned at
-    /// the end; only a read that fails whole (the store does not answer)
-    /// returns before any root.
+    /// (`owed/release-readiness/t13/15`). Every root is tried once, then every
+    /// other live capability of `session` that no walk has revoked: one in a
+    /// loop of damaged parent ids, or below a root whose walk failed. This
+    /// second pass ends early if the database itself fails. The first error is
+    /// returned at the end; only a read that fails whole (the store does not
+    /// answer) returns before any root.
     ///
-    /// After an error these can still be live: a capability whose id or owner
-    /// cannot be read, or whose id is stored in another spelling than proxd
-    /// writes; every capability above an unreadable id, since its walk fails;
-    /// the descendants of any of these that are not bound to `session`; and
-    /// what the second pass did not try. A damaged row that still reads as a
-    /// sound one is not noticed, and the close returns `Ok`: a `revoked_at`
-    /// that holds anything counts as revoked, and a damaged session id hides
-    /// the row from the close. A capability not bound to `session` is found
-    /// only through stored parent ids, so one is missed when its own is damaged
-    /// or its parent's id is stored in another spelling.
+    /// What is revoked is what a walk that succeeds reaches. A walk starts only
+    /// from a row that reads as live and bound to `session`, with a readable
+    /// owner and its id in the spelling proxd writes. It goes down by stored
+    /// parent ids, matched as text. It can fail whole on one unreadable id
+    /// below its start, or when the database fails. So damaged rows or a
+    /// failing database can leave capabilities live, and not always with an
+    /// error: a damaged `revoked_at`, session id or parent id can hide a row,
+    /// and what is below it, from a close that returns `Ok`.
     ///
     /// Rows name `session` and the owner of the capability their walk started
     /// from, as [`CapabilityEngine::revoke`]'s do.
