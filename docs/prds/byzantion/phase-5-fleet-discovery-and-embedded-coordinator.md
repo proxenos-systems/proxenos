@@ -850,6 +850,10 @@ enforcement milestone).**
 > getter) — asserted in the ipc lane — plus the supervisor's ordered-op
 > queue and reconcile tap in the mesh lane; real relay-homed dials stay
 > the m55 capstone's, as specced.
+>
+> Corrected 2026-12-22 (release-readiness t13/203): the relay transport that
+> stays is not idle. It still uses a relay that a dial names, and one that iroh
+> remembers for a peer.
 
 *What lands where:* `proxenos-mesh` — the effective-set computation, the
 bind-order change, live reconcile, the dial-time ceiling filter (both
