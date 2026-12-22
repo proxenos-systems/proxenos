@@ -57,6 +57,10 @@ mod pipe_server;
 // Windows-only: scoped named-pipe security descriptor (the M12.5b helper pipe ACL).
 #[cfg(windows)]
 mod pipe_security;
+// Windows-only (owed release-readiness/t13/156): a rename that refuses a taken
+// name, for the join's first install record.
+#[cfg(windows)]
+mod rename_new;
 // Windows-only (gortyn/phase-8 review W3): whether this process's token holds
 // a group, enabled — the network-logon read behind the serve_ssh_agent refusal.
 #[cfg(windows)]
@@ -130,6 +134,8 @@ pub use peer::{PeerInfo, client_pid_i32};
 #[cfg(windows)]
 pub use pipe_security::{UPSTREAM_PIPE_QOS, current_process_user_sid, pipe_owner_sid};
 pub use pipe_server::{ERROR_PIPE_BUSY, LOCAL_SYSTEM_SID, pipe_server_admitted};
+#[cfg(windows)]
+pub use rename_new::rename_new;
 #[cfg(windows)]
 pub use token_groups::{NETWORK_LOGON_SID, current_token_has_enabled_group};
 #[cfg(feature = "mesh")]
