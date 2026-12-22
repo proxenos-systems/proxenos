@@ -308,9 +308,10 @@ builds the guest on every run, and `ci-gate` needs it.)
 The kernel is what takes minutes, so each runner keeps one at
 `$RUNNER_TOOL_CACHE/proxenos-fc-kernel/`, named after `FCGUEST_VMLINUX_SHA256` and
 the hash of `build-kernel.sh` and `build.sh`. The step checks its copy against the
-pin on every run. A change to either script, or a new runner, costs one kernel
-build. A kernel that misses the pin is used and not kept, with a warning. If the
-image does not build, the job stops there.
+pin on every run. A change to either script or to the pin, or a new runner, costs
+a kernel build. A new kernel that matches the pin replaces the kept one, so the next
+job there without that change builds its own again. One that misses the pin is used
+and not kept, with a warning. If the image does not build, the job stops there.
 
 The by-hand build this replaced (`assets/firecracker-guest/build.sh`, 7m37s
 on frigg) left one reproducibility datum worth recording: frigg's `vmlinux` came out
