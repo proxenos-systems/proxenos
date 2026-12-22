@@ -88,6 +88,12 @@ FROM debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f547
 # (v1.0/phase-4 design-notes decision 4; layering refinement in
 # docs/future/0015).
 ENV DEBIAN_FRONTEND=noninteractive
+
+# A release build takes every package from one snapshot.debian.org date
+# (assets/guest-release.sh); an ordinary build leaves this step empty.
+ARG DEBIAN_SNAPSHOT=
+COPY guest-apt-snapshot.sh /tmp/guest-apt-snapshot.sh
+RUN sh /tmp/guest-apt-snapshot.sh && rm /tmp/guest-apt-snapshot.sh
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl git wget bash openssh-client \
       tmux ncurses-term \

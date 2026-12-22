@@ -63,6 +63,14 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SOURCE_DATE_EPOCH=1
 export SOURCE_DATE_EPOCH
 
+log() { echo "build-base-image: $*" >&2; }
+
+# The release mode (PROXENOS_GUEST_RELEASE=1); an ordinary build is unchanged.
+# shellcheck source=assets/guest-release.sh
+. "$SCRIPT_DIR/../guest-release.sh"
+guest_release_start
+if [[ -n "$GUEST_RELEASE" ]]; then GUEST_BUILD_ARGS+=(--platform linux/amd64); fi
+
 # 1. Build the entrypoint statically. Use a separate target dir so
 # we don't conflict with the parent cargo invocation that called us.
 ENTRYPOINT_TARGET_DIR="$OUT_DIR/entrypoint-build"
@@ -99,6 +107,9 @@ echo "build-base-image: compiling proxenos-agent-entrypoint (musl, release)" >&2
 # Verified: two builds to different target dirs yield an identical SHA-256,
 # with no host path or fingerprint leaking into the binary. (Linked with
 # rust-lld, it carries no GNU build-id.)
+if [[ -n "$GUEST_RELEASE" ]]; then
+guest_release_compile x86_64-unknown-linux-musl entrypoint-build/x86_64-unknown-linux-musl/release
+else
 ENTRYPOINT_RUSTFLAGS="-Ccodegen-units=1"
 _add_remap() {  # remap $1 -> $2 in both literal and realpath form
     ENTRYPOINT_RUSTFLAGS+=" --remap-path-prefix=$1=$2"
@@ -122,6 +133,7 @@ env -u CARGO_ENCODED_RUSTFLAGS -u RUSTC_WORKSPACE_WRAPPER -u RUSTC_WRAPPER \
     --release \
     --target-dir "$ENTRYPOINT_TARGET_DIR" \
     --quiet
+fi
 
 ENTRYPOINT_BIN="$ENTRYPOINT_TARGET_DIR/x86_64-unknown-linux-musl/release/proxenos-agent-entrypoint"
 if [[ ! -f "$ENTRYPOINT_BIN" ]]; then
@@ -136,10 +148,13 @@ mkdir -p "$BUILD_CONTEXT"
 cp "$ENTRYPOINT_BIN" "$BUILD_CONTEXT/proxenos-agent-entrypoint"
 cp "$SCRIPT_DIR/Containerfile" "$BUILD_CONTEXT/Containerfile"
 cp "$SCRIPT_DIR/../guest-trust-check.sh" "$BUILD_CONTEXT/guest-trust-check.sh"
+cp "$SCRIPT_DIR/../guest-apt-snapshot.sh" "$BUILD_CONTEXT/guest-apt-snapshot.sh"
 
 # 2. Build the OCI image. Prefer podman (rootless on Fedora hosts);
 # fall back to docker.
-if command -v podman >/dev/null 2>&1; then
+if [[ -n "$GUEST_RELEASE" ]]; then
+    :  # guest_release_start chose it
+elif command -v podman >/dev/null 2>&1; then
     ENGINE=podman
 elif command -v docker >/dev/null 2>&1; then
     ENGINE=docker
@@ -154,10 +169,31 @@ echo "build-base-image: container engine = $ENGINE" >&2
 TAG="proxenos-base-image-build-$$"
 trap '"$ENGINE" rmi -f "$TAG" >/dev/null 2>&1 || true; "$ENGINE" rm -f "${TAG}-tmp" >/dev/null 2>&1 || true' EXIT
 
-"$ENGINE" build \
+"$ENGINE" build ${GUEST_BUILD_ARGS[@]+"${GUEST_BUILD_ARGS[@]}"} \
     --tag "$TAG" \
     --file "$BUILD_CONTEXT/Containerfile" \
     "$BUILD_CONTEXT" >&2
+
+# In a release build, steps 3 to 5 run in the compiler container, unpacking as an
+# ordinary user would (no owners, umask 022), as the steps below do on the host.
+if [[ -n "$GUEST_RELEASE" ]]; then
+    "$ENGINE" build --platform linux/amd64 --build-arg "DEBIAN_SNAPSHOT=$DEBIAN_SNAPSHOT" \
+        --output "type=tar,dest=$OUT_DIR/rootfs-raw.tar" \
+        --file "$BUILD_CONTEXT/Containerfile" "$BUILD_CONTEXT" >&2
+    guest_tools '
+        mkdir /stage
+        tar --no-same-owner --no-same-permissions -C /stage -xf /out/rootfs-raw.tar
+        mv /stage/etc/apt/debian.sources.live /stage/etc/apt/sources.list.d/debian.sources
+        find /stage/var/log -type f -delete
+        rm -f /stage/var/cache/ldconfig/aux-cache /stage/etc/hosts
+        tar --sort=name --mtime=@1 --owner=0 --group=0 --numeric-owner \
+            --pax-option=exthdr.name=%d/PaxHeaders/%f,delete=atime,delete=ctime \
+            -C /stage -cf - . \
+            | zstd --ultra -22 --long=27 -T4 -q -f -o /out/proxenos-base-image.tar.zst'
+    rm -rf "$OUT_DIR/rootfs-raw.tar" "$BUILD_CONTEXT" "$ENTRYPOINT_TARGET_DIR"
+    log "ok ($(($(wc -c < "$OUT_DIR/proxenos-base-image.tar.zst"))) bytes)"
+    exit 0
+fi
 
 # 3. Export the rootfs.
 echo "build-base-image: exporting rootfs" >&2

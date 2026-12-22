@@ -59,6 +59,12 @@ FROM debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f547
 
 ENV DEBIAN_FRONTEND=noninteractive
 
+# A release build takes every package from one snapshot.debian.org date
+# (assets/guest-release.sh); an ordinary build leaves this step empty.
+ARG DEBIAN_SNAPSHOT=
+COPY guest-apt-snapshot.sh /tmp/guest-apt-snapshot.sh
+RUN sh /tmp/guest-apt-snapshot.sh && rm /tmp/guest-apt-snapshot.sh
+
 # `curl` + `git` are the in-guest HTTP(S) clients for mediated egress (the recipe
 # `setup_command` `npm install -g @anthropic-ai/claude-code` and the git flows go
 # `CONNECT <host>:443` through the in-guest relay -> the per-UVM egress HvSocket

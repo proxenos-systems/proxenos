@@ -18,6 +18,17 @@
 #   OUT_DIR         -- where to drop bzImage          (default: $SCRIPT_DIR/out)
 #   KERNEL_VERSION  -- linux-X.Y.Z to build           (default: 6.6.87, the LTS
 #                      series ADR 0013 Stage B validated; WSL2 ref was 6.6.87)
+#   KERNEL_TARBALL_SHA256 -- sha256 of linux-$KERNEL_VERSION.tar.xz. Pinned for
+#                      the default version; REQUIRED when KERNEL_VERSION is
+#                      overridden (the build refuses an unverified tarball).
+#
+# Downloaded inputs, pinned as in assets/firecracker-guest/build-kernel.sh:
+#   - the build container: debian:trixie-slim by DIGEST, the same digest as
+#     this directory's Containerfile (bump the two in lockstep).
+#   - the kernel tarball: sha256-checked before extraction. That file's header
+#     says where the pin comes from and how to verify it on a bump.
+#   NOT pinned: the apt toolchain, from the live trixie mirror on build day. CI
+#   compares the bzImage with WINGUEST_BZIMAGE_SHA256 and warns when it moved.
 #
 # Output:
 #   $OUT_DIR/bzImage  -- the x86_64 kernel HCS loads via
@@ -34,7 +45,22 @@ mkdir -p "$OUT_DIR"
 
 log() { echo "build-windows-kernel: $*" >&2; }
 
-if command -v podman >/dev/null 2>&1; then
+# The build container, by digest (lockstep with ./Containerfile's Debian pin).
+BUILD_IMAGE="debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f54704f99cb061d2c5a"
+
+# linux-6.6.87.tar.xz per kernel.org's signed sha256sums.asc (see the header).
+if [[ "$KERNEL_VERSION" == "6.6.87" ]]; then
+    KERNEL_TARBALL_SHA256="${KERNEL_TARBALL_SHA256:-8957e5c2dacdbc47a16dbf1f6303ca7088409be6197a3881f752313275357ac6}"
+fi
+if [[ -z "${KERNEL_TARBALL_SHA256:-}" ]]; then
+    log "no pinned sha256 for linux-$KERNEL_VERSION.tar.xz: set KERNEL_TARBALL_SHA256 (from kernel.org's signed sha256sums.asc)"
+    exit 1
+fi
+
+# build.sh passes ENGINE and DEBIAN_SNAPSHOT in a release build.
+if [[ -n "${DEBIAN_SNAPSHOT:-}" ]]; then
+    : "${ENGINE:?}"
+elif command -v podman >/dev/null 2>&1; then
     ENGINE=podman
 elif command -v docker >/dev/null 2>&1; then
     ENGINE=docker
@@ -49,14 +75,19 @@ log "[1/2] building linux-$KERNEL_VERSION bzImage (hv_sock delta) in $ENGINE"
 # (the SELinux denial that bites on Fedora/Bazzite otherwise).
 "$ENGINE" run --rm --platform linux/amd64 \
     -v "$OUT_DIR:/out:z" \
+    -v "$SCRIPT_DIR/../guest-apt-snapshot.sh:/guest-apt-snapshot.sh:ro" \
+    --security-opt label=disable \
+    -e "DEBIAN_SNAPSHOT=${DEBIAN_SNAPSHOT:-}" \
     -e "KERNEL_VERSION=$KERNEL_VERSION" \
-    debian:trixie-slim \
+    -e "KERNEL_TARBALL_SHA256=$KERNEL_TARBALL_SHA256" \
+    "$BUILD_IMAGE" \
     bash -c '
         set -euo pipefail
         export DEBIAN_FRONTEND=noninteractive
         export KBUILD_BUILD_TIMESTAMP="@0"
         export KBUILD_BUILD_USER=proxenos
         export KBUILD_BUILD_HOST=proxenos-guest-build
+        sh /guest-apt-snapshot.sh
         apt-get update -qq
         apt-get install -y -qq --no-install-recommends \
             build-essential flex bison bc libelf-dev libssl-dev \
@@ -68,6 +99,7 @@ log "[1/2] building linux-$KERNEL_VERSION bzImage (hv_sock delta) in $ENGINE"
         log "fetching linux-$V.tar.xz ($SERIES)"
         curl -fsSL -o linux.tar.xz \
             "https://cdn.kernel.org/pub/linux/kernel/${SERIES}/linux-${V}.tar.xz"
+        echo "${KERNEL_TARBALL_SHA256}  linux.tar.xz" | sha256sum -c - >&2
         tar -xf linux.tar.xz
         cd "linux-$V"
         # x86_64 defconfig already carries HYPERVISOR_GUEST / PARAVIRT / VSOCKETS
@@ -130,14 +162,22 @@ log "[1/2] building linux-$KERNEL_VERSION bzImage (hv_sock delta) in $ENGINE"
         log "compiling bzImage (-j$(nproc))"
         make -j"$(nproc)" bzImage >/dev/null
         cp arch/x86/boot/bzImage /out/bzImage
+        cp .config /out/bzImage.config
         log "done"
     ' >&2
 
-SIZE=$(stat -c %s "$OUT_DIR/bzImage")
+SIZE=$(($(wc -c < "$OUT_DIR/bzImage")))
 if command -v sha256sum >/dev/null 2>&1; then
     SHA=$(sha256sum "$OUT_DIR/bzImage" | cut -d' ' -f1)
 else
     SHA=$(shasum -a 256 "$OUT_DIR/bzImage" | cut -d' ' -f1)
+fi
+# A release build ships no other kernel than this one. CI's workflows and
+# docs/build/base-image.md hold the same sum; a kernel repin changes them all.
+EXPECTED_SHA256=e224dcfb02e50c3ce23c186dea69bc37ed41ab4f21b27cc69e754d57fbf6a8fc
+if [[ -n "${DEBIAN_SNAPSHOT:-}" && "$KERNEL_VERSION" == 6.6.87 && "$SHA" != "$EXPECTED_SHA256" ]]; then
+    log "release mode: bzImage is $SHA, expected $EXPECTED_SHA256"
+    exit 1
 fi
 log "[2/2] ok -> $OUT_DIR/bzImage ($SIZE bytes, linux-$KERNEL_VERSION)"
 log "  sha256 = $SHA"

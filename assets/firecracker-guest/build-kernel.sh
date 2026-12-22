@@ -74,7 +74,10 @@ if [[ -z "${KERNEL_TARBALL_SHA256:-}" ]]; then
     exit 1
 fi
 
-if command -v podman >/dev/null 2>&1; then
+# build.sh passes ENGINE and DEBIAN_SNAPSHOT in a release build.
+if [[ -n "${DEBIAN_SNAPSHOT:-}" ]]; then
+    : "${ENGINE:?}"
+elif command -v podman >/dev/null 2>&1; then
     ENGINE=podman
 elif command -v docker >/dev/null 2>&1; then
     ENGINE=docker
@@ -89,6 +92,9 @@ log "[1/2] building linux-$KERNEL_VERSION vmlinux (virtio + MAC delta) in $ENGIN
 # (the SELinux denial that bites on Fedora/Bazzite otherwise).
 "$ENGINE" run --rm --platform linux/amd64 \
     -v "$OUT_DIR:/out:z" \
+    -v "$SCRIPT_DIR/../guest-apt-snapshot.sh:/guest-apt-snapshot.sh:ro" \
+    --security-opt label=disable \
+    -e "DEBIAN_SNAPSHOT=${DEBIAN_SNAPSHOT:-}" \
     -e "KERNEL_VERSION=$KERNEL_VERSION" \
     -e "KERNEL_TARBALL_SHA256=$KERNEL_TARBALL_SHA256" \
     "$BUILD_IMAGE" \
@@ -98,6 +104,7 @@ log "[1/2] building linux-$KERNEL_VERSION vmlinux (virtio + MAC delta) in $ENGIN
         export KBUILD_BUILD_TIMESTAMP="@0"
         export KBUILD_BUILD_USER=proxenos
         export KBUILD_BUILD_HOST=proxenos-guest-build
+        sh /guest-apt-snapshot.sh
         apt-get update -qq
         apt-get install -y -qq --no-install-recommends \
             build-essential flex bison bc libelf-dev libssl-dev \
@@ -174,14 +181,22 @@ log "[1/2] building linux-$KERNEL_VERSION vmlinux (virtio + MAC delta) in $ENGIN
         log "compiling vmlinux (-j$(nproc))"
         make -j"$(nproc)" vmlinux >/dev/null
         cp vmlinux /out/vmlinux
+        cp .config /out/vmlinux.config
         log "done"
     ' >&2
 
-SIZE=$(stat -c %s "$OUT_DIR/vmlinux")
+SIZE=$(($(wc -c < "$OUT_DIR/vmlinux")))
 if command -v sha256sum >/dev/null 2>&1; then
     SHA=$(sha256sum "$OUT_DIR/vmlinux" | cut -d' ' -f1)
 else
     SHA=$(shasum -a 256 "$OUT_DIR/vmlinux" | cut -d' ' -f1)
+fi
+# A release build ships no other kernel than this one. CI's workflows and
+# docs/build/base-image.md hold the same sum; a kernel repin changes them all.
+EXPECTED_SHA256=d3ecb779914f2dedc5a90929ceaf77da3aab691cb240a861437fabdefccf2fd8
+if [[ -n "${DEBIAN_SNAPSHOT:-}" && "$KERNEL_VERSION" == 6.6.87 && "$SHA" != "$EXPECTED_SHA256" ]]; then
+    log "release mode: vmlinux is $SHA, expected $EXPECTED_SHA256"
+    exit 1
 fi
 log "[2/2] ok -> $OUT_DIR/vmlinux ($SIZE bytes, linux-$KERNEL_VERSION)"
 log "  sha256 = $SHA"

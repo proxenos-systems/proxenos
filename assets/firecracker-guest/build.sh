@@ -57,6 +57,11 @@ export SOURCE_DATE_EPOCH
 
 log() { echo "build-firecracker-guest: $*" >&2; }
 
+# The release mode (PROXENOS_GUEST_RELEASE=1); an ordinary build is unchanged.
+# shellcheck source=assets/guest-release.sh
+. "$SCRIPT_DIR/../guest-release.sh"
+guest_release_start
+
 # ---- 1. Cross-compile the entrypoint (x86_64-musl, static, deterministic) ----
 ENTRYPOINT_TARGET_DIR="$OUT_DIR/entrypoint-build"
 log "[1/6] compiling proxenos-agent-entrypoint (x86_64-musl, release)"
@@ -65,6 +70,9 @@ log "[1/6] compiling proxenos-agent-entrypoint (x86_64-musl, release)"
 # (literal + realpath form) scrubs absolute build paths; env -u of the outer
 # cargo's rustc-wrapper vars keeps the bytes identical under build/test/clippy;
 # rust-lld (from the pinned toolchain) keeps the host's cc out of the layout.
+if [[ -n "$GUEST_RELEASE" ]]; then
+guest_release_compile x86_64-unknown-linux-musl entrypoint-build/x86_64-unknown-linux-musl/release
+else
 ENTRYPOINT_RUSTFLAGS="-C target-feature=+crt-static -Ccodegen-units=1"
 _add_remap() {
     ENTRYPOINT_RUSTFLAGS+=" --remap-path-prefix=$1=$2"
@@ -88,6 +96,7 @@ env -u CARGO_ENCODED_RUSTFLAGS -u RUSTC_WORKSPACE_WRAPPER -u RUSTC_WRAPPER \
     --release \
     --target-dir "$ENTRYPOINT_TARGET_DIR" \
     --quiet
+fi
 
 ENTRYPOINT_BIN="$ENTRYPOINT_TARGET_DIR/x86_64-unknown-linux-musl/release/proxenos-agent-entrypoint"
 if [[ ! -f "$ENTRYPOINT_BIN" ]]; then
@@ -97,7 +106,9 @@ fi
 log "  entrypoint: $(du -h "$ENTRYPOINT_BIN" | cut -f1)"
 
 # ---- 2. Build the rootfs + builder Containerfile stages ----
-if command -v podman >/dev/null 2>&1; then
+if [[ -n "$GUEST_RELEASE" ]]; then
+    :  # guest_release_start chose it
+elif command -v podman >/dev/null 2>&1; then
     ENGINE=podman
 elif command -v docker >/dev/null 2>&1; then
     ENGINE=docker
@@ -112,6 +123,7 @@ mkdir -p "$BUILD_CONTEXT"
 cp "$ENTRYPOINT_BIN" "$BUILD_CONTEXT/proxenos-agent-entrypoint"
 cp "$SCRIPT_DIR/Containerfile" "$BUILD_CONTEXT/Containerfile"
 cp "$SCRIPT_DIR/../guest-trust-check.sh" "$BUILD_CONTEXT/guest-trust-check.sh"
+cp "$SCRIPT_DIR/../guest-apt-snapshot.sh" "$BUILD_CONTEXT/guest-apt-snapshot.sh"
 
 ROOTFS_TAG="proxenos-firecracker-guest-rootfs-$$"
 BUILDER_TAG="proxenos-firecracker-guest-builder-$$"
@@ -122,28 +134,44 @@ cleanup() {
 }
 trap cleanup EXIT
 
-"$ENGINE" build --platform linux/amd64 --target rootfs \
+"$ENGINE" build --platform linux/amd64 --target rootfs ${GUEST_BUILD_ARGS[@]+"${GUEST_BUILD_ARGS[@]}"} \
     --tag "$ROOTFS_TAG" --file "$BUILD_CONTEXT/Containerfile" "$BUILD_CONTEXT" >&2
-"$ENGINE" build --platform linux/amd64 --target builder \
+"$ENGINE" build --platform linux/amd64 --target builder ${GUEST_BUILD_ARGS[@]+"${GUEST_BUILD_ARGS[@]}"} \
     --tag "$BUILDER_TAG" --file "$BUILD_CONTEXT/Containerfile" "$BUILD_CONTEXT" >&2
 
 # ---- 3. Export the rootfs stage (root-owned) ----
 log "[3/6] exporting rootfs"
+if [[ -n "$GUEST_RELEASE" ]]; then
+    # The stage as it was built: `export` adds files that differ by engine.
+    "$ENGINE" build --platform linux/amd64 --target rootfs \
+        --build-arg "DEBIAN_SNAPSHOT=$DEBIAN_SNAPSHOT" \
+        --output "type=tar,dest=$OUT_DIR/rootfs-raw.tar" \
+        --file "$BUILD_CONTEXT/Containerfile" "$BUILD_CONTEXT" >&2
+else
 "$ENGINE" create --platform linux/amd64 --name "${ROOTFS_TAG}-tmp" "$ROOTFS_TAG" >/dev/null
 "$ENGINE" export "${ROOTFS_TAG}-tmp" -o "$OUT_DIR/rootfs-raw.tar"
 "$ENGINE" rm "${ROOTFS_TAG}-tmp" >/dev/null
+fi
 
 # ---- 4. Build rootdisk.ext4 via mkfs.ext4 -d in the builder (has e2fsprogs) ----
 log "[4/6] packing read-only ext4 rootdisk (mkfs.ext4 -d)"
 # `:z` relabels the bind mount for SELinux (Fedora/Bazzite rootless podman).
 "$ENGINE" run --rm --platform linux/amd64 \
     -e SOURCE_DATE_EPOCH \
+    -e "DEBIAN_SNAPSHOT=$DEBIAN_SNAPSHOT" \
     -v "$OUT_DIR:/out:z" \
     "$BUILDER_TAG" \
     bash -c '
         set -euo pipefail
         rm -rf /stage && mkdir -p /stage
         tar -C /stage -xf /out/rootfs-raw.tar
+        # A release build put the Debian sources file aside; no file there means the
+        # switch did not reach this stage, and the build stops.
+        if [ -n "$DEBIAN_SNAPSHOT" ]; then
+            mv /stage/etc/apt/debian.sources.live /stage/etc/apt/sources.list.d/debian.sources
+        else
+            [ ! -e /stage/etc/apt/debian.sources.live ]
+        fi
         # Scrub volatile artifacts (apt/ldconfig) so the rootdisk is stable, and
         # the empty /etc/hosts some container engines add on export.
         find /stage/var/log -type f -delete 2>/dev/null || true
@@ -191,12 +219,17 @@ ARTIFACT="$OUT_DIR/proxenos-firecracker-guest.tar.zst"
 # Deterministic tar (sorted, mtime 0, root-owned) over the two reproducible
 # inputs, then zstd. The two files sit at the archive root under the exact names
 # firecracker_guest_image.rs::guest_image_paths expects.
+if [[ -n "$GUEST_RELEASE" ]]; then
+    guest_tools 'tar -C /out --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
+        -cf - vmlinux rootdisk.ext4 | zstd -19 -T4 -q -f -o /out/proxenos-firecracker-guest.tar.zst'
+else
 tar -C "$OUT_DIR" \
     --sort=name --mtime="@0" --owner=0 --group=0 --numeric-owner \
     -cf - vmlinux rootdisk.ext4 \
     | zstd -19 -q -o "$ARTIFACT" -f
+fi
 
-SIZE=$(stat -c %s "$ARTIFACT")
+SIZE=$(($(wc -c < "$ARTIFACT")))
 if command -v sha256sum >/dev/null 2>&1; then
     SHA=$(sha256sum "$ARTIFACT" | cut -d' ' -f1)
 else

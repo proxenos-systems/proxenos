@@ -91,13 +91,20 @@ ARTIFACT="$OUT_DIR/proxenos-macos-guest.tar.zst"
 
 log() { echo "build-macos-guest: $*" >&2; }
 
+# The release mode (PROXENOS_GUEST_RELEASE=1); an ordinary build is unchanged.
+# shellcheck source=assets/guest-release.sh
+. "$SCRIPT_DIR/../guest-release.sh"
+guest_release_start
+
 # Wall-clock seconds since arg-1's epoch.
 elapsed() { echo "$(( $(date +%s) - $1 ))"; }
 
 T_OVERALL=$(date +%s)
 
 # ---- Engine detection ----
-if command -v docker >/dev/null 2>&1; then
+if [[ -n "$GUEST_RELEASE" ]]; then
+    :  # guest_release_start chose it
+elif command -v docker >/dev/null 2>&1; then
     ENGINE=docker
 elif command -v podman >/dev/null 2>&1; then
     ENGINE=podman
@@ -148,6 +155,9 @@ mkdir -p "$ENTRYPOINT_TARGET_DIR"
 # Uses `cd && pwd -P` for the resolved form rather than GNU `realpath -m`
 # (absent on macOS); all remap targets are existing directories.
 _realpath() { (cd "$1" 2>/dev/null && pwd -P) || echo "$1"; }
+if [[ -n "$GUEST_RELEASE" ]]; then
+guest_release_compile aarch64-unknown-linux-musl entrypoint-build/aarch64-unknown-linux-musl/release
+else
 ENTRYPOINT_RUSTFLAGS="-C target-feature=+crt-static -Ccodegen-units=1"
 _add_remap() {  # remap $1 -> $2 in both literal and resolved form
     ENTRYPOINT_RUSTFLAGS+=" --remap-path-prefix=$1=$2"
@@ -171,6 +181,7 @@ env -u CARGO_ENCODED_RUSTFLAGS -u RUSTC_WORKSPACE_WRAPPER -u RUSTC_WRAPPER \
     --release \
     --target-dir "$ENTRYPOINT_TARGET_DIR" \
     --quiet
+fi
 
 ENTRYPOINT_BIN="$ENTRYPOINT_TARGET_DIR/aarch64-unknown-linux-musl/release/proxenos-agent-entrypoint"
 if [[ ! -f "$ENTRYPOINT_BIN" ]]; then
@@ -188,17 +199,18 @@ mkdir -p "$BUILD_CONTEXT"
 cp "$ENTRYPOINT_BIN" "$BUILD_CONTEXT/proxenos-agent-entrypoint"
 cp "$SCRIPT_DIR/Containerfile" "$BUILD_CONTEXT/Containerfile"
 cp "$SCRIPT_DIR/../guest-trust-check.sh" "$BUILD_CONTEXT/guest-trust-check.sh"
+cp "$SCRIPT_DIR/../guest-apt-snapshot.sh" "$BUILD_CONTEXT/guest-apt-snapshot.sh"
 
 "$ENGINE" build \
     --platform linux/arm64 \
-    --target rootfs \
+    --target rootfs ${GUEST_BUILD_ARGS[@]+"${GUEST_BUILD_ARGS[@]}"} \
     --tag "$ROOTFS_TAG" \
     --file "$BUILD_CONTEXT/Containerfile" \
     "$BUILD_CONTEXT" >&2
 
 "$ENGINE" build \
     --platform linux/arm64 \
-    --target builder \
+    --target builder ${GUEST_BUILD_ARGS[@]+"${GUEST_BUILD_ARGS[@]}"} \
     --tag "$BUILDER_TAG" \
     --file "$BUILD_CONTEXT/Containerfile" \
     "$BUILD_CONTEXT" >&2
@@ -222,6 +234,7 @@ log "[3/7] staging rootfs + kernel + initrd into Docker volume"
 "$ENGINE" run --rm \
     --platform linux/arm64 \
     -e SOURCE_DATE_EPOCH \
+    -e "DEBIAN_SNAPSHOT=$DEBIAN_SNAPSHOT" \
     -v "$VOLUME:/proxenos-build" \
     "$ROOTFS_TAG" \
     bash -c '
@@ -243,6 +256,14 @@ log "[3/7] staging rootfs + kernel + initrd into Docker volume"
             --exclude=./var/lib/apt/lists/* \
             --exclude=./proxenos-build \
             . | tar -C /proxenos-build/rootfs -xf -
+
+        # A release build put the Debian sources file aside; no file there means the
+        # switch did not reach this stage, and the build stops.
+        if [ -n "$DEBIAN_SNAPSHOT" ]; then
+            mv /proxenos-build/rootfs/etc/apt/debian.sources.live /proxenos-build/rootfs/etc/apt/sources.list.d/debian.sources
+        else
+            [ ! -e /proxenos-build/rootfs/etc/apt/debian.sources.live ]
+        fi
 
         # Reproducibility (mirrors assets/base-image/build.sh):
         #   (B) scrub/normalize non-deterministic artifacts the
@@ -383,9 +404,13 @@ log "  done ($(elapsed "$T_STEP")s)"
 # build, so iteration speed matters more here.
 T_STEP=$(date +%s)
 log "[7/7] zstd -19 --long=27 -T0 (host)"
+if [[ -n "$GUEST_RELEASE" ]]; then
+    guest_tools 'zstd -19 --long=27 -T4 -q -f /out/macos-guest.tar -o /out/proxenos-macos-guest.tar.zst'
+else
 zstd -19 --long=27 -T0 -q -f \
     "$OUT_DIR/macos-guest.tar" \
     -o "$ARTIFACT"
+fi
 rm "$OUT_DIR/macos-guest.tar"
 log "  done ($(elapsed "$T_STEP")s)"
 
