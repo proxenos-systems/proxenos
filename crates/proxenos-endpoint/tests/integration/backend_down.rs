@@ -143,6 +143,36 @@ async fn a_local_backend_restarting_answers_503_with_retry_after_in_both_flavors
     s.stop().await;
 }
 
+/// owed release-readiness/t13/28: a refusal records the outage it warned
+/// about, a retry adds nothing, and the first request after the backend
+/// answers again forgets it, so the next outage warns. Which refusals warn is
+/// `down_warned`'s own table; this pins that dispatch feeds it.
+#[tokio::test]
+async fn a_warned_outage_is_forgotten_once_the_backend_answers() {
+    let h = Harness::new().await;
+    let b = h
+        .register_backend(NOWHERE, BackendKind::Vllm, MODEL, (0.0, 0.0))
+        .await;
+    let state = h.state(PolicyPreset::PreferCheapest);
+    let warned = state.down_warned.clone();
+    let holds = || format!("{warned:?}").matches(&b.to_string()).count();
+    let s = Served::new(state).await;
+    for _outage in 0..2 {
+        mark_down(&h, &b).await;
+        for _retry in 0..2 {
+            assert_eq!(s.ask(true, MODEL).await.0, 503);
+            assert_eq!(holds(), 1, "one pair for the outage");
+        }
+        h.pools
+            .record_backend_probe(&b, true, None, None)
+            .await
+            .unwrap();
+        assert_eq!(s.ask(true, "no-such-model").await.0, 404);
+        assert_eq!(holds(), 0, "the backend answers again");
+    }
+    s.stop().await;
+}
+
 #[tokio::test]
 async fn a_never_registered_model_still_answers_404_without_retry_after() {
     let h = Harness::new().await;
