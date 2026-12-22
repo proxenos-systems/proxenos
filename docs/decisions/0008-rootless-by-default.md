@@ -85,8 +85,9 @@ root as a genuine auto-fallback means the systemd/old-kernel constraints become
   reported unsupported at startup and in the doctor, with `future/0248` +
   `future/0276` as the way back.
 - **Decision 3:** as built: one posture line per start; `proxenos-doctor
-  sandbox`; typed `unavailable` refusals for no cgroup v2 or
-  `max_user_namespaces=0` (either mode), and for no Landlock, systemd not
+  sandbox`; typed `unavailable` refusals for no cgroup v2,
+  `max_user_namespaces=0` or no `pidfd_open` (either mode), and for no
+  Landlock, systemd not
   booted, no session bus, no `busctl` or `unprivileged_userns_clone=0`
   (rootless). The Ubuntu AppArmor restriction WARNs and labels a late failure
   "likely cause" (`future/0278`, `future/0279`). Superseded in part by

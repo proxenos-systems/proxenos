@@ -138,13 +138,14 @@ fn dbus_unix_path_address_escapes_what_the_spec_requires() {
     assert_eq!(dbus_unix_path_address(non_utf8), "unix:path=/tmp/%ff/bus");
 }
 
-/// Give a test daemon's state dir the embedded images as links into ONE
-/// shared unpack each ([`link_shared_firecracker_guest`],
-/// [`link_shared_base_image`]), so the daemon unpacks neither. Call it before
-/// every `proxd` spawn.
+/// Give a test daemon's state dir the embedded images from ONE shared unpack
+/// each, as links ([`link_shared_firecracker_guest`],
+/// [`link_shared_base_image`]) or as its own copy ([`clone_shared_macos_guest`]),
+/// so the daemon unpacks none. Call it before every `proxd` spawn.
 pub fn link_shared_images(state_dir: &Path) -> Result<()> {
     link_shared_firecracker_guest(state_dir)?;
-    link_shared_base_image(state_dir)
+    link_shared_base_image(state_dir)?;
+    clone_shared_macos_guest(state_dir)
 }
 
 /// A shared unpack's directory, `<private>/<hash>`, and the held lock that
@@ -159,8 +160,9 @@ struct SharedUnpack {
 /// private directory `<base>/<prefix>-u<uid>/`, lock it, and make sure
 /// `<private>/<hash>` holds a complete unpack, evicting every other hash's.
 ///
-/// `<base>` is `$<env_var>` when set (CI points it at the runner's disk: the
-/// guests' `/tmp` is a small tmpfs with a per-user quota) and the temp dir
+/// `<base>` is the caller's. The two Linux images take theirs from an
+/// environment variable when it is set (CI points it at the runner's disk: the
+/// guests' `/tmp` is a small tmpfs with a per-user quota) and use the temp dir
 /// otherwise. Symlinks, unlike hard links, reach another filesystem. The
 /// private directory is created 0700. The uid in its name only keeps users
 /// apart: anyone can create that name in a shared `/tmp`, so it is used only
@@ -178,7 +180,7 @@ struct SharedUnpack {
 fn shared_unpack(
     who: &str,
     state_dir: &Path,
-    env_var: &str,
+    base: PathBuf,
     prefix: &str,
     hash: &str,
     complete: impl Fn(&Path) -> bool,
@@ -193,9 +195,6 @@ fn shared_unpack(
     let uid = std::fs::metadata(state_dir)
         .with_context(|| format!("stat {}", state_dir.display()))?
         .uid();
-    let base = std::env::var_os(env_var)
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
     // Relative symlink targets would resolve against the state dir.
     if !base.is_absolute() {
         return fall_back(format!("{} is not an absolute path", base.display()));
@@ -386,7 +385,9 @@ pub fn link_shared_firecracker_guest(state_dir: &Path) -> Result<()> {
     let Some(shared) = shared_unpack(
         "link_shared_firecracker_guest",
         state_dir,
-        "PROXENOS_TEST_FC_GUEST_DIR",
+        std::env::var_os("PROXENOS_TEST_FC_GUEST_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir),
         "proxenos-test-fc-guest",
         hash,
         complete,
@@ -493,7 +494,9 @@ pub fn link_shared_base_image(state_dir: &Path) -> Result<()> {
     let Some(shared) = shared_unpack(
         "link_shared_base_image",
         state_dir,
-        "PROXENOS_TEST_BASE_IMAGE_DIR",
+        std::env::var_os("PROXENOS_TEST_BASE_IMAGE_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir),
         "proxenos-test-base-image",
         hash,
         complete,
@@ -516,6 +519,127 @@ pub fn link_shared_base_image(state_dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Give a test daemon's state dir its OWN copy of the embedded macOS guest,
+/// from one shared unpack in this target dir's `tmp` (see
+/// [`shared_unpack`]), so the daemon does not unpack the ~670 MB itself. With
+/// 17 daemons starting at once those unpacks were nearly all of each start
+/// (owed/release-readiness/t9/144).
+///
+/// A copy, not a link: `std::fs::copy` clones the file when both paths are on
+/// one APFS volume (no data is written; otherwise it is a full copy), and a
+/// run with another image can then evict the shared unpack without harming a
+/// running daemon. `target/tmp`, not the temp dir: each target dir has its own
+/// lock and image, and macOS's daily cleaner of old temp files does not reach
+/// it.
+///
+/// The unpack runs here, in the test process, BEFORE the daemon's discovery
+/// wait starts; only nextest's slow-timeout bounds it and the wait for the lock.
+///
+/// A no-op when the embedded archive is empty: every non-macOS build, and CI's
+/// macOS job.
+pub fn clone_shared_macos_guest(state_dir: &Path) -> Result<()> {
+    clone_shared_macos_guest_from(PathBuf::from(env!("CARGO_TARGET_TMPDIR")), state_dir)
+}
+
+/// [`clone_shared_macos_guest`] with the shared unpack's base folder named, so
+/// a test that damages the shared unpack does it to one of its own.
+pub fn clone_shared_macos_guest_from(base: PathBuf, state_dir: &Path) -> Result<()> {
+    use proxenos_sandbox::macos_guest_image as guest;
+    use std::os::unix::fs::DirBuilderExt as _;
+    if guest::MACOS_GUEST_IMAGE_TARBALL.is_empty() {
+        return Ok(());
+    }
+    // One hash pass per test process, as the Firecracker guest's above.
+    static HASH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let hash = HASH.get_or_init(|| proxenos_types::hex(&guest::embedded_hash()));
+    let dest = state_dir.join("macos-guest");
+    if std::fs::read_to_string(dest.join(".hash")).is_ok_and(|h| h.trim() == hash) {
+        return Ok(()); // a restart on the same state dir
+    }
+
+    // The three files' sizes as one string, compared whole and never parsed;
+    // `None` when a file is missing.
+    let sizes = |root: &Path| -> Option<String> {
+        let shared = guest::guest_image_paths(root);
+        let len = |path: &Path| {
+            let meta = std::fs::symlink_metadata(path).ok()?;
+            meta.is_file().then_some(meta.len())
+        };
+        Some(format!(
+            "{} {} {}",
+            len(&shared.kernel)?,
+            len(&shared.initrd)?,
+            len(&shared.rootdisk)?
+        ))
+    };
+    let complete = |root: &Path| {
+        let shared_dir = root.join("macos-guest");
+        std::fs::read_to_string(shared_dir.join(".hash")).is_ok_and(|h| h.trim() == hash)
+            && sizes(root).is_some_and(|now| {
+                std::fs::read_to_string(shared_dir.join(".sizes")).is_ok_and(|then| then == now)
+            })
+    };
+    let unpack = |root: &Path| -> Result<()> {
+        // `unpack_if_needed` trusts a matching `.hash` alone, so an incomplete
+        // copy must go before it runs.
+        let shared_dir = root.join("macos-guest");
+        match std::fs::remove_dir_all(&shared_dir) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(e).with_context(|| format!("clear {}", shared_dir.display()));
+            }
+            _ => {}
+        }
+        guest::unpack_if_needed(root)
+            .with_context(|| format!("unpack the macOS guest into {}", root.display()))?;
+        // Last: an unpack that did not get this far is not complete.
+        let sizes = sizes(root).context("the unpacked macOS guest lacks a file")?;
+        std::fs::write(shared_dir.join(".sizes"), sizes)
+            .with_context(|| format!("record the sizes in {}", shared_dir.display()))
+    };
+    let Some(shared) = shared_unpack(
+        "clone_shared_macos_guest",
+        state_dir,
+        base,
+        "proxenos-test-macos-guest",
+        hash,
+        complete,
+        unpack,
+    )?
+    else {
+        return Ok(());
+    };
+    let from = guest::guest_image_paths(&shared.root);
+    let to = guest::guest_image_paths(state_dir);
+
+    // Cleared first: an earlier call that failed midway left files without a
+    // `.hash`, and an existing file is overwritten, not cloned.
+    match std::fs::remove_dir_all(&dest) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            return Err(e).with_context(|| format!("clear {}", dest.display()));
+        }
+        _ => {}
+    }
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&dest)
+        .with_context(|| format!("create {}", dest.display()))?;
+    // `.hash` last, so only a complete copy carries the sentinel the fast
+    // path above and the daemon's own unpack trust.
+    for (from, to) in [
+        (from.kernel, to.kernel),
+        (from.initrd, to.initrd),
+        (from.rootdisk, to.rootdisk),
+        (
+            shared.root.join("macos-guest").join(".hash"),
+            dest.join(".hash"),
+        ),
+    ] {
+        std::fs::copy(&from, &to)
+            .with_context(|| format!("copy {} to {}", from.display(), to.display()))?;
+    }
+    Ok(())
+}
+
 /// Opt `state_dir` into the Linux container tier (release-readiness T7f) by
 /// APPENDING `[sandbox] allow_container = true` to its `config.toml`: a
 /// trailing table is valid after anything a `spawn_prepared` caller already
@@ -532,12 +656,14 @@ pub fn write_container_opt_in(state_dir: &Path) -> Result<()> {
         .with_context(|| format!("append the container opt-in to {}", path.display()))
 }
 
+use crate::isolated::ReapOnDrop;
 pub use crate::isolated::state_tempdir;
 
-/// A spawned `proxd` subprocess plus a connected client. `Drop` SIGKILLs the
-/// daemon so a panicking test never leaks it.
+/// A spawned `proxd` subprocess plus a connected client. Dropping it SIGKILLs
+/// and reaps the daemon ([`ReapOnDrop`]), so a panicking test never leaks it.
 pub struct LiveDaemon {
-    child: Child,
+    /// First, so it drops, and proxd is gone, before the dirs below.
+    child: ReapOnDrop,
     pid: u32,
     pub state_dir: TempDir,
     /// The temp dir `state_dir` is made INSIDE ([`state_tempdir`]): the
@@ -641,7 +767,7 @@ impl LiveDaemon {
         ensure_proxd_signed(Path::new(daemon_bin))?;
         link_shared_images(state_dir.path())?;
         let home = TempDir::new().context("create the daemon's home tempdir")?;
-        let mut child = Command::new(daemon_bin)
+        let child = Command::new(daemon_bin)
             .arg("--state-dir")
             .arg(state_dir.path())
             .arg("--log-level")
@@ -690,6 +816,7 @@ impl LiveDaemon {
             .stderr(Stdio::inherit())
             .spawn()
             .context("spawn proxd")?;
+        let mut child = ReapOnDrop(child);
         let pid = child.id().context("daemon child has no pid")?;
         let discovery = state_dir.path().join("socket-path");
         let conn = attach_spawned(&mut child, &discovery, Duration::from_secs(30)).await?;
@@ -764,7 +891,7 @@ impl LiveDaemon {
 
         let daemon_bin = env!("CARGO_BIN_EXE_proxd");
         link_shared_images(self.state_dir.path())?;
-        let mut child = Command::new(daemon_bin)
+        let child = Command::new(daemon_bin)
             .arg("--state-dir")
             .arg(self.state_dir.path())
             .arg("--log-level")
@@ -789,6 +916,7 @@ impl LiveDaemon {
             .stderr(Stdio::inherit())
             .spawn()
             .context("respawn proxd")?;
+        let mut child = ReapOnDrop(child);
         let pid = child.id().context("respawned proxd has no pid")?;
         let conn = attach_spawned(&mut child, &discovery, Duration::from_secs(30)).await?;
         self.child = child;
@@ -796,13 +924,6 @@ impl LiveDaemon {
         self.conn = conn;
         self.next_req = 1;
         Ok(())
-    }
-}
-
-impl Drop for LiveDaemon {
-    fn drop(&mut self) {
-        // Best-effort SIGKILL so a panicking test never leaks the daemon.
-        let _ = self.child.start_kill();
     }
 }
 
@@ -910,13 +1031,19 @@ pub fn ensure_proxd_signed(proxd: &Path) -> Result<()> {
 /// `TempDir`s, and a proxd still running under them would go on writing into
 /// deleted paths (owed/release-readiness/t13/122). A child that exits during
 /// the wait fails the attach at once with its status, not at the deadline.
+///
+/// A wait that times out also says how long it really waited, the free space
+/// beside the discovery file, and which images were in place there (a folder
+/// with a `.hash`): most of these daemons log at `warn`, so their own output
+/// does not show how far the start got (owed/release-readiness/t9/144).
 pub async fn attach_spawned(
     child: &mut Child,
     discovery: &Path,
     timeout: Duration,
 ) -> Result<Connection> {
     let attached = async {
-        let deadline = Instant::now() + timeout;
+        let started = Instant::now();
+        let deadline = started + timeout;
         let socket_path = loop {
             if let Some(status) = child.try_wait().context("poll proxd")? {
                 return Err(anyhow!(
@@ -927,7 +1054,29 @@ pub async fn attach_spawned(
                 break PathBuf::from(std::fs::read_to_string(discovery)?.trim());
             }
             if Instant::now() >= deadline {
-                return Err(anyhow!("discovery file did not appear in {timeout:?}"));
+                let waited = started.elapsed();
+                // Nothing below may fail in place of the timeout itself.
+                let state_dir = discovery.parent().unwrap_or(discovery);
+                let free = match rustix::fs::statvfs(state_dir) {
+                    Ok(v) => format!("{} MiB", v.f_bavail * v.f_frsize / (1024 * 1024)),
+                    Err(e) => format!("unknown ({e})"),
+                };
+                let images = match std::fs::read_dir(state_dir) {
+                    Ok(entries) => {
+                        let mut names: Vec<_> = entries
+                            .flatten()
+                            .filter(|entry| entry.path().join(".hash").exists())
+                            .map(|entry| entry.file_name())
+                            .collect();
+                        names.sort();
+                        format!("{names:?}")
+                    }
+                    Err(e) => format!("unknown ({e})"),
+                };
+                return Err(anyhow!(
+                    "discovery file did not appear in {timeout:?} (waited {waited:?}; \
+                     free space: {free}; images in place: {images})"
+                ));
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         };
@@ -946,7 +1095,7 @@ pub async fn attach_spawned(
     const KILL_REAP_BOUND: Duration = Duration::from_secs(10);
     match tokio::time::timeout(KILL_REAP_BOUND, child.kill()).await {
         Ok(Ok(())) => Err(e),
-        Ok(Err(kill)) => Err(e.context(format!("and killing proxd failed: {kill}"))),
+        Ok(Err(kill)) => Err(e.context(format!("and killing or reaping proxd failed: {kill}"))),
         Err(_) => Err(e.context(format!(
             "and proxd was not reaped within {KILL_REAP_BOUND:?} of its SIGKILL"
         ))),

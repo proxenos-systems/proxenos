@@ -13,8 +13,8 @@
 //! **One source, two binaries.** `proxenos-doctor` compiles THIS file via
 //! `#[path]` (it is backend-crate-free by design), so the doctor's report
 //! and the daemon's startup line cannot drift. Keep the file free of
-//! `crate::`/`super::` paths and of dependencies beyond `std`, `landlock`
-//! (Linux) and `tracing`.
+//! `crate::`/`super::` paths and of dependencies beyond `std`, `landlock` and
+//! `rustix` (both Linux) and `tracing`.
 
 use std::path::Path;
 
@@ -76,6 +76,9 @@ pub struct HostFacts {
     /// (a toolbox or rootless-podman shell). proxd picks root mode from uid
     /// 0, but libcgroups and libcontainer treat it as rootless.
     pub root_in_user_namespace: bool,
+    /// A non-blocking pidfd opens (`probe::own_pidfd`). proxd watches every
+    /// container through one, opened only after the container has started.
+    pub pidfd: bool,
 }
 
 /// Which mode the daemon runs the container tier in.
@@ -195,6 +198,8 @@ pub enum Refusal {
     UsernsMaxZero,
     /// Rootless: systemd is not the init (libcgroups would panic).
     NoSystemd,
+    /// Either mode: no non-blocking pidfd (owed/release-readiness/t11/03).
+    NoPidfd,
 }
 
 impl Refusal {
@@ -235,6 +240,11 @@ impl Refusal {
                 "systemd is not this host's init (/run/systemd/system is absent), and a \
                  rootless daemon creates sandbox cgroups through systemd --user. Fix: run \
                  proxd on a systemd host, as a systemd --user unit."
+            }
+            Refusal::NoPidfd => {
+                "proxd cannot open a pidfd on this host (pidfd_open with PIDFD_NONBLOCK), and \
+                 it watches every container sandbox through one. Fix: Linux 5.10 or later, \
+                 and a seccomp profile for proxd that allows pidfd_open."
             }
         }
     }
@@ -331,6 +341,12 @@ pub const CONTAINER_OPT_IN_RULE: &str = "off unless enabled — the container ti
      set `allow_container = true` under `[sandbox]` in the daemon's \
      `<state_dir>/config.toml` and restart proxd";
 
+/// What the micro-VM tier's pidfd check (`probe::vmm_pidfd`) requires of
+/// the host, shared verbatim by proxd's startup line and `proxenos-doctor
+/// virtualization`.
+pub const VMM_PIDFD_REQUIREMENT: &str = "the micro-VM tier needs Linux 5.10 or later and a \
+     seccomp profile that allows pidfd_open, waitid and pidfd_send_signal";
+
 /// The startup line's shape (release-readiness T7f).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StartupLine {
@@ -411,6 +427,9 @@ pub fn classify(f: &HostFacts) -> Posture {
     }
     if f.max_user_namespaces_zero {
         refusals.push(Refusal::UsernsMaxZero);
+    }
+    if !f.pidfd {
+        refusals.push(Refusal::NoPidfd);
     }
     let mode = if f.root { Mode::Root } else { Mode::Rootless };
     let guarantee = match mode {
@@ -581,7 +600,43 @@ pub mod probe {
             max_user_namespaces_zero: max_user_namespaces_zero(),
             systemd_booted: systemd_booted(),
             root_in_user_namespace: root && in_non_initial_user_namespace(),
+            pidfd: own_pidfd()
+                .inspect_err(|e| tracing::debug!(error = %e, "no pidfd on this host"))
+                .is_ok(),
         }
+    }
+
+    /// Every pidfd call the micro-VM tier's stop path makes on its VMM, made
+    /// harmlessly on this process: open one ([`own_pidfd`]), wait on it
+    /// without reaping (`waitid(P_PIDFD)`, Linux 5.4), and signal through it.
+    /// The error names the call that failed.
+    ///
+    /// The stop path also waits for the pidfd to turn readable. That is not
+    /// probed: the call is `epoll_ctl`, which tokio itself needs, so a host
+    /// that blocks it cannot run proxd at all.
+    pub fn vmm_pidfd() -> Result<(), String> {
+        use rustix::process::{Signal, WaitId, WaitIdOptions, pidfd_send_signal, waitid};
+        let pidfd = own_pidfd()?;
+        // A process is never its own child, so a kernel that knows `P_PIDFD`
+        // answers `ECHILD`; one that does not answers `EINVAL`.
+        match waitid(
+            WaitId::PidFd(std::os::fd::AsFd::as_fd(&pidfd)),
+            WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT,
+        ) {
+            Ok(_) | Err(rustix::io::Errno::CHILD) => {}
+            Err(e) => return Err(format!("waitid(P_PIDFD): {e}")),
+        }
+        // SIGURG is ignored by default, and nothing in proxd or the doctor
+        // handles it. (rustix takes no signal 0, the usual existence check.)
+        pidfd_send_signal(&pidfd, Signal::URG).map_err(|e| format!("pidfd_send_signal: {e}"))
+    }
+
+    /// A non-blocking pidfd on this process: `pidfd_open` with
+    /// `PIDFD_NONBLOCK` (Linux 5.10), the call and flag both Linux tiers open
+    /// a sandbox's pidfd with. The error names the call.
+    pub fn own_pidfd() -> Result<std::os::fd::OwnedFd, String> {
+        use rustix::process::{PidfdFlags, getpid, pidfd_open};
+        pidfd_open(getpid(), PidfdFlags::NONBLOCK).map_err(|e| format!("pidfd_open: {e}"))
     }
 
     /// `/sys/fs/cgroup` is the v2 unified mount: only v2 has
@@ -707,6 +762,7 @@ mod tests {
             max_user_namespaces_zero: false,
             systemd_booted: true,
             root_in_user_namespace: false,
+            pidfd: true,
         }
     }
 
@@ -830,6 +886,17 @@ mod tests {
                 vec![F::UsernsMaxZero],
             ),
             (
+                "R1 root, no pidfd",
+                HostFacts {
+                    pidfd: false,
+                    ..root
+                },
+                Mode::Root,
+                G::None,
+                vec![unsup],
+                vec![F::NoPidfd],
+            ),
+            (
                 "R2 rootless capable",
                 r2,
                 Mode::Rootless,
@@ -930,6 +997,14 @@ mod tests {
                 vec![F::UsernsMaxZero],
             ),
             (
+                "rootless, no pidfd",
+                HostFacts { pidfd: false, ..r2 },
+                Mode::Rootless,
+                G::None,
+                vec![],
+                vec![F::NoPidfd],
+            ),
+            (
                 // The decisive sysctl wins; the AppArmor presumption adds
                 // nothing on top of a refusal.
                 "R6 rootless, both userns sysctls",
@@ -993,6 +1068,7 @@ mod tests {
                     max_user_namespaces_zero: true,
                     systemd_booted: false,
                     root_in_user_namespace: false,
+                    pidfd: false,
                 },
                 Mode::Rootless,
                 G::None,
@@ -1000,6 +1076,7 @@ mod tests {
                 vec![
                     F::NoCgroupV2,
                     F::UsernsMaxZero,
+                    F::NoPidfd,
                     F::NoSystemd,
                     F::UsernsDisabled,
                     F::NoSessionBus,
@@ -1054,7 +1131,7 @@ mod tests {
         Residual::RootInUserNamespace,
         Residual::RootModeUnsupported,
     ];
-    const ALL_REFUSALS: [Refusal; 7] = [
+    const ALL_REFUSALS: [Refusal; 8] = [
         Refusal::NoCgroupV2,
         Refusal::UsernsDisabled,
         Refusal::NoLandlock,
@@ -1062,6 +1139,7 @@ mod tests {
         Refusal::NoBusctl,
         Refusal::UsernsMaxZero,
         Refusal::NoSystemd,
+        Refusal::NoPidfd,
     ];
 
     /// R6a's relabel rule: rootless, the AppArmor sysctl set, and proxd's

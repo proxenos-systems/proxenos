@@ -2813,6 +2813,8 @@ impl SupervisorCore {
     fn dial_targets(&mut self) -> Vec<StaticPeer> {
         let mut targets = self.static_peers.clone();
         let mut seen: HashSet<MeshId> = targets.iter().map(|p| p.id).collect();
+        // Before the set's lock below: the listing takes that lock itself.
+        let served = self.serving_directory_view();
         let now = now_unix();
         {
             let set = self
@@ -2838,7 +2840,7 @@ impl SupervisorCore {
             // directory too (byzantion/5.4): members that publish TO it are
             // dial targets even when it polls no upstream. Client-directory
             // and static entries win the same-peer conflict (already `seen`).
-            for (id, presence, relay_url) in self.serving_directory_view() {
+            for (id, presence, relay_url) in served {
                 if id == self.local_id
                     || seen.contains(&id)
                     || !presence
@@ -2897,6 +2899,12 @@ impl SupervisorCore {
             return; // the loop is not running (deterministic-test posture)
         };
         let mut desired: HashMap<MeshId, Option<String>> = HashMap::new();
+        // Before the set's lock below: the listing takes that lock itself.
+        let served = self
+            .coord
+            .as_ref()
+            .map(|coord| coord.directory_list())
+            .unwrap_or_default();
         let now = now_unix();
         {
             let set = self
@@ -2908,17 +2916,15 @@ impl SupervisorCore {
                     desired.insert(id, entry.relay_url.clone());
                 }
             }
-            if let Some(coord) = &self.coord {
-                for e in coord.directory_list() {
-                    let Ok(id) = MeshId::try_from(e.endpoint_id.as_slice()) else {
-                        continue;
-                    };
-                    if id != self.local_id
-                        && set.contains_at(&id, now)
-                        && e.services.iter().any(|s| s == crate::COORD_SERVICE)
-                    {
-                        desired.entry(id).or_insert(e.relay_url);
-                    }
+            for e in served {
+                let Ok(id) = MeshId::try_from(e.endpoint_id.as_slice()) else {
+                    continue;
+                };
+                if id != self.local_id
+                    && set.contains_at(&id, now)
+                    && e.services.iter().any(|s| s == crate::COORD_SERVICE)
+                {
+                    desired.entry(id).or_insert(e.relay_url);
                 }
             }
         }
@@ -20949,6 +20955,8 @@ mod tests {
                     rig.core.agent_slots.insert(rig.ids[1], full);
                 }
                 rig.register();
+                // One request answered: the loop is past its entry check.
+                rig.ask(&ask(&rig)).await;
                 let logged = crate::carrier::testing::Warns::default();
                 let _guard = tracing::subscriber::set_default(logged.clone());
                 let mut lines = vec![];
