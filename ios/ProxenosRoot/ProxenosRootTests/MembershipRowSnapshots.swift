@@ -216,10 +216,10 @@ struct MembershipRowLayout {
     /// row must also grow when that value is doubled, which any limit that
     /// cuts the real value prevents. The endpoint and key lines are fixed at
     /// 16 hex characters (at most three lines here), so a value cannot be
-    /// made longer to reach a limit of two or more on them. That limit is NOT
-    /// pinned: at large text sizes it would hide the tail of the 16-character
-    /// value. An owed item names the way to a full pin (the rows taking the
-    /// already-formatted line).
+    /// made longer to reach a limit of two or more on them.
+    /// `ApprovalScreenGlyphs` pins that limit instead
+    /// (`noRowShowsAGlyphItsValueDoesNotHold`): it fails when any text is cut
+    /// at the widths and text sizes it draws, .accessibility5 included.
     @MainActor
     @Test func eachNewMemberLineWrapsRatherThanCuts() throws {
         let rowWidth: CGFloat = 320 - 64
