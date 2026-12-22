@@ -9964,7 +9964,7 @@ Field meanings:
 
 - **Date:** 2026-11-04
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-private-address-gloss-1
 - **Question:** #812's normative wording had been held back until the operator ruled the text: the 16 network denial glosses, a CLAUDE.md bullet on the egress refusal, and the invariants.md lines on the refusal, the notice and its tag.
 - **Decision:** The operator accepted a technical writer's rewrite of the 16 glosses, fact-checked by the builder with one row corrected, and the normative lines as proposed. They land in one commit: the glosses in proxenos-audit, with a test that holds them verbatim; a three-line CLAUDE.md bullet beside the unchanged egress bullet; and the invariants.md blocks. Operator-approved wording lands without a review round of its own. The arbiter approved the commit with one edit: the message paraphrases the operator instead of quoting.
 - **Why:** Not recorded for the text. The message edit follows the standing rule that public text paraphrases the operator.

@@ -4,6 +4,7 @@
 | rr-empty-model-list-2 | 2026-12-22 | Operator: approved the two places in invariants.md that name LM Studio and oMLX in the empty-list rule. [§](#rr-empty-model-list-2--the-invariants-text-on-the-empty-list) |
 | rr-private-address-box-1 | 2026-12-22 | Operator: approved the copy of the recipe editor's private-address box: its label, its help, and the warning shown while it is on. [§](#rr-private-address-box-1--the-copy-of-the-private-address-box) |
 | rr-agent-brokering-help-1 | 2026-12-22 | Operator: the help beside Allow SSH-agent brokering has one text for each platform. [§](#rr-agent-brokering-help-1--the-help-beside-ssh-agent-brokering) |
+| rr-private-address-gloss-1 | 2026-12-22 | Operator: the refusal line for a private address now says that the user can allow it in the recipe editor. [§](#rr-private-address-gloss-1--the-refusal-line-for-a-private-address) |
 
 ### rr-empty-model-list-1 — an empty model list is a failed check
 
@@ -44,3 +45,13 @@
 - **Decision:** One text for each platform: Linux keeps its words, a Mac's names no tier, and Windows says that a recipe with brokering on will not launch there. What proxd refuses does not change.
 - **Why:** The operator approved it as recommended and gave no further reason.
 - **Supersedes:** none
+
+### rr-private-address-gloss-1 — the refusal line for a private address
+
+- **Date:** 2026-12-22
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The ruled line for `destination_address_private` said that the setting was not yet in the app. With the editor's control built, what does it say?
+- **Decision:** It names the recipe editor in place of that remark; the rest of the line stays.
+- **Why:** The operator approved it as asked and gave no further reason.
+- **Supersedes:** rr-refusal-legibility-16 (in part: the line for `destination_address_private`)
