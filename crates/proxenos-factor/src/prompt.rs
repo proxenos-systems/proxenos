@@ -79,6 +79,9 @@ const FINISH_POLL: std::time::Duration = std::time::Duration::from_millis(5);
 pub(crate) struct Prompt {
     pub(crate) path: PathBuf,
     pinentry: bool,
+    /// [`FINISH_GRACE`]. A field, so that a test can give a fake pinentry
+    /// longer: a loaded machine can take longer to run its exit.
+    finish_grace: std::time::Duration,
 }
 
 /// Step 8: the first of `paths` that is an executable regular file.
@@ -92,6 +95,7 @@ pub(crate) fn resolve<P: AsRef<Path>>(paths: &[P]) -> Option<Prompt> {
                 .file_name()
                 .and_then(|n| n.to_str())
                 .is_some_and(|n| n.starts_with("pinentry")),
+            finish_grace: FINISH_GRACE,
         })
     })
 }
@@ -100,7 +104,7 @@ impl Prompt {
     /// Ask for the PIN with `sheet` as the text, on `display`.
     pub(crate) fn ask(&self, display: &Display, sheet: &str) -> PinEntry {
         if self.pinentry {
-            self.pinentry(display, sheet, FINISH_GRACE)
+            self.pinentry(display, sheet)
         } else {
             self.askpass(display, sheet)
         }
@@ -143,14 +147,7 @@ impl Prompt {
         }
     }
 
-    /// `finish_grace` is [`FINISH_GRACE`], but for the tests, which pass their
-    /// own: a loaded machine can take longer to run a fake pinentry's exit.
-    fn pinentry(
-        &self,
-        display: &Display,
-        sheet: &str,
-        finish_grace: std::time::Duration,
-    ) -> PinEntry {
+    fn pinentry(&self, display: &Display, sheet: &str) -> PinEntry {
         let description = format!("SETDESC {}", escape(sheet));
         if description.len() > ASSUAN_MAX_LINE {
             return PinEntry::NoAnswer;
@@ -165,7 +162,7 @@ impl Prompt {
         };
         let mut session = Assuan::new(child);
         let entry = session.converse(&description);
-        session.finish(finish_grace);
+        session.finish(self.finish_grace);
         entry
     }
 }
