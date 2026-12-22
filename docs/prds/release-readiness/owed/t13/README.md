@@ -407,71 +407,11 @@
 
 <!-- owed/release-readiness/t13/202: unfiled -->
 
-<!-- owed/release-readiness/t13/203: unfiled -->
-
-<!-- owed/release-readiness/t13/204: unfiled -->
-
-**[205](./205-no-test-covers-a-silent-ssh-agent-connection-whose-stream-ends-while-it-is-open.md)** no test covers a silent SSH-agent connection whose stream ends while it is open — Owed · hardening · cost.
-
-<!-- owed/release-readiness/t13/206: unfiled -->
-
-<!-- owed/release-readiness/t13/207: unfiled -->
-
-<!-- owed/release-readiness/t13/208: unfiled -->
-
-<!-- owed/release-readiness/t13/209: unfiled -->
-
-<!-- owed/release-readiness/t13/210: unfiled -->
-
-<!-- owed/release-readiness/t13/211: unfiled -->
-
-<!-- owed/release-readiness/t13/212: unfiled -->
-
-<!-- owed/release-readiness/t13/213: unfiled -->
-
-<!-- owed/release-readiness/t13/214: unfiled -->
-
-<!-- owed/release-readiness/t13/215: unfiled -->
-
-<!-- owed/release-readiness/t13/216: unfiled -->
-
-<!-- owed/release-readiness/t13/217: unfiled -->
-
-<!-- owed/release-readiness/t13/218: unfiled -->
-
-<!-- owed/release-readiness/t13/219: unfiled -->
-
-<!-- owed/release-readiness/t13/220: unfiled -->
-
-<!-- owed/release-readiness/t13/191: unfiled -->
-
-<!-- owed/release-readiness/t13/192: unfiled -->
-
-<!-- owed/release-readiness/t13/193: unfiled -->
-
-<!-- owed/release-readiness/t13/194: unfiled -->
-
-<!-- owed/release-readiness/t13/195: unfiled -->
-
-<!-- owed/release-readiness/t13/196: unfiled -->
-
-<!-- owed/release-readiness/t13/197: unfiled -->
-
-<!-- owed/release-readiness/t13/198: unfiled -->
-
-<!-- owed/release-readiness/t13/199: unfiled -->
-
-<!-- owed/release-readiness/t13/200: unfiled -->
-
-<!-- owed/release-readiness/t13/201: unfiled -->
-
-<!-- owed/release-readiness/t13/202: unfiled -->
-
 **[203](./203-a-seat-can-go-back-to-a-relay-that-its-ceiling-no-longer-permits.md)** a seat can go back to a relay that its ceiling no longer permits — Owed · defect · minor · later-phase.
 
 **[204](./204-nothing-warns-about-a-mesh-entry-that-names-no-relay.md)** nothing warns about a mesh entry that names no relay — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t13/205: unfiled -->
+**[205](./205-no-test-covers-a-silent-ssh-agent-connection-whose-stream-ends-while-it-is-open.md)** no test covers a silent SSH-agent connection whose stream ends while it is open — Owed · hardening · cost.
 
 <!-- owed/release-readiness/t13/206: unfiled -->
 
