@@ -262,8 +262,9 @@ baseline check is what notices a toolchain that moved the kernel's bytes.
 What is measured (release-readiness/T9, 2026-10-16/17) is the claim: same
 host, same commit, same toolchain, within one mirror state, with a warm layer
 cache — except hosted CI's Firecracker guest, which was measured stable cold.
-A cold macOS guest build is not reproducible (the table). Across hosts nothing
-is claimed.
+One result is newer than T9: the macOS guest is stable cold on one Mac
+(2026-12-21; the hashes are in that date's block under "Verifying a rebuild").
+Across hosts, two Macs included, nothing is claimed.
 
 | Image | Host | Result |
 |---|---|---|
@@ -271,7 +272,7 @@ is claimed.
 | Firecracker guest | Odin (SELinux, rootless podman), layer cache warm | rootdisk + archive identical in three builds, with `no_copy_xattrs` (without it, every build differed) |
 | Windows HCS guest | Odin, layer cache warm | raw ext4 identical in three builds, with `no_copy_xattrs`; `.vhdx` and archive per-capture (qemu-img GUIDs) |
 | Linux rootfs | Odin, layer cache warm | archive identical in three builds |
-| macOS AVF guest | thor (Docker Desktop, native arm64) | cache-warm pair identical; a `--no-cache` pair differs (`/etc/machine-id`, the initrd's cpio inode numbers; `owed/release-readiness/t9/02`) |
+| macOS AVF guest | thor (Docker Desktop, native arm64) | cache-warm pair identical; a `--no-cache` pair identical too with the recipe of `c059d1e9` (the 2026-12-21 block under "Verifying a rebuild"). With the recipe before it a cold pair differs in `/etc/machine-id` and the initrd's cpio inode numbers |
 
 Not reproducible across hosts, measured: an Odin build and a CI build of one
 commit differ in the entrypoint (the x86_64 musl link goes through the host
@@ -298,7 +299,9 @@ Reproducibility levers:
   are removed from the staged rootfs before the re-tar; they carry apt
   install timestamps and host-specific scan ordering. (The Containerfile's
   `/var/log/*.log` glob does not recurse into the `apt/` subdir, so those
-  logs would otherwise leak through.)
+  logs would otherwise leak through.) The macOS guest also loses
+  `/etc/machine-id`, a random ID the systemd package writes when it is
+  installed.
 - **No copied xattrs** (the Firecracker and Windows rootdisks) —
   `mkfs.ext4 -E no_copy_xattrs`. On an SELinux host every file in the
   builder's `/stage` carries the container's label, whose MCS categories are
@@ -306,7 +309,9 @@ Reproducibility levers:
   (`future/0183`). `tar -xf` restores no xattrs, so the label is the only one
   there is to copy.
 - **`SOURCE_DATE_EPOCH=1`** — fixes mtimes in the deterministic
-  re-tar step.
+  re-tar step. The macOS guest's Containerfile also sets it for the apt
+  install: `mkinitramfs` then writes a reproducible initrd, and the account
+  systemd creates carries no build day in `/etc/shadow`.
 - **`tar --sort=name --owner=0 --group=0 --numeric-owner`** —
   byte-stable directory ordering, no host-uid metadata.
 - **PAX header tweak** (`exthdr.name=...delete=atime,delete=ctime`)
@@ -325,6 +330,22 @@ The current artifact's expected SHA-256 (refresh whenever the inputs
 change):
 
 ```
+# macOS AVF guest, two cold builds (2026-12-21) — the recipe of `c059d1e9`
+# (owed/release-readiness/t9/02), on `38fd8cd1`. Built on thor (Apple
+# Silicon, native arm64) by build.sh, made cold by a `docker` wrapper that adds
+# `--no-cache` to `docker build`: Docker 29.10.2, rustc 1.98.0, zstd 1.6.0.
+# Both builds gave:
+#     archive       675e9b6d4378a1a024cbf711e374e364b3c61d5e90ced21633d7721876cec065
+#                   165,481,356 bytes
+#     vmlinuz       9a2e391bedc400db518c981af74177c59afb6698bb64a9f4e4d6e6e4db0ca87d
+#     initrd.img    dd48433adad0cab6d64456b5ece79e349cdcadf533ce06661ba7550837aaddb2
+#     rootdisk.raw  83cccb97e472c43eed85cc16be0334abff5bffb5060d99c729aa920e90316e0e
+# The recipe before it, the same day on the same Mac, gave two archives:
+#     3aca7724f1a605826671da5328811aff58750a400b36a3c1a5187a0093579a78
+#     f7da6c5749be51faf066c0bc9ee639ebae3aa2baf5639c363fa656c3ad8a484d
+# All four builds hold the same 144 packages at the same versions. NOT shown:
+# another Mac, builds on different days, or a CI build.
+#
 # release-readiness Bun 1.4.4 (2026-11-19) — the guest images at
 # `ad9a6a9a`: the Bun donor oven/bun:1.4.4-debian (`93d5032f…`), and no
 # BUN_G3_EXCEPTION in assets/guest-trust-check.sh. The Firecracker
@@ -811,8 +832,7 @@ byte-reproducible on one host within one mirror state (§Reproducibility), so
 this value is a baseline future PRs can diff against: a same-host rebuild that
 differs means one of the inputs (Containerfile digest, entrypoint sources,
 package set, or a toolchain version) changed, or the mirror moved. A build on
-another host is expected to differ (`owed/release-readiness/t9/03`), and so is
-a cold macOS guest build (`owed/release-readiness/t9/02`).
+another host is expected to differ (`owed/release-readiness/t9/03`).
 
 ## Why this isn't committed to the repo
 
