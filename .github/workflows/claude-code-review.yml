@@ -120,7 +120,7 @@ jobs:
           # the alias moves only when the action pin does, so pinning it here
           # keeps a pin bump from silently changing the reviewer. Set the repo
           # variable to move the default without a PR.
-          DEFAULT_MODEL: ${{ vars.CLAUDE_REVIEW_MODEL || 'claude-opus-5-5' }}
+          DEFAULT_MODEL: ${{ vars.CLAUDE_REVIEW_MODEL || 'claude-opus-5-6' }}
           DEFAULT_EFFORT: high
           # The account this workflow's comments post as — `delta` finds the
           # last reviewed head in its status comments. A named review App

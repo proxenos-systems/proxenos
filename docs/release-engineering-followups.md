@@ -291,7 +291,7 @@ links here rather than carrying the detail inline.
   whose name is not valid UTF-8 never certifies (the run says which): two
   such names can decode to the same text, and one file's diff would credit
   both. Anything less
-  is red and names the files never read. The default model is `claude-opus-5-5`, pinned
+  is red and names the files never read. The default model is `claude-opus-5-6`, pinned
   rather than the `opus` alias: the alias resolves on the CLI the action pin
   bundles, so a pin bump would move it silently. The repo variable
   `CLAUDE_REVIEW_MODEL` moves the default without a PR; per request, any
