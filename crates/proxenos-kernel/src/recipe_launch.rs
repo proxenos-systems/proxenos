@@ -189,8 +189,8 @@ pub enum RecipeLaunchError {
 
     /// A credential handle the recipe declares could not be issued — the
     /// credential is missing, revoked, or not owned by the launching user.
-    /// Enroll it first (`credential enroll`), then re-launch. The pre-issues
-    /// made before it are revoked first, as for [`Self::Create`].
+    /// Enroll it first (`credential enroll`), then re-launch. Revoking the
+    /// pre-issues made before it was attempted first, as for [`Self::Create`].
     #[error(
         "recipe credential handle could not be issued \
          (enroll the credential first via `credential enroll`): {0}"
@@ -970,9 +970,9 @@ async fn managed_image(
 /// Create or adopt the reserved image's directory — after every refusal made
 /// before create and before the first mint, with the reservation travelling
 /// into the blocking task exactly as [`prepare_managed_harness`]'s does.
-/// Returns the levels it created, so a launch that then ends before it holds a
-/// sandbox (a VM tier this host lacks, say) removes the recipe directory it
-/// made ([`remove_image_dir_after_failed_create`]).
+/// Returns the levels it created, so a launch that then returns an error before
+/// it holds a sandbox (a VM tier this host lacks, say) removes the recipe
+/// directory it made ([`remove_image_dir_after_failed_create`]).
 async fn prepare_harness_image_dir(
     recipe: &HarnessRecipe,
     image: PathBuf,
@@ -1006,9 +1006,9 @@ async fn prepare_harness_image_dir(
     Ok((reservation, created))
 }
 
-/// When a launch ends before it holds a sandbox (a failed create, a failed
-/// pre-issue, a caller gone), remove the recipe directory it made for the
-/// harness image, while it is empty
+/// When a launch returns an error before it holds a sandbox (a failed create, a
+/// failed pre-issue, a caller gone), remove the recipe directory it made for
+/// the harness image, while it is empty
 /// ([`harness_folder::remove_created_recipe_dir`] has the rule and its
 /// bound). The reservation travels into the blocking task, so the image stays
 /// held until the removal returns, even if the launch future is dropped. The
@@ -1032,7 +1032,7 @@ async fn remove_image_dir_after_failed_create(
             tracing::info!(
                 path = %at.display(),
                 removed,
-                "the refused launch's harness image folder"
+                "the failed launch's harness image folder"
             );
             return;
         }
@@ -1042,7 +1042,7 @@ async fn remove_image_dir_after_failed_create(
             tracing::info!(
                 path = %at.display(),
                 removed = false,
-                "the refused launch's harness image folder is not empty; it stays"
+                "the failed launch's harness image folder is not empty; it stays"
             );
             return;
         }
@@ -1052,7 +1052,7 @@ async fn remove_image_dir_after_failed_create(
     tracing::warn!(
         path = %at.display(),
         %error,
-        "the refused launch's harness image folder could not be removed; it stays"
+        "the failed launch's harness image folder could not be removed; it stays"
     );
 }
 
