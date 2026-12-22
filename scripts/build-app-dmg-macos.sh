@@ -46,6 +46,12 @@ if [[ -n "${PROXENOS_PREBUILT_APP_DIST:-}" ]] \
     echo "build-app-dmg-macos.sh: PROXENOS_PREBUILT_APP_DIST=${PROXENOS_PREBUILT_APP_DIST} needs an index.html there and PROXENOS_THIRD_PARTY_LICENCES set" >&2
     exit 1
 fi
+# The other way round: licence texts made elsewhere describe a frontend built
+# elsewhere, not the one tauri would build here.
+if [[ -n "${PROXENOS_THIRD_PARTY_LICENCES:-}" && -z "${PROXENOS_PREBUILT_APP_DIST:-}" ]]; then
+    echo "build-app-dmg-macos.sh: PROXENOS_THIRD_PARTY_LICENCES is set and PROXENOS_PREBUILT_APP_DIST is not: those licence texts are not for a frontend built here" >&2
+    exit 1
+fi
 
 # 0. The app is built with the bun CI pins and the lockfile as committed
 #    (owed release-readiness t13/99), checked before any build starts.

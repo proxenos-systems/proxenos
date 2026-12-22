@@ -51,8 +51,9 @@
 #                                micro-VM tier then needs a host-installed VMM.
 #
 #   PROXENOS_PREBUILT_APP_DIST   a built app/dist to ship instead of building the
-#                                frontend here; refused without
-#                                PROXENOS_THIRD_PARTY_LICENCES
+#                                frontend here; set together with
+#                                PROXENOS_THIRD_PARTY_LICENCES: either one
+#                                alone is refused
 #
 # Output: the .AppImage under <target>/release/bundle/appimage/.
 
@@ -75,6 +76,12 @@ echo "build-app-appimage-linux.sh: triple=${TRIPLE} target_dir=${TARGET_DIR}"
 if [[ -n "${PROXENOS_PREBUILT_APP_DIST:-}" ]] \
     && [[ ! -s "${PROXENOS_PREBUILT_APP_DIST}/index.html" || -z "${PROXENOS_THIRD_PARTY_LICENCES:-}" ]]; then
     echo "build-app-appimage-linux.sh: PROXENOS_PREBUILT_APP_DIST=${PROXENOS_PREBUILT_APP_DIST} needs an index.html there and PROXENOS_THIRD_PARTY_LICENCES set" >&2
+    exit 1
+fi
+# The other way round: licence texts made elsewhere describe a frontend built
+# elsewhere, not the one tauri would build here.
+if [[ -n "${PROXENOS_THIRD_PARTY_LICENCES:-}" && -z "${PROXENOS_PREBUILT_APP_DIST:-}" ]]; then
+    echo "build-app-appimage-linux.sh: PROXENOS_THIRD_PARTY_LICENCES is set and PROXENOS_PREBUILT_APP_DIST is not: those licence texts are not for a frontend built here" >&2
     exit 1
 fi
 

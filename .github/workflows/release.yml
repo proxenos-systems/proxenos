@@ -367,8 +367,7 @@ jobs:
           PROXENOS_BASE_IMAGE_ZSTD_LEVEL: "22"
           # app-frontend's build, so tauri builds none of its own.
           PROXENOS_PREBUILT_APP_DIST: ${{ runner.temp }}/app-frontend/dist
-          # Unused while the line above holds. The fallback without it: no Critic pane
-          # in a signed DMG, whatever the environment sets.
+          # Keeps the dev-only Critic pane out of any frontend this step would build.
           VITE_PROXENOS_CRITIC: "0"
         run: scripts/build-app-dmg-macos.sh
       - name: Upload the DMG as a build artifact
@@ -702,8 +701,8 @@ jobs:
           PROXENOS_BASE_IMAGE_ZSTD_LEVEL: "22"
           # app-frontend's build, so tauri builds none of its own.
           PROXENOS_PREBUILT_APP_DIST: ${{ runner.temp }}/app-frontend/dist
-          # Unused while the line above holds. The fallback without it: the build
-          # script turns the dev-only Critic pane on unless this says 0.
+          # Keeps the dev-only Critic pane out of any frontend this step would build:
+          # the build script turns it on unless this says 0.
           VITE_PROXENOS_CRITIC: "0"
         run: scripts/build-app-appimage-linux.sh
       - name: Fetch this commit's SBOM (made by bundle-sbom, which holds no id-token)
