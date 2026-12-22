@@ -357,6 +357,13 @@ impl NativeLinuxBackend {
         }
     }
 
+    /// Whether the state directory leaves room for the socket every container
+    /// binds, `daemon.sock`. If not, every create on this tier is refused.
+    pub(crate) fn state_dir_fits_sockets(&self) -> bool {
+        self.socket_path_refusal(SandboxId(Uuid::nil()), false)
+            .is_none()
+    }
+
     /// Why `sandbox_id`'s sockets cannot be bound under this state
     /// directory. The longest name a create binds is `inference.sock`, and
     /// only when the sandbox gets that channel; without it, `daemon.sock`
@@ -2371,6 +2378,46 @@ mod tests {
                     "{row}: {err:?}"
                 );
             }
+        }
+    }
+
+    /// The registry's micro-VM refusal recommends the container tier only
+    /// while the state directory leaves room for a container's `daemon.sock`.
+    #[tokio::test]
+    async fn a_tierless_refusal_offers_a_container_only_where_one_fits() {
+        use crate::SandboxRegistry as _;
+        for (bytes, offered) in [(107, true), (108, false)] {
+            let (mut backend, tmp, store, pass, user, session, _cap) = teardown_fixture().await;
+            // `<tmp>/<padding>/<36-byte id>/daemon.sock`
+            let fixed = tmp.path().as_os_str().len() + 1 + 1 + 36 + 1 + "daemon.sock".len();
+            let b = Arc::get_mut(&mut backend).expect("sole owner");
+            b.sandbox_socket_dir = tmp.path().join("p".repeat(bytes - fixed));
+            let store = SandboxStore::new(store.pool().clone());
+            let registry =
+                crate::SandboxRegistryImpl::new(backend, store, Arc::new(Attribution::new()))
+                    .with_vm_tier_absent_reason("no /dev/kvm".into())
+                    .with_container_tier(crate::ContainerOptIn {
+                        allowed: true,
+                        config_path: "/state/config.toml".into(),
+                    });
+            let mut spec = gate_spec(vec![]);
+            spec.kind_requested = SandboxKindRequest::NativeVm;
+            let err = registry
+                .create(
+                    pass,
+                    spec,
+                    user,
+                    None,
+                    session,
+                    crate::EgressCapabilities::default(),
+                )
+                .await
+                .expect_err("no micro-VM tier");
+            assert!(
+                matches!(&err, SandboxError::TierUnavailable(m)
+                    if m.contains("no /dev/kvm") && m.contains("--tier container") == offered),
+                "daemon.sock at {bytes}: {err:?}"
+            );
         }
     }
 

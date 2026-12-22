@@ -402,9 +402,10 @@ impl EgressProxy {
     }
 
     /// Drop a sandbox's egress policy at destroy time. Idempotent. On the
-    /// container tier it also waits for a refusal notice being written, and
-    /// none is written after it returns: the caller removes the control
-    /// directory next (owed/release-readiness/t13/54).
+    /// container tier the call that drops the entry also waits for a refusal
+    /// notice being written, and none is written after it returns: that caller
+    /// removes the control directory next (owed/release-readiness/t13/54). A
+    /// call that finds no entry does not wait.
     pub async fn unregister_sandbox_policy(&self, sandbox_id: SandboxId) {
         if let Some(entry) = self.registry.unregister(sandbox_id).await {
             entry.notice.close().await;

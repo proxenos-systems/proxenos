@@ -147,6 +147,7 @@ impl SandboxRegistryImpl {
         vm_absent_message(
             self.vm_absent_reason.as_deref(),
             self.container_opt_in.as_ref(),
+            self.native.state_dir_fits_sockets(),
         )
     }
 
@@ -312,16 +313,25 @@ pub fn container_gate(opt_in: Option<&ContainerOptIn>) -> Result<(), SandboxErro
 
 /// The no-VM refusal (byzantion/8.1 ledger 4: the probe finding + the
 /// remedy), plus where the container tier stands, since on a host without
-/// the VM tier it is the only other one.
+/// the VM tier it is the only other one. `container_fits` is false on a state
+/// directory too long for any container's sockets: that tier would refuse
+/// too, so the text does not send the caller there.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(crate) fn vm_absent_message(reason: Option<&str>, opt_in: Option<&ContainerOptIn>) -> String {
+pub(crate) fn vm_absent_message(
+    reason: Option<&str>,
+    opt_in: Option<&ContainerOptIn>,
+    container_fits: bool,
+) -> String {
     let head = match reason {
         Some(r) => format!("the virtualized (micro-VM) tier is not offered by this daemon: {r}"),
         None => "the virtualized (micro-VM) tier is not offered by this daemon; \
                  see `proxenos-doctor virtualization` for the prerequisites"
             .to_string(),
     };
-    if opt_in.is_some_and(|o| o.allowed) {
+    if !container_fits {
+        // The state directory's own reason already ends its sentence.
+        format!("{}.", head.trim_end_matches('.'))
+    } else if opt_in.is_some_and(|o| o.allowed) {
         format!(
             "{head}. The container tier is enabled here: request `--tier container` for a \
              recipe, `--kind native` for a raw create"
@@ -688,7 +698,7 @@ mod tests {
     /// way.
     #[test]
     fn a_tierless_refusal_names_the_opt_in() {
-        let off = vm_absent_message(Some("no /dev/kvm"), Some(&opt_in(false)));
+        let off = vm_absent_message(Some("no /dev/kvm"), Some(&opt_in(false)), true);
         assert!(off.starts_with(
             "the virtualized (micro-VM) tier is not offered by this daemon: no /dev/kvm"
         ));
@@ -700,7 +710,7 @@ mod tests {
         ] {
             assert!(off.contains(needle), "{needle:?} missing from {off:?}");
         }
-        let on = vm_absent_message(None, Some(&opt_in(true)));
+        let on = vm_absent_message(None, Some(&opt_in(true)), true);
         assert!(on.contains("proxenos-doctor virtualization"), "{on:?}");
         assert!(
             on.contains("enabled here: request `--tier container` for a recipe"),
@@ -708,6 +718,29 @@ mod tests {
         );
         assert!(on.contains("`--kind native` for a raw create"), "{on:?}");
         assert!(!on.contains("allow_container"), "{on:?}");
+    }
+
+    /// owed/release-readiness/t7/07: on a state directory too long for any
+    /// container, the refusal does not send the caller to that tier, opted in
+    /// or not, and ends in one full stop whether or not the reason has its own.
+    #[test]
+    fn a_tierless_refusal_never_offers_a_container_that_cannot_be_created() {
+        for allowed in [false, true] {
+            for reason in [
+                "Fix: start proxd with a shorter --state-dir.",
+                "no /dev/kvm",
+            ] {
+                let text = vm_absent_message(Some(reason), Some(&opt_in(allowed)), false);
+                assert_eq!(
+                    text,
+                    format!(
+                        "the virtualized (micro-VM) tier is not offered by this daemon: {}.",
+                        reason.trim_end_matches('.')
+                    ),
+                    "allow_container {allowed}"
+                );
+            }
+        }
     }
 
     /// gortyn/3.3 P3-30d: the registry's platform door is Windows-only.
