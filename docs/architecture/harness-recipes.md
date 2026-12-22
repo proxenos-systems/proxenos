@@ -132,6 +132,11 @@ binds only, so on Linux it needs the key (and `--tier container`) or a
 read-write bind (read-only serving is owed:
 [`owed/release-readiness/t7/06`](../prds/release-readiness/owed/t7/06-the-micro-vm-tier-refuses-read-only-binds.md)).
 
+**On macOS and Windows `Native` is refused.** They have no container tier, so a
+`Native` launch refuses `unavailable`, whatever `allow_container` says. The
+`Native` rows for them in the table above describe a recipe stored that way,
+which does not launch until it is changed to virtualized.
+
 **Why the harness role never shares on the micro-VM tier.** Historically this
 was forced: provisioning writes symlinks — npm and bun both realize
 `node_modules/.bin` entries as symlinks — and the 9p share plane refused
@@ -860,10 +865,10 @@ depends on how the tier realizes the `harness` role:
 
 Since release-readiness T7f (2026-10-19, ADR 0038) `recipe register --interactive` defaults to
 `--tier virtualized` like every other shape; since the harness image (2026-10-20) the login
-persists there on Linux and Windows. On Windows there is no container tier: a `--tier container`
-request runs the same HCS VM and takes the harness image too (a typed refusal is a separate
-follow-up). On Linux, `--tier container` (with `allow_container = true` under
-`[sandbox]`) uses the recipe's managed folder instead.
+persists there on Linux and Windows. macOS and Windows have no container tier: a
+`--tier container` recipe registers there, but its launch is refused. On Linux,
+`--tier container` (with `allow_container = true` under `[sandbox]`) uses the
+recipe's managed folder instead.
 
 **The dev-sandbox recipe** (validated live on mac-dev AVF, 2026-09-25 — the
 recorded run below):
