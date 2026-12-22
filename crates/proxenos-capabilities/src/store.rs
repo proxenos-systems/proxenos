@@ -19,7 +19,7 @@ use crate::error::CapabilityError;
 use crate::seal::MintPermit;
 use crate::{BindingKind, Capability, CapabilityTemplate};
 use proxenos_types::{CapabilityId, CapabilityTemplateId, SessionId, TaskId, UserId};
-use sqlx::{QueryBuilder, Sqlite, SqlitePool};
+use sqlx::{QueryBuilder, Row, Sqlite, SqlitePool};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -134,6 +134,38 @@ impl CapabilityStore {
         rows.into_iter()
             .map(CapabilityRow::into_capability)
             .collect()
+    }
+
+    /// What a session close needs from each LIVE capability bound to
+    /// `session`, one entry per row (owed/release-readiness/t13/15).
+    ///
+    /// It never reads the grant, and a row it cannot read is its own `Err`,
+    /// with the id as stored (or `unreadable`). [`Self::list_by_session`]
+    /// decodes every row whole and stops at the first it cannot, so one grant
+    /// written by a newer daemon would leave every other capability of a closing
+    /// session live.
+    pub(crate) async fn list_live_for_close(
+        &self,
+        session: SessionId,
+    ) -> Result<Vec<Result<LiveCapability, (String, CapabilityError)>>, CapabilityError> {
+        let rows = sqlx::query(
+            "SELECT id, parent_id, owner_user FROM capabilities \
+             WHERE bound_to_session = ? AND revoked_at IS NULL",
+        )
+        .bind(session.0.to_string())
+        .fetch_all(&self.pool)
+        .await?;
+        // Each column is decoded here, not by `fetch_all` into a typed row: a
+        // column that is not text would fail the read of every row.
+        Ok(rows
+            .iter()
+            .map(|row| {
+                LiveCapability::read(row).map_err(|e| {
+                    let id = row.try_get("id");
+                    (id.unwrap_or_else(|_| "unreadable".to_string()), e)
+                })
+            })
+            .collect())
     }
 
     /// Capabilities currently bound to `task`.
@@ -471,6 +503,30 @@ impl TemplateRow {
             binding_kind,
             label_prefix: self.label_prefix,
             introduced_in_version: self.introduced_in_version,
+        })
+    }
+}
+
+/// One live capability, as a session close reads it: enough to find the roots
+/// and to name each one's owner on its rows.
+pub(crate) struct LiveCapability {
+    pub(crate) id: CapabilityId,
+    pub(crate) parent_id: Option<CapabilityId>,
+    pub(crate) owner_user: UserId,
+}
+
+impl LiveCapability {
+    fn read(row: &sqlx::sqlite::SqliteRow) -> Result<Self, CapabilityError> {
+        let id: String = row.try_get("id")?;
+        let parent_id: Option<String> = row.try_get("parent_id")?;
+        let owner_user: String = row.try_get("owner_user")?;
+        Ok(Self {
+            id: CapabilityId(parse_uuid(&id, "capability id")?),
+            parent_id: parent_id
+                .map(|s| parse_uuid(&s, "capability parent_id"))
+                .transpose()?
+                .map(CapabilityId),
+            owner_user: UserId(parse_uuid(&owner_user, "owner_user")?),
         })
     }
 }

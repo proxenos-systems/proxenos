@@ -852,7 +852,7 @@ async fn a_failed_row_does_not_skip_the_rest_of_the_cascade() {
 
 /// owed/release-readiness/t13/15: a session close whose first root's row
 /// fails still revokes the next root, moves the generation once per root and
-/// returns the error. `list_by_session` has no order, so the roots are told
+/// returns the error. The close's read has no order, so the roots are told
 /// apart by their state, never by issue order.
 #[tokio::test]
 async fn a_session_close_revokes_every_root_past_a_failed_one() {
@@ -905,7 +905,7 @@ async fn a_session_close_revokes_every_root_past_a_failed_one() {
 /// other root and returns the error. The refused root stays live, with no row.
 /// Run twice, refusing each of the two roots in turn, on two fresh stores
 /// built by the same inserts: an early return past the failed walk leaves the
-/// other root live only when the refused root is walked first. `list_by_session`
+/// other root live only when the refused root is walked first. The close's read
 /// declares no order; the pin relies on two identically built stores walking
 /// the roots in the SAME order (SQLite's plan is deterministic for identical
 /// state; today, insertion order), not on which order that is.
@@ -1745,16 +1745,18 @@ async fn revoke_session_capabilities_revokes_only_this_sessions_roots_and_cascad
 }
 
 #[tokio::test]
-async fn revoke_session_capabilities_treats_an_already_revoked_root_as_not_a_fresh_root() {
-    // The `revoked_at.is_none() && …parent check…` conjunction, isolated
-    // from cascade-count idempotency (which masks an `&&`->`||` widening
-    // when both operands independently converge on the same total): an
-    // already-revoked root's still-live child is reachable ONLY by walking
-    // FROM that root, so if the root wrongly re-qualifies as a "fresh"
-    // root under a widened predicate, the child gets swept along —
-    // deterministically, with no dependency on row iteration order.
+async fn a_session_close_revokes_the_live_child_of_an_already_revoked_root() {
+    // The close reads LIVE rows only, so a root revoked without its child (the
+    // store's non-cascading primitive; no production path does it) leaves
+    // that child with no live parent: it is a root of its own, and must not
+    // stay live under a closed session (owed/release-readiness/t13/15).
+    //
+    // The revoked root itself must not be walked again. Its child in ANOTHER
+    // session shows that: only a walk FROM the root reaches it, so it stays
+    // live, whatever order the rows are read in.
     let (_tmp, store, engine) = open_engine().await;
     let (user, session) = seed_user_session(store.pool()).await;
+    let (_, other_session) = seed_user_session(store.pool()).await;
     let cap_store = CapabilityStore::new(store.pool().clone());
 
     let root = engine
@@ -1779,6 +1781,17 @@ async fn revoke_session_capabilities_treats_an_already_revoked_root_as_not_a_fre
         )
         .await
         .unwrap();
+    let elsewhere = engine
+        .attenuate(
+            root.id,
+            CapabilityGrant::SystemMetadata,
+            CapabilityBinding::Session(other_session),
+            session,
+            None,
+            "child in another session".into(),
+        )
+        .await
+        .unwrap();
 
     // Revoke ONLY the root directly (no cascade) — a partially-revoked
     // subtree, reachable via the store's non-cascading primitive.
@@ -1787,20 +1800,159 @@ async fn revoke_session_capabilities_treats_an_already_revoked_root_as_not_a_fre
         .await
         .unwrap();
 
+    let audit =
+        Arc::new(SqliteAuditLog::open(store.pool().clone()).await.unwrap()) as Arc<dyn AuditLog>;
     let count = engine
         .revoke_session_capabilities(session, "session close")
         .await
         .unwrap();
 
-    assert_eq!(
-        count, 0,
-        "the root is already revoked and must be excluded from the roots set"
-    );
+    assert_eq!(count, 1, "this session's child alone");
+    let root_row = engine.get(root.id).await.unwrap().unwrap();
+    assert_eq!(root_row.revoke_reason.as_deref(), Some("solo"));
     let child_row = engine.get(child.id).await.unwrap().unwrap();
+    assert_eq!(child_row.revoke_reason.as_deref(), Some("session close"));
     assert!(
-        child_row.revoked_at.is_none(),
-        "an already-revoked root must not be re-walked as a fresh root"
+        engine
+            .get(elsewhere.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .revoked_at
+            .is_none(),
+        "the revoked root was not walked again"
     );
+    let rows = revoked_rows(&audit).await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].0, child.id.0.to_string());
+}
+
+/// owed/release-readiness/t13/15: a row whose grant this build cannot decode
+/// (one written by a newer daemon, say) does not stop its session's close. The
+/// close never reads a grant, so that row is revoked with the rest.
+#[tokio::test]
+async fn a_session_close_revokes_past_a_grant_it_cannot_decode() {
+    let (_tmp, store, engine) = open_engine().await;
+    let (user, session) = seed_user_session(store.pool()).await;
+    let mut ids = Vec::new();
+    for label in ["before", "undecodable", "after"] {
+        ids.push(
+            engine
+                .issue(
+                    CapabilityGrant::SystemMetadata,
+                    CapabilityBinding::Session(session),
+                    user,
+                    session,
+                    None,
+                    label.into(),
+                )
+                .await
+                .unwrap()
+                .id,
+        );
+    }
+    sqlx::query(
+        "UPDATE capabilities SET grant_kind = 'from_a_newer_daemon', grant_payload = X'FF' \
+         WHERE id = ?",
+    )
+    .bind(ids[1].0.to_string())
+    .execute(store.pool())
+    .await
+    .unwrap();
+    assert!(
+        engine.list_for_session(session).await.is_err(),
+        "the fixture: this row fails the session's listing"
+    );
+
+    assert_eq!(
+        engine
+            .revoke_session_capabilities(session, "session close")
+            .await
+            .unwrap(),
+        3
+    );
+    assert_eq!(live_in_session(&store, session).await, Vec::<String>::new());
+}
+
+/// owed/release-readiness/t13/15: a row whose owner cannot be read (text that
+/// is not a UUID, or no text at all) cannot name its owner on a
+/// `capability.revoked` row, so the close skips it, revokes the rest, and
+/// returns the error. The skipped row's child is revoked too: with no readable
+/// parent it is a root of its own.
+#[tokio::test]
+async fn a_session_close_revokes_past_a_row_it_cannot_read() {
+    for (stored, error) in [
+        ("'not-a-uuid'", "stored owner_user is not a UUID"),
+        ("X'FF'", "error occurred while decoding column"),
+    ] {
+        let (_tmp, store, engine) = open_engine().await;
+        let (user, session) = seed_user_session(store.pool()).await;
+        let issue = |label: &str| {
+            engine.issue(
+                CapabilityGrant::SystemMetadata,
+                CapabilityBinding::Session(session),
+                user,
+                session,
+                None,
+                label.into(),
+            )
+        };
+        issue("before").await.unwrap();
+        let damaged = issue("damaged").await.unwrap();
+        engine
+            .attenuate(
+                damaged.id,
+                CapabilityGrant::SystemMetadata,
+                CapabilityBinding::Session(session),
+                session,
+                None,
+                "child of the damaged row".into(),
+            )
+            .await
+            .unwrap();
+        issue("after").await.unwrap();
+        // The column has a foreign key, so only a connection with enforcement
+        // off can store this (as in
+        // `malformed_uuid_columns_report_their_own_context`).
+        let mut conn = store.pool().acquire().await.unwrap();
+        sqlx::query("PRAGMA foreign_keys = OFF")
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+        sqlx::query(&format!(
+            "UPDATE capabilities SET owner_user = {stored} WHERE id = ?"
+        ))
+        .bind(damaged.id.0.to_string())
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+        drop(conn);
+
+        let closed = engine
+            .revoke_session_capabilities(session, "session close")
+            .await
+            .unwrap_err();
+        assert!(
+            closed.to_string().contains(error),
+            "{stored}: the damaged row's own error, got {closed:?}"
+        );
+        assert_eq!(
+            live_in_session(&store, session).await,
+            ["damaged"],
+            "{stored}: every other row is revoked"
+        );
+    }
+}
+
+/// The labels of `session`'s live capabilities, read without decoding them.
+async fn live_in_session(store: &Store, session: SessionId) -> Vec<String> {
+    sqlx::query_scalar(
+        "SELECT label FROM capabilities WHERE bound_to_session = ? AND revoked_at IS NULL",
+    )
+    .bind(session.0.to_string())
+    .fetch_all(store.pool())
+    .await
+    .unwrap()
 }
 
 #[tokio::test]
@@ -2277,8 +2429,9 @@ async fn a_task_bound_capability_checked_with_no_session_still_binds_on_its_task
 /// `IssueCapability` accepted such rows until the rule) still LISTS, and its
 /// session's close revokes EVERY capability in the session — the reason the
 /// rule is kept out of `AllowedDestination::new` and decode. One row that
-/// failed to decode would fail `list_by_session` whole, and session close
-/// would then revoke nothing: fail-open.
+/// failed to decode would fail `list_by_session` whole. The session's close
+/// no longer reads grants (owed/release-readiness/t13/15), so it would still
+/// revoke.
 ///
 /// The policy is built by struct literal, not through `new`, so the fixture
 /// stays a legacy row even under a splice that moves the rule into `new`.

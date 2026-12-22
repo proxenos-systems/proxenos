@@ -190,10 +190,12 @@ pub trait CapabilityEngine: Send + Sync {
     /// `bound_to_session`) unless its parent is. A task that outlives its
     /// session (an async launch job) can mint nothing after the close.
     ///
-    /// A root whose revocation or rows fail does not stop the rest
+    /// A root whose revocation or rows fail, or a capability whose stored row
+    /// cannot be read, does not stop the rest
     /// (`owed/release-readiness/t13/15`): every root is tried, and the first
-    /// error is returned after the last. Rows name the root's owner and
-    /// `session`, as [`CapabilityEngine::revoke`]'s do.
+    /// error is returned after the last. Only a read that fails whole (the
+    /// store does not answer) returns before any root. Rows name the root's
+    /// owner and `session`, as [`CapabilityEngine::revoke`]'s do.
     async fn revoke_session_capabilities(
         &self,
         session: SessionId,
@@ -607,28 +609,38 @@ impl CapabilityEngine for CapabilityEngineImpl {
         // before the walk or wholly after it (as in `revoke`).
         let mut sealed = self.sealed.write().await;
         sealed.insert(session);
-        let session_caps = self.store.list_by_session(session).await?;
-        // Filter to "roots" within the session: caps whose parent is
-        // either absent or bound to a different session/task. Cascading
-        // from each root sweeps through any descendants (including
-        // task-bound children of session-bound parents).
-        let session_cap_ids: std::collections::HashSet<CapabilityId> =
-            session_caps.iter().map(|c| c.id).collect();
-        let roots: Vec<(CapabilityId, UserId)> = session_caps
+        let mut first_err: Option<CapabilityError> = None;
+        let mut live = Vec::new();
+        for row in self.store.list_live_for_close(session).await? {
+            match row {
+                Ok(cap) => live.push(cap),
+                Err((id, e)) => {
+                    // As for a root that fails below: the rest must not stay
+                    // live because this row is damaged (t13/15).
+                    tracing::error!(
+                        capability_id = %id,
+                        error = %e,
+                        "session close: a capability's row cannot be read; it may still be \
+                         live, the rest are still revoked"
+                    );
+                    first_err.get_or_insert(e);
+                }
+            }
+        }
+        // Filter to "roots" within the session: live caps whose parent is
+        // absent, bound to a different session/task, already revoked, or
+        // skipped above. Cascading from each root sweeps through any
+        // descendants (including task-bound children of session-bound
+        // parents).
+        let live_ids: std::collections::HashSet<CapabilityId> = live.iter().map(|c| c.id).collect();
+        let roots: Vec<(CapabilityId, UserId)> = live
             .iter()
-            .filter(|c| {
-                c.revoked_at.is_none()
-                    && match c.parent_id {
-                        None => true,
-                        Some(parent) => !session_cap_ids.contains(&parent),
-                    }
-            })
+            .filter(|c| c.parent_id.is_none_or(|parent| !live_ids.contains(&parent)))
             .map(|c| (c.id, c.owner_user))
             .collect();
 
         let now = OffsetDateTime::now_utc();
         let mut total: u32 = 0;
-        let mut first_err: Option<CapabilityError> = None;
         for (root, owner) in roots {
             // One move per root, after that root's rows: a tunnel under an
             // early root is cut without waiting for the rest of the cascade.
