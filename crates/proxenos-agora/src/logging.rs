@@ -122,9 +122,15 @@ fn journal_admits(meta: &Metadata<'_>) -> bool {
 /// - the relay listener's `failed to handle connection`, which has an `error`
 ///   field. Its `failed to accept connection` (out of file descriptors, say)
 ///   has none, and stays;
-/// - the socket's `invalid mapped address`, which has a `mapped_addr` field;
+/// - `invalid mapped address`, from the socket and from an incoming connection
+///   whose address is asked for, as accepting one does. Both have a
+///   `mapped_addr` field;
 /// - the socket's address map, whose lines have no field to go by. With them
-///   goes the one other line of that target, `RemoteStateActor panicked`.
+///   goes the one other line of that target, `RemoteStateActor panicked`;
+/// - the socket's sender, whose only error lines are the three `unknown …
+///   MappedAddr, dropped transmit`: a stateless reply to a datagram whose
+///   source is in iroh's mapped range. Its relay half logs under a target of
+///   its own, and stays.
 ///
 /// One such line stays: `Failed to serve connection` under
 /// `iroh_relay::server`, from a TLS relay's plain-HTTP port. It has no field,
@@ -134,8 +140,8 @@ fn stranger_driven(meta: &Metadata<'_>) -> bool {
     let has = |field: &str| meta.fields().field(field).is_some();
     match meta.target() {
         "iroh_relay::server::http_server" => has("error"),
-        "iroh::socket" => has("mapped_addr"),
-        "iroh::socket::remote_map" => true,
+        "iroh::socket" | "iroh::endpoint::connection" => has("mapped_addr"),
+        "iroh::socket::remote_map" | "iroh::socket::transports" => true,
         _ => false,
     }
 }
@@ -360,16 +366,24 @@ mod tests {
                     mapped_addr = "[2001:db8::1]:12345",
                     "dropped: an invalid mapped address"
                 );
+                tracing::error!(
+                    target: "iroh::endpoint::connection",
+                    mapped_addr = "[2001:db8::1]:12345",
+                    "dropped: an incoming connection's invalid mapped address"
+                );
                 tracing::error!(target: "iroh::socket::remote_map", "dropped: an unknown address");
+                tracing::error!(target: "iroh::socket::transports", "dropped: an unsent reply");
 
                 tracing::error!(target: "iroh_relay::server::http_server", "kept: accept failed");
                 tracing::error!(target: "iroh::socket", "kept: another socket error");
+                tracing::error!(target: "iroh::endpoint::connection", "kept: another connection error");
+                tracing::error!(target: "iroh::socket::transports::relay", "kept: channel closed");
                 tracing::error!(target: "iroh_relay::server", "kept: a renewal error");
                 tracing::error!(target: "log", { log.target = "rustls::conn" }, "kept: rustls");
                 tracing::error!(target: "proxenos_agora", error = "x", "kept: agora's own");
             });
             assert!(!out.contains("dropped:"), "{rust_log:?}: {out}");
-            assert_eq!(out.matches("kept:").count(), 5, "{rust_log:?}: {out}");
+            assert_eq!(out.matches("kept:").count(), 7, "{rust_log:?}: {out}");
         }
     }
 
