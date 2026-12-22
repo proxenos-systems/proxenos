@@ -1,6 +1,6 @@
 # future/0243 — The PR review posts no findings when the session leaves the JSON unfenced
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** defect
 > **Severity:** minor
 > **Blocking:** none. The findings are not lost: the status comment carries
@@ -9,6 +9,9 @@
 > **Related:** `tools/review/report.py` (`extract_findings`, `JSON_BLOCK`),
 > `.github/workflows/claude-code-review.yml` (the appended prompt asks for
 > "the JSON array the skill specifies"), future/0218 (where this was seen).
+> **Resolved:** release-readiness, owed t9/159 (2026-12-22) — moot: the findings no longer
+> come from the final message, and a list that is not fenced is a red run, not 0 findings.
+> See the close at the end.
 
 ## What happens
 
@@ -29,3 +32,13 @@ final message, held to the same shape check (a list of objects, each with
 `file` and `summary`). The prose rule stays the same: the message minus that
 array. Then a test with the old rule spliced back: the bare array posts
 nothing.
+
+## The close
+
+The sketched fallback was not built. `extract_findings` is gone: `report.py` reads the
+findings from the review agent's own last message in the session's record, still from a
+fenced block only. A message without one makes the run red, without a `reviewed=` marker, and
+the status comment says that the findings were not read and shows the final message. So an
+unfenced list can no longer pass as "no findings". `tools/review/test_report.py` holds the
+row for a last message without a fenced block. The live path after the merge is
+`owed/release-readiness/t9/159`.

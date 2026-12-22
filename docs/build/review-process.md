@@ -110,6 +110,15 @@ status comment says so (S1, #573). Either way, first read the incomplete run's c
 `git show … && git diff …` or a path-limited diff is a false incomplete, and
 its findings stand.
 
+**A red review without a readable list.** When the Report step could not read
+the findings list, the run is red, writes no `reviewed=` marker and shows the
+session's final message. It does not count as the PR's review. Answer the
+findings its final message states, by number, in one reply, then ask for
+`/review` once more at the same range; that repeat is not an earned `delta`. A
+second red of this kind is a stop: ask the coordinating session. `close-round`
+needs `--legacy` for such a run, for a withheld one, and for a run whose
+findings all lie outside the diff, because no thread holds their answers.
+
 ## A lane's order
 
 Every change runs these steps in this order (step 2 except for the pushes
@@ -203,14 +212,19 @@ asked to work on, and never as a backfill of PRs from before this process.
 **Limits.** `close-round` checks only threads that carry the finding marker,
 which only the Report step's `report.py` writes (S1, #573). A run from before
 it that posted inline findings needs `--legacy`, which checks nothing and only
-collapses; a run that posted nothing inline needs no flag. Status-comment-only
-findings are answered in the index comment; nothing checks them.
+collapses, and so does a run whose status comment gives no inline count: its
+findings were not read, were withheld, or none of them got a thread. A run that
+says `0 inline finding(s)` had none, or left no session record, and needs no
+flag; a run from the gap under "Metrics" says 0 whatever it found, so its
+findings are answered by number from its status comment. Status-comment-only
+findings are answered in the index comment; nothing checks them
+(`owed/release-readiness/t9/160`).
 
 ## The tools
 
 | tool | what it does | tested by |
 |---|---|---|
-| `tools/review/report.py` (S1, #573, merged 2026-10-09) | the workflow's Report step: posts the anchorable findings as ONE review ending each body with the finding marker, lists the rest in the status comment | `tools/review/test_report.py`, in ci.yml's `agent-hooks` lane |
+| `tools/review/report.py` (S1, #573, merged 2026-10-09) | the workflow's Report step: takes the findings from the review agent's own last message in the session's record (red when it cannot read them), posts the anchorable ones as ONE review ending each body with the finding marker, lists the rest in the status comment | `tools/review/test_report.py`, in ci.yml's `agent-hooks` lane |
 | `tools/review/threads.sh` | `list`, `reply`, `close-round`, `unminimize` (above) | `panoptest run threads-table` |
 | `tools/review/yield.sh <pr>...` | one Markdown row per review run: run id, when, kind, range, model, effort, state, inline/listed counts, marked threads replied/resolved; then rounds per PR | `panoptest run yield-table` |
 | `.claude/skills/review-round/` | the local round; `fixer-brief.md` is the fixer's brief and `precheck-prompt.md` the pre-check's prompt | used before each push (except the kinds under "A lane's order") |
@@ -229,6 +243,12 @@ effort and range; per finding, its class, `path:line`, one-line summary and
 outcome (fixed in `<sha>` / ruled / deferred). Before
 `report.py`, `listed` counts every finding in the summary's JSON (the run's
 total); after it, only the findings that could not be anchored inline.
+
+**A gap in the counts.** From 2026-12-16 (#948's first review) until the fix for
+`owed/release-readiness/t9/159` merged, the status comments and `yield.sh` show
+0 findings whatever a review found: the Report step did not see the list. What a
+review did find stands, numbered, in its status comment's text. Those runs are not
+rewritten, so leave them out of any count.
 
 **Baseline, 2026-10-09** (before this process):
 

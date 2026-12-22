@@ -12,14 +12,17 @@
 # `/review help` reply is not a run): run id, when (UTC), kind (whole PR,
 # commits since, or a `delta` that fell back to the whole PR), the reviewed
 # range, model, effort, state (certified / incomplete / did not complete /
-# withheld: report.py found a credential in the final message),
+# withheld: report.py found a credential in the final message or in the
+# review agent's last one, or the session's permission mode was not `default`),
 # inline and listed counts; then, from the review threads carrying that run's
 # finding marker (tools/review/report.py), how many have a reply and how many
 # are resolved — `-` for a run from before the markers. A last table gives
 # each PR's rounds by state. A field the status comment does not carry (a
-# Report step that failed before it knew the model) is `-`. `listed` changed
-# meaning with report.py: before it, the count of findings in the summary's
-# JSON, which carried every finding (so it was the run's total); after it,
+# Report step that failed before it knew the model; the inline count of a run
+# whose findings were not read, were withheld or got no thread) is `-`.
+# `listed` changed meaning with report.py: before it, the count of findings
+# in the summary's JSON, which carried every finding (so it was the run's
+# total); after it,
 # only the findings that could not be anchored inline.
 #
 # Classification (real / earlier-fix / polish / false) stays manual, in a
