@@ -655,7 +655,9 @@ const _: () =
 /// recovery (the bound plus one fresh dial) inside the client's 30 s.
 ///
 /// The agent leg (`ssh_agent::reuse`) runs its cached exchange under the same
-/// test and the same bound (owed/release-readiness/t13/23).
+/// test and the same bound (owed/release-readiness/t13/23), but for one step: a
+/// connection that was heard and still opens no stream by
+/// `FIRST_FRAME_TIMEOUT` is a miss there (rr-1015-review1-triage-1).
 pub(crate) const CACHED_ANSWER_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The dial leg's success payload: the RAW admitted stream (raw from byte 0

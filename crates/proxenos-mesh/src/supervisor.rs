@@ -4173,6 +4173,12 @@ impl SupervisorCore {
     /// The live cached agent connection a request may ride: any but the one it
     /// already missed on (`stale`), which stays registered until a fresh
     /// connection replaces it.
+    ///
+    /// So a request that arrives while that fresh dial is under way is still
+    /// handed the old connection, and can wait the silence test's 10 s on it
+    /// before it joins the dial. Accepted: parking it at once would keep it off
+    /// a connection that may have recovered, and would lengthen its longest
+    /// wait when the dial fails.
     fn reusable_agent(
         &self,
         peer: MeshId,

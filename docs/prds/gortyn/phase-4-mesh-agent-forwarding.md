@@ -3154,9 +3154,10 @@ and records the plan's own mid-flight amendment:*
   `20260919-015624Z-45130-000000`, 2 failed — with P4-44d's). 1 failed each
   otherwise.
   *Moved 2026-12-22 (release-readiness, owed t13/23):* the reuse is now
-  `ssh_agent::reuse`, which has nothing to dial with, so the pin has no
-  unreachable peer id any more: the leg answers from the cached connection or
-  sends the request back to the loop.
+  `ssh_agent::reuse`, which has nothing to dial with. So the pin has no
+  unreachable peer id any more, and ignoring the cache now fails it at `the
+  cached path answers within the bound`. Proved again: runs
+  `20261222-105449Z-86255-000000` and `20261222-105514Z-14879-000000`.
 - **P4-44c — falls through a stale one ONLY at that stream open.** Over a real
   loopback iroh pair: a dead cached conn is a cache miss in the SAME request,
   the failed Arc rides `AgentOutbound.stale` as exact replacement evidence,
@@ -3168,9 +3169,15 @@ and records the plan's own mid-flight amendment:*
   DISCRIMINATED twice: dropping the stale evidence (run
   `20260919-015603Z-44543-000000`); reporting the fall-through as a reuse (run
   `20260919-015610Z-44741-000000`). 1 failed each.
-  *Moved 2026-12-22 (release-readiness, owed t13/23):* the fall-through now
-  lives in `ssh_agent::reuse`, which sends the request back to the loop; the
-  loop's fresh dial carries the failed connection.
+  *Moved and widened 2026-12-22 (release-readiness, owed t13/23):* the
+  fall-through now lives in `ssh_agent::reuse`, which sends the request back to
+  the loop; the loop's fresh dial carries the failed connection. It is no
+  longer only at a failed stream open. These are misses too: nothing heard from
+  the peer within 10 s of the exchange's start, before or after the open frame;
+  heard, but no stream open at 30 s; and an exchange that fails unheard, or on
+  a closed connection. The open frame is then sent again on the fresh
+  connection; no agent message has crossed by then. Proved again: runs
+  `20261222-105522Z-21360-000000` and `20261222-105529Z-27472-000000`.
 - **P4-44d — a revoked peer's fresh connection is torn down at register.**
   Pinned at both halves: the supervisor's
   `an_agent_outbound_conn_from_a_revoked_peer_is_torn_down_at_register`

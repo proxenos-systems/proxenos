@@ -2075,20 +2075,26 @@ fn settle(
 
 /// The cached path's exchange, under the ssh leg's silence test
 /// ([`wait_heard`]; owed/release-readiness/t13/23): the stream's open and the
-/// two frames share one start. `None` is a cache miss: the open failed, or the
-/// connection received nothing from its peer by
-/// [`ssh::CACHED_ANSWER_TIMEOUT`], or
-/// ended the exchange while still silent or already closed. `Some` is the
-/// caller's answer, a wire violation included: that one is the key-holding
-/// seat's own frame, so it is final whatever became of the connection since.
+/// two frames share one start. `None` is a cache miss: the open failed, or was
+/// still not done at `FIRST_FRAME_TIMEOUT`; or the connection received nothing
+/// from its peer by [`ssh::CACHED_ANSWER_TIMEOUT`]; or it ended the exchange
+/// while still silent or already closed. `Some` is the caller's answer, a wire
+/// violation included: that one is the key-holding seat's own frame, so it is
+/// final whatever became of the connection since.
 ///
 /// A miss goes back to the supervisor for a fresh dial ([`reuse`]), and once
 /// that registers, the stale connection is closed with every agent stream
-/// riding it. So a connection that was heard, and that has not closed, is never
-/// a miss. Two limits carry over from the ssh leg: a dead path
-/// that still receives datagrams reads as heard, and waits
+/// riding it. So once its stream is open, a connection that was heard, and that
+/// has not closed, is never a miss. Two limits carry over from the ssh leg: a
+/// dead path that still receives datagrams reads as heard, and waits
 /// `FIRST_FRAME_TIMEOUT`; and on a throttled relay a live connection can stay
 /// silent past the bound (owed/release-readiness/t13/20).
+///
+/// The open step differs from the ssh leg's: heard does not save the connection
+/// there (rr-1015-review1-triage-1). An open waits only for the peer to grant
+/// stream credit, never for a slow link, so one still waiting at the deadline
+/// says that this connection carries no new stream, however alive it is. Kept,
+/// it would fail every later request the same way (gortyn/4.6 review F-56).
 ///
 /// No agent message has crossed yet, so nothing is sent twice but the open.
 /// The leg is not given the peer's other connections, so the silence test's
@@ -2102,12 +2108,7 @@ pub(crate) async fn cached_exchange(
     let opened = wait_heard("agent", conn, None, heard, started, conn.open_stream()).await;
     let mut wire = match opened {
         ssh::Waited::Done(Ok(stream)) => AgentWire::new(stream),
-        ssh::Waited::Done(Err(_)) | ssh::Waited::Silent => return None,
-        ssh::Waited::Unanswered => {
-            return Some(Err(MeshCallError::Unreachable(
-                "agent stream open timed out".into(),
-            )));
-        }
+        ssh::Waited::Done(Err(_)) | ssh::Waited::Silent | ssh::Waited::Unanswered => return None,
     };
     let step = exchange(&mut wire, open);
     match wait_heard("agent", conn, None, heard, started, step).await {
@@ -7528,17 +7529,16 @@ mod tests {
         }
     }
 
-    /// The other half: a connection that HAS heard from its peer is alive,
-    /// however slow, so it is never replaced. Unanswered, it ends the request
-    /// at the first-frame deadline with that step's own error; answered at
-    /// 12 s, past the cached bound, it is reused.
+    /// The other half: a connection that HAS heard from its peer, and has the
+    /// stream open, is alive, however slow, so it is never replaced.
+    /// Unanswered, it ends the request at the first-frame deadline with that
+    /// step's own error; answered at 12 s, past the cached bound, it is reused.
     #[tokio::test(start_paused = true)]
     async fn a_heard_cached_agent_conn_is_waited_for_and_never_replaced() {
         let accepted = framed(&AgentDecision {
             body: Some(agent_decision::Body::Accepted(AgentAccepted {})),
         });
         for (row, open_ms, answer, want) in [
-            ("open", 3_600_000, None, Err("agent stream open timed out")),
             ("decision", 0, None, Err("agent decision timed out")),
             (
                 "answered late",
@@ -7575,6 +7575,29 @@ mod tests {
             assert!(closes.lock().unwrap().is_empty(), "{row}: not closed");
             far.abort();
         }
+    }
+
+    /// The PR #1015 review's first finding: a connection that is heard but
+    /// grants no stream credit is given up when the open's 30 s are over. Kept,
+    /// it would cost every later request the same 30 s, for as long as it
+    /// lived. The bound is written out, so a longer one fails here.
+    #[tokio::test(start_paused = true)]
+    async fn a_heard_cached_agent_conn_that_opens_no_stream_is_given_up_at_thirty_seconds() {
+        let (theirs, ours) = tokio::io::duplex(1 << 16);
+        let (conn, closes) = DialerConn::new(vec![
+            Box::new(PlainMeshStream::new(ours)) as Box<dyn MeshStream>
+        ]);
+        conn.open_ms.store(3_600_000, Ordering::SeqCst);
+        let far = far_end(conn.clone(), theirs, Some(HEARD_AT), None);
+        let (took, answer) = reuse_cached(conn).await;
+        assert!(
+            answer.is_none(),
+            "the request goes back for a fresh dial, got {:?}",
+            answer.map(|answer| answer.map(|_| ()))
+        );
+        assert_eq!(took, Duration::from_secs(30));
+        assert!(closes.lock().unwrap().is_empty(), "the leg never closes it");
+        far.abort();
     }
 
     /// A stream that ends with no decision, on a connection that was heard:
