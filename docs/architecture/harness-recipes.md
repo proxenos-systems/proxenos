@@ -103,8 +103,8 @@ decides it **per role** (byzantion/9.5 and 9.10, ADR 0026 decision 6 as
 amended); the kernel's launch and the desktop app's launch plan both call it,
 so the dialog cannot promise a different realization (#642). Only
 the requested KIND and the host platform decide, never the backend's name:
-Windows `Native` and `NativeVm` run on the same HCS backend but take different
-rows.
+Windows `Native` and `NativeVm` take different rows, though only `NativeVm`
+launches there (below).
 
 | platform × tier | role | path supplied | realization | vehicle |
 |---|---|---|---|---|
