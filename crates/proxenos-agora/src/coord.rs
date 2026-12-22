@@ -46,6 +46,7 @@ use proxenos_mesh_cert::AuthorizedSet;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
+use crate::door::{ENDPOINT_CLOSE_BOUND, close_within};
 use crate::slots::SlotRegistry;
 use crate::store::AgoraState;
 
@@ -102,7 +103,8 @@ pub async fn bind_single_mesh(
 /// so this function is transport-posture-agnostic. One shared
 /// [`coord_server::serve_conn`] task per accepted connection, under a child
 /// token — shutdown closes every live connection `(0, b"shutdown")` through
-/// the tasks themselves.
+/// the tasks themselves. On return the endpoint's close has started and has
+/// had up to `ENDPOINT_CLOSE_BOUND` to reach the peers, as the door's.
 pub async fn serve(
     state: Arc<AgoraState>,
     transport: ExemptTransport,
@@ -148,6 +150,9 @@ pub async fn serve(
         tasks.abort_all();
         while tasks.join_next().await.is_some() {}
     }
+    // Closed, not left to drop: a dropped endpoint is aborted, and the
+    // shutdown closes the tasks just queued can be lost with it (owed t9/109).
+    close_within(ENDPOINT_CLOSE_BOUND, transport.transport().close()).await;
     tracing::debug!(target: "agora", "coord serving stopped");
 }
 
@@ -193,6 +198,8 @@ pub async fn serve_hosted(
         tasks.abort_all();
         while tasks.join_next().await.is_some() {}
     }
+    // As in [`serve`].
+    close_within(ENDPOINT_CLOSE_BOUND, transport.transport().close()).await;
     tracing::debug!(target: "agora", "coord serving stopped (hosted)");
 }
 
