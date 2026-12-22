@@ -53,6 +53,7 @@
 
 use std::ffi::OsString;
 use std::fs::File;
+use std::os::windows::fs::FileTypeExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
@@ -263,32 +264,70 @@ fn resolve_account(account: &str) -> Option<OsString> {
 
 /// Put a copy of the helper exe `source` in `folder` and return the copy's path.
 ///
-/// The copy is a new file holding only the bytes, so its access list is what
-/// `folder` hands down, never the source's or an older copy's. An older copy
-/// is removed first; while a service runs from it Windows refuses that, and
-/// so does this. `source` already being the copy is left as it is.
+/// Folder and copy are both made new, so their access lists are what the
+/// folder above hands down, never those of the source, an older copy or an
+/// older folder. No permission is read. For that, `source` may not be the
+/// installed copy itself, which would keep the list it has.
 fn place_helper(source: &Path, folder: &Path) -> anyhow::Result<PathBuf> {
-    std::fs::create_dir_all(folder).with_context(|| format!("create {}", folder.display()))?;
     let installed = folder.join(INSTALLED_EXE);
-    if installed.exists() {
-        if installed.canonicalize()? == source.canonicalize()? {
-            return Ok(installed);
-        }
-        std::fs::remove_file(&installed).with_context(|| {
-            format!(
-                "replace {} (if the helper service is running, run uninstall-service first)",
-                installed.display()
-            )
-        })?;
+    if installed.exists() && installed.canonicalize()? == source.canonicalize()? {
+        anyhow::bail!(
+            "{} is the installed copy. Run install-service from the new build, in another folder.",
+            installed.display()
+        );
     }
-    let copy = || -> std::io::Result<()> {
-        let mut from = File::open(source)?;
+    // Before anything is deleted.
+    let mut from = File::open(source).with_context(|| format!("open {}", source.display()))?;
+    clear_install_folder(folder)?;
+    // Fails if one is there again.
+    std::fs::create_dir(folder).with_context(|| format!("create {}", folder.display()))?;
+    let mut copy = || -> std::io::Result<()> {
         let mut to = File::create_new(&installed)?;
         std::io::copy(&mut from, &mut to)?;
         to.sync_all()
     };
     copy().with_context(|| format!("copy {} to {}", source.display(), installed.display()))?;
     Ok(installed)
+}
+
+/// Remove an older install `folder`, which may hold the helper's exe and
+/// nothing else; that is judged before anything is deleted. A link in its
+/// place is removed as a link, and what it leads to is left alone. While a
+/// service runs from the older exe Windows refuses to delete it, and so does
+/// this. Anything that is not a folder is left for `create_dir` to refuse.
+fn clear_install_folder(folder: &Path) -> anyhow::Result<()> {
+    let kind = match std::fs::symlink_metadata(folder) {
+        Ok(found) => found.file_type(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e).with_context(|| format!("look at {}", folder.display())),
+    };
+    if kind.is_dir() {
+        let mut older = None;
+        for entry in
+            std::fs::read_dir(folder).with_context(|| format!("list {}", folder.display()))?
+        {
+            let entry = entry.with_context(|| format!("list {}", folder.display()))?;
+            if !entry.file_name().eq_ignore_ascii_case(INSTALLED_EXE) {
+                anyhow::bail!(
+                    "{} holds {} besides the helper. Move it out, then run install-service again.",
+                    folder.display(),
+                    entry.file_name().display()
+                );
+            }
+            older = Some(entry.path());
+        }
+        if let Some(older) = older {
+            std::fs::remove_file(&older).with_context(|| {
+                format!(
+                    "replace {} (if the helper service is running, run uninstall-service first)",
+                    older.display()
+                )
+            })?;
+        }
+    } else if !kind.is_symlink_dir() {
+        return Ok(());
+    }
+    std::fs::remove_dir(folder).with_context(|| format!("remove the older {}", folder.display()))
 }
 
 /// Copy `source` into `folder` and describe the service that runs the copy.
@@ -329,11 +368,18 @@ fn prepare_service(
 /// Install the helper as an auto-start Windows service (requires elevation — the
 /// SCM `CREATE_SERVICE` right). This exe is first copied to
 /// `Program Files\Proxenos`, and the service runs that copy: the service starts
-/// as LocalSystem, and nobody but an administrator can change a file there or
-/// rename a folder above it, wherever this exe was run from (owed
-/// release-readiness/t9/20). The ImagePath is `<the copy> run-service
-/// --allow-sid <sid> [--pipe <p>]`, so the service starts the dispatcher and reads
-/// its config from those (reliable) ImagePath args.
+/// as LocalSystem, and by default nobody but an administrator can change a file
+/// there or rename a folder above it (owed release-readiness/t9/20). The
+/// ImagePath is `<the copy> run-service --allow-sid <sid> [--pipe <p>]`, so the
+/// service starts the dispatcher and reads its config from those (reliable)
+/// ImagePath args.
+///
+/// **Not covered:** this exe, its folder and the folders above it. Nothing checks
+/// them. The copy is read from this exe's path, not from the running image, and
+/// this elevated process can load DLLs, and an `sc.exe`
+/// (`ensure_vmcompute_autostart`), from its own folder. So a user who can change
+/// any of these before or during the install can still decide what LocalSystem
+/// runs.
 ///
 /// `account` defaults to `LocalSystem` at the CLI layer. **Privilege floor:** the
 /// helper only needs the HCS VM-lifecycle rights, which `LocalSystem` has; the
@@ -438,7 +484,7 @@ pub fn uninstall_service() -> anyhow::Result<()> {
     uninstall_service_named(SERVICE_NAME)?;
     tracing::info!(
         service = SERVICE_NAME,
-        "uninstalled helper service; its exe stays in Program Files\\{INSTALL_FOLDER}"
+        "uninstalled helper service; its exe was not deleted"
     );
     Ok(())
 }
@@ -586,19 +632,34 @@ mod tests {
 
     const EVERYONE: &str = "S-1-1-0";
 
-    /// Write `path` and let Everyone change it, by an entry of the file's own.
-    fn write_open_to_everyone(path: &Path, bytes: &[u8]) {
-        std::fs::write(path, bytes).unwrap();
+    /// Let Everyone change `path`, by an entry of its own (`grant`: `F` for a
+    /// file, `(OI)(CI)F` for a folder that hands it down).
+    fn open_to_everyone(path: &Path, grant: &str) {
         let status = Command::new("icacls")
             .arg(path)
-            .args(["/grant", "*S-1-1-0:F"])
+            .args(["/grant", &format!("*{EVERYONE}:{grant}")])
             .status()
             .expect("INSTRUMENT: icacls runs");
         assert!(status.success(), "INSTRUMENT: icacls /grant");
         assert!(
             allowed(path).iter().any(|sid| sid == EVERYONE),
-            "INSTRUMENT: the entry is on the file"
+            "INSTRUMENT: the entry is on {}",
+            path.display()
         );
+    }
+
+    /// [`prepare_service`] with the arguments these tests do not vary.
+    fn prepare(source: &Path, folder: &Path) -> anyhow::Result<ServiceInfo> {
+        prepare_service("test", source, folder, "S-1-5-18", "LocalSystem", None)
+    }
+
+    /// A downloaded helper that Everyone can change, in a folder of its own.
+    fn download(name: &str) -> (Folder, PathBuf) {
+        let downloads = Folder::new(name);
+        let source = downloads.0.join("helper-download.exe");
+        std::fs::write(&source, b"the new helper").unwrap();
+        open_to_everyone(&source, "F");
+        (downloads, source)
     }
 
     /// The SIDs `path`'s access list lets in.
@@ -615,30 +676,109 @@ mod tests {
     }
 
     /// Owed release-readiness/t9/20: the service is described with the copy's
-    /// path, never the path the installer was run from. The copy takes the
-    /// folder's access list: neither the source's Everyone entry nor an older
-    /// copy's survives. A second install from the copy itself keeps it.
+    /// path, never the path the installer was run from. Everyone may change the
+    /// source, an older folder and the copy in it; none of the three entries
+    /// reaches the new folder or the new copy.
     #[test]
-    fn the_service_runs_the_installed_copy_with_the_folders_permissions() {
-        let downloads = Folder::new("proxenos-t9-20-source");
+    fn the_service_runs_a_new_copy_in_a_new_folder() {
+        let (_downloads, source) = download("proxenos-t9-20-source");
         let root = Folder::new("proxenos-t9-20-root");
         let folder = root.0.join("Proxenos");
         std::fs::create_dir(&folder).unwrap();
-        let source = downloads.0.join("helper-download.exe");
-        write_open_to_everyone(&source, b"the new helper");
-        write_open_to_everyone(&folder.join(INSTALLED_EXE), b"an older, longer helper");
+        open_to_everyone(&folder, "(OI)(CI)F");
+        let older = folder.join(INSTALLED_EXE);
+        std::fs::write(&older, b"an older, longer helper").unwrap();
+        open_to_everyone(&older, "F");
 
-        for from in [source, folder.join(INSTALLED_EXE)] {
-            let info = prepare_service("test", &from, &folder, "S-1-5-18", "LocalSystem", None)
-                .expect("prepared");
-            assert_eq!(info.executable_path, folder.join(INSTALLED_EXE));
-            assert_eq!(
-                std::fs::read(&info.executable_path).unwrap(),
-                b"the new helper"
+        let info = prepare(&source, &folder).expect("prepared");
+        assert_eq!(info.executable_path, folder.join(INSTALLED_EXE));
+        assert_eq!(
+            std::fs::read(&info.executable_path).unwrap(),
+            b"the new helper"
+        );
+        for path in [&folder, &info.executable_path] {
+            let sids = allowed(path);
+            assert!(
+                !sids.iter().any(|sid| sid == EVERYONE),
+                "{path:?}: {sids:?}"
             );
-            let sids = allowed(&info.executable_path);
-            assert!(!sids.iter().any(|sid| sid == EVERYONE), "{sids:?}");
         }
+    }
+
+    /// The installed copy cannot install itself: someone may have moved the
+    /// file there, and it would keep that person's right to change it.
+    #[test]
+    fn an_install_from_the_installed_copy_is_refused() {
+        let root = Folder::new("proxenos-t9-20-itself");
+        let folder = root.0.join("Proxenos");
+        std::fs::create_dir(&folder).unwrap();
+        let copy = folder.join(INSTALLED_EXE);
+        std::fs::write(&copy, b"moved here").unwrap();
+        let refusal = prepare(&copy, &folder).expect_err("refused").to_string();
+        assert_eq!(
+            refusal,
+            format!(
+                "{} is the installed copy. Run install-service from the new build, in another \
+                 folder.",
+                copy.display()
+            )
+        );
+        assert_eq!(std::fs::read(&copy).unwrap(), b"moved here");
+    }
+
+    /// The folder is made new, so it may hold nothing but the helper. That is
+    /// judged first: the older helper is still there after the refusal.
+    #[test]
+    fn a_folder_holding_another_file_is_refused_untouched() {
+        let (_downloads, source) = download("proxenos-t9-20-other-source");
+        let root = Folder::new("proxenos-t9-20-other");
+        let folder = root.0.join("Proxenos");
+        std::fs::create_dir(&folder).unwrap();
+        for name in [INSTALLED_EXE, "proxd.exe"] {
+            std::fs::write(folder.join(name), b"older").unwrap();
+        }
+        let refusal = prepare(&source, &folder).expect_err("refused").to_string();
+        assert_eq!(
+            refusal,
+            format!(
+                "{} holds proxd.exe besides the helper. Move it out, then run install-service \
+                 again.",
+                folder.display()
+            )
+        );
+        for name in [INSTALLED_EXE, "proxd.exe"] {
+            assert_eq!(std::fs::read(folder.join(name)).unwrap(), b"older");
+        }
+    }
+
+    /// A link in the folder's place goes, and what it leads to stays: the
+    /// folder is then a real one.
+    #[test]
+    fn a_link_in_the_folders_place_is_replaced_and_not_followed() {
+        let (_downloads, source) = download("proxenos-t9-20-link-source");
+        let root = Folder::new("proxenos-t9-20-link");
+        let elsewhere = root.0.join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        std::fs::write(elsewhere.join(INSTALLED_EXE), b"not ours").unwrap();
+        let folder = root.0.join("Proxenos");
+        // A junction: it needs no privilege, as a symbolic link does.
+        let status = Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .args([&folder, &elsewhere])
+            .status()
+            .expect("INSTRUMENT: cmd runs");
+        assert!(status.success(), "INSTRUMENT: mklink /J");
+
+        prepare(&source, &folder).expect("prepared");
+        assert_eq!(
+            std::fs::read(elsewhere.join(INSTALLED_EXE)).unwrap(),
+            b"not ours"
+        );
+        assert!(std::fs::symlink_metadata(&folder).unwrap().is_dir());
+        assert_eq!(
+            std::fs::read(folder.join(INSTALLED_EXE)).unwrap(),
+            b"the new helper"
+        );
     }
 
     /// A copy that fails leaves no service description, so nothing is
@@ -649,8 +789,7 @@ mod tests {
         let blocked = root.0.join("Proxenos");
         std::fs::write(&blocked, b"").unwrap();
         let source = std::env::current_exe().unwrap();
-        prepare_service("test", &source, &blocked, "S-1-5-18", "LocalSystem", None)
-            .expect_err("no folder, no service");
+        prepare(&source, &blocked).expect_err("no folder, no service");
     }
 
     /// The real install, under a test name and a test folder in Program
