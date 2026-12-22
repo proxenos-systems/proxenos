@@ -605,6 +605,8 @@ pub async fn open(path: &Path) -> Result<SqlitePool, StoreError> {
         // `Transaction` that would roll back, as a dropped request can do.
         .after_release(|conn, _| {
             Box::pin(async move {
+                // This reads sqlx's own count, so it does not see a BEGIN run
+                // as a plain query.
                 if !conn.is_in_transaction() {
                     return Ok(true);
                 }
@@ -1583,20 +1585,39 @@ mod tests {
     async fn a_dropped_transaction_keeps_its_connection() {
         let (_dir, repo) = temp_repo().await;
         let pool = repo.pool();
-        // Every connection idle: each one dropped before is back, or closed.
-        let settled_size = async || {
-            let start = std::time::Instant::now();
-            while pool.num_idle() != pool.size() as usize {
-                assert!(start.elapsed().as_secs() < 10, "never idle");
-                tokio::time::sleep(std::time::Duration::from_millis(1)).await;
-            }
-            pool.size()
-        };
-        let size = settled_size().await;
+        let size = settled_size(pool).await;
         for round in 0..50 {
             drop(pool.begin_with("BEGIN IMMEDIATE").await.expect("begin"));
-            assert_eq!(settled_size().await, size, "round {round}");
+            assert_eq!(settled_size(pool).await, size, "round {round}");
         }
+    }
+
+    /// The other side: a connection given back with its transaction still open
+    /// is closed, and the write lock is free again.
+    #[tokio::test]
+    async fn a_connection_given_back_inside_a_transaction_is_closed() {
+        let (_dir, repo) = temp_repo().await;
+        let pool = repo.pool();
+        let size = settled_size(pool).await;
+        let mut conn = pool.acquire().await.expect("a connection");
+        // Forgotten, not dropped: a drop would queue the rollback.
+        std::mem::forget(conn.begin_with("BEGIN IMMEDIATE").await.expect("begin"));
+        drop(conn);
+        assert_eq!(settled_size(pool).await, size - 1);
+        pool.begin_with("BEGIN IMMEDIATE")
+            .await
+            .expect("the write lock is free");
+    }
+
+    /// The pool's size once every connection is idle: each one given back
+    /// before is in the pool again, or closed.
+    async fn settled_size(pool: &SqlitePool) -> u32 {
+        let start = std::time::Instant::now();
+        while pool.num_idle() != pool.size() as usize {
+            assert!(start.elapsed().as_secs() < 10, "never idle");
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+        pool.size()
     }
 
     /// The first-bind guard, at its own layer.
