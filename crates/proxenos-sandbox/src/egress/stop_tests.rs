@@ -21,22 +21,25 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, DuplexStream};
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
+use super::mesh::MeshDialFailure;
 use super::mesh_tests::{
-    PATIENCE, Rig, SEAT, arm, connect, echo_server, echoes, rig_with, settled,
+    DialScript, PATIENCE, Rig, SEAT, arm, connect, echo_server, echoes, rig_with, settled,
 };
 use super::wait_for_closing_records;
 
-/// Where [`HeldAudit`] stops a connection's close event.
+/// Where [`HeldAudit`] stops a connection.
 #[derive(Clone, Copy)]
 enum Hold {
+    /// It is counted, and not in the log as allowed yet.
+    BeforeAllowed,
     /// Neither closing write has happened.
     BeforeTheEvent,
     /// The event is in the log, and the row has no end yet.
     BetweenTheTwo,
 }
 
-/// An audit log that parks each `network.connection_closed` append until it is
-/// released, and passes everything else through.
+/// An audit log that parks each append its [`Hold`] names until it is released,
+/// and passes everything else through.
 struct HeldAudit {
     inner: Arc<dyn AuditLog>,
     hold: Hold,
@@ -54,11 +57,15 @@ impl HeldAudit {
 #[async_trait::async_trait]
 impl AuditLog for HeldAudit {
     async fn append(&self, event: AuditEvent) -> Result<AuditEntry, AuditError> {
-        if event.kind != "network.connection_closed" {
+        let held = match self.hold {
+            Hold::BeforeAllowed => "network.connection_allowed",
+            Hold::BeforeTheEvent | Hold::BetweenTheTwo => "network.connection_closed",
+        };
+        if event.kind != held {
             return self.inner.append(event).await;
         }
         match self.hold {
-            Hold::BeforeTheEvent => {
+            Hold::BeforeAllowed | Hold::BeforeTheEvent => {
                 self.park().await;
                 self.inner.append(event).await
             }
@@ -79,10 +86,10 @@ impl AuditLog for HeldAudit {
     }
 }
 
-/// A rig whose close events are held at `hold`, and the log that holds them.
-async fn held_rig(hold: Hold) -> (Rig, Arc<HeldAudit>) {
+/// A rig whose connections are held at `hold`, and the log that holds them.
+async fn held_rig(mesh: bool, hold: Hold) -> (Rig, Arc<HeldAudit>) {
     let mut held = None;
-    let rig = rig_with(false, |mut proxy| {
+    let rig = rig_with(mesh, |mut proxy| {
         let audit = Arc::new(HeldAudit {
             inner: proxy.audit.clone(),
             hold,
@@ -148,7 +155,7 @@ async fn left_behind(dir: &std::path::Path, sandbox: SandboxId) -> (usize, bool)
 /// A tunnel has ended and its closing writes are held at `hold` when proxd
 /// stops. They are let go after a while, or at once if the stop does not wait.
 async fn a_close_held_across_the_stop(hold: Hold) -> (usize, bool) {
-    let (rig, held) = held_rig(hold).await;
+    let (rig, held) = held_rig(false, hold).await;
     let port = echo_server().await;
     let a = arm(&rig, Some(port)).await;
     let (mut client, status, task) = connect(&rig, a.sandbox, "localhost", port).await;
@@ -206,7 +213,7 @@ async fn a_plain_tunnel_open_at_the_stop_leaves_a_whole_close() {
 /// A closing write that never finishes holds the stop to its bound, no longer.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_closing_write_that_hangs_does_not_hold_the_stop() {
-    let (rig, held) = held_rig(Hold::BeforeTheEvent).await;
+    let (rig, held) = held_rig(false, Hold::BeforeTheEvent).await;
     let port = echo_server().await;
     let a = arm(&rig, Some(port)).await;
     let (client, status, task) = connect(&rig, a.sandbox, "localhost", port).await;
@@ -351,6 +358,40 @@ async fn a_mesh_dial_waiting_at_the_stop_leaves_a_whole_close() {
     let left = left_behind(dir.path(), a.sandbox).await;
     assert_eq!(left, (1, true), "(close events, the row has an end)");
     assert_eq!(answer_to(client).await, "", "the upstream did not fail");
+}
+
+/// The stop fails the dial itself: it closes the mesh too. That is not reported
+/// as a failed dial either. The stop's own arm and the failed dial are ready
+/// together, and one round sees the failed dial only when it wins, about every
+/// second time.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_dial_the_stop_fails_is_not_reported_as_failed() {
+    for round in 0..20 {
+        let (rig, held) = held_rig(true, Hold::BeforeAllowed).await;
+        rig.seam
+            .script_dial(DialScript::Fail(MeshDialFailure::Dial("closed".into())));
+        let a = arm(&rig, None).await;
+        let (client, task) = ask(&rig, a.sandbox, &format!("{SEAT}.mesh"), 22).await;
+        tokio::time::timeout(PATIENCE, held.parked.notified())
+            .await
+            .expect("the allowed event reaches the log");
+        rig.shutdown.cancel();
+        held.release.notify_one();
+
+        let dir = stop(rig).await;
+        task.abort();
+        let left = left_behind(dir.path(), a.sandbox).await;
+        assert_eq!(
+            left,
+            (1, true),
+            "round {round}: (close events, the row has an end)"
+        );
+        assert_eq!(
+            answer_to(client).await,
+            "",
+            "round {round}: the dial did not fail"
+        );
+    }
 }
 
 /// The stop ends a connection whose client stops reading inside its status

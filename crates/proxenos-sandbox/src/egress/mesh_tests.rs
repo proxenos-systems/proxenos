@@ -49,7 +49,7 @@ pub(super) const PATIENCE: Duration = Duration::from_secs(5);
 
 /// What the scripted seam's `dial` does.
 #[derive(Clone)]
-enum DialScript {
+pub(super) enum DialScript {
     /// Hand back a duplex half holding the slot; keep the far end.
     Admit,
     /// Fail with this step-8 failure, dropping the slot.
@@ -91,7 +91,7 @@ impl ScriptedSeam {
         *self.precheck.lock().unwrap() = Err(refusal);
     }
 
-    fn script_dial(&self, script: DialScript) {
+    pub(super) fn script_dial(&self, script: DialScript) {
         *self.dial.lock().unwrap() = script;
     }
 

@@ -497,6 +497,13 @@ pub(super) async fn serve<S>(
                     )
                     .await;
                 }
+                // proxd's stop closes the mesh too, so a dial that fails after
+                // the stop began did not fail by itself. Asked here, with the
+                // failure in hand, because the stop always comes before it.
+                Err(_) if proxy.shutdown.is_cancelled() => {
+                    stopped_while_opening(proxy, sandbox_id, &reg, &event_id, client, started)
+                        .await;
+                }
                 Err(e) => {
                     tracing::warn!(
                         error = %e,
