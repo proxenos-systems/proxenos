@@ -283,6 +283,11 @@ firmware virtualization, **not** Windows edition.
 > listeners), and the HCS `SystemExited` supervisor arm (the supervisor stays
 > wall-clock-only). No new IPC tags; audit kinds stay 43; no proto/migration; no
 > version bump (`0.11.0`). Detail: commit `69405a9`.
+> *(2026-12-21, PR #994: this test now runs proxd on a pipe name of its own
+> (`PROXENOS_TEST_PIPE_NAME`, read only under `proxenos-ipc`'s `test-seams` feature), so that it
+> cannot reach a live seat on the default pipe (owed/release-readiness/t7/12). The run recorded
+> above used `\\.\pipe\proxenos` and stands. A later run of the test does not show that proxd serves
+> that name.)*
 
 > **As-built (M12.5b closed 2026-06-30) — the production privilege/service model.**
 > proxd no longer runs as an elevated admin doing HCS: a **dedicated narrow
@@ -446,6 +451,9 @@ recipe UNEDITED → `npm install -g @anthropic-ai/claude-code` completes over th
 CONNECT egress → the broker env is translated in-guest (`ANTHROPIC_BASE_URL=
 http://127.0.0.1:52002`) → `claude -p 'Reply with exactly the single word: proxenos'`
 brokers over HvSocket 52002 → the daemon endpoint → LM Studio.
+
+*(2026-12-21, PR #994: as noted under M12.5a, this test now runs on a pipe name of its own. The run
+recorded below used `\\.\pipe\proxenos` and stands.)*
 
 Recorded result:
 

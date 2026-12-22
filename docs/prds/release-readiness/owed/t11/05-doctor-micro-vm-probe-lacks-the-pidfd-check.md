@@ -1,12 +1,10 @@
 # owed/release-readiness/t11/05 — proxenos-doctor's micro-VM probe lacks the pidfd check
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** later-phase
-> **Blocking:** after 1.0: On a host without pidfd support, `proxenos-doctor` prints OK for the
-> micro-VM tier while the daemon's posture line names it absent; the daemon's decision is the
-> right one (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-26 — PR #762's delta review (run 40390160077, a summary finding on `crates/proxenos-doctor/src/main.rs:418`); arbiter ruling rr-t11-01-9 (D8); number claimed by proxenos-cf
+> **Fixed:** PR #988 (2026-12-21) — shipped crates/proxenos-doctor/src/main.rs::pidfd_report: proxenos-doctor virtualization runs proxd's own pidfd check and prints a pidfd line, and a failure joins its FAIL list in proxd's words; deviation the one line in virtualization_linux that calls the check is not pinned, because it prints to stdout, and the answer is that of the shell the doctor runs in, not of proxd's systemd unit; pin crates/proxenos-doctor::the_pidfd_check_reports_its_line_and_its_failure, run 20261222-011431Z-3507766-000000 MET 0/1; applies when proxenos-doctor runs on Linux
 
 ## The gap
 

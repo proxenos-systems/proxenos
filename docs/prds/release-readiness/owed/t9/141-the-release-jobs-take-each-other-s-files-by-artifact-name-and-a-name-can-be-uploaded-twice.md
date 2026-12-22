@@ -1,9 +1,10 @@
 # owed/release-readiness/t9/141 — The release jobs take each other's files by artifact name, and a name can be uploaded twice
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** hardening
 > **Severity:** medium
 > **Owed-because:** later-phase
+> **Fixed:** PR #1002 (2026-12-21) — shipped .github/workflows/release.yml::artifact-ids; deviation step 3's second measuring run was not made, because the one run held both forms, and two downloads that feed no bundle stay by name (ci.yml's linux job and advisories.yml's lockfile); pin none a check would be new rows in the hand-written scripts/ci-gate-table.py, which the operator declined to widen (rr-release-wiring-no-check-1); run none; applies when always
 > **Blocking:** Gate RELEASE, the first release tag (the operator's gate, 2026-12-15): measured, and fixed if
 > the measurement confirms it. It does not hold the go-public step.
 > **Filed:** 2026-12-16 — found while reading t9/31's adversarial drill
@@ -40,3 +41,7 @@ an upload step).
 2. Pass each artifact's id from its producing job as a job output, and download by that id. One job
    cannot set another job's outputs. Use the same form in the three workflows.
 3. Run the measuring workflow again in the fixed form: the forged artifact is not taken.
+
+Done in #1002 for every download that feeds a bundle or a release, in the three workflows; an empty id
+stops the job. Evidence: run 50927005925 (two files of one name, both upload orders): by name took the
+forged file twice, by id refused twice. No test guards the wiring, so a later edit could undo it.

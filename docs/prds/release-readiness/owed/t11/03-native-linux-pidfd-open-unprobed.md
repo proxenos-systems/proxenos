@@ -1,14 +1,10 @@
 # owed/release-readiness/t11/03 — native Linux needs pidfd_open but no startup probe checks it
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** medium
 > **Owed-because:** later-phase
-> **Blocking:** Gate RELEASE (T7, batch d: the startup posture and typed-refusal contract): On a
-> Linux host that blocks `pidfd_open`, the container tier is offered and every create starts a
-> container, fails with an untyped error and rolls back, with no posture-line reason; it is also
-> t11/08's repeating trigger. No such supported host has been identified (the item's Bounds)
-> (rr-owed-gates-1117-1).
 > **Filed:** 2026-10-26 — PR #762's `/review high opus` (run 40226937176, F5), out of that PR's scope; arbiter ruling rr-t11-01-3; number claimed by proxenos-cf
+> **Fixed:** PR #988 (2026-12-21) — shipped crates/proxenos-sandbox/src/backend/host_posture.rs::own_pidfd and Refusal::NoPidfd: proxd opens a pidfd on itself at startup, and without one every container create is refused unavailable with the fix, in both modes, named in the posture line and by proxenos-doctor sandbox; deviation none; pin crates/proxenos-sandbox::host_facts_reads_the_pidfd_probe, runs 20261222-011342Z-3487803-000000 MET 0/1 and 20261222-011354Z-3493026-000000 MET 0/1; pin crates/proxenos-sandbox::the_pidfd_probes_name_the_blocked_call, run 20261222-011308Z-3473094-000000 MET 0/1; pin crates/proxenos-sandbox::scenario_table, run 20261222-004001Z-3148402-000000 MET 0/1; pin crates/proxenos-sandbox::a_degraded_host_refuses_create_typed_before_allocating, run 20261222-004038Z-3163165-000000 MET 0/1; applies when proxd runs the native-Linux container tier
 
 
 ## The rollback half (shipped; the item stays Owed)

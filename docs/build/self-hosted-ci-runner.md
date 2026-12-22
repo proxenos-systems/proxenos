@@ -852,7 +852,7 @@ Each is independently revertible; none is entered until the previous is green.
 | 5 | ~~**Flip** — set `vars.LINUX_RUNNER=frigg-ci`~~ — **DONE 2026-07-27** | **MET, decisively:** 11 samples (1 cold + 10 warm across five change sizes). Warm `linux` **472–625s** vs a 1585s same-tree hosted control; workflow wall clock **710–919s** vs a 1535–1698s baseline. Kill criterion (<~18m) cleared at every size, worst case 42% under. See "Measured result" below | unset the variable — instant for jobs queued after it (a waiting queue entry: the Risks table's frigg-offline row), no deploy |
 | 6 | ~~**SMT on** (runtime write)~~ — **DONE**, out of order (it is a cheap runtime toggle and everything after milestone 1 measured on 16 threads) | `nproc` = 16 | `echo off > /sys/devices/system/cpu/smt/control` |
 | 7 | **Second runner** | ~~only once single-runner queueing is observed to hurt~~ **re-scoped by Phase 2 (2026-08-07):** deferred to the planned 5900XT upgrade (16c/32t) — with both jobs on one box, a second instance on the Ryzen 1700 mostly re-divides the same CPU, while 5900XT gives each instance ~8 dedicated cores | `systemctl disable --now gh-runner@2` |
-| 8 | **Phase-2 `ci.yml` PR** merged, still hosted (`vars.LINUX_APP_RUNNER` unset) | CI green with the variable unset, **and** the downloaded `proxenos-appimage` artifact is a real type-2 AppImage (the upload-path change is what a green checkmark alone doesn't prove) | revert the PR |
+| 8 | **Phase-2 `ci.yml` PR** merged, still hosted (`vars.LINUX_APP_RUNNER` unset) | CI green with the variable unset, **and** the downloaded `proxenos-appimage` artifact is a real type-2 AppImage (the upload-path change is what a green checkmark alone doesn't prove) (CI uploads no AppImage since PR #1013, so this check cannot be repeated from an artifact) | revert the PR |
 | 9 | **Phase-2 flip** — set `vars.LINUX_APP_RUNNER=frigg-ci` | after the milestone-8 hosted run and the off-CI pre-warm. *As-built (operator call, 2026-08-07): flipped immediately, NOT gated on the `future/0009` soak — added CI load is exactly the "normal load" the soak criterion counts, so coverage strengthens the arm. The iac slice/sweep changes follow separately; the wrapper degrades gracefully without the slice.* | unset the variable — instant for jobs queued after it (a waiting queue entry: the Risks table's frigg-offline row), no deploy, independent of `LINUX_RUNNER` |
 
 ---
@@ -1032,10 +1032,11 @@ preserves the glibc floor, not a convenience.
   unbounded (degraded, never failing). `--security-opt label=disable` because
   FCOS SELinux is enforcing and `:Z` would relabel a ~20 GB target per run.
 - **Artifact staging:** the build script's optional `APPIMAGE_OUT` copies the
-  final AppImage to a workspace-relative dir, giving the upload step one path
-  valid on both environments (the container's target dir is not host-visible
-  at `target/...`). Optional so `release.yml` — which uploads updater
-  artifacts straight from the target dir, and stays hosted — is untouched.
+  final AppImage to a workspace-relative dir, a path valid on both
+  environments (the container's target dir is not host-visible at
+  `target/...`). CI set it for its AppImage upload; the job no longer uploads
+  one, so nothing in CI sets it. Optional so `release.yml` — which uploads
+  updater artifacts straight from the target dir, and stays hosted — is untouched.
 - **Checkout keeps the `linux` job's `clean:` guard** (milestone-8 row): the
   two jobs share a `_work` checkout, and a default clean here would wipe the
   other job's warm target on every run.
@@ -1136,10 +1137,9 @@ Three things worth knowing about the shape:
 Same idiom as milestone 5: ≥5 warm runs, `gh run view --json jobs`, per-step
 against the frozen baseline (hosted app-build warm 695–903s; wall 710–919s,
 mean 813s; cold ~35 min). Track separately: the app-build steps vs the hosted
-band; the **artifact-upload step** (~100–150 MB over the home uplink — if
-upload dominates and erases the win, that is a kill input, not tuning); the
-serialized handoff wait; `systemd-cgls` placement under `ci-app.slice`; the
-slice's `memory.peak`; the quota plateau after one cold + five warm runs.
+band; the serialized handoff wait; `systemd-cgls` placement under
+`ci-app.slice`; the slice's `memory.peak`; the quota plateau after one cold +
+five warm runs.
 **Kill criteria:** frigg warm app-build persistently ≥ the hosted warm band;
 quota steady-state >80% with no lever left; any `future/0009`-class wedge —
 unset `LINUX_APP_RUNNER`, frigg keeps serving `linux` alone. The hosted

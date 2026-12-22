@@ -807,6 +807,13 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     before the create leaves the pre-issues to cascade at session close, as
     before: no sandbox exists to hold them. *Pin:*
     `a_failed_create_revokes_the_launchs_pre_issues`.
+  - *Amended 2026-12-21 (`rr-core-plan-2`; the operator's ruling).* A failure
+    before the create no longer leaves the pre-issues to cascade: a launch that
+    returns an error there (a pre-issue that fails, or a caller gone) first
+    REVOKES the ones it had made, best effort, as a failed create does. A
+    launch dropped at daemon shutdown returns no error and is not covered.
+    *Pins:* `a_refused_credential_handle_revokes_the_launchs_pre_issues` and
+    `a_mint_that_fails_revokes_the_pre_issues_before_it`.
 
 - **P5-2a — the proxy claims the `.mesh` suffix.**
   - A CONNECT whose host, normalized exactly as `DnsHostPattern::matches`
@@ -2274,6 +2281,8 @@ Also: the ADR 0037 amendment, the invariants deltas, and the
   effort; session close the backstop); a failure before the create leaves
   them to cascade at session close"; `harness-recipes.md` §Failure semantics
   the same, its partial-trail line gaining `capability.revoked` × N.
+  *Note (2026-12-21): the part on a failure before the create is superseded by
+  `rr-core-plan-2`; see P5-1b's amendment of that date.*
 - **§Sandboxing, the `network.*` bullet's canonical `NETWORK_DENIAL_REASONS`
   enumeration** (U6): append `mesh_unavailable`, `mesh_self_target`,
   `mesh_seat_unpinned`, `mesh_stream_limit` (gortyn/5.1 and 5.3), matching the

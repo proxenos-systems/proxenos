@@ -18,8 +18,8 @@ Two closed texts describe bun 1.3.14's `file:`-dependency install on a 9p share 
 
 Since #869 the pinned bun is 1.4.4 (`.bun-version`), and the Firecracker live test pins
 `BUN-SHARE-BIN: USABLE` for it (`crates/proxenos-sandbox/tests/integration/firecracker.rs:3739`;
-rulings rr-bun-bump-fc-share-1 and rr-bun-bump-c4-1). That pin checks the `.bin` entry with `-x`
-only, without running it through the share (owed/release-readiness/t9/78).
+rulings rr-bun-bump-fc-share-1 and rr-bun-bump-c4-1). Since PR #997 the test also runs that entry
+through the share (owed/release-readiness/t9/78, Fixed).
 
 Both texts are closed records and are not edited. Nothing dated and findable says that today's pin
 reads otherwise, so a reader of either text takes bun's share install to fail.
@@ -27,7 +27,7 @@ reads otherwise, so a reader of either text takes bun's share install to fail.
 ## What is owed
 
 A dated statement, findable from both texts' subjects, that from #869 on the pinned bun (1.4.4)
-leaves a `.bin` entry that passes `-x` on the share, with the `-x`-only limit of owed t9/78. Its form
+leaves a `.bin` entry that runs through the share (owed t9/78). Its form
 is open, for example:
 
 - a dated note in the release-readiness README beside the bun pin's close text, naming both closed

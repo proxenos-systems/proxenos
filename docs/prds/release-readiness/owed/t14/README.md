@@ -10,7 +10,7 @@
 
 **[03](./03-the-approval-screens-source-check-does-not-see-a-navigation-links-or-a-screen-titles-literal.md)** The approval screen's source check does not see a navigation link's or a screen title's literal — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t14/04: unfiled -->
+**[04](./04-the-free-period-lines-storekit-half-has-no-test.md)** the free-period line's StoreKit half has no test — Owed · limitation · later-phase.
 
 <!-- owed/release-readiness/t14/05: unfiled -->
 

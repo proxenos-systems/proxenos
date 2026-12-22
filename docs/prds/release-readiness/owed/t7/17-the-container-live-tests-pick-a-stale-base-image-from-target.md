@@ -1,17 +1,10 @@
 # owed/release-readiness/t7/17 — the container live tests can pick a stale base image from `target/`
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** medium
 > **Owed-because:** cost
-> **Blocking:** Gate RELEASE (T7; REL-9; bears on REL-3): No user meets it directly: the Linux
-> live tests can unpack an older image than the build embeds, so a green Linux lane at the release
-> cut may never have run the tree's entrypoint, which carries security behaviour (the
-> Landlock-required refusal, per-exec signals). The scan is unchanged
-> (`crates/proxenos-sandbox/tests/integration/native_linux.rs:100-124`, first match in directory
-> order), and CI's `linux` job still sets no image variable and can run on a self-hosted runner
-> with a kept `target/` (`.github/workflows/ci.yml:247`). Rated medium in the item
-> (rr-owed-gates-1117-1).
 > **Filed:** 2026-10-21 — release-readiness odin-gate-cache (the trace of #699's odin red)
+> **Fixed:** PR #982 (2026-12-21) — shipped crates/proxenos-sandbox/tests/integration/native_linux.rs::unpack_embedded_rootfs; deviation naming another image at test time no longer works and needs a build with PROXENOS_PREBUILT_BASE_IMAGE set, and a kept target/ can still embed an older entrypoint when only a crate it is built from changed (owed t7/27); pin crates/proxenos-sandbox::the_fixture_unpacks_the_image_this_build_embeds; run 20261222-002807Z-3062788-000000 MET 0/1; applies when the native-Linux live tests run on a build that embeds a base image
 
 ## The gap
 

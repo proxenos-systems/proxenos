@@ -1953,6 +1953,12 @@ rr-beta-records-plan-1.*
   or an AppImage) or notarized (a DMG); LLM Root, which has no acknowledgments
   page on `main` (no Settings bundle and no licence file under `ios/`) and no
   archive check; `owed/release-readiness/t13/59` stays Owed.
+- **DIST-1 (status, 2026-12-21):** LLM Root's part is shown (#999): the app
+  carries the licence texts and `NOTICE` on a page in the phone's Settings, and
+  `ios/tools/archive.sh` refuses an archive or `.ipa` without them.
+  `owed/release-readiness/t13/59` is Fixed. Remains: that each outside artifact
+  was built without the opt-out (a bundle or an AppImage), notarized (a DMG), or
+  made by `archive.sh` or passed by its `--check-archive` (LLM Root).
 - **DIST-3 (status, 2026-12-12):** recorded: read-only reads of the beta relay
   on 2026-11-12 measured its `info` lines to hold no client IP, seat endpoint
   id or root hash (rr-w2-docs-3). Its journal is configured memory-only for
@@ -2147,6 +2153,8 @@ registered in `results/evidence-registry.json`.)*
     allocated: no cgroup v2 or `user.max_user_namespaces=0` in either mode;
     no Landlock, systemd not booted, no session bus, no `busctl` or
     `unprivileged_userns_clone=0` rootless.
+    Superseded in part by rr-linux-sandbox-plan-2, 2026-12-21 (PR #988): a
+    host where proxd cannot open a pidfd is also refused, in either mode.
   - **The AppArmor userns restriction** WARNs. A libcontainer failure under
     it reads `unavailable` with a hedged "likely cause" and both fixes
     (option B; the decisive probe is `future/0279`, the packaged profile
@@ -2992,6 +3000,10 @@ two test cfgs and doc comments; the entrypoint source is identical.)*
   `t6/04` (an unconfirmed stop reported as stopped; the measured HRESULTs
   are in it) and `t7/16` (no spontaneous-exit arm: after a guest reset the
   row stays ACTIVE and the image held until a destroy).
+  **Since 2026-12-21 (PR #989, rr-windows-helper-plans-1):** when both stop calls fail, the helper replies `Err` and keeps
+  the VM's handle, except when the terminate answers `0x80370110` (already stopped), which counts as a stop. That is
+  how the stopped VMs that rr-hib-16's shape stranded are now released. `t6/04` is closed; what is left is owed
+  `t6/06`, `t6/07` and `t6/08`.
 - **D7 — on HCS, new only when this launch created the file, and a
   never-started image is deleted (D7)** Operator (2026-10-20), and the
   operator's ruling to delete, on a create failure before the UVM starts,
@@ -3091,7 +3103,7 @@ two test cfgs and doc comments; the entrypoint source is identical.)*
   rr-hib-27).
   *Note (2026-12-21): fixed by `t4/12`: a launch refused at create removes
   that directory if it made it and it is still empty. The exits before the
-  create are owed `t4/18`.*
+  create do the same since `t4/18`.*
 - **D15 — MountProto tag 6, refused at the raw create door (D15)**
   Operator (2026-10-20). Shipped: `MountProto.harness_image = 6`
   (`HarnessImageMountProto { image, guest }`), so the persisted spec
@@ -3856,6 +3868,12 @@ independent verifiers (not the author), panoptest 0.5.0 on mac-dev.)*
 
     Not measured live: the fix was proved
     hermetically, not re-run against a real backend restart.
+
+*Later (2026-12-21, PR #993): three statements above no longer hold. "Every such refusal logs a WARN
+naming each down backend and its model": the first refusal of an outage is a WARN and its repeats
+are the same line at `debug`. The residual "the WARN is not rate-limited" is closed (owed t13/28).
+The residual "the read-failure branch on the peer-unreachable path is unpinned" is closed (owed
+t13/35). Still true: no test captures tracing, so none observes the line itself.*
 
 *Close texts (2026-10-29, release-readiness/T13g — the referenced form, as
 T9's block above: the items below are indexed by `results/T13g.jsonl`,
@@ -5332,10 +5350,12 @@ mac-dev, odin and mjolnir.)*
     - t13/49 (defect, moderate): on AVF and Firecracker any guest process can forge either
       notice; HCS gains the gap when t13/52 lands.
     - t13/52 (limitation): HCS parity, a run dir with the file and the pointer.
-    - t13/53 (limitation): a refusal flood can hold 2 × `MAX_INFLIGHT_EGRESS` = 512 blocking
-      threads, the whole pool; the doc is corrected, the structural cap owed.
-    - t13/54 (limitation): a publish racing teardown can leave the control directory until
-      the next restart's reconcile wipe.
+    - t13/53 (limitation): a refusal flood in one sandbox could hold 2 ×
+      `MAX_INFLIGHT_EGRESS` = 512 blocking threads, the whole pool; since PR #1000 one
+      sandbox holds 257 at most.
+    - t13/54 (limitation): a publish racing teardown could leave the control directory until
+      the next restart's reconcile wipe; since PR #1000 only a write that had already
+      started and outlasts the 5 s wait can.
     - t13/55 (limitation): the AVF boot-line pin holds one remapped field; the full
       re-capture is owed.
     - t13/56 (limitation): no live Firecracker guest reads its notice; the pin is hermetic.
@@ -5570,6 +5590,14 @@ mac-dev, suite `discriminate-ee`, on the review re-run's fix.)*
     and the free registration row: other subjects.
   - **Merged is not deployed:** a host deletes nothing until it runs this build; its
     `retention_sweep` line at start shows it. Production: the future/0325 redeploy.
+
+*Later (2026-12-21, PRs #991 and #1003): parts of this block no longer hold. `root delete <hash>` now
+also deletes the `app_store` rows under other roots that hold the same Apple purchase, and
+`--include-live` covers the named root's own rows only: another root's row that is still marked active
+needs `--include-other-root-live` (owed t13/80, which also names the test that replaced splice E6's). A
+renewal-status notice that names a later period, one still running when Apple signed the notice, can now
+make a lapsed row active again. So splice E8's rule, and the third byzantion/phase-10 bound above, hold
+for every other such notice only (owed t13/76). The runs stand as run, at their own heads.*
 
 *Close texts (2026-11-17, release-readiness/T13r — the referenced form, as T13q's block above:
 the item below is indexed by `results/T13r.jsonl`, registered in
@@ -6148,6 +6176,10 @@ building session.)*
       `20261118-034917Z-48718-000000`, each row 2.
 
     Control `20261118-034552Z-55363-000000` MET, 0 failing rows.
+
+    (2026-12-21, PR #1002: the list has a sixth line since, the checked bun install,
+    `"${REPO_ROOT}/scripts/install-bun.sh" "${CHECKED_DIR}"`, which runs after the version check.
+    The rows' other rules are unchanged. The splice runs cited here were not run again.)
   - **Not seen by the rows:** a package manager reached with no bun, manager or package-manager verb
     in its line, for example a name built at run time.
   - **Superseded:** round 1's two pattern rows (7dd34bf3), which the delta review showed could be got

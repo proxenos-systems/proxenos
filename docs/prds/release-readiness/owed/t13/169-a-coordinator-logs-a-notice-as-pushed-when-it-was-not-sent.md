@@ -1,11 +1,12 @@
 # owed/release-readiness/t13/169 — a coordinator logs a notice as pushed when it was not sent
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** trivial
 > **Owed-because:** second-opinion
 > **Blocking:** None
 > **Filed:** 2026-12-17 — agora-deadline, the review of #961; read in the code, not run
+> **Fixed:** PR #1001 (2026-12-21) — shipped crates/proxenos-mesh/src/coord_server.rs::send_notify; deviation none; pin crates/proxenos-mesh/src/coord_server.rs::a_single_mesh_notify_is_logged_as_pushed_only_when_it_was_written; run 20261222-045348Z-32796-000000 MET 0/1; applies when a seat serves coordination or agora runs a single mesh
 
 ## The gap
 
@@ -25,3 +26,5 @@ is told that the notice went out.
 
 Unverified: return the write's result from `send_notify`, and log `notify_pushed` only after a notice was sent. Keep the
 line's name: agora's log tests read it.
+
+The cited run is for a stream that did not open. The same pin was proved for a failed write (20261222-045403Z-55520-000000) and for a sent notice that is not logged (20261222-045414Z-69628-000000), both MET 0/1.

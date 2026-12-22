@@ -35,3 +35,8 @@ upload nextest's JUnit report. The cause is not known.
 Get the failure first: have the Windows lane print a failed try's output, or upload the JUnit report,
 so the next occurrence shows the assertion or error and proptest's failing input. Then fix what that
 names. More retries, a longer timeout or fewer cases would hide it.
+
+**Update, 2026-12-21: the lane now keeps a failed try's output; not reproduced by hand.**
+
+- Since #981 the Windows lane uploads nextest's JUnit report for 14 days (rr-windows-test-temp-2). It holds the output of a try that failed and then passed on the retry, so the next occurrence can be read. The same PR's mask for t13/156 may also make the failure rarer.
+- The test was run 40 times by hand on the same runner, 4 at a time, with Defender scanning: 40 passed. The build was for the windows-gnu target and the account was not CI's. With 2 failures in 24 lanes the true rate may be as low as about 1 in 100, and then 40 clean runs are likely, so this does not tell a different environment from a rarer failure. The cause is still not known.

@@ -1,6 +1,6 @@
 # owed/release-readiness/t13/76 — a renewal-status notice that overtakes a resubscribe leaves the row inactive
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** medium
 > **Owed-because:** later-phase
@@ -8,6 +8,7 @@
 > rr-rust-privacy-18). Not a line before outside distribution: a beta tester who hits it taps
 > Restore.
 > **Filed:** 2026-11-09 — the rr-rust-privacy builder, from #832's review round and the operator's ruling rr-rust-privacy-17; number assigned by proxenos-cf
+> **Fixed:** PR #991 (2026-12-21) — shipped ee/crates/proxenos-entitlementd/src/appstore/fold.rs::fold; deviation none, the first candidate as ruled in rr-entitlement-notice-1, with "unexpired" judged by Apple's signing time and never a host clock; pin ee/crates/proxenos-entitlementd/tests/entitlementd.rs::a_resubscribe_entitles_in_either_delivery_order; run 20261222-024129Z-70454-000000 MET 0/1; applies when a renewal-status notice that is fresher than an inactive row, and not for a revoked transaction, names a later period that was still running when Apple signed it, on a host whose build holds the change
 
 ## The gap
 
@@ -55,3 +56,20 @@ period ran.
 - Or leave an inactive row's stamp alone on a renewal-status notice, so the earlier-signed
   purchase notice is still fresher when it arrives.
 - Either needs the fold's table extended, both delivery orders tested, and a proof.
+
+## At the close (2026-12-21)
+
+- **What shipped.** Such a notice now makes the row active on the period it names. The two delivery orders end on the same row, and the mesh gets vouchers from the first notice that arrives. Any other renewal-status notice on an inactive row does what it did before.
+- **The other pins,** each run at 98901b3f2170d506cee9ba7858c3de832e7a08eb with one splice, MET 0/1, beside a control of all seven tests (`20261222-024122Z-67639-000000`, VIOLATED 7/0):
+
+| What the splice breaks | Test | Run |
+|---|---|---|
+| any later period counts, running or over | `a_status_change_revives_a_lapsed_row_only_for_a_running_later_period` | `20261222-024131Z-71888-000000` |
+| a period that ends in the signing second counts as running | the same | `20261222-024134Z-73334-000000` |
+| a revoked transaction is not refused | `a_status_change_does_not_undo_a_refund` | `20261222-024137Z-74854-000000` |
+| the notice need not be newer than the row | the same | `20261222-024140Z-76162-000000` |
+| the row keeps its old signing time | `a_refund_is_ordered_against_the_revival` | `20261222-024143Z-77514-000000` |
+| the period need not be later | `a_revival_refills_the_rebind_budget_once` | `20261222-024145Z-78953-000000` |
+
+- **What it changes of t13/67's close.** That close lets a renewal-status notice store a later period on an ACTIVE row only, and its splice E8 pinned that an inactive row is not revived. That no longer holds for a row that is paid again. The other half, that such a notice moves an ACTIVE row to a later period, still holds: splice E7 was cut again and turned both of its tests red (`20261222-024150Z-80859-000000` and `20261222-024153Z-82742-000000`, each MET 0/1).
+- **Not tested.** Real delivery by Apple. No recorded Apple notice shows a resubscribe.

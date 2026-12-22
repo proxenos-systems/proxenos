@@ -48,3 +48,9 @@ change checks what the bookkeeping reads from an inactive row, and when.
   before the first paid release is `owed/release-readiness/t13/73`.
 - **The code lines the gap cites have moved**: `store.rs:58-60` and `:912` are the lines this
   change rewrote, and the comp row the gap cites (`README.md:551`) now states the 180-day rule.
+
+## Later (2026-12-21)
+
+`root delete <hash>` now also deletes the rows under other roots that hold the same Apple purchase
+(#1003, owed/release-readiness/t13/80). A lapsed row that is paid again can be made active by a
+renewal-status notice (#991, owed/release-readiness/t13/76).

@@ -2640,15 +2640,19 @@ See also `docs/architecture/sandboxing.md`,
   built. `recipe.launched` is emitted ONLY on a fully-provisioned launch. A launch that
   returns an error before it holds a sandbox (a pre-issue that fails, a caller gone before
   the create, or a failed create) first REVOKES every pre-issue it had made — best effort: a
-  revocation that fails is logged and the rest still run, and session close is the backstop (the
-  gortyn/5.3 security review's U2, the operator's ruling; each row names the
+  revocation that fails is logged and the rest still run, a mint whose own `capability.issued`
+  append failed gives the launch no id to revoke, and session close is the backstop for both (the
+  gortyn/5.3 security review's U2 for a failed create, `rr-core-plan-2` for the exits
+  before it, both the operator's rulings; each row names the
   capability's owner and the launching session; a revocation is unrecorded only
   under an audit-store fault, which the ERROR log names, `future/0156`). A failed setup
   leaves the created sandbox + an error carrying its id —
   evidence over tidiness.
   (`proxenos-kernel/src/recipe_launch.rs`; pinned by the `recipe_launch` kernel tests,
-  `a_failed_create_revokes_the_launchs_pre_issues` and
-  `a_failed_create_revokes_every_kind_of_pre_issue` among them, + the
+  `a_failed_create_revokes_the_launchs_pre_issues`,
+  `a_failed_create_revokes_every_kind_of_pre_issue`,
+  `a_refused_credential_handle_revokes_the_launchs_pre_issues` and
+  `a_mint_that_fails_revokes_the_pre_issues_before_it` among them, + the
   `recipes_live_e2e{,_macos}` daemon suites.)
 - **Role-mount realization is decided PER ROLE; on the read-only-root VM tiers the harness role is
   the recipe's harness image (release-readiness harness image, 2026-10-20; ADR 0026 D6 as amended;
@@ -4529,7 +4533,7 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
     `BindError::FirstBindNeedsRailConfirmation` unless handed
     `FirstBindLiveness::Confirmed`. The caller cannot know it is a create
     until the store's SELECT says so, and a second copy of that predicate in
-    the handler is precisely the drift `period_advances` exists to prevent.
+    the handler is precisely the drift this placement prevents.
     The whole finding was a guard placed in the other arm.
   - **The rail call is OUTSIDE the store transaction.** The bind opens
     `BEGIN IMMEDIATE` (audit P29), so a lookup threaded into it would hold

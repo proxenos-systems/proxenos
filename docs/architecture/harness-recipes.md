@@ -304,7 +304,8 @@ e2e — the fake-registry kernel tests are ready instantly — and is pinned by
   every pre-issue it had made (the gortyn/5.3 security review's U2 for the
   failed create, `rr-core-plan-2` for the rest; both the operator's rulings).
   This is best effort: a revocation that fails is logged and the rest still
-  run, and session close is the backstop. Pinned by
+  run, a mint whose own `capability.issued` append failed gives the launch no
+  id to revoke, and session close is the backstop for both. Pinned by
   `a_failed_create_revokes_the_launchs_pre_issues`,
   `a_failed_create_revokes_every_kind_of_pre_issue`,
   `a_refused_credential_handle_revokes_the_launchs_pre_issues` and

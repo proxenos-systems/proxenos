@@ -1905,9 +1905,8 @@ jobs:
           echo "${RUNNER_TEMP}/bun" >> "$GITHUB_PATH"
       - name: Build the AppImage
         # appimagetool is run extract-and-run so it needs no FUSE on the runner.
-        # APPIMAGE_OUT stages the artifact at a workspace-relative path valid on
-        # both runner environments (the container's target dir is a cache mount
-        # outside the workspace — target/... would be empty on the host there).
+        # The AppImage is not uploaded: no job reads it. The build script itself
+        # checks the repacked file, and a release ships its own from release.yml.
         #
         # Every run but a push to main builds it UNOPTIMIZED: the workspace
         # crates at opt-level 0, every dependency exactly as optimized as main
@@ -1920,37 +1919,22 @@ jobs:
         # on 2026-10-08 over two optimized builds per merge: under the queue,
         # a failure only the optimized build hits (a cold build past the
         # timeout, disk, a link error) first shows on main's push run, after
-        # the merge, and turns main's ci-gate red. The artifact name and the
-        # run summary say which build a run produced.
+        # the merge, and turns main's ci-gate red. The run summary says which
+        # build a run made.
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
-          APPIMAGE_OUT: ${{ github.workspace }}/appimage-out
           PROXENOS_APPIMAGE_UNOPTIMIZED: ${{ github.event_name != 'push' && '1' || '0' }}
-          # An internal build (a check or a main artifact for the house, never
-          # a tester's): it carries no third-party licence texts, which
-          # build-app-appimage-linux.sh otherwise refuses (owed t13/59,
+          # A check, never uploaded: it carries no third-party licence texts,
+          # which build-app-appimage-linux.sh otherwise refuses (owed t13/59,
           # rr-licence-texts-11).
           PROXENOS_ALLOW_NO_LICENCES: "1"
         run: |
           scripts/ci-app-exec.sh scripts/build-app-appimage-linux.sh
           if [ "$PROXENOS_APPIMAGE_UNOPTIMIZED" = 1 ]; then
-            echo "**AppImage: UNOPTIMIZED check build** (\`$GITHUB_EVENT_NAME\`). Workspace crates at opt-level 0, dependencies optimized. Artifact \`proxenos-appimage-unoptimized\`: a check, not a release build." >> "$GITHUB_STEP_SUMMARY"
+            echo "**AppImage: UNOPTIMIZED check build** (\`$GITHUB_EVENT_NAME\`). Workspace crates at opt-level 0, dependencies optimized. A check, not a release build; not uploaded." >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "**AppImage: optimized build** (release profile throughout). Artifact \`proxenos-appimage\`." >> "$GITHUB_STEP_SUMMARY"
+            echo "**AppImage: optimized build** (release profile throughout). Not uploaded." >> "$GITHUB_STEP_SUMMARY"
           fi
-      - name: Upload the AppImage artifact
-        # ~100 MB each, and the 90-day default kept every run's: at ~4.7 main
-        # pushes a day plus every PR push (and, under the queue, every queue
-        # run), that is tens of GB of plan storage for artifacts nobody
-        # downloads after the review. Only a push to main keeps one for 14
-        # days, a week or two of "which merge broke it"; PR, queue and other
-        # runs keep theirs 3. Releases ship from release.yml, never from these.
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ${{ github.event_name != 'push' && 'proxenos-appimage-unoptimized' || 'proxenos-appimage' }}
-          path: appimage-out/*.AppImage
-          if-no-files-found: error
-          retention-days: ${{ github.event_name == 'push' && 14 || 3 }}
       - name: Stop the resource sampler (self-hosted only, informational)
         if: always() && runner.environment == 'self-hosted'
         continue-on-error: true
@@ -1969,8 +1953,9 @@ jobs:
   # triggered COPIES of the eight producer jobs below (bundle-sbom,
   # licence-texts, then guest-image-firecracker through proxd-artifact-windows).
   # A change to any of them must be mirrored there; its header enumerates the
-  # deliberate deltas (no ref gates, NO attestation, cache-read-only, 7-day
-  # retention, branch-flavored summaries, licence-texts' generation steps only).
+  # deliberate deltas (no ref gates, NO attestation, cache-read-only, no event
+  # condition on the guest upload, branch-flavored summaries, licence-texts'
+  # generation steps only).
   bundle-sbom:
     # The SPDX document every proxd bundle carries, made HERE and nowhere else.
     # `cargo install` builds cargo-sbom and its whole dependency tree from
@@ -2146,9 +2131,10 @@ jobs:
     # push even when preflight skips `linux`, at about 4 hosted minutes per
     # merge (measured 4m13s and 4m31s on two push runs, 2026-10-14): that run
     # is what saves main's kernel cache below, which every PR and queue entry
-    # restores. ci-gate requires it on every push. HOSTED: the image ends up
-    # inside an attested bundle, so it is never built on the self-hosted pool
-    # that runs unreviewed PR code (proxd-artifact-linux's security call).
+    # restores; it uploads no image. ci-gate requires it on every push. HOSTED:
+    # the image ends up inside an attested bundle, so it is never built on the
+    # self-hosted pool that runs unreviewed PR code (proxd-artifact-linux's
+    # security call).
     # x86_64 only (aarch64-linux is docs/future/0051).
     #
     # The kernel cache is the guest-image-windows design with two deltas,
@@ -2238,7 +2224,7 @@ jobs:
         # drop above): caching a drifted build (the unpinned apt toolchain
         # moved) would enshrine the wrong expectation — a loud every-run
         # rebuild is the honest state until the pin is reconciled. The
-        # artifact ships either way.
+        # job goes on either way, and a dispatch still uploads the image.
         id: kernel-fresh
         if: github.ref == 'refs/heads/main' && steps.build.outputs.kernel_cached != 'true'
         env:
@@ -2257,6 +2243,9 @@ jobs:
           key: ${{ steps.kernel-cache.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: upload
+        # Not on a push: the `linux` job is hosted there and no bundle is built,
+        # so no job reads it (consumers 1 and 2 above).
+        if: github.event_name != 'push'
         with:
           name: firecracker-guest-image
           path: |
@@ -2325,8 +2314,8 @@ jobs:
     # `main` builds a bundle (`gh workflow run ci.yml --ref main`), never a
     # push, so a merge spends no producer minutes. Dev bundles feed fleet
     # updates and version closes, and each of those dispatches first
-    # (docs/build/ci-runners.md, "Bundle consumption"). The 14-day retention
-    # below is what a push run's bundle had.
+    # (docs/build/ci-runners.md, "Bundle consumption"). A bundle is kept
+    # 3 days.
     #
     # NO `needs: preflight`. Preflight answers run=false on every dispatch:
     # the commit's TESTS already ran in the queue. Publishing is not
@@ -2489,10 +2478,10 @@ jobs:
             ${{ env.PROXD_BUNDLE }}
             ${{ env.PROXD_BUNDLE }}.sha256
           if-no-files-found: error
-          # Short on purpose. A dev bundle is a dogfooding convenience with a
-          # 14-day half-life, not an artifact anyone should be able to install
-          # months later; tagged releases are the durable copy.
-          retention-days: 14
+          # Short on purpose: `selfhost update --from latest` reads it, and 3 days
+          # cover updating several boxes after one dispatch. Tagged releases are
+          # the durable copy. selfhost prints this number.
+          retention-days: 3
       - name: Summary
         # Tool versions, exact selection, and a reproduction command — a job
         # whose output gets installed on a fleet seat should say precisely what
@@ -2712,9 +2701,8 @@ jobs:
             ${{ env.PROXD_BUNDLE }}
             ${{ env.PROXD_BUNDLE }}.sha256
           if-no-files-found: error
-          # Short on purpose, like the linux twin: dev bundles have a 14-day
-          # half-life; tagged releases are the durable copy.
-          retention-days: 14
+          # Short on purpose, like the linux twin.
+          retention-days: 3
       - name: Summary
         run: |
           bundle="$PROXD_BUNDLE"
@@ -2984,9 +2972,8 @@ jobs:
             ${{ env.PROXD_BUNDLE }}
             ${{ env.PROXD_BUNDLE }}.sha256
           if-no-files-found: error
-          # Short on purpose, like both twins: dev bundles have a 14-day
-          # half-life; tagged releases are the durable copy.
-          retention-days: 14
+          # Short on purpose, like both twins.
+          retention-days: 3
       - name: Summary
         shell: bash
         run: |

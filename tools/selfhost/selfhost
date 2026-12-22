@@ -538,7 +538,7 @@ require_unattested_ack() {
 # than per run so a failure in another platform's producer does not block a good
 # bundle for this one, and an in-progress run whose job for THIS platform
 # already succeeded is installable (as in the run: lane). A green job whose
-# artifact expired (branch bundles live 7 days, main's 14) is "no bundle" and
+# artifact expired (bundles are kept 3 days) is "no bundle" and
 # the walk continues: a download of it would fail late without naming the cause.
 #
 # A commit with no run is skipped (a PR-branch commit, a branch commit that was
@@ -689,7 +689,7 @@ resolve_latest_run() {
     head="$(gh api "repos/${GH_REPO}/commits/main" --jq .sha 2>/dev/null)" \
         || die "cannot read main's HEAD from the GitHub API (no network, or no access to $GH_REPO)"
     [ -n "$head" ] || die "cannot read main's HEAD from the GitHub API (empty answer)"
-    resolve_anchored_run "$os" main "$head" .github/workflows/ci.yml "workflow_dispatch push" 14 \
+    resolve_anchored_run "$os" main "$head" .github/workflows/ci.yml "workflow_dispatch push" 3 \
         "main builds bundles on demand: run 'gh workflow run ci.yml --ref main' and retry once its proxd-artifact-${os} job succeeds" main
     LATEST_RUN_ID="$ANCHORED_RUN_ID"
     LATEST_RUN_SHA="$ANCHORED_RUN_SHA"
@@ -719,7 +719,7 @@ resolve_branch_run() {
     head="$(gh api "repos/${GH_REPO}/branches/${branch}" --jq .commit.sha 2>/dev/null)" \
         || die "cannot read branch '$branch' from the GitHub API (no network, no access to $GH_REPO, or the branch was deleted): for a bundle dispatched from a deleted branch use --from run:<id>"
     [ -n "$head" ] || die "cannot read branch '$branch' from the GitHub API (empty answer)"
-    resolve_anchored_run "$os" "$branch" "$head" ".github/workflows/$BB_WORKFLOW_FILE" workflow_dispatch 7 \
+    resolve_anchored_run "$os" "$branch" "$head" ".github/workflows/$BB_WORKFLOW_FILE" workflow_dispatch 3 \
         "$hint" "branch '$branch'"
     if [ "$ANCHORED_PASSED" -gt 0 ]; then skipped=", ${ANCHORED_PASSED} build(s) without a live bundle passed over"; fi
     if [ "$ANCHORED_RUN_SHA" != "$head" ]; then
