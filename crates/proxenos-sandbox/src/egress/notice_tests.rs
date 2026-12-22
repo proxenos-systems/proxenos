@@ -205,7 +205,8 @@ async fn two_concurrent_refusals_keep_both_lines() {
 /// owed/release-readiness/t13/54: `unregister_sandbox_policy` returns only
 /// once no notice is being written (the held writer stands for a publish in
 /// progress), and nothing is written after it: neither by a refusal that was
-/// already waiting, whose answer is unchanged, nor by a later one.
+/// already waiting, whose answer names its reason and no file, nor by a later
+/// one.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn unregistering_waits_for_a_running_notice_and_ends_the_rest() {
     let rig = rig(true).await;
@@ -249,7 +250,10 @@ async fn unregistering_waits_for_a_running_notice_and_ends_the_rest() {
         .unwrap();
     settled(task).await;
     let answer = String::from_utf8(answer).unwrap();
-    assert!(answer.starts_with("HTTP/1.1 403 Forbidden "), "{answer}");
+    assert!(
+        answer.starts_with("HTTP/1.1 403 Forbidden (proxenos: destination_not_in_policy)\r\n"),
+        "{answer}"
+    );
     assert_eq!(
         notice.refused("pypi.org", 443, "internal").await.unwrap(),
         None

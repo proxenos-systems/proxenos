@@ -27,8 +27,9 @@ impl Drop for Proxd {
     }
 }
 
-/// Start proxd at `info` on `state_dir` and return the first log line that
-/// holds each of `needles`, in their order, once all have appeared.
+/// Start proxd at `info` on `state_dir`, with no session bus to reach, and
+/// return the first log line that holds each of `needles`, in their order, once
+/// all have appeared.
 fn startup_lines(state_dir: &Path, needles: &[&str]) -> Result<Vec<String>> {
     link_shared_images(state_dir)?;
     let scratch = tempfile::TempDir::new()?;
@@ -36,6 +37,7 @@ fn startup_lines(state_dir: &Path, needles: &[&str]) -> Result<Vec<String>> {
     let mut proxd = Proxd(
         isolated_proxd(state_dir, scratch.path())
             .args(["--log-level", "info", "--backend", "memory"])
+            .env_remove("DBUS_SESSION_BUS_ADDRESS")
             .stdin(Stdio::null())
             // proxd logs to stdout.
             .stdout(std::fs::File::create(&log)?)
@@ -66,6 +68,9 @@ fn startup_lines(state_dir: &Path, needles: &[&str]) -> Result<Vec<String>> {
     }
 }
 
+/// The line's level too: INFO with the tier off, unless proxd runs as root,
+/// and WARN with it on, since without a session bus the posture is degraded on
+/// any host.
 #[test]
 fn the_startup_line_says_whether_the_container_tier_is_on() -> Result<()> {
     for (opt_in, field) in [
@@ -77,7 +82,12 @@ fn the_startup_line_says_whether_the_container_tier_is_on() -> Result<()> {
             write_container_opt_in(state_dir.path())?;
         }
         let line = startup_lines(state_dir.path(), &["container_tier="])?.remove(0);
-        ensure!(line.contains(field), "allow_container {opt_in}: {line}");
+        let warns = opt_in || line.contains("this daemon runs as root");
+        let level = if warns { " WARN " } else { " INFO " };
+        ensure!(
+            line.contains(field) && line.contains(level),
+            "allow_container {opt_in}: {line}"
+        );
     }
     Ok(())
 }

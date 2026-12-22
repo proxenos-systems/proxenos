@@ -24,6 +24,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 #[cfg(unix)]
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(unix)]
+use std::time::Duration;
 
 use proxenos_audit::{
     NETWORK_DENIAL_GLOSS_MAX_BYTES, NETWORK_DENIAL_REASONS, network_denial_gloss,
@@ -44,6 +46,12 @@ pub const UNLISTED_GROUP: &str = "unlisted";
 /// The length of an `at=` value: RFC 3339, whole seconds, `Z` — the `time`
 /// crate formats a four-digit year only, so this is every value's length.
 const RFC3339_SECONDS_LEN: usize = "2026-01-01T00:00:00Z".len();
+
+/// How long [`EgressNotice::close`] waits for a notice being written. A write
+/// takes one blocking thread, and with the pool full it waits for one, which
+/// stalled name lookups can hold for minutes; a sandbox's teardown does not.
+#[cfg(unix)]
+const CLOSE_DEADLINE: Duration = Duration::from_secs(5);
 
 const fn longest(items: &[&str]) -> usize {
     let mut max = 0;
@@ -193,7 +201,7 @@ enum Target {
         dir: std::path::PathBuf,
         state: Arc<tokio::sync::Mutex<FileState>>,
         /// Set by [`EgressNotice::close`], read under the lock.
-        closed: AtomicBool,
+        closed: Arc<AtomicBool>,
     },
     /// The VM tiers: the latest-value slot the control channel's owner task
     /// drains as tag 21. The lock covers the key map, the render and the
@@ -227,7 +235,7 @@ impl EgressNotice {
         Self(Arc::new(Target::ControlDir {
             dir,
             state: Arc::default(),
-            closed: AtomicBool::new(false),
+            closed: Arc::default(),
         }))
     }
 
@@ -240,9 +248,15 @@ impl EgressNotice {
     /// Whether this sandbox's guest can read the notice file — what a
     /// refusal's status line reads to decide whether to point at it. A
     /// pointer to a file that never exists would send the agent looking for
-    /// nothing.
+    /// nothing. False on an undeliverable notice, and on a closed one, which
+    /// writes no more.
     pub fn delivers(&self) -> bool {
-        !matches!(&*self.0, Target::Undeliverable)
+        match &*self.0 {
+            #[cfg(unix)]
+            Target::ControlDir { closed, .. } => !closed.load(Ordering::Acquire),
+            Target::Slot { .. } => true,
+            Target::Undeliverable => false,
+        }
     }
 
     /// A VM tier's notice and the slot its control channel drains.
@@ -309,35 +323,53 @@ impl EgressNotice {
             }
             #[cfg(unix)]
             Target::ControlDir { dir, state, closed } => {
-                // The blocking half owns the lock for its whole body — the
-                // record, the render, the compare, the write and the rename:
-                // a caller cancelled mid-publish cannot leave a half-published
-                // file, and no file is rendered outside the lock that orders
-                // its write.
+                // The lock is taken here, without a thread, and moved into the
+                // blocking half, which holds it for the record, the render,
+                // the compare, the write and the rename: a caller cancelled
+                // mid-publish cannot leave a half-published file, and no file
+                // is rendered outside the lock that orders its write.
                 let mut state = Arc::clone(state).lock_owned().await;
                 if closed.load(Ordering::Acquire) {
                     return Ok(None);
                 }
-                let dir = dir.clone();
-                tokio::task::spawn_blocking(move || state.publish(&dir, key))
-                    .await
-                    .map_err(std::io::Error::other)?
-                    .map(Some)
+                let (dir, closed) = (dir.clone(), Arc::clone(closed));
+                tokio::task::spawn_blocking(move || {
+                    // Read again: this may have queued for its thread until
+                    // after `close` stopped waiting for it.
+                    if closed.load(Ordering::Acquire) {
+                        return Ok(None);
+                    }
+                    state.publish(&dir, key).map(Some)
+                })
+                .await
+                .map_err(std::io::Error::other)?
             }
         }
     }
 
-    /// End a CONTAINER notice: once this returns, no publish is writing to the
-    /// control directory and none will again, so its owner can remove it
-    /// (owed/release-readiness/t13/54). A VM slot needs no closing: its
+    /// End a CONTAINER notice, so that its owner can remove the control
+    /// directory (owed/release-readiness/t13/54): from here on no publish
+    /// starts to write, and this returns once one that has started is done. It
+    /// waits `CLOSE_DEADLINE` at most; past that it WARNs, and only a write
+    /// that had started can still land. A VM slot needs no closing: its
     /// content goes nowhere once the control channel is gone.
     pub(crate) async fn close(&self) {
         #[cfg(unix)]
-        if let Target::ControlDir { state, closed, .. } = &*self.0 {
-            // Before the lock, so refusals already waiting for it write
-            // nothing and this waits for one running write at most.
+        if let Target::ControlDir { dir, state, closed } = &*self.0 {
+            // Before the lock, so a refusal that waits for the lock or for a
+            // blocking thread writes nothing.
             closed.store(true, Ordering::Release);
-            drop(state.lock().await);
+            if tokio::time::timeout(CLOSE_DEADLINE, state.lock())
+                .await
+                .is_err()
+            {
+                tracing::warn!(
+                    control_dir = %dir.display(),
+                    waited_secs = CLOSE_DEADLINE.as_secs(),
+                    "an egress refusal notice did not finish while its sandbox was torn down; \
+                     the control directory can stay until proxd's next start"
+                );
+            }
         }
     }
 
@@ -713,7 +745,8 @@ mod tests {
     }
 
     /// An undeliverable notice (HCS today) records nothing, and `delivers` is
-    /// false only for it: the status line drops its pointer exactly there.
+    /// false for it, the only open notice of which it is: the status line drops
+    /// its pointer.
     #[tokio::test]
     async fn an_undeliverable_notice_records_nothing_and_points_nowhere() {
         let notice = EgressNotice::undeliverable();
@@ -989,6 +1022,60 @@ mod control_dir_tests {
                 other.is_ok(),
                 "a refusal held the only blocking thread while it waited"
             );
+        });
+    }
+
+    /// `close` with the only blocking thread taken elsewhere: the refusal
+    /// holds the notice's lock and its write waits for that thread, so
+    /// `close` returns at its deadline. The write then gets its thread, and
+    /// writes nothing.
+    #[test]
+    fn close_stops_waiting_for_a_queued_write_and_the_write_writes_nothing() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .max_blocking_threads(1)
+            .start_paused(true)
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let dir = tempfile::tempdir().unwrap();
+            let notice = EgressNotice::control_dir(dir.path().to_path_buf());
+            // Dropping `release` frees the thread, on a panic too: dropping the
+            // runtime waits for it.
+            let (release, held) = std::sync::mpsc::channel::<()>();
+            let occupied = tokio::task::spawn_blocking(move || {
+                let _ = held.recv();
+            });
+            let refusal = tokio::spawn({
+                let notice = notice.clone();
+                async move { notice.refused("pypi.org", 443, "internal").await }
+            });
+            // On this one-thread runtime the refusal has run to its wait for
+            // the thread by the time this task runs again.
+            tokio::task::yield_now().await;
+            assert!(
+                matches!(&*notice.0, Target::ControlDir { state, .. } if state.try_lock().is_err()),
+                "instrument: the refusal holds the lock"
+            );
+
+            let closing = tokio::spawn({
+                let notice = notice.clone();
+                async move { notice.close().await }
+            });
+            tokio::task::yield_now().await;
+            tokio::time::advance(CLOSE_DEADLINE - Duration::from_millis(10)).await;
+            assert!(!closing.is_finished(), "close waits for the write");
+            tokio::time::advance(Duration::from_millis(20)).await;
+            for _ in 0..10 {
+                tokio::task::yield_now().await;
+            }
+            assert!(closing.is_finished(), "close stops waiting at its deadline");
+            assert!(!refusal.is_finished(), "instrument: the write is queued");
+
+            drop(release);
+            occupied.await.unwrap();
+            assert_eq!(refusal.await.unwrap().unwrap(), None);
+            assert!(std::fs::read_dir(dir.path()).unwrap().next().is_none());
         });
     }
 

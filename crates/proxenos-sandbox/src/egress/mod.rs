@@ -135,9 +135,10 @@ const HEAD_READ_DEADLINE: Duration = Duration::from_secs(30);
 /// takes a blocking thread to publish its notice line, but only ONE at a time
 /// for each sandbox (the notice's lock is taken first), so one sandbox's flood
 /// of stalled names holds at most `MAX_INFLIGHT_EGRESS` + 1 = 257 of the
-/// runtime's 512 blocking threads, which the VM backends share. The value is
-/// `HEAD_READ_DEADLINE`'s (the #786 review's F6; the operator's ruling
-/// rr-main-findings-2).
+/// runtime's 512 blocking threads, which the VM backends share. Each further
+/// sandbox refused at the same time adds one, so 256 container sandboxes at
+/// once can still hold all 512. The value is `HEAD_READ_DEADLINE`'s (the #786
+/// review's F6; the operator's ruling rr-main-findings-2).
 const RESOLVE_DEADLINE: Duration = Duration::from_secs(30);
 
 /// Upper bound on egress connections served concurrently across every
@@ -402,10 +403,11 @@ impl EgressProxy {
     }
 
     /// Drop a sandbox's egress policy at destroy time. Idempotent. On the
-    /// container tier the call that drops the entry also waits for a refusal
-    /// notice being written, and none is written after it returns: that caller
-    /// removes the control directory next (owed/release-readiness/t13/54). A
-    /// call that finds no entry does not wait.
+    /// container tier the call that drops the entry also ends the sandbox's
+    /// refusal notice: no write of it starts any more, and this waits, 5 s at
+    /// most, for one that has started. That caller removes the control
+    /// directory next (owed/release-readiness/t13/54). A call that finds no
+    /// entry does not wait.
     pub async fn unregister_sandbox_policy(&self, sandbox_id: SandboxId) {
         if let Some(entry) = self.registry.unregister(sandbox_id).await {
             entry.notice.close().await;
