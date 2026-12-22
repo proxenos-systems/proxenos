@@ -24,7 +24,7 @@
 #       --binary proxd --binary proxenos-test-client \
 #       [--from <dir>] [--out <dir>] [--extra <path>] [--signed <json>] \
 #       [--firecracker <dir>] [--sbom <cargo-sbom spdx json>] \
-#       [--licences <third-party licence texts>]
+#       [--licences <third-party licence texts>] [--guest <guest archive>]
 #
 #   --os/--arch  REQUIRED. Bundle identity; `selfhost` refuses a bundle whose
 #                manifest does not match the running host. That check happens
@@ -60,10 +60,19 @@
 #                it, the script generates the file itself when cargo-about
 #                and node are on PATH.
 #
+#   --guest      Repeatable. An archive of a guest image embedded in proxd, with
+#                the licence texts and the package list its build.sh wrote beside
+#                it (tools/licences/guest-licences.sh; owed release-readiness
+#                t13/72). Shipped as licenses/GUEST-LICENSES.txt and
+#                licenses/guest-packages/. Every guest the --os embeds must be
+#                named: linux proxenos-base-image and proxenos-firecracker-guest,
+#                macos proxenos-macos-guest, windows proxenos-windows-guest.
+#
 # Environment: PROXENOS_REQUIRE_SPDX_SBOM=1 requires --sbom and refuses to
 # fall back to the lockfile SBOM (every CI producer sets it).
-# Without the licence texts (from --licences or generated here) the script
-# refuses (rr-licence-texts-12): a bundle carries no marker of where it goes.
+# Without the licence texts (from --licences or generated here), or without its
+# guests' (--guest), the script refuses (rr-licence-texts-12): a bundle carries
+# no marker of where it goes.
 # PROXENOS_ALLOW_NO_LICENCES=1 opts out, for a hand-packaged bundle bound for
 # one of the house's own seats only; PROXENOS_REQUIRE_LICENCES=1 (every CI
 # producer) overrides it.
@@ -77,7 +86,7 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 OS="" ARCH="" FROM="" OUT="" SIGNED="null" FC_DIR="" SBOM_IN="" LICENCES_IN=""
-BINARIES=() EXTRAS=()
+BINARIES=() EXTRAS=() GUESTS=()
 
 die() { echo "package-proxd-bundle.sh: $*" >&2; exit 1; }
 
@@ -107,6 +116,7 @@ while [[ $# -gt 0 ]]; do
         --firecracker) FC_DIR="${2:?--firecracker needs a value}"; shift 2 ;;
         --sbom)   SBOM_IN="${2:?--sbom needs a value}"; shift 2 ;;
         --licences) LICENCES_IN="${2:?--licences needs a value}"; shift 2 ;;
+        --guest) GUESTS+=("${2:?--guest needs a value}"); shift 2 ;;
         *) die "unknown argument: $1" ;;
     esac
 done
@@ -128,6 +138,24 @@ fi
 if [[ "$OS" == "linux" ]]; then
     [[ " ${BINARIES[*]} " == *" proxenos-factor "* ]] \
         || die "a linux bundle must carry --binary proxenos-factor (cargo build --release -p proxenos-factor; it links pcsc-lite)"
+fi
+
+# And a bundle carries the licence texts of every guest image in its proxd.
+case "$OS" in
+    linux)   guests_needed=(proxenos-base-image proxenos-firecracker-guest) ;;
+    macos)   guests_needed=(proxenos-macos-guest) ;;
+    windows) guests_needed=(proxenos-windows-guest) ;;
+    *)       guests_needed=() ;;
+esac
+guests_given=" "
+for guest in ${GUESTS[@]+"${GUESTS[@]}"}; do
+    guests_given+="$(basename "$guest" .tar.zst) "
+done
+if [[ ${#GUESTS[@]} -gt 0 || "${PROXENOS_ALLOW_NO_LICENCES:-}" != "1" || "${PROXENOS_REQUIRE_LICENCES:-}" == "1" ]]; then
+    for guest in ${guests_needed[@]+"${guests_needed[@]}"}; do
+        [[ "$guests_given" == *" ${guest} "* ]] \
+            || die "a ${OS} bundle must carry the licence texts of ${guest}: name its archive with --guest (PROXENOS_ALLOW_NO_LICENCES=1 for a bundle bound for the house's own seats only)"
+    done
 fi
 
 FROM="${FROM:-${CARGO_TARGET_DIR:-${REPO_ROOT}/target}/release}"
@@ -298,6 +326,12 @@ if [[ -s "$LICENCES_OUT" ]]; then
     echo "    licence licenses/THIRD-PARTY-LICENSES.txt"
 else
     echo "package-proxd-bundle.sh: WARNING: no third-party licence texts; this bundle must not leave the PBC (t13/59)" >&2
+fi
+if [[ ${#GUESTS[@]} -gt 0 ]]; then
+    "${REPO_ROOT}/tools/licences/stage-guest-licences.sh" "${PAYLOAD}/licenses" "${GUESTS[@]}"
+    echo "    licence licenses/GUEST-LICENSES.txt (${#GUESTS[@]} guest image(s))"
+else
+    echo "package-proxd-bundle.sh: WARNING: no guest images' licence texts; this bundle must not leave the PBC (t13/72)" >&2
 fi
 
 # `selfhost` travels WITH the bundle so an artifact-only seat needs no checkout

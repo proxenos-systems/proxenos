@@ -22,13 +22,18 @@ A DMG or AppImage built by hand with the local scripts (`scripts/build-app-dmg-m
 
     cargo install --locked cargo-about --version 0.9.3 --features cli
 
-A notarized DMG (`NOTARIZE=1`) and every AppImage refuse to build without it.
+A notarized DMG (`NOTARIZE=1`) and every AppImage refuse to build without it. They also refuse
+without the licence texts of the guest images in `proxd`. Each guest's `build.sh` writes those beside
+its archive, so build the guest first (`OUT_DIR=<dir> WORKSPACE_DIR=<repo> assets/<guest>/build.sh`)
+and name the archive: `PROXENOS_PREBUILT_MACOS_GUEST_IMAGE` for the DMG,
+`PROXENOS_PREBUILT_BASE_IMAGE` and `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE` for the AppImage.
 
 The first `vX.Y.Z-rc.N` tag is the first run of three things in release.yml: its licence wiring
 (the `licence-texts` job, and the DMG and AppImage jobs that download its files), its one frontend
 build (the `app-frontend` job, whose files both signing jobs ship), and its downloads by artifact id. Before publishing
 that draft, check that `Proxenos.app/Contents/Resources/THIRD-PARTY-LICENSES.txt` and the
-AppImage's `usr/share/licenses/proxenos/THIRD-PARTY-LICENSES.txt` are present and non-empty.
+AppImage's `usr/share/licenses/proxenos/THIRD-PARTY-LICENSES.txt` are present and non-empty, and
+that `GUEST-LICENSES.txt` is beside each.
 If that run fails partway, its re-run is the first try of §3's steps: note what happened.
 
 At every tag, read the `licence-texts` job's summary. A "Lapsed licence clarifications" table

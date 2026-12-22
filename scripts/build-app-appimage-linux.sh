@@ -309,6 +309,20 @@ else
     exit 1
 fi
 
+# The guest images' licence texts and package lists (owed release-readiness
+# t13/72), from beside the two archives embedded in proxd. The same opt-out as
+# above.
+if [[ "${PROXENOS_ALLOW_NO_LICENCES:-}" == "1" && "${PROXENOS_REQUIRE_LICENCES:-}" != "1" ]]; then
+    echo "build-app-appimage-linux.sh: WARNING: PROXENOS_ALLOW_NO_LICENCES=1: no guest images' licence texts; this AppImage must not leave the PBC (t13/72)" >&2
+elif [[ -n "${PROXENOS_PREBUILT_BASE_IMAGE:-}" && -n "${PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE:-}" ]]; then
+    echo "==> adding the guest images' licence texts"
+    "${REPO_ROOT}/tools/licences/stage-guest-licences.sh" "${APPDIR}/usr/share/licenses/proxenos" \
+        "${PROXENOS_PREBUILT_BASE_IMAGE}" "${PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE}"
+else
+    echo "build-app-appimage-linux.sh: an AppImage ships its guest images' licence texts: build both guests first (assets/base-image/build.sh, assets/firecracker-guest/build.sh) and set PROXENOS_PREBUILT_BASE_IMAGE and PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE to their archives (PROXENOS_ALLOW_NO_LICENCES=1 for an internal build only)" >&2
+    exit 1
+fi
+
 # The AppArmor profile template for proxd (docs/future/0278). The app fills in
 # the stable proxd's path and writes it to <state_dir>/apparmor/proxd for the
 # user to load as root (systemd.rs `deploy_bundled_copies`); like the VMM, it

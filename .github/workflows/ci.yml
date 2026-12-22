@@ -2259,7 +2259,10 @@ jobs:
         id: upload
         with:
           name: firecracker-guest-image
-          path: ${{ runner.temp }}/guest/proxenos-firecracker-guest.tar.zst
+          path: |
+            ${{ runner.temp }}/guest/proxenos-firecracker-guest.tar.zst
+            ${{ runner.temp }}/guest/proxenos-firecracker-guest-LICENSES.txt
+            ${{ runner.temp }}/guest/proxenos-firecracker-guest-packages.jsonl
           retention-days: 1
           if-no-files-found: error
       - name: Summary
@@ -2395,12 +2398,27 @@ jobs:
           img="${RUNNER_TEMP}/guest/proxenos-firecracker-guest.tar.zst"
           [ -s "$img" ] || { echo "guest image artifact missing or empty: $img"; exit 1; }
           echo "PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE=$img" >> "$GITHUB_ENV"
+      - name: Build the base image
+        # In a step of its own, not in build.rs: its licence texts and package
+        # list then lie beside the archive at a known path, and the bundle
+        # carries them (owed release-readiness t13/72). build.rs copies the
+        # archive through the hatch. Docker is preinstalled here. Run as
+        # build.rs runs it: without cargo's two target variables. -s, not -f:
+        # an empty archive would ship a proxd with no container image.
+        env:
+          OUT_DIR: ${{ runner.temp }}/base-image
+          WORKSPACE_DIR: ${{ github.workspace }}
+        run: |
+          mkdir -p "$OUT_DIR"
+          env -u CARGO_TARGET_DIR -u CARGO_BUILD_TARGET assets/base-image/build.sh
+          img="${OUT_DIR}/proxenos-base-image.tar.zst"
+          [ -s "$img" ] || { echo "base image missing or empty: $img"; exit 1; }
+          echo "PROXENOS_PREBUILT_BASE_IMAGE=$img" >> "$GITHUB_ENV"
       - name: Build proxd + proxenos-test-client + proxenos-ssh + proxenos-factor (release, real base image + Firecracker guest)
-        # No PROXENOS_PREBUILT_BASE_IMAGE: build.rs builds the REAL base image
-        # via Docker (preinstalled here), so the published proxd can create
-        # sandboxes. Zstd level stays at build.sh's default 12 (~7s) — level 22
-        # buys ~13 MB for ~250-280s and is a shipped-release cost, not a
-        # per-merge one.
+        # The REAL base image, from the step above, so the published proxd can
+        # create sandboxes. Its zstd level stays at build.sh's default 12 (~7s):
+        # level 22 buys ~13 MB for ~250-280s and is a shipped-release cost, not
+        # a dev bundle's.
         #
         # proxenos-test-client is not optional packaging garnish: selfhost's
         # register_backend is guarded on it being executable, so a bundle
@@ -2449,6 +2467,8 @@ jobs:
           PROXENOS_REQUIRE_SPDX_SBOM=1 scripts/package-proxd-bundle.sh \
             --sbom "${RUNNER_TEMP}/bundle-sbom/cargo-sbom.spdx.json" \
             --licences "${RUNNER_TEMP}/licence-texts/proxd-linux.txt" \
+            --guest "$PROXENOS_PREBUILT_BASE_IMAGE" \
+            --guest "$PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE" \
             --os linux --arch x86_64 \
             --binary proxd --binary proxenos-test-client \
             --binary proxenos-ssh --binary proxenos-factor \
@@ -2560,7 +2580,10 @@ jobs:
         id: upload
         with:
           name: macos-guest-image
-          path: ${{ runner.temp }}/guest/proxenos-macos-guest.tar.zst
+          path: |
+            ${{ runner.temp }}/guest/proxenos-macos-guest.tar.zst
+            ${{ runner.temp }}/guest/proxenos-macos-guest-LICENSES.txt
+            ${{ runner.temp }}/guest/proxenos-macos-guest-packages.jsonl
           retention-days: 1
           if-no-files-found: error
 
@@ -2669,6 +2692,7 @@ jobs:
           PROXENOS_REQUIRE_SPDX_SBOM=1 scripts/package-proxd-bundle.sh \
             --sbom "${RUNNER_TEMP}/bundle-sbom/cargo-sbom.spdx.json" \
             --licences "${RUNNER_TEMP}/licence-texts/proxd-macos.txt" \
+            --guest "$PROXENOS_PREBUILT_MACOS_GUEST_IMAGE" \
             --os macos --arch arm64 \
             --binary proxd --binary proxenos-test-client \
             --binary proxenos-ssh --binary proxenos-approval \
@@ -2833,7 +2857,10 @@ jobs:
         id: upload
         with:
           name: windows-guest-image
-          path: ${{ runner.temp }}/guest/proxenos-windows-guest.tar.zst
+          path: |
+            ${{ runner.temp }}/guest/proxenos-windows-guest.tar.zst
+            ${{ runner.temp }}/guest/proxenos-windows-guest-LICENSES.txt
+            ${{ runner.temp }}/guest/proxenos-windows-guest-packages.jsonl
           retention-days: 1
           if-no-files-found: error
 
@@ -2937,6 +2964,7 @@ jobs:
           PROXENOS_REQUIRE_SPDX_SBOM=1 scripts/package-proxd-bundle.sh \
             --sbom "${RUNNER_TEMP}/bundle-sbom/cargo-sbom.spdx.json" \
             --licences "${RUNNER_TEMP}/licence-texts/proxd-windows.txt" \
+            --guest "$PROXENOS_PREBUILT_WINDOWS_GUEST_IMAGE" \
             --os windows --arch x86_64 \
             --binary proxd.exe --binary proxenos-test-client.exe \
             --binary proxenos-ssh.exe --binary proxenos-hcs-helper.exe \

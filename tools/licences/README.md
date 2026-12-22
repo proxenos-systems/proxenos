@@ -57,3 +57,7 @@ upstream's, unchanged: Bun's `LICENSE.md` at `bun-v1.4.4`; `COPYING`, `LICENSES/
 and `LICENSES/exceptions/Linux-syscall-note` of Linux 6.6.87; musl 1.2.5's `COPYRIGHT`, the version
 Rust 1.98.0 builds its musl targets with (`src/ci/docker/scripts/musl.sh` in rust-lang/rust). Node.js's
 `LICENSE` is read from the pinned donor image.
+
+`stage-guest-licences.sh` puts those texts and package lists into what we ship: `GUEST-LICENSES.txt`
+and `guest-packages/`, beside `THIRD-PARTY-LICENSES.txt`. `package-proxd-bundle.sh` and the DMG and
+AppImage scripts call it, and refuse without them under the same rules as for the crates' texts.

@@ -6,7 +6,9 @@
 # secreview S23, F4max-4): a Linux bundle without proxenos-factor (P7-15) and
 # a macOS bundle without proxenos-approval (P6-6) are refused BY NAME, before
 # anything is read or written. Every CI producer passes its helper, so only
-# this table sees the refusal fire.
+# this table sees the refusal fire. So is a bundle that does not name every guest
+# image its proxd embeds (owed release-readiness t13/72). The last rows run
+# tools/licences/stage-guest-licences.sh on made-up records.
 #
 # Each call names a --from that does not exist: without the refusal the
 # script dies there instead, with another message, and each row's control
@@ -20,6 +22,7 @@ PACKAGE="${PACKAGE_UNDER_TEST:-$here/package-proxd-bundle.sh}"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/package-helpers-test.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 fails=0
+unset PROXENOS_ALLOW_NO_LICENCES PROXENOS_REQUIRE_LICENCES
 
 # row <name> <want stderr substring> <args...>: the call must fail, saying it.
 row() {
@@ -38,12 +41,54 @@ row() {
 
 row linux-without-factor 'a linux bundle must carry --binary proxenos-factor' \
   --os linux --arch x86_64 --binary proxd
+linux_guests=(--guest g/proxenos-base-image.tar.zst --guest g/proxenos-firecracker-guest.tar.zst)
 row linux-with-factor-reaches-from '--from is not a directory' \
-  --os linux --arch x86_64 --binary proxd --binary proxenos-factor
+  --os linux --arch x86_64 --binary proxd --binary proxenos-factor "${linux_guests[@]}"
 row macos-without-approval 'a macos bundle must carry --binary proxenos-approval' \
   --os macos --arch aarch64 --binary proxd
 row macos-with-approval-reaches-from '--from is not a directory' \
-  --os macos --arch aarch64 --binary proxd --binary proxenos-approval
+  --os macos --arch aarch64 --binary proxd --binary proxenos-approval \
+  --guest g/proxenos-macos-guest.tar.zst
+
+row linux-without-firecracker-guest 'licence texts of proxenos-firecracker-guest' \
+  --os linux --arch x86_64 --binary proxd --binary proxenos-factor "${linux_guests[@]:0:2}"
+row linux-without-base-image 'licence texts of proxenos-base-image' \
+  --os linux --arch x86_64 --binary proxd --binary proxenos-factor "${linux_guests[@]:2:2}"
+row macos-with-another-guest 'licence texts of proxenos-macos-guest' \
+  --os macos --arch aarch64 --binary proxd --binary proxenos-approval "${linux_guests[@]}"
+row windows-without-guest 'licence texts of proxenos-windows-guest' \
+  --os windows --arch x86_64 --binary proxd.exe
+PROXENOS_ALLOW_NO_LICENCES=1 row windows-opted-out-reaches-from '--from is not a directory' \
+  --os windows --arch x86_64 --binary proxd.exe
+PROXENOS_ALLOW_NO_LICENCES=1 PROXENOS_REQUIRE_LICENCES=1 row windows-opt-out-overridden \
+  'licence texts of proxenos-windows-guest' --os windows --arch x86_64 --binary proxd.exe
+
+# stage <name> <want exit> <want text in the output or stderr> <archive...>
+STAGE_SCRIPT="${STAGE_UNDER_TEST:-$here/../tools/licences/stage-guest-licences.sh}"
+stage() {
+  local name="$1" want_rc="$2" want="$3" rc=0
+  shift 3
+  "$BASH" "$STAGE_SCRIPT" "$tmp/staged-$name" "$@" 2>"$tmp/err" || rc=$?
+  if [ "$rc" -eq "$want_rc" ] \
+    && grep -Fqs -- "$want" "$tmp/err" "$tmp/staged-$name/GUEST-LICENSES.txt"; then
+    printf 'PASS  %s\n' "$name"
+  else
+    printf 'FAIL  %s (exit %s, wanted %s and: %s)\n' "$name" "$rc" "$want_rc" "$want"; fails=$((fails + 1))
+    while IFS= read -r l; do printf '    | %s\n' "$l"; done <"$tmp/err"
+  fi
+}
+for g in one two three; do
+  for f in ".tar.zst" "-LICENSES.txt" "-packages.jsonl"; do echo "$g$f" >"$tmp/$g$f"; done
+done
+stage stage-both 0 'two-LICENSES.txt' "$tmp/one.tar.zst" "$tmp/two.tar.zst"
+for f in GUEST-LICENSES.txt guest-packages/one-packages.jsonl guest-packages/two-packages.jsonl; do
+  [ -s "$tmp/staged-stage-both/$f" ] || { echo "FAIL  stage-both left no $f"; fails=$((fails + 1)); }
+done
+: >"$tmp/three-LICENSES.txt"
+stage stage-empty-texts 1 'three-LICENSES.txt: missing or empty' "$tmp/one.tar.zst" "$tmp/three.tar.zst"
+rm "$tmp/two-packages.jsonl"
+stage stage-no-package-list 1 'two-packages.jsonl: missing or empty' "$tmp/two.tar.zst"
+stage stage-nothing-named 1 'no guest archive named'
 
 if [ -e "$tmp/out" ]; then echo "FAIL  nothing-written ($tmp/out exists)"; fails=$((fails + 1)); fi
 if [ "$fails" -ne 0 ]; then echo "test-package-bundle-helpers: $fails row(s) FAILED"; exit 1; fi

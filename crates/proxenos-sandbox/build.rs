@@ -123,9 +123,12 @@ fn build_linux_base_image(workspace_dir: &Path, out_dir: &Path, target_os: &str)
 
     let artifact = "proxenos-base-image.tar.zst";
 
-    // Dev-only escape hatch: if `PROXENOS_PREBUILT_BASE_IMAGE` points
-    // at an existing `.tar.zst`, copy it into OUT_DIR and skip the
-    // podman build.
+    // If `PROXENOS_PREBUILT_BASE_IMAGE` points at an existing
+    // `.tar.zst`, copy it into OUT_DIR and skip the podman build. The
+    // Linux jobs that ship proxd build the image in a step of their own
+    // and pass it in here, to keep the licence texts written beside it
+    // (owed/release-readiness/t13/72). Only existence is checked: an
+    // empty file ships a proxd with no container image.
     println!("cargo:rerun-if-env-changed=PROXENOS_PREBUILT_BASE_IMAGE");
     if let Ok(prebuilt) = std::env::var("PROXENOS_PREBUILT_BASE_IMAGE") {
         copy_prebuilt(&prebuilt, out_dir, artifact);

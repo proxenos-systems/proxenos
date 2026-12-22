@@ -387,12 +387,17 @@ change):
 ```
 # Linux rootfs with its licence texts (2026-12-22) — the image keeps every
 # package's copyright file (owed/release-readiness/t13/72), so the rootfs hash
-# in the next block is the recipe before this one. Built once by build.sh in a
+# in the next block is the recipe before this one. Built by build.sh in a
 # rust:1.98-trixie container on a Mac (Docker 29.10.2, x86_64 emulated, zstd
-# level 12):
+# level 12, layers cached), once from build.rs and once from a shell, with the
+# same result:
 #     proxenos-base-image.tar.zst
-#       49e71caef6e7937ad05801530969b1638dbb7ee35e8afbc717e697a71725a675
-#       126,184,014 bytes
+#       399475fc93e8edb2d39518af7e610ccd1e430d3fa802a9c5eae4a1501752ae10
+#       126,178,721 bytes
+# build.sh unpacks the rootfs under OUT_DIR, so OUT_DIR has to be on a
+# case-sensitive Linux file system. With OUT_DIR on a folder shared from macOS,
+# the same build merged directories such as terminfo/A and terminfo/a, changed
+# file modes and gave another hash, with no error.
 #
 # Linux-built images linked with rust-lld (2026-12-21) — the recipe of
 # `1a057c92` (owed/release-readiness/t9/03). Each image was built twice on Odin

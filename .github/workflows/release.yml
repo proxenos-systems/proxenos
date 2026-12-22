@@ -209,7 +209,10 @@ jobs:
         id: upload
         with:
           name: macos-guest-image
-          path: ${{ runner.temp }}/guest/proxenos-macos-guest.tar.zst
+          path: |
+            ${{ runner.temp }}/guest/proxenos-macos-guest.tar.zst
+            ${{ runner.temp }}/guest/proxenos-macos-guest-LICENSES.txt
+            ${{ runner.temp }}/guest/proxenos-macos-guest-packages.jsonl
           retention-days: 1
           if-no-files-found: error
 
@@ -267,7 +270,10 @@ jobs:
         id: upload
         with:
           name: firecracker-guest-image
-          path: ${{ runner.temp }}/guest/proxenos-firecracker-guest.tar.zst
+          path: |
+            ${{ runner.temp }}/guest/proxenos-firecracker-guest.tar.zst
+            ${{ runner.temp }}/guest/proxenos-firecracker-guest-LICENSES.txt
+            ${{ runner.temp }}/guest/proxenos-firecracker-guest-packages.jsonl
           retention-days: 1
           if-no-files-found: error
 
@@ -678,11 +684,34 @@ jobs:
         with:
           artifact-ids: ${{ needs.app-frontend.outputs.artifact-id }}
           path: ${{ runner.temp }}/app-frontend
+      - name: Build the base image
+        # In a step of its own, not in build.rs: its licence texts and package
+        # list then lie beside the archive at a known path, and the bundle
+        # carries them (owed release-readiness t13/72). build.rs copies the
+        # archive through the hatch. Docker is preinstalled here. Run as
+        # build.rs runs it: without cargo's two target variables. -s, not -f:
+        # an empty archive would ship a proxd with no container image.
+        env:
+          OUT_DIR: ${{ runner.temp }}/base-image
+          WORKSPACE_DIR: ${{ github.workspace }}
+          # Max-compression base image for SHIPPED artifacts only. build.sh
+          # defaults to level 12 (~7s) because that cost is paid on every cold
+          # dev + CI build; 22 costs ~4 min more but is paid once per release
+          # and keeps user-facing downloads at their current size — the tar is
+          # include_bytes!'d into proxd, so it rides in the AppImage and in
+          # every signed updater package built from it.
+          PROXENOS_BASE_IMAGE_ZSTD_LEVEL: "22"
+        run: |
+          mkdir -p "$OUT_DIR"
+          env -u CARGO_TARGET_DIR -u CARGO_BUILD_TARGET assets/base-image/build.sh
+          img="${OUT_DIR}/proxenos-base-image.tar.zst"
+          [ -s "$img" ] || { echo "base image missing or empty: $img"; exit 1; }
+          echo "PROXENOS_PREBUILT_BASE_IMAGE=$img" >> "$GITHUB_ENV"
       - name: Build + sign the AppImage (real embedded base image + Firecracker guest)
         # CREATE_UPDATER_ARTIFACTS emits the signed .AppImage.tar.gz + .sig (the
-        # Linux half of latest.json); tauri auto-signs via the env key. No
-        # PROXENOS_PREBUILT_BASE_IMAGE: build.rs builds the real base image via
-        # Docker (preinstalled) so the bundled proxd can create sandboxes.
+        # Linux half of latest.json); tauri auto-signs via the env key. The
+        # step above built the real base image, so the bundled proxd can create
+        # sandboxes.
         env:
           CREATE_UPDATER_ARTIFACTS: "1"
           # The AppImage's third-party licence texts, from licence-texts (no
@@ -692,13 +721,6 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           APPIMAGE_EXTRACT_AND_RUN: "1"
-          # Max-compression base image for SHIPPED artifacts only. build.sh
-          # defaults to level 12 (~7s) because that cost is paid on every cold
-          # dev + CI build; 22 costs ~4 min more but is paid once per release
-          # and keeps user-facing downloads at their current size — the tar is
-          # include_bytes!'d into proxd, so it rides in this AppImage and in
-          # every signed updater package built from it.
-          PROXENOS_BASE_IMAGE_ZSTD_LEVEL: "22"
           # app-frontend's build, so tauri builds none of its own.
           PROXENOS_PREBUILT_APP_DIST: ${{ runner.temp }}/app-frontend/dist
           # Keeps the dev-only Critic pane out of any frontend this step would build:
@@ -745,6 +767,8 @@ jobs:
           PROXENOS_REQUIRE_SPDX_SBOM=1 scripts/package-proxd-bundle.sh \
             --sbom "${RUNNER_TEMP}/bundle-sbom/cargo-sbom.spdx.json" \
             --licences "${RUNNER_TEMP}/licence-texts/proxd-linux.txt" \
+            --guest "$PROXENOS_PREBUILT_BASE_IMAGE" \
+            --guest "$PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE" \
             --os linux --arch x86_64 \
             --binary proxd --binary proxenos-test-client --binary proxenos-factor \
             --firecracker "${RUNNER_TEMP}/fc-vmm" \
