@@ -128,7 +128,8 @@ impl RowMutation {
             Self::None { .. } => "ignored",
             Self::Renew { .. } => "renewed",
             Self::Deactivate | Self::DeactivateLater { .. } => "deactivated",
-            Self::Touch | Self::Revive => "touched",
+            Self::Revive => "revived",
+            Self::Touch => "touched",
         }
     }
 }
@@ -706,8 +707,12 @@ mod tests {
             .label(),
             RowMutation::Deactivate.label(),
             RowMutation::Touch.label(),
+            RowMutation::Revive.label(),
         ];
-        assert_eq!(labels, ["ignored", "renewed", "deactivated", "touched"]);
+        assert_eq!(
+            labels,
+            ["ignored", "renewed", "deactivated", "touched", "revived"]
+        );
     }
 
     /// A renewal is defined by the PERIOD it carries, so one that Apple delivers
@@ -771,7 +776,6 @@ mod tests {
         // reversed it.
         late.signed_date = SIGNED_MS + 1;
         assert_eq!(decide(&late), RowMutation::Revive);
-        assert_eq!(RowMutation::Revive.label(), "touched");
     }
 
     /// A newer event for the period the row holds advances nothing: it must not

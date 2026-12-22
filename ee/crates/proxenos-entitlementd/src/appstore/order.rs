@@ -20,14 +20,17 @@
 //!
 //! Where a row does not end on the newest word about its latest purchase:
 //!
-//! - A purchase made later that ENDS sooner counts as an older one.
+//! - A purchase made later that ENDS sooner counts as an older one. Another
+//!   mesh cannot claim the row with it either, until a purchase that ends later.
 //! - A renewal-status notice signed after a reversed refund switches the row on
 //!   if it arrives before the refund, and not if it arrives after. On a row
 //!   that is off it still moves the signing time, so the reversed purchase's
 //!   copy counts only if Apple signed that copy after the notice.
-//! - A copy from ANOTHER mesh is refused if it names no later purchase and the
-//!   row is off, or if the row has no moves left
-//!   ([`crate::store::MAX_REBINDS_PER_PERIOD`]).
+//! - A copy from ANOTHER mesh is refused if it changes nothing here, so one of an
+//!   earlier purchase never moves a row; if it names no later purchase and the
+//!   row is off; or if the row has no moves left
+//!   ([`crate::store::MAX_REBINDS_PER_PERIOD`]). A mesh set up just after a
+//!   renewal is refused until its phone has fetched that renewal.
 //! - Some words never get here: a notice for a purchase no row holds, a word
 //!   whose app, product or environment this deployment does not admit, a
 //!   purchase notice or a phone's copy without a period, an unrevoked notice of

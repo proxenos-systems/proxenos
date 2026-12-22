@@ -62,7 +62,7 @@ struct NotificationRequest {
 /// Apple ignores our response body; it exists for operators and tests.
 #[derive(Serialize)]
 struct NotificationResponse {
-    /// `renewed` | `deactivated` | `touched` | `ignored`.
+    /// `renewed` | `deactivated` | `touched` | `ignored` | `revived`.
     outcome: &'static str,
     /// Present when nothing was written, naming which of the no-op cases it was.
     #[serde(skip_serializing_if = "Option::is_none")]
