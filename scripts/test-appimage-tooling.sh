@@ -42,10 +42,11 @@ chmod 0755 "$tmp/bin/curl" || instrument "no fake curl"
 export PATH="$tmp/bin:$PATH" FAKE_NAMES="$tmp/names"
 
 run=0 failed=0
-# row <name> <want: pass, or a substring of the refusal>: one call into a fresh
-# directory. A refusal must exit non-zero, say it, and leave nothing there.
+# row <name> <want: pass, or a substring of the refusal> [<another>]: one call
+# into a fresh directory. A refusal must exit non-zero, say each, and leave
+# nothing there.
 row() {
-  local name="$1" want="$2" rc=0 why=""
+  local name="$1" want="$2" also="${3:-}" rc=0 why=""
   run=$((run + 1))
   rm -rf "$tmp/out"; mkdir "$tmp/out"
   [ -z "${PLANT:-}" ] || : > "$tmp/out/planted"
@@ -56,6 +57,7 @@ row() {
   else
     [ "$rc" -ne 0 ] || why="exit 0"
     grep -Fq -- "$want" "$tmp/log" || why="$why; missing: $want"
+    [ -z "$also" ] || grep -Fq -- "$also" "$tmp/log" || why="$why; missing: $also"
     [ -n "${PLANT:-}" ] || [ -z "$(ls -A "$tmp/out")" ] || why="$why; files were installed"
   fi
   if [ -z "$why" ]; then printf 'PASS  %s\n' "$name"; return; fi
@@ -77,7 +79,7 @@ cp "$SUMS" "$tmp/full"
 
 row all-files-match pass
 for n in "${names[@]}"; do
-  WRONG="$n" row "wrong-byte $n" "  $n"
+  WRONG="$n" row "wrong-byte $n" "  $n" "do not match"
   DOWN="$n" row "download-fails $n" "could not download $n"
 done
 sed 1d "$tmp/full" > "$SUMS"

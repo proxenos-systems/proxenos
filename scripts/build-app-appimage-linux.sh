@@ -172,7 +172,10 @@ fi
 # guarantee), before the repack and again after it. The bytes are compared
 # before the script runs the AppImage: appimagetool copies the runtime file to its
 # front and writes one 16-byte digest into it, so no more than 16 bytes differ.
-RUNTIME_VERSION="$("${RUNTIME}" --appimage-version 2>&1)"
+RUNTIME_VERSION="$("${RUNTIME}" --appimage-version 2>&1)" || {
+    echo "build-app-appimage-linux.sh: the checked runtime does not report its version: ${RUNTIME_VERSION}" >&2
+    exit 1
+}
 check_runtime() {
     local size differ got
     size="$(stat -c %s "${RUNTIME}")"
