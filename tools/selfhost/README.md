@@ -284,7 +284,7 @@ The honest posture is "unattested test build, operator-acked":
   `branches/<name>`, then its commits, HEAD first, asking each for its
   `branch-bundles.yml` `workflow_dispatch` run on that branch. The first commit
   whose run has a successful `proxd-artifact-<os>` job **and a live artifact**
-  wins (branch bundles expire after 7 days, so an expired one is skipped, not
+  wins (branch bundles expire after 3 days, so an expired one is skipped, not
   downloaded). The workflow is dispatch-only, so HEAD is often newer than the
   last bundled commit: that prints a warning naming both and installs the
   bundled one, and the ack names the concrete run id. A rebase or force-push

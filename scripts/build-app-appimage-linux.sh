@@ -35,9 +35,9 @@
 #                                updater (needs TAURI_SIGNING_PRIVATE_KEY[_PASSWORD])
 #   PROXENOS_PREBUILT_BASE_IMAGE passed through to proxd's build.rs (skip the
 #                                podman rootfs rebuild; must be an ABSOLUTE path)
-#   APPIMAGE_OUT                 also copy the final .AppImage into this dir (CI
-#                                staging: one host-visible upload path wherever
-#                                CARGO_TARGET_DIR points)
+#   APPIMAGE_OUT                 also copy the final .AppImage into this dir (one
+#                                host-visible path wherever CARGO_TARGET_DIR
+#                                points); nothing in CI sets it now
 #   PROXENOS_APPIMAGE_UNOPTIMIZED=1  compile the WORKSPACE crates at opt-level 0
 #                                (dependencies stay optimized): a check build
 #                                (ci.yml sets it on every run but a push to
@@ -356,11 +356,11 @@ if [[ "${CREATE_UPDATER_ARTIFACTS:-0}" == "1" ]]; then
     rm -f "${KEYFILE}"
 fi
 
-# 6. CI staging (optional). ci.yml's upload step needs one path valid on both
-#    runner environments; on the self-hosted runner CARGO_TARGET_DIR points at
-#    a cache mount outside the workspace, so the in-target path isn't
-#    host-visible there. Optional so release.yml (which uploads the updater
-#    artifacts straight from the target dir) stays untouched.
+# 6. Staging (optional; nothing in CI sets APPIMAGE_OUT now). It gives the
+#    AppImage one path valid on both runner environments: on the self-hosted
+#    runner CARGO_TARGET_DIR points at a cache mount outside the workspace, so
+#    the in-target path isn't host-visible there. Optional so release.yml (which
+#    uploads the updater artifacts straight from the target dir) stays untouched.
 if [[ -n "${APPIMAGE_OUT:-}" ]]; then
     echo "==> staging the AppImage into ${APPIMAGE_OUT}"
     mkdir -p "${APPIMAGE_OUT}"

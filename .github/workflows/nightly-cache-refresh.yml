@@ -149,7 +149,8 @@ jobs:
         run: scripts/ci-app-exec.sh cargo doc --no-deps -p proxenos-app --features desktop
       - name: Build the AppImage
         # No artifact upload: the build proving itself (and refilling the
-        # cache warm for the morning) is the product; the PR lane uploads.
+        # cache warm for the morning) is the product. ci.yml's lane uploads none
+        # either.
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
           # An internal build (a cache warm, never distributed): it carries no

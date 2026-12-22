@@ -487,8 +487,9 @@ links here rather than carrying the detail inline.
   merges. `push: main` stays because it carried the bundle producers, whose
   push run `tools/release/verify-close.sh` judged (since 2026-10-14 the
   producers run on a `workflow_dispatch` on `main` instead, and the push run
-  keeps the optimized AppImage and main's cache saves). `preflight` stays so that
-  push does not re-run the lanes: it skips them when a `merge_group` run's
+  builds the optimized AppImage, uploads none, and saves main's caches).
+  `preflight` stays so that push does not re-run the lanes: it skips them
+  when a `merge_group` run's
   latest `ci-gate` passed for that exact commit, or, failing that (no queue,
   or the API cannot say), when the merge tree equals the PR head's; anything
   else runs. It also refuses a `[skip ci]`-style directive in anything about

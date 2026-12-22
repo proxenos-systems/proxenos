@@ -29,8 +29,8 @@ name: Branch bundles
 #      keeps restore + verify but has no save and no gh-cache-delete eviction
 #      (so no `actions: write`) — a branch dispatch must not write shared
 #      cache state main's runs depend on;
-#   4. bundle retention 7 days (main: 14) — a branch bundle should not outlive
-#      its review cycle;
+#   4. guest-image-firecracker's upload has no event condition: this workflow
+#      never runs on a push;
 #   5. the summary names the branch and prints the
 #      `--from run:<id> --accept-unattested` install command instead of
 #      `--from latest`;
@@ -368,9 +368,8 @@ jobs:
             ${{ env.PROXD_BUNDLE }}
             ${{ env.PROXD_BUNDLE }}.sha256
           if-no-files-found: error
-          # Shorter than main's 14 (DRIFT CONTRACT delta 4): a branch bundle
-          # should not outlive its review cycle.
-          retention-days: 7
+          # As in ci.yml: `selfhost update` reads it, and prints this number.
+          retention-days: 3
       - name: Summary
         run: |
           bundle="$PROXD_BUNDLE"
@@ -546,8 +545,8 @@ jobs:
             ${{ env.PROXD_BUNDLE }}
             ${{ env.PROXD_BUNDLE }}.sha256
           if-no-files-found: error
-          # Shorter than main's 14 (DRIFT CONTRACT delta 4).
-          retention-days: 7
+          # Short on purpose, like the linux twin.
+          retention-days: 3
       - name: Summary
         run: |
           bundle="$PROXD_BUNDLE"
@@ -745,8 +744,8 @@ jobs:
             ${{ env.PROXD_BUNDLE }}
             ${{ env.PROXD_BUNDLE }}.sha256
           if-no-files-found: error
-          # Shorter than main's 14 (DRIFT CONTRACT delta 4).
-          retention-days: 7
+          # Short on purpose, like the linux twin.
+          retention-days: 3
       - name: Summary
         shell: bash
         run: |
