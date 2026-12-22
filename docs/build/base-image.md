@@ -90,8 +90,9 @@ Node + Bun) are pinned in `assets/macos-guest/Containerfile`,
 `assets/windows-guest/Containerfile`, and
 `assets/firecracker-guest/Containerfile` — bump each pin in lockstep across
 all four files. The Debian digest is also the build container of
-`assets/firecracker-guest/build-kernel.sh`; bump it there too (that moves the
-CI kernel-cache key, so the next `main` run rebuilds the kernel once).
+`assets/firecracker-guest/build-kernel.sh` and
+`assets/windows-guest/build-kernel.sh`; bump it there too (that moves the CI
+kernel-cache keys, so the next `main` run of each job rebuilds its kernel once).
 
 To bump:
 
