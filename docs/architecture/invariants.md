@@ -2482,7 +2482,9 @@ See also `docs/architecture/sandboxing.md`,
   `PROBE_TIMEOUT` is per-request, not per-loop, so nothing else would stop the
   spin inside the daemon's single reconcile task), and the follow is capped at
   `MAX_PAGES = 32`. Pools preserved via `record_backend_probe(false)` in every
-  one of those cases.
+  one of those cases. `lmstudio.rs` and `mlx.rs` `Err` on an empty list too, read
+  before the generative filter: a list that names only non-generative models is a
+  complete answer, and pools it no longer names are removed.
 - **LM Studio is a `Local`, dual-flavor backend** (v1.0/phase-9). `BackendKind::
   LmStudio` is `SovereigntyClass::Local` and `flavor_admits_kind` admits it on
   **both** `ApiFlavor` arms — because LM Studio serves a native Anthropic
@@ -2502,8 +2504,9 @@ See also `docs/architecture/sandboxing.md`,
   `crate::origin` helper from the stored `/v1` base — the second user that
   justified hoisting it out of `mlx.rs`; inference still rides `/v1/...` unchanged)
   serves both: a connection failure → clean `reachable:false` (no-churn); a backend
-  that *answered* with a non-success status or unparseable body → `Err` (the
-  destructive-empty rule — never reachable-with-no-pools). Residency derives from
+  that *answered* with a non-success status, an unparseable body or an empty
+  model list → `Err` (the destructive-empty rule: such an answer never removes
+  pools). Residency derives from
   the **`loaded_instances`** array (non-empty → `Evictable`, empty → `PagedOut`);
   **`Resident` is reserved** — LM Studio exposes no pin/lock guarantee, and
   Amendment 07 forbids claiming a stronger fact than the source supports (so a
