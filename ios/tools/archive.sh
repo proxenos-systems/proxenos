@@ -56,6 +56,14 @@
 #   --print     resolve and check the settings, print the commands, build
 #               nothing; a team that is not the PBC team's id is reported,
 #               not refused, and a dirty tree is allowed
+#        ios/tools/archive.sh --check-archive PATH
+#   only judges PATH, an .xcarchive or an .ipa: it must carry NOTICE and the
+#   licence texts, as files and in the app's Settings page. It compares with
+#   what ios/mesh-cert-ffi/target/ holds NOW, and refuses when that holds no
+#   texts, so a build since the archive can make a good one refuse. Builds
+#   and signs nothing. An archive run makes the same check on its archive,
+#   before the export, and on the exported .ipa, before the record. The table
+#   over it is ios/tools/test-archive-licences.sh.
 # Env:
 #   DEVELOPER_DIR   defaulted to /Applications/Xcode.app when xcode-select
 #                   points at the Command Line Tools
@@ -71,7 +79,51 @@ PBC_TEAM="UFJ6SAQ6QR"
 FAIL_TAG="archive"
 # shellcheck source=ios/tools/lib.sh
 . "$REPO_ROOT/ios/tools/lib.sh"
-usage() { echo "usage: $0 <production|beta> [--build-number N] [--out DIR] [--print]" >&2; exit 2; }
+usage() { echo "usage: $0 <production|beta> [--build-number N] [--out DIR] [--print] | --check-archive PATH" >&2; exit 2; }
+
+# The app must carry the licence texts of what it links, NOTICE, and the
+# Settings page that shows both (owed t13/59), equal to what build-ios.sh
+# generated in target/ and to the repository's NOTICE. build-ios.sh refuses
+# without its tools, but Xcode links and copies whatever an opted-out build
+# left, so the finished app is what is judged.
+TEXTS="$REPO_ROOT/ios/mesh-cert-ffi/target/THIRD-PARTY-LICENSES.txt"
+check_app() { # <app dir> <what holds it> <what to do about a refusal>
+    local bundle="$1/Settings.bundle" i=0 want
+    [ -s "$TEXTS" ] || fail "no licence texts at $TEXTS to compare $2 with: run ios/mesh-cert-ffi/build-ios.sh; $3"
+    [ -d "$1" ] || fail "$2 holds no ${1##*/}; $3"
+    cmp -s "$TEXTS" "$bundle/THIRD-PARTY-LICENSES.txt" \
+        || fail "$2 does not carry this build's licence texts (Settings.bundle/THIRD-PARTY-LICENSES.txt is missing or differs from $TEXTS); $3"
+    cmp -s "$REPO_ROOT/NOTICE" "$bundle/NOTICE" \
+        || fail "$2 does not carry NOTICE (Settings.bundle/NOTICE is missing or differs from the repository's); $3"
+    [ "$(plutil -extract PreferenceSpecifiers.0.File raw -o - "$bundle/Root.plist" 2>/dev/null)" = Licences ] \
+        || fail "$2 has no Settings row that opens the licence page (Settings.bundle/Root.plist); $3"
+    for want in "$REPO_ROOT/NOTICE" "$TEXTS"; do
+        plutil -extract "PreferenceSpecifiers.$i.FooterText" raw -n -o - "$bundle/Licences.plist" 2>/dev/null | cmp -s - "$want" \
+            || fail "$2 has no Settings page holding ${want##*/} whole (Settings.bundle/Licences.plist); $3"
+        i=$((i + 1))
+    done
+}
+check_archive() { # <.xcarchive or .ipa> <what to do about a refusal>
+    local dir rc=0
+    case "$1" in
+        *.xcarchive) check_app "$1/Products/Applications/ProxenosRoot.app" "$1" "$2" ;;
+        *.ipa)
+            dir="$(mktemp -d "${TMPDIR:-/tmp}/proxenos-ipa.XXXXXX")" || fail "could not create a temp dir"
+            # A subshell, so the unpacked copy goes on a refusal too.
+            ( ditto -x -k "$1" "$dir" || fail "could not unpack $1; $2"
+                check_app "$dir/Payload/ProxenosRoot.app" "$1" "$2" ) || rc=$?
+            rm -rf "$dir"
+            [ "$rc" -eq 0 ] || exit "$rc" ;;
+        *) fail "$1 is neither an .xcarchive nor an .ipa" ;;
+    esac
+}
+
+if [ "${1:-}" = --check-archive ]; then
+    [ $# -eq 2 ] || usage
+    check_archive "$2" "it must not leave the PBC"
+    echo "archive.sh: $2 carries NOTICE and the licence texts, in its Settings page too (compared with what $TEXTS holds now)"
+    exit 0
+fi
 
 ring="${1:-}"
 [ $# -gt 0 ] && shift
@@ -238,7 +290,9 @@ if $PRINT_ONLY; then
     exit 0
 fi
 
-"$REPO_ROOT/ios/mesh-cert-ffi/build-ios.sh" || fail "ios/mesh-cert-ffi/build-ios.sh failed"
+# Required whatever the caller's environment says: an inherited opt-out must
+# not reach an archive.
+PROXENOS_REQUIRE_LICENCES=1 "$REPO_ROOT/ios/mesh-cert-ffi/build-ios.sh" || fail "ios/mesh-cert-ffi/build-ios.sh failed"
 
 /usr/libexec/PlistBuddy -c "Add :method string app-store-connect" \
     -c "Add :destination string export" \
@@ -248,10 +302,13 @@ fi
     "$OUT/ExportOptions.plist" >/dev/null || fail "could not write $OUT/ExportOptions.plist"
 
 "${archive_cmd[@]}" || fail "xcodebuild archive failed"
+check_archive "$archive" "nothing was exported"
 "${export_cmd[@]}" || fail "xcodebuild -exportArchive failed"
 
 ipa="$(find "$OUT/export" -maxdepth 1 -name '*.ipa' | head -1)"
 [ -n "$ipa" ] || fail "the export wrote no .ipa under $OUT/export"
+# Before the record: a refused .ipa has none.
+check_archive "$ipa" "do not upload it"
 # Computed first and checked: a command substitution inside the heredoc
 # would escape set -e and write an empty field into the record.
 xcode_version="$(xcodebuild -version | paste -sd' ' -)" || fail "xcodebuild -version failed"
