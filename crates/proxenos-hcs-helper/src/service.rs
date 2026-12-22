@@ -52,7 +52,8 @@
 //! the profile mismatch entirely and need no extra file or crate.
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::fs::File;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -76,6 +77,10 @@ pub const SERVICE_NAME: &str = "proxenos-hcs-helper";
 
 /// The friendly display name shown in `services.msc`.
 pub const SERVICE_DISPLAY_NAME: &str = "Proxenos HCS-lifecycle helper";
+
+/// The helper's folder under Program Files, and its exe's name there.
+const INSTALL_FOLDER: &str = "Proxenos";
+const INSTALLED_EXE: &str = "proxenos-hcs-helper.exe";
 
 /// The per-user daemon's logon scheduled-task name (see [`install_daemon_task`]).
 const DAEMON_TASK_NAME: &str = "Proxenos Daemon";
@@ -256,10 +261,101 @@ fn resolve_account(account: &str) -> Option<OsString> {
     }
 }
 
+/// Put a copy of the helper exe `source` in `folder` and return the copy's path.
+///
+/// Folder and copy are both made new, so their access lists are what the
+/// folder above hands down, never those of the source or of anything older. No
+/// permission is read. Whatever already has the folder's name is refused and
+/// left alone: this runs as administrator, and a user may be able to change
+/// what is there, so nothing is deleted.
+///
+/// If the copy, or a later step of the install, fails, the new folder stays, and
+/// the next install refuses it like any other.
+fn place_helper(source: &Path, folder: &Path) -> anyhow::Result<PathBuf> {
+    let installed = folder.join(INSTALLED_EXE);
+    let mut from = File::open(source).with_context(|| format!("open {}", source.display()))?;
+    // The first write, and the only check: it fails if anything has the name,
+    // a link included, so nothing can change between a look and an act.
+    if let Err(e) = std::fs::create_dir(folder) {
+        if e.kind() != std::io::ErrorKind::AlreadyExists {
+            return Err(e).with_context(|| format!("create {}", folder.display()));
+        }
+        // Not the advice below: it would have this exe deleted.
+        if installed
+            .canonicalize()
+            .is_ok_and(|there| source.canonicalize().is_ok_and(|this| this == there))
+        {
+            anyhow::bail!(
+                "{} is the installed copy. Run install-service from the new build, in another folder.",
+                installed.display()
+            );
+        }
+        anyhow::bail!(
+            "{} is already there. If the helper service is installed, run uninstall-service first. \
+             Move out anything you want to keep, delete the folder, then run install-service again.",
+            folder.display()
+        );
+    }
+    let mut copy = || -> std::io::Result<()> {
+        let mut to = File::create_new(&installed)?;
+        std::io::copy(&mut from, &mut to)?;
+        to.sync_all()
+    };
+    copy().with_context(|| format!("copy {} to {}", source.display(), installed.display()))?;
+    Ok(installed)
+}
+
+/// Copy `source` into `folder` and describe the service that runs the copy.
+/// Without a copy there is no description, so nothing can be registered.
+fn prepare_service(
+    name: &str,
+    source: &Path,
+    folder: &Path,
+    allow_sid: &str,
+    account: &str,
+    pipe: Option<&str>,
+) -> anyhow::Result<ServiceInfo> {
+    let mut launch_arguments = vec![
+        OsString::from("run-service"),
+        OsString::from("--allow-sid"),
+        OsString::from(allow_sid),
+    ];
+    if let Some(p) = pipe {
+        launch_arguments.push(OsString::from("--pipe"));
+        launch_arguments.push(OsString::from(p));
+    }
+    Ok(ServiceInfo {
+        name: OsString::from(name),
+        display_name: OsString::from(SERVICE_DISPLAY_NAME),
+        service_type: SERVICE_TYPE,
+        // Auto-start: the privileged helper must be up before the per-user daemon
+        // logs in and tries to delegate a VM-lifecycle call.
+        start_type: ServiceStartType::AutoStart,
+        error_control: ServiceErrorControl::Normal,
+        executable_path: place_helper(source, folder)?,
+        launch_arguments,
+        dependencies: vec![],
+        account_name: resolve_account(account),
+        account_password: None,
+    })
+}
+
 /// Install the helper as an auto-start Windows service (requires elevation — the
-/// SCM `CREATE_SERVICE` right). The ImagePath is `<this-exe> run-service
-/// --allow-sid <sid> [--pipe <p>]`, so the service starts the dispatcher and reads
-/// its config from those (reliable) ImagePath args.
+/// SCM `CREATE_SERVICE` right). This exe is first copied to
+/// `Program Files\Proxenos`, and the service runs that copy: the service starts
+/// as LocalSystem, and by default nobody but an administrator can change a file
+/// there or rename a folder above it (owed release-readiness/t9/20). A folder
+/// that is already there is refused (`place_helper`). The
+/// ImagePath is `<the copy> run-service --allow-sid <sid> [--pipe <p>]`, so the
+/// service starts the dispatcher and reads its config from those (reliable)
+/// ImagePath args.
+///
+/// **Not covered:** this exe, its folder and the folders above it. Nothing checks
+/// them. The copy is read from this exe's path, not from the running image, and
+/// this elevated process can load DLLs, and an `sc.exe`
+/// (`ensure_vmcompute_autostart`), from its own folder. So a user who can change
+/// any of these before or during the install can still decide what LocalSystem
+/// runs.
 ///
 /// `account` defaults to `LocalSystem` at the CLI layer. **Privilege floor:** the
 /// helper only needs the HCS VM-lifecycle rights, which `LocalSystem` has; the
@@ -276,36 +372,38 @@ fn resolve_account(account: &str) -> Option<OsString> {
 /// review W1), so the future
 /// Hyper-V-Administrators narrowing must revisit `connect_pipe`'s admitted set.
 pub fn install_service(allow_sid: &str, account: &str, pipe: Option<&str>) -> anyhow::Result<()> {
+    let folder = proxenos_hcs::program_files_dir()
+        .context("find the Program Files folder")?
+        .join(INSTALL_FOLDER);
+    let installed = install_service_in(SERVICE_NAME, &folder, allow_sid, account, pipe)?;
+
+    ensure_vmcompute_autostart();
+
+    tracing::info!(
+        service = SERVICE_NAME,
+        account,
+        exe = %installed.display(),
+        "installed helper service (auto-start); it runs the copy named here"
+    );
+    Ok(())
+}
+
+/// [`install_service`] under a chosen service name and folder, so the elevated
+/// test never touches the installed service. Returns the copy's path.
+fn install_service_in(
+    name: &str,
+    folder: &Path,
+    allow_sid: &str,
+    account: &str,
+    pipe: Option<&str>,
+) -> anyhow::Result<PathBuf> {
+    // Opened first: without elevation this fails before anything is copied.
     let manager_access = ServiceManagerAccess::CONNECT | ServiceManagerAccess::CREATE_SERVICE;
     let manager = ServiceManager::local_computer(None::<&str>, manager_access)
         .context("open the service control manager (requires elevation)")?;
 
-    let exe = std::env::current_exe().context("resolve the helper's own exe path")?;
-
-    let mut launch_arguments = vec![
-        OsString::from("run-service"),
-        OsString::from("--allow-sid"),
-        OsString::from(allow_sid),
-    ];
-    if let Some(p) = pipe {
-        launch_arguments.push(OsString::from("--pipe"));
-        launch_arguments.push(OsString::from(p));
-    }
-
-    let service_info = ServiceInfo {
-        name: OsString::from(SERVICE_NAME),
-        display_name: OsString::from(SERVICE_DISPLAY_NAME),
-        service_type: SERVICE_TYPE,
-        // Auto-start: the privileged helper must be up before the per-user daemon
-        // logs in and tries to delegate a VM-lifecycle call.
-        start_type: ServiceStartType::AutoStart,
-        error_control: ServiceErrorControl::Normal,
-        executable_path: exe,
-        launch_arguments,
-        dependencies: vec![],
-        account_name: resolve_account(account),
-        account_password: None,
-    };
+    let source = std::env::current_exe().context("resolve the helper's own exe path")?;
+    let service_info = prepare_service(name, &source, folder, allow_sid, account, pipe)?;
 
     let service = manager
         .create_service(&service_info, ServiceAccess::CHANGE_CONFIG)
@@ -316,15 +414,7 @@ pub fn install_service(allow_sid: &str, account: &str, pipe: Option<&str>) -> an
              Linux UVMs the per-user Proxenos daemon delegates over a scoped named pipe.",
         )
         .context("set the helper service description")?;
-
-    ensure_vmcompute_autostart();
-
-    tracing::info!(
-        service = SERVICE_NAME,
-        account,
-        "installed helper service (auto-start)"
-    );
-    Ok(())
+    Ok(service_info.executable_path)
 }
 
 /// Make the Host Compute Service (`vmcompute`) auto-start. It ships
@@ -363,13 +453,27 @@ fn ensure_vmcompute_autostart() {
 
 /// Stop (best-effort) + delete the helper Windows service (requires elevation).
 /// Idempotent enough for an operator: a missing service surfaces as an error from
-/// `open_service`, and an already-stopped service skips the stop.
+/// `open_service`, and an already-stopped service skips the stop. The copy
+/// [`install_service`] made stays (this exe may be that copy, and cannot
+/// delete itself). The next install refuses while its folder is there, so an
+/// administrator deletes the folder by hand first.
 pub fn uninstall_service() -> anyhow::Result<()> {
+    uninstall_service_named(SERVICE_NAME)?;
+    tracing::info!(
+        service = SERVICE_NAME,
+        "uninstalled helper service; its exe was not deleted. Before the next install-service, \
+         delete the Proxenos folder in Program Files if it is there"
+    );
+    Ok(())
+}
+
+/// [`uninstall_service`] for a chosen service name.
+fn uninstall_service_named(name: &str) -> anyhow::Result<()> {
     let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
         .context("open the service control manager (requires elevation)")?;
     let service_access = ServiceAccess::QUERY_STATUS | ServiceAccess::STOP | ServiceAccess::DELETE;
     let service = manager
-        .open_service(SERVICE_NAME, service_access)
+        .open_service(name, service_access)
         .context("open the helper service (is it installed?)")?;
 
     // Stop before delete so the binary isn't pinned by a running instance.
@@ -393,15 +497,14 @@ pub fn uninstall_service() -> anyhow::Result<()> {
         }
     }
 
-    service.delete().context("delete the helper service")?;
-    tracing::info!(service = SERVICE_NAME, "uninstalled helper service");
-    Ok(())
+    service.delete().context("delete the helper service")
 }
 
 /// Resolve the `proxd` path for the daemon logon task: an explicit `--proxd`
 /// argument wins (and must exist); otherwise a sibling `proxd.exe` next to the
-/// helper exe (the expected co-located install layout). No deeper search — the
-/// installer knows where it put `proxd`.
+/// helper exe that runs, as in a build's folder. The installed copy in Program
+/// Files has none beside it, so from there `--proxd` is needed. No deeper
+/// search — the installer knows where it put `proxd`.
 fn resolve_proxd_path(explicit: Option<&str>) -> anyhow::Result<PathBuf> {
     if let Some(p) = explicit {
         let path = PathBuf::from(p);
@@ -488,6 +591,249 @@ pub fn uninstall_daemon_task() -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A folder of the test's own, removed at drop.
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn new(name: &str) -> Self {
+            let path = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
+            std::fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    const EVERYONE: &str = "S-1-1-0";
+
+    /// Let Everyone change the file `path`, by an entry of its own.
+    fn open_to_everyone(path: &Path) {
+        let status = Command::new("icacls")
+            .arg(path)
+            .args(["/grant", &format!("*{EVERYONE}:F")])
+            .status()
+            .expect("INSTRUMENT: icacls runs");
+        assert!(status.success(), "INSTRUMENT: icacls /grant");
+        assert!(
+            allowed(path).iter().any(|sid| sid == EVERYONE),
+            "INSTRUMENT: the entry is on {}",
+            path.display()
+        );
+    }
+
+    /// [`prepare_service`] with the arguments these tests do not vary.
+    fn prepare(source: &Path, folder: &Path) -> anyhow::Result<ServiceInfo> {
+        prepare_service("test", source, folder, "S-1-5-18", "LocalSystem", None)
+    }
+
+    /// A downloaded helper that Everyone can change, in a folder of its own.
+    fn download(name: &str) -> (Folder, PathBuf) {
+        let downloads = Folder::new(name);
+        let source = downloads.0.join("helper-download.exe");
+        std::fs::write(&source, b"the new helper").unwrap();
+        open_to_everyone(&source);
+        (downloads, source)
+    }
+
+    /// The SIDs `path`'s access list lets in.
+    fn allowed(path: &Path) -> Vec<String> {
+        let read = proxenos_ipc::read_object_security(path).unwrap();
+        let dacl = read.security().dacl.clone().expect("a DACL");
+        dacl.into_iter()
+            .filter_map(|entry| match entry {
+                proxenos_ipc::DaclEntry::Allow { sid, .. } => Some(sid),
+                proxenos_ipc::DaclEntry::Deny => None,
+                proxenos_ipc::DaclEntry::Other(kind) => panic!("ACE type {kind}"),
+            })
+            .collect()
+    }
+
+    /// Owed release-readiness/t9/20: the service is described with the copy's
+    /// path, never the path the installer was run from. Everyone may change the
+    /// source; that entry does not reach the new folder or the new copy.
+    #[test]
+    fn the_service_runs_a_new_copy_in_a_new_folder() {
+        let (_downloads, source) = download("proxenos-t9-20-source");
+        let root = Folder::new("proxenos-t9-20-root");
+        let folder = root.0.join("Proxenos");
+
+        let info = prepare(&source, &folder).expect("prepared");
+        assert_eq!(info.executable_path, folder.join(INSTALLED_EXE));
+        assert_eq!(
+            std::fs::read(&info.executable_path).unwrap(),
+            b"the new helper"
+        );
+        for path in [&folder, &info.executable_path] {
+            let sids = allowed(path);
+            assert!(
+                !sids.iter().any(|sid| sid == EVERYONE),
+                "{path:?}: {sids:?}"
+            );
+        }
+    }
+
+    /// The installed copy cannot install itself: someone may have moved the
+    /// file there, and it would keep that person's right to change it.
+    #[test]
+    fn an_install_from_the_installed_copy_is_refused() {
+        let root = Folder::new("proxenos-t9-20-itself");
+        let folder = root.0.join("Proxenos");
+        std::fs::create_dir(&folder).unwrap();
+        let copy = folder.join(INSTALLED_EXE);
+        std::fs::write(&copy, b"moved here").unwrap();
+        let refusal = prepare(&copy, &folder).expect_err("refused").to_string();
+        assert_eq!(
+            refusal,
+            format!(
+                "{} is the installed copy. Run install-service from the new build, in another \
+                 folder.",
+                copy.display()
+            )
+        );
+        assert_eq!(std::fs::read(&copy).unwrap(), b"moved here");
+    }
+
+    /// Whatever has the folder's name already, a folder, a link or a file, is
+    /// refused and left as it was.
+    #[test]
+    fn anything_in_the_folders_place_is_refused_untouched() {
+        let (_downloads, source) = download("proxenos-t9-20-taken-source");
+        let root = Folder::new("proxenos-t9-20-taken");
+        let folder = root.0.join("folder");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("proxd.exe"), b"older").unwrap();
+        let elsewhere = root.0.join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        std::fs::write(elsewhere.join("proxd.exe"), b"not ours").unwrap();
+        let link = root.0.join("link");
+        // A junction: it needs no privilege, as a symbolic link does.
+        let status = Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .args([&link, &elsewhere])
+            .status()
+            .expect("INSTRUMENT: cmd runs");
+        assert!(status.success(), "INSTRUMENT: mklink /J");
+        let taken = root.0.join("file");
+        std::fs::write(&taken, b"a file").unwrap();
+
+        for place in [&folder, &link, &taken] {
+            let refusal = prepare(&source, place).expect_err("refused").to_string();
+            assert_eq!(
+                refusal,
+                format!(
+                    "{} is already there. If the helper service is installed, run \
+                     uninstall-service first. Move out anything you want to keep, delete the \
+                     folder, then run install-service again.",
+                    place.display()
+                )
+            );
+        }
+        for (kept, holds) in [(&folder, b"older".as_slice()), (&elsewhere, b"not ours")] {
+            let names: Vec<_> = std::fs::read_dir(kept)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name())
+                .collect();
+            assert_eq!(names, ["proxd.exe"]);
+            assert_eq!(std::fs::read(kept.join("proxd.exe")).unwrap(), holds);
+        }
+        assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(std::fs::read(&taken).unwrap(), b"a file");
+    }
+
+    /// A copy that fails leaves no service description, so nothing is
+    /// registered. The source opens and the folder is made; then the read
+    /// fails, because another handle holds the source locked.
+    #[test]
+    fn a_failed_copy_describes_no_service() {
+        let (_downloads, source) = download("proxenos-t9-20-locked-source");
+        let root = Folder::new("proxenos-t9-20-locked");
+        let folder = root.0.join("Proxenos");
+        let held = File::open(&source).unwrap();
+        held.lock().expect("INSTRUMENT: the source is locked");
+
+        let failure = prepare(&source, &folder)
+            .expect_err("no copy, no service")
+            .to_string();
+        assert_eq!(
+            failure,
+            format!(
+                "copy {} to {}",
+                source.display(),
+                folder.join(INSTALLED_EXE).display()
+            )
+        );
+    }
+
+    /// The real install, under a test name and a test folder in Program
+    /// Files: the service manager holds the copy's path, and both the copy
+    /// and its folder belong to an administrator account and let in only the
+    /// principals Program Files hands down. The access lists are printed too:
+    /// the SIDs do not say that Users may only read. The service is never
+    /// started, and vmcompute's start type is not touched.
+    #[test]
+    #[ignore = "needs an elevated token on a Windows host (owed release-readiness/t9/20)"]
+    fn an_installed_service_runs_a_copy_in_program_files() {
+        const NAME: &str = "proxenos-hcs-helper-test-t9-20";
+        let folder = Folder(
+            proxenos_hcs::program_files_dir()
+                .unwrap()
+                .join("Proxenos-test-t9-20"),
+        );
+        assert!(!folder.0.exists(), "INSTRUMENT: a previous run's folder");
+        let installed = install_service_in(NAME, &folder.0, "S-1-5-18", "LocalSystem", None);
+        let registered =
+            ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
+                .and_then(|manager| manager.open_service(NAME, ServiceAccess::QUERY_CONFIG))
+                .and_then(|service| service.query_config());
+        // Before anything is unwrapped or asserted, so that a failure, the
+        // install's own included, leaves no service behind.
+        let removed = uninstall_service_named(NAME);
+        let installed = installed.expect("installed");
+        removed.expect("the test service is removed");
+
+        // The registered command line: the copy's path, then its arguments.
+        let command = registered.unwrap().executable_path;
+        // Quoted, or the space in "Program Files" would let Windows try
+        // `C:\Program.exe` first.
+        let command = command.to_string_lossy();
+        assert!(
+            command.starts_with(&format!("\"{}\" ", installed.display())),
+            "{command} runs {}",
+            installed.display()
+        );
+        for path in [&folder.0, &installed] {
+            let listing = Command::new("icacls").arg(path).output().unwrap();
+            eprintln!("{}", String::from_utf8_lossy(&listing.stdout));
+            let owner = proxenos_hcs::file_owner_sid(path).unwrap();
+            assert!(
+                ["S-1-5-32-544", "S-1-5-18"].contains(&owner.as_str()),
+                "{} is owned by {owner}",
+                path.display()
+            );
+            for sid in allowed(path) {
+                assert!(
+                    [
+                        "S-1-5-18",     // SYSTEM
+                        "S-1-5-32-544", // Administrators
+                        "S-1-5-32-545", // Users
+                        "S-1-3-0",      // CREATOR OWNER
+                        "S-1-15-2-1",   // all application packages
+                        "S-1-15-2-2",   // all restricted application packages
+                        // TrustedInstaller
+                        "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464",
+                    ]
+                    .contains(&sid.as_str()),
+                    "{} lets in {sid}",
+                    path.display()
+                );
+            }
+        }
+    }
 
     #[test]
     fn local_system_maps_to_none_account() {
