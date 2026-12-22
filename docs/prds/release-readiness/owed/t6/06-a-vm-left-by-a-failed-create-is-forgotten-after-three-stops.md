@@ -1,0 +1,39 @@
+# owed/release-readiness/t6/06 — A VM left by a failed create is forgotten after three stops
+> **Status:** Owed
+> **Kind:** defect
+> **Severity:** minor
+> **Owed-because:** second-opinion
+> **Filed:** 2026-12-21 — local review round 1 of `fix/hcs-document-keys` (owed t6/02 and t6/04); what that PR's retry leaves (rr-hcs-rowless-stop-1)
+
+## The gap
+
+On Windows, a sandbox create can fail after the helper has made the VM and before the row is written.
+`stop_after_failed_create` (`crates/proxenos-sandbox/src/backend/native_windows_vm.rs`) then asks the
+helper to stop it, up to three times. No row names the VM, so nothing asks after that. What is left:
+
+1. Three failed stops: the VM may run, untracked, until the helper restarts. If the row's own write
+   was what failed, the guest has already booted.
+2. A create call that fails without a harness image asks for no stop, though a VM may have been made.
+3. A stop that overtakes its VM's create in the helper gets `Ok`; the create then leaves a VM, not
+   started, that nobody stops. proxd reaches this only when its create call fails midway.
+4. proxd's own end releases the image's lock, and its access entry then or at the next start, with no
+   confirmed stop. A create still in its stops (about 3 minutes when each times out) gets 30 s if it
+   runs on a connection and none if it runs as a job. The next startup pass does not know the VM.
+
+Read from the code, not reproduced. The three and its pauses are the startup pass's, not measured here.
+
+## Bounds
+
+- Part 1 needs three stops that all fail. No run on record shows a terminate failing on a running VM
+  (t6/04). What it returns while a start is still in progress, as after a start that times out, is
+  not measured.
+- The create's cleanup ends the control loop, so no exec reaches that guest.
+- The VM worker's own exclusive open of the image blocks a second attach while it runs.
+- A create that fails after its row is written keeps the row, ACTIVE for the wall clock.
+- A client that disconnects, or a job whose session closes, does not drop a create already under way.
+
+## Candidate fix
+
+At startup, before the sweep, ask the helper for the VMs it holds and stop those that no active row
+names. That stops the VM of all four parts at the next proxd start. It needs a new helper request.
+Also ask for the stop when a create call fails without an image (part 2).
