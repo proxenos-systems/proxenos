@@ -1,6 +1,6 @@
 # owed/release-readiness/t9/02 — The macOS AVF guest differs between two cold builds
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** later-phase
@@ -11,6 +11,21 @@
 > 6926b8cf); the follow-ups doc says to fix the recipe
 > before trusting a tag (`docs/release-engineering-followups.md:916-917`) (rr-owed-gates-1117-1).
 > **Filed:** 2026-10-18 — release-readiness/T9 (the AVF `--no-cache` control)
+> **Fixed:** PR #990 (2026-12-21) — shipped: the macOS guest's apt install runs with
+> `SOURCE_DATE_EPOCH=1` (`assets/macos-guest/Containerfile`), and `assets/macos-guest/build.sh` takes
+> `/etc/machine-id` out of the staged rootfs (c059d1e9). Two `--no-cache` builds on one Mac, within
+> one apt mirror state (144 packages, equal versions), give one archive,
+> `675e9b6d4378a1a024cbf711e374e364b3c61d5e90ced21633d7721876cec065`; the recipe without the change
+> gives two, `3aca7724f1a605826671da5328811aff58750a400b36a3c1a5187a0093579a78` and
+> `f7da6c5749be51faf066c0bc9ee639ebae3aa2baf5639c363fa656c3ad8a484d`. Beyond the item: the same
+> setting takes the build day out of `/etc/shadow` (the systemd-network account's last-change field);
+> deviation: `/etc/machine-id` is removed, where the item says emptied: nothing in the guest starts
+> systemd, the only software in the image that reads it, and a program that looks for the file finds
+> none, as in the Firecracker guest, and not an empty ID; not done: the Bounds ask for an emulated CI
+> build compared with a native one after the fix, but CI builds this guest only on a dispatch on
+> `main`, so that comparison stays open in `docs/release-engineering-followups.md`; a second Mac and
+> builds on different days are not measured either; pin none: no CI lane builds this guest twice, and
+> the check owed in t9/01 is for the Firecracker guest; run none
 
 ## The gap
 

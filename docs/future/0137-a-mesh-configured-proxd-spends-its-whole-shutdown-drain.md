@@ -31,6 +31,23 @@ closed during the drain, which points at the mesh supervisor's task not
 finishing when the shutdown token is cancelled. That is an inference from the
 log, not yet traced.
 
+## What the endpoint fix changed (2026-12-21, read, not run)
+
+- **The iroh line proves less than it seemed to.** Before #1001, `MeshSupervisor::run`
+  never closed its endpoint, so a supervisor that ended normally left the same
+  `Endpoint dropped without calling Endpoint::close`. The measurement above does
+  not show that its task outlived the drain. Since #1001, `run` closes the endpoint
+  itself after its tasks have ended, so the 30 s should be measured again before
+  anything is traced.
+- **One task that does not watch the stop is known.** A redial that waits out its
+  backoff (the task `reconcile_redials` spawns, `crates/proxenos-mesh/src/supervisor.rs`)
+  sleeps without watching the shutdown token. A seat with a peer it cannot reach
+  can therefore use the whole 5 s that `run` gives its tasks, and its endpoint's
+  close is then started but not waited for. The closes `run` queued for its
+  connections have had those 5 s to go out.
+- **The likely fix** is a shutdown arm on that sleep. It explains 5 s, not the 30 s
+  measured above.
+
 ## Relation to future/0128
 
 0128 is an idle pre-handshake IPC connection holding the drain, because the

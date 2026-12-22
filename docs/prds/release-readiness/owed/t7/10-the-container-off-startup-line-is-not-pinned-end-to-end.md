@@ -1,12 +1,9 @@
 # owed/release-readiness/t7/10 — the container-off startup line is not pinned end to end
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** hardening
 > **Owed-because:** second-opinion
-> **Blocking:** None: Nothing goes wrong for a user or tester: the startup line is right today
-> (`crates/proxenos-sandbox/src/backend/host_posture.rs:290-320`,
-> `crates/proxenos-daemon/src/main.rs:1044`). The gap is a missing pin, so a later regression in
-> the level mapping or the `log_posture` argument would pass the tests (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-19 — release-readiness T7f non-author splice verifier (branch `release-readiness/t7f-container-opt-in`)
+> **Fixed:** PR #1000 (2026-12-21) — shipped crates/proxenos-sandbox/src/backend/host_posture.rs::level, the pure function that gives the startup line its level, and a test that starts a real proxd without and with the opt-in and reads the line; deviation none; pin crates/proxenos-sandbox::the_startup_level_follows_the_line, run 20261222-054046Z-964883-000000 MET 0/1; pin crates/proxenos-daemon::the_startup_line_says_whether_the_container_tier_is_on, run 20261222-054121Z-978651-000000 MET 0/1 with the opt-in ignored at the call and run 20261222-054128Z-979462-000000 MET 0/1 with the line logged at INFO whatever its level; applies when proxd runs on Linux
 
 ## The gap
 

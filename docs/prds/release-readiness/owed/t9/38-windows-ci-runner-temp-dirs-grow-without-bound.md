@@ -121,3 +121,13 @@ folders one CI run left before the fix.
   a real proxd leaves anything behind.
 - Operator rulings rr-saga-stopgap-1, rr-t9-38-timing-1, rr-t9-38-fix-1 and rr-t9-46-run-1 (the
   rulings ledger).
+
+## Update, 2026-12-21: nextest no longer fills this folder, for now
+
+- Since #981 the self-hosted Windows lane's nextest step writes its temp files to a folder of its own that the lane empties before each run. That
+  replaces the "no CI change" part of rr-saga-stopgap-1; its "no scheduled cleanup" stands. The change was made for t13/156, not for this item.
+- So "Nothing stops the folder refilling" (above) no longer holds for nextest. Other steps, the doctests among them, still use the service account's
+  temp folder, and what is there still needs a hand cleanup.
+- **Two CI runs' counts, which this item lacked:** #981's windows jobs left 785 entries behind (run 50930889606) and then 783 (run 50938335921); 3580
+  tests passed in each. The second run emptied the folder first, without a warning, so the two did not add up.
+- The leftovers themselves are not fixed: the test rigs still leave them, in another folder.

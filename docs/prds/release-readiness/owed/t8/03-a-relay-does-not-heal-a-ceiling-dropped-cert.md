@@ -13,6 +13,16 @@
 > (run 20261116-192619Z-29453-000000: VIOLATED, 2 run, 2 passed). L1 is now killed by
 > `a_pruned_slot_refuses_unverifiable_bytes_before_verifying` (run 20261116-192527Z-26586-000000,
 > MET, 1 run, 1 failed). The Fixed field above stays true of 5f8ebe69.
+>
+> As of #1001 (2026-12-21), the pin `both_tick_arms_reevaluate_before_they_sweep` finds the two tick
+> arms by new words, because the hosted loop now waits through `tick_or_install`. What it asserts is
+> unchanged. The transcript's splices G1 to G8 were cut again and each turns it red at
+> 427e78fdd52fdabbc2e1964fbba0064cda2a1a74 (MET, 1 run, 1 failed each): G1 20261222-045712Z-15369-000000,
+> G2 20261222-045719Z-18797-000000, G3 20261222-045725Z-22230-000000,
+> G4 20261222-045731Z-25445-000000, G5 20261222-045737Z-30144-000000,
+> G6 20261222-045747Z-34124-000000, G7 20261222-045756Z-39114-000000,
+> G8 20261222-045804Z-43579-000000; control 20261222-045840Z-63393-000000 (VIOLATED, 9 run,
+> 9 passed, this pin among them). The Fixed field above stays true of 5f8ebe69.
 
 T8.3's ceiling reaches the agora relay through `verify_cert`
 (`crates/proxenos-agora/src/boot.rs`, `verify_snapshot_bytes`). Suppose a

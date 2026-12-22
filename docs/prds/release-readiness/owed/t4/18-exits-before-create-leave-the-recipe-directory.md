@@ -1,9 +1,10 @@
 # owed/release-readiness/t4/18 — A launch that ends before create leaves the recipe's directory behind
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** later-phase
 > **Filed:** 2026-12-21 — the t4/12 fix (fix/recipe-dir-cleanup), on the release-readiness arbiter's ruling rr-recipe-dir-cleanup-1, not the operator's (paraphrased: fix the create's failure arms only; the earlier exits are owed); number assigned by the orchestrator
+> **Fixed:** PR #987 (2026-12-21) — shipped crates/proxenos-kernel/src/recipe_launch.rs::remove_image_dir_after_failed_create; deviation a launch dropped during the create or during the clean-up and a prepare that refuses its own directory still leave it, as the item says, and the second stop check and a failed mint have no folder test of their own because they reach the same clean-up as the tested exits; pin proxenos-kernel::a_failed_pre_issue_leaves_no_recipe_dir_it_created; run 20261222-013040Z-3675616-000000 MET 1/2; applies when the harness role is the recipe's image, on Linux Firecracker and Windows HCS
 
 ## The gap
 
@@ -38,3 +39,10 @@ modes) returns before the create.
   function whose error the outer one handles), rather than a guard that removes on drop, which
   would do blocking filesystem work from `Drop`.
 - Neither covers a dropped launch, or a prepare that refuses its own directory.
+
+**Shipped.** The one clean-up of owed `t13/25` also removes the recipe's directory, if this launch made it and it is still empty. So a failed pre-issue and a caller gone before the create now leave what a refused create leaves since `t4/12`: nothing.
+
+The cited runs, at 1ad16175 on a Linux devbox, predictions frozen first. Three tests, each run: `a_failed_pre_issue_leaves_no_recipe_dir_it_created`, `a_failed_pre_issue_keeps_a_recipe_dir_that_existed` and `a_launch_whose_caller_is_already_gone_leaves_no_recipe_dir`. Control `20261222-013039Z-3675434-000000` VIOLATED, 3 passed. Splices, each MET at the predicted assertion:
+
+- the clean-up removes the directory only after a failed create: `20261222-013040Z-3675616-000000`, 1 passed, 2 failed (the failed pre-issue and the caller gone);
+- a stop returns past the clean-up: `20261222-013043Z-3677676-000000`, 2 passed, 1 failed (the caller gone).

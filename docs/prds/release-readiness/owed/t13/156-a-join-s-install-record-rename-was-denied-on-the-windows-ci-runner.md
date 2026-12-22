@@ -35,3 +35,9 @@ at install_tests.rs:94:9. The join's step "mark the root key in the join's insta
   under a handle tracer), then choose: if it is the code's own handle, close it before the rename (a product
   fix with a pin); if it is a scanner, a bounded retry on ERROR_ACCESS_DENIED for this rename, or the runner's
   exclusion for its temp folder.
+
+**Update, 2026-12-21: CI now hides this failure, and the cause is narrower.**
+
+- **CI no longer shows it.** Since #981 the self-hosted Windows lane keeps its tests' temp files in a folder Defender skips, as a named mask (rr-windows-test-temp-1). A green lane is no evidence about this item while the mask is on, and "on saga after a red run" (above) no longer works as a way to find the handle. The mask ends in the PR that fixes this item.
+- **What a probe on that runner showed.** While Defender scanned the folder, a rename over a freshly hard-linked file was refused with "Access is denied" in 38 of 36,860 tries, and in 0 of 46,075 while the folder was excluded. In a second probe, placing the first file by a rename that refuses a taken name gave 0 refusals in 27,909 tries, beside 41 in 27,302 for the hard link. The holder was named only as System. Neither probe is proxd; that the join tests fail for this reason is inferred.
+- **The candidate fix above is replaced.** No retry on the rename, and no exclusion. On Windows the join's first record is placed by a rename that refuses a taken name. The operator decided this on 2026-12-21; its ledger entry comes with the fix. Not built yet.

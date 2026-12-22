@@ -28,3 +28,11 @@ one build and no comparison step. One route: the `licence-texts` job uploads its
 with the package list, and the signing jobs build the app from it, skipping tauri's
 `beforeBuildCommand`. The change reshapes the release jobs, which run only on a `v*` tag, so it
 is proved on a `vX.Y.Z-rc.N` rehearsal tag before a production tag.
+
+## Note, 2026-12-21 (#1002)
+
+**What shipped in #1002 (2026-12-21).** One job, `app-frontend`, builds the frontend. Both signing jobs ship that build, the licence texts are made from its package list, and the two late comparison steps are gone. The build scripts take it through `PROXENOS_PREBUILT_APP_DIST`, and refuse that variable and `PROXENOS_THIRD_PARTY_LICENCES` when only one of them is set.
+
+**Deviation.** The item's route was for `licence-texts` to upload its own build. That job runs build scripts of crates installed from crates.io outside our lockfile, so a frontend built there would put that code upstream of a signed app. A separate job avoids it.
+
+**What is left.** The item asks for proof on an rc tag. None has run. On a Mac, an ad-hoc signed DMG built from a prebuilt frontend held that frontend's marker file; the AppImage script has not run with one.

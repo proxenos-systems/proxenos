@@ -27,6 +27,7 @@ PR 1:
    requires that no text is truncated. A limit of two or more lines on a new member's endpoint
    or key line (t9/39's gap) may now fail it, since those lines run to several lines at
    .accessibility5; no splice has shown it.
+   Closed by PR #992 (2026-12-21). The cut check does fail for a two-line limit on each line: endpoint, run 20261222-023542Z-70788-000000 MET 0/1; key, run 20261222-023626Z-74060-000000 MET 0/1; control, run 20261222-023704Z-84482-000000 VIOLATED 1/0. That closes t9/39.
 
 ## Bounds
 

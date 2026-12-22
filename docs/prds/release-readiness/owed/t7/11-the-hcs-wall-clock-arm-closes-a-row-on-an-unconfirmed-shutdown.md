@@ -1,9 +1,10 @@
 # owed/release-readiness/t7/11 — The HCS wall-clock arm closes a row on an unconfirmed shutdown
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** minor
 > **Owed-because:** later-phase
 > **Filed:** 2026-10-20 — the harness-image build's adversarial plan read (finding F-2), filed on the operator's D17 ruling the same day (paraphrased: file it owed; the build stops the image lock and ACE from following it)
+> **Fixed:** 2bdee031 (2026-10-21) — shipped crates/proxenos-sandbox/src/backend/windows_uvm_supervisor_task.rs::enforce_wall_clock; deviation the supervisor WARNs on every unconfirmed attempt, not once as the candidate said, and the splice run fails at the test's first case (a refused stop), so the closed-pipe and connect-failure cases are asserted by the test but not shown to discriminate on their own; pin proxenos-sandbox::an_unconfirmed_hcs_wall_clock_stop_keeps_the_sandbox_active; run 20261222-033450Z-31188-000000 MET 0/1; applies when the HCS backend on Windows stops a sandbox at its wall-clock limit
 
 ## The gap
 
@@ -25,7 +26,7 @@ is outside its letter, so this is a coverage gap rather than a breach.
 
 Keep the row ACTIVE on a failed shutdown and retry (the `destroy()` shape), WARN once.
 
-## Fixed in code, not yet proved (2026-11-17)
+## Fixed in code (2026-10-21), proved 2026-12-21
 
 Re-read at main 024850cb by the owed triage's verify lane. The item stays Owed, and its proof joins
 the next mjolnir batch (the arbiter, 2026-11-17).
@@ -41,8 +42,16 @@ the next mjolnir batch (the arbiter, 2026-11-17).
     the row ACTIVE with its entry, attribution, nonce, egress and image lock, and records no
     terminal event. A confirmed retry then releases the sandbox once (`WallClockExceeded`).
   - It is `#[cfg(target_os = "windows")]`, so it runs in CI's Windows lane and on a Windows seat,
-    and never on mac-dev or odin. No splice has been run against it.
-- **The proposed splice:** the wall-clock arm ignores the helper's error instead of returning
-  `Unconfirmed`. The predicted first failure is the fake helper's 20 s wait for a retry request
-  (`hold_next`, "the supervisor must retry an unconfirmed stop", :4053). A timeout-shaped first
-  failure, so it is read with that in mind.
+    and never on mac-dev or odin. Its splice run is below.
+- **The proof (2026-12-21, PR #996's cited batch):** on mjolnir without admin rights, at
+  `8ac9246858584c6308a7def176792fb909a88e2a`, suite `discriminate-package`. The predictions were
+  frozen before the run.
+  - Control, unspliced: `20261222-033447Z-18528-000000`, VIOLATED, 1 run, 1 passed.
+  - The splice, in which the wall-clock arm ignores the helper's error:
+    `20261222-033450Z-31188-000000`, MET, 1 run, 1 failed, at `native_windows_vm.rs:3697:41`, "no
+    shutdown request: the supervisor must retry an unconfirmed stop". That is a timeout: the
+    supervisor closed the row after the first refusal, so the 20 s wait for a second request ended
+    with none.
+  - The box's source tree has no `.git`, so its run records name no commit. That it was this head
+    rests on the hash of the source archive (`b521f48e3f9a9df66433ae2c8553fadbffb7732c618178e98d3b01397a962f13`),
+    which the script checked and its log shows.

@@ -1,12 +1,10 @@
 # owed/release-readiness/t11/04 — the Firecracker pidfd probe does not exercise `pidfd_send_signal` or a pidfd's readability
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** later-phase
-> **Blocking:** after 1.0: On a host whose seccomp profile blocks only `pidfd_send_signal` or
-> epoll on a pidfd, the micro-VM tier is offered and no destroy can be confirmed; no such profile
-> has been seen, and the wall clock still ends the VM (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-26 — PR #762's docs-commit pre-check; operator ruling rr-t11-01-6 (X7, 2026-10-26); widened by #762's delta review (run 40390160077, finding 5; arbiter ruling rr-t11-01-9 D5); number claimed by proxenos-cf
+> **Fixed:** PR #988 (2026-12-21) — shipped crates/proxenos-sandbox/src/backend/host_posture.rs::vmm_pidfd, which also sends SIGURG to proxd itself through the pidfd, so a host that blocks pidfd_send_signal gets no micro-VM tier, with the call named; deviation the pidfd's readability is not checked (rr-linux-sandbox-plan-2): that call is epoll_ctl, which tokio itself needs, so a host that blocks it cannot run proxd; pin crates/proxenos-sandbox::the_pidfd_probes_name_the_blocked_call, run 20261222-011257Z-3467878-000000 MET 0/1 for its pidfd_send_signal row, while its waitid row, probed before this change, has no splice of its own; applies when proxd offers the Firecracker tier
 
 ## The gap
 

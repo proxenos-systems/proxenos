@@ -8,11 +8,11 @@
 
 **[02](./02-firecracker-reconcile-check-then-killpg.md)** Firecracker's reconcile checks a survivor's identity, then signals its group, in two steps — Owed · defect · low · later-phase.
 
-**[03](./03-native-linux-pidfd-open-unprobed.md)** native Linux needs pidfd_open but no startup probe checks it — Owed · defect · medium · later-phase.
+**[03](./03-native-linux-pidfd-open-unprobed.md)** native Linux needs pidfd_open but no startup probe checks it — Fixed · defect · medium · later-phase. Fixed: PR #988 (2026-12-21) — shipped crates/proxenos-sandbox/src/backend/host_posture.rs::own_pidfd and Refusal::NoPidfd: proxd opens a pidfd on itself at startup, and without one every container create is refused unavailable with the fix, in both modes, named in the posture line and by proxenos-doctor sandbox; deviation none; pin crates/proxenos-sandbox::host_facts_reads_the_pidfd_probe, runs 20261222-011342Z-3487803-000000 MET 0/1 and 20261222-011354Z-3493026-000000 MET 0/1; pin crates/proxenos-sandbox::the_pidfd_probes_name_the_blocked_call, run 20261222-011308Z-3473094-000000 MET 0/1; pin crates/proxenos-sandbox::scenario_table, run 20261222-004001Z-3148402-000000 MET 0/1; pin crates/proxenos-sandbox::a_degraded_host_refuses_create_typed_before_allocating, run 20261222-004038Z-3163165-000000 MET 0/1; applies when proxd runs the native-Linux container tier
 
-**[04](./04-probe-pidfd-does-not-exercise-pidfd-send-signal.md)** the Firecracker pidfd probe does not exercise `pidfd_send_signal` or a pidfd's readability — Owed · defect · low · later-phase.
+**[04](./04-probe-pidfd-does-not-exercise-pidfd-send-signal.md)** the Firecracker pidfd probe does not exercise `pidfd_send_signal` or a pidfd's readability — Fixed · defect · low · later-phase. Fixed: PR #988 (2026-12-21) — shipped crates/proxenos-sandbox/src/backend/host_posture.rs::vmm_pidfd, which also sends SIGURG to proxd itself through the pidfd, so a host that blocks pidfd_send_signal gets no micro-VM tier, with the call named; deviation the pidfd's readability is not checked (rr-linux-sandbox-plan-2): that call is epoll_ctl, which tokio itself needs, so a host that blocks it cannot run proxd; pin crates/proxenos-sandbox::the_pidfd_probes_name_the_blocked_call, run 20261222-011257Z-3467878-000000 MET 0/1 for its pidfd_send_signal row, while its waitid row, probed before this change, has no splice of its own; applies when proxd offers the Firecracker tier
 
-**[05](./05-doctor-micro-vm-probe-lacks-the-pidfd-check.md)** proxenos-doctor's micro-VM probe lacks the pidfd check — Owed · defect · low · later-phase.
+**[05](./05-doctor-micro-vm-probe-lacks-the-pidfd-check.md)** proxenos-doctor's micro-VM probe lacks the pidfd check — Fixed · defect · low · later-phase. Fixed: PR #988 (2026-12-21) — shipped crates/proxenos-doctor/src/main.rs::pidfd_report: proxenos-doctor virtualization runs proxd's own pidfd check and prints a pidfd line, and a failure joins its FAIL list in proxd's words; deviation the one line in virtualization_linux that calls the check is not pinned, because it prints to stdout, and the answer is that of the shell the doctor runs in, not of proxd's systemd unit; pin crates/proxenos-doctor::the_pidfd_check_reports_its_line_and_its_failure, run 20261222-011431Z-3507766-000000 MET 0/1; applies when proxenos-doctor runs on Linux
 
 **[06](./06-a-late-confirmed-destroy-is-not-audited-as-a-destroy.md)** a destroy whose kill lands after its bound is not audited as a destroy — Owed · defect · medium · later-phase.
 
@@ -28,9 +28,9 @@
 
 **[12](./12-the-pending-handshake-list-and-the-rollback-order-repeat-per-tier.md)** the pending-handshake map list and the future/0155 rollback order are repeated per tier — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t11/13: unfiled -->
+**[13](./13-a-micro-vm-create-can-fail-after-5-s-waiting-for-systemd-to-place-the-vmm.md)** a micro-VM create can fail after 5 s waiting for systemd to place the VMM, and nothing kept says why — Owed · defect · low · later-phase.
 
-<!-- owed/release-readiness/t11/14: unfiled -->
+**[14](./14-proxenos-doctor-sandbox-does-not-check-that-the-state-directory-is-short-enough-for-a-container-s-sockets.md)** proxenos-doctor sandbox does not check that the state directory's path is short enough for a container's sockets — Owed · limitation · second-opinion.
 
 <!-- owed/release-readiness/t11/15: unfiled -->
 

@@ -1,10 +1,11 @@
 # owed/release-readiness/t9/109 — Agora's coordinator drops its endpoint at shutdown without closing it
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** hardening
 > **Owed-because:** later-phase
 > **Blocking:** After 1.0.
 > **Filed:** 2026-11-30 — join-r2b, from #867's third outside round, on the operator's answer rr-867-outside3-1; number assigned by the orchestrator
+> **Fixed:** PR #1001 (2026-12-21) — shipped crates/proxenos-agora/src/coord.rs::close_within; deviation each serve loop closes the endpoint itself before it returns, as the door's does, and a stopping seat had the same drop and is fixed too (crates/proxenos-mesh/src/supervisor.rs, close_by), and the waits (at most 3 s in agora, 1 s on a seat) are unmeasured, and a loop whose own task is aborted from outside still drops its endpoint unclosed, and the lost closes were read in the code and never seen; pin crates/proxenos-agora/tests/coord/main.rs::the_single_mesh_coordinator_closes_its_endpoint_when_it_stops; run 20261222-045426Z-83850-000000 MET 0/1; applies when always
 
 ## The gap
 
@@ -40,3 +41,5 @@ This item is a reading of the code. Nothing in it was measured.
 2. A pin that fails when the close is removed. The door's shutdown test is the model: it serves a
    transport it keeps and asserts the endpoint is closed when the serve returns.
 3. proxd's embedded coordinator is read for the same drop, and either fixed here or named.
+
+The other pins, all MET 0/1: the hosted loop, `the_hosted_coordinator_closes_its_endpoint_when_it_stops` (20261222-045435Z-94527-000000); a seat, `a_stopping_seat_closes_its_endpoint` (20261222-045442Z-7872-000000); the seat's bound, `a_seats_close_that_never_finishes_returns_at_the_lesser_bound` (20261222-045457Z-21382-000000, 20261222-045509Z-36860-000000, 20261222-045525Z-53683-000000). That answers the item's third point: proxd's embedded coordinator did drop its endpoint the same way.

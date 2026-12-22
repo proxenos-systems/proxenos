@@ -6,7 +6,7 @@
 
 **[01](./01-ci-guest-determinism-check.md)** A CI check that builds the Firecracker guest twice and compares — Owed · hardening · cost.
 
-**[02](./02-avf-guest-cold-build-variance.md)** The macOS AVF guest differs between two cold builds — Owed · defect · low · later-phase.
+**[02](./02-avf-guest-cold-build-variance.md)** The macOS AVF guest differs between two cold builds — Fixed · defect · low · later-phase. Fixed: PR #990 (2026-12-21) — shipped: the macOS guest's apt install runs with `SOURCE_DATE_EPOCH=1` (`assets/macos-guest/Containerfile`), and `assets/macos-guest/build.sh` takes `/etc/machine-id` out of the staged rootfs (c059d1e9). Two `--no-cache` builds on one Mac, within one apt mirror state (144 packages, equal versions), give one archive, `675e9b6d4378a1a024cbf711e374e364b3c61d5e90ced21633d7721876cec065`; the recipe without the change gives two, `3aca7724f1a605826671da5328811aff58750a400b36a3c1a5187a0093579a78` and `f7da6c5749be51faf066c0bc9ee639ebae3aa2baf5639c363fa656c3ad8a484d`. Beyond the item: the same setting takes the build day out of `/etc/shadow` (the systemd-network account's last-change field); deviation: `/etc/machine-id` is removed, where the item says emptied: nothing in the guest starts systemd, the only software in the image that reads it, and a program that looks for the file finds none, as in the Firecracker guest, and not an empty ID; not done: the Bounds ask for an emulated CI build compared with a native one after the fix, but CI builds this guest only on a dispatch on `main`, so that comparison stays open in `docs/release-engineering-followups.md`; a second Mac and builds on different days are not measured either; pin none: no CI lane builds this guest twice, and the check owed in t9/01 is for the Firecracker guest; run none
 
 **[03](./03-guest-images-differ-across-hosts.md)** The Linux-built guests differ between an Odin build and a CI build of one commit — Owed · limitation · later-phase.
 
@@ -38,7 +38,7 @@
 
 **[17](./17-bun-lock-ranges-and-platform-fields-are-not-verified.md)** the bun fix's in-range choice, placement and platform fields are not verified — Owed · hardening · second-opinion.
 
-**[18](./18-a-main-ref-job-running-package-code-can-poison-main-scope-caches.md)** a main-ref job that runs package code can poison main-scope Actions caches — Owed · hardening · later-phase.
+**[18](./18-a-main-ref-job-running-package-code-can-poison-main-scope-caches.md)** a main-ref job that runs package code can poison main-scope Actions caches — Fixed · hardening · later-phase. Fixed: PR #1002 (2026-12-21) — merged 4aab038d; no job in `release.yml` restores a cache; `ci.yml`'s attested bundle jobs are owed t9/155; pin none, a workflow setting. The text is under "Shipped" below.
 
 **[19](./19-the-hcs-helper-service-folder-sits-under-a-user-modifiable-parent.md)** the HCS helper service's folder sits under a user-modifiable parent — Owed · hardening · low · later-phase.
 
@@ -74,15 +74,15 @@
 
 **[35](./35-compose-request-does-not-refuse-a-revoked-existing-uuid.md)** `compose-request` does not refuse an `--existing` uuid the installed snapshot lists as revoked — Owed · hardening · later-phase.
 
-**[36](./36-ci-installs-bun-with-no-integrity-check.md)** release and CI builds install bun with no integrity check — Owed · defect · medium · cost.
+**[36](./36-ci-installs-bun-with-no-integrity-check.md)** release and CI builds install bun with no integrity check — Fixed · defect · medium · cost. Fixed: PR #1002 (2026-12-21) — merged 4aab038d; every bun install in the workflows, the disk-image script and the CI container is checked against `.bun-version.sha256` before it is unzipped; pinned by `scripts/test-install-bun.sh`, proved to discriminate at 52a81f01 (`20261222-060909Z-17765-000000` and `20261222-060910Z-18196-000000` MET, control `20261222-060907Z-17377-000000` VIOLATED). The text is under "Shipped" below.
 
 **[37](./37-timing-tests-fail-under-host-load.md)** eight timing-bound tests fail on a busy host, three of them with no cause established — Owed · defect · low · cost.
 
 **[38](./38-windows-ci-runner-temp-dirs-grow-without-bound.md)** the Windows CI runner's temp folder grows without bound — Owed · defect · medium · cost.
 
-**[39](./39-a-new-members-endpoint-and-key-lines-two-line-limit-is-unpinned.md)** a two-or-more-line limit on a new member's endpoint and key lines is unpinned — Owed · limitation · later-phase.
+**[39](./39-a-new-members-endpoint-and-key-lines-two-line-limit-is-unpinned.md)** a two-or-more-line limit on a new member's endpoint and key lines is unpinned — Fixed · limitation · later-phase. Fixed: PR #992 (2026-12-21) — shipped ios/ProxenosRoot/ProxenosRootTests/MembershipRowSnapshots.swift::eachNewMemberLineWrapsRatherThanCuts; deviation no refactor of the new-member row, because an existing check already fails for a two-line limit on either line, and only this test's comment changed (rr-ios-tests-1); pin ios/ProxenosRoot/ProxenosRootTests/ApprovalScreenGlyphs.swift::noRowShowsAGlyphItsValueDoesNotHold; run 20261222-023542Z-70788-000000 MET 0/1; applies when a line is cut at a width and text size the check draws (320 and 393 pt, at the default, accessibility1 and accessibility5 sizes)
 
-**[40](./40-sandbox-e2e-leaves-proxd-running-after-a-panic.md)** `sandbox_e2e` leaves its proxd running when the test panics — Owed · defect · low · cost.
+**[40](./40-sandbox-e2e-leaves-proxd-running-after-a-panic.md)** `sandbox_e2e` leaves its proxd running when the test panics — Fixed · defect · low · cost. Fixed: PR #994 (2026-12-21) — shipped crates/proxenos-daemon/tests/integration/isolated.rs::ReapOnDrop; deviation the pin drives the guard with a sleep child, and that each file uses the guard was shown by single uncited runs, not by a standing test; pin crates/proxenos-daemon/tests/integration/rig_discovery.rs::a_panicking_body_leaves_no_live_child; run 20261222-025058Z-96028-000000 MET 0/1; applies when always
 
 **[41](./41-the-approval-screens-petname-field-is-outside-the-screen-wide-glyph-check.md)** the approval screen's petname field is outside the screen-wide glyph check — Fixed · limitation · cost. Fixed: PR #958 (2026-12-16) — shipped: the review repeats the name whole, as "Local name: …", under its one-line field, inside the screen-wide glyph check; deviation: the fixture holds the 64-byte name in the field, which import fills from the proposal, not in a request; the field itself stays one line (rr-petname-field-1); pin, record T9f, at 72d953ea: splice d (`1c94440e64e07315`), the repeated name limited to one line: `20261217-050246Z-84491-000000` MET, 1 run / 1 failed; control `20261217-045556Z-51460-000000` VIOLATED, 1 run / 1 passed
 
@@ -144,7 +144,7 @@
 
 **[70](./70-the-daemon-reads-under-mesh-without-judging-the-folder.md)** The daemon reads and writes under `mesh` without judging the folder as itself — Owed · hardening · cost.
 
-**[71](./71-a-mint-s-seal-check-and-its-insert-share-one-hold-by-reading-only.md)** a mint's seal check and its insert share one hold by reading only — Owed · hardening · cost.
+**[71](./71-a-mint-s-seal-check-and-its-insert-share-one-hold-by-reading-only.md)** a mint's seal check and its insert share one hold by reading only — Fixed · hardening · cost. Fixed: PR #983 (2026-12-21) — shipped crates/proxenos-capabilities/src/seal.rs::MintPermit; deviation one compile_fail doctest per mistake and not one per mint path, because a doctest compiles as an outside crate and cannot see the paths' bodies, and two limits stand (SessionSeal::new is public, so another crate can build its own empty seal, and the insert does not compare the row's binding and issuer with the permit's); pin crates/proxenos-capabilities/src/seal.rs::MintPermit; run 20261222-004131Z-77788-000000 MET 3/1; applies when always
 
 **[72](./72-eight-owed-blocking-lines-say-both-not-an-operator-ruling-and-kept-by-one.md)** eight owed Blocking lines say both "not an operator ruling" and "kept by" one — Owed · defect · low · cost.
 
@@ -158,17 +158,17 @@
 
 <!-- owed/release-readiness/t9/77: unfiled -->
 
-**[78](./78-the-firecracker-share-test-checks-bun-s-bin-with-x-only.md)** the Firecracker share test checks bun's `.bin` with `-x` only — Owed · defect · minor · cost.
+**[78](./78-the-firecracker-share-test-checks-bun-s-bin-with-x-only.md)** the Firecracker share test checks bun's `.bin` with `-x` only — Fixed · defect · minor · cost. Fixed: PR #997 (2026-12-21) — shipped crates/proxenos-sandbox/tests/integration/firecracker.rs::live_fc_share_link_semantics_and_installers; deviation none; pin crates/proxenos-sandbox::live_fc_share_link_semantics_and_installers; run 20261222-045408Z-679155-000000 MET 0/1; applies when PROXENOS_LIVE_FIRECRACKER_TESTS is set on a Linux host with KVM
 
 **[79](./79-the-1-4-4-windows-guest-has-not-booted-on-hcs.md)** the Bun 1.4.4 Windows guest has not booted on HCS — Owed · defect · medium · cost.
 
 **[80](./80-a-non-administrator-account-on-mjolnir-for-unelevated-hcs-runs.md)** a non-administrator account on mjolnir for unelevated HCS runs — Owed · hardening · cost.
 
-**[81](./81-the-bounded-egress-guards-plist-count-stops-at-a-symlinked-app-directory.md)** the bounded-egress guard's plist count stops at a symlinked app directory — Owed · hardening · cost.
+**[81](./81-the-bounded-egress-guards-plist-count-stops-at-a-symlinked-app-directory.md)** the bounded-egress guard's plist search stops at a symlinked app directory — Owed · hardening · cost.
 
 **[82](./82-the-bounded-egress-guards-naming-and-p11s-pin-have-three-limits.md)** the bounded-egress guard's naming and P11's pin have three limits — Owed · hardening · cost.
 
-**[83](./83-ci-yml-comments-name-frigg-as-the-self-hosted-app-runner-while-ci-runners-md-names-the-guest-pool.md)** ci.yml's comments name frigg as the self-hosted app runner, while ci-runners.md names the guest pool — Owed · defect · minor · cost.
+**[83](./83-ci-yml-comments-name-frigg-as-the-self-hosted-app-runner-while-ci-runners-md-names-the-guest-pool.md)** ci.yml's comments name frigg as the self-hosted app runner, while ci-runners.md names the guest pool — Fixed · defect · minor · cost. Fixed: PR #1002 (2026-12-21) — merged 4aab038d; both comments name the self-hosted guest pool; pin none, comments. The text is under "Shipped" below.
 
 **[84](./84-two-measured-cargo-update-forms-re-pick-unmoved-packages-dependencies.md)** Two measured cargo update forms re-pick unmoved packages' dependencies in the root lock — Owed · limitation · cost.
 
@@ -206,13 +206,13 @@
 
 **[101](./101-a-root-signed-snapshot-has-byte-twins-and-the-first-installed-wins.md)** A root-signed snapshot has byte twins, and the first one installed wins — Owed · defect · low · cost.
 
-**[102](./102-installs-can-delay-the-hosted-relay-s-prune-tick.md)** Installs can delay the hosted relay's prune tick — Owed · defect · low · cost.
+**[102](./102-installs-can-delay-the-hosted-relay-s-prune-tick.md)** Installs can delay the hosted relay's prune tick — Fixed · defect · low · cost. Fixed: PR #1001 (2026-12-21) — shipped crates/proxenos-agora/src/lib.rs::tick_or_install; deviation no test runs the hosted loop, so that it calls this function is not tested (owed t9/154 covers the loops' text-reading tests), and the single-mesh loop, which the item does not cover, still serves an install before its tick; pin crates/proxenos-agora/src/lib.rs::a_due_tick_is_served_before_a_waiting_install; run 20261222-045539Z-74930-000000 MET 0/1; applies when agora runs a hosted relay
 
 **[103](./103-the-shared-key-file-loader-checks-the-mode-not-the-owner.md)** The shared key-file loader checks the mode, not the owner — Fixed · defect · low · cost. Fixed: PR #867, a8efbe2e (2026-11-28) — on Unix the shared loader also refuses a key file whose owner is not the process's effective user, after the mode check, with its own error (`KeyfileError::ForeignOwner`); deviation: the item's option text accepts root too, and this does not: a root-owned file is refused for a non-root process. Proved to discriminate by the T9d batch at 65246aa3: `a_key_file_owned_by_another_user_is_refused` (T1, the owner check removed from `check_unix`: `20261201-020443Z-68538-000000` MET, 1 run, 1 failed, at its predicted line, `keyfile.rs:655`); the mesh control `20261201-015551Z-56452-000000` VIOLATED, 1 run, 1 passed. Not pinned: the one line that passes the process's real effective user to the check; the Windows arm is unchanged. Release-readiness README, T9d's close text.
 
-**[104](./104-stranger-driven-error-lines-on-the-relay-s-https-listener-can-meet-the-journal-s-rate-limit.md)** Stranger-driven error lines on the relay's HTTPS listener can meet the journal's rate limit — Owed · defect · low · cost.
+**[104](./104-stranger-driven-error-lines-on-the-relay-s-https-listener-can-meet-the-journal-s-rate-limit.md)** Stranger-driven error lines on the relay's HTTPS listener can meet the journal's rate limit — Fixed · defect · low · cost. Fixed: PR #1001 (2026-12-21) — shipped crates/proxenos-agora/src/logging.rs::stranger_driven; deviation a TLS relay's plain-HTTP port still writes one error line for a stranger's broken request (owed t9/152), and one rare line about a panicked iroh task leaves the journal too, and that a real datagram causes the iroh lines was read in iroh 1.7.0 and not run; pin crates/proxenos-agora/src/logging.rs::stranger_driven_error_lines_stay_out_of_the_journal; run 20261222-045618Z-97755-000000 MET 0/1; applies when always
 
-**[105](./105-membership-after-a-certificate-s-expiry-on-the-relay.md)** Membership after a certificate's expiry on the relay — Owed · defect · low · cost.
+**[105](./105-membership-after-a-certificate-s-expiry-on-the-relay.md)** Membership after a certificate's expiry on the relay — Fixed · defect · low · cost. Fixed: PR #984 (2026-12-21) — shipped crates/proxenos-agora/src/slots.rs::admits_session; deviation the same defect as owed t13/111, whose close line has the deviations; pin crates/proxenos-agora/src/slots.rs::a_lapsed_member_is_admitted_nowhere_and_reopens_no_window; run 20261222-015634Z-5819-000000 MET 0/1; applies when agora runs a hosted relay
 
 **[106](./106-the-relay-s-opt-in-event-sink-writes-on-the-runtime-s-workers.md)** The relay's opt-in event sink writes on the runtime's workers — Owed · hardening · later-phase.
 
@@ -220,7 +220,7 @@
 
 **[108](./108-the-single-mesh-run-leaves-its-relay-serving-when-the-coordinator-fails-to-start.md)** A relay client can outlive agora's relay: `run`'s start-up error, and the relay library's spawn error and shutdown — Owed · hardening · later-phase.
 
-**[109](./109-agora-s-coordinator-drops-its-endpoint-at-shutdown-without-closing-it.md)** Agora's coordinator drops its endpoint at shutdown without closing it — Owed · hardening · later-phase.
+**[109](./109-agora-s-coordinator-drops-its-endpoint-at-shutdown-without-closing-it.md)** Agora's coordinator drops its endpoint at shutdown without closing it — Fixed · hardening · later-phase. Fixed: PR #1001 (2026-12-21) — shipped crates/proxenos-agora/src/coord.rs::close_within; deviation each serve loop closes the endpoint itself before it returns, as the door's does, and a stopping seat had the same drop and is fixed too (crates/proxenos-mesh/src/supervisor.rs, close_by), and the waits (at most 3 s in agora, 1 s on a seat) are unmeasured, and a loop whose own task is aborted from outside still drops its endpoint unclosed, and the lost closes were read in the code and never seen; pin crates/proxenos-agora/tests/coord/main.rs::the_single_mesh_coordinator_closes_its_endpoint_when_it_stops; run 20261222-045426Z-83850-000000 MET 0/1; applies when always
 
 **[110](./110-on-macos-the-key-file-check-does-not-judge-a-key-file-s-extended-access-entries.md)** On macOS, the key-file check does not judge a key file's extended access entries — Fixed · defect · low · second-opinion. Fixed: PR #948 (2026-12-16) — shipped: `crates/proxenos-ipc/src/macos_acl.rs` reads a file's extended ACL on its open handle and reports any entry but a deny entry; every mesh key loader refuses a key file that carries one, the key create path checks the new file before the write and removes it, and the state directory is judged the same way when it is prepared (9a32cb42, rr-macos-acl-1); each refusal prints its fix with the path quoted, `chmod -R -N` for a directory (d336ea7d, a76c6b59, e0219265; rr-batch-d-fix1-1); the inherited copy is read by the create path's check, which finds the folder's inheritable allow entry on the new key file; deviation: no run read whether another local user can read a key through such an entry, and a path holding a single quote still breaks the quoted fix; pins, record T9e, at 5e9ed2a5: splice S3v2 (`66f5f518da85f2bb`), an allow entry read as none: `20261216-190500Z-25018-000000` MET, 3 run / 3 failed; S4v2 (`0ed672520f2979af`), a deny entry refuses: `20261216-190521Z-33890-000000` MET, 2 run / 2 failed; S5v4 (`a9206dc3601c5544`), no check at create: `20261216-190549Z-45478-000000` MET, 2 run / 1 failed (`a_key_that_would_inherit_an_allow_entry_is_never_written`); S6v2 (`92c43ab12085bc17`), no check on the state directory: `20261216-190556Z-46308-000000` MET, 1 run / 1 failed; S7v4 (`93cd1f7fce776864`), no check at load: `20261216-190625Z-50595-000000` MET, 2 run / 1 failed (`a_key_file_with_an_extended_allow_entry_is_refused`); S15v3 (`7ee19b4ea5d2e881`), the path unquoted: `20261216-190848Z-90327-000000` MET, 2 run / 2 failed, and `20261216-190900Z-94547-000000` MET, 1 run / 1 failed; S16v3 (`aa43b077ab6e1b3b`), a directory's fix not recursive: `20261216-190945Z-13449-000000` MET, 2 run / 1 failed, and `20261216-190955Z-19819-000000` MET, 1 run / 1 failed; S18v2 (`b736218af791462f`), the refusal names the temp file: `20261216-191043Z-39155-000000` MET, 2 run / 1 failed; controls `20261216-191254Z-95116-000000` VIOLATED, 13 run / 13 passed, and `20261216-191302Z-97355-000000` VIOLATED, 2 run / 2 passed
 
@@ -282,9 +282,9 @@
 
 **[139](./139-a-seat-that-redials-as-its-place-frees-can-wait-out-a-half-hello.md)** A seat that redials as its place frees can wait out a half hello — Owed · defect · low · later-phase.
 
-**[140](./140-the-store-s-windows-custody-refusal-prints-its-icacls-commands-with-the-folder-unquoted.md)** The store's Windows custody refusal prints its icacls commands with the folder unquoted — Owed · defect · low · second-opinion.
+**[140](./140-the-store-s-windows-custody-refusal-prints-its-icacls-commands-with-the-folder-unquoted.md)** The store's Windows custody refusal prints its icacls commands with the folder unquoted — Fixed · defect · low · second-opinion. Fixed: PR #996 (2026-12-21) — shipped crates/proxenos-store/src/lib.rs::Custody; deviation the commands still print the placeholder `<dir>` and not the real folder, so the pin holds no real path with a space, a `$` in the folder's path is expanded by PowerShell inside the quotes (from its quoting rules, not run, and the changelog says to put a backtick before it), each grant is quoted too because PowerShell runs a bare `(OI)` as a command, and the pin runs on every OS, not only on Windows; pin proxenos-store::the_custody_refusal_prints_commands_that_paste_whole; run 20261222-033604Z-95334-000000 MET 0/1; applies when proxd refuses a Windows state directory
 
-**[141](./141-the-release-jobs-take-each-other-s-files-by-artifact-name-and-a-name-can-be-uploaded-twice.md)** The release jobs take each other's files by artifact name, and a name can be uploaded twice — Owed · hardening · medium · later-phase.
+**[141](./141-the-release-jobs-take-each-other-s-files-by-artifact-name-and-a-name-can-be-uploaded-twice.md)** The release jobs take each other's files by artifact name, and a name can be uploaded twice — Fixed · hardening · medium · later-phase. Fixed: PR #1002 (2026-12-21) — shipped .github/workflows/release.yml::artifact-ids; deviation step 3's second measuring run was not made, because the one run held both forms, and two downloads that feed no bundle stay by name (ci.yml's linux job and advisories.yml's lockfile); pin none a check would be new rows in the hand-written scripts/ci-gate-table.py, which the operator declined to widen (2026-12-21); run none; applies when always
 
 **[142](./142-ed25519-dalek-2-keeps-a-curve25519-dalek-with-an-open-advisory.md)** ed25519-dalek 2 keeps a curve25519-dalek with an open advisory — Owed · limitation · later-phase.
 
@@ -306,13 +306,13 @@
 
 **[151](./151-the-prover-s-build-script-does-not-run-again-when-libz3-is-installed-after-a-failed-build.md)** The prover's build script does not run again when libz3 is installed after a failed build — Owed · limitation · later-phase.
 
-<!-- owed/release-readiness/t9/152: unfiled -->
+**[152](./152-a-stranger-can-fill-the-relay-s-journal-through-its-plain-http-listener.md)** A stranger can fill the relay's journal through its plain-HTTP listener — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t9/153: unfiled -->
+**[153](./153-shell-scripts-and-other-sources-without-a-licence-header-which-ci-does-not-check.md)** Shell scripts and other sources without a licence header, which CI does not check — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t9/154: unfiled -->
+**[154](./154-agora-s-run-loop-tests-read-the-source-s-text-because-no-test-runs-the-loops.md)** Agora's run-loop tests read the source's text, because no test runs the loops — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t9/155: unfiled -->
+**[155](./155-jobs-that-feed-ci-yml-s-attested-bundles-restore-caches.md)** Jobs that feed ci.yml's attested bundles restore caches — Owed · hardening · low · cost.
 
 <!-- owed/release-readiness/t9/156: unfiled -->
 

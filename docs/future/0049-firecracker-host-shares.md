@@ -10,8 +10,8 @@
 > `p9` creates symlinks under a target-containment policy, so `npm` installs
 > into a shared workspace — §1 below; bun's `file:`-dep install left no usable
 > `.bin` on the share on bun 1.3.14 (2026-07-21) and on 1.4.2 (PR #865's CI)
-> for an undiagnosed reason and leaves one that passes `-x` on bun 1.4.4, npm
-> remains the supported path). **(2) the
+> for an undiagnosed reason and leaves one that runs through the share on bun
+> 1.4.4 (PR #997), npm remains the supported path). **(2) the
 > performance ceiling of
 > 9p** stays open, for which Cloud Hypervisor remains the recorded virtio-fs
 > revisit path (ADR 0023 alternatives), now behind a measured threshold rather
@@ -72,8 +72,10 @@ diagnosed here (measured 2026-07-21 on bun 1.3.14; the ABSENT pin held on
 the 1.4.2 guest in PR #865's CI); npm is the supported installer and that failure was
 recorded, not chased. On bun 1.4.4 bun reports the install complete and `-x`
 finds the `.bin` on the share (CI run 44504943005, job 135497235716; the
-control, where the ABSENT pin passed, is job 135254340056). The bun-installed
-bin is not run through the share, and why 1.4.4 differs is not diagnosed.
+control, where the ABSENT pin passed, is job 135254340056).
+Since PR #997 the live test also runs that bin through the share, and it runs (control
+20261222-045405Z-678957-000000; with its interpreter missing the test fails, run
+20261222-045408Z-679155-000000). Why 1.4.4 differs is not diagnosed.
 QEMU's `mapped`/`mapped-xattr` models were
 rejected (they keep the host safe but make host-side tools see garbage,
 defeating the point of sharing). The threat is a guest planting a link that

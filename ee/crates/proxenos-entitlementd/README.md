@@ -260,8 +260,10 @@ It does not reach another root's `comp` rows, which hold no Apple id, or a
 different purchase bound to another root, which nothing here ties to the
 requester. And it finds the rows under other roots only through the Apple ids
 that this root's own rows hold: once those rows are gone, by the sweep or by
-hand, a request for this root no longer finds the others. There is no HTTP route
-for any of this.
+hand, a request for this root no longer finds the others. A delete also takes
+the purchase's count of moves between meshes, which is limited to three in each
+paid period: when the purchase is presented again, Apple is asked whether it is
+live, and the count starts at zero. There is no HTTP route for any of this.
 
 Use the by-hand procedure in
 `docs/prds/release-readiness/owed/t13/80-a-deletion-request-misses-a-moved-subscribers-older-row.md`
