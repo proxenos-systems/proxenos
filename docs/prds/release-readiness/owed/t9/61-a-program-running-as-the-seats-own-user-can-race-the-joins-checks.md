@@ -141,3 +141,15 @@ From #856's certified review (stated in its description too):
     one reopens this.
 
   The macOS exFAT custody question itself is owed t9/54.
+
+## Update, 2026-12-21: what #1006 changes here
+
+- **"Only the first record's hard link can leave two equal records" (above) now holds for Unix, and for a Windows join made by a build from before #1006.** On Windows this build places the
+  first record by one rename, so it leaves no equal temp. `proxd leave` still accepts one there on purpose: a join that an older build left between its link and the temp's
+  removal has exactly that file, and a person who updates must still be able to clean it up.
+- **One more window, on Windows, in the class of item 4b.** The rename resolves the folder of its two paths in two calls. A program running as the seat's own user that swaps a folder
+  above the state directory between them could send the record elsewhere on the same volume. "Why it is a limitation" above covers it. Resolving the shared folder once would close
+  it; do that at the next change of `crates/proxenos-ipc/src/rename_new.rs`.
+- **A wrong word in the join's own rule text.** The No-replace rule in `crates/proxenos-daemon/src/join/install.rs` names FAT and exFAT for the refusal at the root key's link on
+  Windows. By reading, not measured, they are refused earlier there, when the join checks the state directory's owner and access list. The operator approved those words, so
+  the correction needs the operator's yes, at the next change of that file.

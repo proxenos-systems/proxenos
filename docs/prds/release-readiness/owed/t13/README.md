@@ -31,7 +31,7 @@
 
 **[14](./14-a-host-ssh-relay-outlives-a-revoke-from-another-session.md)** a host ssh relay outlives a revoke from another session — Fixed · defect · medium · later-phase. Fixed: 4d818649, 8797106e (2026-11-28), a3cfe5c4, dc2c176b (2026-11-29) — a host ssh session opened through the tag-102 dial door now holds its `SshDial` for the session's whole life, by owed/release-readiness/t13/04's revocation generation: the door subscribes to `CapabilityEngine::revocations()` before its capability check and keeps the pass's id and expiry; a revocation or the pass's expiry that lands during the dial is judged before the switch, with the existing `revoked` code and the dialed stream dropped pre-splice; after the switch the relay re-runs the same check on every generation move and at the expiry (wall-clock slices of at most 1 s, as the egress proxy waits across a host suspend), and closes `capability_revoked` or `capability_expired` on a refusal of that kind (two new `SshClosed.reason` strings, the operator's pick) and `error` on any other, beside the guard's `clean = false` `ssh.stream_closed` row, with no new audit kind, field, tag or error code; deviations: the expiry arm is folded in (the operator's pick); a dial that the pre-switch re-check refuses keeps a first-seen host-key pin, because the pin rung comes first so that a revoke landing during it is still judged (the pin is a trust record about the target, not authority); the revoke-elsewhere pin was strengthened (8797106e), because as first committed it passed without any re-check; the normative texts that list the reasons and the ladder (`docs/architecture/invariants.md`, the comment in `proto/ipc.proto`) are edited in the same change, in wording the operator approved; pinned by six tests in `crates/proxenos-kernel/tests/integration/ssh.rs` (`a_live_ssh_relay_is_cut_when_its_dial_capability_is_revoked_from_another_session`, `a_revoke_during_the_dial_refuses_before_the_switch`, `a_revoke_elsewhere_leaves_a_live_ssh_relay_up`, `a_live_ssh_relay_is_cut_when_its_dial_capability_expires`, `revoking_the_parent_of_the_dial_capability_cuts_a_live_ssh_relay`, `closing_the_session_that_holds_the_parent_cuts_a_live_ssh_relay`; the last two added after the first review, rr-k2-review1-pins-1), each proved to discriminate at dc2c176b: splice S1F (`a685dd25fdc01e20`, the relay's refusal arm made `pending()`) discriminate `20261129-195850Z-85363-000000` MET, 4 selected / 4 failed; splice S2F (`2a8c67e498dd9cc1`, the pre-switch re-check off) `20261129-195919Z-86590-000000` MET, 1 selected / 1 failed; splice S3F (`c9f9d26a8d2c9cd4`, the re-check's refusal ignored before and after the switch) `20261129-195929Z-87244-000000` MET, 5 selected / 5 failed; splice S4F (`9989fd62a85f800c`, the pass's expiry dropped) `20261129-195949Z-88387-000000` MET, 1 selected / 1 failed; splice S7F (`624809e3f0eadbdd`, a passing re-check cuts) `20261129-200008Z-89376-000000` MET, 1 selected / 1 failed; splice S8 (`27f879f3804de9f0`, the store's revoke walk reaches the root only) `20261129-200015Z-89912-000000` MET, 2 selected / 2 failed; splice S9 (`efe40ed960d86dee`, a session close's root revoke moves no generation) `20261129-200042Z-91985-000000` MET, 1 selected / 1 failed; control `20261129-200107Z-93300-000000` VIOLATED, 6 selected / 0 failed; not here: the expiry that ends a relay is the dialed capability's own, and an ancestor's expiry ends nothing (owed/release-readiness/t13/117); residuals: the subscribe-before-check order, and a re-check dropped mid-append when a relay direction ends at the same instant, are argued, not tested; each passing re-check writes up to one `capability.checked` row per live relay per revocation anywhere on the daemon, and a session close is itself a revocation (the session-close cascade moves the generation once per root), so routine session closes add `capability.checked` rows for every live host ssh relay (read from the code, not measured; owed/release-readiness/t13/113).
 
-**[15](./15-a-session-close-revoke-stops-at-its-first-root-error.md)** a session-close revoke stops at its first root error — Owed · defect · low · cost.
+**[15](./15-a-session-close-revoke-stops-at-its-first-root-error.md)** a session-close revoke stops at its first root error — Fixed · defect · low · cost. Fixed: PR #998 (2026-12-21) — shipped crates/proxenos-capabilities/src/store.rs::list_live_for_close; deviation neither filed candidate but a read of its own for the close, and a second pass over the live rows no root reached, and a revoke that ends on a loop of damaged parent ids, and a live capability whose parent was already revoked in the same session is now revoked too, and if the store does not answer the read at all nothing is revoked, as before; pin crates/proxenos-capabilities::a_session_close_revokes_past_a_grant_it_cannot_decode; run 20261222-052929Z-42294-000000 MET 1/2; applies when always
 
 **[16](./16-a-tunnels-close-duration-omits-host-suspend.md)** a tunnel's close duration omits host suspend — Owed · defect · low · later-phase.
 
@@ -47,7 +47,7 @@
 
 **[22](./22-a-launch-never-consults-its-fired-stop-before-the-create.md)** a launch never consults its fired stop before the pre-issues or the create — Fixed · defect · low · second-opinion. Fixed: PR #782, abc17922, ef406db8, 1f9b3fd4 and e897f5ba (2026-10-29) — merged 00ed9285 (2026-10-30); the item's first candidate fix, as the Shipped section below states: `recipe_launch_until` checks its stop before the first pre-issue, and again before the create after revoking its pre-issues, returning `Stopped` (wire `unavailable`); a create already under way is never interrupted; tag 84's behaviour change was ruled; deviation: none. Pinned by `recipe_launch::a_launch_whose_caller_is_already_gone_mints_nothing` and `recipe_dispatch::a_sync_launch_whose_client_goes_during_its_pre_issues_never_creates` (`proxenos-kernel::integration`), proved to discriminate at main 024850cb (record T13s): splice 22-A (`894135e36cc0ac29`, no check before the pre-issues) discriminate `20261118-001833Z-54952-000000` MET at `recipe_launch.rs:3063` ("nothing minted"); splice 22-B (`fb290b0ce43034e0`, no check before the create) `20261118-001849Z-58129-000000` MET at `recipe_dispatch.rs:1209` ("no create after the client went"); each 1 selected / 1 failed; control `20261118-001529Z-16753-000000` VIOLATED, 5 selected / 5 passed. Residuals as the Shipped section states (the sync door test's 300 ms EOF wait; a stop after the last check still gets a create).
 
-**[23](./23-the-agent-dial-leg-keeps-the-cached-connection-wedge.md)** the agent dial leg keeps the awake-move cached-connection wedge — Owed · defect · moderate · later-phase.
+**[23](./23-the-agent-dial-leg-keeps-the-cached-connection-wedge.md)** the agent dial leg keeps the awake-move cached-connection wedge — Fixed · defect · moderate · later-phase. Fixed: PR #1015 (2026-12-22) — shipped crates/proxenos-mesh/src/ssh_agent.rs::cached_exchange; deviation the silence test is one helper shared with the ssh leg (crates/proxenos-mesh/src/ssh.rs, wait_heard), and after a miss the request goes back to the supervisor once and shares the peer's one fresh dial, and a second connection that does not answer ends the request, and a connection that is heard but opens no stream in 30 s is replaced too, and a dead path that still receives datagrams waits 30 s as before, and on a throttled relay a live connection silent for 10 s is replaced with every agent stream on it (owed t13/20), and the fault itself was read in the code and not reproduced; pin crates/proxenos-mesh/src/ssh_agent.rs::a_silent_cached_agent_conn_is_given_up_at_ten_seconds; run 20261222-121836Z-46006-000000 MET 0/1; applies when an agent request finds a cached connection to its peer
 
 **[24](./24-a-fragmented-sleep-never-retires-the-ssh-cache.md)** a sleep fragmented by dark wakes never retires the ssh cache — Owed · limitation · second-opinion.
 
@@ -233,7 +233,7 @@
 
 **[115](./115-the-suspend-safe-expiry-wait-is-copied-in-the-host-ssh-relay-and-the-egress-proxy.md)** the suspend-safe expiry wait is copied in the host ssh relay and the egress proxy — Owed · hardening · fix-optimization.
 
-**[116](./116-a-member-coordinator-that-never-answers-stalls-that-clients-polling.md)** A member coordinator that never answers stalls that client's polling — Owed · hardening · cost.
+**[116](./116-a-member-coordinator-that-never-answers-stalls-that-clients-polling.md)** A member coordinator that never answers stalls that client's polling — Fixed · hardening · cost. Fixed: PR #1015 (2026-12-22) — shipped crates/proxenos-mesh/src/coordinator.rs::ANSWER_LIMIT; deviation the limit is 75 s for one whole exchange, a chosen margin above the two 30 s waits a coordinator allows itself and not measured, so on a link slower than about 35 kbit/s an answer for a mesh of 1,000 members that used to arrive late is now cut, and the same limit covers a Notify read, which has its own test (a_member_coordinator_that_never_finishes_a_notify_is_closed_at_the_limit), and the tests run on a stand-in connection; pin crates/proxenos-mesh/src/coordinator.rs::a_member_coordinator_that_never_answers_a_request_is_closed_at_the_limit; run 20261222-121642Z-42275-000000 MET 0/1; applies when always
 
 **[117](./117-an-attenuated-capabilitys-expiry-and-binding-are-not-bounded-by-its-parents.md)** an attenuated capability's expiry and binding are not bounded by its parent's — Owed · defect · low · second-opinion.
 
@@ -313,7 +313,7 @@
 
 **[155](./155-one-attach-client-that-stops-reading-backs-up-its-sandbox-s-control-plane.md)** One attach client that stops reading backs up its sandbox's control plane — Owed · limitation · cost.
 
-**[156](./156-a-join-s-install-record-rename-was-denied-on-the-windows-ci-runner.md)** A join's install-record rename was denied on the Windows CI runner — Owed · defect · moderate · cost.
+**[156](./156-a-join-s-install-record-rename-was-denied-on-the-windows-ci-runner.md)** A join's install-record rename was denied on the Windows CI runner — Fixed · defect · moderate · cost. Fixed: PR #1006 (2026-12-21) — shipped crates/proxenos-ipc/src/rename_new.rs::rename_new; deviation on Windows a file system without hard links is refused one step later than before, at the root key, with two files left that `proxd leave` removes, and that CI's own failures had this cause is inferred; pin crates/proxenos-daemon/src/join/install_tests.rs::no_hard_links_on_windows_refuses_at_the_root_key_and_leave_cleans; run 20261222-050821Z-29296-000000 MET 0/1; applies when a join runs on Windows
 
 **[157](./157-the-monthly-evidence-log-batches-read-cited-runs-from-github-which-will-keep-them-only-14-days.md)** the monthly evidence-log batches read cited runs from GitHub, which will keep them only 14 days — Accepted · defect · medium · cost. Accepted: the evidence archive's README, "Refreshing" — fixed in the evidence archive, not in this repository, so this item's close names no file or run here: the archive's PR 2, merged ec6dc1f50f31e726a85f5707f4e5afc1814047ef (2026-12-16); what shipped: the monthly pass takes each cited run's logs from the all-runs backup (the staged zip, else the release tar), checked against the backup's recorded size and sha256, and asks GitHub only about a run the backup's index does not name; deviation: a run in neither place gets a row only when GitHub does not know the id; one whose logs are gone is listed as waiting for the weekly index, which writes its own expired row, and a month is not complete until that count and the unavailable count read 0; proof: 30 of 30 tests pass there and each of 38 checks, taken out one at a time, turns at least one test red; one real read-only pass on 2026-12-16 at the PR's head took the 32 pending December runs, 32 of 32, from the backup, every row and every zip sha256 equal to the archive's manifest, with no per-run GitHub call
 
@@ -329,13 +329,13 @@
 
 **[163](./163-an-admitted-member-s-streams-past-the-agent-limit-log-one-warn-each.md)** an admitted member's streams past the agent limit log one WARN each — Owed · hardening · fix-optimization.
 
-**[164](./164-a-keyless-seat-redials-a-seat-that-serves-coordination-about-once-a-second.md)** a keyless seat redials a seat that serves coordination about once a second — Owed · defect · minor · fix-optimization.
+**[164](./164-a-keyless-seat-redials-a-seat-that-serves-coordination-about-once-a-second.md)** a keyless seat redials a seat that serves coordination about once a second — Fixed · defect · minor · fix-optimization. Fixed: PR #1015 (2026-12-22) — shipped crates/proxenos-mesh/src/coordinator.rs::lengthens_the_wait; deviation the wait grows to about a minute when the coordinator ends a session before one whole pass is answered, not only before one completed request, and a keyless seat is not parked, so it still redials about once a minute, and a close that comes more than half a second (a chosen wait) after the stream ended counts as a lost connection and is redialed soon, and the tests run on a stand-in connection; pin crates/proxenos-mesh/src/coordinator.rs::a_coordinator_that_closes_before_any_answer_is_redialed_with_a_growing_wait; run 20261222-121713Z-43540-000000 MET 0/2; applies when always
 
 **[165](./165-agora-s-single-mesh-coordinator-puts-no-time-limit-on-one-request.md)** agora's single-mesh coordinator puts no time limit on one request — Fixed · hardening · cost. Fixed: PR #961 (2026-12-17) — shipped crates/proxenos-mesh/src/coord_server.rs::serve_conn; deviation the notice after an install is limited too, in both loops, the limit covers a whole frame and not progress on it, so a frame at the 4 MiB cap needs a link of about 1.1 Mbit/s (computed) and a client on a slower link redials (owed t13/167), a seat's loop that ends for another reason does not close its connection (owed t13/166), and no splice shows a seat row red alone; pin crates/proxenos-mesh/src/coord_server.rs::a_single_mesh_request_stalled_mid_frame_is_closed_at_the_deadline; run 20261217-093013Z-45340-000000 MET 0/1; applies when a coordinator serves in single-mesh mode, on agora or on a seat
 
 **[166](./166-a-seat-s-coordinator-loop-can-end-and-leave-its-connection-open.md)** a seat's coordinator loop can end and leave its connection open — Fixed · hardening · cost. Fixed: PR #1001 (2026-12-21) — shipped crates/proxenos-mesh/src/coord_server.rs::serve_conn; deviation each of the three ends closes with its own reason (bad-frame, no-body, answer-failed) under the protocol-error code, and agora's hosted loop, which the item does not cover, still ends by dropping its connection; pin crates/proxenos-mesh/src/coord_server.rs::a_single_mesh_session_that_cannot_go_on_closes_its_connection; run 20261222-045300Z-85113-000000 MET 0/1; applies when a seat serves coordination or agora runs a single mesh
 
-**[167](./167-a-coordinator-client-on-a-slow-link-redials-at-the-same-short-delay.md)** a coordinator client on a slow link redials at the same short delay — Owed · hardening · fix-optimization.
+**[167](./167-a-coordinator-client-on-a-slow-link-redials-at-the-same-short-delay.md)** a coordinator client on a slow link redials at the same short delay — Fixed · hardening · fix-optimization. Fixed: PR #1015 (2026-12-22) — shipped crates/proxenos-mesh/src/coordinator.rs::lengthens_the_wait; deviation the same change as owed t13/164, whose close line has its limits, and the cause of the close is a field on every coordinator_disconnected line at the default level, not a line once for each change of reason, and a client too slow for its frame still starts that frame again, only less often, and the tests run on a stand-in connection; pin crates/proxenos-mesh/src/coordinator.rs::a_session_cut_after_its_fetch_is_redialed_with_a_growing_wait; run 20261222-121721Z-43743-000000 MET 0/1; applies when always
 
 **[168](./168-a-directory-entry-over-the-size-limit-is-refused-and-only-a-debug-line-says-so.md)** a directory entry over the size limit is refused and only a debug line says so — Owed · hardening · second-opinion.
 
@@ -359,19 +359,19 @@
 
 **[178](./178-the-ssh-agent-s-refusal-notice-can-hold-blocking-threads-and-outlive-its-sandbox.md)** the SSH agent's refusal notice can hold blocking threads while it waits, and can outlive its sandbox — Owed · limitation · later-phase.
 
-**[179](./179-a-proxd-stop-can-lose-the-record-of-an-egress-connection-s-close.md)** a proxd stop can lose the record of an egress connection's close — Owed · defect · medium · second-opinion.
+**[179](./179-a-proxd-stop-can-lose-the-record-of-an-egress-connection-s-close.md)** a proxd stop can lose the record of an egress connection's close — Fixed · defect · medium · second-opinion. Fixed: PR #1009 (2026-12-22) — shipped crates/proxenos-sandbox/src/egress/mod.rs::wait_for_closing_records; deviation the stop waits at most 2 seconds and then warns with the number left, and it also ends a connect, a mesh dial and a status line still in progress, and a connection that reaches its decision after the stop began is never allowed, and no run shows that the stop caused the two red live tests, and no test pins where the wait stands in main.rs; pin proxenos-sandbox::a_close_held_between_its_two_writes_is_whole_after_the_stop; run 20261222-085533Z-11954-000000 MET 2/8; applies when always
 
 <!-- owed/release-readiness/t13/180: unfiled -->
 
-<!-- owed/release-readiness/t13/181: unfiled -->
+**[181](./181-a-cancelled-begin-with-can-leave-a-pooled-connection-inside-a-write-transaction.md)** A cancelled begin_with can leave a pooled connection inside a write transaction — Fixed · defect · medium · cost. Fixed: PR #1004 (2026-12-21) — shipped crates/proxenos-store/src/lib.rs::leaves_no_transaction; deviation candidate 3, which closes a connection left inside a transaction and does not stop a caller from dropping the begin, and which caller did so on 2026-12-21, if one did, is not known, and a BEGIN run as a plain query is not seen; pin proxenos-store::a_begin_dropped_before_it_returns_gives_the_write_lock_back; run 20261222-054532Z-22342-000000 MET 1/1; applies when always
 
-<!-- owed/release-readiness/t13/182: unfiled -->
+**[182](./182-the-windows-proxd-bundle-s-sha256-file-starts-with-a-backslash.md)** The Windows proxd bundle's .sha256 file starts with a backslash — Owed · defect · low · later-phase.
 
-<!-- owed/release-readiness/t13/183: unfiled -->
+**[183](./183-a-new-sandbox-can-be-given-another-session-s-credential-handle.md)** A new sandbox can be given another session's credential handle — Owed · defect · low · second-opinion.
 
-<!-- owed/release-readiness/t13/184: unfiled -->
+**[184](./184-a-connection-refused-while-proxd-stops-can-lose-its-denied-record.md)** A connection refused while proxd stops can lose its denied record — Owed · defect · low · second-opinion.
 
-<!-- owed/release-readiness/t13/185: unfiled -->
+**[185](./185-a-fake-pinentry-s-clean-exit-is-not-seen-within-100-ms-on-some-github-hosted-macs-cause-unknown.md)** a fake pinentry's clean exit is not seen within 100 ms on some GitHub-hosted Macs, cause unknown — Owed · defect · low · cost.
 
 <!-- owed/release-readiness/t13/186: unfiled -->
 
@@ -381,29 +381,29 @@
 
 <!-- owed/release-readiness/t13/189: unfiled -->
 
-<!-- owed/release-readiness/t13/190: unfiled -->
+**[190](./190-a-coordinator-s-refusal-reasons-reach-the-seat-s-log-unescaped-and-uncut.md)** a coordinator's refusal reasons reach the seat's log unescaped and uncut — Owed · defect · minor · cost.
 
-<!-- owed/release-readiness/t13/191: unfiled -->
+**[191](./191-a-silent-connection-that-recovers-while-a-new-one-is-dialed-is-closed-with-the-streams-on-it.md)** a silent connection that recovers while a new one is dialed is closed with the streams on it — Owed · defect · minor · cost.
 
 <!-- owed/release-readiness/t13/192: unfiled -->
 
-<!-- owed/release-readiness/t13/193: unfiled -->
+**[193](./193-a-session-close-leaves-its-grants-live-when-the-store-does-not-answer.md)** A session close leaves its grants live when the store does not answer — Owed · defect · low · second-opinion.
 
-<!-- owed/release-readiness/t13/194: unfiled -->
+**[194](./194-a-dropped-request-can-leave-the-entitlement-service-unable-to-write.md)** a dropped request can leave the entitlement service unable to write — Fixed · defect · medium · later-phase. Fixed: PR #1007 (2026-12-21) — shipped ee/crates/proxenos-entitlementd/src/store.rs::open; deviation the red test was first made through the router and not against the pool alone, and a pool test that needs no timing was added in review; pin ee/crates/proxenos-entitlementd/src/store.rs::a_connection_given_back_inside_a_transaction_is_closed; run 20261222-064640Z-83057-000000 MET 0/1; applies when always, on a host whose build holds the change
 
-<!-- owed/release-readiness/t13/195: unfiled -->
+**[195](./195-refunding-an-earlier-purchase-switches-off-the-period-that-is-paid-now.md)** refunding an earlier purchase switches off the period that is paid now — Fixed · defect · medium · second-opinion. Fixed: PR #1011 (2026-12-22) — shipped ee/crates/proxenos-entitlementd/src/appstore/order.rs::next; deviation wider than the candidate, one rule for every kind of word and for both writers, and an ignored refund does not move the signing time; pin ee/crates/proxenos-entitlementd/tests/entitlementd.rs::the_order_of_arrival_does_not_decide_who_is_entitled; run 20261222-093407Z-70552-000000 MET 0/1; applies when always, on a host whose build holds the change
 
-<!-- owed/release-readiness/t13/196: unfiled -->
+**[196](./196-a-refunded-subscription-s-row-can-become-active-again.md)** a refunded subscription's row can become active again — Fixed · defect · medium · second-opinion. Fixed: PR #1011 (2026-12-22) — shipped ee/crates/proxenos-entitlementd/src/appstore/order.rs::next; deviation none; pin ee/crates/proxenos-entitlementd/tests/entitlementd.rs::the_order_of_arrival_does_not_decide_who_is_entitled; run 20261222-092511Z-79332-000000 MET 0/1; applies when always, on a host whose build holds the change
 
-<!-- owed/release-readiness/t13/197: unfiled -->
+**[197](./197-a-new-purchase-that-ends-before-a-refunded-one-is-ignored.md)** a new purchase that ends before a refunded one is ignored — Owed · defect · low · second-opinion.
 
 <!-- owed/release-readiness/t13/198: unfiled -->
 
-<!-- owed/release-readiness/t13/199: unfiled -->
+**[199](./199-firecracker-guests-on-the-ci-machines-sometimes-boot-too-slowly-for-the-live-tests-10-s-limit.md)** Firecracker guests on the CI machines sometimes boot too slowly for the live tests' 10 s limit — Owed · defect · minor · later-phase.
 
-<!-- owed/release-readiness/t13/200: unfiled -->
+**[200](./200-an-ssh-connection-that-is-heard-but-opens-no-stream-is-never-replaced.md)** an ssh connection that is heard but opens no stream is never replaced — Owed · defect · minor · cost.
 
-<!-- owed/release-readiness/t13/201: unfiled -->
+**[201](./201-the-process-limit-test-s-fork-loop-sometimes-does-not-end-within-its-15-s-on-the-ci-machines.md)** the process-limit test's fork loop sometimes does not end within its 15 s on the CI machines — Owed · defect · minor · later-phase.
 
 <!-- owed/release-readiness/t13/202: unfiled -->
 
@@ -411,7 +411,7 @@
 
 **[204](./204-nothing-warns-about-a-mesh-entry-that-names-no-relay.md)** nothing warns about a mesh entry that names no relay — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t13/205: unfiled -->
+**[205](./205-no-test-covers-a-silent-ssh-agent-connection-whose-stream-ends-while-it-is-open.md)** no test covers a silent SSH-agent connection whose stream ends while it is open — Owed · hardening · cost.
 
 **[206](./206-the-approval-form-s-layout-test-takes-9-to-20-minutes-on-github-s-macs.md)** the approval form's layout test takes 9 to 20 minutes on GitHub's Macs — Owed · defect · moderate · fix-optimization.
 

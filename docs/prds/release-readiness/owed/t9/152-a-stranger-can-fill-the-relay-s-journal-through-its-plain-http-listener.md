@@ -4,6 +4,7 @@
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** cost
+> **Blocking:** After 1.0 (operator, 2026-12-21).
 > **Filed:** 2026-12-21 — the relay-server lane (owed wave 1), found while planning t9/104
 
 ## The gap

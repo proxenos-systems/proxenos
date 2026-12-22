@@ -19,7 +19,14 @@ unfetched or missing `origin/main`, or an unrelated history.
 #882 made the range that changes no file still read its messages; the no-base case was on main
 before it and is unchanged there.
 
+Added 2026-12-22, from the check of old review findings (#956, finding 1): the same hook's refusals (the
+address check, for the diff and for commit messages, the Windows cross-check, the evidence check, the
+launchd tripwire and the AVF suite) offer `--no-verify` as a way out. That flag skips every check in the
+hook, not only the one that failed.
+
 ## What closes it
 
 A push whose range has no base still has the messages of its own commits read, or is blocked
 with a message that says why, and a pre-push table row pins it.
+
+The hook's refusals say what to fix and no longer offer `--no-verify`.

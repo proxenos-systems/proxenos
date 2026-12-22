@@ -11,6 +11,13 @@
 > the header line only restates it (rr-owed-gates-1117-1).
 > **Filed:** 2026-10-22 — gortyn/8.5, split from `t9/19` (the #733 review's question on `t9/05`'s Defender exclusions); filed by the release-readiness arbiter's ruling the same day
 
+## Shipped so far (2026-12-22, PR #1010)
+
+`install-service` copies the helper to `C:\Program Files\Proxenos` and registers that copy. The gap
+below describes the code before it. The item stays Owed until that install has been run as
+administrator on a Windows machine. What the fix leaves open is `t9/156`: the folder the install is
+run from.
+
 ## The gap
 
 `proxenos-hcs-helper install-service` registers a LocalSystem service whose ImagePath is the
