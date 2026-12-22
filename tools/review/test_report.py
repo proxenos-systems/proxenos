@@ -55,15 +55,21 @@
 #     be read whole is red and writes no marker, and only an explicit `[]` is
 #     "no findings" (treat a missing list as empty → green; treat `[]` as
 #     missing → a clean review is red); every entry is whole or the list is
-#     refused (drop the entry check → a damaged one is posted); an earlier
-#     block or message never stands in for the last (fall back to one → an
+#     refused (drop the entry check → a damaged one is posted); the
+#     message holds one block and no other fence (read the last block → an
+#     interim `[]` beside a cut or unlabelled list is green); an earlier
+#     message never stands in for the last (fall back to one → an
 #     interim list is posted), nor does another agent's (take any parent id →
 #     a nested agent's candidates are posted) or a second fork's (drop the
 #     count → one of two lists is taken);
 #   - the first line of the status comment gives an inline count only when
-#     every finding has a thread or there is none, or no record exists (write
+#     every finding has a thread or there is none, or a session that did not
+#     succeed left no file (write
 #     "0 inline finding(s)" otherwise → threads.sh close-round passes a round
-#     nobody answered); a list cut at MAX_FINDINGS says so; a finding shows
+#     nobody answered); a record that is there but cannot be read is not
+#     called missing; a list cut at MAX_FINDINGS says so, and that many listed
+#     findings of any length are all named (no MAX_LISTED → the size cut drops
+#     whole ones on a green run); a finding shows
 #     its severity; a path under the checkout loses that prefix, compared to
 #     the next `/` (without it → a sibling folder's path is cut);
 #   - findings: posting falls back per comment on a 422 only; the status comment stays under GitHub's limit; a path
@@ -490,13 +496,17 @@ class Findings(unittest.TestCase):
         # A key the skill may add is no damage.
         self.assertIsNone(report.read_findings(fenced([dict(entry(), category="x")]))[2])
 
-    def test_the_last_block_counts_and_nothing_stands_in_for_it(self):
-        good = fenced([entry("a.rs", 1)])
-        self.assertEqual([f["file"] for f in report.read_findings(fenced([]) + "\n" + good)[0]], ["a.rs"])
-        for last in (fenced("{not json"), fenced([1]), fenced("7")):
-            findings, _, problem = report.read_findings(good + "\n" + last)
-            self.assertEqual(findings, [], last)
-            self.assertTrue(problem, last)
+    def test_one_block_and_no_other_fence(self):
+        good, none, fence = json.dumps([entry("a.rs", 1)]), fenced([]), "```"
+        for text in (none + f"\n{fence}json\n{good[:20]}", none + f"\n{fence}\n{good}\n{fence}",
+                     none + f"\n{fence}json\n{good}{fence}", none + f"\n~~~json\n{good}\n~~~",
+                     fenced(good) + "\n" + none, none + "\n" + fenced(good), f"{fence}rust\nx\n{fence}\n" + fenced(good)):
+            findings, _, problem = report.read_findings(text)
+            self.assertEqual(findings, [], text)
+            self.assertIn("holds another code fence beside its JSON block", str(problem), text)
+        # A fence QUOTED in an entry stands inside the block's JSON string.
+        quoted = entry("a.rs", 1, f"a {fence}json\n[]\n{fence} b")
+        self.assertEqual([f["file"] for f in report.read_findings(fenced([quoted]))[0]], ["a.rs"])
 
     def test_caps(self):
         findings, stated, _ = report.read_findings(fenced([entry(f"f{i}", 1, "s" * 5000) for i in range(40)]))
@@ -544,6 +554,12 @@ class AgentMessage(unittest.TestCase):
             self.assertEqual(report.agent_message(messages), ("own", None))
         self.assertEqual(report.agent_message([TASK] + nested),
                          ("", "the session's record holds no message of the review agent"))
+
+    def test_a_last_event_without_a_message_object_is_not_skipped(self):
+        for broken in ({}, {"message": None}, {"message": "text"}):
+            event = dict({"type": "assistant", "parent_tool_use_id": report.FORK}, **broken)
+            self.assertEqual(report.agent_message([TASK] + said(fenced([]), "first") + [event]),
+                             ("", "the record's last message of the review agent holds a tool call or no text, so it is no final message"))
 
     def test_exactly_one_fork(self):
         for tasks, n in (([], 0), ([TASK, TASK], 2)):
@@ -761,8 +777,24 @@ class Status(unittest.TestCase):
         small = self.render(prose="p", findings=[f])
         self.assertIn("<details>", small)
 
+    def test_as_many_listed_findings_as_there_can_be_are_all_named(self):
+        reason = "the review could not be posted (" + "e" * 120 + ")"
+        many = [dict(entry(f"docs/{'d' * 80}/f{i}.md", 100000 + i, "S" * report.MAX_SUMMARY, "F" * report.MAX_SCENARIO,
+                           "pre_existing"), reason=reason) for i in range(report.MAX_FINDINGS)]
+        out = self.render(unanchorable=many, prose="p" * 60000, findings=many, fallback=True, stated=99)
+        self.assertLessEqual(len(out), report.MAX_STATUS)
+        for f in many:
+            self.assertIn(f"- `{f['file']}:{f['line']}` — **[pre_existing]** SSS", out)
+        self.assertEqual(out.count(f" … (cut) _({reason})_"), report.MAX_FINDINGS)
+        # The longest real one (1194 characters) is shown whole.
+        whole = dict(entry("a.rs", 9, "S" * 800, "F" * 400), reason="r")
+        self.assertIn("S" * 800 + " " + "F" * 400 + " _(r)_", self.render(unanchorable=[whole]))
+
     def test_did_not_complete(self):
         self.assertIn("No session record was written", self.render(ok=False, concluded=False, has_record=False))
+        damaged = self.render(ok=False, concluded=False, has_record=False, damaged=True)
+        self.assertIn("The session's record could not be read", damaged)
+        self.assertNotIn("No session record was written", damaged)
         self.assertIn("conclusion `failure`", self.render(ok=False, concluded=False, conclusion="failure"))
 
     def test_fallback_unanchorable_prose_and_details(self):
@@ -884,7 +916,8 @@ class Source(unittest.TestCase):
         for agent, why in (([], "holds no message of the review agent"), (nested, "holds no message of the review agent"),
                            ("no list", "holds no JSON block"), ([TASK] + said(" "), "holds a tool call or no text"),
                            (fenced([entry(), entry(line="2")]), "entry 2 of the review agent's 2 findings is damaged"),
-                           (one + "\n" + fenced("{"), "does not parse"),
+                           (fenced("{"), "does not parse"),
+                           (fenced([]) + "\n```json\n[{", "holds another code fence beside its JSON block"),
                            ([TASK] + said(fenced([]), "first", tool=True), "holds a tool call or no text"),
                            ([TASK] + said(one, "first") + said("no list"), "holds no JSON block"),
                            ([TASK, TASK] + said(one), "names 2 review agents, not one")):
@@ -897,6 +930,18 @@ class Source(unittest.TestCase):
             self.assertNotIn(self.MARKER, out)
             self.assertNotIn("never read the diff", out)
             self.assertIn(CLEAN_RESULT.strip(), out)
+
+    def test_the_status_points_at_a_final_message_only_when_there_is_one(self):
+        self.assertIn("The session's final message is below: ", self.main("no list")[3])
+        out = self.main("no list", result="")[3]
+        self.assertNotIn("is below", out)
+        self.assertIn("The session left no final message: ask for `/review` again.", out)
+
+    def test_half_a_character_in_a_finding_does_not_lose_the_status(self):
+        rc, posted, line, out = self.main(fenced([entry(line=2, summary="a \ud800 b"), entry(line=9, summary="c \ud800 d")]))
+        self.assertEqual((rc, len(posted)), (0, 1))
+        self.assertIn(" · 1 inline finding(s) · 1 listed in the summary · ", line)
+        self.assertIn("**[nit]** c ? d f _(", out)
 
     def test_findings_without_a_thread_give_no_inline_count(self):
         outside = fenced([entry(line=9), entry(line=0)])
@@ -989,6 +1034,24 @@ class PermissionMode(unittest.TestCase):
             self.assertNotIn("withheld", open(out).read())
             # It shows no finding anyone could answer: close-round needs no --legacy.
             self.assertIn(" · 0 inline finding(s) · ", open(out).read().split("\n")[0])
+
+    def test_a_record_that_may_have_held_findings_gives_no_inline_count(self):
+        # They are lost, if there were any: close-round must not pass it as "0".
+        with tempfile.TemporaryDirectory() as tmp:
+            cut, out = os.path.join(tmp, "cut.json"), os.path.join(tmp, "s.md")
+            with open(cut, "w") as f:
+                f.write('[{"type": "system"')
+            for record, conclusion, head in ((os.path.join(tmp, "missing.json"), "success", "incomplete"),
+                                             (cut, "success", "incomplete"), (cut, "failure", "did not complete")):
+                with contextlib.redirect_stdout(io.StringIO()):
+                    rc = report.main(["--exec-file", record, "--kind", "full",
+                                      "--sha", "b" * 40, "--conclusion", conclusion, "--status-out", out])
+                text = open(out).read()
+                self.assertEqual(rc, 1)
+                self.assertTrue(text.startswith(f"**Claude review {head}** for "))
+                self.assertIn(" · findings not read · ", text.split("\n")[0])
+                self.assertNotIn("claude-review reviewed=", text)
+                self.assertNotIn("No session record was written", text)
 
     def test_init_modes_reads_every_init_in_order(self):
         self.assertEqual(report.init_modes([{"type": "system", "subtype": "init", "permissionMode": "default"},

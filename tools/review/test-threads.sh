@@ -275,7 +275,7 @@ for words in 'findings not read' 'findings withheld' 'no inline findings · 3 li
   name="close-${words%% ·*}"; name="${name// /-}"
   scenario "$name"
   status "$name" 905 'github-actions[bot]' 82 "$words"
-  row "$name" 2 'close-round 1 82' 'its findings could not be read or were withheld, or all lie outside the diff' '--legacy closes it'
+  row "$name" 2 'close-round 1 82' 'its findings could not be read or were withheld, or none got a thread (all outside the diff, or refused by GitHub)' '--legacy closes it'
   scenario "$name-legacy"
   status "$name-legacy" 905 'github-actions[bot]' 82 "$words"
   put "$name-legacy" want_minimized '905\n558\n'

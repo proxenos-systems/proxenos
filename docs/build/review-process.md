@@ -214,11 +214,11 @@ which only the Report step's `report.py` writes (S1, #573). A run from before
 it that posted inline findings needs `--legacy`, which checks nothing and only
 collapses, and so does a run whose status comment gives no inline count: its
 findings were not read, were withheld, or none of them got a thread. A run that
-says `0 inline finding(s)` had none, or left no session record, and needs no
-flag; a run from the gap under "Metrics" says 0 whatever it found, so its
-findings are answered by number from its status comment. Status-comment-only
-findings are answered in the index comment; nothing checks them
-(`owed/release-readiness/t9/160`).
+says `0 inline finding(s)` had none, or did not complete and left no session
+record, and needs no flag; a run from the gap under "Metrics" says 0 whatever
+it found, so its findings are answered by number from its status comment.
+Status-comment-only findings are answered in the index comment; nothing checks
+them (`owed/release-readiness/t9/160`).
 
 ## The tools
 

@@ -261,7 +261,8 @@ links here rather than carrying the detail inline.
   bodies, and a path that anchors is a key of the pinned diff, where git
   C-quotes any control character. A
   review is green only when that list could be read (an explicit `[]` is "no
-  findings"; no list, a damaged entry or more than one review agent is red)
+  findings"; no list, a damaged entry, another code fence beside the list or
+  more than one review agent is red)
   and its coverage is CERTIFIED from the session's own
   transcript: the Report step lists the changed files itself and credits
   each one through one of two channels. The first: a step before the

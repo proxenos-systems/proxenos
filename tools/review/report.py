@@ -112,6 +112,10 @@ STRIP_PASSES = 8
 # GitHub refuses a comment body over 65536 characters, and then the head has
 # no status record at all.
 MAX_STATUS = 65000
+# One listed finding, its reason aside, so that MAX_FINDINGS of them leave room
+# for the head: a longer comment loses its tail, and with it whole findings.
+# The longest of 16 real ones ran 1194 characters (2026-12-22).
+MAX_LISTED = 1500
 
 # ---------------------------------------------------------------------------
 # 0. The per-file diffs: written before the session, recomputed for credit
@@ -524,8 +528,10 @@ def agent_message(messages):
     its list may be an interim one."""
     messages = [m for m in messages if isinstance(m, dict)]
     forks = sum(m.get("subtype") == "task_started" and m.get("description") == FORK_TASK for m in messages)
-    said = [m["message"] for m in messages if m.get("type") == "assistant" and m.get("parent_tool_use_id") == FORK
-            and isinstance(m.get("message"), dict)]
+    # An event without a message object counts as one that says nothing: were it
+    # skipped, an earlier message would stand in for it.
+    said = [m["message"] if isinstance(m.get("message"), dict) else {} for m in messages
+            if m.get("type") == "assistant" and m.get("parent_tool_use_id") == FORK]
     if not said:
         return "", "the session's record holds no message of the review agent"
     # One message arrives as several events with one id (its thinking, its text).
@@ -559,15 +565,19 @@ def normalize_path(p, workspace=""):
 
 
 def read_findings(text, workspace=""):
-    """(findings, how many the list holds, problem): the LAST ```json block of
+    """(findings, how many the list holds, problem): the ONE ```json block of
     the review agent's last message, normalized. All or nothing: one entry that
-    is not whole makes the list unreadable, and an earlier block never stands
-    in for the last."""
+    is not whole makes the list unreadable, and so does any other code fence:
+    it may be the real list, cut or not labelled, beside an interim `[]`. A
+    second list with no fence at all is not seen."""
     blocks = JSON_BLOCK.findall(text)
     if not blocks:
         return [], 0, "the review agent's last message holds no JSON block"
+    rest = JSON_BLOCK.sub("", text, count=1)
+    if "```" in rest or "~~~" in rest:
+        return [], 0, "the review agent's last message holds another code fence beside its JSON block"
     try:
-        data = json.loads(blocks[-1])
+        data = json.loads(blocks[0])
     except ValueError:
         return [], 0, "the review agent's JSON block does not parse"
     if not isinstance(data, list):
@@ -918,7 +928,7 @@ def post_findings(findings, repo, pr, sha, run_id, what, run=gh):
 
 def render_status(*, ok, concluded, has_record, what, total, unseen, sha, kind, fallback, posted, unanchorable,
                   prose, findings, conclusion, uncreditable=frozenset(), withheld=False, wrong_mode=False, modes=(),
-                  problem=None, stated=0):
+                  problem=None, stated=0, damaged=False):
     out = []
     if withheld:
         out += [f"**Claude review withheld** for {what}", "",
@@ -948,8 +958,9 @@ def render_status(*, ok, concluded, has_record, what, total, unseen, sha, kind, 
         out += [f"**Claude review incomplete** for {what}", ""]
         if problem:
             out += [f"The findings could not be read: {problem}. None is posted inline, this review certifies nothing "
-                    "and a later `/review delta` will not skip these commits. The session's final message is below: "
-                    "answer the findings it states by number, then ask for `/review` again."]
+                    "and a later `/review delta` will not skip these commits. "
+                    + ("The session's final message is below: answer the findings it states by number, then ask for "
+                       "`/review` again." if prose else "The session left no final message: ask for `/review` again.")]
         if problem and unseen:
             out.append("")
         if unseen:
@@ -970,6 +981,9 @@ def render_status(*, ok, concluded, has_record, what, total, unseen, sha, kind, 
                        "Its final message, if it left one, is below; the Claude step's log in the run has any error.")
             if problem:
                 out.append(f"The findings could not be read: {problem}.")
+        elif damaged:
+            out.append("The session's record could not be read, so any findings it held are not shown here. "
+                       "The Claude step's log in the run has any error.")
         else:
             out.append("No session record was written: the review never started, or its step was killed before "
                        "writing one. The failing step's log in the run has the error.")
@@ -980,9 +994,9 @@ def render_status(*, ok, concluded, has_record, what, total, unseen, sha, kind, 
                     "only in its final message below."]
     if unanchorable:
         out += ["", "Not posted inline (the line is outside the reviewed diff, or posting failed):"]
-        out += [f"- `{sanitize(f['file'])}:{f['line']}` — **[{f['severity']}]** {f['summary']} {f['failure_scenario']} "
-                f"_({f['reason']})_"
-                for f in unanchorable]
+        for f in unanchorable:
+            text = f"- `{sanitize(f['file'])}:{f['line']}` — **[{f['severity']}]** {f['summary']} {f['failure_scenario']}"
+            out.append(text[:MAX_LISTED] + (" … (cut)" if len(text) > MAX_LISTED else "") + f" _({f['reason']})_")
     if prose:
         out += ["", sanitize(prose)[:MAX_PROSE]]
     body = "\n".join(out) + "\n"
@@ -1030,6 +1044,7 @@ def main(argv=None, run=None):
     messages = load_messages(a.exec_file)
     result, used, _denials = session_record(messages)
     has_record = bool(messages)
+    damaged = not has_record and os.path.exists(a.exec_file)
     concluded = a.conclusion == "success"
     # The action's agent mode asks for auto mode, and only the workflow's last
     # claude_args flag keeps the session in default. Every init message must
@@ -1112,10 +1127,13 @@ def main(argv=None, run=None):
 
     # threads.sh and yield.sh read `<n> inline finding` here. A run whose
     # findings have no thread to answer on carries no such count, so that
-    # `close-round` refuses it without --legacy instead of passing it as "0".
+    # `close-round` refuses it without --legacy instead of passing it as "0". A
+    # record that cannot be read, or that a session which succeeded did not
+    # leave, may have held findings: only a session that did not succeed and
+    # left no file keeps the "0".
     if has_record and (withheld or wrong_mode):
         found = "findings withheld"
-    elif has_record and problem:
+    elif problem and (has_record or damaged or concluded):
         found = "findings not read"
     elif unanchorable and not posted:
         found = "no inline findings"
@@ -1129,9 +1147,12 @@ def main(argv=None, run=None):
                            sha=a.sha, kind=a.kind, fallback=a.fallback == "1", posted=posted,
                            unanchorable=unanchorable, prose=prose, findings=findings, conclusion=a.conclusion,
                            uncreditable=uncreditable, withheld=withheld, wrong_mode=wrong_mode, modes=modes,
-                           problem=problem, stated=stated)
+                           problem=problem, stated=stated, damaged=damaged)
     if a.status_out:
-        with open(a.status_out, "w", encoding="utf-8") as f:
+        # A JSON escape can leave half a character (a lone surrogate) in a
+        # finding, which UTF-8 cannot hold: a "?" there, not a crash after the
+        # findings were posted.
+        with open(a.status_out, "w", encoding="utf-8", errors="replace") as f:
             f.write(status)
     if a.post:
         code, _, err = run(["pr", "comment", a.pr, "--repo", a.repo, "--body-file", a.status_out])

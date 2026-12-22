@@ -26,10 +26,11 @@
 #       from before the markers: --legacy minimizes anyway (it checks nothing);
 #       a run whose status line gives no inline count needs --legacy too,
 #       because no thread holds its answers: its findings could not be read
-#       or were withheld, or all lie outside the diff. A run with "0 inline
-#       finding(s)" needs no flag. Findings listed only in the status comment
-#       have no thread: answer them in a summary-reply comment and pass its
-#       id; nothing checks those answers.
+#       or were withheld, or none got a thread (all outside the diff, or
+#       refused by GitHub). A run with "0 inline finding(s)" needs no flag.
+#       Findings listed only in the status comment have no thread: answer
+#       them in a summary-reply comment and pass its id; nothing checks those
+#       answers.
 #   tools/review/threads.sh unminimize <issue-comment-id>
 #
 # The answer of a finding is its LATEST reply that starts with one of the three
@@ -195,7 +196,7 @@ cmd_close_round() {
   # thread (report.py then writes no count), and only --legacy closes it.
   if [ "$marked" = 0 ] && [ "$legacy" = 0 ] && [ "$inline" != 0 ]; then
     why="a run from before the markers"
-    [ "$inline" != - ] || why="its findings could not be read or were withheld, or all lie outside the diff; or it is from before the markers, or its Report step failed before counting"
+    [ "$inline" != - ] || why="its findings could not be read or were withheld, or none got a thread (all outside the diff, or refused by GitHub); or it is from before the markers, or its Report step failed before counting"
     echo "threads.sh: run $run posted ${inline/#-/an unknown number of} inline finding(s) and none carries its finding marker ($why); --legacy closes it without checking" >&2
     exit 2
   fi
