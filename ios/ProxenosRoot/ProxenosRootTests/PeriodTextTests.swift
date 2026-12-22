@@ -38,15 +38,31 @@ struct PeriodTextTests {
 
     @Test func aFreeTrialIsCalledFree() {
         #expect(
-            PeriodText.introLine(mode: .freeTrial, unit: .week, value: 2)
-                == "2 weeks free, then renews")
+            PeriodText.introLine(mode: .freeTrial, unit: .week, value: 2, eligible: true)
+                == .init(words: "2 weeks free, then renews", shown: true))
         #expect(
-            PeriodText.introLine(mode: .freeTrial, unit: .week, value: 1)
-                == "1 week free, then renews")
+            PeriodText.introLine(mode: .freeTrial, unit: .week, value: 1, eligible: true)
+                == .init(words: "1 week free, then renews", shown: true))
+    }
+
+    /// StoreKit has not answered: the words keep their space, unseen.
+    @Test func theFreeTrialIsNotShownBeforeStoreKitAnswers() {
+        #expect(
+            PeriodText.introLine(mode: .freeTrial, unit: .week, value: 2, eligible: nil)
+                == .init(words: "2 weeks free, then renews", shown: false))
+    }
+
+    /// A buyer who has used the trial is never promised it again.
+    @Test func theFreeTrialIsNotShownToABuyerWhoCannotGetIt() {
+        #expect(
+            PeriodText.introLine(mode: .freeTrial, unit: .week, value: 2, eligible: false)
+                == .init(words: "2 weeks free, then renews", shown: false))
     }
 
     @Test func aPaidOfferGetsNoLineSoItIsNeverCalledFree() {
-        #expect(PeriodText.introLine(mode: .payAsYouGo, unit: .month, value: 3) == nil)
-        #expect(PeriodText.introLine(mode: .payUpFront, unit: .week, value: 2) == nil)
+        #expect(
+            PeriodText.introLine(mode: .payAsYouGo, unit: .month, value: 3, eligible: true) == nil)
+        #expect(
+            PeriodText.introLine(mode: .payUpFront, unit: .week, value: 2, eligible: true) == nil)
     }
 }

@@ -73,6 +73,32 @@ final class SubscriptionStore {
     }
     private(set) var busy = false
 
+    /// StoreKit's answer, by product id, to whether this buyer can still get
+    /// the introductory offer. No entry means there is no answer. StoreKit's
+    /// call returns a plain Bool, so a lookup that failed inside it is not a
+    /// state this app can see.
+    private(set) var introEligible: [Product.ID: Bool] = [:]
+    /// Bumped by every clear, so an answer asked for before one is not
+    /// recorded after it.
+    private var introClears: UInt64 = 0
+
+    /// A transaction arrived, and it may have used the offer: every answer
+    /// goes, until the pane is next opened and asks again.
+    func clearIntroEligibility() {
+        introClears &+= 1
+        introEligible = [:]
+    }
+
+    /// Ask, wait, and record the answer unless a clear came in between.
+    func recordIntroEligibility(
+        for id: Product.ID, ask: @MainActor () async -> Bool
+    ) async {
+        let clears = introClears
+        let answer = await ask()
+        guard clears == introClears else { return }
+        introEligible[id] = answer
+    }
+
     var client = EntitlementClient()
 
     /// Whether this phone already holds a mesh root. Injectable for exactly one
@@ -123,6 +149,15 @@ final class SubscriptionStore {
                 loadFailure =
                     "The App Store returned no products. In sandbox this usually means the "
                     + "Paid Applications agreement or tax and banking details are not active yet."
+            }
+            // After the products are published, so the price never waits.
+            for product in products {
+                guard let subscription = product.subscription,
+                    subscription.introductoryOffer != nil
+                else { continue }
+                await recordIntroEligibility(for: product.id) {
+                    await subscription.isEligibleForIntroOffer
+                }
             }
         } catch {
             loadFailure = error.localizedDescription
@@ -192,6 +227,9 @@ final class SubscriptionStore {
             recordFailure("The App Store returned a transaction that failed verification.")
             return
         }
+        // Cleared, not asked again: a wait on StoreKit here would hold up
+        // binding a purchase already paid for.
+        clearIntroEligibility()
         // future/0061: renewals that arrived while the app was closed are all
         // re-delivered at the next launch, and binding each one cost a Face ID
         // prompt for a row it could not change. Only the newest of a lineage
