@@ -79,6 +79,9 @@ const FINISH_POLL: std::time::Duration = std::time::Duration::from_millis(5);
 pub(crate) struct Prompt {
     pub(crate) path: PathBuf,
     pinentry: bool,
+    /// [`FINISH_GRACE`]. A field, so that a test can give a fake pinentry
+    /// longer: a loaded machine can take longer to run its exit.
+    finish_grace: std::time::Duration,
 }
 
 /// Step 8: the first of `paths` that is an executable regular file.
@@ -92,6 +95,7 @@ pub(crate) fn resolve<P: AsRef<Path>>(paths: &[P]) -> Option<Prompt> {
                 .file_name()
                 .and_then(|n| n.to_str())
                 .is_some_and(|n| n.starts_with("pinentry")),
+            finish_grace: FINISH_GRACE,
         })
     })
 }
@@ -158,7 +162,7 @@ impl Prompt {
         };
         let mut session = Assuan::new(child);
         let entry = session.converse(&description);
-        session.finish();
+        session.finish(self.finish_grace);
         entry
     }
 }
@@ -328,12 +332,12 @@ impl Assuan {
     }
 
     /// Say goodbye and reap: a pinentry exiting cleanly is waited for, up to
-    /// [`FINISH_GRACE`], polled — no fixed delay, no kill of a clean exit
+    /// `grace`, polled — no fixed delay, no kill of a clean exit
     /// (#647's review, F9; D10); one that lingers past it is killed.
-    fn finish(mut self) {
+    fn finish(mut self, grace: std::time::Duration) {
         let _ = self.send("BYE");
         drop(self.child.stdin.take());
-        let deadline = std::time::Instant::now() + FINISH_GRACE;
+        let deadline = std::time::Instant::now() + grace;
         loop {
             match self.child.try_wait() {
                 Ok(Some(_)) => return,

@@ -159,6 +159,25 @@ async fn a_dropped_transaction_keeps_its_connection() {
     }
 }
 
+/// A connection given back inside a transaction is closed, and a write can
+/// start. The transaction is forgotten, not dropped, so no rollback is queued:
+/// the state a begin dropped in its second wait leaves, with no timing in it.
+#[tokio::test]
+async fn a_connection_given_back_inside_a_transaction_is_closed() {
+    let dir = TempDir::new().unwrap();
+    let store = Store::open(dir.path()).await.unwrap();
+    let pool = store.pool();
+    settle(pool).await;
+    let size = pool.size();
+    let mut conn = pool.acquire().await.unwrap();
+    std::mem::forget(conn.begin_with("BEGIN IMMEDIATE").await.unwrap());
+    drop(conn);
+    settle(pool).await;
+    assert_eq!(pool.size(), size - 1, "the pool kept the connection");
+    let tx = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    tx.commit().await.unwrap();
+}
+
 /// Wait until every connection of `pool` is idle: each one dropped before is
 /// back in it, or closed.
 async fn settle(pool: &SqlitePool) {
