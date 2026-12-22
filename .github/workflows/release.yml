@@ -188,8 +188,11 @@ jobs:
         # for a tagged release.
         uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
         with:
-          # On by default: the binfmt image that runs every arm64 step of the
-          # rootfs build could come from a cache (see "No build cache" above).
+          # Pinned by digest: this image runs privileged and emulates every arm64
+          # step of the rootfs build. It is tonistiigi/binfmt's qemu-v10.2.3, what
+          # `latest` named on 2026-12-21. No cache: an image loaded from one is not
+          # checked against the digest.
+          image: docker.io/tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
           cache-image: false
       - name: Build the guest image
         # The same script build.rs invokes on macOS; run standalone here

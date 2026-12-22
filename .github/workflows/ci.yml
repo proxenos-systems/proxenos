@@ -2424,6 +2424,13 @@ jobs:
         # dispatch (2026-08-20), invisible on the Apple-Silicon hosts where
         # build.sh had always run.
         uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
+        with:
+          # Pinned by digest: this image runs privileged and emulates every arm64
+          # step of the rootfs build. It is tonistiigi/binfmt's qemu-v10.2.3, what
+          # `latest` named on 2026-12-21. No cache: an image loaded from one is not
+          # checked against the digest.
+          image: docker.io/tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+          cache-image: false
       - name: Build the guest image
         env:
           OUT_DIR: ${{ runner.temp }}/guest
