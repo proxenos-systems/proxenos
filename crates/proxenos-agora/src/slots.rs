@@ -248,9 +248,14 @@ impl MeshSlot {
     /// The warming predicate: not boot-seeded, membership still empty, and
     /// inside the window. A boot-seeded slot is pre-filled ⇒ never empty ⇒ never
     /// warms; a poisoned membership lock reports non-empty (fail closed — a
-    /// corrupt slot never enters the relaxed admission).
+    /// corrupt slot never enters the relaxed admission). Nor does a slot warm
+    /// at `now == 0`, a clock that cannot be read: every window is open then.
+    ///
+    /// Empty is judged without the clock: a filled slot whose members have all
+    /// lapsed does not warm again.
     pub fn is_warming(&self, now: u64, warming_secs: u64) -> bool {
-        !self.boot_seeded
+        now != 0
+            && !self.boot_seeded
             && self.state.membership_is_empty()
             && now < self.created_at.saturating_add(warming_secs)
     }
@@ -773,9 +778,10 @@ impl SlotRegistry {
     /// 2. else warming → keep (the provisional admits ride the window);
     /// 3. else empty (window lapsed still-empty) → disconnect all
     ///    (`warming_expired`);
-    /// 4. else filled → disconnect live connections whose endpoint is ∉ the set
-    ///    (`revocation_disconnect`; this is the fill-time squatter eviction and
-    ///    ordinary revocation, one pass).
+    /// 4. else filled → disconnect live connections whose endpoint is not a
+    ///    member at `now` (`revocation_disconnect`; this is the fill-time
+    ///    squatter eviction, ordinary revocation and a lapsed certificate, one
+    ///    pass).
     ///
     /// The unit is the CONNECTION, not the endpoint: each `(cid, endpoint)`
     /// pair in this slot's `live` map is disconnected by its exact
@@ -834,7 +840,7 @@ impl SlotRegistry {
                     "entitlement_disconnect"
                 } else if empty {
                     "warming_expired"
-                } else if slot.is_member(&endpoint) {
+                } else if slot.is_member_at(&endpoint, now) {
                     continue; // a current member of a filled slot stays
                 } else {
                     "revocation_disconnect"
@@ -1742,6 +1748,46 @@ mod tests {
         assert!(!reg.any_admits(&member, end + 1));
         assert!(!slot.is_warming(end + 1, WARMING));
         assert!(!reg.any_admits(&stranger, end + 1));
+    }
+
+    #[test]
+    fn a_sweep_closes_a_lapsed_member_and_keeps_the_rest() {
+        let reg = registry();
+        let root = MeshRoot::generate();
+        let idv = ids(2);
+        let (lapsing, staying) = (idv[0], idv[1]);
+        let end = *NOW + 100;
+        let slot = gate_pins::filled(
+            &reg,
+            &root,
+            &[
+                (lapsing, "00000000-0000-4000-8000-0000000000a1", end),
+                (staying, gate_pins::OTHER, end + 1000),
+            ],
+            *NOW,
+        );
+        slot.ratchet(*NOW + 10 * SLACK);
+        let cid = conn(lapsing);
+        assert!(reg.record_live(&slot, lapsing, cid), "seated");
+        assert!(reg.record_live(&slot, staying, conn(staying)), "seated");
+
+        assert!(reg.sweep(&Clients::default(), end).is_empty());
+
+        let swept = reg.sweep(&Clients::default(), end + 1);
+        assert_eq!(swept.len(), 1, "{swept:?}");
+        assert_eq!((swept[0].endpoint, swept[0].conn), (lapsing, cid));
+        assert_eq!(swept[0].reason, "revocation_disconnect");
+    }
+
+    /// 0 is what the clock helper answers when it cannot read the clock.
+    #[test]
+    fn a_slot_does_not_warm_at_an_unreadable_clock() {
+        let reg = registry();
+        let root = MeshRoot::generate();
+        let slot = reg.get_or_create(&root.root_public_sec1(), *NOW);
+        assert!(slot.is_warming(*NOW, WARMING), "the control");
+        assert!(!slot.is_warming(0, WARMING));
+        assert!(!reg.any_admits(&ids(1)[0], 0));
     }
 
     #[test]
