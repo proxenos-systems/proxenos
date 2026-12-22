@@ -149,7 +149,7 @@ print("armed", env["PROXENOS_SNAPSHOT_DIR"], env["PROXENOS_FIXTURE_OUT_DIR"])' \
       "$(arg_after -xctestrun "$@")" >>"$FAKE_LOG"
     [ "${FAKE_NO_BUNDLE:-}" = 1 ] || mkdir -p "$(arg_after -resultBundlePath "$@")"
     # A directory where the verdict file goes, made mid-run (the work dir
-    # must be empty at the start): the script's verdict write then fails.
+    # must not exist at the start): the script's verdict write then fails.
     [ "${FAKE_BLOCK_VERDICT:-}" != 1 ] || mkdir "$(dirname "$(arg_after -resultBundlePath "$@")")/verdict"
     exit "${FAKE_TEST_RC:-0}" ;;
   *) exit 1 ;;
@@ -373,9 +373,10 @@ reset_fakes
 : >"$T/notadir-$n"
 refusal "a work dir that cannot be made (its parent a regular file): exit 3 naming the mkdir error, not a collision" "exited 3" \
   "INSTRUMENT: the work dir $T/notadir-$n/work cannot be made: *ot a directory*" none "" "$TEST_ID" "$T/notadir-$n/work"
-# Another run's device: its udid in the reused work dir, and still live.
+# Another run's device: its udid where that run's own simulator-tests.sh wrote
+# it (the reused work dir's `run`, the path the cleanup reads), still live.
 reset_fakes
-mkdir -p "$W" && echo FAKE-OTHER >"$W/device.udid" && echo FAKE-OTHER >"$FAKE_STATE/live"
+mkdir -p "$W/run" && echo FAKE-OTHER >"$W/run/device.udid" && echo FAKE-OTHER >"$FAKE_STATE/live"
 FAKE_SUMMARY="$(summary Failed 1 0 1 0 0)" FAKE_TEST_RC=65 refusal "a reused work dir naming ANOTHER run's live device: exit 3, that device untouched" "exited 3" \
   "$(exists_msg "$W")" \
   none "" "$TEST_ID" "$W"
@@ -401,6 +402,13 @@ FAKE_DELETE_FAILS_FIRST=1 FAKE_TEST_RC=65 FAKE_SUMMARY="$(summary Failed 1 0 1 0
   "discriminate-ios: selected 1, failed 1" deleted "$TEST_ID" "$TEST_ID" "$W"
 [ "$(grep -c '^delete FAKE-UDID$' "$FAKE_LOG")" = 2 ] \
   || { echo "FAIL the wrapper's delete: want 2 deletes of FAKE-UDID, log: $(tr '\n' ' ' <"$FAKE_LOG")"; fails=$((fails + 1)); }
+# That second delete read the udid this run wrote in its own `run` child.
+rows=$((rows + 1))
+if [ "$(cat "$W/run/device.udid" 2>/dev/null)" = FAKE-UDID ] && [ ! -e "$W/device.udid" ] && [ -f "$W/run/counts" ]; then
+  echo "PASS the wrapper hands over its work dir's own 'run' child: the udid and the counts are there"
+else
+  echo "FAIL the wrapper's 'run' child: want device.udid FAKE-UDID and counts in $W/run, none in $W"; fails=$((fails + 1))
+fi
 reset_fakes
 FAKE_DELETE_FAILS_FIRST=1 FAKE_SUMMARY="$(summary unknown 0 0 0 0 0)" \
   row "an instrument fault after a failed delete: the device deleted BEFORE the instrument exit" "exited 3" \
@@ -561,24 +569,39 @@ rows=$((rows + 1))
 check "whole run, clean, PANOPTEST_COUNTS_FILE unset (CI): exits 0" "$out" "exited 0" \
   "simulator-tests: all 2 passed, 0 failed, 0 skipped" deleted "ProxenosRootTests"
 
-# simulator-tests.sh's OWN emptiness check (a previous run's verdict, result
-# bundle or fixture must never pass for this run's), reached directly: the
-# wrapper claims its dir before the script runs, so no wrapper row gets here.
+# simulator-tests.sh's OWN claim, reached directly: the wrapper hands it a
+# child of a dir it claimed, so no wrapper row gets here. An existing dir is
+# refused: one holding a previous run's verdict, which must never pass for
+# this run's, and an EMPTY one, which is what the loser of two runs handed one
+# fresh path finds. The race itself is not run (it would pass by luck on a
+# check-then-use claim); that mkdir has one winner is the OS's promise.
 # Refused after the box probes, before the FFI build and any device.
 for mode in whole select; do
+for kind in stale empty; do
   reset_fakes
-  mkdir -p "$W" && echo "passed 2" >"$W/verdict"
+  mkdir -p "$W"
+  if [ "$kind" = stale ]; then echo "passed 2" >"$W/verdict"; what="a work dir holding a previous run's verdict"
+  else what="an existing EMPTY work dir (another run's claim)"; fi
   rows=$((rows + 1))
   if [ "$mode" = whole ]; then out="$(FAKE_SUMMARY="$(summary Passed 2 2 0 0 0)" ending "$R/ios/tools/simulator-tests.sh" "$W")"
   else out="$(FAKE_SUMMARY="$(summary Passed 1 1 0 0 0)" ending "$R/ios/tools/simulator-tests.sh" --select "$TEST_ID" "$W")"; fi
-  want="FAIL: the work dir $W is not empty: pass a fresh one (a previous run's result bundle, verdict or fixture would pass for this run's)"
+  want="FAIL: the work dir $W already exists: pass a path that does not exist yet (another run may be using it, or a previous run's result bundle, verdict or fixture would pass for this run's)"
   if [ "$(printf '%s\n' "$out" | tail -1)" = "exited 1" ] && [ "$(printf '%s\n' "$out" | tail -2 | head -1)" = "$want" ] \
     && ! grep -qE '^(build-ios\.sh|create)$' "$FAKE_LOG" && [ ! -e "$W/counts" ]; then
-    echo "PASS simulator-tests.sh ($mode) refuses a work dir holding a previous run's verdict: exits 1, nothing built, no device"
+    echo "PASS simulator-tests.sh ($mode) refuses $what: exits 1, nothing built, no device"
   else
-    echo "FAIL simulator-tests.sh ($mode), a stale work dir: $(printf '%s\n' "$out" | tail -2 | tr '\n' '|') calls: $(tr '\n' ';' <"$FAKE_LOG")"; fails=$((fails + 1))
+    echo "FAIL simulator-tests.sh ($mode), $what: $(printf '%s\n' "$out" | tail -2 | tr '\n' '|') calls: $(tr '\n' ';' <"$FAKE_LOG")"; fails=$((fails + 1))
   fi
 done
+done
+# A work dir that cannot be made names mkdir's error, not a collision (its
+# parent is a regular FILE, which fails for root too).
+reset_fakes
+: >"$T/notadir-$n"
+rows=$((rows + 1))
+out="$(FAKE_SUMMARY="$(summary Passed 2 2 0 0 0)" ending "$R/ios/tools/simulator-tests.sh" "$T/notadir-$n/work")"
+check "whole run, a work dir that cannot be made (its parent a regular file): exits 1 naming the mkdir error, not a collision" "$out" "exited 1" \
+  "FAIL: the work dir $T/notadir-$n/work cannot be made: *ot a directory*" none ""
 
 # The whole run's own CARGO_TARGET_DIR guard: refused before any probe or
 # build; the FFI's own target through a symlinked spelling passes; and

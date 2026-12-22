@@ -8,7 +8,7 @@
 #
 #   scripts/discriminate-ios.sh <test-id> [WORK_DIR]
 #
-# runs `ios/tools/simulator-tests.sh --select <test-id> WORK_DIR` (the same
+# runs `ios/tools/simulator-tests.sh --select <test-id> WORK_DIR/run` (the same
 # FFI build, vectors and output-dir arming and fresh simulator as CI's whole
 # run, on ONE `-only-testing:` identifier) and judges the result bundle's
 # counts that script writes. It prints `discriminate-ios: selected N, failed
@@ -24,13 +24,14 @@
 # bundle whose totalTestCount is 0, so selection is judged from the counts,
 # never the exit code.
 #
-# WORK_DIR holds the derived data and the result bundle, and must NOT exist
-# yet: this script claims it with a plain `mkdir`, so no other run can share
-# it (an existing dir, even an empty one, is refused). That is stricter than
-# simulator-tests.sh's "absent or empty" on purpose: a dir another run shares
-# holds that run's device.udid, and the cleanup here would delete that run's
-# simulator. It defaults to target/discriminate-ios/<UTC stamp>-<pid> in this
-# tree, which git ignores.
+# WORK_DIR must NOT exist yet: this script claims it with a plain `mkdir`, so
+# no other run can share it (an existing dir, even an empty one, is refused).
+# A dir another run shares would hold that run's device.udid, and the cleanup
+# here would delete that run's simulator. simulator-tests.sh claims its own
+# work dir the same way, so it is handed WORK_DIR/run, which does not exist
+# yet and lies inside a dir only this run owns; the derived data, the result
+# bundle, the counts and device.udid are there. WORK_DIR defaults to
+# target/discriminate-ios/<UTC stamp>-<pid> in this tree, which git ignores.
 # The FFI's cargo build stays in ios/mesh-cert-ffi/target: build-ios.sh links
 # from that literal path, so simulator-tests.sh refuses a CARGO_TARGET_DIR set
 # anywhere else, before any probe or build (here, an instrument fault).
@@ -48,7 +49,7 @@
 # must not read VIOLATED.
 #
 # The simulator device: simulator-tests.sh deletes it in its EXIT trap. If
-# that delete failed, this script deletes it by udid (WORK_DIR/device.udid)
+# that delete failed, this script deletes it by udid (WORK_DIR/run/device.udid)
 # before any verdict or instrument exit. A panoptest timeout kills the whole
 # process group, so nothing runs: the device survives, booted, and its udid
 # is the `device:` line in the run's stdout.log; delete it with
@@ -128,7 +129,8 @@ if ! claim_err="$(mkdir -- "$work" 2>&1)"; then
   fi
   instrument "the work dir $work cannot be made: $claim_err"
 fi
-WORK="$work"
+# simulator-tests.sh makes this child itself; everything read below is there.
+WORK="$work/run"
 
 # As simulator-tests.sh does, so this script's own simctl calls reach Xcode.
 if [ -z "${DEVELOPER_DIR:-}" ]; then

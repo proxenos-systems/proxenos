@@ -37,8 +37,10 @@
 #   the result bundle, the snapshot PNGs and the fixture produceSwiftFixture
 #   wrote (WORK_DIR/fixture — to regenerate the committed swift-* fixtures,
 #   copy them from there; crates/proxenos-mesh-cert/tests/vectors/README.md).
-#   A WORK_DIR given must be absent or empty: a previous run's result bundle,
-#   verdict or fixture would otherwise pass for this run's.
+#   A WORK_DIR given must NOT exist yet: this script claims it with a plain
+#   `mkdir`, so no two runs can share one (an existing dir, even an empty
+#   one, is refused), and no previous run's result bundle, verdict or fixture
+#   can pass for this run's.
 #   CI passes one under $RUNNER_TEMP so a failure can upload it.
 #   --check-prereqs resolves only what a run needs from the box (the
 #   deployment target, an iphonesimulator SDK at or above it, exactly one
@@ -150,9 +152,17 @@ if "$CHECK_ONLY"; then exit 0; fi
 if [ -z "$WORK" ]; then
     WORK="$(mktemp -d "${TMPDIR:-/tmp}/proxenos-ios.XXXXXX")" || fail "could not create a temp work dir"
 else
-    mkdir -p "$WORK" || fail "could not create the work dir $WORK"
-    [ -z "$(ls -A "$WORK")" ] \
-        || fail "the work dir $WORK is not empty: pass a fresh one (a previous run's result bundle, verdict or fixture would pass for this run's)"
+    # The claim is the mkdir itself, which succeeds for exactly one run: a
+    # check made before it, or an emptiness test after a `mkdir -p`, would
+    # let two runs handed one fresh path both pass (owed t13/91). The
+    # parent's own failure shows up as the claim's error.
+    mkdir -p -- "$(dirname -- "$WORK")" 2>/dev/null || true
+    if ! claim_err="$(mkdir -- "$WORK" 2>&1)"; then
+        if [ -e "$WORK" ] || [ -L "$WORK" ]; then
+            fail "the work dir $WORK already exists: pass a path that does not exist yet (another run may be using it, or a previous run's result bundle, verdict or fixture would pass for this run's)"
+        fi
+        fail "the work dir $WORK cannot be made: $claim_err"
+    fi
 fi
 # Absolute: the output directories below are armed into the test process,
 # whose working directory is not this one, so a relative WORK_DIR armed paths

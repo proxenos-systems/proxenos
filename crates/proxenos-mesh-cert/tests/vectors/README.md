@@ -668,7 +668,7 @@ means two unrelated binary diffs.
 No Secure Enclave and no phone are involved; it is an Xcode run on a Mac.
 
 ```sh
-ios/tools/simulator-tests.sh /tmp/pxfix          # a fresh work dir (a non-empty one is refused)
+ios/tools/simulator-tests.sh /tmp/pxfix          # a work dir that does not exist yet (an existing one is refused)
 cp /tmp/pxfix/fixture/* crates/proxenos-mesh-cert/tests/vectors/
 ios/tools/simulator-tests.sh                     # again, over the new files
 ```
