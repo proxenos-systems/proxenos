@@ -191,6 +191,9 @@ Rejected: a tier field outside the capability system (bypasses the
 keystone); a new proto message field (unnecessary — field 6 exists);
 TOML-side-only selection (unenforceable at create). Revisit trigger:
 cross-node tier requests (the `future/0022` envelope carrying tier claims).
+Superseded in part by release-readiness t7/13, 2026-12-22: `Native` now
+names the Linux container tier, not the platform's default primitive, and
+macOS and Windows refuse it `unavailable`. `NativeVm` is unchanged.
 
 **2 — `SandboxKind::NativeLinuxVm`, tier-named.** The concrete kind mirrors
 `NativeMacOsVm`/`NativeWindowsVm` — the tier, not the vendor
@@ -403,6 +406,10 @@ proxd (rootless, per-user)                                    Linux seat
    to its cheapest primitive meeting the floor (Linux: Firecracker; macOS:
    AVF; Windows: HCS — the latter two identically to `Native`). `Native`
    names the platform default and never implies the floor on Linux.
+   Superseded in part by release-readiness t7/13, 2026-12-22: `Native` names
+   the Linux container tier and is refused on macOS and Windows, so
+   `NativeVm` no longer resolves identically to it there. The floor itself
+   is unchanged.
 2. **No silent tier movement, either direction.** A `NativeVm` request on a
    host without the tier is a typed refusal naming the remedy — never a
    container launch. A `Native` request never silently upgrades (the VM tax

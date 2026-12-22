@@ -74,12 +74,13 @@ no container tier: both kinds run the platform VM.
 > there, at the shared create door and, for a recipe, before anything is minted. The key in
 > decision 1 changes nothing off Linux: it neither enables nor disables anything there. A request
 > that names no kind gets the platform's own sandbox: the VM on macOS and Windows, the container
-> tier with this ADR's gate on Linux. A stored container recipe is refused at launch until it is
-> changed to virtualized in the app or registered again; a recipe stored without a kind before this
-> change is stored as a container recipe and is refused the same way. Three statements above no
-> longer hold: that on macOS and Windows both kinds run the platform VM (Context), that on Windows
-> `--tier container` is accepted and restores the managed folder, and that macOS realizes both
-> kinds alike.
+> tier with this ADR's gate on Linux. So on macOS and Windows a capability limited to the
+> container tier no longer covers such a request, which is refused `permission_denied`. A stored
+> container recipe is refused at launch until it is changed to virtualized in the app or registered
+> again; a recipe stored without a kind before this change is stored as a container recipe and is
+> refused the same way. Three statements above no longer hold: that on macOS and Windows both kinds
+> run the platform VM (Context), that on Windows `--tier container` is accepted and restores the
+> managed folder, and that macOS realizes both kinds alike.
 
 - **Who needs the key:** KVM-less hosts (VPSes without nested virtualization, VT-x off, a user
   outside the `kvm` group, WSL2), read-only binds, login persistence, and stored container-tier

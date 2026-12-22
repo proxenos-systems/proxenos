@@ -299,7 +299,8 @@ const OPT_IN_KEY: &str = "`allow_container = true` under `[sandbox]`";
 const NO_CONTAINER_TIER: &str = "this computer has no container tier: on macOS and Windows \
      every sandbox runs virtualized. For a recipe, turn on Require virtualized in the app's \
      recipe editor and save, or register it again with `--tier virtualized`; for a raw create, \
-     use `--kind native-vm`. A recipe saved without a tier counts as a container recipe";
+     use `--kind native-vm`. A recipe saved without a tier by an earlier version counts as a \
+     container recipe";
 
 /// The `Native` create gate, for the registry and for `recipe_launch`'s
 /// pre-mint refusal: on Linux `Ok` iff the opt-in is stated AND set, elsewhere
@@ -722,8 +723,8 @@ mod tests {
                 "this computer has no container tier: on macOS and Windows every sandbox runs \
                  virtualized. For a recipe, turn on Require virtualized in the app's recipe \
                  editor and save, or register it again with `--tier virtualized`; for a raw \
-                 create, use `--kind native-vm`. A recipe saved without a tier counts as a \
-                 container recipe",
+                 create, use `--kind native-vm`. A recipe saved without a tier by an earlier \
+                 version counts as a container recipe",
                 "{gate:?}"
             );
         }
