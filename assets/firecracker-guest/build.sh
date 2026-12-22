@@ -25,11 +25,15 @@
 #                            /drives/rootfs. Point
 #                            PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE at it to
 #                            embed it in proxd.
+#   $OUT_DIR/proxenos-firecracker-guest-packages.jsonl -- its Debian packages
+#   $OUT_DIR/proxenos-firecracker-guest-LICENSES.txt   -- its licence texts
 #
 # Pipeline:
 #   1. Cross-compile proxenos-agent-entrypoint -> x86_64-unknown-linux-musl
 #      (static; deterministic flags mirror assets/base-image/build.sh).
-#   2. podman/docker build the `rootfs` + `builder` Containerfile stages.
+#   2. podman/docker build the `rootfs` + `builder` Containerfile stages, and
+#      record the rootfs's packages and licence texts
+#      (tools/licences/guest-licences.sh).
 #   3. Export the `rootfs` stage's filesystem as a tar.
 #   4. In the `builder` stage (has e2fsprogs), extract that tar, scrub volatile
 #      artifacts, and pack it into a reproducible READ-ONLY ext4 via
@@ -126,6 +130,11 @@ trap cleanup EXIT
     --tag "$ROOTFS_TAG" --file "$BUILD_CONTEXT/Containerfile" "$BUILD_CONTEXT" >&2
 "$ENGINE" build --platform linux/amd64 --target builder \
     --tag "$BUILDER_TAG" --file "$BUILD_CONTEXT/Containerfile" "$BUILD_CONTEXT" >&2
+
+# Its packages and licence texts, beside the archive.
+PLATFORM=linux/amd64 KERNEL_VERSION="${KERNEL_VERSION:-6.6.87}" bash "$WORKSPACE_DIR/tools/licences/guest-licences.sh" \
+    "$ENGINE" "$BUILD_CONTEXT/Containerfile" "$ROOTFS_TAG" \
+    "$OUT_DIR/proxenos-firecracker-guest" bun linux musl node
 
 # ---- 3. Export the rootfs stage (root-owned) ----
 log "[3/6] exporting rootfs"

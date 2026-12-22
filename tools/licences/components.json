@@ -1,0 +1,28 @@
+{
+  "bun": {
+    "version": "1.4.4",
+    "texts": [
+      "bun-LICENSE.md"
+    ]
+  },
+  "linux": {
+    "version": "6.6.87",
+    "texts": [
+      "linux-COPYING",
+      "linux-GPL-2.0",
+      "linux-syscall-note"
+    ]
+  },
+  "musl": {
+    "version": "1.2.5",
+    "texts": [
+      "musl-COPYRIGHT"
+    ]
+  },
+  "node": {
+    "version": "24.22.1",
+    "texts": [
+      "node-LICENSE"
+    ]
+  }
+}

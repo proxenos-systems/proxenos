@@ -46,3 +46,14 @@ crate. When an update changes the file, cargo-about skips the clarification and 
 finds unaided. The build does not fail: CI annotates a warning and lists the crate under "Lapsed
 licence clarifications" in the job summary, which the release procedure reads at every tag
 (`docs/build/release.md`). Re-pin the file or drop the entry.
+
+**The guest images.** `guest-licences.sh` records what a sandbox guest image carries: its Debian
+packages, and the licence texts of its Debian packages and of the parts in `components.json` (owed
+release-readiness t13/72). The npm packages that come with Node.js keep their own files inside the
+image. The guests' `build.sh` scripts call it (`docs/build/base-image.md`, "Packages and licence
+texts").
+`components.json` lists what no Debian package carries, with its version. The files in `texts/` are
+upstream's, unchanged: Bun's `LICENSE.md` at `bun-v1.4.4`; `COPYING`, `LICENSES/preferred/GPL-2.0`
+and `LICENSES/exceptions/Linux-syscall-note` of Linux 6.6.87; musl 1.2.5's `COPYRIGHT`, the version
+Rust 1.98.0 builds its musl targets with (`src/ci/docker/scripts/musl.sh` in rust-lang/rust). Node.js's
+`LICENSE` is read from the pinned donor image.

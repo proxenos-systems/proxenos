@@ -33,11 +33,15 @@
 #                            in the hosted bundle producer or a supported manual
 #                            build; the daemon unpacks it via
 #                            windows_guest_image.rs (the .hash-sentinel net).
+#   $OUT_DIR/proxenos-windows-guest-packages.jsonl -- its Debian packages
+#   $OUT_DIR/proxenos-windows-guest-LICENSES.txt   -- its licence texts
 #
 # Pipeline:
 #   1. Cross-compile proxenos-agent-entrypoint -> x86_64-unknown-linux-musl
 #      (static; deterministic flags mirror assets/base-image/build.sh).
-#   2. podman/docker build the `rootfs` + `builder` Containerfile stages.
+#   2. podman/docker build the `rootfs` + `builder` Containerfile stages, and
+#      record the rootfs's packages and licence texts
+#      (tools/licences/guest-licences.sh).
 #   3. Export the `rootfs` stage's filesystem as a tar (root-owned).
 #   4. In the `builder` stage (has e2fsprogs + qemu-img), extract that tar, scrub
 #      volatile artifacts, normalize mtimes, pack it as a reproducible read-only
@@ -150,6 +154,11 @@ trap cleanup EXIT
     --tag "$ROOTFS_TAG" --file "$BUILD_CONTEXT/Containerfile" "$BUILD_CONTEXT" >&2
 "$ENGINE" build --platform linux/amd64 --target builder \
     --tag "$BUILDER_TAG" --file "$BUILD_CONTEXT/Containerfile" "$BUILD_CONTEXT" >&2
+
+# Its packages and licence texts, beside the archive.
+PLATFORM=linux/amd64 KERNEL_VERSION="${KERNEL_VERSION:-6.6.87}" bash "$WORKSPACE_DIR/tools/licences/guest-licences.sh" \
+    "$ENGINE" "$BUILD_CONTEXT/Containerfile" "$ROOTFS_TAG" \
+    "$OUT_DIR/proxenos-windows-guest" bun linux musl node
 
 # ---- 3. Export the rootfs stage (root-owned) ----
 log "[3/6] exporting rootfs"

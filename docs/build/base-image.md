@@ -116,9 +116,32 @@ re-runs `build.sh` when one of these inputs changes:
   only `main.rs` would silently ship a stale entrypoint)
 - `crates/proxenos-agent-entrypoint/Cargo.toml`
 - `assets/guest-trust-check.sh` (the trust check all four guest images run)
+- `tools/licences/guest-licences.sh` and `.mjs`, `components.json` and
+  `texts/` (the packages and licence texts, below)
 
 Cold build (first time, or after touching one of those inputs):
 3–5 minutes. Every cached build after that: milliseconds.
+
+### Packages and licence texts
+
+Each of the four guests' `build.sh` writes two files beside its archive, never
+into the image:
+
+- `<archive name>-packages.jsonl`: one JSON object for each Debian package, with
+  its version, its source package and the source's version;
+- `<archive name>-LICENSES.txt`: the copyright file of every package, Debian's
+  common licence texts, and the texts of what no package carries (Node.js, Bun,
+  musl and the kernels we build).
+
+The npm packages that come with Node.js keep their own licence files inside the
+image and are not in the second file.
+
+`tools/licences/guest-licences.sh` makes them from the image itself, and fails
+the build when a package has no copyright file, or when
+`tools/licences/components.json` names another Node.js or Bun than the image
+holds, or another kernel than the build was asked for. So a bump of one of these
+changes that file too, and the text under `tools/licences/texts/`. Nothing checks
+musl's version: it comes with the Rust toolchain.
 
 ### Prerequisites
 
@@ -361,6 +384,15 @@ The current artifact's expected SHA-256 (refresh whenever the inputs
 change):
 
 ```
+# Linux rootfs with its licence texts (2026-12-22) — the image keeps every
+# package's copyright file (owed/release-readiness/t13/72), so the rootfs hash
+# in the next block is the recipe before this one. Built once by build.sh in a
+# rust:1.98-trixie container on a Mac (Docker 29.10.2, x86_64 emulated, zstd
+# level 12):
+#     proxenos-base-image.tar.zst
+#       49e71caef6e7937ad05801530969b1638dbb7ee35e8afbc717e697a71725a675
+#       126,184,014 bytes
+#
 # Linux-built images linked with rust-lld (2026-12-21) — the recipe of
 # `1a057c92` (owed/release-readiness/t9/03). Each image was built twice on Odin
 # by build.sh (podman 6.2.1, rustc 1.98.0); the second build had an empty

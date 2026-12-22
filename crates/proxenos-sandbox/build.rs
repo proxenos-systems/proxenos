@@ -78,6 +78,22 @@ fn main() {
             .join("guest-trust-check.sh")
             .display()
     );
+    // Every guest's build.sh records its packages and licence texts with these.
+    for f in [
+        "guest-licences.sh",
+        "guest-licences.mjs",
+        "components.json",
+        "texts",
+    ] {
+        println!(
+            "cargo:rerun-if-changed={}",
+            workspace_dir
+                .join("tools")
+                .join("licences")
+                .join(f)
+                .display()
+        );
+    }
 
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     build_linux_base_image(&workspace_dir, &out_dir, &target_os);
