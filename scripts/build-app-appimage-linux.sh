@@ -159,9 +159,12 @@ TAURI_CFG="${TAURI_CFG}}"
         bun tauri build --features desktop --bundles appimage deb --config "${TAURI_CFG}" \
         "${TAURI_RUNNER_ARGS[@]}" )
 
-APPIMAGE="$(find "${TARGET_DIR}" -type f -name '*.AppImage' -path '*bundle/appimage*' 2>/dev/null | head -1)"
+# Only this build's folder, which tauri empties before it bundles: an AppImage
+# left elsewhere in the target dir was not made with the files checked here.
+BUNDLE_DIR="${TARGET_DIR}/release/bundle/appimage"
+APPIMAGE="$(find "${BUNDLE_DIR}" -maxdepth 1 -type f -name '*.AppImage' 2>/dev/null | head -1)" || true
 if [[ -z "${APPIMAGE}" || ! -f "${APPIMAGE}" ]]; then
-    echo "build-app-appimage-linux.sh: could not locate the .AppImage under ${TARGET_DIR}" >&2
+    echo "build-app-appimage-linux.sh: could not locate the .AppImage under ${BUNDLE_DIR}" >&2
     exit 1
 fi
 
