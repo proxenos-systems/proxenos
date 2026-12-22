@@ -64,7 +64,32 @@ type DialFuture = Pin<Box<dyn Future<Output = Result<Box<dyn MeshConn>, MeshErro
 /// the direct hints. A seam only so the bound can be tested without iroh.
 type Dial = Box<dyn Fn(MeshId, Option<String>, Vec<SocketAddr>) -> DialFuture + Send + Sync>;
 
-/// Why this seat must stop talking to a coordinator (t13/92).
+/// How long a coordinator may take over one exchange: a request from the
+/// stream's open to the end of its answer, or the frame of a `Notify` stream
+/// it opened (owed/release-readiness/t13/116). Past it the session closes and
+/// the client redials: a member that keeps its connection and never answers
+/// would otherwise hold this client's polling for good.
+///
+/// Why 75 s: a coordinator that keeps its own limits may spend
+/// `REQUEST_EXCHANGE_DEADLINE` reading the request and as long again writing
+/// the answer, so a limit at or under their sum could cut an exchange the
+/// coordinator still allows. The 15 s above the sum is a chosen margin, not a
+/// measured one.
+///
+/// Two waits are outside that sum, so a slow exchange can still be cut: a
+/// `Notify` push the coordinator finishes first (up to one more deadline), and
+/// the end of an answer still on the link when the coordinator's write returns
+/// (up to one stream window, about 1.25 MB). A fetch request is tiny, so its
+/// answer has nearly all of the 75 s: a snapshot of 1,000 members (about
+/// 320 kB) needs about 35 kbit/s, and a 4 MiB frame, the largest allowed,
+/// about 450 kbit/s. On a slower link an answer that used to arrive late now
+/// does not arrive.
+const ANSWER_LIMIT: Duration = Duration::from_secs(75);
+const _: () = assert!(
+    ANSWER_LIMIT.as_nanos() > 2 * crate::coord_server::REQUEST_EXCHANGE_DEADLINE.as_nanos()
+);
+
+/// Why this client itself ends a coordinator session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Refusal {
     /// The coordinator is not a current member: removed, or its cert has
@@ -73,14 +98,19 @@ enum Refusal {
     /// The live connection's selected path transits a relay outside the
     /// effective ceiling: the dial-time strip, held for the session's life.
     RelayDeauthorized,
+    /// The coordinator kept one exchange open past [`ANSWER_LIMIT`].
+    Unanswered,
 }
 
 impl Refusal {
-    /// The close the registry sweep uses for the same condition.
+    /// The close the registry sweep uses for the same condition; for
+    /// [`Self::Unanswered`], the one the coordinator's serving loop uses for a
+    /// peer that keeps it waiting.
     fn close(self) -> (u32, &'static [u8]) {
         match self {
             Self::NotMember => (crate::CLOSE_REVOKED, b"revoked"),
             Self::RelayDeauthorized => (crate::CLOSE_RELAY_DEAUTHORIZED, b"relay-deauthorized"),
+            Self::Unanswered => (crate::CLOSE_PROTOCOL_ERROR, b"request-deadline"),
         }
     }
 }
@@ -333,8 +363,9 @@ async fn run(
     }
 }
 
-/// Why a session's request or pass stopped: `Some` = the gate refused and the
-/// session closed with that refusal's code; `None` = the connection is
+/// Why a session's request or pass stopped: `Some` = the gate refused, or the
+/// coordinator overran [`ANSWER_LIMIT`], and the session closed with that
+/// refusal's code; `None` = the connection is
 /// unusable (or a protocol error), the event channel closed, or shutdown
 /// cancelled the session (which `run` handles first); no refusal closed it.
 type Ended = Option<Refusal>;
@@ -387,7 +418,12 @@ async fn session(
                     // A malformed one drops the connection (protocol
                     // error), and the client redials fresh.
                     let mut stream = res.map_err(|_| None)?;
-                    let n = read_frame::<_, Notify>(&mut stream).await.map_err(|_| None)?;
+                    let read = read_frame::<_, Notify>(&mut stream);
+                    let Ok(framed) = tokio::time::timeout(ANSWER_LIMIT, read).await else {
+                        let overdue = close_refused(conn.as_ref(), gate, Refusal::Unanswered);
+                        return Err(Some(overdue));
+                    };
+                    let n = framed.map_err(|_| None)?;
                     tracing::debug!(target: "mesh", epoch = n.epoch, "coordinator_notify");
                     poll_once(conn, gate, authority, tx).await
                 }
@@ -397,8 +433,8 @@ async fn session(
         tokio::pin!(pass);
         // The gate, re-checked once per poll interval while the pass is
         // pending (t13/92): a static client is never cancelled, so a
-        // removed coordinator that holds a read open would otherwise never
-        // reach the next request's check. Mid-fetch it is that same check.
+        // removed coordinator that holds a read open would otherwise keep its
+        // session until `ANSWER_LIMIT`. Mid-fetch it is that same check.
         let mut recheck = tokio::time::interval_at(tokio::time::Instant::now() + poll, poll);
         loop {
             tokio::select! {
@@ -412,8 +448,7 @@ async fn session(
                 }
                 _ = recheck.tick() => {
                     if let Some(refusal) = gate.refusal(conn.as_ref()) {
-                        close_refused(conn.as_ref(), gate, refusal);
-                        return Some(refusal);
+                        return Some(close_refused(conn.as_ref(), gate, refusal));
                     }
                 }
             }
@@ -421,11 +456,13 @@ async fn session(
     }
 }
 
-/// Close a refused session with the refusal's own code (t13/92).
-fn close_refused(conn: &dyn MeshConn, gate: &Gate, refusal: Refusal) {
+/// Close a refused session with the refusal's own code (t13/92), and hand the
+/// refusal back for the caller to end on.
+fn close_refused(conn: &dyn MeshConn, gate: &Gate, refusal: Refusal) -> Refusal {
     let (code, reason) = refusal.close();
     tracing::info!(target: "mesh", coordinator = %hex(&gate.target), ?refusal, "coordinator session closed");
     conn.close(code, reason);
+    refusal
 }
 
 /// The NodeAddr self-publish — "presence" only; a refusal is advisory-layer
@@ -557,19 +594,29 @@ async fn poll_once(
 /// connection is unusable — or, checked first, refused (t13/92, `Err(Some(_))`): the
 /// session closes with the refusal's code before any stream opens, so a
 /// removed coordinator receives no request after the install that removed
-/// it, whether a poll tick or its own `Notify` prompted the request.
+/// it, whether a poll tick or its own `Notify` prompted the request. An
+/// exchange that outlasts [`ANSWER_LIMIT`] is refused the same way.
 async fn request(
     conn: &Arc<dyn MeshConn>,
     gate: &Gate,
     req: CoordRequest,
 ) -> Result<CoordResponse, Ended> {
     if let Some(refusal) = gate.refusal(conn.as_ref()) {
-        close_refused(conn.as_ref(), gate, refusal);
-        return Err(Some(refusal));
+        return Err(Some(close_refused(conn.as_ref(), gate, refusal)));
     }
-    let mut stream = conn.open_stream().await.map_err(|_| None)?;
-    write_frame(&mut stream, &req).await.map_err(|_| None)?;
-    read_frame(&mut stream).await.map_err(|_| None)
+    let exchange = async {
+        let mut stream = conn.open_stream().await.ok()?;
+        write_frame(&mut stream, &req).await.ok()?;
+        read_frame(&mut stream).await.ok()
+    };
+    match tokio::time::timeout(ANSWER_LIMIT, exchange).await {
+        Ok(answer) => answer.ok_or(None),
+        Err(_elapsed) => Err(Some(close_refused(
+            conn.as_ref(),
+            gate,
+            Refusal::Unanswered,
+        ))),
+    }
 }
 
 #[cfg(test)]
@@ -1155,6 +1202,196 @@ mod tests {
             .expect("the loop honours shutdown")
             .unwrap();
         drop(held);
+    }
+
+    /// One client run over [`PipeConn`]s against a member coordinator the test
+    /// plays: every dial hands back the same connection and is counted.
+    struct PipeRig {
+        conn: PipeConn,
+        far_rx: mpsc::UnboundedReceiver<tokio::io::DuplexStream>,
+        inbound_tx: mpsc::UnboundedSender<tokio::io::DuplexStream>,
+        closed_rx: mpsc::UnboundedReceiver<()>,
+        calls_rx: mpsc::UnboundedReceiver<()>,
+        _events: mpsc::Receiver<Event>,
+        shutdown: CancellationToken,
+        task: tokio::task::JoinHandle<()>,
+    }
+
+    impl PipeRig {
+        fn start(poll: Duration) -> Self {
+            let target = [7u8; 32];
+            let (far_tx, far_rx) = mpsc::unbounded_channel();
+            let (closed_tx, closed_rx) = mpsc::unbounded_channel();
+            let (inbound_tx, inbound_rx) = mpsc::unbounded_channel();
+            let conn = PipeConn {
+                far_tx,
+                closes: Arc::default(),
+                closed_tx,
+                inbound: Arc::new(tokio::sync::Mutex::new(inbound_rx)),
+            };
+            let (calls_tx, calls_rx) = mpsc::unbounded_channel();
+            let dial: Dial = {
+                let conn = conn.clone();
+                Box::new(move |_, _, _| {
+                    let _ = calls_tx.send(());
+                    let conn: Box<dyn MeshConn> = Box::new(conn.clone());
+                    Box::pin(async move { Ok(conn) })
+                })
+            };
+            let (tx, _events) = mpsc::channel(256);
+            let shutdown = CancellationToken::new();
+            let task = tokio::spawn(run(
+                dial,
+                Duration::from_millis(50),
+                CoordinatorPeer {
+                    id: target,
+                    relay_url: None,
+                    hints: vec![],
+                },
+                vec![],
+                NodeAddr::default(),
+                installed_at(1),
+                Arc::new(RwLock::new(set_naming(target))),
+                Arc::default(),
+                poll,
+                tx,
+                shutdown.clone(),
+            ));
+            Self {
+                conn,
+                far_rx,
+                inbound_tx,
+                closed_rx,
+                calls_rx,
+                _events,
+                shutdown,
+                task,
+            }
+        }
+
+        /// The client's next request, read whole, and the stream to answer on.
+        async fn request(&mut self) -> (CoordRequest, tokio::io::DuplexStream) {
+            let mut far = tokio::time::timeout(PATIENCE, self.far_rx.recv())
+                .await
+                .expect("a request opens a stream")
+                .expect("conn alive");
+            let req = tokio::time::timeout(PATIENCE, read_frame(&mut far))
+                .await
+                .expect("the request is written")
+                .expect("a request frame");
+            (req, far)
+        }
+
+        /// Answer the first pass (fetch, directory query, self-publish), each
+        /// request `after` it was read.
+        async fn answer_first_pass(&mut self, after: Duration) {
+            for _ in 0..3 {
+                let (_, mut far) = self.request().await;
+                tokio::time::sleep(after).await;
+                write_frame(&mut far, &not_newer())
+                    .await
+                    .expect("the client still waits for the answer");
+            }
+        }
+
+        fn closes(&self) -> CloseRecord {
+            self.conn.closes.lock().unwrap().clone()
+        }
+
+        /// How many dials the client has made since the last call.
+        fn dials(&mut self) -> usize {
+            std::iter::from_fn(|| self.calls_rx.try_recv().ok()).count()
+        }
+
+        async fn stop(self) {
+            self.shutdown.cancel();
+            tokio::time::timeout(PATIENCE, self.task)
+                .await
+                .expect("the loop honours shutdown")
+                .unwrap();
+        }
+    }
+
+    /// An answer the client takes for any request: nothing newer for a fetch,
+    /// and nothing it acts on for the other two.
+    fn not_newer() -> CoordResponse {
+        CoordResponse {
+            body: Some(coord_response::Body::NotNewer(
+                crate::coord::FetchNotNewer {},
+            )),
+        }
+    }
+
+    /// owed/release-readiness/t13/116: a member coordinator that takes a
+    /// request and never answers it is closed at exactly `ANSWER_LIMIT` and
+    /// dialed again. Paused time, so the bound is read, not waited for.
+    #[tokio::test(start_paused = true)]
+    async fn a_member_coordinator_that_never_answers_a_request_is_closed_at_the_limit() {
+        let mut rig = PipeRig::start(Duration::from_secs(5));
+        let (_, held) = rig.request().await;
+        closed_at_the_limit_and_redialed(rig).await;
+        drop(held);
+    }
+
+    /// The same for a `Notify` stream it opens and never writes a frame on.
+    #[tokio::test(start_paused = true)]
+    async fn a_member_coordinator_that_never_finishes_a_notify_is_closed_at_the_limit() {
+        let mut rig = PipeRig::start(Duration::from_secs(5));
+        rig.answer_first_pass(Duration::ZERO).await;
+        let (near, held) = tokio::io::duplex(64 * 1024);
+        rig.inbound_tx.send(near).expect("conn alive");
+        closed_at_the_limit_and_redialed(rig).await;
+        drop(held);
+    }
+
+    /// The two tests above, from the moment the client starts its wait.
+    async fn closed_at_the_limit_and_redialed(mut rig: PipeRig) {
+        assert_eq!(rig.dials(), 1, "one session so far");
+        let started = tokio::time::Instant::now();
+        tokio::time::timeout(ANSWER_LIMIT * 2, rig.closed_rx.recv())
+            .await
+            .expect("the session closes")
+            .expect("conn alive");
+        assert_eq!(started.elapsed(), ANSWER_LIMIT);
+        assert_eq!(
+            rig.closes(),
+            vec![(crate::CLOSE_PROTOCOL_ERROR, b"request-deadline".to_vec())]
+        );
+        tokio::time::timeout(PATIENCE, rig.calls_rx.recv())
+            .await
+            .expect("the client dials again")
+            .expect("dial closure alive");
+        rig.stop().await;
+    }
+
+    /// The limit is per exchange, and a slow answer inside it is taken: three
+    /// requests, each answered after 74 s, leave the session up although
+    /// together they take three times as long, and the next poll comes on the
+    /// same connection. The 74 s is written out, so a shorter limit fails here.
+    #[tokio::test(start_paused = true)]
+    async fn answers_just_inside_the_limit_keep_the_session() {
+        let mut rig = PipeRig::start(Duration::from_secs(5));
+        rig.answer_first_pass(Duration::from_secs(74)).await;
+        let (next, _held) = rig.request().await;
+        assert!(matches!(next.body, Some(coord_request::Body::Fetch(_))));
+        assert!(rig.closes().is_empty(), "got {:?}", rig.closes());
+        assert_eq!(rig.dials(), 1, "the session was never redialed");
+        rig.stop().await;
+    }
+
+    /// Nothing asked, nothing overdue: between polls further apart than the
+    /// limit, an idle session stays up.
+    #[tokio::test(start_paused = true)]
+    async fn an_idle_session_outlives_the_answer_limit() {
+        let poll = ANSWER_LIMIT * 4;
+        let mut rig = PipeRig::start(poll);
+        rig.answer_first_pass(Duration::ZERO).await;
+        tokio::time::sleep(poll - Duration::from_secs(1)).await;
+        assert!(rig.closes().is_empty(), "got {:?}", rig.closes());
+        let (next, _held) = rig.request().await;
+        assert!(matches!(next.body, Some(coord_request::Body::Fetch(_))));
+        assert_eq!(rig.dials(), 1, "the session was never redialed");
+        rig.stop().await;
     }
 
     /// t13/92 case 2: a member coordinator whose live session's selected
