@@ -47,9 +47,12 @@
 #     so its bytes don't depend on codegen scheduling, build paths,
 #     or whether build.sh ran under cargo build/test/clippy (mirrors
 #     assets/base-image/build.sh).
+#   - The Containerfile's apt install runs with SOURCE_DATE_EPOCH=1,
+#     so the initrd it generates does not vary from build to build.
 #   - Non-deterministic runtime artifacts (apt/dpkg/ldconfig logs +
-#     caches) are scrubbed and every rootfs mtime is normalized to
-#     SOURCE_DATE_EPOCH before mkfs, so the ext4 inodes are stable.
+#     caches, /etc/machine-id) are scrubbed and every rootfs mtime is
+#     normalized to SOURCE_DATE_EPOCH before mkfs, so the ext4 inodes
+#     are stable.
 #   - mkfs.ext4 -U clear zeros the otherwise-random filesystem UUID;
 #     a fixed NON-ZERO hash_seed pins the directory hash seed (an
 #     all-zero seed is treated as unset -> random); SOURCE_DATE_EPOCH
@@ -60,13 +63,13 @@
 #   - zstd runs `-T0` (multi-threaded) on the host. zstd's
 #     multi-threaded output is deterministic given the same
 #     thread count, but thread count varies with the host CPU.
-#     Two M-class Macs with the same chip family produce
-#     byte-identical output; cross-chip-family differences
-#     surface as a runtime re-unpack on first daemon start
-#     after a host swap (handled by `macos_guest_image::
-#     unpack_if_needed`'s sha256 sentinel check). v1 accepts
-#     that trade in exchange for ~3x faster compression on Mac
-#     dev machines.
+#     Measured: two cold (`--no-cache`) builds on ONE Mac, within one
+#     apt mirror state, are byte-identical. Two different Macs are
+#     unmeasured; a difference would surface as a runtime re-unpack
+#     on first daemon start after a host swap (handled by
+#     `macos_guest_image::unpack_if_needed`'s sha256 sentinel
+#     check). v1 accepts that trade in exchange for ~3x faster
+#     compression on Mac dev machines.
 
 set -euo pipefail
 
@@ -265,6 +268,11 @@ log "[3/7] staging rootfs + kernel + initrd into Docker volume"
         #   tools recreate logs at runtime.
         find /proxenos-build/rootfs/var/log -type f -delete 2>/dev/null || true
         rm -f /proxenos-build/rootfs/var/cache/ldconfig/aux-cache
+        #   The systemd package writes a random /etc/machine-id when it is
+        #   installed. In this image only systemd reads it, and nothing starts
+        #   systemd. Removed, not emptied: a program that looks for it then
+        #   finds no file, as in the Firecracker guest, not an empty ID.
+        rm -f /proxenos-build/rootfs/etc/machine-id
         #   (C) normalize every rootfs mtime to SOURCE_DATE_EPOCH. Unlike
         #       the base image (which re-tars with --mtime), here
         #       mkfs.ext4 -d copies source mtimes straight into the ext4
@@ -315,7 +323,7 @@ log "[4/7] mkfs.ext4 -d (rootfs ${rootfs_kb}KB + 64MB = ${DISK_KB}KB)"
         # SOURCE_DATE_EPOCH (passed via -e) makes e2fsprogs write a fixed
         # superblock mkfs/check time instead of wall-clock; combined with
         # -U clear + fixed hash_seed and the normalized rootfs mtimes
-        # above, rootdisk.raw is byte-stable.
+        # above, rootdisk.raw is byte-stable for a given staged rootfs.
         # hash_seed must be a FIXED NON-ZERO UUID: mke2fs treats an
         # all-zero hash_seed as 'unset' and falls back to a random seed
         # (verified by byte-diffing two builds -- it was the sole

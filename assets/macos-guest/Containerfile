@@ -96,8 +96,13 @@ ENV DEBIAN_FRONTEND=noninteractive
 #
 # `--no-install-recommends` keeps the other recommended packages
 # (firmware blobs, busybox-init, etc.) out — saves ~40MB.
+#
+# `SOURCE_DATE_EPOCH=1` on the install makes two cold builds agree.
+# `mkinitramfs` passes `cpio --reproducible` only when it is set; without
+# it the initrd carries the build's inode numbers. `systemd-sysusers`
+# writes that date, not the build day, into /etc/shadow.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends \
+ && SOURCE_DATE_EPOCH=1 apt-get install -y --no-install-recommends \
         linux-image-cloud-arm64 \
         kmod \
         ca-certificates \
