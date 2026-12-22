@@ -49,8 +49,9 @@
 #
 # Reproducibility (mirrors the macos-guest / firecracker-guest rootdisk recipe):
 # trixie-slim pinned by digest; deterministic entrypoint (-Ccodegen-units=1 +
-# --remap-path-prefix); scrub of apt/ldconfig artifacts; SOURCE_DATE_EPOCH mtime
-# normalization; mkfs.ext4 fixed superblock time + -U clear + fixed hash_seed +
+# --remap-path-prefix, linked with rust-lld); scrub of apt/ldconfig artifacts
+# and /etc/hosts; SOURCE_DATE_EPOCH mtime normalization; mkfs.ext4 fixed
+# superblock time + -U clear + fixed hash_seed +
 # no_copy_xattrs + 16MB-rounded size => the raw ext4 is BYTE-STABLE on one host
 # with a warm layer cache (measured on Odin, release-readiness/T9; across hosts
 # unclaimed, owed/release-readiness/t9/03). ACCEPTED (byzantion/9.9

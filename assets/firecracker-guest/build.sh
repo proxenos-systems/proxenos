@@ -40,9 +40,10 @@
 #      firecracker_guest_image.rs .hash sentinel).
 #
 # Reproducibility (best-effort): trixie-slim pinned by digest; deterministic
-# entrypoint (-Ccodegen-units=1 + --remap-path-prefix); scrub of apt/ldconfig
-# artifacts; mkfs.ext4 fixed superblock time (SOURCE_DATE_EPOCH) + -U clear +
-# fixed hash_seed + no_copy_xattrs + 16MB-rounded disk size.
+# entrypoint (-Ccodegen-units=1 + --remap-path-prefix, linked with rust-lld);
+# scrub of apt/ldconfig artifacts and /etc/hosts; mkfs.ext4 fixed superblock time
+# (SOURCE_DATE_EPOCH) + -U clear + fixed hash_seed + no_copy_xattrs +
+# 16MB-rounded disk size.
 
 set -euo pipefail
 
