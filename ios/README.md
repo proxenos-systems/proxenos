@@ -20,6 +20,8 @@ Three pieces, one build order:
   commit body.
 - `tools/test-assert-bounded-egress.sh` — the mutation harness proving that
   tripwire's checks 3 to 6 still fire; CI's `agent-hooks` job runs it.
+- `tools/test-archive-licences.sh` — the table over the licence page and the
+  archive check, against fakes; macOS only, not in CI.
 - `tools/simulator-tests.sh` — the app's unit tests on an iOS simulator with
   every environment-gated test armed. CI's `ios` lane runs it; so can you.
 
@@ -103,9 +105,15 @@ or any other team). It builds the xcframework, archives, and exports an
 `.ipa` for App Store Connect (`destination export`: it never uploads),
 then writes `archive-record.txt` beside it (ring, scheme, configuration,
 commit, version and build number, bundle id, Xcode, the `.ipa`'s SHA-256; no
-signing material). `--print` resolves and checks everything and prints the
-commands without building; it reports a team that is not the PBC team's id
-instead of refusing, so it still runs on such a project.
+signing material). Before the export it refuses an archive whose app does not
+carry `NOTICE` and the licence texts this build generated, as files and in its
+Settings page, and it refuses the exported `.ipa` the same way, before the
+record. `ios/tools/archive.sh --check-archive PATH` makes only that check, on an
+`.xcarchive` or an `.ipa`, against what `ios/mesh-cert-ffi/target/` holds now.
+An archive made in Xcode itself is not checked: run that on it. `--print`
+resolves and checks everything and prints the commands without building; it
+reports a team that is not the PBC team's id instead of refusing, so it still
+runs on such a project.
 
 The build number defaults to `git rev-list --count HEAD`, passed on the
 command line as `CURRENT_PROJECT_VERSION` (no file is rewritten). It only
@@ -124,12 +132,17 @@ upload is W2's.
 ios/mesh-cert-ffi/build-ios.sh    # → ios/mesh-cert-ffi/target/ProxenosMeshCertFFI.xcframework
 ```
 
-It also writes `target/THIRD-PARTY-LICENSES.txt`, the licence texts Root ships, and refuses
-before building without cargo-about and node to generate them (`cargo install --locked
-cargo-about --version 0.9.3 --features cli`). `PROXENOS_ALLOW_NO_LICENCES=1` lets a build that
-stays inside the PBC skip them (rr-licence-texts-36). A build made that way may have no texts
-beside its XCFramework (it still generates them when cargo-about and node are present), so it
-must not be archived for testers outside the PBC.
+It also writes `target/THIRD-PARTY-LICENSES.txt`, the licence texts Root ships, and the page
+that shows them after `NOTICE` in the phone's Settings (three files in the app's
+`Settings.bundle`, which git ignores). It refuses before building without cargo-about and node
+to generate them (`cargo install --locked cargo-about --version 0.9.3 --features cli`).
+`PROXENOS_ALLOW_NO_LICENCES=1` lets a build that stays inside the PBC skip them
+(rr-licence-texts-36). A build made that way may have no texts and an empty page (it still
+generates them when cargo-about and node are present); `ios/tools/archive.sh` refuses an archive
+without them.
+Settings reads the page's text as Markdown and drops its marks, and no check sees what that
+loses: on 2026-12-21 `NOTICE` showed without its four backticks. The exact files ship in the app
+beside the page. `archive.sh` compares those and the page's own text, not what Settings draws.
 
 The project links a **static file reference** —
 `../mesh-cert-ffi/target/ProxenosMeshCertFFI.xcframework` in
